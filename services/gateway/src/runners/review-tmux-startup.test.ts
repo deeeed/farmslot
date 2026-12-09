@@ -162,6 +162,32 @@ test('unacknowledged review startup blocks after its deadline without pretending
     ),
     'acknowledged',
   );
+  assert.equal(
+    reviewTmuxStartupState(
+      {
+        status: 'running',
+        attemptId: 'prior-attempt',
+        timestamp: new Date(started - 1000).toISOString(),
+      },
+      null,
+      { startedAt: new Date(started).toISOString(), now: started + REVIEW_STARTUP_TIMEOUT_MS - 1 },
+    ),
+    'starting',
+    'a stale running signal from before the new launch must not acknowledge startup',
+  );
+  assert.equal(
+    reviewTmuxStartupState(
+      {
+        status: 'running',
+        attemptId: 'prior-attempt',
+        timestamp: new Date(started - 1000).toISOString(),
+      },
+      null,
+      { startedAt: new Date(started).toISOString(), now: started + REVIEW_STARTUP_TIMEOUT_MS },
+    ),
+    'blocked',
+    'a stale running signal must still block once the replacement startup deadline expires',
+  );
 });
 
 test('native exact-prompt acceptance acknowledges startup before a model-written task mark', () => {

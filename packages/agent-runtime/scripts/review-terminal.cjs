@@ -53,6 +53,68 @@ async function codexHandshake(marker, claim, record, folders) {
   fs.renameSync(temporary, marker);
 }
 
+function releaseLaunchLock(lockPath, token) {
+  if (!fs.existsSync(lockPath)) return;
+  try {
+    const current = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    if (current?.token === token) fs.unlinkSync(lockPath);
+  } catch (err) {
+    if (err.code !== 'ENOENT')
+      process.stderr.write(`Launch lock release warning: ${err.message}\n`);
+  }
+}
+
+async function withLaunchLock(lockPath, work) {
+  const token = `${process.pid}:${Date.now()}:${Math.random().toString(16).slice(2)}`;
+  const deadline = Date.now() + 15000;
+  for (;;) {
+    try {
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, token }), {
+        mode: 0o600,
+        flag: 'wx',
+      });
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      let stale = false;
+      try {
+        const stat = fs.statSync(lockPath);
+        const raw = fs.readFileSync(lockPath, 'utf8');
+        const holder = JSON.parse(raw);
+        if (Date.now() - stat.mtimeMs > 60000) stale = true;
+        else if (typeof holder?.pid === 'number' && typeof process.kill === 'function') {
+          try {
+            process.kill(holder.pid, 0);
+          } catch (killErr) {
+            if (killErr.code === 'ESRCH') stale = true;
+          }
+        }
+      } catch (statErr) {
+        if (statErr.code === 'ENOENT' || statErr instanceof SyntaxError) continue;
+        throw statErr;
+      }
+      if (stale) {
+        try {
+          fs.unlinkSync(lockPath);
+        } catch (unlinkErr) {
+          if (unlinkErr.code !== 'ENOENT') throw unlinkErr;
+        }
+        continue;
+      }
+      if (Date.now() >= deadline)
+        throw new Error('Review terminal launch lock is held by another operation', {
+          cause: error,
+        });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    releaseLaunchLock(lockPath, token);
+  }
+}
+
 async function main() {
   if (!['launch', 'resume', 'inspect', 'stop'].includes(input.action))
     throw Error('Unknown review terminal action');
@@ -78,207 +140,233 @@ async function main() {
     ? path.join(input.task, `.terminal-cancelled-${input.resumeCommandId}`)
     : undefined;
   const claim = path.join(input.task, '.terminal-folder-access-claim');
-  let existing = fs.existsSync(marker) ? JSON.parse(fs.readFileSync(marker, 'utf8')) : undefined;
-  if (
-    existing &&
-    (existing.runId !== input.runId ||
-      existing.workspaceId !== input.workspaceId ||
-      existing.session !== input.session)
-  )
-    throw Error('Review terminal identity changed');
-  const has = tmux(['has-session', '-t', '=' + target]);
-  if (![0, 1].includes(has.status)) check(has);
-  if (
-    has.status === 0 &&
-    check(tmux(['show-option', '-v', '-t', target, '@farmslot-review-workspace'])) !==
-      input.workspaceId
-  )
-    throw Error('Review terminal belongs to another workspace');
-  if (input.action === 'stop') {
-    if (cancelledCommand) fs.writeFileSync(cancelledCommand, input.runId, { mode: 0o600 });
-    fs.writeFileSync(cancelled, input.runId, { mode: 0o600 });
-    if (has.status === 0) check(tmux(['kill-session', '-t', target]));
-    process.stdout.write(JSON.stringify({ stopped: true }));
-    return;
-  }
-  if (input.action === 'inspect') {
+  const readTerminalState = () => {
+    const existing = fs.existsSync(marker)
+      ? JSON.parse(fs.readFileSync(marker, 'utf8'))
+      : undefined;
+    if (
+      existing &&
+      (existing.runId !== input.runId ||
+        existing.workspaceId !== input.workspaceId ||
+        existing.session !== input.session)
+    )
+      throw Error('Review terminal identity changed');
+    const has = tmux(['has-session', '-t', '=' + target]);
+    if (![0, 1].includes(has.status)) check(has);
+    if (
+      has.status === 0 &&
+      check(tmux(['show-option', '-v', '-t', target, '@farmslot-review-workspace'])) !==
+        input.workspaceId
+    )
+      throw Error('Review terminal belongs to another workspace');
+    return { existing, has };
+  };
+  if (input.action === 'stop' || input.action === 'inspect') {
+    const { existing, has } = readTerminalState();
+    if (input.action === 'stop') {
+      if (cancelledCommand) fs.writeFileSync(cancelledCommand, input.runId, { mode: 0o600 });
+      fs.writeFileSync(cancelled, input.runId, { mode: 0o600 });
+      if (has.status === 0) check(tmux(['kill-session', '-t', target]));
+      process.stdout.write(JSON.stringify({ stopped: true }));
+      return;
+    }
     process.stdout.write(JSON.stringify({ exists: has.status === 0, launch: existing }));
     return;
   }
-  let previousAttempt;
-  if (input.action === 'resume') {
-    if (cancelledCommand && fs.existsSync(cancelledCommand))
-      throw new Error('Review terminal continuation was cancelled');
-    if (
-      typeof input.resumeSessionId !== 'string' ||
-      !input.resumeSessionId.trim() ||
-      typeof input.resumeCommandId !== 'string' ||
-      !/^[a-zA-Z0-9_-]+$/.test(input.resumeCommandId)
-    )
-      throw new Error('Review terminal continuation requires its saved conversation and command');
-    if (
-      existing?.resumeCommandId === input.resumeCommandId &&
-      existing.resumeSessionId !== input.resumeSessionId
-    )
-      throw new Error('Review terminal continuation conversation changed');
-  }
-  if (input.action === 'resume' && existing?.resumeCommandId !== input.resumeCommandId) {
-    if (has.status === 0)
-      throw new Error('The retained reviewer is live; continue it without relaunching');
-    const prior = path.join(input.task, `.terminal-launch.before-${input.resumeCommandId}.json`);
-    previousAttempt =
-      existing ?? (fs.existsSync(prior) ? JSON.parse(fs.readFileSync(prior, 'utf8')) : undefined);
-    if (
-      !previousAttempt ||
-      previousAttempt.runId !== input.runId ||
-      previousAttempt.workspaceId !== input.workspaceId ||
-      previousAttempt.session !== input.session ||
-      previousAttempt.runner !== input.runner ||
-      previousAttempt.model !== input.model ||
-      typeof previousAttempt.signalAttemptId !== 'string' ||
-      !previousAttempt.signalAttemptId
-    )
-      throw new Error('Retained review terminal identity is unavailable or changed');
-    if (fs.existsSync(cancelled) && fs.readFileSync(cancelled, 'utf8') !== input.runId)
-      throw new Error('Retained review cancellation belongs to another run');
-    if (!fs.existsSync(prior))
-      fs.writeFileSync(prior, JSON.stringify(previousAttempt), { mode: 0o600, flag: 'wx' });
-    if (fs.existsSync(marker)) fs.unlinkSync(marker);
-    for (const file of [cancelled, claim]) {
-      if (!fs.existsSync(file)) continue;
-      fs.renameSync(file, `${file}.before-${input.resumeCommandId}`);
+  const lockPath = path.join(input.task, '.terminal-launch.lock');
+  await withLaunchLock(lockPath, async () => {
+    let { existing, has } = readTerminalState();
+    let previousAttempt;
+    if (input.action === 'resume') {
+      if (cancelledCommand && fs.existsSync(cancelledCommand))
+        throw new Error('Review terminal continuation was cancelled');
+      if (
+        typeof input.resumeSessionId !== 'string' ||
+        !input.resumeSessionId.trim() ||
+        typeof input.resumeCommandId !== 'string' ||
+        !/^[a-zA-Z0-9_-]+$/.test(input.resumeCommandId)
+      )
+        throw new Error('Review terminal continuation requires its saved conversation and command');
+      if (
+        existing?.resumeCommandId === input.resumeCommandId &&
+        existing.resumeSessionId !== input.resumeSessionId
+      )
+        throw new Error('Review terminal continuation conversation changed');
     }
-    existing = undefined;
-  }
-  if (fs.existsSync(cancelled) || (cancelledCommand && fs.existsSync(cancelledCommand)))
-    throw new Error('Review terminal launch was cancelled');
-  if (existing) {
-    if (existing.runner !== input.runner || existing.model !== input.model)
-      throw Error(
-        'Review terminal receipt does not match the requested runner and model; request a new review',
-      );
-    if (has.status !== 0) throw Error('Review terminal exited; explicit retry required');
-    if (existing.codexHandshake && existing.codexHandshake !== 'done')
-      await codexHandshake(marker, claim, existing, [input.cwd, fs.realpathSync(input.cwd)]);
-    process.stdout.write(JSON.stringify(existing));
-    return;
-  }
-  if (has.status === 0) throw Error('Review terminal exists without a launch record');
-  const cwd = fs.realpathSync(input.cwd),
-    task = fs.realpathSync(input.task);
-  const gitRoot = check(
-    cp.spawnSync('git', ['-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      encoding: 'utf8',
-    }),
-  );
-  const policy = {
-    readOnlyRoots: [
-      cwd,
-      fs.realpathSync(gitRoot),
-      ...(input.readOnlyRoots ?? (input.support ? [input.support] : [])).map((root) =>
-        fs.realpathSync(root),
+    const isColdRelaunch =
+      input.action === 'launch' &&
+      typeof input.resumeCommandId === 'string' &&
+      input.resumeCommandId.length > 0;
+    if (isColdRelaunch && cancelledCommand && fs.existsSync(cancelledCommand))
+      throw new Error('Review terminal launch was cancelled');
+    if (
+      (input.action === 'resume' || isColdRelaunch) &&
+      existing?.resumeCommandId !== input.resumeCommandId
+    ) {
+      if (has.status === 0)
+        throw new Error('The retained reviewer is live; continue it without relaunching');
+      const prior = path.join(input.task, `.terminal-launch.before-${input.resumeCommandId}.json`);
+      previousAttempt =
+        existing ?? (fs.existsSync(prior) ? JSON.parse(fs.readFileSync(prior, 'utf8')) : undefined);
+      const matchesPreviousIdentity =
+        previousAttempt &&
+        previousAttempt.runId === input.runId &&
+        previousAttempt.workspaceId === input.workspaceId &&
+        previousAttempt.session === input.session &&
+        previousAttempt.runner === input.runner &&
+        previousAttempt.model === input.model;
+      if (
+        input.action === 'resume' &&
+        (!matchesPreviousIdentity ||
+          typeof previousAttempt.signalAttemptId !== 'string' ||
+          !previousAttempt.signalAttemptId)
+      )
+        throw new Error('Retained review terminal identity is unavailable or changed');
+      if (isColdRelaunch && previousAttempt && !matchesPreviousIdentity)
+        throw new Error('Retained review terminal identity is unavailable or changed');
+      if (fs.existsSync(cancelled) && fs.readFileSync(cancelled, 'utf8') !== input.runId)
+        throw new Error('Retained review cancellation belongs to another run');
+      if (previousAttempt && !fs.existsSync(prior))
+        fs.writeFileSync(prior, JSON.stringify(previousAttempt), { mode: 0o600, flag: 'wx' });
+      if (fs.existsSync(marker)) fs.unlinkSync(marker);
+      for (const file of [cancelled, claim]) {
+        if (!fs.existsSync(file)) continue;
+        fs.renameSync(file, `${file}.before-${input.resumeCommandId}`);
+      }
+      existing = undefined;
+    }
+    if (fs.existsSync(cancelled) || (cancelledCommand && fs.existsSync(cancelledCommand)))
+      throw new Error('Review terminal launch was cancelled');
+    if (existing) {
+      if (existing.runner !== input.runner || existing.model !== input.model)
+        throw Error(
+          'Review terminal receipt does not match the requested runner and model; request a new review',
+        );
+      if (has.status !== 0) throw Error('Review terminal exited; explicit retry required');
+      if (existing.codexHandshake && existing.codexHandshake !== 'done')
+        await codexHandshake(marker, claim, existing, [input.cwd, fs.realpathSync(input.cwd)]);
+      process.stdout.write(JSON.stringify(existing));
+      return;
+    }
+    if (has.status === 0) throw Error('Review terminal exists without a launch record');
+    const cwd = fs.realpathSync(input.cwd),
+      task = fs.realpathSync(input.task);
+    const gitRoot = check(
+      cp.spawnSync('git', ['-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
+        encoding: 'utf8',
+      }),
+    );
+    const policy = {
+      readOnlyRoots: [
+        cwd,
+        fs.realpathSync(gitRoot),
+        ...(input.readOnlyRoots ?? (input.support ? [input.support] : [])).map((root) =>
+          fs.realpathSync(root),
+        ),
+      ],
+      writableRoots: [task, ...(input.writableRoots ?? []).map((root) => fs.realpathSync(root))],
+    };
+    const promptFile = path.join(task, '.terminal-prompt.txt');
+    fs.writeFileSync(promptFile, input.prompt, { mode: 0o600 });
+    const environment = {
+      ...process.env,
+      ...input.environment.set,
+      DISABLE_OMX: '1',
+      DISABLE_OMC: '1',
+    };
+    for (const key of [
+      ...input.environment.unset,
+      'CLAUDECODE',
+      'FARMSLOT_NODE_TOKEN',
+      'FARMSLOT_GATEWAY_TOKEN',
+      'FARMSLOT_GATEWAY_PASSWORD',
+    ])
+      delete environment[key];
+    const {
+      workspaceTrustByRunner,
+      reviewConfigurationRootsByRunner,
+      terminalReviewRefusalByRunner,
+      reviewRuntimeRootsByRunner,
+      reviewTemporaryDirectoryVariablesByRunner,
+    } = require('./workspace-trust.cjs');
+    if (terminalReviewRefusalByRunner[input.runner])
+      throw new Error(terminalReviewRefusalByRunner[input.runner]);
+    const runtimeRoots = (
+      reviewRuntimeRootsByRunner[input.runner]?.(environment) ?? input.runtimeRoots
+    ).map((root) => root.replace(/^~(?=\/|$)/, environment.HOME));
+    const guard = await sandbox(
+      policy,
+      runtimeRoots,
+      reviewConfigurationRootsByRunner[input.runner]?.(cwd) ?? [],
+    );
+    environment.TMPDIR = guard.temporaryDirectory;
+    Object.assign(
+      environment,
+      Object.fromEntries(
+        (
+          input.temporaryDirectoryVariables ??
+          reviewTemporaryDirectoryVariablesByRunner?.[input.runner] ??
+          []
+        ).map((name) => [name, guard.temporaryDirectory]),
       ),
-    ],
-    writableRoots: [task, ...(input.writableRoots ?? []).map((root) => fs.realpathSync(root))],
-  };
-  const promptFile = path.join(task, '.terminal-prompt.txt');
-  fs.writeFileSync(promptFile, input.prompt, { mode: 0o600 });
-  const environment = {
-    ...process.env,
-    ...input.environment.set,
-    DISABLE_OMX: '1',
-    DISABLE_OMC: '1',
-  };
-  for (const key of [
-    ...input.environment.unset,
-    'CLAUDECODE',
-    'FARMSLOT_NODE_TOKEN',
-    'FARMSLOT_GATEWAY_TOKEN',
-    'FARMSLOT_GATEWAY_PASSWORD',
-  ])
-    delete environment[key];
-  const {
-    workspaceTrustByRunner,
-    reviewConfigurationRootsByRunner,
-    terminalReviewRefusalByRunner,
-    reviewRuntimeRootsByRunner,
-    reviewTemporaryDirectoryVariablesByRunner,
-  } = require('./workspace-trust.cjs');
-  if (terminalReviewRefusalByRunner[input.runner])
-    throw new Error(terminalReviewRefusalByRunner[input.runner]);
-  const runtimeRoots = (
-    reviewRuntimeRootsByRunner[input.runner]?.(environment) ?? input.runtimeRoots
-  ).map((root) => root.replace(/^~(?=\/|$)/, environment.HOME));
-  const guard = await sandbox(
-    policy,
-    runtimeRoots,
-    reviewConfigurationRootsByRunner[input.runner]?.(cwd) ?? [],
-  );
-  environment.TMPDIR = guard.temporaryDirectory;
-  Object.assign(
-    environment,
-    Object.fromEntries(
-      (
-        input.temporaryDirectoryVariables ??
-        reviewTemporaryDirectoryVariablesByRunner?.[input.runner] ??
-        []
-      ).map((name) => [name, guard.temporaryDirectory]),
-    ),
-  );
-  environment.FARMSLOT_SIGNAL_ATTEMPT_ID =
-    input.signalAttemptId ??
-    previousAttempt?.signalAttemptId ??
-    require('node:crypto').randomUUID();
-  // This helper accepts only the gateway's farm review launch, after identity and source-policy checks.
-  workspaceTrustByRunner[input.runner]?.(cwd, environment, undefined, {
-    executable: input.executable,
-    processSandbox: guard.sandbox,
-    inspectionCwd: guard.temporaryDirectory,
+    );
+    environment.FARMSLOT_SIGNAL_ATTEMPT_ID =
+      input.signalAttemptId ??
+      previousAttempt?.signalAttemptId ??
+      require('node:crypto').randomUUID();
+    // This helper accepts only the gateway's farm review launch, after identity and source-policy checks.
+    workspaceTrustByRunner[input.runner]?.(cwd, environment, undefined, {
+      executable: input.executable,
+      processSandbox: guard.sandbox,
+      inspectionCwd: guard.temporaryDirectory,
+    });
+    const commandFile = path.join(task, '.terminal-start.cjs');
+    const record = {
+      runId: input.runId,
+      workspaceId: input.workspaceId,
+      session: input.session,
+      runner: input.runner,
+      model: input.model,
+      startedAt: new Date().toISOString(),
+      signalAttemptId: environment.FARMSLOT_SIGNAL_ATTEMPT_ID,
+      ...(input.action === 'resume'
+        ? { resumeCommandId: input.resumeCommandId, resumeSessionId: input.resumeSessionId }
+        : isColdRelaunch
+          ? { resumeCommandId: input.resumeCommandId }
+          : {}),
+      ...(input.runner === 'codex' ? { codexHandshake: 'watching' } : {}),
+    };
+    const launch = `const cp=require('node:child_process');const env={...process.env};for(const key of ['FARMSLOT_NODE_TOKEN','FARMSLOT_GATEWAY_TOKEN','FARMSLOT_GATEWAY_PASSWORD','CLAUDECODE'])delete env[key];const r=cp.spawnSync(${JSON.stringify(guard.sandbox.executable)},${JSON.stringify([...guard.sandbox.args, '/bin/sh', '-c', input.command])},{cwd:${JSON.stringify(cwd)},env,stdio:'inherit'});process.exit(r.status??1);`;
+    fs.writeFileSync(commandFile, launch, { mode: 0o600 });
+    const envArgs = Object.entries(environment)
+      .filter(([, value]) => typeof value === 'string')
+      .flatMap(([name, value]) => ['-e', name + '=' + value]);
+    fs.writeFileSync(marker, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
+    check(
+      tmux([
+        'new-session',
+        '-d',
+        ...envArgs,
+        '-s',
+        input.session,
+        '-c',
+        cwd,
+        `${quote(process.execPath)} ${quote(commandFile)}`,
+        ';',
+        'set-option',
+        '-t',
+        target,
+        '@farmslot-review-workspace',
+        input.workspaceId,
+      ]),
+    );
+    if (fs.existsSync(cancelled) || (cancelledCommand && fs.existsSync(cancelledCommand))) {
+      check(tmux(['kill-session', '-t', target]));
+      throw new Error('Review terminal launch was cancelled');
+    }
+    if (record.codexHandshake) await codexHandshake(marker, claim, record, [input.cwd, cwd]);
+    process.stdout.write(JSON.stringify(record));
   });
-  const commandFile = path.join(task, '.terminal-start.cjs');
-  const record = {
-    runId: input.runId,
-    workspaceId: input.workspaceId,
-    session: input.session,
-    runner: input.runner,
-    model: input.model,
-    startedAt: new Date().toISOString(),
-    signalAttemptId: environment.FARMSLOT_SIGNAL_ATTEMPT_ID,
-    ...(input.action === 'resume'
-      ? { resumeCommandId: input.resumeCommandId, resumeSessionId: input.resumeSessionId }
-      : {}),
-    ...(input.runner === 'codex' ? { codexHandshake: 'watching' } : {}),
-  };
-  const launch = `const cp=require('node:child_process');const env={...process.env};for(const key of ['FARMSLOT_NODE_TOKEN','FARMSLOT_GATEWAY_TOKEN','FARMSLOT_GATEWAY_PASSWORD','CLAUDECODE'])delete env[key];const r=cp.spawnSync(${JSON.stringify(guard.sandbox.executable)},${JSON.stringify([...guard.sandbox.args, '/bin/sh', '-c', input.command])},{cwd:${JSON.stringify(cwd)},env,stdio:'inherit'});process.exit(r.status??1);`;
-  fs.writeFileSync(commandFile, launch, { mode: 0o600 });
-  const envArgs = Object.entries(environment)
-    .filter(([, value]) => typeof value === 'string')
-    .flatMap(([name, value]) => ['-e', name + '=' + value]);
-  fs.writeFileSync(marker, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
-  check(
-    tmux([
-      'new-session',
-      '-d',
-      ...envArgs,
-      '-s',
-      input.session,
-      '-c',
-      cwd,
-      `${quote(process.execPath)} ${quote(commandFile)}`,
-      ';',
-      'set-option',
-      '-t',
-      target,
-      '@farmslot-review-workspace',
-      input.workspaceId,
-    ]),
-  );
-  if (fs.existsSync(cancelled) || (cancelledCommand && fs.existsSync(cancelledCommand))) {
-    check(tmux(['kill-session', '-t', target]));
-    throw new Error('Review terminal launch was cancelled');
-  }
-  if (record.codexHandshake) await codexHandshake(marker, claim, record, [input.cwd, cwd]);
-  process.stdout.write(JSON.stringify(record));
 }
 main().catch((error) => {
   process.stderr.write(String(error));

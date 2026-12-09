@@ -1,0 +1,1 @@
+- Allow `scripts/review-terminal.cjs` to perform an explicit cold relaunch (`action: "launch"` with a `resumeCommandId`) on a stopped retained review workspace when the prior attempt ended without a saved conversation, archiving prior launch/cancel markers under the new command id while preserving identity verification, cancel fencing, and attempt id.

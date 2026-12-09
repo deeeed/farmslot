@@ -173,3 +173,75 @@ test('a newer cancellation fences its own continuation before old receipts can b
     assert.equal(creations(), 0);
   });
 });
+
+test('explicit cold relaunch archives prior stopped receipts and preserves attempt identity without a saved session', async () => {
+  await fixture(async (invoke, root, creations) => {
+    const relaunched = await invoke({
+      action: 'launch',
+      resumeSessionId: undefined,
+      resumeCommandId: 'cold-relaunch-1',
+      prompt: 'Start a fresh cold review.',
+    });
+    assert.equal(relaunched.code, 0, relaunched.error);
+    const record = JSON.parse(relaunched.output);
+    assert.equal(record.signalAttemptId, 'same-attempt');
+    assert.equal(record.resumeCommandId, 'cold-relaunch-1');
+    assert.equal(record.resumeSessionId, undefined);
+    assert.equal(
+      JSON.parse(
+        readFileSync(path.join(root, '.terminal-launch.before-cold-relaunch-1.json'), 'utf8'),
+      ).signalAttemptId,
+      'same-attempt',
+    );
+    assert.equal(
+      readFileSync(path.join(root, '.terminal-cancelled.before-cold-relaunch-1'), 'utf8'),
+      'same-run',
+    );
+    const repeated = await invoke({
+      action: 'launch',
+      resumeSessionId: undefined,
+      resumeCommandId: 'cold-relaunch-1',
+    });
+    assert.equal(repeated.code, 0, repeated.error);
+    assert.equal(creations(), 1);
+  });
+});
+
+test('cold relaunch refuses foreign cancellation, identity drift, and newer command cancellation', async () => {
+  await fixture(async (invoke, root, creations) => {
+    const marker = path.join(root, '.terminal-launch.json');
+    const original = readFileSync(marker, 'utf8');
+    const drifted = await invoke({
+      action: 'launch',
+      resumeSessionId: undefined,
+      resumeCommandId: 'cold-relaunch-drift',
+      model: 'different-model',
+    });
+    assert.notEqual(drifted.code, 0);
+    assert.match(drifted.error, /identity is unavailable or changed/);
+    assert.equal(readFileSync(marker, 'utf8'), original);
+
+    writeFileSync(path.join(root, '.terminal-cancelled'), 'another-run');
+    const foreign = await invoke({
+      action: 'launch',
+      resumeSessionId: undefined,
+      resumeCommandId: 'cold-relaunch-foreign',
+    });
+    assert.notEqual(foreign.code, 0);
+    assert.match(foreign.error, /belongs to another run/);
+    assert.equal(readFileSync(marker, 'utf8'), original);
+
+    writeFileSync(path.join(root, '.terminal-cancelled'), 'same-run');
+    const stopped = await invoke({ action: 'stop', resumeCommandId: 'cold-relaunch-stopped' });
+    assert.equal(stopped.code, 0, stopped.error);
+    const cancelled = await invoke({
+      action: 'launch',
+      resumeSessionId: undefined,
+      resumeCommandId: 'cold-relaunch-stopped',
+    });
+    assert.notEqual(cancelled.code, 0);
+    assert.match(cancelled.error, /launch was cancelled/);
+    assert.equal(readFileSync(marker, 'utf8'), original);
+    assert.equal(creations(), 0);
+  });
+});
