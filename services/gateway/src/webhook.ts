@@ -86,13 +86,143 @@ function webhookOriginatorOrReject(
 
 // ─── Helpers ───
 
-function readBody(req: IncomingMessage): Promise<Buffer> {
+export const MAX_WEBHOOK_BODY_BYTES = 2 * 1024 * 1024;
+
+class PayloadTooLargeError extends Error {
+  readonly maxBytes: number;
+
+  constructor(maxBytes: number) {
+    super(`Webhook body exceeds maximum allowed size of ${maxBytes} bytes`);
+    this.name = 'PayloadTooLargeError';
+    this.maxBytes = maxBytes;
+  }
+}
+
+export interface WebhookBodyReadable {
+  headers: IncomingMessage['headers'];
+  on(event: 'data', listener: (chunk: Buffer | string) => void): unknown;
+  on(event: 'end' | 'aborted', listener: () => void): unknown;
+  on(event: 'error', listener: (error: Error) => void): unknown;
+  off(event: 'data', listener: (chunk: Buffer | string) => void): unknown;
+  off(event: 'end' | 'aborted', listener: () => void): unknown;
+  off(event: 'error', listener: (error: Error) => void): unknown;
+  pause(): unknown;
+}
+
+export function readBody(
+  req: WebhookBodyReadable,
+  maxBytes: number = MAX_WEBHOOK_BODY_BYTES,
+): Promise<Buffer> {
+  const contentLengthHeader = req.headers['content-length'];
+  if (typeof contentLengthHeader === 'string' && contentLengthHeader.trim() !== '') {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      req.pause();
+      return Promise.reject(new PayloadTooLargeError(maxBytes));
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
+    let totalBytes = 0;
+    let settled = false;
+
+    const cleanup = () => {
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('aborted', onAborted);
+    };
+
+    const onData = (chunk: Buffer | string) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        settled = true;
+        chunks.length = 0;
+        cleanup();
+        req.pause();
+        reject(new PayloadTooLargeError(maxBytes));
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks, totalBytes));
+    };
+
+    const onError = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
+      cleanup();
+      reject(error);
+    };
+
+    const onAborted = () => {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
+      cleanup();
+      reject(new Error('Request aborted before body completed'));
+    };
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
   });
+}
+
+async function readWebhookBody(
+  req: IncomingMessage,
+  res: ServerResponse,
+  maxBytes: number = MAX_WEBHOOK_BODY_BYTES,
+): Promise<Buffer | null> {
+  try {
+    return await readBody(req, maxBytes);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      res.writeHead(413, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          error: 'Payload too large',
+          maxBytes: error.maxBytes,
+        }),
+      );
+      // Drain unread kernel bytes without buffering so TCP close does not RST
+      // before the client reads the 413 body, bounded by a hard destroy backstop.
+      req.resume();
+      const destroyTimer = setTimeout(() => req.destroy(), 250);
+      destroyTimer.unref();
+      req.once('end', () => {
+        clearTimeout(destroyTimer);
+        res.socket?.end();
+      });
+      return null;
+    }
+    throw error;
+  }
+}
+
+async function readWebhookJson(
+  req: IncomingMessage,
+  res: ServerResponse,
+  maxBytes: number = MAX_WEBHOOK_BODY_BYTES,
+): Promise<{ body: Buffer; payload: Record<string, unknown> } | null> {
+  const body = await readWebhookBody(req, res, maxBytes);
+  if (!body) return null;
+  try {
+    return { body, payload: JSON.parse(body.toString()) };
+  } catch {
+    json(res, 400, { error: 'Invalid JSON' });
+    return null;
+  }
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -148,14 +278,9 @@ export async function handleGitHubWebhook(
   res: ServerResponse,
   resolvePrincipal: WebhookPrincipalResolver,
 ): Promise<void> {
-  const body = await readBody(req);
-  let payload: Record<string, unknown>;
-  try {
-    payload = JSON.parse(body.toString());
-  } catch {
-    json(res, 400, { error: 'Invalid JSON' });
-    return;
-  }
+  const parsed = await readWebhookJson(req, res);
+  if (!parsed) return;
+  const { body, payload } = parsed;
 
   // Match project by repo
   const repoObj = payload.repository as { full_name?: string } | undefined;
@@ -271,14 +396,9 @@ export async function handleJiraWebhook(
   res: ServerResponse,
   resolvePrincipal: WebhookPrincipalResolver,
 ): Promise<void> {
-  const body = await readBody(req);
-  let payload: Record<string, unknown>;
-  try {
-    payload = JSON.parse(body.toString());
-  } catch {
-    json(res, 400, { error: 'Invalid JSON' });
-    return;
-  }
+  const parsed = await readWebhookJson(req, res);
+  if (!parsed) return;
+  const { payload } = parsed;
 
   // Extract issue data
   const issue = payload.issue as

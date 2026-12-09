@@ -110,6 +110,21 @@ function chunks(values, size) {
   return result;
 }
 
+const FULL_ESLINT_INPUT_FILES = new Set([
+  'eslint.config.mjs',
+  'apps/command-center/eslint.config.mjs',
+  'scripts/quality/eslint-baseline.json',
+  'scripts/quality/check-eslint-ratchet.mjs',
+  'scripts/quality/eslint-cache.mjs',
+]);
+
+function requiresFullEslintRatchet(staged, deleted) {
+  return (
+    staged.some((file) => FULL_ESLINT_INPUT_FILES.has(file)) ||
+    deleted.some((file) => /\.[cm]?[jt]sx?$/.test(file))
+  );
+}
+
 const stagedFiles = splitNullList(
   capture('git', ['diff', '--name-only', '--cached', '--diff-filter=ACMRD', '-z']),
 );
@@ -150,7 +165,18 @@ try {
   }
 
   run('node', ['scripts/quality/check-no-first-party-legacy.mjs']);
-  run('node', ['scripts/quality/check-eslint-ratchet.mjs', '--strict-stale']);
+  if (requiresFullEslintRatchet(stagedFiles, deletedStagedFiles)) {
+    run('node', ['scripts/quality/check-eslint-ratchet.mjs', '--strict-stale']);
+  } else {
+    for (const batch of chunks(eslintFiles, 200)) {
+      run('node', [
+        'scripts/quality/check-eslint-ratchet.mjs',
+        '--strict-stale',
+        '--files',
+        ...batch,
+      ]);
+    }
+  }
   if (existsSync(join(repoRoot, 'apps/command-center/scripts/check-type-escape-ratchet.mjs'))) {
     run('node', ['apps/command-center/scripts/check-type-escape-ratchet.mjs', '--strict-stale']);
   }

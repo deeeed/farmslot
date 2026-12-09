@@ -619,7 +619,7 @@ async function slotReleaseImpl(
     }
     return markSlotStatusIf(
       params.slotId,
-      (slot: Readonly<Record<string, unknown>>) => {
+      (slot) => {
         // A pending handoff reservation means an incoming run's delivery is in
         // flight on this worker — no teardown (bound or not) may start under it.
         if (typeof slot.handoff_run_id === 'string' && slot.handoff_run_id) {

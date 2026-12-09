@@ -1,0 +1,112 @@
+import type {
+  ReadinessRecord,
+  SlotLifecycle,
+  SlotPhase,
+  SlotRecovery,
+  SlotStatus,
+} from '@farmslot/protocol';
+
+/**
+ * Persisted slot row shape in `.farm-status.json`.
+ *
+ * Rows may be sparse (e.g. a row newly created by `claimSlotStatusIf` before
+ * the next fleet refresh hydrates machine/branch metadata), so every field is
+ * optional. Keep all canonical `.farm-status.json` slot keys declared here so
+ * typoed reads and writes fail at compile time.
+ */
+export interface FarmStatusSlotRow {
+  slot?: string;
+  machine?: string;
+  platform?: string;
+  project?: string;
+  app?: string | null;
+  ssh?: string;
+  dev?: string;
+  devserver?: string;
+  device?: string;
+  cdp?: string;
+  fixtures?: string;
+  branch?: string | null;
+  head_sha?: string | null;
+  session?: string;
+  repo?: string;
+  linked_worktree?: boolean;
+  readiness?: ReadinessRecord | null;
+  agent?: string | null;
+  enabled?: boolean;
+  mode?: string | null;
+  dispatchable?: boolean;
+  repo_blocker?: string | null;
+  repo_observed_at?: string | null;
+  config_error?: string | null;
+  last_error_at?: string | null;
+  last_error_msg?: string | null;
+  lifecycle?: SlotLifecycle | (string & {}) | null;
+  phase?: SlotPhase | (string & {});
+  status?: string | null;
+  warm?: boolean;
+  metro?: string;
+  task_id?: string | null;
+  task_file?: string | null;
+  active_task_file?: string | null;
+  current_run_id?: string | null;
+  held_reason?: string | null;
+  retained?: { items: number; bytes: number } | null;
+  current_flow_type?: string | null;
+  current_ticket_or_pr?: string | null;
+  current_mode?: string | null;
+  current_family_id?: string | null;
+  current_lane?: string | null;
+  current_variant?: string | null;
+  agent_contexts?: SlotStatus['agentContexts'] | null;
+  dispatched_at?: string | null;
+  completed_at?: string | null;
+  runner?: string | null;
+  model?: string | null;
+  resources?: Record<string, Record<string, string | number | boolean>> | null;
+  workspace?: SlotStatus['workspace'] | null;
+  idle_devserver_epoch?: number | null;
+  idle_devservers?: unknown;
+  idle_prepare_scope?: { scope: string; epoch?: number; since: number } | null;
+  parked_work?: {
+    namespace: string;
+    repoKey: string;
+    count: number;
+    latestRef: string | null;
+    latestAt: string | null;
+  } | null;
+  workspace_error?: string | null;
+  slot_epoch?: number;
+  cleanup_run_id?: string | null;
+  cleanup_release_token?: string | null;
+  cleanup_stop_unconfirmed?: boolean | null;
+  releasing_since?: string | null;
+  release_gateway_instance?: string | null;
+  handoff_run_id?: string | null;
+  manual_reservation?: unknown;
+  workspace_recovery?: SlotRecovery | { id: string } | null;
+}
+
+export type FarmStatusSlotUpdate = Partial<FarmStatusSlotRow>;
+
+export interface FarmStatusFile {
+  checked_at?: string;
+  slots?: FarmStatusSlotRow[];
+  pool_errors?: unknown[];
+  [key: string]: unknown;
+}
+
+export function slotRowField(
+  row: Readonly<FarmStatusSlotRow> | null | undefined,
+  field: string,
+): unknown {
+  if (!row || !Object.hasOwn(row, field)) return undefined;
+  return (row as Record<string, unknown>)[field];
+}
+
+export function snapshotSlotFields(
+  row: Readonly<FarmStatusSlotRow>,
+  fields: FarmStatusSlotUpdate,
+): Record<string, unknown> {
+  return Object.fromEntries(Object.keys(fields).map((k) => [k, slotRowField(row, k) ?? null]));
+}

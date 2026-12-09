@@ -67,6 +67,7 @@ export const STEPS = [
       'scripts/quality/check-cross-app-clones.test.mjs',
       'scripts/quality/check-bundle-budget.test.mjs',
       'scripts/quality/count-loc-record.test.mjs',
+      'scripts/quality/run-typecheck.test.mjs',
     ],
   ],
   ['review-loop validation contract', ['yarn', 'quality:review-loop']],

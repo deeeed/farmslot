@@ -2,11 +2,67 @@
   "version": 2,
   "baseline": [
     {
+      "key": "apps/command-center-desktop/src/quit-controller.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/scripts/agentic/run-recipe.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/scripts/install-git-hooks.mjs:no-useless-assignment",
+      "count": 3
+    },
+    {
+      "key": "apps/command-center/scripts/owned-gateway-outage.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/scripts/prove-offline-runs.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/scripts/prove-saved-login-restart.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/scripts/prove-stable-layout.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/scripts/prove-upstream-collectors.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/chat/native-display-mode.test.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/diff-viewer/code-viewer.ts:@typescript-eslint/ban-ts-comment",
+      "count": 5
+    },
+    {
+      "key": "apps/command-center/ui/src/components/dispatch/dispatch-wizard-draft.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/evals/eval-suite-helpers.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/intelligence-audit/assessment-resources.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
       "key": "apps/command-center/ui/src/components/resources/resource-toolbar.ts:@typescript-eslint/no-unused-vars",
       "count": 1
     },
     {
       "key": "apps/command-center/ui/src/components/shared/status-badge.ts:@typescript-eslint/no-unused-vars",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/work-graph/quick-drop-parser.ts:no-useless-assignment",
       "count": 1
     },
     {
@@ -22,7 +78,479 @@
       "count": 2
     },
     {
+      "key": "apps/command-center/ui/src/gateway-client.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/person-session-storage.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/utils/clipboard.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/scripts/agentic/backlog-review-proof.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/scripts/agentic/backlog-review-proof.mjs:preserve-caught-error",
+      "count": 4
+    },
+    {
+      "key": "apps/companion/scripts/agentic/prove-native-fleet.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/scripts/agentic/prove-native-store.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/scripts/agentic/prove-offline-runs.mjs:no-useless-assignment",
+      "count": 2
+    },
+    {
+      "key": "apps/companion/scripts/agentic/prove-resource-authority.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/scripts/agentic/view-sharing-identity-proof.mjs:no-useless-assignment",
+      "count": 2
+    },
+    {
+      "key": "apps/companion/scripts/agentic/view-sharing-identity-proof.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/scripts/agentic/view-sharing-selection-proof.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/features/native-connection/use-native-connection-controller.test.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/features/native-conversation/use-native-conversation-actions.ts:preserve-caught-error",
+      "count": 3
+    },
+    {
+      "key": "apps/companion/src/features/settings/confirm-delete-gateway-profile.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/features/settings/use-gateway-pairing-controller.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/features/visual-review/visual-review-controller.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/lib/gateway-pairing.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/lib/gateway-sign-in.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "apps/companion/src/lib/native-attachments.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/lib/native-display-mode.test.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/lib/pr-automation-resources.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/lib/share-intake.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/store/connection.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/store/connection.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-rn/bridge-runtime/bridge-core.cjs:preserve-caught-error",
+      "count": 4
+    },
+    {
+      "key": "packages/adapter-rn/bridge-runtime/lib/target-discovery.cjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-rn/metro/metro-log-generation.cjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-rn/metro/metro-log-generation.cjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-rn/src/agent-device-ui-transport.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-rn/src/agent-device-ui-transport.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-rn/src/simctl-video-recorder.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-web/src/browser-cdp.cjs:no-useless-assignment",
+      "count": 2
+    },
+    {
+      "key": "packages/adapter-web/src/browser-cdp.cjs:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/adapter-web/src/browser-resolver.cjs:no-useless-assignment",
+      "count": 6
+    },
+    {
+      "key": "packages/adapter-web/src/dapp/wallet-requests.cjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-web/src/launch-browser.cjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-web/src/launch-browser.cjs:preserve-caught-error",
+      "count": 6
+    },
+    {
+      "key": "packages/adapter-web/src/web-dapp/index.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-web/src/web-dapp/launch.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-web/src/web-dapp/lib/processes.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-web/src/web-dapp/lib/runtime.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/agent-runtime/bin/farmslot-agent.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/agent-runtime/scripts/mark-checklist-step.cjs:no-useless-assignment",
+      "count": 2
+    },
+    {
+      "key": "packages/agent-runtime/src/native/acp.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/agent-runtime/src/native/codex-args.test.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/agent-runtime/src/native/manager/queued-controls.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/agent-runtime/src/native/pi.ts:no-useless-assignment",
+      "count": 2
+    },
+    {
+      "key": "packages/agent-runtime/src/native/process-tree.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/capabilities/src/screen-h264.ts:no-useless-assignment",
+      "count": 2
+    },
+    {
+      "key": "packages/cli/src/commands/chat.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/cli/src/commands/paths-migrate.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/cli/src/commands/recipe-recording-resource.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/cli/src/commands/run.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/cli/src/commands/scripted-runner.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/cli/src/gateway-auth.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/cli/src/onboarding/env-file.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/cli/src/onboarding/workspace.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/cli/src/slot-context.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/credential-store/src/credential-retirement.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/handoff/src/closeout/index.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/handoff/src/debrief/index.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/handoff/src/learning-package/assemble.ts:preserve-caught-error",
+      "count": 3
+    },
+    {
+      "key": "packages/handoff/src/learning-package/write.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/handoff/src/learning-package/write.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/pi-extension/test/mark.test.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/protocol/src/node/github-account-routing.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/protocol/src/visual-card-document.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/protocol/test/native-conversation.test.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/protocol/test/native-session-analytics.test.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/commands/call.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/commands/checklist.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/execution-provenance.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/live-adapter-contract.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/task-view.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-runner/bin/recipe-artifact-owner.cjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-runner/cdp-broker/cdp-broker.cjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-runner/src/adapters/app-lifecycle.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-runner/src/cli/support.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/recipe-runner/src/core/assertions.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-runner/src/core/json.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-runner/src/core/runner.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/recipe-runner/src/recording/capture-helper.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/recipe-runner/src/runtime/cdp.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/skills/bin/farmslot-skills.mjs:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/skills/scripts/prepare-cooking-run.cjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/slot-config/src/config/project-loader.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/slot-config/src/config/static-review.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/slot-config/src/config/validate-execution-templates.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/slot-config/src/cursor-session-usage.mjs:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/slot-config/src/grok-session-usage.mjs:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "packages/slot-config/src/hooks.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/slot-config/src/repo-root.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/slot-config/src/session-usage.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "packages/slot-config/src/sources/git.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "packages/slot-config/src/sources/materialization.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "scripts/build-dist-atomic.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "scripts/install-runner-observability.mjs:no-useless-assignment",
+      "count": 4
+    },
+    {
       "key": "scripts/lib/gw.mjs:no-unused-vars",
+      "count": 1
+    },
+    {
+      "key": "scripts/migrate-review-configuration.mjs:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "scripts/quality/check-conventional-commits.mjs:no-useless-assignment",
+      "count": 2
+    },
+    {
+      "key": "scripts/quality/check-retired-scripts.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "scripts/quality/fetch-sonar-issues.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "scripts/quality/run-tsx-tests.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/gateway/device-retarget-smoke-driver.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/lib/install.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/runners/cursor.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/runners/grok.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/runners/pi.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/scenarios/native-astra-default-ui.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/scenarios/native-copilot-workspace.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/scenarios/native-session-ensure.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/scenarios/native-worker-lifecycle.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/scenarios/resource-posture-smoke.mjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/scenarios/session-reopen-smoke.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "scripts/runner-validation/scenarios/warm-replacement-smoke.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "scripts/runners/pi-farmslot-hook-writer.mjs:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "scripts/yarn-hardlink-store.cjs:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/scripts/prove-completion-send-back.mjs:no-useless-assignment",
       "count": 1
     },
     {
@@ -34,11 +562,27 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/backlog/dispatch-queue.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/backlog/pr-execution.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
     {
+      "key": "services/gateway/src/backlog/store.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/chat/self-inspection-tools.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/ci-monitor/inline-fix.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/copilot-runtime/handover.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -48,6 +592,14 @@
     {
       "key": "services/gateway/src/copilot-runtime/live-fix-policy.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
+    },
+    {
+      "key": "services/gateway/src/copilot-runtime/memory.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/core/gateway-tls.ts:preserve-caught-error",
+      "count": 2
     },
     {
       "key": "services/gateway/src/core/index.ts:@typescript-eslint/no-restricted-imports",
@@ -66,11 +618,27 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/core/slot-io.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/core/state.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/core/tmux-launch-script.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
     {
       "key": "services/gateway/src/core/tmux.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/core/tmux.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/dispatch/branch-checkout.ts:no-useless-assignment",
       "count": 1
     },
     {
@@ -83,6 +651,10 @@
     },
     {
       "key": "services/gateway/src/fleet/node-health.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/fleet/node-link.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -106,7 +678,43 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/index.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/index.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/integrations/github-graphql.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/integrations/github-operations.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/intelligence/improvement-engine.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/intelligence/improvement-engine.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/intelligence/learnings-router.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/intelligence/learnings-router.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/live-recipe/context.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/llm/auth-store.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -114,7 +722,27 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/llm/index.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/machine-parking/service.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/acceptance-evidence.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/assessment-suggestion.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/chat.test.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/decision-advice.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -122,7 +750,31 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/methods/diagnostics.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/dispatch/execute.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/dispatch/execute.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
+      "key": "services/gateway/src/methods/dispatch/launch-clear.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
       "key": "services/gateway/src/methods/dispatch/worktree-baseline.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/eval-task-guard.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/eval/source-resolution.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -142,6 +794,14 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/methods/gateway-update.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/git.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
       "key": "services/gateway/src/methods/pr.ts:@typescript-eslint/no-restricted-imports",
       "count": 2
     },
@@ -154,7 +814,19 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/methods/recipe.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/methods/run/lifecycle-control.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/run/replay-step/preflight.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/run/replay-step/slot-claim.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -182,7 +854,23 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/methods/slot/git-identity.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/methods/slot/prepare-command.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/slot/prepare-command.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/slot/prepare.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/slot/release.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -211,6 +899,18 @@
     },
     {
       "key": "services/gateway/src/node-support/ensure.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/node-support/ensure.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/node-support/files.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/node-support/paths.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -246,7 +946,15 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/review-workspaces/pipeline.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/review-workspaces/support.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/review-workspaces/support.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -262,7 +970,19 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/review/feedback.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/review/native-review-agent.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/review/native-review-agent.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/review/native-review-completion.ts:no-useless-assignment",
       "count": 1
     },
     {
@@ -278,8 +998,16 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/review/snapshots.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/review/templates.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
+    },
+    {
+      "key": "services/gateway/src/review/templates.ts:preserve-caught-error",
+      "count": 2
     },
     {
       "key": "services/gateway/src/review/worker-lifecycle.ts:@typescript-eslint/no-restricted-imports",
@@ -287,6 +1015,14 @@
     },
     {
       "key": "services/gateway/src/run-completion/artifact-mirror.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-completion/artifact-mirror.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-completion/artifact-mirror.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -298,11 +1034,19 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/run-completion/completion-send-back.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/run-completion/multi-attempt-browser.live-support.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
     {
       "key": "services/gateway/src/run-completion/orchestrator.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-completion/orchestrator.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -312,6 +1056,10 @@
     {
       "key": "services/gateway/src/run-completion/pr-template.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-completion/publication-artifacts.ts:no-useless-assignment",
+      "count": 2
     },
     {
       "key": "services/gateway/src/run-completion/publication-push.ts:@typescript-eslint/no-restricted-imports",
@@ -326,6 +1074,14 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/run-completion/result-decision.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-completion/task-action-inputs.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/run-engine/branch-freshness.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
@@ -335,6 +1091,10 @@
     },
     {
       "key": "services/gateway/src/run-engine/budget-usage-sample.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-engine/budget-usage-sample.ts:no-useless-assignment",
       "count": 1
     },
     {
@@ -354,11 +1114,31 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/run-engine/find-slot-step.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-engine/gate-prerequisites.ts:no-useless-assignment",
+      "count": 2
+    },
+    {
       "key": "services/gateway/src/run-engine/orchestrator.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
     {
+      "key": "services/gateway/src/run-engine/orchestrator.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-engine/post-dispatch-steps.ts:preserve-caught-error",
+      "count": 2
+    },
+    {
       "key": "services/gateway/src/run-engine/push-verification.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-engine/push-verification.ts:no-useless-assignment",
       "count": 1
     },
     {
@@ -378,7 +1158,15 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/run-engine/run-monitor/loop-context.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/run-engine/run-recovery-fixture.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-engine/ticket-data.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -386,8 +1174,24 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/run-engine/worker-preflight.test.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/run-lifecycle/idle-devserver-service.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-lifecycle/idle-devserver-service.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-lifecycle/slot-teardown.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-lifecycle/transition-router.ts:preserve-caught-error",
+      "count": 2
     },
     {
       "key": "services/gateway/src/runners/account-inventory.ts:@typescript-eslint/no-restricted-imports",
@@ -466,7 +1270,15 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/runners/observability-agreement-log.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/runners/observability-clock.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/runners/operator-instruction-intent.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -479,6 +1291,10 @@
     },
     {
       "key": "services/gateway/src/runners/provider-account-host.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/runners/provider-account-host.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -526,6 +1342,18 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/runners/status-provider.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/runs/storage-archive.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/runtime-capabilities/store.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/runtime/native-proof-fixture.live-support.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
@@ -539,6 +1367,10 @@
     },
     {
       "key": "services/gateway/src/runtime/screen-session.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/runtime/screen-session.ts:no-useless-assignment",
       "count": 1
     },
     {
@@ -558,11 +1390,27 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/runtime/worker-terminal-stream.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/runtime/workspace-terminal.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
     {
+      "key": "services/gateway/src/sources/runtime.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/tasks/acceptance-status.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/tasks/acceptance-status.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/tasks/acceptance-status.ts:preserve-caught-error",
       "count": 1
     },
     {
@@ -582,11 +1430,43 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/tasks/watcher.ts:no-useless-assignment",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/tasks/worker-terminal-contract.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
     {
+      "key": "services/gateway/src/tasks/worker-terminal-contract.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/tasks/writer.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/work-graph/attach-run.ts:@typescript-eslint/no-restricted-imports",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/test/companion-person-sessions.live.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/node/src/commands/provider-cli-health.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/node/src/commands/screen.ts:no-useless-assignment",
+      "count": 2
+    },
+    {
+      "key": "services/node/src/commands/screen.ts:preserve-caught-error",
+      "count": 1
+    },
+    {
+      "key": "services/node/src/commands/terminal-input.ts:preserve-caught-error",
       "count": 1
     }
   ]

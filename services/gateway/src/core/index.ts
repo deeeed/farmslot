@@ -86,6 +86,12 @@ export {
   slotWriteFileBuffer,
   slotWriteFiles,
 } from './slot-io.js';
+export type {
+  FarmStatusFile,
+  FarmStatusSlotRow,
+  FarmStatusSlotUpdate,
+  RunCleanupIntent,
+} from './state.js';
 export {
   claimSlotStatusIf,
   currentReleaseGatewayInstance,
@@ -102,7 +108,6 @@ export {
   resetSlotIf,
   rewriteStatusFile,
   RUN_CLEANUP_TOKEN_PREFIX,
-  type RunCleanupIntent,
   runCleanupToken,
   runCleanupTokenIntent,
   SLOT_CLEANUP_STOP_UNCONFIRMED,
@@ -111,6 +116,8 @@ export {
   SLOT_RELEASING_SINCE,
   slotOwnershipReleaseFields,
   slotReleasingFenceFields,
+  slotRowField,
+  snapshotSlotFields,
   transitionSlotStatus,
   updateSlotStatus,
   updateSlotStatusIf,

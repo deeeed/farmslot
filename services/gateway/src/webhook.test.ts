@@ -2,8 +2,8 @@ process.env.NODE_TEST_CONTEXT = '1';
 
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { once } from 'node:events';
-import { createServer } from 'node:http';
+import { EventEmitter, once } from 'node:events';
+import { createServer, request as httpRequest } from 'node:http';
 import test, { mock } from 'node:test';
 
 import type { Principal, ProjectConfig } from '@farmslot/protocol';
@@ -20,8 +20,13 @@ mock.module('./fleet/state.js', {
   },
 });
 
-const { handleGitHubWebhook, handleJiraWebhook, setGitHubRuleEventRouter } =
-  await import('./webhook.js');
+const {
+  handleGitHubWebhook,
+  handleJiraWebhook,
+  MAX_WEBHOOK_BODY_BYTES,
+  readBody,
+  setGitHubRuleEventRouter,
+} = await import('./webhook.js');
 
 const ADMIN_SERVICE_PRINCIPAL: Principal = {
   id: 'svc-webhook-admin',
@@ -70,9 +75,10 @@ async function startWebhookServer(t: test.TestContext): Promise<string> {
   await once(server, 'listening');
   t.after(
     () =>
-      new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      ),
+      new Promise<void>((resolve, reject) => {
+        server.closeAllConnections();
+        server.close((error) => (error ? reject(error) : resolve()));
+      }),
   );
   const address = server.address();
   assert(address && typeof address === 'object');
@@ -398,4 +404,201 @@ test('GitHub fork PR on a rule-owned repo still routes to PR rules instead of le
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { routed: 'rules', repository: 'owner/repo' });
   assert.equal(routedPrNumber, 301);
+});
+
+test('readBody enforces byte cap for under-limit, exact-limit, and oversized streams', async () => {
+  const makeStream = (headers: Record<string, string> = {}) => {
+    const emitter = new EventEmitter();
+    let paused = false;
+    const req = Object.assign(emitter, {
+      headers,
+      pause() {
+        paused = true;
+        return req;
+      },
+      isPaused: () => paused,
+    });
+    return req;
+  };
+
+  // Under limit succeeds.
+  const underReq = makeStream();
+  const underPromise = readBody(underReq, 16);
+  underReq.emit('data', Buffer.from('hello '));
+  underReq.emit('data', Buffer.from('world'));
+  underReq.emit('end');
+  assert.equal((await underPromise).toString('utf8'), 'hello world');
+
+  // Exact limit succeeds.
+  const exactReq = makeStream();
+  const exactPromise = readBody(exactReq, 10);
+  exactReq.emit('data', Buffer.alloc(6, 0x61));
+  exactReq.emit('data', Buffer.alloc(4, 0x62));
+  exactReq.emit('end');
+  assert.equal((await exactPromise).length, 10);
+
+  // Oversized chunk fails fast, pauses stream, and detaches listeners.
+  const overReq = makeStream();
+  const overPromise = readBody(overReq, 10);
+  overReq.emit('data', Buffer.alloc(6, 0x61));
+  overReq.emit('data', Buffer.alloc(5, 0x62));
+  await assert.rejects(overPromise, { name: 'PayloadTooLargeError' });
+  assert.equal(overReq.isPaused(), true);
+  assert.equal(overReq.listenerCount('data'), 0);
+
+  // Oversized Content-Length rejects immediately before reading data.
+  const headerOverReq = makeStream({ 'content-length': '11' });
+  await assert.rejects(readBody(headerOverReq, 10), { name: 'PayloadTooLargeError' });
+  assert.equal(headerOverReq.isPaused(), true);
+});
+
+function buildPaddedJsonPayload(prefix: string, targetBytes: number): string {
+  const suffix = '"}';
+  const padLength = targetBytes - Buffer.byteLength(prefix) - Buffer.byteLength(suffix);
+  assert(padLength >= 0, 'targetBytes must accommodate JSON envelope');
+  const payload = `${prefix}${'x'.repeat(padLength)}${suffix}`;
+  assert.equal(Buffer.byteLength(payload), targetBytes);
+  return payload;
+}
+
+function sendPostRequest(
+  url: string,
+  chunks: Buffer[],
+  options: { contentLength?: number; timeoutMs?: number } = {},
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let lastReqError: Error | undefined;
+    const finishResolve = (value: { status: number; body: string }) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const finishReject = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+    const headers: Record<string, string | number> = {
+      'content-type': 'application/json',
+    };
+    if (options.contentLength !== undefined) {
+      headers['content-length'] = options.contentLength;
+    } else {
+      headers['transfer-encoding'] = 'chunked';
+    }
+    const req = httpRequest(url, { method: 'POST', headers }, (res) => {
+      const resChunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => resChunks.push(chunk));
+      res.on('aborted', () => {
+        finishReject(lastReqError ?? new Error('Response aborted before completion'));
+      });
+      res.on('end', () => {
+        finishResolve({
+          status: res.statusCode ?? 0,
+          body: Buffer.concat(resChunks).toString('utf8'),
+        });
+      });
+    });
+    req.setTimeout(options.timeoutMs ?? 5_000, () => {
+      req.destroy(new Error('Webhook request timed out waiting for response'));
+    });
+    req.on('error', (err) => {
+      lastReqError = err;
+      const code = (err as NodeJS.ErrnoException).code;
+      // Allow an in-flight upload write error while waiting for an already-sent 413 response;
+      // if the socket closes without completing the response, the close handler rejects immediately.
+      if (code === 'EPIPE' || code === 'ECONNRESET') return;
+      finishReject(err);
+    });
+    req.on('close', () => {
+      if (!settled) {
+        finishReject(
+          lastReqError ?? new Error('Connection closed before complete HTTP response arrived'),
+        );
+      }
+    });
+    for (const chunk of chunks) {
+      if (req.destroyed) break;
+      req.write(chunk);
+    }
+    if (!req.destroyed) req.end();
+  });
+}
+
+test('GitHub and Jira webhooks accept exact 2 MiB bodies and reject >2 MiB bodies with 413 before auth', async (t) => {
+  t.after(() => setGitHubRuleEventRouter(undefined));
+  let routed = 0;
+  setGitHubRuleEventRouter(async () => {
+    routed += 1;
+    return 'rules';
+  });
+  mockProjects = [
+    makeProject({
+      webhooks: {
+        github_secret: 'gh-cap-secret',
+        github_principal_id: ADMIN_SERVICE_PRINCIPAL.id,
+        jira_secret: 'jira-cap-secret',
+        jira_principal_id: ADMIN_SERVICE_PRINCIPAL.id,
+      },
+    }),
+  ];
+  const baseUrl = await startWebhookServer(t);
+
+  // Exact 2 MiB JSON body passes the body cap and proceeds to signature verification (401).
+  const exactPayload = buildPaddedJsonPayload(
+    '{"repository":{"full_name":"owner/repo"},"pad":"',
+    MAX_WEBHOOK_BODY_BYTES,
+  );
+  const exactRes = await fetch(`${baseUrl}/webhook/github`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: exactPayload,
+  });
+  assert.equal(exactRes.status, 401);
+  assert.deepEqual(await exactRes.json(), { error: 'Invalid signature' });
+
+  // 2 MiB + 1 byte with Content-Length is rejected with 413 before signature check.
+  const overBuf = Buffer.from(
+    buildPaddedJsonPayload(
+      '{"repository":{"full_name":"owner/repo"},"pad":"',
+      MAX_WEBHOOK_BODY_BYTES + 1,
+    ),
+    'utf8',
+  );
+  const ghOverRes = await sendPostRequest(`${baseUrl}/webhook/github`, [overBuf], {
+    contentLength: overBuf.length,
+  });
+  assert.equal(ghOverRes.status, 413);
+  assert.deepEqual(JSON.parse(ghOverRes.body), {
+    error: 'Payload too large',
+    maxBytes: MAX_WEBHOOK_BODY_BYTES,
+  });
+
+  // Jira webhook also rejects oversized payloads with 413 before auth.
+  const jiraOverRes = await sendPostRequest(`${baseUrl}/webhook/jira`, [overBuf], {
+    contentLength: overBuf.length,
+  });
+  assert.equal(jiraOverRes.status, 413);
+  assert.deepEqual(JSON.parse(jiraOverRes.body), {
+    error: 'Payload too large',
+    maxBytes: MAX_WEBHOOK_BODY_BYTES,
+  });
+
+  // Chunked streaming payload without Content-Length exceeding 2 MiB returns 413.
+  const halfMiB = Buffer.alloc(512 * 1024, 0x61);
+  const chunkedRes = await sendPostRequest(`${baseUrl}/webhook/github`, [
+    halfMiB,
+    halfMiB,
+    halfMiB,
+    halfMiB,
+    Buffer.from('overflow'),
+  ]);
+  assert.equal(chunkedRes.status, 413);
+  assert.deepEqual(JSON.parse(chunkedRes.body), {
+    error: 'Payload too large',
+    maxBytes: MAX_WEBHOOK_BODY_BYTES,
+  });
+
+  assert.equal(routed, 0);
 });

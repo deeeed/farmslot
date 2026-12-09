@@ -1,6 +1,7 @@
 import { isTerminalRunStatus, type Run, type SlotResource } from '@farmslot/protocol';
 
 import { sameSlotField } from '../core/same-slot-field.js';
+import type { FarmStatusSlotRow, FarmStatusSlotUpdate } from '../core/state.js';
 
 import type { ProcessCensusRow } from './process-census.js';
 
@@ -10,7 +11,7 @@ export const DEVSERVER_IDLE_LIMIT_MS = 15 * 60_000;
  * keep-warm release on mini-mmt-3 left its dev server and prepare scope up for two days.
  */
 export const WARM_DEVSERVER_IDLE_LIMIT_MS = 2 * 60 * 60_000;
-export type SlotRow = Readonly<Record<string, unknown>>;
+export type SlotRow = Readonly<FarmStatusSlotRow>;
 
 export type IdleDevServerPointer = Pick<ProcessCensusRow, 'identity' | 'group'> & { pid: number };
 
@@ -32,7 +33,7 @@ export interface IdleDevServerDeps {
   write(
     slotId: string,
     expected: SlotRow,
-    fields: Record<string, unknown>,
+    fields: FarmStatusSlotUpdate,
     admit?: () => boolean,
   ): Promise<boolean>;
   stop(

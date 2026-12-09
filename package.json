@@ -20,7 +20,7 @@
     "format:check": "yarn --cwd apps/command-center format:check",
     "lint": "node scripts/quality/check-eslint-ratchet.mjs --strict-stale",
     "lint:fix": "node scripts/quality/check-eslint-ratchet.mjs --fix --strict-stale",
-    "typecheck": "yarn typecheck:command-center && yarn typecheck:companion",
+    "typecheck": "node scripts/quality/run-typecheck.mjs",
     "test:protocol": "yarn --cwd apps/command-center test:protocol",
     "test:recipe-runner": "yarn --cwd apps/command-center test:recipe-runner && yarn test:gateway-root",
     "test:gateway-root": "yarn --cwd apps/command-center test:gateway-root",

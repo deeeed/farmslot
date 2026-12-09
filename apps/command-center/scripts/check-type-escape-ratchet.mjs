@@ -11,7 +11,8 @@ const defaultRepoRoot = path.resolve(commandCenterRoot, '../..');
 const defaultBaselinePath = path.join(commandCenterRoot, 'scripts/type-escape-baseline.json');
 
 const ignoredSegments = new Set(['node_modules', 'dist', 'coverage', 'generated']);
-const ignoredSuffixes = [
+const declarationSuffixes = ['.d.ts', '.d.mts', '.d.cts'];
+const testSuffixes = [
   '.test.ts',
   '.test.tsx',
   '.test.mts',
@@ -20,9 +21,6 @@ const ignoredSuffixes = [
   '.spec.tsx',
   '.spec.mts',
   '.spec.cts',
-  '.d.ts',
-  '.d.mts',
-  '.d.cts',
 ];
 export const ignoredRelativePrefixes = ['apps/command-center/ui/src/dev/'];
 
@@ -36,6 +34,52 @@ const escapePatterns = [
   { kind: 'generic-any', pattern: /[<,]\s*any\s*(?=[>,])/g },
   { kind: 'generic-bound-any', pattern: /\b(?:extends|=)\s*any\b/g },
 ];
+
+// Test suites still allow narrow helper types, but chained `as unknown as` (and parenthesized
+// `(x as unknown) as T`) casts launder incompatible shapes past the compiler.
+const testEscapePatterns = [{ kind: 'as-unknown-as', pattern: /\bas\s+unknown(?:\s*\))*\s+as\b/g }];
+
+/** Strip line/block comments outside quoted strings so comments mentioning `as unknown as` do not trigger. */
+export function stripCommentsPreservingStrings(source) {
+  let out = '';
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < source.length) {
+        const c = source[i];
+        out += c;
+        if (c === '\\' && i + 1 < source.length) {
+          out += source[i + 1];
+          i += 2;
+          continue;
+        }
+        i += 1;
+        if (c === quote) break;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < source.length && source[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) i += 1;
+      i += 2;
+      out += ' ';
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
 
 function compareStrings(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -61,8 +105,32 @@ export function discoverProductionRoots(repoRoot = defaultRepoRoot) {
   return [...roots].sort(compareStrings);
 }
 
+export function discoverTestRoots(repoRoot = defaultRepoRoot) {
+  const roots = new Set();
+  for (const group of ['packages', 'services', 'apps']) {
+    const groupDir = path.join(repoRoot, group);
+    if (!existsSync(groupDir)) continue;
+    for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const testRel = `${group}/${entry.name}/test`;
+      if (existsSync(path.join(repoRoot, testRel))) {
+        roots.add(testRel);
+      }
+    }
+  }
+  return [...roots].sort(compareStrings);
+}
+
 export function isIgnoredFile(rel) {
   return ignoredRelativePrefixes.some((prefix) => rel.startsWith(prefix));
+}
+
+export function isTestSource(entryName) {
+  return testSuffixes.some((suffix) => entryName.endsWith(suffix));
+}
+
+function isDeclarationSource(entryName) {
+  return declarationSuffixes.some((suffix) => entryName.endsWith(suffix));
 }
 
 function isTypeScriptSource(entryName) {
@@ -74,7 +142,7 @@ function isTypeScriptSource(entryName) {
   );
 }
 
-export function walkProductionFiles(dir, repoRoot = defaultRepoRoot) {
+function walkTypeScriptFiles(dir, repoRoot, { includeProduction, includeTests }) {
   if (!existsSync(dir)) return [];
   const out = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -82,24 +150,41 @@ export function walkProductionFiles(dir, repoRoot = defaultRepoRoot) {
     const rel = path.relative(repoRoot, full).split(path.sep).join('/');
     if (entry.isDirectory()) {
       if (ignoredSegments.has(entry.name) || isIgnoredFile(`${rel}/`)) continue;
-      out.push(...walkProductionFiles(full, repoRoot));
+      out.push(...walkTypeScriptFiles(full, repoRoot, { includeProduction, includeTests }));
       continue;
     }
     if (!entry.isFile() || !isTypeScriptSource(entry.name)) continue;
-    if (isIgnoredFile(rel)) continue;
-    if (ignoredSuffixes.some((suffix) => entry.name.endsWith(suffix))) continue;
-    out.push(rel);
+    if (isIgnoredFile(rel) || isDeclarationSource(entry.name)) continue;
+    const isTest = isTestSource(entry.name);
+    if (isTest ? includeTests : includeProduction) {
+      out.push(rel);
+    }
   }
   return out;
 }
 
+export function walkProductionFiles(dir, repoRoot = defaultRepoRoot) {
+  return walkTypeScriptFiles(dir, repoRoot, { includeProduction: true, includeTests: false });
+}
+
+export function walkTestFiles(dir, repoRoot = defaultRepoRoot) {
+  return walkTypeScriptFiles(dir, repoRoot, { includeProduction: false, includeTests: true });
+}
+
 export function scanFile(file, repoRoot = defaultRepoRoot) {
-  const source = readFileSync(path.join(repoRoot, file), 'utf8');
+  const rawSource = readFileSync(path.join(repoRoot, file), 'utf8');
+  const isTest = isTestSource(file);
+  const source = isTest ? stripCommentsPreservingStrings(rawSource) : rawSource;
+  const patterns = isTest ? testEscapePatterns : escapePatterns;
   const findings = [];
-  for (const { kind, pattern } of escapePatterns) {
+  for (const { kind, pattern } of patterns) {
     pattern.lastIndex = 0;
     for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
-      findings.push({ file, kind, text: match[0].replace(/\s+/g, ' ') });
+      findings.push({
+        file,
+        kind,
+        text: kind === 'as-unknown-as' ? 'as unknown as' : match[0].replace(/\s+/g, ' '),
+      });
     }
   }
   return findings;
@@ -129,9 +214,17 @@ export function runCli(argv = process.argv.slice(2)) {
   const repoRoot = path.resolve(stringArg(argv, 'root') ?? defaultRepoRoot);
   const baselinePath = path.resolve(repoRoot, stringArg(argv, 'baseline') ?? defaultBaselinePath);
   const productionRoots = discoverProductionRoots(repoRoot);
-  const findings = productionRoots
-    .flatMap((root) => walkProductionFiles(path.join(repoRoot, root), repoRoot))
-    .flatMap((file) => scanFile(file, repoRoot));
+  const testRoots = discoverTestRoots(repoRoot);
+  const files = new Set([
+    ...productionRoots.flatMap((root) =>
+      walkTypeScriptFiles(path.join(repoRoot, root), repoRoot, {
+        includeProduction: true,
+        includeTests: true,
+      }),
+    ),
+    ...testRoots.flatMap((root) => walkTestFiles(path.join(repoRoot, root), repoRoot)),
+  ]);
+  const findings = [...files].sort(compareStrings).flatMap((file) => scanFile(file, repoRoot));
 
   if (argv.includes('--write-baseline')) {
     process.stdout.write(
@@ -164,7 +257,7 @@ export function runCli(argv = process.argv.slice(2)) {
 
   if (additions.length > 0) {
     console.error(
-      'New production type escape(s) detected. Fix the type boundary instead of adding any/as unknown, or update the documented baseline only for legacy debt.',
+      'New type escape(s) detected (production any/as unknown or test `as unknown as`). Fix the type boundary instead of adding casts, or update the documented baseline only for legacy debt.',
     );
     for (const addition of additions.slice(0, 100)) {
       console.error(`  ${addition.key} count ${addition.count} > baseline ${addition.allowed}`);
@@ -184,7 +277,7 @@ export function runCli(argv = process.argv.slice(2)) {
 
   const total = current.reduce((sum, entry) => sum + entry.count, 0);
   console.log(
-    `Type escape ratchet passed (${total} existing production escape(s) across ${productionRoots.length} workspace roots, 0 new).`,
+    `Type escape ratchet passed (${total} existing escape(s) across ${productionRoots.length} production and ${testRoots.length} test root(s), 0 new).`,
   );
   return 0;
 }

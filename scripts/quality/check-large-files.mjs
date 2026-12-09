@@ -33,6 +33,8 @@ const TEST_FILE_PATTERN = /(?:^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const IGNORED_QUALITY_BASELINES = new Set([
   DEFAULT_BASELINE_RELATIVE_PATH,
   'scripts/quality/function-complexity-baseline.json',
+  'scripts/quality/eslint-baseline.json',
+  'apps/command-center/scripts/type-escape-baseline.json',
 ]);
 
 function compareStrings(a, b) {
