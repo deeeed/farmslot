@@ -309,6 +309,7 @@ export type ResumeNativeWorkerOptions = (
       launch?: NativeWorkerLaunch;
     }
   | { purpose: 'review-fix'; assertCurrent?: () => void }
+  | { purpose: 'ci-fix'; assertCurrent?: () => void }
   | {
       purpose: 'operator-message';
       contextId: string;

@@ -21,9 +21,9 @@ import { projectSourceContext } from '@farmslot/slot-config';
 import {
   markAgentContextStatus,
   resolveAgentTarget,
-  selectAgentContext,
   upsertAgentContext,
 } from '../agents/contexts.js';
+import { resolveNativeContext } from '../agents/native-context.js';
 import {
   farmslotRoot,
   loadProjectVars,
@@ -38,18 +38,10 @@ import {
   expandSourceBindings,
   knownTemplatePlaceholders,
 } from '../core/hooks.js';
-import { withMachineEnv } from '../core/project-env.js';
-import {
-  resolveExactTmuxWindowPane,
-  respawnTmuxWindowWithCommand,
-  shellQuote,
-  TMUX_WINDOW_RESPAWN_SETTLE_MS,
-  tmuxShellSnippet,
-} from '../core/tmux.js';
+import { resolveExactTmuxWindowPane, shellQuote, tmuxShellSnippet } from '../core/tmux.js';
 import { projectWorkerTemplatePath } from '../core/worker-templates.js';
 import { github } from '../integrations/github-client.js';
 import { writeTextFileOnSlot } from '../methods/dispatch/slot-file-write.js';
-import { ensureNodeSupportBundle } from '../node-support/ensure.js';
 import { retryDeferredFixDelivery } from '../review/orchestrator.js';
 import {
   ensureTmuxTargetReadyForRelaunch,
@@ -63,15 +55,7 @@ import {
   runtimeOperation,
 } from '../run-engine/branch-maintenance.js';
 import { publicationBaseForRun } from '../run-engine/stack-base.js';
-import {
-  buildLaunchCommand,
-  explicitPiHarnessProfileForRun,
-  modelQuestionsForRun,
-  RUNNER_LAUNCH_READY_TIMEOUT_MS,
-  wrapWorkerShellCommand,
-} from '../runners/launch-command.js';
-import { runnerActivityIsBusy } from '../runners/observability-files.js';
-import { isObservabilityReadingAuthoritative } from '../runners/observability-send-decision.js';
+import { explicitPiHarnessProfileForRun, modelQuestionsForRun } from '../runners/launch-command.js';
 import type {
   ObservabilityReading,
   RunnerActivity,
@@ -91,16 +75,10 @@ import {
   runnerRetainedSessionHandoff,
   type RunnerSendRecoveryContext,
 } from '../runners/registry.js';
-import { scriptedRelaunchOptions } from '../runners/scripted-config.js';
-import {
-  isRunnerAliveUnderPane,
-  resolveRunRetainedSessionBinding,
-} from '../runners/session-process.js';
+import { isRunnerAliveUnderPane } from '../runners/session-process.js';
 import { deliverPromptToLiveRunner } from '../runners/session-reactivation.js';
 import {
-  captureAndRecordRunnerSession,
   clearedRunnerSessionContextPatch,
-  recordRunnerSessionForRole,
   runnerSessionContextPatch,
 } from '../runners/session-record.js';
 import { resolveWorkerDispatchPrompt } from '../runners/worker-prompt.js';
@@ -119,6 +97,28 @@ import { isNoCodeTerminalDisposition, normalizeWorkerSignal } from '../tasks/wor
 import { validateTerminalSignalArtifacts } from '../tasks/worker-terminal-contract.js';
 
 import {
+  advanceInlineFixProgress,
+  ciFixHasUnconfirmedPromptSend,
+  ciFixPromptForRecovery,
+  INLINE_FIX_TIMEOUT_MS,
+  type InlineFixProgress,
+  inlineFixRunnerStillBusy,
+  recoveredCiFixHasDeliveryProof,
+  resolveCiFixReplacementOwner,
+  resolveCiFixRetainedSession,
+} from './inline-fix-helpers.js';
+export {
+  advanceInlineFixProgress,
+  ciFixAttemptPrompt,
+  ciFixHasUnconfirmedPromptSend,
+  ciFixPromptForRecovery,
+  type InlineFixProgress,
+  inlineFixRunnerStillBusy,
+  recoveredCiFixHasDeliveryProof,
+  resolveCiFixReplacementOwner,
+  resolveCiFixRetainedSession,
+} from './inline-fix-helpers.js';
+import {
   ciHoldSince,
   clearInlineFixState,
   type InlineCIFix,
@@ -129,102 +129,33 @@ import {
   readDedup,
   triggerForInlineFix,
 } from './state.js';
+import { recordCiFixRunnerSession, relaunchTmuxWorkerSession } from './tmux-worker-session.js';
+export { recordCiFixRunnerSession } from './tmux-worker-session.js';
 
 const MAX_INLINE_CI_FIX_ATTEMPTS = 2;
 const MAX_INLINE_CI_FIX_TOTAL = 6;
-/**
- * Whether the inline-fix worker is still busy on its task. With a turn token the
- * exact runner turn is the proof; a delivery recovered after a gateway restart
- * has none, and then the runner hook's activity reading stands in, because the
- * alternative (declaring the turn inactive) abandons a worker mid-tool and lets
- * a chained follow-up tear it down.
- */
-export function inlineFixRunnerStillBusy(
-  hasTurnToken: boolean,
-  turnState: { value: string; confidence: string } | null | undefined,
-  activity: ObservabilityReading<RunnerActivity> | null | undefined,
-): boolean {
-  if (hasTurnToken) return turnState?.value === 'active' && turnState.confidence === 'high';
-  return (
-    isObservabilityReadingAuthoritative(activity) &&
-    activity.value !== 'unknown' &&
-    runnerActivityIsBusy(activity.value)
-  );
-}
-
-const INLINE_FIX_TIMEOUT_MS = 10 * 60_000;
 const INLINE_FIX_HARD_TIMEOUT_MS = 60 * 60_000;
 const INLINE_FIX_FALLBACK_POLL_MS = 30_000;
 
-export interface InlineFixProgress {
-  lastProgressAt: number;
-  toolProgressAt?: number | null;
-  stalled: boolean;
-}
-
-export function advanceInlineFixProgress(
-  previous: InlineFixProgress,
-  turnState: ObservabilityReading<RunnerSessionDeliveryState> | null,
-  now: number,
-): InlineFixProgress {
-  const toolProgressAt =
-    turnState?.lastToolProgressAt !== undefined
-      ? turnState.lastToolProgressAt
-      : previous.toolProgressAt;
-  const advanced =
-    typeof toolProgressAt === 'number' &&
-    (previous.toolProgressAt == null || toolProgressAt > previous.toolProgressAt);
-  const lastProgressAt = advanced ? now : previous.lastProgressAt;
-  return {
-    toolProgressAt,
-    lastProgressAt,
-    stalled:
-      inlineFixRunnerStillBusy(true, turnState, null) &&
-      toolProgressAt !== undefined &&
-      now - lastProgressAt >= INLINE_FIX_TIMEOUT_MS,
-  };
-}
-
-export function resolveCiFixRetainedSession(run: Run | undefined) {
-  if (!run) return { binding: null, reason: null };
-  const primaryContext = selectAgentContext(run, { role: 'primary' });
-  return resolveRunRetainedSessionBinding(run, primaryContext);
-}
-
-export function resolveCiFixReplacementOwner(
-  run: Run | undefined,
-  target: string,
-): AgentContext | null {
-  if (!run) return null;
-  const candidates = (run.agentContexts ?? []).filter((context) => {
-    const stored = context.target;
-    if (!stored || !context.signalFile) return false;
-    return (
-      stored.target === target ||
-      stored.pane === target ||
-      (stored.session && stored.window && `${stored.session}:${stored.window}` === target)
-    );
-  });
-  const primaryRole = primaryRoleForFlow(run.flowType);
-  const followups = candidates
-    .filter(
-      (context) =>
-        context.role !== 'ci-fix' && context.role !== primaryRole && context.role !== 'primary',
-    )
-    .sort((left, right) => Date.parse(right.updatedAt ?? '') - Date.parse(left.updatedAt ?? ''));
-  const activeFollowups = followups.filter(
-    (context) => context.status === 'working' || context.status === 'launching',
-  );
-  if (activeFollowups.length > 1) return null;
-  return (
-    activeFollowups[0] ??
-    followups[0] ??
-    candidates.find((context) => context.role === primaryRole) ??
-    null
-  );
-}
-
 export function resolveRecoverableCiFixContext(run: Run | undefined): AgentContext | null {
+  if (run?.transport === 'native') {
+    return (
+      run.agentContexts?.find(
+        (context) =>
+          context.role === 'ci-fix' &&
+          (context.status === 'working' || context.status === 'launching') &&
+          Boolean(
+            context.nativeSessionOwner &&
+            context.nativeCommandId &&
+            context.nativeCommandText &&
+            context.deliveryBaselineRef &&
+            context.taskFile &&
+            context.signalFile,
+          ) &&
+          resolveNativeContext(run, context) !== null,
+      ) ?? null
+    );
+  }
   return (
     run?.agentContexts?.find((context) => {
       const handoff = runnerRetainedSessionHandoff(context.runner);
@@ -246,42 +177,6 @@ export function resolveRecoverableCiFixContext(run: Run | undefined): AgentConte
       );
     }) ?? null
   );
-}
-
-export function recoveredCiFixHasDeliveryProof(
-  context: AgentContext | null,
-  handoff: ReturnType<typeof runnerRetainedSessionHandoff>,
-  currentPanePid: string | null,
-): boolean {
-  return Boolean(
-    context &&
-    handoff === 'argv-relaunch' &&
-    context.promptDeliveryStartedAt &&
-    currentPanePid &&
-    currentPanePid !== context.deliveryBaselinePanePid,
-  );
-}
-
-export function ciFixAttemptPrompt(
-  prompt: string,
-  runId: string,
-  attempt: number,
-  headSha: string,
-): string {
-  return `CI fix attempt ${attempt} for run ${runId} at ${headSha}. ${prompt.replace(/\s*\r?\n\s*/g, ' ')}`;
-}
-
-export function ciFixPromptForRecovery(
-  prompt: string,
-  recoveredContext: Pick<AgentContext, 'ciFixPrompt' | 'promptDeliveryStartedAt'> | null,
-  runId: string,
-  attempt: number,
-  headSha: string,
-): string {
-  if (recoveredContext?.ciFixPrompt) return recoveredContext.ciFixPrompt;
-  return recoveredContext?.promptDeliveryStartedAt
-    ? prompt
-    : ciFixAttemptPrompt(prompt, runId, attempt, headSha);
 }
 
 export async function sendCiFixNudge(input: {
@@ -374,10 +269,6 @@ export async function sendCiFixNudge(input: {
   };
 }
 
-export function ciFixHasUnconfirmedPromptSend(sent: boolean, sendAttempted: boolean): boolean {
-  return !sent && sendAttempted;
-}
-
 export async function isInlineFixDedupedNow(
   runId: string,
   slotId: string | null,
@@ -405,12 +296,17 @@ export async function isInlineFixDedupedNow(
 
 // ─── Inline CI fix (template-based) ───
 
-/** Check if the worker session is still alive in tmux */
+/** Check if the worker session is still alive (native session or tmux pane). */
 async function isWorkerSessionAlive(
   slotId: string,
   runnerId?: string | null,
   runId?: string,
+  options?: { treatUnknownAsAlive?: boolean },
 ): Promise<boolean> {
+  if (runId && getRun(runId)?.transport === 'native') {
+    const { isNativeCiFixWorkerAlive } = await import('./native-fix.js');
+    return isNativeCiFixWorkerAlive(runId, options);
+  }
   try {
     const vars = await loadSlotVars(slotId);
     if (!vars.session) return false;
@@ -441,110 +337,27 @@ async function isWorkerSessionAlive(
     const panePid = r.stdout.trim();
     if (!panePid) return false;
     return await isRunnerAliveUnderPane(vars, panePid, runnerId);
-  } catch {
+  } catch (err) {
+    // Tmux target probes fail when the pane or session is gone; treat as not alive.
+    console.warn(
+      `[ci-monitor] tmux worker liveness probe failed for ${slotId}: ${(err as Error).message}`,
+    );
     return false;
   }
 }
 
-async function relaunchWorkerSession(slotId: string, runId: string): Promise<boolean> {
+async function relaunchWorkerSession(
+  slotId: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const run = getRun(runId);
   if (!run) return false;
-  const vars = await loadSlotVars(slotId);
-  const projectVars = await loadProjectVars(run.project);
-  const workerShell = (command: string) =>
-    wrapWorkerShellCommand(command, {
-      vars,
-      projectVars,
-      projectJson: projectVars.projectJson,
-      runDomain: run.domain,
-    });
-  const runner = normalizeRunner(run.metrics.runner);
-  const model = run.metrics.model ?? 'unknown';
-  const primaryTarget = await resolveAgentTarget(slotId, { runId, role: 'primary' });
-  const roleWindowName =
-    run.agentContexts?.find((ctx) => ctx.role === primaryRoleForFlow(run.flowType))?.target
-      ?.window ?? null;
-  const runtimeDir = await resolveProjectRuntimeDir(run.project);
-  const nodeSupport = await ensureNodeSupportBundle(vars, runtimeDir);
-  const { admitWorkerLaunch } = await import('../run-engine/worker-launch-preflight.js');
-  const assertPreflightCurrent = await admitWorkerLaunch({
-    runId,
-    vars,
-    projectVars,
-    supportDir: nodeSupport?.supportDir,
-    wrapCommand: (command) => workerShell(withMachineEnv(command, vars)),
-  });
-  const workerTarget = await ensureTmuxTargetReadyForRelaunch(
-    vars,
-    primaryTarget.session,
-    primaryTarget.target,
-    roleWindowName,
-    run.flowType,
-  );
-
-  const prompt = 'Continue working on the current TASK.md and CI follow-up fixes.';
-  // Inherit parent run's safety tier (ADR-023) so CI-watch relaunch keeps the posture.
-  const taskDir = await resolveSlotTaskDir(runId, run.project);
-  let launchCmd = buildLaunchCommand(vars, runner, model, prompt, {
-    effort: run.effort,
-    safetyTier: run.safetyTier,
-    runtimeDir,
-    taskDir: taskDir ?? undefined,
-    ...(await scriptedRelaunchOptions(runner, run)),
-    supportDir: nodeSupport?.supportDir,
-    modelQuestions: modelQuestionsForRun(run),
-    harnessProfileId: explicitPiHarnessProfileForRun(run, runner),
-  });
-  launchCmd = workerShell(launchCmd);
-
-  await respawnTmuxWindowWithCommand(vars, workerTarget, launchCmd, {
-    preserveWindowAfterExit: true,
-    beforeRespawn: assertPreflightCurrent,
-  });
-  await new Promise((resolve) =>
-    setTimeout(
-      resolve,
-      getRunnerDefinition(runner).roleWindowStartupSettleMs ?? TMUX_WINDOW_RESPAWN_SETTLE_MS,
-    ),
-  );
-
-  const workerRole = primaryTarget.role ?? primaryRoleForFlow(run.flowType);
-  const windowSeparator = workerTarget.indexOf(':');
-  const window =
-    windowSeparator === -1
-      ? null
-      : workerTarget.slice(windowSeparator + 1).split('.', 1)[0] || null;
-  await upsertAgentContext(runId, workerRole, {
-    status: 'working',
-    runner,
-    model,
-    ...clearedRunnerSessionContextPatch(),
-    target: {
-      session: primaryTarget.session,
-      window,
-      pane: null,
-      target: workerTarget,
-    },
-  });
-
-  // Verify only that the runner process exists. Exact prompt acceptance is
-  // proved by deliverPromptToLiveRunner after this fresh binding is cleared;
-  // rendered TUI text is never launch or delivery evidence.
-  const verifyDeadline =
-    Date.now() +
-    (getRunnerDefinition(runner, run?.scripted).feedbackTiming?.inactivityMs ??
-      RUNNER_LAUNCH_READY_TIMEOUT_MS);
-  while (Date.now() < verifyDeadline) {
-    await new Promise((r) =>
-      setTimeout(r, getRunnerDefinition(runner, run?.scripted).feedbackTiming?.pollMs ?? 2000),
-    );
-    if (await isWorkerSessionAlive(slotId, runner, runId)) return true;
+  if (run.transport === 'native') {
+    const { relaunchNativeCiFixWorker } = await import('./native-fix.js');
+    return relaunchNativeCiFixWorker(runId, signal);
   }
-  console.warn(
-    `[ci-monitor] run ${runId.slice(0, 8)} — relaunch left no live ${runner} session in ${workerTarget}; treating relaunch as failed`,
-  );
-  await markAgentContextStatus(runId, workerRole, 'failed');
-  return false;
+  return relaunchTmuxWorkerSession(slotId, runId, resolveSlotTaskDir, isWorkerSessionAlive);
 }
 
 /** Get the current HEAD sha on the slot's repo */
@@ -555,47 +368,6 @@ export async function getSlotHeadSha(slotId: string): Promise<string | null> {
     return r.exitCode === 0 ? r.stdout.trim() : null;
   } catch {
     return null;
-  }
-}
-
-/**
- * Bind the accepted CI-fix delivery and its primary worker to the same exact pane. `replaced` is
- * the binding of a runner the delivery respawned: it is cleared and never captured again.
- */
-export async function recordCiFixRunnerSession(
-  vars: Awaited<ReturnType<typeof loadSlotVars>>,
-  runId: string,
-  runner: string,
-  workerTarget: string,
-  { replaced }: { replaced?: { runnerSessionId: string; runnerSessionPath: string } } = {},
-): Promise<void> {
-  const relaunchWorkerRole = primaryRoleForFlow(getRun(runId)?.flowType);
-  if (replaced && getRun(runId)?.agentContexts?.some((ctx) => ctx.role === relaunchWorkerRole))
-    await upsertAgentContext(runId, relaunchWorkerRole, clearedRunnerSessionContextPatch());
-  const deliveryPane = await resolveExactTmuxWindowPane(vars, workerTarget);
-  const relaunched = await captureAndRecordRunnerSession({
-    vars,
-    runner,
-    runId,
-    role: 'ci-fix',
-    captureLabel: 'ci fix relaunch',
-    capture: {
-      paneId: deliveryPane?.paneId ?? null,
-      slotId: vars.slotId,
-      excludedSessionId: replaced?.runnerSessionId,
-      excludedSessionPath: replaced?.runnerSessionPath,
-    },
-  });
-  const relaunchedRun = getRun(runId);
-  // Never fabricate a worker context the dispatch did not create.
-  if (relaunchedRun?.agentContexts?.some((ctx) => ctx.role === relaunchWorkerRole)) {
-    await recordRunnerSessionForRole({
-      runId,
-      role: relaunchWorkerRole,
-      session: relaunched,
-      paneId: deliveryPane?.paneId,
-      captureLabel: 'ci fix relaunch',
-    });
   }
 }
 
@@ -851,6 +623,182 @@ async function readRemoteCIFixProgress(
   }
 }
 
+async function loadCiFixScope(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  writeResult: CIFixTask,
+  beforeSha: string,
+): Promise<CIFixScope> {
+  if (writeResult.scope) return writeResult.scope;
+  const scopePath = `${vars.remoteRepo}/${writeResult.taskDir}/inputs/ci-fix-scope.json`;
+  const result = await execOnSlot(vars, `cat ${shellQuote(scopePath)}`);
+  if (result.exitCode !== 0) throw new Error('CI_FIX_SCOPE_MISSING');
+  return { ...parseCIFixScope(JSON.parse(result.stdout)), headSha: beforeSha };
+}
+
+function createCiFixScopeVerifier(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  runId: string,
+  branch: string | null | undefined,
+  scope: CIFixScope,
+): (headSha: string) => Promise<CIFixVerification> {
+  return async (headSha: string): Promise<CIFixVerification> => {
+    try {
+      await runtimeOperation(vars, 'verify-ci-fix', {
+        repo: vars.remoteRepo,
+        branch,
+        baseRef: scope.baseRef,
+        scope,
+        headSha,
+        operation: pendingBranchMaintenance(getRun(runId)),
+      });
+      return { status: 'verified' };
+    } catch (error) {
+      const reason = (error as Error).message;
+      if (!isCIFixScopeRefusal(error)) {
+        console.warn(
+          `[ci-monitor] run ${runId.slice(0, 8)} — CI fix verification pending: ${reason}`,
+        );
+        return { status: 'pending' };
+      }
+      mutateDedup(runId, (state) => {
+        state.fixScopeRefusal = reason;
+      });
+      return { status: 'refused', reason };
+    }
+  };
+}
+
+async function refundUndeliveredCiFix(input: {
+  runId: string;
+  slotId: string;
+  taskPath: string;
+  attempts: number;
+  startedAt: number;
+  markFailed: boolean;
+}): Promise<InlineCIFix> {
+  if (input.markFailed) {
+    await markAgentContextStatus(input.runId, 'ci-fix', 'failed');
+    await unwatchContext(input.slotId, 'ci-fix');
+  }
+  const retryAt = new Date(Date.now() + INLINE_FIX_FALLBACK_POLL_MS).toISOString();
+  mutateDedup(input.runId, (s) => {
+    s.consecutiveAttempts = Math.max(0, s.consecutiveAttempts - 1);
+  });
+  clearInlineFixState(input.runId, { phase: 'polling', nextPollAt: retryAt }, input.taskPath);
+  return {
+    attempted: true,
+    success: false,
+    attempts: input.attempts,
+    durationMs: Date.now() - input.startedAt,
+    retryScheduled: true,
+  };
+}
+
+type NativeInlineCiFixOutcome =
+  | {
+      status: 'delivered';
+      unconfirmedPromptSend: boolean;
+      acceptedTurnToken?: string;
+      readTurnState: () => Promise<ObservabilityReading<RunnerSessionDeliveryState> | null>;
+      readActivity: () => Promise<ObservabilityReading<RunnerActivity> | null>;
+    }
+  | { status: 'retry'; result: InlineCIFix };
+
+async function probeCiFixTerminalEvidence(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  runId: string,
+  slotId: string,
+  signalPath: string,
+  beforeSha: string,
+): Promise<'present' | 'absent' | 'unknown'> {
+  const currentSha = await getSlotHeadSha(slotId);
+  if (!currentSha) return 'unknown';
+  if (currentSha !== beforeSha && !pendingBranchMaintenance(getRun(runId))) return 'present';
+  try {
+    const res = await execOnSlot(
+      vars,
+      `if test -f ${shellQuote(signalPath)}; then cat ${shellQuote(signalPath)}; fi`,
+    );
+    if (res.exitCode !== 0) return 'unknown';
+    const raw = res.stdout.trim();
+    if (!raw) return 'absent';
+    const parsed = normalizeWorkerSignal(JSON.parse(raw) as WorkerSignal);
+    if (!parsed.ok) return 'unknown';
+    const status = parsed.signal.status;
+    return status === 'complete' || status === 'done' || status === 'failed' || status === 'blocked'
+      ? 'present'
+      : 'absent';
+  } catch (err) {
+    // Unreadable or partially written signal file cannot prove the prior fix left no terminal work.
+    console.warn(
+      `[ci-monitor] terminal evidence probe failed for ${slotId}: ${(err as Error).message}`,
+    );
+    return 'unknown';
+  }
+}
+
+async function deliverNativeInlineCiFix(input: {
+  vars: Awaited<ReturnType<typeof loadSlotVars>>;
+  runId: string;
+  slotId: string;
+  writeResult: CIFixTask;
+  signalPath: string;
+  prompt: string;
+  beforeSha: string;
+  recoveredContext: AgentContext | null;
+  signal: AbortSignal;
+  feedbackTiming?: ReturnType<typeof getRunnerDefinition>['feedbackTiming'];
+  attempts: number;
+  startedAt: number;
+}): Promise<NativeInlineCiFixOutcome> {
+  if (!input.recoveredContext) await execOnSlot(input.vars, `rm -f '${input.signalPath}'`);
+  const { deliverNativeCiFixForAttempt } = await import('./native-fix.js');
+  const nativeDelivery = await deliverNativeCiFixForAttempt({
+    runId: input.runId,
+    slotId: input.slotId,
+    taskFile: input.writeResult.taskPath,
+    signalFile: taskDirRelPath(input.writeResult.taskDir, CI_FIX_CHECKLIST_TARGET.signal),
+    prompt: input.prompt,
+    beforeSha: input.beforeSha,
+    recoveredContext: input.recoveredContext,
+    signal: input.signal,
+    probeTerminalEvidence: () =>
+      probeCiFixTerminalEvidence(
+        input.vars,
+        input.runId,
+        input.slotId,
+        input.signalPath,
+        input.beforeSha,
+      ),
+    retryWindowMs: input.feedbackTiming?.retryWindowMs,
+    retryIntervalMs: input.feedbackTiming?.retryMs,
+  });
+  const unconfirmedPromptSend = ciFixHasUnconfirmedPromptSend(
+    nativeDelivery.sent,
+    nativeDelivery.sendAttempted,
+  );
+  if (!nativeDelivery.sent && !unconfirmedPromptSend) {
+    return {
+      status: 'retry',
+      result: await refundUndeliveredCiFix({
+        runId: input.runId,
+        slotId: input.slotId,
+        taskPath: input.writeResult.taskPath,
+        attempts: input.attempts,
+        startedAt: input.startedAt,
+        markFailed: true,
+      }),
+    };
+  }
+  return {
+    status: 'delivered',
+    unconfirmedPromptSend,
+    acceptedTurnToken: nativeDelivery.acceptedTurnToken,
+    readTurnState: nativeDelivery.readTurnState,
+    readActivity: nativeDelivery.readActivity,
+  };
+}
+
 /** Write CI-FIX.md template to slot, nudge worker, wait for CI-FIX-SIGNAL.json / HEAD change (fallback) */
 async function attemptInlineCIFix(
   runId: string,
@@ -940,70 +888,16 @@ async function attemptInlineCIFix(
     vars = await loadSlotVars(slotId);
     let scope: CIFixScope;
     try {
-      if (writeResult.scope) scope = writeResult.scope;
-      else {
-        const scopePath = `${vars.remoteRepo}/${writeResult.taskDir}/inputs/ci-fix-scope.json`;
-        const result = await execOnSlot(vars, `cat ${shellQuote(scopePath)}`);
-        if (result.exitCode !== 0) throw new Error('CI_FIX_SCOPE_MISSING');
-        scope = { ...parseCIFixScope(JSON.parse(result.stdout)), headSha: beforeSha };
-      }
+      scope = await loadCiFixScope(vars, writeResult, beforeSha);
     } catch (error) {
       const blockedReason = `Cannot recover CI fix scope: ${(error as Error).message}`;
       clearInlineFixState(runId, { phase: 'blocked' }, writeResult.taskPath);
       return { attempted: true, success: false, blocked: true, blockedReason, attempts };
     }
-    const scopeVars = vars;
-    const verifyScope = async (headSha: string): Promise<CIFixVerification> => {
-      try {
-        await runtimeOperation(scopeVars, 'verify-ci-fix', {
-          repo: scopeVars.remoteRepo,
-          branch: run?.branch,
-          baseRef: scope.baseRef,
-          scope,
-          headSha,
-          operation: pendingBranchMaintenance(getRun(runId)),
-        });
-        return { status: 'verified' };
-      } catch (error) {
-        const reason = (error as Error).message;
-        if (!isCIFixScopeRefusal(error)) {
-          console.warn(
-            `[ci-monitor] run ${runId.slice(0, 8)} — CI fix verification pending: ${reason}`,
-          );
-          return { status: 'pending' };
-        }
-        mutateDedup(runId, (state) => {
-          state.fixScopeRefusal = reason;
-        });
-        return { status: 'refused', reason };
-      }
-    };
+    const verifyScope = createCiFixScopeVerifier(vars, runId, run?.branch, scope);
     const signalPath = recoveredContext?.signalFile
       ? `${vars.remoteRepo}/${recoveredContext.signalFile}`
       : slotTaskRelPath(vars, writeResult.taskDir, CI_FIX_CHECKLIST_TARGET.signal);
-    const primaryTarget = await resolveAgentTarget(slotId, { runId, role: 'primary' });
-    const roleWindowName =
-      run?.agentContexts?.find((ctx) => ctx.role === primaryRoleForFlow(run.flowType))?.target
-        ?.window ?? null;
-    let workerTarget =
-      recoveredContext?.target?.target ??
-      (await ensureTmuxTargetReadyForRelaunch(
-        vars,
-        primaryTarget.session,
-        primaryTarget.target,
-        roleWindowName,
-        run?.flowType,
-      ));
-    const session = primaryTarget.session;
-    const replacementOwner = resolveCiFixReplacementOwner(getRun(runId) ?? run, workerTarget);
-    const replacementReadySignal = replacementOwner?.signalFile
-      ? await readLaunchAckSignalSnapshot(vars, replacementOwner.signalFile)
-      : null;
-    const launchAckBaseline = recoveredContext
-      ? null
-      : await readLaunchAckSignalSnapshot(vars, signalPath);
-    if (!recoveredContext) await execOnSlot(vars, `rm -f '${signalPath}'`);
-    // Send one-liner nudge to worker
     const ciFixTaskFile = taskDirRelPath(writeResult.taskDir, CI_FIX_CHECKLIST_TARGET.checklist);
     const nudgeCmd =
       recoveredContext?.ciFixPrompt ??
@@ -1017,248 +911,273 @@ async function attemptInlineCIFix(
         totalAttempts,
         beforeSha,
       );
-    let retainedSession = resolveCiFixRetainedSession(run);
+    const feedbackTiming = getRunnerDefinition(runner, run?.scripted).feedbackTiming;
     let acceptedTurnToken: string | undefined;
-    let runnerReplaced = false;
-    let ciPromptSendAttempted = Boolean(recoveredContext?.promptDeliveryStartedAt);
-    let sendOutcomeUnknown = false;
-    let possiblePromptMutations = 0;
-    const onPromptMutationStart = () => {
-      possiblePromptMutations += 1;
-      sendOutcomeUnknown = true;
-    };
-    const onPromptMutationConfirmedUntouched = () => {
-      possiblePromptMutations -= 1;
-      sendOutcomeUnknown = possiblePromptMutations > 0;
-    };
-    let deliveryBaselinePanePid = recoveredContext?.deliveryBaselinePanePid;
-    let deliveryMutationObserved = false;
-    const retainedHandoff = runnerRetainedSessionHandoff(runner);
-    if (recoveredContext && retainedHandoff === 'argv-relaunch') {
-      const currentPane = await resolveExactTmuxWindowPane(vars, workerTarget);
-      if (!currentPane) {
-        throw new Error(`Cannot resolve recovered CI fix pane ${workerTarget}`);
-      }
-      deliveryMutationObserved = recoveredCiFixHasDeliveryProof(
+    let readTurnState: () => Promise<ObservabilityReading<RunnerSessionDeliveryState> | null>;
+    let readActivity: () => Promise<ObservabilityReading<RunnerActivity> | null>;
+    if (run?.transport === 'native') {
+      const delivered = await deliverNativeInlineCiFix({
+        vars,
+        runId,
+        slotId,
+        writeResult,
+        signalPath,
+        prompt: nudgeCmd,
+        beforeSha,
         recoveredContext,
-        retainedHandoff,
-        currentPane.panePid,
-      );
-      if (!deliveryMutationObserved) ciPromptSendAttempted = false;
-    }
-    let sent = recoveredContext ? deliveryMutationObserved : false;
-    let lastDeferredReason: string | null = null;
-    if (!recoveredContext) {
-      const deliveryBaselinePane = await resolveExactTmuxWindowPane(vars, workerTarget);
-      if (!deliveryBaselinePane) {
-        throw new Error(`Cannot capture the CI fix delivery pane for ${workerTarget}`);
+        signal,
+        feedbackTiming,
+        attempts,
+        startedAt,
+      });
+      if (delivered.status === 'retry') return delivered.result;
+      unconfirmedPromptSend = delivered.unconfirmedPromptSend;
+      ciFixContextStarted = true;
+      acceptedTurnToken = delivered.acceptedTurnToken;
+      readTurnState = delivered.readTurnState;
+      readActivity = delivered.readActivity;
+    } else {
+      const primaryTarget = await resolveAgentTarget(slotId, { runId, role: 'primary' });
+      const roleWindowName =
+        run?.agentContexts?.find((ctx) => ctx.role === primaryRoleForFlow(run.flowType))?.target
+          ?.window ?? null;
+      let workerTarget =
+        recoveredContext?.target?.target ??
+        (await ensureTmuxTargetReadyForRelaunch(
+          vars,
+          primaryTarget.session,
+          primaryTarget.target,
+          roleWindowName,
+          run?.flowType,
+        ));
+      const session = primaryTarget.session;
+      const replacementOwner = resolveCiFixReplacementOwner(getRun(runId) ?? run, workerTarget);
+      const replacementReadySignal = replacementOwner?.signalFile
+        ? await readLaunchAckSignalSnapshot(vars, replacementOwner.signalFile)
+        : null;
+      const launchAckBaseline = recoveredContext
+        ? null
+        : await readLaunchAckSignalSnapshot(vars, signalPath);
+      if (!recoveredContext) await execOnSlot(vars, `rm -f '${signalPath}'`);
+      let retainedSession = resolveCiFixRetainedSession(run);
+      let runnerReplaced = false;
+      let ciPromptSendAttempted = Boolean(recoveredContext?.promptDeliveryStartedAt);
+      let sendOutcomeUnknown = false;
+      let possiblePromptMutations = 0;
+      const onPromptMutationStart = () => {
+        possiblePromptMutations += 1;
+        sendOutcomeUnknown = true;
+      };
+      const onPromptMutationConfirmedUntouched = () => {
+        possiblePromptMutations -= 1;
+        sendOutcomeUnknown = possiblePromptMutations > 0;
+      };
+      let deliveryBaselinePanePid = recoveredContext?.deliveryBaselinePanePid;
+      let deliveryMutationObserved = false;
+      const retainedHandoff = runnerRetainedSessionHandoff(runner);
+      if (recoveredContext && retainedHandoff === 'argv-relaunch') {
+        const currentPane = await resolveExactTmuxWindowPane(vars, workerTarget);
+        if (!currentPane) {
+          throw new Error(`Cannot resolve recovered CI fix pane ${workerTarget}`);
+        }
+        deliveryMutationObserved = recoveredCiFixHasDeliveryProof(
+          recoveredContext,
+          retainedHandoff,
+          currentPane.panePid,
+        );
+        if (!deliveryMutationObserved) ciPromptSendAttempted = false;
       }
-      deliveryBaselinePanePid = deliveryBaselinePane.panePid;
-      await upsertAgentContext(runId, 'ci-fix', {
-        status: 'launching',
-        promptDeliveryStartedAt: undefined,
-        ciFixPrompt: undefined,
+      let sent = recoveredContext ? deliveryMutationObserved : false;
+      let lastDeferredReason: string | null = null;
+      if (!recoveredContext) {
+        const deliveryBaselinePane = await resolveExactTmuxWindowPane(vars, workerTarget);
+        if (!deliveryBaselinePane) {
+          throw new Error(`Cannot capture the CI fix delivery pane for ${workerTarget}`);
+        }
+        deliveryBaselinePanePid = deliveryBaselinePane.panePid;
+        await upsertAgentContext(runId, 'ci-fix', {
+          status: 'launching',
+          promptDeliveryStartedAt: undefined,
+          ciFixPrompt: undefined,
+          taskFile: writeResult.taskPath,
+          signalFile: taskDirRelPath(writeResult.taskDir, CI_FIX_CHECKLIST_TARGET.signal),
+          runner,
+          model: run?.metrics.model ?? null,
+          target: {
+            session: primaryTarget.session,
+            window: roleWindowName,
+            pane: null,
+            target: workerTarget,
+          },
+          runnerSessionId: retainedSession.binding?.runnerSessionId ?? null,
+          runnerSessionPath: retainedSession.binding?.runnerSessionPath ?? null,
+          deliveryBaselineRef: beforeSha,
+          deliveryBaselinePanePid,
+        });
+      }
+      try {
+        if (recoveredContext && deliveryMutationObserved) {
+          console.log(
+            `[ci-monitor] run ${runId.slice(0, 8)} — recovering in-flight CI fix delivery on ${workerTarget}`,
+          );
+        } else {
+          if (!recoveredContext || !recoveredContext.promptDeliveryStartedAt) {
+            await upsertAgentContext(runId, 'ci-fix', {
+              ciFixPrompt: nudgeCmd,
+              promptDeliveryStartedAt: new Date().toISOString(),
+            });
+          }
+          const initialDelivery = await sendCiFixNudge({
+            vars,
+            target: workerTarget,
+            runner,
+            prompt: nudgeCmd,
+            run,
+            taskDir: writeResult.taskDir,
+            taskFile: ciFixTaskFile,
+            launchAckSignalPath: signalPath,
+            launchAckBaseline,
+            replacementReadySignal,
+            replacementOwner,
+            priorPromptSendAttempted: ciPromptSendAttempted,
+            onPromptMutationStart,
+            onPromptMutationConfirmedUntouched,
+            recovery: { runId },
+          });
+          ciPromptSendAttempted ||= initialDelivery.sendAttempted || sendOutcomeUnknown;
+          sendOutcomeUnknown = false;
+          possiblePromptMutations = 0;
+          retainedSession = initialDelivery.retainedSession;
+          lastDeferredReason = initialDelivery.deferredReason;
+          if (lastDeferredReason) {
+            console.warn(`[ci-monitor] run ${runId.slice(0, 8)} — ${lastDeferredReason}`);
+          }
+          sent = initialDelivery.sent;
+          runnerReplaced = initialDelivery.runnerReplaced === true;
+          let ciDeliveryTerminal = !initialDelivery.retryable;
+          acceptedTurnToken = initialDelivery.turnToken;
+          if (!sent && !ciDeliveryTerminal) {
+            console.warn(
+              `[ci-monitor] run ${runId.slice(0, 8)} — CI fix nudge deferred to ${workerTarget}; retrying on interval`,
+            );
+            const retry = await retryDeferredFixDelivery({
+              runId,
+              retryIntervalMs: feedbackTiming?.retryMs,
+              retryWindowMs: feedbackTiming?.retryWindowMs,
+              target: workerTarget,
+              send: async (retryTarget) => {
+                const retryDelivery = await sendCiFixNudge({
+                  vars: vars!,
+                  target: retryTarget,
+                  runner,
+                  prompt: nudgeCmd,
+                  run: getRun(runId) ?? run,
+                  taskDir: writeResult.taskDir,
+                  taskFile: ciFixTaskFile,
+                  launchAckSignalPath: signalPath,
+                  launchAckBaseline,
+                  replacementReadySignal,
+                  replacementOwner,
+                  priorPromptSendAttempted: ciPromptSendAttempted,
+                  onPromptMutationStart,
+                  onPromptMutationConfirmedUntouched,
+                  forceBusyPoll: true,
+                  recovery: { runId },
+                });
+                ciPromptSendAttempted ||= retryDelivery.sendAttempted || sendOutcomeUnknown;
+                lastDeferredReason = retryDelivery.deferredReason;
+                sendOutcomeUnknown = false;
+                possiblePromptMutations = 0;
+                ciDeliveryTerminal ||= !retryDelivery.retryable;
+                acceptedTurnToken = retryDelivery.turnToken ?? acceptedTurnToken;
+                if (retryDelivery.sent) runnerReplaced = retryDelivery.runnerReplaced === true;
+                return retryDelivery.sent;
+              },
+              rediscover: (storedTarget) =>
+                rediscoverAcceptingWorkerPane(vars!, session, runner, storedTarget),
+              persistTarget: async (adopted, window) => {
+                const corrected = { session, window, pane: null, target: adopted };
+                await upsertAgentContext(runId, 'ci-fix', { target: corrected });
+                const workerRole = primaryRoleForFlow(getRun(runId)?.flowType);
+                if (getRun(runId)?.agentContexts?.some((ctx) => ctx.role === workerRole)) {
+                  await upsertAgentContext(runId, workerRole, { target: corrected });
+                }
+              },
+              getRun,
+              shouldAbort: () => ciDeliveryTerminal,
+              isTargetBound: () => ciPromptSendAttempted || sendOutcomeUnknown,
+              deferredReason: () => lastDeferredReason,
+            });
+            sent = retry.sent;
+            workerTarget = retry.target;
+          }
+        }
+        console.log(
+          `[ci-monitor] run ${runId.slice(0, 8)} — CI fix nudge ${sent ? 'sent' : 'NOT delivered (retry window exhausted)'} to ${workerTarget}${!sent && lastDeferredReason ? `: ${lastDeferredReason}` : ''}`,
+        );
+        if (ciFixHasUnconfirmedPromptSend(sent, ciPromptSendAttempted)) {
+          unconfirmedPromptSend = true;
+        }
+        if (!sent && !unconfirmedPromptSend) {
+          return refundUndeliveredCiFix({
+            runId,
+            slotId,
+            taskPath: writeResult.taskPath,
+            attempts,
+            startedAt,
+            markFailed: true,
+          });
+        }
+      } catch (err) {
+        console.warn(
+          `[ci-monitor] run ${runId.slice(0, 8)} — failed to send nudge: ${(err as Error).message}`,
+        );
+        if (ciFixHasUnconfirmedPromptSend(false, ciPromptSendAttempted || sendOutcomeUnknown)) {
+          unconfirmedPromptSend = true;
+        } else {
+          return refundUndeliveredCiFix({
+            runId,
+            slotId,
+            taskPath: writeResult.taskPath,
+            attempts,
+            startedAt,
+            markFailed: false,
+          });
+        }
+      }
+      const ciFixContext = await upsertAgentContext(runId, 'ci-fix', {
+        status: 'working',
         taskFile: writeResult.taskPath,
         signalFile: taskDirRelPath(writeResult.taskDir, CI_FIX_CHECKLIST_TARGET.signal),
         runner,
         model: run?.metrics.model ?? null,
-        target: {
-          session: primaryTarget.session,
-          window: roleWindowName,
-          pane: null,
-          target: workerTarget,
-        },
-        runnerSessionId: retainedSession.binding?.runnerSessionId ?? null,
-        runnerSessionPath: retainedSession.binding?.runnerSessionPath ?? null,
+        target: { session, window: null, pane: null, target: workerTarget },
+        ...((runnerReplaced
+          ? null
+          : runnerSessionContextPatch(
+              {
+                runnerSessionId: retainedSession.binding?.runnerSessionId ?? null,
+                runnerSessionPath: retainedSession.binding?.runnerSessionPath ?? null,
+              },
+              'retained CI fix worker session',
+            )) ?? clearedRunnerSessionContextPatch()),
+        promptDeliveryStartedAt:
+          recoveredContext?.promptDeliveryStartedAt ?? new Date().toISOString(),
         deliveryBaselineRef: beforeSha,
         deliveryBaselinePanePid,
       });
-    }
-    try {
-      if (recoveredContext && deliveryMutationObserved) {
-        console.log(
-          `[ci-monitor] run ${runId.slice(0, 8)} — recovering in-flight CI fix delivery on ${workerTarget}`,
-        );
-      } else {
-        if (!recoveredContext || !recoveredContext.promptDeliveryStartedAt) {
-          await upsertAgentContext(runId, 'ci-fix', {
-            ciFixPrompt: nudgeCmd,
-            promptDeliveryStartedAt: new Date().toISOString(),
-          });
-        }
-        const initialDelivery = await sendCiFixNudge({
-          vars,
-          target: workerTarget,
-          runner,
-          prompt: nudgeCmd,
-          run,
-          taskDir: writeResult.taskDir,
-          taskFile: ciFixTaskFile,
-          launchAckSignalPath: signalPath,
-          launchAckBaseline,
-          replacementReadySignal,
-          replacementOwner,
-          priorPromptSendAttempted: ciPromptSendAttempted,
-          onPromptMutationStart,
-          onPromptMutationConfirmedUntouched,
-          recovery: { runId },
+      ciFixContextStarted = true;
+      if (ciFixContext) await watchContext(slotId, ciFixContext);
+      if ((!retainedSession.binding || runnerReplaced) && !unconfirmedPromptSend) {
+        await recordCiFixRunnerSession(vars, runId, runner, workerTarget, {
+          replaced: runnerReplaced ? (retainedSession.binding ?? undefined) : undefined,
         });
-        ciPromptSendAttempted ||= initialDelivery.sendAttempted || sendOutcomeUnknown;
-        sendOutcomeUnknown = false;
-        possiblePromptMutations = 0;
-        retainedSession = initialDelivery.retainedSession;
-        lastDeferredReason = initialDelivery.deferredReason;
-        if (lastDeferredReason) {
-          console.warn(`[ci-monitor] run ${runId.slice(0, 8)} — ${lastDeferredReason}`);
-        }
-        sent = initialDelivery.sent;
-        runnerReplaced = initialDelivery.runnerReplaced === true;
-        let ciDeliveryTerminal = !initialDelivery.retryable;
-        acceptedTurnToken = initialDelivery.turnToken;
-        if (!sent && !ciDeliveryTerminal) {
-          // A deferred send never retries on its own, and two immediate probes
-          // lose the race against a warm worker that is still booting — the
-          // exact failure that dropped run 62004dac's lint-fix nudge right
-          // after ci-watch relaunched its worker. Reuse the review retry
-          // loop: interval retries over a window, re-resolving the worker pane
-          // before each attempt and bailing if the run goes terminal.
-          console.warn(
-            `[ci-monitor] run ${runId.slice(0, 8)} — CI fix nudge deferred to ${workerTarget}; retrying on interval`,
-          );
-          const retry = await retryDeferredFixDelivery({
-            runId,
-            retryIntervalMs: getRunnerDefinition(runner, run?.scripted).feedbackTiming?.retryMs,
-            retryWindowMs: getRunnerDefinition(runner, run?.scripted).feedbackTiming?.retryWindowMs,
-            target: workerTarget,
-            send: async (retryTarget) => {
-              const retryDelivery = await sendCiFixNudge({
-                vars: vars!,
-                target: retryTarget,
-                runner,
-                prompt: nudgeCmd,
-                run: getRun(runId) ?? run,
-                taskDir: writeResult.taskDir,
-                taskFile: ciFixTaskFile,
-                launchAckSignalPath: signalPath,
-                launchAckBaseline,
-                replacementReadySignal,
-                replacementOwner,
-                priorPromptSendAttempted: ciPromptSendAttempted,
-                onPromptMutationStart,
-                onPromptMutationConfirmedUntouched,
-                forceBusyPoll: true,
-                recovery: { runId },
-              });
-              ciPromptSendAttempted ||= retryDelivery.sendAttempted || sendOutcomeUnknown;
-              lastDeferredReason = retryDelivery.deferredReason;
-              sendOutcomeUnknown = false;
-              possiblePromptMutations = 0;
-              ciDeliveryTerminal ||= !retryDelivery.retryable;
-              acceptedTurnToken = retryDelivery.turnToken ?? acceptedTurnToken;
-              if (retryDelivery.sent) runnerReplaced = retryDelivery.runnerReplaced === true;
-              return retryDelivery.sent;
-            },
-            rediscover: (storedTarget) =>
-              rediscoverAcceptingWorkerPane(vars!, session, runner, storedTarget),
-            persistTarget: async (adopted, window) => {
-              const corrected = { session, window, pane: null, target: adopted };
-              await upsertAgentContext(runId, 'ci-fix', { target: corrected });
-              const workerRole = primaryRoleForFlow(getRun(runId)?.flowType);
-              if (getRun(runId)?.agentContexts?.some((ctx) => ctx.role === workerRole)) {
-                await upsertAgentContext(runId, workerRole, { target: corrected });
-              }
-            },
-            getRun,
-            shouldAbort: () => ciDeliveryTerminal,
-            isTargetBound: () => ciPromptSendAttempted || sendOutcomeUnknown,
-            deferredReason: () => lastDeferredReason,
-          });
-          sent = retry.sent;
-          workerTarget = retry.target;
-        }
       }
-      console.log(
-        `[ci-monitor] run ${runId.slice(0, 8)} — CI fix nudge ${sent ? 'sent' : 'NOT delivered (retry window exhausted)'} to ${workerTarget}${!sent && lastDeferredReason ? `: ${lastDeferredReason}` : ''}`,
-      );
-      if (ciFixHasUnconfirmedPromptSend(sent, ciPromptSendAttempted)) {
-        unconfirmedPromptSend = true;
-      }
-      if (!sent && !unconfirmedPromptSend) {
-        await markAgentContextStatus(runId, 'ci-fix', 'failed');
-        await unwatchContext(slotId, 'ci-fix');
-        // Undelivered nudge burns no attempt: refund the dedup counters and
-        // schedule a fallback poll so the fix retries instead of stalling.
-        const retryAt = new Date(Date.now() + INLINE_FIX_FALLBACK_POLL_MS).toISOString();
-        // Refund the consecutive window only: totalAttempts stays consumed so a
-        // never-delivering pane cannot retry unboundedly past MAX_INLINE_CI_FIX_TOTAL.
-        mutateDedup(runId, (s) => {
-          s.consecutiveAttempts = Math.max(0, s.consecutiveAttempts - 1);
-        });
-        clearInlineFixState(runId, { phase: 'polling', nextPollAt: retryAt }, writeResult.taskPath);
-        return {
-          attempted: true,
-          success: false,
-          attempts,
-          durationMs: Date.now() - startedAt,
-          retryScheduled: true,
-        };
-      }
-    } catch (err) {
-      console.warn(
-        `[ci-monitor] run ${runId.slice(0, 8)} — failed to send nudge: ${(err as Error).message}`,
-      );
-      if (ciFixHasUnconfirmedPromptSend(false, ciPromptSendAttempted || sendOutcomeUnknown)) {
-        unconfirmedPromptSend = true;
-      } else {
-        // Same undelivered semantics as a deferred send: refund the consecutive
-        // window and schedule a fallback poll. totalAttempts stays consumed so a
-        // permanently dead session is still bounded by MAX_INLINE_CI_FIX_TOTAL.
-        const retryAt = new Date(Date.now() + INLINE_FIX_FALLBACK_POLL_MS).toISOString();
-        mutateDedup(runId, (s) => {
-          s.consecutiveAttempts = Math.max(0, s.consecutiveAttempts - 1);
-        });
-        clearInlineFixState(runId, { phase: 'polling', nextPollAt: retryAt }, writeResult.taskPath);
-        return {
-          attempted: true,
-          success: false,
-          attempts,
-          durationMs: Date.now() - startedAt,
-          retryScheduled: true,
-        };
-      }
-    }
-    const ciFixContext = await upsertAgentContext(runId, 'ci-fix', {
-      status: 'working',
-      taskFile: writeResult.taskPath,
-      signalFile: taskDirRelPath(writeResult.taskDir, CI_FIX_CHECKLIST_TARGET.signal),
-      runner,
-      model: run?.metrics.model ?? null,
-      target: { session, window: null, pane: null, target: workerTarget },
-      ...((runnerReplaced
-        ? null
-        : runnerSessionContextPatch(
-            {
-              runnerSessionId: retainedSession.binding?.runnerSessionId ?? null,
-              runnerSessionPath: retainedSession.binding?.runnerSessionPath ?? null,
-            },
-            'retained CI fix worker session',
-          )) ?? clearedRunnerSessionContextPatch()),
-      promptDeliveryStartedAt:
-        recoveredContext?.promptDeliveryStartedAt ?? new Date().toISOString(),
-      deliveryBaselineRef: beforeSha,
-      deliveryBaselinePanePid,
-    });
-    ciFixContextStarted = true;
-    if (ciFixContext) await watchContext(slotId, ciFixContext);
-    if ((!retainedSession.binding || runnerReplaced) && !unconfirmedPromptSend) {
-      // No retained binding means `relaunchWorkerSession` respawned the runner,
-      // and `runnerReplaced` means the delivery itself respawned it with the
-      // prompt. Either way this delivery owns a brand-new session that no
-      // earlier capture can supply. Attribute it to the delivery pane and bind
-      // both the ci-fix role and the worker role that now shares the pane.
-      await recordCiFixRunnerSession(vars, runId, runner, workerTarget, {
-        replaced: runnerReplaced ? (retainedSession.binding ?? undefined) : undefined,
-      });
+      const tmuxTarget = workerTarget;
+      const tmuxVars = vars;
+      const turnToken = acceptedTurnToken;
+      readTurnState = () => readRunnerTurnState(tmuxVars, tmuxTarget, runner, turnToken);
+      readActivity = () => readRunnerActivityFromObservability(tmuxVars, tmuxTarget, runner);
     }
     mergeCIWatchOutputPatch(runId, {
       phase: 'waiting_for_worker',
@@ -1299,7 +1218,6 @@ async function attemptInlineCIFix(
       };
     };
 
-    const feedbackTiming = getRunnerDefinition(runner, run?.scripted).feedbackTiming;
     const inactivityMs = feedbackTiming?.inactivityMs ?? INLINE_FIX_TIMEOUT_MS;
     let deadline = Date.now() + inactivityMs;
     const hardDeadline =
@@ -1307,7 +1225,7 @@ async function attemptInlineCIFix(
     let lastInvalidSignalReason: string | null = null;
     let progress: InlineFixProgress = { lastProgressAt: Date.now(), stalled: false };
     while (Date.now() < hardDeadline && !signal.aborted) {
-      const turnState = await readRunnerTurnState(vars, workerTarget, runner, acceptedTurnToken);
+      const turnState = await readTurnState();
       progress = advanceInlineFixProgress(progress, turnState, Date.now());
       if (progress.stalled) {
         const blockedReason = `Inline CI fix made no tool progress for ${Math.round((Date.now() - progress.lastProgressAt) / 60_000)} minutes; check worker hooks or a long-running tool before retrying`;
@@ -1323,7 +1241,7 @@ async function attemptInlineCIFix(
         if (!acceptedTurnToken) {
           // A delivery recovered after a gateway restart carries no turn token;
           // the runner hook's activity reading stands in for the exact turn.
-          const activity = await readRunnerActivityFromObservability(vars, workerTarget, runner);
+          const activity = await readActivity();
           if (!inlineFixRunnerStillBusy(false, null, activity)) break;
           deadline = Math.min(hardDeadline, Date.now() + inactivityMs);
           console.log(
@@ -1538,7 +1456,9 @@ async function attemptInlineCIFix(
         };
       }
 
-      const alive = await isWorkerSessionAlive(slotId, runner, runId);
+      const alive = await isWorkerSessionAlive(slotId, runner, runId, {
+        treatUnknownAsAlive: true,
+      });
       if (!alive) {
         console.log(
           `[ci-monitor] run ${runId.slice(0, 8)} — worker session died during inline fix without success signal`,
@@ -1565,12 +1485,8 @@ async function attemptInlineCIFix(
       }
     }
 
-    const terminalTurnState = acceptedTurnToken
-      ? await readRunnerTurnState(vars, workerTarget, runner, acceptedTurnToken)
-      : null;
-    const terminalActivity = acceptedTurnToken
-      ? null
-      : await readRunnerActivityFromObservability(vars, workerTarget, runner);
+    const terminalTurnState = acceptedTurnToken ? await readTurnState() : null;
+    const terminalActivity = acceptedTurnToken ? null : await readActivity();
     // Same rule at the hard deadline: a worker the hook still shows busy is
     // held for the operator, never handed to an automatic follow-up.
     if (inlineFixRunnerStillBusy(Boolean(acceptedTurnToken), terminalTurnState, terminalActivity)) {
@@ -1695,13 +1611,32 @@ export async function tryInlineCIFix(
   if (comments.length > 0 && failedChecks.length === 0 && !allCommentsAreFromBots(comments))
     return null;
 
-  let alive = await isWorkerSessionAlive(slotId, runner, runId);
+  let alive: boolean;
+  if (run.transport === 'native') {
+    const { readNativeCiFixWorkerLiveness } = await import('./native-fix.js');
+    const liveness = await readNativeCiFixWorkerLiveness(runId);
+    if (liveness === 'unknown') {
+      if (recoveringDelivery) {
+        console.warn(
+          `[ci-monitor] run ${runId.slice(0, 8)} — native worker liveness unknown during in-flight fix recovery; deferring follow-up`,
+        );
+        return { attempted: false, success: false, attempts, retryScheduled: true };
+      }
+      console.warn(
+        `[ci-monitor] run ${runId.slice(0, 8)} — native worker liveness unknown, skipping inline fix`,
+      );
+      return null;
+    }
+    alive = liveness === 'working';
+  } else {
+    alive = await isWorkerSessionAlive(slotId, runner, runId);
+  }
   if (!alive) {
     if (run.mode === 'autonomous' || run.mode === 'validation') {
       console.log(
         `[ci-monitor] run ${runId.slice(0, 8)} — worker session not alive, relaunching warm worker`,
       );
-      alive = await relaunchWorkerSession(slotId, runId);
+      alive = await relaunchWorkerSession(slotId, runId, signal);
     }
     if (!alive) {
       console.log(
