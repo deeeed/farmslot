@@ -1,18 +1,18 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
-import {
-  formatNativeSessionAnalyticsDisplay,
-  formatSessionAnalyticsPillLabel,
-  formatSubagentMetricDetail,
-  formatSubagentModelLabel,
-  type NativeSessionAnalytics,
-} from '@farmslot/protocol';
+import type { NativeSessionAnalytics } from '@farmslot/protocol';
 import {
   formatContextBreakdownLine,
   formatContextTokens,
   type NativeContextFillMetrics,
   type NativeHistoryWindowSummary,
 } from '@farmslot/protocol/client-cache';
+import {
+  formatNativeSessionAnalyticsDisplay,
+  formatSessionAnalyticsPillLabel,
+  formatSubagentMetricDetail,
+  formatSubagentModelLabel,
+} from '@farmslot/protocol/native-session-models/session-analytics-format';
 
 function formatInspectorCompactionTimestamp(iso: string | undefined): string | undefined {
   if (!iso) return undefined;

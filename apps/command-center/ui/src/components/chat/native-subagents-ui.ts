@@ -1,16 +1,15 @@
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
+import type { NativeSessionInfo, NativeSessionSubagentMetric } from '@farmslot/protocol';
+import { formatContextTokens } from '@farmslot/protocol/client-cache';
 import {
   formatAnalyticsDuration,
   formatAnalyticsUsd,
   formatSubagentActivitySummary,
   formatSubagentModelLabel,
   isSubagentActiveInSession,
-  type NativeSessionInfo,
-  type NativeSessionSubagentMetric,
-} from '@farmslot/protocol';
-import { formatContextTokens } from '@farmslot/protocol/client-cache';
+} from '@farmslot/protocol/native-session-models/session-analytics-format';
 
 export { nativeSubagentsStyles } from './native-subagents-styles.js';
 

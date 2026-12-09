@@ -89,6 +89,16 @@
       "import": "./dist/native-session-models/session-analytics.js",
       "default": "./dist/native-session-models/session-analytics.js"
     },
+    "./native-session-models/session-analytics-derive": {
+      "types": "./dist/native-session-models/session-analytics-derive.d.ts",
+      "import": "./dist/native-session-models/session-analytics-derive.js",
+      "default": "./dist/native-session-models/session-analytics-derive.js"
+    },
+    "./native-session-models/session-analytics-format": {
+      "types": "./dist/native-session-models/session-analytics-format.d.ts",
+      "import": "./dist/native-session-models/session-analytics-format.js",
+      "default": "./dist/native-session-models/session-analytics-format.js"
+    },
     "./native-session-models/session-liveness": {
       "types": "./dist/native-session-models/session-liveness.d.ts",
       "import": "./dist/native-session-models/session-liveness.js",

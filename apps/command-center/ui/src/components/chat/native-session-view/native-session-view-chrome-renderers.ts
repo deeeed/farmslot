@@ -1,7 +1,6 @@
 import { html, nothing } from 'lit';
 
 import {
-  deriveNativeSessionAnalytics,
   Methods,
   type NativeSessionAnalytics,
   type NativeSessionInfo,
@@ -14,6 +13,7 @@ import {
   nativeObservationQuery,
   nativeTimeline,
 } from '@farmslot/protocol/client-cache';
+import { deriveNativeSessionAnalytics } from '@farmslot/protocol/native-session-models/session-analytics-derive';
 
 import {
   getResourceCache,
