@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Run } from '@farmslot/protocol';
-import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { currentFarmPaths, type GatewayFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { excludeDirFromSpotlight } from '@farmslot/protocol/node/spotlight-exclude';
 
 import { isGatewayTestProcess, isolatedTestPath } from '../../core/isolated-test-path.js';
@@ -65,7 +65,7 @@ export function runSessionArchiveDir(runId: string): string {
   return path.join(runStatePaths().sessionArchives, runId);
 }
 
-function allowNestedUnderCheckout(paths: ReturnType<typeof currentFarmPaths>): boolean {
+function allowNestedUnderCheckout(paths: GatewayFarmPaths): boolean {
   return paths.layout === 'legacy' && !paths.envOverrides.includes('FARMSLOT_RUNS_DIR');
 }
 
