@@ -298,7 +298,7 @@ mock.module('../core/exec.js', {
           stderr: '',
         };
       }
-      if (command.includes('CI-FIX-SIGNAL.json') && command.startsWith('cat ')) {
+      if (command.includes('CI-FIX-SIGNAL.json') && command.includes('cat ')) {
         return { exitCode: 0, stdout: signalRaw, stderr: '' };
       }
       if (command.includes('rm -f')) {
@@ -879,4 +879,101 @@ test('readNativeCiFixTurnState treats queued prompts on current generation as ac
   ];
   const cancelled = await readNativeCiFixTurnState(run.id, 'ci-fix', commandId);
   assert.equal(cancelled?.value, 'idle');
+});
+
+test('tryInlineCIFix defers follow-up instead of returning null when recovering an in-flight fix with unknown liveness', async () => {
+  resetFixture();
+  const run = createNativeRun();
+  const inFlightCiFix: AgentContext = {
+    id: 'ci-fix',
+    label: 'CI fix',
+    role: 'ci-fix',
+    status: 'working',
+    slotId: slotVars.slotId,
+    runId: run.id,
+    runner: 'codex',
+    model: 'gpt-5-codex',
+    taskFile: '.agent/tasks/example-task/CI-FIX.md',
+    signalFile: '.agent/tasks/example-task/CI-FIX-SIGNAL.json',
+    deliveryBaselineRef: headSha,
+    promptDeliveryStartedAt: '2026-12-09T00:01:00.000Z',
+    ciFixPrompt: 'CI fix attempt 1 prompt',
+    target: null,
+    nativeSessionOwner: { contextId: 'dev', sessionId: 'ns-1', leaseId: 'lease-1' },
+    nativeCommandId: 'cmd-in-flight-1',
+    nativeCommandText: 'CI fix attempt 1 prompt',
+  };
+  runs.set(run.id, { ...run, agentContexts: [...(run.agentContexts ?? []), inFlightCiFix] });
+  onSnapshotRead = () => {
+    throw new Error('transient native host timeout');
+  };
+
+  const result = await tryInlineCIFix(
+    run.id,
+    slotVars.slotId,
+    [],
+    ['lint'],
+    42,
+    'org/repo',
+    new AbortController().signal,
+  );
+
+  assert.equal(tmuxTargetCalls, 0);
+  assert.equal(sendCalls.length, 0);
+  assert.equal(resumeCalls.length, 0);
+  assert.equal(result?.retryScheduled, true, 'must defer follow-up rather than returning null');
+});
+
+test('tryInlineCIFix does not resend when completion evidence is unreadable after prior generation exit', async () => {
+  resetFixture();
+  const priorCommandId = 'cmd-gen1-unreadable';
+  sessionGeneration = 'gen-2';
+  sessionState = 'idle';
+  sessionProcessStopped = false;
+  sessionCommands = [
+    {
+      generation: 'gen-1',
+      commandId: priorCommandId,
+      state: 'accepted',
+      submitted: true,
+      accepted: true,
+    },
+  ];
+  const run = createNativeRun();
+  const interruptedCiFix: AgentContext = {
+    id: 'ci-fix',
+    label: 'CI fix',
+    role: 'ci-fix',
+    status: 'working',
+    slotId: slotVars.slotId,
+    runId: run.id,
+    runner: 'codex',
+    model: 'gpt-5-codex',
+    taskFile: '.agent/tasks/example-task/CI-FIX.md',
+    signalFile: '.agent/tasks/example-task/CI-FIX-SIGNAL.json',
+    deliveryBaselineRef: headSha,
+    promptDeliveryStartedAt: '2026-12-09T00:01:00.000Z',
+    ciFixPrompt: 'CI fix attempt 1 prompt',
+    target: null,
+    nativeSessionOwner: { contextId: 'dev', sessionId: 'ns-1', leaseId: 'lease-1' },
+    nativeCommandId: priorCommandId,
+    nativeCommandText: 'CI fix attempt 1 prompt',
+  };
+  runs.set(run.id, { ...run, agentContexts: [...(run.agentContexts ?? []), interruptedCiFix] });
+  // Simulate partial/corrupt signal write on slot: unreadable evidence must not trigger a resend.
+  signalRaw = '{"status":';
+
+  const result = await tryInlineCIFix(
+    run.id,
+    slotVars.slotId,
+    [],
+    ['lint'],
+    42,
+    'org/repo',
+    new AbortController().signal,
+  );
+
+  assert.equal(tmuxTargetCalls, 0);
+  assert.equal(sendCalls.length, 0, 'unreadable evidence must not rotate and resend command');
+  assert.equal(result?.blocked, true);
 });

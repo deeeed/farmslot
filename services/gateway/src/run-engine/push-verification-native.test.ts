@@ -111,7 +111,7 @@ test('deliverPublishNudge routes native-transport workers through sendNativeWork
     offBranchRepair: () => '',
   });
 
-  assert.equal(nudged, true);
+  assert.equal(nudged, 'confirmed');
   assert.equal(tmuxTargetCalls, 0);
   assert.equal(tmuxSendCalls, 0);
   assert.equal(nativeSendCalls.length, 1);
@@ -148,4 +148,32 @@ test('verifyWorkerPushedBranch retries native publish nudge once worker turn fin
   assert.equal(tmuxSendCalls, 0);
   assert.equal(nativeSendCalls.length, 2);
   assert.equal(nativeSendCalls[0]?.key, nativeSendCalls[1]?.key);
+});
+
+test('verifyWorkerPushedBranch stops native publish retry when aborted', async () => {
+  pushed = false;
+  nativeSendOutcomes = ['not-attempted', 'confirmed'];
+  tmuxTargetCalls = 0;
+  tmuxSendCalls = 0;
+  nativeSendCalls.length = 0;
+
+  const run: Run = {
+    ...makeRun({
+      flowType: 'dev',
+      mode: 'autonomous',
+      slotId: vars.slotId,
+      branch: 'feat/example',
+    }),
+    transport: 'native',
+    nativeOwnerPrincipalId: 'owner-1',
+  };
+  runs.set(run.id, run);
+
+  const controller = new AbortController();
+  controller.abort();
+  const result = await verifyWorkerPushedBranch(run.id, vars.slotId, controller.signal, 10);
+
+  assert.equal(result.verified, false);
+  assert.equal(result.aborted, true);
+  assert.equal(nativeSendCalls.length, 0);
 });

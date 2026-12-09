@@ -21,6 +21,8 @@ import {
   assertNativeCiFixRunCurrent,
   readNativeCiFixTurnState,
   relaunchNativeCiFixWorker,
+  rotateNativeCiFixContinuationCommand,
+  sleepAbortable,
 } from './native-fix-session.js';
 export {
   isNativeCiFixWorkerAlive,
@@ -31,8 +33,6 @@ export {
 } from './native-fix-session.js';
 
 const DEFAULT_NATIVE_CI_FIX_RETRY_POLL_MS = 500;
-const CONTINUATION_SUFFIX =
-  'Continue this fix pass. Preserve completed work and do not repeat completed steps.';
 
 export type NativeCiFixDeliveryAttempt =
   | { status: 'delivered'; turnToken: string; sendAttempted: true }
@@ -62,21 +62,6 @@ export interface NativeCiFixDeliveredSession {
   contextId: string;
   readTurnState: () => Promise<ObservabilityReading<RunnerSessionDeliveryState> | null>;
   readActivity: () => Promise<ObservabilityReading<RunnerActivity> | null>;
-}
-
-function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0 || signal?.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
 }
 
 export async function prepareNativeCiFix(input: {
@@ -142,42 +127,6 @@ export async function prepareNativeCiFix(input: {
     'native ci-fix instruction',
   );
   return context;
-}
-
-async function rotateContinuationCommand(
-  runId: string,
-  contextId: string,
-  slotId: string,
-  generation: number | undefined,
-  signal?: AbortSignal,
-): Promise<AgentContext | null> {
-  const newCommandId = randomUUID();
-  const updated = await upsertAgentContext(
-    runId,
-    'ci-fix',
-    { id: contextId },
-    {
-      mirrorIf: (slot) => slot.current_run_id === runId,
-      resolvePatch: (current) => {
-        assertNativeCiFixRunCurrent(runId, slotId, generation, signal);
-        if (!current?.nativeCommandText) {
-          throw new Error('Native CI fix instruction unavailable for continuation');
-        }
-        const text = current.nativeCommandText.includes(CONTINUATION_SUFFIX)
-          ? current.nativeCommandText
-          : `${current.nativeCommandText}\n${CONTINUATION_SUFFIX}`;
-        return {
-          status: 'launching',
-          nativeCommandId: newCommandId,
-          nativeCommandText: text,
-          promptDeliveryStartedAt: undefined,
-        };
-      },
-    },
-  );
-  const runAfter = getRun(runId);
-  if (runAfter) await persistRunNow(runAfter, 'native ci-fix continuation command');
-  return updated;
 }
 
 function classifyExistingSnapshot(
@@ -327,6 +276,70 @@ async function activateNativeCiFixContext(
   return active;
 }
 
+export type NativeCiFixTerminalEvidence = 'present' | 'absent' | 'unknown';
+
+type InterruptedReconciliation =
+  | { action: 'settled'; context: AgentContext }
+  | { action: 'wait'; reason: string }
+  | { action: 'continue' }
+  | { action: 'stop' };
+
+async function reconcileInterruptedPriorGeneration(input: {
+  runId: string;
+  slotId: string;
+  context: AgentContext;
+  generation: number | undefined;
+  continuedInterrupted: boolean;
+  signal: AbortSignal;
+  probeTerminalEvidence?: () => Promise<NativeCiFixTerminalEvidence>;
+}): Promise<InterruptedReconciliation> {
+  const evidence = (await input.probeTerminalEvidence?.()) ?? 'absent';
+  if (evidence === 'present') {
+    const active = await activateNativeCiFixContext(
+      input.runId,
+      input.slotId,
+      input.context.id,
+      input.context,
+    );
+    return { action: 'settled', context: active };
+  }
+  if (evidence === 'unknown') {
+    return { action: 'wait', reason: 'cannot confirm prior native CI fix completion evidence' };
+  }
+  if (input.continuedInterrupted) return { action: 'stop' };
+  await rotateNativeCiFixContinuationCommand(
+    input.runId,
+    input.context.id,
+    input.slotId,
+    input.generation,
+    input.signal,
+  );
+  return { action: 'continue' };
+}
+
+async function finalizeUndeliveredNativeCiFix(
+  runId: string,
+  slotId: string,
+  fallback: AgentContext,
+  sendAttempted: boolean,
+  deferredReason: string | null,
+): Promise<NativeCiFixDispatchResult> {
+  const latestRun = getRun(runId);
+  const latestContext =
+    (latestRun ? selectAgentContext(latestRun, { contextId: fallback.id }) : null) ?? fallback;
+  const finalContext = sendAttempted
+    ? await activateNativeCiFixContext(runId, slotId, fallback.id, latestContext)
+    : latestContext;
+  return { sent: false, sendAttempted, deferredReason, context: finalContext };
+}
+
+function deliveredDispatchResult(
+  context: AgentContext,
+  turnToken: string,
+): NativeCiFixDispatchResult {
+  return { sent: true, sendAttempted: true, turnToken, deferredReason: null, context };
+}
+
 export async function dispatchNativeCiFix(input: {
   runId: string;
   slotId: string;
@@ -336,7 +349,7 @@ export async function dispatchNativeCiFix(input: {
   beforeSha: string;
   recoveredContext: AgentContext | null;
   signal: AbortSignal;
-  hasTerminalEvidence?: () => Promise<boolean>;
+  probeTerminalEvidence?: () => Promise<NativeCiFixTerminalEvidence>;
   retryWindowMs?: number;
   retryIntervalMs?: number;
 }): Promise<NativeCiFixDispatchResult> {
@@ -384,44 +397,34 @@ export async function dispatchNativeCiFix(input: {
         context.id,
         context,
       );
-      return {
-        sent: true,
-        sendAttempted: true,
-        turnToken: attempt.turnToken,
-        deferredReason: null,
-        context: active,
-      };
+      return deliveredDispatchResult(active, attempt.turnToken);
     }
     lastReason = attempt.reason;
     if (attempt.sendAttempted) sendAttempted = true;
     if (attempt.status === 'interrupted-prior-generation') {
-      if (await input.hasTerminalEvidence?.()) {
-        const active = await activateNativeCiFixContext(
-          input.runId,
-          input.slotId,
-          context.id,
-          context,
-        );
-        return {
-          sent: true,
-          sendAttempted: true,
-          turnToken: attempt.turnToken,
-          deferredReason: null,
-          context: active,
-        };
+      const reconciled = await reconcileInterruptedPriorGeneration({
+        runId: input.runId,
+        slotId: input.slotId,
+        context,
+        generation: latestRun.engineState?.generation,
+        continuedInterrupted,
+        signal: input.signal,
+        probeTerminalEvidence: input.probeTerminalEvidence,
+      });
+      if (reconciled.action === 'settled') {
+        return deliveredDispatchResult(reconciled.context, attempt.turnToken);
       }
-      if (!continuedInterrupted) {
+      if (reconciled.action === 'continue') {
         continuedInterrupted = true;
-        await rotateContinuationCommand(
-          input.runId,
-          context.id,
-          input.slotId,
-          latestRun.engineState?.generation,
-          input.signal,
-        );
         continue;
       }
-      break;
+      if (reconciled.action === 'stop') break;
+      lastReason = reconciled.reason;
+      await sleepAbortable(
+        Math.min(retryIntervalMs, Math.max(0, deadline - Date.now())),
+        input.signal,
+      );
+      continue;
     }
     if (attempt.status === 'relaunch-required') {
       const canRelaunch =
@@ -438,14 +441,13 @@ export async function dispatchNativeCiFix(input: {
     );
   } while (Date.now() < deadline && !input.signal.aborted);
 
-  const latestRunAtEnd = getRun(input.runId);
-  const latestContext =
-    (latestRunAtEnd ? selectAgentContext(latestRunAtEnd, { contextId: context.id }) : null) ??
-    context;
-  const finalContext = sendAttempted
-    ? await activateNativeCiFixContext(input.runId, input.slotId, context.id, latestContext)
-    : latestContext;
-  return { sent: false, sendAttempted, deferredReason: lastReason, context: finalContext };
+  return finalizeUndeliveredNativeCiFix(
+    input.runId,
+    input.slotId,
+    context,
+    sendAttempted,
+    lastReason,
+  );
 }
 
 export async function deliverNativeCiFixForAttempt(input: {
@@ -457,7 +459,7 @@ export async function deliverNativeCiFixForAttempt(input: {
   beforeSha: string;
   recoveredContext: AgentContext | null;
   signal: AbortSignal;
-  hasTerminalEvidence?: () => Promise<boolean>;
+  probeTerminalEvidence?: () => Promise<NativeCiFixTerminalEvidence>;
   retryWindowMs?: number;
   retryIntervalMs?: number;
 }): Promise<NativeCiFixDeliveredSession> {

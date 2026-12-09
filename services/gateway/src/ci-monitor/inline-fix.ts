@@ -704,31 +704,36 @@ type NativeInlineCiFixOutcome =
     }
   | { status: 'retry'; result: InlineCIFix };
 
-async function hasCiFixTerminalEvidence(
+async function probeCiFixTerminalEvidence(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  runId: string,
   slotId: string,
   signalPath: string,
   beforeSha: string,
-): Promise<boolean> {
+): Promise<'present' | 'absent' | 'unknown'> {
   const currentSha = await getSlotHeadSha(slotId);
-  if (currentSha && currentSha !== beforeSha) return true;
+  if (!currentSha) return 'unknown';
+  if (currentSha !== beforeSha && !pendingBranchMaintenance(getRun(runId))) return 'present';
   try {
-    const raw = (await execOnSlot(vars, `cat '${signalPath}' 2>/dev/null || true`)).stdout.trim();
-    if (!raw) return false;
-    const parsed = normalizeWorkerSignal(JSON.parse(raw) as WorkerSignal);
-    return (
-      parsed.ok &&
-      (parsed.signal.status === 'complete' ||
-        parsed.signal.status === 'done' ||
-        parsed.signal.status === 'failed' ||
-        parsed.signal.status === 'blocked')
+    const res = await execOnSlot(
+      vars,
+      `if test -f ${shellQuote(signalPath)}; then cat ${shellQuote(signalPath)}; fi`,
     );
+    if (res.exitCode !== 0) return 'unknown';
+    const raw = res.stdout.trim();
+    if (!raw) return 'absent';
+    const parsed = normalizeWorkerSignal(JSON.parse(raw) as WorkerSignal);
+    if (!parsed.ok) return 'unknown';
+    const status = parsed.signal.status;
+    return status === 'complete' || status === 'done' || status === 'failed' || status === 'blocked'
+      ? 'present'
+      : 'absent';
   } catch (err) {
-    // Malformed or unreadable signal file is not terminal evidence.
+    // Unreadable or partially written signal file cannot prove the prior fix left no terminal work.
     console.warn(
       `[ci-monitor] terminal evidence probe failed for ${slotId}: ${(err as Error).message}`,
     );
-    return false;
+    return 'unknown';
   }
 }
 
@@ -757,8 +762,14 @@ async function deliverNativeInlineCiFix(input: {
     beforeSha: input.beforeSha,
     recoveredContext: input.recoveredContext,
     signal: input.signal,
-    hasTerminalEvidence: () =>
-      hasCiFixTerminalEvidence(input.vars, input.slotId, input.signalPath, input.beforeSha),
+    probeTerminalEvidence: () =>
+      probeCiFixTerminalEvidence(
+        input.vars,
+        input.runId,
+        input.slotId,
+        input.signalPath,
+        input.beforeSha,
+      ),
     retryWindowMs: input.feedbackTiming?.retryWindowMs,
     retryIntervalMs: input.feedbackTiming?.retryMs,
   });
@@ -1605,6 +1616,12 @@ export async function tryInlineCIFix(
     const { readNativeCiFixWorkerLiveness } = await import('./native-fix.js');
     const liveness = await readNativeCiFixWorkerLiveness(runId);
     if (liveness === 'unknown') {
+      if (recoveringDelivery) {
+        console.warn(
+          `[ci-monitor] run ${runId.slice(0, 8)} — native worker liveness unknown during in-flight fix recovery; deferring follow-up`,
+        );
+        return { attempted: false, success: false, attempts, retryScheduled: true };
+      }
       console.warn(
         `[ci-monitor] run ${runId.slice(0, 8)} — native worker liveness unknown, skipping inline fix`,
       );

@@ -27,7 +27,7 @@ import { shellQuote } from '../core/tmux.js';
 import { assertRunCommitSignatures } from '../run-completion/commit-signatures.js';
 import { getRun } from '../runs/store.js';
 
-import { deliverPublishNudge } from './push-verification-nudge.js';
+import { createPublishNudgeController } from './push-verification-nudge.js';
 
 const WORKER_OWNED_PUSH_FLOWS = new Set(['pr-complete', 'update-branch']);
 // Dev workers commit locally and the publication step performs the push, so a push
@@ -341,36 +341,6 @@ export function stateSatisfiesMode(state: WorktreePublishState, mode: 'push' | '
   return state.dirtyFiles === 0 && state.unpushedCommits === 0;
 }
 
-async function tryDeliverPublishNudge(
-  run: Run,
-  slotId: string,
-  vars: Awaited<ReturnType<typeof loadSlotVars>>,
-  branch: string,
-  mode: 'push' | 'commit',
-  state: WorktreePublishState,
-  label: string,
-): Promise<boolean> {
-  try {
-    const nudged = await deliverPublishNudge(run, slotId, vars, branch, mode, {
-      offBranch: state.offBranch,
-      describeOffBranch,
-      offBranchRepair,
-    });
-    console.log(
-      `[push-verification] run ${run.id.slice(0, 8)} — ${label} ${nudged ? 'delivered' : 'NOT delivered (send deferred/failed)'}`,
-    );
-    return nudged;
-  } catch (err) {
-    // Target resolution can fail when the worker session is gone (relaunch
-    // left a bare shell); the bounded wait below still gives a mid-push
-    // worker time to land, then we surface unverified loudly.
-    console.warn(
-      `[push-verification] run ${run.id.slice(0, 8)} — ${label} failed: ${(err as Error).message}`,
-    );
-    return false;
-  }
-}
-
 /**
  * Verify the slot worktree is committed and pushed for worker-owned-push
  * flows. When it is not, deliver ONE publish nudge to the worker session and
@@ -424,15 +394,13 @@ export async function verifyWorkerPushedBranch(
     `[push-verification] run ${runId.slice(0, 8)} — worker signaled complete but ${state.offBranch ? describeOffBranch(branch, state.offBranch) : `${branch} has ${describe(state, mode)}`}; sending publish nudge`,
   );
 
-  let nudged = await tryDeliverPublishNudge(
-    run,
-    slotId,
-    vars,
-    branch,
-    mode,
-    state,
-    'publish nudge',
-  );
+  const nudgeState = (current: WorktreePublishState) => ({
+    offBranch: current.offBranch,
+    describeOffBranch,
+    offBranchRepair,
+  });
+  const nudge = createPublishNudgeController(run, slotId, vars, branch, mode, signal);
+  await nudge.sendInitial(nudgeState(state));
 
   const deadline = Date.now() + PUSH_NUDGE_WAIT_MS;
   while (Date.now() < deadline) {
@@ -445,7 +413,7 @@ export async function verifyWorkerPushedBranch(
       return { verified: false, aborted: true, reason: 'verification aborted (run cancelled)' };
     }
     const next = await inspectWorktreeWithRetry(branch, mode, execute, deadline, signal);
-    if (next === 'aborted') {
+    if (next === 'aborted' || signal?.aborted) {
       return { verified: false, aborted: true, reason: 'verification aborted (run cancelled)' };
     }
     state = next;
@@ -462,20 +430,10 @@ export async function verifyWorkerPushedBranch(
         dirtyFiles: state.dirtyFiles,
         unpushedCommits: state.unpushedCommits,
         remoteChecked: state.remoteChecked,
-        nudged,
+        nudged: nudge.isNudged(),
       };
     }
-    if (run.transport === 'native' && !nudged) {
-      nudged = await tryDeliverPublishNudge(
-        run,
-        slotId,
-        vars,
-        branch,
-        mode,
-        state,
-        'native publish nudge retry',
-      );
-    }
+    await nudge.retryIfNative(nudgeState(state));
   }
 
   return {
@@ -486,6 +444,6 @@ export async function verifyWorkerPushedBranch(
     dirtyFiles: state.dirtyFiles,
     unpushedCommits: state.unpushedCommits,
     remoteChecked: state.remoteChecked,
-    nudged,
+    nudged: nudge.isNudged(),
   };
 }

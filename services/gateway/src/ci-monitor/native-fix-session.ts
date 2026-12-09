@@ -1,6 +1,8 @@
-import { isTerminalRunStatus } from '@farmslot/protocol';
+import { randomUUID } from 'node:crypto';
 
-import { selectAgentContext } from '../agents/contexts.js';
+import { type AgentContext, isTerminalRunStatus } from '@farmslot/protocol';
+
+import { selectAgentContext, upsertAgentContext } from '../agents/contexts.js';
 import { prepareRetainedRunCapabilities } from '../run-engine/declared-capabilities.js';
 import {
   nativeWorkerLiveStatus,
@@ -12,9 +14,27 @@ import type {
   ObservabilityReading,
   RunnerSessionDeliveryState,
 } from '../runners/observability-types.js';
-import { getRun } from '../runs/store.js';
+import { getRun, persistRunNow } from '../runs/store.js';
+
+const CONTINUATION_SUFFIX =
+  'Continue this fix pass. Preserve completed work and do not repeat completed steps.';
 
 export type NativeCiFixWorkerLiveness = 'working' | 'idle' | 'unknown';
+
+export function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 export function assertNativeCiFixRunCurrent(
   runId: string,
@@ -116,4 +136,40 @@ export async function readNativeCiFixTurnState(
     );
     return null;
   }
+}
+
+export async function rotateNativeCiFixContinuationCommand(
+  runId: string,
+  contextId: string,
+  slotId: string,
+  generation: number | undefined,
+  signal?: AbortSignal,
+): Promise<AgentContext | null> {
+  const newCommandId = randomUUID();
+  const updated = await upsertAgentContext(
+    runId,
+    'ci-fix',
+    { id: contextId },
+    {
+      mirrorIf: (slot) => slot.current_run_id === runId,
+      resolvePatch: (current) => {
+        assertNativeCiFixRunCurrent(runId, slotId, generation, signal);
+        if (!current?.nativeCommandText) {
+          throw new Error('Native CI fix instruction unavailable for continuation');
+        }
+        const text = current.nativeCommandText.includes(CONTINUATION_SUFFIX)
+          ? current.nativeCommandText
+          : `${current.nativeCommandText}\n${CONTINUATION_SUFFIX}`;
+        return {
+          status: 'launching',
+          nativeCommandId: newCommandId,
+          nativeCommandText: text,
+          promptDeliveryStartedAt: undefined,
+        };
+      },
+    },
+  );
+  const runAfter = getRun(runId);
+  if (runAfter) await persistRunNow(runAfter, 'native ci-fix continuation command');
+  return updated;
 }
