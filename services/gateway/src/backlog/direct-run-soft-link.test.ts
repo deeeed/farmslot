@@ -818,3 +818,78 @@ test('loadBacklog clears a repair marker whose backlog item was deleted', async 
     }
   }
 });
+
+test('linkDirectRunToMatchingBacklog keeps review-pr and qa backlog items aligned by flowType', async () => {
+  const { backlog, runStore } = await freshStores();
+  const prRef = 'deeeed/farmslot#4242';
+  const reviewItem = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Review PR #4242',
+      sourceKind: 'github',
+      sourceRef: prRef,
+      flowType: 'review-pr',
+      status: 'ready',
+    },
+    { kind: 'system' },
+  );
+  const qaItem = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'QA PR #4242',
+      sourceKind: 'github',
+      sourceRef: prRef,
+      flowType: 'qa',
+      status: 'ready',
+    },
+    { kind: 'system' },
+  );
+
+  // Starting QA first must attach to the QA item instead of stealing the older review-pr item.
+  const qaRun = runStore.createRun(
+    {
+      flowType: 'qa',
+      project: 'farmslot-farm',
+      ticketOrPr: prRef,
+      mode: 'autonomous',
+    },
+    {
+      reviewQa: {
+        flowType: 'qa',
+        contract: { version: 1 },
+        qa: {
+          profile: {
+            id: 'pr',
+            title: 'PR QA',
+            template_id: 'qa-pr',
+            inputs: {},
+          },
+          inputs: {},
+        },
+      },
+    },
+  );
+  const reviewRun = runStore.createRun({
+    flowType: 'review-pr',
+    project: 'farmslot-farm',
+    ticketOrPr: prRef,
+    mode: 'autonomous',
+  });
+
+  try {
+    const qaLink = await backlog.linkDirectRunToMatchingBacklog(qaRun);
+    assert.equal(qaLink.action, 'linked');
+    if (qaLink.action === 'linked') assert.equal(qaLink.itemId, qaItem.item.id);
+
+    const reviewLink = await backlog.linkDirectRunToMatchingBacklog(reviewRun);
+    assert.equal(reviewLink.action, 'linked');
+    if (reviewLink.action === 'linked') assert.equal(reviewLink.itemId, reviewItem.item.id);
+  } finally {
+    for (const run of [qaRun, reviewRun]) {
+      if (runStore.getRun(run.id)) {
+        runStore.updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
+        await runStore.deleteRun(run.id);
+      }
+    }
+  }
+});

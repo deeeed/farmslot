@@ -1321,6 +1321,7 @@ export class DispatchWizard extends DispatchWizardState {
       ticket: this._ticketId,
       normalizedTicket: this._normalizedTicket,
       project: this._project,
+      flowType: this._flowType,
     });
   }
 
@@ -1746,6 +1747,7 @@ export class DispatchWizard extends DispatchWizardState {
     this._catalogMode = modeForFlow(flowType);
     this._restoreTemplatePreference();
     this._syncWorkflowSelection();
+    this._checkActiveRunConflict();
   }
 
   private _syncWorkflowSelection(): void {

@@ -244,3 +244,110 @@ test('pull URLs and shorthand enforce the same PR ownership fence', () => {
     false,
   );
 });
+
+test('automated review-pr and qa runs can coexist on the same PR while same-flow and mutating flows stay fenced', async (t) => {
+  const pr = { ...reference.pr, number: 99126 };
+  const prRef = `owner/repo#${pr.number}`;
+  const reviewRun = createRun({
+    flowType: 'review-pr',
+    project: 'project',
+    ticketOrPr: prRef,
+  });
+  updateRun(reviewRun.id, { prWork: { ...reference, pr } });
+  const cleanup: string[] = [reviewRun.id];
+  t.after(async () => {
+    for (const id of cleanup) {
+      updateRun(id, { status: 'done' });
+      await deleteRun(id);
+    }
+  });
+
+  // Manual QA alongside active automated review-pr is admitted and can transition cleanly.
+  const qaRun = createRun(
+    {
+      flowType: 'qa',
+      project: 'project',
+      ticketOrPr: prRef,
+    },
+    {
+      reviewQa: {
+        flowType: 'qa',
+        contract: { version: 1 },
+        qa: {
+          profile: {
+            id: 'pr',
+            title: 'PR QA',
+            template_id: 'qa-pr',
+            inputs: {},
+          },
+          inputs: {},
+        },
+      },
+    },
+  );
+  cleanup.push(qaRun.id);
+  assert.doesNotThrow(() => updateRun(qaRun.id, { status: 'monitoring' }));
+
+  // Inverse direction: automated QA alongside manual review-pr.
+  const automatedQa = {
+    ...makeRun({ flowType: 'qa', project: 'project', status: 'monitoring' }),
+    prWork: reference,
+  };
+  assert.doesNotThrow(() =>
+    assertNoAutomatedPRConflict(
+      { flowType: 'review-pr', project: 'project', ticketOrPr: 'owner/repo#42' },
+      [automatedQa],
+    ),
+  );
+
+  // Same-flow QA and mutating flows remain blocked against automated PR ownership.
+  assert.throws(
+    () =>
+      assertNoAutomatedPRConflict(
+        { flowType: 'qa', project: 'project', ticketOrPr: 'owner/repo#42' },
+        [automatedQa],
+      ),
+    /owned by run/,
+  );
+  assert.throws(
+    () =>
+      assertNoAutomatedPRConflict(
+        { flowType: 'pr-complete', project: 'project', ticketOrPr: 'owner/repo#42' },
+        [automatedQa],
+      ),
+    /owned by run/,
+  );
+  const automatedRepair = {
+    ...makeRun({ flowType: 'pr-complete', project: 'project', status: 'monitoring' }),
+    prWork: { ...reference, kind: 'repair' as const },
+  };
+  assert.throws(
+    () =>
+      assertNoAutomatedPRConflict(
+        { flowType: 'qa', project: 'project', ticketOrPr: 'owner/repo#42' },
+        [automatedRepair],
+      ),
+    /owned by run/,
+  );
+
+  // Cross-project review-pr and qa on the same PR stay fenced.
+  assert.throws(
+    () =>
+      assertNoAutomatedPRConflict(
+        { flowType: 'review-pr', project: 'other-project', ticketOrPr: 'owner/repo#42' },
+        [automatedQa],
+      ),
+    /owned by run/,
+  );
+
+  // PR-bound QA runs own their canonical repo#number without matching a different repo.
+  const manualQa = makeRun({
+    flowType: 'qa',
+    project: 'project',
+    ticketOrPr: 'owner/repo#42',
+    prNumber: 42,
+    status: 'monitoring',
+  });
+  assert.equal(runOwnsPR(manualQa, reference.pr), true);
+  assert.equal(runOwnsPR(manualQa, { ...reference.pr, repo: 'owner/other' }, 'project'), false);
+});

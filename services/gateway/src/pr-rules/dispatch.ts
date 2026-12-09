@@ -6,7 +6,6 @@ import {
   DEFAULT_PR_REVIEW_OPTIONS,
   isPRWorkspaceExecutionChoice,
   isTerminalRunStatus,
-  monitoredPRKey,
   type PRExecutionChoice,
   type PRExecutionProfile,
   type PRReviewIntent,
@@ -29,7 +28,8 @@ import {
 import {
   type PRQueueAdmissionHooks,
   type PRQueuePreparation,
-  runOwnsPR,
+  queueItemBlocksPRWork,
+  runBlocksPRWork,
 } from '../backlog/pr-admission.js';
 import { type PRExecutionContext, resolvePRExecution } from '../backlog/pr-execution.js';
 import { GatewayMethodError } from '../core/method-error.js';
@@ -685,15 +685,9 @@ export class PRReviewDispatcher implements PRQueueAdmissionHooks {
         return 'Current rule, profile or originator authority is unavailable';
       if (source.project !== item.project) return 'Project mapping changed';
     }
-    const owner = getAllRuns().find((run) => runOwnsPR(run, intent.pr, item.project));
+    const owner = getAllRuns().find((run) => runBlocksPRWork(run, item, intent.pr));
     if (owner) return `Waiting for PR execution owned by run ${owner.id}`;
-    const other = getQueueSnapshot().find(
-      (entry) =>
-        entry.id !== item.id &&
-        entry.status === 'dispatching' &&
-        entry.prWork &&
-        monitoredPRKey(entry.prWork.pr) === monitoredPRKey(intent.pr),
-    );
+    const other = getQueueSnapshot().find((entry) => queueItemBlocksPRWork(entry, item, intent.pr));
     if (other) return 'Another PR work item is claiming execution';
     return undefined;
   }
