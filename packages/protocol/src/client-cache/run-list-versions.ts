@@ -1,7 +1,7 @@
 import { isActiveListRun, normalizeRunTags, type Run } from '../contracts/runs.js';
 import { Methods } from '../rpc/registry.js';
 import type { RunListParams, RunListResult } from '../rpc/run.js';
-import type { RunListRow } from '../runs/list-row.js';
+import type { RunListRow, RunListViewMode } from '../runs/list-row.js';
 import {
   runListPage,
   type RunListProjection,
@@ -37,6 +37,8 @@ export interface RunListCollectionOptions {
   persist(merge: ResourceRowsMerge): Promise<void>;
   /** Decision 1: the bodies the store keeps, active runs first, then newest. */
   maxBodyBytes: number;
+  /** Optional `view` sent on `{ ids }` catch-up pages (`'summary'` for mobile/compact clients). */
+  rowView?: RunListViewMode;
 }
 
 interface HeldRow {
@@ -190,7 +192,9 @@ export class RunListCollection {
     // Rule 4: pages continue after the last served id; ids at or before it that were not served
     // are asked once more, then left for the next version reply.
     while (ask.length > 0) {
-      const page = (await this.options.request({ ids: ask }, signal)).data;
+      const pageParams: RunListParams =
+        this.options.rowView === 'summary' ? { ids: ask, view: 'summary' } : { ids: ask };
+      const page = (await this.options.request(pageParams, signal)).data;
       if (signal.aborted) throw new Error('Run list read superseded');
       const served: string[] = [];
       page.runs.forEach((run, index) => {

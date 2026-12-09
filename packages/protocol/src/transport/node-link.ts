@@ -17,6 +17,8 @@ export interface NodeLinkCapabilities {
   operations?: import('./node-link-operations.js').NodeLinkOperation[];
   streams?: 1;
   priority?: 1;
+  /** Supports sequenced direct PTY stdin writes (`node.link.terminal.write`). */
+  terminalWrite?: 1;
 }
 
 export interface NodeLinkPrincipal {

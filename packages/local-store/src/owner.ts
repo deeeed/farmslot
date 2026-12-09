@@ -1,3 +1,4 @@
+import type { RunListViewMode } from '@farmslot/protocol';
 import {
   canonicalResourceJson,
   type GatewayResourceCache,
@@ -22,6 +23,7 @@ export interface ResourceCacheOwnerInput {
 
 export interface ResourceCacheOwnerOptions {
   contentBudgetBytes?: number;
+  runListRowView?: RunListViewMode;
   identities(gatewayUrl: string, profileId?: string): ResourceIdentityStorage;
   openStore(
     metadata: ResourceStoreMetadata,
@@ -136,6 +138,13 @@ export class ResourceCacheOwner {
     this.notify();
   }
 
+  private cacheSettings() {
+    return {
+      contentBudgetBytes: this.options.contentBudgetBytes,
+      runListRowView: this.options.runListRowView,
+    };
+  }
+
   update(input: ResourceCacheOwnerInput): void {
     const client = input.client;
     const connection = input.connection;
@@ -212,7 +221,7 @@ export class ResourceCacheOwner {
       if (this.owned === owned) this.options.onNotice(notice);
     };
     cache = createStoredResourceCache({
-      contentBudgetBytes: this.options.contentBudgetBytes,
+      ...this.cacheSettings(),
       client: {
         conversations: client.conversations,
         get resourceConnectionReason() {

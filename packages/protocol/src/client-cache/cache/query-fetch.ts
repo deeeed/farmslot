@@ -73,6 +73,19 @@ function executeRead(
       signal,
     );
   }
+  if (
+    entry.query.method === Methods.RUN_LIST &&
+    state.options.runListRowView === 'summary' &&
+    entry.query.params &&
+    typeof entry.query.params === 'object' &&
+    Reflect.get(entry.query.params, 'view') === undefined
+  ) {
+    return metrics.request(
+      entry.query.method,
+      { ...(entry.query.params as Record<string, unknown>), view: 'summary' },
+      signal,
+    );
+  }
   return metrics.request(entry.query.method, entry.query.params, signal);
 }
 

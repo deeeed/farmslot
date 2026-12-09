@@ -49,6 +49,9 @@ function resolveRootFlag(root: string | undefined): string {
   });
 }
 
+type PruneRunListRes = { runs: Array<{ id: string; status: string }> };
+const PRUNE_LIST_PARAMS = { limit: 1000, view: 'summary' } as const;
+
 export function registerRunsCommand(program: Command): void {
   const runs = program
     .command('runs')
@@ -203,10 +206,7 @@ export function registerRunsCommand(program: Command): void {
         const limit = Math.max(1, Number(opts.limit ?? 200) || 200);
         const listed = await withProgress(
           'Scanning runs',
-          () =>
-            client.call<{ runs: Array<{ id: string; status: string }> }>('run.list', {
-              limit: 1000,
-            }),
+          () => client.call<PruneRunListRes>('run.list', PRUNE_LIST_PARAMS),
           !emit.machine,
         );
         const targets = listed.runs

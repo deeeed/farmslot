@@ -161,6 +161,10 @@ export async function runGet(params: RunGetParams): Promise<RunGetResult> {
 }
 
 export async function runList(params: RunListParams): Promise<RunListResult> {
+  if (params.view !== undefined && params.view !== 'full' && params.view !== 'summary') {
+    throw new GatewayMethodError('INVALID_PARAMS', 'view must be "full" or "summary"');
+  }
+  const view = params.view ?? 'full';
   if (params.versions === true) {
     // Every live run in the store's order, ignoring filters, limit, sort and ids.
     // Summary flags still apply, over all of them.
@@ -172,7 +176,7 @@ export async function runList(params: RunListParams): Promise<RunListResult> {
     if (!Array.isArray(params.ids) || params.ids.some((id) => typeof id !== 'string'))
       throw new GatewayMethodError('INVALID_PARAMS', 'ids must be an array of run ids');
     // A catch-up page: filters, limit, sort and summary flags do not apply.
-    const page = runListIdsPage(getLiveRunsByIds(params.ids));
+    const page = runListIdsPage(getLiveRunsByIds(params.ids), view);
     return { runs: page.runs, totalCount: page.runs.length, versions: page.versions };
   }
   // No gate-summary enrichment here on purpose: the list surface renders run
@@ -184,7 +188,7 @@ export async function runList(params: RunListParams): Promise<RunListResult> {
   // single run's page renders and carry the run's evidence summary (see
   // @farmslot/protocol runs/list-trim.ts `runListRow`), derived once per run change.
   const withSummaries = attachRunListSummaries(result, params);
-  return { ...withSummaries, runs: result.runs.map(servedRunListRow) };
+  return { ...withSummaries, runs: result.runs.map((run) => servedRunListRow(run, view)) };
 }
 
 export function selectActiveRunForSlot(

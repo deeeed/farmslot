@@ -153,9 +153,9 @@ export function App({
         await Promise.all([
           connection.call<{ fleet: FleetStatus }>('fleet.status'),
           connection.call<{ items: BacklogItem[] }>('backlog.list'),
-          connection.call<{ runs: RunListRow[] }>('run.list', { limit: 15 }),
+          connection.call<{ runs: RunListRow[] }>('run.list', { limit: 15, view: 'summary' }),
           connection.call<{ items: RoadmapItem[] }>('roadmap.list', {}),
-          connection.call<{ decisions: PendingDecision[] }>('decision.list', {}),
+          connection.call<{ decisions: PendingDecision[] }>('decision.list', { view: 'summary' }),
         ]);
       if (fleetGen === fleetGeneration.current) setFleet(fleetResult.fleet);
       if (generation !== refreshGeneration.current) return;

@@ -3,6 +3,15 @@ import type {
   PendingDecision,
   RetrospectiveActionId,
 } from '../contracts/index.js';
+import type { RunListViewMode } from '../runs/list-row.js';
+
+export interface DecisionListParams {
+  /**
+   * Projection depth: `'full'` (default) serves complete decision payloads; `'summary'` strips
+   * heavy gate/review prose and check snapshots while preserving inbox summary fields.
+   */
+  view?: RunListViewMode;
+}
 
 export interface DecisionResolveParams {
   decisionId: string;

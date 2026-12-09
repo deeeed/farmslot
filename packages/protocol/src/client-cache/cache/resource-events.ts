@@ -50,8 +50,10 @@ export function createResourceChangeHandler(
         RESOURCE_REREAD_INTERVAL_MS[change.key.family];
       entry.rereadFloor = Math.min(entry.rereadFloor ?? Infinity, (affected.length && floor) || 0);
       entry.dirty = true;
-      entry.state = { ...entry.state, status: 'stale' };
-      notifiedEntries.add(entry);
+      if (entry.state.status !== 'stale') {
+        entry.state = { ...entry.state, status: 'stale' };
+        notifiedEntries.add(entry);
+      }
       if (!entry.pending) fetcher.schedule(entry);
     }
   }

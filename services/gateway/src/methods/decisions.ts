@@ -1,13 +1,16 @@
 // methods/decisions.ts — decision.list, decision.resolve
 // Unified: merges file-based decisions + run decisions into one list.
 
-import type {
-  DecisionListResult,
-  DecisionResolveParams,
-  PendingDecision,
-  Run,
+import {
+  type DecisionListParams,
+  type DecisionListResult,
+  decisionListSummaryItem,
+  type DecisionResolveParams,
+  type PendingDecision,
+  type Run,
 } from '@farmslot/protocol';
 
+import { GatewayMethodError } from '../core/method-error.js';
 import { refreshRetrospectiveFeedback } from '../intelligence/feedback-candidates.js';
 import { loadPendingDecisions, resolveFileDecision } from '../observability/fleet-monitor.js';
 import { attachReviewRoundBudget } from '../review/review-round-budget.js';
@@ -30,7 +33,11 @@ function getRunsWithDecisions(): Run[] {
   return [...activeRuns, ...recentDoneRuns];
 }
 
-export async function decisionList(): Promise<DecisionListResult> {
+export async function decisionList(params?: DecisionListParams): Promise<DecisionListResult> {
+  if (params?.view !== undefined && params.view !== 'full' && params.view !== 'summary') {
+    throw new GatewayMethodError('INVALID_PARAMS', 'view must be "full" or "summary"');
+  }
+  const summaryView = params?.view === 'summary';
   // File-based decisions (legacy)
   const fileDecisions = await loadPendingDecisions();
 
@@ -58,7 +65,10 @@ export async function decisionList(): Promise<DecisionListResult> {
     }
   }
 
-  return { decisions: [...fileDecisions, ...runDecisions] };
+  const decisions = [...fileDecisions, ...runDecisions];
+  return {
+    decisions: summaryView ? decisions.map(decisionListSummaryItem) : decisions,
+  };
 }
 
 export async function decisionResolve(

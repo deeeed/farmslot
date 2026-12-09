@@ -7,6 +7,7 @@ import type {
   ResourceObserversReplaceResult,
   UpstreamObservation,
 } from '../rpc/resource-observers.js';
+import type { RunListViewMode } from '../runs/list-row.js';
 import type { RunListProjection } from '../runs/run-list-filter.js';
 import type { ResourceChangedPayload } from '../transport/events.js';
 
@@ -120,6 +121,8 @@ export interface GatewayResourceCacheOptions {
   deltaNotifyCoalesceMs?: number;
   /** Trailing debounce window in ms for pushed entity-view persistence. Defaults to 1000ms. */
   entityPersistDebounceMs?: number;
+  /** Optional `run.list` wire projection mode (`'summary'` reduces payload bytes on mobile clients). */
+  runListRowView?: RunListViewMode;
 }
 
 /** Opaque: the connection, owner and store incarnation a content read started under. */

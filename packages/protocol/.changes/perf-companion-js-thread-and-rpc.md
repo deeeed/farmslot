@@ -1,0 +1,2 @@
+- Tighten `runListRow` to omit detail-only run fields (`dispatchRequest`, acceptance contracts, debriefs, `parkedCommits`, `attemptLog`, `artifactBundle`) and add opt-in `view: 'summary'` projections (`runListSummaryRow`, `decisionListSummaryItem`) for `run.list` and `decision.list`.
+- Support `runListRowView` in the shared client cache, eliminate redundant `'stale'` notifications in `resource-events`, compute O(chunk) exact UTF-8 byte deltas for streaming `tool.output.delta` chunks, and advertise `terminalWrite: 1` on `NodeLinkCapabilities`.
