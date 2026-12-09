@@ -331,10 +331,10 @@ for (const request of input) {
     usageWindow = context.usageWindow || request.usageWindow;
     capturedLeaseIds = context.capturedLeaseIds;
     const file = await locate(request, context);
-    const key = JSON.stringify([request.provider, request.runnerSessionId, file, request.liteLlmPrices, usageWindow, request.checklistMarks]);
+    const key = JSON.stringify([request.provider, request.runnerSessionId, file, request.liteLlmPrices, usageWindow, request.checklistMarks, context.home || null]);
     let output = measured.get(key);
     if (!output) {
-      output = await runSessionUsage({ repo: '', slotId: request.slotId, action: 'total', forcedPath: file, forcedRunner: request.runner, usageWindow, checklistMarks: request.checklistMarks, ...(request.liteLlmPrices ? { liteLlmPrices: new Map(request.liteLlmPrices) } : { environment: {} }) });
+      output = await runSessionUsage({ repo: '', slotId: request.slotId, action: 'total', forcedPath: file, forcedRunner: request.runner, usageWindow, checklistMarks: request.checklistMarks, ...(context.home ? { home: context.home } : {}), ...(request.liteLlmPrices ? { liteLlmPrices: new Map(request.liteLlmPrices) } : { environment: {} }) });
       if (usageWindow && !output.split('\n').includes('usage_window=' + JSON.stringify(usageWindow)))
         throw Error('Installed accounting module did not apply the requested run usage window');
       measured.set(key, output);

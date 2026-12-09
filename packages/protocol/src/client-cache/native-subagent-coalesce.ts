@@ -93,6 +93,14 @@ export function isInterleavedBackgroundNativeEvent(
   event: NativeSessionEvent,
   parentNativeSessionId?: string,
 ): boolean {
+  if (
+    event.type === 'subagent.started' ||
+    event.type === 'subagent.updated' ||
+    event.type === 'subagent.completed' ||
+    event.type === 'subagent.failed'
+  ) {
+    return true;
+  }
   if (nativeEventSubagentId(event, parentNativeSessionId) !== undefined) {
     return (
       event.type === 'tool.started' ||

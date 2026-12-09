@@ -217,9 +217,15 @@ export function renderActiveSubagentsStripIfPresent(
   session: NativeSessionInfo,
   sessionAnalytics: NativeSessionAnalytics | null,
 ) {
-  if (!sessionAnalytics?.subagents?.length) return nothing;
+  if (
+    !sessionAnalytics ||
+    (!sessionAnalytics.subagents?.length && !sessionAnalytics.activeSubagentCount)
+  ) {
+    return nothing;
+  }
   return html`<native-active-subagents-strip
     .subagents=${sessionAnalytics.subagents}
+    .activeSubagentCount=${sessionAnalytics.activeSubagentCount}
     .sessionState=${session.state}
     .onInspect=${() => {
       host.subagentsPopoverOpen = true;

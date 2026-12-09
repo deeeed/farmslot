@@ -22,6 +22,7 @@ import {
   claudeToolKind,
   extractClaudeResultError,
 } from './claude-headless.js';
+import { createClaudeSubagentTracker } from './claude-subagents.js';
 import {
   extractClaudeCommands,
   mergeAdvertisedCommands,
@@ -153,7 +154,6 @@ export const claudeNativeAdapter: NativeAdapter = {
     let rejectInitialized: ((error: Error) => void) | undefined;
     const pendingCommands = new Map<string, string>();
     const pendingRequests = new Map<string, JsonRecord>();
-    const activeTools = new Set<string>();
     let availableCommands: NativeSessionAdvertisedCommand[] = [];
     const recordCommands = (incoming: NativeSessionAdvertisedCommand[]) => {
       if (!incoming.length) return;
@@ -161,6 +161,7 @@ export const claudeNativeAdapter: NativeAdapter = {
       options.onCommands?.(availableCommands);
     };
     const publish = (event: NativeEventInput) => emit({ commandId, turnId, ...event });
+    const subagents = createClaudeSubagentTracker({ initialModel: options.model, publish });
     let turnAssistantError: unknown;
     const finishTurn = (data: JsonRecord = {}, structuredResult?: NativeStructuredResult) => {
       if (!turnStarted && !commandId) return;
@@ -183,7 +184,7 @@ export const claudeNativeAdapter: NativeAdapter = {
       turnAssistantError = undefined;
       commandId = undefined;
       activeCommandText = undefined;
-      activeTools.clear();
+      subagents.clearTurnTools();
     };
     const startTurn = (nativeId?: string) => {
       if (turnStarted) return;
@@ -220,17 +221,23 @@ export const claudeNativeAdapter: NativeAdapter = {
           return;
         }
         if (message.type === 'system' && message.subtype === 'init') {
+          subagents.setParentModel(message.model);
           recordCommands(extractClaudeCommands(message));
         }
         if (!identityConfirmed) {
           identityConfirmed = true;
+          const model = subagents.getParentModel();
           publish({
             type: 'session.started',
             nativeId: nativeSessionId,
             ...optionalCommandsField(availableCommands),
-            data: { identityConfirmed: true },
+            data: { identityConfirmed: true, ...(model ? { model } : {}) },
           });
         }
+      }
+
+      if (message.type === 'system' && subagents.onSystemMessage(message)) {
+        return;
       }
 
       if (pendingCompaction) {
@@ -258,6 +265,7 @@ export const claudeNativeAdapter: NativeAdapter = {
 
       if (message.type === 'system') {
         if (message.subtype === 'init' && !sessionId) {
+          subagents.setParentModel(message.model);
           recordCommands(extractClaudeCommands(message));
         } else if (message.subtype === 'compact_boundary') {
           handleClaudeCompactBoundary({
@@ -396,20 +404,11 @@ export const claudeNativeAdapter: NativeAdapter = {
             publish({ type: 'command.accepted', commandId: acceptedCommandId, text: replayedText });
           }
         }
-        for (const result of toolResultBlocks(record(message.message).content)) {
-          const toolId = typeof result.tool_use_id === 'string' ? result.tool_use_id : undefined;
-          if (toolId && activeTools.delete(toolId)) {
-            publish({
-              type: 'tool.completed',
-              nativeId: toolId,
-              tool: {
-                name: 'Claude tool',
-                output: result.content,
-                status: result.is_error === true ? 'failed' : 'completed',
-              },
-              data: result,
-            });
-          }
+        const results = toolResultBlocks(record(message.message).content);
+        const outerToolUseResult =
+          results.length === 1 ? (message.toolUseResult ?? message.tool_use_result) : undefined;
+        for (const result of results) {
+          subagents.emitToolResult(result, outerToolUseResult);
         }
         return;
       }
@@ -449,21 +448,9 @@ export const claudeNativeAdapter: NativeAdapter = {
           turnAssistantError = message.error;
         }
         const assistant = record(message.message);
+        subagents.setParentModel(assistant.model);
         for (const tool of toolUseBlocks(assistant.content)) {
-          const toolId = typeof tool.id === 'string' ? tool.id : undefined;
-          if (toolId && !activeTools.has(toolId)) {
-            activeTools.add(toolId);
-            publish({
-              type: 'tool.started',
-              nativeId: toolId,
-              tool: {
-                name: typeof tool.name === 'string' ? tool.name : 'Claude tool',
-                input: tool.input,
-                ...claudeToolKind(typeof tool.name === 'string' ? tool.name : '', tool.input),
-              },
-              data: tool,
-            });
-          }
+          subagents.emitToolUse(tool, claudeToolKind);
         }
         return;
       }
@@ -554,6 +541,7 @@ export const claudeNativeAdapter: NativeAdapter = {
         if (!initialized)
           rejectInitialized?.(failure ?? new Error('Claude closed before initialization'));
         closed = true;
+        subagents.close();
         pendingCompaction?.reject(
           failure ?? protocolFailure ?? new Error('Runner closed during compaction'),
         );

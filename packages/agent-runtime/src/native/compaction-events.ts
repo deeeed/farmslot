@@ -1,5 +1,6 @@
 import type { NativeContextCompactionEvidence } from '@farmslot/protocol';
 
+import { handleCodexSubagentItem } from './codex-subagents.js';
 import { formatClaudeCompactionNotice, isInteractiveCompactCommand } from './commands.js';
 import type { NativeEventInput } from './types.js';
 
@@ -200,11 +201,23 @@ export function handleCodexNonMessageItem(options: {
   itemType: string;
   item: JsonRecord;
   itemId: string;
+  parentModel?: string;
+  trackedChildren?: Set<string>;
   pendingTools: Map<string, NonNullable<NativeEventInput['tool']>>;
   tool: NonNullable<NativeEventInput['tool']>;
   publish: (event: NativeEventInput) => void;
 }): void {
-  const { method, itemType, item, itemId, pendingTools, tool, publish } = options;
+  const {
+    method,
+    itemType,
+    item,
+    itemId,
+    parentModel,
+    trackedChildren,
+    pendingTools,
+    tool,
+    publish,
+  } = options;
   if (itemType === 'contextCompaction') {
     if (method === 'item/completed') publish(parseCodexCompactionEvent(item));
     return;
@@ -216,6 +229,15 @@ export function handleCodexNonMessageItem(options: {
     nativeId: itemId,
     tool,
     data: item,
+  });
+  handleCodexSubagentItem({
+    method,
+    itemType,
+    item,
+    itemId,
+    parentModel,
+    trackedChildren,
+    publish,
   });
 }
 

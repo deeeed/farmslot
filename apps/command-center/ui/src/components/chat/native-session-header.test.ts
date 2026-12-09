@@ -631,6 +631,7 @@ test('renders live subagents pill, active strip, and popover details for running
         compactionTokensReclaimed: 0,
         totalTokensReclaimed: 0,
         costSource: 'unavailable',
+        activeSubagentCount: 2,
         subagentCount: 3,
         subagents,
         hasSubagentUsage: true,
@@ -711,6 +712,7 @@ test('renders live subagents pill, active strip, and popover details for running
         compactionTokensReclaimed: 0,
         totalTokensReclaimed: 0,
         costSource: 'unavailable',
+        activeSubagentCount: 0,
         subagentCount: 1,
         subagents: orphanedRunning,
         hasSubagentUsage: false,
@@ -727,6 +729,57 @@ test('renders live subagents pill, active strip, and popover details for running
   assert.match(headerIdle, /data-state=idle/);
   assert.match(headerIdle, /1 subagent/);
   assert.doesNotMatch(headerIdle, /running/);
+
+  // Explicit async running subagents stay active even on an idle parent session and render
+  // model, currentActivity, elapsed, and overflow (+N more running).
+  const asyncSubagents = [
+    {
+      id: 'g1:bg-1',
+      label: 'Cross-Runner Subagent Tracking',
+      agentType: 'self',
+      status: 'running' as const,
+      startedAt: '2026-12-07T00:00:10.000Z',
+      model: 'gemini-4-neon-high',
+      modelInherited: true,
+      currentActivity: 'Reading file',
+      async: true,
+    },
+    {
+      id: 'g1:bg-2',
+      label: 'Test Runner',
+      agentType: 'research',
+      status: 'running' as const,
+      startedAt: '2026-12-07T00:00:40.000Z',
+      model: 'gemini-4-neon-high',
+      currentActivity: 'Generating',
+      async: true,
+    },
+  ];
+  const asyncStripText = litText(
+    renderActiveSubagentsStripContent({
+      running: asyncSubagents,
+      nowMs,
+      onInspect() {},
+    }),
+  );
+  assert.match(asyncStripText, /self: Cross-Runner Subagent Tracking/);
+  assert.match(asyncStripText, /gemini-4-neon-high/);
+  assert.match(asyncStripText, /Reading file/);
+  assert.match(asyncStripText, /50s/);
+  assert.match(asyncStripText, /research: Test Runner/);
+  assert.match(asyncStripText, /Generating/);
+
+  const asyncPopoverText = litText(
+    renderSubagentsPopoverContent({
+      subagents: asyncSubagents,
+      sessionState: 'idle',
+      nowMs,
+      onClose() {},
+    }),
+  );
+  assert.match(asyncPopoverText, /2 running/);
+  assert.match(asyncPopoverText, /gemini-4-neon-high \(inherited\)/);
+  assert.match(asyncPopoverText, /Reading file · 50s/);
 });
 
 test('renders inline session rename button, edit input, and validation error in standalone header', () => {

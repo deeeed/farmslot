@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { deriveNativeSessionAnalytics, type NativeSessionEvent } from '@farmslot/protocol';
+
 import { codexNativeAdapter } from './codex.js';
 import type { NativeAdapterSession, NativeEventInput } from './types.js';
 
@@ -121,4 +123,201 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   assert(policy.includes('"REVIEW_SUPPORT_DIR"'));
   assert(!policy.includes('"GH_TOKEN"'));
   assert(policy.includes('set={ZDOTDIR="/var/empty"}'));
+});
+
+test('Codex app-server maps collabAgentToolCall spawn/sendInput/wait onto normalized async subagent lifecycle without counting management calls', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-codex-subagents-'));
+  const executable = join(dir, 'codex');
+  await writeFile(
+    executable,
+    `#!${process.execPath}
+const send = m => process.stdout.write(JSON.stringify(m) + '\\n');
+require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') return send({id:m.id,result:{serverInfo:{name:'codex',version:'0.166.0'}}});
+  if (m.method === 'thread/start') return send({id:m.id,result:{thread:{id:'thread-parent'},model:'gpt-5.4'}});
+  if (m.method === 'turn/start') {
+    send({id:m.id,result:{turn:{id:'turn-1'}}});
+    send({method:'turn/started',params:{threadId:'thread-parent',turn:{id:'turn-1'}}});
+    send({
+      method:'item/completed',
+      params:{
+        threadId:'thread-parent',
+        item:{
+          id:'collab-1',
+          type:'collabAgentToolCall',
+          tool:'spawnAgent',
+          status:'completed',
+          receiverThreadIds:['thread-child-1'],
+          agentType:'explorer',
+          prompt:'Inspect protocol tests',
+        },
+      },
+    });
+    send({
+      method:'item/completed',
+      params:{
+        threadId:'thread-parent',
+        item:{
+          id:'collab-2',
+          type:'collabAgentToolCall',
+          tool:'sendInput',
+          status:'completed',
+          receiverThreadIds:['thread-child-1'],
+        },
+      },
+    });
+    // Failed closeAgent must NOT mark the running child complete.
+    send({
+      method:'item/completed',
+      params:{
+        threadId:'thread-parent',
+        item:{
+          id:'collab-2b',
+          type:'collabAgentToolCall',
+          tool:'closeAgent',
+          status:'failed',
+          receiverThreadIds:['thread-child-1'],
+        },
+      },
+    });
+    send({method:'turn/completed',params:{threadId:'thread-parent',turn:{id:'turn-1',status:'completed'}}});
+    setTimeout(() => {
+      send({
+        method:'item/completed',
+        params:{
+          threadId:'thread-parent',
+          item:{
+            id:'collab-3',
+            type:'collabAgentToolCall',
+            tool:'wait',
+            status:'completed',
+            receiverThreadIds:['thread-child-1'],
+            agentsStates:{'thread-child-1':{status:'completed',message:'All tests pass'}},
+          },
+        },
+      });
+      // Failed sendInput after wait must NOT resume the completed child.
+      send({
+        method:'item/completed',
+        params:{
+          threadId:'thread-parent',
+          item:{
+            id:'collab-3b',
+            type:'collabAgentToolCall',
+            tool:'sendInput',
+            status:'failed',
+            receiverThreadIds:['thread-child-1'],
+          },
+        },
+      });
+    }, 30);
+    setTimeout(() => {
+      send({
+        method:'item/completed',
+        params:{
+          threadId:'thread-parent',
+          item:{
+            id:'collab-4',
+            type:'collabAgentToolCall',
+            tool:'sendInput',
+            status:'completed',
+            receiverThreadIds:['thread-child-1'],
+          },
+        },
+      });
+    }, 70);
+    // Child settles via its own thread turn/completed notification without requiring parent wait.
+    setTimeout(() => {
+      send({
+        method:'turn/completed',
+        params:{threadId:'thread-child-1',turn:{id:'child-turn-2',status:'completed'}},
+      });
+    }, 110);
+  }
+});
+`,
+    { mode: 0o700 },
+  );
+  let session: NativeAdapterSession | undefined;
+  t.after(async () => {
+    await session?.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const events: NativeEventInput[] = [];
+  session = await codexNativeAdapter.start({ cwd: dir, executable }, (event) => events.push(event));
+  assert.equal(session.model, 'gpt-5.4');
+  await session.send('Delegate test inspection', 'cmd-codex-sub');
+
+  const waitFor = async (pred: () => boolean) => {
+    const deadline = Date.now() + 5_000;
+    while (!pred()) {
+      assert(Date.now() < deadline, 'Codex subagent test timed out');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  await waitFor(() => events.some((event) => event.type === 'turn.completed'));
+  const toSessionEvents = (slice = events): NativeSessionEvent[] =>
+    slice.map((input, idx) => ({
+      ...input,
+      sessionId: 's-codex-sub',
+      generation: 'g1',
+      sequence: idx + 1,
+      at: new Date(Date.UTC(2026, 11, 7, 0, 0, idx)).toISOString(),
+    }));
+
+  // Tool events are preserved alongside subagent lifecycle events.
+  assert.ok(
+    events.some(
+      (event) => event.type === 'tool.completed' && event.tool?.name === 'collabAgentToolCall',
+    ),
+  );
+
+  const runningAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'codex', model: session.model, state: 'idle' },
+    events: toSessionEvents(),
+  });
+  assert.equal(runningAnalytics.subagentCount, 1);
+  assert.equal(runningAnalytics.activeSubagentCount, 1);
+  assert.equal(runningAnalytics.subagents[0]?.childSessionId, 'thread-child-1');
+  assert.equal(runningAnalytics.subagents[0]?.model, 'gpt-5.4');
+  assert.equal(runningAnalytics.subagents[0]?.modelInherited, true);
+
+  await waitFor(() => events.some((event) => event.type === 'subagent.completed'));
+  const completedIdx = events.findIndex((event) => event.type === 'subagent.completed');
+  const completedAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'codex', model: session.model, state: 'idle' },
+    events: toSessionEvents(events.slice(0, completedIdx + 1)),
+  });
+  assert.equal(completedAnalytics.subagentCount, 1);
+  assert.equal(completedAnalytics.activeSubagentCount, 0);
+  assert.equal(completedAnalytics.subagents[0]?.status, 'completed');
+
+  // Reusing the completed child via sendInput resumes active status without inflating subagentCount.
+  await waitFor(() =>
+    events.slice(completedIdx + 1).some((event) => event.type === 'subagent.started'),
+  );
+  const resumedIdx =
+    completedIdx +
+    1 +
+    events.slice(completedIdx + 1).findIndex((event) => event.type === 'subagent.started');
+  const resumedAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'codex', model: session.model, state: 'idle' },
+    events: toSessionEvents(events.slice(0, resumedIdx + 1)),
+  });
+  assert.equal(resumedAnalytics.subagentCount, 1);
+  assert.equal(resumedAnalytics.activeSubagentCount, 1);
+  assert.equal(resumedAnalytics.subagents[0]?.status, 'running');
+
+  // Child settles via its own thread notification without requiring a parent wait call.
+  await waitFor(() =>
+    events.slice(resumedIdx + 1).some((event) => event.type === 'subagent.completed'),
+  );
+  const autoSettledAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'codex', model: session.model, state: 'idle' },
+    events: toSessionEvents(),
+  });
+  assert.equal(autoSettledAnalytics.subagentCount, 1);
+  assert.equal(autoSettledAnalytics.activeSubagentCount, 0);
+  assert.equal(autoSettledAnalytics.subagents[0]?.status, 'completed');
 });

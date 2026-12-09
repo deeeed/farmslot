@@ -1,0 +1,1 @@
+- Surface active subagent counts in the `farmslot chat` header, render a compact live subagent activity tray above the composer prompt, and show resolved/inherited subagent models in `/stats`.

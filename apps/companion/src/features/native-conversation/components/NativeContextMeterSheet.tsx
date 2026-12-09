@@ -5,6 +5,7 @@ import {
   formatNativeSessionAnalyticsDisplay,
   formatSessionAnalyticsPillLabel,
   formatSubagentMetricDetail,
+  formatSubagentModelLabel,
   type NativeSessionAnalytics,
 } from '@farmslot/protocol';
 import {
@@ -143,16 +144,26 @@ function SessionAnalyticsSections({ analytics }: { analytics: NativeSessionAnaly
           </View>
           {analytics.subagents.length > 0 ? (
             <View style={analyticsStyles.subagentList}>
-              {analytics.subagents.slice(-6).map((child) => (
-                <View key={child.id} style={analyticsStyles.subagentRow}>
-                  <Text numberOfLines={1} style={analyticsStyles.subagentLabel}>
-                    {child.label}
-                  </Text>
-                  <Text style={analyticsStyles.subagentDetail}>
-                    {formatSubagentMetricDetail(child)}
-                  </Text>
-                </View>
-              ))}
+              {analytics.subagents.slice(-6).map((child) => {
+                const modelLabel = formatSubagentModelLabel(child);
+                return (
+                  <View key={child.id} style={analyticsStyles.subagentRow}>
+                    <View style={analyticsStyles.subagentLabelGroup}>
+                      <Text numberOfLines={1} style={analyticsStyles.subagentLabel}>
+                        {child.label}
+                      </Text>
+                      {modelLabel ? (
+                        <Text numberOfLines={1} style={analyticsStyles.subagentModel}>
+                          {modelLabel}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text style={analyticsStyles.subagentDetail}>
+                      {formatSubagentMetricDetail(child)}
+                    </Text>
+                  </View>
+                );
+              })}
             </View>
           ) : null}
         </View>

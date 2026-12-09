@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { deriveNativeSessionAnalytics, type NativeSessionEvent } from '@farmslot/protocol';
+
 import { claudeNativeAdapter } from './claude.js';
 import type { NativeAdapterSession, NativeEventInput } from './types.js';
 
@@ -212,4 +214,122 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
       .map((event) => event.text),
     ['Normal reply'],
   );
+});
+
+test('Claude Agent with run_in_background stays running across turn.completed and settles on task_notification with inherited model', async (t) => {
+  const bgFixture = `#!${process.execPath}
+const flag = process.argv.includes('--resume') ? '--resume' : '--session-id';
+const session_id = process.argv[process.argv.indexOf(flag) + 1];
+const send = m => process.stdout.write(JSON.stringify(m) + '\\n');
+let turnCount = 0;
+require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+  const m = JSON.parse(line);
+  if (m.type === 'control_request') {
+    send({type:'control_response',response:{request_id:m.request_id,subtype:'success',response:{}}});
+    return;
+  }
+  if (m.type === 'user') {
+    turnCount += 1;
+    if (turnCount === 1) {
+      send({type:'system',subtype:'init',session_id,model:'claude-sonnet-4-6'});
+      send({...m,session_id});
+      send({
+        type:'assistant',
+        session_id,
+        message:{
+          model:'claude-sonnet-4-6',
+          content:[{
+            type:'tool_use',
+            id:'toolu_bg_1',
+            name:'Agent',
+            input:{
+              description:'Audit background suite',
+              subagent_type:'Explore',
+              run_in_background:true,
+              prompt:'Inspect tests in background.',
+            },
+          }],
+        },
+      });
+      send({
+        type:'user',
+        session_id,
+        message:{
+          content:[{
+            type:'tool_result',
+            tool_use_id:'toolu_bg_1',
+            content:'Agent launched in background.',
+          }],
+        },
+      });
+      send({type:'result',session_id,subtype:'success',is_error:false});
+      setTimeout(() => {
+        send({type:'system',subtype:'task_started',session_id,tool_use_id:'toolu_bg_1',task_id:'bg-task-42'});
+      }, 10);
+      setTimeout(() => {
+        send({type:'system',subtype:'task_progress',session_id,task_id:'bg-task-42',last_tool_name:'Grep'});
+      }, 25);
+      setTimeout(() => {
+        send({type:'system',subtype:'task_notification',session_id,task_id:'bg-task-42',status:'completed',usage:{total_tokens:18000,duration_ms:4200}});
+      }, 60);
+    }
+  }
+});
+`;
+  const cwd = await mkdtemp(join(tmpdir(), 'farmslot-claude-bg-subagent-'));
+  const executable = join(cwd, 'claude');
+  await writeFile(executable, bgFixture, { mode: 0o700 });
+  let session: NativeAdapterSession | undefined;
+  t.after(async () => {
+    await session?.close();
+    await rm(cwd, { recursive: true, force: true });
+  });
+  const events: NativeEventInput[] = [];
+  session = await claudeNativeAdapter.start({ cwd, executable }, (event) => events.push(event));
+  await session.send('Run background audit', 'cmd-bg');
+
+  const waitFor = async (pred: () => boolean) => {
+    const deadline = Date.now() + 5_000;
+    while (!pred()) {
+      assert(Date.now() < deadline, 'Claude background subagent test timed out');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+
+  await waitFor(() =>
+    events.some(
+      (e) => e.type === 'subagent.updated' && e.subagent?.childSessionId === 'bg-task-42',
+    ),
+  );
+  const toSessionEvents = (): NativeSessionEvent[] =>
+    events.map((input, idx) => ({
+      ...input,
+      sessionId: 's-claude-bg',
+      generation: 'g1',
+      sequence: idx + 1,
+      at: new Date(Date.UTC(2026, 11, 7, 0, 0, idx)).toISOString(),
+    }));
+
+  const afterTurn = deriveNativeSessionAnalytics({
+    session: { runner: 'claude', state: 'idle' },
+    events: toSessionEvents(),
+  });
+  assert.equal(afterTurn.subagentCount, 1);
+  assert.equal(afterTurn.activeSubagentCount, 1);
+  assert.equal(afterTurn.subagents[0]?.status, 'running');
+  assert.equal(afterTurn.subagents[0]?.childSessionId, 'bg-task-42');
+  assert.equal(afterTurn.subagents[0]?.model, 'claude-sonnet-4-6');
+  assert.equal(afterTurn.subagents[0]?.modelInherited, true);
+
+  await waitFor(() => events.some((e) => e.type === 'subagent.completed'));
+  const afterNotification = deriveNativeSessionAnalytics({
+    session: { runner: 'claude', state: 'idle' },
+    events: toSessionEvents(),
+  });
+  assert.equal(afterNotification.subagentCount, 1);
+  assert.equal(afterNotification.activeSubagentCount, 0);
+  assert.equal(afterNotification.subagents[0]?.status, 'completed');
+  assert.equal(afterNotification.subagents[0]?.tokens, 18_000);
+  assert.equal(afterNotification.subagents[0]?.usageIncludedInParent, true);
+  assert.equal(afterNotification.totalTokens, 0);
 });

@@ -50,49 +50,78 @@ export const nativeSubagentsStyles = css`
   }
   .active-subagents-strip {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
     padding: 5px 10px;
-    background: rgba(16, 185, 129, 0.07);
+    background: rgba(16, 185, 129, 0.06);
     border-top: 1px solid rgba(16, 185, 129, 0.28);
-    overflow-x: auto;
   }
-  .active-subagents-heading {
-    font-size: ${unsafeCSS(fonts.sizeXs)};
-    font-weight: 600;
-    color: #34d399;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .active-subagents-chips {
+  .active-subagents-rows {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
+    flex-direction: column;
+    gap: 3px;
     min-width: 0;
   }
-  .active-subagent-chip {
-    display: inline-flex;
+  .active-subagent-row {
+    display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 2px 8px;
-    border-radius: 999px;
-    border: 1px solid rgba(16, 185, 129, 0.42);
-    background: rgba(16, 185, 129, 0.12);
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
     color: ${unsafeCSS(colors.textPrimary)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
     line-height: 1.4;
-    white-space: nowrap;
-    max-width: 260px;
+    text-align: left;
+    min-width: 0;
+  }
+  .active-subagent-row:hover {
+    border-color: rgba(16, 185, 129, 0.35);
+    background: rgba(16, 185, 129, 0.1);
+  }
+  .active-subagent-row-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
   }
   .active-subagent-label {
+    font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .active-subagent-model {
+    color: ${unsafeCSS(colors.textSecondary)};
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .active-subagent-row-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .active-subagent-activity {
+    color: ${unsafeCSS(colors.textSecondary)};
   }
   .active-subagent-elapsed {
     color: #6ee7b7;
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;
+  }
+  .active-subagent-overflow {
+    align-self: flex-start;
+    padding: 1px 6px;
+    border: 0;
+    background: transparent;
+    color: #34d399;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-weight: 600;
   }
   .subagents-popover {
     margin: 6px 10px 0;

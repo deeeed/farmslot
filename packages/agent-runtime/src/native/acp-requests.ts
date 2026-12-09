@@ -1,7 +1,13 @@
-import type { NativeSessionResponse, NativeToolDiff } from '@farmslot/protocol';
+import type {
+  NativeSessionResponse,
+  NativeSessionTool,
+  NativeToolDiff,
+  NativeToolKind,
+} from '@farmslot/protocol';
 import { nativeSubagentIdFromToolCallId } from '@farmslot/protocol/client-cache';
 
 import { type AcpObject, acpObject, acpString } from './acp-rpc.js';
+import type { AcpSubagentTracker, AcpToolEventScope } from './acp-subagents.js';
 import type { NativeEventInput } from './types.js';
 
 export interface AcpRequestProvenance {
@@ -289,5 +295,178 @@ export function emitAcpToolOutputDelta(
     state.text = partial;
     toolPartialState.set(id, state);
     if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk, data });
+  }
+}
+
+const ACP_TOOL_KINDS: Record<string, NativeToolKind> = {
+  execute: 'command',
+  read: 'file-read',
+  edit: 'file-edit',
+  delete: 'file-edit',
+  move: 'file-edit',
+  search: 'search',
+  fetch: 'web',
+};
+
+/**
+ * What an ACP tool call does. An update that omits a field keeps the call's earlier value: Cursor
+ * refreshes a shell call's input with its command without repeating the call's kind.
+ */
+function acpToolKind(
+  update: AcpObject,
+  previous: Pick<NativeSessionTool, 'kind'> | undefined,
+): Pick<NativeSessionTool, 'kind' | 'command' | 'paths'> {
+  const kind =
+    typeof update.kind === 'string'
+      ? Object.hasOwn(ACP_TOOL_KINDS, update.kind)
+        ? ACP_TOOL_KINDS[update.kind]
+        : 'other'
+      : undefined;
+  const input =
+    update.rawInput && typeof update.rawInput === 'object'
+      ? (update.rawInput as Record<string, unknown>)
+      : {};
+  const paths = (Array.isArray(update.locations) ? update.locations : []).flatMap(
+    (location: unknown) => {
+      const path =
+        location && typeof location === 'object'
+          ? (location as { path?: unknown }).path
+          : undefined;
+      return typeof path === 'string' ? [path] : [];
+    },
+  );
+  return {
+    ...(kind ? { kind } : {}),
+    ...((kind ?? previous?.kind) === 'command' && typeof input.command === 'string'
+      ? { command: input.command }
+      : {}),
+    ...(paths.length ? { paths } : {}),
+  };
+}
+
+/** Clear parent-scoped tool maps when a parent turn finishes while preserving active child tools. */
+export function clearAcpParentTools(
+  tools: Map<string, NonNullable<NativeEventInput['tool']>>,
+  toolPartialState: Map<string, AcpToolPartialState>,
+  toolScopes: Map<string, AcpToolEventScope>,
+  nativeSessionId: string,
+): void {
+  for (const key of [...tools.keys()]) {
+    if (!nativeSubagentIdFromToolCallId(key, nativeSessionId)) tools.delete(key);
+  }
+  for (const key of [...toolPartialState.keys()]) {
+    if (!nativeSubagentIdFromToolCallId(key, nativeSessionId)) toolPartialState.delete(key);
+  }
+  for (const key of [...toolScopes.keys()]) {
+    if (!nativeSubagentIdFromToolCallId(key, nativeSessionId)) toolScopes.delete(key);
+  }
+}
+
+function buildAcpToolFromUpdate(
+  update: AcpObject,
+  previous: NonNullable<NativeEventInput['tool']> | undefined,
+  blocks: AcpObject[] | undefined,
+  diffs: NativeToolDiff[] | undefined,
+): { tool: NonNullable<NativeEventInput['tool']>; output: unknown } {
+  const content = diffs ? blocks?.filter((block) => block.type !== 'diff') : update.content;
+  const output =
+    update.rawOutput ?? (Array.isArray(content) && !content.length ? undefined : content);
+  const tool = {
+    ...previous,
+    name: typeof update.title === 'string' ? update.title : (previous?.name ?? 'Runner tool'),
+    ...acpToolKind(update, previous),
+    ...(update.rawInput !== undefined ? { input: update.rawInput } : {}),
+    ...(output !== undefined ? { output } : {}),
+    ...(diffs
+      ? {
+          diffs,
+          paths: [...new Set([...(previous?.paths ?? []), ...diffs.map((diff) => diff.path)])],
+        }
+      : {}),
+    ...(typeof update.status === 'string' ? { status: update.status } : {}),
+  };
+  return { tool, output };
+}
+
+const MAX_RETAINED_ACP_TOOLS = 256;
+
+function pruneSettledTools(
+  tools: Map<string, NonNullable<NativeEventInput['tool']>>,
+  toolScopes: Map<string, AcpToolEventScope>,
+): void {
+  if (tools.size <= MAX_RETAINED_ACP_TOOLS) return;
+  for (const [key, entry] of tools) {
+    if (tools.size <= MAX_RETAINED_ACP_TOOLS) break;
+    if (entry.status === 'completed' || entry.status === 'failed') {
+      tools.delete(key);
+      toolScopes.delete(key);
+    }
+  }
+}
+
+/** Process one ACP `tool_call` or `tool_call_update` for either parent or background child. */
+export function handleAcpToolUpdate(args: {
+  update: AcpObject;
+  kind: 'tool_call' | 'tool_call_update';
+  id: string;
+  subagentId: string | undefined;
+  currentScope: AcpToolEventScope;
+  tools: Map<string, NonNullable<NativeEventInput['tool']>>;
+  toolPartialState: Map<string, AcpToolPartialState>;
+  toolScopes: Map<string, AcpToolEventScope>;
+  publish: (event: NativeEventInput) => void;
+  subagents: AcpSubagentTracker;
+}): void {
+  const {
+    update,
+    kind,
+    id,
+    subagentId,
+    currentScope,
+    tools,
+    toolPartialState,
+    toolScopes,
+    publish,
+    subagents,
+  } = args;
+  const previous = tools.get(id);
+  const scope = toolScopes.get(id) ?? currentScope;
+  if (!toolScopes.has(id)) toolScopes.set(id, scope);
+  const scopedPublish = (event: NativeEventInput) =>
+    publish({ ...event, commandId: scope.commandId, turnId: scope.turnId });
+  const blocks =
+    update.content === undefined
+      ? undefined
+      : (() => {
+          if (!Array.isArray(update.content)) throw new Error('Invalid ACP tool content');
+          return update.content.map(acpObject);
+        })();
+  const diffs = acpToolDiffs(blocks);
+  const details = buildAcpToolDetails(update, blocks, diffs, subagentId);
+  const { tool, output } = buildAcpToolFromUpdate(update, previous, blocks, diffs);
+  if (!previous) {
+    scopedPublish({ type: 'tool.started', nativeId: id, tool, data: details });
+    subagents.onToolStarted(id, tool, subagentId);
+    if (output !== undefined) {
+      const seeded = seedAcpToolPartialState(output);
+      if (seeded) toolPartialState.set(id, seeded);
+    }
+  }
+  tools.set(id, tool);
+  const isTerminal = tool.status === 'completed' || tool.status === 'failed';
+  const lateSpawnResult =
+    isTerminal &&
+    previous?.status === tool.status &&
+    subagents.hasPendingSpawn(id) &&
+    output !== undefined &&
+    output !== previous?.output;
+  if (isTerminal && (previous?.status !== tool.status || diffs !== undefined || lateSpawnResult)) {
+    toolPartialState.delete(id);
+    subagents.emitToolCompleted(id, tool, details, subagentId, scope);
+    pruneSettledTools(tools, toolScopes);
+    // Terminal status can precede the provider hook's corrected file diff or late spawn output.
+    // Repeated completion is an upsert under the same native tool identity.
+  } else if (previous && kind === 'tool_call_update' && !isTerminal && output !== undefined) {
+    emitAcpToolOutputDelta(toolPartialState, id, output, scopedPublish, subagentId);
   }
 }
