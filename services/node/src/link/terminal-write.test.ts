@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -93,17 +93,28 @@ test('direct PTY write echoes with zero subprocess spawns, deduplicates seq, and
   });
 });
 
+// Real tmux only on the test runner's private server (scripts/quality/run-tsx-tests.mjs).
+const tmuxSandbox =
+  !process.env.TMUX &&
+  process.env.TMUX_TMPDIR &&
+  process.env.FARMSLOT_TMUX_SANDBOX ===
+    `${process.env.TMUX_TMPDIR}/tmux-${process.getuid?.() ?? 0}/default`
+    ? process.env.FARMSLOT_TMUX_SANDBOX
+    : null;
+
 test('tmux control writer keeps input pinned to the target pane and shares durable seq receipts across replacement and tmux.send', async (t) => {
-  const tmuxDir = await realpath(await mkdtemp('/tmp/nl-ctl-'));
+  if (!tmuxSandbox) {
+    t.skip('needs the test runner tmux sandbox (FARMSLOT_TMUX_SANDBOX)');
+    return;
+  }
+  const logDir = await mkdtemp(path.join(tmpdir(), 'nl-ctl-'));
   const tmuxEnv: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && k !== 'TMUX') tmuxEnv[k] = v;
+    if (v !== undefined && k !== 'TMUX' && k !== 'TMUX_PANE') tmuxEnv[k] = v;
   }
-  tmuxEnv.TMUX_TMPDIR = tmuxDir;
-  await writeFile(path.join(tmuxDir, 'tmux.conf'), '');
   const runTmux = (args: string[], input?: string): Promise<string> =>
     new Promise((resolve, reject) => {
-      const child = spawn('tmux', ['-f', path.join(tmuxDir, 'tmux.conf'), ...args], {
+      const child = spawn('tmux', ['-S', tmuxSandbox, '-f', '/dev/null', ...args], {
         env: tmuxEnv,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
@@ -123,19 +134,47 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
       if (input !== undefined) child.stdin.end(input, 'utf8');
       else child.stdin.end();
     });
+  try {
+    await runTmux(['-V']);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      t.skip('tmux is not installed');
+      return;
+    }
+    throw error;
+  }
+  const session = `farmslot_pin_${process.pid}_${Date.now()}`;
   t.after(async () => {
-    await runTmux(['kill-server']).catch(() => undefined);
-    await rm(tmuxDir, { recursive: true, force: true });
+    await runTmux(['kill-session', '-t', session]).catch(() => undefined);
+    await rm(logDir, { recursive: true, force: true });
   });
 
-  const pane0File = path.join(tmuxDir, 'pane0.log');
-  const pane1File = path.join(tmuxDir, 'pane1.log');
+  const pane0File = path.join(logDir, 'pane0.log');
+  const pane1File = path.join(logDir, 'pane1.log');
   // Redirect each pane's stdin directly to a log file so capture assertions are immune to TTY echo timing.
-  await runTmux(['new-session', '-d', '-s', 'pin-test', `sh -c 'exec cat > "${pane0File}"'`]);
-  const pane0 = await runTmux(['display-message', '-p', '-t', 'pin-test', '#{pane_id}']);
+  let pane0 = '';
+  for (let attempt = 1; !pane0; attempt++) {
+    try {
+      pane0 = await runTmux([
+        'new-session',
+        '-d',
+        '-P',
+        '-F',
+        '#{pane_id}',
+        '-s',
+        session,
+        `sh -c 'exec cat > "${pane0File}"'`,
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await runTmux(['has-session', '-t', session]);
+    } catch (error) {
+      pane0 = '';
+      if (attempt === 3) throw error;
+    }
+  }
   // Split window so another client's active pane moves to pane1; pinned writes must still hit pane0!
-  await runTmux(['split-window', '-t', 'pin-test', `sh -c 'exec cat > "${pane1File}"'`]);
-  const pane1 = await runTmux(['display-message', '-p', '-t', 'pin-test', '#{pane_id}']);
+  await runTmux(['split-window', '-t', session, `sh -c 'exec cat > "${pane1File}"'`]);
+  const pane1 = await runTmux(['display-message', '-p', '-t', session, '#{pane_id}']);
   assert.notEqual(pane0, pane1);
 
   const parsed = parseTmuxAttachArgv([
@@ -143,18 +182,18 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
     'if-shell',
     '-F',
     '-t',
-    '=pin-test:0.0',
-    `#{&&:#{==:#{session_name},pin-test},#{==:#{pane_id},${pane0}}}`,
-    "attach-session -t '=pin-test:0.0'",
+    `=${session}:0.0`,
+    `#{&&:#{==:#{session_name},${session}},#{==:#{pane_id},${pane0}}}`,
+    `attach-session -t '=${session}:0.0'`,
     "display-message -p 'Worker pane changed before attachment'",
   ]);
-  assert.equal(parsed?.session, 'pin-test');
+  assert.equal(parsed?.session, session);
   assert.equal(parsed?.explicitPaneId, pane0);
 
   const sharedTracker = createPaneInputSequenceTracker();
   const writer1 = createTmuxControlWriter({
     binary: 'tmux',
-    session: 'pin-test',
+    session,
     target: pane0,
     explicitPaneId: pane0,
     env: tmuxEnv,
@@ -170,19 +209,19 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
   });
 
   // Even with `synchronize-panes on`, control-mode paste-buffer must confine delivery to pane0 only!
-  await runTmux(['set-window-option', '-t', 'pin-test', 'synchronize-panes', 'on']);
+  await runTmux(['set-window-option', '-t', session, 'synchronize-panes', 'on']);
   assert.equal(
     await writer1.write('SYNC_PANE_ZERO_ONLY\n', { stream: 'shared', n: 6 }, pane0),
     true,
   );
-  await runTmux(['set-window-option', '-t', 'pin-test', 'synchronize-panes', 'off']);
+  await runTmux(['set-window-option', '-t', session, 'synchronize-panes', 'off']);
 
   // Close writer1 and open a replacement writer2 (fresh tracker) + fallback tmux.send writer
   // (sharing tracker after pre-seeding an older seq n=4): both must skip seq n=5!
   writer1.close();
   const writer2 = createTmuxControlWriter({
     binary: 'tmux',
-    session: 'pin-test',
+    session,
     target: pane0,
     explicitPaneId: pane0,
     env: tmuxEnv,
@@ -207,7 +246,7 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
   );
   const writer3 = createTmuxControlWriter({
     binary: 'tmux',
-    session: 'pin-test',
+    session,
     target: pane0,
     explicitPaneId: pane0,
     env: tmuxEnv,
