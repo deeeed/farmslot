@@ -1,11 +1,12 @@
-import type {
-  DispatchCandidatesResult,
-  FlowType,
-  Run,
-  RunListRow,
-  SlotStatus,
+import {
+  canRunConcurrentlyOnSameTicket,
+  type DispatchCandidatesResult,
+  type FlowType,
+  hasUnsettledRunExecution,
+  type Run,
+  type RunListRow,
+  type SlotStatus,
 } from '@farmslot/protocol';
-import { hasUnsettledRunExecution } from '@farmslot/protocol';
 
 import { candidateDispatchable, pressureOverrideAvailable } from './dispatch-wizard-selectors.js';
 
@@ -167,7 +168,12 @@ export function dispatchScoringKey(input: DispatchScoringKeyInput): string {
 
 export function findActiveRunConflict(
   runs: readonly RunListRow[],
-  input: { ticket: string; normalizedTicket: string; project: string },
+  input: {
+    ticket: string;
+    normalizedTicket: string;
+    project: string;
+    flowType?: FlowType | null;
+  },
 ): Pick<Run, 'id' | 'status'> | null {
   const ticket = input.ticket.trim();
   if (!ticket || !input.project) return null;
@@ -176,7 +182,8 @@ export function findActiveRunConflict(
       (candidate.ticketOrPr === ticket ||
         Boolean(input.normalizedTicket && candidate.ticketOrPr === input.normalizedTicket)) &&
       candidate.project === input.project &&
-      hasUnsettledRunExecution(candidate),
+      hasUnsettledRunExecution(candidate) &&
+      !(input.flowType && canRunConcurrentlyOnSameTicket(input.flowType, candidate.flowType)),
   );
   return run ? { id: run.id, status: run.status } : null;
 }

@@ -231,6 +231,59 @@ test('findActiveRunConflict treats a failed run that still holds its slot as act
   );
 });
 
+test('findActiveRunConflict allows parallel review-pr and qa while blocking same-flow and mutating overlaps', () => {
+  const ticket = 'example-org/example-mobile#42';
+  const base = { ticket, normalizedTicket: ticket, project: 'example-mobile' };
+  const activeReview = makeRun({
+    id: 'review-1',
+    flowType: 'review-pr',
+    status: 'monitoring',
+    ticketOrPr: ticket,
+  });
+  const activeQa = makeRun({
+    id: 'qa-1',
+    flowType: 'qa',
+    status: 'monitoring',
+    ticketOrPr: ticket,
+  });
+  const activeDev = makeRun({
+    id: 'dev-1',
+    flowType: 'dev',
+    status: 'monitoring',
+    ticketOrPr: ticket,
+  });
+
+  assert.equal(findActiveRunConflict([activeReview], { ...base, flowType: 'qa' }), null);
+  assert.equal(findActiveRunConflict([activeQa], { ...base, flowType: 'review-pr' }), null);
+  assert.deepEqual(findActiveRunConflict([activeReview], { ...base, flowType: 'review-pr' }), {
+    id: 'review-1',
+    status: 'monitoring',
+  });
+  assert.deepEqual(findActiveRunConflict([activeQa], { ...base, flowType: 'qa' }), {
+    id: 'qa-1',
+    status: 'monitoring',
+  });
+  assert.deepEqual(findActiveRunConflict([activeReview], { ...base, flowType: 'dev' }), {
+    id: 'review-1',
+    status: 'monitoring',
+  });
+  assert.deepEqual(findActiveRunConflict([activeDev], { ...base, flowType: 'qa' }), {
+    id: 'dev-1',
+    status: 'monitoring',
+  });
+  assert.deepEqual(findActiveRunConflict([activeDev], { ...base, flowType: 'review-pr' }), {
+    id: 'dev-1',
+    status: 'monitoring',
+  });
+  assert.deepEqual(
+    findActiveRunConflict([activeQa, activeReview], { ...base, flowType: 'review-pr' }),
+    {
+      id: 'review-1',
+      status: 'monitoring',
+    },
+  );
+});
+
 test('deriveDispatchFleetViewState filters fleet and preserves project selection rules', () => {
   const slots = [
     makeSlot('mobile-mini', { machine: 'mini', project: 'mobile' }),

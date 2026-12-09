@@ -2,6 +2,31 @@ export type FlowType = 'fix-bug' | 'review-pr' | 'qa' | 'dev' | 'pr-complete' | 
 export type RunLane = 'production' | 'validation' | 'comparison';
 
 /**
+ * Read-only PR evaluation flows that do not mutate the target branch and write
+ * into disjoint task directories (`review/` vs `qa/`), allowing one `review-pr`
+ * and one `qa` run to execute concurrently on the same `(ticketOrPr, project)`.
+ */
+export const PARALLEL_READ_ONLY_FLOW_TYPES: ReadonlySet<FlowType> = new Set(['review-pr', 'qa']);
+
+/**
+ * Return true when two active runs with the given flow types may run
+ * concurrently on the same `(ticketOrPr, project)`.
+ *
+ * Only distinct read-only flows (`review-pr` alongside `qa`) may overlap;
+ * same-flow duplicates and any overlap involving a mutating flow stay blocked.
+ */
+export function canRunConcurrentlyOnSameTicket(
+  incomingFlowType: FlowType,
+  existingFlowType: FlowType,
+): boolean {
+  return (
+    incomingFlowType !== existingFlowType &&
+    PARALLEL_READ_ONLY_FLOW_TYPES.has(incomingFlowType) &&
+    PARALLEL_READ_ONLY_FLOW_TYPES.has(existingFlowType)
+  );
+}
+
+/**
  * Explicit branch-update strategy for the `update-branch` follow-up flow.
  * Kept off the flow name (the flow is "update this PR branch against its base";
  * how we do it is policy). Chained update-branch runs default to `rebase`;

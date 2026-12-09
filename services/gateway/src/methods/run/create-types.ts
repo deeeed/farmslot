@@ -2,9 +2,11 @@
 import { isDeepStrictEqual } from 'node:util';
 
 import {
+  canRunConcurrentlyOnSameTicket,
   captureQaAfterReview,
   type ExecutionTemplateReference,
   isTerminalRunStatus,
+  parseGitHubRef,
   type QaInput,
   type QaProfileSelection,
   type QueueItem,
@@ -90,6 +92,18 @@ export interface RunCreationPlan {
   staticReviewOwner: StaticReviewOwner | undefined;
 }
 
+function sameTicketOrPr(a: string, b: string): boolean {
+  if (a === b) return true;
+  const refA = parseGitHubRef(a);
+  const refB = parseGitHubRef(b);
+  return Boolean(
+    refA &&
+    refB &&
+    refA.number === refB.number &&
+    refA.repo.toLowerCase() === refB.repo.toLowerCase(),
+  );
+}
+
 export function assertDuplicateRunAllowed(
   params: Pick<
     RunCreateParams,
@@ -107,11 +121,14 @@ export function assertDuplicateRunAllowed(
   existing: Run[],
 ): void {
   const sameTicket = existing.filter(
-    (r) => r.ticketOrPr === params.ticketOrPr && r.project === params.project,
+    (r) => sameTicketOrPr(r.ticketOrPr, params.ticketOrPr) && r.project === params.project,
   );
   if (sameTicket.length === 0) return;
   if (params.lane !== 'comparison') {
-    const duplicate = sameTicket[0];
+    const duplicate = sameTicket.find(
+      (r) => !canRunConcurrentlyOnSameTicket(params.flowType, r.flowType),
+    );
+    if (!duplicate) return;
     throw new Error(
       `Active run already exists for ${params.ticketOrPr}: ${duplicate.id.slice(0, 8)} (status=${duplicate.status}). ${isTerminalRunStatus(duplicate.status) ? 'Archive it first.' : 'Cancel it first.'}`,
     );
@@ -125,7 +142,8 @@ export function assertDuplicateRunAllowed(
     }
     if (
       r.lane === 'production' &&
-      (r.id === params.familyId ||
+      (canRunConcurrentlyOnSameTicket(params.flowType, r.flowType) ||
+        r.id === params.familyId ||
         r.id === params.parentRunId ||
         (r.familyId === params.familyId && r.id === r.familyId))
     ) {

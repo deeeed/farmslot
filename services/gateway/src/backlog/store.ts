@@ -95,6 +95,7 @@ import {
   resolveWorkerTemplateSelection,
 } from '../tasks/worker-template-options.js';
 
+import { selectSoftLinkableBacklogItem } from './direct-link-match.js';
 import {
   addItem,
   clearPendingBacklogRefusals,
@@ -2600,8 +2601,6 @@ export type DirectRunBacklogLinkResult =
   | { action: 'warned'; itemId: string; reason: string }
   | { action: 'none' };
 
-const SOFT_LINKABLE_STATUSES = new Set<BacklogStatus>(['candidate', 'ready']);
-
 /**
  * Soft-link a directly-created run to a backlog item whose sourceRef matches
  * ticketOrPr in the same project. Operators often call run.create with a TAT-*
@@ -2628,16 +2627,7 @@ export async function linkDirectRunToMatchingBacklog(
 
     const byCreated = (a: BacklogItem, b: BacklogItem) => a.createdAt.localeCompare(b.createdAt);
 
-    const linkable = matches
-      .filter(
-        (item) =>
-          SOFT_LINKABLE_STATUSES.has(item.status) &&
-          !item.runId &&
-          !item.queuedQueueItemId &&
-          !item.workGraphId &&
-          !item.launchPlan,
-      )
-      .sort(byCreated)[0];
+    const linkable = selectSoftLinkableBacklogItem(matches, run);
 
     if (linkable) {
       const initialContext = await buildInitialContext(linkable);

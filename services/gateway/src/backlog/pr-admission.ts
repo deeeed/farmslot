@@ -1,4 +1,5 @@
 import {
+  canRunConcurrentlyOnSameTicket,
   hasUnsettledRunExecution,
   monitoredPRKey,
   parseGitHubPullUrl,
@@ -85,9 +86,10 @@ export function runOwnsPR(
       ref.repo.toLowerCase() === pr.repo.toLowerCase() &&
       ref.number === pr.number,
     );
-  const ref = PR_BOUND_FLOW_TYPES.has(run.flowType)
-    ? (parseGitHubRef(run.ticketOrPr) ?? parseGitHubPullUrl(run.ticketOrPr))
-    : null;
+  const ref =
+    PR_BOUND_FLOW_TYPES.has(run.flowType) || run.flowType === 'qa'
+      ? (parseGitHubRef(run.ticketOrPr) ?? parseGitHubPullUrl(run.ticketOrPr))
+      : null;
   if (ref) return matches(ref);
   const links = (run.links ?? [])
     .map((link) => parseGitHubPullUrl(link.url))
@@ -101,14 +103,45 @@ export function runOwnsPR(
   );
 }
 
+export function isParallelReadOnlyPRPair(
+  a: Pick<Run, 'project' | 'flowType'>,
+  b: Pick<Run, 'project' | 'flowType'>,
+): boolean {
+  return a.project === b.project && canRunConcurrentlyOnSameTicket(a.flowType, b.flowType);
+}
+
+export function runBlocksPRWork(
+  run: Run,
+  item: Pick<QueueItem, 'project' | 'flowType'>,
+  pr: NonNullable<QueueItem['prWork']>['pr'],
+): boolean {
+  return !isParallelReadOnlyPRPair(item, run) && runOwnsPR(run, pr, item.project);
+}
+
+export function queueItemBlocksPRWork(
+  entry: QueueItem,
+  item: Pick<QueueItem, 'id' | 'project' | 'flowType'>,
+  pr: NonNullable<QueueItem['prWork']>['pr'],
+): boolean {
+  return Boolean(
+    entry.id !== item.id &&
+    entry.status === 'dispatching' &&
+    entry.prWork &&
+    !isParallelReadOnlyPRPair(item, entry) &&
+    monitoredPRKey(entry.prWork.pr) === monitoredPRKey(pr),
+  );
+}
+
 /** Protect the inverse race too: manual/internal run creation cannot overtake active automation. */
 export function assertNoAutomatedPRConflict(params: RunCreateParams, runs: Run[]): void {
-  const ref = PR_BOUND_FLOW_TYPES.has(params.flowType)
-    ? (parseGitHubRef(params.ticketOrPr) ?? parseGitHubPullUrl(params.ticketOrPr))
-    : null;
+  const ref =
+    PR_BOUND_FLOW_TYPES.has(params.flowType) || params.flowType === 'qa'
+      ? (parseGitHubRef(params.ticketOrPr) ?? parseGitHubPullUrl(params.ticketOrPr))
+      : null;
   if (!ref && params.prNumber === undefined) return;
   for (const run of runs) {
     if (!run.prWork || !hasUnsettledRunExecution(run)) continue;
+    if (isParallelReadOnlyPRPair(params, run)) continue;
     const sameRef =
       ref &&
       ref.repo.toLowerCase() === run.prWork.pr.repo.toLowerCase() &&
@@ -137,12 +170,16 @@ export function assertPRRunActivation(run: Run, others: Run[]): void {
     if (
       owner.prWork &&
       hasUnsettledRunExecution(owner) &&
+      !isParallelReadOnlyPRPair(run, owner) &&
       runOwnsPR(run, owner.prWork.pr, owner.project)
     )
       throw new Error(`PR execution is owned by run ${owner.id}`);
   }
   if (run.prWork) {
-    const owner = active.find((item) => runOwnsPR(item, run.prWork!.pr, run.project));
+    const owner = active.find(
+      (item) =>
+        !isParallelReadOnlyPRPair(run, item) && runOwnsPR(item, run.prWork!.pr, run.project),
+    );
     if (owner) throw new Error(`PR execution is owned by run ${owner.id}`);
   }
 }

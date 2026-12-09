@@ -1,0 +1,1 @@
+- Allow one active `review-pr` run and one active `qa` run to execute concurrently on the same `(ticketOrPr, project)` across run creation, automated PR admission, and PR rule dispatch while continuing to block same-flow duplicates and any overlap involving mutating flows.
