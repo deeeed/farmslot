@@ -93,6 +93,7 @@ test(
         unsubscribePty: noPty,
         unsubscribeAllPty: noPty,
         writePty: noPty,
+        writeLinkedPty: async () => false,
         resizePty: noPty,
         redrawPty: noPty,
         hasPty: () => false,

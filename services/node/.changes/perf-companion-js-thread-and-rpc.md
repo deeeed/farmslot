@@ -1,0 +1,3 @@
+- Add sequenced direct PTY stdin writes (`node.link.terminal.write`) with bracketed-paste control-character sanitization and per-stream deduplication so live remote terminals avoid spawning `tmux` subprocesses per keystroke batch.
+- Replace stop-and-wait per-chunk PTY output `pause`/`resume` with bounded sliding-window flow control (64 KiB high-water / 16 KiB low-water, immediate 0ms echo when idle, 4ms burst coalescing).
+- Optimize `tmux.send` fallback by throttling stale-record GC to new streams / 60s and skipping redundant pane-id and pane-option lookups when already bound in memory.

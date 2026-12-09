@@ -82,7 +82,7 @@ import {
   stopWorkspaceWatch,
 } from './commands/workspace-watch.js';
 import { NodeLinkAgent } from './link/agent.js';
-import { NODE_LINK_OPERATIONS } from './link/operations.js';
+import { NODE_LINK_CAPABILITIES } from './link/operations.js';
 import {
   AUTH_RETRY_DELAY,
   MAX_TRANSPORT_BACKOFF,
@@ -236,9 +236,7 @@ async function handshake(socket: WebSocket): Promise<void> {
       execCancellation: true,
       taskRuntime: 1,
       conditionalWrites: true,
-      ...(nodeLinkEnabled
-        ? { nodeLink: { commands: 1, streams: 1, priority: 1, operations: NODE_LINK_OPERATIONS } }
-        : {}),
+      ...(nodeLinkEnabled ? { nodeLink: NODE_LINK_CAPABILITIES } : {}),
       terminalInputSequence: tmuxKeepsPaneOptions(tmux.TMUX_VERSION),
       observationCapabilities: {
         workers: 1,

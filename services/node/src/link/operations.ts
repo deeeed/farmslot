@@ -1,16 +1,25 @@
 import path from 'node:path';
 
 import {
+  isNodeLinkAuthority,
   isNodeLinkCommand,
+  isNodeLinkTarget,
   NODE_LINK_LIMITS,
+  NODE_LINK_OPERATIONS,
   type NodeFsPathParams,
+  type NodeLinkCommand,
+  type NodeLinkCursor,
   NodeLinkFailure,
+  type NodeLinkGrant,
   type NodeLinkProcessInput,
   type NodeLinkTaskRuntimeInput,
   type NodeLinkTerminalSize,
+  type TerminalInputSequence,
   type TypedNodeLinkCommand,
 } from '@farmslot/protocol';
 import { parseTaskRuntimeRequest } from '@farmslot/slot-config/task-runtime';
+
+import { requireInputSequence } from '../commands/terminal-input.js';
 
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -20,7 +29,63 @@ function invalid(message: string): never {
 const integer = (value: unknown, maximum: number, minimum = 0): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum;
 
-export { NODE_LINK_OPERATIONS } from '@farmslot/protocol';
+export { NODE_LINK_OPERATIONS };
+
+export const NODE_LINK_CAPABILITIES = {
+  commands: 1 as const,
+  streams: 1 as const,
+  priority: 1 as const,
+  terminalWrite: 1 as const,
+  operations: NODE_LINK_OPERATIONS,
+};
+
+export function parseNodeLinkCursor(value: unknown): NodeLinkCursor {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('streamId' in value) ||
+    typeof value.streamId !== 'string' ||
+    !('incarnation' in value) ||
+    typeof value.incarnation !== 'string' ||
+    !('offset' in value) ||
+    typeof value.offset !== 'number' ||
+    !Number.isSafeInteger(value.offset) ||
+    value.offset < 0
+  )
+    throw new NodeLinkFailure('INVALID_CURSOR', 'Invalid node stream cursor.');
+  return { streamId: value.streamId, incarnation: value.incarnation, offset: value.offset };
+}
+
+export function parseNodeLinkGrant(value: unknown): NodeLinkGrant {
+  if (
+    !object(value) ||
+    !isNodeLinkAuthority(value.authority) ||
+    !isNodeLinkTarget(value.target) ||
+    typeof value.expiresAt !== 'number' ||
+    !Number.isFinite(value.expiresAt) ||
+    !Array.isArray(value.operations) ||
+    value.operations.length < 1 ||
+    !value.operations.every((operation) => NODE_LINK_OPERATIONS.includes(operation)) ||
+    (value.root !== undefined &&
+      (typeof value.root !== 'string' || !path.isAbsolute(value.root))) ||
+    Object.keys(value).some(
+      (key) =>
+        !['target', 'authority', 'expiresAt', 'operations', 'root', 'process', 'task'].includes(
+          key,
+        ),
+    )
+  )
+    throw new NodeLinkFailure('INVALID_PARAMS', 'Invalid server resource grant.');
+  return {
+    target: value.target,
+    authority: value.authority,
+    expiresAt: value.expiresAt,
+    operations: value.operations,
+    ...(typeof value.root === 'string' ? { root: value.root } : {}),
+    ...(value.process !== undefined ? { process: parseNodeLinkProcess(value.process) } : {}),
+    ...(value.task !== undefined ? { task: parseNodeLinkTask(value.task) } : {}),
+  };
+}
 
 export function parseNodeLinkTask(value: unknown): NodeLinkTaskRuntimeInput {
   try {
@@ -75,6 +140,40 @@ export function parseNodeLinkTerminalSize(value: unknown): NodeLinkTerminalSize 
   if (!integer(value.cols, 1000, 1) || !integer(value.rows, 1000, 1))
     invalid('Invalid terminal dimensions.');
   return { cols: value.cols, rows: value.rows };
+}
+
+const MAX_TERMINAL_WRITE_BYTES = 64 * 1024;
+
+export function parseNodeLinkTerminalWrite(value: unknown): {
+  command: NodeLinkCommand;
+  data: string;
+  seq?: TerminalInputSequence;
+} {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('command' in value) ||
+    !isNodeLinkCommand(value.command) ||
+    !('data' in value) ||
+    typeof value.data !== 'string' ||
+    Buffer.byteLength(value.data) > MAX_TERMINAL_WRITE_BYTES
+  )
+    throw new NodeLinkFailure(
+      'INVALID_PARAMS',
+      'Terminal write requires its original command and bounded string data.',
+    );
+  let seq: TerminalInputSequence | undefined;
+  if ('seq' in value && value.seq !== undefined) {
+    try {
+      seq = requireInputSequence(value.seq);
+    } catch (error) {
+      throw new NodeLinkFailure(
+        'INVALID_PARAMS',
+        error instanceof Error ? error.message : 'Invalid terminal input sequence.',
+      );
+    }
+  }
+  return { command: value.command, data: value.data, ...(seq ? { seq } : {}) };
 }
 
 export function parseNodeLinkProcess(value: unknown): NodeLinkProcessInput {

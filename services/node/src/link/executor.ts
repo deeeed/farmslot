@@ -6,8 +6,6 @@ import { isDeepStrictEqual } from 'node:util';
 
 import {
   type ExecResult,
-  isNodeLinkAuthority,
-  isNodeLinkTarget,
   NODE_LINK_LIMITS,
   type NodeLinkCommand,
   NodeLinkFailure,
@@ -16,6 +14,7 @@ import {
   type NodeLinkProcessSummary,
   type NodeLinkProcessUpdate,
   type NodeLinkTerminalSize,
+  type TerminalInputSequence,
 } from '@farmslot/protocol';
 
 import { exec, resolveLoginPath } from '../commands/exec.js';
@@ -34,16 +33,9 @@ import {
 import { executeTaskRuntime } from '../commands/task-runtime.js';
 
 import { NodeLinkCommands } from './commands.js';
-import {
-  NODE_LINK_OPERATIONS,
-  parseNodeLinkOperation,
-  parseNodeLinkProcess,
-  parseNodeLinkTask,
-} from './operations.js';
+import { parseNodeLinkGrant, parseNodeLinkOperation } from './operations.js';
 import { type NodeLinkTerminal, openNodeLinkTerminal } from './terminal.js';
 
-const object = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 const equal = isDeepStrictEqual;
 
 function processSummary(result: ExecResult): NodeLinkProcessSummary {
@@ -56,37 +48,6 @@ function processSummary(result: ExecResult): NodeLinkProcessSummary {
     exitCode: result.exitCode,
     stdout: digest(result.stdout),
     stderr: digest(result.stderr),
-  };
-}
-
-function grantValue(value: unknown): NodeLinkGrant {
-  if (
-    !object(value) ||
-    !isNodeLinkAuthority(value.authority) ||
-    !isNodeLinkTarget(value.target) ||
-    typeof value.expiresAt !== 'number' ||
-    !Number.isFinite(value.expiresAt) ||
-    !Array.isArray(value.operations) ||
-    value.operations.length < 1 ||
-    !value.operations.every((operation) => NODE_LINK_OPERATIONS.includes(operation)) ||
-    (value.root !== undefined &&
-      (typeof value.root !== 'string' || !path.isAbsolute(value.root))) ||
-    Object.keys(value).some(
-      (key) =>
-        !['target', 'authority', 'expiresAt', 'operations', 'root', 'process', 'task'].includes(
-          key,
-        ),
-    )
-  )
-    throw new NodeLinkFailure('INVALID_PARAMS', 'Invalid server resource grant.');
-  return {
-    target: value.target,
-    authority: value.authority,
-    expiresAt: value.expiresAt,
-    operations: value.operations,
-    ...(typeof value.root === 'string' ? { root: value.root } : {}),
-    ...(value.process !== undefined ? { process: parseNodeLinkProcess(value.process) } : {}),
-    ...(value.task !== undefined ? { task: parseNodeLinkTask(value.task) } : {}),
   };
 }
 
@@ -146,7 +107,7 @@ export class NodeLinkExecutor {
   bind(value: unknown): { granted: true } {
     this.assertCurrent();
     this.pruneGrants();
-    const grant = grantValue(value);
+    const grant = parseNodeLinkGrant(value);
     if (
       grant.target.nodeId !== this.nodeId ||
       !equal(grant.authority.executor, this.principal) ||
@@ -284,12 +245,22 @@ export class NodeLinkExecutor {
     return grant;
   }
 
-  resizeTerminal(command: NodeLinkCommand, size: NodeLinkTerminalSize): void {
+  private activeTerminal(command: NodeLinkCommand): NodeLinkTerminal {
     this.authorize(command);
     const terminal = this.terminals.get(command.commandId);
     if (!terminal)
       throw new NodeLinkFailure('TERMINAL_UNAVAILABLE', 'No active attachment for this command.');
-    terminal.resize(size);
+    return terminal;
+  }
+  resizeTerminal(command: NodeLinkCommand, size: NodeLinkTerminalSize): void {
+    this.activeTerminal(command).resize(size);
+  }
+  writeTerminal(
+    command: NodeLinkCommand,
+    data: string,
+    seq?: TerminalInputSequence,
+  ): { typed: boolean } {
+    return { typed: this.activeTerminal(command).write(data, seq) };
   }
 
   /** Refuse static parent/final symlinks as well as lexical escapes before reusing file adapters. */

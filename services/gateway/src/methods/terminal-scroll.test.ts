@@ -155,6 +155,7 @@ mock.module('../runtime/pty-stream.js', {
     writePty: (key: string, data: string) => {
       ptyWrites.push({ key, data });
     },
+    writeLinkedPty: async () => false,
   },
 });
 

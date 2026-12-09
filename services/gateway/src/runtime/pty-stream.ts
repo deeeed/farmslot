@@ -5,16 +5,24 @@ import { promisify } from 'node:util';
 
 import * as pty from 'node-pty';
 
-import type { NodeLinkLease } from '@farmslot/protocol';
+import type { NodeLinkLease, TerminalInputSequence } from '@farmslot/protocol';
 import { ensureNodePtySpawnHelpersExecutable } from '@farmslot/protocol/node/node-pty-helper';
 
-import { SSH_CONNECT_OPTIONS, SSH_INTERACTIVE_CONNECT_OPTIONS } from '../core/ssh-options.js';
+import { SSH_INTERACTIVE_CONNECT_OPTIONS } from '../core/ssh-options.js';
 import {
   shellQuote,
   tmuxAttachCommandForTarget,
   tmuxVerifiedWorkerAttachArgs,
 } from '../core/tmux.js';
 import { type LinkedPty, openLinkedPty } from '../fleet/node-link-terminal.js';
+
+import {
+  applyCreatedTmuxOptions,
+  localTmuxSessionExists,
+  remoteSessionExists,
+  runRemoteShell,
+  type TmuxBootstrapRunner,
+} from './pty-tmux-bootstrap.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -57,69 +65,14 @@ try {
   );
 }
 
-// Apply gateway defaults only after this module creates a session.
-async function applyCreatedTmuxOptions(session: string, sshTarget?: string): Promise<void> {
-  try {
-    if (sshTarget) {
-      await runRemoteShell(
-        sshTarget,
-        [
-          'tmux set-option -s escape-time 10 >/dev/null 2>&1',
-          `tmux set-option -t ${shellQuote(session)} status-left-length 30 >/dev/null 2>&1`,
-        ].join('; '),
-      );
-      return;
-    }
-    execFileSync(tmuxPath, ['set-option', '-s', 'escape-time', '10'], { stdio: 'ignore' });
-    execFileSync(tmuxPath, ['set-option', '-t', session, 'status-left-length', '30'], {
-      stdio: 'ignore',
-    });
-  } catch (err) {
-    console.warn(
-      `[pty] failed to apply created-session options session=${session}: ${(err as Error).message}`,
-    );
-  }
-}
-
-async function runRemoteShell(sshTarget: string, script: string): Promise<void> {
-  // execFile (async) instead of execFileSync to avoid blocking the gateway
-  // event loop on every PTY attach/reinit (each subscribe round-trips at least
-  // two SSH invocations to the slot).
-  await execFileAsync('ssh', [...SSH_CONNECT_OPTIONS, sshTarget, `zsh -lc ${shellQuote(script)}`]);
-}
-
-async function remoteSessionExists(sshTarget: string, session: string): Promise<boolean> {
-  try {
-    await runRemoteShell(sshTarget, `tmux has-session -t ${shellQuote(session)} 2>/dev/null`);
-    return true;
-  } catch (err) {
-    // Logged unconditionally so an unexpected SSH/tmux failure surfaces in
-    // operator logs instead of being hidden behind a debug gate. The caller
-    // creates the session on `false`, so the warning is the only signal that
-    // distinguishes "no session yet" from "ssh broken / wrong host".
-    const stderr = (err as { stderr?: string | Buffer }).stderr?.toString().trim();
-    const detail = stderr || (err as Error).message;
-    console.warn(
-      `[pty] tmux session ${session} not found on ${sshTarget} (will create): ${detail}`,
-    );
-    return false;
-  }
-}
-
-function localTmuxSessionExists(session: string): boolean {
-  try {
-    execFileSync(tmuxPath, ['has-session', '-t', session], { stdio: 'ignore' });
-    return true;
-  } catch (err) {
-    // Logged unconditionally — failures here surface either "no session yet"
-    // (caller creates it) or a real tmux/exec problem (operator needs to see
-    // it). Hiding behind a debug gate masks the second case.
-    console.warn(
-      `[pty] tmux session ${session} not found locally (will create): ${(err as Error).message}`,
-    );
-    return false;
-  }
-}
+const tmuxBootstrapRunner: TmuxBootstrapRunner = {
+  execSsh: async (args) => {
+    await execFileAsync('ssh', args);
+  },
+  execTmuxSync: (args) => {
+    execFileSync(tmuxPath, args, { stdio: 'ignore' });
+  },
+};
 
 function log(action: string, key: string, detail?: string) {
   const parts = [`[pty] ${action} key=${key}`];
@@ -253,6 +206,17 @@ export function writePty(key: string, data: string): void {
   if (!ps) throw new Error(`No PTY session for key ${key}`);
   ps.ptyProcess.write(data);
 }
+export function writeLinkedPty(
+  key: string,
+  data: string,
+  seq?: TerminalInputSequence,
+  onDispatched?: () => void,
+): Promise<boolean> {
+  const ptyProcess = ptySessions.get(key)?.ptyProcess;
+  if (!ptyProcess || !('writeSequenced' in ptyProcess) || !ptyProcess.writeSequenced)
+    return Promise.resolve(false);
+  return ptyProcess.writeSequenced(data, seq, onDispatched);
+}
 
 export function resizePty(key: string, cols: number, rows: number): void | Promise<void> {
   const ps = ptySessions.get(key);
@@ -295,30 +259,31 @@ export async function reinitTmuxSession(
 ): Promise<boolean> {
   try {
     if (sshTarget) {
-      if (await remoteSessionExists(sshTarget, session)) {
+      if (await remoteSessionExists(tmuxBootstrapRunner, sshTarget, session)) {
         log('reinit', session, `session already exists (remote ${sshTarget})`);
         return true;
       }
 
       const startDir = repoDir || '/tmp';
       await runRemoteShell(
+        tmuxBootstrapRunner,
         sshTarget,
         `tmux new-session -d -s ${shellQuote(session)} -c ${shellQuote(startDir)}`,
       );
-      await applyCreatedTmuxOptions(session, sshTarget);
+      await applyCreatedTmuxOptions(tmuxBootstrapRunner, session, sshTarget);
       log('reinit', session, `created new session on ${sshTarget} startDir=${startDir}`);
       return true;
     }
 
     // Local
-    if (localTmuxSessionExists(session)) {
+    if (localTmuxSessionExists(tmuxBootstrapRunner, session)) {
       log('reinit', session, 'session already exists');
       return true;
     }
 
     const startDir = repoDir || process.env.HOME || '/tmp';
     execFileSync(tmuxPath, ['new-session', '-d', '-s', session, '-c', startDir]);
-    await applyCreatedTmuxOptions(session);
+    await applyCreatedTmuxOptions(tmuxBootstrapRunner, session);
     log('reinit', session, `created new session startDir=${startDir}`);
     return true;
   } catch (err) {

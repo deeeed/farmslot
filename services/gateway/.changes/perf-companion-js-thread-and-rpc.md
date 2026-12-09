@@ -1,0 +1,2 @@
+- Add opt-in `view: 'summary'` projection support to `run.list` (with 384 KiB summary catch-up pages, lazily memoized per run change) and `decision.list`, while keeping default responses backward compatible.
+- Route live node-link terminal keystrokes directly through `node.link.terminal.write` when attached and not scrolled in copy-mode, falling back cleanly to `tmux.send` when scrolled, detached, or on older nodes.

@@ -31,6 +31,8 @@ export function requireInputSequence(value: unknown): TerminalInputSequence {
 const MAX_STREAMS_PER_PANE = 16;
 const MAX_PANES = 512;
 const MAX_STREAM_BINDINGS = MAX_PANES * MAX_STREAMS_PER_PANE;
+/** Throttle stale pane-option GC on already-known streams to at most once per minute per pane. */
+const STALE_RECORD_GC_INTERVAL_MS = 60_000;
 
 /** tmux 3.0 added pane options, where the record is kept. */
 export function tmuxKeepsPaneOptions(version: string): boolean {
@@ -151,7 +153,7 @@ function findBracketedPasteEnd(text: string, bodyStart: number): number {
  *   control keys or escape sequences even under `-S`, while keeping the outer bracketed-paste
  *   framing and multiple coalesced pastes intact in one write.
  */
-function prepareLiteralTerminalPayload(text: string): string {
+export function prepareLiteralTerminalPayload(text: string): string {
   if (!text.includes(BRACKETED_PASTE_START)) return text;
   let result = '';
   let cursor = 0;
@@ -239,10 +241,47 @@ export async function writeLiteralTerminalInput(
  * that cannot be read fails the batch untyped. Writes to one pane run in order, so a resend waits
  * for the write it repeats. A node restart between typing and recording forgets that batch.
  */
+async function recordInputAndMaybeGc(
+  run: RunTmux,
+  paneId: string,
+  option: string,
+  seqN: number,
+  recordedAt: number,
+  hadStreamOnPane: boolean,
+  lastGcAt: Map<string, number>,
+): Promise<void> {
+  try {
+    await run([
+      'set-option',
+      '-p',
+      '-t',
+      paneId,
+      option,
+      formatTerminalInputRecord(seqN, recordedAt),
+    ]);
+    const previousGcAt = lastGcAt.get(paneId);
+    if (
+      !hadStreamOnPane ||
+      previousGcAt === undefined ||
+      recordedAt - previousGcAt >= STALE_RECORD_GC_INTERVAL_MS
+    ) {
+      lastGcAt.set(paneId, recordedAt);
+      const stale = staleTerminalInputRecords(await run(['show-options', '-p', '-t', paneId]));
+      for (const name of stale) await run(['set-option', '-p', '-u', '-t', paneId, name]);
+    }
+  } catch (error) {
+    // The keys are in the pane: answering an error would only get them typed again.
+    console.warn(
+      `[tmux.send] typed but not recorded on ${paneId}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 export function createTerminalInputWriter(run: RunTmux, now: () => number = Date.now) {
   const chains = new Map<string, Promise<unknown>>();
   const typed = new Map<string, Map<string, number>>();
   const streamBindings = new Map<string, { paneId: string; lastSeq: number }>();
+  const lastGcAt = new Map<string, number>();
 
   function streamBindingKey(target: string, stream: string): string {
     return `${target}\0${stream}`;
@@ -283,7 +322,10 @@ export function createTerminalInputWriter(run: RunTmux, now: () => number = Date
     // Already delivered in memory on this stream's original pane: acknowledge idempotently
     // without re-resolving or typing onto a different active pane.
     if (binding && binding.lastSeq >= seq.n) return false;
-    const paneId = await resolvePaneId(run, pane);
+    const paneId =
+      binding && binding.paneId === pane && /^%\d+$/u.test(pane)
+        ? pane
+        : await resolvePaneId(run, pane);
     if (binding && binding.paneId !== paneId) {
       throw new Error(`Terminal target pane changed from ${binding.paneId} to ${paneId}`);
     }
@@ -293,36 +335,25 @@ export function createTerminalInputWriter(run: RunTmux, now: () => number = Date
       return false;
     }
     const option = terminalInputRecordOption(seq.stream);
-    const recorded = parseTerminalInputRecord(
-      await run(['show-options', '-pqv', '-t', paneId, option]),
-    );
-    if (recorded !== null && recorded >= seq.n) {
-      remember(pane, paneId, { stream: seq.stream, n: recorded });
-      return false;
+    // Once this process already owns `(paneId, seq.stream)` in memory, skip re-reading
+    // `show-options -pqv` from tmux on every keystroke batch; restarts/new streams still read.
+    if (cachedSeq === undefined) {
+      const recorded = parseTerminalInputRecord(
+        await run(['show-options', '-pqv', '-t', paneId, option]),
+      );
+      if (recorded !== null && recorded >= seq.n) {
+        remember(pane, paneId, { stream: seq.stream, n: recorded });
+        return false;
+      }
     }
     // Check copy-mode AFTER receipt lookup, right before delivering bytes to the pinned pane.
     if (await isPaneInMode(run, paneId)) await cancelCopyModeOnPane(run, paneId);
     if (literal)
       await writeLiteralTerminalInput(run, paneId, text, now, { skipCopyModeExit: true });
     else await run(['send-keys', '-t', paneId, text, ...(enter ? ['Enter'] : [])]);
+    const hadStreamOnPane = cachedSeq !== undefined;
     remember(pane, paneId, seq);
-    try {
-      await run([
-        'set-option',
-        '-p',
-        '-t',
-        paneId,
-        option,
-        formatTerminalInputRecord(seq.n, now()),
-      ]);
-      const stale = staleTerminalInputRecords(await run(['show-options', '-p', '-t', paneId]));
-      for (const name of stale) await run(['set-option', '-p', '-u', '-t', paneId, name]);
-    } catch (error) {
-      // The keys are in the pane: answering an error would only get them typed again.
-      console.warn(
-        `[tmux.send] typed but not recorded on ${paneId}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
+    await recordInputAndMaybeGc(run, paneId, option, seq.n, now(), hadStreamOnPane, lastGcAt);
     return true;
   }
 

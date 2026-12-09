@@ -78,11 +78,7 @@ import {
   tmuxScrollShellCommand,
 } from '../runtime/terminal-scroll.js';
 import { sendKeys, snapshot, subscribe, unsubscribe } from '../runtime/tmux-stream.js';
-import {
-  scrollWorkerTerminal,
-  sendWorkerTerminalInput,
-  workerNodeTypesInputOnce,
-} from '../runtime/worker-terminal-stream.js';
+import { scrollWorkerTerminal } from '../runtime/worker-terminal-stream.js';
 import {
   exitWorkspaceCopyModeIfActive,
   isWorkspaceTerminal,
@@ -95,6 +91,11 @@ import {
 } from '../runtime/workspace-terminal.js';
 
 import { terminalDataPayload } from './terminal-frame.js';
+import {
+  nodeLinkTerminalLanding,
+  terminalSlotFence,
+  workspaceNodeLinkLanding,
+} from './terminal-linked.js';
 
 type EventEmitter = (event: string, payload: unknown) => void;
 type HasPtyFn = (key: string) => boolean;
@@ -517,13 +518,8 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
     if (usesNodeLink(machine)) {
       const cleaned = stripClientTerminalReports(params.data);
       if (!cleaned) return { typesOnce: true, write: () => undefined };
-      return {
-        typesOnce: workerNodeTypesInputOnce(worker),
-        write: (dispatched, seq) =>
-          writeWorkspaceTerminalInput(run, cleaned, () =>
-            sendWorkerTerminalInput(worker, cleaned, dispatched, seq),
-          ),
-      };
+      const wrap = (d: () => Promise<void>) => writeWorkspaceTerminalInput(run, cleaned, d);
+      return workspaceNodeLinkLanding(worker, cleaned, key, workspaceScrollScope(run.id), wrap);
     }
     const scrollScope = workspaceScrollScope(run.id);
     const landing: InputLanding = {
@@ -565,10 +561,8 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
       params,
     );
     const worker = { nodeId: machine, session: resolved.session, target: resolved.target };
-    return {
-      typesOnce: workerNodeTypesInputOnce(worker),
-      write: (dispatched, seq) => sendWorkerTerminalInput(worker, cleaned, dispatched, seq),
-    };
+    const pty = selectPtyKey(params.slotId, key, hasPty);
+    return nodeLinkTerminalLanding(worker, cleaned, pty, key, slotScrollScope(params.slotId));
   }
   // The slot pane keeps its own record of typed input, read and written on the slot's host.
   const record = tmuxPaneInputRecord(resolved.target, async (command) =>
@@ -915,13 +909,4 @@ async function ensureLinkedTmuxSession(
   );
   if (created.exitCode !== 0) throw new Error(`Tmux session creation failed: ${created.stderr}`);
   return true;
-}
-
-function terminalSlotFence(row: Readonly<Record<string, unknown>> | null): string {
-  return JSON.stringify([
-    row?.slot_epoch,
-    row?.current_run_id ?? null,
-    row?.handoff_run_id ?? null,
-    row?.cleanup_run_id ?? null,
-  ]);
 }
