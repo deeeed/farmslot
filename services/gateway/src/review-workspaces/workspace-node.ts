@@ -382,7 +382,7 @@ function finishCleanup() {
     if (!fs.existsSync(volume) || !fs.statSync(volume).isDirectory() || fs.statSync(volume).dev === fs.statSync('/Volumes').dev)
       throw new Error('Configured review workspace volume is not mounted');
   }
-  directory(root);
+  workspaceRootDirectory(root);
   for (const name of ['runs','repositories','locks','operations']) directory(path.join(root,name));
   if (input.action === 'cancel') {
     const identityPath = path.join(workspace,'identity.json');

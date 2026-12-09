@@ -38,6 +38,7 @@ export {
 } from './store/mutations.js';
 export { normalizePersistedRun } from './store/normalize.js';
 export {
+  ensureSessionArchiveDir,
   runRecordPath,
   runsDirectory,
   runSessionArchiveDir,

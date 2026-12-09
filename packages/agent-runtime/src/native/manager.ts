@@ -56,7 +56,7 @@ import {
 } from './manager/worker-lifecycle.js';
 import { type NativeAttachmentChunkPayload, NativeAttachmentStore } from './attachments.js';
 import type { NativeConversationJournal } from './conversation.js';
-import { privateDirectory } from './storage.js';
+import { privateRootDirectory } from './storage.js';
 import type { NativeEventInput } from './types.js';
 import type {
   NativeWorkerCancelResult,
@@ -74,7 +74,7 @@ export class NativeSessionManager {
   private readonly state: ManagerState;
 
   constructor(root: string, executionNodeId = 'local') {
-    privateDirectory(root);
+    privateRootDirectory(root);
     const state: ManagerState = {
       root,
       executionNodeId,

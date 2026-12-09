@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 
+import { SPOTLIGHT_EXCLUDE_FILENAME } from '@farmslot/protocol/node/spotlight-exclude';
+
 import {
   completeInterruptedRepin,
   repinTaskExecution,
@@ -148,7 +150,14 @@ test('a repin replaces the selection and receipt; the previous pin keeps the ori
   assert.throws(() => repinTaskExecution(taskDir, input, previous, root), {
     code: 'TASK_REPIN_UNCHANGED',
   });
-  assert.deepEqual(fs.readdirSync(pins), [path.basename(previous.pin)]);
+  assert.deepEqual(
+    fs.readdirSync(pins).filter((entry) => entry !== SPOTLIGHT_EXCLUDE_FILENAME),
+    [path.basename(previous.pin)],
+  );
+  assert.equal(
+    fs.existsSync(path.join(pins, SPOTLIGHT_EXCLUDE_FILENAME)),
+    process.platform === 'darwin',
+  );
   assert.deepEqual(verifyTaskExecutionProvenance(taskDir, null), previous);
   fs.writeFileSync(path.join(provider, 'action.mjs'), 'export default 2;\n');
   const changed = { ...input, selectedConfiguration: '{"identity":null,"repinned":true}' };

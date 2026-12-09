@@ -1,0 +1,1 @@
+- Mark Farmslot native session state roots and task-pin stores with `.metadata_never_index` on macOS to prevent Spotlight indexing churn.

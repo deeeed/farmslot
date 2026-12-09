@@ -1,0 +1,1 @@
+- Mark Gateway `.runs`, `session-archives`, and `review-workspaces` roots with `.metadata_never_index` on macOS without touching git working trees.

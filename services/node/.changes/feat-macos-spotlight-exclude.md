@@ -1,0 +1,1 @@
+- Mark the node daemon's `native-sessions` state root with `.metadata_never_index` on macOS during runtime preparation.

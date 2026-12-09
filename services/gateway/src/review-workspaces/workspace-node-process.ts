@@ -40,6 +40,46 @@ function directory(dir) {
   const stat = fs.lstatSync(dir);
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Workspace directory is not owned: ' + dir);
 }
+function excludeFromSpotlight(dir) {
+  if (process.platform !== 'darwin' || !dir) return;
+  const normalized = path.resolve(dir);
+  let stat;
+  try {
+    stat = fs.lstatSync(normalized);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return;
+  } catch { return; }
+  const parent = path.dirname(normalized);
+  if (parent === normalized) return;
+  try {
+    if (fs.statSync(parent).dev !== stat.dev) return;
+  } catch { return; }
+  let current = normalized;
+  let previous = '';
+  while (current !== previous) {
+    try {
+      fs.lstatSync(path.join(current, '.git'));
+      return;
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') return;
+    }
+    previous = current;
+    current = path.dirname(current);
+  }
+  try {
+    const fd = fs.openSync(
+      path.join(normalized, '.metadata_never_index'),
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0),
+      0o644,
+    );
+    fs.closeSync(fd);
+  } catch { return; }
+}
+function workspaceRootDirectory(root) {
+  directory(root);
+  excludeFromSpotlight(root);
+  const parent = path.dirname(root);
+  if (path.basename(parent) === 'review-workspaces') excludeFromSpotlight(parent);
+}
 function syncDirectory(dir) {
   const fd = fs.openSync(dir, 'r');
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }

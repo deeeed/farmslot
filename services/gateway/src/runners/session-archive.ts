@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { readFile, realpath, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -15,7 +15,8 @@ import { getAgentContexts, selectAgentContext } from '../agents/contexts.js';
 import { writeAtomicJSON } from '../core/atomic-json.js';
 import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';
 import { slotCopyFile, slotFileExists, type SlotLocality, slotStat } from '../core/slot-io.js';
-import { getRun, runSessionArchiveDir, updateRun, updateRunAgentContexts } from '../runs/store.js';
+import { getRun, updateRun, updateRunAgentContexts } from '../runs/store.js';
+import { ensureSessionArchiveDir, runSessionArchiveDir } from '../runs/store/paths.js';
 
 import { runnerSessionArchiveKind } from './registry.js';
 import { runnerHistorySessionFilePath } from './worker-session-history.js';
@@ -53,8 +54,7 @@ interface ArchiveTarget {
 
 function safeSegment(value: string): string {
   const cleaned = value.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
-  if (!cleaned || cleaned === '.' || cleaned === '..') return 'context';
-  return cleaned.slice(0, 80);
+  return !cleaned || cleaned === '.' || cleaned === '..' ? 'context' : cleaned.slice(0, 80);
 }
 
 export function runnerSessionArchiveContextDir(runId: string, contextId: string): string {
@@ -289,7 +289,7 @@ async function copyJsonlArchive(params: {
     try {
       // Checked before mkdir, which would otherwise recreate a missing storage root first.
       await assertHeavyWriteRoom(destDir);
-      await mkdir(destDir, { recursive: true });
+      await ensureSessionArchiveDir(destDir);
       await slotCopyFile(params.vars, sourcePath, temporary, {
         label: 'runner-session-archive',
         phase: 'download',

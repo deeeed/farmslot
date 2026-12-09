@@ -540,6 +540,11 @@
       "import": "./dist/node/farm-paths.js",
       "default": "./dist/node/farm-paths.js"
     },
+    "./node/spotlight-exclude": {
+      "types": "./dist/node/spotlight-exclude.d.ts",
+      "import": "./dist/node/spotlight-exclude.js",
+      "default": "./dist/node/spotlight-exclude.js"
+    },
     "./node/tree-fingerprint": {
       "types": "./dist/node/tree-fingerprint.d.ts",
       "import": "./dist/node/tree-fingerprint.js",

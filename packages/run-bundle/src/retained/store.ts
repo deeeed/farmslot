@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { isRecord } from '@farmslot/protocol';
 import { type FarmPaths, resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { excludeDirFromSpotlight } from '@farmslot/protocol/node/spotlight-exclude';
 
 import { readOptional } from './io.js';
 import { withBundleLock } from './locks.js';
@@ -143,6 +144,12 @@ export async function openRunBundleStore(input: {
       );
   }
   await verifyStoreOwnerMarker(binding, configured, defaultRoot, input.create);
+  // Only mark during store initialization/creation, after ownership is verified,
+  // so rejected opens never touch foreign storage and read-only pairing checks do no sync I/O.
+  if (input.create) {
+    excludeDirFromSpotlight(runsDir);
+    excludeDirFromSpotlight(binding.root);
+  }
   return binding;
 }
 
@@ -186,6 +193,7 @@ export async function openRunBundleSpool(input: {
     });
   if (JSON.stringify(JSON.parse(owner)) !== JSON.stringify(binding))
     throw new Error('Run bundle spool belongs to a different Run store.');
+  if (input.create) excludeDirFromSpotlight(root);
   return binding;
 }
 
