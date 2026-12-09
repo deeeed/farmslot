@@ -984,6 +984,51 @@ test('screenshot capture composes with project artifact indexing across distinct
   }
 });
 
+test('index_artifacts rejects entries whose nodeId does not match the indexing node', async () => {
+  const tempRoot = await createTempRoot();
+  try {
+    const artifactsDir = path.join(tempRoot, 'artifacts');
+    await mkdir(artifactsDir, { recursive: true });
+    await writeFile(path.join(artifactsDir, 'result.json'), '{"ok":true}\n', 'utf-8');
+    const adapter = createStandardCoreAdapters({ actions: ['index_artifacts'] })[0];
+    assert.ok(adapter);
+
+    const registered: unknown[] = [];
+    const context = {
+      nodeId: 'index-report',
+      projectRoot: tempRoot,
+      artifactsDir,
+      params: {},
+      outputs: {},
+      env: {},
+      registerArtifact: (entry: unknown) => {
+        registered.push(entry);
+      },
+    };
+
+    await assert.rejects(
+      adapter.execute(
+        {
+          action: 'index_artifacts',
+          artifacts: [{ path: 'result.json', type: 'report', nodeId: 'produce-report' }],
+        },
+        context,
+      ),
+      /must match indexing node index-report or be omitted/u,
+    );
+    assert.equal(registered.length, 0);
+
+    const ok = await adapter.execute(
+      { action: 'index_artifacts', artifacts: [{ path: 'result.json', type: 'report' }] },
+      context,
+    );
+    assert.equal(ok.artifacts?.length, 1);
+    assert.equal(ok.artifacts?.[0]?.nodeId, 'index-report');
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test('artifact parent rejection does not create directories through an escaping symlink', async () => {
   const tempRoot = await createTempRoot();
   const outsideRoot = await createTempRoot();

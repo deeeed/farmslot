@@ -1749,3 +1749,41 @@ test('validateRecipeWithManifest rejects empty switch.equals and switch.value wh
   );
   assert.equal(templated.status, 'valid');
 });
+
+test('validateRecipeDocument rejects index_artifacts entries with a mismatched nodeId', () => {
+  const mismatched = validateRecipeDocument(
+    recipe({
+      'index-report': {
+        action: 'index_artifacts',
+        intent: 'Publish the generated report with the run package.',
+        artifacts: [{ path: 'reports/result.json', type: 'report', nodeId: 'produce-report' }],
+        next: 'done',
+      },
+      done: { action: 'end', status: 'pass' },
+    }),
+  );
+  assert.equal(mismatched.status, 'invalid');
+  assert.ok(
+    mismatched.findings.some(
+      (finding) =>
+        finding.code === 'workflow.invalid_index_artifact_node_id' &&
+        finding.path === 'workflow.nodes.index-report.artifacts[0].nodeId',
+    ),
+  );
+
+  const matching = validateRecipeDocument(
+    recipe({
+      'index-report': {
+        action: 'index_artifacts',
+        intent: 'Publish the generated report with the run package.',
+        artifacts: [
+          { path: 'reports/result.json', type: 'report', nodeId: 'index-report' },
+          { path: 'reports/summary.json', type: 'report' },
+        ],
+        next: 'done',
+      },
+      done: { action: 'end', status: 'pass' },
+    }),
+  );
+  assert.equal(matching.status, 'valid');
+});
