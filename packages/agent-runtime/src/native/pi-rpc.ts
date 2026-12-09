@@ -27,6 +27,20 @@ export function piDeclaredAttachments(stateModel: PiRecord): NativeAttachmentKin
   return kinds;
 }
 
+export function piSessionStartedData(
+  state: PiRecord,
+  stateModel: PiRecord,
+  requestedModel?: string,
+): PiRecord {
+  const confirmedModel =
+    requestedModel ?? (typeof stateModel.id === 'string' ? stateModel.id : undefined);
+  return {
+    identityConfirmed: true,
+    sessionPath: typeof state.sessionFile === 'string' ? state.sessionFile : undefined,
+    ...(confirmedModel ? { model: confirmedModel } : {}),
+  };
+}
+
 export function validatePiRequestedModel(
   requestedModel: string | undefined,
   stateModel: PiRecord,

@@ -10,6 +10,7 @@ import {
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
 import {
+  formatTuiActiveSubagentsTray,
   formatTuiAnalyticsHeaderSegments,
   formatTuiStatsReport,
   resolveLocalNoticeAction,
@@ -183,4 +184,75 @@ test('formatTuiStatsReport and resolveLocalNoticeAction print structured stats w
   });
   assert.equal(headerVm.costLabel, '$0.48');
   assert.equal(headerVm.analytics?.totalTokens, 184_000);
+});
+
+test('formatTuiActiveSubagentsTray and header segments show live active subagent rows and inherited model', () => {
+  const runningAnalytics = deriveNativeSessionAnalytics({
+    session: { ...sampleSession, contextCompactions: undefined, state: 'idle' },
+    events: [
+      {
+        sessionId: 'sess-analytics-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: '2026-12-07T00:00:10.000Z',
+        type: 'subagent.started',
+        nativeId: 'sa-live-1',
+        subagent: {
+          id: 'sa-live-1',
+          label: 'Audit routes',
+          agentType: 'self',
+          model: 'inherit',
+          modelInherited: true,
+          currentActivity: 'Reading file',
+          async: true,
+        },
+      },
+    ],
+  });
+  assert.deepEqual(formatTuiAnalyticsHeaderSegments(undefined, runningAnalytics, plainStyle), [
+    '1 subagent active',
+  ]);
+  const tray = formatTuiActiveSubagentsTray(
+    runningAnalytics,
+    'idle',
+    Date.parse('2026-12-07T00:01:00.000Z'),
+    plainStyle,
+  );
+  assert.match(tray, /● self: Audit routes · claude-sonnet-4-6\s+Reading file · 50s/);
+
+  // Terminal control / ANSI sequences in runner-controlled subagent fields are stripped.
+  const injectedAnalytics = deriveNativeSessionAnalytics({
+    session: { ...sampleSession, contextCompactions: undefined, state: 'idle' },
+    events: [
+      {
+        sessionId: 'sess-analytics-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: '2026-12-07T00:00:10.000Z',
+        type: 'subagent.started',
+        nativeId: 'sa-ansi-1',
+        subagent: {
+          id: 'sa-ansi-1',
+          label: 'Audit\x1b[31mRed\x1b[0m\nLine2',
+          agentType: '\x1b]0;pwn\x07self',
+          model: 'model-\x1b[2Jclean',
+          currentActivity: 'Running\x1b[1m command',
+          async: true,
+        },
+      },
+    ],
+  });
+  const cleanTray = formatTuiActiveSubagentsTray(
+    injectedAnalytics,
+    'idle',
+    Date.parse('2026-12-07T00:00:25.000Z'),
+    plainStyle,
+  );
+  assert.equal(cleanTray.includes('\x1b'), false);
+  assert.match(cleanTray, /AuditRed/);
+  const cleanStats = formatTuiStatsReport({
+    session: { ...sampleSession, contextCompactions: undefined, state: 'idle' },
+    analytics: injectedAnalytics,
+  });
+  assert.equal(cleanStats.includes('\x1b'), false);
 });

@@ -24,6 +24,7 @@ import {
   piOptionalRecord,
   type PiRecord,
   PiRpc,
+  piSessionStartedData,
   validatePiRequestedModel,
 } from './pi-rpc.js';
 import { NativeRequestRefused } from './process.js';
@@ -546,7 +547,7 @@ export const piNativeAdapter: NativeAdapter = {
       publish({
         type: 'session.started',
         nativeId: nativeSessionId,
-        data: { identityConfirmed: true, sessionPath: piString(state.sessionFile) },
+        data: piSessionStartedData(state, stateModel, options.model),
       });
     } catch (error) {
       await rpc.close();

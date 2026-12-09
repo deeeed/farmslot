@@ -1,17 +1,20 @@
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
+import type { NativeSessionInfo, NativeSessionSubagentMetric } from '@farmslot/protocol';
+import { formatContextTokens } from '@farmslot/protocol/client-cache';
 import {
   formatAnalyticsDuration,
   formatAnalyticsUsd,
-  type NativeSessionInfo,
-  type NativeSessionSubagentMetric,
-} from '@farmslot/protocol';
-import { formatContextTokens } from '@farmslot/protocol/client-cache';
+  formatSubagentActivitySummary,
+  formatSubagentModelLabel,
+  isSubagentActiveInSession,
+} from '@farmslot/protocol/native-session-models/session-analytics-format';
 
 export { nativeSubagentsStyles } from './native-subagents-styles.js';
 
 export const NATIVE_SUBAGENTS_TICK_MS = 1_000;
+const MAX_VISIBLE_ACTIVE_SUBAGENT_ROWS = 5;
 
 export function isSessionActiveForSubagents(state?: NativeSessionInfo['state']): boolean {
   return state === 'running' || state === 'waiting' || state === 'starting';
@@ -21,8 +24,8 @@ export function activeRunningSubagents(
   subagents: readonly NativeSessionSubagentMetric[] | undefined,
   sessionState?: NativeSessionInfo['state'],
 ): NativeSessionSubagentMetric[] {
-  if (!subagents?.length || !isSessionActiveForSubagents(sessionState)) return [];
-  return subagents.filter((item) => item.status === 'running');
+  if (!subagents?.length) return [];
+  return subagents.filter((item) => isSubagentActiveInSession(item, sessionState));
 }
 
 export function formatSubagentElapsed(
@@ -45,12 +48,17 @@ export function formatSubagentElapsed(
 function formatSubagentStatusBadge(
   child: NativeSessionSubagentMetric,
   nowMs: number,
-  sessionActive: boolean,
+  sessionState?: NativeSessionInfo['state'],
 ): { tone: 'running' | 'completed' | 'failed'; text: string } {
-  const effectiveStatus = child.status === 'running' && !sessionActive ? 'completed' : child.status;
-  const elapsed = formatSubagentElapsed(child, nowMs, sessionActive);
+  const isActive = isSubagentActiveInSession(child, sessionState);
+  const effectiveStatus = child.status === 'running' && !isActive ? 'completed' : child.status;
+  const elapsed = formatSubagentElapsed(child, nowMs, isActive);
   const label =
-    effectiveStatus === 'running' ? 'Running' : effectiveStatus === 'failed' ? 'Failed' : 'Done';
+    effectiveStatus === 'running'
+      ? child.currentActivity || 'Running'
+      : effectiveStatus === 'failed'
+        ? 'Failed'
+        : 'Done';
   return {
     tone: effectiveStatus,
     text: elapsed ? `${label} · ${elapsed}` : label,
@@ -59,17 +67,26 @@ function formatSubagentStatusBadge(
 
 export function renderSubagentsPill(options: {
   subagents: readonly NativeSessionSubagentMetric[] | undefined;
+  activeSubagentCount?: number;
+  totalSubagentCount?: number;
   sessionState?: NativeSessionInfo['state'];
   open: boolean;
   onToggle: () => void;
 }): TemplateResult | typeof nothing {
   const list = options.subagents ?? [];
-  if (list.length === 0) return nothing;
-  const runningCount = activeRunningSubagents(list, options.sessionState).length;
+  const totalCount = Math.max(options.totalSubagentCount ?? 0, list.length);
+  if (totalCount === 0) return nothing;
+  const visibleRunning = activeRunningSubagents(list, options.sessionState).length;
+  const isTerminal = options.sessionState === 'closed' || options.sessionState === 'failed';
+  const hasEvicted = totalCount > list.length || (options.activeSubagentCount ?? 0) > list.length;
+  const runningCount =
+    hasEvicted && !isTerminal
+      ? Math.max(options.activeSubagentCount ?? 0, visibleRunning)
+      : visibleRunning;
   const label =
     runningCount > 0
       ? `${runningCount} ${runningCount === 1 ? 'subagent' : 'subagents'} running`
-      : `${list.length} ${list.length === 1 ? 'subagent' : 'subagents'}`;
+      : `${totalCount} ${totalCount === 1 ? 'subagent' : 'subagents'}`;
   return html`<button
     type="button"
     class="subagents-pill"
@@ -90,32 +107,57 @@ export function renderSubagentsPill(options: {
 
 export function renderActiveSubagentsStripContent(options: {
   running: readonly NativeSessionSubagentMetric[];
+  activeSubagentCount?: number;
   nowMs: number;
   onInspect?: () => void;
 }): TemplateResult | typeof nothing {
-  if (options.running.length === 0) return nothing;
+  const totalActive = Math.max(options.activeSubagentCount ?? 0, options.running.length);
+  if (totalActive === 0) return nothing;
+  const visible = options.running.slice(0, MAX_VISIBLE_ACTIVE_SUBAGENT_ROWS);
+  const overflowCount = Math.max(0, totalActive - visible.length);
   return html`<div
     class="active-subagents-strip"
     data-testid="native-active-subagents-strip"
     role="status"
     aria-live="polite"
   >
-    <span class="active-subagents-heading">Subagents</span>
-    <div class="active-subagents-chips">
-      ${options.running.map((child) => {
-        const elapsed = formatSubagentElapsed(child, options.nowMs, true);
+    <div class="active-subagents-rows">
+      ${visible.map((child) => {
+        const summary = formatSubagentActivitySummary(child, options.nowMs);
         return html`<button
           type="button"
-          class="active-subagent-chip"
+          class="active-subagent-row"
           data-testid="native-active-subagent-chip"
-          title=${child.description ? `${child.label}: ${child.description}` : child.label}
+          title=${child.description
+            ? `${summary.primaryLabel}: ${child.description}`
+            : summary.primaryLabel}
           @click=${() => options.onInspect?.()}
         >
-          <span class="subagent-pulse-dot" aria-hidden="true"></span>
-          <span class="active-subagent-label">${child.label}</span>
-          ${elapsed ? html`<span class="active-subagent-elapsed">· ${elapsed}</span>` : nothing}
+          <span class="active-subagent-row-left">
+            <span class="subagent-pulse-dot" aria-hidden="true"></span>
+            <span class="active-subagent-label">${summary.primaryLabel}</span>
+            ${summary.modelLabel
+              ? html`<span class="active-subagent-model">· ${summary.modelLabel}</span>`
+              : nothing}
+          </span>
+          <span class="active-subagent-row-right">
+            <span class="active-subagent-activity">${summary.activityLabel}</span>
+            ${summary.elapsedLabel
+              ? html`<span class="active-subagent-elapsed">· ${summary.elapsedLabel}</span>`
+              : nothing}
+          </span>
         </button>`;
       })}
+      ${overflowCount > 0
+        ? html`<button
+            type="button"
+            class="active-subagent-overflow"
+            data-testid="native-active-subagent-overflow"
+            @click=${() => options.onInspect?.()}
+          >
+            +${overflowCount} more running
+          </button>`
+        : nothing}
     </div>
   </div>`;
 }
@@ -127,7 +169,6 @@ export function renderSubagentsPopoverContent(options: {
   onClose: () => void;
 }): TemplateResult | typeof nothing {
   if (options.subagents.length === 0) return nothing;
-  const sessionActive = isSessionActiveForSubagents(options.sessionState);
   const running = activeRunningSubagents(options.subagents, options.sessionState);
   const ordered = [
     ...running,
@@ -159,9 +200,10 @@ export function renderSubagentsPopoverContent(options: {
     </div>
     <ul class="subagents-popover-list">
       ${ordered.map((child) => {
-        const badge = formatSubagentStatusBadge(child, options.nowMs, sessionActive);
+        const badge = formatSubagentStatusBadge(child, options.nowMs, options.sessionState);
+        const modelLabel = formatSubagentModelLabel(child);
         const metaParts = [
-          child.model,
+          modelLabel,
           child.tokens !== undefined ? `${formatContextTokens(child.tokens)} tok` : undefined,
           child.costUsd !== undefined ? formatAnalyticsUsd(child.costUsd) : undefined,
         ].filter((part): part is string => Boolean(part));
@@ -189,6 +231,7 @@ export function renderSubagentsPopoverContent(options: {
 @customElement('native-active-subagents-strip')
 export class NativeActiveSubagentsStripView extends LitElement {
   @property({ attribute: false }) subagents: readonly NativeSessionSubagentMetric[] = [];
+  @property({ type: Number }) activeSubagentCount = 0;
   @property({ attribute: false }) sessionState?: NativeSessionInfo['state'];
   @property({ attribute: false }) onInspect?: () => void;
   @state() private now = Date.now();
@@ -205,9 +248,14 @@ export class NativeActiveSubagentsStripView extends LitElement {
     }
   }
 
+  private effectiveActiveCount(running: readonly NativeSessionSubagentMetric[]): number {
+    const isTerminal = this.sessionState === 'closed' || this.sessionState === 'failed';
+    return Math.max(isTerminal ? 0 : this.activeSubagentCount, running.length);
+  }
+
   private syncTimer(): void {
     const running = activeRunningSubagents(this.subagents, this.sessionState);
-    if (!this.isConnected || running.length === 0) {
+    if (!this.isConnected || this.effectiveActiveCount(running) === 0) {
       this.clearTimer();
       return;
     }
@@ -222,7 +270,13 @@ export class NativeActiveSubagentsStripView extends LitElement {
   }
 
   protected override willUpdate(changed: PropertyValues): void {
-    if (changed.has('subagents') || changed.has('sessionState')) this.now = Date.now();
+    if (
+      changed.has('subagents') ||
+      changed.has('activeSubagentCount') ||
+      changed.has('sessionState')
+    ) {
+      this.now = Date.now();
+    }
   }
 
   protected override updated(): void {
@@ -244,6 +298,7 @@ export class NativeActiveSubagentsStripView extends LitElement {
     const running = activeRunningSubagents(this.subagents, this.sessionState);
     return renderActiveSubagentsStripContent({
       running,
+      activeSubagentCount: this.effectiveActiveCount(running),
       nowMs: this.now,
       onInspect: this.onInspect,
     });

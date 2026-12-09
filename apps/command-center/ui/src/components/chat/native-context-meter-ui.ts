@@ -1,17 +1,18 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
-import {
-  formatNativeSessionAnalyticsDisplay,
-  formatSessionAnalyticsPillLabel,
-  formatSubagentMetricDetail,
-  type NativeSessionAnalytics,
-} from '@farmslot/protocol';
+import type { NativeSessionAnalytics } from '@farmslot/protocol';
 import {
   formatContextBreakdownLine,
   formatContextTokens,
   type NativeContextFillMetrics,
   type NativeHistoryWindowSummary,
 } from '@farmslot/protocol/client-cache';
+import {
+  formatNativeSessionAnalyticsDisplay,
+  formatSessionAnalyticsPillLabel,
+  formatSubagentMetricDetail,
+  formatSubagentModelLabel,
+} from '@farmslot/protocol/native-session-models/session-analytics-format';
 
 function formatInspectorCompactionTimestamp(iso: string | undefined): string | undefined {
   if (!iso) return undefined;
@@ -133,15 +134,18 @@ function renderAnalyticsSections(analytics: NativeSessionAnalytics): TemplateRes
           </div>
           ${analytics.subagents.length
             ? html`<ul class="analytics-subagent-list">
-                ${analytics.subagents.slice(-6).map(
-                  (child) =>
-                    html`<li class="analytics-subagent-item">
-                      <span class="analytics-subagent-label">${child.label}</span>
-                      <span class="analytics-subagent-detail"
-                        >${formatSubagentMetricDetail(child)}</span
-                      >
-                    </li>`,
-                )}
+                ${analytics.subagents.slice(-6).map((child) => {
+                  const modelLabel = formatSubagentModelLabel(child);
+                  const detail = formatSubagentMetricDetail(child);
+                  return html`<li class="analytics-subagent-item">
+                    <span class="analytics-subagent-label"
+                      >${child.label}${modelLabel
+                        ? html` <span class="analytics-muted">· ${modelLabel}</span>`
+                        : nothing}</span
+                    >
+                    <span class="analytics-subagent-detail">${detail}</span>
+                  </li>`;
+                })}
               </ul>`
             : nothing}
         </div>`

@@ -1250,9 +1250,83 @@ async function summarizeCursor(filePath: string): Promise<SessionTotals> {
  */
 async function summarizeAntigravity(
   filePath: string,
+  home: string,
   window?: ParsedSessionUsageWindow,
 ): Promise<SessionTotals> {
-  return summarizeAntigravityJournal(await readNativeJournal(filePath), window);
+  return summarizeAntigravityJournal(await readNativeJournal(filePath, { home }), window);
+}
+
+function priceAntigravityChild(
+  child: NonNullable<NativeJournal['subagents']>[number],
+  fallbackModel: string | undefined,
+): number | null {
+  if (child.costUsd !== undefined) return child.costUsd;
+  const tokens = child.tokens;
+  const model = child.model ?? fallbackModel;
+  if (!tokens || !model) return null;
+  if (child.at) {
+    const gemini = geminiReferenceCostUsd(model, tokens, child.at);
+    if (gemini !== null) return gemini;
+  }
+  const usage = {
+    inputTokens: tokens.inputTokens,
+    outputTokens: tokens.outputTokens,
+    cacheReadTokens: tokens.cachedReadTokens ?? 0,
+    cacheWriteTokens: tokens.cachedWriteTokens ?? 0,
+  };
+  return estimateNativeSessionCostUsd(model, usage, child.at) ?? null;
+}
+
+function childMatchesUsageWindow(
+  child: NonNullable<NativeJournal['subagents']>[number],
+  window: ParsedSessionUsageWindow | undefined,
+): boolean {
+  if (!window) return true;
+  const at = child.at ? Date.parse(child.at) : NaN;
+  if (Number.isFinite(at)) return inUsageWindow(at, window);
+  if ((child.tokens?.totalTokens ?? 0) > 0 || (child.costUsd ?? 0) > 0)
+    throw new Error('Run usage requires timestamped subagent usage');
+  return false;
+}
+
+function finalizeAntigravitySubagentTotals(
+  journal: NativeJournal,
+  totals: SessionTotals,
+  window: ParsedSessionUsageWindow | undefined,
+  initialCost: number | null,
+  initialUnpriced: string | undefined,
+  unreported: number,
+): SessionTotals {
+  let cost = initialCost;
+  let unpriced = initialUnpriced;
+  for (const child of journal.subagents ?? []) {
+    if (child.usageIncludedInParent === true || !child.tokens) continue;
+    if (!childMatchesUsageWindow(child, window)) continue;
+    const tokens = child.tokens;
+    totals.input_tokens += tokens.inputTokens;
+    totals.output_tokens += tokens.outputTokens;
+    totals.cache_read += tokens.cachedReadTokens ?? 0;
+    totals.cache_creation += tokens.cachedWriteTokens ?? 0;
+    totals.reasoning_output_tokens += tokens.thoughtTokens ?? 0;
+    totals.total_tokens += tokens.totalTokens;
+    const childCost = priceAntigravityChild(child, journal.model);
+    if (childCost !== null) cost = cost === null ? null : cost + childCost;
+    else if (tokens.totalTokens > 0) {
+      cost = null;
+      unpriced =
+        (tokens.cachedWriteTokens ?? 0) > 0
+          ? 'Antigravity cache-write token semantics are unverified'
+          : `No reference API price for model ${child.model ?? journal.model ?? 'unknown'}`;
+    }
+  }
+  if (totals.turns > 0 && unreported === totals.turns && totals.total_tokens === 0)
+    throw new Error('ERROR: Antigravity journal records no turn usage');
+  totals.cost_usd = unreported ? null : cost;
+  if (totals.cost_usd === null)
+    totals.cost_reason = unreported
+      ? `${unreported} of ${totals.turns} turns reported no token usage`
+      : unpriced;
+  return totals;
 }
 
 function summarizeAntigravityJournal(
@@ -1297,14 +1371,7 @@ function summarizeAntigravityJournal(
           : `No reference API price for model ${turn.model ?? 'unknown'}`;
     }
   }
-  if (totals.turns > 0 && unreported === totals.turns)
-    throw new Error('ERROR: Antigravity journal records no turn usage');
-  totals.cost_usd = unreported ? null : cost;
-  if (totals.cost_usd === null)
-    totals.cost_reason = unreported
-      ? `${unreported} of ${totals.turns} turns reported no token usage`
-      : unpriced;
-  return totals;
+  return finalizeAntigravitySubagentTotals(journal, totals, window, cost, unpriced, unreported);
 }
 
 // ─── Runner dispatch ──────────────────────────────────────────────────────────
@@ -1331,7 +1398,7 @@ async function summarize(
   if (runner === 'pi')
     return (await summarizePi(sessionPath, environment, liteLlmPrices, parsed, liteLlmRoute))
       .totals;
-  if (runner === 'antigravity') return summarizeAntigravity(sessionPath, parsed);
+  if (runner === 'antigravity') return summarizeAntigravity(sessionPath, home, parsed);
   if (runner === 'grok') return summarizeGrok(sessionPath, home, parsed);
   if (window) throw new Error('Runner has no run-window accounting provider');
   if (runner === 'cursor') return summarizeCursor(sessionPath);
@@ -1897,12 +1964,14 @@ export async function runSessionUsage(params: {
   usageWindow?: SessionUsageWindow;
   /** Checklist marks of the run's attempt; `total` splits tool calls, tokens and time at them. */
   checklistMarks?: ChecklistMark[];
+  /** Optional profile home directory recorded for the runner session (for child transcript roots). */
+  home?: string;
 }): Promise<string> {
   const { repo, slotId, action, forcedPath, forcedRunner, environment = process.env } = params;
 
   // Read HOME at call time — not at module load — so tests that set
   // process.env.HOME before invoking see the correct temp directory.
-  const home = process.env.HOME ?? os.homedir();
+  const home = params.home?.trim() || process.env.HOME || os.homedir();
 
   let runner: string;
   let sessionFile: string;
@@ -1983,7 +2052,8 @@ export async function runSessionUsage(params: {
       throw new Error('Invalid run usage window');
     // One native journal snapshot supplies the totals, line count and step split, so a turn
     // appended while the receipt is assembled cannot reach only some of them.
-    const journal = runner === 'antigravity' ? await readNativeJournal(sessionFile) : undefined;
+    const journal =
+      runner === 'antigravity' ? await readNativeJournal(sessionFile, { home }) : undefined;
     let piToolStream: ToolUsageStream | undefined;
     let current: SessionTotals;
     if (journal) {

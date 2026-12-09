@@ -13,6 +13,7 @@ import type { NativeCommandReceipt, NativeCommandState } from './native-command-
 import type { NativeSessionExecutionNode } from './native-node-dir.js';
 import type {
   NativeSessionAnalyticsAccumulator,
+  NativeSessionSubagentEvent,
   NativeTurnUsage,
 } from './native-session-analytics.js';
 import type { NativeSessionAdvertisedCommand } from './native-session-commands.js';
@@ -31,13 +32,17 @@ export {
   type NativeSessionSteerAllQueuedParams,
   type NativeSessionSteerAllQueuedResult,
 } from './native-queued.js';
-export {
-  type NativeSessionAnalyticsAccumulator,
-  type NativeSessionSubagentMetric,
-  type NativeTurnTokens,
-  nativeTurnTokens,
-  type NativeTurnUsage,
+export type {
+  NativeSessionAnalyticsAccumulator,
+  NativeSessionEvictedSubagentSnapshot,
+  NativeSessionEvictedSubagentTotals,
+  NativeSessionSubagentEvent,
+  NativeSessionSubagentMetric,
+  NativeSessionSubagentUsage,
+  NativeTurnTokens,
+  NativeTurnUsage,
 } from './native-session-analytics.js';
+export { nativeTurnTokens } from './native-session-analytics.js';
 export type {
   NativeSessionAdvertisedCommand,
   NativeSessionCommandSource,
@@ -209,27 +214,19 @@ export interface NativeExecutionNodeDeclaration {
  * `native.session` envelope. Never a public gateway method.
  */
 export const NATIVE_SESSION_ARCHIVE = 'native.session.archive';
-/** At most this many sessions in one archive request. */
 export const NATIVE_SESSION_ARCHIVE_LIMIT = 50;
-/** A node's answer for one session it was asked to archive. */
 export type NativeSessionArchiveReceipt =
   | { sessionId: string; outcome: 'archived' | 'already-archived' | 'missing' }
   | { sessionId: string; outcome: 'kept'; reason: string };
-/** The gateway's `native.session` request to an execution node. */
 export interface NativeNodeSessionEnvelope {
   owner: string;
   method: string;
   params: Record<string, unknown>;
   requester?: NativeSessionRequester;
-  /** Trusted runner executable resolved from pool config on the gateway. */
   executable?: string;
-  /** Trusted runner executables by runner name for profile status operations. */
   executables?: Record<string, string>;
   observe?: true;
-  /**
-   * Sessions a launch may stop to refresh a host on another runtime, sent only to a node that
-   * declares supportsHostRefresh, after that node refused the launch as skewed.
-   */
+  /** Sessions a launch may stop to refresh a host on another runtime. */
   hostRelease?: string[];
 }
 export interface NativeSessionListResult {
@@ -387,6 +384,10 @@ export const NativeSessionEventTypes = {
   TOOL_STARTED: 'tool.started',
   TOOL_OUTPUT_DELTA: 'tool.output.delta',
   TOOL_COMPLETED: 'tool.completed',
+  SUBAGENT_STARTED: 'subagent.started',
+  SUBAGENT_UPDATED: 'subagent.updated',
+  SUBAGENT_COMPLETED: 'subagent.completed',
+  SUBAGENT_FAILED: 'subagent.failed',
   APPROVAL_REQUESTED: 'approval.requested',
   APPROVAL_RESOLVED: 'approval.resolved',
   QUESTION_REQUESTED: 'question.requested',
@@ -514,6 +515,8 @@ export interface NativeSessionEvent {
   usage?: NativeTurnUsage;
   /** On `context.compacted`: normalized compaction metadata across runners. */
   compaction?: NativeSessionCompactionEvent;
+  /** On `subagent.*`: normalized subagent lifecycle, activity, and usage metadata. */
+  subagent?: NativeSessionSubagentEvent;
   /** On `command.submitted` / `command.accepted`: safe metadata for sent attachments. */
   attachments?: NativeChatAttachmentRef[];
   /** On `session.started`: advertised slash commands and skills when known at startup. */

@@ -286,6 +286,8 @@ function renderHeaderSubagentsPill(
   if (!session || !ctx.onToggleSubagentsPopover) return nothing;
   return renderSubagentsPill({
     subagents: ctx.sessionAnalytics?.subagents,
+    activeSubagentCount: ctx.sessionAnalytics?.activeSubagentCount,
+    totalSubagentCount: ctx.sessionAnalytics?.subagentCount,
     sessionState: session.state,
     open: Boolean(ctx.subagentsPopoverOpen),
     onToggle: ctx.onToggleSubagentsPopover,

@@ -9,7 +9,11 @@ import {
   formatCompactionDividerText,
   formatNativeSessionAnalyticsDisplay,
   formatSessionAnalyticsPillLabel,
+  formatSubagentActivitySummary,
   formatSubagentMetricDetail,
+  formatSubagentModelLabel,
+  isSubagentActiveInSession,
+  isSubagentToolCall,
   NATIVE_ANALYTICS_MAX_SUBAGENTS,
   type NativeSessionEvent,
   type NativeSessionInfo,
@@ -439,7 +443,8 @@ test('extracts role, prompt preview, and model for invoke_subagent and Agent cal
   const second = analytics.subagents[1]!;
   assert.equal(second.label, 'Image Generator');
   assert.equal(second.status, 'running');
-  assert.equal(second.model, undefined);
+  assert.equal(second.model, 'claude-sonnet-4-6');
+  assert.equal(second.modelInherited, true);
   assert.equal(second.description, 'Generate a crisp monochrome icon.');
 
   // Interrupting a turn settles orphaned running subagents as failed so UI pills never stick forever,
@@ -714,4 +719,499 @@ test('sums multi-turn Grok turn.completed per-turn USD costs without cumulative 
   assert.equal(analytics.totalTokens, 1_515_000);
   assert.equal(analytics.costSource, 'reported');
   assert.ok(Math.abs((analytics.costUsd ?? 0) - 1.547798) < 1e-9);
+});
+
+test('excludes management tools from subagent spawn counting and tracks async lifecycle, inherited models, activity, and zero double-counting cost rollup', () => {
+  for (const managementTool of [
+    'manage_subagents',
+    'define_subagent',
+    'list_subagents',
+    'send_message',
+    'kill_subagent',
+    'wait_agent',
+    'send_input',
+    'close_agent',
+  ]) {
+    assert.equal(isSubagentToolCall({ name: managementTool }), false, managementTool);
+  }
+  for (const spawnTool of [
+    'Agent',
+    'Task',
+    'invoke_subagent',
+    'spawn_agent',
+    'subagent',
+    'default_api:invoke_subagent',
+    'mcp__fleet__spawn_agent',
+  ]) {
+    assert.equal(isSubagentToolCall({ name: spawnTool }), true, spawnTool);
+  }
+
+  const childId = '11111111-2222-4333-8444-555555555555';
+  const events: NativeSessionEvent[] = [
+    ev(1, 'session.started', { data: { model: 'gemini-4-neon-high' } }),
+    // Management tool calls MUST NEVER be counted as subagents.
+    ev(2, 'tool.started', { nativeId: 'm-1', tool: { name: 'manage_subagents' } }),
+    ev(3, 'tool.completed', {
+      nativeId: 'm-1',
+      tool: { name: 'manage_subagents', status: 'completed' },
+    }),
+    ev(4, 'tool.started', { nativeId: 'm-2', tool: { name: 'define_subagent' } }),
+    ev(5, 'tool.completed', {
+      nativeId: 'm-2',
+      tool: { name: 'define_subagent', status: 'completed' },
+    }),
+    // Async spawn tool starts and returns an async child handle.
+    ev(6, 'tool.started', {
+      nativeId: 'call_spawn_1',
+      at: '2026-12-07T00:00:10.000Z',
+      tool: {
+        name: 'invoke_subagent',
+        input: {
+          TypeName: 'self',
+          Role: 'Protocol Verification Worker',
+          Model: 'inherit',
+          Prompt: 'Verify cross-runner protocol contracts.',
+        },
+      },
+    }),
+    ev(7, 'tool.completed', {
+      nativeId: 'call_spawn_1',
+      at: '2026-12-07T00:00:11.000Z',
+      tool: { name: 'invoke_subagent', status: 'completed' },
+      data: { asyncSubagent: true, childSessionId: childId },
+    }),
+    ev(8, 'subagent.started', {
+      nativeId: childId,
+      at: '2026-12-07T00:00:11.000Z',
+      subagent: {
+        id: childId,
+        childSessionId: childId,
+        spawnToolCallId: 'call_spawn_1',
+        label: 'Protocol Verification Worker',
+        agentType: 'self',
+        model: 'inherit',
+        modelInherited: true,
+        currentActivity: 'Generating',
+        async: true,
+      },
+    }),
+    // Child-scoped tool updates live activity without inflating subagentCount.
+    ev(9, 'tool.started', {
+      nativeId: `${childId}:call_read_1`,
+      at: '2026-12-07T00:00:14.000Z',
+      tool: { name: 'read_file', kind: 'file-read' },
+      data: { subagentId: childId },
+    }),
+    // Parent turn completes while async child is still running -> child MUST stay active!
+    ev(10, 'turn.completed', {
+      commandId: 'c1',
+      at: '2026-12-07T00:00:15.000Z',
+      status: 'completed',
+      usage: {
+        tokens: {
+          inputTokens: 100_000,
+          outputTokens: 10_000,
+          totalTokens: 110_000,
+        },
+      },
+    }),
+  ];
+
+  const midRun = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: undefined, observedModel: undefined, state: 'idle' },
+    events,
+  });
+  assert.equal(midRun.subagentCount, 1);
+  assert.equal(midRun.activeSubagentCount, 1);
+  assert.equal(midRun.subagents.length, 1);
+  const runningChild = midRun.subagents[0]!;
+  assert.equal(runningChild.status, 'running');
+  assert.equal(runningChild.async, true);
+  assert.equal(runningChild.childSessionId, childId);
+  assert.equal(runningChild.model, 'gemini-4-neon-high');
+  assert.equal(runningChild.modelInherited, true);
+  assert.equal(runningChild.currentActivity, 'Reading file');
+  assert.equal(isSubagentActiveInSession(runningChild, 'idle'), true);
+  assert.equal(isSubagentActiveInSession(runningChild, 'closed'), false);
+  assert.equal(formatSubagentModelLabel(runningChild), 'gemini-4-neon-high (inherited)');
+
+  const activitySummary = formatSubagentActivitySummary(
+    runningChild,
+    Date.parse('2026-12-07T00:01:00.000Z'),
+  );
+  assert.equal(activitySummary.primaryLabel, 'self: Protocol Verification Worker');
+  assert.equal(activitySummary.modelLabel, 'gemini-4-neon-high');
+  assert.equal(activitySummary.activityLabel, 'Reading file');
+  assert.equal(activitySummary.elapsedLabel, '50s');
+
+  // Child finishes with separate child ledger (`usageIncludedInParent: false`) and second child
+  // reports parent-inclusive usage (`usageIncludedInParent: true`): only the unincluded child rolls
+  // into session totalTokens & costUsd (zero double-counting!).
+  const completedEvents: NativeSessionEvent[] = [
+    ...events,
+    ev(11, 'subagent.updated', {
+      nativeId: childId,
+      at: '2026-12-07T00:00:30.000Z',
+      subagent: {
+        id: childId,
+        childSessionId: childId,
+        currentActivity: 'Generating',
+        usage: {
+          inputTokens: 20_000,
+          outputTokens: 2_000,
+          tokens: 22_000,
+          costUsd: 0.05,
+          usageIncludedInParent: false,
+        },
+      },
+    }),
+    ev(12, 'subagent.completed', {
+      nativeId: childId,
+      at: '2026-12-07T00:00:45.000Z',
+      subagent: {
+        id: childId,
+        childSessionId: childId,
+        model: 'gemini-4-neon-high',
+        usage: {
+          inputTokens: 50_000,
+          outputTokens: 5_000,
+          tokens: 55_000,
+          costUsd: 0.12,
+          usageIncludedInParent: false,
+        },
+      },
+    }),
+    ev(13, 'subagent.completed', {
+      nativeId: 'sa-included',
+      at: '2026-12-07T00:00:50.000Z',
+      subagent: {
+        id: 'sa-included',
+        label: 'Parent-billed helper',
+        model: 'claude-sonnet-4-6',
+        usage: {
+          inputTokens: 10_000,
+          outputTokens: 2_000,
+          tokens: 12_000,
+          costUsd: 0.06,
+          usageIncludedInParent: true,
+        },
+      },
+    }),
+  ];
+
+  const finalAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'claude', model: 'claude-sonnet-4-6', state: 'idle' },
+    events: completedEvents,
+  });
+  assert.equal(finalAnalytics.subagentCount, 2);
+  assert.equal(finalAnalytics.activeSubagentCount, 0);
+  // Subagent breakdown shows BOTH children: 55k + 12k = 67k tok, $0.12 + $0.06 = $0.18.
+  assert.equal(finalAnalytics.subagentTokensTotal, 67_000);
+  assert.ok(Math.abs((finalAnalytics.subagentCostUsdTotal ?? 0) - 0.18) < 1e-9);
+  // Session totals include parent (110k) + ONLY unincluded child (55k) = 165k (never double-counts
+  // intermediate subagent.updated 22k or parent-inclusive 12k!).
+  assert.equal(finalAnalytics.totalTokens, 165_000);
+  // Parent estimated cost (0.1M * $3 + 0.01M * $15 = $0.45) + unincluded child ($0.12) = $0.57.
+  assert.ok(Math.abs((finalAnalytics.costUsd ?? 0) - 0.57) < 1e-9);
+});
+
+test('deriveNativeSessionAnalytics preserves evicted subagent usage and marks unfinished children failed on session.closed', () => {
+  const events: NativeSessionEvent[] = [
+    ev(1, 'session.started', {
+      at: '2026-12-07T00:00:00.000Z',
+      data: { model: 'gemini-4-neon-high' },
+    }),
+  ];
+  let seq = 1;
+  // Spawn & complete 26 subagents (exceeding the 24-row detail cap).
+  // Child 1 is unincluded ($0.10, 10k tokens); Child 2 is parent-included ($0.05, 5k tokens).
+  // Both get evicted when children 25 and 26 arrive.
+  for (let i = 1; i <= 26; i += 1) {
+    const included = i === 2;
+    const tokens = included ? 5_000 : 10_000;
+    const costUsd = included ? 0.05 : 0.1;
+    events.push(
+      ev(++seq, 'subagent.completed', {
+        nativeId: `sa-${i}`,
+        at: new Date(Date.UTC(2026, 11, 7, 0, 0, i)).toISOString(),
+        subagent: {
+          id: `sa-${i}`,
+          label: `Worker ${i}`,
+          model: 'gemini-4-neon-high',
+          usage: {
+            inputTokens: tokens,
+            outputTokens: 0,
+            tokens,
+            costUsd,
+            usageIncludedInParent: included,
+          },
+        },
+      }),
+    );
+  }
+  const afterEviction = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-4-neon-high', state: 'idle' },
+    events,
+  });
+  assert.equal(afterEviction.subagentCount, 26);
+  assert.equal(afterEviction.subagents.length, 24);
+  // All 26 children accounted for in subagent totals: 25 * 10k + 5k = 255k, 25 * 0.10 + 0.05 = $2.55.
+  assert.equal(afterEviction.subagentTokensTotal, 255_000);
+  assert.ok(Math.abs((afterEviction.subagentCostUsdTotal ?? 0) - 2.55) < 1e-9);
+  // Session totals exclude the parent-included evicted child #2: 25 * 10k = 250k, $2.50.
+  assert.equal(afterEviction.totalTokens, 250_000);
+  assert.ok(Math.abs((afterEviction.costUsd ?? 0) - 2.5) < 1e-9);
+
+  // Normal session.closed settles still-running async children as 'failed' (never 'completed').
+  const closedEvents: NativeSessionEvent[] = [
+    ev(1, 'subagent.started', {
+      nativeId: 'sa-unfinished',
+      at: '2026-12-07T00:00:01.000Z',
+      subagent: {
+        id: 'sa-unfinished',
+        label: 'Dangling worker',
+        async: true,
+        currentActivity: 'Running command',
+      },
+    }),
+    ev(2, 'session.closed', {
+      at: '2026-12-07T00:00:30.000Z',
+    }),
+  ];
+  const closedAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', state: 'closed' },
+    events: closedEvents,
+  });
+  assert.equal(closedAnalytics.activeSubagentCount, 0);
+  assert.equal(closedAnalytics.subagents[0]?.status, 'failed');
+  assert.equal(closedAnalytics.subagents[0]?.currentActivity, undefined);
+
+  // Active subagents are never evicted into evictedSubagentTotals while running, and
+  // estimated child costs (`costEstimated: true`) keep session cost labeled `'estimated'`.
+  const activeEvictionEvents: NativeSessionEvent[] = [
+    ev(1, 'subagent.started', {
+      nativeId: 'sa-long-lived',
+      at: '2026-12-07T00:00:00.000Z',
+      subagent: {
+        id: 'sa-long-lived',
+        label: 'Long-lived worker',
+        async: true,
+        usage: {
+          inputTokens: 10_000,
+          outputTokens: 1_000,
+          tokens: 11_000,
+          costUsd: 0.05,
+          costEstimated: true,
+          usageIncludedInParent: false,
+        },
+      },
+    }),
+  ];
+  let activeSeq = 1;
+  for (let i = 1; i <= 26; i += 1) {
+    activeEvictionEvents.push(
+      ev(++activeSeq, 'subagent.completed', {
+        nativeId: `sa-short-${i}`,
+        at: new Date(Date.UTC(2026, 11, 7, 0, 0, i)).toISOString(),
+        subagent: {
+          id: `sa-short-${i}`,
+          label: `Short ${i}`,
+          usage: {
+            inputTokens: 1_000,
+            outputTokens: 0,
+            tokens: 1_000,
+            costUsd: 0.01,
+            usageIncludedInParent: false,
+          },
+        },
+      }),
+    );
+  }
+  activeEvictionEvents.push(
+    ev(++activeSeq, 'subagent.completed', {
+      nativeId: 'sa-long-lived',
+      at: '2026-12-07T00:01:00.000Z',
+      subagent: {
+        id: 'sa-long-lived',
+        label: 'Long-lived worker',
+        async: true,
+        usage: {
+          inputTokens: 20_000,
+          outputTokens: 2_000,
+          tokens: 22_000,
+          costUsd: 0.1,
+          costEstimated: true,
+          usageIncludedInParent: false,
+        },
+      },
+    }),
+  );
+  const longLivedAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-4-neon-high', state: 'idle' },
+    events: activeEvictionEvents,
+  });
+  // Total = 26 * 1k + 22k = 48k (never double-counted sa-long-lived's 11k!), count = 27.
+  assert.equal(longLivedAnalytics.subagentCount, 27);
+  assert.equal(longLivedAnalytics.totalTokens, 48_000);
+  assert.ok(Math.abs((longLivedAnalytics.costUsd ?? 0) - 0.36) < 1e-9);
+  assert.equal(longLivedAnalytics.costSource, 'estimated');
+
+  // >24 simultaneously running children: evicting a running child and later receiving an
+  // activity-only update preserves its tokens/cost, activeSubagentCount stays accurate while
+  // evicted, and cumulative completion replaces without double-counting or count inflation.
+  const overflowRunningEvents: NativeSessionEvent[] = [];
+  for (let i = 1; i <= 25; i += 1) {
+    overflowRunningEvents.push(
+      ev(i, 'subagent.started', {
+        nativeId: `run-${i}`,
+        at: new Date(Date.UTC(2026, 11, 7, 0, 0, i)).toISOString(),
+        subagent: {
+          id: `run-${i}`,
+          label: `Runner ${i}`,
+          async: true,
+          usage: {
+            inputTokens: i === 1 ? 10_000 : 1_000,
+            outputTokens: 0,
+            tokens: i === 1 ? 10_000 : 1_000,
+            costUsd: i === 1 ? 0.05 : 0.01,
+            usageIncludedInParent: false,
+          },
+        },
+      }),
+    );
+  }
+  // Even while run-1 is evicted, activeSubagentCount reflects ALL 25 active children.
+  const allActiveAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-4-neon-high', state: 'idle' },
+    events: overflowRunningEvents,
+  });
+  assert.equal(allActiveAnalytics.activeSubagentCount, 25);
+
+  // Activity-only update for evicted run-1 restores its 10k tokens & $0.05 before folding.
+  overflowRunningEvents.push(
+    ev(26, 'subagent.updated', {
+      nativeId: 'run-1',
+      at: '2026-12-07T00:01:30.000Z',
+      subagent: {
+        id: 'run-1',
+        currentActivity: 'Editing file',
+        async: true,
+      },
+    }),
+  );
+  const afterActivityUpdate = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-4-neon-high', state: 'idle' },
+    events: overflowRunningEvents,
+  });
+  assert.equal(afterActivityUpdate.subagentCount, 25);
+  assert.equal(afterActivityUpdate.totalTokens, 24_000 + 10_000);
+  assert.ok(Math.abs((afterActivityUpdate.costUsd ?? 0) - (0.24 + 0.05)) < 1e-9);
+
+  overflowRunningEvents.push(
+    ev(27, 'subagent.completed', {
+      nativeId: 'run-1',
+      at: '2026-12-07T00:02:00.000Z',
+      subagent: {
+        id: 'run-1',
+        label: 'Runner 1',
+        async: true,
+        usage: {
+          inputTokens: 25_000,
+          outputTokens: 0,
+          tokens: 25_000,
+          costUsd: 0.12,
+          usageIncludedInParent: false,
+        },
+      },
+    }),
+  );
+  // Management updateOnly event for an unknown/evicted child must NOT increment subagentCount.
+  overflowRunningEvents.push(
+    ev(28, 'subagent.completed', {
+      nativeId: 'unknown-evicted-child',
+      at: '2026-12-07T00:02:05.000Z',
+      subagent: {
+        id: 'unknown-evicted-child',
+        childSessionId: 'unknown-evicted-child',
+        async: true,
+        updateOnly: true,
+      },
+    }),
+  );
+  const overflowAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-4-neon-high', state: 'idle' },
+    events: overflowRunningEvents,
+  });
+  assert.equal(overflowAnalytics.subagentCount, 25);
+  assert.equal(overflowAnalytics.totalTokens, 24_000 + 25_000);
+  assert.ok(Math.abs((overflowAnalytics.costUsd ?? 0) - (0.24 + 0.12)) < 1e-9);
+
+  // Priced parent + unpriced unincluded child marks session cost unavailable (never hides child cost).
+  const unpricedChildAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-4-neon-high', state: 'idle' },
+    events: [
+      ev(1, 'turn.usage', {
+        usage: { inputTokens: 10_000, outputTokens: 1_000, costUsd: 0.1 },
+      }),
+      ev(2, 'subagent.completed', {
+        nativeId: 'sa-unpriced-child',
+        subagent: {
+          id: 'sa-unpriced-child',
+          label: 'Custom model child',
+          model: 'custom-unpriced-model',
+          usage: {
+            inputTokens: 8_000,
+            outputTokens: 2_000,
+            tokens: 10_000,
+            usageIncludedInParent: false,
+          },
+        },
+      }),
+    ],
+  });
+  assert.equal(unpricedChildAnalytics.costSource, 'unavailable');
+  assert.equal(unpricedChildAnalytics.costUsd, undefined);
+  assert.equal(unpricedChildAnalytics.totalTokens, 21_000);
+
+  // Unpriced parent tokens + priced child keeps session cost unavailable (never reports child-only
+  // cost as the full session cost), while retaining subagentCostUsdTotal.
+  const unpricedParentAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'cursor', model: 'auto-unpriced', state: 'idle' },
+    events: [
+      ev(1, 'turn.usage', {
+        usage: { inputTokens: 50_000, outputTokens: 5_000 },
+      }),
+      ev(2, 'subagent.completed', {
+        nativeId: 'sa-priced',
+        subagent: {
+          id: 'sa-priced',
+          label: 'Helper',
+          usage: { tokens: 5_000, costUsd: 0.04, usageIncludedInParent: false },
+        },
+      }),
+    ],
+  });
+  assert.equal(unpricedParentAnalytics.costSource, 'unavailable');
+  assert.equal(unpricedParentAnalytics.costUsd, undefined);
+  assert.equal(unpricedParentAnalytics.subagentCostUsdTotal, 0.04);
+
+  // Generation boundary: reused spawn tool ID across generations creates 2 distinct children,
+  // and legacy synchronous running row in an idle session is NOT counted as active.
+  const genAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'claude', model: 'claude-sonnet-4-6', state: 'idle' },
+    events: [
+      ev(1, 'tool.started', {
+        generation: 'gen-1',
+        nativeId: 'call_reuse',
+        tool: { name: 'Agent', input: { description: 'Gen 1 worker' } },
+      }),
+      ev(2, 'tool.started', {
+        generation: 'gen-2',
+        nativeId: 'call_reuse',
+        tool: { name: 'Agent', input: { description: 'Gen 2 worker' } },
+      }),
+    ],
+  });
+  assert.equal(genAnalytics.subagentCount, 2);
+  assert.equal(genAnalytics.activeSubagentCount, 0);
 });

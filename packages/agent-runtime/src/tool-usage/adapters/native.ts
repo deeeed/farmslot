@@ -6,14 +6,26 @@ import {
   nativeTurnTokens,
 } from '@farmslot/protocol';
 
+import { defaultAllowedTranscriptRoots } from '../../native/acp-subagent-transcript.js';
 import type { TokenSample, ToolCallEvent, ToolUsageAdapter, ToolUsageStream } from '../stream.js';
 
 import { isRecord, type JsonRecord, readJsonLines, text } from './jsonl.js';
+import {
+  buildSubagentTokenSamples,
+  isSubagentLifecycleType,
+  type NativeJournalSubagentUsage,
+  recordJournalSubagentEvent,
+  recordSpawnToolTranscript,
+  resolvePendingSubagentTranscripts,
+  type TrackedJournalSubagent,
+} from './native-subagents.js';
+
+export type { NativeJournalSubagentUsage } from './native-subagents.js';
 
 const MAX_TOOL_IDENTIFIER_LENGTH = 64;
 const CANONICAL_TOOL_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_.:-]{0,63}$/;
 
-/** Mirrors `ACP_TOOL_KINDS` in `native/acp.ts` so raw ACP kinds normalize identically. */
+/** Mirrors `ACP_TOOL_KINDS` in `native/acp-requests.ts` so raw ACP kinds normalize identically. */
 const ACP_KIND_ALIASES: Record<string, string> = {
   execute: 'command',
   read: 'file-read',
@@ -104,6 +116,15 @@ export interface NativeJournal {
   model?: string;
   turns: NativeJournalTurn[];
   tools: ToolCallEvent[];
+  /** Timestamped child subagent usage deltas referenced by this journal. */
+  subagents?: NativeJournalSubagentUsage[];
+}
+
+export interface ReadNativeJournalOptions {
+  /** Allowed root directories when reconciling unfinished child transcripts. */
+  allowedTranscriptRoots?: readonly string[];
+  /** Home directory used to derive default allowed transcript roots. */
+  home?: string;
 }
 
 function applyNativeToolEvent(
@@ -134,58 +155,92 @@ function applyNativeToolEvent(
   }
 }
 
+interface NativeJournalScanState {
+  journal: NativeJournal;
+  byId: Map<string, ToolCallEvent>;
+  subagents: Map<string, TrackedJournalSubagent>;
+  seen: Set<string>;
+  requestedModel?: string;
+  confirmedModel?: string;
+}
+
+function foldNativeJournalRecord(state: NativeJournalScanState, record: JsonRecord): void {
+  const info = isRecord(record.info) ? record.info : undefined;
+  const conversation = text(info?.nativeSessionId);
+  if (conversation && !state.journal.conversations.includes(conversation)) {
+    state.journal.conversations.push(conversation);
+  }
+  state.requestedModel = text(info?.model) ?? state.requestedModel;
+  const event = record.event;
+  if (!isRecord(event)) return;
+  if (typeof event.sequence === 'number') {
+    const key = `${text(event.generation) ?? ''}:${event.sequence}`;
+    if (state.seen.has(key)) return;
+    state.seen.add(key);
+  }
+  const at = text(event.at);
+  const id = text(event.nativeId);
+  const activeModel = state.confirmedModel ?? state.requestedModel;
+  if (event.type === 'session.started') {
+    state.confirmedModel =
+      (isRecord(event.data) ? text(event.data.model) : undefined) ?? state.confirmedModel;
+  } else if (event.type === 'turn.completed') {
+    const tokens = isRecord(event.usage) ? nativeTurnTokens(event.usage.tokens) : undefined;
+    state.journal.turns.push({
+      ...(at ? { at } : {}),
+      ...(activeModel ? { model: activeModel } : {}),
+      ...(tokens ? { tokens } : {}),
+    });
+  } else if (isSubagentLifecycleType(event.type)) {
+    recordJournalSubagentEvent(state.subagents, event, id, at, activeModel);
+  } else if (event.type === 'tool.started' || event.type === 'tool.completed') {
+    applyNativeToolEvent(state.journal.tools, state.byId, event, id, at);
+    recordSpawnToolTranscript(
+      state.subagents,
+      event,
+      resolveNativeToolName(event),
+      at,
+      activeModel,
+    );
+  }
+}
+
 /**
  * Reads a native session journal once; an event restated under the same sequence counts once.
  * A receipt reads it once and derives its totals, line count and step split from this snapshot.
  */
-export async function readNativeJournal(file: string): Promise<NativeJournal> {
+export async function readNativeJournal(
+  file: string,
+  options?: ReadNativeJournalOptions,
+): Promise<NativeJournal> {
   const records = await readJsonLines(file);
-  const journal: NativeJournal = { lines: records.length, conversations: [], turns: [], tools: [] };
-  const byId = new Map<string, ToolCallEvent>();
-  const seen = new Set<string>();
-  let requestedModel: string | undefined;
-  let confirmedModel: string | undefined;
-  for (const record of records) {
-    const info = isRecord(record.info) ? record.info : undefined;
-    const conversation = text(info?.nativeSessionId);
-    if (conversation && !journal.conversations.includes(conversation))
-      journal.conversations.push(conversation);
-    requestedModel = text(info?.model) ?? requestedModel;
-    const event = record.event;
-    if (!isRecord(event)) continue;
-    if (typeof event.sequence === 'number') {
-      const key = `${text(event.generation) ?? ''}:${event.sequence}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-    }
-    const at = text(event.at);
-    const id = text(event.nativeId);
-    if (event.type === 'session.started') {
-      confirmedModel =
-        (isRecord(event.data) ? text(event.data.model) : undefined) ?? confirmedModel;
-    } else if (event.type === 'turn.completed') {
-      const tokens = isRecord(event.usage) ? nativeTurnTokens(event.usage.tokens) : undefined;
-      const model = confirmedModel ?? requestedModel;
-      journal.turns.push({
-        ...(at ? { at } : {}),
-        ...(model ? { model } : {}),
-        ...(tokens ? { tokens } : {}),
-      });
-    } else if (event.type === 'tool.started' || event.type === 'tool.completed') {
-      applyNativeToolEvent(journal.tools, byId, event, id, at);
-    }
-  }
-  const model = confirmedModel ?? requestedModel;
-  return model ? { ...journal, model } : journal;
+  const state: NativeJournalScanState = {
+    journal: { lines: records.length, conversations: [], turns: [], tools: [] },
+    byId: new Map<string, ToolCallEvent>(),
+    subagents: new Map<string, TrackedJournalSubagent>(),
+    seen: new Set<string>(),
+  };
+  for (const record of records) foldNativeJournalRecord(state, record);
+  const model = state.confirmedModel ?? state.requestedModel;
+  const allowedRoots =
+    options?.allowedTranscriptRoots ?? defaultAllowedTranscriptRoots({ home: options?.home });
+  const resolvedSubagents = state.subagents.size
+    ? await resolvePendingSubagentTranscripts(state.subagents, model, allowedRoots)
+    : undefined;
+  return {
+    ...state.journal,
+    ...(model ? { model } : {}),
+    ...(resolvedSubagents?.length ? { subagents: resolvedSubagents } : {}),
+  };
 }
 
 const NO_COMPACTIONS = 'The native journal records no compaction events';
 
 export const nativeToolUsage: ToolUsageAdapter = {
   runner: 'native',
-  async read(sessionPath) {
+  async read(sessionPath, options) {
     return {
-      tools: (await readNativeJournal(sessionPath)).tools,
+      tools: (await readNativeJournal(sessionPath, { home: options?.home })).tools,
       tokens: null,
       compactions: null,
       compactionsUnavailable: NO_COMPACTIONS,
@@ -199,7 +254,7 @@ export const nativeToolUsage: ToolUsageAdapter = {
  * cost.
  */
 export function antigravityToolUsageStream(journal: NativeJournal): ToolUsageStream {
-  const tokens: TokenSample[] = journal.turns.flatMap(({ at, model, tokens }) =>
+  const turnSamples: TokenSample[] = journal.turns.flatMap(({ at, model, tokens }) =>
     at
       ? [
           {
@@ -212,7 +267,7 @@ export function antigravityToolUsageStream(journal: NativeJournal): ToolUsageStr
   );
   return {
     tools: journal.tools,
-    tokens,
+    tokens: [...turnSamples, ...buildSubagentTokenSamples(journal.subagents, journal.model)],
     compactions: null,
     compactionsUnavailable: NO_COMPACTIONS,
   };
@@ -221,7 +276,9 @@ export function antigravityToolUsageStream(journal: NativeJournal): ToolUsageStr
 /** Antigravity's transcript is its native journal. */
 export const antigravityToolUsage: ToolUsageAdapter = {
   runner: 'antigravity',
-  async read(sessionPath) {
-    return antigravityToolUsageStream(await readNativeJournal(sessionPath));
+  async read(sessionPath, options) {
+    return antigravityToolUsageStream(
+      await readNativeJournal(sessionPath, { home: options?.home }),
+    );
   },
 };

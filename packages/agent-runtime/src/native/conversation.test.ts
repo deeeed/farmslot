@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  deriveNativeSessionAnalytics,
   type NativeConversationUpdate,
   type NativeSessionEvent,
   type NativeSessionReadResult,
@@ -1182,5 +1183,143 @@ test('journal and reduceNativeConversation match on 400-row and byte-cap evictio
       assert.deepEqual(outputClient.events, hostAfter.snapshot.events);
       assert.equal(outputClient.historyBefore, hostAfter.snapshot.historyBefore);
     }
+  }
+});
+
+test('NativeConversationJournal preserves async subagent lifecycle, inherited model, and usage across 400-row eviction and reset replay without splitting parent text', () => {
+  const journal = new NativeConversationJournal('host');
+  const childId = '33333333-4444-4555-8666-777777777777';
+  const sessionWithModel = { ...session, model: 'gemini-4-neon-high' };
+  const pageWithModel = (events: NativeSessionEvent[]): NativeSessionReadResult => ({
+    session: sessionWithModel,
+    events,
+    commands: [],
+    pendingRequests: [],
+    cursor: events.at(-1)?.sequence ?? 0,
+    hasMore: false,
+  });
+
+  // 1. Parent starts streaming text while subagent.started + subagent.updated interleave (must coalesce parent text!).
+  journal.commit(
+    pageWithModel([
+      {
+        ...event(1),
+        type: 'session.started',
+        text: undefined,
+        data: { model: 'gemini-4-neon-high' },
+      },
+      event(2, 'Part A '),
+      {
+        ...event(3),
+        type: 'subagent.started',
+        text: undefined,
+        nativeId: childId,
+        subagent: {
+          id: childId,
+          childSessionId: childId,
+          label: 'Background Worker',
+          agentType: 'self',
+          model: 'inherit',
+          modelInherited: true,
+          currentActivity: 'Reading file',
+          async: true,
+        },
+      },
+      event(4, 'Part B'),
+      {
+        ...event(5),
+        type: 'subagent.updated',
+        text: undefined,
+        nativeId: childId,
+        subagent: {
+          id: childId,
+          childSessionId: childId,
+          currentActivity: 'Generating',
+          usage: {
+            inputTokens: 12_000,
+            outputTokens: 1_000,
+            tokens: 13_000,
+            costUsd: 0.04,
+            usageIncludedInParent: false,
+          },
+          async: true,
+        },
+      },
+    ]),
+  );
+
+  // 2. Evict early rows past the 400-row projection window.
+  for (let seq = 6; seq <= NATIVE_CONVERSATION_LIMITS.projectionRows + 12; seq += 1) {
+    journal.commit(
+      pageWithModel([
+        {
+          ...event(seq),
+          type: 'tool.started',
+          text: undefined,
+          nativeId: `p-${seq}`,
+          tool: { name: 'read_file', kind: 'file-read', status: 'completed' },
+        },
+      ]),
+    );
+  }
+
+  const reset = journal.resume();
+  assert.equal(reset.kind, 'reset');
+  if (reset.kind === 'reset') {
+    // Hydrate client via reduceNativeConversation and verify cumulative analytics survived eviction.
+    let client = reduceNativeConversation(undefined, reset);
+    const derivedBeforeClose = deriveNativeSessionAnalytics({
+      session: sessionWithModel,
+      events: client.events,
+      cumulative: client.analytics,
+    });
+    assert.equal(derivedBeforeClose.subagentCount, 1);
+    assert.equal(derivedBeforeClose.activeSubagentCount, 1);
+    assert.equal(derivedBeforeClose.subagents[0]?.model, 'gemini-4-neon-high');
+    assert.equal(derivedBeforeClose.subagents[0]?.modelInherited, true);
+    assert.equal(derivedBeforeClose.subagents[0]?.currentActivity, 'Generating');
+    assert.equal(derivedBeforeClose.totalTokens, 13_000);
+
+    // Deliver late subagent.completed delta after eviction.
+    const finalSeq = NATIVE_CONVERSATION_LIMITS.projectionRows + 13;
+    const completedEv: NativeSessionEvent = {
+      ...event(finalSeq),
+      type: 'subagent.completed',
+      text: undefined,
+      nativeId: childId,
+      subagent: {
+        id: childId,
+        childSessionId: childId,
+        usage: {
+          inputTokens: 25_000,
+          outputTokens: 3_000,
+          tokens: 28_000,
+          costUsd: 0.09,
+          usageIncludedInParent: false,
+        },
+        async: true,
+      },
+    };
+    client = reduceNativeConversation(client, {
+      kind: 'delta',
+      cursor: {
+        hostGeneration: 'host',
+        executionNodeId: sessionWithModel.executionNodeId,
+        sessionId: sessionWithModel.id,
+        generation: sessionWithModel.generation,
+        sequence: finalSeq,
+      },
+      page: { cursor: finalSeq, events: [completedEv] },
+    });
+    const derivedFinal = deriveNativeSessionAnalytics({
+      session: sessionWithModel,
+      events: client.events,
+      cumulative: client.analytics,
+    });
+    assert.equal(derivedFinal.subagentCount, 1);
+    assert.equal(derivedFinal.activeSubagentCount, 0);
+    assert.equal(derivedFinal.subagents[0]?.status, 'completed');
+    assert.equal(derivedFinal.totalTokens, 28_000);
+    assert.ok(Math.abs((derivedFinal.costUsd ?? 0) - 0.09) < 1e-9);
   }
 });

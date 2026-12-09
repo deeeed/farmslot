@@ -3,8 +3,6 @@ import { randomUUID } from 'node:crypto';
 import {
   type NativeSessionAdvertisedCommand,
   type NativeSessionCapabilities,
-  type NativeSessionTool,
-  type NativeToolKind,
   type NativeTurnUsage,
 } from '@farmslot/protocol';
 import { nativeSubagentIdFromToolCallId } from '@farmslot/protocol/client-cache';
@@ -13,13 +11,11 @@ import {
   type AcpPendingRequest,
   acpPermission,
   type AcpRequestProvenance,
-  acpToolDiffs,
   type AcpToolPartialState,
   buildAcpAutoApprovalEvent,
-  buildAcpToolDetails,
-  emitAcpToolOutputDelta,
+  clearAcpParentTools,
+  handleAcpToolUpdate,
   resolveAcpRequestProvenance,
-  seedAcpToolPartialState,
   withAcpProvenanceData,
 } from './acp-requests.js';
 import {
@@ -35,6 +31,11 @@ import {
   setAcpConfigOption,
 } from './acp-rpc.js';
 import {
+  type AcpToolEventScope,
+  createAcpSubagentTracker,
+  defaultAllowedTranscriptRoots,
+} from './acp-subagents.js';
+import {
   type AcpExtensionNotificationHandler,
   acpTurnTokens,
   acpUsageUpdate,
@@ -44,52 +45,6 @@ import { type AcpPromptCapabilities, buildAcpPromptBlocks } from './attachment-d
 import { extractAcpCommands, optionalCommandsField } from './commands.js';
 import { nativeChecklist } from './plan.js';
 import type { NativeAdapter, NativeAdapterOptions, NativeEventInput } from './types.js';
-
-const ACP_TOOL_KINDS: Record<string, NativeToolKind> = {
-  execute: 'command',
-  read: 'file-read',
-  edit: 'file-edit',
-  delete: 'file-edit',
-  move: 'file-edit',
-  search: 'search',
-  fetch: 'web',
-};
-
-/**
- * What an ACP tool call does. An update that omits a field keeps the call's earlier value: Cursor
- * refreshes a shell call's input with its command without repeating the call's kind.
- */
-function acpToolKind(
-  update: AcpObject,
-  previous: Pick<NativeSessionTool, 'kind'> | undefined,
-): Pick<NativeSessionTool, 'kind' | 'command' | 'paths'> {
-  const kind =
-    typeof update.kind === 'string'
-      ? Object.hasOwn(ACP_TOOL_KINDS, update.kind)
-        ? ACP_TOOL_KINDS[update.kind]
-        : 'other'
-      : undefined;
-  const input =
-    update.rawInput && typeof update.rawInput === 'object'
-      ? (update.rawInput as Record<string, unknown>)
-      : {};
-  const paths = (Array.isArray(update.locations) ? update.locations : []).flatMap(
-    (location: unknown) => {
-      const path =
-        location && typeof location === 'object'
-          ? (location as { path?: unknown }).path
-          : undefined;
-      return typeof path === 'string' ? [path] : [];
-    },
-  );
-  return {
-    ...(kind ? { kind } : {}),
-    ...((kind ?? previous?.kind) === 'command' && typeof input.command === 'string'
-      ? { command: input.command }
-      : {}),
-    ...(paths.length ? { paths } : {}),
-  };
-}
 
 function isAcpObject(value: unknown): value is AcpObject {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -118,6 +73,37 @@ export interface AcpAdapterConfig {
   modes: Array<'default' | 'plan'>;
   extensionRequest?: (method: string, params: AcpObject) => AcpPendingRequest | undefined;
   extensionNotification?: AcpExtensionNotificationHandler;
+  /** Optional override for background subagent transcript poll interval in ms. */
+  subagentPollIntervalMs?: number;
+  /** Optional override for allowed root directories when reading child transcripts. */
+  allowedTranscriptRoots?: readonly string[];
+}
+
+function acpPromptErrorData(error: unknown): Record<string, unknown> | undefined {
+  if (!(error instanceof AcpRpcError)) return undefined;
+  return {
+    error: {
+      code: error.code,
+      message: error.message,
+      ...(error.data !== undefined ? { data: error.data } : {}),
+    },
+  };
+}
+
+function resolveAcpSessionCurrentModel(session: AcpObject): string | undefined {
+  const models = isAcpObject(session.models) ? session.models : undefined;
+  return typeof models?.currentModelId === 'string' && models.currentModelId.trim()
+    ? models.currentModelId
+    : undefined;
+}
+
+function resolveAcpRpcOptions(
+  config: AcpAdapterConfig,
+  options: NativeAdapterOptions,
+): NativeAdapterOptions {
+  return config.environment
+    ? { ...options, env: { ...(options.env ?? process.env), ...config.environment(options) } }
+    : options;
 }
 
 /** A runner may run its tools without asking: inside the host review sandbox, or above the sandboxed tier. */
@@ -168,9 +154,19 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       >();
       const tools = new Map<string, NonNullable<NativeEventInput['tool']>>();
       const toolPartialState = new Map<string, AcpToolPartialState>();
+      const toolScopes = new Map<string, AcpToolEventScope>();
       let availableCommands: NativeSessionAdvertisedCommand[] = [];
+      let confirmedModel: string | undefined;
       const publish = (event: NativeEventInput) =>
         emit({ commandId: command?.id, turnId: command?.turnId, ...event });
+      const rpcOptions = resolveAcpRpcOptions(config, options);
+      const subagents = createAcpSubagentTracker({
+        publish,
+        getParentModel: () => confirmedModel ?? options.model,
+        pollIntervalMs: config.subagentPollIntervalMs,
+        allowedTranscriptRoots:
+          config.allowedTranscriptRoots ?? defaultAllowedTranscriptRoots({ env: rpcOptions.env }),
+      });
       const accept = (started = true) => {
         if (!command) return;
         if (!command.accepted) {
@@ -183,9 +179,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         }
       };
       const rpc = new AcpRpc(
-        config.environment
-          ? { ...options, env: { ...(options.env ?? process.env), ...config.environment(options) } }
-          : options,
+        rpcOptions,
         config.args(options),
         (message) => {
           const method = typeof message.method === 'string' ? message.method : undefined;
@@ -258,7 +252,27 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             options.onCommands?.(availableCommands);
             return;
           }
-          if (params.sessionId !== nativeSessionId || !command) return;
+          if (params.sessionId !== nativeSessionId) return;
+          if (kind === 'tool_call' || kind === 'tool_call_update') {
+            const id = acpString(update.toolCallId);
+            const subagentId = nativeSubagentIdFromToolCallId(id, nativeSessionId);
+            if (!command && !subagentId && !subagents.hasPendingSpawn(id)) return;
+            if (command) accept();
+            handleAcpToolUpdate({
+              update,
+              kind,
+              id,
+              subagentId,
+              currentScope: { commandId: command?.id, turnId: command?.turnId },
+              tools,
+              toolPartialState,
+              toolScopes,
+              publish,
+              subagents,
+            });
+            return;
+          }
+          if (!command) return;
           if (kind === 'usage_update') {
             // A context reading is not native acceptance: Antigravity sends one on receipt.
             command.usage = acpUsageUpdate(command.usage, update);
@@ -283,72 +297,11 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             // Each update is the agent's whole plan; entry priority is not carried.
             publish({ type: 'plan.updated', plan: nativeChecklist(update.entries, 'content') });
           }
-          if (kind === 'tool_call' || kind === 'tool_call_update') {
-            accept();
-            const id = acpString(update.toolCallId);
-            const subagentId = nativeSubagentIdFromToolCallId(id, nativeSessionId);
-            const previous = tools.get(id);
-            const blocks =
-              update.content === undefined
-                ? undefined
-                : (() => {
-                    if (!Array.isArray(update.content)) throw new Error('Invalid ACP tool content');
-                    return update.content.map(acpObject);
-                  })();
-            const diffs = acpToolDiffs(blocks);
-            const content = diffs
-              ? blocks?.filter((block) => block.type !== 'diff')
-              : update.content;
-            const output =
-              update.rawOutput ?? (Array.isArray(content) && !content.length ? undefined : content);
-            const details = buildAcpToolDetails(update, blocks, diffs, subagentId);
-            const tool = {
-              ...previous,
-              name:
-                typeof update.title === 'string' ? update.title : (previous?.name ?? 'Runner tool'),
-              ...acpToolKind(update, previous),
-              ...(update.rawInput !== undefined ? { input: update.rawInput } : {}),
-              ...(output !== undefined ? { output } : {}),
-              ...(diffs
-                ? {
-                    diffs,
-                    paths: [
-                      ...new Set([...(previous?.paths ?? []), ...diffs.map((diff) => diff.path)]),
-                    ],
-                  }
-                : {}),
-              ...(typeof update.status === 'string' ? { status: update.status } : {}),
-            };
-            if (!previous) {
-              publish({ type: 'tool.started', nativeId: id, tool, data: details });
-              if (output !== undefined) {
-                const seeded = seedAcpToolPartialState(output);
-                if (seeded) toolPartialState.set(id, seeded);
-              }
-            }
-            tools.set(id, tool);
-            if (
-              (tool.status === 'completed' || tool.status === 'failed') &&
-              (previous?.status !== tool.status || diffs !== undefined)
-            ) {
-              toolPartialState.delete(id);
-              publish({ type: 'tool.completed', nativeId: id, tool, data: details });
-              // Terminal status can precede the provider hook's corrected file diff.
-              // Repeated completion is an upsert under the same native tool identity.
-            } else if (
-              previous &&
-              kind === 'tool_call_update' &&
-              tool.status !== 'completed' &&
-              tool.status !== 'failed' &&
-              output !== undefined
-            ) {
-              emitAcpToolOutputDelta(toolPartialState, id, output, publish, subagentId);
-            }
-          }
         },
         (error, processStopped, evidence) => {
           closed = true;
           requests.clear();
+          void subagents.close();
           publish({
             type: 'session.closed',
             ...(error || protocolFailure ? { status: 'failed' as const } : {}),
@@ -358,7 +311,6 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       );
       let sessionCapabilities = { ...capabilities };
       let promptCapabilities: AcpPromptCapabilities | undefined;
-      let confirmedModel: string | undefined;
       try {
         const result = acpObject(
           await rpc.request('initialize', {
@@ -471,13 +423,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             confirmedModel = options.model;
           }
         } else {
-          const models =
-            session.models && typeof session.models === 'object' && !Array.isArray(session.models)
-              ? (session.models as AcpObject)
-              : undefined;
-          if (typeof models?.currentModelId === 'string' && models.currentModelId.trim()) {
-            confirmedModel = models.currentModelId;
-          }
+          confirmedModel = resolveAcpSessionCurrentModel(session);
         }
         if (config.effortConfig && options.effort && options.effort !== 'auto') {
           const effort = acpSessionConfigOptions(configuration).find(
@@ -550,21 +496,12 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                 });
                 command = undefined;
                 requests.clear();
-                tools.clear();
-                toolPartialState.clear();
+                clearAcpParentTools(tools, toolPartialState, toolScopes, nativeSessionId);
+                void subagents.pollNow();
               },
               (error) => {
                 if (closed || closing) return;
-                const errorData =
-                  error instanceof AcpRpcError
-                    ? {
-                        error: {
-                          code: error.code,
-                          message: error.message,
-                          ...(error.data !== undefined ? { data: error.data } : {}),
-                        },
-                      }
-                    : undefined;
+                const errorData = acpPromptErrorData(error);
                 publish({
                   type: 'error',
                   text: error instanceof Error ? error.message : String(error),
@@ -577,8 +514,8 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                 });
                 command = undefined;
                 requests.clear();
-                tools.clear();
-                toolPartialState.clear();
+                clearAcpParentTools(tools, toolPartialState, toolScopes, nativeSessionId);
+                void subagents.pollNow();
               },
             )
             .catch((error) => {
@@ -625,7 +562,11 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         },
         async close() {
           closing = true;
-          await rpc.close();
+          try {
+            await subagents.close();
+          } finally {
+            await rpc.close();
+          }
         },
       };
     },

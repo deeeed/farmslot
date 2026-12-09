@@ -1,0 +1,1 @@
+- Roll up referenced child subagent transcript tokens and estimated USD costs into Antigravity session usage totals without double-counting parent-inclusive usage.

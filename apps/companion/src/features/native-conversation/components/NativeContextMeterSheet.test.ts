@@ -21,6 +21,7 @@ function primitive(tag: string) {
 
 mock.module('react-native', {
   namedExports: {
+    AppState: { currentState: 'active', addEventListener: () => ({ remove: () => {} }) },
     Modal: ({ visible, children }: PrimitiveProps) =>
       visible ? React.createElement('div', { 'data-modal': 'true' }, children) : null,
     Pressable: primitive('button'),
@@ -28,6 +29,14 @@ mock.module('react-native', {
     Text: primitive('span'),
     View: primitive('div'),
   },
+});
+
+mock.module('expo-router/build/react-navigation/core/NavigationContext', {
+  namedExports: { NavigationContext: React.createContext(undefined) },
+});
+
+mock.module('expo-router/build/react-navigation/core/useIsFocused', {
+  namedExports: { IsFocusedContext: React.createContext(true) },
 });
 
 test('NativeContextFillPill and NativeContextMeterSheet render breakdown, Compact, and New session here', async () => {
@@ -144,4 +153,99 @@ test('NativeContextFillPill and NativeContextMeterSheet render breakdown, Compac
   assert.match(analyticsSheet, /companion-native-analytics-tokens/);
   assert.match(analyticsSheet, /companion-native-analytics-subagents/);
   assert.match(analyticsSheet, /Check mobile tests/);
+  assert.match(analyticsSheet, /local\/local-coder-32b \(inherited\)/);
+});
+
+test('NativeActiveSubagentsBadge and NativeActiveSubagentsStrip render active count, live activity rows, model, elapsed, and overflow', async () => {
+  const { NativeActiveSubagentsBadge, NativeActiveSubagentsStrip } =
+    await import('./NativeActiveSubagentsStrip');
+  const nowMs = Date.parse('2026-12-07T00:01:00.000Z');
+  const events: NativeSessionEvent[] = [
+    {
+      sessionId: 's-bg',
+      sequence: 1,
+      generation: 'g1',
+      at: '2026-12-07T00:00:10.000Z',
+      type: 'subagent.started',
+      nativeId: 'sa-1',
+      subagent: {
+        id: 'sa-1',
+        label: 'Cross-Runner Subagent Tracker',
+        agentType: 'self',
+        model: 'inherit',
+        modelInherited: true,
+        currentActivity: 'Reading file',
+        async: true,
+      },
+    },
+    {
+      sessionId: 's-bg',
+      sequence: 2,
+      generation: 'g1',
+      at: '2026-12-07T00:00:30.000Z',
+      type: 'subagent.started',
+      nativeId: 'sa-2',
+      subagent: {
+        id: 'sa-2',
+        label: 'Test Runner',
+        agentType: 'research',
+        model: 'gemini-4-neon-high',
+        currentActivity: 'Generating',
+        async: true,
+      },
+    },
+  ];
+  const analytics = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-4-neon-high', state: 'idle' },
+    events,
+  });
+
+  // Async subagents stay visible in badge and strip even while parent session is idle.
+  const badgeMarkup = renderToStaticMarkup(
+    React.createElement(NativeActiveSubagentsBadge, {
+      analytics,
+      sessionState: 'idle',
+      onPress: () => {},
+    }),
+  );
+  assert.match(badgeMarkup, /companion-native-active-subagents-badge/);
+  assert.match(badgeMarkup, /2 subagents/);
+
+  const stripMarkup = renderToStaticMarkup(
+    React.createElement(NativeActiveSubagentsStrip, {
+      subagents: analytics.subagents,
+      sessionState: 'idle',
+      nowMs,
+      onPress: () => {},
+    }),
+  );
+  assert.match(stripMarkup, /companion-native-active-subagents-strip/);
+  assert.match(stripMarkup, /self: Cross-Runner Subagent Tracker/);
+  assert.match(stripMarkup, /gemini-4-neon-high/);
+  assert.match(stripMarkup, /Reading file · 50s/);
+  assert.match(stripMarkup, /research: Test Runner/);
+  assert.match(stripMarkup, /Generating · 30s/);
+
+  // Closed session hides both badge and strip.
+  assert.equal(
+    renderToStaticMarkup(
+      React.createElement(NativeActiveSubagentsBadge, {
+        analytics,
+        sessionState: 'closed',
+        onPress: () => {},
+      }),
+    ),
+    '',
+  );
+  assert.equal(
+    renderToStaticMarkup(
+      React.createElement(NativeActiveSubagentsStrip, {
+        subagents: analytics.subagents,
+        sessionState: 'closed',
+        nowMs,
+        onPress: () => {},
+      }),
+    ),
+    '',
+  );
 });

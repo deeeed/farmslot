@@ -20,6 +20,7 @@ import {
 
 import { buildCodexTurnInput } from './attachment-delivery.js';
 import { buildCodexAppServerArgs } from './codex-args.js';
+import { handleCodexChildThreadNotification } from './codex-subagents.js';
 import { handleCodexNonMessageItem } from './compaction-events.js';
 import { nativeChecklist } from './plan.js';
 import { JsonLineProcess, NativeRequestRefused } from './process.js';
@@ -140,6 +141,14 @@ function questions(value: unknown) {
   });
 }
 
+const codexToolFromItem = (itemType: string, item: Record<string, unknown>) => ({
+  name: itemType,
+  input: item.command ?? item.arguments ?? item.changes,
+  output: item.aggregatedOutput ?? item.result,
+  status: optionalString(item.status),
+  ...codexToolKind(itemType, item),
+});
+
 export const codexNativeAdapter: NativeAdapter = {
   filesystemPolicyUnavailableReason: (version) => {
     const parsed = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(version);
@@ -179,6 +188,7 @@ export const codexNativeAdapter: NativeAdapter = {
     >();
     const publish = (event: NativeEventInput) => emit({ commandId, turnId, ...event });
     const pendingTools = new Map<string, NonNullable<NativeEventInput['tool']>>();
+    const trackedChildren = new Set<string>();
     const process = new JsonLineProcess(
       options.executable,
       buildCodexAppServerArgs(options),
@@ -186,7 +196,9 @@ export const codexNativeAdapter: NativeAdapter = {
       (message) => {
         const params = wireObject(message.params ?? {});
         const method = optionalString(message.method);
-        if (params.threadId && nativeSessionId && params.threadId !== nativeSessionId) return;
+        if (params.threadId && nativeSessionId && params.threadId !== nativeSessionId) {
+          return void handleCodexChildThreadNotification(method, params, trackedChildren, publish);
+        }
         if (message.id !== undefined && method) {
           if (typeof message.id !== 'string' && typeof message.id !== 'number')
             throw new Error('Expected a native request ID');
@@ -296,14 +308,10 @@ export const codexNativeAdapter: NativeAdapter = {
                 itemType,
                 item,
                 itemId: wireString(item.id),
+                parentModel: resolvedModel,
+                trackedChildren,
                 pendingTools,
-                tool: {
-                  name: itemType,
-                  input: item.command ?? item.arguments ?? item.changes,
-                  output: item.aggregatedOutput ?? item.result,
-                  status: optionalString(item.status),
-                  ...codexToolKind(itemType, item),
-                },
+                tool: codexToolFromItem(itemType, item),
                 publish,
               });
             }
@@ -422,13 +430,18 @@ export const codexNativeAdapter: NativeAdapter = {
         throw new Error('Native planning mode requires the resolved model');
       if (options.resumeSessionId && nativeSessionId !== options.resumeSessionId)
         throw new Error('Codex resumed a different native session');
-      publish({ type: 'session.started', nativeId: nativeSessionId });
+      publish({
+        type: 'session.started',
+        nativeId: nativeSessionId,
+        ...(resolvedModel ? { data: { model: resolvedModel } } : {}),
+      });
     } catch (error) {
       await process.close();
       throw error;
     }
     return {
       nativeSessionId,
+      ...(resolvedModel ? { model: resolvedModel } : {}),
       capabilities: { ...codexNativeAdapter.capabilities, questions: options.mode === 'plan' },
       async setApprovalMode(mode) {
         if (turnId) throw new Error('Wait for the current turn before changing approvals');
