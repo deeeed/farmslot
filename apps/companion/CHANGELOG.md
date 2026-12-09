@@ -6,6 +6,17 @@ All notable changes to `@farmslot/mobile` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.17.0 - 2026-12-09
+
+- Recognize `agy`, `cursor-agent`, `pi`, `grok`, and `opencode` tmux panes as active agent panes in live tmux worker listings.
+- Add Expo Router `+native-intent.tsx` handler to open Desktop `farmslot://view/#...` links directly on the matching Companion screen with sanitized parameters and safe fallback, and prevent tab-focus handlers from clobbering active global `projects`/`machines` filters with stale per-tab snapshots.
+- Replace ambiguous user-facing `"Native"` chrome with compact `"Chat"` / `"chat"` labels and a monochrome `chatbubble-outline` glyph across Sessions filters/headers/badges, Co-Pilot, and Conversation headers, keeping `"Farmslot Chat"` in explanatory hints, empty states, and settings prose.
+- Add a live active-subagent header badge, focus-aware composer progress tray showing model, activity phase, and elapsed duration, and per-subagent resolved/inherited model details in the Session Analytics sheet.
+- Request `view: 'summary'` on `run.list` reads and coalesce `resource.changed` WebSocket bursts in `GatewayClient` while preserving wire ordering.
+- Isolate per-field `ViewStateProvider` / `useViewChoice` subscriptions, batch streaming `XtermTerminalView` / `WorkerTerminalScreen` / `RecipeRunControls` output, virtualize `MobileDiffViewer` lines with memoized rows, isolate the 15s PR freshness clock with memoized `PRCard`, and replace coarse store subscriptions with `useShallow` selectors.
+- Eliminate streaming chat re-render storms by memoizing `<Stack.Screen>` options, stabilizing conversation controller actions and terminal keybar callbacks, retaining structurally unchanged work/analytics state, and lazily mounting closed modals and pickers.
+- Add a reusable Metro CDP Hermes page-by-page profiler recipe (`yarn recipe:run:perf:cdp`) with per-page flamegraphs, JS-stall/RPC budgets, and dev-only passive RPC payload telemetry.
+
 ## 0.16.0 - 2026-12-08
 
 - Remove orphaned `use-terminal-control-keys` and `useConnectedRefresh` modules and prune unused pure-JS/dev dependencies (`@gorhom/bottom-sheet`, `@types/mdast`) without touching native modules.

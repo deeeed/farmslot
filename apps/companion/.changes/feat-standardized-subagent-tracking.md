@@ -1,1 +1,0 @@
-- Add a live active-subagent header badge, focus-aware composer progress tray showing model, activity phase, and elapsed duration, and per-subagent resolved/inherited model details in the Session Analytics sheet.

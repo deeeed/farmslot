@@ -1,1 +1,0 @@
-- Evict oldest settled and released node-link intents under capacity pressure down to 75% headroom while retaining uncertain, pending-release, custom non-deadline, and in-flight intents.

@@ -1,4 +1,0 @@
-- Request `view: 'summary'` on `run.list` reads and coalesce `resource.changed` WebSocket bursts in `GatewayClient` while preserving wire ordering.
-- Isolate per-field `ViewStateProvider` / `useViewChoice` subscriptions, batch streaming `XtermTerminalView` / `WorkerTerminalScreen` / `RecipeRunControls` output, virtualize `MobileDiffViewer` lines with memoized rows, isolate the 15s PR freshness clock with memoized `PRCard`, and replace coarse store subscriptions with `useShallow` selectors.
-- Eliminate streaming chat re-render storms by memoizing `<Stack.Screen>` options, stabilizing conversation controller actions and terminal keybar callbacks, retaining structurally unchanged work/analytics state, and lazily mounting closed modals and pickers.
-- Add a reusable Metro CDP Hermes page-by-page profiler recipe (`yarn recipe:run:perf:cdp`) with per-page flamegraphs, JS-stall/RPC budgets, and dev-only passive RPC payload telemetry.

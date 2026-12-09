@@ -1,1 +1,0 @@
-- Render a calm status notice in `#native` when a live session runs on a skewed native host pending automatic drain-on-idle refresh.

@@ -1,1 +1,0 @@
-- Add optional `webhooks.allow_fork_prs` boolean to `ProjectConfig` (default `false`) to allow projects to explicitly opt in to legacy GitHub webhook auto-dispatch for external fork pull requests.

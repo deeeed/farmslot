@@ -1,1 +1,0 @@
-- Pass the recorded runner profile home directory into native session usage accounting so child subagent transcripts under custom profile homes resolve cleanly during receipt generation.

@@ -1,1 +1,0 @@
-- Complete bidirectional Companion <-> Command Center view-link route mappings (`/plan`, `/drops`, `/clipboard`, `/copilot`, `/work-graphs`, `/pr-automation`, `/workers`, `/native-file`, `/evidence/:runId`, `/dispatch-queue`) and export `companionRouteFromViewRoute` and `viewRouteFromCompanionLink` from `@farmslot/protocol/surfaces/view-links`.

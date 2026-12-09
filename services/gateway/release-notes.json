@@ -1,11 +1,11 @@
 {
-  "version": "0.42.0",
-  "date": "2026-12-08",
+  "version": "0.43.0",
+  "date": "2026-12-09",
   "items": [
-    "Pre-fetch linked Jira ticket context into frozen `artifacts/ticket-context.md` review-pr bundles on the gateway with credential redaction and fail-open timeout handling",
-    "Implement cycle-safe interactive work-graph mutations (`workGraph.upsertEdge`, `workGraph.removeEdge` by edge ID or endpoints with live unlock recalculation, atomic `workGraph.reorderLane` slot pinning/ordering, and atomic `workGraph.addNodesBatch`), `WorkGraph.pinned` / single-default `defaultForProject` handling, and stacked-PR `pr-opened` evidence (`headBranch`) while parents are parked in `ci-watching`",
-    "review convergence guards: inject round-aware blocking and convergence guidance (`reviewConvergenceGuidance`) into review prompts and workspace bundles, propagate `repeatReviewContext` and round-3+ advisory-only convergence to skill-driven `review-pr` runs, and detect moving-goalpost and stuck-identical-finding retry loops in `runReviewRetryLoop`",
-    "Seed cold review-workspace bare mirrors from matching local slot checkouts on the same execution machine before fetching exact review commits from `origin`, avoiding cold-fetch timeouts on large repositories without creating `objects/info/alternates` coupling",
-    "Separate operator-waiting run statuses (`blocked`, `human-gating`, `needs-decision`) from passive wait states (`paused`, `ci-watching`) and `manual` slot lifecycles in tmux worker correlation, prevent bare interactive shells (`zsh`/`bash`/`sh`/`fish`) from inheriting fallback `waiting` state without an explicit fresh agent signal, and scope `activityHint` to the located worker pane rather than sibling shells"
+    "Opt-in `view: 'summary'` projections for `run.list` and `decision.list` (with memoized 384 KiB catch-up pages) and direct `node.link.terminal.write` keystroke routing with automatic `tmux.send` fallback.",
+    "Automatic stacked-PR restack and base-retarget reconciliation (`workGraph.proposeStackSplit`) plus zero-LLM deterministic recipe replay staging from qualified family ancestors.",
+    "Interactive `antigravity` (`agy`) CLI tmux session launch and resume, `model_usage=` per-model token and USD cost rollups, and custom profile-home subagent transcript accounting.",
+    "Authorized `native.node.listDir` folder browsing, clean non-git workspace handling in `git.status`/`git.files`/`git.branchDiff`, git-ignored entry detection in `fsList`, and live review-workspace artifact serving.",
+    "Automatic startup re-hydration and in-place `copilot.start({ mode: 'resume' })` for idle standalone and Co-Pilot sessions, stale native host refresh deadlock fixes, node-link intent eviction, and fail-closed GitHub/Jira webhook authentication."
   ]
 }

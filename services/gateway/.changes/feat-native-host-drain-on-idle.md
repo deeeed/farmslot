@@ -1,1 +1,0 @@
-- Forward `hostUpdatePending` from node native session metadata into `NativeSessionExecutionNode` catalog entries.

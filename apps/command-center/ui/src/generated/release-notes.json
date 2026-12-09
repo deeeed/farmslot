@@ -1,11 +1,12 @@
 {
-  "version": "0.39.0",
-  "date": "2026-12-08",
+  "version": "0.40.0",
+  "date": "2026-12-09",
   "items": [
-    "Collapsible L1–L5 maturity guide table and quick level-up tutorial, rich level/capability tooltips, and inline efficiency context on the Farm Integration Maturity page (`#config/maturity`)",
-    "Inline backward history loading (`Load earlier` / `Jump to start`) at the top of `#native` and compact timelines with `scrollHeight`-delta scroll preservation, `context.compacted` horizontal dividers, and Lifetime lane stats inside the Session Inspector popover",
-    "Open active Work Graphs directly on the Dependency Map canvas with an inline plan switcher and `All plans` toggle, upgrade DAG edges to collision-free semantic pill badges (`↳ Stack`, `🔀 Rebase`, `⏳ Merge`, `→ After`), and embed the collapsible `? How Plan & AFK work` workflow and edge cheat-sheet guide inside `#plan` (ADR-077 Phase 1)",
-    "`Close all (N)` button and `Alt+Shift+W` shortcut in the Sessions split-view toolbar, accurate `Needs input` filtering for bare tmux shells and idle hooks, and specific truncated alert reasons inline with full tooltip details",
-    "Carry global `projects` and `machines` filters across Command Center route navigations unless explicitly overridden, remember and restore each sidebar section's last-visited URL state (with re-click active-section reset), persist Backlog/Work Graph/Roadmap URL state inside `#plan` tabs, and persist `#fleet` search (`q`), `#drops` search (`q`), and `#finetune` tab (`tab`) via canonical URL parameters"
+    "Live active-subagent progress tray above the chat composer showing runner model, activity phase, and elapsed time, with active subagent badges in the header and inherited model details in inspection popovers.",
+    "Plan v2 Phase 2 Slot Swimlanes with drag-and-drop lane reordering, slot pinning or Auto pool return, quick dependency wiring with cycle feedback, a `Parked · 0 Slots` tray, interactive DAG edge controls, and a `Quick Drop` bulk intake drawer.",
+    "Fleet-first sidebar navigation (`#fleet` default route for admins), `Chat` labels with `#chat` route aliasing across native sessions, and a unified `Freeform Chat | Run Flow` launcher in both the Fleet slot modal and new-session picker.",
+    "Live fleet-aware Co-Pilot dispatch proposal cards with Project/Machine/Slot selectors and one-click Resume & Send for closed Co-Pilot sessions, plus a 1-click `Replay prior recipe (0 LLM)` action in the Acceptance Criteria panel.",
+    "Clickable/copyable workspace `cwd` chips, `⌘D` Files/Changes toggle, an authorized node folder browser (`native.node.listDir`), git-ignored file differentiation, and full non-git workspace browsing and editing in `#slot`.",
+    "Unified media and sandboxed HTML preview primitives (`Preview | Source` toggle and clear error explanations with Retry) across Slot View, Native Workspace, Lightbox, and artifact previews."
   ]
 }

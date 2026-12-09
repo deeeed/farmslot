@@ -1,1 +1,0 @@
-- Export shared browser quarantine marker constants (`BROWSER_DETACHED_LAUNCH_UNPROVEN_FILENAME` and `BROWSER_VALIDATION_QUARANTINE_PREFIX`) from `@farmslot/protocol/node/farm-paths`.

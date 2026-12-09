@@ -1,2 +1,0 @@
-- Serve unpinned artifacts from a review-workspace run's live gateway task view snapshot (`review-workspace-tasks/<runId>/view`) with full lexical, `realpath`, and `O_NOFOLLOW` containment before bundle retention completes, fixing HTTP 404 responses on active and `human-gating` review runs.
-- Return clear, operator-facing plain-text explanations from `/api/run-artifact` when an artifact is not synced or retained yet instead of raw filesystem errors.
