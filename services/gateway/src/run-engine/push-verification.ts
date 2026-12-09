@@ -341,6 +341,36 @@ export function stateSatisfiesMode(state: WorktreePublishState, mode: 'push' | '
   return state.dirtyFiles === 0 && state.unpushedCommits === 0;
 }
 
+async function tryDeliverPublishNudge(
+  run: Run,
+  slotId: string,
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  branch: string,
+  mode: 'push' | 'commit',
+  state: WorktreePublishState,
+  label: string,
+): Promise<boolean> {
+  try {
+    const nudged = await deliverPublishNudge(run, slotId, vars, branch, mode, {
+      offBranch: state.offBranch,
+      describeOffBranch,
+      offBranchRepair,
+    });
+    console.log(
+      `[push-verification] run ${run.id.slice(0, 8)} — ${label} ${nudged ? 'delivered' : 'NOT delivered (send deferred/failed)'}`,
+    );
+    return nudged;
+  } catch (err) {
+    // Target resolution can fail when the worker session is gone (relaunch
+    // left a bare shell); the bounded wait below still gives a mid-push
+    // worker time to land, then we surface unverified loudly.
+    console.warn(
+      `[push-verification] run ${run.id.slice(0, 8)} — ${label} failed: ${(err as Error).message}`,
+    );
+    return false;
+  }
+}
+
 /**
  * Verify the slot worktree is committed and pushed for worker-owned-push
  * flows. When it is not, deliver ONE publish nudge to the worker session and
@@ -352,6 +382,7 @@ export async function verifyWorkerPushedBranch(
   runId: string,
   slotId: string,
   signal?: AbortSignal,
+  recheckIntervalMs = PUSH_RECHECK_INTERVAL_MS,
 ): Promise<PushVerificationResult> {
   const run = getRun(runId);
   const branch = run?.branch;
@@ -393,31 +424,22 @@ export async function verifyWorkerPushedBranch(
     `[push-verification] run ${runId.slice(0, 8)} — worker signaled complete but ${state.offBranch ? describeOffBranch(branch, state.offBranch) : `${branch} has ${describe(state, mode)}`}; sending publish nudge`,
   );
 
-  let nudged = false;
-  try {
-    nudged = await deliverPublishNudge(run, slotId, vars, branch, mode, {
-      offBranch: state.offBranch,
-      describeOffBranch,
-      offBranchRepair,
-    });
-    console.log(
-      `[push-verification] run ${runId.slice(0, 8)} — publish nudge ${nudged ? 'delivered' : 'NOT delivered (send deferred/failed)'}`,
-    );
-  } catch (err) {
-    // Target resolution can fail when the worker session is gone (relaunch
-    // left a bare shell); the bounded wait below still gives a mid-push
-    // worker time to land, then we surface unverified loudly.
-    console.warn(
-      `[push-verification] run ${runId.slice(0, 8)} — publish nudge failed: ${(err as Error).message}`,
-    );
-  }
+  let nudged = await tryDeliverPublishNudge(
+    run,
+    slotId,
+    vars,
+    branch,
+    mode,
+    state,
+    'publish nudge',
+  );
 
   const deadline = Date.now() + PUSH_NUDGE_WAIT_MS;
   while (Date.now() < deadline) {
     if (signal?.aborted) {
       return { verified: false, aborted: true, reason: 'verification aborted (run cancelled)' };
     }
-    await new Promise((resolve) => setTimeout(resolve, PUSH_RECHECK_INTERVAL_MS));
+    await new Promise((resolve) => setTimeout(resolve, recheckIntervalMs));
     // Re-check after the sleep too.
     if (signal?.aborted) {
       return { verified: false, aborted: true, reason: 'verification aborted (run cancelled)' };
@@ -442,6 +464,17 @@ export async function verifyWorkerPushedBranch(
         remoteChecked: state.remoteChecked,
         nudged,
       };
+    }
+    if (run.transport === 'native' && !nudged) {
+      nudged = await tryDeliverPublishNudge(
+        run,
+        slotId,
+        vars,
+        branch,
+        mode,
+        state,
+        'native publish nudge retry',
+      );
     }
   }
 

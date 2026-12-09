@@ -21,7 +21,6 @@ import { projectSourceContext } from '@farmslot/slot-config';
 import {
   markAgentContextStatus,
   resolveAgentTarget,
-  selectAgentContext,
   upsertAgentContext,
 } from '../agents/contexts.js';
 import { resolveNativeContext } from '../agents/native-context.js';
@@ -57,8 +56,6 @@ import {
 } from '../run-engine/branch-maintenance.js';
 import { publicationBaseForRun } from '../run-engine/stack-base.js';
 import { explicitPiHarnessProfileForRun, modelQuestionsForRun } from '../runners/launch-command.js';
-import { runnerActivityIsBusy } from '../runners/observability-files.js';
-import { isObservabilityReadingAuthoritative } from '../runners/observability-send-decision.js';
 import type {
   ObservabilityReading,
   RunnerActivity,
@@ -78,10 +75,7 @@ import {
   runnerRetainedSessionHandoff,
   type RunnerSendRecoveryContext,
 } from '../runners/registry.js';
-import {
-  isRunnerAliveUnderPane,
-  resolveRunRetainedSessionBinding,
-} from '../runners/session-process.js';
+import { isRunnerAliveUnderPane } from '../runners/session-process.js';
 import { deliverPromptToLiveRunner } from '../runners/session-reactivation.js';
 import {
   clearedRunnerSessionContextPatch,
@@ -103,6 +97,28 @@ import { isNoCodeTerminalDisposition, normalizeWorkerSignal } from '../tasks/wor
 import { validateTerminalSignalArtifacts } from '../tasks/worker-terminal-contract.js';
 
 import {
+  advanceInlineFixProgress,
+  ciFixHasUnconfirmedPromptSend,
+  ciFixPromptForRecovery,
+  INLINE_FIX_TIMEOUT_MS,
+  type InlineFixProgress,
+  inlineFixRunnerStillBusy,
+  recoveredCiFixHasDeliveryProof,
+  resolveCiFixReplacementOwner,
+  resolveCiFixRetainedSession,
+} from './inline-fix-helpers.js';
+export {
+  advanceInlineFixProgress,
+  ciFixAttemptPrompt,
+  ciFixHasUnconfirmedPromptSend,
+  ciFixPromptForRecovery,
+  type InlineFixProgress,
+  inlineFixRunnerStillBusy,
+  recoveredCiFixHasDeliveryProof,
+  resolveCiFixReplacementOwner,
+  resolveCiFixRetainedSession,
+} from './inline-fix-helpers.js';
+import {
   ciHoldSince,
   clearInlineFixState,
   type InlineCIFix,
@@ -118,97 +134,8 @@ export { recordCiFixRunnerSession } from './tmux-worker-session.js';
 
 const MAX_INLINE_CI_FIX_ATTEMPTS = 2;
 const MAX_INLINE_CI_FIX_TOTAL = 6;
-/**
- * Whether the inline-fix worker is still busy on its task. With a turn token the
- * exact runner turn is the proof; a delivery recovered after a gateway restart
- * has none, and then the runner hook's activity reading stands in, because the
- * alternative (declaring the turn inactive) abandons a worker mid-tool and lets
- * a chained follow-up tear it down.
- */
-export function inlineFixRunnerStillBusy(
-  hasTurnToken: boolean,
-  turnState: { value: string; confidence: string } | null | undefined,
-  activity: ObservabilityReading<RunnerActivity> | null | undefined,
-): boolean {
-  if (hasTurnToken) return turnState?.value === 'active' && turnState.confidence === 'high';
-  return (
-    isObservabilityReadingAuthoritative(activity) &&
-    activity.value !== 'unknown' &&
-    runnerActivityIsBusy(activity.value)
-  );
-}
-
-const INLINE_FIX_TIMEOUT_MS = 10 * 60_000;
 const INLINE_FIX_HARD_TIMEOUT_MS = 60 * 60_000;
 const INLINE_FIX_FALLBACK_POLL_MS = 30_000;
-
-export interface InlineFixProgress {
-  lastProgressAt: number;
-  toolProgressAt?: number | null;
-  stalled: boolean;
-}
-
-export function advanceInlineFixProgress(
-  previous: InlineFixProgress,
-  turnState: ObservabilityReading<RunnerSessionDeliveryState> | null,
-  now: number,
-): InlineFixProgress {
-  const toolProgressAt =
-    turnState?.lastToolProgressAt !== undefined
-      ? turnState.lastToolProgressAt
-      : previous.toolProgressAt;
-  const advanced =
-    typeof toolProgressAt === 'number' &&
-    (previous.toolProgressAt == null || toolProgressAt > previous.toolProgressAt);
-  const lastProgressAt = advanced ? now : previous.lastProgressAt;
-  return {
-    toolProgressAt,
-    lastProgressAt,
-    stalled:
-      inlineFixRunnerStillBusy(true, turnState, null) &&
-      toolProgressAt !== undefined &&
-      now - lastProgressAt >= INLINE_FIX_TIMEOUT_MS,
-  };
-}
-
-export function resolveCiFixRetainedSession(run: Run | undefined) {
-  if (!run) return { binding: null, reason: null };
-  const primaryContext = selectAgentContext(run, { role: 'primary' });
-  return resolveRunRetainedSessionBinding(run, primaryContext);
-}
-
-export function resolveCiFixReplacementOwner(
-  run: Run | undefined,
-  target: string,
-): AgentContext | null {
-  if (!run) return null;
-  const candidates = (run.agentContexts ?? []).filter((context) => {
-    const stored = context.target;
-    if (!stored || !context.signalFile) return false;
-    return (
-      stored.target === target ||
-      stored.pane === target ||
-      (stored.session && stored.window && `${stored.session}:${stored.window}` === target)
-    );
-  });
-  const primaryRole = primaryRoleForFlow(run.flowType);
-  const followups = candidates
-    .filter(
-      (context) =>
-        context.role !== 'ci-fix' && context.role !== primaryRole && context.role !== 'primary',
-    )
-    .sort((left, right) => Date.parse(right.updatedAt ?? '') - Date.parse(left.updatedAt ?? ''));
-  const activeFollowups = followups.filter(
-    (context) => context.status === 'working' || context.status === 'launching',
-  );
-  if (activeFollowups.length > 1) return null;
-  return (
-    activeFollowups[0] ??
-    followups[0] ??
-    candidates.find((context) => context.role === primaryRole) ??
-    null
-  );
-}
 
 export function resolveRecoverableCiFixContext(run: Run | undefined): AgentContext | null {
   if (run?.transport === 'native') {
@@ -250,42 +177,6 @@ export function resolveRecoverableCiFixContext(run: Run | undefined): AgentConte
       );
     }) ?? null
   );
-}
-
-export function recoveredCiFixHasDeliveryProof(
-  context: AgentContext | null,
-  handoff: ReturnType<typeof runnerRetainedSessionHandoff>,
-  currentPanePid: string | null,
-): boolean {
-  return Boolean(
-    context &&
-    handoff === 'argv-relaunch' &&
-    context.promptDeliveryStartedAt &&
-    currentPanePid &&
-    currentPanePid !== context.deliveryBaselinePanePid,
-  );
-}
-
-export function ciFixAttemptPrompt(
-  prompt: string,
-  runId: string,
-  attempt: number,
-  headSha: string,
-): string {
-  return `CI fix attempt ${attempt} for run ${runId} at ${headSha}. ${prompt.replace(/\s*\r?\n\s*/g, ' ')}`;
-}
-
-export function ciFixPromptForRecovery(
-  prompt: string,
-  recoveredContext: Pick<AgentContext, 'ciFixPrompt' | 'promptDeliveryStartedAt'> | null,
-  runId: string,
-  attempt: number,
-  headSha: string,
-): string {
-  if (recoveredContext?.ciFixPrompt) return recoveredContext.ciFixPrompt;
-  return recoveredContext?.promptDeliveryStartedAt
-    ? prompt
-    : ciFixAttemptPrompt(prompt, runId, attempt, headSha);
 }
 
 export async function sendCiFixNudge(input: {
@@ -378,10 +269,6 @@ export async function sendCiFixNudge(input: {
   };
 }
 
-export function ciFixHasUnconfirmedPromptSend(sent: boolean, sendAttempted: boolean): boolean {
-  return !sent && sendAttempted;
-}
-
 export async function isInlineFixDedupedNow(
   runId: string,
   slotId: string | null,
@@ -414,10 +301,11 @@ async function isWorkerSessionAlive(
   slotId: string,
   runnerId?: string | null,
   runId?: string,
+  options?: { treatUnknownAsAlive?: boolean },
 ): Promise<boolean> {
   if (runId && getRun(runId)?.transport === 'native') {
     const { isNativeCiFixWorkerAlive } = await import('./native-fix.js');
-    return isNativeCiFixWorkerAlive(runId);
+    return isNativeCiFixWorkerAlive(runId, options);
   }
   try {
     const vars = await loadSlotVars(slotId);
@@ -816,6 +704,34 @@ type NativeInlineCiFixOutcome =
     }
   | { status: 'retry'; result: InlineCIFix };
 
+async function hasCiFixTerminalEvidence(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  slotId: string,
+  signalPath: string,
+  beforeSha: string,
+): Promise<boolean> {
+  const currentSha = await getSlotHeadSha(slotId);
+  if (currentSha && currentSha !== beforeSha) return true;
+  try {
+    const raw = (await execOnSlot(vars, `cat '${signalPath}' 2>/dev/null || true`)).stdout.trim();
+    if (!raw) return false;
+    const parsed = normalizeWorkerSignal(JSON.parse(raw) as WorkerSignal);
+    return (
+      parsed.ok &&
+      (parsed.signal.status === 'complete' ||
+        parsed.signal.status === 'done' ||
+        parsed.signal.status === 'failed' ||
+        parsed.signal.status === 'blocked')
+    );
+  } catch (err) {
+    // Malformed or unreadable signal file is not terminal evidence.
+    console.warn(
+      `[ci-monitor] terminal evidence probe failed for ${slotId}: ${(err as Error).message}`,
+    );
+    return false;
+  }
+}
+
 async function deliverNativeInlineCiFix(input: {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   runId: string;
@@ -841,6 +757,8 @@ async function deliverNativeInlineCiFix(input: {
     beforeSha: input.beforeSha,
     recoveredContext: input.recoveredContext,
     signal: input.signal,
+    hasTerminalEvidence: () =>
+      hasCiFixTerminalEvidence(input.vars, input.slotId, input.signalPath, input.beforeSha),
     retryWindowMs: input.feedbackTiming?.retryWindowMs,
     retryIntervalMs: input.feedbackTiming?.retryMs,
   });
@@ -1527,7 +1445,9 @@ async function attemptInlineCIFix(
         };
       }
 
-      const alive = await isWorkerSessionAlive(slotId, runner, runId);
+      const alive = await isWorkerSessionAlive(slotId, runner, runId, {
+        treatUnknownAsAlive: true,
+      });
       if (!alive) {
         console.log(
           `[ci-monitor] run ${runId.slice(0, 8)} — worker session died during inline fix without success signal`,
@@ -1680,7 +1600,20 @@ export async function tryInlineCIFix(
   if (comments.length > 0 && failedChecks.length === 0 && !allCommentsAreFromBots(comments))
     return null;
 
-  let alive = await isWorkerSessionAlive(slotId, runner, runId);
+  let alive: boolean;
+  if (run.transport === 'native') {
+    const { readNativeCiFixWorkerLiveness } = await import('./native-fix.js');
+    const liveness = await readNativeCiFixWorkerLiveness(runId);
+    if (liveness === 'unknown') {
+      console.warn(
+        `[ci-monitor] run ${runId.slice(0, 8)} — native worker liveness unknown, skipping inline fix`,
+      );
+      return null;
+    }
+    alive = liveness === 'working';
+  } else {
+    alive = await isWorkerSessionAlive(slotId, runner, runId);
+  }
   if (!alive) {
     if (run.mode === 'autonomous' || run.mode === 'validation') {
       console.log(

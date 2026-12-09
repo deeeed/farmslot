@@ -188,7 +188,9 @@ mock.module('../runners/native/worker-control.js', {
       contextId?: string;
       commandId?: string;
       text: string;
+      assertCurrent?: () => void;
     }) => {
+      input.assertCurrent?.();
       sendCalls.push({
         runId: input.runId,
         slotId: input.slotId,
@@ -205,6 +207,18 @@ mock.module('../runners/native/worker-control.js', {
             state: 'accepted',
             submitted: true,
             accepted: true,
+          },
+        ];
+      } else if (sendOutcome === 'queued' && input.commandId) {
+        sessionCommands = [
+          ...sessionCommands,
+          {
+            generation: sessionGeneration,
+            commandId: input.commandId,
+            state: 'pending',
+            submitted: false,
+            accepted: false,
+            queued: true,
           },
         ];
       }
@@ -694,4 +708,175 @@ test('tryInlineCIFix treats unconfirmed native send as blocked if worker stops w
   assert.equal(sendCalls.length, 1);
   assert.equal(result?.blocked, true);
   assert.match(result?.blockedReason ?? '', /not acknowledged/i);
+});
+
+test('tryInlineCIFix aborts before sending when watch signal cancels during snapshot read', async () => {
+  resetFixture();
+  const run = createNativeRun();
+  const controller = new AbortController();
+  let reads = 0;
+  onSnapshotRead = () => {
+    reads += 1;
+    // Call 1 is entry liveness check; call 2 is inside deliverNativeCiFixOnce right before send.
+    if (reads === 2) controller.abort();
+  };
+
+  const result = await tryInlineCIFix(
+    run.id,
+    slotVars.slotId,
+    [],
+    ['lint'],
+    42,
+    'org/repo',
+    controller.signal,
+  );
+
+  assert.equal(tmuxTargetCalls, 0);
+  assert.equal(sendCalls.length, 0, 'aborted CI watch must never send a native CI fix prompt');
+  assert.equal(result?.retryScheduled, true);
+});
+
+test('tryInlineCIFix keeps observing an in-flight native fix through transient liveness errors', async () => {
+  resetFixture();
+  const run = createNativeRun();
+  let sent = false;
+  let postSendReads = 0;
+  onSend = () => {
+    sent = true;
+  };
+  onSnapshotRead = () => {
+    if (!sent) return;
+    postSendReads += 1;
+    if (postSendReads <= 2) {
+      throw new Error('transient native RPC disconnect');
+    }
+    headSha = nextHeadSha;
+    signalRaw = JSON.stringify({ status: 'complete', summary: 'Fixed after transient disconnect' });
+  };
+
+  const result = await tryInlineCIFix(
+    run.id,
+    slotVars.slotId,
+    [],
+    ['lint'],
+    42,
+    'org/repo',
+    new AbortController().signal,
+  );
+
+  assert.equal(tmuxTargetCalls, 0);
+  assert.equal(sendCalls.length, 1);
+  assert.equal(result?.success, true);
+  assert.equal(result?.commitSha, nextHeadSha);
+});
+
+test('tryInlineCIFix continues an interrupted prior-generation native fix when no terminal evidence exists', async () => {
+  resetFixture();
+  const priorCommandId = 'cmd-gen1-interrupted';
+  sessionGeneration = 'gen-1';
+  sessionState = 'closed';
+  sessionProcessStopped = true;
+  sessionCommands = [
+    {
+      generation: 'gen-1',
+      commandId: priorCommandId,
+      state: 'accepted',
+      submitted: true,
+      accepted: true,
+    },
+  ];
+  const run = createNativeRun();
+  const interruptedCiFix: AgentContext = {
+    id: 'ci-fix',
+    label: 'CI fix',
+    role: 'ci-fix',
+    status: 'working',
+    slotId: slotVars.slotId,
+    runId: run.id,
+    runner: 'codex',
+    model: 'gpt-5-codex',
+    taskFile: '.agent/tasks/example-task/CI-FIX.md',
+    signalFile: '.agent/tasks/example-task/CI-FIX-SIGNAL.json',
+    deliveryBaselineRef: headSha,
+    promptDeliveryStartedAt: '2026-12-09T00:01:00.000Z',
+    ciFixPrompt: 'CI fix attempt 1 prompt',
+    target: null,
+    nativeSessionOwner: { contextId: 'dev', sessionId: 'ns-1', leaseId: 'lease-1' },
+    nativeCommandId: priorCommandId,
+    nativeCommandText: 'CI fix attempt 1 prompt',
+  };
+  runs.set(run.id, { ...run, agentContexts: [...(run.agentContexts ?? []), interruptedCiFix] });
+
+  onSend = (input) => {
+    assert.notEqual(input.commandId, priorCommandId);
+    assert.match(input.text, /Continue this fix pass/);
+    headSha = nextHeadSha;
+    signalRaw = JSON.stringify({ status: 'complete', summary: 'Completed on resumed generation' });
+  };
+
+  const result = await tryInlineCIFix(
+    run.id,
+    slotVars.slotId,
+    [],
+    ['lint'],
+    42,
+    'org/repo',
+    new AbortController().signal,
+  );
+
+  assert.equal(tmuxTargetCalls, 0);
+  assert.deepEqual(resumeCalls, [{ runId: run.id, purpose: 'ci-fix' }]);
+  assert.equal(
+    sendCalls.length,
+    1,
+    'interrupted fix without signal must continue on new generation',
+  );
+  assert.equal(result?.success, true);
+  assert.equal(result?.commitSha, nextHeadSha);
+});
+
+test('readNativeCiFixTurnState treats queued prompts on current generation as active until settled', async () => {
+  resetFixture();
+  const commandId = 'cmd-queued-1';
+  const run = createNativeRun();
+  const ciFix: AgentContext = {
+    id: 'ci-fix',
+    label: 'CI fix',
+    role: 'ci-fix',
+    status: 'working',
+    slotId: slotVars.slotId,
+    runId: run.id,
+    target: null,
+    nativeSessionOwner: { contextId: 'dev', sessionId: 'ns-1', leaseId: 'lease-1' },
+    nativeCommandId: commandId,
+    nativeCommandText: 'Fix CI',
+  };
+  runs.set(run.id, { ...run, agentContexts: [...(run.agentContexts ?? []), ciFix] });
+
+  sessionCommands = [
+    {
+      generation: 'gen-1',
+      commandId,
+      state: 'pending',
+      submitted: false,
+      accepted: false,
+      queued: true,
+    },
+  ];
+  const queued = await readNativeCiFixTurnState(run.id, 'ci-fix', commandId);
+  assert.equal(queued?.value, 'active');
+
+  sessionCommands = [
+    {
+      generation: 'gen-1',
+      commandId,
+      state: 'pending',
+      submitted: false,
+      accepted: false,
+      queued: true,
+      outcome: 'cancelled',
+    },
+  ];
+  const cancelled = await readNativeCiFixTurnState(run.id, 'ci-fix', commandId);
+  assert.equal(cancelled?.value, 'idle');
 });

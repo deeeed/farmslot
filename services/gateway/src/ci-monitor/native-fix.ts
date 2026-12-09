@@ -4,14 +4,11 @@ import { type AgentContext, isTerminalRunStatus } from '@farmslot/protocol';
 
 import { selectAgentContext, upsertAgentContext } from '../agents/contexts.js';
 import { resolveNativeContext } from '../agents/native-context.js';
-import { prepareRetainedRunCapabilities } from '../run-engine/declared-capabilities.js';
 import { RUNNER_LAUNCH_READY_TIMEOUT_MS } from '../runners/launch-command.js';
 import {
-  nativeWorkerLiveStatus,
   readNativeWorkerSnapshot,
   sendNativeWorkerInstruction,
 } from '../runners/native/worker-control.js';
-import { resumeNativeWorker } from '../runners/native/worker-recovery.js';
 import type {
   ObservabilityReading,
   RunnerActivity,
@@ -20,10 +17,31 @@ import type {
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 import { watchContext } from '../tasks/watcher.js';
 
+import {
+  assertNativeCiFixRunCurrent,
+  readNativeCiFixTurnState,
+  relaunchNativeCiFixWorker,
+} from './native-fix-session.js';
+export {
+  isNativeCiFixWorkerAlive,
+  type NativeCiFixWorkerLiveness,
+  readNativeCiFixTurnState,
+  readNativeCiFixWorkerLiveness,
+  relaunchNativeCiFixWorker,
+} from './native-fix-session.js';
+
 const DEFAULT_NATIVE_CI_FIX_RETRY_POLL_MS = 500;
+const CONTINUATION_SUFFIX =
+  'Continue this fix pass. Preserve completed work and do not repeat completed steps.';
 
 export type NativeCiFixDeliveryAttempt =
   | { status: 'delivered'; turnToken: string; sendAttempted: true }
+  | {
+      status: 'interrupted-prior-generation';
+      turnToken: string;
+      sendAttempted: true;
+      reason: string;
+    }
   | { status: 'attempted'; sendAttempted: true; reason: string }
   | { status: 'deferred'; sendAttempted: false; reason: string }
   | { status: 'relaunch-required'; sendAttempted: false; reason: string };
@@ -36,20 +54,14 @@ export interface NativeCiFixDispatchResult {
   context: AgentContext;
 }
 
-function assertNativeCiFixRunCurrent(
-  runId: string,
-  slotId: string,
-  generation: number | undefined,
-): void {
-  const current = getRun(runId);
-  if (
-    !current ||
-    isTerminalRunStatus(current.status) ||
-    current.slotId !== slotId ||
-    current.engineState?.generation !== generation
-  ) {
-    throw new Error('Native CI fix worker generation changed');
-  }
+export interface NativeCiFixDeliveredSession {
+  sent: boolean;
+  sendAttempted: boolean;
+  acceptedTurnToken?: string;
+  deferredReason: string | null;
+  contextId: string;
+  readTurnState: () => Promise<ObservabilityReading<RunnerSessionDeliveryState> | null>;
+  readActivity: () => Promise<ObservabilityReading<RunnerActivity> | null>;
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
@@ -67,49 +79,15 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-export async function isNativeCiFixWorkerAlive(runId: string): Promise<boolean> {
-  try {
-    const status = nativeWorkerLiveStatus(await readNativeWorkerSnapshot(runId, 'primary'));
-    return status === 'working';
-  } catch (err) {
-    console.warn(
-      `[ci-monitor] run ${runId.slice(0, 8)} — native worker liveness check failed: ${(err as Error).message}`,
-    );
-    return false;
-  }
-}
-
-export async function relaunchNativeCiFixWorker(
-  runId: string,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  const run = getRun(runId);
-  if (!run || run.transport !== 'native' || !run.slotId) return false;
-  const slotId = run.slotId;
-  const generation = run.engineState?.generation;
-  try {
-    await prepareRetainedRunCapabilities(runId);
-    await resumeNativeWorker(runId, {
-      purpose: 'ci-fix',
-      signal,
-      assertCurrent: () => assertNativeCiFixRunCurrent(runId, slotId, generation),
-    });
-    return await isNativeCiFixWorkerAlive(runId);
-  } catch (err) {
-    console.warn(
-      `[ci-monitor] run ${runId.slice(0, 8)} — native worker relaunch failed: ${(err as Error).message}`,
-    );
-    return false;
-  }
-}
-
 export async function prepareNativeCiFix(input: {
   runId: string;
   taskFile: string;
   signalFile: string;
   prompt: string;
   deliveryBaselineRef: string;
+  signal?: AbortSignal;
 }): Promise<AgentContext> {
+  if (input.signal?.aborted) throw new Error('Native CI fix aborted');
   const run = getRun(input.runId);
   const primary = run && selectAgentContext(run, { role: 'primary' });
   const binding = primary?.nativeSession;
@@ -152,7 +130,7 @@ export async function prepareNativeCiFix(input: {
     },
     {
       guard: async () => {
-        assertNativeCiFixRunCurrent(run.id, slotId, generation);
+        assertNativeCiFixRunCurrent(run.id, slotId, generation, input.signal);
         return true;
       },
       mirrorIf: (slot) => slot.current_run_id === run.id,
@@ -166,38 +144,70 @@ export async function prepareNativeCiFix(input: {
   return context;
 }
 
-export async function deliverNativeCiFixOnce(
+async function rotateContinuationCommand(
   runId: string,
   contextId: string,
-): Promise<NativeCiFixDeliveryAttempt> {
-  const run = getRun(runId);
-  const context = run && selectAgentContext(run, { contextId });
-  const resolved = run && resolveNativeContext(run, context);
-  if (
-    !run ||
-    !context ||
-    !context.slotId ||
-    context.role !== 'ci-fix' ||
-    !resolved ||
-    !context.nativeCommandId ||
-    !context.nativeCommandText
-  ) {
-    throw new Error('Native CI fix instruction or worker lease is unavailable');
-  }
-  const slotId = context.slotId;
-  const generation = run.engineState?.generation;
-  const commandId = context.nativeCommandId;
-  const assertCurrent = () => assertNativeCiFixRunCurrent(runId, slotId, generation);
-  const snapshot = await readNativeWorkerSnapshot(runId, undefined, contextId);
+  slotId: string,
+  generation: number | undefined,
+  signal?: AbortSignal,
+): Promise<AgentContext | null> {
+  const newCommandId = randomUUID();
+  const updated = await upsertAgentContext(
+    runId,
+    'ci-fix',
+    { id: contextId },
+    {
+      mirrorIf: (slot) => slot.current_run_id === runId,
+      resolvePatch: (current) => {
+        assertNativeCiFixRunCurrent(runId, slotId, generation, signal);
+        if (!current?.nativeCommandText) {
+          throw new Error('Native CI fix instruction unavailable for continuation');
+        }
+        const text = current.nativeCommandText.includes(CONTINUATION_SUFFIX)
+          ? current.nativeCommandText
+          : `${current.nativeCommandText}\n${CONTINUATION_SUFFIX}`;
+        return {
+          status: 'launching',
+          nativeCommandId: newCommandId,
+          nativeCommandText: text,
+          promptDeliveryStartedAt: undefined,
+        };
+      },
+    },
+  );
+  const runAfter = getRun(runId);
+  if (runAfter) await persistRunNow(runAfter, 'native ci-fix continuation command');
+  return updated;
+}
+
+function classifyExistingSnapshot(
+  snapshot: Awaited<ReturnType<typeof readNativeWorkerSnapshot>>,
+  commandId: string,
+): NativeCiFixDeliveryAttempt | null {
   const receipt = snapshot.commands.find((item) => item.commandId === commandId);
   if (receipt?.accepted) {
-    return { status: 'delivered', turnToken: commandId, sendAttempted: true };
+    if (receipt.generation === snapshot.session.generation) {
+      return { status: 'delivered', turnToken: commandId, sendAttempted: true };
+    }
+    return {
+      status: 'interrupted-prior-generation',
+      turnToken: commandId,
+      sendAttempted: true,
+      reason: 'native CI fix command belonged to an earlier stopped generation',
+    };
   }
   if (snapshot.session.processStopped) {
     return {
       status: 'relaunch-required',
       sendAttempted: false,
       reason: 'native worker process stopped before CI fix delivery',
+    };
+  }
+  if (receipt?.queued && !receipt.outcome && receipt.generation === snapshot.session.generation) {
+    return {
+      status: 'attempted',
+      sendAttempted: true,
+      reason: 'native CI fix command is queued; waiting for acceptance',
     };
   }
   if (receipt?.state === 'failed') {
@@ -217,6 +227,37 @@ export async function deliverNativeCiFixOnce(
           : `native worker is ${snapshot.session.state}`,
     };
   }
+  return null;
+}
+
+export async function deliverNativeCiFixOnce(
+  runId: string,
+  contextId: string,
+  signal?: AbortSignal,
+): Promise<NativeCiFixDeliveryAttempt> {
+  const run = getRun(runId);
+  const context = run && selectAgentContext(run, { contextId });
+  const resolved = run && resolveNativeContext(run, context);
+  if (
+    !run ||
+    !context ||
+    !context.slotId ||
+    context.role !== 'ci-fix' ||
+    !resolved ||
+    !context.nativeCommandId ||
+    !context.nativeCommandText
+  ) {
+    throw new Error('Native CI fix instruction or worker lease is unavailable');
+  }
+  const slotId = context.slotId;
+  const generation = run.engineState?.generation;
+  const commandId = context.nativeCommandId;
+  const assertCurrent = () => assertNativeCiFixRunCurrent(runId, slotId, generation, signal);
+  assertCurrent();
+  const snapshot = await readNativeWorkerSnapshot(runId, undefined, contextId);
+  assertCurrent();
+  const classified = classifyExistingSnapshot(snapshot, commandId);
+  if (classified) return classified;
   await upsertAgentContext(
     runId,
     'ci-fix',
@@ -245,14 +286,17 @@ export async function deliverNativeCiFixOnce(
     text: context.nativeCommandText,
     assertCurrent,
   });
-  if (result === 'confirmed' || result === 'queued') {
+  if (result === 'confirmed') {
     return { status: 'delivered', turnToken: commandId, sendAttempted: true };
   }
-  if (result === 'attempted') {
+  if (result === 'queued' || result === 'attempted') {
     return {
       status: 'attempted',
       sendAttempted: true,
-      reason: 'native CI fix command sent; waiting for acceptance',
+      reason:
+        result === 'queued'
+          ? 'native CI fix command queued; waiting for acceptance'
+          : 'native CI fix command sent; waiting for acceptance',
     };
   }
   return {
@@ -292,6 +336,7 @@ export async function dispatchNativeCiFix(input: {
   beforeSha: string;
   recoveredContext: AgentContext | null;
   signal: AbortSignal;
+  hasTerminalEvidence?: () => Promise<boolean>;
   retryWindowMs?: number;
   retryIntervalMs?: number;
 }): Promise<NativeCiFixDispatchResult> {
@@ -303,12 +348,14 @@ export async function dispatchNativeCiFix(input: {
       signalFile: input.signalFile,
       prompt: input.prompt,
       deliveryBaselineRef: input.beforeSha,
+      signal: input.signal,
     }));
   const retryWindowMs = input.retryWindowMs ?? RUNNER_LAUNCH_READY_TIMEOUT_MS;
   const retryIntervalMs = input.retryIntervalMs ?? DEFAULT_NATIVE_CI_FIX_RETRY_POLL_MS;
   const deadline = Date.now() + retryWindowMs;
   let sendAttempted = Boolean(context.promptDeliveryStartedAt);
   let relaunched = false;
+  let continuedInterrupted = false;
   let lastReason: string | null = null;
 
   do {
@@ -317,7 +364,7 @@ export async function dispatchNativeCiFix(input: {
     if (!latestRun || isTerminalRunStatus(latestRun.status)) break;
     let attempt: NativeCiFixDeliveryAttempt;
     try {
-      attempt = await deliverNativeCiFixOnce(input.runId, context.id);
+      attempt = await deliverNativeCiFixOnce(input.runId, context.id, input.signal);
     } catch (err) {
       const runAfterErr = getRun(input.runId);
       const currentContext = runAfterErr
@@ -347,6 +394,35 @@ export async function dispatchNativeCiFix(input: {
     }
     lastReason = attempt.reason;
     if (attempt.sendAttempted) sendAttempted = true;
+    if (attempt.status === 'interrupted-prior-generation') {
+      if (await input.hasTerminalEvidence?.()) {
+        const active = await activateNativeCiFixContext(
+          input.runId,
+          input.slotId,
+          context.id,
+          context,
+        );
+        return {
+          sent: true,
+          sendAttempted: true,
+          turnToken: attempt.turnToken,
+          deferredReason: null,
+          context: active,
+        };
+      }
+      if (!continuedInterrupted) {
+        continuedInterrupted = true;
+        await rotateContinuationCommand(
+          input.runId,
+          context.id,
+          input.slotId,
+          latestRun.engineState?.generation,
+          input.signal,
+        );
+        continue;
+      }
+      break;
+    }
     if (attempt.status === 'relaunch-required') {
       const canRelaunch =
         !relaunched && (latestRun.mode === 'autonomous' || latestRun.mode === 'validation');
@@ -369,22 +445,7 @@ export async function dispatchNativeCiFix(input: {
   const finalContext = sendAttempted
     ? await activateNativeCiFixContext(input.runId, input.slotId, context.id, latestContext)
     : latestContext;
-  return {
-    sent: false,
-    sendAttempted,
-    deferredReason: lastReason,
-    context: finalContext,
-  };
-}
-
-export interface NativeCiFixDeliveredSession {
-  sent: boolean;
-  sendAttempted: boolean;
-  acceptedTurnToken?: string;
-  deferredReason: string | null;
-  contextId: string;
-  readTurnState: () => Promise<ObservabilityReading<RunnerSessionDeliveryState> | null>;
-  readActivity: () => Promise<ObservabilityReading<RunnerActivity> | null>;
+  return { sent: false, sendAttempted, deferredReason: lastReason, context: finalContext };
 }
 
 export async function deliverNativeCiFixForAttempt(input: {
@@ -396,6 +457,7 @@ export async function deliverNativeCiFixForAttempt(input: {
   beforeSha: string;
   recoveredContext: AgentContext | null;
   signal: AbortSignal;
+  hasTerminalEvidence?: () => Promise<boolean>;
   retryWindowMs?: number;
   retryIntervalMs?: number;
 }): Promise<NativeCiFixDeliveredSession> {
@@ -412,41 +474,15 @@ export async function deliverNativeCiFixForAttempt(input: {
     deferredReason: delivery.deferredReason,
     contextId,
     readTurnState: () => readNativeCiFixTurnState(input.runId, contextId, turnToken),
-    readActivity: async () => null,
+    readActivity: async () => {
+      const state = await readNativeCiFixTurnState(input.runId, contextId, turnToken);
+      if (state?.value !== 'active') return null;
+      return {
+        value: 'tool-running',
+        source: 'hook',
+        confidence: 'high',
+        observedAt: state.observedAt,
+      };
+    },
   };
-}
-
-export async function readNativeCiFixTurnState(
-  runId: string,
-  contextId: string,
-  expectedCommand?: string,
-): Promise<ObservabilityReading<RunnerSessionDeliveryState> | null> {
-  try {
-    const run = getRun(runId);
-    const context = run && selectAgentContext(run, { contextId });
-    if (!context || context.role !== 'ci-fix') return null;
-    const commandId = expectedCommand ?? context.nativeCommandId;
-    if (!commandId) return null;
-    const snapshot = await readNativeWorkerSnapshot(runId, undefined, contextId);
-    const receipt = snapshot.commands.find((item) => item.commandId === commandId);
-    const active = Boolean(
-      receipt?.accepted &&
-      receipt.generation === snapshot.session.generation &&
-      !receipt.outcome &&
-      !snapshot.session.processStopped,
-    );
-    return {
-      value: active ? 'active' : 'idle',
-      source: 'hook',
-      confidence: 'high',
-      observedAt: Date.now(),
-      sessionId: snapshot.session.nativeSessionId,
-      turnToken: commandId,
-    };
-  } catch (err) {
-    console.warn(
-      `[ci-monitor] run ${runId.slice(0, 8)} — failed to read native CI fix turn state: ${(err as Error).message}`,
-    );
-    return null;
-  }
 }

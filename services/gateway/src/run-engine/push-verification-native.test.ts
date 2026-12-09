@@ -9,6 +9,7 @@ import { makeVars } from '../runners/test-fixtures.js';
 const vars = makeVars({ slotId: 'native-slot-1', remoteRepo: '/repo' });
 const runs = new Map<string, Run>();
 let pushed = false;
+let nativeSendOutcomes: Array<'confirmed' | 'not-attempted'> = ['confirmed'];
 let tmuxTargetCalls = 0;
 let tmuxSendCalls = 0;
 const nativeSendCalls: Array<{
@@ -65,8 +66,9 @@ mock.module('../runners/native/worker-control.js', {
       text: string;
     }) => {
       nativeSendCalls.push(input);
-      pushed = true;
-      return 'confirmed' as const;
+      const outcome = nativeSendOutcomes.shift() ?? 'confirmed';
+      if (outcome === 'confirmed') pushed = true;
+      return outcome;
     },
   },
 });
@@ -74,29 +76,20 @@ mock.module('../runners/native/worker-control.js', {
 mock.module('../core/exec.js', {
   namedExports: {
     EXEC_TIMEOUT_EXIT_CODE: 124,
-    execOnSlot: async (_vars: unknown, command: string) => {
-      if (command.includes('rev-parse --abbrev-ref HEAD')) {
-        return { exitCode: 0, stdout: 'feat/example\n', stderr: '' };
-      }
-      if (command.includes('status --porcelain')) {
-        return { exitCode: 0, stdout: pushed ? '' : ' M src/app.ts\n', stderr: '' };
-      }
-      if (command.includes('ls-remote')) {
-        return {
-          exitCode: 0,
-          stdout: pushed ? 'abc123\trefs/heads/feat/example\n' : '',
-          stderr: '',
-        };
-      }
-      return { exitCode: 0, stdout: '0\n', stderr: '' };
-    },
+    execOnSlot: async () => ({
+      exitCode: 0,
+      stdout: pushed ? '\0\0' : 'src/app.ts\0\0',
+      stderr: '',
+    }),
   },
 });
 
 const { deliverPublishNudge } = await import('./push-verification-nudge.js');
+const { verifyWorkerPushedBranch } = await import('./push-verification.js');
 
 test('deliverPublishNudge routes native-transport workers through sendNativeWorkerInstruction', async () => {
   pushed = false;
+  nativeSendOutcomes = ['confirmed'];
   tmuxTargetCalls = 0;
   tmuxSendCalls = 0;
   nativeSendCalls.length = 0;
@@ -126,4 +119,33 @@ test('deliverPublishNudge routes native-transport workers through sendNativeWork
   assert.equal(nativeSendCalls[0]?.role, 'primary');
   assert.equal(nativeSendCalls[0]?.key, 'push-verification:commit:feat/example');
   assert.match(nativeSendCalls[0]?.text ?? '', /uncommitted tracked changes/);
+});
+
+test('verifyWorkerPushedBranch retries native publish nudge once worker turn finishes', async () => {
+  pushed = false;
+  nativeSendOutcomes = ['not-attempted', 'confirmed'];
+  tmuxTargetCalls = 0;
+  tmuxSendCalls = 0;
+  nativeSendCalls.length = 0;
+
+  const run: Run = {
+    ...makeRun({
+      flowType: 'dev',
+      mode: 'autonomous',
+      slotId: vars.slotId,
+      branch: 'feat/example',
+    }),
+    transport: 'native',
+    nativeOwnerPrincipalId: 'owner-1',
+  };
+  runs.set(run.id, run);
+
+  const result = await verifyWorkerPushedBranch(run.id, vars.slotId, undefined, 10);
+
+  assert.equal(result.verified, true);
+  assert.equal(result.nudged, true);
+  assert.equal(tmuxTargetCalls, 0);
+  assert.equal(tmuxSendCalls, 0);
+  assert.equal(nativeSendCalls.length, 2);
+  assert.equal(nativeSendCalls[0]?.key, nativeSendCalls[1]?.key);
 });
