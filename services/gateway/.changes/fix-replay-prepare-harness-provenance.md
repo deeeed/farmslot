@@ -1,0 +1,1 @@
+- Restore a run's own pin-verified retained task directory onto its original slot during replayed `prepare` or `dispatch` when a prior slot release cleaned `<slot>/<task-dir>/<rel>`, so runs that fail at `dispatch` can be replayed cleanly while tampered receipts, relocated checkouts, and foreign task directories continue to fail closed.
