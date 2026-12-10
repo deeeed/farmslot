@@ -5,19 +5,17 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
-  type ExecResult,
   NODE_LINK_LIMITS,
   type NodeLinkCommand,
   NodeLinkFailure,
   type NodeLinkGrant,
   type NodeLinkPrincipal,
-  type NodeLinkProcessSummary,
   type NodeLinkProcessUpdate,
   type NodeLinkTerminalSize,
   type TerminalInputSequence,
 } from '@farmslot/protocol';
 
-import { exec, resolveLoginPath } from '../commands/exec.js';
+import { resolveLoginPath } from '../commands/exec.js';
 import {
   fsDelete,
   fsExists,
@@ -34,22 +32,14 @@ import { executeTaskRuntime } from '../commands/task-runtime.js';
 
 import { NodeLinkCommands } from './commands.js';
 import { parseNodeLinkGrant, parseNodeLinkOperation } from './operations.js';
+import {
+  INLINE_PROCESS_RESULT_MAX_BYTES,
+  processSummary,
+  runNodeLinkProcess,
+} from './process-result.js';
 import { type NodeLinkTerminal, openNodeLinkTerminal } from './terminal.js';
 
 const equal = isDeepStrictEqual;
-
-function processSummary(result: ExecResult): NodeLinkProcessSummary {
-  const digest = (text: string) => ({
-    bytes: Buffer.byteLength(text),
-    sha256: createHash('sha256').update(text).digest('hex'),
-  });
-  return {
-    kind: 'streamed-process-result',
-    exitCode: result.exitCode,
-    stdout: digest(result.stdout),
-    stderr: digest(result.stderr),
-  };
-}
 
 /** Grants are socket-local and replaceable; durable command outcomes are not. */
 export class NodeLinkExecutor {
@@ -301,7 +291,8 @@ export class NodeLinkExecutor {
     signal.throwIfAborted();
     if (typed.operation === 'task.runtime') {
       const result = await executeTaskRuntime(typed.input, signal);
-      if (Buffer.byteLength(JSON.stringify(result)) <= 128 * 1024) return result;
+      if (Buffer.byteLength(JSON.stringify(result)) <= INLINE_PROCESS_RESULT_MAX_BYTES)
+        return result;
       for (const stream of ['stdout', 'stderr'] as const) {
         for (let offset = 0; offset < result[stream].length; offset += 16 * 1024)
           await this.output?.(
@@ -333,22 +324,7 @@ export class NodeLinkExecutor {
             this.terminals.delete(command.commandId);
         }
       }
-      const result = await exec(
-        {
-          argv: typed.input.argv,
-          cwd: typed.input.cwd,
-          requestScoped: true,
-          timeout: Math.min(typed.input.timeoutMs, Math.max(1, typed.expiresAt - Date.now())),
-          maxBuffer: typed.input.maxOutputBytes,
-          closeoutTimeoutMs: typed.input.closeoutTimeoutMs,
-          ...(typed.input.environment ? { environment: typed.input.environment } : {}),
-        },
-        (stream, text, deliverySignal) =>
-          this.output?.(command, { kind: 'output', stream, text }, deliverySignal),
-        signal,
-      );
-      if (Buffer.byteLength(JSON.stringify(result)) <= 128 * 1024) return result;
-      return processSummary(result);
+      return runNodeLinkProcess(command, typed.input, typed.expiresAt, signal, this.output);
     }
     if (typed.operation === 'system.which') {
       const directories = (await resolveLoginPath()).split(path.delimiter).filter(Boolean);

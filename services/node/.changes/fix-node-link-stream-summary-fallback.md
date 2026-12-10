@@ -1,0 +1,1 @@
+- fix(node): return a bounded inline `ExecResult` (preserving `exitCode` and the diagnostic `stderr` tail) instead of a mismatched `streamed-process-result` digest when a `node-link` process exceeds `maxBuffer`, times out, or stops streaming early, preventing spurious `Output window is incomplete` failures.

@@ -49,7 +49,11 @@ export function buildNativeReviewScopePrefix(params: {
     const scope = snapshot.interdiff
       ? interdiffReviewScope(
           snapshot.interdiff,
-          `${taskDir}/${params.rangeDiffPath ?? snapshot.diffPath}`,
+          params.rangeDiffPath
+            ? `${taskDir}/${params.rangeDiffPath}`
+            : snapshot.diffPath
+              ? `${taskDir}/${snapshot.diffPath}`
+              : `git diff ${snapshot.baseSha}..${snapshot.headSha}`,
           params.priorIssues,
           'cold',
           policyRound,
@@ -68,12 +72,14 @@ export function buildNativeReviewScopePrefix(params: {
     return `Judge the frozen proof output below against every ordered AC. The implementation is supplied input, not the worker's contribution. Read its exact QA base..head context and the recorded evidence files under ${taskDir}. Judge recipe quality, evidence fit, failures, missing coverage and each AC. Read recorded CI/receipts only. Never run tests, builds, recipes, installs or probes, and never request a product fix or worker retry.\n\nFrozen proof package:\n${params.evalProofOutput}\n\n`;
   }
   if (params.isEvalExperiment) {
-    return `Review the frozen first-output patch in ${taskDir}/${snapshot.diffPath}, including its uncommitted and untracked source.\n\n`;
+    return snapshot.diffPath
+      ? `Review the frozen first-output patch in ${taskDir}/${snapshot.diffPath}, including its uncommitted and untracked source.\n\n`
+      : `Review the frozen first-output range ${snapshot.baseSha}..${snapshot.headSha} in git, including its uncommitted and untracked source.\n\n`;
   }
   return coldReviewScope({
     baseSha: snapshot.baseSha,
     headSha: snapshot.headSha,
-    diffPath: `${taskDir}/${snapshot.diffPath}`,
+    diffPath: snapshot.diffPath ? `${taskDir}/${snapshot.diffPath}` : null,
     round: policyRound,
   });
 }

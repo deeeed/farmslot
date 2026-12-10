@@ -485,3 +485,111 @@ test('pre-admission STALE_AUTHORITY and POLICY_REFUSED set admitted:false only w
     },
   );
 });
+
+test('process.run exceeding maxBuffer or timeout after >128 KiB returns bounded inline ExecResult instead of mismatched stream summary', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-overflow-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  let cmd!: NodeLinkCommand;
+  let ackChain: Promise<unknown> = Promise.resolve();
+  const agent = new NodeLinkAgent(
+    path.join(root, 'receipts'),
+    'fixture',
+    principal,
+    () => true,
+    (event) => {
+      const payload = event.payload as
+        | {
+            kind: 'frame';
+            frame: { streamId: string; incarnation: string; offset: number };
+          }
+        | { kind: 'reset' };
+      if (payload.kind !== 'frame') return true;
+      const cursor = {
+        streamId: payload.frame.streamId,
+        incarnation: payload.frame.incarnation,
+        offset: payload.frame.offset,
+      };
+      ackChain = ackChain.then(() =>
+        agent.handle('node.link.ack', { command: cmd, cursor }).catch(() => undefined),
+      );
+      return true;
+    },
+  );
+  t.after(() => agent.retire());
+
+  // 1. maxBuffer overflow after > 200 KiB of stdout.
+  const overflowProc = {
+    argv: [globalThis.process.execPath, '-e', "process.stdout.write('A'.repeat(400 * 1024));"],
+    cwd: root,
+    timeoutMs: 15_000,
+    maxOutputBytes: 200 * 1024,
+  };
+  const overflowPolicy: NodeLinkGrant = {
+    ...grant(root, 'overflow-inline-fallback'),
+    operations: ['process.run'],
+    process: overflowProc,
+  };
+  cmd = {
+    commandId: 'overflow-inline-fallback-cmd',
+    operation: 'process.run',
+    target: overflowPolicy.target,
+    authority: overflowPolicy.authority,
+    expiresAt: overflowPolicy.expiresAt,
+    input: overflowProc,
+  };
+  await agent.handle('node.link.authorize', overflowPolicy);
+  const overflowReceipt = (await agent.handle('node.link.command', cmd)) as {
+    state: string;
+    result: { kind?: string; exitCode: number; stdout: string; stderr: string };
+  };
+  await ackChain;
+  assert.equal(overflowReceipt.state, 'completed');
+  assert.equal(
+    overflowReceipt.result.kind,
+    undefined,
+    'maxBuffer overflow must not return a streamed-process-result with unstreamed stderr',
+  );
+  assert.equal(overflowReceipt.result.exitCode, 1);
+  assert.match(overflowReceipt.result.stderr, /maxBuffer exceeded/);
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(overflowReceipt.result)) <= 128 * 1024,
+    'inline fallback result must remain within the 128 KiB receipt budget',
+  );
+
+  // 2. Timeout after > 200 KiB of stdout.
+  const timeoutProc = {
+    argv: [
+      globalThis.process.execPath,
+      '-e',
+      "process.stdout.write('B'.repeat(200 * 1024)); setTimeout(() => {}, 10_000);",
+    ],
+    cwd: root,
+    timeoutMs: 300,
+    maxOutputBytes: 1024 * 1024,
+  };
+  const timeoutPolicy: NodeLinkGrant = {
+    ...grant(root, 'timeout-inline-fallback'),
+    operations: ['process.run'],
+    process: timeoutProc,
+  };
+  cmd = {
+    commandId: 'timeout-inline-fallback-cmd',
+    operation: 'process.run',
+    target: timeoutPolicy.target,
+    authority: timeoutPolicy.authority,
+    expiresAt: timeoutPolicy.expiresAt,
+    input: timeoutProc,
+  };
+  await agent.handle('node.link.authorize', timeoutPolicy);
+  const timeoutReceipt = (await agent.handle('node.link.command', cmd)) as {
+    state: string;
+    result: { kind?: string; exitCode: number; stdout: string; stderr: string };
+  };
+  await ackChain;
+  assert.equal(timeoutReceipt.state, 'completed');
+  assert.equal(timeoutReceipt.result.kind, undefined);
+  assert.equal(timeoutReceipt.result.exitCode, 124);
+  assert.match(timeoutReceipt.result.stderr, /command timed out/);
+  assert.ok(Buffer.byteLength(JSON.stringify(timeoutReceipt.result)) <= 128 * 1024);
+});

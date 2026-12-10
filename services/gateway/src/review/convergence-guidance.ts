@@ -98,10 +98,13 @@ ${guidance}`;
 export function coldReviewScope(params: {
   baseSha?: string | null;
   headSha?: string | null;
-  diffPath: string;
+  diffPath?: string | null;
   round?: number;
   limit?: number;
 }): string {
   const guidance = reviewConvergenceGuidance(params.round ?? 1, params.limit);
-  return `## COLD review range\n\nReview the complete PR diff ${params.baseSha}..${params.headSha} in ${params.diffPath}.\n\n${guidance}\n`;
+  const location = params.diffPath
+    ? params.diffPath
+    : `git (run \`git diff ${params.baseSha}..${params.headSha}\`; the patch exceeded the inline artifact size limit)`;
+  return `## COLD review range\n\nReview the complete PR diff ${params.baseSha}..${params.headSha} in ${location}.\n\n${guidance}\n`;
 }

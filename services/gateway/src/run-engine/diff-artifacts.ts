@@ -116,11 +116,9 @@ export function resolveReviewInputCaptureTimeoutMs(
   return raw;
 }
 const GIT_DIFF_BINARY = `${GIT_DIFF_COMMAND} --binary --full-index`;
-// Sentinel exit code returned by `cappedGitDiffCommand`'s bash script when the
-// captured diff exceeds MAX_DIFF_ARTIFACT_BYTES. 42 is chosen to avoid clashing
-// with git's documented exit codes (0=no-diff, 1=diff, 128=error) and the
-// shell's own non-zero range used by `set -e` short-circuits (1, 2, 127, 128+).
-const GIT_DIFF_TOO_LARGE_EXIT_CODE = 42;
+// Sentinel exit code when the captured diff exceeds maxBytes (avoids git's
+// 0/1/128 and shell set -e short-circuit codes 1/2/127/128+).
+export const GIT_DIFF_TOO_LARGE_EXIT_CODE = 42;
 const DIFF_ARTIFACT_EXEC_MAX_BUFFER = MAX_DIFF_ARTIFACT_BYTES + 5 * 1024 * 1024;
 const UNAVAILABLE_DIFF_RECAPTURE_COOLDOWN_MS = 60_000;
 const REVIEW_INPUT_CAPTURE_REUSE_WINDOW_MS = 60_000;
@@ -433,6 +431,7 @@ export function runSourceDiffUntrackedManifestCommand(pathspecs: readonly string
 export function cappedRunSourceDiffCommand(
   trackedDiffBase: string,
   pathspecs: readonly string[],
+  maxBytes: number = MAX_DIFF_ARTIFACT_BYTES,
 ): string {
   const pathspecClause = gitPathspecClause(pathspecs);
   const script = [
@@ -455,7 +454,7 @@ export function cappedRunSourceDiffCommand(
     '  done < "$untracked"',
     '} > "$tmp"',
     'bytes=$(stat -f%z "$tmp" 2>/dev/null || stat -c%s "$tmp")',
-    `if [ "$bytes" -gt ${MAX_DIFF_ARTIFACT_BYTES} ]; then printf 'farmslot-diff-bytes=%s\\n' "$bytes" >&2; exit ${GIT_DIFF_TOO_LARGE_EXIT_CODE}; fi`,
+    `if [ "$bytes" -gt ${maxBytes} ]; then printf 'farmslot-diff-bytes=%s\\n' "$bytes" >&2; exit ${GIT_DIFF_TOO_LARGE_EXIT_CODE}; fi`,
     'cat "$tmp"',
   ].join('\n');
   return `bash -c ${shellQuote(script)}`;

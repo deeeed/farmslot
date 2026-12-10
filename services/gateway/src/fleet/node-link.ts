@@ -679,6 +679,8 @@ interface PendingInvocation {
   authority: NodeLinkAuthority;
   result: Promise<NodeLinkReceipt>;
   cursor?: NodeLinkCursor;
+  pendingAckCursor?: NodeLinkCursor;
+  ackDraining?: boolean;
   acknowledgments: Promise<{ ok: true } | { ok: false; error: unknown }>;
   command?: NodeLinkCommand;
   streamSocket?: WebSocket;
@@ -1177,15 +1179,36 @@ function applyNodeLinkStream(socket: WebSocket, value: unknown): boolean {
   if (!node || node.ws !== socket) return false;
   const command = candidate.command;
   if (!command) return false;
+  scheduleStreamAck(candidate, node, command, cursor);
+  return true;
+}
+
+/** `node.link.ack` is cumulative on the node, so coalescing queued cursors avoids one serial RTT per 8 KiB frame. */
+function scheduleStreamAck(
+  candidate: PendingInvocation,
+  node: ConnectedNode,
+  command: NodeLinkCommand,
+  cursor: NodeLinkCursor,
+): void {
+  candidate.pendingAckCursor = cursor;
+  if (candidate.ackDraining) return;
+  candidate.ackDraining = true;
   candidate.acknowledgments = candidate.acknowledgments.then(async (previous) => {
-    if (!previous.ok) return previous;
+    if (!previous.ok) {
+      candidate.ackDraining = false;
+      return previous;
+    }
     try {
-      await sendNodeRequest(
-        node,
-        'node.link.ack',
-        { command, cursor },
-        { requireSameConnection: true },
-      );
+      while (candidate.pendingAckCursor) {
+        const ackCursor = candidate.pendingAckCursor;
+        candidate.pendingAckCursor = undefined;
+        await sendNodeRequest(
+          node,
+          'node.link.ack',
+          { command, cursor: ackCursor },
+          { requireSameConnection: true },
+        );
+      }
       return { ok: true } as const;
     } catch (error) {
       const ackError =
@@ -1200,9 +1223,10 @@ function applyNodeLinkStream(socket: WebSocket, value: unknown): boolean {
       candidate.deliveryError = ackError;
       candidate.controller.abort(ackError);
       return { ok: false, error: ackError } as const;
+    } finally {
+      candidate.ackDraining = false;
     }
   });
-  return true;
 }
 
 /** Metadata has no mutation/replay ambiguity, but keeps the same authenticated node path. */
