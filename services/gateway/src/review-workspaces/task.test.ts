@@ -98,6 +98,8 @@ test('materialization ignores an execution-only pool and preserves frozen guidan
     // A reviewer reads the reference paths in the document, not only in a JSON file,
     // and the bundle carries every file the document names.
     assert.match(task, /### Reference checkouts \(read-only\)/);
+    assert.match(task, /active evidence manifest/i);
+    assert.match(task, /superseded or retained historical runs/i);
     assert.match(task, new RegExp(`- \`mobile\`: \`/dev/mobile-ref\` at \`${'c'.repeat(40)}\``));
     assert.match(task, /- `core`: not readable from this task/);
     assert.match(task, /- `extension`: not readable from this task/);

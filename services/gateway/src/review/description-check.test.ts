@@ -13,6 +13,7 @@ import {
   descriptionCheckFindings,
   type DescriptionCheckInput,
 } from './description-check.js';
+import { REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE } from './static-review-execution.js';
 import { expandReviewTemplate } from './templates.js';
 
 const execFileAsync = promisify(execFile);
@@ -128,6 +129,7 @@ test('the section names the findings and says when the pre-check could not run',
   assert.match(withFinding, /^## Description and evidence check/);
   assert.match(withFinding, /--src-prefix=a\/.*origin\/main\.\.\.HEAD/);
   assert.match(withFinding, /cat tasks\/t1\/artifacts\/pr-description\.md/);
+  assert.ok(withFinding.includes(REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE));
   assert.match(withFinding, /- `FLAG_STATE_EVIDENCE_MISSING`: no flag off pair\./);
   for (const code of [
     'DESCRIPTION_CLAIM_NOT_IN_DIFF',

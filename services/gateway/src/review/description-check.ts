@@ -1,5 +1,7 @@
 import { GIT_DIFF_COMMAND } from '@farmslot/agent-runtime/scripts/git-diff.cjs';
 
+import { REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE } from './static-review-execution.js';
+
 // description-check.ts — the review rule that a PR says what it does
 // (F42). The gateway appends one section to every review document, so
 // every farm gets the same rule from one place, and runs a deterministic
@@ -156,6 +158,8 @@ export function buildDescriptionCheckSection(input: DescriptionCheckSectionInput
       ? [`cat ${manifest}`]
       : ['# Selected evidence is unavailable; refresh the gate package.']),
     '```',
+    '',
+    REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE,
     '',
     `Report each mismatch as an issue on \`${description}\` (description and commit findings) or ${manifest ? `\`${manifest}\`` : 'the selected evidence package'} (evidence findings), starting with its name:`,
     '',

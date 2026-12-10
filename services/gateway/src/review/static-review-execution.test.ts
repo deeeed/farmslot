@@ -5,6 +5,7 @@ import test from 'node:test';
 import '../runtime/mock-pty.test-support.js';
 
 import { reviewerScratchRule } from './review-agent.js';
+import { REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE } from './static-review-execution.js';
 
 test('static reviewer contract forbids launching validation and reads recorded CI evidence', () => {
   const contract = reviewerScratchRule('review-policy-guard');
@@ -13,6 +14,31 @@ test('static reviewer contract forbids launching validation and reads recorded C
   assert.match(contract, /unverified/i);
   assert.doesNotMatch(contract, /Put probe tests|probe must sit|reviewer_recipe_replay\(|mkdir -p/);
 });
+
+test('reviewer execution contracts scope screenshot inspection to the active evidence manifest', () => {
+  for (const depth of ['static-code', 'full-live'] as const) {
+    const contract = reviewerScratchRule('review-evidence-scope', depth);
+    assert.ok(
+      contract.includes(REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE),
+      `${depth} reviewer contract must include the active evidence-manifest scoping rule`,
+    );
+  }
+});
+
+for (const name of ['review.md', 'review-pr.md']) {
+  test(`${name} scopes screenshot inspection to the active evidence manifest`, () => {
+    const markdown = readFileSync(
+      new URL(`../../../../projects/farmslot-farm/templates/worker/${name}`, import.meta.url),
+      'utf8',
+    );
+    assert.match(markdown, /active evidence manifest/i);
+    assert.match(markdown, /superseded or retained historical runs/i);
+    assert.doesNotMatch(
+      markdown,
+      /List every PNG\/MP4|Read every screenshot|Read tool on each PNG/,
+    );
+  });
+}
 
 for (const name of ['review.md', 'review-pr.md', 'review-pr.static.md']) {
   test(`${name} grants inspection of recorded evidence without validation execution`, () => {
