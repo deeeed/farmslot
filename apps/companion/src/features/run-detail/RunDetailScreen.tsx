@@ -78,7 +78,6 @@ import {
   workspaceRouteContextParams,
 } from '../../lib/workspace-navigation';
 import { useConnectionStore } from '../../store/connection';
-import { useFleetStore } from '../../store/fleet';
 import { heldConnectionCurrent } from '../../store/held-connection';
 import { useWatchlistStore } from '../../store/watchlist';
 import { isRunInWatchlist } from '../../store/watchlist-model';
@@ -118,7 +117,7 @@ import {
   runAcceptanceEvidenceHref,
   runEvidenceQuery,
 } from './run-evidence';
-import { offeredSlotRelease } from './run-slot-release';
+import { useCancelledRunSlotRelease } from './use-cancelled-run-slot-release';
 import { useRunDetailRun } from './use-run-detail-run';
 import { useRunLiveCaptureAnnotator } from './use-run-live-capture-annotator';
 
@@ -156,7 +155,6 @@ export default function RunDetailScreen() {
   const connectionStatus = useConnectionStore((s) => s.status);
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
   const artifactAuthHeaders = useConnectionStore((s) => s.activeProfileHttpAuthHeaders);
-  const fleetSlots = useFleetStore((s) => s.fleet?.slots);
   const watchlistItems = useWatchlistStore((s) => s.items);
   const toggleRunWatch = useWatchlistStore((s) => s.toggleRunWatch);
   const profileId = useConnectionStore((s) => s.activeProfileId);
@@ -166,6 +164,7 @@ export default function RunDetailScreen() {
     : (recipeRun ?? null);
   const { runQuery, runObservation, runActionable, listObservation, fromList, run, row } =
     useRunDetailRun(resolvedRunId);
+  const cancelledSlot = useCancelledRunSlotRelease(run, resolvedRunId, runActionable);
   const outputReview = useMemo(() => pendingOutputReview(run), [run]);
   const evidencePin = useMemo(
     () => resolveRunEvidencePin(run, requestedDecisionId, requestedBundleDigest),
@@ -616,7 +615,6 @@ export default function RunDetailScreen() {
     Boolean(client) &&
     connectionStatus === 'connected' &&
     runObservation.status === 'ready';
-  const cancelledSlot = offeredSlotRelease(run, fleetSlots ?? [], runActionable);
   const focusedArtifactIsDiff = Boolean(
     focusedArtifactPath && diffArtifactCandidate([{ path: focusedArtifactPath }]),
   );

@@ -1,11 +1,12 @@
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useMemo, useRef } from 'react';
 import { Text, View } from 'react-native';
 
-import type {
-  NativeSessionEvent,
-  NativeSessionInstructions,
-  NativeSessionOpeningPrompt,
+import {
+  type NativeSessionEvent,
+  type NativeSessionInstructions,
+  type NativeSessionOpeningPrompt,
+  shouldShowOpeningPromptBanner,
 } from '@farmslot/protocol';
 import { nativePlanOpen } from '@farmslot/protocol/client-cache';
 
@@ -64,6 +65,7 @@ function renderEntryCell(
       entry={item.entry}
       onDisclosure={cellActions.disclose}
       planOpen={nativePlanOpen(item, cellActions.watchedToolsRef.current)}
+      assistantStreaming={current.streamingAssistantKey === item.key}
       thinkingStreaming={thinkingStreaming}
       thinkingOpen={resolveThinkingOpenForMode(
         item.key,
@@ -219,6 +221,64 @@ function useTranscriptItemRenderer(transcript: NativeConversationTranscriptModel
   );
 }
 
+const EMPTY_EVENTS: readonly NativeSessionEvent[] = [];
+
+function useOpeningPromptVisible(
+  openingPrompt: NativeSessionOpeningPrompt | undefined,
+  events: readonly NativeSessionEvent[],
+  historyBefore: number | undefined,
+): boolean {
+  const cacheRef = useRef<{
+    openingPrompt: NativeSessionOpeningPrompt | undefined;
+    historyBefore: number | undefined;
+    firstEvent: NativeSessionEvent | undefined;
+    lastEvent: NativeSessionEvent | undefined;
+    length: number;
+    visible: boolean;
+  } | null>(null);
+
+  if (!openingPrompt) {
+    cacheRef.current = null;
+    return false;
+  }
+
+  const prev = cacheRef.current;
+  if (
+    prev &&
+    prev.openingPrompt === openingPrompt &&
+    prev.historyBefore === historyBefore &&
+    events.length >= prev.length &&
+    prev.length > 0 &&
+    events[0] === prev.firstEvent &&
+    events[prev.length - 1] === prev.lastEvent
+  ) {
+    let sawCommand = false;
+    for (let index = prev.length; index < events.length; index += 1) {
+      const type = events[index]!.type;
+      if (type === 'command.submitted' || type === 'command.accepted') {
+        sawCommand = true;
+        break;
+      }
+    }
+    if (!sawCommand) {
+      prev.length = events.length;
+      prev.lastEvent = events[events.length - 1];
+      return prev.visible;
+    }
+  }
+
+  const visible = shouldShowOpeningPromptBanner({ openingPrompt, events, historyBefore });
+  cacheRef.current = {
+    openingPrompt,
+    historyBefore,
+    firstEvent: events[0],
+    lastEvent: events[events.length - 1],
+    length: events.length,
+    visible,
+  };
+  return visible;
+}
+
 /** The space between conversation cells: the list has no gap of its own. */
 function NativeTranscriptGap() {
   return <View style={styles.gap} />;
@@ -239,7 +299,12 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
   onReadEarlier,
 }: NativeConversationTranscriptProps) {
   const renderItem = useTranscriptItemRenderer(transcript);
-  const hasOriginHeader = Boolean(openingPrompt || instructions);
+  const showOpeningPrompt = useOpeningPromptVisible(
+    openingPrompt,
+    events ?? EMPTY_EVENTS,
+    historyBefore,
+  );
+  const hasOriginHeader = Boolean(showOpeningPrompt || instructions);
   const listHeader = useMemo(
     () =>
       profileId || hasOriginHeader ? (
@@ -252,8 +317,7 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
           {hasOriginHeader ? (
             <NativeSessionOriginCard
               openingPrompt={openingPrompt}
-              events={events ?? []}
-              historyBefore={historyBefore}
+              showOpeningPrompt={showOpeningPrompt}
               instructions={instructions}
               sessionScope={sessionScope ?? ''}
               onReadEarlier={onReadEarlier}
@@ -262,14 +326,13 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
         </View>
       ) : null,
     [
-      events,
       hasOriginHeader,
-      historyBefore,
       instructions,
       onReadEarlier,
       openingPrompt,
       profileId,
       sessionScope,
+      showOpeningPrompt,
     ],
   );
 

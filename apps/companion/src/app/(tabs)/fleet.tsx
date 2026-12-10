@@ -38,20 +38,16 @@ import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { LivePulseDot } from '../../components/ui/LivePulseDot';
 import { ScalePressable } from '../../components/ui/ScalePressable';
 import { withViewState } from '../../components/view-state';
-import {
-  filterFleetSlots,
-  type FleetStatusFilter,
-  summarizeFleetCounts,
-} from '../../features/fleet/fleet-filter-model';
+import { type FleetStatusFilter } from '../../features/fleet/fleet-filter-model';
 import { FleetMachineHeader } from '../../features/fleet/FleetMachineHeader';
 import { FleetRecoveryControl } from '../../features/fleet/FleetRecoveryControl';
 import { FleetSummaryControls } from '../../features/fleet/FleetSummaryControls';
+import { type FleetListItem, useFleetListData } from '../../features/fleet/use-fleet-list-data';
 import { NodeSourceStatusDisclosure } from '../../features/sources/SourceStatusSection';
 import { CancelledRunSlotRelease } from '../../features/workspace-shared/CancelledRunSlotRelease';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import {
   buildCompanionMachineCopilotDraft,
-  buildFleetMachineSections,
   companionCopilotWorkspaceKey,
   copilotHandoffRoute,
 } from '../../lib/copilot-handoff';
@@ -71,7 +67,7 @@ import {
   tabularNums,
 } from '../../lib/theme';
 import { useConnectionStore } from '../../store/connection';
-import { filterSlots, useFilterStore } from '../../store/filters';
+import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
 
@@ -258,44 +254,17 @@ const SlotCard = React.memo(function SlotCard({
   );
 });
 
-type FleetListItem =
-  | { type: 'header'; title: string; count: number; machineHealth?: MachineHealth }
-  | { type: 'sources'; nodeId: string }
-  | {
-      type: 'slot';
-      slot: SlotStatus;
-      contextRun: Run | RunListRow | null;
-      contextRunId: string | null;
-    }
-  | { type: 'disabled-toggle'; count: number; expanded: boolean };
-
 const AnimatedFleetList = createAnimatedFlashList<FleetListItem>();
-
-function latestRunBySlot(runs: RunListRow[]): Map<string, RunListRow> {
-  const bySlot = new Map<string, RunListRow>();
-  for (const run of runs) {
-    if (!run.slotId) continue;
-    const existing = bySlot.get(run.slotId);
-    if (!existing || runTimestamp(run) > runTimestamp(existing)) bySlot.set(run.slotId, run);
-  }
-  return bySlot;
-}
-
-function runTimestamp(run: Run | RunListRow): number {
-  return Date.parse(run.updatedAt || run.completedAt || run.createdAt || '') || 0;
-}
 
 function FleetScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const focused = useSafeIsFocused();
-  const fleet = useFleetStore((s) => s.fleet);
+  const rawFleet = useFleetStore((s) => s.fleet);
   const observation = useFleetStore((s) => s.observation);
-  // The gateway marks a snapshot stale after its freshness threshold; a restart or one slow
-  // check is routine, so only staleness that persists past the shared grace is shown.
-  const fleetStale = usePersistentFlag(Boolean(fleet?.stale));
   const runs = useRunStore((s) => s.runs);
   const status = useConnectionStore((s) => s.status);
+  const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const filters = useFilterStore((s) => s.filters);
   const clearFilters = useFilterStore((s) => s.clearAll);
   const hasGlobalFilters = filters.projects.length > 0 || filters.machines.length > 0;
@@ -305,82 +274,28 @@ function FleetScreen() {
   const [statusFilter, setStatusFilter] = useState<FleetStatusFilter>('all');
   const [showDisabled, setShowDisabled] = useState(false);
 
-  const scopedSlots = useMemo(() => {
-    if (!fleet) return [];
-    return filterSlots(fleet.slots, filters);
-  }, [fleet, filters]);
-
-  const fleetCounts = useMemo(
-    () => summarizeFleetCounts(scopedSlots, fleet?.machines),
-    [fleet?.machines, scopedSlots],
-  );
-
-  const runBySlot = useMemo(() => latestRunBySlot(runs), [runs]);
-  const runById = useMemo(() => new Map(runs.map((run) => [run.id, run] as const)), [runs]);
-
-  const fleetFilterResult = useMemo(
-    () =>
-      filterFleetSlots(scopedSlots, {
-        query: deferredQuery,
-        statusFilter,
-        latestRunBySlot: runBySlot,
-        runById,
-        machines: fleet?.machines,
-        showDisabled,
-      }),
-    [deferredQuery, fleet?.machines, runById, runBySlot, scopedSlots, showDisabled, statusFilter],
-  );
-
-  const hasLocalFilter = deferredQuery.trim().length > 0 || statusFilter !== 'all';
-  const hasAnyFilter = hasGlobalFilters || hasLocalFilter;
-  const hasSearchQuery = deferredQuery.trim().length > 0;
-
-  // When searching, matching disabled slots appear inline in machine sections; when browsing
-  // without a query, disabled slots stay grouped directly under the Disabled toggle at the bottom.
-  const sectionSlots = hasSearchQuery
-    ? fleetFilterResult.visibleSlots
-    : fleetFilterResult.activeSlots;
-
-  const sections = useMemo(
-    () => buildFleetMachineSections(sectionSlots, fleet?.machines, hasAnyFilter),
-    [fleet?.machines, hasAnyFilter, sectionSlots],
-  );
-
-  const buildSlotRow = useCallback(
-    (slot: SlotStatus): FleetListItem => ({
-      type: 'slot' as const,
-      slot,
-      contextRun: slot.currentRunId
-        ? (runById.get(slot.currentRunId) ?? runBySlot.get(slot.slot) ?? null)
-        : (runBySlot.get(slot.slot) ?? null),
-      contextRunId: slot.currentRunId ?? runBySlot.get(slot.slot)?.id ?? null,
-    }),
-    [runById, runBySlot],
-  );
-
-  const listItems = useMemo((): FleetListItem[] => {
-    const rows: FleetListItem[] = sections.flatMap((section) => [
-      {
-        type: 'header' as const,
-        title: section.title,
-        count: section.data.length,
-        machineHealth: section.machineHealth,
-      },
-      { type: 'sources' as const, nodeId: section.title },
-      ...section.data.map(buildSlotRow),
-    ]);
-    if (!hasSearchQuery && fleetFilterResult.disabledSlots.length > 0) {
-      rows.push({
-        type: 'disabled-toggle',
-        count: fleetFilterResult.disabledSlots.length,
-        expanded: showDisabled,
-      });
-      if (showDisabled) {
-        rows.push(...fleetFilterResult.disabledSlots.map(buildSlotRow));
-      }
-    }
-    return rows;
-  }, [buildSlotRow, fleetFilterResult.disabledSlots, hasSearchQuery, sections, showDisabled]);
+  const {
+    fleet,
+    scopedSlots,
+    fleetCounts,
+    listItems,
+    stickyHeaderIndices,
+    hasAnyFilter,
+    hasGlobalFilters: latchedGlobalFilters,
+  } = useFleetListData({
+    focused,
+    authorityEpoch,
+    fleet: rawFleet,
+    runs,
+    filters,
+    hasGlobalFilters,
+    deferredQuery,
+    statusFilter,
+    showDisabled,
+  });
+  // The gateway marks a snapshot stale after its freshness threshold; a restart or one slow
+  // check is routine, so only staleness that persists past the shared grace is shown.
+  const fleetStale = usePersistentFlag(Boolean(fleet?.stale));
 
   const openMachineCopilot = useCallback(
     (machine: MachineHealth) => {
@@ -394,20 +309,12 @@ function FleetScreen() {
     [router],
   );
 
-  const stickyHeaderIndices = useMemo(
-    () =>
-      listItems
-        .map((item, index) => (item.type === 'header' ? index : -1))
-        .filter((index) => index >= 0),
-    [listItems],
-  );
-
   const summaryText = useMemo(() => {
     // Offline, the connection banner says so; the summary stays empty.
     if (!fleet) return status === 'connected' ? 'Loading fleet…' : '';
-    const suffix = hasGlobalFilters ? ` (filtered from ${fleet.slots.length})` : '';
+    const suffix = latchedGlobalFilters ? ` (filtered from ${fleet.slots.length})` : '';
     return `${fleetCounts.busy} working · ${fleetCounts.ready} ready · ${fleetCounts.total} active${suffix}`;
-  }, [fleet, fleetCounts.busy, fleetCounts.ready, fleetCounts.total, hasGlobalFilters, status]);
+  }, [fleet, fleetCounts.busy, fleetCounts.ready, fleetCounts.total, latchedGlobalFilters, status]);
 
   const listRef = useRef<FlashListRef<FleetListItem>>(null);
   const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(112);

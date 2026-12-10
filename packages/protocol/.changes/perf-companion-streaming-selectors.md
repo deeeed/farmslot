@@ -1,0 +1,1 @@
+- Replace `JSON.stringify` keys and turn-usage equality checks in native timeline projection with fast string keys and structural primitive field comparisons.

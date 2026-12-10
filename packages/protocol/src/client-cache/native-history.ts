@@ -22,6 +22,7 @@ import { canActOn } from './held-data.js';
 import type { ResourceReadStamp } from './keys.js';
 import { buildStandaloneTimelineEntry } from './native-conversation-history.js';
 import { createNativeTimelineSegmentTracker } from './native-subagent-coalesce.js';
+import { sameTurnUsage } from './native-turn-usage-equal.js';
 import { type ResourceQuery, resourceQuery, type ResourceReadMethod } from './registry.js';
 import { terminalLinesFromText } from './terminal-text.js';
 import type { ResourceQueryState, ResourceReadResult } from './types.js';
@@ -104,10 +105,18 @@ export function mergeNativeTurnUsage(
   };
 }
 
-function sameTurnUsage(a: NativeTurnUsage | undefined, b: NativeTurnUsage | undefined): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return JSON.stringify(a) === JSON.stringify(b);
+export { sameTurnUsage } from './native-turn-usage-equal.js';
+
+function eventTurnKey(generation: string | undefined, commandId: string | undefined): string {
+  return `${generation ?? '\u0001'}\0${commandId ?? '\u0001'}`;
+}
+
+function eventScopedKey(
+  generation: string | undefined,
+  commandId: string | undefined,
+  scope: string,
+): string {
+  return `${generation ?? '\u0001'}\0${commandId ?? '\u0001'}\0${scope}`;
 }
 
 export interface NativeTimelineEntry {
@@ -223,8 +232,7 @@ export function nativeTimeline(
   const turnUsage = new Map<string, { usage: NativeTurnUsage; events: NativeSessionEvent[] }>();
   const lastAssistantByTurn = new Map<string, NativeTimelineEntry>();
   const lastStatusByTurn = new Map<string, NativeTimelineEntry>();
-  const turnKeyOf = (event: NativeSessionEvent) =>
-    JSON.stringify([event.generation, event.commandId]);
+  const turnKeyOf = (event: NativeSessionEvent) => eventTurnKey(event.generation, event.commandId);
   for (const event of events) {
     if (nativePrompt(event)) {
       const existing = prompts.get(event.commandId);
@@ -277,7 +285,7 @@ export function nativeTimeline(
       }
     } else if (event.type === 'tool.output.delta') {
       const identity =
-        event.nativeId && JSON.stringify([event.generation, event.commandId, event.nativeId]);
+        event.nativeId && eventScopedKey(event.generation, event.commandId, event.nativeId);
       const running = identity ? tools.get(identity) : undefined;
       if (running && running.event.type === 'tool.started') {
         const updatedTool = applyToolOutputDelta(
@@ -292,7 +300,7 @@ export function nativeTimeline(
       }
     } else if (event.type === 'tool.started' || event.type === 'tool.completed') {
       const identity =
-        event.nativeId && JSON.stringify([event.generation, event.commandId, event.nativeId]);
+        event.nativeId && eventScopedKey(event.generation, event.commandId, event.nativeId);
       const previous = identity ? tools.get(identity) : undefined;
       if (previous) {
         const completed = event.type === 'tool.completed' ? event : previous.event;
@@ -340,7 +348,7 @@ export function nativeTimeline(
     } else if (event.type === 'plan.updated' && event.plan) {
       // Each update is the whole plan of its kind in that turn: it replaces the entry in place,
       // keeping its sequence, so cached history keeps only the latest plan under the same key.
-      const identity = JSON.stringify([event.generation, event.commandId, event.plan.kind]);
+      const identity = eventScopedKey(event.generation, event.commandId, event.plan.kind);
       const previous = plans.get(identity);
       if (previous) {
         previous.event = { ...event, sequence: previous.key };
@@ -603,7 +611,7 @@ export function retainNativeMessages(events: NativeSessionEvent[]): NativeSessio
   const closedTurns = new Set<string>();
   const openUsage = new Map<string, NativeSessionEvent>();
   for (const event of events) {
-    const turnKey = JSON.stringify([event.generation, event.commandId]);
+    const turnKey = eventTurnKey(event.generation, event.commandId);
     if (event.type === 'turn.completed' || event.type === 'session.closed') {
       closedTurns.add(turnKey);
       openUsage.delete(turnKey);
@@ -630,19 +638,17 @@ export function sameNativeHistoryIdentity(
   a: NativeSessionReadResult,
   b: NativeSessionReadResult,
 ): boolean {
-  const identity = (page: NativeSessionReadResult) =>
-    JSON.stringify([
-      page.session.id,
-      page.session.executionNodeId,
-      page.session.ownerPrincipalId,
-      page.session.profileId,
-      page.session.accountContextId,
-      page.session.nativeSessionId,
-      page.session.generation,
-      page.session.workerLeaseId,
-      page.scope?.leaseId,
-    ]);
-  return identity(a) === identity(b);
+  return (
+    a.session.id === b.session.id &&
+    a.session.executionNodeId === b.session.executionNodeId &&
+    a.session.ownerPrincipalId === b.session.ownerPrincipalId &&
+    a.session.profileId === b.session.profileId &&
+    a.session.accountContextId === b.session.accountContextId &&
+    a.session.nativeSessionId === b.session.nativeSessionId &&
+    a.session.generation === b.session.generation &&
+    a.session.workerLeaseId === b.session.workerLeaseId &&
+    a.scope?.leaseId === b.scope?.leaseId
+  );
 }
 
 /** A paged observation can claim only the minimum revision sampled across its pages. */

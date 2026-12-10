@@ -4,7 +4,6 @@ import {
   deriveNativeSessionAnalytics,
   type NativeSessionAnalytics,
   type NativeSessionLivenessSummary,
-  summarizeNativeSessionLiveness,
 } from '@farmslot/protocol';
 import {
   type NativeContextFillMetrics,
@@ -19,7 +18,17 @@ import {
 import { buildSessionCompactPrompt } from '../../lib/native-slash-commands';
 import type { LabelledReadObservation } from '../../lib/resource-read-status';
 
+import {
+  classifyAssistantEntryChange,
+  hasContextFillEventInSlice,
+  isStrictEventAppend,
+  resolveActiveAssistantTextTurnKey,
+  resolveIncrementalLivenessSummary,
+  tailAffectsSessionAnalytics,
+} from './screen-meta-gating';
 import type { useNativeConversationController } from './use-native-conversation-controller';
+
+const STREAMING_ARTIFACT_COUNT_THROTTLE_MS = 500;
 
 type ScreenController = ReturnType<typeof useNativeConversationController>;
 
@@ -46,21 +55,18 @@ function useRetainedLivenessSummary(
   events: ScreenController['viewModel']['events'],
   lastEventAt: string | undefined,
 ): NativeSessionLivenessSummary | null {
-  const retainedRef = useRef<NativeSessionLivenessSummary | null>(null);
+  const retainedRef = useRef<{
+    events: ScreenController['viewModel']['events'];
+    summary: NativeSessionLivenessSummary | null;
+  }>({ events: [], summary: null });
   return useMemo(() => {
-    const next = summarizeNativeSessionLiveness({ events, lastEventAt });
-    const prev = retainedRef.current;
-    if (
-      prev &&
-      next &&
-      Math.floor(prev.lastEventAtMs / 1000) === Math.floor(next.lastEventAtMs / 1000) &&
-      prev.lastEventSummary === next.lastEventSummary &&
-      prev.hasActiveTool === next.hasActiveTool &&
-      prev.activeToolName === next.activeToolName
-    ) {
-      return prev;
-    }
-    retainedRef.current = next;
+    const next = resolveIncrementalLivenessSummary({
+      prev: retainedRef.current.summary,
+      prevEvents: retainedRef.current.events,
+      nextEvents: events,
+      lastEventAt,
+    });
+    retainedRef.current = { events, summary: next };
     return next;
   }, [events, lastEventAt]);
 }
@@ -127,16 +133,169 @@ function useRetainedSessionAnalytics(
   events: ScreenController['viewModel']['events'],
   cumulative: Parameters<typeof deriveNativeSessionAnalytics>[0]['cumulative'],
 ): NativeSessionAnalytics | null {
-  const retainedRef = useRef<NativeSessionAnalytics | null>(null);
+  const retainedRef = useRef<{
+    session: ScreenController['viewModel']['session'];
+    events: ScreenController['viewModel']['events'];
+    cumulative: Parameters<typeof deriveNativeSessionAnalytics>[0]['cumulative'];
+    activeAssistantTurnKey: string | null;
+    analytics: NativeSessionAnalytics | null;
+  } | null>(null);
+
   return useMemo(() => {
-    const next = session ? deriveNativeSessionAnalytics({ session, events, cumulative }) : null;
     const prev = retainedRef.current;
-    if (prev && next && sessionAnalyticsEqual(prev, next)) {
-      return prev;
+    if (
+      prev &&
+      prev.session === session &&
+      prev.cumulative === cumulative &&
+      isStrictEventAppend(prev.events, events) &&
+      !tailAffectsSessionAnalytics(events, prev.events.length, prev.activeAssistantTurnKey)
+    ) {
+      prev.events = events;
+      return prev.analytics;
     }
-    retainedRef.current = next;
-    return next;
+    const next = session ? deriveNativeSessionAnalytics({ session, events, cumulative }) : null;
+    const result =
+      prev?.analytics && next && sessionAnalyticsEqual(prev.analytics, next)
+        ? prev.analytics
+        : next;
+    retainedRef.current = {
+      session,
+      events,
+      cumulative,
+      activeAssistantTurnKey: resolveActiveAssistantTextTurnKey(events),
+      analytics: result,
+    };
+    return result;
   }, [session, events, cumulative]);
+}
+
+function useThrottledArtifactCount(
+  entries: ScreenController['viewModel']['entries'],
+  streaming: boolean,
+  scope: string,
+): number {
+  const [count, setCount] = useState(() => countConversationArtifacts(entries));
+  const stateRef = useRef<{
+    scope: string;
+    entries: ScreenController['viewModel']['entries'];
+    count: number;
+    lastComputedAt: number;
+  }>({
+    scope,
+    entries,
+    count,
+    lastComputedAt: Date.now(),
+  });
+  const latestEntriesRef = useRef(entries);
+  latestEntriesRef.current = entries;
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const prev = stateRef.current;
+  const changeKind =
+    prev.scope !== scope ? 'structural' : classifyAssistantEntryChange(prev.entries, entries);
+
+  const needsImmediate =
+    prev.scope !== scope ||
+    changeKind === 'structural' ||
+    (!streaming && changeKind === 'in-place-assistant');
+
+  let effectiveCount = prev.count;
+  if (needsImmediate) {
+    effectiveCount = countConversationArtifacts(entries);
+    stateRef.current = {
+      scope,
+      entries,
+      count: effectiveCount,
+      lastComputedAt: Date.now(),
+    };
+  } else if (changeKind === 'none') {
+    prev.entries = entries;
+  }
+
+  useEffect(() => {
+    const clearTimer = () => {
+      if (timerRef.current !== undefined) {
+        clearTimeout(timerRef.current);
+        timerRef.current = undefined;
+      }
+    };
+
+    if (needsImmediate) {
+      clearTimer();
+      if (count !== effectiveCount) setCount(effectiveCount);
+      return;
+    }
+    if (changeKind !== 'in-place-assistant') return;
+
+    const elapsed = Date.now() - stateRef.current.lastComputedAt;
+    if (elapsed >= STREAMING_ARTIFACT_COUNT_THROTTLE_MS) {
+      clearTimer();
+      const nextCount = countConversationArtifacts(entries);
+      stateRef.current = { scope, entries, count: nextCount, lastComputedAt: Date.now() };
+      setCount(nextCount);
+      return;
+    }
+
+    if (timerRef.current === undefined) {
+      timerRef.current = setTimeout(() => {
+        timerRef.current = undefined;
+        const latest = latestEntriesRef.current;
+        const nextCount = countConversationArtifacts(latest);
+        stateRef.current = { scope, entries: latest, count: nextCount, lastComputedAt: Date.now() };
+        setCount(nextCount);
+      }, STREAMING_ARTIFACT_COUNT_THROTTLE_MS - elapsed);
+    }
+  }, [changeKind, count, effectiveCount, entries, needsImmediate, scope]);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== undefined) {
+        clearTimeout(timerRef.current);
+        timerRef.current = undefined;
+      }
+    },
+    [],
+  );
+
+  return effectiveCount;
+}
+
+function useRetainedContextFill(
+  session: ScreenController['viewModel']['session'],
+  events: ScreenController['viewModel']['events'],
+  cardSessionScope: string,
+): NativeContextFillMetrics | null {
+  const retainedContextFill = useRef<{
+    scope: string;
+    session: ScreenController['viewModel']['session'];
+    events: ScreenController['viewModel']['events'];
+    metrics: NativeContextFillMetrics | null;
+    lastNonNull: NativeContextFillMetrics | null;
+  } | null>(null);
+
+  return useMemo(() => {
+    const prev = retainedContextFill.current;
+    if (
+      prev &&
+      prev.scope === cardSessionScope &&
+      prev.session === session &&
+      isStrictEventAppend(prev.events, events) &&
+      !hasContextFillEventInSlice(events, prev.events.length)
+    ) {
+      prev.events = events;
+      return prev.metrics;
+    }
+    const retained = prev?.scope === cardSessionScope ? prev.lastNonNull : null;
+    const resolved = resolveNativeSessionContextFill(session, events, retained);
+    retainedContextFill.current = {
+      scope: cardSessionScope,
+      session,
+      events,
+      metrics: resolved,
+      lastNonNull: resolved ?? retained,
+    };
+    return resolved;
+  }, [session, events, cardSessionScope]);
 }
 
 /**
@@ -161,7 +320,8 @@ export function useConversationScreenMeta(params: {
     setSlashNotice('');
   }, [cardSessionScope]);
 
-  const artifactCount = useMemo(() => countConversationArtifacts(vm.entries), [vm.entries]);
+  const isStreaming = vm.session?.state === 'running';
+  const artifactCount = useThrottledArtifactCount(vm.entries, isStreaming, cardSessionScope);
   const artifacts = useMemo(
     () =>
       artifactsOpen
@@ -173,22 +333,7 @@ export function useConversationScreenMeta(params: {
     [artifactsOpen, vm.entries, cardSessionScope, vm.cardReceipts],
   );
 
-  const retainedContextFill = useRef<{ scope: string; metrics: NativeContextFillMetrics } | null>(
-    null,
-  );
-  const contextFill = useMemo(() => {
-    const retained =
-      retainedContextFill.current?.scope === cardSessionScope
-        ? retainedContextFill.current.metrics
-        : null;
-    const resolved = resolveNativeSessionContextFill(vm.session, vm.events, retained);
-    if (resolved) {
-      retainedContextFill.current = { scope: cardSessionScope, metrics: resolved };
-    } else if (retainedContextFill.current?.scope !== cardSessionScope) {
-      retainedContextFill.current = null;
-    }
-    return resolved;
-  }, [vm.session, vm.events, cardSessionScope]);
+  const contextFill = useRetainedContextFill(vm.session, vm.events, cardSessionScope);
 
   const historyData = vm.historyObservation.data;
   const cumulativeAnalytics =

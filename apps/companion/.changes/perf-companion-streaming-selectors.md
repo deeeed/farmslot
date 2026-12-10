@@ -1,0 +1,1 @@
+- Reduce Companion JS-thread work during active native streaming (fast turn-usage signatures, stable transcript header memoization, incremental screen metadata gating, and throttled streaming markdown rendering) and narrow coarse store subscriptions across Run Detail, GlobalFilterCoordinator, Fleet, and Inbox.

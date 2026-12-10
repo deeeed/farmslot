@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useShallow } from 'zustand/react/shallow';
 
 import type { PendingDecision } from '@farmslot/protocol';
 import { KIND_COLORS } from '@farmslot/theme';
@@ -22,14 +23,18 @@ import { RunTitle } from '../../components/RunTitle';
 import { RunWorkspaceNav } from '../../components/RunWorkspaceNav';
 import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { withViewState } from '../../components/view-state';
+import {
+  selectInboxSlotFilterSignatures,
+  useInboxListData,
+} from '../../features/inbox/use-inbox-list-data';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import { buildDecisionCardViewModel } from '../../lib/decision-card-model';
-import { filterDecisionsByQuery } from '../../lib/list-search-filter';
+import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
 import { decisionWorkspaceRouteParams } from '../../lib/workspace-navigation';
 import { useConnectionStore } from '../../store/connection';
 import { useDecisionStore } from '../../store/decisions';
-import { filterDecisions, useFilterStore } from '../../store/filters';
+import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 
 const AnimatedInboxList = createAnimatedFlashList<PendingDecision>();
@@ -151,31 +156,30 @@ const DecisionCard = React.memo(function DecisionCard({ decision }: { decision: 
 
 function InboxScreen() {
   const insets = useSafeAreaInsets();
+  const focused = useSafeIsFocused();
   const decisions = useDecisionStore((s) => s.decisions);
   const observation = useDecisionStore((s) => s.observation);
   const status = useConnectionStore((s) => s.status);
+  const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const filters = useFilterStore((s) => s.filters);
   const clearFilters = useFilterStore((s) => s.clearAll);
-  const fleet = useFleetStore((s) => s.fleet);
+  const slotFilterSignatures = useFleetStore(
+    useShallow((s) => selectInboxSlotFilterSignatures(s.fleet?.slots)),
+  );
   const hasFilters = filters.projects.length > 0 || filters.machines.length > 0;
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const hasSearchQuery = searchQuery.trim().length > 0;
   const hasDeferredSearchQuery = deferredSearchQuery.trim().length > 0;
 
-  const scopedDecisions = useMemo(() => {
-    const slotById = new Map(
-      (fleet?.slots ?? []).map(
-        (slot) => [slot.slot, { project: slot.project, machine: slot.machine }] as const,
-      ),
-    );
-    return filterDecisions(decisions, filters, slotById);
-  }, [decisions, filters, fleet]);
-
-  const filteredDecisions = useMemo(
-    () => filterDecisionsByQuery(scopedDecisions, deferredSearchQuery),
-    [scopedDecisions, deferredSearchQuery],
-  );
+  const { scopedDecisions, filteredDecisions } = useInboxListData({
+    focused,
+    authorityEpoch,
+    decisions,
+    filters,
+    slotFilterSignatures,
+    deferredSearchQuery,
+  });
 
   const showSearchBar = scopedDecisions.length > 0 || hasSearchQuery;
   const listRef = useRef<FlashListRef<PendingDecision>>(null);

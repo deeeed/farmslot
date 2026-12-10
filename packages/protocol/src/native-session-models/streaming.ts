@@ -70,7 +70,7 @@ function sameTurn(left: NativeSessionEvent, right: NativeSessionEvent): boolean 
 }
 
 function turnKeyOf(event: NativeSessionEvent): string {
-  return JSON.stringify([event.generation, event.commandId ?? null]);
+  return `${event.generation ?? '\u0001'}\0${event.commandId ?? '\u0001'}`;
 }
 
 function isTerminalTurnStatus(event: NativeSessionEvent): boolean {

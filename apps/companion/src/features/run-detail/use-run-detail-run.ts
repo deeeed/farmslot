@@ -1,7 +1,12 @@
 import { useMemo } from 'react';
 
-import type { RunGetResult } from '@farmslot/protocol';
-import { canActOn, readRefused, resourceQuery } from '@farmslot/protocol/client-cache';
+import type { RunGetResult, RunListResult } from '@farmslot/protocol';
+import {
+  canActOn,
+  readRefused,
+  resourceQuery,
+  type ResourceQueryState,
+} from '@farmslot/protocol/client-cache';
 
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { heldDataUsable } from '../../lib/resource-read-status';
@@ -9,6 +14,8 @@ import { useHeldConnection } from '../../store/held-connection';
 import { useRunStore } from '../../store/runs';
 
 import { heldDetailWithNewerRow } from './run-detail-reads';
+
+const UNUSED_LIST_OBSERVATION: ResourceQueryState<RunListResult> = { status: 'loading' };
 
 /**
  * What Run Detail screens read for one run:
@@ -33,15 +40,22 @@ export function useRunDetailRun(runId: string) {
   );
   const runObservation = useResourceQuery(runQuery);
   const connected = useHeldConnection();
-  const listedRun = useRunStore((state) => state.runs.find((candidate) => candidate.id === runId));
-  const listObservation = useRunStore((state) => state.observation);
   const direct = runObservation.data?.run;
   const now = Date.now();
   const runActionable = canActOn(runObservation, connected, now);
   const directShown = heldDataUsable(runObservation, connected, now);
-  const row = (readRefused(runObservation.error) ? undefined : listedRun) ?? null;
+  const needsListFallback = !directShown && !readRefused(runObservation.error);
+  const listedRun = useRunStore((state) =>
+    needsListFallback ? state.runs.find((candidate) => candidate.id === runId) : undefined,
+  );
+  const row = listedRun ?? null;
   const fromList = Boolean(
     row && !directShown && (!direct || Date.parse(row.updatedAt) > Date.parse(direct.updatedAt)),
+  );
+  // Only subscribe to `run.list`'s observation while the screen actually renders a list fallback,
+  // so unrelated `run.list` refreshes never re-render Run Detail once `run.get` is live.
+  const listObservation = useRunStore((state) =>
+    fromList ? state.observation : UNUSED_LIST_OBSERVATION,
   );
   const run = useMemo(
     () => (direct && row && fromList ? heldDetailWithNewerRow(direct, row) : (direct ?? null)),
