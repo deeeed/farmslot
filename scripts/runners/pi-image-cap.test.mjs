@@ -18,6 +18,7 @@ import {
 import {
   capContextImages,
   DEFAULT_MAX_IMAGE_BYTES,
+  DEFAULT_MAX_IMAGES,
   IMAGE_OMITTED,
   imageBlockBytes,
 } from './pi-image-cap.mjs';
@@ -336,17 +337,23 @@ test("a model's declared cap comes first; the pool fills a missing per-request c
   });
   // The router alias takes the same settings as the source it names.
   assert.equal(caps({ ...sparks, provider: 'router' }).perRequest, 50);
-  // Another provider takes nothing from the router count settings, but still gets default maxBytes.
+  // Another provider takes nothing from the router count settings, but gets safe defaults (4 images / 1 MiB).
   assert.deepEqual(caps({ provider: 'anthropic', id: 'claude' }), {
-    perRequest: undefined,
+    perRequest: DEFAULT_MAX_IMAGES,
     perMessage: undefined,
     maxBytes: DEFAULT_MAX_IMAGE_BYTES,
   });
   assert.deepEqual(piModelImageCaps(undefined, env), {
-    perRequest: undefined,
+    perRequest: DEFAULT_MAX_IMAGES,
     perMessage: undefined,
     maxBytes: DEFAULT_MAX_IMAGE_BYTES,
   });
+  // FARMSLOT_PI_MAX_IMAGES=0 disables the default image-count cap when no model/provider limit is set.
+  assert.equal(
+    piModelImageCaps({ provider: 'anthropic', id: 'claude' }, { FARMSLOT_PI_MAX_IMAGES: '0' })
+      .perRequest,
+    undefined,
+  );
   // Model inputLimits.imageBytes and FARMSLOT_PI_MAX_IMAGE_BYTES override or disable the byte cap.
   assert.equal(
     piModelImageCaps(
@@ -493,20 +500,29 @@ async function checkHook(extensionUrl) {
     assert.equal(await request(messages.slice(0, 40), true), undefined);
     await request(messages, false);
     assert.deepEqual(entries, [record, record]);
+    // Without a model/provider count cap, the safe default (4 images) trims 51 small images to 4.
+    const defaultCountCapped = await hook(
+      { type: 'context_with_system', messages },
+      { model: { provider: 'xai', id: 'grok' }, hasUI: true },
+    );
+    assert.equal(count(defaultCountCapped.messages), 4);
+    // FARMSLOT_PI_MAX_IMAGES=0 disables the default count cap so small images stay unchanged.
+    process.env = { ...env, FARMSLOT_PI_MAX_IMAGES: '0' };
     assert.equal(
       await hook(
         { type: 'context_with_system', messages },
-        { model: { provider: 'xai', id: 'grok' } },
+        { model: { provider: 'xai', id: 'grok' }, hasUI: true },
       ),
       undefined,
-      'a model without a count cap keeps small images unchanged under the default byte cap',
+      'disabling the default count cap keeps small images unchanged under the default byte cap',
     );
-    // Even without an explicit inputLimits.images count cap, the default 12 MiB byte cap trims
-    // oversized image history before requests hit gateway/provider 413 payload limits.
-    const bigPayload = 'a'.repeat(3 * 1024 * 1024);
+    process.env = env;
+    // Even under the default 4-image count cap, the default 1 MiB byte cap trims oversized image
+    // history before requests hit gateway/provider 413 payload limits.
+    const bigPayload = 'a'.repeat(350 * 1024);
     const heavyMessages = [
       system,
-      ...Array.from({ length: 5 }, (_, n) => ({
+      ...Array.from({ length: 4 }, (_, n) => ({
         role: 'toolResult',
         toolCallId: `big-${n}`,
         toolName: 'read',
@@ -517,7 +533,7 @@ async function checkHook(extensionUrl) {
       { type: 'context_with_system', messages: heavyMessages },
       { model: { provider: 'xai', id: 'grok' }, hasUI: true },
     );
-    assert.equal(count(byteCapped.messages), 3);
+    assert.equal(count(byteCapped.messages), 2);
     // FARMSLOT_PI_MAX_IMAGE_BYTES=0 disables the default byte cap.
     process.env = { ...env, FARMSLOT_PI_MAX_IMAGE_BYTES: '0' };
     assert.equal(
@@ -664,7 +680,7 @@ test(
     const observabilityPath = fileURLToPath(
       new URL('./pi-farmslot-observability.ts', import.meta.url),
     );
-    const runPi = async (maxImageBytes) => {
+    const runPi = async (maxImageBytes, extraEnv = {}) => {
       const env = {
         PATH: process.env.PATH,
         HOME: root,
@@ -674,7 +690,10 @@ test(
         FARMSLOT_PI_OLLAMA: '0',
         LITELLM_URL: baseUrl,
         LITELLM_API_KEY: 'synthetic-key',
-        FARMSLOT_PI_MAX_IMAGE_BYTES: String(maxImageBytes),
+        ...(maxImageBytes !== undefined
+          ? { FARMSLOT_PI_MAX_IMAGE_BYTES: String(maxImageBytes) }
+          : {}),
+        ...extraEnv,
       };
       const child = runAsync(
         piBinary,
@@ -702,7 +721,7 @@ test(
     };
 
     // Uncapped: Pi serializes all 5 images (~1.5 MiB) and hits the 1 MiB server limit with 413.
-    const uncappedResult = await runPi(0).catch((error) => error);
+    const uncappedResult = await runPi(0, { FARMSLOT_PI_MAX_IMAGES: '0' }).catch((error) => error);
     const uncappedOutput = `${uncappedResult.stdout ?? ''}${uncappedResult.stderr ?? ''}`;
     const uncapped = received.at(-1);
     assert.ok(uncapped, 'uncapped Pi request reached the server');
@@ -711,7 +730,16 @@ test(
     assert.ok(uncapped.bytes > bodyLimitBytes);
     assert.match(uncappedOutput, /413|request_too_large|Request entity too large/i);
 
-    // Capped at 700 KiB: Pi trims oldest 3 images (leaving 2 x 300 KiB) and the server accepts 200.
+    // Stock defaults (no env overrides): 4-image + 1 MiB caps trim 5 x 300 KiB -> 3 x 300 KiB (900 KiB) and succeed 200.
+    const defaultRun = await runPi(undefined);
+    const defaultReq = received.at(-1);
+    assert.ok(defaultReq, 'default-capped Pi request reached the server');
+    assert.equal(defaultReq.status, 200);
+    assert.equal(defaultReq.imageCount, 3);
+    assert.ok(defaultReq.bytes < bodyLimitBytes);
+    assert.match(defaultRun.stdout, /fixture-ok/);
+
+    // Explicit 700 KiB cap: Pi trims oldest 3 images (leaving 2 x 300 KiB) and the server accepts 200.
     const { stdout } = await runPi(700 * 1024);
     const capped = received.at(-1);
     assert.ok(capped, 'capped Pi request reached the server');

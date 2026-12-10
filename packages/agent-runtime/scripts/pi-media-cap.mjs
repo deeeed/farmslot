@@ -13,8 +13,11 @@ import {
 
 export { countImageFrames, countVideoFrames, isImageBlock, isMediaBlock, isVideoBlock };
 
-/** Default cap on total encoded media payload bytes per request (12 MiB). */
-export const DEFAULT_MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+/** Default cap on total encoded media payload bytes per request (1 MiB). */
+export const DEFAULT_MAX_IMAGE_BYTES = 1024 * 1024;
+
+/** Default cap on image frames per request when no model or provider limit is configured. */
+export const DEFAULT_MAX_IMAGES = 4;
 
 /** Stands in for an image dropped from the request. */
 export const IMAGE_OMITTED = "[image omitted: an older image over this model's image limit]";
@@ -53,22 +56,24 @@ export function assertMaxImageBytes(env = process.env, ErrorClass = Error) {
 
 /**
  * Validate a non-negative integer global per-request image count cap (`FARMSLOT_PI_MAX_IMAGES`).
- * Returns `undefined` when unset or `0` (no global cap), or the positive image limit.
+ * Returns `undefined` when unset, `0` when explicitly disabling the default count cap, or the
+ * positive image limit.
  */
 export function resolveGlobalMaxImages(env = process.env, ErrorClass = Error) {
-  const parsed = parseMaxImageBytes(
-    env?.FARMSLOT_PI_MAX_IMAGES,
-    'FARMSLOT_PI_MAX_IMAGES',
-    ErrorClass,
-  );
-  return parsed !== undefined && parsed > 0 ? parsed : undefined;
+  return parseMaxImageBytes(env?.FARMSLOT_PI_MAX_IMAGES, 'FARMSLOT_PI_MAX_IMAGES', ErrorClass);
 }
 
-/** Combine an optional provider/model per-request cap with a global `FARMSLOT_PI_MAX_IMAGES` cap. */
+/**
+ * Resolve effective per-request image cap from a declared model/provider cap, an optional global
+ * `FARMSLOT_PI_MAX_IMAGES` override (`0` disables the default fallback), and `DEFAULT_MAX_IMAGES`.
+ */
 export function applyGlobalMaxImages(perRequest, env = process.env, ErrorClass = Error) {
   const globalCap = resolveGlobalMaxImages(env, ErrorClass);
-  if (globalCap === undefined) return perRequest;
-  return perRequest === undefined ? globalCap : Math.min(perRequest, globalCap);
+  if (globalCap === 0) return perRequest;
+  if (globalCap !== undefined) {
+    return perRequest === undefined ? globalCap : Math.min(perRequest, globalCap);
+  }
+  return perRequest ?? DEFAULT_MAX_IMAGES;
 }
 
 /** Validate a positive safe integer setting from env/config. */
@@ -161,7 +166,7 @@ function resolveProviderKind(provider, env = process.env) {
  * Effective encoded image/media byte cap for a request:
  * 1. `FARMSLOT_PI_MAX_IMAGE_BYTES` env override (`0` disables the byte cap).
  * 2. `model.inputLimits.imageBytes` model override (`0` disables the byte cap).
- * 3. `DEFAULT_MAX_IMAGE_BYTES` (12 MiB default for all models).
+ * 3. `DEFAULT_MAX_IMAGE_BYTES` (1 MiB default for all models).
  */
 export function resolveMaxImageBytes(model, env = process.env, ErrorClass = Error) {
   const envCap = parseMaxImageBytes(

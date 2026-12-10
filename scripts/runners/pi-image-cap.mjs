@@ -21,6 +21,7 @@ export const {
   countImageFrames,
   countVideoFrames,
   DEFAULT_MAX_IMAGE_BYTES,
+  DEFAULT_MAX_IMAGES,
   formatImageCapRecord,
   IMAGE_OMITTED,
   imageBlockBytes,

@@ -1,1 +1,1 @@
-- Support a provider-agnostic `FARMSLOT_PI_MAX_IMAGES` per-request image cap across all Pi providers in `pi-media-cap.mjs` and `pi-bash-timeout.mjs`.
+- Lower default Pi context media byte cap (`DEFAULT_MAX_IMAGE_BYTES`) to 1 MiB, add a safe default per-request image cap (`DEFAULT_MAX_IMAGES = 4`), and support provider-agnostic `FARMSLOT_PI_MAX_IMAGES` (`0` disables the default count cap) in `pi-media-cap.mjs` and `pi-bash-timeout.mjs`.
