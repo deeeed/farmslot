@@ -166,6 +166,8 @@ export interface ReviewChainMetrics {
   durationMs?: number | null;
   costUsd?: number | null;
   costReason?: string;
+  /** Cumulative USD cost across the review chain through this generation, when complete. */
+  chainTotalCostUsd?: number | null;
 }
 
 /** Frozen summary for one run in a repeated-PR review chain. */

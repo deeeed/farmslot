@@ -775,3 +775,90 @@ test('an eval run names itself and its variant in the run detail header', () => 
   inOrder(evalText, ['class="header"', '</h2>', 'EVAL · glm-c3b', 'status-badge']);
   assert.ok(!litText(renderRunDetailView(context())).includes('eval-run-badge'));
 });
+
+test('review chain displays per-generation +delta for warm runs and cumulative chain total', () => {
+  const ctx = context();
+  ctx.run = {
+    ...run,
+    id: 'gen-3',
+    flowType: 'review-pr',
+    repeatReviewContext: {
+      version: 1,
+      chainId: 'chain-1',
+      generation: 3,
+      priorRunId: 'gen-2',
+      priorFamilyId: 'fam-2',
+      repository: 'owner/repo',
+      prNumber: 42,
+      priorReviewedHeadSha: '3333333333333333333333333333333333333333',
+      currentHeadSha: '4444444444444444444444444444444444444444',
+      verdict: 'APPROVE',
+      unresolvedFindings: [],
+      artifactRefs: [],
+      farmslotEvidenceRefs: [],
+      mode: 'warm',
+      validationDepth: 'static-code',
+      session: {
+        mode: 'warm',
+        continuity: 'resumed',
+        priorRunId: 'gen-2',
+        priorSessionId: 'shared-pi-session',
+        sessionId: 'shared-pi-session',
+      },
+      priorGenerations: [
+        {
+          chainId: 'chain-1',
+          generation: 1,
+          runId: 'gen-1',
+          familyId: 'fam-1',
+          repository: 'owner/repo',
+          prNumber: 42,
+          baseSha: '1111111111111111111111111111111111111111',
+          headSha: '2222222222222222222222222222222222222222',
+          mode: 'cold',
+          validationDepth: 'static-code',
+          verdict: 'REQUEST_CHANGES',
+          unresolvedCount: 2,
+          artifactRefs: [],
+          runner: 'pi',
+          model: 'fixture-model',
+          durationMs: 600_000,
+          costUsd: 1.38,
+          chainTotalCostUsd: 1.38,
+          createdAt: '2026-12-10T10:00:00Z',
+        },
+        {
+          chainId: 'chain-1',
+          generation: 2,
+          runId: 'gen-2',
+          familyId: 'fam-2',
+          repository: 'owner/repo',
+          prNumber: 42,
+          baseSha: '2222222222222222222222222222222222222222',
+          headSha: '3333333333333333333333333333333333333333',
+          mode: 'warm',
+          validationDepth: 'static-code',
+          verdict: 'REQUEST_CHANGES',
+          unresolvedCount: 1,
+          artifactRefs: [],
+          runner: 'pi',
+          model: 'fixture-model',
+          durationMs: 420_000,
+          costUsd: 1.75,
+          chainTotalCostUsd: 3.13,
+          createdAt: '2026-12-10T11:00:00Z',
+        },
+      ],
+      currentMetrics: {
+        durationMs: 300_000,
+        costUsd: 1.74,
+        chainTotalCostUsd: 4.87,
+      },
+    },
+  };
+  const view = litText(renderRunDetailView(ctx));
+  assert.match(view, /Review chain · 3 generation\(s\) · Total \$4\.87/);
+  assert.match(view, /\$1\.38/);
+  assert.match(view, /\+\$1\.75 \(\$3\.13 total\)/);
+  assert.match(view, /\+\$1\.74 \(\$4\.87 total\)/);
+});

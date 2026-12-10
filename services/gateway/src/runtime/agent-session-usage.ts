@@ -12,7 +12,7 @@ import { loadSlotVars } from '../core/config.js';
 import { reviewWorkspaceCommandEnvOptions } from '../review-workspaces/skills.js';
 import { reviewWorkspaceRunnerVars } from '../runners/review-workspace-context.js';
 import { recoverWorkspaceUsageBindings } from '../runners/session-usage-recovery.js';
-import { getRun, persistRunNow, updateRun } from '../runs/store.js';
+import { getRun, getRunWithArchived, persistRunNow, updateRun } from '../runs/store.js';
 
 import {
   recoveredWorkerSessionReceipt,
@@ -28,7 +28,11 @@ import {
   receiptChecklistMarks,
   unavailableRunnerSessionUsage,
 } from './session-usage.js';
-import { workspaceUsageMetrics } from './session-usage-result.js';
+import {
+  resolvePriorReviewSessionTotal,
+  usesReviewChainSessionTotal,
+  workspaceUsageMetrics,
+} from './session-usage-result.js';
 
 export function recordRunSessionUsage(runId: string, receipt: RunnerSessionUsage): void {
   const run = getRun(runId);
@@ -221,10 +225,15 @@ async function persistCapturedRunUsage(runId: string): Promise<void> {
   if (!latest) return;
   const terminal = isTerminalRunStatus(latest.status);
   if (terminal) clearLiveSessionUsageThrottle(runId);
+  const priorTotal =
+    latest.reviewWorkspace && !latest.slotId && usesReviewChainSessionTotal(latest)
+      ? await resolvePriorReviewSessionTotal(latest, (id) => getRunWithArchived(id))
+      : undefined;
+  const fresh = getRun(runId) ?? latest;
   await persistRunNow(
     updateRun(runId, {
-      metrics: workspaceUsageMetrics(latest),
-      ...(terminal && latest.liveSessionUsage !== undefined ? { liveSessionUsage: undefined } : {}),
+      metrics: workspaceUsageMetrics(fresh, priorTotal),
+      ...(terminal && fresh.liveSessionUsage !== undefined ? { liveSessionUsage: undefined } : {}),
     }),
     'agent session usage captured',
   );

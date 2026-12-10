@@ -9,6 +9,8 @@ import {
   RUN_VIEW_FIELDS,
 } from '@farmslot/protocol';
 import {
+  formatUsageCost,
+  reviewChainCostView,
   type ReviewHistoryFix,
   type ReviewHistoryRoundCard,
   reviewRoundCosts,
@@ -262,6 +264,10 @@ export function ReviewHistoryPanel({
         params: { runId: run.id, artifact: path },
       }));
   const history = useReviewHistory(run, chain ?? reviewChainForRun(run));
+  const chainCost = useMemo(
+    () => reviewChainCostView(history.chain, formatUsageCost),
+    [history.chain],
+  );
   const costs = useMemo(
     () =>
       reviewRoundCosts(
@@ -276,7 +282,10 @@ export function ReviewHistoryPanel({
     <View style={styles.section} testID="run-review-history">
       <View style={styles.header}>
         <Text style={styles.title}>Review history</Text>
-        <Text style={styles.count}>{history.summary}</Text>
+        <Text style={styles.count}>
+          {history.summary}
+          {chainCost.totalLabel ? ` · ${chainCost.totalLabel}` : ''}
+        </Text>
         <Pressable style={styles.diffButton} onPress={history.refresh}>
           <Text style={styles.diffButtonText}>Refresh</Text>
         </Pressable>
@@ -286,21 +295,33 @@ export function ReviewHistoryPanel({
       <View style={styles.timeline}>
         {history.chain
           .filter((entry) => entry.runId !== run.id || !history.roundCount)
-          .map((entry) => (
-            <View key={entry.runId} style={styles.reviewerCard}>
-              <Text style={styles.reviewerTitle}>
-                Generation {entry.generation} · {entry.verdict}
-              </Text>
-              <Text style={styles.meta}>
-                {entry.runner} / {entry.model} · {entry.mode.toUpperCase()} · {entry.range}
-              </Text>
-              {entry.diffPath ? (
-                <Pressable style={styles.diffButton} onPress={() => openArtifact(entry.diffPath!)}>
-                  <Text style={styles.diffButtonText}>Reviewed code diff</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          ))}
+          .map((entry) => {
+            const cumulative = chainCost.formatEntryChainTotal(entry);
+            return (
+              <View key={entry.runId} style={styles.reviewerCard}>
+                <Text style={styles.reviewerTitle}>
+                  Generation {entry.generation} · {entry.verdict}
+                </Text>
+                <Text style={styles.meta}>
+                  {entry.runner} / {entry.model} · {entry.mode.toUpperCase()} · {entry.range}
+                </Text>
+                {entry.costUsd != null || entry.costReason ? (
+                  <Text style={styles.meta}>
+                    {chainCost.formatEntryCost(entry)}
+                    {cumulative ? ` (${cumulative})` : ''}
+                  </Text>
+                ) : null}
+                {entry.diffPath ? (
+                  <Pressable
+                    style={styles.diffButton}
+                    onPress={() => openArtifact(entry.diffPath!)}
+                  >
+                    <Text style={styles.diffButtonText}>Reviewed code diff</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          })}
         {history.cards.map((card) => (
           <ReviewRoundCard
             key={card.round.key}

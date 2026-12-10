@@ -11,6 +11,7 @@ import {
   deadlinePiFetch,
   fetchOpenAiModels,
   listPiProviderSources,
+  observeStaticPiProviders,
   openaiBaseUrl,
   PiProviderConfigurationError,
   piSdkModels,
@@ -1882,6 +1883,78 @@ test('non-explicit default thinking clamps to off for reasoning:false models whi
     wrapped('https://litellm.test/v1/chat/completions', {
       method: 'POST',
       body: JSON.stringify({ model: reasoning.id, messages: [] }),
+    }),
+    /PI_REASONING_EFFORT_MISMATCH/,
+  );
+});
+
+test('providerReasoningFetch intercepts /responses and observeStaticPiProviders binds static LiteLLM endpoint', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-static-responses-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const baseUrl = 'https://gateway.example/v1';
+  const staticModels = [
+    {
+      id: 'responses-model',
+      api: 'openai-responses',
+      baseUrl,
+      reasoning: true,
+      thinkingLevelMap: { low: 'low', high: 'high', off: null },
+      contextWindow: 272000,
+      maxTokens: 128000,
+      cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
+    },
+  ];
+  writeFileSync(
+    join(dir, 'models.json'),
+    JSON.stringify({ providers: { litellm: { baseUrl, models: staticModels } } }),
+  );
+  const observed = await observeStaticPiProviders(
+    [],
+    async () => ({
+      getError: () => null,
+      getModels: (id) => (id === 'litellm' ? staticModels : []),
+    }),
+    { PI_CODING_AGENT_DIR: dir },
+  );
+  assert.equal(observed.length, 1);
+  assert.equal(observed[0].baseUrl, baseUrl);
+  assert.equal(
+    observed[0].models[0].cost,
+    null,
+    'unverified static rates are never trusted as quotes',
+  );
+
+  const recorded = [];
+  const wrapped = providerReasoningFetch(
+    async (url) => {
+      const response = new Response('{}', { status: 200 });
+      Object.defineProperty(response, 'url', { value: String(url) });
+      return response;
+    },
+    observed,
+    (config) => recorded.push(config),
+    'high',
+  );
+  await wrapped(`${baseUrl}/responses`, {
+    method: 'POST',
+    body: JSON.stringify({
+      model: 'responses-model',
+      reasoning: { effort: 'high' },
+      max_output_tokens: 16384,
+    }),
+  });
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].model, 'responses-model');
+  assert.equal(recorded[0].effort, 'high');
+  assert.equal(recorded[0].requestedMaxTokens, 16384);
+  assert.equal(recorded[0].cost, null);
+  assert.match(recorded[0].endpoint ?? '', /^sha256:/);
+
+  // Mismatched wire reasoning effort on /responses is refused before sending.
+  await assert.rejects(
+    wrapped(`${baseUrl}/responses`, {
+      method: 'POST',
+      body: JSON.stringify({ model: 'responses-model', reasoning: { effort: 'low' } }),
     }),
     /PI_REASONING_EFFORT_MISMATCH/,
   );

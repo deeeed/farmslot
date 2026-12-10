@@ -1,0 +1,1 @@
+- Record both incremental generation deltas (`sessionUsageScope: 'review-generation-delta'`) and cumulative `reviewChainUsageTotal` for warm static tmux reviews, and project cumulative `chainTotalCostUsd` onto review chains.

@@ -21,7 +21,6 @@ import {
   type ReviewPolicy,
   type ReviewStatus,
   type Run,
-  type RunnerSessionUsage,
 } from '@farmslot/protocol';
 
 import { getProjectField, loadProjectVars, loadSlotVars, SlotConfigError } from '../core/config.js';
@@ -64,6 +63,11 @@ import {
   runnerUsageMetrics,
   usesReviewChainSessionTotal,
 } from '../runtime/session-usage.js';
+import {
+  computeReviewGenerationDelta,
+  extractPriorReviewSessionTotal,
+  type SessionUsageNumbers,
+} from '../runtime/session-usage-result.js';
 import {
   ACCEPTANCE_STATUS_FILENAME,
   acceptanceCoverageMarkdown,
@@ -272,39 +276,11 @@ export interface SessionCostSnapshot {
   actualModel: string | null;
 }
 
-type SessionUsageNumbers = Pick<
-  RunnerSessionUsage,
-  | 'costUsd'
-  | 'turns'
-  | 'inputTokens'
-  | 'outputTokens'
-  | 'cacheCreation'
-  | 'cacheRead'
-  | 'totalTokens'
->;
-
 function priorReviewSessionTotal(run: Run): SessionUsageNumbers | null {
   const priorRunId = run.repeatReviewContext?.priorRunId;
   if (!priorRunId) return null;
   const prior = getRun(priorRunId);
-  if (!prior) return null;
-  const chainTotal = prior.metrics.reviewChainUsageTotal;
-  if (chainTotal) return chainTotal;
-  const legacyTotal = {
-    costUsd: prior.metrics.costEstimate ?? null,
-    turns: prior.metrics.sessionTurns ?? null,
-    inputTokens: prior.metrics.sessionInputTokens ?? null,
-    outputTokens: prior.metrics.sessionOutputTokens ?? null,
-    cacheCreation: prior.metrics.sessionCacheCreation ?? null,
-    cacheRead: prior.metrics.sessionCacheRead ?? null,
-    totalTokens: prior.metrics.sessionTotalTokens ?? null,
-  };
-  return Object.values(legacyTotal).some((value) => value !== null) ? legacyTotal : null;
-}
-
-function usageDelta(current: number | null, prior: number | null | undefined): number | null {
-  if (current === null || prior == null || current < prior) return null;
-  return current - prior;
+  return prior ? extractPriorReviewSessionTotal(prior, run) : null;
 }
 
 export async function extractAndPersistSessionCost(runId: string): Promise<SessionCostSnapshot> {
@@ -369,15 +345,7 @@ export async function extractAndPersistSessionCost(runId: string): Promise<Sessi
       const priorTotal = priorReviewSessionTotal(run);
       metricsPatch.reviewChainUsageTotal = usage;
       if (priorTotal) {
-        accounted = {
-          costUsd: usageDelta(costUsd, priorTotal.costUsd),
-          turns: usageDelta(turns, priorTotal.turns),
-          inputTokens: usageDelta(inputTokens, priorTotal.inputTokens),
-          outputTokens: usageDelta(outputTokens, priorTotal.outputTokens),
-          cacheCreation: usageDelta(cacheCreation, priorTotal.cacheCreation),
-          cacheRead: usageDelta(cacheRead, priorTotal.cacheRead),
-          totalTokens: usageDelta(totalTokens, priorTotal.totalTokens),
-        };
+        accounted = computeReviewGenerationDelta(accounted, priorTotal);
         metricsPatch.sessionUsageScope = 'review-generation-delta';
       } else {
         metricsPatch.sessionUsageScope = 'review-chain-total';

@@ -453,3 +453,82 @@ test('Pi trailing empty aborted turn keeps verified LiteLLM session cost while g
     assert.equal(localAborted?.costReason, 'local, unpriced');
   }
 });
+
+test('remote route-bound Pi transcript without request entries prices when static models.json matches endpoint', async (t) => {
+  const { liteLlmEndpointId } =
+    await import('@farmslot/agent-runtime/scripts/litellm-endpoint.cjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'pi-static-route-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'session.jsonl');
+  const agentDir = path.join(root, 'pi-agent');
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(agentDir, { recursive: true });
+  const endpointUrl = 'https://gateway.example/v1';
+  await writeFile(
+    path.join(agentDir, 'models.json'),
+    JSON.stringify({ providers: { litellm: { baseUrl: endpointUrl } } }),
+  );
+  await writeFile(
+    file,
+    [
+      { type: 'message', id: 'u1', parentId: null, message: { role: 'user' } },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'u1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'responses-fixture',
+          stopReason: 'toolUse',
+          usage: {
+            input: 1000,
+            output: 200,
+            cacheRead: 10_000,
+            cacheWrite: 1000,
+            cost: { input: 0.002, output: 0.002, cacheRead: 0.001, cacheWrite: 0, total: 0.005 },
+          },
+        },
+      },
+    ]
+      .map((record) => JSON.stringify(record))
+      .join('\n') + '\n',
+  );
+  const route = {
+    endpointId: liteLlmEndpointId(endpointUrl)!,
+    prices: new Map<string, PiModelCostMetadata>([
+      ['responses-fixture', { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }],
+    ]),
+  };
+  // Matching static models.json endpoint: (1000*2 + 200*10 + 10000*0.1 + 1000*2.5) / 1e6 = 0.0075
+  const priced = await runSessionUsage({
+    repo: '',
+    slotId: 'pi-static-route',
+    action: 'total',
+    forcedPath: file,
+    forcedRunner: 'pi',
+    environment: { PI_CODING_AGENT_DIR: agentDir },
+    liteLlmPrices: new Map(),
+    liteLlmRoute: route,
+  });
+  assert.match(priced, /cost_usd=0\.0075000000/);
+  assert.doesNotMatch(priced, /cost_reason=/);
+
+  // Different static endpoint stays strictly unpriced.
+  await writeFile(
+    path.join(agentDir, 'models.json'),
+    JSON.stringify({ providers: { litellm: { baseUrl: 'https://other-gateway.example/v1' } } }),
+  );
+  const mismatch = await runSessionUsage({
+    repo: '',
+    slotId: 'pi-static-route',
+    action: 'total',
+    forcedPath: file,
+    forcedRunner: 'pi',
+    environment: { PI_CODING_AGENT_DIR: agentDir },
+    liteLlmPrices: new Map(),
+    liteLlmRoute: route,
+  });
+  assert.doesNotMatch(mismatch, /cost_usd=/);
+  assert.match(mismatch, /cost_reason=No verified model price/);
+});

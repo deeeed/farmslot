@@ -12,6 +12,7 @@ export function RunCostCard({ run }: { run: Run }) {
   return (
     <View style={styles.section} testID="run-cost">
       <Text style={styles.title}>{cost.subtotal}</Text>
+      {cost.chainTotal ? <Text style={styles.meta}>{cost.chainTotal}</Text> : null}
       {cost.liveBadge && cost.liveBadge !== cost.subtotal ? (
         <Text style={styles.meta}>{cost.liveBadge}</Text>
       ) : null}

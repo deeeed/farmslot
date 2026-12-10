@@ -1,0 +1,1 @@
+- Verify static Pi `models.json` LiteLLM endpoint digests for route-bound remote Pi receipts that lack `farmslot-model-request` entries (such as OpenAI Responses API or static-only LiteLLM sessions).

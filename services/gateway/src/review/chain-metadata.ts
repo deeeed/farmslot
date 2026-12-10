@@ -21,10 +21,12 @@ export function reviewChainWithMetrics(
   const contributions = sessionUsageContributions(chainRuns);
   const lastInventory = new Map<string, ReturnType<typeof allRunSessionUsageReceipts>[number]>();
   let missingEarlier = false;
+  let runningTotal: number | null = 0;
   return chain.map((entry) => {
     const record = byId.get(entry.runId);
     if (!record) {
       missingEarlier = true;
+      runningTotal = null;
       return entry;
     }
     const rows = (contributions.get(record.id) ?? []).filter(
@@ -38,10 +40,23 @@ export function reviewChainWithMetrics(
       const prior = key ? lastInventory.get(key) : undefined;
       return prior ? [prior] : [];
     });
-    const cost =
+    const rawCost =
       missingEarlier && entry.mode === 'warm'
         ? { costUsd: null, costReason: 'Earlier session usage unavailable' }
         : sessionCosts(rows, [...inventory, ...baselines]);
+    const cost =
+      rawCost.costUsd != null
+        ? { ...rawCost, costUsd: Number(rawCost.costUsd.toFixed(10)) }
+        : rawCost;
+    if (
+      runningTotal !== null &&
+      typeof cost.costUsd === 'number' &&
+      Number.isFinite(cost.costUsd)
+    ) {
+      runningTotal = Number((runningTotal + cost.costUsd).toFixed(10));
+    } else {
+      runningTotal = null;
+    }
     for (const row of inventory) {
       const key = sessionUsageKey(row);
       if (key) lastInventory.set(key, row);
@@ -50,6 +65,7 @@ export function reviewChainWithMetrics(
       ...entry,
       durationMs: record.metrics.durationMs ?? null,
       ...cost,
+      chainTotalCostUsd: runningTotal,
     };
   });
 }

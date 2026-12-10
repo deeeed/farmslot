@@ -19,11 +19,9 @@ import {
   modeForFlow,
   modelsMatch,
   normalizeRunTags,
-  observedReviewSessionContinuity,
   type PriorFamilyProof,
   type PRStatus,
   resolveRunSlotId,
-  reviewChainForRun,
   reviewPublicationPending,
   reviewPublicationPolicyForRun,
   type Run,
@@ -47,7 +45,6 @@ import { gateway } from '../../gateway-client.js';
 import { isPrLinkageMissing } from '../../state.js';
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 import type { ProgressReadNotice } from '../../utils/progress-read-status.js';
-import { formatUsageCost } from '../../utils/review-gate-display.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { viewDetails } from '../../utils/view-state.js';
 import type { AcceptanceEvidenceOpen } from '../progress-tracker/acceptance-panel.js';
@@ -76,7 +73,8 @@ import {
 } from './review-execution-location.js';
 import type { RunLifecycleAction } from './run-detail-actions.js';
 import { renderCancelledRunSlotChoices } from './run-detail-cancelled-slot-renderers.js';
-import { renderRunCost } from './run-detail-cost.js';
+import { renderReviewChain, renderRunCost } from './run-detail-cost.js';
+export { renderReviewChain } from './run-detail-cost.js';
 import {
   canLaunchComparisonSibling,
   canReplayRunSteps,
@@ -579,50 +577,6 @@ export function renderRunGrade(grade: RunGrade): unknown {
           >`
         : nothing}
     </div>
-  `;
-}
-
-export function renderReviewChain(run: Run): unknown {
-  const chain = reviewChainForRun(run);
-  if (chain.length === 0) return nothing;
-  return html`
-    <section class="review-chain" aria-label="Review chain">
-      <div class="review-chain-title">Review chain · ${chain.length} generation(s)</div>
-      <div class="review-chain-grid">
-        ${chain.map((entry) => {
-          const range = `${entry.baseSha?.slice(0, 8) ?? 'base'} → ${entry.headSha?.slice(0, 8) ?? 'pending'}`;
-          const continuity = observedReviewSessionContinuity(entry);
-          return html`
-            <a class="review-chain-row" href=${`#run/${entry.runId}`}>
-              <span class="review-chain-generation">G${entry.generation}</span>
-              <span title=${`${entry.repository}#${entry.prNumber}`}>${range}</span>
-              <span class="review-chain-execution">
-                <span>${entry.runner ?? 'Unknown runner'} / ${entry.model ?? 'default'}</span>
-                <span class="review-chain-metrics">
-                  <span title="Recorded generation duration"
-                    >${entry.durationMs == null
-                      ? 'Time unavailable'
-                      : formatDuration(entry.durationMs)}</span
-                  >
-                  ·
-                  <span title="Recorded generation cost"
-                    >${formatUsageCost(entry.costUsd, entry.costReason ?? 'Cost unavailable')}</span
-                  >
-                </span>
-              </span>
-              <span>${entry.mode.toUpperCase()} · ${entry.validationDepth}</span>
-              <span
-                >${entry.verdict} ·
-                ${entry.unresolvedCount == null
-                  ? 'unresolved pending'
-                  : `${entry.unresolvedCount} unresolved`}</span
-              >
-              <span class="review-chain-session ${continuity}">${continuity}</span>
-            </a>
-          `;
-        })}
-      </div>
-    </section>
   `;
 }
 
