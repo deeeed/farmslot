@@ -1,0 +1,1 @@
+- Display inline live session cost (`$0.42` exact or `~$0.42` estimated) in the Companion Chat header via `NativeSessionCostPill`, respecting streaming-delta screen-meta gating and hiding local-free or unavailable sessions.

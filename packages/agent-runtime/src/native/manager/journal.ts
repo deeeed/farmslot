@@ -12,10 +12,13 @@ import {
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
-import type {
-  NativeSessionArchiveReceipt,
-  NativeSessionEvent,
-  NativeSessionInfo,
+import {
+  foldNativeSessionAnalyticsEvent,
+  hasNativeSessionAnalyticsAccumulatorData,
+  type NativeSessionAnalyticsAccumulator,
+  type NativeSessionArchiveReceipt,
+  type NativeSessionEvent,
+  type NativeSessionInfo,
 } from '@farmslot/protocol';
 
 import type { NativeConversationJournal } from '../conversation.js';
@@ -25,7 +28,11 @@ import { durableWrite, forEachJournalLineSync, privateDirectory, readJson } from
 import type { NativeEventInput } from '../types.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 
-import { hydrateReplayedConversation, updateConversation } from './conversation-view.js';
+import {
+  attachSessionLiveUsage,
+  hydrateReplayedConversation,
+  updateConversation,
+} from './conversation-view.js';
 import {
   type JournalEntry,
   type ManagerState,
@@ -87,7 +94,7 @@ export function writeSummary(state: ManagerState, record: SessionRecord, journal
   durableWrite(summaryPath(state, journal), {
     version: 1,
     journalBytes: statSync(journal).size,
-    info: record.info,
+    info: attachSessionLiveUsage(record.info, record.analytics),
     context: record.context,
   });
 }
@@ -136,15 +143,32 @@ export type JournalScanResult =
  * final identity, context, and pending requests so settled journals become dormant immediately
  * without retaining events or building worker/conversation projections.
  */
+function isSettledSummaryAnalyticsEvent(event: NativeSessionEvent): boolean {
+  return (
+    event.type === 'session.started' ||
+    event.type === 'turn.usage' ||
+    event.type === 'turn.completed' ||
+    event.type === 'subagent.started' ||
+    event.type === 'subagent.updated' ||
+    event.type === 'subagent.completed' ||
+    event.type === 'subagent.failed'
+  );
+}
+
 export function scanSettledJournalSummary(state: ManagerState, path: string): JournalScanResult {
   let info: NativeSessionInfo | undefined;
   let context: Record<string, string> | undefined;
   let pending: NativeSessionEvent[] = [];
+  let analytics: NativeSessionAnalyticsAccumulator | undefined;
   const lines = forEachJournalLineSync(path, (line) => {
     const entry = JSON.parse(line) as JournalEntry;
     if (entry.info !== undefined) info = entry.info;
     if (entry.context !== undefined) context = entry.context;
     if (entry.pending !== undefined) pending = entry.pending;
+    if (entry.event && isSettledSummaryAnalyticsEvent(entry.event)) {
+      const next = foldNativeSessionAnalyticsEvent(analytics, entry.event);
+      if (hasNativeSessionAnalyticsAccumulatorData(next)) analytics = next;
+    }
   });
   if (!lines) return { status: 'empty' };
   if (!info || !context) throw new Error('Native journal has no durable session identity');
@@ -153,7 +177,8 @@ export function scanSettledJournalSummary(state: ManagerState, path: string): Jo
   if (!isSettledState(info, pending.length) || info.id !== basename(path, '.journal')) {
     return { status: 'unsettled' };
   }
-  const record = createDormantSessionRecord(state, path, info, context);
+  const summaryInfo = attachSessionLiveUsage(info, analytics);
+  const record = createDormantSessionRecord(state, path, summaryInfo, context);
   writeSummary(state, record, path);
   return { status: 'settled', record };
 }
@@ -179,6 +204,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
   let pending: NativeSessionEvent[] = [];
   const commands = new NativeCommandReceipts();
   const events: NativeSessionEvent[] = [];
+  let analytics: NativeSessionAnalyticsAccumulator | undefined;
   const workerHistory = new NativeWorkerHistory();
   const conversations = new Map<string, NativeConversationJournal>();
   let gracefulHostStop = false;
@@ -196,7 +222,11 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
     context = entry.context ?? context;
     pending = entry.pending ?? pending;
     for (const command of entry.commands ?? []) commands.set(command.commandId, command);
-    if (entry.event) events.push(entry.event);
+    if (entry.event) {
+      events.push(entry.event);
+      const next = foldNativeSessionAnalyticsEvent(analytics, entry.event);
+      if (hasNativeSessionAnalyticsAccumulatorData(next)) analytics = next;
+    }
     if (entry.gracefulHostStop === true) gracefulHostStop = true;
     else if (entry.info !== undefined || entry.event !== undefined) gracefulHostStop = false;
   });
@@ -214,6 +244,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
     processes,
     commands,
     events,
+    ...(analytics ? { analytics } : {}),
     pendingRequests,
     sending: false,
     ...(gracefulHostStop ? { gracefulHostStop: true } : {}),

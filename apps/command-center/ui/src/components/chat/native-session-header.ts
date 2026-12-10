@@ -21,10 +21,10 @@ import '../shared/workspace-pin.js';
 import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
 import type { SleekPickerFilterPill } from '../shared/sleek-picker-model.js';
 
-import { renderContextFillPill } from './native-context-meter-ui.js';
 import type { NativeDisplayMode } from './native-display-mode.js';
 import { nativeDisplayModeDescription, nativeDisplayModeLabel } from './native-display-mode.js';
 import type { NativeReadStatusRowContext } from './native-read-status-view.js';
+import { renderHeaderTelemetryPills } from './native-session-cost-ui.js';
 import { renderSessionCwdChip } from './native-session-cwd-chip.js';
 import { renderNativeSessionRenameControl } from './native-session-rename-ui.js';
 import { renderSubagentsPill } from './native-subagents-ui.js';
@@ -269,8 +269,8 @@ function renderHeaderTargetControls(
 }
 
 function renderHeaderContextPill(ctx: NativeSessionHeaderContext) {
-  if (!ctx.session || !ctx.onToggleContextPopover) return nothing;
-  return renderContextFillPill({
+  return renderHeaderTelemetryPills({
+    session: ctx.session,
     metrics: ctx.contextFill,
     analytics: ctx.sessionAnalytics,
     historyWindow: ctx.historyWindow,

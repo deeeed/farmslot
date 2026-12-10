@@ -4,6 +4,8 @@ import {
   classifyContextTooLargeError,
   CONTEXT_TOO_LARGE_ERROR_CODE,
   CONTEXT_TOO_LARGE_USER_ACTION,
+  foldNativeSessionAnalyticsEvent,
+  hasNativeSessionAnalyticsAccumulatorData,
   type NativeSessionEvent,
 } from '@farmslot/protocol';
 import { appendToolOutputTail, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
@@ -239,6 +241,10 @@ export function appendSessionEvent(
   if (event.type === 'command.submitted' || event.type === 'turn.started')
     record.info.nativeSessionHasInput = true;
   record.events.push(enriched);
+  const nextAnalytics = foldNativeSessionAnalyticsEvent(record.analytics, enriched);
+  if (hasNativeSessionAnalyticsAccumulatorData(nextAnalytics)) {
+    record.analytics = nextAnalytics;
+  }
   applyEventTransition(state, record, event, enriched, structuredResult);
   persistRecord(state, record, enriched);
   if (event.type === 'turn.completed') {

@@ -2,6 +2,8 @@ import {
   accumulateNativeSessionAnalytics,
   extractOpeningPromptFromEvents,
   hasNativeSessionAnalyticsAccumulatorData,
+  liveSessionUsageFromAnalytics,
+  type NativeSessionAnalyticsAccumulator,
   type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionReadResult,
@@ -13,15 +15,32 @@ import { nativeRunnerDefinitions as adapters } from '../registry.js';
 import { toPublicCommandReceipt } from './command-receipts.js';
 import type { ManagerState, SessionRecord } from './types.js';
 
+export function attachSessionLiveUsage(
+  info: NativeSessionInfo,
+  analytics: NativeSessionAnalyticsAccumulator | undefined,
+): NativeSessionInfo {
+  const liveUsage =
+    analytics !== undefined
+      ? (liveSessionUsageFromAnalytics(analytics, {
+          runner: info.runner,
+          runnerSessionId: info.nativeSessionId || undefined,
+          nativeSessionId: info.id,
+          model: info.observedModel ?? info.model ?? null,
+        }) ?? undefined)
+      : info.liveUsage;
+  return liveUsage ? { ...info, liveUsage } : info;
+}
+
 export function snapshotSession(
   record: Pick<SessionRecord, 'info'> &
-    Partial<Pick<SessionRecord, 'context' | 'workerLeaseError' | 'reservationError'>>,
+    Partial<Pick<SessionRecord, 'context' | 'workerLeaseError' | 'reservationError' | 'analytics'>>,
 ): NativeSessionInfo {
   const unavailable = adapters[record.info.runner]?.adapter.resumeUnavailableReason?.(
     record.info.version,
   );
+  const baseInfo = attachSessionLiveUsage(record.info, record.analytics);
   return {
-    ...record.info,
+    ...baseInfo,
     ...(!record.workerLeaseError &&
     !record.reservationError &&
     record.context?.workerLaunchDigest?.startsWith('reviewer-v1:')
@@ -42,7 +61,8 @@ export function snapshotSession(
 export type ConversationRecordSlice = Pick<
   SessionRecord,
   'info' | 'events' | 'commands' | 'pendingRequests' | 'workerHistory' | 'conversations'
->;
+> &
+  Partial<Pick<SessionRecord, 'analytics'>>;
 
 function createSeededConversationJournal(
   state: Pick<ManagerState, 'conversationGeneration'>,
@@ -117,7 +137,10 @@ export function updateConversation(
           commands: Array.from(record.commands.recentValues(), toPublicCommandReceipt),
           pendingRequests: [...record.pendingRequests.values()],
         };
-    page.session = snapshotSession({ info: page.session });
+    page.session = snapshotSession({
+      info: page.session,
+      analytics: lease ? page.analytics : record.analytics,
+    });
     page.events =
       event &&
       event.sequence > (page.scope?.startAfter ?? 0) &&
@@ -178,7 +201,10 @@ export function hydrateReplayedConversation(
       ? extractOpeningPromptFromEvents(scopedEvents)
       : undefined;
   const journal = new NativeConversationJournal(state.conversationGeneration, seedOpeningPrompt);
-  page.session = snapshotSession({ info: page.session });
+  page.session = snapshotSession({
+    info: page.session,
+    analytics: lease ? page.analytics : record.analytics,
+  });
   page.events = scopedEvents;
   page.cursor = page.scope?.endAt ?? record.events.length;
   page.hasMore = false;
@@ -236,7 +262,7 @@ export function openConversation(
     journal = new NativeConversationJournal(state.conversationGeneration);
     journal.reset({
       ...page,
-      session: snapshotSession({ info: page.session }),
+      session: snapshotSession({ info: page.session, analytics }),
       historyBefore: start,
       truncated: start > metadata.scope!.startAfter,
       ...(openingPrompt ? { openingPrompt } : {}),

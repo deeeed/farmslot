@@ -1,0 +1,156 @@
+// chat-format.ts — human-readable terminal table and transcript rendering for `farmslot chat`.
+
+import type { NativeSessionInfo } from '@farmslot/protocol';
+
+import { bold, cyan, dim, green, magenta, red, yellow } from '../colors.js';
+import { TableRenderer } from '../table.js';
+
+import {
+  type ChatPendingRequestSummary,
+  type ChatSessionSummary,
+  type ChatTurnSummary,
+  formatInteractiveCardsPlainText,
+  sanitizeTerminalText,
+} from './chat-model.js';
+
+function colorSessionStatus(status: NativeSessionInfo['state']): string {
+  if (status === 'idle') return green(status);
+  if (status === 'running' || status === 'starting') return cyan(status);
+  if (status === 'waiting') return yellow(status);
+  if (status === 'failed') return red(status);
+  return dim(status);
+}
+
+function formatSessionStatusCell(s: ChatSessionSummary): { plain: string; styled: string } {
+  if (s.isCopilot && s.copilotStatus) {
+    const plain =
+      s.copilotStatus === 'running' && s.status === 'waiting'
+        ? 'copilot · waiting'
+        : `copilot · ${s.copilotStatus}`;
+    const styled =
+      s.copilotStatus === 'running'
+        ? s.status === 'waiting'
+          ? yellow(plain)
+          : green(plain)
+        : s.copilotStatus === 'starting' || s.copilotStatus === 'reconnecting'
+          ? cyan(plain)
+          : s.copilotStatus === 'failed' || s.copilotStatus === 'ambiguous'
+            ? red(plain)
+            : yellow(plain);
+    return { plain, styled };
+  }
+  return { plain: s.status, styled: colorSessionStatus(s.status) };
+}
+
+function styleSessionCost(s: Pick<ChatSessionSummary, 'costLabel' | 'costSource'>): string {
+  if (!s.costLabel) return dim('-');
+  return s.costSource === 'estimated' ? dim(s.costLabel) : s.costLabel;
+}
+
+export function renderSessionTable(sessions: ChatSessionSummary[]): string {
+  if (sessions.length === 0) return dim('No Farmslot Chat sessions found.');
+  const showCost = sessions.some((s) => Boolean(s.costLabel));
+  const table = new TableRenderer();
+  table
+    .addColumn('NAME')
+    .addColumn('ID')
+    .addColumn('STATUS')
+    .addColumn('RUNNER')
+    .addColumn('MODEL', { shrinkable: true, minWidth: 10 });
+  if (showCost) table.addColumn('COST');
+  table.addColumn('NODE').addColumn('SLOT').addColumn('CWD', { shrinkable: true, minWidth: 16 });
+  for (const s of sessions) {
+    const displayName = s.isCopilot
+      ? s.name && s.name.toLowerCase() !== 'copilot'
+        ? `[copilot] ${s.name}`
+        : 'copilot'
+      : (s.name ?? '-');
+    const displayId = s.isCopilot && s.id === 'gateway-copilot' ? '-' : s.id.slice(0, 8);
+    const statusCell = formatSessionStatusCell(s);
+    const plain = [
+      displayName,
+      displayId,
+      statusCell.plain,
+      s.runner,
+      s.model ?? '-',
+      ...(showCost ? [s.costLabel ?? '-'] : []),
+      s.executionNodeId,
+      s.slotId ?? '-',
+      s.cwd,
+    ];
+    const styled = [
+      s.isCopilot ? bold(magenta(displayName)) : s.name ? bold(cyan(s.name)) : dim('-'),
+      dim(displayId),
+      statusCell.styled,
+      s.runner,
+      s.model ?? '-',
+      ...(showCost ? [styleSessionCost(s)] : []),
+      s.executionNodeId,
+      s.slotId ? cyan(s.slotId) : dim('-'),
+      s.cwd,
+    ];
+    table.addRow(plain, styled);
+  }
+  return table.render();
+}
+
+export function renderReadTranscript(result: {
+  session: ChatSessionSummary;
+  turns: ChatTurnSummary[];
+  totalTurns: number;
+  pendingRequests: ChatPendingRequestSummary[];
+  incomplete?: boolean;
+}): string {
+  const s = result.session;
+  const titleLabel = s.isCopilot
+    ? s.name && s.name.toLowerCase() !== 'copilot'
+      ? `[copilot] ${s.name}`
+      : 'copilot'
+    : (s.name ?? s.id.slice(0, 8));
+  const statusCell = formatSessionStatusCell(s);
+  const costSegment = s.costLabel ? ` · ${styleSessionCost(s)}` : '';
+  const header = `${bold(s.isCopilot ? magenta(titleLabel) : titleLabel)} · ${s.runner}${s.model ? ` (${s.model})` : ''} · ${statusCell.styled}${costSegment} · ${dim(s.executionNodeId)}`;
+  const lines: string[] = [header, dim(s.cwd), ''];
+  if (result.incomplete) {
+    lines.push(
+      yellow(
+        'Warning: journal exceeded page cap; newer events exist beyond this snapshot. Use `farmslot rpc native.session.read` with an explicit cursor.',
+      ),
+    );
+  }
+  if (result.turns.length === 0) {
+    lines.push(dim('No turns recorded yet.'));
+  } else {
+    if (result.totalTurns > result.turns.length) {
+      lines.push(dim(`Showing last ${result.turns.length} of ${result.totalTurns} turns:`));
+    }
+    for (const turn of result.turns) {
+      if (turn.userText) {
+        lines.push(`${bold(cyan('You:'))} ${sanitizeTerminalText(turn.userText)}`);
+      }
+      for (const tool of turn.tools) {
+        const label = sanitizeTerminalText(tool.title ?? tool.command ?? tool.name);
+        lines.push(
+          `  ${dim(`[${sanitizeTerminalText(tool.name)}:${sanitizeTerminalText(tool.status)}]`)} ${label}`,
+        );
+      }
+      if (turn.assistantText.trim()) {
+        lines.push(
+          `${bold(green(`${s.runner}:`))} ${sanitizeTerminalText(formatInteractiveCardsPlainText(turn.assistantText.trim()))}`,
+        );
+      }
+      for (const err of turn.errors) {
+        lines.push(`  ${red(`error: ${sanitizeTerminalText(err)}`)}`);
+      }
+      lines.push('');
+    }
+  }
+  if (result.pendingRequests.length > 0) {
+    lines.push(yellow(`Pending requests (${result.pendingRequests.length}):`));
+    for (const req of result.pendingRequests) {
+      lines.push(`  [${req.type}] ${req.requestId}: ${sanitizeTerminalText(req.title)}`);
+      if (req.detail) lines.push(`    ${dim(sanitizeTerminalText(req.detail))}`);
+    }
+  }
+  return lines.join('\n').trimEnd();
+}

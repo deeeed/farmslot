@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import {
+  hasNativeSessionAnalyticsAccumulatorData,
   type NativeApprovalMode,
   type NativeCommandObservation,
   type NativeContextCompactionRecord,
@@ -123,6 +124,9 @@ export function readSession(
       record.info.workerManaged ? toPassiveCommandReceipt : toPublicCommandReceipt,
     ),
     pendingRequests: [...record.pendingRequests.values()],
+    ...(hasNativeSessionAnalyticsAccumulatorData(record.analytics)
+      ? { analytics: structuredClone(record.analytics) }
+      : {}),
   };
 }
 
@@ -150,6 +154,7 @@ export function readWorkerSession(
     session: snapshotSession({
       ...record,
       info: result.session,
+      analytics: result.analytics,
       context:
         result.session.workerLeaseId === record.info.workerLeaseId &&
         result.session.generation === record.info.generation
