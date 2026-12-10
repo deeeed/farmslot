@@ -1,0 +1,1 @@
+- Inherit the updated shared diff-scope rule in generated task documents and review prompts so behavioral or production-code changes beyond the ticket's root cause are flagged as blockers unless explicitly authorized.

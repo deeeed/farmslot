@@ -1,0 +1,1 @@
+- Require reviewers to flag behavioral or production-code changes beyond the ticket's root cause as diff-scope blockers unless explicitly authorized by the ticket, and remind reviewers in the diff-scope packet footer that path scans cannot detect them.

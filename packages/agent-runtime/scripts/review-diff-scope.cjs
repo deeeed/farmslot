@@ -32,6 +32,7 @@ const REVIEW_DIFF_SCOPE_RULE = [
   'BLOCKER unless the ticket explicitly authorizes the change:',
   ...sensitivePaths.map(([category]) => `- ${category}.`),
   '- Repository-wide formatting churn.',
+  "- Behavioral or production-code changes beyond the ticket's root cause (extra features, unsolicited edits to neighboring components or callers, or speculative fixes for unrelated paths not required by the ticket's acceptance criteria).",
   '',
   'A required test does not by itself authorize a CI job, agent configuration or dependency change. Inspect sensitive-path candidates against the actual ticket; a path match is a review prompt, not proof of authorization or a waiver.',
   'SHOULD-FIX: unrelated refactors, renames or dead-code removal outside the touched area, and new abstractions with one caller (a parameter added to an existing function is not one).',
@@ -60,7 +61,7 @@ function buildDiffScopePacket(files, unavailable, approvalPolicy) {
     '',
     '### Sensitive-path candidates requiring explicit ticket authorization',
     unavailable ? 'UNVERIFIED' : JSON.stringify(candidates),
-    'The path scan cannot detect unrelated refactors, formatting churn or single-caller abstractions. Review the diff for those as well.',
+    "The path scan cannot detect changes beyond the ticket's root cause, unrelated refactors, formatting churn or single-caller abstractions. Review the diff for those as well.",
   ].join('\n');
 }
 
