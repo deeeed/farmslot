@@ -1,0 +1,1 @@
+- Adapt Claude, Codex, Pi, and ACP (Cursor) native session runners to emit live `turn.usage` / `turn.completed` counters and expose O(1) lease-scoped cumulative analytics on `NativeWorkerHistory.read`.

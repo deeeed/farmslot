@@ -8,6 +8,21 @@ export function writePiReasoningReceipt(
   },
 ): void;
 
+export interface PiMessageUsageDelta {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  costUsd: number | null;
+  localFree: boolean;
+  model: string | null;
+}
+
+export function piMessageTokenUsage(message: unknown): number;
+export function piMessageUsageDelta(message: unknown): PiMessageUsageDelta | null;
+export function piTurnFailure(messages: unknown): string | null;
+
 export interface PiHookParams {
   obsDir: string;
   event: string;
@@ -17,8 +32,9 @@ export interface PiHookParams {
   toolName?: string | null;
   cwd?: string | null;
   usageTokens?: number;
+  liveUsageDelta?: PiMessageUsageDelta | null;
   startupGraceMs?: number | null;
-  failure?: string;
+  failure?: string | null;
   env?: Record<string, string | undefined>;
 }
 

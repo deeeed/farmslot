@@ -1,0 +1,1 @@
+- Reconcile provisional `Run.liveSessionUsage` with finalized `RunnerSessionUsage` receipts in `runCostSummary` / `runCostSummaryForRun` without double-counting and with explicit unavailable states instead of `$0`.

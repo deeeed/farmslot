@@ -24,9 +24,16 @@ import {
   readNativeWorkerTarget,
 } from '../runners/native/worker-history.js';
 import { getRun } from '../runs/store.js';
+import { observeNativeWorkerConversationLiveUsage } from '../runtime/live-session-usage.js';
 import type { ClientState } from '../server/client-state.js';
 import { SerializedPayload } from '../server/event-frame.js';
 
+import {
+  serializedUpdate as serialized,
+  serializedUpdateBytes as serializedBytes,
+  updateFrameOverhead as frameOverhead,
+  viewerUpdatePayload as viewerPayload,
+} from './native-conversation-framing.js';
 import {
   assertNativeObservationAuthority,
   authorizeNativeObservation,
@@ -35,40 +42,6 @@ import {
 import { resourceRevisions } from './revisions.js';
 
 const MAX_BYTES = 1024 * 1024;
-interface SerializedUpdate {
-  json: string;
-  bytes: number;
-}
-/** Each update's JSON and size, serialized once and shared by every viewer of its source. */
-const updateJson = new WeakMap<NativeConversationUpdate, SerializedUpdate>();
-function serialized(update: NativeConversationUpdate): SerializedUpdate {
-  let entry = updateJson.get(update);
-  if (!entry) {
-    const json = JSON.stringify(update);
-    entry = { json, bytes: Buffer.byteLength(json) };
-    updateJson.set(update, entry);
-  }
-  return entry;
-}
-function serializedBytes(update: NativeConversationUpdate): number {
-  return serialized(update).bytes;
-}
-/** A viewer's payload, `{...update, subscriptionId}`, spliced onto the shared update JSON. */
-function viewerPayload(updateJson: string, subscriptionId: string): string {
-  return `${updateJson.slice(0, -1)},"subscriptionId":${JSON.stringify(subscriptionId)}}`;
-}
-/** Event frame bytes around a payload of `{...update, subscriptionId}`, plus the prior margin. */
-function frameOverhead(subscriptionId: string): number {
-  return (
-    Buffer.byteLength(
-      JSON.stringify({
-        type: 'event',
-        event: Events.NATIVE_SESSION_DELTA,
-        payload: { subscriptionId },
-      }),
-    ) + 64
-  );
-}
 type TerminalReason = Extract<NativeConversationUpdate, { kind: 'terminal' }>['reason'];
 interface Source {
   entry: SourceEntry;
@@ -430,6 +403,12 @@ export class NativeConversations {
           source.journal.commit(page);
         }
         source.cursor = update.cursor;
+        observeNativeWorkerConversationLiveUsage(
+          worker,
+          page.session,
+          source.journal.sessionAnalytics,
+          update.kind === 'reset' ? undefined : update.page.events,
+        );
       } catch {
         // A malformed or replaced source is terminal, never a frame for another session.
         this.failSource(source, 'resync-required');
@@ -458,6 +437,11 @@ export class NativeConversations {
       this.validate(initial, owner, nodeId, sessionId, worker, initial.snapshot);
       const journal = new NativeConversationJournal(initial.cursor.hostGeneration);
       journal.reset(initial.snapshot);
+      observeNativeWorkerConversationLiveUsage(
+        worker,
+        initial.snapshot.session,
+        journal.sessionAnalytics,
+      );
       source = {
         entry,
         owner,

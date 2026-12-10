@@ -275,7 +275,18 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           if (!command) return;
           if (kind === 'usage_update') {
             // A context reading is not native acceptance: Antigravity sends one on receipt.
-            command.usage = acpUsageUpdate(command.usage, update);
+            const nextUsage = acpUsageUpdate(command.usage, update);
+            command.usage = nextUsage;
+            if (nextUsage.cost) {
+              publish({
+                type: 'turn.usage',
+                usage: {
+                  cost: nextUsage.cost,
+                  ...(nextUsage.context ? { context: nextUsage.context } : {}),
+                },
+                ...(confirmedModel ? { data: { model: confirmedModel } } : {}),
+              });
+            }
             return;
           }
           if (kind === 'user_message_chunk') {

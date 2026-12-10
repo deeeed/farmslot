@@ -1,4 +1,9 @@
-import type { AgentContext, Run, RunnerReasoningReceipt } from '@farmslot/protocol';
+import type {
+  AgentContext,
+  LiveSessionUsage,
+  Run,
+  RunnerReasoningReceipt,
+} from '@farmslot/protocol';
 
 import type { loadSlotVars } from '../core/config.js';
 
@@ -29,6 +34,8 @@ export interface ObservabilityReading<T> {
   turnToken?: string;
   /** Active input's startup grace from its turn clock; null means wait for turn completion. */
   startupGraceMs?: number | null;
+  /** Standardized provisional live usage carried on the runner's observability snapshot. */
+  liveUsage?: LiveSessionUsage;
 }
 
 export type RunnerActivity = 'idle' | 'composing' | 'tool-running' | 'awaiting-input' | 'unknown';
@@ -80,6 +87,8 @@ export interface HookRecord {
   sentAt?: number;
   tmuxPane?: string;
   slotId?: string;
+  /** Standardized provisional live usage written by the runner hook/extension. */
+  liveUsage?: LiveSessionUsage;
 }
 
 export interface StatuslineRecord {
@@ -93,6 +102,8 @@ export interface StatuslineRecord {
   ctxPct?: number;
   contextPct?: number;
   tmuxPane?: string;
+  /** Standardized provisional live usage written by the statusline hook. */
+  liveUsage?: LiveSessionUsage;
 }
 
 export interface RunnerObservability {

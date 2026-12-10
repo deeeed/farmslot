@@ -10,7 +10,6 @@ import {
   type NativeSessionTool,
   type NativeToolDiff,
   type NativeToolKind,
-  type NativeTurnUsage,
   normalizeHarnessProfileId,
 } from '@farmslot/protocol';
 import { PI_THINKING_LEVELS } from '@farmslot/protocol/contracts/runs';
@@ -21,12 +20,12 @@ import { startPiCommandDiscovery } from './commands.js';
 import { handlePiOutOfBandMessage } from './compaction-events.js';
 import {
   piDeclaredAttachments,
-  piOptionalRecord,
   type PiRecord,
   PiRpc,
   piSessionStartedData,
   validatePiRequestedModel,
 } from './pi-rpc.js';
+import { parsePiAssistantUsage } from './pi-usage.js';
 import { NativeRequestRefused } from './process.js';
 import type { NativeAdapter, NativeAdapterOptions, NativeEventInput } from './types.js';
 
@@ -123,26 +122,9 @@ export function buildPiNativeEnv(
 }
 
 const piString = (value: unknown) => (typeof value === 'string' ? value : undefined);
-const piNumber = (value: unknown) =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
-
-const LOCAL_PROVIDERS = new Set(['localsparks', 'omlx', 'ollama', 'lmstudio', 'sparks']);
 const MAX_WRITE_BEFORE_BYTES = 128 * 1024;
 
 type PiWriteBefore = { kind: 'new' } | { kind: 'existing'; text: string } | { kind: 'unknown' };
-
-function isLocalPiProvider(
-  messageProvider: string | undefined,
-  requestedModel: string | undefined,
-  sessionProvider: string | undefined,
-): boolean {
-  const requestedProvider =
-    requestedModel && requestedModel.includes('/')
-      ? requestedModel.slice(0, requestedModel.indexOf('/'))
-      : undefined;
-  const resolved = (messageProvider ?? requestedProvider ?? sessionProvider)?.trim().toLowerCase();
-  return resolved !== undefined && LOCAL_PROVIDERS.has(resolved);
-}
 
 function captureWriteBefore(cwd: string, args: unknown): PiWriteBefore {
   const input = args && typeof args === 'object' && !Array.isArray(args) ? (args as PiRecord) : {};
@@ -394,51 +376,18 @@ export const piNativeAdapter: NativeAdapter = {
                 final.stopReason === 'error'
                   ? (piString(final.errorMessage) ?? 'Pi model request failed')
                   : undefined;
-              const rawUsage = piOptionalRecord(final.usage);
-              if (rawUsage) {
-                const inputTokens = piNumber(rawUsage.input);
-                const outputTokens = piNumber(rawUsage.output);
-                const reasoningTokens =
-                  piNumber(rawUsage.reasoning) ?? piNumber(rawUsage.thoughtTokens);
-                const cacheReadTokens = piNumber(rawUsage.cacheRead);
-                const cacheWriteTokens = piNumber(rawUsage.cacheWrite);
-                const costUsd = piNumber(piOptionalRecord(rawUsage.cost)?.total);
-                if (
-                  inputTokens !== undefined ||
-                  outputTokens !== undefined ||
-                  reasoningTokens !== undefined ||
-                  cacheReadTokens !== undefined ||
-                  cacheWriteTokens !== undefined ||
-                  costUsd !== undefined
-                ) {
-                  const elapsedMs =
-                    command.turnStartedAt !== undefined
-                      ? Math.max(0, Date.now() - command.turnStartedAt)
-                      : undefined;
-                  const tokensPerSecond =
-                    outputTokens !== undefined &&
-                    outputTokens > 0 &&
-                    elapsedMs !== undefined &&
-                    elapsedMs > 0
-                      ? Math.round((outputTokens / (elapsedMs / 1000)) * 10) / 10
-                      : undefined;
-                  const usage: NativeTurnUsage = {
-                    ...(inputTokens !== undefined ? { inputTokens } : {}),
-                    ...(outputTokens !== undefined ? { outputTokens } : {}),
-                    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
-                    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
-                    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
-                    ...(costUsd !== undefined ? { costUsd } : {}),
-                    ...(tokensPerSecond !== undefined ? { tokensPerSecond } : {}),
-                    ...(elapsedMs !== undefined ? { elapsedMs } : {}),
-                    local: isLocalPiProvider(
-                      piString(final.provider),
-                      options.model,
-                      sessionProvider,
-                    ),
-                  };
-                  publish({ type: 'turn.usage', usage });
-                }
+              const parsed = parsePiAssistantUsage(
+                final,
+                options.model,
+                sessionProvider,
+                command.turnStartedAt,
+              );
+              if (parsed) {
+                publish({
+                  type: 'turn.usage',
+                  usage: parsed.usage,
+                  ...(parsed.model ? { data: { model: parsed.model } } : {}),
+                });
               }
             }
             break;

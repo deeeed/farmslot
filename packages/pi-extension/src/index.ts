@@ -48,6 +48,12 @@ export {
   TASK_ANCHOR_SECTION_KEY,
 } from './extension.js';
 export {
+  type LiveSessionUsageCostSource,
+  type LiveSessionUsageMeta,
+  type LiveSessionUsageSnapshot,
+  toLiveSessionUsage,
+} from './live-usage.js';
+export {
   ALLOWED_MARK_SUBCOMMANDS,
   type MarkCommandInput,
   type MarkExecutionResult,

@@ -117,6 +117,109 @@ export function writePiReasoningReceipt(sessionPath, configuration) {
   }
 }
 
+function nonNegNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+const LOCAL_PROVIDER_NAMES = new Set(['ollama', 'lmstudio', 'omlx', 'local']);
+
+function isLocalProviderName(provider, model) {
+  const fromModel =
+    typeof model === 'string' && model.includes('/') ? model.slice(0, model.indexOf('/')) : '';
+  const candidate = String(provider || fromModel || '')
+    .trim()
+    .toLowerCase();
+  return Boolean(
+    candidate && (LOCAL_PROVIDER_NAMES.has(candidate) || candidate.startsWith('local')),
+  );
+}
+
+/** Extract standardized live usage delta from a Pi assistant `message_end` payload. */
+export function piMessageUsageDelta(message) {
+  if (
+    !message ||
+    message.role !== 'assistant' ||
+    !message.usage ||
+    typeof message.usage !== 'object'
+  ) {
+    return null;
+  }
+  const usage = message.usage;
+  const inputTokens = nonNegNumber(usage.input) ?? 0;
+  const outputTokens = nonNegNumber(usage.output) ?? 0;
+  const cacheReadTokens = nonNegNumber(usage.cacheRead) ?? 0;
+  const cacheWriteTokens = nonNegNumber(usage.cacheWrite) ?? 0;
+  const explicitTotal = nonNegNumber(usage.totalTokens);
+  const totalTokens =
+    explicitTotal ?? inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens;
+  const rawCostUsd = nonNegNumber(usage.cost?.total);
+  const model =
+    typeof message.model === 'string' && message.model.trim() ? message.model.trim() : null;
+  const provider =
+    typeof message.provider === 'string' && message.provider.trim()
+      ? message.provider.trim()
+      : null;
+  const localFree = isLocalProviderName(provider, model);
+  if (totalTokens <= 0 && (rawCostUsd === undefined || rawCostUsd <= 0)) return null;
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    totalTokens,
+    costUsd: rawCostUsd !== undefined && (rawCostUsd > 0 || localFree) ? rawCostUsd : null,
+    localFree,
+    model,
+  };
+}
+
+function accumulateHookLiveUsage(previous, delta, { runner, sessionId, observedAt }) {
+  if (!delta) return previous && previous.final === false ? previous : undefined;
+  const base =
+    previous && previous.final === false && previous.available === true ? previous : undefined;
+  const inputTokens = (base?.inputTokens ?? 0) + delta.inputTokens;
+  const outputTokens = (base?.outputTokens ?? 0) + delta.outputTokens;
+  const cacheReadTokens = (base?.cacheReadTokens ?? 0) + delta.cacheReadTokens;
+  const cacheWriteTokens = (base?.cacheWriteTokens ?? 0) + delta.cacheWriteTokens;
+  const totalTokens = (base?.totalTokens ?? 0) + delta.totalTokens;
+  const turns = (base?.turns ?? 0) + 1;
+  const prevCost = typeof base?.costUsd === 'number' ? base.costUsd : null;
+  const hasReportedCost =
+    (prevCost !== null && prevCost > 0) || (delta.costUsd !== null && delta.costUsd > 0);
+  const localFree = Boolean(delta.localFree && !hasReportedCost);
+  let costUsd = null;
+  let costSource = 'unavailable';
+  if (hasReportedCost) {
+    costUsd = Number(((prevCost ?? 0) + (delta.costUsd ?? 0)).toFixed(10));
+    costSource = 'reported';
+  } else if (localFree) {
+    costUsd = 0;
+    costSource = 'local-free';
+  }
+  const sessionKey = sessionId ? JSON.stringify([runner, sessionId]) : JSON.stringify([runner]);
+  return {
+    sessionKey,
+    runner,
+    runnerSessionId: sessionId || null,
+    model: delta.model ?? base?.model ?? null,
+    final: false,
+    available: true,
+    ...(costUsd === null
+      ? { unavailableReason: 'Model has no reported cost for live tokens' }
+      : {}),
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    reasoningTokens: null,
+    totalTokens,
+    turns,
+    costUsd,
+    costSource,
+    observedAt: new Date(observedAt).toISOString(),
+  };
+}
+
 /**
  * @param {{
  *   obsDir: string,
@@ -127,6 +230,7 @@ export function writePiReasoningReceipt(sessionPath, configuration) {
  *   toolName?: string | null,
  *   cwd?: string | null,
  *   usageTokens?: number,
+ *   liveUsageDelta?: ReturnType<typeof piMessageUsageDelta>,
  *   startupGraceMs?: number | null,
  *   env?: NodeJS.ProcessEnv,
  * }} params
@@ -187,6 +291,14 @@ export function writePiHook(params) {
     event === 'SessionStart'
       ? sessionId
       : previousPane?.rootSessionId || previousPane?.session_id || sessionId;
+  const runnerName = env.FARMSLOT_RUNNER || 'pi';
+  const liveUsage = resetsTurn
+    ? undefined
+    : accumulateHookLiveUsage(previousSession?.liveUsage, params.liveUsageDelta, {
+        runner: runnerName,
+        sessionId,
+        observedAt,
+      });
   const record = {
     schemaVersion: 1,
     observedAt,
@@ -199,7 +311,8 @@ export function writePiHook(params) {
     tool_name: params.toolName || undefined,
     tmuxPane,
     slotId: env.FARMSLOT_SLOT_ID || undefined,
-    runner: env.FARMSLOT_RUNNER || 'pi',
+    runner: runnerName,
+    ...(liveUsage ? { liveUsage } : {}),
     ...(startsTurn
       ? { startupGraceMs: params.startupGraceMs }
       : resetsTurn

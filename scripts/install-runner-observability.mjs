@@ -23,6 +23,7 @@ import {
   verifySupportBundle,
 } from './lib/runner-observability-bundle.mjs';
 import { runnerRuntimeDir } from './lib/runner-runtime.cjs';
+import { STATUSLINE_SCRIPT } from './runners/claude-statusline-script.mjs';
 import { deriveLastToolProgressAt } from './runners/hook-progress.mjs';
 
 const HOOK_SCRIPT = `import crypto from 'node:crypto';
@@ -210,54 +211,6 @@ try {
   }
 } catch (error) {
   console.error('[farmslot-observability] hook failed open: ' + (error?.message || String(error)));
-}
-`;
-
-const STATUSLINE_SCRIPT = `import fs from 'node:fs';
-import path from 'node:path';
-
-function pickModel(input) {
-  return input?.model?.display_name || input?.model?.id || input?.model || '';
-}
-
-function pickContextPct(input) {
-  const value = input?.context_window?.used_percentage ?? input?.context?.used_percentage;
-  return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : undefined;
-}
-
-try {
-  const raw = fs.readFileSync(0, 'utf8');
-  const input = raw.trim() ? JSON.parse(raw) : {};
-  const observedAt = Date.now();
-  const obsDir = process.env.FARMSLOT_OBS_DIR || path.join(process.cwd(), '.observability');
-  fs.mkdirSync(obsDir, { recursive: true });
-  const model = pickModel(input);
-  const ctxPct = pickContextPct(input);
-  const busy = typeof input?.busy === 'boolean' ? input.busy : undefined;
-  const record = {
-    schemaVersion: 1,
-    observedAt,
-    timestamp: observedAt,
-    mtime: observedAt,
-    ...(busy !== undefined ? { busy } : {}),
-    model: model || undefined,
-    ctxPct,
-    mode: input?.permission_mode,
-    session_id: input?.session_id,
-    cwd: input?.workspace?.current_dir || input?.cwd,
-    tmuxPane: process.env.TMUX_PANE || undefined,
-    slotId: process.env.FARMSLOT_SLOT_ID || undefined,
-    runner: process.env.FARMSLOT_RUNNER || 'claude',
-  };
-  const target = path.join(obsDir, 'statusline.json');
-  const tmp = target + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(record));
-  fs.renameSync(tmp, target);
-  const bits = ['fs', model, ctxPct === undefined ? undefined : 'ctx:' + ctxPct + '%'].filter(Boolean);
-  process.stdout.write(bits.join(' · '));
-} catch (error) {
-  console.error('[farmslot-statusline] ' + (error?.message || String(error)));
-  process.stdout.write('fs');
 }
 `;
 

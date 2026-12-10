@@ -534,6 +534,7 @@ export interface NativeSessionReadResult {
   pendingRequests: NativeSessionEvent[];
   /** Worker events retain absolute session sequences inside this task's lease window. */
   scope?: NativeWorkerHistoryScope;
+  analytics?: NativeSessionAnalyticsAccumulator;
 }
 
 export interface NativeWorkerHistoryScope {
@@ -689,8 +690,6 @@ export interface NativeConversationReset extends NativeConversationPage {
   activePrefixAfter?: number;
   /** Earliest session prompt, pinned when earlier projection rows have been evicted. */
   openingPrompt?: NativeSessionOpeningPrompt;
-  /** Cumulative session analytics pinned across 400-row projection eviction. */
-  analytics?: NativeSessionAnalyticsAccumulator;
   /** Highest sequence folded into a projected anchor past the next projected row. */
   coalescedThrough?: Record<number, number>;
 }

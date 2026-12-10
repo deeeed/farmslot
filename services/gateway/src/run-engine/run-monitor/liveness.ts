@@ -19,6 +19,7 @@ import { getRunnerObservability, readRunnerTurnState } from '../../runners/regis
 import { RunnerExecutionError } from '../../runners/runner-execution-error.js';
 import { probeRunnerDescendantPid } from '../../runners/session-process.js';
 import { getRun } from '../../runs/store.js';
+import { recordObservabilityLiveUsage } from '../../runtime/live-session-usage.js';
 import { nativePendingRequestText } from '../worker-question.js';
 
 import { type AgentLiveStatus, type HandoffQuestionProbe, sleep } from './types.js';
@@ -72,13 +73,13 @@ export async function checkAgentLive(
     if (runId) {
       const currentRun = getRun(runId);
       if (currentRun) {
+        const currentContext = selectAgentContext(currentRun, { role, contextId });
+        if (turn?.liveUsage) {
+          recordObservabilityLiveUsage(runId, currentContext, turn);
+        }
         const { captureRunnerReasoningReceipt } =
           await import('../../runners/reasoning-receipt.js');
-        await captureRunnerReasoningReceipt(
-          currentRun,
-          selectAgentContext(currentRun, { role, contextId }),
-          vars,
-        );
+        await captureRunnerReasoningReceipt(currentRun, currentContext, vars);
       }
     }
     const r = await readMonitorTmuxPanePid(vars, session, source.exec);

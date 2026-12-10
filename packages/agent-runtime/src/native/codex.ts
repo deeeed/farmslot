@@ -21,6 +21,7 @@ import {
 import { buildCodexTurnInput } from './attachment-delivery.js';
 import { buildCodexAppServerArgs } from './codex-args.js';
 import { handleCodexChildThreadNotification } from './codex-subagents.js';
+import { CodexSessionUsageTracker } from './codex-usage.js';
 import { handleCodexNonMessageItem } from './compaction-events.js';
 import { nativeChecklist } from './plan.js';
 import { JsonLineProcess, NativeRequestRefused } from './process.js';
@@ -189,6 +190,7 @@ export const codexNativeAdapter: NativeAdapter = {
     const publish = (event: NativeEventInput) => emit({ commandId, turnId, ...event });
     const pendingTools = new Map<string, NonNullable<NativeEventInput['tool']>>();
     const trackedChildren = new Set<string>();
+    const usageTracker = new CodexSessionUsageTracker();
     const process = new JsonLineProcess(
       options.executable,
       buildCodexAppServerArgs(options),
@@ -327,17 +329,19 @@ export const codexNativeAdapter: NativeAdapter = {
             requests.delete(String(params.requestId));
             publish({ type: 'approval.resolved', nativeId: String(params.requestId) });
             break;
+          case 'thread/tokenUsage/updated':
+          case 'codex/event/token_count':
+            usageTracker.emitNotification(method, params, resolvedModel, publish);
+            break;
           case 'turn/completed': {
-            const turn = wireObject(params.turn);
-            const status = turn.status;
-            if (status !== 'completed' && status !== 'interrupted' && status !== 'failed')
-              throw new Error('Unknown native terminal turn status');
-            publish({
-              type: 'turn.completed',
-              status,
-              structuredResult: status === 'completed' ? structuredResult : undefined,
-              data: { status, error: turn.error, structuredResultError },
-            });
+            publish(
+              usageTracker.buildTurnCompletedEvent(
+                wireObject(params.turn),
+                structuredResult,
+                structuredResultError,
+                resolvedModel,
+              ),
+            );
             requests.clear();
             pendingTools.clear();
             turnId = undefined;

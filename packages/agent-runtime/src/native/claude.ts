@@ -23,6 +23,7 @@ import {
   extractClaudeResultError,
 } from './claude-headless.js';
 import { createClaudeSubagentTracker } from './claude-subagents.js';
+import { ClaudeTurnUsageTracker } from './claude-usage.js';
 import {
   extractClaudeCommands,
   mergeAdvertisedCommands,
@@ -162,12 +163,18 @@ export const claudeNativeAdapter: NativeAdapter = {
     };
     const publish = (event: NativeEventInput) => emit({ commandId, turnId, ...event });
     const subagents = createClaudeSubagentTracker({ initialModel: options.model, publish });
+    const usageTracker = new ClaudeTurnUsageTracker();
     let turnAssistantError: unknown;
-    const finishTurn = (data: JsonRecord = {}, structuredResult?: NativeStructuredResult) => {
+    const finishTurn = (
+      data: JsonRecord = {},
+      structuredResult?: NativeStructuredResult,
+      usage?: NativeEventInput['usage'],
+    ) => {
       if (!turnStarted && !commandId) return;
       publish({
         type: 'turn.completed',
         structuredResult,
+        ...(usage ? { usage } : {}),
         status:
           interruptedCommandId !== undefined && interruptedCommandId === commandId
             ? 'interrupted'
@@ -185,6 +192,7 @@ export const claudeNativeAdapter: NativeAdapter = {
       commandId = undefined;
       activeCommandText = undefined;
       subagents.clearTurnTools();
+      usageTracker.resetTurn();
     };
     const startTurn = (nativeId?: string) => {
       if (turnStarted) return;
@@ -444,14 +452,13 @@ export const claudeNativeAdapter: NativeAdapter = {
 
       if (message.type === 'assistant') {
         startTurn();
-        if (message.error !== undefined && message.error !== null) {
+        if (message.error !== undefined && message.error !== null)
           turnAssistantError = message.error;
-        }
         const assistant = record(message.message);
         subagents.setParentModel(assistant.model);
-        for (const tool of toolUseBlocks(assistant.content)) {
+        usageTracker.emitAssistantUsage(assistant, publish);
+        for (const tool of toolUseBlocks(assistant.content))
           subagents.emitToolUse(tool, claudeToolKind);
-        }
         return;
       }
 
@@ -476,6 +483,7 @@ export const claudeNativeAdapter: NativeAdapter = {
               : {}),
           },
           result,
+          usageTracker.observeResult(message),
         );
       }
     };
