@@ -198,6 +198,8 @@ export interface RunCostSummaryView {
   isLive: boolean;
   liveCostUsd: number | null;
   totalCostUsd: number | null;
+  chainTotal?: string | null;
+  chainTotalCostUsd?: number | null;
   phases: RunCostSummaryPhase[];
 }
 
@@ -228,6 +230,67 @@ const PHASE_ORDER: readonly (CostPhaseName | 'Mixed phases')[] = [
   'Unattributed',
 ];
 
+function composeRunCostPhases(input: {
+  cost: FinalizedCostBreakdownView;
+  reconciled: ReconciledRunLiveCost;
+  formatFinalCost: (value: number | null | undefined, reason?: string) => string;
+  gapsFor: (entry: { subtotal: number | null }) => string[];
+  warmReview?: { chainTotalCostUsd: number | null } | null;
+}): RunCostSummaryPhase[] {
+  const { cost, reconciled, formatFinalCost, gapsFor, warmReview } = input;
+  if (!cost.receiptCount && reconciled.liveSessionCount === 0) return [];
+  const warmChainTotalCostUsd = warmReview?.chainTotalCostUsd ?? null;
+  return PHASE_ORDER.flatMap((phase) => {
+    const value = cost.byPhase.get(phase);
+    const phaseLive = phase === 'Mixed phases' ? undefined : reconciled.byPhase.get(phase);
+    if (!value && !phaseLive?.length && (phase === 'Mixed phases' || phase === 'Unattributed')) {
+      return [];
+    }
+    const included = phase !== 'Mixed phases' && cost.mixedPhases.has(phase);
+    const liveLabel = formatPhaseLiveLabel(
+      value?.subtotal ?? null,
+      value ? gapsFor(value) : [],
+      phaseLive,
+      formatFinalCost,
+    );
+    const isWarmReviewValue = Boolean(warmReview && phase === 'Review' && value?.subtotal != null);
+    const formattedValue = value
+      ? isWarmReviewValue
+        ? `+${formatFinalCost(value.subtotal)}`
+        : formatFinalCost(value.subtotal, 'Cost unavailable')
+      : null;
+    const label =
+      liveLabel ??
+      (formattedValue
+        ? [formattedValue, ...gapsFor(value!)].join(' · ')
+        : included
+          ? 'Included in mixed'
+          : 'No receipt');
+    const detailParts = [
+      ...(phase === 'Mixed phases'
+        ? [PHASE_LIST.filter((part) => cost.mixedPhases.has(part)).join(' / ')]
+        : value && included
+          ? ['also in mixed']
+          : []),
+      ...(isWarmReviewValue && warmChainTotalCostUsd != null
+        ? [`chain total ${formatFinalCost(warmChainTotalCostUsd)}`]
+        : []),
+    ];
+    return [{ phase, label, detail: detailParts.length ? detailParts.join(' · ') : undefined }];
+  });
+}
+
+function formatSubtotalHeading(
+  liveHeading: LiveCostHeadingView | null,
+  warmReview: { chainTotalCostUsd: number | null } | null | undefined,
+  subtotal: number | null,
+  formatFinalCost: (value: number | null | undefined, reason?: string) => string,
+): string {
+  if (liveHeading) return liveHeading.subtotal;
+  if (warmReview && subtotal !== null) return `Known subtotal +${formatFinalCost(subtotal)}`;
+  return `Known subtotal ${formatFinalCost(subtotal, 'unavailable')}`;
+}
+
 /** Compose the combined finalized + provisional live run cost summary cleanly outside `run-cost.ts`. */
 export function composeRunCostSummary(input: {
   cost: FinalizedCostBreakdownView;
@@ -236,8 +299,10 @@ export function composeRunCostSummary(input: {
   estimatePhase: 'Implementation' | 'Review';
   formatFinalCost: (value: number | null | undefined, reason?: string) => string;
   gapsFor: (entry: { subtotal: number | null }) => string[];
+  warmReview?: { chainTotalCostUsd: number | null } | null;
 }): RunCostSummaryView | undefined {
-  const { cost, reconciled, legacyEstimate, estimatePhase, formatFinalCost, gapsFor } = input;
+  const { cost, reconciled, legacyEstimate, estimatePhase, formatFinalCost, gapsFor, warmReview } =
+    input;
   const hasLive = reconciled.liveSessionCount > 0;
   const estimate =
     !hasLive &&
@@ -261,45 +326,11 @@ export function composeRunCostSummary(input: {
     cost.subtotal !== null || reconciled.liveCostUsd !== null
       ? Number(((cost.subtotal ?? 0) + (reconciled.liveCostUsd ?? 0)).toFixed(10))
       : null;
-  const phases: RunCostSummaryPhase[] =
-    cost.receiptCount || hasLive
-      ? PHASE_ORDER.flatMap((phase) => {
-          const value = cost.byPhase.get(phase);
-          const phaseLive = phase === 'Mixed phases' ? undefined : reconciled.byPhase.get(phase);
-          if (
-            !value &&
-            !phaseLive?.length &&
-            (phase === 'Mixed phases' || phase === 'Unattributed')
-          ) {
-            return [];
-          }
-          const included = phase !== 'Mixed phases' && cost.mixedPhases.has(phase);
-          const liveLabel = formatPhaseLiveLabel(
-            value?.subtotal ?? null,
-            value ? gapsFor(value) : [],
-            phaseLive,
-            formatFinalCost,
-          );
-          const label =
-            liveLabel ??
-            (value
-              ? [formatFinalCost(value.subtotal, 'Cost unavailable'), ...gapsFor(value)].join(' · ')
-              : included
-                ? 'Included in mixed'
-                : 'No receipt');
-          const detail =
-            phase === 'Mixed phases'
-              ? PHASE_LIST.filter((part) => cost.mixedPhases.has(part)).join(' / ')
-              : value && included
-                ? 'also in mixed'
-                : undefined;
-          return [{ phase, label, detail }];
-        })
-      : [];
+  const warmChainTotalCostUsd = warmReview?.chainTotalCostUsd ?? null;
+  const chainTotal =
+    warmChainTotalCostUsd != null ? `Chain total ${formatFinalCost(warmChainTotalCostUsd)}` : null;
   return {
-    subtotal: liveHeading
-      ? liveHeading.subtotal
-      : `Known subtotal ${formatFinalCost(cost.subtotal, 'unavailable')}`,
+    subtotal: formatSubtotalHeading(liveHeading, warmReview, cost.subtotal, formatFinalCost),
     coverage,
     estimate,
     liveBadge: liveHeading?.liveBadge ?? null,
@@ -307,7 +338,8 @@ export function composeRunCostSummary(input: {
     isLive: hasLive,
     liveCostUsd: reconciled.liveCostUsd,
     totalCostUsd,
-    phases,
+    ...(chainTotal ? { chainTotal, chainTotalCostUsd: warmChainTotalCostUsd } : {}),
+    phases: composeRunCostPhases({ cost, reconciled, formatFinalCost, gapsFor, warmReview }),
   };
 }
 

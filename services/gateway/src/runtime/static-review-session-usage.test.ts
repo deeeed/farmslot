@@ -7,6 +7,7 @@ import { mock, test } from 'node:test';
 
 import type { Run } from '@farmslot/protocol';
 
+import { makeRun } from '../run-completion/test-fixtures.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
 await import('./mock-pty.test-support.js');
@@ -539,4 +540,134 @@ test('captureRunSessionUsage with remeasureUnpriced refreshes a settled unpriced
   assert.equal(preserved.source, 'runner-transcript');
   assert.equal(preserved.totalTokens, 1100);
   assert.equal(preserved.error, undefined);
+});
+
+test('workspaceUsageMetrics records both incremental delta and cumulative chain total for warm static tmux reviews', async () => {
+  const { resolvePriorReviewSessionTotal, workspaceUsageMetrics } =
+    await import('./session-usage-result.js');
+  const workspace = {
+    workspaceId: 'ws-warm',
+    machine: 'worker-a',
+    executionNodeId: 'worker-a',
+    checkoutPath: '/tmp/ws/source',
+    taskPath: '/tmp/ws/task',
+    artifactPath: '/tmp/ws/task/artifacts',
+  };
+  const prior: Run = {
+    ...makeRun({
+      id: 'warm-prior-g1',
+      flowType: 'review-pr',
+      slotId: null,
+      metrics: { nudgeCount: 0, runner: 'pi', model: 'litellm/fixture-model' },
+    }),
+    transport: 'tmux',
+    reviewWorkspace: workspace,
+    sessionUsage: [
+      {
+        runner: 'pi',
+        runnerSessionId: 'shared-review-session',
+        runnerSessionPath: '/tmp/pi/shared.jsonl',
+        role: 'review',
+        source: 'runner-transcript',
+        scope: 'session-total',
+        measuredAt: '2026-12-10T10:00:00Z',
+        turns: 90,
+        inputTokens: 270,
+        outputTokens: 21039,
+        cacheRead: 8551880,
+        cacheCreation: 125897,
+        totalTokens: 8699086,
+        costUsd: 1.3808605,
+        costStatus: 'estimated',
+      },
+    ],
+  };
+  const warm: Run = {
+    ...makeRun({
+      id: 'warm-child-g2',
+      flowType: 'review-pr',
+      slotId: null,
+      metrics: { nudgeCount: 0, runner: 'pi', model: 'litellm/fixture-model' },
+    }),
+    transport: 'tmux',
+    reviewWorkspace: workspace,
+    agentContexts: [
+      {
+        id: 'review',
+        runId: 'warm-child-g2',
+        role: 'review',
+        label: 'Reviewer',
+        slotId: null,
+        status: 'complete',
+        runner: 'pi',
+        runnerSessionId: 'shared-review-session',
+        runnerSessionPath: '/tmp/pi/shared.jsonl',
+        target: null,
+      },
+    ],
+    repeatReviewContext: {
+      version: 1,
+      chainId: 'chain-1',
+      generation: 2,
+      priorRunId: prior.id,
+      priorFamilyId: prior.familyId,
+      repository: 'owner/repo',
+      prNumber: 42,
+      currentHeadSha: 'b'.repeat(40),
+      verdict: 'REQUEST_CHANGES',
+      unresolvedFindings: [],
+      artifactRefs: [],
+      farmslotEvidenceRefs: [],
+      mode: 'warm',
+      validationDepth: 'static-code',
+      session: {
+        mode: 'warm',
+        continuity: 'resumed',
+        priorRunId: prior.id,
+        priorSessionId: 'shared-review-session',
+        sessionId: 'shared-review-session',
+      },
+    },
+    sessionUsage: [
+      {
+        runner: 'pi',
+        runnerSessionId: 'shared-review-session',
+        runnerSessionPath: '/tmp/pi/shared.jsonl',
+        role: 'review',
+        source: 'runner-transcript',
+        scope: 'session-total',
+        measuredAt: '2026-12-10T11:00:00Z',
+        actualModel: 'fixture-model',
+        turns: 167,
+        inputTokens: 501,
+        outputTokens: 34575,
+        cacheRead: 20507146,
+        cacheCreation: 295257,
+        totalTokens: 20837479,
+        costUsd: 3.1356091,
+        costStatus: 'estimated',
+      },
+    ],
+  };
+  const baseline = await resolvePriorReviewSessionTotal(warm, (id) =>
+    id === prior.id ? prior : undefined,
+  );
+  assert.ok(baseline);
+  const metrics = workspaceUsageMetrics(warm, baseline);
+  assert.equal(metrics.sessionUsageScope, 'review-generation-delta');
+  assert.equal(metrics.costEstimate, 1.7547486);
+  assert.equal(metrics.sessionTurns, 77);
+  assert.equal(metrics.sessionInputTokens, 231);
+  assert.equal(metrics.sessionOutputTokens, 13536);
+  assert.equal(metrics.sessionCacheRead, 11955266);
+  assert.equal(metrics.sessionCacheCreation, 169360);
+  assert.equal(metrics.sessionTotalTokens, 12138393);
+  assert.equal(metrics.reviewChainUsageTotal?.costUsd, 3.1356091);
+  assert.equal(metrics.reviewChainUsageTotal?.turns, 167);
+
+  // Without a prior baseline, cumulative total is retained without allocating a per-generation estimate.
+  const withoutBaseline = workspaceUsageMetrics(warm, null);
+  assert.equal(withoutBaseline.sessionUsageScope, 'review-chain-total');
+  assert.equal(withoutBaseline.costEstimate, undefined);
+  assert.equal(withoutBaseline.reviewChainUsageTotal?.costUsd, 3.1356091);
 });

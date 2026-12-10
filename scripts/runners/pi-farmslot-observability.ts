@@ -16,6 +16,7 @@ import {
   assertPiLimitSettings,
   assertPiModelThinking,
   deadlinePiFetch,
+  observeStaticPiProviders,
   PI_REQUEST_TIMEOUT_RETRIES,
   piModelImageCaps,
   PiProviderConfigurationError,
@@ -191,24 +192,23 @@ export default async function (pi: {
     const discovered = await resolvePiProviderCatalog(piProviderCredentialEnvironment(), {
       onDiscovery: (source: PiProviderDiscoverySource) => sources.push(source),
     });
-    const catalog = await preservePiStaticModels(discovered, async (modelsPath: string) => {
+    const loadStaticRuntime = async (modelsPath: string) => {
       // Resolve through Pi's loader, not the copied .mjs helper's Node resolver.
-      const sdk = '@earendil-works/pi-coding-agent';
-      const ai = '@earendil-works/pi-ai';
-      const { ModelRuntime } = await import(sdk);
-      const { InMemoryCredentialStore } = await import(ai);
+      const { ModelRuntime } = await import('@earendil-works/pi-coding-agent');
+      const { InMemoryCredentialStore } = await import('@earendil-works/pi-ai');
       return ModelRuntime.create({
         modelsPath,
         refreshOnCreate: false,
         credentials: new InMemoryCredentialStore(),
       });
-    });
+    };
+    const catalog = await preservePiStaticModels(discovered, loadStaticRuntime);
     // Structured catalog metadata only. Worker launches keep their normal stdout contract.
     if (process.argv.includes('--list-models'))
       writeSync(1, `${JSON.stringify({ type: 'farmslot.pi-provider-discovery', sources })}\n`);
     requestFetch = providerReasoningFetch(
       rateLimitedFetch,
-      catalog,
+      [...catalog, ...(await observeStaticPiProviders(catalog, loadStaticRuntime))],
       (configuration) => {
         const kind = selectedModel && providerKinds.get(selectedModel.provider);
         // Saved alias sessions record assistant usage under their selected provider.

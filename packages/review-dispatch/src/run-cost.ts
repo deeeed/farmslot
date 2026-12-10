@@ -14,6 +14,7 @@ import {
 import { resolveReviewMode } from './catalog.js';
 import { pipelineReviewReceipts, type ReviewHistoryRound } from './review-history.js';
 import { composeRunCostSummary, reconcileRunCostInputs } from './run-live-cost.js';
+import { resolveWarmReviewCostReceipts, type WarmReviewCostContext } from './warm-review-cost.js';
 
 type Phase = 'Implementation' | 'Review' | 'Review fix' | 'CI fix' | 'Unattributed';
 type CostPhase = Phase | 'Mixed phases';
@@ -527,6 +528,7 @@ export function runCostSummary(
   priorSessions?: ReadonlySet<string>,
   estimatePhase: 'Implementation' | 'Review' = 'Implementation',
   liveSessionUsage?: Readonly<Record<string, LiveSessionUsage>>,
+  warmReview?: WarmReviewCostContext | null,
 ) {
   const reconciled = reconcileRunCostInputs(rows, liveSessionUsage);
   const cost = runCostBreakdown(reconciled.receiptRows, priorSessions);
@@ -537,6 +539,7 @@ export function runCostSummary(
     estimatePhase,
     formatFinalCost: formatUsageCost,
     gapsFor: (entry) => gaps(entry as Coverage),
+    warmReview,
   });
 }
 
@@ -552,11 +555,13 @@ export function runCostSummaryForRun(run: Run) {
       : !run.engineState?.flags?.warmHandoffSucceeded &&
         !run.engineState?.flags?.nudgeReuse &&
         !priorSessions.has(run.metrics.runnerSessionId ?? ''));
+  const resolved = resolveWarmReviewCostReceipts(run, runCostReceipts(run), priorSessions);
   return runCostSummary(
-    runCostReceipts(run),
+    resolved.rows,
     scopedEstimate ? run.metrics.costEstimate : undefined,
     priorSessions,
     review ? 'Review' : 'Implementation',
     run.liveSessionUsage,
+    resolved.warmReview,
   );
 }

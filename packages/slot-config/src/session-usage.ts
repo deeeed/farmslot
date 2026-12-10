@@ -47,6 +47,7 @@ import {
   type PiModelCostMetadata,
   type PiModelCostRates,
 } from './litellm-model-info.mjs';
+import { matchesPiRouteEndpoint, resolveRouteStaticEndpointId } from './pi-static-endpoint.mjs';
 export type { PiModelCostMetadata, PiModelCostRates } from './litellm-model-info.mjs';
 
 export type SessionAction = 'snapshot' | 'report' | 'total';
@@ -1077,22 +1078,14 @@ export function readPiAssistantUsage(
   };
 }
 
-/**
- * The gateway prices for one Pi turn under route binding: the route's prices when the request entry
- * the turn answers (its parent) recorded the route's endpoint for the same provider and model.
- */
+/** Route-bound LiteLLM prices: quote only turns matching the recorded or verified static endpoint. */
 function piRoutePrices(
   record: Record<string, unknown>,
   routes: ReadonlyMap<string, PiRequestRoute>,
   route: LiteLlmRoutePrices,
+  staticEndpointId?: string,
 ): ReadonlyMap<string, PiModelCostMetadata> {
-  const message = record.message;
-  const request = typeof record.parentId === 'string' ? routes.get(record.parentId) : undefined;
-  return request?.endpoint === route.endpointId &&
-    object(message) &&
-    ['stop', 'length', 'toolUse'].includes(String(message.stopReason)) &&
-    message.provider === request.provider &&
-    message.model === request.model
+  return matchesPiRouteEndpoint({ record, routes, endpointId: route.endpointId, staticEndpointId })
     ? route.prices
     : NO_ROUTE_PRICES;
 }
@@ -1113,6 +1106,7 @@ async function summarizePi(
   let gatewayEndpointId: string | undefined;
   let triedGatewayPrices = false;
   const routes = new Map<string, PiRequestRoute>();
+  const staticLiteLlmEndpointId = resolveRouteStaticEndpointId(liteLlmRoute, environment);
   const seen = new Set<string>();
   const piParser = captureToolStream ? toolUsageAdapter('pi')?.parser?.() : undefined;
   for await (const record of safeJsonLines(filePath)) {
@@ -1153,7 +1147,7 @@ async function summarizePi(
     }
     let turnGatewayPrices: ReadonlyMap<string, PiModelCostMetadata> | undefined;
     if (liteLlmRoute) {
-      turnGatewayPrices = piRoutePrices(record, routes, liteLlmRoute);
+      turnGatewayPrices = piRoutePrices(record, routes, liteLlmRoute, staticLiteLlmEndpointId);
     } else if (gatewayPrices && gatewayEndpointId) {
       const parentRoute =
         typeof record.parentId === 'string' ? routes.get(record.parentId) : undefined;
@@ -1163,8 +1157,7 @@ async function summarizePi(
           object(message) &&
           message.provider === parentRoute.provider &&
           message.model === parentRoute.model;
-        // Rates loaded for endpoint B never overwrite a verified quote or misprice a turn
-        // recorded from endpoint A.
+        // Rates for endpoint B never overwrite or misprice turns from endpoint A.
         turnGatewayPrices = matchesEndpoint ? gatewayPrices : undefined;
       } else {
         turnGatewayPrices = gatewayPrices;

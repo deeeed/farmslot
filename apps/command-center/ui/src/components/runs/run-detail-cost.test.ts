@@ -1086,3 +1086,147 @@ test('Run Detail clears a cold round lease hint in a mixed verified and legacy i
     'Round cost unavailable · pending usage',
   );
 });
+
+test('warm resumed review displays incremental +delta and cumulative chain total instead of lifetime unallocated', () => {
+  const chainEntries = [
+    {
+      chainId: 'chain-1',
+      generation: 1,
+      runId: 'gen-1',
+      familyId: 'fam-1',
+      repository: 'owner/repo',
+      prNumber: 42,
+      baseSha: '1111111111111111111111111111111111111111',
+      headSha: '2222222222222222222222222222222222222222',
+      mode: 'cold' as const,
+      validationDepth: 'static-code' as const,
+      verdict: 'REQUEST_CHANGES',
+      unresolvedCount: 2,
+      artifactRefs: [],
+      runner: 'pi',
+      model: 'fixture-model',
+      durationMs: 600_000,
+      costUsd: 1.38,
+      chainTotalCostUsd: 1.38,
+      createdAt: '2026-12-10T10:00:00Z',
+    },
+    {
+      chainId: 'chain-1',
+      generation: 2,
+      runId: 'gen-2',
+      familyId: 'fam-2',
+      repository: 'owner/repo',
+      prNumber: 42,
+      baseSha: '2222222222222222222222222222222222222222',
+      headSha: '3333333333333333333333333333333333333333',
+      mode: 'warm' as const,
+      validationDepth: 'static-code' as const,
+      verdict: 'REQUEST_CHANGES',
+      unresolvedCount: 1,
+      artifactRefs: [],
+      runner: 'pi',
+      model: 'fixture-model',
+      durationMs: 420_000,
+      costUsd: 1.75,
+      chainTotalCostUsd: 3.13,
+      createdAt: '2026-12-10T11:00:00Z',
+    },
+  ];
+  const warmRun: Run = {
+    id: 'gen-3',
+    familyId: 'fam-3',
+    parentRunId: 'gen-2',
+    familyRootTicketOrPr: 'owner/repo#42',
+    lane: 'production',
+    variant: null,
+    flowType: 'review-pr',
+    mode: 'interactive',
+    status: 'human-gating',
+    project: 'fixture-project',
+    ticketOrPr: 'owner/repo#42',
+    slotId: null,
+    branch: null,
+    taskFile: null,
+    prNumber: 42,
+    createdAt: '2026-12-10T12:00:00Z',
+    updatedAt: '2026-12-10T12:10:00Z',
+    metrics: { nudgeCount: 0, runner: 'pi', model: 'litellm/fixture-model' },
+    decisions: [],
+    steps: [],
+    reviewResult: {
+      summary: 'Looks good',
+      recommendation: 'APPROVE',
+      lineComments: [],
+      session: {
+        mode: 'warm',
+        continuity: 'resumed',
+        priorRunId: 'gen-2',
+        priorSessionId: 'shared-pi-session',
+        sessionId: 'shared-pi-session',
+      },
+    },
+    repeatReviewContext: {
+      version: 1,
+      chainId: 'chain-1',
+      generation: 3,
+      priorRunId: 'gen-2',
+      priorFamilyId: 'fam-2',
+      repository: 'owner/repo',
+      prNumber: 42,
+      priorReviewedHeadSha: '3333333333333333333333333333333333333333',
+      currentHeadSha: '4444444444444444444444444444444444444444',
+      verdict: 'APPROVE',
+      unresolvedFindings: [],
+      artifactRefs: [],
+      farmslotEvidenceRefs: [],
+      mode: 'warm',
+      validationDepth: 'static-code',
+      session: {
+        mode: 'warm',
+        continuity: 'resumed',
+        priorRunId: 'gen-2',
+        priorSessionId: 'shared-pi-session',
+        sessionId: 'shared-pi-session',
+      },
+      priorGenerations: chainEntries,
+      currentMetrics: {
+        durationMs: 300_000,
+        costUsd: 1.74,
+        chainTotalCostUsd: 4.87,
+      },
+    },
+    sessionUsage: [
+      {
+        runner: 'pi',
+        runnerSessionId: 'shared-pi-session',
+        role: 'review',
+        source: 'runner-transcript',
+        scope: 'session-total',
+        measuredAt: '2026-12-10T12:10:00Z',
+        totalTokens: 36_000_000,
+        costUsd: 4.87,
+        costStatus: 'estimated',
+      },
+    ],
+  };
+
+  const costHtml = litText(renderRunCost(warmRun));
+  assert.match(costHtml, /Known subtotal \+\$1\.74/);
+  assert.match(costHtml, /Chain total \$4\.87/);
+  assert.match(costHtml, /1 of 1 priced/);
+  assert.match(costHtml, /\+\$1\.74.*chain total \$4\.87/s);
+  assert.doesNotMatch(costHtml, /lifetime cost unallocated/);
+
+  // Missing parent baseline still safely leaves lifetime cost unallocated.
+  const missingBaselineRun = {
+    ...warmRun,
+    id: 'gen-3-missing-baseline',
+    repeatReviewContext: {
+      ...warmRun.repeatReviewContext!,
+      priorGenerations: [],
+      currentMetrics: { costUsd: null, costReason: 'Earlier session usage unavailable' },
+    },
+  };
+  const unallocatedHtml = litText(renderRunCost(missingBaselineRun));
+  assert.match(unallocatedHtml, /Known subtotal unavailable.*1 lifetime cost unallocated/s);
+});

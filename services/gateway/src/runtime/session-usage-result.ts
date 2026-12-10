@@ -229,8 +229,121 @@ export function runnerUsageMetrics(usage: RunnerSessionUsage): Partial<Run['metr
   };
 }
 
-/** Static reviews project a verified per-run receipt; legacy warm totals remain separate. */
-export function workspaceUsageMetrics(run: Run): Run['metrics'] {
+export interface ReviewGenerationDelta {
+  costUsd: number | null;
+  turns: number | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheCreation: number | null;
+  cacheRead: number | null;
+  totalTokens: number | null;
+}
+
+export type SessionUsageNumbers = Partial<ReviewGenerationDelta>;
+
+function roundCostDelta(value: number): number {
+  return Number(value.toFixed(10));
+}
+
+export function reviewUsageDelta(
+  current: number | null | undefined,
+  prior: number | null | undefined,
+  roundCost = false,
+): number | null {
+  if (current == null || prior == null || current < prior) return null;
+  const delta = current - prior;
+  return roundCost ? roundCostDelta(delta) : delta;
+}
+
+export function computeReviewGenerationDelta(
+  current: SessionUsageNumbers,
+  prior: SessionUsageNumbers,
+): ReviewGenerationDelta {
+  return {
+    costUsd: reviewUsageDelta(current.costUsd, prior.costUsd, true),
+    turns: reviewUsageDelta(current.turns, prior.turns),
+    inputTokens: reviewUsageDelta(current.inputTokens, prior.inputTokens),
+    outputTokens: reviewUsageDelta(current.outputTokens, prior.outputTokens),
+    cacheCreation: reviewUsageDelta(current.cacheCreation, prior.cacheCreation),
+    cacheRead: reviewUsageDelta(current.cacheRead, prior.cacheRead),
+    totalTokens: reviewUsageDelta(current.totalTokens, prior.totalTokens),
+  };
+}
+
+function receiptToUsageNumbers(receipt: RunnerSessionUsage): ReviewGenerationDelta {
+  return {
+    costUsd: receipt.costUsd ?? null,
+    turns: receipt.turns ?? null,
+    inputTokens: receipt.inputTokens ?? null,
+    outputTokens: receipt.outputTokens ?? null,
+    cacheCreation: receipt.cacheCreation ?? null,
+    cacheRead: receipt.cacheRead ?? null,
+    totalTokens: receipt.totalTokens ?? null,
+  };
+}
+
+function expectedPriorSessionId(
+  current?: Pick<Run, 'agentContexts' | 'repeatReviewContext' | 'reviewResult' | 'metrics'>,
+): string | null {
+  return (
+    current?.repeatReviewContext?.session?.priorSessionId ??
+    current?.reviewResult?.session?.priorSessionId ??
+    current?.agentContexts?.find((entry) => entry.role === 'review')?.runnerSessionId ??
+    current?.metrics.runnerSessionId ??
+    null
+  );
+}
+
+function legacyPriorMetricsTotal(metrics: Run['metrics']): ReviewGenerationDelta | null {
+  if (metrics.sessionUsageScope === 'review-generation-delta') return null;
+  const legacyTotal: ReviewGenerationDelta = {
+    costUsd: metrics.costEstimate ?? null,
+    turns: metrics.sessionTurns ?? null,
+    inputTokens: metrics.sessionInputTokens ?? null,
+    outputTokens: metrics.sessionOutputTokens ?? null,
+    cacheCreation: metrics.sessionCacheCreation ?? null,
+    cacheRead: metrics.sessionCacheRead ?? null,
+    totalTokens: metrics.sessionTotalTokens ?? null,
+  };
+  return Object.values(legacyTotal).some((value) => value !== null) ? legacyTotal : null;
+}
+
+/** Extract the cumulative session-total baseline from a prior generation for warm subtraction. */
+export function extractPriorReviewSessionTotal(
+  prior: Run,
+  current?: Pick<Run, 'agentContexts' | 'repeatReviewContext' | 'reviewResult' | 'metrics'>,
+): SessionUsageNumbers | null {
+  const chainTotal = prior.metrics.reviewChainUsageTotal;
+  if (chainTotal && chainTotal.source !== 'unavailable' && !chainTotal.error) return chainTotal;
+  const sessionId = expectedPriorSessionId(current);
+  const sessionReceipts = (prior.sessionUsage ?? []).filter(
+    (row) => row.source !== 'unavailable' && !row.error && row.scope !== 'run-delta',
+  );
+  const matchedReceipt =
+    (sessionId ? sessionReceipts.find((row) => row.runnerSessionId === sessionId) : undefined) ??
+    sessionReceipts.find((row) => row.role === 'review');
+  return matchedReceipt
+    ? receiptToUsageNumbers(matchedReceipt)
+    : legacyPriorMetricsTotal(prior.metrics);
+}
+
+/** Resolve the prior generation's cumulative session baseline when a warm review resumes it. */
+export async function resolvePriorReviewSessionTotal(
+  run: Run,
+  loadRun: (id: string) => Run | undefined | Promise<Run | undefined>,
+): Promise<SessionUsageNumbers | null> {
+  const priorRunId =
+    run.repeatReviewContext?.priorRunId ?? run.reviewResult?.session?.priorRunId ?? null;
+  if (!priorRunId) return null;
+  const prior = await loadRun(priorRunId);
+  return prior ? extractPriorReviewSessionTotal(prior, run) : null;
+}
+
+/** Static reviews project a verified per-run receipt; warm cumulative totals record delta + total. */
+export function workspaceUsageMetrics(
+  run: Run,
+  priorSessionTotal?: SessionUsageNumbers | null,
+): Run['metrics'] {
   if (!run.reviewWorkspace || run.slotId) return run.metrics;
   const context = run.agentContexts?.find(
     (entry) => entry.role === primaryRoleForFlow(run.flowType),
@@ -243,12 +356,44 @@ export function workspaceUsageMetrics(run: Run): Run['metrics'] {
       row.runnerSessionId === context.runnerSessionId,
   );
   if (!receipt) return run.metrics;
-  if (usesReviewChainSessionTotal(run) && receipt.scope !== 'run-delta') return run.metrics;
+  const chainSessionTotal = usesReviewChainSessionTotal(run);
+  if (chainSessionTotal && receipt.scope !== 'run-delta') {
+    if (receipt.source === 'unavailable' || receipt.error) {
+      return { ...run.metrics, sessionUsageError: receipt.error };
+    }
+    const base: Run['metrics'] = {
+      ...run.metrics,
+      runnerSessionId: receipt.runnerSessionId ?? null,
+      runnerSessionPath: receipt.runnerSessionPath ?? null,
+      ...(receipt.actualModel ? { actualModel: receipt.actualModel } : {}),
+      reviewChainUsageTotal: receipt,
+      sessionUsageError: receipt.error,
+    };
+    if (!priorSessionTotal) {
+      return {
+        ...base,
+        sessionUsageScope: 'review-chain-total',
+      };
+    }
+    const delta = computeReviewGenerationDelta(receipt, priorSessionTotal);
+    return {
+      ...base,
+      ...runnerUsageMetrics({ ...receipt, ...delta, toolUsage: undefined }),
+      ...(delta.costUsd == null ? { costEstimate: undefined } : {}),
+      sessionUsageScope: 'review-generation-delta',
+    };
+  }
   return {
     ...run.metrics,
     runnerSessionId: receipt.runnerSessionId ?? null,
     runnerSessionPath: receipt.runnerSessionPath ?? null,
     ...runnerUsageMetrics(receipt),
+    ...(run.flowType === 'review-pr' &&
+    !chainSessionTotal &&
+    receipt.source !== 'unavailable' &&
+    !receipt.error
+      ? { reviewChainUsageTotal: receipt }
+      : {}),
     // A successful remote Pi measurement supersedes an earlier unsafe estimate.
     ...(receipt.pricingScope === 'remote-tmux-pi' &&
     receipt.source === 'runner-transcript' &&
@@ -256,7 +401,7 @@ export function workspaceUsageMetrics(run: Run): Run['metrics'] {
     receipt.costStatus === 'unpriced'
       ? { costEstimate: undefined }
       : {}),
-    ...(usesReviewChainSessionTotal(run) ? { sessionUsageScope: 'review-generation-delta' } : {}),
+    ...(chainSessionTotal ? { sessionUsageScope: 'review-generation-delta' } : {}),
     sessionUsageError: receipt.error,
   };
 }

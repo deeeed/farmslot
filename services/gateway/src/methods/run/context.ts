@@ -88,6 +88,7 @@ async function presentRun(run: Run): Promise<PresentedRun> {
           durationMs: current?.durationMs,
           costUsd: current?.costUsd,
           costReason: current?.costReason,
+          chainTotalCostUsd: current?.chainTotalCostUsd,
         },
       },
     };

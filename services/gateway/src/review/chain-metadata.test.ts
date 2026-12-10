@@ -60,11 +60,11 @@ test('chain rows carry recorded time, zero cost and warm generation usage withou
   const chain = [entry(first, 1), entry(second, 2), entry(third, 3, 'warm')];
   const result = reviewChainWithMetrics(chain, [first, second, third]);
   assert.deepEqual(
-    result.map((row) => [row.durationMs, row.costUsd]),
+    result.map((row) => [row.durationMs, row.costUsd, row.chainTotalCostUsd]),
     [
-      [1000, 3],
-      [2000, 0],
-      [3000, 5],
+      [1000, 3, 3],
+      [2000, 0, 3],
+      [3000, 5, 8],
     ],
   );
   assert.deepEqual(

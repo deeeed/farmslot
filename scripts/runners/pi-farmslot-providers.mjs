@@ -1,6 +1,6 @@
 // OpenAI-compatible Pi providers: optional discovery, validated model configuration.
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -545,14 +545,18 @@ export async function fetchOpenAiModels(
 
 export class PiProviderConfigurationError extends Error {}
 
+function staticPiModelsPath(env) {
+  const home = env.HOME || homedir();
+  const dir = env.PI_CODING_AGENT_DIR
+    ? env.PI_CODING_AGENT_DIR.replace(/^~(?=\/|$)/, home)
+    : path.join(home, '.pi', 'agent');
+  return path.join(dir, 'models.json');
+}
+
 /** Pi replaces extension model arrays; retain the statically composed models for workers too. */
 export async function preservePiStaticModels(catalog, loadStaticRuntime, env = process.env) {
   if (catalog.length === 0) return catalog;
-  const configuredDir = env.PI_CODING_AGENT_DIR;
-  const agentDir = configuredDir
-    ? configuredDir.replace(/^~(?=\/|$)/, homedir())
-    : path.join(homedir(), '.pi', 'agent');
-  const modelsPath = path.join(agentDir, 'models.json');
+  const modelsPath = staticPiModelsPath(env);
   if (!existsSync(modelsPath)) return catalog;
   try {
     // Pi's loader resolves its own SDK. Reuse its JSONC parsing, defaults and
@@ -569,8 +573,6 @@ export async function preservePiStaticModels(catalog, loadStaticRuntime, env = p
           ...new Map([
             ...discovered,
             ...runtime.getModels(source.id).map((model) => {
-              // Static defaults must not erase the pool's declared reasoning support.
-              // Keep discovery's endpoint validation and supported effort levels.
               const live = discovered.get(model.id);
               return [
                 model.id,
@@ -584,9 +586,40 @@ export async function preservePiStaticModels(catalog, loadStaticRuntime, env = p
       };
     });
   } catch {
-    // Do not let optional discovery hide a failed static-model composition or
-    // include configuration contents in a public catalog error.
     throw new PiProviderConfigurationError('Cannot preserve pi static models');
+  }
+}
+
+/** Observe static `models.json` LiteLLM models when env discovery skipped `litellm`. */
+export async function observeStaticPiProviders(catalog, loadStaticRuntime, env = process.env) {
+  if (catalog.some((source) => source.id === 'litellm')) return [];
+  if (
+    env.FARMSLOT_BLIND_SEATBELT === '1' &&
+    piProviderKind(env.FARMSLOT_MODEL ?? '', env) !== 'litellm'
+  )
+    return [];
+  const modelsPath = staticPiModelsPath(env);
+  if (!existsSync(modelsPath)) return [];
+  try {
+    const runtime = await loadStaticRuntime(modelsPath);
+    if (runtime.getError()) return [];
+    const models = runtime.getModels('litellm');
+    const rawBase =
+      models?.find((e) => typeof e.baseUrl === 'string')?.baseUrl ??
+      JSON.parse(readFileSync(modelsPath, 'utf8'))?.providers?.litellm?.baseUrl;
+    const baseUrl = models?.length ? openaiBaseUrl(rawBase) : '';
+    return baseUrl
+      ? [
+          {
+            id: 'litellm',
+            kind: 'litellm',
+            baseUrl,
+            models: models.map((m) => ({ ...m, cost: null })),
+          },
+        ]
+      : [];
+  } catch {
+    return [];
   }
 }
 
@@ -822,17 +855,22 @@ export function providerReasoningFetch(
   onMismatch,
   guardOptions = {},
 ) {
-  const byUrl = new Map(providers.map((source) => [`${source.baseUrl}/chat/completions`, source]));
+  const byUrl = new Map();
+  for (const source of providers) {
+    byUrl.set(`${source.baseUrl}/chat/completions`, { source, api: 'chat' });
+    byUrl.set(`${source.baseUrl}/responses`, { source, api: 'responses' });
+  }
   if (byUrl.size === 0) return fetchImpl;
   let mismatchReported = false;
   return async (input, options = {}) => {
     const url = input instanceof Request ? input.url : String(input);
-    const provider = byUrl.get(url);
-    if (provider) {
+    const match = byUrl.get(url);
+    if (match) {
+      const { source: provider, api } = match;
       const raw = options.body ?? (input instanceof Request ? await input.clone().text() : '');
       const payload = JSON.parse(raw);
       const model = provider.models.find((entry) => entry.id === payload.model);
-      const effort = payload.reasoning_effort;
+      const effort = api === 'responses' ? payload.reasoning?.effort : payload.reasoning_effort;
       const effectiveEffort = effectivePiRequestedThinking(model, requestedEffort, guardOptions);
       if (model && effectiveEffort) {
         const mapped = model.thinkingLevelMap?.[effectiveEffort];
@@ -872,7 +910,8 @@ export function providerReasoningFetch(
           model: model.id,
           contextWindow: model.contextWindow,
           maxTokens: model.maxTokens,
-          requestedMaxTokens: payload.max_completion_tokens ?? payload.max_tokens,
+          requestedMaxTokens:
+            payload.max_output_tokens ?? payload.max_completion_tokens ?? payload.max_tokens,
           reasoning: model.reasoning,
           effectiveReasoning:
             effort === undefined
