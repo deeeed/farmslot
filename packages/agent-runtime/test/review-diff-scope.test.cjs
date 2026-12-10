@@ -46,6 +46,24 @@ test('scope packet lists every file without granting an exception or treating an
   );
 });
 
+test('scope rule and packet footer flag behavioral changes beyond the ticket root cause as blockers', () => {
+  const blockerHeading = 'BLOCKER unless the ticket explicitly authorizes the change:';
+  const expectedBullet =
+    "- Behavioral or production-code changes beyond the ticket's root cause (extra features, unsolicited edits to neighboring components or callers, or speculative fixes for unrelated paths not required by the ticket's acceptance criteria).";
+  const expectedFooter =
+    "The path scan cannot detect changes beyond the ticket's root cause, unrelated refactors, formatting churn or single-caller abstractions. Review the diff for those as well.";
+
+  const blockerIndex = REVIEW_DIFF_SCOPE_RULE.indexOf(blockerHeading);
+  const bulletIndex = REVIEW_DIFF_SCOPE_RULE.indexOf(expectedBullet);
+  const shouldFixIndex = REVIEW_DIFF_SCOPE_RULE.indexOf('SHOULD-FIX:');
+  assert.ok(blockerIndex >= 0);
+  assert.ok(bulletIndex > blockerIndex && bulletIndex < shouldFixIndex);
+
+  const packet = buildDiffScopePacket(['src/order.ts']);
+  assert.ok(packet.includes(expectedBullet));
+  assert.ok(packet.includes(expectedFooter));
+});
+
 test('whole-contribution inventory uses the publication merge base and includes deleted rename paths', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'diff-scope-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
