@@ -12,6 +12,7 @@ import {
   contextIdFor,
   isReviewerAgentRole,
   isReviewerWindowName,
+  type NativeWorkerSessionBinding,
   PipelineSteps,
   primaryRoleForFlow,
   type Run,
@@ -34,9 +35,17 @@ import {
   isDevServerLogTarget,
 } from '../methods/dispatch/role-target.js';
 import { noteCostActorUpsert } from '../runs/cost-accounting-revision.js';
-import { getRun, listRuns, updateRunAgentContexts } from '../runs/store.js';
-import { resolveReviewWorkspaceOwner } from '../security/native-worker-owner.js';
+import {
+  getRun,
+  listRuns,
+  releaseUnsentNativeReservationContext,
+  updateRunAgentContexts,
+} from '../runs/store.js';
 
+import {
+  mergeUpsertedAgentContext,
+  validateUpsertedAgentContext,
+} from './context-upsert-helpers.js';
 import { resolveNativeContext } from './native-context.js';
 
 export const TERMINAL_AGENT_STATUSES: ReadonlySet<AgentContextStatus> = new Set([
@@ -361,6 +370,12 @@ export async function upsertAgentContext(
      * overwrite the successor's `agent_contexts` on the slot.
      */
     mirrorIf?: (slot: Readonly<Record<string, unknown>>) => boolean;
+    /**
+     * Verified release of a deterministic pre-admission native reservation
+     * (`NATIVE_HOST_VERSION_SKEW`) matching this exact `(sessionId, leaseId)`.
+     * Admitted/held sessions remain strictly rejected by the store guard.
+     */
+    releaseUnsentNativeReservation?: Pick<NativeWorkerSessionBinding, 'sessionId' | 'leaseId'>;
   },
 ): Promise<AgentContext | null> {
   const previous = agentContextChains.get(runId) ?? Promise.resolve();
@@ -371,77 +386,38 @@ export async function upsertAgentContext(
     const slotId = run.slotId;
     const now = new Date().toISOString();
     let nextContext: AgentContext | undefined;
-    const updated = updateRunAgentContexts(runId, (currentRun, currentContexts) => {
-      const explicitId = typeof patch.id === 'string' && patch.id.trim() ? patch.id.trim() : null;
-      const identityId = explicitId ?? contextIdFor(role);
+    const explicitId = typeof patch.id === 'string' && patch.id.trim() ? patch.id.trim() : null;
+    const identityId = explicitId ?? contextIdFor(role);
+    const applyContexts = (currentRun: Run, currentContexts: AgentContext[]): AgentContext[] => {
       const contexts = currentContexts.filter((ctx) => ctx.id !== identityId);
       const existing = currentContexts.find((ctx) => ctx.id === identityId);
       const effectivePatch =
         options?.resolvePatch?.(existing) ?? (options?.resolvePatch ? null : patch);
       if (!effectivePatch) return currentContexts;
-      // A relaunch keeps identity/nudge history but clears stale terminal timestamps.
-      // When transitioning FROM a terminal status, clear completedAt so the context
-      // restarts cleanly. When transitioning TO a terminal status, preserve any fresh
-      // completedAt from the patch (terminal→terminal transitions must not drop it).
-      const enteringTerminal =
-        effectivePatch.status && TERMINAL_AGENT_STATUSES.has(effectivePatch.status);
-      const leavingTerminal =
-        existing &&
-        TERMINAL_AGENT_STATUSES.has(existing.status) &&
-        effectivePatch.status &&
-        !TERMINAL_AGENT_STATUSES.has(effectivePatch.status);
-      const existingForMerge =
-        existing &&
-        (leavingTerminal ||
-          (effectivePatch.status && !enteringTerminal && effectivePatch.completedAt === undefined))
-          ? { ...existing, completedAt: undefined, lastSignalAt: undefined }
-          : existing;
-      const {
-        id: _ignoredId,
-        role: _ignoredRole,
-        runId: _ignoredRunId,
-        slotId: _ignoredSlotId,
-        ...safePatch
-      } = effectivePatch;
-      const context: AgentContext = {
-        label: agentRoleLabel(role),
-        status: 'working',
-        runner: currentRun.metrics.runner,
-        model: currentRun.metrics.model,
-        ...existingForMerge,
-        ...safePatch,
-        id: identityId,
+      const context = mergeUpsertedAgentContext({
+        currentRun,
+        existing,
+        effectivePatch,
+        identityId,
         role,
         runId,
-        slotId: currentRun.slotId ?? slotId,
-        updatedAt: now,
-      };
-      if ((context.nativeSession || context.nativeSessionOwner) && context.target)
-        throw new Error('A native agent context cannot also have a tmux target');
-      if (context.target) canonicalAgentContextTarget(context.target);
-      if (
-        context.nativeSessionOwner &&
-        !resolveNativeContext({ agentContexts: [...contexts, context] }, context)
-      )
-        throw new Error('Native subtask must reference its current same-run worker lease');
-      if (
-        context.nativeSession?.ownerPrincipalId !== undefined &&
-        context.nativeSession.ownerPrincipalId !== currentRun.nativeOwnerPrincipalId
-      ) {
-        if (
-          currentRun.transport === 'native' ||
-          currentRun.nativeOwnerPrincipalId ||
-          role !== 'review'
-        )
-          throw new Error('Native agent context must preserve its run owner');
-        resolveReviewWorkspaceOwner(context.nativeSession.ownerPrincipalId);
-      }
-      if (!context.startedAt) context.startedAt = now;
+        slotId,
+        now,
+        terminalStatuses: TERMINAL_AGENT_STATUSES,
+      });
+      validateUpsertedAgentContext(currentRun, role, contexts, context);
       nextContext = context;
       const next = [...contexts, context];
       noteCostActorUpsert(currentContexts, next, existing, context);
       return next;
-    });
+    };
+    const updated = options?.releaseUnsentNativeReservation
+      ? releaseUnsentNativeReservationContext(
+          runId,
+          { contextId: identityId, ...options.releaseUnsentNativeReservation },
+          applyContexts,
+        )
+      : updateRunAgentContexts(runId, applyContexts);
     if (!nextContext) return null;
     if (!updated?.slotId) return nextContext;
     try {

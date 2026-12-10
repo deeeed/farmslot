@@ -1,0 +1,1 @@
+- Authorize clearing deterministic pre-admission native reservations on `NATIVE_HOST_VERSION_SKEW` in the run store guard (`forgetUnsentNativeReservation`) while keeping admitted/held sessions strictly protected, and persist confirmed stop before replacing a warm static-review reservation during cold fallback (`fallbackWarmReviewWorkspaceToFreshSession`).

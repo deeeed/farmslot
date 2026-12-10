@@ -264,6 +264,32 @@ export async function fallbackWarmReviewWorkspaceToFreshSession(input: {
     await settleReviewRoundNoVerdict(runId, admittedRoundId, detail, 'infrastructure-fallback');
   }
   await check();
+  // Persist the confirmed stop on the retiring reservation before replacing its sessionId/leaseId
+  // so the store ownership guard sees the binding closed rather than discarded while held.
+  const closedAt = new Date().toISOString();
+  await upsertAgentContext(
+    runId,
+    'review',
+    { id: CONTEXT_ID },
+    {
+      resolvePatch: (existing) => {
+        if (
+          !existing?.nativeSession ||
+          existing.nativeSession.sessionId !== binding.sessionId ||
+          existing.nativeSession.leaseId !== binding.leaseId ||
+          existing.nativeSession.acceptedAt
+        )
+          throw new Error('Static review reservation changed before fresh delta fallback');
+        return {
+          nativeSession: {
+            ...existing.nativeSession,
+            closedAt: existing.nativeSession.closedAt ?? closedAt,
+            recovery: undefined,
+          },
+        };
+      },
+    },
+  );
   await upsertAgentContext(
     runId,
     'review',

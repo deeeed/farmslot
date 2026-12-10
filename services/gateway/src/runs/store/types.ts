@@ -98,5 +98,8 @@ export type RunEvidenceReceipt =
   | BeforeAttemptAttestation;
 
 export const workerAdoptionAuthorization = Symbol('verified worker adoption');
+export const unsentNativeReservationReleaseAuthorization = Symbol(
+  'verified unsent native reservation release',
+);
 
 export class RetainedRunWriteConflict extends Error {}

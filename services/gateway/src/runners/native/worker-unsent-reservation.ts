@@ -68,13 +68,12 @@ export async function forgetUnsentNativeReservation(input: {
     input.role,
     { id: input.contextId },
     {
+      releaseUnsentNativeReservation: input.binding,
       resolvePatch: (latest) => {
         input.checkRun();
         const live = latest?.nativeSession;
         const unadmitted = live
-          ? live.handoffFrom
-            ? !live.handoffCompletedAt
-            : !live.generation
+          ? !live.recovery && (live.handoffFrom ? !live.handoffCompletedAt : !live.generation)
           : false;
         if (
           !live ||
@@ -84,7 +83,10 @@ export async function forgetUnsentNativeReservation(input: {
           !unadmitted
         )
           return null;
-        return { nativeSession: undefined };
+        return {
+          nativeSession: undefined,
+          ...(live.handoffFrom ? { runnerSessionId: null, runnerSessionPath: null } : {}),
+        };
       },
     },
   );
