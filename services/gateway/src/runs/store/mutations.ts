@@ -28,7 +28,10 @@ import { retainDecisionHistory } from './decision-history.js';
 import { runsDirectory } from './paths.js';
 import { persistRunBackground } from './persistence.js';
 import { getAllRuns, getRun, runs, syncRunIndexes } from './state.js';
-import { workerAdoptionAuthorization } from './types.js';
+import {
+  unsentNativeReservationReleaseAuthorization,
+  workerAdoptionAuthorization,
+} from './types.js';
 import {
   assertRunUpdateAllowed,
   needsPRRunActivationCheck,
@@ -197,6 +200,51 @@ export function updateRunAgentContexts(
       ? run.agentContexts
       : (initialAgentContextsForRun(run) ?? []);
   return updateRun(id, { agentContexts: mutator(run, currentContexts) });
+}
+
+/**
+ * Release a deterministic pre-admission native reservation (`NATIVE_HOST_VERSION_SKEW`)
+ * that never reached the host. Only authorizes clearing `nativeSession` on the exact
+ * unadmitted `(contextId, sessionId, leaseId)` binding; admitted or other held bindings
+ * remain strictly protected by `assertRunUpdateAllowed`.
+ */
+export function releaseUnsentNativeReservationContext(
+  id: string,
+  expected: { contextId: string; sessionId: string; leaseId: string },
+  mutator: (run: Run, contexts: AgentContext[]) => AgentContext[],
+): Run {
+  const run = runs.get(id);
+  if (!run) throw new Error(`Run not found: ${id}`);
+  const currentContexts =
+    run.agentContexts && run.agentContexts.length > 0
+      ? run.agentContexts
+      : (initialAgentContextsForRun(run) ?? []);
+  const nextContexts = mutator(run, currentContexts);
+  if (nextContexts === currentContexts) return run;
+  const previous = currentContexts.find((ctx) => ctx.id === expected.contextId)?.nativeSession;
+  const next = nextContexts.find((ctx) => ctx.id === expected.contextId)?.nativeSession;
+  const otherBindingsUnchanged = currentContexts.every((ctx) => {
+    if (ctx.id === expected.contextId || !ctx.nativeSession) return true;
+    const updated = nextContexts.find((candidate) => candidate.id === ctx.id)?.nativeSession;
+    return (
+      updated?.sessionId === ctx.nativeSession.sessionId &&
+      updated.leaseId === ctx.nativeSession.leaseId
+    );
+  });
+  if (
+    previous &&
+    previous.sessionId === expected.sessionId &&
+    previous.leaseId === expected.leaseId &&
+    next === undefined &&
+    otherBindingsUnchanged
+  ) {
+    return updateRun(
+      id,
+      { agentContexts: nextContexts },
+      unsentNativeReservationReleaseAuthorization,
+    );
+  }
+  return updateRun(id, { agentContexts: nextContexts });
 }
 
 export function updateRunStep(id: string, stepName: string, update: Partial<RunStep>): Run {

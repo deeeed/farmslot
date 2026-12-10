@@ -1,10 +1,18 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import { isTerminalRunStatus, nativeWorkerBindingIsHeld, type Run } from '@farmslot/protocol';
+import {
+  isTerminalRunStatus,
+  nativeWorkerBindingIsHeld,
+  type NativeWorkerSessionBinding,
+  type Run,
+} from '@farmslot/protocol';
 
 import { assertReviewWorkspaceAdmissionOpen } from '../../review-workspaces/storage-use.js';
 
-import { workerAdoptionAuthorization } from './types.js';
+import {
+  unsentNativeReservationReleaseAuthorization,
+  workerAdoptionAuthorization,
+} from './types.js';
 
 function assertReviewWorkspaceUpdateAllowed(run: Run, partial: Partial<Run>): void {
   if (
@@ -122,7 +130,16 @@ function assertTransportAndOwnershipUnchanged(
     throw new Error('Run creator generation cannot be changed');
 }
 
-function assertHeldNativeSessionsUnchanged(run: Run, partial: Partial<Run>): void {
+function isUnadmittedNativeReservation(binding: NativeWorkerSessionBinding): boolean {
+  if (binding.acceptedAt || binding.recovery) return false;
+  return binding.handoffFrom ? !binding.handoffCompletedAt : !binding.generation;
+}
+
+function assertHeldNativeSessionsUnchanged(
+  run: Run,
+  partial: Partial<Run>,
+  authorization?: symbol,
+): void {
   if (
     run.agentContexts?.some((context) => nativeWorkerBindingIsHeld(context.nativeSession)) &&
     (('slotId' in partial && partial.slotId !== run.slotId) ||
@@ -130,14 +147,23 @@ function assertHeldNativeSessionsUnchanged(run: Run, partial: Partial<Run>): voi
   )
     throw new Error('Close or transfer the native worker before changing its slot or project');
   if (!('agentContexts' in partial)) return;
+  const allowUnsentReservationClear = authorization === unsentNativeReservationReleaseAuthorization;
   for (const context of run.agentContexts ?? []) {
     const binding = context.nativeSession;
     if (!binding || !nativeWorkerBindingIsHeld(binding)) continue;
-    const next = partial.agentContexts?.find((item) => item.id === context.id)?.nativeSession;
-    if (next?.sessionId !== binding.sessionId || next.leaseId !== binding.leaseId)
-      throw new Error(
-        'Native worker ownership cannot be discarded before confirmed close or transfer',
-      );
+    const nextContext = partial.agentContexts?.find((item) => item.id === context.id);
+    const next = nextContext?.nativeSession;
+    if (next?.sessionId === binding.sessionId && next.leaseId === binding.leaseId) continue;
+    if (
+      allowUnsentReservationClear &&
+      nextContext !== undefined &&
+      next === undefined &&
+      isUnadmittedNativeReservation(binding)
+    )
+      continue;
+    throw new Error(
+      'Native worker ownership cannot be discarded before confirmed close or transfer',
+    );
   }
 }
 
@@ -150,7 +176,7 @@ export function assertRunUpdateAllowed(
   assertImmutableRunReceiptsUnchanged(run, partial);
   assertQaAfterReviewImmutable(run, partial);
   assertTransportAndOwnershipUnchanged(run, partial, authorization);
-  assertHeldNativeSessionsUnchanged(run, partial);
+  assertHeldNativeSessionsUnchanged(run, partial, authorization);
 }
 
 export function shouldInvalidateRecipeRunGroupsForUpdate(run: Run, partial: Partial<Run>): boolean {

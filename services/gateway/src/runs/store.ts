@@ -31,6 +31,7 @@ export { loadAllRuns } from './store/loader.js';
 export {
   clearRunActiveTaskFile,
   recordAdoptedTmuxWorker,
+  releaseUnsentNativeReservationContext,
   timeRunSlotRelease,
   updateRun,
   updateRunAgentContexts,
