@@ -134,6 +134,7 @@ Review and QA runs use the same boundary.
 - Read the frozen project review guidance: `inputs/review-instructions/runtime/review-quality.md`.
 - Recheck prior findings and expand beyond the incremental range only when the delta invalidates an earlier assumption.
 - Start with fresh reviewer context.
+- **Evidence scope:** When inspecting visual/screenshot evidence, read only the selected run's artifacts referenced by the active evidence manifest — do not open screenshots from superseded or retained historical runs unless explicitly investigating a regression across runs.
 - **Static review:** do not prepare or start the project, run CDP, execute recipes, capture screenshots, or perform runtime QA. Audit any linked frozen Farmslot evidence and report gaps without manufacturing replacement proof.
 
 

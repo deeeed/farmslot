@@ -1,0 +1,1 @@
+- Scope visual and screenshot evidence inspection in base code-review prompts and checklists to the selected run's active evidence manifest instead of superseded or retained historical runs.

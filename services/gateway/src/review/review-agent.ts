@@ -88,7 +88,10 @@ import {
   readPersistedReviewSnapshot,
   waitForSessionTranscriptToSettle,
 } from './snapshots.js';
-import { STATIC_REVIEW_EXECUTION_RULE } from './static-review-execution.js';
+import {
+  REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE,
+  STATIC_REVIEW_EXECUTION_RULE,
+} from './static-review-execution.js';
 import { reviewerFeedbackRelPath } from './template-paths.js';
 export { reviewerChecklistBasename, reviewerFeedbackRelPath } from './template-paths.js';
 import {
@@ -181,7 +184,8 @@ export function reviewerScratchRule(
     '  artifacts="$(mktemp -d "$root/recipe-run.XXXXXX")" || return\n' +
     '  env -u RECIPE_TASK_DIR -u FARMSLOT_TASK_DIR FARMSLOT_RECIPE_UNBOUND=1 "$@" --artifacts-dir "$artifacts"\n' +
     '}\n' +
-    '```'
+    '```\n\n' +
+    REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE
   );
 }
 

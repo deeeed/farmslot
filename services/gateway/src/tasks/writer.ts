@@ -99,6 +99,7 @@ import { ensureNodeSupportBundle } from '../node-support/ensure.js';
 import { harnessRoot } from '../projects/harness-root.js';
 import { extractRecipeFromPRBody, materializeExtractedRecipe } from '../quality/pr-body-recipe.js';
 import { usesPreviousReviewDelta } from '../review/session-mode.js';
+import { REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE } from '../review/static-review-execution.js';
 import { resolveWorkerTaskDir } from '../review/templates.js';
 import {
   type FrozenTicketContext,
@@ -292,6 +293,7 @@ export function buildReviewExecutionContract(
 - ${instructions}
 - Recheck prior findings and expand beyond the incremental range only when the delta invalidates an earlier assumption.
 - ${session}
+- **Evidence scope:** ${REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE}
 ${
   depth === 'static-code'
     ? '- **Static review:** do not prepare or start the project, run CDP, execute recipes, capture screenshots, or perform runtime QA. Audit any linked frozen Farmslot evidence and report gaps without manufacturing replacement proof.'

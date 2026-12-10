@@ -59,8 +59,8 @@ proof only. Missing evidence is a finding or marked unverified.
 
 **Silent skips = task failure.** Every AC ends PROVEN or UNTESTABLE with rationale. A row marked `[OPTIONAL: …]` may be skipped only with `{{TASK_DIR}}/mark N --skip "<why>"`.
 
-- [ ] **10. Collect evidence artifacts** [OPTIONAL: light tier, or the PR changes no UI] — from PR body URLs, `{{TASK_DIR}}/inputs/inherited/`, or PR author's task artifacts if materialized. List every PNG/MP4 path or URL.
-- [ ] **11. Read every screenshot** [OPTIONAL: light tier, or the PR changes no UI] — Read tool on each PNG. Build per-AC matrix (see `review-quality.md`). Verify hosted URLs return HTTP 200 when used in PR body.
+- [ ] **10. Collect evidence artifacts** [OPTIONAL: light tier, or the PR changes no UI] — from PR body URLs, `{{TASK_DIR}}/inputs/inherited/`, or the selected run's active evidence manifest if materialized. List only the selected run's PNG/MP4 paths or URLs referenced by the active evidence manifest; ignore screenshots from superseded or retained historical runs unless explicitly investigating a regression across runs.
+- [ ] **11. Read manifest screenshots** [OPTIONAL: light tier, or the PR changes no UI] — Read tool only on the PNGs referenced by the active evidence manifest for the selected run (do not open screenshots from superseded or retained historical runs unless explicitly investigating a regression across runs). Build per-AC matrix (see `review-quality.md`). Verify hosted URLs return HTTP 200 when used in PR body.
 - [ ] **12. fs-recipe-quality pass** [OPTIONAL: no `recipe.json` in the PR body, inherited inputs or author artifacts] — when `recipe.json` exists in PR body, inherited inputs, or author artifacts:
   - Critique recipe graph + evidence fit
   - Write `{{TASK_DIR}}/artifacts/recipe-coverage.md` (gateway computes recipe-quality)

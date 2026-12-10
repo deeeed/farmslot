@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import type { RepeatReviewContext } from '@farmslot/protocol';
 
+import { REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE } from '../review/static-review-execution.js';
+
 import {
   applySkillRoundConvergenceGuard,
   buildSkillReviewTaskMarkdown,
@@ -70,6 +72,7 @@ test('buildSkillReviewTaskMarkdown includes prior review input and round-scoped 
   });
   assert.match(round1, /Round: r1 \(cold\)\n```/);
   assert.doesNotMatch(round1, /inputs\/prior-review\.json/);
+  assert.ok(round1.includes(REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE));
   assert.match(round1, /Concrete trigger bar/);
   assert.doesNotMatch(round1, /Round 2 scope lock|convergence policy/);
 
