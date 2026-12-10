@@ -12,14 +12,161 @@ import { durableWrite, readJson, type RecordedProcess, recordedProcessAlive } fr
 /** Marker recorded before a graceful retirement so the next host distinguishes it from a crash. */
 export const NATIVE_HOST_GRACEFUL_RETIRE_FILE = 'graceful-retire.json';
 
+/**
+ * Explicit native-host IPC/session protocol version.
+ * Bump only for declared breaking protocol changes between client/node and detached host.
+ */
+export const NATIVE_HOST_PROTOCOL_VERSION = 1;
+/**
+ * Oldest native-host protocol version this client/node can still serve launches against.
+ * Bump only when a declared breaking change prevents older hosts from serving new launches.
+ */
+export const NATIVE_HOST_MIN_SUPPORTED_PROTOCOL_VERSION = 1;
+
 export interface NativeHostRuntimeCheckOptions {
   /** Compare inherited provider and GUI-session env fingerprint (default: true). */
   compareEnv?: boolean;
+  /** Override node protocol version (primarily for compatibility tests). */
+  nodeProtocolVersion?: number;
+  /** Override minimum supported host protocol version (primarily for compatibility tests). */
+  nodeMinSupportedProtocolVersion?: number;
+}
+
+export interface NativeHostCompatibility {
+  /** True when the host protocol is compatible with this node/client (launch may proceed). */
+  compatible: boolean;
+  /** True when version, build hash, env fingerprint, or protocol version differs from this node. */
+  drifted: boolean;
+  /** Human-readable drift reasons (empty when the host matches this exact runtime). */
+  reasons: string[];
+  /** Declared breaking protocol incompatibility reason when `compatible` is false. */
+  incompatibilityReason?: string;
+  nodeVersion: string;
+  nodeBuild: string;
+  nodeEnvFingerprint: string;
+  nodeProtocolVersion: number;
+  nodeMinSupportedProtocolVersion: number;
+  hostVersion: string;
+  hostBuild: string;
+  hostEnvFingerprint?: string;
+  hostProtocolVersion?: number;
+  hostMinSupportedProtocolVersion?: number;
+}
+
+function isValidProtocolVersion(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
 /**
- * New launches refused by a host on another runtime. `busy` names the live sessions that keep
- * it running; `refreshes` says when the refusing service refreshes it on its own.
+ * Evaluate compatibility between this node/client and a running detached native host.
+ *
+ * Standing rule: non-breaking version, build-hash, or env-fingerprint differences warn and allow
+ * launches to continue while idle refresh upgrades the host once no sessions are busy. Only a
+ * declared breaking protocol incompatibility refuses new launches before they start.
+ */
+export function checkNativeHostCompatibility(
+  host: HostIdentity,
+  options: NativeHostRuntimeCheckOptions = {},
+): NativeHostCompatibility {
+  const compareEnv = options.compareEnv ?? true;
+  const nodeProtocolVersion = options.nodeProtocolVersion ?? NATIVE_HOST_PROTOCOL_VERSION;
+  const nodeMinSupportedProtocolVersion =
+    options.nodeMinSupportedProtocolVersion ?? NATIVE_HOST_MIN_SUPPORTED_PROTOCOL_VERSION;
+  const nodeBuild = currentRuntimeBuild();
+  const nodeEnvFingerprint = currentRuntimeEnvFingerprint();
+  const hostVersion = host.runtimeVersion ?? 'unknown (legacy)';
+  const hostBuild = host.runtimeBuild ?? 'unknown';
+
+  let incompatibilityReason: string | undefined;
+  if (host.protocolVersion !== undefined && !isValidProtocolVersion(host.protocolVersion)) {
+    incompatibilityReason = `host declared invalid protocolVersion (${String(host.protocolVersion)})`;
+  } else if (
+    host.minSupportedProtocolVersion !== undefined &&
+    !isValidProtocolVersion(host.minSupportedProtocolVersion)
+  ) {
+    incompatibilityReason = `host declared invalid minSupportedProtocolVersion (${String(host.minSupportedProtocolVersion)})`;
+  } else {
+    // Hosts predating explicit protocolVersion speak the initial protocol v1 baseline.
+    const effectiveHostProtocol = host.protocolVersion ?? 1;
+    if (effectiveHostProtocol < nodeMinSupportedProtocolVersion) {
+      incompatibilityReason = `host protocol v${effectiveHostProtocol} is below node minimum supported protocol v${nodeMinSupportedProtocolVersion}`;
+    } else if (
+      host.minSupportedProtocolVersion !== undefined &&
+      nodeProtocolVersion < host.minSupportedProtocolVersion
+    ) {
+      incompatibilityReason = `node protocol v${nodeProtocolVersion} is below host minimum supported protocol v${host.minSupportedProtocolVersion}`;
+    }
+  }
+
+  const reasons: string[] = [];
+  if (host.runtimeVersion !== RUNTIME_VERSION) {
+    reasons.push(`version ${hostVersion} != ${RUNTIME_VERSION}`);
+  }
+  if (host.runtimeBuild !== nodeBuild) {
+    reasons.push(`build ${hostBuild.slice(0, 12)} != ${nodeBuild.slice(0, 12)}`);
+  }
+  if (
+    compareEnv &&
+    host.runtimeEnvFingerprint !== undefined &&
+    host.runtimeEnvFingerprint !== nodeEnvFingerprint
+  ) {
+    reasons.push(
+      `env ${host.runtimeEnvFingerprint.slice(0, 12)} != ${nodeEnvFingerprint.slice(0, 12)}`,
+    );
+  }
+  if (host.protocolVersion !== undefined && host.protocolVersion !== nodeProtocolVersion) {
+    reasons.push(`protocol v${host.protocolVersion} != v${nodeProtocolVersion}`);
+  }
+
+  return {
+    compatible: incompatibilityReason === undefined,
+    drifted: reasons.length > 0,
+    reasons,
+    ...(incompatibilityReason ? { incompatibilityReason } : {}),
+    nodeVersion: RUNTIME_VERSION,
+    nodeBuild,
+    nodeEnvFingerprint,
+    nodeProtocolVersion,
+    nodeMinSupportedProtocolVersion,
+    hostVersion,
+    hostBuild,
+    ...(host.runtimeEnvFingerprint !== undefined
+      ? { hostEnvFingerprint: host.runtimeEnvFingerprint }
+      : {}),
+    ...(host.protocolVersion !== undefined ? { hostProtocolVersion: host.protocolVersion } : {}),
+    ...(host.minSupportedProtocolVersion !== undefined
+      ? { hostMinSupportedProtocolVersion: host.minSupportedProtocolVersion }
+      : {}),
+  };
+}
+
+/** True when the host can serve launches from this node/client without a breaking protocol mismatch. */
+export function nativeHostIsProtocolCompatible(
+  host: HostIdentity,
+  options: NativeHostRuntimeCheckOptions = {},
+): boolean {
+  return checkNativeHostCompatibility(host, options).compatible;
+}
+
+/** Format a structured warning when launching on a protocol-compatible host with version/build/env drift. */
+export function formatNativeHostDriftWarning(
+  compat: NativeHostCompatibility,
+  busy: readonly string[] = [],
+): string {
+  const hostProto = compat.hostProtocolVersion ?? 1;
+  const details = compat.reasons.length ? ` (${compat.reasons.join('; ')})` : '';
+  const busySuffix = busy.length ? ` Busy: ${busy.join('; ')}.` : '';
+  return (
+    `[native] Native host runtime drift (compatible protocol v${hostProto}/v${compat.nodeProtocolVersion}): ` +
+    `node ${compat.nodeVersion} (build ${compat.nodeBuild.slice(0, 12)}), ` +
+    `host ${compat.hostVersion} (build ${compat.hostBuild.slice(0, 12)})${details}. ` +
+    `Allowing launch; host will refresh once idle.${busySuffix}`
+  );
+}
+
+/**
+ * New launches refused by a host on an incompatible runtime/protocol. `busy` names the live
+ * sessions that keep it running; `refreshes` says when the refusing service refreshes it on its own.
  */
 export function nativeHostVersionSkew(
   host: HostIdentity,
@@ -28,8 +175,9 @@ export function nativeHostVersionSkew(
   options: NativeHostRuntimeCheckOptions = {},
 ) {
   const compareEnv = options.compareEnv ?? true;
-  const currentBuild = currentRuntimeBuild();
-  const currentEnv = currentRuntimeEnvFingerprint();
+  const compat = checkNativeHostCompatibility(host, options);
+  const currentBuild = compat.nodeBuild;
+  const currentEnv = compat.nodeEnvFingerprint;
   const envDrifted =
     compareEnv &&
     host.runtimeVersion === RUNTIME_VERSION &&
@@ -42,9 +190,13 @@ export function nativeHostVersionSkew(
   const hostDetail = envDrifted
     ? `build ${host.runtimeBuild?.slice(0, 12) ?? 'unknown'}, env ${host.runtimeEnvFingerprint!.slice(0, 12)}`
     : `build ${host.runtimeBuild?.slice(0, 12) ?? 'unknown'}`;
+  const protocolDetail = compat.incompatibilityReason
+    ? ` Protocol incompatibility: ${compat.incompatibilityReason}.`
+    : '';
   return Object.assign(
     new Error(
-      `Native host runtime version skew: node ${RUNTIME_VERSION} (${nodeDetail}), host ${host.runtimeVersion ?? 'unknown (legacy)'} (${hostDetail}). ` +
+      `Native host runtime version skew: node ${RUNTIME_VERSION} (${nodeDetail}), host ${host.runtimeVersion ?? 'unknown (legacy)'} (${hostDetail}).` +
+        `${protocolDetail} ` +
         `Existing sessions remain available; new launches fail until the host is refreshed. ${refreshes} ` +
         (busy.length ? `Busy: ${busy.join('; ')}. ` : '') +
         'See docs/operations/native-host-refresh.md.',
@@ -56,14 +208,17 @@ export function nativeHostVersionSkew(
 /**
  * The host runs this installed runtime: the same version, built code, and (unless `compareEnv` is
  * false) inherited provider/GUI session environment fingerprint (legacy hosts without a recorded
- * fingerprint stay compatible).
+ * fingerprint stay compatible). Used to decide whether an idle refresh is desirable.
  */
 export function nativeHostRunsCurrentRuntime(
   host: HostIdentity,
   options: NativeHostRuntimeCheckOptions = {},
 ): boolean {
   const compareEnv = options.compareEnv ?? true;
+  const nodeProtocolVersion = options.nodeProtocolVersion ?? NATIVE_HOST_PROTOCOL_VERSION;
   return (
+    checkNativeHostCompatibility(host, options).compatible &&
+    (host.protocolVersion === undefined || host.protocolVersion === nodeProtocolVersion) &&
     host.runtimeVersion === RUNTIME_VERSION &&
     host.runtimeBuild === currentRuntimeBuild() &&
     (!compareEnv ||
@@ -72,8 +227,14 @@ export function nativeHostRunsCurrentRuntime(
   );
 }
 
-export function assertNativeHostRuntime(host: HostIdentity): void {
-  if (!nativeHostRunsCurrentRuntime(host)) throw nativeHostVersionSkew(host);
+export function assertNativeHostRuntime(
+  host: HostIdentity,
+  onWarning: (warning: string, compat: NativeHostCompatibility) => void = (warning) =>
+    console.warn(warning),
+): void {
+  const compat = checkNativeHostCompatibility(host);
+  if (!compat.compatible) throw nativeHostVersionSkew(host);
+  if (compat.drifted) onWarning(formatNativeHostDriftWarning(compat), compat);
 }
 
 /** Lifecycle only: stop only after the running host atomically fences its admissions. */

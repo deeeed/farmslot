@@ -140,6 +140,17 @@ function completeNodeRegistration(
     },
   );
   markMachineOnline(machine, capabilities);
+  if (
+    (peerVersions.protocolVersion !== undefined &&
+      peerVersions.protocolVersion !== gatewayPeerVersions.protocolVersion) ||
+    (peerVersions.runtimeVersion !== undefined &&
+      peerVersions.runtimeVersion !== gatewayPeerVersions.runtimeVersion)
+  ) {
+    console.warn(
+      `[node] Compatible version drift for ${machine}: gateway protocol ${gatewayPeerVersions.protocolVersion} / runtime ${gatewayPeerVersions.runtimeVersion}, ` +
+        `node protocol ${peerVersions.protocolVersion ?? 'unknown'} / runtime ${peerVersions.runtimeVersion ?? 'unknown'} (${compatibility.status})`,
+    );
+  }
   console.log(
     `Node connected: ${machine} (pid ${pid}) v=${params.protocolVersion ?? 'unknown'}; compatibility ${compatibility.status}`,
   );

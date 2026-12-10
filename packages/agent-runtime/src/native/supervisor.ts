@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { RUNTIME_VERSION } from '../version.js';
 
 import { recoverStoppedNativeHost } from './host-cleanup-recovery.js';
+import {
+  NATIVE_HOST_MIN_SUPPORTED_PROTOCOL_VERSION,
+  NATIVE_HOST_PROTOCOL_VERSION,
+} from './host-runtime.js';
 import { socketDirectory } from './ipc.js';
 import { readLastJournalInfoSync } from './journal-tail.js';
 import { NativeProcessTree } from './process-tree.js';
@@ -91,6 +95,8 @@ durableWrite(join(root, 'host.json'), {
   runtimeVersion: RUNTIME_VERSION,
   runtimeBuild: currentRuntimeBuild(),
   runtimeEnvFingerprint: currentRuntimeEnvFingerprint(),
+  protocolVersion: NATIVE_HOST_PROTOCOL_VERSION,
+  minSupportedProtocolVersion: NATIVE_HOST_MIN_SUPPORTED_PROTOCOL_VERSION,
   supportsRuntimeUpgrade: true,
   supportsIdleRunnerUpgrade: true,
   supportsApprovalMode: true,

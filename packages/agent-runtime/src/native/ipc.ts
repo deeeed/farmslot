@@ -51,6 +51,10 @@ export interface HostIdentity {
   runtimeBuild?: string;
   /** SHA-256 digest of provider and GUI-session environment keys inherited by the supervisor. */
   runtimeEnvFingerprint?: string;
+  /** Explicit native-host IPC protocol version served by this supervisor. */
+  protocolVersion?: number;
+  /** Oldest client/node protocol version this host declares it supports. */
+  minSupportedProtocolVersion?: number;
   supportsRuntimeUpgrade?: boolean;
   /** prepareUpgrade can fence with idle live runners and name the busy sessions. */
   supportsIdleRunnerUpgrade?: boolean;

@@ -89,6 +89,91 @@ async function providerMetadata(root: string) {
   return { name: metadata.name as string, version: metadata.version as string, bins };
 }
 
+/**
+ * Compare two dotted semver-like versions (`major.minor.patch[-pre]`).
+ * Returns >0 if `actual` is newer than `expected`, 0 if equal, <0 if older,
+ * or `null` when either value cannot be parsed as a comparable version.
+ */
+export function compareProviderVersion(actual: string, expected: string): number | null {
+  if (actual === expected) return 0;
+  const parse = (value: string) => {
+    const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(value.trim());
+    if (!match) return null;
+    return {
+      major: Number(match[1]),
+      minor: Number(match[2]),
+      patch: Number(match[3]),
+      pre: match[4],
+    };
+  };
+  const left = parse(actual);
+  const right = parse(expected);
+  if (!left || !right) return null;
+  const core = left.major - right.major || left.minor - right.minor || left.patch - right.patch;
+  if (core !== 0) return Math.sign(core);
+  if (left.pre === right.pre) return 0;
+  if (left.pre === undefined) return 1;
+  if (right.pre === undefined) return -1;
+  return left.pre < right.pre ? -1 : 1;
+}
+
+function applyProviderBinaryVersionVerdict(health: ProviderCliHealth): void {
+  // A later timeout must never hide stale/older drift already measured on another PATH.
+  // Newer versions than pinned are allowed with a warning recording both versions.
+  const olderOrInvalid: typeof health.binaries = [];
+  const newerBinaries: typeof health.binaries = [];
+  for (const binary of health.binaries) {
+    const cmp = compareProviderVersion(binary.version, health.expectedVersion);
+    if (cmp === null || cmp < 0) olderOrInvalid.push(binary);
+    else if (cmp > 0) newerBinaries.push(binary);
+  }
+  if (olderOrInvalid.length) {
+    health.ok = false;
+    health.status = 'version-mismatch';
+    health.reason = olderOrInvalid
+      .map(
+        (binary) =>
+          `${binary.scope} ${binary.name}: ${binary.version}, expected ${health.expectedVersion}`,
+      )
+      .join('; ');
+  } else if (health.ok && newerBinaries.length) {
+    const detail = newerBinaries
+      .map(
+        (binary) =>
+          `${binary.scope} ${binary.name}: ${binary.version} (newer than pinned ${health.expectedVersion})`,
+      )
+      .join('; ');
+    health.reason = health.reason
+      ? `${health.reason}; ${detail}`
+      : `Newer provider CLI allowed: ${detail}`;
+    console.warn(`[provider-cli] ${health.packageName}: ${health.reason}`);
+  }
+}
+
+async function collectProviderShellPaths(
+  env: NodeJS.ProcessEnv,
+  runner: ProviderCliRunner,
+): Promise<Array<{ scope: string; path: string }>> {
+  const shell = process.env.SHELL || (os.platform() === 'darwin' ? '/bin/zsh' : '/bin/bash');
+  const shellPaths: Array<{ scope: string; path: string }> = [
+    { scope: 'node', path: env.PATH ?? '' },
+  ];
+  for (const mode of ['non-interactive', 'login', 'interactive']) {
+    const flag = mode === 'non-interactive' ? '-c' : mode === 'login' ? '-lc' : '-lic';
+    const output = await runner(
+      shell,
+      [flag, `printf '\\0${MARKER}\\0%s\\0' "$PATH"`],
+      { ...env, PATH: providerShellPath() },
+      30_000,
+    );
+    const fields = output.split('\0');
+    const marker = fields.lastIndexOf(MARKER);
+    if (marker < 0 || !fields[marker + 1]) throw new Error(`${mode} shell did not report its PATH`);
+    shellPaths.push({ scope: mode, path: fields[marker + 1] });
+  }
+  return shellPaths;
+}
+
 export async function inspectProviderCli(
   root: string,
   runner: ProviderCliRunner = run,
@@ -107,27 +192,7 @@ export async function inspectProviderCli(
     health.packageName = metadata.name;
     health.expectedVersion = metadata.version;
     const env = probeEnvironment();
-    const shell = process.env.SHELL || (os.platform() === 'darwin' ? '/bin/zsh' : '/bin/bash');
-    const shellPaths: Array<{ scope: string; path: string }> = [
-      { scope: 'node', path: env.PATH ?? '' },
-    ];
-    for (const mode of ['non-interactive', 'login', 'interactive']) {
-      const flag = mode === 'non-interactive' ? '-c' : mode === 'login' ? '-lc' : '-lic';
-      const output = await runner(
-        shell,
-        [flag, `printf '\\0${MARKER}\\0%s\\0' "$PATH"`],
-        {
-          ...env,
-          PATH: providerShellPath(),
-        },
-        30_000,
-      );
-      const fields = output.split('\0');
-      const marker = fields.lastIndexOf(MARKER);
-      if (marker < 0 || !fields[marker + 1])
-        throw new Error(`${mode} shell did not report its PATH`);
-      shellPaths.push({ scope: mode, path: fields[marker + 1] });
-    }
+    const shellPaths = await collectProviderShellPaths(env, runner);
     const versions = new Map<string, Promise<string>>();
     const version = async (file: string, searchPath = env.PATH) => {
       const resolved = await realpath(file);
@@ -141,10 +206,18 @@ export async function inspectProviderCli(
       }
       return result;
     };
+    const rootWarnings: string[] = [];
     for (const [name, relative] of Object.entries(metadata.bins)) {
-      if ((await version(path.join(root, relative))) !== metadata.version) {
+      const rootVersion = await version(path.join(root, relative));
+      const rootCmp = compareProviderVersion(rootVersion, metadata.version);
+      if (rootCmp === null || rootCmp < 0) {
         health.status = 'version-mismatch';
         throw new Error(`${name}: pinned binary does not match its package version`);
+      }
+      if (rootCmp > 0) {
+        rootWarnings.push(
+          `pinned ${name}: ${rootVersion} (newer than package version ${metadata.version})`,
+        );
       }
       for (const item of shellPaths) {
         let found = false;
@@ -172,6 +245,9 @@ export async function inspectProviderCli(
     }
     health.ok = true;
     health.status = 'verified';
+    if (rootWarnings.length > 0) {
+      health.reason = `Newer provider CLI allowed: ${rootWarnings.join('; ')}`;
+    }
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError') {
       health.status = 'probe-timeout';
@@ -184,18 +260,7 @@ export async function inspectProviderCli(
       health.reason = error instanceof Error ? error.message : String(error);
     }
   }
-  // A later timeout must never hide drift already measured on another PATH.
-  const mismatches = health.binaries.filter((binary) => binary.version !== health.expectedVersion);
-  if (mismatches.length) {
-    health.ok = false;
-    health.status = 'version-mismatch';
-    health.reason = mismatches
-      .map(
-        (binary) =>
-          `${binary.scope} ${binary.name}: ${binary.version}, expected ${health.expectedVersion}`,
-      )
-      .join('; ');
-  }
+  applyProviderBinaryVersionVerdict(health);
   return health;
 }
 

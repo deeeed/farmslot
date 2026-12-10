@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
 import {
+  compareProviderVersion,
   inspectProviderCli,
   installProviderCli,
   poolProviderRoots,
@@ -121,6 +122,30 @@ test('measured drift survives a later version timeout', async (t) => {
   assert.equal(health.ok, false);
   assert.equal(health.status, 'version-mismatch');
   assert.match(health.reason ?? '', /1.0.0, expected 1.2.3/);
+});
+
+test('newer provider CLI version than pinned warns and passes verification', async (t) => {
+  const f = await fixture(t);
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (message?: unknown) => {
+    warnings.push(String(message ?? ''));
+  });
+  f.versions.set(f.current, '1.3.0');
+  const health = await inspectProviderCli(f.root, f.runner);
+  assert.equal(health.ok, true);
+  assert.equal(health.status, 'verified');
+  assert.match(health.reason ?? '', /1\.3\.0 \(newer than pinned 1\.2\.3\)/);
+  assert.ok(warnings.some((line) => line.includes('1.3.0') && line.includes('1.2.3')));
+});
+
+test('compareProviderVersion orders semver releases and prereleases cleanly', () => {
+  assert.equal(compareProviderVersion('1.2.3', '1.2.3'), 0);
+  assert.equal(compareProviderVersion('1.3.0', '1.2.3'), 1);
+  assert.equal(compareProviderVersion('1.2.4', '1.2.3'), 1);
+  assert.equal(compareProviderVersion('1.0.0', '1.2.3'), -1);
+  assert.equal(compareProviderVersion('1.2.3', '1.2.3-rc.1'), 1);
+  assert.equal(compareProviderVersion('1.2.3-rc.1', '1.2.3'), -1);
+  assert.equal(compareProviderVersion('not-a-version', '1.2.3'), null);
 });
 
 test('rollout installs the exact pinned version but refuses stale PATH read-back', async (t) => {

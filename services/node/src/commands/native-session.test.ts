@@ -179,6 +179,26 @@ test('prepareRuntime arms the drain-on-idle monitor on version skew and dispose 
   assert.equal(service.drainMonitorArmed, false);
 });
 
+test('prepareRuntime arms the drain-on-idle monitor when warm succeeds on a compatible drifted host', async (t) => {
+  const { NativeSessionClient } = await import('@farmslot/agent-runtime/native');
+  t.mock.method(NativeSessionClient.prototype, 'warm', async () => {});
+  t.mock.method(NativeSessionClient.prototype, 'metadata', () => ({
+    homeDirectory: os.homedir(),
+    supportsStandaloneDelegation: true,
+    supportsWorkerCompaction: true,
+    hostUpdatePending: true,
+  }));
+  const service = new NativeNodeSessions('node-a', 'owner', '/unused-native-test', {
+    drainPollIntervalMs: 60_000,
+  });
+  t.after(() => service.dispose());
+  assert.equal(service.drainMonitorArmed, false);
+  await service.prepareRuntime();
+  assert.equal(service.drainMonitorArmed, true);
+  service.dispose();
+  assert.equal(service.drainMonitorArmed, false);
+});
+
 test('drain-on-idle retires the stale host once idle and immediately re-warms the fresh host', async (t) => {
   const { NativeSessionClient } = await import('@farmslot/agent-runtime/native');
   const { NATIVE_HOST_VERSION_SKEW } =

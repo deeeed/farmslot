@@ -261,6 +261,15 @@ export async function registerNode(
       'Update the peer whose version is below the declared supported minimum.',
     );
   }
+  if (
+    (result.protocolVersion !== undefined && result.protocolVersion !== PROTOCOL_VERSION) ||
+    (result.runtimeVersion !== undefined && result.runtimeVersion !== RUNTIME_VERSION)
+  ) {
+    console.warn(
+      `[node] Compatible version drift with gateway: node protocol ${PROTOCOL_VERSION} / runtime ${RUNTIME_VERSION}, ` +
+        `gateway protocol ${result.protocolVersion ?? 'unknown'} / runtime ${result.runtimeVersion ?? 'unknown'} (${compatibility.status})`,
+    );
+  }
   return result;
 }
 

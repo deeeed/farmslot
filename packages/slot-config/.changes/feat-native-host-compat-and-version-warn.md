@@ -1,0 +1,1 @@
+- Allow newer provider CLI versions than the pinned package version during `inspectProviderCli` health checks by logging a warning recording both versions, while continuing to flag older or stale binaries as version mismatches.

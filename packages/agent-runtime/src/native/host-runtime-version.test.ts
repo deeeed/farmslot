@@ -11,6 +11,10 @@ import { RUNTIME_VERSION } from '../version.js';
 import { NativeSessionClient } from './client.js';
 import { setup, stopNativeStack, until } from './durability.test-support.js';
 import {
+  checkNativeHostCompatibility,
+  formatNativeHostDriftWarning,
+  NATIVE_HOST_MIN_SUPPORTED_PROTOCOL_VERSION,
+  NATIVE_HOST_PROTOCOL_VERSION,
   nativeHostRunsCurrentRuntime,
   nativeHostVersionSkew,
   nativeIdleStopCleanupMs,
@@ -55,7 +59,7 @@ test('warm refreshes an idle mismatched host and preserves its retained conversa
   }
 });
 
-test('busy host with unknown version stays alive and readable while admissions fail before IPC', async () => {
+test('busy host with incompatible protocol stays alive and readable while admissions fail before IPC', async () => {
   const fixture = setup();
   const client = new NativeSessionClient(fixture.root);
   try {
@@ -63,9 +67,9 @@ test('busy host with unknown version stays alive and readable while admissions f
     const session = await client.create('owner', { runner: 'codex', cwd: fixture.cwd });
     const hostFile = join(fixture.root, 'host.json');
     const before = readJson<HostIdentity>(hostFile);
-    const legacy: Record<string, unknown> = { ...before };
-    delete legacy.runtimeVersion;
-    writeFileSync(hostFile, JSON.stringify(legacy));
+    assert.equal(before.protocolVersion, NATIVE_HOST_PROTOCOL_VERSION);
+    assert.equal(before.minSupportedProtocolVersion, NATIVE_HOST_MIN_SUPPORTED_PROTOCOL_VERSION);
+    writeFileSync(hostFile, JSON.stringify({ ...before, protocolVersion: 0 }));
     await assert.rejects(client.warm(), { code: 'NATIVE_HOST_VERSION_SKEW' });
     assert.equal(readJson<HostIdentity>(hostFile).pid, before.pid);
     assert.equal((await client.inspect('owner', session.id)).id, session.id);
@@ -80,8 +84,18 @@ test('busy host with unknown version stays alive and readable while admissions f
           reviewerEnvironmentKeys: ['CODEX_HOME'],
         },
       ),
-      /Native host runtime version skew/,
+      /Native host runtime version skew.*Protocol incompatibility/,
     );
+    // Host declaring a higher minSupportedProtocolVersion also refuses before launch.
+    writeFileSync(
+      hostFile,
+      JSON.stringify({
+        ...before,
+        protocolVersion: NATIVE_HOST_PROTOCOL_VERSION + 1,
+        minSupportedProtocolVersion: NATIVE_HOST_PROTOCOL_VERSION + 1,
+      }),
+    );
+    await assert.rejects(client.warm(), { code: 'NATIVE_HOST_VERSION_SKEW' });
     await client.close('owner', session.id);
   } finally {
     await stopNativeStack(fixture);
@@ -110,23 +124,64 @@ test('warm refreshes an idle host whose runtime build differs at the same versio
   }
 });
 
-test('a busy host on an older build stays alive while new admissions fail', async () => {
+test('a busy host on a compatible protocol with different build, version, or env warns and allows new launches immediately', async (t) => {
   const fixture = setup();
   const client = new NativeSessionClient(fixture.root);
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (message?: unknown) => {
+    warnings.push(String(message ?? ''));
+  });
   try {
     await client.warm();
     const session = await client.create('owner', { runner: 'codex', cwd: fixture.cwd });
     const hostFile = join(fixture.root, 'host.json');
     const before = readJson<HostIdentity>(hostFile);
-    writeFileSync(hostFile, JSON.stringify({ ...before, runtimeBuild: 'older-build' }));
-    await assert.rejects(client.warm(), { code: 'NATIVE_HOST_VERSION_SKEW' });
+
+    // 1. Same version, different build hash -> warns and launches immediately.
+    writeFileSync(hostFile, JSON.stringify({ ...before, runtimeBuild: 'older-build-hash-1234' }));
+    await client.warm();
     assert.equal(readJson<HostIdentity>(hostFile).pid, before.pid);
     assert.equal((await client.inspect('owner', session.id)).id, session.id);
-    await assert.rejects(
-      client.create('owner', { runner: 'codex', cwd: fixture.cwd }),
-      /Native host runtime version skew/,
+    const second = await client.create('owner', { runner: 'codex', cwd: fixture.cwd });
+    assert.ok(second.id);
+    assert.ok(
+      warnings.some(
+        (line) =>
+          line.includes('Native host runtime drift') &&
+          line.includes('older-build-') &&
+          line.includes(RUNTIME_VERSION),
+      ),
+      `expected structured drift warning recording node + host builds, got: ${warnings.join(' | ')}`,
     );
+
+    // 2. Different compatible version (newer) and env fingerprint -> warns and launches immediately.
+    warnings.length = 0;
+    writeFileSync(
+      hostFile,
+      JSON.stringify({
+        ...before,
+        runtimeVersion: '9.9.9',
+        runtimeEnvFingerprint: 'f'.repeat(64),
+        protocolVersion: NATIVE_HOST_PROTOCOL_VERSION + 1,
+        minSupportedProtocolVersion: NATIVE_HOST_PROTOCOL_VERSION,
+      }),
+    );
+    const third = await client.create('owner', { runner: 'codex', cwd: fixture.cwd });
+    assert.ok(third.id);
+    assert.ok(
+      warnings.some((line) => line.includes('9.9.9') && line.includes('env ffffffffffff')),
+      `expected version + env drift warning, got: ${warnings.join(' | ')}`,
+    );
+
+    await client.close('owner', third.id);
+    await client.close('owner', second.id);
     await client.close('owner', session.id);
+
+    // 3. Once every session stops, idle refresh still upgrades the host to the current build.
+    await client.warm();
+    const after = readJson<HostIdentity>(hostFile);
+    assert.notEqual(after.pid, before.pid);
+    assert.equal(after.runtimeBuild, currentRuntimeBuild());
   } finally {
     await stopNativeStack(fixture);
   }
@@ -193,7 +248,10 @@ test('a launch paused before reservation prevents host retirement', async () => 
     await until(() => existsSync(join(fixture.cwd, 'version-entered')));
     const hostFile = join(fixture.root, 'host.json');
     const before = readJson<HostIdentity>(hostFile);
-    writeFileSync(hostFile, JSON.stringify({ ...before, runtimeVersion: '0.0.0' }));
+    writeFileSync(
+      hostFile,
+      JSON.stringify({ ...before, runtimeVersion: '0.0.0', protocolVersion: 0 }),
+    );
     await assert.rejects(client.warm(), { code: 'NATIVE_HOST_VERSION_SKEW' });
     assert.equal(readJson<HostIdentity>(hostFile).pid, before.pid);
     writeFileSync(join(fixture.cwd, 'version-release'), '');
@@ -218,12 +276,15 @@ test('PID-only ownership and legacy hosts without an upgrade fence remain readab
     const before = readJson<HostIdentity>(hostFile);
     const lockFile = join(fixture.root, 'lock/owner.json');
     const lock = readFileSync(lockFile);
-    writeFileSync(hostFile, JSON.stringify({ ...before, runtimeVersion: '0.0.0' }));
+    writeFileSync(
+      hostFile,
+      JSON.stringify({ ...before, runtimeVersion: '0.0.0', protocolVersion: 0 }),
+    );
     writeFileSync(lockFile, JSON.stringify({ pid: before.pid }));
     await assert.rejects(client.warm(), { code: 'NATIVE_HOST_VERSION_SKEW' });
     assert.deepEqual(await client.list('owner'), []);
     writeFileSync(lockFile, lock);
-    const legacy: Record<string, unknown> = { ...before };
+    const legacy: Record<string, unknown> = { ...before, protocolVersion: 0 };
     delete legacy.runtimeVersion;
     delete legacy.supportsRuntimeUpgrade;
     writeFileSync(hostFile, JSON.stringify(legacy));
@@ -339,6 +400,76 @@ test('nativeHostRunsCurrentRuntime checks runtimeEnvFingerprint, supports build-
     nativeHostVersionSkew(drifted, [], undefined, { compareEnv: false }).message,
     /env 000000000000/,
   );
+});
+
+test('checkNativeHostCompatibility allows non-breaking drift and refuses only declared protocol breaks', () => {
+  const base: HostIdentity = {
+    runtimeVersion: RUNTIME_VERSION,
+    runtimeBuild: currentRuntimeBuild(),
+    runtimeEnvFingerprint: currentRuntimeEnvFingerprint(),
+    protocolVersion: NATIVE_HOST_PROTOCOL_VERSION,
+    minSupportedProtocolVersion: NATIVE_HOST_MIN_SUPPORTED_PROTOCOL_VERSION,
+    pid: 1,
+    token: 'tok',
+    socket: '/tmp/s',
+  };
+
+  const exact = checkNativeHostCompatibility(base);
+  assert.equal(exact.compatible, true);
+  assert.equal(exact.drifted, false);
+  assert.deepEqual(exact.reasons, []);
+
+  // Different build hash at same version -> compatible with drift warning.
+  const buildDrift = checkNativeHostCompatibility({ ...base, runtimeBuild: 'deadbeef12345678' });
+  assert.equal(buildDrift.compatible, true);
+  assert.equal(buildDrift.drifted, true);
+  assert.match(formatNativeHostDriftWarning(buildDrift), /build deadbeef1234/);
+
+  // Newer host protocol that still supports node protocol -> compatible.
+  const newerHost = checkNativeHostCompatibility({
+    ...base,
+    runtimeVersion: '9.9.9',
+    protocolVersion: NATIVE_HOST_PROTOCOL_VERSION + 1,
+    minSupportedProtocolVersion: NATIVE_HOST_PROTOCOL_VERSION,
+  });
+  assert.equal(newerHost.compatible, true);
+  assert.equal(newerHost.drifted, true);
+
+  // Pre-protocol-field host stays compatible at baseline v1, but fails if node raises floor to v2.
+  const legacyPreProto: HostIdentity = {
+    runtimeVersion: RUNTIME_VERSION,
+    runtimeBuild: 'legacy-build',
+    pid: 1,
+    token: 'tok',
+    socket: '/tmp/s',
+  };
+  assert.equal(checkNativeHostCompatibility(legacyPreProto).compatible, true);
+  const raisedFloor = checkNativeHostCompatibility(legacyPreProto, {
+    nodeProtocolVersion: 2,
+    nodeMinSupportedProtocolVersion: 2,
+  });
+  assert.equal(raisedFloor.compatible, false);
+  assert.match(raisedFloor.incompatibilityReason ?? '', /host protocol v1 is below node minimum/);
+
+  // Declared breaking protocol incompatibility (host below node floor).
+  const oldProto = checkNativeHostCompatibility({ ...base, protocolVersion: 0 });
+  assert.equal(oldProto.compatible, false);
+  assert.match(oldProto.incompatibilityReason ?? '', /host protocol v0 is below node minimum/);
+
+  // Declared breaking protocol incompatibility (host requires newer node protocol).
+  const hostRequiresNewer = checkNativeHostCompatibility({
+    ...base,
+    protocolVersion: 2,
+    minSupportedProtocolVersion: 2,
+  });
+  assert.equal(hostRequiresNewer.compatible, false);
+  assert.match(
+    hostRequiresNewer.incompatibilityReason ?? '',
+    /node protocol v1 is below host minimum/,
+  );
+
+  // Malformed protocol declaration is refused cleanly.
+  assert.equal(checkNativeHostCompatibility({ ...base, protocolVersion: -1 }).compatible, false);
 });
 
 test('warm refreshes an idle host when CODEX_LB_API_KEY or SECURITYSESSIONID drifts', async () => {
