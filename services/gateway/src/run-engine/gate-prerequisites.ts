@@ -57,7 +57,7 @@ import {
   reviewResultArtifactPath,
   reviewResultAttempt,
 } from '../review/terminal-result.js';
-import { assertReviewCommentLines } from '../review-publication/validate-comments.js';
+import { relocateReviewArtifactComments } from '../review-publication/validate-comments.js';
 import type { InheritedAcceptanceCandidate } from '../run-completion/inherited-acceptance.js';
 import { isArtifactOnlyRun } from '../run-completion/orchestrator.js';
 import { verifyRunOutputReview } from '../run-completion/output.js';
@@ -399,10 +399,7 @@ const readers: GatePrerequisiteReaders = {
       readReviewInputSnapshot(path.join(taskDir, path.basename(run.taskFile ?? 'TASK.md'))),
     ]);
     const snapshot = input.snapshot;
-    if (review.lineComments.length) {
-      if (!snapshot) throw new Error('Review diff identity is unavailable');
-      await assertReviewCommentLines(run, review.lineComments, snapshot);
-    }
+    await relocateReviewArtifactComments(run, review, snapshot);
     return (
       review.hasReview &&
       Boolean(snapshot?.headSha) &&

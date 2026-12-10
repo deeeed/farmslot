@@ -12,7 +12,11 @@ import type { ReviewDiffSnapshot } from '@farmslot/protocol';
 
 import { makeRun } from '../run-completion/test-fixtures.js';
 
-import { assertReviewCommentLines, readReviewCommentDiff } from './validate-comments.js';
+import {
+  OFF_DIFF_NOTES_HEADING,
+  readReviewCommentDiff,
+  relocateOffDiffReviewComments,
+} from './validate-comments.js';
 const snapshot: ReviewDiffSnapshot = {
   baseSha: 'a'.repeat(40),
   headSha: 'b'.repeat(40),
@@ -67,9 +71,28 @@ test('renamed files admit only their actual diff hunks', async (t) => {
     readReviewCommentDiff(run, scope, file, {
       runCommand: (args) => git(args[0] === 'diff' ? gitDiffArgs(args.slice(1)) : args),
     });
-  await assert.rejects(
-    assertReviewCommentLines(run, [{ ...comment, path: 'new.ts', line: 1 }], frozen, read),
-    /RIGHT-side diff/,
+  const outside = await relocateOffDiffReviewComments(
+    run,
+    [{ ...comment, path: 'new.ts', line: 1 }],
+    'Summary.',
+    frozen,
+    read,
   );
-  await assertReviewCommentLines(run, [{ ...comment, path: 'new.ts', line: 15 }], frozen, read);
+  assert.deepEqual(outside.inlineComments, []);
+  assert.equal(outside.demotedComments.length, 1);
+  assert.equal(outside.demotedComments[0]?.path, 'new.ts');
+  assert.equal(outside.demotedComments[0]?.line, 1);
+  assert(outside.reviewMd.includes(OFF_DIFF_NOTES_HEADING));
+  assert(outside.reviewMd.includes('`new.ts:1`'));
+
+  const inside = await relocateOffDiffReviewComments(
+    run,
+    [{ ...comment, path: 'new.ts', line: 15 }],
+    'Summary.',
+    frozen,
+    read,
+  );
+  assert.deepEqual(inside.inlineComments, [{ ...comment, path: 'new.ts', line: 15 }]);
+  assert.deepEqual(inside.demotedComments, []);
+  assert.equal(inside.reviewMd, 'Summary.');
 });

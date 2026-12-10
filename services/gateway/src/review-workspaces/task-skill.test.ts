@@ -406,16 +406,43 @@ test('a skill round is refused for another commit, head or skill revision', asyn
       verdict: 'REQUEST_CHANGES',
       commit: f.subject.headSha,
     });
+    // Malformed line comments still fail strict validation.
     await writeFile(
       path.join(folder, 'artifacts/line-comments.json'),
       JSON.stringify({
-        comments: [{ path: 'src/a.ts', line: 9, body: 'Outside', severity: 'must_fix' }],
+        comments: [{ path: 'src/a.ts', line: 0, body: 'Invalid line', severity: 'must_fix' }],
       }),
     );
-    await assert.rejects(
-      readReviewWorkspaceCompletion(f.run.id, deps),
-      /outside the RIGHT-side diff/,
+    await assert.rejects(readReviewWorkspaceCompletion(f.run.id, deps), {
+      code: 'REVIEW_OUTPUT_INVALID',
+    });
+
+    // Well-formed off-diff line comments are demoted into reviewMd instead of failing settlement.
+    await writeFile(
+      path.join(folder, 'artifacts/line-comments.json'),
+      JSON.stringify({
+        comments: [
+          { path: 'src/a.ts', line: 3, body: 'Guard the order.', severity: 'must_fix' },
+          { path: 'src/a.ts', line: 9, body: 'Outside diff note.', severity: 'nit' },
+        ],
+      }),
     );
+    const settled = await readReviewWorkspaceCompletion(f.run.id, deps);
+    assert(settled?.result);
+    assert.deepEqual(settled.result.lineComments, [
+      { path: 'src/a.ts', line: 3, body: 'Guard the order.', severity: 'must_fix' },
+    ]);
+    assert.deepEqual(settled.result.demotedLineComments, [
+      {
+        path: 'src/a.ts',
+        line: 9,
+        severity: 'nit',
+        reason: 'outside-right-diff',
+        appendedToBody: true,
+      },
+    ]);
+    assert(settled.result.reviewMd.includes('### Additional notes (outside diff hunk)'));
+    assert(settled.result.reviewMd.includes('- **[nit] `src/a.ts:9`**: Outside diff note.'));
   });
 });
 
@@ -480,5 +507,25 @@ test('a repeat skill review writes prior-review.json, states effective PR round,
     );
     const keptBlocking = await readReviewWorkspaceCompletion(f.run.id, deps);
     assert.equal(keptBlocking?.result?.recommendation, 'REQUEST_CHANGES');
+
+    // A blocking finding relocated out of inline comments still preserves REQUEST_CHANGES.
+    await writeFile(
+      path.join(folder, 'artifacts/line-comments.json'),
+      JSON.stringify({
+        comments: [
+          { path: 'src/a.ts', line: 3, body: 'Optional naming tweak.', severity: 'nit' },
+          {
+            path: 'src/a.ts',
+            line: 9,
+            body: 'Must guard null outside hunk.',
+            severity: 'must_fix',
+          },
+        ],
+      }),
+    );
+    const keptRelocatedBlocking = await readReviewWorkspaceCompletion(f.run.id, deps);
+    assert.equal(keptRelocatedBlocking?.result?.recommendation, 'REQUEST_CHANGES');
+    assert.equal(keptRelocatedBlocking?.result?.lineComments.length, 1);
+    assert.equal(keptRelocatedBlocking?.result?.demotedLineComments?.length, 1);
   });
 });

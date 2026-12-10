@@ -70,9 +70,9 @@ import { reviewDeltaSinceReviewedHead } from '../review/snapshots.js';
 import * as ticketContextSupport from '../review/ticket-context.js';
 import {
   appendReviewFindingBodies,
-  assertReviewCommentLines,
   deriveReviewLineComments,
   readReviewCommentDiff,
+  relocateOffDiffReviewComments,
 } from '../review-publication/validate-comments.js';
 import { mirrorWorkerSubtasks } from '../run-completion/artifact-mirror.js';
 import { scanArtifacts } from '../run-completion/orchestrator.js';
@@ -1367,7 +1367,13 @@ async function readReviewTaskCompletion(
     capturedAt: snapshot.subject.capturedAt,
     source: 'github-pr' as const,
   };
-  await assertReviewCommentLines(run, lineComments, reviewSnapshot, deps.readCommentDiff);
+  const relocated = await relocateOffDiffReviewComments(
+    run,
+    lineComments,
+    reviewMd,
+    reviewSnapshot,
+    deps.readCommentDiff,
+  );
   await retain();
   assertCompletionIdentity(run.id, snapshot, deps);
   const acceptedRecommendation = applySkillRoundConvergenceGuard({
@@ -1384,8 +1390,11 @@ async function readReviewTaskCompletion(
     signal: { ...signal, role: 'review', contextId: 'review' },
     result: {
       recommendation: acceptedRecommendation,
-      reviewMd,
-      lineComments,
+      reviewMd: relocated.reviewMd,
+      lineComments: relocated.inlineComments,
+      ...(relocated.demotedComments.length
+        ? { demotedLineComments: relocated.demotedComments }
+        : {}),
       artifactManifest: await scanArtifacts(viewer),
       reviewSnapshot,
       reviewInputArtifactPaths: skillReviewInputArtifactPaths(
