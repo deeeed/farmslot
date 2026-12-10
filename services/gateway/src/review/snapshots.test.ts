@@ -129,7 +129,7 @@ test('COLD captures the full immutable PR range; WARM uses exactly the verified 
         stdout = base;
       else if (command.includes('--abbrev-ref')) stdout = 'feature';
       else if (command.includes('--numstat')) stdout = '1\t1\tsrc/a.ts';
-      else if (command.startsWith(GIT_DIFF_COMMAND)) stdout = 'diff --git a/src/a.ts b/src/a.ts';
+      else if (command.includes(' diff ')) stdout = 'diff --git a/src/a.ts b/src/a.ts';
       return { exitCode: 0, stdout, stderr: '' };
     },
   };
@@ -138,7 +138,7 @@ test('COLD captures the full immutable PR range; WARM uses exactly the verified 
   assert.equal(cold.snapshot.headSha, head);
   assert.ok(
     commands
-      .filter((command) => command.startsWith(GIT_DIFF_COMMAND))
+      .filter((command) => command.includes(' diff '))
       .every((command) => command.includes(base) && command.includes(head)),
   );
   assert.ok(!commands.some((command) => command.includes('ls-files')));
@@ -157,7 +157,7 @@ test('COLD captures the full immutable PR range; WARM uses exactly the verified 
   );
   assert.ok(
     commands
-      .filter((command) => command.startsWith(GIT_DIFF_COMMAND))
+      .filter((command) => command.includes(' diff '))
       .every((command) => command.includes(prior) && command.includes(head)),
   );
   const invalid = await captureCurrentReviewSnapshot(
@@ -574,7 +574,7 @@ test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error 
         if (command.includes('--numstat')) {
           return { exitCode: 0, stdout: '1\t0\tx\n', stderr: '' };
         }
-        if (command.startsWith(GIT_DIFF_COMMAND)) {
+        if (command.includes(' diff ') && !command.includes('--numstat')) {
           unpinnedDiffAttempts++;
           if (unpinnedDiffAttempts === 1) {
             throw new NodeLinkFailure(
@@ -749,4 +749,96 @@ test('captureCurrentReviewSnapshot records mergeBaseProven true on git merge-bas
   assert.equal(fallback.snapshot.source, 'local-git');
   assert.equal(fallback.snapshot.baseSha, tipFallback);
   assert.equal(fallback.snapshot.mergeBaseProven, false);
+});
+
+test('captureCurrentReviewSnapshot captures immutable base/head/diffHash for multi-MB commits without overflowing stdout', async (t) => {
+  const { spawnSync } = await import('node:child_process');
+  const { reviewDiffHash } = await import('@farmslot/protocol');
+  const { coldReviewScope } = await import('./convergence-guidance.js');
+
+  const repo = await mkdtemp(path.join(tmpdir(), 'review-large-commit-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        ...args,
+      ],
+      { cwd: repo, encoding: 'utf8' },
+    ).trim();
+
+  git('init', '-q');
+  await writeFile(
+    path.join(repo, 'bundle.standalone.html'),
+    `<html>${'A'.repeat(3 * 1024 * 1024)}</html>\n`,
+  );
+  await writeFile(path.join(repo, 'app.ts'), 'export const version = 1;\n');
+  git('add', '.');
+  git('commit', '-qm', 'seed');
+  const baseSha = git('rev-parse', 'HEAD');
+
+  await writeFile(
+    path.join(repo, 'bundle.standalone.html'),
+    `<html>${'B'.repeat(3 * 1024 * 1024)}</html>\n`,
+  );
+  await writeFile(path.join(repo, 'app.ts'), 'export const version = 2;\n');
+  git('add', '.');
+  git('commit', '-qm', 'update multi-MB standalone asset');
+  const headSha = git('rev-parse', 'HEAD');
+
+  const fullDiff = execFileSync('bash', ['-c', `${GIT_DIFF_COMMAND} ${baseSha} ${headSha} -- .`], {
+    cwd: repo,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  assert.ok(Buffer.byteLength(fullDiff) > 6 * 1024 * 1024);
+
+  const observedStdoutBytes: number[] = [];
+  const deps: NonNullable<Parameters<typeof captureCurrentReviewSnapshot>[2]> = {
+    resolveContext: async () => ({ baseRef: baseSha, pathspecs: projectSourceDiffPathspecs(null) }),
+    exec: async (_vars, command) => {
+      const result = spawnSync('bash', ['-c', command], {
+        cwd: repo,
+        encoding: 'utf8',
+        maxBuffer: 5 * 1024 * 1024 + 64 * 1024,
+      });
+      observedStdoutBytes.push(Buffer.byteLength(result.stdout));
+      return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+    },
+  };
+
+  const cold = await captureCurrentReviewSnapshot(makeVars(), { mode: 'cold' }, deps);
+  assert.equal(cold.snapshot.source, 'local-git');
+  assert.equal(cold.snapshot.baseSha, baseSha);
+  assert.equal(cold.snapshot.headSha, headSha);
+  assert.equal(cold.snapshot.diffHash, reviewDiffHash(fullDiff));
+  assert.deepEqual(cold.snapshot.diffStat, { files: 2, additions: 2, deletions: 2 });
+  assert.equal(cold.diffText, undefined, 'oversized diff must omit inline diffText');
+  assert.ok(
+    observedStdoutBytes.every((bytes) => bytes < 1024),
+    `all snapshot commands must stay compact for multi-MB commits, got sizes: ${observedStdoutBytes.join(', ')}`,
+  );
+
+  // Clean package capture matches the COLD review diffHash identically.
+  const pkg = await captureCurrentReviewSnapshot(makeVars(), { baseRef: baseSha }, deps);
+  assert.equal(pkg.snapshot.source, 'local-git');
+  assert.equal(pkg.snapshot.diffHash, cold.snapshot.diffHash);
+  assert.equal(pkg.diffText, undefined);
+
+  // An uncommitted source edit changes the package diffHash even when the committed diff is > 5 MiB.
+  await writeFile(path.join(repo, 'app.ts'), 'export const version = 3;\n');
+  const dirtyPkg = await captureCurrentReviewSnapshot(makeVars(), { baseRef: baseSha }, deps);
+  assert.equal(dirtyPkg.snapshot.source, 'local-git');
+  assert.notEqual(dirtyPkg.snapshot.diffHash, cold.snapshot.diffHash);
+
+  // coldReviewScope renders git instructions without `undefined` when diffPath is omitted.
+  const scope = coldReviewScope({ baseSha, headSha, diffPath: null });
+  assert.doesNotMatch(scope, /undefined/);
+  assert.match(scope, new RegExp(`Review the complete PR diff ${baseSha}\\.\\.${headSha} in git`));
 });

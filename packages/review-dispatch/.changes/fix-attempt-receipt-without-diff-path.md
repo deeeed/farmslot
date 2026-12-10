@@ -1,0 +1,1 @@
+- fix(review-dispatch): allow `sameReviewAttemptReceipt` to deduplicate recorded review attempts when `diffPath` is omitted on oversized diffs while still matching `capturedAt`, `diffHash`, `headSha`, and session identity.

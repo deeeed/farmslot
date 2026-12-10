@@ -3521,3 +3521,104 @@ test(
     await assert.rejects(readFile(path.join(root, 'must-not-write.txt')), { code: 'ENOENT' });
   },
 );
+
+test('node-link process.run returns maxBuffer overflow cleanly and coalesces cumulative stream ACKs', async (t) => {
+  const { createNodeLinkCommandId } = await import('./node-link.js');
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-stream-cap-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-stream-cap-fixture';
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const { principal, calls } = await linkedNode(t, root, machine);
+  const target = { nodeId: machine, resourceId: 'slot-stream-cap' };
+  const makeAuthority = (commandId: string) => ({
+    requester: { kind: 'system' as const },
+    executor: principal,
+    grantId: `process:${commandId}`,
+    approvalId: `framework:${commandId}`,
+    approval: 'framework' as const,
+  });
+
+  // 1. Overflowing maxOutputBytes after > 200 KiB returns exitCode 1 + maxBuffer stderr
+  //    instead of failing with RESULT_EXPIRED ('Output window is incomplete').
+  const overflowId = createNodeLinkCommandId(30_000);
+  const overflowReceipt = await invokeNodeLink(
+    {
+      operation: 'process.run',
+      input: {
+        argv: [process.execPath, '-e', "process.stdout.write('Z'.repeat(400 * 1024));"],
+        cwd: root,
+        timeoutMs: 15_000,
+        maxOutputBytes: 200 * 1024,
+      },
+    },
+    {
+      commandId: overflowId,
+      target,
+      authority: makeAuthority(overflowId),
+      assertCurrent: () => undefined,
+    },
+  );
+  assert.equal(overflowReceipt.state, 'completed');
+  const overflowResult = overflowReceipt.result as {
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+  };
+  assert.equal(overflowResult.exitCode, 1);
+  assert.match(overflowResult.stderr, /maxBuffer exceeded/);
+
+  // 2. Large valid stream (> 350 KiB = > 44 frames) reassembles byte-for-byte with
+  //    coalesced cumulative node.link.ack RPCs.
+  calls.length = 0;
+  const payload = Array.from(
+    { length: 6000 },
+    (_, i) => `line-${String(i).padStart(5, '0')}: ${'x'.repeat(56)}\n`,
+  ).join('');
+  assert.ok(Buffer.byteLength(payload) > 350 * 1024);
+  const fixturePath = path.join(root, 'stream-payload.txt');
+  await writeFile(fixturePath, payload, 'utf8');
+
+  const streamId = createNodeLinkCommandId(30_000);
+  const streamReceipt = await invokeNodeLink(
+    {
+      operation: 'process.run',
+      input: {
+        argv: [
+          process.execPath,
+          '-e',
+          `require('node:fs').createReadStream(${JSON.stringify(fixturePath)}).pipe(process.stdout);`,
+        ],
+        cwd: root,
+        timeoutMs: 15_000,
+        maxOutputBytes: 4 * 1024 * 1024,
+      },
+    },
+    {
+      commandId: streamId,
+      target,
+      authority: makeAuthority(streamId),
+      assertCurrent: () => undefined,
+    },
+  );
+  assert.equal(streamReceipt.state, 'completed');
+  const streamResult = streamReceipt.result as {
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+  };
+  assert.equal(streamResult.exitCode, 0);
+  assert.equal(streamResult.stdout, payload);
+  const ackCount = calls.filter((call) => call.method === 'node.link.ack').length;
+  const expectedMinFrames = Math.ceil(payload.length / 8000);
+  assert.ok(ackCount >= 1, 'at least one cumulative ACK must be sent');
+  assert.ok(
+    ackCount < expectedMinFrames,
+    `expected coalesced cumulative ACKs (${ackCount}) to be fewer than stream frames (${expectedMinFrames})`,
+  );
+});

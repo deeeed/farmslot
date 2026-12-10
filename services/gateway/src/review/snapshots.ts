@@ -53,6 +53,7 @@ import {
   listRunnerSessionFiles,
 } from '../runners/session-process.js';
 
+import { captureReviewDiffPayload, isDiffTooLargeResult } from './diff-hash-stream.js';
 import { interdiffCommand, type InterdiffInput, parseInterdiffReceipt } from './interdiff.js';
 import type { ReviewAgentResult } from './review-agent.js';
 import {
@@ -70,6 +71,7 @@ import {
 
 const REVIEW_WINDOW = agentRoleWindow('review') ?? 'review';
 const REVIEW_DIFF_MAX_BUFFER = 5 * 1024 * 1024;
+const REVIEW_DIFF_EXEC_MAX_BUFFER = REVIEW_DIFF_MAX_BUFFER + 64 * 1024;
 
 export type ReviewSessionMeta = {
   runnerSessionPath: string | null;
@@ -427,26 +429,6 @@ export async function captureCurrentReviewSnapshot(
           ),
         };
     const numstat = { stdout: committedNumstat.stdout + uncommittedNumstat.stdout };
-    const diffFailure = (result: ExecResult) =>
-      unavailableReviewSnapshot(
-        /maxBuffer exceeded/i.test(result.stderr) ? 'diff-artifact-too-large' : 'git-diff-failed',
-        result.stderr || result.stdout,
-      );
-    const committed = await execReadOnce(vars, `${GIT_DIFF_COMMAND} ${capturedRange}`, {
-      timeout: 30_000,
-      maxBuffer: REVIEW_DIFF_MAX_BUFFER,
-    });
-    if (committed.exitCode !== 0) return { snapshot: diffFailure(committed) };
-    // A package also carries its uncommitted and untracked source edits, which no
-    // review certified, so a dirty worktree never matches a review of HEAD.
-    const uncommitted = immutableRange
-      ? { exitCode: 0, stdout: '', stderr: '' }
-      : await execReadOnce(vars, cappedRunSourceDiffCommand(headSha, pathspecs), {
-          timeout: 30_000,
-          maxBuffer: REVIEW_DIFF_MAX_BUFFER,
-        });
-    if (uncommitted.exitCode !== 0) return { snapshot: diffFailure(uncommitted) };
-    const diff = { stdout: committed.stdout + uncommitted.stdout };
     const untrackedManifest = immutableRange
       ? { exitCode: 0, stdout: '', stderr: '' }
       : await execReadOnce(vars, runSourceDiffUntrackedManifestCommand(pathspecs), {
@@ -461,7 +443,21 @@ export async function captureCurrentReviewSnapshot(
       };
     }
     const untrackedFiles = parseUntrackedFileManifest(untrackedManifest.stdout);
-    const reviewDiffIdentity = reviewSnapshotIdentityText(diff.stdout, untrackedFiles);
+    const diffPayload = await captureReviewDiffPayload({
+      exec: (command, options) => execReadOnce(vars, command, options),
+      baseSha,
+      headSha,
+      immutableRange,
+      pathspecs,
+      untrackedFiles,
+      maxBuffer: REVIEW_DIFF_MAX_BUFFER,
+      execMaxBuffer: REVIEW_DIFF_EXEC_MAX_BUFFER,
+    });
+    if (!diffPayload.ok) {
+      return {
+        snapshot: unavailableReviewSnapshot(diffPayload.missingReason, diffPayload.error),
+      };
+    }
     return {
       snapshot: {
         source: 'local-git',
@@ -471,15 +467,12 @@ export async function captureCurrentReviewSnapshot(
         ...(!pinned && range?.mode !== 'warm' ? { mergeBaseProven: !usedTipFallback } : {}),
         headRef: branchResult.stdout.trim() || null,
         headSha: headResult.stdout.trim(),
-        diffHash: reviewDiffHash(reviewDiffIdentity),
+        diffHash: diffPayload.diffHash,
         diffStat: parseGitNumstat(numstat.stdout),
         ...(untrackedFiles.length > 0 ? { untrackedFiles } : {}),
         capturedAt: new Date().toISOString(),
       },
-      // Keep review.diff valid for diff2html/git tooling. The untracked
-      // identity manifest participates in diffHash and lives structurally in
-      // the snapshot, not as non-diff trailer text.
-      diffText: diff.stdout,
+      ...(diffPayload.diffText !== undefined ? { diffText: diffPayload.diffText } : {}),
       ...(interdiffText !== undefined ? { interdiffText } : {}),
     };
   } catch (err) {
@@ -985,16 +978,15 @@ export async function captureFixDeltaSnapshot(
       await writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2));
       return { snapshot, artifactPaths: [statRel] };
     }
-    const diff = await execOnSlot(vars, cappedRunSourceDiffCommand(fixBaseSha, pathspecs), {
+    const diffCmd = cappedRunSourceDiffCommand(fixBaseSha, pathspecs, REVIEW_DIFF_MAX_BUFFER);
+    const diff = await execOnSlot(vars, diffCmd, {
       timeout: 30_000,
-      maxBuffer: REVIEW_DIFF_MAX_BUFFER,
+      maxBuffer: REVIEW_DIFF_EXEC_MAX_BUFFER,
     });
     if (diff.exitCode !== 0) {
+      const reason = isDiffTooLargeResult(diff) ? 'diff-artifact-too-large' : 'git-diff-failed';
       const snapshot: ReviewFixDeltaSnapshot = {
-        ...unavailableReviewSnapshot(
-          /maxBuffer exceeded/i.test(diff.stderr) ? 'diff-artifact-too-large' : 'git-diff-failed',
-          diff.stderr || diff.stdout,
-        ),
+        ...unavailableReviewSnapshot(reason, diff.stderr || diff.stdout),
         fixBaseSha,
         fixHeadSha,
       };

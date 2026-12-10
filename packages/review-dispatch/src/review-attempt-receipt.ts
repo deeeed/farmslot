@@ -5,10 +5,10 @@ export function sameReviewAttemptReceipt(left: ReviewAttempt, right: ReviewAttem
   const a = left.reviewSnapshot;
   const b = right.reviewSnapshot;
   if (
-    !a?.diffPath ||
-    !a.capturedAt ||
+    !a?.capturedAt ||
     !a.diffHash ||
-    a.diffPath !== b?.diffPath ||
+    !b ||
+    (a.diffPath ?? null) !== (b.diffPath ?? null) ||
     a.capturedAt !== b.capturedAt ||
     a.diffHash !== b.diffHash ||
     a.headSha !== b.headSha ||
