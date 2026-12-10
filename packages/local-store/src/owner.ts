@@ -23,6 +23,7 @@ export interface ResourceCacheOwnerInput {
 
 export interface ResourceCacheOwnerOptions {
   contentBudgetBytes?: number;
+  maxInactiveEntries?: number;
   runListRowView?: RunListViewMode;
   identities(gatewayUrl: string, profileId?: string): ResourceIdentityStorage;
   openStore(
@@ -141,6 +142,7 @@ export class ResourceCacheOwner {
   private cacheSettings() {
     return {
       contentBudgetBytes: this.options.contentBudgetBytes,
+      maxInactiveEntries: this.options.maxInactiveEntries,
       runListRowView: this.options.runListRowView,
     };
   }

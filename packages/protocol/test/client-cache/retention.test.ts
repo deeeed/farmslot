@@ -215,6 +215,11 @@ for (const reason of ['principal-change', 'profile-change'] as const) {
       get deleted() {
         return memory.deleted;
       },
+      queryCohortStats: async (options) => {
+        entering();
+        await gate;
+        return memory.queryCohortStats!(options);
+      },
       listQueries: async () => {
         entering();
         await gate;
@@ -318,6 +323,9 @@ test('retention storage failure keeps current facts ready with a fallback notice
       return memory.deleted;
     },
     persistent: true,
+    queryCohortStats: async () => {
+      throw new Error('retention storage unavailable');
+    },
     listQueries: async () => {
       throw new Error('retention storage unavailable');
     },
@@ -331,6 +339,121 @@ test('retention storage failure keeps current facts ready with a fallback notice
       state.storageNotice ?? '',
       /will not survive a restart: retention storage unavailable/,
     );
+  } finally {
+    await cache.dispose();
+  }
+});
+
+test('cohort and workspace retention skip full table scans when under budget and still evict over budget', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const transport = new ResourceCacheConformanceTransport(scope);
+  transport.setConnection({
+    connected: true,
+    id: 1,
+    capabilities: {
+      ...transport.connection.capabilities!,
+      resourceChanges: {
+        version: 1,
+        epoch: 'conformance-epoch',
+        versionLists: false,
+        observedReads: 1,
+        workspaceReads: 1,
+      },
+    },
+  });
+  const memory = createMemoryResourceStore();
+  let listQueriesCalls = 0;
+  let listContentCalls = 0;
+  let cohortStatsCalls = 0;
+  const store: ResourceStore = {
+    ...memory,
+    get deleted() {
+      return memory.deleted;
+    },
+    listQueries: async () => {
+      listQueriesCalls++;
+      return memory.listQueries();
+    },
+    listContent: async () => {
+      listContentCalls++;
+      return memory.listContent();
+    },
+    queryCohortStats: async (options) => {
+      cohortStatsCalls++;
+      return memory.queryCohortStats!(options);
+    },
+  };
+  const cache = createGatewayResourceCache({ transport, store, contentBudgetBytes: 120 });
+  const cohortRetention = { maxEntries: 2, maxBytes: 1000 };
+  const workspaceQuery = (path: string) =>
+    resourceQuery<{ value: string }>('fs.read', { slotId: 'slot-a', runId: 'run-a', path });
+  try {
+    // Cohort retention under maxEntries/maxBytes skips listQueries completely.
+    t.mock.timers.tick(1);
+    await read(cache, transport, detail('c1', cohortRetention), 'one');
+    t.mock.timers.tick(1);
+    await read(cache, transport, detail('c2', cohortRetention), 'two');
+    assert.equal(listQueriesCalls, 0);
+    assert.equal(cohortStatsCalls, 2);
+
+    // Exceeding maxEntries falls back to listQueries and evicts the oldest entry.
+    t.mock.timers.tick(1);
+    await read(cache, transport, detail('c3', cohortRetention), 'three');
+    assert.equal(listQueriesCalls, 1);
+    assert.equal(await memory.getQuery(detail('c1', cohortRetention).id), undefined);
+    assert.ok(await memory.getQuery(detail('c3', cohortRetention).id));
+
+    // Workspace retention under shared byte budget skips both listQueries and listContent.
+    listQueriesCalls = 0;
+    listContentCalls = 0;
+    t.mock.timers.tick(1);
+    const w1 = cache.retry(workspaceQuery('a.ts'));
+    (await transport.nextRead()).resolve({ value: 'x'.repeat(28) });
+    await w1;
+    t.mock.timers.tick(1);
+    const w2 = cache.retry(workspaceQuery('b.ts'));
+    (await transport.nextRead()).resolve({ value: 'y'.repeat(28) });
+    await w2;
+    assert.equal(listQueriesCalls, 0);
+    assert.equal(listContentCalls, 0);
+
+    // Exceeding shared budget falls back to listQueries + listContent and evicts LRU workspace row.
+    t.mock.timers.tick(1);
+    const w3 = cache.retry(workspaceQuery('c.ts'));
+    (await transport.nextRead()).resolve({ value: 'z'.repeat(40) });
+    await w3;
+    assert.equal(listQueriesCalls, 1);
+    assert.equal(listContentCalls, 1);
+    assert.equal(await memory.getQuery(workspaceQuery('a.ts').id), undefined);
+    assert.ok(await memory.getQuery(workspaceQuery('c.ts').id));
+  } finally {
+    await cache.dispose();
+  }
+});
+
+test('identical persisted replies reuse object reference via compact fingerprint without retaining raw JSON', async () => {
+  const { fingerprintSerializedJson } =
+    await import('../../src/client-cache/cache/query-persistence.js');
+  const firstFp = fingerprintSerializedJson('{"value":"same"}', 16);
+  const sameFp = fingerprintSerializedJson('{"value":"same"}', 16);
+  const diffFp = fingerprintSerializedJson('{"value":"diff"}', 16);
+  assert.equal(firstFp, sameFp);
+  assert.notEqual(firstFp, diffFp);
+  assert.equal(typeof firstFp, 'string');
+  assert.ok(firstFp.length < 48);
+
+  const transport = new ResourceCacheConformanceTransport(scope);
+  transport.setConnection({ connected: true, id: 1 });
+  const store = createMemoryResourceStore();
+  const cache = createGatewayResourceCache({ transport, store });
+  const query = detail('dedupe');
+  try {
+    const first = await read(cache, transport, query, 'stable');
+    const second = await read(cache, transport, query, 'stable');
+    assert.equal(second.data, first.data, 'identical payload reuses previous data reference');
+    const third = await read(cache, transport, query, 'changed');
+    assert.notEqual(third.data, first.data, 'modified payload produces new data reference');
+    assert.deepEqual(third.data, { value: 'changed' });
   } finally {
     await cache.dispose();
   }

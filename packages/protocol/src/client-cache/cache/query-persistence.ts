@@ -1,6 +1,7 @@
 import { Methods } from '../../rpc/registry.js';
-import { isEntityStoreId } from '../entity-views.js';
+import { FLEET_ENTITY_STORE_ID, isEntityStoreId } from '../entity-views.js';
 import { nativeHistoryStorageId } from '../native-history.js';
+import { RESOURCE_QUERY_DEFINITIONS, type ResourceQueryDefinition } from '../registry.js';
 import { RUN_LIST_COLLECTION_ID } from '../run-list-versions.js';
 import { type ResourceStore, type StoredResourceQuery, utf8ByteLength } from '../store.js';
 import type { ResourceQueryPlacement } from '../types.js';
@@ -23,6 +24,58 @@ import {
 export interface PreparedQueryPersistence {
   persistResult: boolean;
   saved: StoredResourceQuery | undefined;
+}
+
+const cohortPrefixCache = new Map<string, readonly string[]>();
+function cohortPrefixes(cohort: string): readonly string[] {
+  let prefixes = cohortPrefixCache.get(cohort);
+  if (!prefixes) {
+    prefixes = Object.entries(RESOURCE_QUERY_DEFINITIONS)
+      .filter(([, def]) => (def as ResourceQueryDefinition).retention?.cohort === cohort)
+      .map(([method]) => `${method}:`);
+    cohortPrefixCache.set(cohort, prefixes);
+  }
+  return prefixes;
+}
+
+/**
+ * Deterministic 64-bit fingerprint (dual independent 32-bit FNV-1a passes) plus lengths.
+ * Preserves duplicate-payload reference reuse without retaining multi-MB serialized JSON strings.
+ */
+export function fingerprintSerializedJson(serialized: string, byteLength: number): string {
+  let hi = 0x811c9dc5;
+  let lo = 0x050c5d1f;
+  const length = serialized.length;
+  for (let i = 0; i < length; i++) {
+    const code = serialized.charCodeAt(i);
+    hi = Math.imul(Math.imul(hi ^ (code & 0xff), 0x01000193) ^ (code >>> 8), 0x01000193);
+    lo = Math.imul(
+      Math.imul(lo ^ ((code ^ i) & 0xff), 0x01000193) ^ (code >>> 8) ^ ((i >>> 8) & 0xff),
+      0x01000193,
+    );
+  }
+  return `${hi >>> 0}:${lo >>> 0}:${byteLength}:${length}`;
+}
+
+function updateAcceptedFingerprint(
+  entry: QueryEntry,
+  previousData: unknown,
+  serialized: string | undefined,
+  bytes: number,
+): void {
+  if (entry.query.persistedData || serialized === undefined || bytes > entry.query.maxBytes) {
+    entry.acceptedJson = undefined;
+    return;
+  }
+  const fp = fingerprintSerializedJson(serialized, bytes);
+  if (
+    entry.acceptedJson &&
+    entry.acceptedJson.data === previousData &&
+    entry.acceptedJson.fp === fp
+  ) {
+    entry.state = { ...entry.state, data: previousData };
+  }
+  entry.acceptedJson = { data: entry.state.data, fp };
 }
 
 export function prepareQueryPersistence(
@@ -52,18 +105,7 @@ export function prepareQueryPersistence(
     : undefined;
   const serialized = persistResult ? JSON.stringify(persistedPayload) : undefined;
   const bytes = serialized === undefined ? 0 : utf8ByteLength(serialized);
-  if (!entry.query.persistedData && serialized !== undefined && bytes <= entry.query.maxBytes) {
-    if (
-      entry.acceptedJson &&
-      entry.acceptedJson.data === previousData &&
-      entry.acceptedJson.json === serialized
-    ) {
-      entry.state = { ...entry.state, data: previousData };
-    }
-    entry.acceptedJson = { data: entry.state.data, json: serialized };
-  } else {
-    entry.acceptedJson = undefined;
-  }
+  updateAcceptedFingerprint(entry, previousData, serialized, bytes);
   const retention = entry.query.retention;
   const saved: StoredResourceQuery | undefined =
     serialized !== undefined &&
@@ -82,17 +124,11 @@ export function prepareQueryPersistence(
   return { persistResult, saved };
 }
 
-async function applyWorkspaceRetention(
-  state: CacheState,
-  resident: ResidentContentCache,
-  writingStore: ResourceStore,
-  entry: QueryEntry,
+function resolveWorkspacePlacement(
   saved: StoredResourceQuery,
+  previous: { origin?: string; cohort?: string } | undefined,
   prefetched: ResourceQueryPlacement | undefined,
-  current: () => boolean,
-): Promise<StoredResourceQuery | undefined> {
-  const stored = await writingStore.listQueries();
-  const previous = stored.find((value) => value.id === saved.id);
+): { write: StoredResourceQuery; row: StoredResourceQuery } {
   // A prefetch write evicts only what prefetch may evict, even when it refreshes a
   // snapshot the user opened; that row stays opened. Gate outranks run.
   const write: StoredResourceQuery = prefetched
@@ -102,12 +138,72 @@ async function applyWorkspaceRetention(
         cohort: previous?.cohort === 'gate' ? 'gate' : (prefetched.cohort ?? 'run'),
       }
     : saved;
-  const row = !previous || previous.origin === 'prefetch' ? write : saved;
+  return { write, row: !previous || previous.origin === 'prefetch' ? write : saved };
+}
+
+async function tryFastWorkspaceRetention(
+  writingStore: ResourceStore,
+  entry: QueryEntry,
+  saved: StoredResourceQuery,
+  prefetched: ResourceQueryPlacement | undefined,
+  budget: number,
+  current: () => boolean,
+): Promise<{ handled: boolean; row?: StoredResourceQuery }> {
+  const retention = entry.query.retention;
+  if (
+    retention?.cohort !== 'workspace' ||
+    !writingStore.queryCohortStats ||
+    (prefetched && !writingStore.getQueryInfo)
+  ) {
+    return { handled: false };
+  }
+  const [totals, stats, previous] = await Promise.all([
+    writingStore.byteTotals(),
+    writingStore.queryCohortStats({
+      prefixes: cohortPrefixes('workspace'),
+      excludeIds: [saved.id],
+    }),
+    prefetched ? writingStore.getQueryInfo!(saved.id) : Promise.resolve(undefined),
+  ]);
+  if (!current()) return { handled: true, row: undefined };
+  const { write, row } = resolveWorkspacePlacement(saved, previous, prefetched);
+  const limit = write.origin === 'prefetch' ? budget / 2 : budget;
+  if (
+    stats.count + 1 <= retention.maxEntries &&
+    totals.content + stats.bytes + write.bytes <= limit
+  ) {
+    return { handled: true, row };
+  }
+  return { handled: false };
+}
+
+async function applyWorkspaceRetention(
+  state: CacheState,
+  resident: ResidentContentCache,
+  writingStore: ResourceStore,
+  entry: QueryEntry,
+  saved: StoredResourceQuery,
+  prefetched: ResourceQueryPlacement | undefined,
+  current: () => boolean,
+): Promise<StoredResourceQuery | undefined> {
+  const budget = state.options.contentBudgetBytes ?? DEFAULT_CONTENT_BUDGET_BYTES;
+  const fast = await tryFastWorkspaceRetention(
+    writingStore,
+    entry,
+    saved,
+    prefetched,
+    budget,
+    current,
+  );
+  if (fast.handled) return fast.row;
+  const stored = await writingStore.listQueries();
+  const previous = stored.find((value) => value.id === saved.id);
+  const { write, row } = resolveWorkspacePlacement(saved, previous, prefetched);
   const victims = workspaceRetentionEvictions(
     entry.query,
     write,
     stored,
-    state.options.contentBudgetBytes ?? DEFAULT_CONTENT_BUDGET_BYTES,
+    budget,
     await writingStore.listContent(),
   );
   if (!current()) return undefined;
@@ -126,6 +222,11 @@ async function applyWorkspaceRetention(
   return row;
 }
 
+const PR_ENTITY_SUFFIX_FILTER = {
+  prefix: `${Methods.PR_LIST}:`,
+  suffix: '"versions":true}',
+} as const;
+
 async function applyCohortRetention(
   state: CacheState,
   writingStore: ResourceStore,
@@ -134,6 +235,25 @@ async function applyCohortRetention(
   retention: NonNullable<QueryEntry['query']['retention']>,
   current: () => boolean,
 ): Promise<boolean> {
+  // Fast path: skip full listQueries scan and sorting when cohort count and bytes fit within caps.
+  if (writingStore.queryCohortStats) {
+    const prefixes =
+      retention.cohort === 'upstream' ? cohortPrefixes('upstream') : [`${entry.query.method}:`];
+    const stats = await writingStore.queryCohortStats({
+      prefixes,
+      excludeIds: [saved.id, RUN_LIST_COLLECTION_ID, FLEET_ENTITY_STORE_ID],
+      ...(retention.cohort === 'upstream' || entry.query.method === Methods.PR_LIST
+        ? { excludePrefixSuffix: PR_ENTITY_SUFFIX_FILTER }
+        : {}),
+    });
+    if (!current()) return false;
+    if (
+      stats.count + 1 <= retention.maxEntries &&
+      stats.bytes + saved.bytes <= retention.maxBytes
+    ) {
+      return true;
+    }
+  }
   const previous = (await writingStore.listQueries())
     .filter(
       (value) =>

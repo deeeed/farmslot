@@ -271,11 +271,14 @@ test('Retry shares an in-flight read and an invalidation schedules one current f
   mounted.render();
   await settle();
   assert.equal(reads, 1, 'Retry must share the in-flight progress read');
+  const progressInterval =
+    resourceQuery(Methods.TASK_PROGRESS, { runId: run.id, slotId: run.slotId }).rereadIntervalMs
+      ?.progress ?? 200;
   mounted.invalidateProgress();
   finish(progress);
   await settle();
   assert.equal(reads, 1, 'The follow-up respects the declared progress interval');
-  t.mock.timers.tick(199);
+  t.mock.timers.tick(progressInterval - 1);
   await settle();
   assert.equal(reads, 1, 'The stale response cannot cause an early automatic read');
   t.mock.timers.tick(1);
@@ -283,7 +286,7 @@ test('Retry shares an in-flight read and an invalidation schedules one current f
   assert.equal(reads, 2, 'An invalidated response needs one follow-up read');
   assert.match(String(mounted.render().error), /current read failure/);
   assert.equal(mounted.render().commandsReady, false);
-  t.mock.timers.tick(600);
+  t.mock.timers.tick(progressInterval + 600);
   await settle();
   assert.equal(reads, 2, 'The failed follow-up must not enter a retry loop');
 });

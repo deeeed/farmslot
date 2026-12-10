@@ -153,17 +153,27 @@ async function admitNewContent(
   key: ContentKey,
   input: ResourceContentInput,
   accessedAt: number,
-  existingContent: Awaited<ReturnType<ResourceStore['listContent']>>,
   current: () => boolean,
 ): Promise<boolean> {
   const { data, origin, cohort } = input;
+  const budget = ctx.state.options.contentBudgetBytes ?? DEFAULT_CONTENT_BUDGET_BYTES;
+  // Fast path: skip full-table scans when total stored bytes plus incoming fit within the limit.
+  const totals = await target.byteTotals();
+  if (!current()) return false;
+  const limit = origin === 'prefetch' ? budget / 2 : budget;
+  if (totals.content + totals.queries + data.byteLength <= limit) {
+    await target.putContent({ ...key, data, bytes: data.byteLength, origin, cohort, accessedAt });
+    return true;
+  }
+  const existingContent = await target.listContent();
+  if (!current()) return false;
+  const existingQueries = await target.listQueries();
+  if (!current()) return false;
   const victims = resourceBudgetEvictions(
     { bytes: data.byteLength, origin, cohort },
     existingContent,
-    (await target.listQueries()).filter(
-      (row) => workspaceRetentionMembership(row.id) !== undefined,
-    ),
-    ctx.state.options.contentBudgetBytes ?? DEFAULT_CONTENT_BUDGET_BYTES,
+    existingQueries.filter((row) => workspaceRetentionMembership(row.id) !== undefined),
+    budget,
   );
   if (!victims || !current()) return false;
   for (const id of victims.queries) {
@@ -197,12 +207,11 @@ async function storeContentImpl(
   if (!verified) return false;
   return writeContentImpl(ctx, token, async (target, current) => {
     const accessedAt = Date.now();
-    const content = await target.listContent();
-    if (content.some((row) => row.kind === key.kind && row.id === key.id)) {
+    if (await target.hasContent(key)) {
       // The same identity holds the same bytes; keep the stronger origin and cohort.
       if (!current()) return false;
       await target.retainContent(key, accessedAt, { origin, cohort });
-    } else if (!(await admitNewContent(ctx, target, key, input, accessedAt, content, current))) {
+    } else if (!(await admitNewContent(ctx, target, key, input, accessedAt, current))) {
       return false;
     }
     if (input.alias !== undefined && current()) {

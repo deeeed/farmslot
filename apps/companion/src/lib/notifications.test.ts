@@ -259,3 +259,70 @@ test('sendTestNotification schedules a test notification and reports permission 
   assert.deepEqual(denied, { delivered: false, permissionStatus: 'denied' });
   assert.equal(scheduled.length, 1);
 });
+
+test('notification dedupe maps prune expired entries once size exceeds 200', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  await resetMocks();
+  const {
+    getNotificationDedupeSizesForTest,
+    notifyCopilotReply,
+    notifyDecision,
+    notifyRunCompleted,
+    notifyViolation,
+  } = await loadNotifications();
+
+  for (let i = 0; i < 205; i++) {
+    await notifyDecision(makeDecision({ id: `dec-old-${i}` }));
+    await notifyRunCompleted(makeRun({ id: `run-old-${i}`, status: 'done' }));
+    await notifyCopilotReply({
+      title: 'Co-Pilot',
+      body: 'Reply',
+      sessionId: 'sess-1',
+      eventId: `evt-old-${i}`,
+    });
+    await notifyViolation({
+      violation: {
+        slotId: `slot-${i}`,
+        type: 'stuck',
+        message: `msg-${i}`,
+        nudgeSent: null,
+        timestamp: '2026-12-06T00:00:00Z',
+      },
+    });
+  }
+  // Within the 10-minute dedupe window, entries remain retained.
+  assert.deepEqual(getNotificationDedupeSizesForTest(), {
+    monitor: 205,
+    decision: 205,
+    run: 205,
+    copilot: 205,
+  });
+
+  // Advance past the 10-minute dedupe window and send one fresh notification per bucket.
+  t.mock.timers.tick(10 * 60 * 1000 + 1);
+  await notifyDecision(makeDecision({ id: 'dec-fresh' }));
+  await notifyRunCompleted(makeRun({ id: 'run-fresh', status: 'done' }));
+  await notifyCopilotReply({
+    title: 'Co-Pilot',
+    body: 'Fresh',
+    sessionId: 'sess-1',
+    eventId: 'evt-fresh',
+  });
+  await notifyViolation({
+    violation: {
+      slotId: 'slot-fresh',
+      type: 'stuck',
+      message: 'fresh',
+      nudgeSent: null,
+      timestamp: '2026-12-06T00:00:00Z',
+    },
+  });
+
+  // Expired entries are pruned, leaving only the freshly recorded entries.
+  assert.deepEqual(getNotificationDedupeSizesForTest(), {
+    monitor: 1,
+    decision: 1,
+    run: 1,
+    copilot: 1,
+  });
+});

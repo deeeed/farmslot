@@ -609,3 +609,43 @@ test(
     }
   },
 );
+
+test('owner forwards maxInactiveEntries to its resource cache', async () => {
+  const source = fixture();
+  const owner = new ResourceCacheOwner({
+    maxInactiveEntries: 2,
+    identities: () => ({ load: async () => null, save: async () => {} }),
+    openStore: async () => createMemoryResourceStore(),
+    onNotice() {},
+    onError(error) {
+      throw error;
+    },
+  });
+  const connection = {
+    id: 1,
+    gatewayUrl: url,
+    connected: true,
+    foreground: true,
+    authentication: auth('old'),
+  };
+  owner.update({ client: source.client, connection });
+  const cache = owner.cache!;
+  try {
+    const queries = [1, 2, 3].map((n) => ({
+      ...resourceQuery<{ value: string }>('sources.status', { n }),
+      persisted: true,
+    }));
+    for (const q of queries) {
+      await cache.retry(q);
+    }
+    assert.equal(
+      cache.peek?.(queries[0]!),
+      undefined,
+      'oldest inactive entry is pruned beyond cap',
+    );
+    assert.ok(cache.peek?.(queries[1]!));
+    assert.ok(cache.peek?.(queries[2]!));
+  } finally {
+    await owner.dispose();
+  }
+});
