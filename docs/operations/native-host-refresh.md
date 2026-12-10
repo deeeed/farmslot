@@ -1,6 +1,6 @@
 # Refresh a native host
 
-A native host is the detached supervisor and host process that runs native runner sessions. It keeps running across gateway and node restarts. After a deploy it can be left on the previous runtime. New launches, resumes and transfers then fail with `NATIVE_HOST_VERSION_SKEW`: "Native host runtime version skew: node X, host Y". Existing sessions stay readable.
+A native host is the detached supervisor and host process that runs native runner sessions. It keeps running across gateway and node restarts. After a deploy it can be left on the previous runtime. When the running host's IPC protocol (`protocolVersion` / `minSupportedProtocolVersion`) is still compatible with the node, non-breaking version, build-hash, or environment drift logs a warning (recording both versions and builds) and allows new launches to continue while idle refresh upgrades the host once no sessions are busy. New launches, resumes and transfers fail with `NATIVE_HOST_VERSION_SKEW` ("Native host runtime version skew: node X, host Y") only on a declared breaking protocol incompatibility (or when the host lacks a required capability for the launch, or is mid-upgrade fence). Existing sessions stay readable.
 
 ## Where hosts live
 

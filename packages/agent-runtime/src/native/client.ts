@@ -31,13 +31,15 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { subscribeHost } from './conversation-ipc.js';
+import { missingNativeHostCapability } from './host-capabilities.js';
 import {
   annotateSkewedConversationUpdate,
   annotateSkewedReadOrList,
   findRefreshBusyReasons,
 } from './host-drain.js';
 import {
-  assertNativeHostRuntime,
+  checkNativeHostCompatibility,
+  formatNativeHostDriftWarning,
   NATIVE_HOST_START_TIMEOUT_MS,
   nativeHostRunsCurrentRuntime,
   nativeHostVersionSkew,
@@ -64,7 +66,6 @@ import {
   NATIVE_WORKER_CONFIRM_STOPPED,
   NATIVE_WORKER_ENSURE,
   NATIVE_WORKER_INTERRUPT,
-  NATIVE_WORKER_METHODS,
   NATIVE_WORKER_READ,
   NATIVE_WORKER_RESPOND,
   NATIVE_WORKER_RESUME,
@@ -463,8 +464,18 @@ export class NativeSessionClient {
     const host = await this.host();
     if (nativeHostRunsCurrentRuntime(host)) return;
     const { refreshed, busy } = await this.refreshStaleHost();
-    if (!refreshed) throw this.skew(host, busy);
-    assertNativeHostRuntime(await this.host());
+    if (!refreshed) {
+      const compat = checkNativeHostCompatibility(host);
+      if (!compat.compatible) throw this.skew(host, busy);
+      console.warn(formatNativeHostDriftWarning(compat, busy));
+      return;
+    }
+    const next = await this.host();
+    if (!nativeHostRunsCurrentRuntime(next)) {
+      const compat = checkNativeHostCompatibility(next);
+      if (!compat.compatible) throw this.skew(next, []);
+      console.warn(formatNativeHostDriftWarning(compat));
+    }
   }
 
   /** Lets idle live sessions be stopped for a refresh, except those the policy keeps. */
@@ -654,38 +665,41 @@ export class NativeSessionClient {
   private async call<T>(request: HostRequest): Promise<T> {
     const passive = request.method === 'list' || passiveHostReads.getStore() === true;
     if (passive) return this.dispatch<T>(request, this.existingHost(), []);
-    // Reads, interrupts, closes and answers add no work; they never wait for a refresh.
     if (!NATIVE_WORK_METHODS.includes(request.method))
       return this.dispatch<T>(request, await this.host(), []);
     let host: HostIdentity | undefined;
+    let busy: readonly string[] = [];
     const requestPolicy = requestRefreshPolicies.getStore();
     const policy = requestPolicy ?? this.refreshPolicy;
-    // A node checks every launch first: one without a list is refused without counting itself,
-    // so it never holds the refresh of a launch that carries one.
-    if ((policy || this.idleStopLimits) && NATIVE_ADMISSION_METHODS.includes(request.method)) {
-      // A launch checks the host before it counts itself: it never goes to an old host, so
-      // it must not hold that host's refresh, nor another launch's. A refresh's outcome
-      // belongs to the caller that asked for it, so its error is not this launch's; the
-      // launch reads the host again below.
+    if (NATIVE_ADMISSION_METHODS.includes(request.method)) {
       const waited = this.refreshing !== undefined;
       while (this.refreshing) await this.refreshing.catch(() => undefined);
       host = await this.host();
       if (!nativeHostRunsCurrentRuntime(host)) {
-        if (!policy) return this.dispatch<T>(request, host, []);
-        // A launch's own list predates the refresh it waited for: refuse it rather than use it.
-        if (requestPolicy && waited) return this.dispatch<T>(request, host, [STALE_RELEASE_LIST]);
-        const refresh = await this.refreshStaleHost(requestPolicy);
-        // A stopped or vanished host is replaced by a current one; a skewed host refuses
-        // before any request reaches it.
-        host = await this.host();
-        if (!nativeHostRunsCurrentRuntime(host))
-          return this.dispatch<T>(request, host, refresh.busy);
+        const compat = checkNativeHostCompatibility(host);
+        const missing = missingNativeHostCapability(request, host);
+        if (policy) {
+          if (requestPolicy && waited) {
+            if (!compat.compatible || missing) throw this.skew(host, [STALE_RELEASE_LIST], missing);
+            busy = [STALE_RELEASE_LIST];
+          } else {
+            busy = (await this.refreshStaleHost(requestPolicy)).busy;
+            host = await this.host();
+          }
+        } else if (compat.compatible && !missing) {
+          busy = (await this.refreshStaleHost()).busy;
+          host = await this.host();
+        }
+        if (!nativeHostRunsCurrentRuntime(host)) {
+          const after = checkNativeHostCompatibility(host);
+          const afterMissing = missingNativeHostCapability(request, host);
+          if (!after.compatible || afterMissing) throw this.skew(host, busy, afterMissing);
+        }
       }
     }
-    // A refresh that ran while this request waited may have stopped the host read above.
     if (await this.enterWork()) host = undefined;
     try {
-      return await this.dispatch<T>(request, host ?? (await this.host()), []);
+      return await this.dispatch<T>(request, host ?? (await this.host()), busy);
     } finally {
       this.inFlight -= 1;
     }
@@ -704,77 +718,17 @@ export class NativeSessionClient {
     return waited;
   }
 
-  /** What the host lacks for this request, as the error to raise. */
-  private missingCapability(request: HostRequest, host: HostIdentity): string | undefined {
-    if (
-      (request.method === 'setApprovalMode' ||
-        ('params' in request &&
-          'approvalMode' in request.params &&
-          request.params.approvalMode !== undefined)) &&
-      !host.supportsApprovalMode
-    )
-      return 'Native host upgrade required for per-session approval modes';
-    if (
-      'params' in request &&
-      'profileId' in request.params &&
-      request.params.profileId &&
-      !host.supportsProfiles
-    )
-      return 'Native host upgrade required for account profiles; existing sessions remain available';
-    if (
-      request.method === NATIVE_WORKER_RESUME &&
-      request.params.relocation &&
-      !host.supportsWorkerRelocation
-    )
-      return 'Native host upgrade required for worker relocation';
-    if (
-      (request.method === NATIVE_WORKER_RESUME ||
-        (request.method === NATIVE_WORKER_CANCEL && request.resumeCommandId)) &&
-      !host.supportsWorkerResumeFence
-    )
-      return 'Native host upgrade required for durable worker resume cancellation';
-    if (NATIVE_WORKER_METHODS.includes(request.method) && !host.supportsWorkers)
-      return 'Native host upgrade required for worker launch configuration; existing sessions remain available';
-    if (request.method === 'ensure' && !host.supportsEnsure)
-      return 'Native host upgrade required for idempotent creation; existing sessions remain available';
-    if (request.method === NATIVE_WORKER_CONFIRM_STOPPED && !host.supportsWorkerStopAttestation)
-      return 'Native host upgrade required for explicit stopped-process confirmation; existing sessions remain readable';
-    if (
-      'params' in request &&
-      'resultSchema' in request.params &&
-      request.params.resultSchema &&
-      !host.supportsStructuredResults
-    )
-      return 'Native host upgrade required for schema-bound review results';
-    if ('requester' in request && request.requester && !host.supportsStandaloneDelegation)
-      return 'Native host upgrade required for standalone requester attribution';
-    if (
-      (request.method === 'uploadAttachment' ||
-        request.method === NATIVE_WORKER_UPLOAD_ATTACHMENT ||
-        ('attachments' in request && Boolean(request.attachments?.length))) &&
-      !host.supportsAttachments
-    )
-      return 'Native host upgrade required for multimodal chat attachments';
-    if (request.method === 'close' && request.ifIdle && !host.supportsGuardedClose)
-      return 'Native host upgrade required for idle-guarded session close';
-    if (
-      ['create', 'ensure', NATIVE_WORKER_ENSURE, NATIVE_WORKER_RESUME].includes(request.method) &&
-      host.conversationStreaming !== 1
-    )
-      return 'Native host upgrade required for conversation streaming before launching new work';
-    return undefined;
-  }
-
   private async dispatch<T>(
     request: HostRequest,
     host: HostIdentity,
     busy: readonly string[],
   ): Promise<T> {
-    const missing = this.missingCapability(request, host);
-    // A launch to a host on another runtime is refused as skew, which its refresh fixes, even
-    // when that host also lacks a capability the launch needs.
-    if (NATIVE_ADMISSION_METHODS.includes(request.method) && !nativeHostRunsCurrentRuntime(host))
-      throw this.skew(host, busy, missing);
+    const missing = missingNativeHostCapability(request, host);
+    if (NATIVE_ADMISSION_METHODS.includes(request.method) && !nativeHostRunsCurrentRuntime(host)) {
+      const compat = checkNativeHostCompatibility(host);
+      if (!compat.compatible || missing) throw this.skew(host, busy, missing);
+      console.warn(formatNativeHostDriftWarning(compat, busy));
+    }
     if (missing) throw new Error(missing);
     const result = await requestHost<T>(host, request);
     if ('params' in request && request.params.profileId) {

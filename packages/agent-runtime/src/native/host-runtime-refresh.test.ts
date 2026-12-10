@@ -26,7 +26,10 @@ async function skewedHost(fixture: ReturnType<typeof setup>, client: NativeSessi
 function skew(fixture: ReturnType<typeof setup>): HostIdentity {
   const hostFile = join(fixture.root, 'host.json');
   const before = readJson<HostIdentity>(hostFile);
-  writeFileSync(hostFile, JSON.stringify({ ...before, runtimeVersion: '0.0.0' }));
+  writeFileSync(
+    hostFile,
+    JSON.stringify({ ...before, runtimeVersion: '0.0.0', protocolVersion: 0 }),
+  );
   return before;
 }
 
@@ -223,7 +226,11 @@ test('a fenced host takes no new input, so nothing starts between its census and
 function olderHost(fixture: ReturnType<typeof setup>): HostIdentity {
   const hostFile = join(fixture.root, 'host.json');
   const before = readJson<HostIdentity>(hostFile);
-  const older: Record<string, unknown> = { ...before, runtimeVersion: '0.0.0' };
+  const older: Record<string, unknown> = {
+    ...before,
+    runtimeVersion: '0.0.0',
+    protocolVersion: 0,
+  };
   delete older.supportsIdleRunnerUpgrade;
   writeFileSync(hostFile, JSON.stringify(older));
   return before;
@@ -697,6 +704,45 @@ test('a node launch without a list does not hold the refresh of one that has a l
     const launched = await listed;
     assert.notEqual(readJson<HostIdentity>(join(fixture.root, 'host.json')).pid, before.pid);
     await client.close('owner', launched.id);
+  } finally {
+    await stopNativeStack(fixture);
+  }
+});
+
+test('a busy host with compatible protocol and different build warns and allows node launches immediately, then refreshes once idle', async (t) => {
+  const fixture = setup({ manualTurns: true });
+  const client = nodeClient(fixture);
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (message?: unknown) => {
+    warnings.push(String(message ?? ''));
+  });
+  try {
+    const { session } = await skewedHost(fixture, client);
+    await until(async () => (await client.inspect('owner', session.id)).state === 'running');
+    const hostFile = join(fixture.root, 'host.json');
+    const before = readJson<HostIdentity>(hostFile);
+    writeFileSync(hostFile, JSON.stringify({ ...before, runtimeBuild: 'drifted-build-9999' }));
+
+    // Launch without hostRelease while another session is running succeeds immediately with warning.
+    const second = await client.create('owner', { runner: 'codex', cwd: fixture.cwd });
+    assert.ok(second.id);
+    assert.equal(readJson<HostIdentity>(hostFile).pid, before.pid);
+    assert.ok(
+      warnings.some(
+        (line) => line.includes('Native host runtime drift') && line.includes('drifted-buil'),
+      ),
+      `expected compatible drift warning, got: ${warnings.join(' | ')}`,
+    );
+
+    await fixture.completeTurn();
+    await until(async () => (await client.inspect('owner', session.id)).state === 'idle');
+    await client.close('owner', second.id);
+    await client.close('owner', session.id);
+
+    // Once idle, a plain launch retires the drifted host and starts the current build.
+    const third = await client.create('owner', { runner: 'codex', cwd: fixture.cwd });
+    assert.notEqual(readJson<HostIdentity>(hostFile).pid, before.pid);
+    await client.close('owner', third.id);
   } finally {
     await stopNativeStack(fixture);
   }

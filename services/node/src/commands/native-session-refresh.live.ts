@@ -46,6 +46,7 @@ async function skewedNode(t: TestContext, fields: Record<string, unknown> = {}) 
     JSON.stringify({
       ...JSON.parse(readFileSync(file, 'utf8')),
       runtimeVersion: '0.0.0',
+      protocolVersion: 0,
       ...fields,
     }),
   );

@@ -106,12 +106,25 @@ export class NativeNodeSessions {
     this.stopObservation();
   }
 
+  /** Arm the drain-on-idle monitor whenever the running host has a pending runtime refresh. */
+  private syncDrainMonitorWithHostState(): void {
+    try {
+      if (this.client.metadata().hostUpdatePending) this.drainMonitor.arm();
+      else this.drainMonitor.disarm();
+    } catch (error) {
+      // Passive metadata probe may report unavailable during a host transition; never fail callers.
+      if (error instanceof Error && 'code' in error && error.code === 'NATIVE_SOURCE_UNAVAILABLE')
+        return;
+      throw error;
+    }
+  }
+
   /** Before registration, refresh only a fully stopped host; a busy host keeps its sessions. */
   async prepareRuntime(): Promise<void> {
     if (!this.declaration) return;
     try {
       await this.client.warm();
-      this.drainMonitor.disarm();
+      this.syncDrainMonitorWithHostState();
     } catch (error) {
       if (isNativeHostUnavailableError(error)) {
         // The host did not become ready in time. Register anyway: each launch starts or waits
@@ -360,12 +373,14 @@ export class NativeNodeSessions {
           );
     const execute = async () => {
       try {
-        return await (value.hostRelease === undefined
+        const result = await (value.hostRelease === undefined
           ? route()
           : withNativeHostRefreshPolicy(
               releasedSessionsPolicy(owner, new Set(value.hostRelease as string[])),
               route,
             ));
+        this.syncDrainMonitorWithHostState();
+        return result;
       } catch (error) {
         if (error instanceof Error && 'code' in error && error.code === NATIVE_HOST_VERSION_SKEW)
           this.drainMonitor.arm();

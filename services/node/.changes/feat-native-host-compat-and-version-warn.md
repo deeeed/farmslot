@@ -1,0 +1,1 @@
+- Keep the native host drain-on-idle monitor armed after startup or compatible-drift launches whenever a runtime refresh is pending, and log a warning recording both versions on compatible node-gateway version drift.
