@@ -1154,7 +1154,7 @@ test('warm resumed review displays incremental +delta and cumulative chain total
     decisions: [],
     steps: [],
     reviewResult: {
-      summary: 'Looks good',
+      reviewMd: 'Looks good',
       recommendation: 'APPROVE',
       lineComments: [],
       session: {
