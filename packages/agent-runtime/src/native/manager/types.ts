@@ -91,6 +91,8 @@ export interface SessionRecord {
   turnStart?: { commandId: string; from?: string; unavailable?: string };
   /** The last turn's checkpoint after it while it is taken; `abandon` reports it unavailable now. */
   turnEnd?: { done: Promise<void>; abandon(reason: string): void };
+  /** Tracks a 413 (`context-too-large`) error observed mid-turn until the turn settles. */
+  turnContextTooLarge?: { detail: string };
 }
 
 export interface PersistedSessionState {

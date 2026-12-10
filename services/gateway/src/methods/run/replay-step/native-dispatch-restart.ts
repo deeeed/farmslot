@@ -1,5 +1,7 @@
 import {
+  CONTEXT_TOO_LARGE_ERROR_CODE,
   Methods,
+  MONITOR_CONTEXT_TOO_LARGE_DECISION_TYPE,
   type NativeSessionInfo,
   type NativeSessionReadResult,
   type NativeWorkerSessionBinding,
@@ -59,29 +61,45 @@ function primaryNativeDispatchBinding(
   return binding;
 }
 
+function hasOpenContextTooLargeDecision(existing: Run): boolean {
+  return existing.decisions.some(
+    (decision) => decision.type === MONITOR_CONTEXT_TOO_LARGE_DECISION_TYPE && !decision.resolvedAt,
+  );
+}
+
 /**
  * Synchronous check: whether replaying `dispatch` on a native run (without
- * explicit `freshDispatch: true`) already has authoritative host-confirmed stop
- * or lease release (`closedAt || releasedAt`) recorded in the gateway store.
+ * explicit `freshDispatch: true`) already has authoritative host-confirmed stop,
+ * lease release (`closedAt || releasedAt`), or an open `context-too-large` block.
  */
 export function shouldRestartNativeWorkerOnDispatchReplay(
   input: NativeDispatchRestartInput,
 ): boolean {
   const binding = primaryNativeDispatchBinding(input);
-  return Boolean(binding && (binding.closedAt || binding.releasedAt));
+  return Boolean(
+    binding &&
+    (binding.closedAt || binding.releasedAt || hasOpenContextTooLargeDecision(input.existing)),
+  );
 }
 
-function hostSessionConfirmsStop(
+function hostSessionRequiresFreshRestart(
   binding: NativeWorkerSessionBinding,
   session: NativeSessionInfo | null,
-): boolean {
+): 'stopped' | 'context-too-large' | false {
   if (!session || !binding.generation) return false;
   if (session.id !== binding.sessionId) return false;
   if (session.workerLeaseId !== binding.leaseId) return false;
   if (session.generation !== binding.generation) return false;
-  return (
-    (session.state === 'closed' || session.state === 'failed') && session.processStopped === true
-  );
+  if (
+    (session.state === 'closed' || session.state === 'failed') &&
+    session.processStopped === true
+  ) {
+    return 'stopped';
+  }
+  if (session.errorCode === CONTEXT_TOO_LARGE_ERROR_CODE) {
+    return 'context-too-large';
+  }
+  return false;
 }
 
 async function defaultProbeNativeSession(
@@ -135,22 +153,29 @@ export async function resolveNativeDispatchRestart(
 ): Promise<NativeDispatchRestartResolution> {
   const binding = primaryNativeDispatchBinding(input);
   if (!binding) return { restart: false };
-  if (binding.closedAt || binding.releasedAt) return { restart: true };
+  if (binding.closedAt || binding.releasedAt || hasOpenContextTooLargeDecision(input.existing)) {
+    return { restart: true };
+  }
   if (input.skipHostProbe || !binding.acceptedAt || !binding.generation) return { restart: false };
   const probe = input.probeSession ?? defaultProbeNativeSession;
   const timeoutMs = input.probeTimeoutMs ?? NATIVE_DISPATCH_STOP_PROBE_TIMEOUT_MS;
   try {
     const session = await probeWithTimeout(probe, binding, timeoutMs);
-    if (!hostSessionConfirmsStop(binding, session)) return { restart: false };
+    const reason = hostSessionRequiresFreshRestart(binding, session);
+    if (!reason) return { restart: false };
     return {
       restart: true,
-      confirmedStoppedBinding: {
-        sessionId: binding.sessionId,
-        leaseId: binding.leaseId,
-        generation: binding.generation,
-        ownerPrincipalId: binding.ownerPrincipalId,
-        executionNodeId: binding.executionNodeId,
-      },
+      ...(reason === 'stopped'
+        ? {
+            confirmedStoppedBinding: {
+              sessionId: binding.sessionId,
+              leaseId: binding.leaseId,
+              generation: binding.generation,
+              ownerPrincipalId: binding.ownerPrincipalId,
+              executionNodeId: binding.executionNodeId,
+            },
+          }
+        : {}),
     };
   } catch {
     // Host read unavailable or refused: fail closed and preserve the existing binding

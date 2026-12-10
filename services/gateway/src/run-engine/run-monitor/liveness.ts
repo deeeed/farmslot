@@ -1,5 +1,10 @@
 // Worker liveness checks, startup wait, pane capture, and open-question probes.
-import { type AgentRole, primaryRoleForFlow } from '@farmslot/protocol';
+import {
+  type AgentRole,
+  classifyContextTooLargeError,
+  detectNativeSnapshotContextTooLarge,
+  primaryRoleForFlow,
+} from '@farmslot/protocol';
 
 import { resolveAgentTarget, selectAgentContext } from '../../agents/contexts.js';
 import { loadSlotVars } from '../../core/config.js';
@@ -16,7 +21,10 @@ import {
 } from '../../runners/native/worker-control.js';
 import { paneOpenQuestion } from '../../runners/pane-state-script.js';
 import { getRunnerObservability, readRunnerTurnState } from '../../runners/registry.js';
-import { RunnerExecutionError } from '../../runners/runner-execution-error.js';
+import {
+  RunnerContextTooLargeError,
+  RunnerExecutionError,
+} from '../../runners/runner-execution-error.js';
 import { probeRunnerDescendantPid } from '../../runners/session-process.js';
 import { getRun } from '../../runs/store.js';
 import { recordObservabilityLiveUsage } from '../../runtime/live-session-usage.js';
@@ -52,8 +60,14 @@ export async function checkAgentLive(
     ...readers,
   };
   try {
-    if (runId && getRun(runId)?.transport === 'native')
-      return nativeWorkerLiveStatus(await source.native(runId, role, contextId));
+    if (runId && getRun(runId)?.transport === 'native') {
+      const snapshot = await source.native(runId, role, contextId);
+      const contextTooLarge = detectNativeSnapshotContextTooLarge(snapshot);
+      if (contextTooLarge) {
+        throw new RunnerContextTooLargeError(contextTooLarge.detail, contextTooLarge.observedAt);
+      }
+      return nativeWorkerLiveStatus(snapshot);
+    }
     const vars = await source.slot(slotId);
     if (!vars.session) return 'idle';
     const session = (await source.target(slotId, { runId, role, contextId })).target;
@@ -65,6 +79,10 @@ export async function checkAgentLive(
       turn.source !== 'unknown' &&
       turn.failure
     ) {
+      const contextTooLarge = classifyContextTooLargeError({ text: turn.failure });
+      if (contextTooLarge) {
+        throw new RunnerContextTooLargeError(contextTooLarge.detail, turn.observedAt);
+      }
       // A dropped model connection ends the turn, not the worker: the waiting and stuck nudges
       // continue it (F328). Without the runner's transport classification it is genuine.
       if (turn.failureKind !== 'transport')

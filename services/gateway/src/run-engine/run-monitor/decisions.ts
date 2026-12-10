@@ -74,6 +74,7 @@ function buildBlockedDecisionRecord(options: {
   resumeNativeWorker: boolean;
   resumeUnavailableReason?: string;
   question?: HandoffQuestionProbe;
+  decisionContext?: Record<string, unknown>;
 }): RunDecision {
   const {
     runId,
@@ -86,6 +87,7 @@ function buildBlockedDecisionRecord(options: {
     resumeNativeWorker,
     resumeUnavailableReason,
     question,
+    decisionContext,
   } = options;
   const extendMinutes =
     reason === 'interactive_handoff'
@@ -95,7 +97,7 @@ function buildBlockedDecisionRecord(options: {
   return {
     id: decisionId,
     type: `monitor_${reason}`,
-    title: `Run ${runId.slice(0, 8)} — ${reason.replace('_', ' ')}`,
+    title: `Run ${runId.slice(0, 8)} — ${reason.replaceAll('_', ' ')}`,
     description:
       run.transport === 'native' && reason === 'interactive_handoff'
         ? description.replace(
@@ -124,9 +126,15 @@ function buildBlockedDecisionRecord(options: {
             signalFile: monitorCtx?.signalFile ?? null,
             ...(extendMinutes != null ? { extendMinutes } : {}),
             ...(question ? { workerQuestion: true } : {}),
+            ...(decisionContext ?? {}),
           }
-        : undefined,
+        : decisionContext,
   };
+}
+
+export interface BlockedDecisionOptions {
+  context?: Record<string, unknown>;
+  blockedError?: string;
 }
 
 export async function createBlockedDecision(
@@ -141,6 +149,7 @@ export async function createBlockedDecision(
   question?: HandoffQuestionProbe,
   /** Pre-allocated so a caller can record the card's identity before it exists. */
   decisionId: string = randomUUID(),
+  options?: BlockedDecisionOptions,
 ): Promise<string> {
   const run = getRun(runId);
   if (!run) throw new Error('Run not found');
@@ -174,6 +183,7 @@ export async function createBlockedDecision(
     resumeNativeWorker,
     resumeUnavailableReason,
     question,
+    decisionContext: options?.context,
   });
 
   const progress = await readRunProgress(run);
@@ -181,6 +191,7 @@ export async function createBlockedDecision(
   run.decisions.push(decision);
   updateRun(runId, {
     status: runDecisionWaitingStatus(run, progress, reason),
+    ...(options?.blockedError ? { error: options.blockedError } : {}),
     decisions: run.decisions,
   });
   broadcastMonitorEvent(Events.RUN_DECISION_NEW, {

@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
 
-import type { NativeSessionEvent } from '@farmslot/protocol';
+import {
+  classifyContextTooLargeError,
+  CONTEXT_TOO_LARGE_ERROR_CODE,
+  CONTEXT_TOO_LARGE_USER_ACTION,
+  type NativeSessionEvent,
+} from '@farmslot/protocol';
 import { appendToolOutputTail, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
 import { nativeStructuredResult } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
+import { redactAuthDiagnostic } from '../auth-error.js';
 import { applySessionStartedEvent } from '../commands.js';
 import { splitNativeText } from '../conversation.js';
 import type { NativeEventInput } from '../types.js';
@@ -13,13 +19,60 @@ import { compactEventDiagnostics } from './diagnostics.js';
 import { persistRecord } from './journal.js';
 import type { ManagerState, SessionRecord, StoredCommand } from './types.js';
 
+function markSessionContextTooLarge(record: SessionRecord, detail: string): void {
+  record.info.errorCode = CONTEXT_TOO_LARGE_ERROR_CODE;
+  record.info.error = detail;
+  record.info.errorUserAction = CONTEXT_TOO_LARGE_USER_ACTION;
+}
+
+function classifyEventContextTooLargeDetail(event: NativeEventInput): string | undefined {
+  const classified = classifyContextTooLargeError({
+    errorCode: event.errorCode,
+    text: event.text,
+    data: event.data,
+  });
+  return classified ? redactAuthDiagnostic(classified.detail) : undefined;
+}
+
+function applyErrorEvent(
+  record: SessionRecord,
+  event: NativeEventInput,
+  enriched: NativeSessionEvent,
+): void {
+  if (event.status === 'failed') record.info.state = 'closing';
+  const detail = classifyEventContextTooLargeDetail(event);
+  if (!detail) return;
+  enriched.errorCode = CONTEXT_TOO_LARGE_ERROR_CODE;
+  record.turnContextTooLarge = { detail };
+  if (event.data?.willRetry !== true) markSessionContextTooLarge(record, detail);
+}
+
 function applyTurnCompleted(
   record: SessionRecord,
   event: NativeEventInput,
+  enriched: NativeSessionEvent,
   structuredResult: NativeSessionEvent['structuredResult'],
 ): void {
   if (record.info.state !== 'closing') record.info.state = 'idle';
   record.pendingRequests.clear();
+  const priorContextTooLarge = record.turnContextTooLarge;
+  record.turnContextTooLarge = undefined;
+  if (event.status === 'completed') {
+    if (record.info.errorCode === CONTEXT_TOO_LARGE_ERROR_CODE) {
+      delete record.info.error;
+      delete record.info.errorCode;
+      delete record.info.errorUserAction;
+    }
+  } else if (event.status === 'failed') {
+    const detail =
+      classifyEventContextTooLargeDetail(event) ??
+      priorContextTooLarge?.detail ??
+      (record.info.errorCode === CONTEXT_TOO_LARGE_ERROR_CODE ? record.info.error : undefined);
+    if (detail) {
+      enriched.errorCode = CONTEXT_TOO_LARGE_ERROR_CODE;
+      markSessionContextTooLarge(record, detail);
+    }
+  }
   const settle = (command: StoredCommand) => {
     command.state = event.status === 'completed' ? 'completed' : 'failed';
     command.outcome = event.status;
@@ -41,7 +94,10 @@ function applySessionClosed(
   state: ManagerState,
   record: SessionRecord,
   event: NativeEventInput,
+  enriched: NativeSessionEvent,
 ): void {
+  const priorContextTooLarge = record.turnContextTooLarge;
+  record.turnContextTooLarge = undefined;
   if (event.data?.processStopped === true) record.info.processStopped = true;
   if (event.data?.exitCode === null || typeof event.data?.exitCode === 'number')
     record.info.exitCode = event.data.exitCode;
@@ -61,7 +117,14 @@ function applySessionClosed(
   record.info.state = event.status === 'failed' ? 'failed' : 'closed';
   if (event.status === 'failed') {
     const closedError = typeof event.data?.error === 'string' ? event.data.error : event.text;
-    if (closedError) record.info.error ??= closedError;
+    const contextTooLargeDetail =
+      classifyEventContextTooLargeDetail(event) ?? priorContextTooLarge?.detail;
+    if (contextTooLargeDetail) {
+      enriched.errorCode = CONTEXT_TOO_LARGE_ERROR_CODE;
+      markSessionContextTooLarge(record, contextTooLargeDetail);
+    } else if (closedError) {
+      record.info.error ??= closedError;
+    }
     record.info.recovery ??= record.info.nativeSessionId
       ? 'Native runner stopped. Explicitly resume the saved identity after verifying its process group is stopped.'
       : 'Native runner stopped before its conversation identity was known. Automatic recovery is unavailable.';
@@ -112,12 +175,14 @@ function applyEventTransition(
     applySessionStartedEvent(record.info, event, record.discoveredSkills);
   else if (event.type === 'turn.started' && record.info.state !== 'closing') {
     if (record.pendingRequests.size === 0) record.info.state = 'running';
+    record.turnContextTooLarge = undefined;
     delete record.info.error;
     delete record.info.errorCode;
     delete record.info.errorUserAction;
-  } else if (event.type === 'error' && event.status === 'failed') record.info.state = 'closing';
-  else if (event.type === 'turn.completed') applyTurnCompleted(record, event, structuredResult);
-  else if (event.type === 'session.closed') applySessionClosed(state, record, event);
+  } else if (event.type === 'error') applyErrorEvent(record, event, enriched);
+  else if (event.type === 'turn.completed')
+    applyTurnCompleted(record, event, enriched, structuredResult);
+  else if (event.type === 'session.closed') applySessionClosed(state, record, event, enriched);
   else if (
     (event.type === 'approval.requested' || event.type === 'question.requested') &&
     event.nativeId

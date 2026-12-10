@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 
 import {
   type AgentContext,
+  CONTEXT_TOO_LARGE_ERROR_CODE,
+  contextTooLargeDecisionActions,
+  MONITOR_CONTEXT_TOO_LARGE_REASON,
   type MonitorSnapshot,
   primaryRoleForFlow,
   type Run,
@@ -12,10 +15,13 @@ import {
 } from '@farmslot/protocol';
 
 import { selectAgentContext } from '../../agents/contexts.js';
-import { RunnerExecutionError } from '../../runners/runner-execution-error.js';
+import {
+  RunnerContextTooLargeError,
+  RunnerExecutionError,
+} from '../../runners/runner-execution-error.js';
 import { getRun } from '../../runs/store.js';
 
-import { createBlockedDecision } from './decisions.js';
+import { type BlockedDecisionOptions, createBlockedDecision } from './decisions.js';
 import { checkAgentLive, readOpenWorkerQuestion, waitForWorkerStart } from './liveness.js';
 import { buildNudgeMessage, sendOneShotWorkerInstruction } from './nudges.js';
 import { shouldHoldForMissingTerminalSignal } from './signal-freshness.js';
@@ -158,6 +164,7 @@ export async function createMonitorDecision(
   description: string,
   actions?: RunDecision['actions'],
   question?: HandoffQuestionProbe,
+  decisionOptions?: BlockedDecisionOptions,
 ): Promise<string> {
   const waitingSince = Date.now();
   // The card's id is allocated here, not inside the decision, so the wait
@@ -178,6 +185,7 @@ export async function createMonitorDecision(
       { signal: ctx.signal, generation: ctx.generation },
       question,
       decisionId,
+      decisionOptions,
     );
   } finally {
     ctx.gateWait.ms += Date.now() - waitingSince;
@@ -253,6 +261,31 @@ export async function observeUntilRunnerAvailable(
     try {
       return await observe();
     } catch (error) {
+      if (error instanceof RunnerContextTooLargeError) {
+        console.log(
+          `[run-monitor] run ${ctx.runId.slice(0, 8)} — provider rejected request (${CONTEXT_TOO_LARGE_ERROR_CODE}); blocking immediately without nudging: ${error.message}`,
+        );
+        ctx.snapshots.push({ timestamp: new Date().toISOString(), trigger: 'decision' });
+        await createMonitorDecision(
+          ctx,
+          ctx.runId,
+          MONITOR_CONTEXT_TOO_LARGE_REASON,
+          `${error.message}\n\nThe current worker session context exceeds the provider request size limit, so further turns or nudges in this session will keep failing. Replay with a fresh session to continue the task on a clean context, or abort the run.`,
+          contextTooLargeDecisionActions(),
+          undefined,
+          {
+            context: {
+              blockedReason: CONTEXT_TOO_LARGE_ERROR_CODE,
+              errorCode: CONTEXT_TOO_LARGE_ERROR_CODE,
+              detail: error.message,
+            },
+            blockedError: `${CONTEXT_TOO_LARGE_ERROR_CODE}: ${error.message}`,
+          },
+        );
+        // Never deliver a stuck or resume nudge into an oversized 413 session.
+        // Operator resolution triggers either fresh-session dispatch replay or abort.
+        return 'aborted';
+      }
       if (!(error instanceof RunnerExecutionError)) throw error;
       if (error.observedAt !== undefined && error.observedAt === ctx.answeredFailureAt)
         return 'working';

@@ -64,6 +64,11 @@
       "import": "./dist/native-session-models/artifacts.js",
       "default": "./dist/native-session-models/artifacts.js"
     },
+    "./native-session-models/context-too-large": {
+      "types": "./dist/native-session-models/context-too-large.d.ts",
+      "import": "./dist/native-session-models/context-too-large.js",
+      "default": "./dist/native-session-models/context-too-large.js"
+    },
     "./native-session-models/display-mode": {
       "types": "./dist/native-session-models/display-mode.d.ts",
       "import": "./dist/native-session-models/display-mode.js",

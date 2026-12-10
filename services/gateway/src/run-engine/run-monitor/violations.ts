@@ -1,5 +1,10 @@
 // Violation detection for native and tmux workers (stuck, waiting, runner blockers, questions).
-import { type AgentRole, Events, type MonitorViolation } from '@farmslot/protocol';
+import {
+  type AgentRole,
+  detectNativeSnapshotContextTooLarge,
+  Events,
+  type MonitorViolation,
+} from '@farmslot/protocol';
 
 import { resolveAgentTarget } from '../../agents/contexts.js';
 import { loadSlotVars } from '../../core/config.js';
@@ -31,6 +36,8 @@ async function detectNativeViolations(
 ): Promise<MonitorViolation[]> {
   const violations: MonitorViolation[] = [];
   const snapshot = await readNativeWorkerSnapshot(runId, role, contextId);
+  // HTTP 413 (`context-too-large`) fails fast into a blocked decision — never emit stuck nudges.
+  if (detectNativeSnapshotContextTooLarge(snapshot)) return violations;
   if (snapshot.session.state === 'running' && !snapshot.pendingRequests.length) {
     state.lastStructuredProgressAt = now;
   }

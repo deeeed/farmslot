@@ -71,3 +71,12 @@ export {
   type NativeWorkerResumeParams,
   type NativeWorkerTarget,
 } from './worker-launch.js';
+export {
+  classifyContextTooLargeError,
+  CONTEXT_TOO_LARGE_ERROR_CODE,
+  CONTEXT_TOO_LARGE_USER_ACTION,
+  type ContextTooLargeClassification,
+  type ContextTooLargeErrorInput,
+  detectNativeSnapshotContextTooLarge,
+  type NativeSnapshotContextTooLarge,
+} from '@farmslot/protocol';

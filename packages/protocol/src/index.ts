@@ -26,6 +26,7 @@ export * from './integrations/pr-rule-predicates.js';
 export * from './integrations/pr-workflow-defaults.js';
 export * from './interactive-cards.js';
 export * from './markdown-fence.js';
+export * from './native-session-models/context-too-large.js';
 export * from './native-session-models/interactive-card-summaries.js';
 export * from './native-session-models/ops-dock.js';
 export * from './native-session-models/session-analytics.js';

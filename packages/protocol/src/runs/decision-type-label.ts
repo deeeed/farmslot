@@ -37,6 +37,8 @@ export function formatDecisionTypeLabel(type: DecisionType | string): string {
       return 'Improvement';
     case 'recipe_strategy':
       return 'Recipe strategy';
+    case 'monitor_context_too_large':
+      return 'Context too large';
     default:
       if (type.startsWith('engine_')) {
         return `Engine ${humanizeDecisionTypeSuffix(type.slice('engine_'.length))}`;
