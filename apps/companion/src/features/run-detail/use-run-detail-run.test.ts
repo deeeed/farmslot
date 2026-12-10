@@ -385,3 +385,21 @@ test('online, a failed reread of a read over 60 s old shows a newer row', async 
     await detail.dispose();
   }
 });
+
+test('online, live run.get skips subscribing to run.list observation churn', async () => {
+  const listed = [run('listed row', '2026-11-01T00:00:00.000Z')];
+  const detail = await mount(listed, undefined, true, [run('run.get', '2026-11-01T00:01:00.000Z')]);
+  try {
+    detail.render();
+    await turns();
+    const first = detail.render() as Rendered & { listObservation: ResourceQueryState };
+    assert.equal(first.fromList, false);
+    assert.equal(first.run?.summary, 'run.get');
+    // When direct run.get is usable, listObservation is a stable unused sentinel rather than the store's stale observation.
+    assert.equal(first.listObservation.status, 'loading');
+    const second = detail.render() as Rendered & { listObservation: ResourceQueryState };
+    assert.equal(second.listObservation, first.listObservation);
+  } finally {
+    await detail.dispose();
+  }
+});

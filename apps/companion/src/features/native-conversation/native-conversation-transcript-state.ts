@@ -3,10 +3,11 @@ import { type RefObject, useMemo } from 'react';
 import {
   type InteractiveCardTarget,
   type InteractiveMediaItem,
+  type NativeSessionInfo,
   type NativeTurnUsage,
   resolveSupersededCardEntryKeys,
 } from '@farmslot/protocol';
-import { nativeDeliveryLabel } from '@farmslot/protocol/client-cache';
+import { nativeDeliveryLabel, type NativeTimelineRow } from '@farmslot/protocol/client-cache';
 
 import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
 import {
@@ -31,6 +32,7 @@ export interface TranscriptRenderState {
   displayMode: NativeDisplayMode;
   workFoldLabels: ReadonlyMap<number, string>;
   streamingThinkingKeys: ReadonlySet<number>;
+  streamingAssistantKey: number | undefined;
   liveToolKeys: ReadonlySet<number>;
   thinkingOverrides: Readonly<Record<string, boolean>>;
   turnUsageByEntryKey: ReadonlyMap<number, NativeTurnUsage>;
@@ -75,7 +77,57 @@ export interface UseTranscriptDerivedStateParams {
   artifactAuthHeaders?: ArtifactHttpHeaders;
 }
 
-function buildTranscriptSignatures(derived: {
+/** Fast primitive-field signature for `NativeTurnUsage` without JSON serialization. */
+export function turnUsageSignature(usage: NativeTurnUsage): string {
+  const t = usage.tokens;
+  const c = usage.context;
+  const cost = usage.cost;
+  const localFlag = usage.local === true ? '1' : usage.local === false ? '0' : '';
+  const base =
+    `${usage.inputTokens ?? ''},${usage.outputTokens ?? ''},${usage.reasoningTokens ?? ''},` +
+    `${usage.cacheReadTokens ?? ''},${usage.cacheWriteTokens ?? ''},${usage.costUsd ?? ''},` +
+    `${usage.tokensPerSecond ?? ''},${usage.elapsedMs ?? ''},${localFlag};` +
+    (t
+      ? `${t.inputTokens},${t.outputTokens},${t.totalTokens},${t.cachedReadTokens ?? ''},${t.cachedWriteTokens ?? ''},${t.thoughtTokens ?? ''}`
+      : '') +
+    `;${c ? `${c.used}/${c.size}` : ''};${cost ? `${cost.amount}:${cost.currency}` : ''}`;
+  if (!usage.modelUsage) return base;
+  const models = Object.keys(usage.modelUsage)
+    .sort()
+    .map((model) => {
+      const m = usage.modelUsage![model]!;
+      return (
+        `${model}=${m.inputTokens},${m.outputTokens},${m.totalTokens},` +
+        `${m.cacheCreation ?? ''},${m.cacheRead ?? ''},${m.reasoningOutputTokens ?? ''},` +
+        `${m.modelCalls ?? ''},${m.costUsd ?? ''},${m.providerReportedCostUsd ?? ''}`
+      );
+    })
+    .join(',');
+  return `${base};${models}`;
+}
+
+/** Key of the actively streaming assistant entry in an open running turn, or undefined when settled. */
+export function resolveStreamingAssistantKey(
+  rows: readonly NativeTimelineRow[],
+  sessionState?: NativeSessionInfo['state'],
+): number | undefined {
+  if (sessionState !== 'running') return undefined;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === 'work') return undefined;
+    if (row.entry.kind === 'user') return undefined;
+    if (
+      row.entry.kind === 'status' &&
+      (row.entry.event.type === 'turn.completed' || row.entry.event.type === 'session.closed')
+    ) {
+      return undefined;
+    }
+    if (row.entry.kind === 'assistant') return row.key;
+  }
+  return undefined;
+}
+
+export function buildTranscriptSignatures(derived: {
   workFoldLabels: ReadonlyMap<number, string>;
   streamingThinkingKeys: ReadonlySet<number>;
   liveToolKeys: ReadonlySet<number>;
@@ -94,7 +146,7 @@ function buildTranscriptSignatures(derived: {
       derived.turnUsageByEntryKey.size === 0
         ? ''
         : [...derived.turnUsageByEntryKey]
-            .map(([key, usage]) => `${key}:${JSON.stringify(usage)}`)
+            .map(([key, usage]) => `${key}:${turnUsageSignature(usage)}`)
             .join('|'),
     supersededCardsSignature:
       derived.supersededCardKeys.size === 0 ? '' : [...derived.supersededCardKeys].join(','),
@@ -112,6 +164,7 @@ function buildTranscriptRenderState(params: {
     openFolds: ReadonlySet<number>;
     workFoldLabels: ReadonlyMap<number, string>;
     streamingThinkingKeys: ReadonlySet<number>;
+    streamingAssistantKey: number | undefined;
     liveToolKeys: ReadonlySet<number>;
     turnUsageByEntryKey: ReadonlyMap<number, NativeTurnUsage>;
     supersededCardKeys: ReadonlySet<number>;
@@ -128,6 +181,7 @@ function buildTranscriptRenderState(params: {
     displayMode: params.displayMode,
     workFoldLabels: derived.workFoldLabels,
     streamingThinkingKeys: derived.streamingThinkingKeys,
+    streamingAssistantKey: derived.streamingAssistantKey,
     liveToolKeys: derived.liveToolKeys,
     thinkingOverrides: params.thinkingOverrides,
     turnUsageByEntryKey: derived.turnUsageByEntryKey,
@@ -181,6 +235,7 @@ function useTranscriptListExtraData(params: {
       displayMode,
       workFoldLabelsSignature,
       streamingThinkingSignature,
+      streamingAssistantKey: renderState.streamingAssistantKey,
       liveToolsSignature,
       turnUsageSignature,
       supersededCardsSignature,
@@ -215,6 +270,7 @@ function useTranscriptListExtraData(params: {
       displayMode,
       workFoldLabelsSignature,
       streamingThinkingSignature,
+      renderState.streamingAssistantKey,
       liveToolsSignature,
       turnUsageSignature,
       supersededCardsSignature,
@@ -272,6 +328,7 @@ export function useTranscriptDerivedState(params: UseTranscriptDerivedStateParam
       }),
       workFoldLabels: resolveWorkFoldLabels(vm.rows),
       streamingThinkingKeys: resolveStreamingThinkingKeys(vm.rows),
+      streamingAssistantKey: resolveStreamingAssistantKey(vm.rows, vm.session?.state),
       liveToolKeys: resolveLiveToolKeys(vm.rows, vm.session?.state),
       turnUsageByEntryKey: resolveTurnUsageByEntryKey(vm.rows),
       supersededCardKeys: resolveSupersededCardEntryKeys(vm.entries),

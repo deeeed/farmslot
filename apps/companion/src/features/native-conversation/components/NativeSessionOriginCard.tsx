@@ -16,7 +16,9 @@ import { colors, fonts, radii, spacing } from '../../../lib/theme';
 
 export interface NativeSessionOriginCardProps {
   openingPrompt?: NativeSessionOpeningPrompt;
-  events: readonly NativeSessionEvent[];
+  /** Precomputed visibility for `openingPrompt`; falls back to scanning `events` when omitted. */
+  showOpeningPrompt?: boolean;
+  events?: readonly NativeSessionEvent[];
   historyBefore?: number;
   instructions?: NativeSessionInstructions;
   sessionScope: string;
@@ -142,6 +144,7 @@ function SessionInstructionsSection({
  */
 export const NativeSessionOriginCard = memo(function NativeSessionOriginCard({
   openingPrompt,
+  showOpeningPrompt,
   events,
   historyBefore,
   instructions,
@@ -160,8 +163,10 @@ export const NativeSessionOriginCard = memo(function NativeSessionOriginCard({
   const toggleInstructions = useCallback(() => setInstructionsOpen((open) => !open), []);
 
   const showPrompt =
-    shouldShowOpeningPromptBanner({ openingPrompt, events, historyBefore }) &&
-    Boolean(openingPrompt);
+    Boolean(openingPrompt) &&
+    (showOpeningPrompt !== undefined
+      ? showOpeningPrompt
+      : shouldShowOpeningPromptBanner({ openingPrompt, events: events ?? [], historyBefore }));
   const showInstructions = hasNativeSessionInstructions(instructions) && Boolean(instructions);
   if (!showPrompt && !showInstructions) return null;
 

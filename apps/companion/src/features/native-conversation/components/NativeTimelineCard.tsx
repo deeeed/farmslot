@@ -37,6 +37,7 @@ import { NativeDiffView } from '../../native-files/NativeDiffView';
 import { NativeMarkdown } from '../../native-files/NativeMarkdown';
 import { NativeTurnChangesList } from '../../native-files/NativeTurnChanges';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
+import { useThrottledStreamingText } from '../use-throttled-streaming-text';
 
 import { type CompanionCardSubmitOutcome, NativeInteractiveCard } from './NativeInteractiveCard';
 import { NativeCopyableCard, NativeCopyButton, NativeLinkedText } from './NativeMessageActions';
@@ -45,55 +46,33 @@ import { NativeThinkingCard } from './NativeThinkingCard';
 
 interface NativeTimelineCardProps {
   entry: NativeTimelineEntry;
-  /** Called before the card opens or closes, so the conversation keeps the reader's place. */
   onDisclosure: () => void;
-  /** A checklist starts showing its steps (`nativePlanOpen`). */
   planOpen?: boolean;
-  /** Whether a `thinking` entry is actively streaming. */
+  assistantStreaming?: boolean;
   thinkingStreaming?: boolean;
-  /** Resolved open state for a `thinking` entry. */
   thinkingOpen?: boolean;
-  /** Manual toggle callback for a `thinking` entry. */
   onToggleThinking?: (entryKey: number, nextOpen: boolean) => void;
-  /** Whether an unfinished tool entry belongs to a turn/session that is still live. */
   toolLive?: boolean;
-  /** Whether tool disclosures default open (enabled in verbose display mode). */
   defaultToolExpanded?: boolean;
-  /** Per-turn telemetry attached to the turn's assistant (or fallback status) entry. */
   turnUsage?: NativeTurnUsage;
-  /** On the proposal Implement is offered on (`nativeImplementableKey`); gets the plan text. */
   onImplement?: (plan: string) => void;
-  /** Implement is starting its session. */
   implementing?: boolean;
-  /** The session's files, for file links; one object per session, so memo still holds. */
   workspace?: NativeWorkspaceTarget;
-  /** Present when this account can read a turn's diffs. */
   turnDiffs?: NativeWorkspaceTarget;
-  /** Local image preview URIs for attachments uploaded during this session. */
   attachmentPreviewUris?: Readonly<Record<string, string>>;
-  /** True when a later user message or newer interactive card superseded cards in this entry. */
   supersededCard?: boolean;
-  /** Whether the session currently accepts interactive card replies. */
   canSubmitCard?: boolean;
-  /** Session-scoped key prefix so receipts stay isolated per conversation. */
   cardSessionScope?: string;
-  /** Recorded operator receipts keyed by `${cardSessionScope}:${entry.key}:${cardIndex}`. */
   cardReceipts?: Readonly<Record<string, InteractiveCardReceipt>>;
-  /** Submit a formatted interactive card reply back to the native session. */
   onSubmitCard?: (
     cardKey: string,
     replyText: string,
     summary: string,
   ) => Promise<CompanionCardSubmitOutcome> | CompanionCardSubmitOutcome;
-  /** Locally dismiss an interactive card without sending a message. */
   onDismissCard?: (cardKey: string) => void;
-  /** Navigate to a typed semantic Farmslot view target from an interactive card link. */
   onNavigateCard?: (target: InteractiveCardTarget) => void;
-  /** Open a tapped media artifact item directly in the Companion artifact viewer. */
   onOpenMediaItem?: (item: InteractiveMediaItem) => void;
-  /** Gateway URL for authenticated artifact media resolution inside interactive cards. */
   gatewayUrl?: string;
-  /** Gateway HTTP auth headers for authenticated artifact media inside interactive cards. */
   artifactAuthHeaders?: ArtifactHttpHeaders;
 }
 
@@ -105,6 +84,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   entry,
   onDisclosure,
   planOpen = true,
+  assistantStreaming = false,
   thinkingStreaming = false,
   thinkingOpen = false,
   onToggleThinking,
@@ -223,6 +203,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
             <NativeAssistantContent
               entryKey={entry.key}
               text={entry.text}
+              streaming={assistantStreaming}
               preview={preview}
               workspace={workspace}
               onDisclosure={onDisclosure}
@@ -253,15 +234,10 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
     );
   }
   return (
-    <View
-      // Its event sequence: a proof finds a given entry's row on screen.
-      testID={`companion-native-entry-${entry.key}`}
-      style={styles.card}
-    >
+    <View testID={`companion-native-entry-${entry.key}`} style={styles.card}>
       <Text style={styles.cardRole}>{roleLabel}</Text>
       {plan ? (
         <NativePlanBody
-          // A recycled list cell gets another entry: its copy state starts over.
           key={entry.key}
           choiceId={String(entry.key)}
           plan={plan}
@@ -270,7 +246,6 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
           open={expanded}
           onToggle={toggle}
           onDisclosure={onDisclosure}
-          // A proposal's entry text is its plan.
           onImplement={onImplement ? () => onImplement(entry.text) : undefined}
           implementing={implementing}
           workspace={workspace}
@@ -581,6 +556,7 @@ export function NativePendingMessageCard({
 function NativeAssistantContent({
   entryKey,
   text,
+  streaming,
   preview,
   workspace,
   onDisclosure,
@@ -597,6 +573,7 @@ function NativeAssistantContent({
 }: {
   entryKey: number;
   text: string;
+  streaming: boolean;
   preview?: NativeMessagePreview;
   workspace?: NativeWorkspaceTarget;
   onDisclosure: () => void;
@@ -615,12 +592,13 @@ function NativeAssistantContent({
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
 }) {
-  const segments = useMemo(() => parseInteractiveCards(text), [text]);
+  const renderedText = useThrottledStreamingText(text, streaming, entryKey);
+  const segments = useMemo(() => parseInteractiveCards(renderedText), [renderedText]);
   if (!segments.some((segment) => segment.type === 'card')) {
     return (
       <NativeMessageText
         choiceId={String(entryKey)}
-        text={text}
+        text={renderedText}
         preview={preview}
         markdown
         workspace={workspace}
