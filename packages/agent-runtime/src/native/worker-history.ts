@@ -1,8 +1,11 @@
-import type {
-  NativeCommandReceipt,
-  NativeSessionEvent,
-  NativeSessionInfo,
-  NativeSessionReadResult,
+import {
+  foldNativeSessionAnalyticsEvent,
+  hasNativeSessionAnalyticsAccumulatorData,
+  type NativeCommandReceipt,
+  type NativeSessionAnalyticsAccumulator,
+  type NativeSessionEvent,
+  type NativeSessionInfo,
+  type NativeSessionReadResult,
 } from '@farmslot/protocol';
 
 interface WorkerWindow {
@@ -12,6 +15,7 @@ interface WorkerWindow {
   info: NativeSessionInfo;
   commands?: NativeCommandReceipt[];
   submitted: Set<string>;
+  analytics?: NativeSessionAnalyticsAccumulator;
 }
 
 interface WorkerCommandReceipt extends NativeCommandReceipt {
@@ -105,11 +109,17 @@ export class NativeWorkerHistory {
     // Resume can settle the prior lease's queue in the same entry that claims its successor.
     if (releasedWindow)
       releasedWindow.commands = [...this.commands.values()].map((command) => ({ ...command }));
-    if (entry.event) {
-      this.sequence = entry.event.sequence;
-      if (entry.event.type === 'command.submitted' && entry.event.commandId && this.currentWindow)
-        this.windows.get(this.currentWindow)!.submitted.add(entry.event.commandId);
-    }
+    if (entry.event) this.observeEvent(entry.event);
+  }
+
+  private observeEvent(event: NativeSessionEvent): void {
+    this.sequence = event.sequence;
+    const active = this.currentWindow ? this.windows.get(this.currentWindow) : undefined;
+    if (!active) return;
+    if (event.type === 'command.submitted' && event.commandId)
+      active.submitted.add(event.commandId);
+    const nextAnalytics = foldNativeSessionAnalyticsEvent(active.analytics, event);
+    if (hasNativeSessionAnalyticsAccumulatorData(nextAnalytics)) active.analytics = nextAnalytics;
   }
 
   read(
@@ -157,6 +167,9 @@ export class NativeWorkerHistory {
         ? []
         : pending.filter((event) => event.sequence > window.startAfter),
       scope: { leaseId, startAfter: window.startAfter, endAt, released },
+      ...(hasNativeSessionAnalyticsAccumulatorData(window.analytics)
+        ? { analytics: structuredClone(window.analytics) }
+        : {}),
     };
   }
 }

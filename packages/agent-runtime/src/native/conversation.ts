@@ -200,6 +200,9 @@ export class NativeConversationJournal {
   get metadata(): NativeConversationPage | undefined {
     return this.page;
   }
+  get sessionAnalytics(): NativeSessionAnalyticsAccumulator | undefined {
+    return this.analytics;
+  }
   get released(): boolean {
     return this.page?.scope?.released === true;
   }

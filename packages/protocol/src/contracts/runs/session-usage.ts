@@ -5,6 +5,60 @@ import type { SubtaskSource } from '../task.js';
 import type { FlowType } from './flows.js';
 import type { WorkerTerminalDisposition, WorkerTerminalEvidence } from './status.js';
 
+export type LiveSessionUsageCostSource = 'reported' | 'estimated' | 'local-free' | 'unavailable';
+
+/**
+ * Standardized, runner-agnostic provisional usage snapshot for an active agent session.
+ * Every runner harness adapts its own live counters into this single shape.
+ * Provisional entries always carry `final: false` and are atomically superseded when
+ * the end-of-session `RunnerSessionUsage` receipt lands.
+ */
+export interface LiveSessionUsage {
+  /** Stable canonical key for this session within the run. */
+  sessionKey: string;
+  /** Runner identifier metadata (never branched on in gateway ingest or UI). */
+  runner: string;
+  /** Runner-native conversation/session ID when known. */
+  runnerSessionId?: string | null;
+  /** Native worker session ID when known (enables reconciliation before runnerSessionId binds). */
+  nativeSessionId?: string | null;
+  /** Pipeline role/phase of this session (e.g. 'primary', 'dev', 'review', 'review-fix', 'ci-fix'). */
+  role?: string;
+  /** Associated agent context ID when known. */
+  contextId?: string;
+  /** Active model reported by the runner, when known. */
+  model?: string | null;
+  /** Always `false` — distinguishes provisional live usage from finalized receipts. */
+  final: false;
+  /**
+   * Explicit availability flag. When `false`, the runner/mode cannot report live running totals;
+   * consumers must surface an explicit unavailable state instead of a misleading `$0`.
+   */
+  available: boolean;
+  /** Human-readable explanation when `available` is `false` or pricing is unavailable. */
+  unavailableReason?: string;
+  /** Cumulative input tokens observed so far (null when unavailable). */
+  inputTokens?: number | null;
+  /** Cumulative output tokens observed so far (null when unavailable). */
+  outputTokens?: number | null;
+  /** Cumulative cache-read tokens observed so far (null when unavailable). */
+  cacheReadTokens?: number | null;
+  /** Cumulative cache-write / cache-creation tokens observed so far (null when unavailable). */
+  cacheWriteTokens?: number | null;
+  /** Cumulative reasoning tokens observed so far (null when unavailable). */
+  reasoningTokens?: number | null;
+  /** Cumulative total tokens observed so far (null when unavailable). */
+  totalTokens?: number | null;
+  /** Usage-bearing turns observed so far. */
+  turns?: number | null;
+  /** Cumulative provisional USD cost, or `null` when unpriced or `available === false`. */
+  costUsd: number | null;
+  /** Provenance of `costUsd`. */
+  costSource?: LiveSessionUsageCostSource;
+  /** ISO timestamp when this provisional reading was observed. */
+  observedAt: string;
+}
+
 /** Per-model token and USD cost breakdown reported for a session or turn. */
 export interface SessionModelUsage {
   inputTokens: number;

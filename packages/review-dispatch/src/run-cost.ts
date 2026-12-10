@@ -1,4 +1,5 @@
 import {
+  type LiveSessionUsage,
   matchesFailedReviewUsageWindow,
   pendingSessionUsageLeaseIds,
   preferRunUsageReceipt,
@@ -12,9 +13,9 @@ import {
 
 import { resolveReviewMode } from './catalog.js';
 import { pipelineReviewReceipts, type ReviewHistoryRound } from './review-history.js';
+import { composeRunCostSummary, reconcileRunCostInputs } from './run-live-cost.js';
 
-const phases = ['Implementation', 'Review', 'Review fix', 'CI fix', 'Unattributed'] as const;
-type Phase = (typeof phases)[number];
+type Phase = 'Implementation' | 'Review' | 'Review fix' | 'CI fix' | 'Unattributed';
 type CostPhase = Phase | 'Mixed phases';
 
 interface Coverage {
@@ -525,56 +526,18 @@ export function runCostSummary(
   legacyEstimate?: number | null,
   priorSessions?: ReadonlySet<string>,
   estimatePhase: 'Implementation' | 'Review' = 'Implementation',
+  liveSessionUsage?: Readonly<Record<string, LiveSessionUsage>>,
 ) {
-  const cost = runCostBreakdown(rows, priorSessions);
-  const estimate =
-    legacyEstimate != null &&
-    !cost.pricedPhases.has(estimatePhase) &&
-    !cost.unallocatedPhases.has(estimatePhase) &&
-    !cost.authoritativeUnpricedPhases.has(estimatePhase)
-      ? (estimatePhase === 'Review' ? 'Review' : 'Worker') +
-        ' estimate ' +
-        formatUsageCost(legacyEstimate)
-      : null;
-  if (!cost.receiptCount && !estimate) return undefined;
-  const phaseOrder: readonly CostPhase[] = [
-    'Implementation',
-    'Review',
-    'Review fix',
-    'CI fix',
-    'Mixed phases',
-    'Unattributed',
-  ];
-  return {
-    subtotal: 'Known subtotal ' + formatUsageCost(cost.subtotal, 'unavailable'),
-    coverage: cost.receiptCount
-      ? [cost.priced + ' of ' + cost.receiptCount + ' priced', ...gaps(cost)].join(' · ')
-      : 'No session receipts',
-    estimate,
-    phases: cost.receiptCount
-      ? phaseOrder.flatMap((phase) => {
-          const value = cost.byPhase.get(phase);
-          if (!value && (phase === 'Mixed phases' || phase === 'Unattributed')) return [];
-          const included = phase !== 'Mixed phases' && cost.mixedPhases.has(phase);
-          return [
-            {
-              phase,
-              label: value
-                ? [formatUsageCost(value.subtotal, 'Cost unavailable'), ...gaps(value)].join(' · ')
-                : included
-                  ? 'Included in mixed'
-                  : 'No receipt',
-              detail:
-                phase === 'Mixed phases'
-                  ? phases.filter((part) => cost.mixedPhases.has(part)).join(' / ')
-                  : value && included
-                    ? 'also in mixed'
-                    : undefined,
-            },
-          ];
-        })
-      : [],
-  };
+  const reconciled = reconcileRunCostInputs(rows, liveSessionUsage);
+  const cost = runCostBreakdown(reconciled.receiptRows, priorSessions);
+  return composeRunCostSummary({
+    cost,
+    reconciled,
+    legacyEstimate,
+    estimatePhase,
+    formatFinalCost: formatUsageCost,
+    gapsFor: (entry) => gaps(entry as Coverage),
+  });
 }
 
 export function runCostSummaryForRun(run: Run) {
@@ -594,5 +557,6 @@ export function runCostSummaryForRun(run: Run) {
     scopedEstimate ? run.metrics.costEstimate : undefined,
     priorSessions,
     review ? 'Review' : 'Implementation',
+    run.liveSessionUsage,
   );
 }

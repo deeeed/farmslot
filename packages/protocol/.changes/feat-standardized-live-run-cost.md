@@ -1,0 +1,1 @@
+- Add runner-agnostic `LiveSessionUsage` contract on `Run.liveSessionUsage` with shared normalization, throttling (`>=60s` or `>=$0.05`), and final-receipt reconciliation helpers, plus optional `analytics` on `NativeSessionReadResult`.

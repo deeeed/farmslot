@@ -19,6 +19,7 @@ import { selectAgentContext } from '../../agents/contexts.js';
 import { resolveNativeContext } from '../../agents/native-context.js';
 import { readSlotField } from '../../core/index.js';
 import { getRun, updateRun } from '../../runs/store.js';
+import { recordNativeSnapshotLiveUsage } from '../../runtime/live-session-usage.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { ensureWorkerContinuationReady } from '../continuation-ready.js';
 
@@ -158,6 +159,7 @@ export async function readNativeWorkerSnapshot(
   }
   const observedRun = getRun(runId)!;
   const observedContext = selectAgentContext(observedRun, { role, contextId });
+  recordNativeSnapshotLiveUsage(runId, observedContext, snapshot);
   const { captureRunnerReasoningReceipt } = await import('../reasoning-receipt.js');
   await captureRunnerReasoningReceipt(observedRun, observedContext);
   return snapshot;

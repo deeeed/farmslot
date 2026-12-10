@@ -1,6 +1,8 @@
 import {
+  isTerminalRunStatus,
   pendingSessionUsageLeaseIds,
   primaryRoleForFlow,
+  removeFinalizedLiveSessionUsage,
   type Run,
   type RunnerSessionUsage,
   verifiedSessionUsageLeaseIds,
@@ -17,6 +19,7 @@ import {
   sessionUsageKey,
   upsertSessionUsage,
 } from './agent-session-rows.js';
+import { clearLiveSessionUsageThrottle } from './live-session-usage.js';
 import { extractNativeAgentSessionUsage, nativeRunUsageWindow } from './native-session-usage.js';
 import {
   contextChecklistMarks,
@@ -30,7 +33,14 @@ import { workspaceUsageMetrics } from './session-usage-result.js';
 export function recordRunSessionUsage(runId: string, receipt: RunnerSessionUsage): void {
   const run = getRun(runId);
   if (!run) return;
-  updateRun(runId, { sessionUsage: upsertSessionUsage(run.sessionUsage ?? [], receipt) });
+  const sessionUsage = upsertSessionUsage(run.sessionUsage ?? [], receipt);
+  const nextLive = removeFinalizedLiveSessionUsage(run.liveSessionUsage, receipt);
+  const previousCount = run.liveSessionUsage ? Object.keys(run.liveSessionUsage).length : 0;
+  const nextCount = nextLive ? Object.keys(nextLive).length : 0;
+  updateRun(runId, {
+    sessionUsage,
+    ...(previousCount !== nextCount ? { liveSessionUsage: nextLive } : {}),
+  });
 }
 
 /** Completion's worker discovery can recover sessions whose old context was replaced. */
@@ -206,6 +216,20 @@ export interface CaptureRunSessionUsageOptions {
   remeasureUnpriced?: boolean;
 }
 
+async function persistCapturedRunUsage(runId: string): Promise<void> {
+  const latest = getRun(runId);
+  if (!latest) return;
+  const terminal = isTerminalRunStatus(latest.status);
+  if (terminal) clearLiveSessionUsageThrottle(runId);
+  await persistRunNow(
+    updateRun(runId, {
+      metrics: workspaceUsageMetrics(latest),
+      ...(terminal && latest.liveSessionUsage !== undefined ? { liveSessionUsage: undefined } : {}),
+    }),
+    'agent session usage captured',
+  );
+}
+
 /** Awaited at lifecycle settlement/cleanup. Stored source identity outlives its context. */
 export function captureRunSessionUsage(
   runId: string,
@@ -270,12 +294,7 @@ export function captureRunSessionUsage(
           continue;
         recordRunSessionUsage(runId, measured);
       }
-      const latest = getRun(runId);
-      if (latest)
-        await persistRunNow(
-          updateRun(runId, { metrics: workspaceUsageMetrics(latest) }),
-          'agent session usage captured',
-        );
+      await persistCapturedRunUsage(runId);
     })
     .catch(() => {
       console.warn('[agent-usage] Session capture could not be persisted');

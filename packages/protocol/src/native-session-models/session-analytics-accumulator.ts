@@ -116,6 +116,7 @@ function parseTurnUsageValues(usage: NativeTurnUsage) {
     cacheWrite,
     reasoning,
     total,
+    explicitTotal,
     acpUsdCost,
     perTurnCostUsd,
     tps,
@@ -128,6 +129,7 @@ function applyParsedUsage(
   parsed: ReturnType<typeof parseTurnUsageValues>,
   usage: NativeTurnUsage,
   alreadyRecorded: boolean,
+  costAlreadyRecorded: boolean,
 ): void {
   if (parsed.tps !== undefined) next.lastTokensPerSecond = parsed.tps;
   if (usage.local === true) next.localFree = true;
@@ -145,10 +147,14 @@ function applyParsedUsage(
     next.cacheWriteTokens += parsed.cacheWrite;
     next.reasoningTokens += parsed.reasoning;
     next.totalTokens += parsed.total;
-    if (parsed.perTurnCostUsd !== undefined && next.reportedCostMode !== 'cumulative') {
-      next.reportedCostUsd = (next.reportedCostUsd ?? 0) + parsed.perTurnCostUsd;
-      next.reportedCostMode = 'summed';
-    }
+  }
+  if (
+    !costAlreadyRecorded &&
+    parsed.perTurnCostUsd !== undefined &&
+    next.reportedCostMode !== 'cumulative'
+  ) {
+    next.reportedCostUsd = (next.reportedCostUsd ?? 0) + parsed.perTurnCostUsd;
+    next.reportedCostMode = 'summed';
   }
 }
 
@@ -173,6 +179,10 @@ function foldUsageEvent(
     event.type === 'turn.completed' &&
     Boolean(turnKey) &&
     Boolean(base.usageTurnKeys?.includes(turnKey!));
+  const costAlreadyRecorded =
+    event.type === 'turn.completed' &&
+    Boolean(turnKey) &&
+    Boolean(base.costedTurnKeys?.includes(turnKey!));
 
   const next: NativeSessionAnalyticsAccumulator = {
     ...base,
@@ -181,12 +191,20 @@ function foldUsageEvent(
     lastSequence: event.sequence,
     ...(event.at ? { lastUsageAt: event.at } : {}),
   };
-  applyParsedUsage(next, parsed, usage, alreadyRecorded);
+  applyParsedUsage(next, parsed, usage, alreadyRecorded, costAlreadyRecorded);
 
-  if (event.type === 'turn.usage' && turnKey && parsed.hasAny) {
+  const hasTokens = parsed.total > 0 || parsed.explicitTotal !== undefined;
+  if (event.type === 'turn.usage' && turnKey && hasTokens) {
     const existing = base.usageTurnKeys ?? [];
     const updated = existing.includes(turnKey) ? existing : [...existing, turnKey];
     next.usageTurnKeys = updated.slice(-NATIVE_ANALYTICS_MAX_TURN_KEYS);
+  }
+  if (event.type === 'turn.usage' && turnKey && parsed.perTurnCostUsd !== undefined) {
+    const existingCosted = base.costedTurnKeys ?? [];
+    const updatedCosted = existingCosted.includes(turnKey)
+      ? existingCosted
+      : [...existingCosted, turnKey];
+    next.costedTurnKeys = updatedCosted.slice(-NATIVE_ANALYTICS_MAX_TURN_KEYS);
   }
   if (event.type !== 'turn.completed') return next;
   return settleRunningSubagents(applyTurnCompletedCounters(next, event), event, false);

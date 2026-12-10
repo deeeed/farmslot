@@ -12,6 +12,10 @@ export function RunCostCard({ run }: { run: Run }) {
   return (
     <View style={styles.section} testID="run-cost">
       <Text style={styles.title}>{cost.subtotal}</Text>
+      {cost.liveBadge && cost.liveBadge !== cost.subtotal ? (
+        <Text style={styles.meta}>{cost.liveBadge}</Text>
+      ) : null}
+      {cost.liveUnavailable ? <Text style={styles.meta}>{cost.liveUnavailable}</Text> : null}
       <Text style={styles.meta}>{cost.coverage}</Text>
       {cost.estimate ? <Text style={styles.meta}>{cost.estimate}</Text> : null}
       {cost.phases.map(({ phase, label, detail }) => (

@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   piFailureKind,
   piMessageTokenUsage,
+  piMessageUsageDelta,
   piTurnFailure,
   runnerPromptDigest,
   writePiHook,
@@ -181,4 +182,39 @@ test('Pi tool progress survives non-tool hooks without becoming a heartbeat', (t
   assert.equal(tool.lastToolProgressAt, tool.observedAt);
   assert.equal(writePiHook({ ...base, event: 'Notification' }).lastToolProgressAt, tool.observedAt);
   assert.equal(writePiHook({ ...base, event: 'UserPromptSubmit' }).lastToolProgressAt, null);
+});
+
+test('Pi hook writer accumulates standardized liveUsage across turns and preserves it on subsequent hooks', (t) => {
+  const obsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-live-usage-'));
+  t.after(() => fs.rmSync(obsDir, { recursive: true, force: true }));
+  const base = { obsDir, sessionId: 'live-worker', env: { TMUX_PANE: '%9' } };
+  writePiHook({ ...base, event: 'SessionStart' });
+  const delta1 = piMessageUsageDelta({
+    role: 'assistant',
+    model: 'gpt-5.4',
+    provider: 'openai',
+    usage: { input: 2000, output: 500, cacheRead: 1000, cost: { total: 0.12 } },
+  });
+  const first = writePiHook({
+    ...base,
+    event: 'TokenUsage',
+    usageTokens: 3500,
+    liveUsageDelta: delta1,
+  });
+  assert.equal(first.liveUsage.final, false);
+  assert.equal(first.liveUsage.available, true);
+  assert.equal(first.liveUsage.costUsd, 0.12);
+  assert.equal(first.liveUsage.totalTokens, 3500);
+
+  const delta2 = piMessageUsageDelta({
+    role: 'assistant',
+    model: 'gpt-5.4',
+    provider: 'openai',
+    usage: { input: 3000, output: 600, cost: { total: 0.18 } },
+  });
+  writePiHook({ ...base, event: 'TokenUsage', usageTokens: 3600, liveUsageDelta: delta2 });
+  const afterTool = writePiHook({ ...base, event: 'PostToolUse', toolName: 'bash' });
+  assert.equal(afterTool.liveUsage.costUsd, 0.3);
+  assert.equal(afterTool.liveUsage.totalTokens, 7100);
+  assert.equal(afterTool.liveUsage.turns, 2);
 });

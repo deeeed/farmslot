@@ -37,7 +37,7 @@ import type {
   ReviewValidationDepth,
 } from './review-policy.js';
 import type { ReviewBudgetExtension, ReviewRoundSettlement } from './review-status.js';
-import type { RunMetrics, RunnerSessionUsage } from './session-usage.js';
+import type { LiveSessionUsage, RunMetrics, RunnerSessionUsage } from './session-usage.js';
 import type { RunStatus, RunStep } from './status.js';
 import type {
   HumanGrade,
@@ -252,6 +252,8 @@ export interface Run {
   agentContexts?: AgentContext[];
   /** All known pipeline conversations, retained across context replacement and replay. */
   sessionUsage?: RunnerSessionUsage[];
+  /** Provisional live usage for currently active sessions, keyed by sessionKey; removed on final receipt. */
+  liveSessionUsage?: Record<string, LiveSessionUsage>;
   prNumber?: number;
   /**
    * Merge outcome for `prNumber`, recorded by ci-watch when it observes the PR

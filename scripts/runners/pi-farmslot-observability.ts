@@ -7,7 +7,7 @@ import type { Provider } from '@earendil-works/pi-ai';
 import { Type } from 'typebox';
 
 import {
-  piMessageTokenUsage,
+  piMessageUsageDelta,
   piTurnFailure,
   writePiHook,
   writePiReasoningReceipt,
@@ -512,12 +512,13 @@ export default async function (pi: {
       event: { message?: unknown },
       ctx: { cwd?: string; sessionManager?: { getSessionFile?: () => string | null } },
     ) => {
-      const usageTokens = piMessageTokenUsage(event.message);
-      if (usageTokens > 0)
+      const liveUsageDelta = piMessageUsageDelta(event.message);
+      if (liveUsageDelta)
         writePiHook({
           obsDir: obsDir(),
           event: 'TokenUsage',
-          usageTokens,
+          usageTokens: liveUsageDelta.totalTokens,
+          liveUsageDelta,
           ...sessionFrom(ctx),
           cwd: ctx.cwd,
         });

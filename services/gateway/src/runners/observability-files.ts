@@ -5,6 +5,13 @@ import { piFailureKind } from '../../../../scripts/runners/pi-farmslot-hook-writ
 import { type loadSlotVars, resolveProjectRuntimeDir } from '../core/config.js';
 import slotFiles from '../host-services/slot-files.js';
 
+import {
+  attachLiveUsage,
+  parseHookJsonl,
+  parseStatuslineJson,
+  statuslineActivityReading,
+  turnActiveDeliveryReading,
+} from './observability-parse.js';
 import type {
   HookRecord,
   ObservabilityReading,
@@ -12,6 +19,8 @@ import type {
   RunnerSessionDeliveryState,
   StatuslineRecord,
 } from './observability-types.js';
+
+export { parseHookJsonl, parseStatuslineJson };
 
 export const OBSERVABILITY_SIGNAL_FRESH_MS = 120_000;
 
@@ -37,36 +46,6 @@ export function hookEventName(record: HookRecord): string | null {
   return typeof name === 'string' && name.length > 0 ? name : null;
 }
 
-export function parseHookJsonl(raw: string | null | undefined): HookRecord[] {
-  if (!raw?.trim()) return [];
-  const records: HookRecord[] = [];
-  for (const line of raw.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        records.push(parsed as HookRecord);
-      }
-    } catch {
-      // tail -c can start mid-line; skip malformed fragments.
-    }
-  }
-  return records;
-}
-
-export function parseStatuslineJson(raw: string | null | undefined): StatuslineRecord | null {
-  if (!raw?.trim()) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw.trim());
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as StatuslineRecord)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 export function filterStatuslineByPane(
   statusline: StatuslineRecord | null,
   paneId?: string | null,
@@ -86,12 +65,7 @@ export function deriveRunnerActivity(
     isFreshObservedAt(statuslineObservedAt, now) &&
     typeof statusline.busy === 'boolean'
   ) {
-    return {
-      value: statusline.busy ? 'tool-running' : 'idle',
-      source: 'statusline',
-      confidence: 'high',
-      observedAt: statuslineObservedAt!,
-    };
+    return statuslineActivityReading(statusline, statuslineObservedAt!);
   }
 
   if (hooks.length === 0) return null;
@@ -215,29 +189,7 @@ export function deriveRunnerSessionDeliveryState(
       }
     : {};
   if (typeof record.turnActive === 'boolean') {
-    return {
-      value: record.turnActive ? 'active' : 'idle',
-      source: 'hook',
-      confidence: 'high',
-      observedAt,
-      ...failureFields,
-      ...(record.startupGraceMs === null ||
-      (typeof record.startupGraceMs === 'number' &&
-        Number.isSafeInteger(record.startupGraceMs) &&
-        record.startupGraceMs > 0)
-        ? { startupGraceMs: record.startupGraceMs }
-        : {}),
-      ...(record.lastToolProgressAt === null || typeof record.lastToolProgressAt === 'number'
-        ? { lastToolProgressAt: record.lastToolProgressAt }
-        : {}),
-      ...(typeof record.lastTokenProgressAt === 'number' &&
-      Number.isFinite(record.lastTokenProgressAt)
-        ? { lastTokenProgressAt: record.lastTokenProgressAt }
-        : {}),
-      ...(typeof record.turnStartedAt === 'number'
-        ? { turnToken: `${sessionId}:${record.turnStartedAt}` }
-        : {}),
-    };
+    return turnActiveDeliveryReading(record, sessionId, observedAt, failureFields);
   }
   const isIdle =
     event === 'Stop' ||
@@ -250,16 +202,19 @@ export function deriveRunnerSessionDeliveryState(
     event === 'PostToolUseFailure' ||
     (event === 'Notification' && record.notification_type !== 'idle_prompt');
   const value: RunnerSessionDeliveryState = isIdle ? 'idle' : isActive ? 'active' : 'unknown';
-  return {
-    value,
-    source: 'hook',
-    confidence: 'high',
-    observedAt,
-    ...failureFields,
-    ...(value !== 'unknown' && typeof record.turnStartedAt === 'number'
-      ? { turnToken: `${sessionId}:${record.turnStartedAt}` }
-      : {}),
-  };
+  return attachLiveUsage(
+    {
+      value,
+      source: 'hook',
+      confidence: 'high',
+      observedAt,
+      ...failureFields,
+      ...(value !== 'unknown' && typeof record.turnStartedAt === 'number'
+        ? { turnToken: `${sessionId}:${record.turnStartedAt}` }
+        : {}),
+    },
+    record.liveUsage,
+  );
 }
 
 export function runnerActivityIsBusy(activity: RunnerActivity): boolean {

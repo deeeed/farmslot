@@ -12,6 +12,7 @@ type AccountingInputs = Pick<
   Run,
   | 'id'
   | 'sessionUsage'
+  | 'liveSessionUsage'
   | 'engineState'
   | 'decisions'
   | 'agentContexts'
@@ -231,6 +232,7 @@ export function readCostAccountingRevision(
   if (!prepared) return undefined;
   if (
     owner.sessionUsage !== view.sessionUsage ||
+    owner.liveSessionUsage !== view.liveSessionUsage ||
     owner.agentContexts !== view.agentContexts ||
     owner.steps !== view.steps ||
     owner.engineState?.publishGate?.reviews !== view.engineState?.publishGate?.reviews ||
@@ -282,6 +284,7 @@ export function costAccountingRevision(owner: AccountingInputs, view = owner): s
   const keys = [usageKey(view.sessionUsage), reviewsKey(reviews), pipelineKeys(view)];
   const inputs = [
     actorAccountingKey(view.agentContexts),
+    view.liveSessionUsage,
     view.repeatReviewContext?.session,
     view.repeatReviewContext?.priorRunId,
     view.reviewResult?.session,

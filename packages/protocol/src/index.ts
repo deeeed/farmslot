@@ -54,6 +54,7 @@ export * from './runs/list-row.js';
 export * from './runs/list-summary.js';
 export * from './runs/list-trim.js';
 export * from './runs/list-version.js';
+export * from './runs/live-session-usage.js';
 export * from './runs/publish-approval.js';
 export * from './runs/recovery-hints.js';
 export * from './runs/retained-worker-usage.js';

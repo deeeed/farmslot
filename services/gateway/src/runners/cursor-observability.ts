@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import { isRecord } from '@farmslot/protocol';
+import { createUnavailableLiveSessionUsage, isRecord } from '@farmslot/protocol';
 
 import { execOnSlot } from '../core/exec.js';
 import { resolveExactTmuxWindowPane } from '../core/tmux.js';
@@ -148,6 +148,12 @@ export async function readCursorTurnState(
     turnToken: value.turnToken,
     source: 'signal',
     confidence: 'high',
+    liveUsage: createUnavailableLiveSessionUsage({
+      runner: 'cursor',
+      sessionKey: JSON.stringify(['cursor', 'pid', process.pid]),
+      reason: 'Runner does not report live usage for this session',
+      observedAt: new Date(value.observedAt).toISOString(),
+    }),
   };
 }
 

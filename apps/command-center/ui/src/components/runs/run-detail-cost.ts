@@ -1,6 +1,6 @@
 import { html, nothing } from 'lit';
 
-import type { Run, RunnerSessionUsage } from '@farmslot/protocol';
+import type { LiveSessionUsage, Run, RunnerSessionUsage } from '@farmslot/protocol';
 import { runCostSummary, runCostSummaryForRun } from '@farmslot/review-dispatch';
 
 export {
@@ -15,15 +15,29 @@ export function renderRunCost(
   legacyEstimate?: number | null,
   priorSessions?: ReadonlySet<string>,
   estimatePhase: 'Implementation' | 'Review' = 'Implementation',
+  liveSessionUsage?: Readonly<Record<string, LiveSessionUsage>>,
 ) {
   const cost =
     'metrics' in input
       ? runCostSummaryForRun(input)
-      : runCostSummary(input, legacyEstimate, priorSessions, estimatePhase);
+      : runCostSummary(input, legacyEstimate, priorSessions, estimatePhase, liveSessionUsage);
   if (!cost) return nothing;
   return html`<section class="meta-item run-cost" aria-label="Run cost" data-testid="run-cost">
     <div class="run-cost-heading">
       <strong>${cost.subtotal}</strong>
+      ${cost.liveBadge && cost.liveBadge !== cost.subtotal
+        ? html`<span class="run-cost-live" data-testid="run-cost-live" style="font-weight:600"
+            >${cost.liveBadge}</span
+          >`
+        : nothing}
+      ${cost.liveUnavailable
+        ? html`<span
+            class="meta-label run-cost-unavailable"
+            data-testid="run-cost-unavailable"
+            title=${cost.liveUnavailable}
+            >${cost.liveUnavailable}</span
+          >`
+        : nothing}
       <span class="meta-label">${cost.coverage}</span>
       ${cost.estimate ? html`<span class="meta-label">${cost.estimate}</span>` : nothing}
     </div>

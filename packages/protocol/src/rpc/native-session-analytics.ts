@@ -248,6 +248,8 @@ export interface NativeSessionAnalyticsAccumulator {
   lastTokensPerSecond?: number;
   /** Bounded recent turn keys that already recorded `turn.usage`, preventing `turn.completed` double-count. */
   usageTurnKeys?: string[];
+  /** Bounded recent turn keys that already recorded per-turn `costUsd` via `turn.usage`. */
+  costedTurnKeys?: string[];
   /** Bounded recent turn keys that already incremented `totalAssistantMessages` via `text.delta`. */
   assistantTurnKeys?: string[];
   /** True when the current unkeyed turn has already produced `text.delta`. */

@@ -29,6 +29,7 @@ export const RUNNER_OBSERVABILITY_COPY_PATHS = [
 ];
 export const RUNNER_OBSERVABILITY_SUPPORT_PATHS = [
   'scripts/install-runner-observability.mjs',
+  'scripts/runners/claude-statusline-script.mjs',
   'scripts/lib/runner-runtime.cjs',
   'scripts/lib/provider-accounts.mjs',
   'scripts/lib/runner-observability-bundle.mjs',
