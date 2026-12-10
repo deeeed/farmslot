@@ -3,6 +3,7 @@ import { memo, useCallback } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import type {
+  LiveSessionUsage,
   NativeSessionAnalytics,
   NativeSessionInfo,
   NativeSessionLivenessSummary,
@@ -16,6 +17,7 @@ import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 import { NativeActiveSubagentsBadge } from './NativeActiveSubagentsStrip';
 import { NativeContextFillPill } from './NativeContextMeterSheet';
+import { NativeSessionCostPill } from './NativeSessionCostPill';
 import { NativeSessionLivenessPill } from './NativeSessionLivenessPill';
 import { NativeSessionState } from './NativeSessionState';
 
@@ -49,6 +51,8 @@ export interface NativeConversationHeaderProps {
 interface SelectedHeaderControlsProps {
   connected: boolean;
   sessionState: NativeSessionInfo['state'];
+  sessionLiveUsage?: LiveSessionUsage;
+  sessionModel?: string;
   livenessSummary: NativeSessionLivenessSummary | null;
   displayMode: NativeDisplayMode;
   artifactCount: number;
@@ -62,6 +66,8 @@ interface SelectedHeaderControlsProps {
 function SelectedHeaderControls({
   connected,
   sessionState,
+  sessionLiveUsage,
+  sessionModel,
   livenessSummary,
   displayMode,
   artifactCount,
@@ -112,9 +118,16 @@ function SelectedHeaderControls({
         sessionState={sessionState}
         onPress={onOpenContextMeter}
       />
+      <NativeSessionCostPill
+        analytics={sessionAnalytics}
+        liveUsage={sessionLiveUsage}
+        model={sessionModel}
+        onPress={onOpenContextMeter}
+      />
       <NativeContextFillPill
         metrics={contextFill}
         analytics={sessionAnalytics}
+        hideCost
         onPress={onOpenContextMeter}
       />
     </View>
@@ -225,6 +238,8 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
         <SelectedHeaderControls
           connected={connected}
           sessionState={session.state}
+          sessionLiveUsage={session.liveUsage}
+          sessionModel={session.observedModel ?? session.model}
           livenessSummary={props.livenessSummary ?? null}
           displayMode={props.displayMode}
           artifactCount={props.artifactCount}

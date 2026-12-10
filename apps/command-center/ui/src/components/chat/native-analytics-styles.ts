@@ -25,6 +25,29 @@ export const nativeSessionAnalyticsStyles = css`
     color: ${unsafeCSS(colors.textPrimary)};
     font-variant-numeric: tabular-nums;
   }
+  .session-cost-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: ${unsafeCSS(colors.bgCard)};
+    color: ${unsafeCSS(colors.textPrimary)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  button.session-cost-pill {
+    cursor: pointer;
+  }
+  button.session-cost-pill:hover {
+    border-color: ${unsafeCSS(colors.accent)};
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  .session-cost-pill[data-cost-source='estimated'] {
+    color: ${unsafeCSS(colors.textSecondary)};
+  }
   .analytics-cache-pill {
     display: inline-flex;
     align-items: center;

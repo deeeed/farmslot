@@ -4,6 +4,23 @@
  */
 import type { SessionModelUsage } from '../contracts/runs/session-usage.js';
 
+/** Earliest user/task prompt that started a native session, pinned across projection eviction. */
+export interface NativeSessionOpeningPrompt {
+  commandId: string;
+  sequence: number;
+  text: string;
+  at?: string;
+  truncated?: boolean;
+}
+
+/** Bounded optional instruction metadata (explicit system prompt and/or detected workspace files). */
+export interface NativeSessionInstructions {
+  systemPrompt?: string;
+  /** Relative instruction filenames detected at the session cwd root (e.g. `AGENTS.md`, `CLAUDE.md`). */
+  sources?: string[];
+  truncated?: boolean;
+}
+
 /**
  * Token counts a runner reported for one turn, with ACP `Usage` field names. Antigravity counts
  * cached reads outside `inputTokens` and thought tokens inside `outputTokens`; each runner's

@@ -1,4 +1,5 @@
 import type { HarnessProfile } from '../contracts/harness-profile.js';
+import type { LiveSessionUsage } from '../contracts/runs/session-usage.js';
 import type {
   NativeResultSchema,
   NativeStructuredResult,
@@ -13,6 +14,8 @@ import type { NativeCommandReceipt, NativeCommandState } from './native-command-
 import type { NativeSessionExecutionNode } from './native-node-dir.js';
 import type {
   NativeSessionAnalyticsAccumulator,
+  NativeSessionInstructions,
+  NativeSessionOpeningPrompt,
   NativeSessionSubagentEvent,
   NativeTurnUsage,
 } from './native-session-analytics.js';
@@ -36,6 +39,8 @@ export type {
   NativeSessionAnalyticsAccumulator,
   NativeSessionEvictedSubagentSnapshot,
   NativeSessionEvictedSubagentTotals,
+  NativeSessionInstructions,
+  NativeSessionOpeningPrompt,
   NativeSessionSubagentEvent,
   NativeSessionSubagentMetric,
   NativeSessionSubagentUsage,
@@ -292,23 +297,6 @@ export interface NativeProcessExitEvidence {
   stderrTail: string[];
 }
 
-/** Earliest user/task prompt that started a native session, pinned across projection eviction. */
-export interface NativeSessionOpeningPrompt {
-  commandId: string;
-  sequence: number;
-  text: string;
-  at?: string;
-  truncated?: boolean;
-}
-
-/** Bounded optional instruction metadata (explicit system prompt and/or detected workspace files). */
-export interface NativeSessionInstructions {
-  systemPrompt?: string;
-  /** Relative instruction filenames detected at the session cwd root (e.g. `AGENTS.md`, `CLAUDE.md`). */
-  sources?: string[];
-  truncated?: boolean;
-}
-
 export interface NativeSessionInfo extends Partial<NativeProcessExitEvidence> {
   /** Host-journal-confirmed reviewer identity. Absent on legacy hosts or uncertain writes. */
   workerLaunchDigest?: string;
@@ -372,6 +360,8 @@ export interface NativeSessionInfo extends Partial<NativeProcessExitEvidence> {
   instructions?: NativeSessionInstructions;
   /** Set when the session's running host is on an older runtime and will refresh on idle. */
   hostUpdatePending?: boolean;
+  /** Provisional cumulative live session usage and cost summary, when observed by the host. */
+  liveUsage?: LiveSessionUsage;
   state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
 }
 export const NativeSessionEventTypes = {

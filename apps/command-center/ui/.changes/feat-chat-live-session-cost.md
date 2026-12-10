@@ -1,0 +1,1 @@
+- Display inline live session cost (`$0.42` exact or `~$0.42` estimated) in the Command Center native chat header using the shared `LiveSessionUsage` + pricing contract while omitting local-free and unavailable sessions.

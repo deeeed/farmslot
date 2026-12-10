@@ -2,6 +2,7 @@ import type {
   NativeChatAttachmentInput,
   NativeCommandReceipt,
   NativeSessionAdvertisedCommand,
+  NativeSessionAnalyticsAccumulator,
   NativeSessionEvent,
   NativeSessionInfo,
   NativeSessionResponse,
@@ -65,6 +66,7 @@ export interface SessionRecord {
   conversations: Map<string, NativeConversationJournal>;
   info: NativeSessionInfo;
   events: NativeSessionEvent[];
+  analytics?: NativeSessionAnalyticsAccumulator;
   adapter?: NativeAdapterSession;
   startup?: Promise<NativeAdapterSession>;
   startupAbort?: AbortController;

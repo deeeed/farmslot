@@ -174,4 +174,24 @@ export const analyticsStyles = StyleSheet.create({
     fontSize: fonts.sizeXs,
     fontWeight: '600',
   },
+  sessionCostPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    backgroundColor: colors.bgCard,
+    minHeight: 24,
+  },
+  sessionCostPillText: {
+    ...tabularNums,
+    color: colors.textPrimary,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+  },
+  sessionCostPillTextEstimated: {
+    color: colors.textSecondary,
+  },
 });

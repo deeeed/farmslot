@@ -19,6 +19,7 @@ import { nativeStyles as styles } from '../styles/native-conversation.styles';
 interface NativeContextFillPillProps {
   metrics?: NativeContextFillMetrics | null;
   analytics?: NativeSessionAnalytics | null;
+  hideCost?: boolean;
   onPress: () => void;
 }
 
@@ -26,9 +27,10 @@ interface NativeContextFillPillProps {
 export const NativeContextFillPill = memo(function NativeContextFillPill({
   metrics,
   analytics,
+  hideCost,
   onPress,
 }: NativeContextFillPillProps) {
-  const label = formatSessionAnalyticsPillLabel(metrics, analytics);
+  const label = formatSessionAnalyticsPillLabel(metrics, analytics, { includeCost: !hideCost });
   if (!label) return null;
   const tone = metrics?.tone ?? 'ok';
   const summary = [

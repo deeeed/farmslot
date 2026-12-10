@@ -1,0 +1,1 @@
+- Surface cumulative inline session cost (`$0.42` reported or `~$0.42` estimated) in `farmslot chat list`, `farmslot chat read` summary headers, and additive optional JSON fields while omitting local-free and unavailable sessions.

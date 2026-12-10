@@ -76,9 +76,11 @@ export function formatSubagentActivitySummary(
 export function formatSessionAnalyticsPillLabel(
   contextFill: NativeContextFillMetrics | null | undefined,
   analytics: NativeSessionAnalytics | null | undefined,
+  options?: { includeCost?: boolean },
 ): string | undefined {
+  const includeCost = options?.includeCost !== false;
   if (contextFill) {
-    if (analytics?.compactCostLabel) {
+    if (includeCost && analytics?.compactCostLabel) {
       return `${contextFill.compactLabel} · ${analytics.compactCostLabel}`;
     }
     if (analytics?.compactTokensLabel) {
@@ -89,7 +91,7 @@ export function formatSessionAnalyticsPillLabel(
   if (!analytics?.hasData) return undefined;
   const parts: string[] = [];
   if (analytics.totalTokens > 0) parts.push(formatContextTokens(analytics.totalTokens));
-  if (analytics.compactCostLabel) parts.push(analytics.compactCostLabel);
+  if (includeCost && analytics.compactCostLabel) parts.push(analytics.compactCostLabel);
   if (parts.length > 0) return parts.join(' · ');
   return analytics.compactCompactionLabel ?? analytics.compactSubagentLabel;
 }

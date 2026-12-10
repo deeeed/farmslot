@@ -107,7 +107,8 @@ function tokenTotalsEqual(a: NativeSessionAnalytics, b: NativeSessionAnalytics):
     a.cacheWriteTokens === b.cacheWriteTokens &&
     a.reasoningTokens === b.reasoningTokens &&
     a.totalTokens === b.totalTokens &&
-    a.costUsd === b.costUsd
+    a.costUsd === b.costUsd &&
+    a.costSource === b.costSource
   );
 }
 
