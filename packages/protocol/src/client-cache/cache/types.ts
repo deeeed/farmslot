@@ -39,13 +39,18 @@ export interface PendingRead {
   shared?: boolean;
 }
 
+export interface AcceptedJsonFingerprint {
+  data: unknown;
+  fp: string;
+}
+
 export interface QueryEntry {
   query: ResourceQuery;
   /** Canonical ids of `query.dependencies`, which every change notification is matched against. */
   dependencyIds: ReadonlySet<string>;
   state: ResourceQueryState;
-  /** Reuse the serialization already produced for persistence, bounded by this query's budget. */
-  acceptedJson?: { data: unknown; json: string };
+  /** Compact fingerprint of the last accepted serialization, avoiding heap-retaining the raw JSON string. */
+  acceptedJson?: AcceptedJsonFingerprint;
   metricSource?: 'memory' | 'stored' | 'network';
   listeners: Set<(state: ResourceQueryState) => void>;
   hydration: Promise<void>;

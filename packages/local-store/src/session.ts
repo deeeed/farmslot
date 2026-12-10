@@ -22,6 +22,7 @@ export interface ResourceIdentityStorage {
 
 export interface StoredResourceCacheOptions {
   contentBudgetBytes?: number;
+  maxInactiveEntries?: number;
   runListRowView?: RunListViewMode;
   client: ResourceClientConnection;
   snapshot(): ResourceConnectionInputs;
@@ -43,6 +44,7 @@ const revocations = new Set<ResourceConnectionReason>([
 function cacheSizeOptions(options: StoredResourceCacheOptions) {
   return {
     contentBudgetBytes: options.contentBudgetBytes,
+    maxInactiveEntries: options.maxInactiveEntries,
     runListRowView: options.runListRowView,
   };
 }

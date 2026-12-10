@@ -955,3 +955,90 @@ test('reads execute zero SQL writes and write last_used updates throttle to once
     sqlite.close();
   }
 });
+
+test('SQLite store computes indexed queryCohortStats, getQueryInfo, and multi-alias listContent', async () => {
+  const { sqlite, adapter } = database();
+  const store = await createSqliteResourceStore({ database: adapter, scope: scope('stats') });
+  try {
+    await store.putQuery({
+      id: 'run.get:{"runId":"1"}',
+      data: { id: '1' },
+      observedAt: 1,
+      bytes: 100,
+    });
+    await store.putQuery({
+      id: 'run.get:{"runId":"2"}',
+      data: { id: '2' },
+      observedAt: 2,
+      bytes: 250,
+    });
+    await store.putQuery({
+      id: 'pr.list:{"project":"a"}',
+      data: {},
+      observedAt: 3,
+      bytes: 400,
+    });
+    await store.putQuery({
+      id: 'pr.list:{"project":"a","versions":true}',
+      data: {},
+      observedAt: 4,
+      bytes: 900,
+    });
+    await store.putQuery({
+      id: 'fs.read:{"path":"a"}',
+      data: {},
+      observedAt: 5,
+      bytes: 50,
+      origin: 'prefetch',
+      cohort: 'gate',
+    });
+
+    assert.deepEqual(await store.queryCohortStats!({ prefixes: ['run.get:'] }), {
+      count: 2,
+      bytes: 350,
+    });
+    assert.deepEqual(
+      await store.queryCohortStats!({
+        prefixes: ['run.get:'],
+        excludeIds: ['run.get:{"runId":"1"}'],
+      }),
+      { count: 1, bytes: 250 },
+    );
+    assert.deepEqual(
+      await store.queryCohortStats!({
+        prefixes: ['pr.list:'],
+        excludePrefixSuffix: { prefix: 'pr.list:', suffix: '"versions":true}' },
+      }),
+      { count: 1, bytes: 400 },
+    );
+    assert.deepEqual(await store.getQueryInfo!('fs.read:{"path":"a"}'), {
+      id: 'fs.read:{"path":"a"}',
+      observedAt: 5,
+      accessedAt: 5,
+      bytes: 50,
+      origin: 'prefetch',
+      cohort: 'gate',
+    });
+    assert.equal(await store.getQueryInfo!('missing'), undefined);
+
+    const data = new Uint8Array([1, 2, 3]);
+    await store.putContent({
+      kind: 'blob',
+      id: 'multi',
+      data,
+      bytes: 3,
+      origin: 'opened',
+      cohort: 'run',
+      accessedAt: 10,
+    });
+    await store.putContentAlias('alias-a', { kind: 'blob', id: 'multi' });
+    await store.putContentAlias('alias-b', { kind: 'blob', id: 'multi' });
+    await store.putContentAlias('alias-c', { kind: 'blob', id: 'multi' });
+    const content = await store.listContent();
+    assert.equal(content.length, 1);
+    assert.deepEqual(content[0]?.aliases?.sort(), ['alias-a', 'alias-b', 'alias-c']);
+  } finally {
+    await store.close();
+    sqlite.close();
+  }
+});

@@ -683,7 +683,8 @@ test('a frozen review workspace reads its fixed range run-scoped and needs no he
   assert.equal(world.stores[0].alias, `frozen-diff:f1:${'b'.repeat(40)}:${HEAD}`);
 });
 
-test('a package change refetches a gate only for a new package, without held content', async () => {
+test('a package change refetches a gate only for a new package, without held content', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
   const { world, prefetcher, change, calls } = harness();
   world.objects.set(
     BASE,
@@ -706,7 +707,14 @@ test('a package change refetches a gate only for a new package, without held con
   assert.equal(world.calls.length, before + 1);
   reread.resolve();
   await flush();
-  // One check in flight, then one trailing check; neither finds a new package.
+  // Trailing check waits for the 15 s gate check cooldown.
+  assert.equal(world.calls.length, before + 1);
+  t.mock.timers.tick(14_999);
+  await flush();
+  assert.equal(world.calls.length, before + 1);
+  t.mock.timers.tick(1);
+  await flush();
+  // One check in flight, then one trailing check after cooldown; neither finds a new package.
   assert.deepEqual(world.calls.slice(before), [
     { method: 'run.get', params: { runId: 'g1' } },
     { method: 'run.get', params: { runId: 'g1' } },
@@ -719,6 +727,7 @@ test('a package change refetches a gate only for a new package, without held con
     'p2',
     gateDiff(fixed, ['@@ -1,3 +1,3 @@', ' one', '-two', '+TWO', ' three']),
   );
+  t.mock.timers.tick(15_000);
   change({ family: 'package', runId: 'g1' });
   await flush();
   assert.deepEqual(world.calls.slice(before + 2), [
@@ -1416,6 +1425,59 @@ test('new review rounds at an unchanged gate package are prefetched without an o
       ['round-1', 'round-2'],
       'unrelated updates reuse the same round plan',
     );
+  } finally {
+    prefetcher.dispose();
+  }
+});
+
+test('reviewHistory avoids redundant run.get on unchanged revision/listVersion and paces repeated checks', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const world = createWorld();
+  world.viewed.add('slot-s');
+  worktreeRun(world, 's1', 'slot-s', '');
+  world.heads.set('slot-s', HEAD);
+  let identity = 'round-1';
+  const { prefetcher, change, calls } = harness(world, BATCHED, undefined, undefined, {
+    identity: () => identity,
+    async prefetch() {},
+  });
+  try {
+    prefetcher.setTargets([{ runId: 's1', gate: false, updatedAt: 100, listVersion: 'v1' }]);
+    await flush();
+    assert.equal(calls(Methods.RUN_GET).length, 1);
+
+    // Same listVersion/updatedAt does not re-fetch run.get.
+    prefetcher.setTargets([{ runId: 's1', gate: false, updatedAt: 100, listVersion: 'v1' }]);
+    await flush();
+    assert.equal(calls(Methods.RUN_GET).length, 1);
+
+    // Pure workspace event checks git.log without re-fetching run.get.
+    change({ family: 'workspace', slotId: 'slot-s', runId: 's1' });
+    await flush();
+    assert.equal(calls(Methods.GIT_LOG).length, 1);
+    assert.equal(calls(Methods.RUN_GET).length, 1);
+
+    // New listVersion triggers a paced run.get check after the 15s cooldown (since lastAt was just set).
+    identity = 'round-2';
+    prefetcher.setTargets([{ runId: 's1', gate: false, updatedAt: 200, listVersion: 'v2' }]);
+    await flush();
+    assert.equal(calls(Methods.RUN_GET).length, 1);
+    t.mock.timers.tick(14_999);
+    await flush();
+    assert.equal(calls(Methods.RUN_GET).length, 1);
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(calls(Methods.RUN_GET).length, 2);
+
+    // Duplicate resource change with same revision does not trigger another run.get.
+    change({ family: 'run', runId: 's1' });
+    t.mock.timers.tick(15_000);
+    await flush();
+    assert.equal(calls(Methods.RUN_GET).length, 3);
+    change({ family: 'run', runId: 's1' });
+    t.mock.timers.tick(15_000);
+    await flush();
+    assert.equal(calls(Methods.RUN_GET).length, 3, 'duplicate revision does not re-fetch run.get');
   } finally {
     prefetcher.dispose();
   }

@@ -819,3 +819,45 @@ test('an alias read waits for startup store hydration without rejecting its inca
     await f.cache.dispose();
   }
 });
+
+test('storeContent skips listContent and listQueries when under budget or already held, and evicts over budget', async (t) => {
+  const tick = clock(t);
+  const memory = createMemoryResourceStore();
+  let listContentCalls = 0;
+  let listQueriesCalls = 0;
+  const store: ResourceStore = {
+    ...memory,
+    get deleted() {
+      return memory.deleted;
+    },
+    listContent: async () => {
+      listContentCalls++;
+      return memory.listContent();
+    },
+    listQueries: async () => {
+      listQueriesCalls++;
+      return memory.listQueries();
+    },
+  };
+  const { cache, put, held } = fixture(100, store);
+  try {
+    tick();
+    assert.ok(await put('a', 30, 'opened', 'gate'));
+    tick();
+    assert.ok(await put('b', 30, 'opened', 'gate'));
+    // Re-storing existing identity uses hasContent + retainContent with zero table scans.
+    tick();
+    assert.ok(await put('a', 30, 'opened', 'gate'));
+    assert.equal(listContentCalls, 0);
+    assert.equal(listQueriesCalls, 0);
+
+    // Exceeding the 100-byte budget falls back to full scan and evicts LRU ('b').
+    tick();
+    assert.ok(await put('c', 50, 'opened', 'run'));
+    assert.equal(listContentCalls, 1);
+    assert.equal(listQueriesCalls, 1);
+    assert.deepEqual(await held(), ['a:opened:gate', 'c:opened:run']);
+  } finally {
+    await cache.dispose();
+  }
+});

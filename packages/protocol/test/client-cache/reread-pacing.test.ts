@@ -398,3 +398,89 @@ test('retryAfterPending reads after a read in flight instead of joining it', asy
     stop();
   }
 });
+
+test('copilot.status paces runs, workers, and slots changes while keeping copilot changes immediate', async (t) => {
+  const query = resourceQuery('copilot.status', {});
+  const gateway = pacedGateway(t, query);
+  const stop = gateway.cache.observe(query, () => {});
+  const only = (family: string) => query.dependencies.filter((key) => key.family === family);
+  try {
+    await gateway.flush();
+    gateway.pending.shift()!.answer();
+    await gateway.flush();
+
+    t.mock.timers.tick(1000);
+    gateway.change(only('runs'));
+    await gateway.flush();
+    assert.equal(gateway.reads(), 1);
+    t.mock.timers.tick(28_999);
+    await gateway.flush();
+    assert.equal(gateway.reads(), 1);
+    t.mock.timers.tick(1);
+    await gateway.flush();
+    assert.equal(gateway.reads(), 2, 'runs change reads after 30s');
+    gateway.pending.shift()!.answer();
+    await gateway.flush();
+
+    t.mock.timers.tick(1000);
+    gateway.change(only('workers'));
+    await gateway.flush();
+    t.mock.timers.tick(13_999);
+    await gateway.flush();
+    assert.equal(gateway.reads(), 2);
+    t.mock.timers.tick(1);
+    await gateway.flush();
+    assert.equal(gateway.reads(), 3, 'workers change reads after 15s');
+    gateway.pending.shift()!.answer();
+    await gateway.flush();
+  } finally {
+    stop();
+  }
+});
+
+test('task.progress paces run and progress changes while keeping artifacts immediate', async (t) => {
+  const query = resourceQuery('task.progress', { slotId: 'slot-1', runId: 'run-1' });
+  const gateway = pacedGateway(t, query);
+  const stop = gateway.cache.observe(query, () => {});
+  const only = (family: string) => query.dependencies.filter((key) => key.family === family);
+  try {
+    await gateway.flush();
+    gateway.pending.shift()!.answer();
+    await gateway.flush();
+
+    t.mock.timers.tick(1000);
+    gateway.change(only('run'));
+    await gateway.flush();
+    assert.equal(gateway.reads(), 1);
+    t.mock.timers.tick(8_999);
+    await gateway.flush();
+    assert.equal(gateway.reads(), 1);
+    t.mock.timers.tick(1);
+    await gateway.flush();
+    assert.equal(gateway.reads(), 2, 'run change waits 10s');
+    gateway.pending.shift()!.answer();
+    await gateway.flush();
+
+    t.mock.timers.tick(1000);
+    gateway.change(only('progress'));
+    await gateway.flush();
+    t.mock.timers.tick(3_999);
+    await gateway.flush();
+    assert.equal(gateway.reads(), 2);
+    t.mock.timers.tick(1);
+    await gateway.flush();
+    assert.equal(gateway.reads(), 3, 'progress change waits 5s');
+    gateway.pending.shift()!.answer();
+    await gateway.flush();
+
+    t.mock.timers.tick(1000);
+    gateway.change(only('progress'));
+    gateway.change(only('artifacts'));
+    await gateway.flush();
+    assert.equal(gateway.reads(), 4, 'artifacts change bypasses progress/run pacing');
+    gateway.pending.shift()!.answer();
+    await gateway.flush();
+  } finally {
+    stop();
+  }
+});

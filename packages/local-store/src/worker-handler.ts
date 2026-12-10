@@ -18,6 +18,66 @@ export interface WorkerDatabase {
   storage: BrowserStoreDiagnostics['storage'];
 }
 
+async function dispatchStoreOperation(
+  store: ResourceStore,
+  stores: Map<number, ResourceStore>,
+  request: Exclude<StoreWorkerRequest, { operation: 'open' | 'deleteScope' | 'diagnostics' }>,
+): Promise<unknown> {
+  switch (request.operation) {
+    case 'getMetadata':
+      return store.getMetadata();
+    case 'setMetadata':
+      return store.setMetadata(request.metadata);
+    case 'getQuery':
+      return store.getQuery(request.key);
+    case 'getQueryInfo':
+      return store.getQueryInfo?.(request.key);
+    case 'getQueries':
+      return readStoredQueryBatch(store, request.maxBytes);
+    case 'putQuery':
+      return store.putQuery(request.entry);
+    case 'touchQuery':
+      return store.touchQuery?.(request.key, request.accessedAt, request.origin);
+    case 'deleteQuery':
+      return store.deleteQuery(request.key);
+    case 'listQueries':
+      return store.listQueries();
+    case 'queryCohortStats':
+      return store.queryCohortStats?.(request.options);
+    case 'getRows':
+      return store.getRows?.(request.key);
+    case 'mergeRows':
+      return store.mergeRows?.(request.key, request.merge);
+    case 'hasContent':
+      return store.hasContent(request.key);
+    case 'getContent':
+      return store.getContent(request.key);
+    case 'putContentAlias':
+      return store.putContentAlias(request.alias, request.key);
+    case 'getContentByAlias':
+      return store.getContentByAlias(request.alias);
+    case 'putContent':
+      return store.putContent(request.entry);
+    case 'touchContent':
+      return store.touchContent(request.key, request.accessedAt, request.origin);
+    case 'retainContent':
+      return store.retainContent(request.key, request.accessedAt, request.placement);
+    case 'deleteContent':
+      return store.deleteContent(request.key);
+    case 'listContent':
+      return store.listContent();
+    case 'byteTotals':
+      return store.byteTotals();
+    case 'deleteAll':
+      return store.deleteAll();
+    case 'close': {
+      const result = await store.close();
+      stores.delete(request.handle);
+      return result;
+    }
+  }
+}
+
 /** The browser worker and the Node worker conformance fixture use the same dispatcher. */
 export function createStoreWorkerHandler(
   openDatabase: (filename: string) => Promise<WorkerDatabase>,
@@ -54,75 +114,7 @@ export function createStoreWorkerHandler(
       } else {
         const store = stores.get(request.handle);
         if (!store) throw new Error('Resource store worker handle is closed');
-        switch (request.operation) {
-          case 'getMetadata':
-            value = await store.getMetadata();
-            break;
-          case 'setMetadata':
-            value = await store.setMetadata(request.metadata);
-            break;
-          case 'getQuery':
-            value = await store.getQuery(request.key);
-            break;
-          case 'getQueries':
-            value = await readStoredQueryBatch(store, request.maxBytes);
-            break;
-          case 'putQuery':
-            value = await store.putQuery(request.entry);
-            break;
-          case 'touchQuery':
-            value = await store.touchQuery?.(request.key, request.accessedAt, request.origin);
-            break;
-          case 'deleteQuery':
-            value = await store.deleteQuery(request.key);
-            break;
-          case 'listQueries':
-            value = await store.listQueries();
-            break;
-          case 'getRows':
-            value = await store.getRows?.(request.key);
-            break;
-          case 'mergeRows':
-            value = await store.mergeRows?.(request.key, request.merge);
-            break;
-          case 'hasContent':
-            value = await store.hasContent(request.key);
-            break;
-          case 'getContent':
-            value = await store.getContent(request.key);
-            break;
-          case 'putContentAlias':
-            value = await store.putContentAlias(request.alias, request.key);
-            break;
-          case 'getContentByAlias':
-            value = await store.getContentByAlias(request.alias);
-            break;
-          case 'putContent':
-            value = await store.putContent(request.entry);
-            break;
-          case 'touchContent':
-            value = await store.touchContent(request.key, request.accessedAt, request.origin);
-            break;
-          case 'retainContent':
-            value = await store.retainContent(request.key, request.accessedAt, request.placement);
-            break;
-          case 'deleteContent':
-            value = await store.deleteContent(request.key);
-            break;
-          case 'listContent':
-            value = await store.listContent();
-            break;
-          case 'byteTotals':
-            value = await store.byteTotals();
-            break;
-          case 'deleteAll':
-            value = await store.deleteAll();
-            break;
-          case 'close':
-            value = await store.close();
-            stores.delete(request.handle);
-            break;
-        }
+        value = await dispatchStoreOperation(store, stores, request);
       }
       send({ id: request.id, ok: true, value });
     } catch (error) {

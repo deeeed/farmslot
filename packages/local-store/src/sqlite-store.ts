@@ -1,9 +1,9 @@
 import {
-  type ContentKey,
   type ResourceContentCohort,
   type ResourceContentOrigin,
   type ResourceStore,
   type ResourceStoreMetadata,
+  type ResourceStoreQueryStatsOptions,
   type ResourceStoreScope,
   resourceStoreScopeId,
   storedQueryBatch,
@@ -13,6 +13,11 @@ import {
   type StoredResourceRow,
 } from '@farmslot/protocol/client-cache';
 
+import {
+  listSqliteContent,
+  querySqliteCohortStats,
+  selectSqliteQueryInfo,
+} from './sqlite-store-queries.js';
 import { sqliteTransaction } from './sqlite-transaction.js';
 
 export type SqliteValue = string | number | null | Uint8Array;
@@ -75,9 +80,6 @@ function storedQuery<T>({ data, ...info }: QueryRow): StoredResourceQuery<T> {
     data: JSON.parse(data) as T,
     accessedAt: info.accessedAt || info.observedAt,
   };
-}
-interface ContentAliasInfo extends ContentKey {
-  alias: string;
 }
 interface ContentRow extends StoredResourceContentInfo {
   // A native driver may bind an empty array as NULL.
@@ -498,6 +500,9 @@ export async function createSqliteResourceStore(
     getQuery<T>(id: string) {
       return read(() => selectQuery<T>(id), undefined);
     },
+    getQueryInfo(id: string) {
+      return read(() => selectSqliteQueryInfo(db, row.id, id), undefined);
+    },
     getQueries(maxBytes) {
       return read(async () => {
         const info = await db.all<QueryInfoRow>(
@@ -611,6 +616,10 @@ export async function createSqliteResourceStore(
         [],
       );
     },
+    queryCohortStats(statsOptions: ResourceStoreQueryStatsOptions) {
+      if (!statsOptions.prefixes.length) return Promise.resolve({ count: 0, bytes: 0 });
+      return read(() => querySqliteCohortStats(db, row.id, statsOptions), { count: 0, bytes: 0 });
+    },
     hasContent(key) {
       return read(
         async () =>
@@ -690,26 +699,7 @@ export async function createSqliteResourceStore(
       ]);
     },
     listContent() {
-      return read(async () => {
-        const content = await db.all<StoredResourceContentInfo>(
-          `SELECT kind, id, bytes, origin, cohort, accessed_at AS accessedAt
-            FROM resource_content WHERE store_id = ?`,
-          [row.id],
-        );
-        const names = await db.all<ContentAliasInfo>(
-          'SELECT kind, id, alias FROM resource_content_aliases WHERE store_id = ?',
-          [row.id],
-        );
-        const byId = new Map<string, string[]>();
-        for (const { kind, id, alias } of names) {
-          const key = `${kind}:${id}`;
-          byId.set(key, [...(byId.get(key) ?? []), alias]);
-        }
-        return content.map((info) => {
-          const aliases = byId.get(`${info.kind}:${info.id}`);
-          return { ...info, ...(aliases?.length ? { aliases } : {}) };
-        });
-      }, []);
+      return read(() => listSqliteContent(db, row.id), []);
     },
     byteTotals() {
       return read(

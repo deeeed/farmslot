@@ -15,6 +15,21 @@ import {
   resourceContentWithinLimits,
 } from './content.js';
 import { applyUnifiedDiff, parseUnifiedDiff, type UnifiedDiffFile } from './diff-apply.js';
+import {
+  appendToMapList,
+  collectChangedPrefetchRuns,
+  createInitialRunState,
+  hasTargetVersionChanged,
+  isPrefetchEnabled,
+  type PrefetchPlan,
+  type PrefetchRunState,
+  recordRunChecked,
+  stateNeedsRunCheck,
+  stopPrefetchCheck,
+  stopPrefetchRetry,
+  targetVersion,
+  updatedAt,
+} from './prefetch-state.js';
 import { gitSourceAlias } from './read-stored.js';
 import { type ResourceQuery, resourceQuery } from './registry.js';
 import type { ContentKey, ResourceContentCohort } from './store.js';
@@ -33,6 +48,8 @@ export interface ContentPrefetchTarget {
   gate: boolean;
   /** Orders runs of the same kind, most recent first. */
   updatedAt?: string | number;
+  /** Optional server-provided revision/version stamp for avoiding redundant reviewHistory checks. */
+  listVersion?: string;
 }
 
 /** A retained run artifact, read from `/api/run-artifact` with its bundle digest. */
@@ -93,6 +110,11 @@ export interface ContentPrefetcher {
 /** Prefetch rule 1 (initial). */
 const MAX_PREFETCH_RUNS = 2;
 /**
+ * Minimum cooldown between repeated gate/review-history `run.get` checks for the same run,
+ * preventing bursts of run or package notifications from fanning out redundant RPCs.
+ */
+const GATE_CHECK_INTERVAL_MS = 15_000;
+/**
  * A busy worktree changes every few seconds, but only a new head rereads its diff. Its head is
  * checked only while a view reads that slot, and then once a minute, so a busy farm's working
  * slots are not asked for their log in the background.
@@ -105,29 +127,6 @@ const SLOT_HEAD_CHECK_INTERVAL_MS = 60_000;
  */
 const RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
 const GITLINK_MODE = '160000';
-
-type PrefetchPlan = 'gate' | 'slot' | 'frozen';
-
-interface PrefetchRunState {
-  target: ContentPrefetchTarget;
-  status: 'queued' | 'running' | 'done';
-  rerun: boolean;
-  /** A `run.get` reply a package check already read. */
-  run?: Run;
-  controller?: AbortController;
-  plan?: PrefetchPlan;
-  slotId?: string;
-  packageId?: string;
-  head?: string;
-  historyId?: string;
-  check: {
-    controller?: AbortController;
-    again: boolean;
-    lastAt: number;
-    timer?: ReturnType<typeof setTimeout>;
-  };
-  retry: { failures: number; timer?: ReturnType<typeof setTimeout> };
-}
 
 /** One run's writes, under the cache write token taken before its first read. */
 export interface ContentPrefetchWrite {
@@ -161,12 +160,6 @@ function freshData<T>(state: ResourceQueryState<T>, since: number, signal: Abort
   throw Object.assign(new Error(state.error?.message ?? 'The read did not complete'), {
     code: state.error?.code,
   });
-}
-
-function updatedAt(target: ContentPrefetchTarget): number {
-  const value =
-    typeof target.updatedAt === 'string' ? Date.parse(target.updatedAt) : target.updatedAt;
-  return value !== undefined && Number.isFinite(value) ? value : 0;
 }
 
 /**
@@ -218,30 +211,11 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
   // Bytes must survive the round trip, so a leading byte order mark stays text.
   const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
   let connection = transport.getConnection();
-  let enabled = prefetchEnabled(connection);
+  let enabled = isPrefetchEnabled(connection);
   let refused = false;
   let disposed = false;
   let running = 0;
   let generation = 0;
-
-  function prefetchEnabled(next: ResourceCacheConnection): boolean {
-    return (
-      next.connected && next.foreground !== false && next.capabilities?.batchedContent === true
-    );
-  }
-
-  function stopCheck(state: PrefetchRunState): void {
-    state.check.controller?.abort();
-    state.check.controller = undefined;
-    if (state.check.timer !== undefined) clearTimeout(state.check.timer);
-    state.check.timer = undefined;
-    state.check.again = false;
-  }
-
-  function stopRetry(state: PrefetchRunState): void {
-    if (state.retry.timer !== undefined) clearTimeout(state.retry.timer);
-    state.retry.timer = undefined;
-  }
 
   function retryLater(state: PrefetchRunState): void {
     const wait = RETRY_DELAYS_MS[Math.min(state.retry.failures, RETRY_DELAYS_MS.length - 1)];
@@ -259,7 +233,7 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
       state.controller?.abort();
       state.controller = undefined;
       if (state.status === 'running') state.status = 'queued';
-      stopCheck(state);
+      stopPrefetchCheck(state);
     }
   }
 
@@ -287,7 +261,7 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
     const ticket = generation;
     const controller = new AbortController();
     const prefetched = state.run;
-    stopRetry(state);
+    stopPrefetchRetry(state);
     state.status = 'running';
     state.rerun = false;
     state.run = undefined;
@@ -326,21 +300,23 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
   }
 
   /**
-   * Prefetch rule 3: one check in flight per run, and slot checks at most once a minute, only while
-   * a view reads that slot. A check queued while the view was open is dropped once it closes.
+   * Prefetch rule 3: one check in flight per run, gate/review-history checks cooled down to avoid
+   * burst fan-out, and slot head checks at most once a minute, only while a view reads that slot.
+   * A check queued while the view was open is dropped once it closes.
    */
   function check(state: PrefetchRunState): void {
     const pending = state.check;
     if (!enabled || refused || disposed || !state.plan) return;
-    if (!options.reviewHistory && state.plan !== 'gate' && state.plan !== 'slot') return;
-    if (!options.reviewHistory && state.plan === 'slot' && !(state.slotId && viewed(state.slotId)))
-      return;
+    const runCheck = stateNeedsRunCheck(state, Boolean(options.reviewHistory));
+    const slotHeadCheck = state.plan === 'slot' && Boolean(state.slotId && viewed(state.slotId));
+    if (!runCheck && !slotHeadCheck) return;
     if (pending.controller) {
       pending.again = true;
       return;
     }
     if (pending.timer !== undefined) return;
-    const interval = state.plan === 'gate' ? 0 : SLOT_HEAD_CHECK_INTERVAL_MS;
+    const interval =
+      state.plan === 'gate' || runCheck ? GATE_CHECK_INTERVAL_MS : SLOT_HEAD_CHECK_INTERVAL_MS;
     const wait = pending.lastAt + interval - Date.now();
     if (wait > 0) {
       pending.timer = setTimeout(() => {
@@ -368,8 +344,13 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
   }
 
   async function checkRun(state: PrefetchRunState, signal: AbortSignal): Promise<void> {
-    if (state.plan === 'gate' || options.reviewHistory) {
+    if (stateNeedsRunCheck(state, Boolean(options.reviewHistory))) {
+      const gSeq = state.gDirty;
+      const rSeq = state.rDirty;
+      const ver = targetVersion(state.target);
       const run = await readRun(state.target.runId, signal);
+      if (signal.aborted) return;
+      recordRunChecked(state, gSeq, rSeq, ver);
       if (
         (state.plan === 'gate' && run.engineState?.publishGate?.packageId !== state.packageId) ||
         (options.reviewHistory && options.reviewHistory.identity(run) !== state.historyId)
@@ -379,6 +360,7 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
       }
       if (state.plan !== 'slot' || !(state.slotId && viewed(state.slotId))) return;
     }
+    if (state.plan !== 'slot' || !(state.slotId && viewed(state.slotId))) return;
     const log = await options.request<GitLogResult>(
       Methods.GIT_LOG,
       { slotId: state.slotId, limit: 1 },
@@ -512,7 +494,7 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
     const held = new Set<string>();
     for (const file of files) {
       if (!file.oldPath) continue;
-      byBase.set(file.oldPath, [...(byBase.get(file.oldPath) ?? []), file]);
+      appendToMapList(byBase, file.oldPath, file);
       const id = file.oldId;
       if (id && !held.has(id) && (await retain({ kind: 'blob', id }, input))) held.add(id);
     }
@@ -708,7 +690,12 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
     signal: AbortSignal,
   ): Promise<void> {
     const token = cache.contentWriteToken();
+    const gSeq = state.gDirty;
+    const rSeq = state.rDirty;
+    const ver = targetVersion(state.target);
     const run = prefetched ?? (await readRun(state.target.runId, signal));
+    if (signal.aborted) throw aborted();
+    recordRunChecked(state, gSeq, rSeq, ver);
     const prPackage = pendingPackage(run);
     if (options.reviewHistory) {
       await options.reviewHistory.prefetch(run, {
@@ -741,7 +728,7 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
 
   function connectionChanged(next: ResourceCacheConnection): void {
     if (disposed) return;
-    const nextEnabled = prefetchEnabled(next);
+    const nextEnabled = isPrefetchEnabled(next);
     const same = next.id === connection.id;
     connection = next;
     if (same && nextEnabled === enabled) return;
@@ -750,12 +737,17 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
     if (!same) {
       refused = false;
       for (const state of runs.values()) {
-        stopRetry(state);
+        stopPrefetchRetry(state);
         state.retry.failures = 0;
         state.status = 'queued';
         state.run = undefined;
       }
-    } else for (const state of runs.values()) if (state.status === 'done') check(state);
+    } else
+      for (const state of runs.values())
+        if (state.status === 'done') {
+          if (state.plan === 'gate') state.gDirty++;
+          check(state);
+        }
     pump();
   }
 
@@ -769,25 +761,9 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
 
   function resourceChanged(payload: ResourceChangedPayload): void {
     if (!enabled || refused || disposed) return;
-    const changed = new Set<PrefetchRunState>();
-    for (const { key } of payload.changes) {
-      if (options.reviewHistory && key.family === 'run') {
-        const state = runs.get(key.runId);
-        if (state) changed.add(state);
-      } else if (key.family === 'package') {
-        // Every run write changes its package key; only a gate plan reads the package.
-        const state = runs.get(key.runId);
-        if (state?.plan === 'gate') changed.add(state);
-      } else if (key.family === 'workspace' && 'slotId' in key)
-        for (const state of runs.values())
-          if (
-            state.plan === 'slot' &&
-            state.slotId === key.slotId &&
-            (!key.runId || key.runId === state.target.runId)
-          )
-            changed.add(state);
+    for (const state of collectChangedPrefetchRuns(runs, payload, Boolean(options.reviewHistory))) {
+      check(state);
     }
-    for (const state of changed) check(state);
   }
 
   const unsubscribeConnection = transport.onConnectionChange(connectionChanged);
@@ -800,27 +776,24 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
       for (const [runId, state] of runs)
         if (!listed.has(runId)) {
           state.controller?.abort();
-          stopCheck(state);
-          stopRetry(state);
+          stopPrefetchCheck(state);
+          stopPrefetchRetry(state);
           runs.delete(runId);
         }
       for (const target of listed.values()) {
         const state = runs.get(target.runId);
         if (!state) {
-          runs.set(target.runId, {
-            target,
-            status: 'queued',
-            rerun: false,
-            check: { again: false, lastAt: -Infinity },
-            retry: { failures: 0 },
-          });
+          runs.set(target.runId, createInitialRunState(target));
           continue;
         }
         const promoted = state.target.gate !== target.gate;
-        const updated = updatedAt(state.target) !== updatedAt(target);
+        const versionChanged = hasTargetVersionChanged(state, target);
         state.target = target;
         if (promoted) refetch(state);
-        else if (updated && options.reviewHistory) check(state);
+        else if (versionChanged && options.reviewHistory) {
+          state.rDirty++;
+          check(state);
+        }
       }
       pump();
     },
@@ -830,7 +803,7 @@ export function createContentPrefetcher(options: ContentPrefetchOptions): Conten
       unsubscribeConnection();
       unsubscribeChanges();
       halt();
-      for (const state of runs.values()) stopRetry(state);
+      for (const state of runs.values()) stopPrefetchRetry(state);
       runs.clear();
     },
   };

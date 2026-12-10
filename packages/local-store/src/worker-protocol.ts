@@ -4,6 +4,7 @@ import type {
   ResourceContentPlacement,
   ResourceRowsMerge,
   ResourceStoreMetadata,
+  ResourceStoreQueryStatsOptions,
   ResourceStoreScope,
   StoredResourceContent,
   StoredResourceQuery,
@@ -32,8 +33,19 @@ export type StoreWorkerRequest =
         | 'close';
       handle: number;
     }
-  | { id: number; operation: 'getQuery' | 'deleteQuery'; handle: number; key: string }
+  | {
+      id: number;
+      operation: 'getQuery' | 'getQueryInfo' | 'deleteQuery';
+      handle: number;
+      key: string;
+    }
   | { id: number; operation: 'getQueries'; handle: number; maxBytes: number }
+  | {
+      id: number;
+      operation: 'queryCohortStats';
+      handle: number;
+      options: ResourceStoreQueryStatsOptions;
+    }
   | {
       id: number;
       operation: 'touchQuery';

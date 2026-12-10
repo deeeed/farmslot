@@ -1,0 +1,1 @@
+- Implement indexed SQLite `queryCohortStats` and `getQueryInfo` queries (and forward them across the browser store worker), replace quadratic alias array reconstruction in `listContent` with mutable pushes, and thread `maxInactiveEntries` through `ResourceCacheOwner` and `createStoredResourceCache`.

@@ -94,6 +94,15 @@ export const RUN_DETAIL_STORE_BYTES = 64 * mb;
 function keptUpTo(maxBytes: number): ResourceQueryRetention {
   return { maxEntries: Number.MAX_SAFE_INTEGER, maxBytes };
 }
+const upstreamRetention: ResourceQueryRetention = {
+  maxEntries: Number.MAX_SAFE_INTEGER,
+  maxBytes: UPSTREAM_QUERY_MAX_BYTES,
+  cohort: 'upstream',
+};
+type FarmScopedFamily = Extract<ResourceKey, { scope: 'farm' }>['family'];
+function farmKey(family: FarmScopedFamily): ResourceKey {
+  return { family, scope: 'farm' };
+}
 function requiredId(params: unknown, field: string): string {
   const value = params && typeof params === 'object' ? Reflect.get(params, field) : undefined;
   if (typeof value !== 'string' || !value) throw new Error(`Resource query requires ${field}`);
@@ -154,12 +163,12 @@ function configurationDependencies(params: unknown): ResourceKey[] {
   // Legacy unmarked reads are stamped too; never admit an unchecked path into a key.
   if (project !== undefined) configurationParams({ project }, ['project'], ['project']);
   return [
-    { family: 'configuration', scope: 'farm' },
+    farmKey('configuration'),
     ...(typeof project === 'string'
       ? [{ family: 'configuration' as const, scope: 'farm' as const, project }]
       : []),
     // Source-bound project/template packs become readable through their owning source boundary.
-    { family: 'sources', scope: 'farm' },
+    farmKey('sources'),
   ];
 }
 
@@ -471,11 +480,7 @@ function paramField(params: unknown, field: string): unknown {
 const prDetailDefinition = {
   persisted: true,
   maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-  retention: {
-    maxEntries: Number.MAX_SAFE_INTEGER,
-    maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-    cohort: 'upstream',
-  },
+  retention: upstreamRetention,
   timeoutMs: 30_000,
   live: true,
   collector: 'github',
@@ -537,11 +542,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.GATEWAY_STATUS]: {
     persisted: true,
     maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-    retention: {
-      maxEntries: Number.MAX_SAFE_INTEGER,
-      maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-      cohort: 'upstream',
-    },
+    retention: upstreamRetention,
     timeoutMs: 60_000,
     live: true,
     collector: 'gateway-update',
@@ -553,11 +554,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.CONFIG_GITHUB_ACCOUNTS]: {
     persisted: true,
     maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-    retention: {
-      maxEntries: Number.MAX_SAFE_INTEGER,
-      maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-      cohort: 'upstream',
-    },
+    retention: upstreamRetention,
     timeoutMs: 30_000,
     live: true,
     collector: 'github',
@@ -575,11 +572,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.PR_LIST]: {
     persisted: true,
     maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-    retention: {
-      maxEntries: Number.MAX_SAFE_INTEGER,
-      maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-      cohort: 'upstream',
-    },
+    retention: upstreamRetention,
     timeoutMs: 30_000,
     live: true,
     collector: 'github',
@@ -598,11 +591,11 @@ export const RESOURCE_QUERY_DEFINITIONS = {
           integration: 'github',
           queryId: `${Methods.PR_LIST}:${canonicalResourceJson(normalized)}`,
         },
-        { family: 'runs', scope: 'farm' },
-        { family: 'slots', scope: 'farm' },
-        { family: 'workers', scope: 'farm' },
-        { family: 'configuration', scope: 'farm' },
-        { family: 'sources', scope: 'farm' },
+        farmKey('runs'),
+        farmKey('slots'),
+        farmKey('workers'),
+        farmKey('configuration'),
+        farmKey('sources'),
       ];
     },
   },
@@ -619,11 +612,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
             pr: paramField(params, 'pr'),
             project: paramField(params, 'project'),
           }),
-        [
-          { family: 'runs', scope: 'farm' },
-          { family: 'configuration', scope: 'farm' },
-          { family: 'sources', scope: 'farm' },
-        ],
+        [farmKey('runs'), farmKey('configuration'), farmKey('sources')],
       ),
   },
   [Methods.PR_FOR_SLOT]: {
@@ -635,11 +624,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
       prDetailDependencies(
         Methods.PR_FOR_SLOT,
         () => prForSlotObservationParams({ slotId: paramField(params, 'slotId') }),
-        [
-          { family: 'slots', scope: 'farm' },
-          { family: 'configuration', scope: 'farm' },
-          { family: 'sources', scope: 'farm' },
-        ],
+        [farmKey('slots'), farmKey('configuration'), farmKey('sources')],
       ),
   },
   [Methods.PR_REVIEW_COMMENTS]: {
@@ -660,11 +645,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.RUNNER_MODEL_CATALOG]: {
     persisted: true,
     maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-    retention: {
-      maxEntries: Number.MAX_SAFE_INTEGER,
-      maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-      cohort: 'upstream',
-    },
+    retention: upstreamRetention,
     timeoutMs: 30_000,
     live: true,
     collector: 'providers',
@@ -677,11 +658,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.PROVIDER_ACCOUNTS_SNAPSHOT]: {
     persisted: true,
     maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-    retention: {
-      maxEntries: Number.MAX_SAFE_INTEGER,
-      maxBytes: UPSTREAM_QUERY_MAX_BYTES,
-      cohort: 'upstream',
-    },
+    retention: upstreamRetention,
     timeoutMs: 45_000,
     live: true,
     collector: 'providers',
@@ -712,7 +689,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     live: true,
     requiresObservedRead: true,
     normalizeParams: (params: unknown) => domainParams(params, []),
-    dependencies: () => [{ family: 'clipboard', scope: 'farm' }],
+    dependencies: () => [farmKey('clipboard')],
   },
   [Methods.CLIP_LIST]: {
     persisted: true,
@@ -721,7 +698,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     live: true,
     requiresObservedRead: true,
     normalizeParams: (params: unknown) => domainParams(params, []),
-    dependencies: () => [{ family: 'clipboard', scope: 'farm' }],
+    dependencies: () => [farmKey('clipboard')],
   },
   // D07 observations. Their imperative siblings are deliberately absent.
   [Methods.PR_WATCH_LIST]: domainDefinition,
@@ -751,7 +728,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   },
   [Methods.ASSESSMENT_STATUS]: {
     ...assessmentDefinition,
-    dependencies: () => [...assessmentDependencies(), { family: 'configuration', scope: 'farm' }],
+    dependencies: () => [...assessmentDependencies(), farmKey('configuration')],
   },
   [Methods.DECISION_ADVICE_GET]: {
     ...assessmentDefinition,
@@ -759,8 +736,8 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     dependencies: (params: unknown) => [
       ...assessmentDependencies(),
       { family: 'run', runId: String(idParams(params, ['runId', 'decisionId']).runId) },
-      { family: 'decisions', scope: 'farm' },
-      { family: 'configuration', scope: 'farm' },
+      farmKey('decisions'),
+      farmKey('configuration'),
     ],
   },
   [Methods.FAILURE_TRIAGE_GET]: {
@@ -770,25 +747,26 @@ export const RESOURCE_QUERY_DEFINITIONS = {
       ...assessmentDependencies(),
       { family: 'run', runId: String(triageParams(params).runId) },
       { family: 'artifacts', runId: String(triageParams(params).runId) },
-      { family: 'configuration', scope: 'farm' },
+      farmKey('configuration'),
     ],
   },
   [Methods.ANALYTICS_QUERY]: {
     ...domainDefinition,
     normalizeParams: analyticsParams,
     // Dimensions/scannedRuns cover the whole corpus even on a project-filtered read.
-    dependencies: () => [{ family: 'analytics', scope: 'farm' }],
+    dependencies: () => [farmKey('analytics')],
   },
   [Methods.COPILOT_STATUS]: {
     ...domainDefinition,
     timeoutMs: 10_000,
+    rereadIntervalMs: { runs: 30_000, workers: 15_000, slots: 30_000 },
     dependencies: () => [
       copilotRuntimeKey,
-      { family: 'runs', scope: 'farm' },
-      { family: 'slots', scope: 'farm' },
-      { family: 'workers', scope: 'farm' },
-      { family: 'configuration', scope: 'farm' },
-      { family: 'sources', scope: 'farm' },
+      farmKey('runs'),
+      farmKey('slots'),
+      farmKey('workers'),
+      farmKey('configuration'),
+      farmKey('sources'),
     ],
   },
   [Methods.COPILOT_SOUL_GET]: {
@@ -807,9 +785,9 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     ...domainDefinition,
     dependencies: () => [
       copilotRuntimeKey,
-      { family: 'runs', scope: 'farm' },
-      { family: 'slots', scope: 'farm' },
-      { family: 'decisions', scope: 'farm' },
+      farmKey('runs'),
+      farmKey('slots'),
+      farmKey('decisions'),
       { family: 'planning', collection: 'dispatch-queue' },
     ],
   },
@@ -853,10 +831,10 @@ export const RESOURCE_QUERY_DEFINITIONS = {
       const runner =
         params && typeof params === 'object' ? Reflect.get(params, 'runner') : undefined;
       return [
-        { family: 'slots', scope: 'farm' },
-        { family: 'node', scope: 'farm' },
+        farmKey('slots'),
+        farmKey('node'),
         { family: 'capabilities' },
-        { family: 'runs', scope: 'farm' },
+        farmKey('runs'),
         ...configurationDependencies(params),
         ...(typeof runner === 'string' ? [runnerModelCatalogResourceKey({ runner })] : []),
       ];
@@ -1021,7 +999,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     dependencies: (params: unknown) => {
       const machines = (workerInventoryParams(params).machines ?? []) as string[];
       return [
-        { family: 'workers', scope: 'farm' },
+        farmKey('workers'),
         ...machines.map((nodeId) => ({ family: 'workers' as const, nodeId })),
       ];
     },
@@ -1037,7 +1015,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.WORK_GRAPH_LIST]: {
     persisted: true,
     maxBytes: 2 * mb,
-    retention: { maxEntries: Number.MAX_SAFE_INTEGER, maxBytes: 2 * mb },
+    retention: keptUpTo(2 * mb),
     live: true,
     normalizeParams: planningObservationParams,
     dependencies: () => [{ family: 'planning', collection: 'work-graphs' }],
@@ -1059,7 +1037,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.BACKLOG_LIST]: {
     persisted: true,
     maxBytes: 2 * mb,
-    retention: { maxEntries: Number.MAX_SAFE_INTEGER, maxBytes: 2 * mb },
+    retention: keptUpTo(2 * mb),
     live: true,
     normalizeParams: planningObservationParams,
     dependencies: () => [{ family: 'planning', collection: 'backlog' }],
@@ -1067,13 +1045,13 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.ROADMAP_LIST]: {
     persisted: true,
     maxBytes: 2 * mb,
-    retention: { maxEntries: Number.MAX_SAFE_INTEGER, maxBytes: 2 * mb },
+    retention: keptUpTo(2 * mb),
     live: true,
     normalizeParams: roadmapListObservationParams,
     dependencies: () => [
       { family: 'planning', collection: 'roadmap' },
       { family: 'planning', collection: 'backlog' },
-      { family: 'runs', scope: 'farm' },
+      farmKey('runs'),
     ],
   },
   [Methods.ROADMAP_GET]: {
@@ -1087,7 +1065,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
       { family: 'planning', collection: 'roadmap', itemId: requiredId(params, 'itemId') },
       { family: 'planning', collection: 'backlog' },
       { family: 'planning', collection: 'work-graphs' },
-      { family: 'runs', scope: 'farm' },
+      farmKey('runs'),
     ],
   },
   [Methods.SOURCES_STATUS]: {
@@ -1096,14 +1074,14 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     retention: { maxEntries: 1, maxBytes: 2 * mb },
     timeoutMs: 120_000,
     live: true,
-    dependencies: () => [{ family: 'sources', scope: 'farm' }],
+    dependencies: () => [farmKey('sources')],
   },
   [Methods.RUN_LIST]: {
     persisted: true,
     maxBytes: 20 * mb,
-    retention: { maxEntries: Number.MAX_SAFE_INTEGER, maxBytes: 20 * mb },
+    retention: keptUpTo(20 * mb),
     live: true,
-    dependencies: () => [{ family: 'runs', scope: 'farm' }],
+    dependencies: () => [farmKey('runs')],
     // Every write to any run changes the farm runs key, several times a minute on a busy farm.
     rereadIntervalMs: { runs: 30_000 },
   },
@@ -1132,9 +1110,9 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.DECISION_LIST]: {
     persisted: true,
     maxBytes: 10 * mb,
-    retention: { maxEntries: Number.MAX_SAFE_INTEGER, maxBytes: 10 * mb },
+    retention: keptUpTo(10 * mb),
     live: true,
-    dependencies: () => [{ family: 'decisions', scope: 'farm' }],
+    dependencies: () => [farmKey('decisions')],
   },
   [Methods.FAMILY_OBSERVABILITY_GET]: {
     persisted: true,
@@ -1144,7 +1122,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     dependencies: (params: unknown) => [
       { family: 'family', familyId: requiredId(params, 'familyId') },
       // Retrospectives re-derive consumption from feedback and monitor observations.
-      { family: 'decisions', scope: 'farm' },
+      farmKey('decisions'),
     ],
   },
   [Methods.RUN_RECIPE_RUNS_FOR_RUN]: {
@@ -1163,10 +1141,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     maxBytes: 2 * mb,
     retention: keptUpTo(4 * mb),
     live: true,
-    dependencies: () => [
-      { family: 'runs', scope: 'farm' },
-      { family: 'slots', scope: 'farm' },
-    ],
+    dependencies: () => [farmKey('runs'), farmKey('slots')],
   },
   [Methods.RUN_FOR_SLOT]: {
     persisted: true,
@@ -1174,7 +1149,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     retention: keptUpTo(40 * mb),
     live: true,
     dependencies: (params: unknown) => [
-      { family: 'runs', scope: 'farm' },
+      farmKey('runs'),
       { family: 'slot', slotId: requiredId(params, 'slotId') },
     ],
   },
@@ -1185,7 +1160,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     timeoutMs: 60_000,
     live: true,
     dependencies: (params: unknown) => [
-      { family: 'runs', scope: 'farm' },
+      farmKey('runs'),
       { family: 'slot', slotId: requiredId(params, 'slotId') },
     ],
   },
@@ -1194,7 +1169,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     maxBytes: 2 * mb,
     retention: keptUpTo(2 * mb),
     live: true,
-    dependencies: () => [{ family: 'runs', scope: 'farm' }],
+    dependencies: () => [farmKey('runs')],
   },
   [Methods.FLEET_STATUS]: {
     requiresObservedRead: true,
@@ -1216,7 +1191,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
         );
       return {};
     },
-    dependencies: () => [{ family: 'slots', scope: 'farm' }],
+    dependencies: () => [farmKey('slots')],
   },
   [Methods.NODES_LIST]: {
     persisted: true,
@@ -1224,28 +1199,29 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     retention: { maxEntries: 1, maxBytes: 2 * mb },
     timeoutMs: 10_000,
     live: true,
-    dependencies: () => [{ family: 'node', scope: 'farm' }],
+    dependencies: () => [farmKey('node')],
   },
   [Methods.RUNTIME_CAPABILITY_LIST]: {
     persisted: true,
     maxBytes: 2 * mb,
-    retention: { maxEntries: Number.MAX_SAFE_INTEGER, maxBytes: 2 * mb },
+    retention: keptUpTo(2 * mb),
     live: true,
-    dependencies: () => [{ family: 'capabilities' }, { family: 'sources', scope: 'farm' }],
+    dependencies: () => [{ family: 'capabilities' }, farmKey('sources')],
   },
   [Methods.RUNTIME_CAPABILITY_STATUS]: {
     persisted: true,
     maxBytes: 2 * mb,
-    retention: { maxEntries: Number.MAX_SAFE_INTEGER, maxBytes: 2 * mb },
+    retention: keptUpTo(2 * mb),
     live: true,
-    dependencies: () => [{ family: 'capabilities' }, { family: 'sources', scope: 'farm' }],
+    dependencies: () => [{ family: 'capabilities' }, farmKey('sources')],
   },
   [Methods.TASK_PROGRESS]: {
     requiresObservedRead: true,
     persisted: true,
     maxBytes: 2 * mb,
-    retention: { maxEntries: Number.MAX_SAFE_INTEGER, maxBytes: 2 * mb },
+    retention: keptUpTo(2 * mb),
     live: true,
+    rereadIntervalMs: { run: 10_000, progress: 5_000 },
     dependencies: (params: unknown) => {
       const runId = params && typeof params === 'object' ? Reflect.get(params, 'runId') : undefined;
       // A list row's summary shows no acceptance or evidence data, so it skips the
@@ -1273,7 +1249,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     dependencies: (params: unknown) => [
       { family: 'run', runId: requiredId(params, 'runId') },
       { family: 'capabilities' },
-      { family: 'sources', scope: 'farm' },
+      farmKey('sources'),
     ],
   },
   [Methods.RESOURCE_LIST]: {
@@ -1284,8 +1260,8 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     normalizeParams: (params: unknown) => idParams(params, ['slotId']),
     dependencies: (params: unknown) => [
       { family: 'slot', slotId: requiredId(params, 'slotId') },
-      { family: 'configuration', scope: 'farm' },
-      { family: 'sources', scope: 'farm' },
+      farmKey('configuration'),
+      farmKey('sources'),
     ],
   },
   // Probes slots and asks nodes for their panes, so changes never reread it on their own.
@@ -1308,7 +1284,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
       // Every node sample advances the farm slots key, which covers an unfiltered read.
       return machines.length
         ? machines.map((nodeId) => ({ family: 'pressure' as const, nodeId }))
-        : [{ family: 'slots', scope: 'farm' }];
+        : [farmKey('slots')];
     },
   },
   // Runs simctl and adb on a cache miss; `refresh` stays an imperative probe.
@@ -1338,8 +1314,8 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     },
     dependencies: (params: unknown) => [
       { family: 'slot', slotId: requiredId(params, 'slotId') },
-      { family: 'configuration', scope: 'farm' },
-      { family: 'sources', scope: 'farm' },
+      farmKey('configuration'),
+      farmKey('sources'),
     ],
   },
   [Methods.GIT_FILES]: {
@@ -1485,7 +1461,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
       return value;
     },
     rereadIntervalMs: { runs: 30_000 },
-    dependencies: () => [{ family: 'runs', scope: 'farm' }],
+    dependencies: () => [farmKey('runs')],
   },
   // Its pressure section probes slots like `resource.pressure.snapshot`.
   [Methods.MACHINE_PAUSE_STATUS]: {

@@ -18,6 +18,7 @@ import {
 
 let initialized = false;
 const MONITOR_NOTIFICATION_DEDUPE_MS = 10 * 60 * 1000;
+const DEDUPE_PRUNE_THRESHOLD = 200;
 const recentMonitorNotificationAt = new Map<string, number>();
 const recentDecisionNotificationAt = new Map<string, number>();
 const recentRunNotificationAt = new Map<string, number>();
@@ -37,6 +38,15 @@ export interface TestNotificationDeliveryResult {
   permissionStatus: string;
 }
 
+function pruneExpiredEntries(bucket: Map<string, number>, windowMs: number, now: number): void {
+  if (bucket.size <= DEDUPE_PRUNE_THRESHOLD) return;
+  for (const [entryKey, recordedAt] of bucket) {
+    if (now - recordedAt >= windowMs) {
+      bucket.delete(entryKey);
+    }
+  }
+}
+
 function recordIfFresh(
   bucket: Map<string, number>,
   key: string,
@@ -44,8 +54,9 @@ function recordIfFresh(
   now = Date.now(),
 ): boolean {
   const previous = bucket.get(key);
-  if (previous && now - previous < windowMs) return false;
+  if (previous !== undefined && now - previous < windowMs) return false;
   bucket.set(key, now);
+  pruneExpiredEntries(bucket, windowMs, now);
   return true;
 }
 
@@ -67,6 +78,20 @@ export function resetNotificationStateForTest(appState: AppStateStatus = 'backgr
   recentRunNotificationAt.clear();
   recentCopilotNotificationAt.clear();
   currentAppState = appState;
+}
+
+export function getNotificationDedupeSizesForTest(): {
+  monitor: number;
+  decision: number;
+  run: number;
+  copilot: number;
+} {
+  return {
+    monitor: recentMonitorNotificationAt.size,
+    decision: recentDecisionNotificationAt.size,
+    run: recentRunNotificationAt.size,
+    copilot: recentCopilotNotificationAt.size,
+  };
 }
 
 export function decisionDeepLinkRoute(decision: PendingDecision): string {

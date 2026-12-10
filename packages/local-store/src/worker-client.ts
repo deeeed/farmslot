@@ -1,9 +1,11 @@
 import {
   type ResourceStore,
+  type ResourceStoreQueryStats,
   type ResourceStoreScope,
   resourceStoreScopeId,
   type StoredResourceContent,
   type StoredResourceQuery,
+  type StoredResourceQueryInfo,
   type StoredResourceRows,
 } from '@farmslot/protocol/client-cache';
 
@@ -111,6 +113,23 @@ export class ResourceStoreWorkerClient {
     this.stores.set(handle, { scopeId, seal });
     const available = () => !closed && !deleted;
     const request = <T>(operation: StoreWorkerOperation) => this.request<T>(operation);
+    type HandleOp = Exclude<
+      StoreWorkerOperation,
+      { operation: 'open' | 'deleteScope' | 'diagnostics' }
+    >['operation'];
+    const callOp = <T>(operation: HandleOp, extra?: Record<string, unknown>): Promise<T> =>
+      request<T>({ ...extra, operation, handle } as StoreWorkerOperation);
+    const readOp = async <T>(
+      operation: HandleOp,
+      absent: T,
+      extra?: Record<string, unknown>,
+    ): Promise<T> => {
+      const value = available() ? await callOp<T>(operation, extra) : absent;
+      return available() ? value : absent;
+    };
+    const writeOp = async (operation: HandleOp, extra?: Record<string, unknown>): Promise<void> => {
+      if (available()) await callOp<void>(operation, extra);
+    };
     return {
       persistent: true,
       get deleted() {
@@ -122,126 +141,38 @@ export class ResourceStoreWorkerClient {
           listeners.delete(listener);
         };
       },
-      async getMetadata() {
-        const value = available()
-          ? await request<Awaited<ReturnType<ResourceStore['getMetadata']>>>({
-              operation: 'getMetadata',
-              handle,
-            })
-          : undefined;
-        return available() ? value : undefined;
-      },
-      async setMetadata(metadata) {
-        if (available()) await request({ operation: 'setMetadata', handle, metadata });
-      },
-      async getQuery<T>(key: string) {
-        const value = available()
-          ? await request<StoredResourceQuery<T> | undefined>({
-              operation: 'getQuery',
-              handle,
-              key,
-            })
-          : undefined;
-        return available() ? value : undefined;
-      },
-      async getQueries(maxBytes) {
-        const value = available()
-          ? await request<StoredResourceQuery[]>({ operation: 'getQueries', handle, maxBytes })
-          : [];
-        return available() ? value : [];
-      },
-      async putQuery(entry) {
-        if (!available()) return;
-        const wireEntry =
-          entry.serializedData !== undefined ? { ...entry, data: undefined } : entry;
-        await request({ operation: 'putQuery', handle, entry: wireEntry });
-      },
-      async touchQuery(key, accessedAt, origin) {
-        if (available())
-          await request({ operation: 'touchQuery', handle, key, accessedAt, origin });
-      },
-      async deleteQuery(key) {
-        if (available()) await request({ operation: 'deleteQuery', handle, key });
-      },
-      async listQueries() {
-        const value = available()
-          ? await request<Awaited<ReturnType<ResourceStore['listQueries']>>>({
-              operation: 'listQueries',
-              handle,
-            })
-          : [];
-        return available() ? value : [];
-      },
-      async getRows(key) {
-        const value = available()
-          ? await request<StoredResourceRows>({ operation: 'getRows', handle, key })
-          : { rows: [] };
-        return available() ? value : { rows: [] };
-      },
-      async mergeRows(key, merge) {
-        if (available()) await request({ operation: 'mergeRows', handle, key, merge });
-      },
-      async hasContent(key) {
-        const value = available()
-          ? await request<boolean>({ operation: 'hasContent', handle, key })
-          : false;
-        return available() && value;
-      },
-      async putContentAlias(alias, key) {
-        if (available()) await request({ operation: 'putContentAlias', handle, alias, key });
-      },
-      async getContentByAlias(alias) {
-        const value = available()
-          ? await request<StoredResourceContent | undefined>({
-              operation: 'getContentByAlias',
-              handle,
-              alias,
-            })
-          : undefined;
-        return available() ? value : undefined;
-      },
-      async getContent(key) {
-        const value = available()
-          ? await request<StoredResourceContent | undefined>({
-              operation: 'getContent',
-              handle,
-              key,
-            })
-          : undefined;
-        return available() ? value : undefined;
-      },
-      async putContent(entry) {
-        if (available()) await request({ operation: 'putContent', handle, entry });
-      },
-      async touchContent(key, accessedAt, origin) {
-        if (available())
-          await request({ operation: 'touchContent', handle, key, accessedAt, origin });
-      },
-      async retainContent(key, accessedAt, placement) {
-        if (available())
-          await request({ operation: 'retainContent', handle, key, accessedAt, placement });
-      },
-      async deleteContent(key) {
-        if (available()) await request({ operation: 'deleteContent', handle, key });
-      },
-      async listContent() {
-        const value = available()
-          ? await request<Awaited<ReturnType<ResourceStore['listContent']>>>({
-              operation: 'listContent',
-              handle,
-            })
-          : [];
-        return available() ? value : [];
-      },
-      async byteTotals() {
-        const value = available()
-          ? await request<Awaited<ReturnType<ResourceStore['byteTotals']>>>({
-              operation: 'byteTotals',
-              handle,
-            })
-          : { queries: 0, content: 0 };
-        return available() ? value : { queries: 0, content: 0 };
-      },
+      getMetadata: () => readOp('getMetadata', undefined),
+      setMetadata: (metadata) => writeOp('setMetadata', { metadata }),
+      getQuery: <T>(key: string) =>
+        readOp<StoredResourceQuery<T> | undefined>('getQuery', undefined, { key }),
+      getQueryInfo: (key: string) =>
+        readOp<StoredResourceQueryInfo | undefined>('getQueryInfo', undefined, { key }),
+      getQueries: (maxBytes) => readOp<StoredResourceQuery[]>('getQueries', [], { maxBytes }),
+      putQuery: (entry) =>
+        writeOp('putQuery', {
+          entry: entry.serializedData !== undefined ? { ...entry, data: undefined } : entry,
+        }),
+      touchQuery: (key, accessedAt, origin) => writeOp('touchQuery', { key, accessedAt, origin }),
+      deleteQuery: (key) => writeOp('deleteQuery', { key }),
+      listQueries: () => readOp('listQueries', []),
+      queryCohortStats: (options) =>
+        readOp<ResourceStoreQueryStats>('queryCohortStats', { count: 0, bytes: 0 }, { options }),
+      getRows: (key) => readOp<StoredResourceRows>('getRows', { rows: [] }, { key }),
+      mergeRows: (key, merge) => writeOp('mergeRows', { key, merge }),
+      hasContent: (key) => readOp('hasContent', false, { key }),
+      putContentAlias: (alias, key) => writeOp('putContentAlias', { alias, key }),
+      getContentByAlias: (alias) =>
+        readOp<StoredResourceContent | undefined>('getContentByAlias', undefined, { alias }),
+      getContent: (key) =>
+        readOp<StoredResourceContent | undefined>('getContent', undefined, { key }),
+      putContent: (entry) => writeOp('putContent', { entry }),
+      touchContent: (key, accessedAt, origin) =>
+        writeOp('touchContent', { key, accessedAt, origin }),
+      retainContent: (key, accessedAt, placement) =>
+        writeOp('retainContent', { key, accessedAt, placement }),
+      deleteContent: (key) => writeOp('deleteContent', { key }),
+      listContent: () => readOp('listContent', []),
+      byteTotals: () => readOp('byteTotals', { queries: 0, content: 0 }),
       deleteAll: () => {
         if (deleted) return Promise.resolve();
         this.sealScope(scopeId);

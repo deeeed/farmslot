@@ -84,6 +84,17 @@ export interface ResourceStoreByteTotals {
   content: number;
 }
 
+export interface ResourceStoreQueryStats {
+  count: number;
+  bytes: number;
+}
+
+export interface ResourceStoreQueryStatsOptions {
+  prefixes: readonly string[];
+  excludeIds?: readonly string[];
+  excludePrefixSuffix?: { prefix: string; suffix: string };
+}
+
 /** Content by identity: a review `diffHash`, a git blob id, or an artifact manifest `sha256`. */
 export interface ContentKey {
   kind: 'diff' | 'blob' | 'artifact';
@@ -144,6 +155,8 @@ export interface ResourceStore {
   getMetadata(): Promise<ResourceStoreMetadata | undefined>;
   setMetadata(metadata: ResourceStoreMetadata): Promise<void>;
   getQuery<T = unknown>(id: string): Promise<StoredResourceQuery<T> | undefined>;
+  /** Metadata only for one stored query, without loading its JSON body. Optional for custom stores. */
+  getQueryInfo?(id: string): Promise<StoredResourceQueryInfo | undefined>;
   /** Newest stored queries within the byte budget, in one platform read. */
   getQueries?(maxBytes: number): Promise<StoredResourceQuery[]>;
   putQuery<T>(entry: StoredResourceQuery<T>): Promise<void>;
@@ -151,6 +164,11 @@ export interface ResourceStore {
   /** Access recency never changes observation age. Optional for older custom stores. */
   touchQuery?(id: string, accessedAt: number, origin?: ResourceContentOrigin): Promise<void>;
   listQueries(): Promise<StoredResourceQueryInfo[]>;
+  /**
+   * Lightweight aggregate count and byte sum for stored queries matching `prefixes`, without
+   * transferring every row. Optional for custom stores; callers fall back to `listQueries()`.
+   */
+  queryCohortStats?(options: ResourceStoreQueryStatsOptions): Promise<ResourceStoreQueryStats>;
   /**
    * The entry and every row of `queryId`, from one serial read, so a hydrate never straddles a
    * merge. Rows belong to the entry with their query id: putQuery keeps them, and deleteQuery and
@@ -255,6 +273,47 @@ export function sameResourceAuthority(
   );
 }
 
+function memoryQueryInfo(entry: StoredResourceQuery): StoredResourceQueryInfo {
+  const { id, observedAt, accessedAt, bytes, origin, cohort } = entry;
+  return { id, observedAt, accessedAt, bytes, origin, cohort };
+}
+
+function computeMemoryQueryCohortStats(
+  entries: Iterable<StoredResourceQuery>,
+  options: ResourceStoreQueryStatsOptions,
+): ResourceStoreQueryStats {
+  if (!options.prefixes.length) return { count: 0, bytes: 0 };
+  const excluded = options.excludeIds?.length ? new Set(options.excludeIds) : undefined;
+  const suffixFilter = options.excludePrefixSuffix;
+  let count = 0;
+  let bytes = 0;
+  for (const entry of entries) {
+    if (excluded?.has(entry.id)) continue;
+    if (
+      suffixFilter &&
+      entry.id.startsWith(suffixFilter.prefix) &&
+      entry.id.endsWith(suffixFilter.suffix)
+    ) {
+      continue;
+    }
+    if (options.prefixes.some((prefix) => entry.id.startsWith(prefix))) {
+      count++;
+      bytes += entry.bytes;
+    }
+  }
+  return { count, bytes };
+}
+
+function groupAliasesById(aliases: Iterable<[string, string]>): Map<string, string[]> {
+  const byId = new Map<string, string[]>();
+  for (const [alias, id] of aliases) {
+    const list = byId.get(id);
+    if (list) list.push(alias);
+    else byId.set(id, [alias]);
+  }
+  return byId;
+}
+
 export function createMemoryResourceStore(): ResourceStore {
   const entries = new Map<string, StoredResourceQuery>();
   const rows = new Map<string, Map<string, StoredResourceRow>>();
@@ -286,6 +345,10 @@ export function createMemoryResourceStore(): ResourceStore {
       return available() && entries.has(id)
         ? copy(entries.get(id) as StoredResourceQuery<T>)
         : undefined;
+    },
+    async getQueryInfo(id: string) {
+      const entry = available() ? entries.get(id) : undefined;
+      return entry ? memoryQueryInfo(entry) : undefined;
     },
     async getQueries(maxBytes) {
       if (!available()) return [];
@@ -332,16 +395,12 @@ export function createMemoryResourceStore(): ResourceStore {
       rows.set(queryId, next);
     },
     async listQueries() {
+      return available() ? [...entries.values()].map(memoryQueryInfo) : [];
+    },
+    async queryCohortStats(options) {
       return available()
-        ? [...entries.values()].map(({ id, observedAt, accessedAt, bytes, origin, cohort }) => ({
-            id,
-            observedAt,
-            accessedAt,
-            bytes,
-            origin,
-            cohort,
-          }))
-        : [];
+        ? computeMemoryQueryCohortStats(entries.values(), options)
+        : { count: 0, bytes: 0 };
     },
     async hasContent(key) {
       return available() && contents.has(resourceContentId(key));
@@ -388,8 +447,7 @@ export function createMemoryResourceStore(): ResourceStore {
     },
     async listContent() {
       if (!available()) return [];
-      const byId = new Map<string, string[]>();
-      for (const [alias, id] of aliases) byId.set(id, [...(byId.get(id) ?? []), alias]);
+      const byId = groupAliasesById(aliases);
       return [...contents.values()].map((entry) => {
         const names = byId.get(resourceContentId(entry));
         return { ...contentInfo(entry), ...(names?.length ? { aliases: names } : {}) };
