@@ -630,6 +630,43 @@ test('parseRateLimitRetryConfig and resolveProviderMediaCaps validate and resolv
     resolveProviderMediaCaps({ provider: 'router', id: 'big-model' }, env).perRequest,
     12,
   );
+  // Global FARMSLOT_PI_MAX_IMAGES applies across all providers and tightens higher model caps.
+  assert.equal(
+    resolveProviderMediaCaps(
+      { provider: 'anthropic', id: 'claude' },
+      { FARMSLOT_PI_MAX_IMAGES: '2' },
+    ).perRequest,
+    2,
+  );
+  assert.equal(
+    resolveProviderMediaCaps(
+      { provider: 'anthropic', id: 'claude', inputLimits: { images: { maxPerRequest: 20 } } },
+      { FARMSLOT_PI_MAX_IMAGES: '4' },
+    ).perRequest,
+    4,
+  );
+  assert.equal(
+    resolveProviderMediaCaps(
+      { provider: 'anthropic', id: 'claude', inputLimits: { images: { maxPerRequest: 2 } } },
+      { FARMSLOT_PI_MAX_IMAGES: '10' },
+    ).perRequest,
+    2,
+  );
+  assert.equal(
+    resolveProviderMediaCaps(
+      { provider: 'anthropic', id: 'claude' },
+      { FARMSLOT_PI_MAX_IMAGES: '0' },
+    ).perRequest,
+    undefined,
+  );
+  assert.throws(
+    () =>
+      resolveProviderMediaCaps(
+        { provider: 'anthropic', id: 'claude' },
+        { FARMSLOT_PI_MAX_IMAGES: '-1' },
+      ),
+    /FARMSLOT_PI_MAX_IMAGES/,
+  );
   // Explicit byte-cap opt-out (0) disables maxRequestBytes enforcement too.
   assert.deepEqual(
     resolveProviderMediaCaps(

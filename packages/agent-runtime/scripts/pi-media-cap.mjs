@@ -51,6 +51,26 @@ export function assertMaxImageBytes(env = process.env, ErrorClass = Error) {
   parseMaxImageBytes(env?.FARMSLOT_PI_MAX_IMAGE_BYTES, 'FARMSLOT_PI_MAX_IMAGE_BYTES', ErrorClass);
 }
 
+/**
+ * Validate a non-negative integer global per-request image count cap (`FARMSLOT_PI_MAX_IMAGES`).
+ * Returns `undefined` when unset or `0` (no global cap), or the positive image limit.
+ */
+export function resolveGlobalMaxImages(env = process.env, ErrorClass = Error) {
+  const parsed = parseMaxImageBytes(
+    env?.FARMSLOT_PI_MAX_IMAGES,
+    'FARMSLOT_PI_MAX_IMAGES',
+    ErrorClass,
+  );
+  return parsed !== undefined && parsed > 0 ? parsed : undefined;
+}
+
+/** Combine an optional provider/model per-request cap with a global `FARMSLOT_PI_MAX_IMAGES` cap. */
+export function applyGlobalMaxImages(perRequest, env = process.env, ErrorClass = Error) {
+  const globalCap = resolveGlobalMaxImages(env, ErrorClass);
+  if (globalCap === undefined) return perRequest;
+  return perRequest === undefined ? globalCap : Math.min(perRequest, globalCap);
+}
+
 /** Validate a positive safe integer setting from env/config. */
 export function parsePositiveInteger(value, name, ErrorClass = Error) {
   if (value === undefined || value === null) return undefined;
@@ -184,21 +204,24 @@ export function resolveProviderMediaCaps(model, env = process.env, ErrorClass = 
     typeof model?.provider === 'string' && typeof model?.id === 'string'
       ? resolveProviderKind(model.provider, env)
       : undefined;
-  if (caps.perRequest !== undefined || !kind) return caps;
-  const prefix = `FARMSLOT_PI_${kind.toUpperCase()}`;
-  caps.perRequest =
-    parseConfiguredModelLimits(
-      env?.[`${prefix}_MODEL_LIMITS`],
-      `${prefix}_MODEL_LIMITS`,
-      ErrorClass,
-    ).get(model.id)?.maxImages ??
-    parsePositiveInteger(env?.[`${prefix}_MAX_IMAGES`], `${prefix}_MAX_IMAGES`, ErrorClass);
+  if (caps.perRequest === undefined && kind) {
+    const prefix = `FARMSLOT_PI_${kind.toUpperCase()}`;
+    caps.perRequest =
+      parseConfiguredModelLimits(
+        env?.[`${prefix}_MODEL_LIMITS`],
+        `${prefix}_MODEL_LIMITS`,
+        ErrorClass,
+      ).get(model.id)?.maxImages ??
+      parsePositiveInteger(env?.[`${prefix}_MAX_IMAGES`], `${prefix}_MAX_IMAGES`, ErrorClass);
+  }
+  caps.perRequest = applyGlobalMaxImages(caps.perRequest, env, ErrorClass);
   return caps;
 }
 
 /** Validate media/image cap environment variables at extension load time. */
 export function assertMediaCapSettings(env = process.env, ErrorClass = Error) {
   assertMaxImageBytes(env, ErrorClass);
+  resolveGlobalMaxImages(env, ErrorClass);
   for (const kind of ['ROUTER', 'LITELLM', 'OLLAMA']) {
     const prefix = `FARMSLOT_PI_${kind}`;
     parsePositiveInteger(env?.[`${prefix}_MAX_IMAGES`], `${prefix}_MAX_IMAGES`, ErrorClass);

@@ -14,6 +14,7 @@ const rateLimitModule = await import(
 );
 
 export const {
+  applyGlobalMaxImages,
   assertMaxImageBytes,
   assertMediaCapSettings,
   capContextImages,
@@ -31,6 +32,7 @@ export const {
   parseMaxImageBytes,
   parsePositiveInteger,
   parseReasoningSetting,
+  resolveGlobalMaxImages,
   resolveImageByteLimits,
   resolveMaxImageBytes,
   resolveProviderMediaCaps,
@@ -50,8 +52,9 @@ export const {
   retryTransientRateLimitFetch,
 } = rateLimitModule;
 
-/** Validate both image byte cap and HTTP 429 retry settings from `env` at extension load time. */
+/** Validate both image cap and HTTP 429 retry settings from `env` at extension load time. */
 export function assertPiRequestGuardSettings(env = process.env, ErrorClass = Error) {
   assertMaxImageBytes(env, ErrorClass);
+  resolveGlobalMaxImages(env, ErrorClass);
   parseRateLimitRetryConfig(env, ErrorClass);
 }

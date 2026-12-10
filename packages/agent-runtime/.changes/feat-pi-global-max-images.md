@@ -1,0 +1,1 @@
+- Support a provider-agnostic `FARMSLOT_PI_MAX_IMAGES` per-request image cap across all Pi providers in `pi-media-cap.mjs` and `pi-bash-timeout.mjs`.

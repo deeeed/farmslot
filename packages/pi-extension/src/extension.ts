@@ -6,6 +6,7 @@ import {
   type ExploreSpawnFn,
   MAX_EXPLORE_TURNS,
 } from './explore.js';
+import { applyContextImageBudget, type ImageContextBudgetOptions } from './image-context-budget.js';
 import {
   ALLOWED_MARK_SUBCOMMANDS,
   type MarkCommandInput,
@@ -52,6 +53,7 @@ export const MARK_PROMPT_GUIDELINE =
 export interface CreateFarmslotPiExtensionOptions {
   env?: EnvRecord;
   maxAnchorBytes?: number;
+  imageContextBudget?: ImageContextBudgetOptions | false;
   agentBinary?: string;
   harnessBinary?: string;
   piBinary?: string;
@@ -244,38 +246,22 @@ function stripMatchingQuotes(value: string): string {
   return value;
 }
 
+const ENABLE_TASK_ARGS = new Set(['on', 'show', 'enable', '1', 'true']);
+const DISABLE_TASK_ARGS = new Set(['off', 'hide', 'disable', '0', 'false']);
+
 function parseTaskCommandArg(rawArgs: string): ParsedTaskCommand {
   const trimmed = rawArgs.trim();
   if (!trimmed) return { kind: 'toggle' };
   const normalized = trimmed.toLowerCase();
-  if (
-    normalized === 'on' ||
-    normalized === 'show' ||
-    normalized === 'enable' ||
-    normalized === '1' ||
-    normalized === 'true'
-  ) {
-    return { kind: 'set-enabled', enabled: true };
-  }
-  if (
-    normalized === 'off' ||
-    normalized === 'hide' ||
-    normalized === 'disable' ||
-    normalized === '0' ||
-    normalized === 'false'
-  ) {
-    return { kind: 'set-enabled', enabled: false };
-  }
+  if (ENABLE_TASK_ARGS.has(normalized)) return { kind: 'set-enabled', enabled: true };
+  if (DISABLE_TASK_ARGS.has(normalized)) return { kind: 'set-enabled', enabled: false };
   const pathMatch = trimmed.match(/^path(?:\s+([\s\S]+))?$/i);
-  if (pathMatch) {
-    const rawTarget = (pathMatch[1] ?? '').trim();
-    if (!rawTarget) return { kind: 'invalid' };
-    if (rawTarget.toLowerCase() === 'clear') return { kind: 'clear-path' };
-    const dir = stripMatchingQuotes(rawTarget);
-    if (!dir) return { kind: 'invalid' };
-    return { kind: 'set-path', dir };
-  }
-  return { kind: 'invalid' };
+  if (!pathMatch) return { kind: 'invalid' };
+  const rawTarget = (pathMatch[1] ?? '').trim();
+  if (!rawTarget) return { kind: 'invalid' };
+  if (rawTarget.toLowerCase() === 'clear') return { kind: 'clear-path' };
+  const dir = stripMatchingQuotes(rawTarget);
+  return dir ? { kind: 'set-path', dir } : { kind: 'invalid' };
 }
 
 function formatTaskProgressSummary(snapshot: TaskWorkspaceSnapshot): string {
@@ -698,34 +684,28 @@ export function createFarmslotPiExtension(
       pendingPostResetReason = 'tree';
     });
 
-    // Inject the refreshed task anchor immediately before the next LLM request
-    // following compaction or tree navigation (including mid-run auto-compaction).
+    // Non-destructive request-time context transform: post-reset anchor + image payload budget.
     pi.on('context', (event, ctx) => {
-      if (!pendingPostResetReason) return undefined;
       const reason = pendingPostResetReason;
       pendingPostResetReason = null;
-
-      const snapshot = refreshTaskSurface(ctx);
-      if (!snapshot) return undefined;
-
-      const anchor = buildTaskAnchor(snapshot, maxAnchorBytes);
-      return {
-        messages: [
-          ...event.messages,
-          {
-            role: 'custom',
-            customType: TASK_ANCHOR_CUSTOM_TYPE,
-            content: anchor,
-            display: false,
-            details: {
-              profile: PI_EXTENSION_PROFILE_ID,
-              reason,
-              taskDir: snapshot.taskDir,
-            },
-            timestamp: Date.now(),
-          },
-        ],
-      };
+      const snapshot = reason ? refreshTaskSurface(ctx) : null;
+      const anchorMsg =
+        reason && snapshot
+          ? {
+              role: 'custom',
+              customType: TASK_ANCHOR_CUSTOM_TYPE,
+              content: buildTaskAnchor(snapshot, maxAnchorBytes),
+              display: false,
+              details: { profile: PI_EXTENSION_PROFILE_ID, reason, taskDir: snapshot.taskDir },
+              timestamp: Date.now(),
+            }
+          : undefined;
+      return applyContextImageBudget(
+        event.messages,
+        getEnv(),
+        options.imageContextBudget,
+        anchorMsg,
+      );
     });
   };
 }

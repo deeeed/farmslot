@@ -7,6 +7,7 @@ export const PI_EXTENSION_COPY_PATHS = [
   'packages/pi-extension/src/extension.ts',
   'packages/pi-extension/src/explore.ts',
   'packages/pi-extension/src/explore-guard.ts',
+  'packages/pi-extension/src/image-context-budget.ts',
   'packages/pi-extension/src/mark.ts',
   'packages/pi-extension/src/pi-types.ts',
   'packages/pi-extension/src/profile.ts',
