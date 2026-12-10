@@ -5,6 +5,7 @@ import piBashTimeout from '../scripts/pi-bash-timeout.mjs';
 import {
   capContextImages,
   DEFAULT_MAX_IMAGE_BYTES,
+  DEFAULT_MAX_IMAGES,
   formatImageCapRecord,
   IMAGE_OMITTED,
   resolveProviderMediaCaps,
@@ -630,13 +631,66 @@ test('parseRateLimitRetryConfig and resolveProviderMediaCaps validate and resolv
     resolveProviderMediaCaps({ provider: 'router', id: 'big-model' }, env).perRequest,
     12,
   );
-  // Explicit byte-cap opt-out (0) disables maxRequestBytes enforcement too.
+  // Safe stock Pi defaults apply when no model or provider limit is configured (1 MiB / 4 images).
+  assert.equal(DEFAULT_MAX_IMAGE_BYTES, 1024 * 1024);
+  assert.equal(DEFAULT_MAX_IMAGES, 4);
+  assert.deepEqual(resolveProviderMediaCaps({ provider: 'anthropic', id: 'claude' }, {}), {
+    perRequest: DEFAULT_MAX_IMAGES,
+    perMessage: undefined,
+    maxBytes: DEFAULT_MAX_IMAGE_BYTES,
+  });
+  // Global FARMSLOT_PI_MAX_IMAGES applies across all providers, tightens higher model caps, and
+  // disables the default fallback when set to 0.
+  assert.equal(
+    resolveProviderMediaCaps(
+      { provider: 'anthropic', id: 'claude' },
+      { FARMSLOT_PI_MAX_IMAGES: '2' },
+    ).perRequest,
+    2,
+  );
+  assert.equal(
+    resolveProviderMediaCaps(
+      { provider: 'anthropic', id: 'claude', inputLimits: { images: { maxPerRequest: 20 } } },
+      { FARMSLOT_PI_MAX_IMAGES: '4' },
+    ).perRequest,
+    4,
+  );
+  assert.equal(
+    resolveProviderMediaCaps(
+      { provider: 'anthropic', id: 'claude', inputLimits: { images: { maxPerRequest: 2 } } },
+      { FARMSLOT_PI_MAX_IMAGES: '10' },
+    ).perRequest,
+    2,
+  );
+  assert.equal(
+    resolveProviderMediaCaps(
+      { provider: 'anthropic', id: 'claude' },
+      { FARMSLOT_PI_MAX_IMAGES: '0' },
+    ).perRequest,
+    undefined,
+  );
+  assert.equal(
+    resolveProviderMediaCaps(
+      { provider: 'anthropic', id: 'claude', inputLimits: { images: { maxPerRequest: 20 } } },
+      { FARMSLOT_PI_MAX_IMAGES: '0' },
+    ).perRequest,
+    20,
+  );
+  assert.throws(
+    () =>
+      resolveProviderMediaCaps(
+        { provider: 'anthropic', id: 'claude' },
+        { FARMSLOT_PI_MAX_IMAGES: '-1' },
+      ),
+    /FARMSLOT_PI_MAX_IMAGES/,
+  );
+  // Explicit byte-cap opt-out (0) disables maxRequestBytes enforcement too (default count cap remains unless opted out).
   assert.deepEqual(
     resolveProviderMediaCaps(
       { provider: 'anthropic', id: 'claude', inputLimits: { maxRequestBytes: 20_971_520 } },
       { FARMSLOT_PI_MAX_IMAGE_BYTES: '0' },
     ),
-    { perRequest: undefined, perMessage: undefined, maxBytes: undefined },
+    { perRequest: DEFAULT_MAX_IMAGES, perMessage: undefined, maxBytes: undefined },
   );
   assert.deepEqual(
     resolveProviderMediaCaps(
@@ -645,7 +699,7 @@ test('parseRateLimitRetryConfig and resolveProviderMediaCaps validate and resolv
         id: 'claude',
         inputLimits: { imageBytes: 0, maxRequestBytes: 20_971_520 },
       },
-      {},
+      { FARMSLOT_PI_MAX_IMAGES: '0' },
     ),
     { perRequest: undefined, perMessage: undefined, maxBytes: undefined },
   );

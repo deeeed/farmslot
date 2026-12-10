@@ -40,7 +40,12 @@ What works out of the box standalone:
    - **Active Task & Checklist Widget (`ctx.ui.setWidget('farmslot-task', ...)`):** compact 2–5 line live panel inside trusted Farmslot task workspaces showing task title, status/phase, checklist progress bar (`3/7`), active/next step, and latest signal summary. Automatically refreshes on `session_start`, `farmslot_mark`, `turn_end`, `session_compact`, `session_tree`, and `/farmslot-task path`.
    - **Slash commands & flags:** `/farmslot-task [on|off|path <dir>|path clear]` toggles the task widget or binds/clears a manual session task path; `/farmslot-stats` displays a concise telemetry + task progress snapshot; `--farmslot-task-dir <dir>` and `--farmslot-tasks-root <dirs>` configure task discovery at launch.
    - **Headless safety:** strictly no-op when `!ctx.hasUI`, in non-TUI modes (`rpc`/`print`/`json`), or when `FARMSLOT_PI_UI=0`.
-4. **Opt-In Bounded Read-Only Subagent (`FARMSLOT_PI_SUBAGENT=1`, OFF by default)**
+4. **Cross-Turn Image-Payload Budgeting (`context` hook)**
+   - Non-destructively prunes older inline binary image blocks (`type: "image"` with base64/binary `data` or `source.data`, and `image_url` / `input_image` `data:image/*` URLs) before each model request while leaving persisted session transcripts on disk untouched.
+   - Defaults: preserves the 2 most recent inline images within a 750 KiB cumulative encoded payload budget (`DEFAULT_IMAGE_CONTEXT_MAX_IMAGES = 2`, `DEFAULT_IMAGE_CONTEXT_MAX_BYTES = 768000`), replacing pruned images in-place with a lightweight text placeholder while keeping sibling text blocks intact.
+   - Single oversized image handling: a sole latest image above `maxBytes` (750 KiB) but within `singleImageMaxBytes` (default `maxBytes * 2` = 1.5 MiB) stays intact until superseded by a newer image; an image exceeding `singleImageMaxBytes` on its own is pruned even as the sole latest image without evicting fitting earlier images.
+   - Configurable via `createFarmslotPiExtension({ imageContextBudget })` or environment variables: `FARMSLOT_PI_CONTEXT_IMAGE_BUDGET=0|false|off` (disable), `FARMSLOT_PI_CONTEXT_MAX_IMAGES` (fallback `FARMSLOT_PI_MAX_IMAGES`), `FARMSLOT_PI_CONTEXT_MAX_IMAGE_BYTES` (fallback `FARMSLOT_PI_MAX_IMAGE_BYTES`), and `FARMSLOT_PI_CONTEXT_SINGLE_IMAGE_MAX_BYTES` (`0` disables the corresponding limit).
+5. **Opt-In Bounded Read-Only Subagent (`FARMSLOT_PI_SUBAGENT=1`, OFF by default)**
    - Disabled by default so baseline `pi-farmslot-v1` adds zero subagent prompt overhead.
    - When enabled via `FARMSLOT_PI_SUBAGENT=1` or `--farmslot-subagent`, registers `farmslot_explore`:
      - Hard recursion depth cap (`depth = 1`, enforced via `FARMSLOT_PI_SUBAGENT_DEPTH` and `--no-extensions`).
@@ -101,7 +106,8 @@ resolvePiExtensionProfile({ FARMSLOT_PI_SUBAGENT: '1' }).variant;
 
 ## Source layout
 
-- `src/extension.ts` — Default `pi` extension factory (`(pi) => void`), tool registrations, `/farmslot-status` / `/farmslot-task` / `/farmslot-stats` commands, and lifecycle hooks (`session_start`, `before_agent_start`, `agent_start`/`agent_end`, `turn_start`/`turn_end`, `message_update`, `tool_execution_*`, `session_compact`, `session_tree`, `session_shutdown`).
+- `src/extension.ts` — Default `pi` extension factory (`(pi) => void`), tool registrations, `/farmslot-status` / `/farmslot-task` / `/farmslot-stats` commands, and lifecycle hooks (`session_start`, `before_agent_start`, `context`, `agent_start`/`agent_end`, `turn_start`/`turn_end`, `message_update`, `tool_execution_*`, `session_compact`, `session_tree`, `session_shutdown`).
+- `src/image-context-budget.ts` — Non-destructive cross-turn inline image-payload budgeter (`budgetContextImages`, `resolveImageContextBudget`, `measureInlineImageBytes`).
 - `src/telemetry.ts` — Live streaming `tok/s` (rolling window + turn average + exact `turn_end` reconciliation), TTFT, context rollover tone, prompt cache hit %, cumulative session cost, and active tool / touched file tracker.
 - `src/observability-ui.ts` — ANSI-width-safe live telemetry footer, compact 2–5 line active task/checklist widget, `/farmslot-stats` formatter, and `FARMSLOT_PI_UI=0` / headless guard.
 - `src/task-workspace.ts` — Task workspace resolution, `TASK.md` / `CHECKLIST.md` / `checklist-target.json` / `progress.json` / `SIGNAL.json` inspection, and UTF-8 byte-bounded (<2 KB) task-anchor formatting.

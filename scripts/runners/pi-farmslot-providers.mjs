@@ -11,7 +11,7 @@ import {
   parseConfiguredModelLimits,
   parsePositiveInteger,
   parseReasoningSetting,
-  resolveImageByteLimits,
+  resolveProviderMediaCaps,
 } from './pi-image-cap.mjs';
 
 const DEFAULT_OLLAMA = '127.0.0.1:11434';
@@ -35,6 +35,7 @@ export const PI_CONFIG_ENVIRONMENT = Object.freeze([
   'FARMSLOT_PI_REQUEST_TIMEOUT_MODE',
   'FARMSLOT_PI_PROVIDERS_DEBUG',
   'FARMSLOT_PI_WORKSPACE_TRUST',
+  'FARMSLOT_PI_MAX_IMAGES',
   'FARMSLOT_PI_MAX_IMAGE_BYTES',
   'FARMSLOT_PI_429_MAX_WAIT_MS',
   'FARMSLOT_PI_429_BASE_DELAY_MS',
@@ -107,23 +108,10 @@ export function piProviderEnvironment(model, env = process.env) {
 
 /** Image count and byte caps for one request from model `inputLimits` and pool env settings. */
 export function piModelImageCaps(model, env = process.env) {
-  const declared = (value) => (Number.isInteger(value) && value > 0 ? value : undefined);
-  const images = model?.inputLimits?.images;
-  const caps = {
-    perRequest: declared(images?.maxPerRequest),
-    perMessage: declared(images?.maxPerMessage),
-    ...resolveImageByteLimits(model, env, PiProviderConfigurationError),
-  };
-  const kind =
-    typeof model?.provider === 'string' && typeof model?.id === 'string'
-      ? piProviderKind(`${model.provider}/${model.id}`, env)
-      : undefined;
-  if (caps.perRequest !== undefined || !kind) return caps;
-  const prefix = `FARMSLOT_PI_${kind.toUpperCase()}`;
-  caps.perRequest =
-    configuredModelLimits(env[`${prefix}_MODEL_LIMITS`], `${prefix}_MODEL_LIMITS`).get(model.id)
-      ?.maxImages ?? positiveInteger(env[`${prefix}_MAX_IMAGES`], `${prefix}_MAX_IMAGES`);
-  return caps;
+  if (typeof model?.provider === 'string' && typeof model?.id === 'string') {
+    piProviderKind(`${model.provider}/${model.id}`, env);
+  }
+  return resolveProviderMediaCaps(model, env, PiProviderConfigurationError);
 }
 
 /** Refuse bad image/model limit env settings at load time before any untrimmed request runs. */

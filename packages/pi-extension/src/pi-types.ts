@@ -12,6 +12,17 @@ export interface PiTextContent {
   text: string;
 }
 
+export interface PiImageContent {
+  type: 'image';
+  data?: string | Uint8Array;
+  mimeType?: string;
+  source?: {
+    type?: string;
+    media_type?: string;
+    data?: string;
+  };
+}
+
 export interface PiToolAnnotations {
   readOnlyHint?: boolean;
   destructiveHint?: boolean;

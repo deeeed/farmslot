@@ -139,15 +139,19 @@ not displace fitting static images. Video blocks (`video`, `video_url`, `input_v
 or `video/*` MIME payloads) are stripped when a frame cap is active and count toward
 the payload byte cap otherwise. Both terminal workers and native Pi RPC sessions
 (`pi --mode rpc`) enforce these context media and byte limits.
-Total kept encoded image payload bytes are also capped at 12 MiB by default for all
+Total kept encoded image payload bytes are also capped at 1 MiB by default for all
 models (preventing HTTP gateway or provider 413 payload-size rejections even when
 under the image count limit), evicting oldest images in the same 20% batch strategy
-and dropping any single image larger than the cap before count limits apply. When a
-model declares `inputLimits.maxRequestBytes`, non-image request content and JSON
-framing overhead are reserved against it so serialized requests stay under the
-provider body limit. Override the byte cap with `inputLimits.imageBytes` on the
-model or `FARMSLOT_PI_MAX_IMAGE_BYTES` in the environment (`0` disables the byte
-cap).
+and dropping any single image larger than the cap before count limits apply. When
+neither a model limit nor a provider-specific count cap is configured, requests
+also default to at most 4 images (`DEFAULT_MAX_IMAGES = 4`). Override or disable
+the global count cap across all providers with `FARMSLOT_PI_MAX_IMAGES` (`0`
+disables the default count fallback; a positive value also tightens higher
+model/provider caps). When a model declares `inputLimits.maxRequestBytes`,
+non-image request content and JSON framing overhead are reserved against it so
+serialized requests stay under the provider body limit. Override the byte cap with
+`inputLimits.imageBytes` on the model or `FARMSLOT_PI_MAX_IMAGE_BYTES` in the
+environment (`0` disables the byte cap).
 Transient HTTP `429` responses on model `POST` requests (such as temporary in-flight
 vision-concurrency limits) back off with exponential jitter up to 60 seconds per
 request (5s initial delay, 30s per-retry ceiling), honoring `Retry-After` /
