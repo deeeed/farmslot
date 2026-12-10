@@ -11,6 +11,7 @@ import type { GatePolicy, GateSummary } from './gate-summary.js';
 import type {
   PublicationStatus,
   PublicationTarget,
+  ReviewDemotedCommentWarning,
   ReviewDiffSnapshot,
   ReviewLineageOption,
   ReviewLineComment,
@@ -37,6 +38,8 @@ export interface ReviewGatePayload {
   recommendation: string;
   reviewMd: string;
   lineComments: ReviewLineComment[];
+  /** Structured warnings for well-formed inline comments relocated into reviewMd because their line fell outside the RIGHT-side diff. */
+  demotedLineComments?: ReviewDemotedCommentWarning[];
   artifactManifest?: EvidenceManifestEntry[];
   artifactUrls?: Record<string, string>;
   /** Capture that retains the review's artifacts. Absent on older payloads. */
@@ -60,6 +63,7 @@ export type RunReviewResult = Pick<
   | 'session'
   | 'reviewMd'
   | 'lineComments'
+  | 'demotedLineComments'
   | 'reviewSnapshot'
   | 'artifactManifest'
   | 'reviewInputArtifactPaths'

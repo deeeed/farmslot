@@ -9,6 +9,14 @@ export interface ReviewLineComment {
   severity: string;
 }
 
+export interface ReviewDemotedCommentWarning {
+  path: string;
+  line: number;
+  severity: string;
+  reason: 'outside-right-diff';
+  appendedToBody: boolean;
+}
+
 export type PublicationTarget = 'draft' | 'ready';
 export type PublicationStatus =
   | 'not_published'

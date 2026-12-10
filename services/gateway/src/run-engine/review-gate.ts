@@ -31,7 +31,7 @@ import {
   resolveReviewGatePublicationAccount,
 } from '../pr-monitoring/github-account.js';
 import { loadRecipeQualityEvaluation } from '../quality/recipe-quality.js';
-import { assertReviewCommentLines } from '../review-publication/validate-comments.js';
+import { relocateReviewArtifactComments } from '../review-publication/validate-comments.js';
 import {
   markReviewedFilesViewed,
   retainViewedFilesResult,
@@ -166,12 +166,9 @@ export async function executeReviewGate(runId: string, stepGeneration?: number):
     ...new Set([...reviewInputArtifactPaths, ...reviewInputSnapshot.artifactPaths]),
   ];
   reviewSnapshot = reviewInputSnapshot.snapshot;
-  if (review.hasReview) {
-    if (review.lineComments.length) {
-      if (!reviewSnapshot) throw new Error('Review diff identity is unavailable');
-      await assertReviewCommentLines(current, review.lineComments, reviewSnapshot);
-    }
-  }
+  const demotedLineComments = review.hasReview
+    ? await relocateReviewArtifactComments(current, review, reviewSnapshot)
+    : [];
 
   // 3b. Upload artifacts and build evidence (non-fatal)
   let reviewArtifactUrls = new Map<string, string>();
@@ -302,6 +299,7 @@ export async function executeReviewGate(runId: string, stepGeneration?: number):
     recommendation: review.recommendation,
     reviewMd: review.reviewMd,
     lineComments: review.lineComments,
+    ...(demotedLineComments.length ? { demotedLineComments } : {}),
     artifactManifest: artifactManifest.length > 0 ? artifactManifest : undefined,
     artifactUrls: reviewArtifactUrls.size > 0 ? Object.fromEntries(reviewArtifactUrls) : undefined,
     artifactBundle,
@@ -695,15 +693,12 @@ export async function refreshReviewGate(runId: string): Promise<Run> {
   }
   await copyWorkerArtifacts(runId).catch(invalidateApproval);
   const review = await readReviewArtifacts(runId).catch(invalidateApproval);
-  try {
-    if (review.lineComments.length) {
-      const snapshot = (decision.payload as ReviewGatePayload).reviewSnapshot;
-      if (!snapshot) throw new Error('Review diff identity is unavailable');
-      await assertReviewCommentLines(run, review.lineComments, snapshot);
-    }
-  } catch (error) {
-    return invalidateApproval(error);
-  }
+  const demoted = await relocateReviewArtifactComments(
+    run,
+    review,
+    (decision.payload as ReviewGatePayload).reviewSnapshot,
+  ).catch(invalidateApproval);
+  const demotedLineComments = demoted.length ? demoted : undefined;
   const workerLearnings = await readTaskArtifactText(run, 'learnings.md');
 
   let artifactManifest: ArtifactRef[] | undefined;
@@ -730,6 +725,7 @@ export async function refreshReviewGate(runId: string): Promise<Run> {
     ...((target.decision.payload ?? {}) as ReviewGatePayload),
     reviewMd: review.reviewMd,
     lineComments: review.lineComments,
+    demotedLineComments,
     recommendation: review.recommendation,
     workerLearnings,
     // The manifest and the capture it was read from move together.
@@ -753,6 +749,7 @@ export async function refreshReviewGate(runId: string): Promise<Run> {
         recommendation: review.recommendation,
         reviewMd: review.reviewMd,
         lineComments: review.lineComments,
+        demotedLineComments,
         reviewSnapshot: nextPayload.reviewSnapshot,
         ...(artifactManifest ? { artifactManifest } : {}),
       },
