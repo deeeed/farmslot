@@ -314,3 +314,59 @@ test('resolveNativeDispatchRestart never clears a static review workspace bindin
   });
   assert.equal(resolved.restart, false);
 });
+
+test('resolveNativeDispatchRestart forces fresh restart when blocked on context-too-large', async () => {
+  const { run, dispatchIdx } = nativeRun({ acceptedAt: '2026-12-10T00:00:00Z' }, 'done', 'blocked');
+  run.decisions = [
+    {
+      id: 'dec-413',
+      type: 'monitor_context_too_large',
+      title: 'Context too large',
+      description: '413 ContentTooLarge',
+      actions: [
+        { id: 'replay-fresh-session', label: 'Replay with Fresh Session', style: 'primary' },
+      ],
+      createdAt: '2026-12-10T00:01:00Z',
+      context: { blockedReason: 'context-too-large', errorCode: 'context-too-large' },
+    },
+  ];
+  assert.equal(
+    shouldRestartNativeWorkerOnDispatchReplay({
+      existing: run,
+      dispatchIdx,
+      targetIdx: dispatchIdx,
+      adoptedTaskSignal: null,
+    }),
+    true,
+  );
+  const resolvedFromDecision = await resolveNativeDispatchRestart({
+    existing: run,
+    dispatchIdx,
+    targetIdx: dispatchIdx,
+    adoptedTaskSignal: null,
+  });
+  assert.equal(resolvedFromDecision.restart, true);
+  assert.equal(resolvedFromDecision.confirmedStoppedBinding, undefined);
+
+  // Even without an open decision card, a live host session carrying errorCode='context-too-large' forces restart.
+  const withoutDecision = nativeRun(
+    { generation: 'gen-1', acceptedAt: '2026-12-10T00:00:00Z' },
+    'done',
+    'blocked',
+  );
+  const resolvedFromHost = await resolveNativeDispatchRestart({
+    existing: withoutDecision.run,
+    dispatchIdx: withoutDecision.dispatchIdx,
+    targetIdx: withoutDecision.dispatchIdx,
+    adoptedTaskSignal: null,
+    probeSession: async () =>
+      hostSession({
+        state: 'idle',
+        processStopped: false,
+        errorCode: 'context-too-large',
+        error: '413 Request Entity Too Large',
+      }),
+  });
+  assert.equal(resolvedFromHost.restart, true);
+  assert.equal(resolvedFromHost.confirmedStoppedBinding, undefined);
+});

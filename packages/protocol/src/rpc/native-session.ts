@@ -521,6 +521,7 @@ export interface NativeSessionEvent {
   attachments?: NativeChatAttachmentRef[];
   /** On `session.started`: advertised slash commands and skills when known at startup. */
   availableCommands?: NativeSessionAdvertisedCommand[];
+  errorCode?: string; /** Classified error code on `error` / failed `turn.completed` (e.g. `context-too-large`). */
   /** Runner-specific diagnostics; clients render normalized fields above. */
   data?: Record<string, unknown>;
 }

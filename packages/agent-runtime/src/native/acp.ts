@@ -512,16 +512,17 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
               },
               (error) => {
                 if (closed || closing) return;
+                const errorText = error instanceof Error ? error.message : String(error);
                 const errorData = acpPromptErrorData(error);
                 publish({
                   type: 'error',
-                  text: error instanceof Error ? error.message : String(error),
+                  text: errorText,
                   ...(errorData ? { data: errorData } : {}),
                 });
                 publish({
                   type: 'turn.completed',
                   status: 'failed',
-                  ...(errorData ? { data: errorData } : {}),
+                  data: errorData ?? { error: errorText },
                 });
                 command = undefined;
                 requests.clear();

@@ -625,3 +625,51 @@ test('native pending approval requests report awaiting-input even when session s
     assert.equal(resumedProgress.kind, 'making-progress', role);
   }
 });
+
+test('native context-too-large snapshot reports awaiting-input and blocks immediately', async () => {
+  const session: NativeSessionReadResult['session'] = {
+    id: 'session-413',
+    generation: 'gen-1',
+    workerLeaseId: 'lease-1',
+    ownerPrincipalId: 'owner',
+    executionNodeId: 'local',
+    runner: 'pi',
+    nativeSessionId: 'conv-413',
+    accountContextId: 'account-1',
+    cwd: '/tmp/owned',
+    executable: 'pi',
+    version: '1.0.0',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'idle',
+    errorCode: 'context-too-large',
+    error: '413 ContentTooLarge: payload exceeds limit',
+    processPid: 1234,
+    hostPid: 1233,
+    processStopped: false,
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: false,
+      questions: false,
+      interrupt: true,
+      resume: true,
+    },
+  };
+  const run = fixRun('native', 'working');
+  run.status = 'monitoring';
+  const progress = await readRunProgress(run, {
+    native: async (): Promise<NativeSessionReadResult> => ({
+      session,
+      events: [],
+      cursor: 2,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+    }),
+  });
+  assert.equal(progress.kind, 'awaiting-input');
+  assert.equal(progress.reason, 'context-too-large');
+  assert.equal(runDecisionWaitingStatus(run, progress, 'context_too_large'), 'blocked');
+});

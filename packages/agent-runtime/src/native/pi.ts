@@ -456,7 +456,10 @@ export const piNativeAdapter: NativeAdapter = {
               type: 'turn.completed',
               status:
                 message.aborted === true ? 'interrupted' : command.failure ? 'failed' : 'completed',
-              data: { aborted: message.aborted === true },
+              data: {
+                aborted: message.aborted === true,
+                ...(command.failure && message.aborted !== true ? { error: command.failure } : {}),
+              },
             });
             command = undefined;
             toolArgs.clear();

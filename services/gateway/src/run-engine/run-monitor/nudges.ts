@@ -1,15 +1,20 @@
 // Nudge eligibility policies, message builders, stuck nudges, and one-shot worker instructions.
 import {
   type AgentRole,
+  detectNativeSnapshotContextTooLarge,
   Events,
   FLOW_STEPS,
+  MONITOR_CONTEXT_TOO_LARGE_DECISION_TYPE,
   type MonitorViolation,
   PipelineSteps,
 } from '@farmslot/protocol';
 
 import { resolveAgentTarget, selectAgentContext } from '../../agents/contexts.js';
 import { loadSlotVars } from '../../core/config.js';
-import { sendNativeWorkerInstruction } from '../../runners/native/worker-control.js';
+import {
+  readNativeWorkerSnapshot,
+  sendNativeWorkerInstruction,
+} from '../../runners/native/worker-control.js';
 import {
   classifyMonitorProgress,
   shouldDeliverStuckNudge,
@@ -79,6 +84,14 @@ export function shouldSkipMonitorNudge(
   agentStatus: AgentLiveStatus,
 ): boolean {
   if (runHasOpenHumanGate(run) || agentStatus === 'unknown') return true;
+  if (
+    run.decisions?.some(
+      (decision) =>
+        decision.type === MONITOR_CONTEXT_TOO_LARGE_DECISION_TYPE && !decision.resolvedAt,
+    )
+  ) {
+    return true;
+  }
 
   const flowHasHumanGate = FLOW_STEPS[run.flowType]?.includes(PipelineSteps.HUMAN_GATE) ?? false;
   if (
@@ -138,6 +151,8 @@ async function sendNativeMonitorNudge(
   role?: AgentRole,
   contextId?: string,
 ): Promise<boolean> {
+  const snapshot = await readNativeWorkerSnapshot(runId, role, contextId);
+  if (detectNativeSnapshotContextTooLarge(snapshot)) return false;
   const result = await sendNativeWorkerInstruction({
     runId,
     slotId,

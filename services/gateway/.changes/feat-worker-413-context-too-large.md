@@ -1,0 +1,1 @@
+- Fail fast on provider HTTP 413 (`context-too-large`) in the run monitor by immediately transitioning the run to `blocked` with zero stuck nudges and offering a `replay-fresh-session` operator action that stops the oversized session and launches a fresh runner session.

@@ -2,6 +2,8 @@ import {
   ACTIVE_RUN_STATUSES,
   type AgentContext,
   type AgentRole,
+  CONTEXT_TOO_LARGE_ERROR_CODE,
+  detectNativeSnapshotContextTooLarge,
   isRecord,
   nativeWorkerBindingIsHeld,
   normalizeRunner,
@@ -135,6 +137,9 @@ async function observeNativeContext(
     : await source.native(run.id, context?.role, context?.id);
   if ((snapshot.pendingRequests?.length ?? 0) > 0) {
     return { kind: 'awaiting-input', activeRole };
+  }
+  if (detectNativeSnapshotContextTooLarge(snapshot)) {
+    return { kind: 'awaiting-input', activeRole, reason: CONTEXT_TOO_LARGE_ERROR_CODE };
   }
   const state = snapshot.session.state;
   if (state === 'running' && activeRole === 'review-fix') {

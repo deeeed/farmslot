@@ -1,7 +1,9 @@
 // Post-resolution continuation: wake waiting resolvers, chain CI-watch dispatches, or resume engine.
 import {
   Events,
+  FRESH_SESSION_REPLAY_ACTION,
   isGateParkInFlightOrFreed,
+  MONITOR_CONTEXT_TOO_LARGE_DECISION_TYPE,
   PipelineSteps,
   pipelineStepsForRun,
   type Run,
@@ -266,6 +268,49 @@ async function handleDeferredDecisionContinuation(
   }
 }
 
+function triggerFreshSessionReplayFromDecision(
+  params: RunResolveDecisionParams,
+  card: RunDecision,
+  emit: RunEmit,
+  dependencies: RunResolveDecisionDependencies,
+  gateGeneration: number,
+): void {
+  const targetRun = getRun(params.runId);
+  const useFreshDispatch = Boolean(
+    targetRun &&
+    (targetRun.transport === 'native' || targetRun.engineState?.flags?.warmSessionReuse),
+  );
+  void (dependencies.replayStep ?? runReplayStep)(
+    {
+      runId: params.runId,
+      stepName: PipelineSteps.DISPATCH,
+      triggeredBy: 'operator',
+      ...(useFreshDispatch ? { freshDispatch: true } : {}),
+    },
+    emit,
+  )
+    .then(() => resolveMonitorDecision(params.decisionId, params.actionId))
+    .catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[run] fresh-session replay from context-too-large card on ${params.runId.slice(0, 8)} was refused: ${message}`,
+      );
+      const current = getRun(params.runId);
+      if (!current || runSupersededSince(current, gateGeneration)) return;
+      const reopened = { ...card, resolvedAt: undefined, resolvedAction: undefined };
+      const run = updateRun(params.runId, {
+        error: `Fresh-session replay was refused: ${message}`,
+        decisions: current.decisions.map((d) => (d.id === card.id ? reopened : d)),
+      });
+      emit(Events.RUN_DECISION_NEW, {
+        runId: run.id,
+        decision: pendingDecisionForRun(run, reopened),
+        slotId: run.slotId,
+      });
+      emit(Events.RUN_UPDATED, { run });
+    });
+}
+
 /** Shared decision wake/restart route. Call only after the durable resolution commits. */
 export function continueResolvedRunDecision(
   params: RunResolveDecisionParams,
@@ -273,16 +318,28 @@ export function continueResolvedRunDecision(
   dependencies: RunResolveDecisionDependencies,
   gateGeneration: number,
 ): boolean {
-  // Abort Run on a runner_unavailable card ends the run. Waking the monitor's waiter instead
-  // would settle the step and start REVIEW on unfinished work (F328).
+  const card = getRun(params.runId)?.decisions.find((d) => d.id === params.decisionId);
+  if (
+    params.actionId === FRESH_SESSION_REPLAY_ACTION &&
+    card?.type === MONITOR_CONTEXT_TOO_LARGE_DECISION_TYPE
+  ) {
+    triggerFreshSessionReplayFromDecision(params, card, emit, dependencies, gateGeneration);
+    return false;
+  }
+  // Abort Run on a runner_unavailable or context_too_large card ends the run. Waking the
+  // monitor's waiter instead would settle the step and start REVIEW on unfinished work (F328).
   if (
     params.actionId === 'abort' &&
-    getRun(params.runId)?.decisions.find((d) => d.id === params.decisionId)?.type ===
-      'monitor_runner_unavailable'
+    (card?.type === 'monitor_runner_unavailable' ||
+      card?.type === MONITOR_CONTEXT_TOO_LARGE_DECISION_TYPE)
   ) {
+    const reason =
+      card.type === MONITOR_CONTEXT_TOO_LARGE_DECISION_TYPE
+        ? 'Aborted by the operator after provider rejected oversized context (context-too-large)'
+        : 'Aborted by the operator after its runner became unavailable';
     void (dependencies.cancelRun ?? runCancel)({
       runId: params.runId,
-      reason: 'Aborted by the operator after its runner became unavailable',
+      reason,
     })
       // The cancel fenced the run, so the monitor's waiter ends without settling its step.
       .then(() => resolveMonitorDecision(params.decisionId, params.actionId))
