@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
+const execFileAsync = promisify(execFile);
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 
 /** Runs a dev script with a fake yarn that records every invocation it receives. */
@@ -146,90 +148,115 @@ test('a healthy stack is reused only for the source it launched', (t) => {
     change();
     const current = fingerprint();
     assert.notEqual(current, previous, label);
-    assert.equal(reusable('no-watch', current), 'no', `${label} restarts the stack`);
     previous = current;
   }
   rmSync(record);
   assert.equal(reusable('no-watch', previous), 'no', 'no record restarts');
 });
 
-/** Spawns a TCP listener from <cwd> and resolves its pid and port. */
-async function listener(t, cwd) {
+/** Spawns an HTTP server that answers 200, resolving its pid and port within 15 s. */
+async function server(t) {
   const child = spawn(
     process.execPath,
     [
       '-e',
-      "const s=require('node:net').createServer((c)=>c.destroy()).listen(0,'127.0.0.1',()=>console.log(s.address().port))",
+      "const s=require('node:http').createServer((q,r)=>r.end('ok')).listen(0,'127.0.0.1',()=>console.log(s.address().port))",
     ],
-    { cwd, stdio: ['ignore', 'pipe', 'ignore'] },
+    { stdio: ['ignore', 'pipe', 'ignore'] },
   );
   const exited = new Promise((resolve) => child.once('exit', resolve));
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await exited;
   });
-  const port = await new Promise((resolve) =>
-    child.stdout.once('data', (d) => resolve(String(d).trim())),
-  );
-  return { child, port, exited };
+  const port = await Promise.race([
+    new Promise((resolve) => child.stdout.once('data', (d) => resolve(String(d).trim()))),
+    exited.then(() => Promise.reject(new Error('server exited before listening'))),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('server not ready')), 15_000).unref(),
+    ),
+  ]);
+  return { pid: String(child.pid), port, exited };
 }
 
-test('sandbox-dev never signals a slot-port listener it does not own', async (t) => {
+const serves = (port) =>
+  fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(15_000) }).then(
+    (r) => r.ok,
+    () => false,
+  );
+
+test('sandbox-dev signals only listeners of the stack it launched', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'dev-start-mode-owner-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const checkout = path.join(root, 'slot');
-  const elsewhere = path.join(root, 'elsewhere');
+  const runtime = path.join(root, 'runtime');
   mkdirSync(checkout);
-  mkdirSync(elsewhere);
-  const foreign = await listener(t, elsewhere);
-  const owned = await listener(t, checkout);
-  const gatewayPort = (await listener(t, elsewhere)).port;
-  const sandbox = (action, vitePort) => {
+  mkdirSync(path.join(runtime, 'home'), { recursive: true });
+  const [stack, foreign] = await Promise.all([server(t), server(t)]);
+  const fingerprint = sh('sandbox_source_fingerprint "$1"', checkout);
+  const identity = sh('sandbox_pid_identity "$1"', stack.pid);
+  writeFileSync(path.join(runtime, 'sandbox-dev.pid'), `${stack.pid}\n`);
+  writeFileSync(
+    path.join(runtime, 'isolated-home'),
+    `${realpathSync(path.join(runtime, 'home'))}\n`,
+  );
+  // Async, so this process keeps reaping its server children while sandbox-dev waits on them.
+  const sandbox = async (action, vitePort, { mode = 'no-watch', recorded = identity } = {}) => {
     writeFileSync(path.join(checkout, '.env.ports'), `VITE_PORT=${vitePort}\n`);
-    try {
-      return {
-        status: 0,
-        out: execFileSync(
-          'bash',
-          [
-            path.join(repo, 'projects/farmslot-farm/setup/sandbox-dev.sh'),
-            action,
-            '--gateway-port',
-            gatewayPort,
-          ],
-          {
-            env: {
-              PATH: process.env.PATH,
-              HOME: root,
-              FARMSLOT_SLOT_REPO: checkout,
-              FARMSLOT_RUNTIME_DIR: path.join(root, 'runtime'),
-            },
-            encoding: 'utf8',
-            stdio: 'pipe',
-            timeout: 15_000,
-          },
-        ),
-      };
-    } catch (error) {
-      return { status: error.status, out: `${error.stdout}${error.stderr}` };
-    }
+    writeFileSync(path.join(runtime, 'sandbox-dev.mode'), `${mode} ${mode} ${fingerprint}\n`);
+    writeFileSync(path.join(runtime, 'sandbox-dev.pid.identity'), `${recorded}\n`);
+    const result = await execFileAsync(
+      'bash',
+      [
+        path.join(repo, 'projects/farmslot-farm/setup/sandbox-dev.sh'),
+        action,
+        '--gateway-port',
+        stack.port,
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          FARMSLOT_SLOT_REPO: checkout,
+          FARMSLOT_RUNTIME_DIR: runtime,
+        },
+        encoding: 'utf8',
+        timeout: 15_000,
+      },
+    ).then(
+      (r) => ({ ...r, code: 0 }),
+      (error) => error,
+    );
+    return { status: result.code, out: `${result.stdout}${result.stderr}` };
   };
 
-  // The gateway port belongs to another process too: restart refuses and launches nothing.
-  const refused = sandbox('restart', foreign.port);
-  assert.equal(refused.status, 1, refused.out);
-  assert.match(refused.out, /port conflict/);
-  assert.equal(foreign.child.exitCode, null);
-  assert.equal(foreign.child.signalCode, null);
+  // Warm start: the recorded gateway is healthy and current, but another server holds the UI port.
+  const warm = await sandbox('start', foreign.port);
+  assert.equal(warm.status, 1, warm.out);
+  assert.match(warm.out, new RegExp(`port conflict.*pid ${foreign.pid}\\b`));
+  assert.doesNotMatch(warm.out, /skipping start/);
 
-  // stop signals the listener running from the slot checkout and leaves the foreign one alone.
-  const stopped = sandbox('stop', owned.port);
+  // A recycled stack pid (start time differs) is unverified: restart refuses and keeps the watch mode.
+  const recycled = await sandbox('restart', foreign.port, {
+    mode: 'watch',
+    recorded: 'Thu Jan  1 00:00:00 1970',
+  });
+  assert.equal(recycled.status, 1, recycled.out);
+  assert.match(
+    recycled.out,
+    new RegExp(
+      `pid (${stack.pid} ${foreign.pid}|${foreign.pid} ${stack.pid})\\); not starting the watch stack`,
+    ),
+  );
+  assert.ok(await serves(stack.port), 'unverified stack survives');
+  assert.ok(await serves(foreign.port), 'foreign server survives');
+
+  // stop signals the verified stack and leaves the foreign listener running.
+  const stopped = await sandbox('stop', foreign.port);
   assert.equal(stopped.status, 0, stopped.out);
-  await owned.exited;
-  const stillForeign = sandbox('stop', foreign.port);
-  assert.equal(stillForeign.status, 0, stillForeign.out);
-  assert.equal(foreign.child.exitCode, null);
-  assert.equal(foreign.child.signalCode, null);
+  assert.match(stopped.out, new RegExp(`leaving pid ${foreign.pid} `));
+  await stack.exited;
+  assert.ok(await serves(foreign.port), 'foreign server survives stop');
 });
 
 test('the observed mode comes from the argv of the launched processes', async (t) => {

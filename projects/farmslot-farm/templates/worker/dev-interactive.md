@@ -73,7 +73,7 @@ bash {{recipe_validate_wrapper}} \
 - Author or update `{{TASK_DIR}}/artifacts/recipe.json` so it covers the ticket acceptance criteria and includes the required `$schema: "https://farmslot.io/schemas/recipe-v1.schema.json"`, `description`, and `workflow`.
 - Use state/command actions for backend and CLI acceptance criteria. A recipe may be omitted only when no declared project action can exercise the changed behavior; record the exact limitation and the replacement deterministic validation in `artifacts/report.md`.
 - Prefer adapting `{{recipe_example_banner}}` for demo-banner smoke tasks.
-- A prepared slot sandbox runs without file watchers. Only when preparation provided it and a recipe or visual proof uses it (gateway :{{WATCHER_PORT}} or its UI), reload it after editing gateway, node or UI code: `FARMSLOT_SLOT_REPO={{REPO}} bash {{sandbox_dev_script}} restart --gateway-port {{WATCHER_PORT}}` (it keeps the stack's watch mode). Never start a sandbox preparation did not provide.
+- A prepared slot sandbox runs without file watchers. Only when preparation provided it and a recipe or visual proof uses it (gateway :{{WATCHER_PORT}} or its UI), reload it after editing gateway, node or UI code: `FARMSLOT_SLOT_REPO={{REPO}} bash {{NODE_SUPPORT_DIR}}/projects/farmslot-farm/setup/sandbox-dev.sh restart --gateway-port {{WATCHER_PORT}}` (it keeps the stack's watch mode). Never start a sandbox preparation did not provide.
 - Run a **fast** recipe after implementation (no video). For visual work, also run a **proof** publication replay:
   ```bash
   bash {{recipe_validate_wrapper}} ... --slow 2000 --record-video=full-run --task-dir {{TASK_DIR}}

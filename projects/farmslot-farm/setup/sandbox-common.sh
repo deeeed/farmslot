@@ -57,14 +57,19 @@ sandbox_process_tree() {
     }'
 }
 
-# Classify listeners on <port>... as "owned <pid>" or "foreign <pid>". A listener
-# is owned when it descends from the recorded stack <pid> or runs from inside the
-# slot <repo> (an orphan of an earlier stack); anything else is not ours to stop.
+# Start time of <pid>; a recycled pid does not share it.
+sandbox_pid_identity() {
+  [[ "$1" =~ ^[0-9]+$ ]] || return 0
+  ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//' || true
+}
+
+# Classify listeners on <port>... as "owned <pid>" or "foreign <pid>". Only
+# descendants of <stack_pid>, the verified stack root, are owned; without one,
+# every listener is foreign and must never be signaled.
 sandbox_port_listeners() {
-  local stack_pid="$1" repo tree port pid cwd
+  local stack_pid="$1" tree port pid
   local -a filters=()
-  repo="$(cd "$2" && pwd -P)"
-  shift 2
+  shift
   for port in "$@"; do
     if [[ "$port" =~ ^[1-9][0-9]*$ ]]; then filters+=(-iTCP:"$port"); fi
   done
@@ -72,26 +77,16 @@ sandbox_port_listeners() {
   tree="$(sandbox_process_tree "$stack_pid")"
   { lsof -nP "${filters[@]}" -sTCP:LISTEN -t 2>/dev/null || true; } | sort -u | while read -r pid; do
     [[ -n "$pid" ]] || continue
-    cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)"
-    if grep -qx "$pid" <<<"$tree" || [[ "$cwd" == "$repo" || "$cwd" == "$repo"/* ]]; then
-      echo "owned $pid"
-    else
-      echo "foreign $pid"
-    fi
+    if grep -qx "$pid" <<<"$tree"; then echo "owned $pid"; else echo "foreign $pid"; fi
   done
 }
 
 # Mode the stack under <pid> actually runs, from its processes' argv.
 sandbox_observed_dev_mode() {
-  ps -axo pid=,ppid=,command= | awk -v root="$1" '
-    { pid[NR] = $1; parent[$1] = $2; $1 = $2 = ""; command[pid[NR]] = $0 }
-    END {
-      keep[root] = 1
-      do { grew = 0; for (i in pid) { p = pid[i]; if (!(p in keep) && (parent[p] in keep)) { keep[p] = 1; grew = 1 } } } while (grew)
-      mode = "no-watch"
-      for (p in keep) if (command[p] ~ /tsx\/dist\/cli\.mjs watch|vite\/bin\/vite\.js *$/) mode = "watch"
-      print mode
-    }'
+  ps -axo pid=,command= | awk '
+    FILENAME == ARGV[1] { keep[$1] = 1; next }
+    ($1 in keep) && /tsx\/dist\/cli\.mjs watch|vite\/bin\/vite\.js *$/ { mode = "watch" }
+    END { print mode ? mode : "no-watch" }' <(sandbox_process_tree "$1") -
 }
 
 # A healthy stack is reusable when it was launched for the requested mode from
