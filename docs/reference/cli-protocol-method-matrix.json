@@ -782,6 +782,10 @@
       "surface": "rpc-only",
       "note": "Owned agent workspace session; available in Copilot and farmslot rpc."
     },
+    "native.session.workspace.resolve": {
+      "surface": "rpc-only",
+      "note": "Find which file relative chat paths name on the session's node; available through farmslot rpc."
+    },
     "node.health": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."

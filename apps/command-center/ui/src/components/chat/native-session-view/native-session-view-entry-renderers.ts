@@ -27,6 +27,7 @@ import { resolveThinkingOpenForMode } from '../native-display-mode.js';
 import type { NativeInteractiveCardSubmitDetail } from '../native-interactive-card.js';
 import { renderThinkingDrawer, renderTurnTelemetryPill } from '../native-session-streaming.js';
 
+import { nativeMessagePathTargets } from './native-path-links-view.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import {
   renderToolEntryContent,
@@ -51,6 +52,7 @@ export function renderMarkdownMessage(
   return html`<chat-message
     .message=${message}
     ?fileLinks=${host.workspaceAllowed}
+    .pathTargets=${nativeMessagePathTargets(host, entry, content)}
   ></chat-message>`;
 }
 
@@ -174,6 +176,7 @@ function renderAssistantContent(
       return html`<chat-message
         .message=${message}
         ?fileLinks=${host.workspaceAllowed}
+        .pathTargets=${nativeMessagePathTargets(host, entry, message.content)}
       ></chat-message>`;
     }
     const cardKey = `${sessionScope}:${entry.key}:${segment.index}`;

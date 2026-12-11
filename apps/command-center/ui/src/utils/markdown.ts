@@ -1,6 +1,8 @@
 import DOMPurify from 'dompurify';
 import { Marked, marked, Renderer, type Token, type TokensList } from 'marked';
 
+import { needsChatPathResolution } from '@farmslot/protocol/t3-links';
+
 import { type FilePathPosition, formatFilePathPosition } from './t3/fileLinks.js';
 import {
   inlineCodeFilePathCandidate,
@@ -48,7 +50,34 @@ const showsText = (tokens: Token[] | undefined): boolean =>
 /** Options for chat markdown: `fileLinks` turns file paths into workspace file chips. */
 export interface ChatMarkdownOptions {
   fileLinks?: boolean;
+  /**
+   * Files that relative paths resolved to on the session's node, by path as written. When given,
+   * a relative path missing here is plain text; absolute, `~/` and `..` paths link as written.
+   */
+  pathTargets?: ReadonlyMap<string, string>;
 }
+
+// The targets of the message being parsed; parsing is synchronous, so one message at a time.
+let parsingPathTargets: ReadonlyMap<string, string> | undefined;
+
+function linkedFile(target: FilePathPosition | null): FilePathPosition | null {
+  if (!target || !parsingPathTargets || !needsChatPathResolution(target.path)) return target;
+  const resolved = parsingPathTargets.get(target.path);
+  return resolved ? { ...target, path: resolved } : null;
+}
+
+function withPathTargets<T>(targets: ReadonlyMap<string, string> | undefined, parse: () => T): T {
+  parsingPathTargets = targets;
+  try {
+    return parse();
+  } finally {
+    parsingPathTargets = undefined;
+  }
+}
+
+/** A cache key part for `pathTargets`: rendered links change when a path resolves. */
+export const chatPathTargetsKey = (targets: ReadonlyMap<string, string> | undefined) =>
+  targets ? `:${JSON.stringify([...targets])}` : '';
 
 /**
  * A chip naming a workspace file, as T3 Code shows one: the basename and line, the full target in
@@ -95,7 +124,9 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
     },
     renderer: {
       link(token) {
-        const target = fileLinks ? parseMarkdownFileLink(token.href) : null;
+        const parsed = fileLinks ? parseMarkdownFileLink(token.href) : null;
+        const target = linkedFile(parsed);
+        if (parsed && !target) return this.parser.parseInline(token.tokens);
         if (target) {
           const label = isMarkdownFileLinkLabel(token.text, token.href)
             ? fileChipLabel(target)
@@ -106,7 +137,7 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
       },
       codespan(token) {
         const candidate = fileLinks ? inlineCodeFilePathCandidate(token.text) : null;
-        const target = candidate === null ? null : parseMarkdownFileLink(candidate);
+        const target = candidate === null ? null : linkedFile(parseMarkdownFileLink(candidate));
         return target
           ? fileChip(target, `<code>${token.text}</code>`)
           : `<code>${token.text}</code>`;
@@ -131,7 +162,10 @@ const markedFor = (options: ChatMarkdownOptions) =>
 
 /** Chat message markdown before sanitizing: lists, links, code and tables; raw HTML stays text. */
 export function chatMarkdownHtml(md: string, options: ChatMarkdownOptions = {}): string {
-  return markedFor(options).parse(md, { async: false }) as string;
+  return withPathTargets(
+    options.pathTargets,
+    () => markedFor(options).parse(md, { async: false }) as string,
+  );
 }
 
 const sanitizeChat = (html: string) => DOMPurify.sanitize(html, { ADD_ATTR: ['target'] });
@@ -158,7 +192,7 @@ export function renderChatMarkdown(md: string, options: ChatMarkdownOptions = {}
     return sanitizeChat(chatMarkdownHtml(md, options));
   const links = Object.keys(tokens.links).length ? JSON.stringify(tokens.links) : '';
   const walk = chat.defaults.walkTokens;
-  const scope = options.fileLinks ? 'f' : '';
+  const scope = options.fileLinks ? `f${chatPathTargetsKey(options.pathTargets)}` : '';
   const generation = highlightGeneration();
   let html = '';
   for (const [index, token] of tokens.entries()) {
@@ -172,7 +206,7 @@ export function renderChatMarkdown(md: string, options: ChatMarkdownOptions = {}
     let block = tail ? undefined : chatBlocks.get(key);
     if (block === undefined) {
       if (walk) chat.walkTokens([token], walk);
-      const rendered = chat.parser([token]);
+      const rendered = withPathTargets(options.pathTargets, () => chat.parser([token]));
       block = rendered && sanitizeChat(rendered);
     } else chatBlocks.delete(key);
     if (!tail) putCapped(chatBlocks, key, block, CHAT_BLOCK_LIMIT);

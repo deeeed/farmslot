@@ -192,6 +192,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.workspace.diff`         | native-owner         |                                                                                    |
 | `native.session.workspace.list`         | native-owner         |                                                                                    |
 | `native.session.workspace.read`         | native-owner         |                                                                                    |
+| `native.session.workspace.resolve`      | native-owner         |                                                                                    |
 | `node.connect`                          | node-subject         |                                                                                    |
 | `node.health`                           | operator             |                                                                                    |
 | `node.health.all`                       | operator             |                                                                                    |

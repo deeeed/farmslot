@@ -2,7 +2,6 @@ import {
   NATIVE_ATTACHMENT_MAX_COUNT,
   type NativeChatAttachmentInput,
   type NativeSessionCreateParams,
-  type NativeSessionInfo,
   type NativeSessionRequester,
   type NativeSessionResponse,
   normalizeNativeSessionEnv,
@@ -12,86 +11,20 @@ import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-
 import { Methods } from '@farmslot/protocol/rpc';
 
 import type { NativeAttachmentChunkPayload } from './attachments.js';
-import { nativeTurnDiff } from './checkpoint.js';
 import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
-import {
-  NATIVE_HOST_REPLY_UNKNOWN,
-  NATIVE_HOST_UNAVAILABLE,
-  NATIVE_HOST_VERSION_SKEW,
-  NATIVE_SOURCE_UNAVAILABLE,
-  preservedNativeHostCode,
-} from './host-unavailable.js';
+import { preservedNativeHostCode } from './host-unavailable.js';
 import { decodeQueuedEditText, decodeSteerAllCommandIds } from './ipc-decoders.js';
+import { nativeParamString as string, NativeSessionMethodError } from './method-error.js';
 import { NATIVE_PROFILE_METHODS, routeNativeProfile } from './profile-service.js';
-import { nativeWorkspaceChanges, nativeWorkspaceDiff, nativeWorkspaceList } from './workspace.js';
-import { readWorkspaceFile } from './workspace-files.js';
+import { nativeWorkspaceMethod } from './workspace-method.js';
 
+export { NativeSessionMethodError } from './method-error.js';
 export { parseNativeSessionRequester } from './requester.js';
-
-export class NativeSessionMethodError extends Error {
-  constructor(
-    readonly code:
-      | 'INVALID_PARAMS'
-      | 'NATIVE_SESSION_ERROR'
-      | 'NATIVE_SESSION_BUSY'
-      | 'NOT_FOUND'
-      | 'ALREADY_CONSUMED'
-      | typeof NATIVE_HOST_UNAVAILABLE
-      | typeof NATIVE_HOST_VERSION_SKEW
-      | typeof NATIVE_SOURCE_UNAVAILABLE
-      | typeof NATIVE_HOST_REPLY_UNKNOWN,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'NativeSessionMethodError';
-  }
-}
-
-/**
- * One changed file's diff between the checkpoints of the `turn.changes` event at `sequence`. A
- * pinned worker reads that event within its own lease, as it reads the rest of its history.
- */
-async function turnDiff(
-  client: NativeSessionClient,
-  principal: string,
-  session: NativeSessionInfo,
-  params: Record<string, unknown>,
-  path: string,
-): Promise<string> {
-  const sequence = params.sequence;
-  if (typeof sequence !== 'number' || !Number.isInteger(sequence) || sequence < 1)
-    throw new NativeSessionMethodError('INVALID_PARAMS', 'sequence must be a positive integer');
-  const lease = session.workerManaged ? session.workerLeaseId : undefined;
-  const page = lease
-    ? // A sequence outside the lease's window is not this worker's.
-      await client
-        .readWorker(principal, session.id, lease, sequence - 1, 1)
-        .catch((error: unknown) => {
-          if (/history cursor/.test((error as Error).message)) return undefined;
-          throw error;
-        })
-    : await client.read(principal, session.id, sequence - 1, 1);
-  const [event] = page?.events ?? [];
-  const changes = event?.sequence === sequence && event.type === 'turn.changes' && event.changes;
-  if (!changes || !changes.from || !changes.to || !changes.files.some((file) => file.path === path))
-    throw new NativeSessionMethodError('INVALID_PARAMS', 'That turn lists no such changed file');
-  const diff = await nativeTurnDiff(session.cwd, session.id, changes.from, changes.to, path);
-  if (diff === undefined)
-    throw new NativeSessionMethodError('NOT_FOUND', "This turn's changes are no longer retained");
-  return diff;
-}
 
 /** A send's `delivery`: `steer`, or none for an ordinary send. */
 export function nativeSendDelivery(params: Record<string, unknown>): 'steer' | undefined {
   if (params.delivery === undefined || params.delivery === 'steer') return params.delivery;
   throw new NativeSessionMethodError('INVALID_PARAMS', "delivery must be 'steer'");
-}
-
-function string(params: Record<string, unknown>, key: string): string {
-  const value = params[key];
-  if (typeof value !== 'string' || !value.trim())
-    throw new NativeSessionMethodError('INVALID_PARAMS', `${key} must be a nonempty string`);
-  return value;
 }
 
 function parseAttachmentInputs(
@@ -281,6 +214,7 @@ export async function routeNativeSession(
       case Methods.NATIVE_SESSION_WORKSPACE_READ:
       case Methods.NATIVE_SESSION_WORKSPACE_CHANGES:
       case Methods.NATIVE_SESSION_WORKSPACE_DIFF:
+      case Methods.NATIVE_SESSION_WORKSPACE_RESOLVE:
       case Methods.NATIVE_SESSION_TURN_DIFF: {
         const sessionId = string(p, 'sessionId');
         const inspect = async () => {
@@ -303,19 +237,7 @@ export async function routeNativeSession(
           return session;
         };
         const session = await inspect();
-        let result: unknown;
-        if (method === Methods.NATIVE_SESSION_WORKSPACE_CHANGES)
-          result = await nativeWorkspaceChanges(session.cwd);
-        else {
-          const path = string(p, 'path');
-          if (method === Methods.NATIVE_SESSION_TURN_DIFF)
-            result = { path, diff: await turnDiff(client, principal, session, p, path) };
-          else if (method === Methods.NATIVE_SESSION_WORKSPACE_LIST)
-            result = await nativeWorkspaceList(session.cwd, path);
-          else if (method === Methods.NATIVE_SESSION_WORKSPACE_DIFF)
-            result = { path, diff: await nativeWorkspaceDiff(session.cwd, path) };
-          else result = await readWorkspaceFile(session.cwd, path);
-        }
+        const result = await nativeWorkspaceMethod(client, principal, method, p, session);
         // File reads await the OS. Refuse their result if a handoff won during that await.
         if (session.workerManaged) await inspect();
         return result;

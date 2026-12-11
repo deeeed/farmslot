@@ -1,0 +1,1 @@
+- Route `native.session.workspace.resolve` to the session's node, keeping only base directories the caller could preview (a registered slot, or any allowed directory for an admin in Bypass).

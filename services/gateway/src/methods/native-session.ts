@@ -34,6 +34,7 @@ import { currentSessionOriginator } from '../security/work-originator.js';
 import { nativeNodeListDir } from './native-node-dir.js';
 import { nativeCatalog } from './native-workspace.js';
 import { readExternalNativeWorkspaceFile } from './native-workspace-external.js';
+import { scopeNativeWorkspaceResolveParams } from './native-workspace-resolve.js';
 
 const ownerNameLocks = new Map<string, Promise<unknown>>();
 
@@ -201,17 +202,23 @@ export async function nativeSessionRoute(
     );
   const allowWorkers = nativeOwnerCanUseWorkers(actingPrincipal);
   try {
-    const params = validateNativeSessionEnvParam(
+    const validated = validateNativeSessionEnvParam(
       method,
       assertValidNativeRouteParams(value, allowWorkers),
     );
+    const scoped =
+      method === Methods.NATIVE_SESSION_WORKSPACE_RESOLVE
+        ? await scopeNativeWorkspaceResolveParams(actingPrincipal, validated, allowWorkers)
+        : undefined;
+    const params = scoped?.params ?? validated;
+    const admit = scoped?.admit ?? ((result: unknown) => result);
     const externalRead = maybeReadExternalWorkspace(method, params, actingPrincipal, allowWorkers);
     if (externalRead) return await externalRead;
     // Pinned worker routes validate the stored owner and the caller's supervision authority.
     if (params.worker !== undefined && NATIVE_WORKER_INPUT_METHODS.includes(method))
       return await routeNativeWorkerInput(method, params, emit);
     if (params.worker !== undefined && NATIVE_WORKER_READ_METHODS.includes(method))
-      return await routeNativeWorkerRead(method, params);
+      return admit(await routeNativeWorkerRead(method, params));
     if (params.worker !== undefined)
       throw new GatewayMethodError('INVALID_PARAMS', 'Worker control requires its pinned route');
     const delegated = isStandaloneAdmin(actingPrincipal);
@@ -375,7 +382,7 @@ export async function nativeSessionRoute(
         sessions: inventory.sessions.filter((session) => !session.workerManaged),
       };
     }
-    return result;
+    return admit(result);
   } catch (error) {
     throw nativeRouteError(error);
   }

@@ -9,11 +9,14 @@ import {
 
 import type { FileEntry } from '../../workspace/file-tree.js';
 import {
+  isSilentWorkspaceError,
   WorkspaceReadCancelledError,
+  type WorkspaceReads,
   WorkspaceReadUnavailableError,
 } from '../../workspace/workspace-reads.js';
 
 import { isCacheEntryFresh, type NativeWorkspaceCache } from './workspace-cache.js';
+import { workspaceOpenError } from './workspace-open-error.js';
 import { mergeTreeChildren, toFileEntries } from './workspace-tree.js';
 
 /** Commands a native view sends. Its reads come from the shared resource cache. */
@@ -29,6 +32,7 @@ export type NativeSessionCommand =
   | typeof Methods.NATIVE_SESSION_EDIT_QUEUED
   | typeof Methods.NATIVE_SESSION_STEER_ALL_QUEUED
   | typeof Methods.NATIVE_SESSION_TURN_DIFF
+  | typeof Methods.NATIVE_SESSION_WORKSPACE_RESOLVE
   | typeof Methods.NATIVE_SESSION_CLOSE
   | typeof Methods.NATIVE_PROFILE_ADD
   | typeof Methods.NATIVE_PROFILE_REMOVE
@@ -45,7 +49,7 @@ export interface WorkspaceReadHandle {
   status: string;
   error: string;
   retry(): Promise<unknown>;
-  read<T>(method: string, params: unknown, apply: (value: T) => void): Promise<T>;
+  read: WorkspaceReads['read'];
 }
 
 export interface WorkspaceTarget {
@@ -94,31 +98,23 @@ export function workspaceParams(
   };
 }
 
-export function isSilentWorkspaceError(error: unknown): boolean {
-  return (
-    error instanceof WorkspaceReadCancelledError || error instanceof WorkspaceReadUnavailableError
-  );
-}
-
-/** Opens `path` in Files tab at `line`, listing its directory when switching tabs/dirs. */
+/**
+ * Opens `path` in the Files tab at `line`. The file is read first; the tree moves to its directory
+ * only once the read succeeds; a failed read, even over stale cached bytes, leaves the tree.
+ */
 export async function openWorkspacePath(
   ctx: WorkspaceIoContext,
   path: string,
   line = 0,
 ): Promise<void> {
-  ctx.host.externalPath = '';
+  const read = { path, display: 'source' as const, target: ctx.target, line, current: true };
+  if (!(await loadWorkspaceFile(ctx, read))) return;
   const directory = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.';
-  if (ctx.host.tab !== 'files' || ctx.host.directory !== directory) {
-    ctx.reads.clear();
-    ctx.host.tab = 'files';
-    ctx.host.directory = directory;
-    ctx.host.treeEntries = [];
-    ctx.host.selected = '';
-    ctx.host.source = undefined;
-    ctx.host.diff = undefined;
-    await refreshWorkspaceTab(ctx);
-  }
-  await loadWorkspaceFile(ctx, { path, display: 'source', target: ctx.target, line });
+  if (ctx.host.tab === 'files' && ctx.host.directory === directory) return;
+  ctx.host.tab = 'files';
+  ctx.host.directory = directory;
+  ctx.host.treeEntries = [];
+  await refreshWorkspaceTab(ctx);
 }
 
 /**
@@ -159,7 +155,7 @@ export async function openExternalWorkspacePath(
     apply(result);
   } catch (error) {
     if (ctx.isCurrentRevision(revision) && !isSilentWorkspaceError(error)) {
-      ctx.host.error = (error as Error).message;
+      ctx.host.error = workspaceOpenError(path, error);
     }
   } finally {
     if (ctx.isCurrentRevision(revision)) ctx.host.loading = false;
@@ -237,9 +233,11 @@ export async function loadWorkspaceFile(
     target: WorkspaceTarget;
     line: number;
     background?: boolean;
+    /** Settle on the current read outcome, not on cached or retained bytes of an earlier read. */
+    current?: boolean;
   },
-): Promise<void> {
-  const { path, display, target, line, background = false } = params;
+): Promise<boolean> {
+  const { path, display, target, line, background = false, current = false } = params;
   const revision = ctx.nextRevision();
   ctx.host.externalPath = '';
   ctx.host.line = line;
@@ -260,7 +258,7 @@ export async function loadWorkspaceFile(
       ctx.host.source = undefined;
     }
     ctx.host.loading = false;
-    if (isCacheEntryFresh(hit) && !background) return;
+    if (isCacheEntryFresh(hit) && !background && !current) return true;
   } else if (!background) {
     ctx.host.source = undefined;
     ctx.host.diff = undefined;
@@ -280,6 +278,7 @@ export async function loadWorkspaceFile(
         Methods.NATIVE_SESSION_WORKSPACE_READ,
         workspaceParams(target, { path }),
         apply,
+        { current },
       );
       apply(result);
     } else {
@@ -298,10 +297,12 @@ export async function loadWorkspaceFile(
       );
       apply(result);
     }
+    return ctx.isCurrentRevision(revision);
   } catch (error) {
     if (ctx.isCurrentRevision(revision) && !isSilentWorkspaceError(error)) {
-      ctx.host.error = (error as Error).message;
+      ctx.host.error = workspaceOpenError(path, error);
     }
+    return false;
   } finally {
     if (ctx.isCurrentRevision(revision)) ctx.host.loading = false;
   }

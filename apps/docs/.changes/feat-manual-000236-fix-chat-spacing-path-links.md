@@ -1,0 +1,1 @@
+- Document `native.session.workspace.resolve` in the generated gateway API reference.
