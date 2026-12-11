@@ -277,7 +277,8 @@ test('export redacts a URL password left in an archived run command', async () =
     writeFileSync(archivedRecord, readFileSync(liveRecord));
     rmSync(liveRecord);
     assert.equal(existsSync(liveRecord), false);
-    assert.ok(readFileSync(archivedRecord, 'utf-8').includes('s-Pass-42'));
+    const archivedBytes = readFileSync(archivedRecord);
+    assert.ok(archivedBytes.toString('utf-8').includes('s-Pass-42'));
     await exportRunsToBundle({
       farmslotRoot: sourceRoot,
       outputPath: bundlePath,
@@ -290,7 +291,7 @@ test('export redacts a URL password left in an archived run command', async () =
     assert.ok(!exported.includes('s-Pass-42'), 'the archived password reached the bundle');
     assert.match(exported, /postgres:\/\/app:\[REDACTED\]@db\/app/);
     // The archived record on disk is left as it was.
-    assert.ok(readFileSync(archivedRecord, 'utf-8').includes('s-Pass-42'));
+    assert.deepEqual(readFileSync(archivedRecord), archivedBytes);
     assert.equal(existsSync(liveRecord), false);
   } finally {
     rmSync(sourceRoot, { recursive: true, force: true });

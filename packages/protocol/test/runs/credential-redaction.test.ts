@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   redactCommandCredentials,
   REDACTED_CREDENTIAL,
+  redactStepOutputCommands,
 } from '../../src/runs/credential-redaction.js';
 
 const redacted = (text: string) => redactCommandCredentials(text).text;
@@ -35,6 +36,36 @@ test('an apostrophe in user info, written the way the pool quotes it, stays in t
   assert.equal(
     redacted(quoted("postgres://o'neil:Fixture-Pass-42@db/app")),
     quoted(`postgres://o'neil:${REDACTED_CREDENTIAL}@db/app`),
+  );
+});
+
+test('a URL password is read from the shell word, whatever its quoting', () => {
+  const R = REDACTED_CREDENTIAL;
+  const cases: Array<[string, string]> = [
+    // A literal apostrophe inside double quotes.
+    [
+      `curl -fsS "https://probe:Fixture'Pass42@service.example/health"`,
+      `curl -fsS "https://probe:${R}@service.example/health"`,
+    ],
+    // ANSI-C quoting and a backslash escape.
+    [`psql $'postgres://app:Fixture\\'Pass42@db/app'`, `psql $'postgres://app:${R}@db/app'`],
+    [`psql postgres://app:Fixture\\'Pass42@db/app`, `psql postgres://app:${R}@db/app`],
+    // A password split across quoting keeps the line's quotes balanced.
+    [`curl "https://u:Fix"'ture-Pass-42'"@h/x"`, `curl "https://u:${R}"''"@h/x"`],
+    // An escaped `$` is literal text, not a reference.
+    [`psql postgres://app:\\$DB_PASS@db/app`, `psql postgres://app:${R}@db/app`],
+  ];
+  for (const [line, expected] of cases) assert.equal(redacted(line), expected, line);
+});
+
+test('a failed hook command keeps no URL password', () => {
+  const outputs: Record<string, unknown> = {
+    failedCommand: `curl -fsS "https://probe:Fixture'Pass42@service.example/health" || exit 1`,
+  };
+  assert.equal(redactStepOutputCommands(outputs), 1);
+  assert.equal(
+    outputs.failedCommand,
+    `curl -fsS "https://probe:${REDACTED_CREDENTIAL}@service.example/health" || exit 1`,
   );
 });
 

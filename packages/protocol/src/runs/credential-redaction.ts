@@ -30,15 +30,11 @@ const PROVIDER_TOKEN = new RegExp(
   'g',
 );
 const PROVIDER_TOKEN_VALUE = new RegExp(`^${PROVIDER_TOKEN.source}$`);
-/** The password in a URL's user info, e.g. postgres://app:<password>@db/app. User info ends at
- * the authority: a `/`, `?` or `#` before the `@` means the `@` is in the path, query or fragment
- * (https://host:8443?email=ops@example.net has no password). An apostrophe in user info is valid;
- * single-quoted shell text writes it as `'\''` (the pool's shellQuote), which stays in the match. */
-const USERINFO_CHAR = String.raw`(?:'\\''|[^\s/?#@'"])`;
-const URL_PASSWORD = new RegExp(
-  String.raw`(\b[a-z][a-z0-9+.-]*:\/\/(?:'\\''|[^\s:/?#@'"])*:)(${USERINFO_CHAR}+)@`,
-  'gi',
-);
+/** The password in a URL's user info, matched on one decoded shell word, e.g.
+ * postgres://app:<password>@db/app. User info ends at the authority: a `/`, `?` or `#` before the
+ * `@` means the `@` is in the path, query or fragment (https://host:8443?email=ops@example.net has
+ * no password). Quotes are already decoded, so an apostrophe is an ordinary character. */
+const URL_PASSWORD = /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/?#@"]*:([^\s/?#@"]+)@/gi;
 /** A whole `$NAME` or `${NAME}` shell reference. */
 const SHELL_REFERENCE = /^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$/;
 /** A repo slug or file path such as org/repo or ~/dir/file. */
@@ -86,20 +82,86 @@ export function isSecretValue(value: string, name = '', { literal = false } = {}
   return value.length >= 16 && classes >= 2;
 }
 
-/** Whether an offset of shell text sits inside single quotes, where nothing expands. */
-function singleQuoted(text: string): (offset: number) => boolean {
-  const spans: Array<[number, number]> = [];
-  let double = false;
-  for (let i = 0; i < text.length; i += 1) {
-    if (text[i] === '\\') i += 1;
-    else if (text[i] === '"') double = !double;
-    else if (text[i] === "'" && !double) {
-      const end = text.indexOf("'", i + 1);
-      spans.push([i, end < 0 ? text.length : end]);
-      i = end < 0 ? text.length : end;
+type Quoting = 'none' | 'single' | 'double' | 'ansi';
+
+/** A shell word as the shell decodes it, with each character's source span and quoting. */
+interface ShellWord {
+  text: string;
+  start: number[];
+  end: number[];
+  quoting: Quoting[];
+  /** Whether the character is an unescaped `$` the shell expands (unquoted or double-quoted). */
+  expands: boolean[];
+}
+
+const ANSI_ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r' };
+
+/**
+ * Splits text into shell words: unquoted whitespace and operators end a word; single quotes,
+ * double quotes, `$'…'` and backslash escapes are decoded. Text that is not shell (prose, JSON)
+ * still splits into words; an unterminated quote runs to the end.
+ */
+function shellWords(source: string): ShellWord[] {
+  const words: ShellWord[] = [];
+  let word: ShellWord = { text: '', start: [], end: [], quoting: [], expands: [] };
+  const add = (char: string, start: number, end: number, quoting: Quoting, expands = false) => {
+    word.text += char;
+    word.start.push(start);
+    word.end.push(end);
+    word.quoting.push(quoting);
+    word.expands.push(expands);
+  };
+  const quoted = (from: number, quoting: Quoting): number => {
+    let i = from;
+    while (i < source.length && source[i] !== (quoting === 'double' ? '"' : "'")) {
+      const next = source[i + 1] ?? '';
+      const escaped =
+        source[i] === '\\' &&
+        ((quoting === 'double' && '$`"\\\n'.includes(next)) || (quoting === 'ansi' && next));
+      if (escaped) {
+        add(quoting === 'ansi' ? (ANSI_ESCAPES[next] ?? next) : next, i, i + 2, quoting);
+        i += 2;
+      } else {
+        add(source[i], i, i + 1, quoting, quoting === 'double' && source[i] === '$');
+        i += 1;
+      }
+    }
+    return i + 1;
+  };
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (/\s/.test(char) || ';|&()<>'.includes(char)) {
+      if (word.text) words.push(word);
+      word = { text: '', start: [], end: [], quoting: [], expands: [] };
+      i += 1;
+    } else if (char === '\\') {
+      if (i + 1 < source.length) add(source[i + 1], i, i + 2, 'none');
+      i += 2;
+    } else if (char === "'") i = quoted(i + 1, 'single');
+    else if (char === '"') i = quoted(i + 1, 'double');
+    else if (char === '$' && source[i + 1] === "'") i = quoted(i + 2, 'ansi');
+    else {
+      add(char, i, i + 1, 'none', char === '$');
+      i += 1;
     }
   }
-  return (offset) => spans.some(([start, end]) => offset > start && offset < end);
+  if (word.text) words.push(word);
+  return words;
+}
+
+/**
+ * The source edit that replaces decoded characters [from, to) of a word. When both ends share a
+ * quoting, the whole source span goes, so `'pa'\''ss'` becomes `'[REDACTED]'`; otherwise the
+ * quote characters between them stay, so the line keeps its quoting.
+ */
+function wordEdit(source: string, word: ShellWord, from: number, to: number) {
+  const start = word.start[from];
+  const end = word.end[to - 1];
+  let text = REDACTED_CREDENTIAL;
+  if (word.quoting[from] !== word.quoting[to - 1])
+    for (let k = from; k < to - 1; k += 1) text += source.slice(word.end[k], word.start[k + 1]);
+  return { start, end, text };
 }
 
 /** Replaces credential values in text (shell lines, prose, embedded JSON). */
@@ -124,18 +186,22 @@ export function redactCommandCredentials(command: string): { text: string; count
     count += 1;
     return REDACTED_CREDENTIAL;
   });
-  const quoted = singleQuoted(tokenless);
-  const text = tokenless.replace(
-    URL_PASSWORD,
-    (match, prefix: string, password: string, offset: number) => {
-      // A whole `$NAME` reference outside single quotes is not a value; anything else with a `$`
-      // is literal text. A redacted marker is already safe.
-      const reference = SHELL_REFERENCE.test(password) && !quoted(offset + prefix.length);
-      if (reference || password === REDACTED_CREDENTIAL) return match;
-      count += 1;
-      return `${prefix}${REDACTED_CREDENTIAL}@`;
-    },
-  );
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  for (const word of shellWords(tokenless))
+    for (const match of word.text.matchAll(URL_PASSWORD)) {
+      const password = match[1];
+      const to = match.index + match[0].length - 1;
+      const from = to - password.length;
+      // A whole `$NAME` reference the shell expands is not a value; a `$` anywhere else is
+      // literal text. A redacted marker is already safe.
+      const reference = SHELL_REFERENCE.test(password) && word.expands[from];
+      if (reference || password === REDACTED_CREDENTIAL) continue;
+      edits.push(wordEdit(tokenless, word, from, to));
+    }
+  let text = tokenless;
+  for (const edit of edits.reverse())
+    text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
+  count += edits.length;
   return { text, count };
 }
 
