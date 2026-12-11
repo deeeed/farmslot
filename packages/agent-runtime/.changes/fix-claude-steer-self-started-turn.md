@@ -1,0 +1,1 @@
+- Steering a Claude session now works while Claude runs a turn it started itself, for example after a background task or teammate message wakes it.

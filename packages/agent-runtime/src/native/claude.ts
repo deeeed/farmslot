@@ -138,14 +138,17 @@ export const claudeNativeAdapter: NativeAdapter = {
     let closed = false;
     let protocolFailure: Error | undefined;
     let initialized = false;
-    let interruptedCommandId: string | undefined;
+    // Numbers every turn, including self-started ones (a background task or teammate
+    // message wakes Claude with no host command), so an interrupt binds to the turn.
+    let turnSequence = 0;
+    let interruptedTurn: number | undefined;
     let pendingApprovalMode:
       | { requestId: string; resolve(): void; reject(error: Error): void; timer: NodeJS.Timeout }
       | undefined;
     let pendingInterrupt:
       | {
           requestId: string;
-          commandId: string;
+          turn: number;
           resolve(): void;
           reject(error: Error): void;
           timer: NodeJS.Timeout;
@@ -178,7 +181,7 @@ export const claudeNativeAdapter: NativeAdapter = {
         structuredResult,
         ...(usage ? { usage } : {}),
         status:
-          interruptedCommandId !== undefined && interruptedCommandId === commandId
+          interruptedTurn === turnSequence
             ? 'interrupted'
             : data.isError === true
               ? 'failed'
@@ -188,7 +191,8 @@ export const claudeNativeAdapter: NativeAdapter = {
         data,
       });
       turnId = undefined;
-      interruptedCommandId = undefined;
+      interruptedTurn = undefined;
+      turnSequence += 1;
       turnStarted = false;
       turnAssistantError = undefined;
       commandId = undefined;
@@ -301,7 +305,7 @@ export const claudeNativeAdapter: NativeAdapter = {
           if (response.subtype === 'success') {
             // This CLI reports an interrupted result as success. Only its native
             // control acknowledgement for the still-active turn authorizes the mapping.
-            if (commandId === pending.commandId) interruptedCommandId = pending.commandId;
+            if (turnSequence === pending.turn) interruptedTurn = pending.turn;
             pending.resolve();
           } else {
             pending.reject(new Error('Claude rejected the interrupt request'));
@@ -727,16 +731,16 @@ export const claudeNativeAdapter: NativeAdapter = {
         });
       },
       async interrupt() {
-        if (!commandId) throw new Error('No active native turn to interrupt');
+        if (!commandId && !turnStarted) throw new Error('No active native turn to interrupt');
         if (pendingInterrupt) throw new Error('Claude interrupt acknowledgement is pending');
-        const interruptedId = commandId;
+        const turn = turnSequence;
         await new Promise<void>((resolve, reject) => {
-          const requestId = `farmslot-interrupt:${interruptedId}`;
+          const requestId = `farmslot-interrupt:${randomUUID()}`;
           const timer = setTimeout(() => {
             pendingInterrupt = undefined;
             reject(new Error('Claude interrupt acknowledgement timed out'));
           }, 30_000);
-          pendingInterrupt = { requestId, commandId: interruptedId, resolve, reject, timer };
+          pendingInterrupt = { requestId, turn, resolve, reject, timer };
           try {
             process.write({
               type: 'control_request',
