@@ -38,6 +38,7 @@ import {
 import {
   applyProjectCommandEnv,
   type ProjectCommandEnvOptions,
+  projectCommandEnvOptions,
   withMachineEnv,
 } from '../core/project-env.js';
 import { shellExpressionForRemotePath } from '../core/remote-paths.js';
@@ -1138,10 +1139,8 @@ export interface WorkerShellContext {
 export function workerProjectEnvOptions(context: WorkerShellContext): ProjectCommandEnvOptions {
   const domain = resolveEffectiveDomain(context.runDomain, context.vars.domain);
   return {
-    ...(domain ? { domain } : {}),
+    ...projectCommandEnvOptions(context.vars, context.projectVars, domain ?? ''),
     ...(context.taskLibraries ? { taskLibraries: context.taskLibraries } : {}),
-    expandDomainValue: (value) =>
-      expandTemplate(value, context.vars, context.projectVars, { domain: domain ?? '' }),
   };
 }
 

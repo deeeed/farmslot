@@ -88,6 +88,28 @@ export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'>
   projectEnvironment?: Readonly<Record<string, string>>;
 };
 
+/** Set by this wrapper, never admitted with ambient or project values. */
+const BLIND_WRAPPER_ENVIRONMENT = [
+  'GH_CONFIG_DIR',
+  'ZDOTDIR',
+  'GIT_TERMINAL_PROMPT',
+  'FARMSLOT_CI_BASE_REF',
+  'FARMSLOT_BLIND_SEATBELT',
+  'FARMSLOT_BLIND_CDP_PORT',
+  'FARMSLOT_BLIND_BROKER_DIR',
+  'MAC_CHROMIUM_TMPDIR',
+  'CDP_PORT',
+  'RECIPE_CDP_PORT',
+  'GIT_TRACE2_EVENT',
+  'GIT_TRACE2_EVENT_NESTING',
+  'GIT_SSH_COMMAND',
+  'GIT_CONFIG_COUNT',
+  'GIT_CONFIG_KEY_0',
+  'GIT_CONFIG_VALUE_0',
+  'GIT_CONFIG_KEY_1',
+  'GIT_CONFIG_VALUE_1',
+];
+
 /** Exact names only. Reasons and provider exceptions: ./blind-environment.md. */
 const BLIND_ENVIRONMENT = [
   'PATH',
@@ -178,25 +200,7 @@ const BLIND_ENVIRONMENT = [
   'CI',
   'NODE_ENV',
   'PYTHONDONTWRITEBYTECODE',
-  // Set by this wrapper, never admitted with ambient values.
-  'GH_CONFIG_DIR',
-  'ZDOTDIR',
-  'GIT_TERMINAL_PROMPT',
-  'FARMSLOT_CI_BASE_REF',
-  'FARMSLOT_BLIND_SEATBELT',
-  'FARMSLOT_BLIND_CDP_PORT',
-  'FARMSLOT_BLIND_BROKER_DIR',
-  'MAC_CHROMIUM_TMPDIR',
-  'CDP_PORT',
-  'RECIPE_CDP_PORT',
-  'GIT_TRACE2_EVENT',
-  'GIT_TRACE2_EVENT_NESTING',
-  'GIT_SSH_COMMAND',
-  'GIT_CONFIG_COUNT',
-  'GIT_CONFIG_KEY_0',
-  'GIT_CONFIG_VALUE_0',
-  'GIT_CONFIG_KEY_1',
-  'GIT_CONFIG_VALUE_1',
+  ...BLIND_WRAPPER_ENVIRONMENT,
 ];
 
 /** Every name a blind worker may receive: the fixed list plus its runner's model entries. */
@@ -226,6 +230,19 @@ const BLIND_LAUNCH_SHELL_ENVIRONMENT = [
   'TMUX',
   'TMUX_PANE',
 ];
+
+/**
+ * Names a domain's frozen project values never replace: the wrapper's and the
+ * launch shells' own, and names that change how a process loads code.
+ */
+export function isBlindCapsuleOwnedName(name: string): boolean {
+  return (
+    /^(GIT_|GH_|SSH_|TMUX|DYLD_|LD_)/.test(name) ||
+    BLIND_WRAPPER_ENVIRONMENT.includes(name) ||
+    BLIND_LAUNCH_SHELL_ENVIRONMENT.includes(name) ||
+    ['TMP', 'TEMP', 'PI_CODING_AGENT_DIR', 'NODE_OPTIONS', 'BASH_ENV', 'ENV'].includes(name)
+  );
+}
 
 /**
  * tmux pane command for a blind launch script. The pane's own shell exits into
@@ -273,7 +290,11 @@ export function withBlindTrialBoundary(
 ): string {
   const boundary = `${trial.capsule}/boundary`;
   const deny = shSingleQuote(`${boundary}/bin/deny`);
-  const project = trial.projectEnvironment ?? {};
+  const project = Object.fromEntries(
+    Object.entries(trial.projectEnvironment ?? {}).filter(
+      ([name]) => !isBlindCapsuleOwnedName(name),
+    ),
+  );
   const names = blindEnvironmentNames([...modelEnvironment, ...Object.keys(project)]).filter(
     (name) => !Object.hasOwn(project, name),
   );

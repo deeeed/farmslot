@@ -69,9 +69,10 @@ That same value controls:
 - the matching `command_env.domains.<name>` overlay for prepare, lifecycle,
   and worker commands. A blind eval trial worker keeps only the overlay `set`
   names listed in its `blind_environment` array, minus credential names and
-  names the capsule owns such as `NODE_OPTIONS` or `PATH`. Their values are
-  frozen at the trial's first launch and override pool values for the same
-  names on every later launch of that trial.
+  names the capsule owns, such as `NODE_OPTIONS`, `PATH`, `ZDOTDIR` or the
+  trial's `CDP_PORT`. Their values are frozen at the trial's first launch and
+  override pool values for the same names on every later launch of that trial.
+  Run bundle exports leave the frozen values out.
 
 With `execution_templates` configured, a domain-scoped source adds the exact
 `domain:<name>` label to its templates. Selection uses that label and an

@@ -4,6 +4,7 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { rebindRecipeLibraryPath } from '@farmslot/recipe-runner';
 import { withSourceEnvironment } from '@farmslot/slot-config';
 
+import { isBlindCapsuleOwnedName } from '../evals/blind-git.js';
 import { getNode } from '../fleet/machine-registry.js';
 
 import type { ProjectVars, RawProjectJson, SlotVars } from './config.js';
@@ -98,19 +99,11 @@ export function blindProjectEnvironment(
     (name) =>
       Object.hasOwn(overlay?.set ?? {}, name) &&
       !isCredentialName(name) &&
-      !isCapsuleOwnedName(name),
+      !isBlindCapsuleOwnedName(name),
   );
   if (listed.length === 0) return {};
   const { set } = resolveProjectCommandEnv(projectJson, options);
   return Object.fromEntries(Object.entries(set).filter(([name]) => listed.includes(name)));
-}
-
-/** Names the capsule sets itself or that change how a process loads code. */
-function isCapsuleOwnedName(name: string): boolean {
-  return (
-    /^(GIT_|GH_|SSH_|TMUX|DYLD_|LD_)/.test(name) ||
-    ['NODE_OPTIONS', 'BASH_ENV', 'ENV', 'TMPDIR', 'TMP', 'TEMP', 'PATH', 'HOME'].includes(name)
-  );
 }
 
 export function buildProjectCommandEnvPrefix(

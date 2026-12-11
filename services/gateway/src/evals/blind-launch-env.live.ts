@@ -562,7 +562,7 @@ blind['prepare_boundary']({'repo': sys.argv[2], 'siblingRepos': [], 'launchDirs'
             break;
         }
         const output = `${text}\n${existsSync(log) ? readFileSync(log, 'utf8') : ''}`
-           
+
           .replaceAll(
             /\u001b(?:\[[0-9;?<>=]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[()][0-9A-B])/gu,
             '',

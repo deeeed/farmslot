@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -13,6 +21,7 @@ import { deleteTestRunIfPresent } from '../run-engine/test-fixtures.js';
 import { buildRunnerSessionReloadCommand } from '../runners/launch-command.js';
 import { makeVars } from '../runners/test-fixtures.js';
 import { createRun, getRun, updateRun } from '../runs/store.js';
+import { runsDirectory } from '../runs/store/paths.js';
 
 import { blindTrialWorkerBoundary, withBlindTrialBoundary } from './blind-git.js';
 import { blindTrialDispatchBoundary } from './blind-trial-project-environment.js';
@@ -140,6 +149,43 @@ test('a retained reload keeps the frozen arm over pool values without the projec
   assert.ok(!admitted.includes('${RECIPE_LIBRARY_PATH+'), admitted);
 });
 
+test('frozen project values never replace a name the capsule sets itself', () => {
+  const owned: RawProjectJson = {
+    command_env: {
+      domains: {
+        arm: {
+          set: { CDP_PORT: '9222', ZDOTDIR: '/synthetic/home', RECIPE_LIBRARY_SELECTION: 'arm' },
+          blind_environment: ['CDP_PORT', 'ZDOTDIR', 'RECIPE_LIBRARY_SELECTION'],
+        },
+      },
+    },
+  };
+  assert.deepEqual(blindProjectEnvironment(owned, { domain: 'arm' }), {
+    RECIPE_LIBRARY_SELECTION: 'arm',
+  });
+  // A record frozen before a name became capsule-owned still cannot override it.
+  const worker = withBlindTrialBoundary('true', {
+    capsule: '/synthetic/capsule',
+    baseSha: 'a'.repeat(40),
+    browserCdpPort: 9400,
+    projectEnvironment: {
+      CDP_PORT: '9222',
+      ZDOTDIR: '/synthetic/home',
+      RECIPE_LIBRARY_SELECTION: 'arm',
+    },
+  });
+  const admitted = worker.slice(
+    worker.indexOf('/usr/bin/env -i'),
+    worker.indexOf('/usr/bin/sandbox-exec'),
+  );
+  assert.ok(worker.includes("CDP_PORT='9400'"), worker);
+  assert.ok(admitted.includes('${CDP_PORT+"CDP_PORT=$CDP_PORT"}'), admitted);
+  assert.ok(admitted.includes('${ZDOTDIR+"ZDOTDIR=$ZDOTDIR"}'), admitted);
+  assert.ok(!admitted.includes("'CDP_PORT=9222'"), admitted);
+  assert.ok(!admitted.includes("'ZDOTDIR="), admitted);
+  assert.ok(admitted.includes("'RECIPE_LIBRARY_SELECTION=arm'"), admitted);
+});
+
 test(
   'a blind worker receives its frozen library selection and still loses undeclared names',
   { skip: process.platform !== 'darwin' && 'sandbox-exec is macOS only' },
@@ -205,10 +251,26 @@ test('the first trial launch freezes its project values and retained launches re
   t.after(() => deleteTestRunIfPresent(run.id));
   updateRun(run.id, { domain: 'arm-b', engineState: blindRun('/synthetic', 'arm-b').engineState });
   const worker = { projectJson, vars: makeVars({ domain: 'arm-c' }), runDomain: 'arm-b' };
+  const stored = () => getRun(run.id)?.engineState?.evalExperiment?.blind?.isolation;
+  if (process.getuid?.() !== 0) {
+    // A failed write leaves nothing frozen in memory, so the retry below persists again.
+    mkdirSync(runsDirectory(), { recursive: true });
+    chmodSync(runsDirectory(), 0o500);
+    try {
+      await assert.rejects(blindTrialDispatchBoundary(getRun(run.id), worker));
+    } finally {
+      chmodSync(runsDirectory(), 0o700);
+    }
+    assert.equal(stored()?.projectEnvironment, undefined);
+  }
   const first = await blindTrialDispatchBoundary(getRun(run.id), worker);
   assert.deepEqual(first?.projectEnvironment, armB);
-  const stored = () => getRun(run.id)?.engineState?.evalExperiment?.blind?.isolation;
   assert.deepEqual(stored()?.projectEnvironment, armB);
+  // The awaited write reached the run file a restarted gateway recovers from.
+  const onDisk: Run = JSON.parse(
+    readFileSync(path.join(runsDirectory(), `${run.id}.json`), 'utf8'),
+  );
+  assert.deepEqual(onDisk.engineState?.evalExperiment?.blind?.isolation?.projectEnvironment, armB);
   const changed: RawProjectJson = {
     command_env: {
       domains: {

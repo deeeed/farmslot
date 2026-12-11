@@ -10,6 +10,8 @@ import { type BlindTrialWorkerBoundary, blindTrialWorkerBoundary } from './blind
  * A dispatched trial worker's capsule. Its first launch freezes the project
  * domain values it keeps (blindProjectEnvironment) on the trial's isolation
  * record, so every retained launch reuses that arm, even after a config change.
+ * An empty freeze is final too. Kept apart from blind-git.ts because it needs
+ * launch-command.ts and core/project-env.ts, which both import blind-git.ts.
  */
 export async function blindTrialDispatchBoundary(
   run: Run | null | undefined,
@@ -25,15 +27,23 @@ export async function blindTrialDispatchBoundary(
     worker.projectJson,
     workerProjectEnvOptions(worker),
   );
+  const { engineState } = latest;
   const updated = updateRun(latest.id, {
     engineState: {
-      ...latest.engineState,
+      ...engineState,
       evalExperiment: {
         ...link,
         blind: { ...link.blind, isolation: { ...isolation, projectEnvironment } },
       },
     },
   });
-  await persistRunNow(updated, 'blind trial project environment frozen');
+  try {
+    await persistRunNow(updated, 'blind trial project environment frozen');
+  } catch (err) {
+    // Undo the in-memory freeze so a retried dispatch persists it again instead of
+    // launching on a value a restart would not recover.
+    updateRun(latest.id, { engineState });
+    throw err;
+  }
   return { ...boundary, projectEnvironment };
 }

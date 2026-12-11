@@ -1,1 +1,2 @@
 - `EvalTrialIsolation` records `projectEnvironment`, the project domain values a blind trial worker keeps, frozen at its first launch.
+- Run bundle exports drop a blind trial's frozen `isolation.projectEnvironment`, since it can hold project configuration.
