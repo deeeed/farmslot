@@ -98,6 +98,10 @@ import {
   isDeterministicHandshakeRejection,
   registerNode,
 } from './gateway-handshake.js';
+import { startServiceLogCap } from './service-log.js';
+
+// Cap the install's service log (scripts/deploy-node.sh) before registration is logged.
+await startServiceLogCap(fileURLToPath(new URL('../node.log', import.meta.url)));
 
 const GATEWAY_URL = process.env.GATEWAY_URL ?? 'ws://localhost:7777';
 const MACHINE_NAME = process.env.MACHINE_NAME ?? hostname();

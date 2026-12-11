@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { PI_EXTENSION_COPY_PATHS } from '../../../../scripts/lib/runner-observability-bundle.mjs';
 import { runnerRuntimeDir } from '../../../../scripts/lib/runner-runtime.cjs';
 
 import {
@@ -85,7 +86,13 @@ function relativeImportClosure(entryPath: string): string[] {
         path.posix.join(path.posix.dirname(relativePath), specifier),
       );
       assert.equal(dependencyPath.startsWith('../'), false);
-      pending.push(dependencyPath);
+      // TypeScript sources import siblings by their emitted `.js` name.
+      const tsPath = dependencyPath.replace(/\.js$/, '.ts');
+      pending.push(
+        dependencyPath !== tsPath && !existsSync(path.join(farmslotRoot, dependencyPath))
+          ? tsPath
+          : dependencyPath,
+      );
     }
   }
   return [...visited].sort();
@@ -101,6 +108,13 @@ test('immutable observability support covers the installer relative-import closu
       ]),
     ].sort(),
   );
+});
+
+test('copied Pi extension covers the extension relative-import closure', () => {
+  const missing = relativeImportClosure('packages/pi-extension/src/extension.ts').filter(
+    (file) => !PI_EXTENSION_COPY_PATHS.includes(file),
+  );
+  assert.deepEqual(missing, []);
 });
 
 test('remote observability install falls back when an immutable bundle is incomplete', () => {

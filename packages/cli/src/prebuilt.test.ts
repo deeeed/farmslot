@@ -21,7 +21,7 @@ async function snapshot(t: TestContext, revision = 'rev-1') {
   const lib = path.join(root, 'packages/lib');
   for (const dir of [path.join(cli, 'bin'), path.join(cli, 'src'), path.join(lib, 'src')])
     await mkdir(dir, { recursive: true });
-  for (const name of ['farmslot.mjs', 'prebuilt-resolve.mjs', 'build-prebuilt.mjs'])
+  for (const name of ['farmslot.mjs', 'handoff.mjs', 'prebuilt-resolve.mjs', 'build-prebuilt.mjs'])
     await copyFile(path.join(packageDir, 'bin', name), path.join(cli, 'bin', name));
   await symlink(path.resolve(packageDir, '../../node_modules'), path.join(root, 'node_modules'));
   await writeFile(path.join(root, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: revision }));
@@ -54,6 +54,16 @@ async function snapshot(t: TestContext, revision = 'rev-1') {
      import { local } from './local.js';
      const { outside } = await import(new URL('../../../outside.ts', import.meta.url).href);
      const report: Record<string, unknown> = { entry: import.meta.url, value, extra: extra(1), local, outside };
+     console.log(JSON.stringify(report));`,
+  );
+  // The handoff CLI's entry, which bin/handoff.mjs loads through the launcher.
+  const handoff = path.join(root, 'packages/handoff/src/bin');
+  await mkdir(handoff, { recursive: true });
+  await writeFile(path.join(root, 'packages/handoff/package.json'), '{"type":"module"}');
+  await writeFile(
+    path.join(handoff, 'handoff.ts'),
+    `import { value } from '@farmslot/lib';
+     const report: Record<string, unknown> = { entry: import.meta.url, value, args: process.argv.slice(2) };
      console.log(JSON.stringify(report));`,
   );
   return { root, cli };
@@ -120,4 +130,23 @@ test('the build refuses a git checkout, whose sources change under it', async (t
     run(process.execPath, [path.join(cli, 'bin/build-prebuilt.mjs'), 'rev-1']),
     /refusing to prebuild .*git checkout/,
   );
+});
+
+// A provider's closeout spawns HANDOFF_BIN (bin/handoff.mjs) with `closeout <task-dir>`; the
+// node CLI install builds no handoff dist/, so the launcher must load handoff's own entry.
+test('bin/handoff.mjs runs the handoff entry from sources and from a prebuilt snapshot', async (t) => {
+  const { cli } = await snapshot(t);
+  const handoff = async () => {
+    const { stdout } = await run(path.join(cli, 'bin/handoff.mjs'), ['closeout', '/task'], {
+      env: { ...process.env, FARMSLOT_HOME: path.join(cli, 'home') },
+    });
+    return JSON.parse(stdout) as { entry: string; value: number; args: string[] };
+  };
+  const source = await handoff();
+  assert.match(source.entry, /packages\/handoff\/src\/bin\/handoff\.ts$/);
+  assert.deepEqual([source.value, source.args], [42, ['closeout', '/task']]);
+  await run(process.execPath, [path.join(cli, 'bin/build-prebuilt.mjs'), 'rev-1']);
+  const built = await handoff();
+  assert.match(built.entry, inThreadTsx ? /handoff\/src\/bin\/handoff\.js$/ : /handoff\.ts$/);
+  assert.deepEqual([built.value, built.args], [42, ['closeout', '/task']]);
 });

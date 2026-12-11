@@ -1,0 +1,1 @@
+- `farmslot task mark` and `farmslot task closeout` now point a provider closeout at the bundled handoff CLI when `HANDOFF_BIN` is unset, so learnings capture works without manual setup. An explicit `HANDOFF_BIN` still wins.

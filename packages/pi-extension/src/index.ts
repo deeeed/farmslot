@@ -152,6 +152,8 @@ export type {
   PiToolExecutionStartEvent,
   PiToolExecutionUpdateEvent,
   PiToolResult,
+  PiToolResultEvent,
+  PiToolResultEventResult,
   PiTui,
   PiTurnEndEvent,
   PiTurnEndEventResult,
