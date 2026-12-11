@@ -62,7 +62,7 @@ function fixture(t, auth = '') {
   const capture = path.join(root, 'capture.json');
   writeFileSync(
     path.join(bin, 'yarn'),
-    '#!/usr/bin/env node\nconst fs=require("node:fs");fs.writeFileSync(process.env.STACK_CREDENTIAL_CAPTURE,JSON.stringify(Object.fromEntries(["FARMSLOT_NODE_TOKEN","FARMSLOT_GATEWAY_TOKEN","FARMSLOT_GATEWAY_PASSWORD","GATEWAY_URL","GATEWAY_HOST","FARMSLOT_GATEWAY_AUTH_MODE","FARMSLOT_UI_HOST","FARMSLOT_UI_ALLOWED_HOSTS","FARMSLOT_DEV_UI_ORIGINS","NODE_ENV","FARMSLOT_HOME","NODE_OPTIONS","TYPESAFE_API_KEY","FARMSLOT_ASSESSMENT_MODEL","FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID"].map(k=>[k,process.env[k]??null]))));if(process.env.STACK_KEEP_CAPTURE_RUNNING==="1")setInterval(()=>{},20);\n',
+    '#!/usr/bin/env node\nconst fs=require("node:fs");fs.writeFileSync(process.env.STACK_CREDENTIAL_CAPTURE,JSON.stringify(Object.fromEntries(["FARMSLOT_NODE_TOKEN","FARMSLOT_GATEWAY_TOKEN","FARMSLOT_GATEWAY_PASSWORD","GATEWAY_URL","GATEWAY_HOST","FARMSLOT_GATEWAY_AUTH_MODE","FARMSLOT_UI_HOST","FARMSLOT_UI_ALLOWED_HOSTS","FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS","FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS","FARMSLOT_DEV_UI_ORIGINS","NODE_ENV","FARMSLOT_HOME","NODE_OPTIONS","TYPESAFE_API_KEY","FARMSLOT_ASSESSMENT_MODEL","FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID"].map(k=>[k,process.env[k]??null]))));if(process.env.STACK_KEEP_CAPTURE_RUNNING==="1")setInterval(()=>{},20);\n',
     { mode: 0o755 },
   );
   const env = {
@@ -77,6 +77,8 @@ function fixture(t, auth = '') {
     FARMSLOT_UI_HOST: '0.0.0.0',
     FARMSLOT_UI_ALLOWED_HOSTS: 'parent.example',
     FARMSLOT_GATEWAY_AUTH_MODE: 'token',
+    FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS: '1',
+    FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS: '127.0.0.1',
     FARMSLOT_NODE_TOKEN: 'parent-node',
     FARMSLOT_GATEWAY_TOKEN: 'parent-gateway',
     FARMSLOT_GATEWAY_PASSWORD: 'parent-password',
@@ -122,6 +124,9 @@ test('dev stack drops inherited parent credentials before co-launching its node'
   assert.equal(child.FARMSLOT_GATEWAY_AUTH_MODE, null);
   assert.equal(child.FARMSLOT_UI_HOST, null);
   assert.equal(child.FARMSLOT_UI_ALLOWED_HOSTS, null);
+  // An unactivated stack refuses to start while proxy-header trust is declared.
+  assert.equal(child.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS, null);
+  assert.equal(child.FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS, null);
 });
 
 for (const activated of [false, true]) {
