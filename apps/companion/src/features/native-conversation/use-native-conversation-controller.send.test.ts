@@ -201,6 +201,7 @@ mock.module('../../lib/native-conversation', {
       connected: boolean;
     }) => allowed && connected && readyOverride,
     nativeRetryAvailable: () => false,
+    nativeStableEvents: <T>(events: T) => events,
     planIncomingDraftRequest: () => ({ action: 'ignore' as const }),
     resolveRestoredConversationControls: () => ({
       draft: '',
