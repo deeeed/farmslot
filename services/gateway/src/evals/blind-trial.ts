@@ -628,7 +628,7 @@ async function refreshRepoVerdict(vars: SlotVars): Promise<void> {
 export async function readBlindTrialMarker(vars: SlotVars): Promise<string | null> {
   const result = await execOnSlot(
     vars,
-    `git -C ${shSingleQuote(vars.remoteRepo)} config --get farmslot.blindRun || { [ $? -eq 1 ] && marker="$(git -C ${shSingleQuote(vars.remoteRepo)} rev-parse --absolute-git-dir)/farmslot-blind-restore" && if [ -f "$marker" ]; then cat "$marker"; else exit 1; fi; }`,
+    `git -C ${shSingleQuote(vars.remoteRepo)} config --get farmslot.blindRun; s=$?; [ $s -ne 1 ] && exit $s; d=$(git -C ${shSingleQuote(vars.remoteRepo)} rev-parse --absolute-git-dir 2>/dev/null) && [ -f "$d/farmslot-blind-restore" ] && exec cat "$d/farmslot-blind-restore"; exit 1`,
     { timeout: 30_000 },
   );
   if (result.exitCode === 1) return null;
