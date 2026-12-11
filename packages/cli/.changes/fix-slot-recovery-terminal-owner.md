@@ -1,0 +1,1 @@
+- Add `farmslot run resolve-interactive <runId> <action>` to finish a paused interactive dev run from the CLI.

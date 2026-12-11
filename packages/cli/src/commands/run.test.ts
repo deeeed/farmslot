@@ -31,10 +31,10 @@ import {
   formatRunSessionLines,
   formatRunStepTimingLines,
   parseAgentRole,
-  parseOptionalPrNumber,
   parseTaskPath,
   registerRunCommand,
 } from './run.js';
+import { parseInteractiveCompletionAction, parseOptionalPrNumber } from './run-operator-exits.js';
 
 test('adopt-published-pr CLI needs only the PR; the attestation flags are the override', () => {
   const program = new Command();
@@ -144,6 +144,14 @@ test('run review-chain exposes stable JSON and human output shapes', () => {
   assert.equal(
     formatReviewChainLine(result.chain[0]!),
     'G2 review-r  1111111 -> 2222222  warm/static-code  pending  unresolved pending  resumed',
+  );
+});
+
+test('resolve-interactive accepts only the shared completion actions', () => {
+  assert.equal(parseInteractiveCompletionAction('done-no-pr'), 'done-no-pr');
+  assert.throws(
+    () => parseInteractiveCompletionAction('resume'),
+    /Unknown action 'resume'; use one of done-no-pr/,
   );
 });
 

@@ -59,6 +59,7 @@ import {
   recoveryFromRow,
   workspaceProtectedReason,
 } from './workspace.js';
+import { adoptFinishedCleanup } from './workspace-owners.js';
 
 const owner = (row: Readonly<Record<string, unknown>>, field: string): string | null =>
   typeof row[field] === 'string' && row[field] ? String(row[field]) : null;
@@ -148,7 +149,10 @@ export async function recoverSlotWorkspace(
     if (params.recover) {
       if (!entryRow || !pendingRecovery)
         return refuse('protected', 'Slot has no pending workspace recovery');
-      if (owner(entryRow, 'cleanup_run_id') || owner(entryRow, 'handoff_run_id'))
+      if (
+        owner(entryRow, 'handoff_run_id') ||
+        !(await adoptFinishedCleanup(params.slotId, entryRow))
+      )
         return refuse('protected', 'Slot has a cleanup or handoff owner');
       const protectedReason = await workspaceProtectedReason(params.slotId, entryRow);
       if (protectedReason) return refuse('protected', protectedReason);

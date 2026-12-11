@@ -1,0 +1,3 @@
+- Gateway restarts no longer rerun failed runs; a failed find-slot rerun could claim the slot again and leave it owned by a run nothing could release.
+- `slot refresh --recover` takes over a done or failed run's cleanup ownership, so a slot held by that run and a pending recovery returns to idle and the run can be archived.
+- Resume and force-complete on a paused interactive dev run name the `farmslot run resolve-interactive` command that finishes it.

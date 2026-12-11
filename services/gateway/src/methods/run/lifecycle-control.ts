@@ -63,6 +63,7 @@ import {
 } from '../../runners/session-process.js';
 import { getRun, timeRunSlotRelease, updateRun } from '../../runs/store.js';
 
+import { forceCompleteRefusal, interactiveCompletionHint } from './interactive-completion-hint.js';
 import type { BlockedRunResumeCheck } from './replay-step.js';
 
 type Emit = (event: string, payload: unknown) => void;
@@ -202,7 +203,7 @@ export async function runForceCompleteTransitionLocked(
   const repairsStaleForceCompletion =
     existing.engineState?.operatorForceCompleted === true && effectivePrNumber != null;
   if (!completableStatuses.has(originalStatus) && !repairsStaleForceCompletion) {
-    throw new Error(`Run ${params.runId} cannot be force-completed in status: ${originalStatus}`);
+    throw new Error(forceCompleteRefusal(existing, originalStatus));
   }
   if (requiresPublishedPr && effectivePrNumber == null) {
     throw new Error(
@@ -865,7 +866,7 @@ export async function runResumeTransitionLocked(
     currentStep.outputs?.reason === 'interactive-completion-operator-owned'
   ) {
     throw new Error(
-      `Run ${params.runId} is waiting for an interactive completion action, not Resume`,
+      `Run ${params.runId} is waiting for an interactive completion action, not Resume. ${interactiveCompletionHint(params.runId)}`,
     );
   }
   if (currentStep.name === 'monitor' && !options.suppressMonitorNudge) {
