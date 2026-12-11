@@ -44,7 +44,12 @@ async function probeSlotLiveAgent(slotId: string): Promise<SlotLiveAgent> {
   return states.every((state) => state === 'absent') ? 'absent' : 'unknown';
 }
 
-/** Every candidate session is confirmed missing (exit 1), not merely unreadable. */
+/** tmux's own answer that the server or session is gone. A socket it cannot open for another
+ * reason (permission, a wrong owner) also exits 1 and proves nothing. */
+const TMUX_GONE =
+  /no server running|can't find session|error connecting to .*\(No such file or directory\)/;
+
+/** Every candidate session is confirmed missing by tmux itself, not merely unreadable. */
 async function slotSessionsGone(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   candidates: readonly string[],
@@ -52,10 +57,10 @@ async function slotSessionsGone(
   for (const session of candidates) {
     const probe = await execOnSlot(
       vars,
-      tmuxShellSnippet(`has-session -t ${shellQuote(`=${session}`)} 2>/dev/null`),
+      tmuxShellSnippet(`has-session -t ${shellQuote(`=${session}`)}`),
       { cwd: '/', noRetry: true },
     );
-    if (probe.exitCode !== 1) return false;
+    if (probe.exitCode !== 1 || !TMUX_GONE.test(probe.stderr)) return false;
   }
   return true;
 }

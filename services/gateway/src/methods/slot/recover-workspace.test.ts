@@ -71,6 +71,7 @@ let paneRunner: 'present' | 'absent' = 'absent';
 // tmux's answers: list-panes exits 1 with no server; has-session exits 1 for a missing session.
 let paneListExit = 0;
 let sessionExit = 1;
+let sessionStderr = 'no server running on /tmp/tmux-501/default';
 const calls: string[] = [];
 // Whether the prepare guard was still held at each moment the slot was published ready.
 const guardedAtReady: boolean[] = [];
@@ -106,7 +107,8 @@ mock.module('../../core/index.js', {
         return paneListExit === 0
           ? { exitCode: 0, stdout: `example-slot${TMUX_FIELD_SEPARATOR}4242`, stderr: '' }
           : { exitCode: paneListExit, stdout: '', stderr: '' };
-      if (command.includes('has-session')) return { exitCode: sessionExit, stdout: '', stderr: '' };
+      if (command.includes('has-session'))
+        return { exitCode: sessionExit, stdout: '', stderr: sessionStderr };
       if (command.includes('FARMSLOT_RUNNER_PATTERN'))
         return { exitCode: 0, stdout: paneRunner === 'present' ? '0 0 4343' : '0 1 ', stderr: '' };
       if (command.includes('FARMSLOT_OWNED_PATH_CLEANUP')) {
@@ -344,6 +346,7 @@ beforeEach(async () => {
   paneRunner = 'absent';
   paneListExit = 0;
   sessionExit = 1;
+  sessionStderr = 'no server running on /tmp/tmux-501/default';
   head = 'a'.repeat(40);
   remote = head;
   branch = 'main';
@@ -471,6 +474,17 @@ test('with no tmux server on a healthy node, a stale working state is cleared', 
   const result = await recover();
   assert.equal(result.refreshed, true, result.detail);
   assert.equal((await core.readSlotRow('example-slot'))?.agent, 'idle');
+});
+
+test('a tmux socket that cannot be opened keeps a working state and refuses recovery', async () => {
+  await seed({ agent: 'working' });
+  paneListExit = 1;
+  sessionStderr = 'error connecting to /tmp/tmux-501/default (Permission denied)';
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.match(result.detail ?? '', /could not be read/);
+  assert.deepEqual(calls, []);
+  assert.equal((await core.readSlotRow('example-slot'))?.agent, 'working');
 });
 
 test('a failed pane listing with the session still present stays unknown', async () => {
