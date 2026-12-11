@@ -3,11 +3,9 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { WebSocket as NodeWebSocket } from 'ws';
 
 import {
-  EVAL_TRIAL_START_TIMEOUT_MS,
   type EventFrame,
   type Frame,
   hasAuthErrorCode,
-  Methods,
   type PersonSessionAuth,
   PersonSessionClient,
   type ResponseFrame,
@@ -17,6 +15,8 @@ import {
   performanceActionClass,
   PerformanceRecorder,
 } from '@farmslot/protocol/performance';
+
+import { connectionCallTimeoutMs } from './call-timeout.js';
 
 export interface GatewayClientOpts {
   url: string;
@@ -45,16 +45,6 @@ export function cliReconnectWindowMs(environment: NodeJS.ProcessEnv = process.en
 
 // A reloading gateway refuses the port, drops the upgrade or answers it with 503.
 const RELOAD_FAILURE = /ECONNREFUSED|ECONNRESET|socket hang up|Unexpected server response: 503/;
-
-/**
- * A long-lived connection's wait for one reply. A trial start outlasts the gateway's admission
- * deadline: the gateway cannot see a reply the client stopped waiting for on an open socket.
- */
-export function connectionCallTimeoutMs(method: string, timeout: number): number {
-  return method === Methods.EVAL_TRIAL_START
-    ? Math.max(timeout, EVAL_TRIAL_START_TIMEOUT_MS)
-    : timeout;
-}
 
 /** Transport-level failure (refused/timeout/closed) — distinct from RPC errors. */
 export class GatewayConnectionError extends Error {
@@ -369,9 +359,7 @@ export class GatewayClient {
         options?: { timeoutMs?: number },
       ): Promise<T> {
         return measureClientRequest(metrics, method, performanceActionClass(method), (received) => {
-          if (closed) {
-            return Promise.reject(new GatewayConnectionError('Connection is closed'));
-          }
+          if (closed) return Promise.reject(new GatewayConnectionError('Connection is closed'));
           const id = `tui-${++seq}`;
           const callTimeout = connectionCallTimeoutMs(method, options?.timeoutMs ?? timeout);
           return new Promise<T>((resolve, reject) => {

@@ -9,9 +9,9 @@ import { WebSocketServer } from 'ws';
 
 import { EVAL_TRIAL_START_TIMEOUT_MS, Methods } from '@farmslot/protocol';
 
+import { connectionCallTimeoutMs } from './call-timeout.js';
 import {
   cliReconnectWindowMs,
-  connectionCallTimeoutMs,
   connectionFailed,
   GATEWAY_RECONNECT_WINDOW_MS,
   GatewayClient,

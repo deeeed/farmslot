@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { readTaskProvenance } from '@farmslot/agent-runtime';
@@ -273,8 +273,7 @@ export function unavailableDiff(
 }
 
 export async function writeJsonFile(filePath: string, value: unknown): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, 'utf-8');
+  await writeAtomicText(filePath, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 export async function fileExists(filePath: string): Promise<boolean> {
@@ -301,8 +300,7 @@ export async function writeEvalExperimentManifest(
 ): Promise<void> {
   if (!isEvalExperimentManifest(manifest))
     throw new Error(`Refusing to write invalid eval manifest: ${filePath}`);
-  // Admission reads the manifest while trials finalize; a reader sees the old or new file whole.
-  await writeAtomicText(filePath, `${JSON.stringify(manifest, null, 2)}\n`);
+  await writeJsonFile(filePath, manifest);
 }
 
 export async function readResultPackageManifest(filePath: string): Promise<ResultPackageManifest> {
