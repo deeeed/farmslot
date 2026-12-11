@@ -678,14 +678,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/index.ts:no-useless-assignment",
-      "count": 1
-    },
-    {
-      "key": "services/gateway/src/index.ts:preserve-caught-error",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/integrations/github-graphql.ts:preserve-caught-error",
       "count": 1
     },

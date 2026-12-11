@@ -482,7 +482,7 @@
     "services/gateway/src/fleet/slot-scaffolding.ts": 651,
     "services/gateway/src/fleet/state.ts": 1807,
     "services/gateway/src/host-services/skills-source-override.ts": 1444,
-    "services/gateway/src/index.ts": 1285,
+    "services/gateway/src/index.ts": 1227,
     "services/gateway/src/integrations/github-client.ts": 695,
     "services/gateway/src/integrations/github-operations.ts": 1003,
     "services/gateway/src/intelligence/engine.ts": 562,
