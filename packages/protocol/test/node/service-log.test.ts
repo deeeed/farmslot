@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -10,9 +11,11 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -159,33 +162,136 @@ test('a lock and staged copy left by a stopped rotation are reclaimed', async (t
   assert.deepEqual(staged(), []);
 });
 
-test('two processes sharing one log rotate it once', async (t) => {
-  const { file, fd, staged } = logFixture(t);
-  writeSync(fd, 'old line\n'.repeat(4));
+/** Runs a rotation in its own process once `go` exists, so separate processes contend. */
+function rotator(t: test.TestContext, root: string, file: string, name: string) {
   const module = fileURLToPath(new URL('../../src/node/service-log.ts', import.meta.url));
-  const rotator = `
-    import { openSync } from 'node:fs';
+  const script = `
+    import { existsSync, openSync, writeFileSync } from 'node:fs';
     import { capServiceLog } from ${JSON.stringify(module)};
-    const [file, cap] = process.argv.slice(1);
-    process.stdout.write(String(await capServiceLog(file, openSync(file, 'a'), Number(cap))));`;
-  const run = () =>
-    new Promise<string>((resolve, reject) => {
-      const child = spawn(
-        process.execPath,
-        ['--import', 'tsx', '--input-type=module', '-e', rotator, file, '27'],
-        { stdio: ['ignore', 'pipe', 'inherit'] },
-      );
-      let out = '';
-      child.stdout.on('data', (chunk: Buffer) => (out += String(chunk)));
-      child.on('error', reject);
-      child.on('exit', (code) => (code === 0 ? resolve(out) : reject(new Error(`exit ${code}`))));
-    });
+    const [file, ready, go] = process.argv.slice(1);
+    const fd = openSync(file, 'a');
+    writeFileSync(ready, '');
+    while (!existsSync(go)) await new Promise((resolve) => setTimeout(resolve, 1));
+    process.stdout.write(String(await capServiceLog(file, fd, 27)));`;
+  const child = spawn(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '--input-type=module',
+      '-e',
+      script,
+      file,
+      path.join(root, `${name}.ready`),
+      path.join(root, 'go'),
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  t.after(() => child.kill());
+  let out = '';
+  child.stdout.on('data', (chunk: Buffer) => (out += String(chunk)));
+  child.stderr.on('data', (chunk: Buffer) => (out += String(chunk)));
+  return new Promise<string>((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', () => resolve(out.trim()));
+  });
+}
 
-  const results = await Promise.all([run(), run()]);
-  assert.deepEqual(results.sort(), ['false', 'true']);
+test('two processes contending for an abandoned lock publish one archive', async (t) => {
+  const { root, file, fd, staged } = logFixture(t);
+  writeSync(fd, 'old line\n'.repeat(4));
+  const dead = spawnSync(process.execPath, ['-e', ''], { stdio: 'ignore' });
+  assert.equal(dead.status, 0);
+  writeFileSync(`${file}.1.lock`, `${dead.pid}\n`);
+
+  const runs = ['a', 'b'].map((name) => rotator(t, root, file, name));
+  await until(() => ['a', 'b'].every((name) => existsSync(path.join(root, `${name}.ready`))));
+  writeFileSync(path.join(root, 'go'), '');
+  const results = await Promise.allSettled(runs);
+
+  const outputs = results.map((result) => (result.status === 'fulfilled' ? result.value : ''));
+  assert.equal(outputs.filter((output) => output === 'true').length, 1, outputs.join(' | '));
   assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3));
   assert.equal(readFileSync(file, 'utf8'), '');
   assert.deepEqual(staged(), []);
+});
+
+test('a stage swept by another rotation is never published as a fragment', async (t) => {
+  const { root, file, fd, staged } = logFixture(t);
+  writeFileSync(`${file}.1`, 'previous archive\n');
+  writeSync(fd, 'old line\n'.repeat(4));
+  // Another rotation's sweep removes this one's stage while it is being written.
+  const probe = await open(path.join(root, 'probe'), 'w');
+  const handle = Object.getPrototypeOf(probe) as {
+    write: (...args: unknown[]) => Promise<unknown>;
+  };
+  await probe.close();
+  const write = handle.write;
+  t.mock.method(handle, 'write', function (this: unknown, ...args: unknown[]) {
+    for (const name of readdirSync(root))
+      if (name.endsWith('.partial')) rmSync(path.join(root, name));
+    return write.apply(this, args);
+  });
+
+  const capping = capServiceLog(file, fd, 27);
+  writeSync(fd, 'during the copy\n');
+  await assert.rejects(capping, { code: 'ENOENT' });
+  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'previous archive\n');
+  assert.equal(readFileSync(file, 'utf8'), 'old line\n'.repeat(4) + 'during the copy\n');
+  assert.deepEqual(staged(), []);
+});
+
+test('a full disk during the copy reports that error and keeps both files', async (t) => {
+  const { root, file, fd, staged } = logFixture(t);
+  writeFileSync(`${file}.1`, 'previous archive\n');
+  const backlog = 'x'.repeat(299) + '\n';
+  writeSync(fd, backlog.repeat(1000));
+  const probe = await open(path.join(root, 'probe'), 'w');
+  const handle = Object.getPrototypeOf(probe) as Record<
+    'write' | 'writev',
+    (...args: unknown[]) => Promise<unknown>
+  >;
+  await probe.close();
+  // The first chunk lands, the next one finds the disk full.
+  let writes = 0;
+  const full = () =>
+    Promise.reject(Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }));
+  for (const method of ['write', 'writev'] as const) {
+    const original = handle[method];
+    t.mock.method(handle, method, function (this: unknown, ...args: unknown[]) {
+      writes += 1;
+      return writes > 1 ? full() : original.apply(this, args);
+    });
+  }
+
+  await assert.rejects(capServiceLog(file, fd, 200 * 1024), { code: 'ENOSPC' });
+  assert.ok(writes > 1);
+  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'previous archive\n');
+  assert.equal(readFileSync(file, 'utf8'), backlog.repeat(1000));
+  assert.deepEqual(staged(), []);
+});
+
+test('a lock left long enough ago is abandoned even if its pid is alive again', async (t) => {
+  const { file, fd } = logFixture(t);
+  writeSync(fd, 'old line\n'.repeat(4));
+  // The parent is alive: this pid was reused after the rotation that held the lock stopped.
+  writeFileSync(`${file}.1.lock`, `${process.ppid}\n`);
+  const hourAgo = new Date(Date.now() - 3_600_000);
+  utimesSync(`${file}.1.lock`, hourAgo, hourAgo);
+
+  assert.equal(await capServiceLog(file, fd, 27), true);
+  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3));
+});
+
+test("claims left by a stopped rotation are swept, a live claimant's are kept", async (t) => {
+  const { file, fd, staged } = logFixture(t);
+  writeSync(fd, 'old line\n'.repeat(4));
+  const dead = spawnSync(process.execPath, ['-e', ''], { stdio: 'ignore' });
+  writeFileSync(`${file}.1.lock.${dead.pid}-3`, `${dead.pid}\n`);
+  writeFileSync(`${file}.1.lock.${process.ppid}-1`, `${process.ppid}\n`);
+
+  assert.equal(await capServiceLog(file, fd, 27), true);
+  assert.deepEqual(staged(), [`service.log.1.lock.${process.ppid}-1`]);
 });
 
 test('a failed rotation is reported, the service keeps running, and the minute check retries', async (t) => {

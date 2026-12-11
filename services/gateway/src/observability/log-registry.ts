@@ -116,13 +116,20 @@ function staticLogSpecs(): StaticLogSpec[] {
       description:
         'Development gateway log produced by the local command-center dev server wrapper.',
     },
-    // The installed service's log stays at <home>/logs in every home layout.
+  ];
+}
+
+// The installed service's log stays at <home>/logs in every home layout. Listed after the
+// directory scans, so a scan that already covers it keeps its existing id and display path.
+function installedServiceLogSpecs(): StaticLogSpec[] {
+  const log = gatewayLogPath(farmslotHome());
+  return [
     {
       id: 'gateway-service-log',
       label: 'Gateway service log',
       category: 'gateway',
       owner: 'gateway',
-      path: gatewayLogPath(farmslotHome()),
+      path: log,
       displayPath: '<farmslot-home>/logs/gateway.log',
       description: 'Log the installed gateway service appends to.',
     },
@@ -131,7 +138,7 @@ function staticLogSpecs(): StaticLogSpec[] {
       label: 'Gateway service log (previous)',
       category: 'gateway',
       owner: 'gateway',
-      path: `${gatewayLogPath(farmslotHome())}.1`,
+      path: `${log}.1`,
       displayPath: '<farmslot-home>/logs/gateway.log.1',
       description: 'The gateway service log before its last rotation at 10 MB.',
     },
@@ -309,12 +316,15 @@ export async function listLogRegistryEntries(): Promise<LogRegistryEntry[]> {
   for (const entry of await Promise.all(staticLogSpecs().map(staticEntry))) {
     addEntry(entry);
   }
+  const installed = await Promise.all(installedServiceLogSpecs().map(staticEntry));
+  const scanLimit = MAX_LOG_SOURCES - installed.length;
   for (const spec of logDirectorySpecs()) {
-    if (entries.length >= MAX_LOG_SOURCES) break;
-    for (const entry of await scanDirectory(spec, MAX_LOG_SOURCES - entries.length)) {
+    if (entries.length >= scanLimit) break;
+    for (const entry of await scanDirectory(spec, scanLimit - entries.length)) {
       addEntry(entry);
     }
   }
+  for (const entry of installed) addEntry(entry);
 
   const sortedEntries = entries
     // Missing files have no mtime and sort after existing log files.

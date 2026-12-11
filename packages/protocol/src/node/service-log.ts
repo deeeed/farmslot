@@ -3,8 +3,8 @@
 // the file with O_APPEND, so the process can cap it in place: archive it to <file>.1,
 // then truncate it, and later writes land at the new end.
 import {
-  appendFileSync,
   closeSync,
+  constants,
   createReadStream,
   fstatSync,
   ftruncateSync,
@@ -15,7 +15,10 @@ import {
   readSync,
   renameSync,
   rmSync,
+  type Stats,
+  statSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { open as openFile, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -38,6 +41,9 @@ function processIsAlive(pid: number): boolean {
   }
 }
 
+/** A lock this old is abandoned even if its pid is alive again (reused); a rotation takes seconds. */
+const LOCK_ABANDONED_MS = 10 * 60_000;
+
 /**
  * Takes `lock` for this process. The pid is written before the lock appears (link), so a
  * reader always sees its owner. False while another live process holds it.
@@ -54,15 +60,18 @@ function takeRotationLock(lock: string): boolean {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       }
       let owner: number;
+      let age: number;
       try {
         owner = Number.parseInt(readFileSync(lock, 'utf8'), 10);
+        age = Date.now() - statSync(lock).mtimeMs;
       } catch (error) {
         // Released between the link and the read: try again.
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
         throw error;
       }
-      if (processIsAlive(owner)) return false;
-      // Its owner stopped mid-rotation; the lock is abandoned.
+      if (processIsAlive(owner) && age < LOCK_ABANDONED_MS) return false;
+      // Its owner stopped mid-rotation. Two processes can both remove it and both go on; the
+      // sweep in rotate() and the no-create catch-up below let at most one of them publish.
       rmSync(lock, { force: true });
     }
     return false;
@@ -71,41 +80,71 @@ function takeRotationLock(lock: string): boolean {
   }
 }
 
-/** Appends bytes [from, to) of the open file `input` to `target`. */
-function appendRange(input: number, target: string, from: number, to: number): void {
-  if (to <= from) return;
-  const buffer = Buffer.alloc(to - from);
-  appendFileSync(target, buffer.subarray(0, readSync(input, buffer, 0, buffer.length, from)));
+/** Removes staged copies and lock claims that a stopped rotation left beside the log. */
+function sweepAbandoned(file: string): void {
+  const directory = dirname(file);
+  const staged = `${basename(file)}.1.`;
+  const claims = `${staged}lock.`;
+  for (const name of readdirSync(directory)) {
+    const claimant = name.startsWith(claims)
+      ? Number.parseInt(name.slice(claims.length), 10)
+      : undefined;
+    const abandoned =
+      claimant === undefined
+        ? name.startsWith(staged) && name.endsWith('.partial')
+        : claimant !== process.pid && !processIsAlive(claimant);
+    if (abandoned) rmSync(join(directory, name), { force: true });
+  }
 }
 
-/** Archives the newest `maxBytes` of `input` (the open log) and truncates `fd`. */
+/**
+ * Appends bytes [from, to) of the open file `input` to the staged archive. The staged file
+ * is never created here: if another rotation swept it, this attempt fails instead of
+ * publishing a fragment.
+ */
+function appendRange(input: number, staged: string, from: number, to: number): void {
+  if (to <= from) return;
+  const buffer = Buffer.alloc(to - from);
+  const length = readSync(input, buffer, 0, buffer.length, from);
+  const target = openSync(staged, constants.O_WRONLY | constants.O_APPEND);
+  try {
+    writeSync(target, buffer, 0, length);
+  } finally {
+    closeSync(target);
+  }
+}
+
+const sameFile = (a: Stats, b: Stats): boolean => a.dev === b.dev && a.ino === b.ino;
+
+/** Archives the newest `maxBytes` of the log (`input`, verified as `log`) and truncates `fd`. */
 async function rotate(
   file: string,
   fd: number,
   input: number,
+  log: Stats,
   maxBytes: number,
-  mode: number,
 ): Promise<boolean> {
   const size = fstatSync(fd).size;
   // Another service sharing this log rotated it while this one waited for the lock.
   if (size <= maxBytes) return false;
-  // Only the lock holder stages, so any staged copy left now belongs to a stopped rotation.
-  const prefix = `${basename(file)}.1.`;
-  for (const name of readdirSync(dirname(file)))
-    if (name.startsWith(prefix) && name.endsWith('.partial'))
-      rmSync(join(dirname(file), name), { force: true });
+  // Only the lock holder stages, so anything staged now belongs to a stopped rotation.
+  sweepAbandoned(file);
   attempts += 1;
   const staged = `${file}.1.${process.pid}-${attempts}.partial`;
   // Created exclusively, no more readable than the log it copies.
-  const out = await openFile(staged, 'wx', mode & 0o777);
+  const out = await openFile(staged, 'wx', log.mode & 0o777);
   try {
+    // The copy stream owns its own descriptor (a failed pipeline closes it), checked to be
+    // the same file as the log.
+    const copy = openSync(file, 'r');
+    if (!sameFile(fstatSync(copy), log)) {
+      closeSync(copy);
+      await out.close();
+      rmSync(staged);
+      return false;
+    }
     await pipeline(
-      createReadStream(file, {
-        fd: input,
-        start: size - maxBytes,
-        end: size - 1,
-        autoClose: false,
-      }),
+      createReadStream(file, { fd: copy, start: size - maxBytes, end: size - 1 }),
       out.createWriteStream(),
     );
     // Nothing below yields to the event loop: every line this process wrote during the
@@ -140,12 +179,12 @@ async function rotate(
  * streams off the event loop into a staged file that is renamed over `<file>.1`, so a
  * failed copy leaves the previous archive and the active log as they were. Services
  * sharing one log take turns through `<file>.1.lock`. Only acts when `fd` is `file` itself
- * (same device and inode, read through that one verified handle), so a process run from a
+ * (same device and inode, checked on every descriptor it reads), so a process run from a
  * terminal or with redirected output is never touched. Resolves whether it capped.
  */
 export async function capServiceLog(file: string, fd: number, maxBytes: number): Promise<boolean> {
-  const open = fstatSync(fd);
-  if (!open.isFile() || open.size <= maxBytes) return false;
+  const log = fstatSync(fd);
+  if (!log.isFile() || log.size <= maxBytes) return false;
   let input: number;
   try {
     input = openSync(file, 'r');
@@ -155,12 +194,11 @@ export async function capServiceLog(file: string, fd: number, maxBytes: number):
     throw error;
   }
   try {
-    const onDisk = fstatSync(input);
-    if (onDisk.dev !== open.dev || onDisk.ino !== open.ino) return false;
+    if (!sameFile(fstatSync(input), log)) return false;
     const lock = `${file}.1.lock`;
     if (!takeRotationLock(lock)) return false;
     try {
-      return await rotate(file, fd, input, maxBytes, open.mode);
+      return await rotate(file, fd, input, log, maxBytes);
     } finally {
       rmSync(lock, { force: true });
     }
