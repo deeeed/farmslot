@@ -7,11 +7,7 @@
     "legacy_root": "legacy-reviews",
     "rules": {
       "default": ["farmslot"],
-      "example/app": [
-        "farmslot",
-        { "path": "docs/review-checklist.md" },
-        { "command": ["/opt/review-rules/example-app.sh", "{head}"] }
-      ]
+      "example/app": ["farmslot", { "path": "docs/review-checklist.md" }]
     }
   },
   "tmux": { "socket": "cross-model-demo" },

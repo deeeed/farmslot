@@ -101,12 +101,6 @@ GENERIC_RULES_INTRO = """The canonical Farmslot rules are retained below from th
 Use those retained bytes; do not look for Farmslot's rules in an unrelated target repository."""
 CONFIGURED_RULES_INTRO = """The review rules are retained below, frozen from the source named in each header.
 Use those retained bytes; do not look for other rules in the target repository."""
-COMMAND_ENV = ("PATH", "HOME", "LANG", "TMPDIR")
-
-
-def rule_sources(config, repo):
-    table = config.get("reviews", {}).get("rules", {})
-    return table.get(repo, table.get("default", ["farmslot"]))
 
 
 def _rule_file(cwd, base, path):
@@ -119,55 +113,51 @@ def _rule_file(cwd, base, path):
     return f"Rules source: {path}@{base}\n\n" + run(["git", "show", f"{base}:{path}"], cwd=cwd).stdout
 
 
-def _rule_command(cwd, sha, base, fields, command):
-    """Only operator-owned executables run, with no inherited credentials."""
-    executable = Path(command[0])
-    if not executable.is_absolute() or executable.resolve().is_relative_to(Path(cwd).resolve()):
-        raise ValueError(f"review rules command must be an absolute path outside the PR worktree: {command[0]}")
-    tokens = {"{head}": sha, "{base}": base, "{repo}": fields["repo"], "{pr}": fields["pr"]}
-    argv = []
-    for arg in command:
-        for token, value in tokens.items():
-            arg = arg.replace(token, value)
-        argv.append(arg)
-    env = {name: os.environ[name] for name in COMMAND_ENV if name in os.environ}
-    before = run(["git", "status", "--porcelain"], cwd=cwd).stdout
-    output = run(argv, cwd=cwd, env=env).stdout
-    if run(["git", "status", "--porcelain"], cwd=cwd).stdout != before:
-        raise RuntimeError(f"review rules command changed the PR worktree: {argv}")
-    return f"Rules source: command {json.dumps(argv)} in {cwd}@{sha}\n\n{output}"
-
-
-def _review_rules(config, repo, cwd, sha, base, fields):
+def _review_rules(config, repo, cwd, sha, base):
     """Every configured source must yield text; a review never runs without rules."""
-    sources = rule_sources(config, repo)
+    table = config.get("reviews", {}).get("rules", {})
+    sources = table.get(repo, table.get("default", ["farmslot"]))
     if not isinstance(sources, list) or not sources:
         raise ValueError(f"reviews.rules for {repo} must be a nonempty list of sources")
-    sections = []
+    sections, identity = [], []
     for source in sources:
         if source == "farmslot":
             text = _frozen_review_rules(cwd, sha)
         elif isinstance(source, dict) and set(source) == {"path"} and isinstance(source["path"], str):
             text = _rule_file(cwd, base, source["path"])
-        elif (isinstance(source, dict) and set(source) == {"command"} and isinstance(source["command"], list)
-              and source["command"] and all(isinstance(arg, str) for arg in source["command"])):
-            text = _rule_command(cwd, sha, base, fields, source["command"])
         else:
             raise ValueError(f"unknown review rules source for {repo}: {source!r}")
-        if not text.split("\n\n", 1)[1].strip():
+        body = text.split("\n\n", 1)[1]
+        if not body.strip():
             raise RuntimeError(f"review rules source returned no text: {text.splitlines()[0]}")
         sections.append(text)
-    # Headers carry moving commit IDs; approvals bind to the rule bytes alone.
-    digest = hashlib.sha256(json.dumps([text.split("\n\n", 1)[1] for text in sections]).encode()).hexdigest()
+        # Headers carry moving commit IDs; the digest binds each source's identity to its bytes.
+        identity.append([source, body])
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     if sources == ["farmslot"]:
         return GENERIC_RULES_INTRO, sections[0], digest
     return CONFIGURED_RULES_INTRO, "\n\n".join(
         f"## Review rules {number} of {len(sections)}\n{text}" for number, text in enumerate(sections, 1)), digest
 
 
+def rules_bound(config, repo, pr, sha):
+    """Approvals count only for a completed round whose rules still resolve to the same digest."""
+    path = review_state_path(config, repo, pr)
+    bound = (json.loads(path.read_text()) if path.exists() else {}).get("verdict_round") or {}
+    if bound.get("head") != sha or not bound.get("rules_digest"):
+        return False
+    try:
+        digest = _review_rules(config, repo, Path(bound["cwd"]), sha, bound["rules_base"])[2]
+    except Exception:
+        return False
+    return digest == bound["rules_digest"]
+
+
 def _prompt(repo, pr, sha, base, number, mode, previous, diff_scope, rules_intro, review_rules):
     scope = (
         "Review the complete PR diff for this first round."
+        if number == 1
+        else "Review the complete PR diff in this round; the review rules changed since the last round."
         if mode == "full"
         else "Review ONLY this saved delta and whether earlier blockers were fixed."
     )
@@ -448,18 +438,16 @@ def _locked_review(config, args, directory):
     if getattr(args, "conflict_base", None) and not conflict_only:
         raise ValueError("--conflict-base requires --conflict-only")
     merge_base = run(["git", "merge-base", args.base, sha], cwd=cwd).stdout.strip()
-    rules_intro, review_rules, rules_digest = _review_rules(config, args.repo, cwd, sha, merge_base,
-                                                           {"repo": args.repo, "pr": str(args.pr)})
-    # Approvals are bound to the exact rules text; a changed rule set needs a new full review.
+    rules_intro, review_rules, rules_digest = _review_rules(config, args.repo, cwd, sha, merge_base)
+    # Changed or unrecorded rules void earlier approvals: any mode becomes a full round on this head.
     rules_changed = bool(state["rounds"]) and state["rounds"][-1].get("rules_digest") != rules_digest
-    if rules_changed and (conflict_only or approved_delta):
-        raise RuntimeError("review rules changed since the last round; run a full review without delta modes")
-    if state.get("frozen_sha") and not conflict_only and not approved_delta:
+    if rules_changed:
+        conflict_only = approved_delta = False
+    if state.get("frozen_sha") and not conflict_only and not approved_delta and not rules_changed:
         if state["status"] != "frozen" or sha != state["frozen_sha"]:
             raise RuntimeError("approved PR is frozen; use --approved-delta for CI/test fixes or --conflict-only for resolutions")
-        if not rules_changed:
-            _report_status(args.report, args.repo, args.pr, state, directory)
-            return state
+        _report_status(args.report, args.repo, args.pr, state, directory)
+        return state
     if state["round"] >= 5:
         if state["status"] != "frozen":
             state["status"] = "stopped"
@@ -509,9 +497,9 @@ def _locked_review(config, args, directory):
     if conflict_only:
         item["conflict_manifest"] = state["conflict_manifest"]
     write_json(round_dir / "request.json", item)
-    state.update(round=number, head=sha, status="running", report=str(args.report),
-                 rules_sources=rule_sources(config, args.repo))
+    state.update(round=number, head=sha, status="running", report=str(args.report))
     state.pop("error", None)
+    state.pop("verdict_round", None)
     if rules_changed:
         state.pop("frozen_sha", None)
         state.pop("conflict_manifest", None)
@@ -555,6 +543,9 @@ def _locked_review(config, args, directory):
         state["error"] = result["error"]
     _save_text(round_dir / "result.json", json.dumps(result, indent=2) + "\n")
     state["reviewers"] = outcomes
+    # Saved with the verdicts in one write; readiness re-resolves these rules before trusting them.
+    state["verdict_round"] = {"number": number, "head": sha, "rules_digest": rules_digest,
+                              "rules_base": merge_base, "cwd": str(cwd)}
     for reviewer, outcome in outcomes.items():
         if outcome.get("session_id"):
             state.setdefault("reviewer_bindings", {})[reviewer] = {

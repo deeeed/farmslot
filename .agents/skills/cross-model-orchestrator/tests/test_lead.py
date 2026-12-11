@@ -31,6 +31,8 @@ class LeadTests(unittest.TestCase):
             (self.directory / f'{reviewer}.md').write_text(f'VERDICT: APPROVE\nCOMMIT: {SHA}\n')
         self.addCleanup(patch.stopall)
         patch.object(lead, 'unresolved_threads', return_value=False).start()
+        # Rule-digest binding has its own real-Git coverage in test_review.
+        patch.object(lead, 'rules_bound', return_value=True).start()
         self.mock_gh = patch.object(lead, 'gh').start()
         self.mock_gh.side_effect = self.gh
 
