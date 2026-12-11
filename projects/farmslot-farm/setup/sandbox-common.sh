@@ -26,3 +26,8 @@ sandbox_is_primary_checkout() {
 sandbox_runtime_dir() {
   printf '%s\n' "${FARMSLOT_RUNTIME_DIR:-$1/.sandbox/farmslot-farm/agent}"
 }
+
+# Agent sandboxes run without file watchers; FARMSLOT_DEV_WATCH=1 opts into hot reload.
+sandbox_dev_watch_mode() {
+  if [[ "${FARMSLOT_DEV_WATCH:-0}" == 1 ]]; then echo watch; else echo no-watch; fi
+}

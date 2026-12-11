@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Per-worktree gateway + Command Center UI bootstrap for farmslot-farm sandboxes.
 #
-# Worktree slots own their dev stack (tsx watch via scripts/dev.sh) — not the
-# global `farmslot up` pidfile. Each checkout uses .env.ports for GATEWAY_PORT /
-# VITE_PORT isolation.
+# Worktree slots own their dev stack (scripts/dev.sh) — not the global
+# `farmslot up` pidfile. Each checkout uses .env.ports for GATEWAY_PORT /
+# VITE_PORT isolation. The stack runs without file watchers (gateway/node via
+# `start`, UI built and served by vite preview); `restart` picks up code edits.
+# FARMSLOT_DEV_WATCH=1 opts into tsx watch + the Vite dev server.
 #
 # Usage (from slot prepare hooks):
 #   bash projects/farmslot-farm/setup/sandbox-dev.sh start --gateway-port 8808
+#   bash projects/farmslot-farm/setup/sandbox-dev.sh restart --gateway-port 8808
 #   bash projects/farmslot-farm/setup/sandbox-dev.sh health --gateway-port 8808
 #   bash projects/farmslot-farm/setup/sandbox-dev.sh stop --gateway-port 8808
 set -euo pipefail
@@ -16,7 +19,7 @@ GATEWAY_PORT=""
 VITE_PORT=""
 
 usage() {
-  echo "usage: $0 <start|health|stop|test-marker> --gateway-port <port>" >&2
+  echo "usage: $0 <start|restart|health|stop|test-marker> --gateway-port <port>" >&2
   exit 1
 }
 
@@ -138,11 +141,17 @@ else
   fi
 fi
 ISOLATED_HOME_RECORD="$RUNTIME_DIR/isolated-home"
+MODE_RECORD="$RUNTIME_DIR/sandbox-dev.mode"
+DEV_MODE="$(sandbox_dev_watch_mode)"
 if [[ "$PRIMARY_CHECKOUT" != 1 ]]; then isolate_sandbox_home "$RUNTIME_DIR"; fi
 
 # This records the running stack's private home, not scripts or launch freshness.
 sandbox_home_matches() {
   [[ -f "$ISOLATED_HOME_RECORD" && "$(cat "$ISOLATED_HOME_RECORD")" == "$FARMSLOT_HOME" ]]
+}
+
+sandbox_mode_matches() {
+  [[ -f "$MODE_RECORD" && "$(cat "$MODE_RECORD")" == "$DEV_MODE" ]]
 }
 export GATEWAY_PORT
 export VITE_PORT
@@ -193,6 +202,7 @@ stop_sandbox_dev() {
   fi
   kill_port_listeners "$GATEWAY_PORT"
   kill_port_listeners "$VITE_PORT"
+  rm -f "$MODE_RECORD"
   clear_shared_runs_marker
 }
 
@@ -260,7 +270,7 @@ case "$ACTION" in
     stop_sandbox_dev
     echo "[sandbox-dev] stopped sandbox dev on :${GATEWAY_PORT}"
     ;;
-  start)
+  start|restart)
     if [[ "$PRIMARY_CHECKOUT" == 1 ]]; then
       if gateway_health && ui_health; then
         echo "[sandbox-dev] primary checkout — operator gateway :${GATEWAY_PORT}, Command Center :${VITE_PORT}"
@@ -276,7 +286,11 @@ case "$ACTION" in
 
     resolve_primary_runs_dir
 
-    if gateway_health && ui_health && sandbox_home_matches; then
+    if [[ "$ACTION" == restart ]]; then
+      echo "[sandbox-dev] restarting gateway :${GATEWAY_PORT} ui :${VITE_PORT} to pick up code changes"
+    elif ! sandbox_mode_matches && gateway_health; then
+      echo "[sandbox-dev] restarting gateway on :${GATEWAY_PORT} to apply ${DEV_MODE} mode"
+    elif gateway_health && ui_health && sandbox_home_matches; then
       if [[ -z "${FARMSLOT_RUNS_DIR:-}" ]]; then
         echo "[sandbox-dev] gateway and UI already healthy on :${GATEWAY_PORT}/:${VITE_PORT} — skipping start"
         exit 0
@@ -296,7 +310,7 @@ case "$ACTION" in
 
     stop_sandbox_dev
 
-    echo "[sandbox-dev] starting gateway :${GATEWAY_PORT} ui :${VITE_PORT} (tsx watch)"
+    echo "[sandbox-dev] starting gateway :${GATEWAY_PORT} ui :${VITE_PORT} (${DEV_MODE})"
     : >"$LOG_FILE"
     (
       cd "$REPO_ROOT"
@@ -317,18 +331,20 @@ case "$ACTION" in
         export FARMSLOT_RUNS_DIR
       fi
       export FARMSLOT_SLOT_REPO="$REPO_ROOT"
+      if [[ "$DEV_MODE" == watch ]]; then export FARMSLOT_DEV_WATCH=1; else export FARMSLOT_DEV_WATCH=0; fi
       exec bash "$SCRIPT_DIR/../../../scripts/dev.sh"
     ) >>"$LOG_FILE" 2>&1 &
     echo $! >"$PID_FILE"
 
     if wait_for_gateway 90 && wait_for_ui 90; then
       (umask 077; printf '%s\n' "$FARMSLOT_HOME" >"$ISOLATED_HOME_RECORD")
+      printf '%s\n' "$DEV_MODE" >"$MODE_RECORD"
       if [[ -n "${FARMSLOT_RUNS_DIR:-}" ]]; then
         write_shared_runs_marker "$FARMSLOT_RUNS_DIR"
       else
         clear_shared_runs_marker
       fi
-      echo "[sandbox-dev] ready — gateway http://127.0.0.1:${GATEWAY_PORT} ui http://127.0.0.1:${VITE_PORT}"
+      echo "[sandbox-dev] ready (${DEV_MODE}) — gateway http://127.0.0.1:${GATEWAY_PORT} ui http://127.0.0.1:${VITE_PORT}"
       echo "[sandbox-dev] log: ${LOG_FILE}"
       exit 0
     fi

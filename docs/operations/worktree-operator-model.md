@@ -34,6 +34,8 @@ yarn farmslot run create --project farmslot-farm --slot macwork-ff-2 ...
 
 Prepare on `macwork-ff-*` still runs git/tmux in the **worktree** and calls `sandbox-dev.sh start --gateway-port {{port}}` so recipes and `recipe-doctor` can target `http://localhost:5876` and `http://127.0.0.1:8809`. That slot port is for **validation**, not for replacing the operator gateway.
 
+The slot stack runs without file watchers: gateway and node use their `start` scripts and the UI is a built `vite preview`. After editing gateway, node or UI code, run `sandbox-dev.sh restart --gateway-port {{port}}` before a recipe or visual proof. `FARMSLOT_DEV_WATCH=1 sandbox-dev.sh restart …` opts a human into `tsx watch` and the Vite dev server.
+
 **Common agent mistake:** seeing `--gateway-port 8809` in recipe/E2E docs and running `yarn farmslot --url ws://localhost:8809 run create`. That binds the run engine to the sandbox process — operator UI on `5174` will not track it cleanly even when `.runs/` is shared on disk.
 
 **When `--url ws://localhost:8808+` is correct:** importing runs into an isolated sandbox, debugging that sandbox gateway directly, or slot-local tooling — not normal `run.create` for `macwork-ff-*` smoke/E2E.

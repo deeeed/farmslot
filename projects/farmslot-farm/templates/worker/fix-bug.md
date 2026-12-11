@@ -56,6 +56,7 @@ Add `--already-fixed` when the bug is already fixed on the current branch. Use `
   fi
   ```
 - [ ] **7. Implement the fix** — make the minimal change needed. No refactoring, no cleanup beyond the fix.
+  The slot sandbox runs without file watchers. After editing gateway, node or UI code, and before any recipe or visual proof, reload it: `FARMSLOT_SLOT_REPO={{REPO}} bash {{REPO}}/projects/farmslot-farm/setup/sandbox-dev.sh restart --gateway-port {{WATCHER_PORT}}`.
 - [ ] **8. Changed-file CI** [DETERMINISTIC: ci.local_check] - call `{{TASK_DIR}}/mark 8`. The engine runs the frozen command and records its receipt. Read the retained failure log and fix failures, then repeat this mark. Do not select or launch tests, builds, lint or validation scripts yourself.
   Run the step 4 recipe separately when one was authored; retain its result.
 - [ ] **9. PR-grade proof run** (only when step 3 listed `command-center` or `companion-device`) [OPTIONAL: step 3 listed no UI or device surface, or no project action exercises the bug] — Command Center: slow + video. Companion device: real sim/device screenshots (not catalog-only). Gateway-cli-only, or no project action exercises the bug: skip with `{{TASK_DIR}}/mark 9 --skip "<why>"`.
