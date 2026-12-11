@@ -614,7 +614,6 @@ export interface LoadProjectProviderOptions {
     | 'journaledCommands'
     | 'taskRunCliArgs'
     | 'viewCommand'
-    | 'closeoutCommand'
   >;
   command?: string;
   options?: CliOptions;
