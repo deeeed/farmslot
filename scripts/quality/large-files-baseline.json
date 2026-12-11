@@ -630,7 +630,7 @@
     "services/node/src/commands/screen-screenshot.ts": 676,
     "services/node/src/commands/screen.ts": 1570,
     "services/node/src/commands/tmux.ts": 534,
-    "services/node/src/index.ts": 1175,
+    "services/node/src/index.ts": 1179,
     "services/node/src/link/commands.ts": 636,
     "services/node/src/link/executor.ts": 523
   }
