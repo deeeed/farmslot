@@ -292,11 +292,14 @@ export class TuiComposerPromptText extends Text {
   /**
    * @param fixedRows Rows that never shrink in the composer layout (header, editor). Under 14 rows
    * the count yields its row to them so the editor's active draft line stays on screen.
+   * @param clippableRows Trailing fixed rows the pane may clip without hiding the draft (the
+   * editor's bottom border while no autocomplete menu renders below it).
    */
   constructor(
     private readonly viewport: { rows: number },
     private readonly compose: () => string | undefined,
     private readonly fixedRows: () => readonly Component[] = () => [],
+    private readonly clippableRows: () => number = () => 0,
   ) {
     super('', 1, 0);
   }
@@ -319,7 +322,7 @@ export class TuiComposerPromptText extends Text {
     // One transcript row (its minSize) plus the footer, shown from 13 rows, also stay on screen.
     let reserved = 1 + (rows >= 13 ? 1 : 0) + lines.length;
     for (const component of this.fixedRows()) reserved += component.render(width).length;
-    return reserved > rows ? [] : lines;
+    return reserved - this.clippableRows() > rows ? [] : lines;
   }
 }
 

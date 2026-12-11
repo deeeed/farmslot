@@ -2797,13 +2797,17 @@ test('pi-tui queued tray reflows on resize while the runner waits for approval',
   const tiny = await waitForScreen(handle, /^(?![\s\S]*↳)[\s\S]*5 queued follow-ups/u);
   assert.doesNotMatch(tiny, /steer\/queue>/u);
 
-  // A multiline draft in an 8-row pane takes the count's row so the active draft line stays visible.
+  // In an 8-row pane the count keeps its row while only the editor's bottom border is clipped,
+  // then yields it to a fifth draft line so the active line stays visible.
   terminal.resize(80, 8);
   await waitForScreen(handle, /5 queued follow-ups/u);
-  for (const line of ['d1', 'd2', 'd3', 'd4']) {
+  for (const line of ['d1', 'd2', 'd3']) {
     terminal.type(line);
     terminal.send('\x1b\r');
   }
+  terminal.type('d4');
+  await waitForScreen(handle, /5 queued follow-ups[\s\S]*d3\s*│?\s*\n[\s\S]*d4/u);
+  terminal.send('\x1b\r');
   terminal.type('d5');
   const cramped = await waitForScreen(handle, /^(?![\s\S]*queued follow-ups)[\s\S]*d5/u);
   assert.match(cramped, /d4\s*│?\s*\n[\s\S]*d5/u);

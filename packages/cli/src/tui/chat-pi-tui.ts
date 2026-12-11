@@ -627,6 +627,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           )
         : undefined,
     () => [headerText, editorSlot],
+    () => (editor.capturesViewportInput ? 0 : 1),
   );
   const slashAutocompleteProvider = createChatSlashAutocompleteProvider();
 
