@@ -493,16 +493,24 @@ setInterval(() => {
   assert.equal(stopped.status, 0, stopped.out);
 });
 
-/** Pids of readiness probes against <gatewayPort>'s /health. */
-const probePids = (gatewayPort) =>
-  execFileAsync('pgrep', ['-f', `127.0.0.1:${gatewayPort}/health`]).then(
-    (r) => r.stdout.split('\n').filter(Boolean),
-    () => [],
-  );
+/** Pids the stalling gateway appended to <checkout>/accepted, one per accepted connection. */
+const acceptedBy = (checkout) => {
+  const file = path.join(checkout, 'accepted');
+  return existsSync(file) ? readFileSync(file, 'utf8').split(' ').filter(Boolean) : [];
+};
 
-/** Runs <action>, SIGKILLs its launcher once it starts a new gateway probe, and waits for it to exit. */
-async function killDuringProbe(t, { script, env, gatewayPort }, action) {
-  const before = new Set(await probePids(gatewayPort));
+/**
+ * Runs <action>, SIGKILLs its launcher once the gateway accepts a new probe it
+ * will never answer, waits for the launcher to exit, and adds every stack pid
+ * seen so far to <stackPids>.
+ */
+async function killDuringProbe(
+  t,
+  { script, env, gatewayPort, checkout, runtime },
+  action,
+  stackPids,
+) {
+  const before = acceptedBy(checkout).length;
   const launcher = spawn('bash', [script, action, '--gateway-port', gatewayPort], {
     env,
     stdio: 'ignore',
@@ -513,24 +521,38 @@ async function killDuringProbe(t, { script, env, gatewayPort }, action) {
     await exited;
   });
   const deadline = Date.now() + 15_000;
-  while (!(await probePids(gatewayPort)).some((pid) => !before.has(pid))) {
-    assert.ok(Date.now() < deadline, `${action} readiness probe never started`);
+  while (acceptedBy(checkout).length <= before) {
+    assert.ok(Date.now() < deadline, `${action} readiness probe never reached the gateway`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   launcher.kill('SIGKILL');
   await within15s(exited, `${action} launcher did not exit`);
+  const pidFile = path.join(runtime, 'sandbox-dev.pid');
+  if (existsSync(pidFile)) stackPids.add(readFileSync(pidFile, 'utf8').trim());
+  for (const pid of acceptedBy(checkout)) stackPids.add(pid);
 }
 
 test('a launcher killed during a stalled readiness probe does not keep the lock', async (t) => {
-  // The gateway accepts connections and never answers, so the probe stalls.
+  // The gateway accepts connections, records each one, and never answers, so
+  // the probe stalls; the test kills the launcher only once that happened.
   const fixture = await freshFixture(
     t,
-    `exec "${process.execPath}" -e "require('node:net').createServer(()=>{}).listen($GATEWAY_PORT,'127.0.0.1')"\n`,
+    `exec "${process.execPath}" -e "require('node:net').createServer(()=>require('node:fs').appendFileSync('accepted',process.pid+' ')).listen($GATEWAY_PORT,'127.0.0.1')"\n`,
   );
-  await killDuringProbe(t, fixture, 'start');
-  reapRecorded(t, path.join(fixture.runtime, 'sandbox-dev.pid'));
+  // Registered before any launch; filled as stacks show up, read only at teardown.
+  const stackPids = new Set();
+  t.after(() => {
+    for (const pid of [...stackPids].filter(Boolean)) {
+      try {
+        process.kill(Number(pid));
+      } catch {
+        // Expected: the pid is already gone.
+      }
+    }
+  });
+  await killDuringProbe(t, fixture, 'start', stackPids);
   // restart probes the still-running stalled stack before stopping it.
-  await killDuringProbe(t, fixture, 'restart');
+  await killDuringProbe(t, fixture, 'restart', stackPids);
 
   // Nothing the killed launchers left behind (stalled curls, subshells) holds the lock.
   await execFileAsync('python3', [
