@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { listFarmslotLogsTool, readFarmslotFileTool } from '../chat/self-inspection-tools.js';
+
 import { findRegisteredLogEntry, listLogRegistryEntries } from './log-registry.js';
 
 test('runtime log fallback stays inside its canonical log tree', async (t) => {
@@ -79,27 +81,44 @@ test('log registry honors intelligence audit directory override', async (t) => {
   assert.equal(entry?.path, await realpath(file));
 });
 
-test('the capped gateway log archive is listed and readable', async (t) => {
-  const prev = process.env.FARMSLOT_LOG_DIR;
-  const dir = mkdtempSync(path.join(tmpdir(), 'farmslot-log-archive-'));
-  process.env.FARMSLOT_LOG_DIR = dir;
+test('the installed gateway log and its archive are listed and read in either home layout', async (t) => {
+  const prev = { home: process.env.FARMSLOT_HOME, logs: process.env.FARMSLOT_LOG_DIR };
+  const home = mkdtempSync(path.join(tmpdir(), 'farmslot-log-archive-'));
   t.after(async () => {
-    if (prev === undefined) delete process.env.FARMSLOT_LOG_DIR;
-    else process.env.FARMSLOT_LOG_DIR = prev;
-    await rm(dir, { recursive: true, force: true });
+    for (const [name, value] of [
+      ['FARMSLOT_HOME', prev.home],
+      ['FARMSLOT_LOG_DIR', prev.logs],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(home, { recursive: true, force: true });
   });
-  await writeFile(path.join(dir, 'gateway.log'), 'now\n');
-  const archive = path.join(dir, 'gateway.log.1');
-  await writeFile(archive, 'before the rotation\n');
+  process.env.FARMSLOT_HOME = home;
+  await mkdir(path.join(home, 'logs'));
+  await writeFile(path.join(home, 'logs', 'gateway.log'), 'now\n');
+  await writeFile(
+    path.join(home, 'logs', 'gateway.log.1'),
+    'before the rotation token=hunter2-secret\n',
+  );
   // Not a log, archived or not.
-  await writeFile(path.join(dir, 'state.json.1'), '{}\n');
+  await writeFile(path.join(home, 'logs', 'state.json.1'), '{}\n');
 
-  const entries = await listLogRegistryEntries();
-  const listed = entries.filter((e) => e.displayPath.startsWith('<farmslot-logs>/'));
-  assert.deepEqual(listed.map((e) => e.displayPath).sort(), [
-    '<farmslot-logs>/gateway.log',
-    '<farmslot-logs>/gateway.log.1',
-  ]);
-  const entry = await findRegisteredLogEntry(archive, entries);
-  assert.equal(entry?.path, await realpath(archive));
+  // Legacy: the scanned log directory is the install's; layout 2: it is elsewhere.
+  for (const scanned of [path.join(home, 'logs'), path.join(home, 'state', 'logs')]) {
+    process.env.FARMSLOT_LOG_DIR = scanned;
+    const realHome = await realpath(home);
+    const listed = (await listFarmslotLogsTool())
+      .filter((e) => e.path.startsWith(realHome))
+      .map((e) => e.displayPath)
+      .sort();
+    assert.deepEqual(listed, [
+      '<farmslot-home>/logs/gateway.log',
+      '<farmslot-home>/logs/gateway.log.1',
+    ]);
+    const read = await readFarmslotFileTool({ path: '<farmslot-home>/logs/gateway.log.1' });
+    assert.equal(read.redacted, true);
+    assert.match(read.content, /before the rotation/);
+    assert.doesNotMatch(read.content, /hunter2-secret/);
+  }
 });

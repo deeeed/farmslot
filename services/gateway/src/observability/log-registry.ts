@@ -4,6 +4,8 @@ import { lstat, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
+import { gatewayLogPath } from '@farmslot/protocol/node/service-log';
 
 import { intelligenceAuditDir } from '../auto-recovery/audit-writer.js';
 import { isPathInside } from '../core/path.js';
@@ -113,6 +115,25 @@ function staticLogSpecs(): StaticLogSpec[] {
       displayPath: '<tmp>/farmslot-dev.log',
       description:
         'Development gateway log produced by the local command-center dev server wrapper.',
+    },
+    // The installed service's log stays at <home>/logs in every home layout.
+    {
+      id: 'gateway-service-log',
+      label: 'Gateway service log',
+      category: 'gateway',
+      owner: 'gateway',
+      path: gatewayLogPath(farmslotHome()),
+      displayPath: '<farmslot-home>/logs/gateway.log',
+      description: 'Log the installed gateway service appends to.',
+    },
+    {
+      id: 'gateway-service-log-archive',
+      label: 'Gateway service log (previous)',
+      category: 'gateway',
+      owner: 'gateway',
+      path: `${gatewayLogPath(farmslotHome())}.1`,
+      displayPath: '<farmslot-home>/logs/gateway.log.1',
+      description: 'The gateway service log before its last rotation at 10 MB.',
     },
   ];
 }
@@ -265,7 +286,12 @@ async function scanDirectory(
 }
 
 export async function listLogRegistryEntries(): Promise<LogRegistryEntry[]> {
-  const cacheKey = [configuredLogDir(), intelligenceAuditDir(), ...extraLogDirs()].join('\0');
+  const cacheKey = [
+    farmslotHome(),
+    configuredLogDir(),
+    intelligenceAuditDir(),
+    ...extraLogDirs(),
+  ].join('\0');
   const now = Date.now();
   if (registryCache?.key === cacheKey && registryCache.expiresAt > now) {
     return registryCache.entries.map((entry) => ({ ...entry }));
