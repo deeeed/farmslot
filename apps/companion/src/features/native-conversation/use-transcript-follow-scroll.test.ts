@@ -6,12 +6,9 @@ import * as clientCache from '@farmslot/protocol/client-cache';
 
 import { mountHook } from '../../hooks/hook-harness.fixtures';
 import * as nativeConversation from '../../lib/native-conversation';
+import { NATIVE_FLING_HOLD_MS } from '../../lib/native-conversation';
 
-import {
-  NATIVE_DRAG_HOLD_MS,
-  NATIVE_FLING_HOLD_MS,
-  type TranscriptScrollGestures,
-} from './use-transcript-follow-scroll';
+import type { TranscriptScrollGestures } from './use-transcript-follow-scroll';
 
 interface FollowScroll {
   listRef: { current: unknown };
@@ -32,6 +29,14 @@ function scrollAt(offset: number, height = 500): ScrollEvent {
 /** A conversation 500px tall showing 1000px of content, with its reader at the end. */
 function mountAtEnd() {
   let now = 10_000;
+  const blurListeners = new Set<() => void>();
+  const appState = {
+    addEventListener: (type: string, listener: () => void) => {
+      assert.equal(type, 'blur');
+      blurListeners.add(listener);
+      return { remove: () => blurListeners.delete(listener) };
+    },
+  };
   const params = { cardSessionScope: 'node:session', entriesLength: 3, reportFollow: () => {} };
   const hook = mountHook<[typeof params]>(
     new URL('./use-transcript-follow-scroll.ts', import.meta.url),
@@ -39,6 +44,7 @@ function mountAtEnd() {
     {
       '@farmslot/protocol/client-cache': clientCache,
       '../../lib/native-conversation': nativeConversation,
+      'react-native': { AppState: appState },
     },
     { Date: { now: () => now } },
   );
@@ -60,6 +66,7 @@ function mountAtEnd() {
     },
     rerender: () => (scroll = render(params)),
     advance: (ms: number) => (now += ms),
+    blur: () => blurListeners.forEach((listener) => listener()),
   };
 }
 
@@ -76,20 +83,25 @@ test('a reader who starts scrolling up mid-stream is not pulled back to the end'
   assert.equal(list.pins, 0);
 });
 
-test('a finger resting on the list mid-drag keeps holding its place', () => {
+test('a finger resting on the list mid-drag keeps holding its place until it lifts', () => {
   const list = mountAtEnd();
   list.scroll.scrollGestures.onScrollBeginDrag();
   list.scroll.onScroll(scrollAt(470));
-  list.advance(NATIVE_FLING_HOLD_MS * 2);
+  list.advance(5 * 60_000);
   list.scroll.onContentSizeChange(0, 1050);
   assert.equal(list.pins, 0);
+  list.scroll.scrollGestures.onScrollEndDrag(scrollAt(470));
+  list.scroll.onContentSizeChange(0, 1100);
+  assert.equal(list.pins, 1);
 });
 
-test('a drag the system cancels with no end event stops holding once it stays still', () => {
+test('a drag the system cancels with no end event stops holding when the app loses focus', () => {
   const list = mountAtEnd();
   list.scroll.scrollGestures.onScrollBeginDrag();
-  list.advance(NATIVE_DRAG_HOLD_MS);
   list.scroll.onContentSizeChange(0, 1050);
+  assert.equal(list.pins, 0);
+  list.blur();
+  list.scroll.onContentSizeChange(0, 1100);
   assert.equal(list.pins, 1);
 });
 

@@ -155,6 +155,9 @@ export function nativeAwayFromEnd(distanceFromEnd: number): boolean {
   return !nativeFollowScrolled(NATIVE_FOLLOW_LATEST, distanceFromEnd).following;
 }
 
+/** How long a fling holds the reader's place after its last scroll event: Android can drop its end. */
+export const NATIVE_FLING_HOLD_MS = 400;
+
 /**
  * What a change in the list's content or height does to the reader's place: keep the end in view
  * (`pin`), re-read whether the reader is still at the end after opening a cell (`recheck`), or

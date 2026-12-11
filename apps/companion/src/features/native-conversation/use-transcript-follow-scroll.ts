@@ -1,6 +1,6 @@
 import type { FlashListRef } from '@shopify/flash-list';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { LayoutChangeEvent, NativeScrollEvent } from 'react-native';
+import { AppState, type LayoutChangeEvent, type NativeScrollEvent } from 'react-native';
 
 import {
   NATIVE_FOLLOW_LATEST,
@@ -10,6 +10,7 @@ import {
 } from '@farmslot/protocol/client-cache';
 
 import {
+  NATIVE_FLING_HOLD_MS,
   nativeAwayFromEnd,
   nativeFollowAction,
   type NativeTranscriptItem,
@@ -21,15 +22,11 @@ interface ScrollEvent {
 }
 
 /**
- * How long a fling holds the reader's place after its last scroll event: Android can drop its end.
+ * A drag holds until the finger lifts, however long it rests. Android sends no drag end when the
+ * system cancels the drag (notification shade, dialog, call); those all take the window's focus, so
+ * the app's `blur` ends the drag instead.
  */
-export const NATIVE_FLING_HOLD_MS = 400;
-/**
- * A drag holds until the finger lifts. Android sends no end for a drag the system cancels (a
- * pulled-down notification shade), and nothing tells it from a finger resting on the list, so a
- * drag still after this long stops holding.
- */
-export const NATIVE_DRAG_HOLD_MS = 5_000;
+const NATIVE_DRAG_HOLD_MS = Number.POSITIVE_INFINITY;
 
 export interface TranscriptScrollGestures {
   onScrollBeginDrag: () => void;
@@ -53,6 +50,10 @@ function useReaderScrollHold(onScroll: (event: ScrollEvent) => void, onDragStart
   const release = useCallback(() => {
     heldUntil.current = 0;
   }, []);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('blur', release);
+    return () => subscription.remove();
+  }, [release]);
   const gestures = useMemo<TranscriptScrollGestures>(
     () => ({
       onScrollBeginDrag: () => {
