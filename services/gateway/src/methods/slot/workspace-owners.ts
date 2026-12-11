@@ -8,15 +8,11 @@ import {
   type SlotWorkspace,
 } from '@farmslot/protocol';
 
-import { readSlotRow, SLOT_CLEANUP_STOP_UNCONFIRMED } from '../../core/index.js';
+import { SLOT_CLEANUP_STOP_UNCONFIRMED } from '../../core/index.js';
 import {
   findActiveGateHeldRunForSlot,
   findGateParkedRunForSlot,
 } from '../../run-engine/gate-held-lifecycle.js';
-import {
-  SHUTDOWN_HOOK_SETTLE_GRACE_MS,
-  stopSlotResources,
-} from '../../run-lifecycle/slot-resource-stop.js';
 import { getAllRuns, getRunWithArchived } from '../../runs/store.js';
 import { isActiveSlotHolder, slotPinIsRequestOnly } from '../dispatch/slot-scoring.js';
 
@@ -24,19 +20,24 @@ type SlotRow = Readonly<Record<string, unknown>>;
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
-/**
- * A cleanup owner a pending recovery may take over: a done or failed run with no result or
- * completion gate. A cancelled run keeps its owner-bound release action.
- */
-export async function isTerminalCleanupOwner(row: SlotRow): Promise<boolean> {
+/** A done or failed cleanup owner with no result or completion gate; cancelled keeps its action. */
+async function finishedCleanupOwner(row: SlotRow): Promise<string | null> {
   const owner = text(row.cleanup_run_id);
   const run = owner ? await getRunWithArchived(owner) : undefined;
-  return (
-    !!run &&
+  return run &&
     (run.status === 'done' || run.status === 'failed') &&
     !isHeldForResultDecision(run) &&
     !isCompletionPrerequisiteFailure(run)
-  );
+    ? run.id
+    : null;
+}
+
+/**
+ * A cleanup owner a pending recovery may take over: a finished run whose resource stop did not
+ * stay unconfirmed. Recovery cannot prove an earlier stop's closeout, so that one keeps the hold.
+ */
+export async function isTerminalCleanupOwner(row: SlotRow): Promise<boolean> {
+  return row[SLOT_CLEANUP_STOP_UNCONFIRMED] !== true && !!(await finishedCleanupOwner(row));
 }
 
 /**
@@ -55,8 +56,14 @@ export async function recoverEntryRefusal(
   adoptedCleanup: string | null,
 ): Promise<string | undefined> {
   if (!row?.workspace_recovery) return 'Slot has no pending workspace recovery';
-  if ((text(row.cleanup_run_id) && !adoptedCleanup) || text(row.handoff_run_id))
-    return 'Slot has a cleanup or handoff owner';
+  if (text(row.handoff_run_id)) return 'Slot has a cleanup or handoff owner';
+  if (text(row.cleanup_run_id) && !adoptedCleanup) {
+    const finished =
+      row[SLOT_CLEANUP_STOP_UNCONFIRMED] === true && (await finishedCleanupOwner(row));
+    return finished
+      ? `Run ${finished.slice(0, 8)}'s cleanup stop on slot ${slotId} is unconfirmed; inspect the slot's resources and retry \`farmslot slot release ${slotId}\``
+      : 'Slot has a cleanup or handoff owner';
+  }
   return workspaceProtectedReason(slotId, row);
 }
 
@@ -76,33 +83,6 @@ export function resumedRecoveryPhases(
         ? ['cleanup']
         : [];
   return adoptedCleanup ? kept.filter((phase) => phase !== 'cleanup') : kept;
-}
-
-/**
- * Rerun an adopted owner's unconfirmed shutdown hooks while `fenced` holds. The release that
- * follows keeps infrastructure up, so only these hooks can confirm the stop. Throws while any
- * stop stays unconfirmed; the owner and its unconfirmed flag remain on the row.
- */
-export async function confirmAdoptedCleanupStop(
-  slotId: string,
-  cleanupRunId: string,
-  fenced: (row: SlotRow) => boolean,
-): Promise<void> {
-  const row = await readSlotRow(slotId);
-  if (row?.[SLOT_CLEANUP_STOP_UNCONFIRMED] !== true) return;
-  const stillOwned = async () => {
-    const current = await readSlotRow(slotId);
-    return !!current && fenced(current) && text(current.cleanup_run_id) === cleanupRunId;
-  };
-  const stopped = await stopSlotResources(
-    slotId,
-    cleanupRunId,
-    stillOwned,
-    [],
-    SHUTDOWN_HOOK_SETTLE_GRACE_MS,
-  );
-  const failure = 'lost' in stopped ? stopped.lost : stopped.failures.join('; ');
-  if (failure) throw new Error(`Cleanup stop is still unconfirmed: ${failure}`);
 }
 
 /** A release under the recovery fence stopped the slot's processes, so any cleanup hold ends. */

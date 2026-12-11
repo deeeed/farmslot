@@ -1,5 +1,6 @@
 import {
   isTerminalRunStatus,
+  type Run,
   slotRecoveryEligibility,
   type SlotRecoveryRefusal,
   type SlotStatus,
@@ -11,6 +12,7 @@ import { shellQuote, tmuxSessionCandidates, tmuxShellSnippet } from '../../core/
 import { splitTmuxFields, tmuxFieldFormat } from '../../core/tmux-fields.js';
 import { loadFleetStatus, loadPoolConfigs } from '../../fleet/state.js';
 import { probeRunnerDescendantPids } from '../../runners/session-process.js';
+import { contextPaneId } from '../../runners/session-record.js';
 import { getRunWithArchived } from '../../runs/store.js';
 
 import { adoptableCleanupOwner } from './workspace-owners.js';
@@ -106,24 +108,34 @@ async function slotSessionsGone(
   };
 }
 
+/** Worker panes a run recorded, so a worker whose session was renamed away is still found. */
+function recordedPanes(run: Run | undefined): string[] {
+  return (run?.agentContexts ?? []).flatMap((context) => {
+    const paneId = context.target && contextPaneId(context.target);
+    return paneId ? [paneId] : [];
+  });
+}
+
 /**
  * A row's `agent: working` is only an observation. When no live run owns the slot, read the
  * runner process again: a finished run's leftover `working` is cleared, a live process stays.
+ * An adopted cleanup owner's worker is probed whatever the row says, as teardown can mark the
+ * row idle while that worker still runs.
  */
 async function settleSlotAgent(slotId: string): Promise<SlotLiveProbe | null> {
   const row = await readSlotRow(slotId);
-  // A finished run's adopted cleanup still gets the live-process check before recovery kills.
-  if (
-    row?.agent !== 'working' ||
-    row.handoff_run_id ||
-    (row.cleanup_run_id && !(await adoptableCleanupOwner(row)))
-  )
-    return null;
+  if (!row || row.handoff_run_id) return null;
+  const adopted = row.cleanup_run_id ? await adoptableCleanupOwner(row) : null;
+  if ((row.cleanup_run_id && !adopted) || (row.agent !== 'working' && !adopted)) return null;
   const owner = typeof row.current_run_id === 'string' ? row.current_run_id : null;
   const run = owner ? await getRunWithArchived(owner) : undefined;
   if (owner && (!run || !isTerminalRunStatus(run.status))) return null;
-  const probe = await probeSlotLiveAgent(slotId);
-  if (probe.live !== 'absent') return probe;
+  const adoptedRun = adopted && adopted !== owner ? await getRunWithArchived(adopted) : undefined;
+  const probe = await probeSlotLiveAgent(slotId, [
+    ...recordedPanes(run),
+    ...recordedPanes(adoptedRun),
+  ]);
+  if (probe.live !== 'absent' || row.agent !== 'working') return probe;
   const cleared = await updateSlotStatusIf(
     slotId,
     (current) =>

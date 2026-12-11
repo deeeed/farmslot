@@ -26,6 +26,7 @@ import {
   markSlotStatusIf,
   readSlotRow,
   resetSlotIf,
+  SLOT_CLEANUP_STOP_UNCONFIRMED,
   slotReleasingFenceFields,
   updateSlotStatusIf,
 } from '../../core/index.js';
@@ -61,7 +62,6 @@ import {
 } from './workspace.js';
 import {
   adoptableCleanupOwner,
-  confirmAdoptedCleanupStop,
   recoverEntryRefusal,
   resumedRecoveryPhases,
   STOPPED_CLEANUP_FIELDS,
@@ -361,7 +361,7 @@ export async function recoverSlotWorkspace(
         project,
         linked,
       );
-      // An adopted cleanup owner always takes the release, after its unconfirmed hooks rerun.
+      // An adopted cleanup owner always takes the release; adoption already refused an unconfirmed stop.
       const baseline =
         !authorized.cleanupRunId &&
         (options?.resetOnly ||
@@ -369,8 +369,6 @@ export async function recoverSlotWorkspace(
             isSlotIdleBranch(workspace.branch, tracking, defaultBranch, linked)));
       if (!baseline) {
         await verifyWork();
-        if (authorized.cleanupRunId)
-          await confirmAdoptedCleanupStop(params.slotId, authorized.cleanupRunId, ownsFence);
         const released = await slotRelease(
           { slotId: params.slotId, requestId, detachRuns: true },
           emit,
@@ -394,7 +392,9 @@ export async function recoverSlotWorkspace(
         // Completed teardown must stay cold even if cancellation arrived during release.
         const stopped = { warm: false, ...STOPPED_CLEANUP_FIELDS };
         const sameCleanup = (row: Readonly<Record<string, unknown>>) =>
-          ownsFence(row) && owner(row, 'cleanup_run_id') === authorized.cleanupRunId;
+          ownsFence(row) &&
+          owner(row, 'cleanup_run_id') === authorized.cleanupRunId &&
+          row[SLOT_CLEANUP_STOP_UNCONFIRMED] !== true;
         if (!(await updateSlotStatusIf(params.slotId, sameCleanup, stopped)))
           throw new Error('Recovery fence changed');
         authorized = { ...authorized, cleanupRunId: null };

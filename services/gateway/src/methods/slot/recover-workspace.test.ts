@@ -4,7 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, mock, test } from 'node:test';
 
-import { type SlotRefreshParams, slotWorkspaceIdentity } from '@farmslot/protocol';
+import {
+  type AgentContext,
+  type SlotRefreshParams,
+  slotWorkspaceIdentity,
+} from '@farmslot/protocol';
 
 import type { RawProjectJson, SlotVars } from '../../core/index.js';
 
@@ -314,45 +318,6 @@ mock.module('../../run-engine/gate-held-lifecycle.js', {
 const fleet = await import('../fleet.js');
 mock.module('../fleet.js', {
   namedExports: { ...fleet, checkFixtures: async () => fixtures },
-});
-// The slot's configured runtime: an adopted owner's unconfirmed stop reruns its shutdown hook
-// through the shared stop loop. Hook outcomes themselves are covered by slot-teardown.test.ts.
-let resourceStop: 'stopped' | 'still running' = 'stopped';
-const resourceManager = await import('../../fleet/resource-manager.js');
-mock.module('../../fleet/resource-manager.js', {
-  namedExports: {
-    ...resourceManager,
-    resolveSlotResources: async () => [
-      {
-        id: 'dev-server',
-        definition: { type: 'service', controllable: true, hooks: { shutdown: 'stop-dev' } },
-      },
-    ],
-  },
-});
-mock.module('../../fleet/slot-cleanup.js', {
-  namedExports: {
-    shutdownSlotResource: async (slotId: string, resourceId: string) => {
-      const row = await core.readSlotRow(slotId);
-      calls.push(`shutdown:${resourceId}:${String(row?.cleanup_run_id)}:${String(row?.phase)}`);
-      return resourceStop === 'stopped'
-        ? { resourceId, kind: 'cleaned', torn: true }
-        : { resourceId, kind: 'skipped', reason: resourceStop, torn: false };
-    },
-  },
-});
-mock.module('../runtime-capabilities.js', {
-  namedExports: {
-    getRuntimeCapabilityRegistry: () => ({
-      withSlotResourceShutdown: async <T>(
-        _slotId: string,
-        _owner: string,
-        _resourceId: string,
-        _device: boolean,
-        shutdown: (retain: (running: Promise<unknown>) => void) => Promise<T>,
-      ) => ({ ok: true as const, value: await shutdown(() => {}) }),
-    }),
-  },
 });
 const { inspectSlotWorkspace } = await import('./workspace.js');
 const { recoverSlotWorkspace } = await import('./recover-workspace.js');
@@ -1095,57 +1060,41 @@ async function seedUnconfirmedCleanup(t: { after: (fn: () => unknown) => void })
   return run;
 }
 
-test('an unconfirmed cleanup stop on an idle checkout is rerun before its owner is cleared', async (t) => {
+test('an unconfirmed cleanup stop refuses recovery, names it and keeps the hold', async (t) => {
   const run = await seedUnconfirmedCleanup(t);
   const observed = await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 });
-  let duringRelease: Record<string, unknown> | null = null;
-  onRelease = async () => {
-    duringRelease = await core.readSlotRow('example-slot');
-  };
-  const result = await recover({
+  assert.equal(observed.terminalCleanupOwner, false, 'recovery cannot prove the earlier stop');
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.equal(
+    result.detail,
+    `Run ${run.id.slice(0, 8)}'s cleanup stop on slot example-slot is unconfirmed; inspect the slot's resources and retry \`farmslot slot release example-slot\``,
+  );
+  const viaIdentity = await recover({
     recover: false,
     expectedWorkspace: slotWorkspaceIdentity(observed),
   });
-  assert.equal(result.refreshed, true, result.detail);
-  // The shutdown hook reruns for the adopted owner under the recovery fence, then release.
-  assert.deepEqual(calls, [`shutdown:dev-server:${run.id}:releasing`, 'release']);
-  assert.equal(
-    duringRelease?.['cleanup_run_id'],
-    run.id,
-    'the owner stays bound while it is stopped',
-  );
-  assert.equal(duringRelease?.['cleanup_stop_unconfirmed'], true);
-  const ready = await core.readSlotRow('example-slot');
-  assert.equal(ready?.lifecycle, 'ready');
-  assert.equal(ready?.cleanup_run_id, null);
-  assert.equal(ready?.cleanup_stop_unconfirmed ?? null, null);
+  assert.equal(viaIdentity.refreshed, false);
+  assert.equal(viaIdentity.detail, 'Slot has a cleanup or handoff owner');
+  assert.deepEqual(calls, [], 'neither release nor reset ran');
+  const row = await core.readSlotRow('example-slot');
+  assert.equal(row?.cleanup_run_id, run.id);
+  assert.equal(row?.cleanup_stop_unconfirmed, true);
+  assert.deepEqual(row?.workspace_recovery, {
+    ...recovery,
+    completed: ['inspect', 'cleanup'],
+    phase: 'reset',
+  });
 });
 
-test('a cleanup stop that fails again keeps its owner and the unconfirmed stop', async (t) => {
-  const run = await seedUnconfirmedCleanup(t);
+test("a failed release keeps an adopted owner's hold", async (t) => {
+  const run = await seedEndedCleanupOwner(t, 'failed');
   releaseRefusal = 'Slot example-slot stays held: runner still running';
   const result = await recover();
   assert.equal(result.refreshed, false);
   assert.equal(result.reason, 'failed-phase');
-  const row = await core.readSlotRow('example-slot');
-  assert.equal(row?.lifecycle, 'held');
-  assert.equal(row?.cleanup_run_id, run.id);
-  assert.equal(row?.cleanup_stop_unconfirmed, true);
-});
-
-test('a shutdown hook that still fails keeps the owner and its unconfirmed stop, unreleased', async (t) => {
-  const run = await seedUnconfirmedCleanup(t);
-  resourceStop = 'still running';
-  t.after(() => (resourceStop = 'stopped'));
-  const result = await recover();
-  assert.equal(result.refreshed, false);
-  assert.equal(result.reason, 'failed-phase');
-  assert.match(result.detail ?? '', /Cleanup stop is still unconfirmed: dev-server: still running/);
-  assert.deepEqual(calls, [`shutdown:dev-server:${run.id}:releasing`], 'release never ran');
-  const row = await core.readSlotRow('example-slot');
-  assert.notEqual(row?.lifecycle, 'ready');
-  assert.equal(row?.cleanup_run_id, run.id);
-  assert.equal(row?.cleanup_stop_unconfirmed, true);
+  assert.deepEqual(calls, ['release']);
+  assert.equal((await core.readSlotRow('example-slot'))?.cleanup_run_id, run.id);
 });
 
 for (const [probe, setup] of [
@@ -1163,6 +1112,29 @@ for (const [probe, setup] of [
     assert.equal(row?.agent, 'working');
     assert.equal(row?.cleanup_run_id, run.id);
   });
+
+test("an adopted owner's worker is probed on an idle row and in its recorded pane", async (t) => {
+  const run = await seedEndedCleanupOwner(t, 'failed');
+  // Teardown marked the row idle; the worker still runs in a session renamed off the slot name.
+  await seed({ ...(await core.readSlotRow('example-slot')), agent: 'idle' });
+  const worker: AgentContext = {
+    id: 'worker',
+    role: 'dev',
+    label: 'Worker',
+    status: 'complete',
+    slotId: 'example-slot',
+    runId: run.id,
+    target: { session: 'renamed', window: 'dev', paneId: '%7', target: 'renamed:dev' },
+  };
+  store.updateRun(run.id, { agentContexts: [worker] });
+  paneSession = 'renamed-by-operator';
+  paneRunner = 'present';
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.match(result.detail ?? '', /An agent process still runs/);
+  assert.deepEqual(calls, []);
+  assert.equal((await core.readSlotRow('example-slot'))?.cleanup_run_id, run.id);
+});
 
 test('a recovery refused before its fence leaves the cleanup owner in place', async (t) => {
   const run = await seedUnconfirmedCleanup(t);
