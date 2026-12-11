@@ -74,7 +74,7 @@ fi
 STUB_REPO="$WORK/repo"
 mkdir -p \
   "$STUB_REPO/scripts/lib" \
-  "$STUB_REPO/services/node/src" \
+  "$STUB_REPO/services/node/dist" \
   "$STUB_REPO/packages/protocol/src/node" \
   "$STUB_REPO/packages/protocol/dist/node" \
   "$STUB_REPO/bin"
@@ -97,7 +97,9 @@ EOF
 cat > "$STUB_REPO/packages/protocol/package.json" <<'EOF'
 {"name":"@farmslot/protocol","private":true,"main":"src/index.ts","dependencies":{}}
 EOF
-touch "$STUB_REPO/services/node/src/index.ts" "$STUB_REPO/services/node/tsconfig.json"
+# The node's compiled build, as its dist build leaves it (the stub yarn builds nothing).
+echo 'export {};' > "$STUB_REPO/services/node/dist/index.js"
+echo 'process.exit(0);' > "$STUB_REPO/services/node/dist/check-node-token.js"
 mkdir -p "$STUB_REPO/node_modules"
 ln -s "$REPO_ROOT/node_modules/tsx" "$STUB_REPO/node_modules/tsx"
 printf 'fixture-token' > "$WORK/node-token"
@@ -145,7 +147,7 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   mkdir -p \
     "$LOCAL_DEPLOY_HOME/.local/bin" \
     "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@farmslot/capture-helper/native" \
-    "$LOCAL_DEPLOY_HOME/farmslot-node/src" \
+    "$LOCAL_DEPLOY_HOME/farmslot-node/dist" \
     "$WORK/pool" \
     "$WORK/projects/demo"
   # Deliberately place node inside $HOME/.local/bin to exercise deduplication too.
@@ -159,11 +161,10 @@ EOF
 echo '{"ok":true}'
 EOF
   chmod +x "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@farmslot/capture-helper/native/capture-helper"
-  cat > "$LOCAL_DEPLOY_HOME/farmslot-node/src/check-node-token.ts" <<'EOF'
+  # rsync is stubbed: stand in for the synced compiled token check the local deploy runs.
+  cat > "$LOCAL_DEPLOY_HOME/farmslot-node/dist/check-node-token.js" <<'EOF'
 process.exit(0);
 EOF
-  mkdir -p "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules"
-  ln -s "$REPO_ROOT/node_modules/tsx" "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/tsx"
 
   HOME="$LOCAL_DEPLOY_HOME" \
   PATH="$STUB_REPO/bin:$NODE_DIR:$PATH" \

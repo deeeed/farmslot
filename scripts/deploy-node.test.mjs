@@ -459,6 +459,7 @@ elif command.startswith('test -d '): sys.exit(1)
         RENDER_OS: 'Darwin',
         RSYNC_LOG: rsyncLog,
         SSH_LOG: sshLog,
+        FAKE_TSC_HOME: root,
         FARMSLOT_NODE_PATH: '/opt/homebrew/bin/node',
         FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: '',
         FARMSLOT_NODE_INSTANCE: 'prod',
@@ -485,6 +486,21 @@ elif command.startswith('test -d '): sys.exit(1)
         line.includes(`${path.join(root, source)}/`) &&
         line.includes(`${remote}/${destination}/`),
     );
+
+  // The node itself is built like the packages, and its build is what the service runs.
+  assert.ok(
+    fs.readFileSync(path.join(root, 'tsc.log'), 'utf8').split('\n').includes('node'),
+    'services/node was not built',
+  );
+  assert.ok(
+    syncOf('services/node/dist', 'dist'),
+    `no sync of the node build in:\n${invocations.join('\n')}`,
+  );
+  assert.equal(
+    invocations.some((line) => line.includes(`${remote}/src/`)),
+    false,
+    'the TypeScript source is no longer shipped',
+  );
 
   // What the fix ships: the package's own scripts/ and bin/ under node_modules,
   // beside the dist/ that requires them.
@@ -1410,7 +1426,7 @@ test('deploy-node --packs-only syncs pack files and leaves the node install and 
       fs.readFileSync(path.join(fixture.root, file), 'utf8'),
       file,
     );
-  assert.doesNotMatch(output, /syncing node source|installing dependencies|workspace packages/);
+  assert.doesNotMatch(output, /syncing node build|installing dependencies|workspace packages/);
   for (const absent of ['dist/index.js', 'package.json', 'scripts', 'node_modules/@farmslot'])
     assert.equal(fs.existsSync(path.join(node, absent)), false, absent);
   assert.deepEqual(fixture.tscBuilds(), []);

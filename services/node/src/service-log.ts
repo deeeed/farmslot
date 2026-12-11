@@ -1,18 +1,24 @@
 // The node service appends stdout and stderr to <install>/node.log (launchd
 // StandardOutPath, systemd `append:`), and neither rotates it. Both open the
-// file with O_APPEND, so the node can cap it in place: copy it to node.log.1,
+// file with O_APPEND, so the node can cap it in place: archive it to node.log.1,
 // then truncate it, and later writes land at the new end.
-import { copyFileSync, fstatSync, ftruncateSync, statSync } from 'node:fs';
+import { createReadStream, createWriteStream, fstatSync, ftruncateSync, statSync } from 'node:fs';
+import { rename, rm } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 
 export const SERVICE_LOG_MAX_BYTES = 10 * 1024 * 1024;
 const CHECK_INTERVAL_MS = 60_000;
 
 /**
  * Keeps one previous generation in `<file>.1` once `fd` grows past `maxBytes`.
- * Only acts when `fd` is `file` itself (same device and inode), so a node run
- * from a terminal or with redirected output is never touched. Returns whether it capped.
+ * Only the newest `maxBytes` are archived, so a backlog from before the cap costs no
+ * more than a normal rotation, and the copy streams off the event loop. The archive is
+ * staged beside `<file>.1` and renamed over it, so a failed copy leaves the previous
+ * archive and the active log as they were. Only acts when `fd` is `file` itself (same
+ * device and inode), so a node run from a terminal or with redirected output is never
+ * touched. Resolves whether it capped.
  */
-export function capServiceLog(file: string, fd: number, maxBytes: number): boolean {
+export async function capServiceLog(file: string, fd: number, maxBytes: number): Promise<boolean> {
   const open = fstatSync(fd);
   if (!open.isFile() || open.size <= maxBytes) return false;
   let onDisk;
@@ -24,20 +30,46 @@ export function capServiceLog(file: string, fd: number, maxBytes: number): boole
     throw error;
   }
   if (onDisk.dev !== open.dev || onDisk.ino !== open.ino) return false;
-  copyFileSync(file, `${file}.1`);
+  const staged = `${file}.1.partial`;
+  try {
+    await pipeline(
+      createReadStream(file, { start: open.size - maxBytes, end: open.size - 1 }),
+      createWriteStream(staged),
+    );
+    await rename(staged, `${file}.1`);
+  } catch (error) {
+    await rm(staged, { recursive: true, force: true });
+    throw error;
+  }
+  // Lines written while the archive was copied land in neither generation.
   ftruncateSync(fd, 0);
   return true;
 }
 
-/** Caps the service log now and then every minute; the timer never keeps the node alive. */
-export function startServiceLogCap(file: string): void {
-  const check = () => {
-    // fd 1 is the service's stdout; stderr appends to the same file.
-    if (capServiceLog(file, 1, SERVICE_LOG_MAX_BYTES))
-      console.log(
-        `[service-log] ${file} passed ${SERVICE_LOG_MAX_BYTES} bytes; previous kept in ${file}.1`,
-      );
+/**
+ * Caps the service log (fd 1, the service's stdout; stderr appends to the same file) now
+ * and then every minute. The timer never keeps the node alive, and checks never overlap.
+ */
+export async function startServiceLogCap(
+  file: string,
+  fd = 1,
+  maxBytes = SERVICE_LOG_MAX_BYTES,
+): Promise<void> {
+  let running = false;
+  const check = async () => {
+    if (running) return;
+    running = true;
+    try {
+      if (await capServiceLog(file, fd, maxBytes))
+        console.log(`[service-log] ${file} passed ${maxBytes} bytes; previous kept in ${file}.1`);
+    } catch (error) {
+      // Rotation is upkeep: a full disk or an unwritable archive must not stop the node.
+      // The active log and the previous archive are untouched, and the next check retries.
+      console.error(`[service-log] could not rotate ${file}: ${(error as Error).message}`);
+    } finally {
+      running = false;
+    }
   };
-  check();
-  setInterval(check, CHECK_INTERVAL_MS).unref();
+  await check();
+  setInterval(() => void check(), CHECK_INTERVAL_MS).unref();
 }
