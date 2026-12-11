@@ -125,10 +125,13 @@ function sweepAbandoned(file: string): void {
 function appendRange(input: number, staged: string, from: number, to: number): void {
   if (to <= from) return;
   const buffer = Buffer.alloc(to - from);
-  const length = readSync(input, buffer, 0, buffer.length, from);
+  if (readSync(input, buffer, 0, buffer.length, from) !== buffer.length)
+    throw new Error(`${staged}: the log shrank during its catch-up`);
   const target = openSync(staged, constants.O_WRONLY | constants.O_APPEND);
   try {
-    writeSync(target, buffer, 0, length);
+    // A write can land short (a disk filling up): finish it, or fail on the next write.
+    for (let written = 0; written < buffer.length; )
+      written += writeSync(target, buffer, written, buffer.length - written);
   } finally {
     closeSync(target);
   }
