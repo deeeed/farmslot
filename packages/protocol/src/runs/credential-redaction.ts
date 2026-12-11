@@ -30,8 +30,12 @@ const PROVIDER_TOKEN = new RegExp(
   'g',
 );
 const PROVIDER_TOKEN_VALUE = new RegExp(`^${PROVIDER_TOKEN.source}$`);
-/** The password in a URL's user info, e.g. postgres://app:<password>@db/app. */
-const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:)([^\s/@'"]+)@/gi;
+/** The password in a URL's user info, e.g. postgres://app:<password>@db/app. User info ends at
+ * the authority: a `/`, `?` or `#` before the `@` means the `@` is in the path, query or fragment
+ * (https://host:8443?email=ops@example.net has no password). */
+const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/?#@'"]*:)([^\s/?#@'"]+)@/gi;
+/** A whole `$NAME` or `${NAME}` shell reference. */
+const SHELL_REFERENCE = /^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$/;
 /** A repo slug or file path such as org/repo or ~/dir/file. */
 const SLUG_OR_PATH = /^[~.]?\/?[\w.-]+(?:\/[\w.-]+)+\/?$/;
 
@@ -59,11 +63,12 @@ const STRONG_CREDENTIAL_NAME = /(?:^|_)(?:SECRET|PASSWORD|PASSWD)$/;
  * two of lowercase, uppercase and digits. Under a `_SECRET`/`_PASSWORD`/`_PASSWD` name any 12+
  * character value counts, internal spaces included, so single-case passwords and spaced
  * passphrases are caught. References, placeholders such as `local`, numbers, URLs and single-case
- * slugs such as `metamask-extension` or `org/repo` are not secrets.
+ * slugs such as `metamask-extension` or `org/repo` are not secrets. A `literal` value came from
+ * single quotes, so a `$` in it is text, not a reference.
  */
-export function isSecretValue(value: string, name = ''): boolean {
+export function isSecretValue(value: string, name = '', { literal = false } = {}): boolean {
   if (PROVIDER_TOKEN_VALUE.test(value)) return true;
-  if (value.includes('$') || SLUG_OR_PATH.test(value)) return false;
+  if ((!literal && value.includes('$')) || SLUG_OR_PATH.test(value)) return false;
   if (STRONG_CREDENTIAL_NAME.test(name))
     return (
       value.length >= 12 &&
@@ -76,13 +81,32 @@ export function isSecretValue(value: string, name = ''): boolean {
   return value.length >= 16 && classes >= 2;
 }
 
+/** Whether an offset of shell text sits inside single quotes, where nothing expands. */
+function singleQuoted(text: string): (offset: number) => boolean {
+  const spans: Array<[number, number]> = [];
+  let double = false;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '\\') i += 1;
+    else if (text[i] === '"') double = !double;
+    else if (text[i] === "'" && !double) {
+      const end = text.indexOf("'", i + 1);
+      spans.push([i, end < 0 ? text.length : end]);
+      i = end < 0 ? text.length : end;
+    }
+  }
+  return (offset) => spans.some(([start, end]) => offset > start && offset < end);
+}
+
 /** Replaces credential values in text (shell lines, prose, embedded JSON). */
 export function redactCommandCredentials(command: string): { text: string; count: number } {
   let count = 0;
   const assigned = command.replace(
     ASSIGNMENT,
     (match, quote: string, name: string, separator: string, value: string) => {
-      if (!isCredentialName(name) || !isSecretValue(unquote(value), name)) return match;
+      // Only a single-quoted value can hold a `$`, and there it is literal text.
+      const literal = value.startsWith("'");
+      if (!isCredentialName(name) || !isSecretValue(unquote(value), name, { literal }))
+        return match;
       count += 1;
       const marker =
         separator === '=' || !/^["']/.test(value)
@@ -91,17 +115,22 @@ export function redactCommandCredentials(command: string): { text: string; count
       return `${quote}${name}${quote}${separator}${marker}`;
     },
   );
-  const text = assigned
-    .replace(PROVIDER_TOKEN, () => {
-      count += 1;
-      return REDACTED_CREDENTIAL;
-    })
-    .replace(URL_PASSWORD, (match, prefix: string, password: string) => {
-      // A `$NAME` reference is not a value; a redacted marker is already safe.
-      if (password.includes('$') || password === REDACTED_CREDENTIAL) return match;
+  const tokenless = assigned.replace(PROVIDER_TOKEN, () => {
+    count += 1;
+    return REDACTED_CREDENTIAL;
+  });
+  const quoted = singleQuoted(tokenless);
+  const text = tokenless.replace(
+    URL_PASSWORD,
+    (match, prefix: string, password: string, offset: number) => {
+      // A whole `$NAME` reference outside single quotes is not a value; anything else with a `$`
+      // is literal text. A redacted marker is already safe.
+      const reference = SHELL_REFERENCE.test(password) && !quoted(offset + prefix.length);
+      if (reference || password === REDACTED_CREDENTIAL) return match;
       count += 1;
       return `${prefix}${REDACTED_CREDENTIAL}@`;
-    });
+    },
+  );
   return { text, count };
 }
 

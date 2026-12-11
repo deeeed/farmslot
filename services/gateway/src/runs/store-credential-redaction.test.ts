@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 
-import { redactCommandCredentials } from '../core/credential-redaction.js';
+import { redactCommandCredentials } from '@farmslot/protocol';
 
 import {
   buildRunRecord,
@@ -54,7 +54,7 @@ test('command redaction removes URL passwords only', () => {
   for (const kept of [
     'git clone ssh://git@github.com/org/repo',
     'curl http://localhost:8080/health',
-    "export DATABASE_URL='postgres://app:$DB_PASSWORD@db/app'",
+    'export DATABASE_URL=postgres://app:$DB_PASSWORD@db/app',
     'open https://user@example.com/path',
   ])
     assert.deepEqual(redactCommandCredentials(kept), { text: kept, count: 0 });

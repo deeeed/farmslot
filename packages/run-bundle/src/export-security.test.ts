@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import type { Run } from '@farmslot/protocol';
 
+import { unpackFarmrunArchive } from './archive.js';
 import { exportRunsToBundle, importBundle, listBundle } from './index.js';
 import { fixtureBundleStore, retainFixtureTask } from './retained.test-support.js';
 
@@ -225,5 +226,66 @@ test('export skips task trees outside farmslot root', async () => {
     rmSync(sourceRoot, { recursive: true, force: true });
     rmSync(outsideRoot, { recursive: true, force: true });
     rmSync(bundlePath, { force: true });
+  }
+});
+
+// A record archived before launch commands were redacted is read straight from disk on export.
+test('export redacts a URL password left in an archived run command', async () => {
+  const sourceRoot = mkdtempSync(path.join(tmpdir(), 'farmrun-export-archived-'));
+  const bundlePath = path.join(tmpdir(), `export-archived-${Date.now()}.farmrun`);
+  const runId = 'abababab-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const taskFile = path.join(sourceRoot, 'projects', 'demo-farm', 'tasks', 'dev', 'c2', 'TASK.md');
+  const password = 'Fixture-Pass-42';
+  const run: Run = {
+    id: runId,
+    familyId: 'family-2',
+    lane: 'comparison',
+    flowType: 'dev',
+    mode: 'validation',
+    status: 'done',
+    project: 'demo-farm',
+    ticketOrPr: 'EVAL-2',
+    slotId: 'mac-1',
+    branch: 'eval/archived',
+    taskFile,
+    steps: [
+      {
+        name: 'dispatch',
+        status: 'done',
+        outputs: {
+          launchCommand: `export DATABASE_URL='postgres://app:${password}@db/app'; claude`,
+        },
+      },
+    ],
+    decisions: [],
+    metrics: { nudgeCount: 0, model: 'claude', runner: 'claude' },
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  writeMinimalFarmslotRoot(sourceRoot);
+  const archiveDir = path.join(sourceRoot, '.runs', 'archive');
+  mkdirSync(archiveDir, { recursive: true });
+  writeFileSync(path.join(archiveDir, `${runId}.json`), JSON.stringify(run), 'utf-8');
+  mkdirSync(path.dirname(taskFile), { recursive: true });
+  writeFileSync(taskFile, '# Task', 'utf-8');
+  let unpacked = '';
+  try {
+    await retainFixtureTask(sourceRoot, run);
+    await exportRunsToBundle({
+      farmslotRoot: sourceRoot,
+      outputPath: bundlePath,
+      profile: 'reference',
+      positionalRunId: runId,
+    });
+    unpacked = unpackFarmrunArchive(bundlePath);
+    const exported = readFileSync(path.join(unpacked, 'runs', `${runId}.json`), 'utf-8');
+    assert.ok(!exported.includes(password), 'the archived password reached the bundle');
+    assert.match(exported, /postgres:\/\/app:\[REDACTED\]@db\/app/);
+    // The archived record on disk is left as it was.
+    assert.ok(readFileSync(path.join(archiveDir, `${runId}.json`), 'utf-8').includes(password));
+  } finally {
+    rmSync(sourceRoot, { recursive: true, force: true });
+    rmSync(bundlePath, { force: true });
+    if (unpacked) rmSync(path.dirname(unpacked), { recursive: true, force: true });
   }
 });

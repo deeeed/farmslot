@@ -5,14 +5,13 @@ import { chmod, lstat, open, readdir, readFile, rename, rm } from 'node:fs/promi
 import os from 'node:os';
 import path from 'node:path';
 
-import { type FarmPathEnv, resolveReportedFarmPaths } from '@farmslot/protocol/node/farm-paths';
-
 import {
   isCredentialName,
   isSecretValue,
   redactCommandCredentials,
   REDACTED_CREDENTIAL,
-} from '../core/credential-redaction.js';
+} from '@farmslot/protocol';
+import { type FarmPathEnv, resolveReportedFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 export interface ScrubFinding {
   file: string;

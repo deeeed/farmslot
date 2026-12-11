@@ -4,13 +4,13 @@ import {
   type AgentContext,
   closeStepWait,
   isTerminalRunStatus,
+  redactStepOutputCommands,
   type Run,
   type RunStep,
 } from '@farmslot/protocol';
 import { appendDecisionHistoryFile, decisionHistoryFile } from '@farmslot/run-bundle';
 
 import { assertPRRunActivation } from '../../backlog/pr-admission.js';
-import { redactStepOutputCommands } from '../../core/credential-redaction.js';
 import { invalidateLiveRecipeContextMemo } from '../../live-recipe/context.js';
 import { invalidateRecipeRunGroupCache } from '../../methods/filesystem.js';
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
