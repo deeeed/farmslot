@@ -65,7 +65,7 @@
     "default": "sandbox",
     "profiles": {
       "sandbox": {
-        "label": "Worktree sandbox — sync + start gateway (tsx watch)",
+        "label": "Worktree sandbox — sync + start gateway (no file watchers)",
         "description": "Git sync, deps, then boot this checkout's gateway and Vite UI on the slot port. Use for ff-* worktree sandboxes. Typecheck is not run here — use profile typecheck when you need it before dispatch.",
         "phases": ["git", "fixtures", "deps", "preflight", "health"],
         "hooks": {

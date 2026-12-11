@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Per-worktree gateway + Command Center UI bootstrap for farmslot-farm sandboxes.
 #
-# Worktree slots own their dev stack (tsx watch via scripts/dev.sh) — not the
-# global `farmslot up` pidfile. Each checkout uses .env.ports for GATEWAY_PORT /
-# VITE_PORT isolation.
+# Worktree slots own their dev stack (scripts/dev.sh) — not the global
+# `farmslot up` pidfile. Each checkout uses .env.ports for GATEWAY_PORT /
+# VITE_PORT isolation. The stack runs without file watchers (gateway/node via
+# `start`, UI built and served by vite preview); `restart` picks up code edits.
+# FARMSLOT_DEV_WATCH=1 opts into tsx watch + the Vite dev server.
 #
 # Usage (from slot prepare hooks):
 #   bash projects/farmslot-farm/setup/sandbox-dev.sh start --gateway-port 8808
+#   bash projects/farmslot-farm/setup/sandbox-dev.sh restart --gateway-port 8808
 #   bash projects/farmslot-farm/setup/sandbox-dev.sh health --gateway-port 8808
 #   bash projects/farmslot-farm/setup/sandbox-dev.sh stop --gateway-port 8808
 set -euo pipefail
@@ -16,7 +19,7 @@ GATEWAY_PORT=""
 VITE_PORT=""
 
 usage() {
-  echo "usage: $0 <start|health|stop|test-marker> --gateway-port <port>" >&2
+  echo "usage: $0 <start|restart|health|stop|test-marker> --gateway-port <port>" >&2
   exit 1
 }
 
@@ -47,6 +50,7 @@ clear_inherited_gateway_credentials
 REPO_ROOT="${FARMSLOT_SLOT_REPO:-$(cd "$SCRIPT_DIR/../../.." && pwd)}"
 RUNTIME_DIR="$(sandbox_runtime_dir "$REPO_ROOT")"
 PID_FILE="$RUNTIME_DIR/sandbox-dev.pid"
+PID_IDENTITY_FILE="$RUNTIME_DIR/sandbox-dev.pid.identity"
 LOG_FILE="$RUNTIME_DIR/sandbox-dev.log"
 SHARED_RUNS_MARKER="$RUNTIME_DIR/shared-runs-dir"
 SHARED_RUNS_MARKER_LOCK="$RUNTIME_DIR/shared-runs-dir.lock.d"
@@ -138,6 +142,13 @@ else
   fi
 fi
 ISOLATED_HOME_RECORD="$RUNTIME_DIR/isolated-home"
+MODE_RECORD="$RUNTIME_DIR/sandbox-dev.mode"
+DEV_MODE="$(sandbox_dev_watch_mode)"
+# A restart keeps the running stack's mode unless the caller sets FARMSLOT_DEV_WATCH.
+if [[ "$ACTION" == restart && -z "${FARMSLOT_DEV_WATCH+x}" && -f "$MODE_RECORD" ]]; then
+  read -r recorded_mode _ <"$MODE_RECORD" || true
+  if [[ "${recorded_mode:-}" == watch || "${recorded_mode:-}" == no-watch ]]; then DEV_MODE="$recorded_mode"; fi
+fi
 if [[ "$PRIMARY_CHECKOUT" != 1 ]]; then isolate_sandbox_home "$RUNTIME_DIR"; fi
 
 # This records the running stack's private home, not scripts or launch freshness.
@@ -163,61 +174,133 @@ resolve_primary_runs_dir() {
   fi
 }
 
+# Probes run without the lifecycle lock fd and with bounded time, so a stalled
+# listener can neither hang a command nor keep the lock after its shell dies.
 gateway_health() {
-  curl -sf "http://127.0.0.1:${GATEWAY_PORT}/health" >/dev/null 2>&1
-}
+  curl -sf --connect-timeout 2 --max-time 5 "http://127.0.0.1:${GATEWAY_PORT}/health" >/dev/null 2>&1
+} 9>&-
 
 ui_health() {
-  curl -sf "http://127.0.0.1:${VITE_PORT}/" >/dev/null 2>&1 \
-    || curl -sf -g "http://[::1]:${VITE_PORT}/" >/dev/null 2>&1
+  curl -sf --connect-timeout 2 --max-time 5 "http://127.0.0.1:${VITE_PORT}/" >/dev/null 2>&1 \
+    || curl -sf --connect-timeout 2 --max-time 5 -g "http://[::1]:${VITE_PORT}/" >/dev/null 2>&1
+} 9>&-
+
+# The recorded stack root, printed only while it is still the process this script
+# launched (same start time). A root recorded without a start time predates
+# identities and is never signaled: the operator drains it by hand.
+verified_stack_pid() {
+  local pid
+  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+  [[ "$pid" =~ ^[0-9]+$ && -f "$PID_IDENTITY_FILE" ]] && kill -0 "$pid" 2>/dev/null || return 0
+  [[ "$(sandbox_pid_identity "$pid")" == "$(cat "$PID_IDENTITY_FILE")" ]] && echo "$pid"
+  return 0
 }
 
-kill_port_listeners() {
-  local port="$1"
-  lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | xargs kill 2>/dev/null || true
-}
-
-stop_sandbox_dev() {
-  if [[ -f "$PID_FILE" ]]; then
-    local pid
-    pid="$(cat "$PID_FILE" 2>/dev/null || true)"
-    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-      kill "$pid" 2>/dev/null || true
-      for _ in $(seq 1 10); do
-        kill -0 "$pid" 2>/dev/null || break
-        sleep 0.5
-      done
-      kill -9 "$pid" 2>/dev/null || true
-    fi
-    rm -f "$PID_FILE"
+# refuse_legacy_root <foreign listeners>: a live root recorded without a start
+# time is never signaled. While the slot ports are still in use the shutdown is
+# incomplete: fail and keep its record until the operator drains it.
+refuse_legacy_root() {
+  local pid
+  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+  [[ "$pid" =~ ^[0-9]+$ && ! -f "$PID_IDENTITY_FILE" ]] && kill -0 "$pid" 2>/dev/null || return 0
+  echo "[sandbox-dev] pid ${pid} was recorded without a start time; not signaling it." >&2
+  if [[ -n "$1" ]] || gateway_health || ui_health; then
+    echo "[sandbox-dev] :${GATEWAY_PORT}/:${VITE_PORT} still in use; stop this slot's old stack by hand, then retry." >&2
+    return 1
   fi
-  kill_port_listeners "$GATEWAY_PORT"
-  kill_port_listeners "$VITE_PORT"
+}
+
+slot_port_listeners() {
+  sandbox_port_listeners "$(verified_stack_pid)" "$GATEWAY_PORT" "$VITE_PORT"
+}
+
+# Refuse to start over a slot port another process holds; never signal it.
+refuse_foreign_listeners() {
+  local foreign
+  foreign="$(sed -n 's/^foreign //p' <<<"$1")"
+  [[ -z "$foreign" ]] && return 0
+  echo "[sandbox-dev] port conflict: :${GATEWAY_PORT}/:${VITE_PORT} held by a process this sandbox does not own or cannot verify (pid ${foreign//$'\n'/ }); not starting the ${DEV_MODE} stack. Stop it or free the port, then retry." >&2
+  exit 1
+}
+
+# A healthy endpoint is this stack's only with a listener it positively owns;
+# an empty discovery (no lsof, or a listener it cannot see) proves nothing.
+port_owned() { sandbox_port_listeners "$(verified_stack_pid)" "$1" | grep -q '^owned '; }
+
+refuse_unverified_endpoints() {
+  local port
+  for port in $(gateway_health && echo "$GATEWAY_PORT"; ui_health && echo "$VITE_PORT"); do
+    if ! port_owned "$port"; then
+      echo "[sandbox-dev] :${port} answers but no listener on it could be verified as this sandbox's stack; not starting the ${DEV_MODE} stack. Check lsof, stop whatever serves :${port}, then retry." >&2
+      exit 1
+    fi
+  done
+}
+
+# One start/restart/stop per slot at a time, so PID and identity records always
+# describe the launch whose readiness was checked. The kernel lock lives on fd 9
+# of this shell and is released when it exits, however it exits; the launched
+# stack closes fd 9 so it never holds the lock.
+LIFECYCLE_LOCK="$RUNTIME_DIR/lifecycle.lock"
+acquire_lifecycle_lock() {
+  exec 9>>"$LIFECYCLE_LOCK"
+  python3 -I -c '
+import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(75)' || {
+    echo "[sandbox-dev] another start/restart/stop holds ${LIFECYCLE_LOCK}; retry when it finishes" >&2
+    exit 1
+  }
+}
+
+# stop_sandbox_dev [listeners]: stops the verified stack and the slot-port
+# listeners that descend from it; other listeners are reported, never signaled.
+stop_sandbox_dev() {
+  local listeners owned foreign pid
+  listeners="${1-$(slot_port_listeners)}"
+  owned="$(sed -n 's/^owned //p' <<<"$listeners")"
+  foreign="$(sed -n 's/^foreign //p' <<<"$listeners")"
+  refuse_legacy_root "$foreign" || return 1
+  if [[ -n "$foreign" ]]; then
+    echo "[sandbox-dev] leaving pid ${foreign//$'\n'/ } on :${GATEWAY_PORT}/:${VITE_PORT}: not owned by this sandbox" >&2
+  fi
+  pid="$(verified_stack_pid)"
+  # Signal listeners while the tree that proved their ownership is intact.
+  if [[ -n "$owned" ]]; then
+    # shellcheck disable=SC2086
+    kill $owned 2>/dev/null || true
+  fi
+  if [[ -n "$pid" ]]; then
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 10); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.5
+    done
+    [[ "$(verified_stack_pid)" == "$pid" ]] && kill -9 "$pid" 2>/dev/null
+  fi
+  rm -f "$PID_FILE" "$PID_IDENTITY_FILE"
+  rm -f "$MODE_RECORD"
   clear_shared_runs_marker
 }
 
-wait_for_gateway() {
-  local max="${1:-90}"
-  local i=0
-  while (( i < max )); do
-    if gateway_health; then
-      return 0
+# wait_for_owned <port> <health>: ready once <port> answers through listeners
+# that all descend from the launch just recorded. Another process answering
+# there is not this launch's readiness: refuse instead of recording it.
+wait_for_owned() {
+  local port="$1" health="$2" listeners foreign i
+  for ((i = 0; i < 180; i++)); do
+    if "$health"; then
+      listeners="$(sandbox_port_listeners "$(verified_stack_pid)" "$port")"
+      foreign="$(sed -n 's/^foreign //p' <<<"$listeners")"
+      if [[ -n "$foreign" ]]; then
+        echo "[sandbox-dev] :${port} answers from pid ${foreign//$'\n'/ }, not the stack just launched; not recording it ready. Stop it, then restart." >&2
+        exit 1
+      fi
+      grep -q '^owned ' <<<"$listeners" && return 0
     fi
-    sleep 1
-    i=$((i + 1))
-  done
-  return 1
-}
-
-wait_for_ui() {
-  local max="${1:-90}"
-  local i=0
-  while (( i < max )); do
-    if ui_health; then
-      return 0
-    fi
-    sleep 1
-    i=$((i + 1))
+    sleep 0.5
   done
   return 1
 }
@@ -257,10 +340,11 @@ case "$ACTION" in
       echo "[sandbox-dev] primary checkout — not stopping operator gateway on :${GATEWAY_PORT}"
       exit 0
     fi
-    stop_sandbox_dev
+    acquire_lifecycle_lock
+    stop_sandbox_dev || exit 1
     echo "[sandbox-dev] stopped sandbox dev on :${GATEWAY_PORT}"
     ;;
-  start)
+  start|restart)
     if [[ "$PRIMARY_CHECKOUT" == 1 ]]; then
       if gateway_health && ui_health; then
         echo "[sandbox-dev] primary checkout — operator gateway :${GATEWAY_PORT}, Command Center :${VITE_PORT}"
@@ -274,9 +358,19 @@ case "$ACTION" in
       exit 1
     fi
 
+    acquire_lifecycle_lock
     resolve_primary_runs_dir
+    SOURCE_FINGERPRINT="$(sandbox_source_fingerprint "$REPO_ROOT")"
+    # Reuse and restart both need every slot-port listener to be this stack's own.
+    listeners="$(slot_port_listeners)"
+    refuse_foreign_listeners "$listeners"
+    refuse_unverified_endpoints
 
-    if gateway_health && ui_health && sandbox_home_matches; then
+    if [[ "$ACTION" == restart ]]; then
+      echo "[sandbox-dev] restarting gateway :${GATEWAY_PORT} ui :${VITE_PORT} (${DEV_MODE}) to pick up code changes"
+    elif ! sandbox_stack_reusable "$MODE_RECORD" "$DEV_MODE" "$SOURCE_FINGERPRINT" && gateway_health; then
+      echo "[sandbox-dev] restarting gateway on :${GATEWAY_PORT} to serve the checkout's current source in ${DEV_MODE} mode"
+    elif gateway_health && ui_health && sandbox_home_matches; then
       if [[ -z "${FARMSLOT_RUNS_DIR:-}" ]]; then
         echo "[sandbox-dev] gateway and UI already healthy on :${GATEWAY_PORT}/:${VITE_PORT} — skipping start"
         exit 0
@@ -294,11 +388,12 @@ case "$ACTION" in
       echo "[sandbox-dev] restarting gateway on :${GATEWAY_PORT} to apply shared run history"
     fi
 
-    stop_sandbox_dev
+    stop_sandbox_dev "$listeners" || exit 1
 
-    echo "[sandbox-dev] starting gateway :${GATEWAY_PORT} ui :${VITE_PORT} (tsx watch)"
+    echo "[sandbox-dev] starting gateway :${GATEWAY_PORT} ui :${VITE_PORT} (${DEV_MODE})"
     : >"$LOG_FILE"
     (
+      exec 9>&-
       cd "$REPO_ROOT"
       export GATEWAY_PORT="$GATEWAY_PORT"
       export VITE_PORT="$VITE_PORT"
@@ -317,18 +412,28 @@ case "$ACTION" in
         export FARMSLOT_RUNS_DIR
       fi
       export FARMSLOT_SLOT_REPO="$REPO_ROOT"
+      if [[ "$DEV_MODE" == watch ]]; then export FARMSLOT_DEV_WATCH=1; else export FARMSLOT_DEV_WATCH=0; fi
       exec bash "$SCRIPT_DIR/../../../scripts/dev.sh"
     ) >>"$LOG_FILE" 2>&1 &
     echo $! >"$PID_FILE"
+    sandbox_pid_identity "$!" >"$PID_IDENTITY_FILE"
 
-    if wait_for_gateway 90 && wait_for_ui 90; then
+    # The final pass checks both endpoints together: the gateway may have died
+    # or lost its port while the UI was still building.
+    if wait_for_owned "$GATEWAY_PORT" gateway_health && wait_for_owned "$VITE_PORT" ui_health \
+      && gateway_health && port_owned "$GATEWAY_PORT"; then
       (umask 077; printf '%s\n' "$FARMSLOT_HOME" >"$ISOLATED_HOME_RECORD")
+      observed_mode="$(sandbox_observed_dev_mode "$(cat "$PID_FILE")")"
+      printf '%s %s %s\n' "$DEV_MODE" "$observed_mode" "$SOURCE_FINGERPRINT" >"$MODE_RECORD"
+      if [[ "$observed_mode" != "$DEV_MODE" ]]; then
+        echo "[sandbox-dev] WARN: requested ${DEV_MODE}, but this checkout's launchers run ${observed_mode}"
+      fi
       if [[ -n "${FARMSLOT_RUNS_DIR:-}" ]]; then
         write_shared_runs_marker "$FARMSLOT_RUNS_DIR"
       else
         clear_shared_runs_marker
       fi
-      echo "[sandbox-dev] ready — gateway http://127.0.0.1:${GATEWAY_PORT} ui http://127.0.0.1:${VITE_PORT}"
+      echo "[sandbox-dev] ready (${observed_mode}) — gateway http://127.0.0.1:${GATEWAY_PORT} ui http://127.0.0.1:${VITE_PORT}"
       echo "[sandbox-dev] log: ${LOG_FILE}"
       exit 0
     fi
