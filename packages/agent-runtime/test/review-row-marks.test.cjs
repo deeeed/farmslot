@@ -169,18 +169,17 @@ test('a child unit completion awards its parent review row at the same pace', (t
   assert.deepEqual(markedRows(signal()), [1, 2]);
 });
 
-// A warm round opens by carrying the rows whose scope did not change since the last round.
-test('carried rows are exempt from the pace, and only before the first reviewed row', (t) => {
+// A warm round carries the rows whose scope did not change since the last round. Rows go in
+// order, so each carried row is ticked right after the reviewed row before it.
+test('carried rows neither wait for the pace nor reset it', (t) => {
   const { dir, signal, later } = reviewTask(t);
-  const carry = command(dir, 'for i in 1 2 3; do ./mark $i --carried "unchanged since r1"; done');
-  assert.equal(carry.status, 0, carry.stderr);
-  assert.equal(command(dir, './mark 4').status, 0);
-  assert.match(
-    command(dir, './mark 5 --carried "unchanged since r1"').stderr,
-    /step 5 cannot be carried after step 4 was reviewed this round/,
-  );
+  const carry = (row) => `./mark ${row} --carried "unchanged since r1"`;
+  const opened = command(dir, `./mark 1 && ${carry(2)} && ${carry(3)}`);
+  assert.equal(opened.status, 0, opened.stderr);
+  // Row 4 still needs its own review after row 1.
+  assert.match(command(dir, './mark 4').stderr, /step 4 follows step 1/);
   later();
-  assert.equal(command(dir, './mark 5').status, 0);
+  assert.equal(command(dir, `./mark 4 && ${carry(5)}`).status, 0);
   later();
   assert.equal(command(dir, './mark 6').status, 0);
   const completed = command(dir, './mark complete');
@@ -188,7 +187,7 @@ test('carried rows are exempt from the pace, and only before the first reviewed 
   const carried = signal().checklistTiming.events.filter((event) => event.carried);
   assert.deepEqual(
     carried.map((event) => [event.stepNumber, event.reason]),
-    [1, 2, 3].map((row) => [row, 'unchanged since r1']),
+    [2, 3, 5].map((row) => [row, 'unchanged since r1']),
   );
 });
 

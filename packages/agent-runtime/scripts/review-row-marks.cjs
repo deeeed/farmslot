@@ -11,8 +11,8 @@
 //
 // Rows that claim no review this round are exempt: a skip, and a carried row
 // (`mark N --carried "<reason>"`), which restates an earlier round's verdict for a scope that did
-// not change. Carrying is the round's opening step, so it is refused once a row was reviewed.
-// A worker's checklist is out of scope.
+// not change. Rows are marked in order, so a carried row is ticked right after the reviewed row
+// before it; it neither waits for the gap nor resets it. A worker's checklist is out of scope.
 
 const path = require('node:path');
 
@@ -61,11 +61,6 @@ function reviewRowMarkRefusal({ events, row, carried, complete, now }) {
   const reviewed = reviewedRows(events);
   const previous = reviewed[reviewed.length - 1];
   const name = row === 'last' ? 'the last row' : `step ${row}`;
-  if (row !== null && carried && previous)
-    return (
-      `Refused: ${name} cannot be carried after step ${previous.stepNumber} was reviewed this round. ` +
-      'Carry unchanged rows before reviewing any row, or review this one.'
-    );
   if (row !== null && !carried && previous && now - Date.parse(previous.checkedAt) < MIN_ROW_GAP_MS)
     return (
       `Refused: ${name} follows step ${previous.stepNumber} with no review between them. ` +
