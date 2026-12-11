@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { stripTerminalSequences, Text, visibleWidth } from '@earendil-works/pi-tui';
+
 import {
   accumulateNativeSessionAnalytics,
   deriveNativeSessionAnalytics,
@@ -10,6 +12,7 @@ import {
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
 import {
+  composeTuiComposerPromptWithSubagents,
   formatTuiActiveSubagentsTray,
   formatTuiAnalyticsHeaderSegments,
   formatTuiQueuedFollowUpsTray,
@@ -325,6 +328,21 @@ test('formatTuiQueuedFollowUpsTray renders nothing when empty, one row, and caps
   assert.equal(short, '2 queued follow-ups');
 });
 
+test('formatTuiQueuedFollowUpsTray keeps wide-character previews on one terminal row each', () => {
+  const ideographs = '漢'.repeat(70);
+  const tray = formatTuiQueuedFollowUpsTray(
+    queuedSource([`${ideographs} one`, `${ideographs} two`, `${ideographs} three`, 'four']),
+    plainStyle,
+    { rows: 32, columns: 80 },
+  );
+  // The composer prompt Text pads one column each side, as in chat-pi-tui.ts.
+  const rendered = new Text(tray, 1, 0).render(80);
+  assert.equal(rendered.length, 5);
+  for (const line of rendered) assert.ok(visibleWidth(line) <= 80, line);
+  assert.match(stripTerminalSequences(rendered[1]!), /↳ 漢+…/u);
+  assert.match(rendered[4]!, /\+1 more/u);
+});
+
 test('resolveTuiComposerPrompt stacks the subagent tray, the queued tray, then the prompt', () => {
   const analytics = deriveNativeSessionAnalytics({
     session: { ...queuedSession, state: 'running' },
@@ -363,13 +381,29 @@ test('resolveTuiComposerPrompt stacks the subagent tray, the queued tray, then t
     style,
   };
   const withQueue = resolveTuiComposerPrompt({ ...base, queued: queuedSource(['Alpha']) });
-  assert.equal(
-    withQueue.promptLabel,
-    '1 queued follow-up · /steer-queued to steer all\n  ↳ Alpha\nsteer/queue>',
-  );
+  assert.equal(withQueue.promptLabel, 'steer/queue>');
   const lines = withQueue.text.split('\n');
   assert.match(lines[0]!, /Audit routes/u);
-  assert.deepEqual(lines.slice(-3), withQueue.promptLabel.split('\n'));
+  assert.deepEqual(lines.slice(-3), [
+    '1 queued follow-up · /steer-queued to steer all',
+    '  ↳ Alpha',
+    'steer/queue>',
+  ]);
+
+  // The tick recomposes from the bare label, so a resized pane reflows the queued tray.
+  const five = queuedSource(['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo']);
+  const compose = (rows: number) =>
+    composeTuiComposerPromptWithSubagents(
+      'steer/queue>',
+      undefined,
+      'running',
+      base.nowMs,
+      plainStyle,
+      { rows, columns: 80 },
+      five,
+    );
+  assert.match(compose(32), /↳ Charlie\n {2}\+2 more\nsteer\/queue>$/u);
+  assert.match(compose(16), /\n {2}↳ Alpha\n {2}\+4 more\nsteer\/queue>$/u);
 
   const empty = resolveTuiComposerPrompt({ ...base, queued: queuedSource([]) });
   assert.equal(empty.promptLabel, 'steer/queue>');

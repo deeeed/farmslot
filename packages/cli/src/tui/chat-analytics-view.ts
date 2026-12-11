@@ -1,5 +1,7 @@
 // chat-analytics-view.ts — compact TUI header analytics segments, live subagent and queued follow-up trays, and `/stats` formatting.
 
+import { truncateToWidth } from '@earendil-works/pi-tui';
+
 import {
   deriveNativeSessionAnalytics,
   formatNativeSessionAnalyticsDisplay,
@@ -113,10 +115,11 @@ export function formatTuiQueuedFollowUpsTray(
   const maxRows = Math.min(MAX_VISIBLE_TUI_QUEUED_ROWS, resolveTuiTrayMaxRows(viewport?.rows));
   const count = `${items.length} queued follow-up${items.length === 1 ? '' : 's'}`;
   const hint = canSteerAllTuiQueued(source, items) ? ' · /steer-queued to steer all' : '';
-  const lines = [style.cyan(clampTuiLine(`${count}${hint}`, maxCols))];
+  // Truncate by terminal cells: wide characters (CJK, emoji) take two columns each.
+  const lines = [style.cyan(truncateToWidth(`${count}${hint}`, maxCols, '…'))];
   for (const item of items.slice(0, maxRows)) {
     const preview = sanitizeTerminalText(summarizeNativeQueuedFollowUp(item, maxCols - 4));
-    lines.push(`${style.dim('  ↳')} ${clampTuiLine(preview, maxCols - 4)}`);
+    lines.push(`${style.dim('  ↳')} ${truncateToWidth(preview, maxCols - 4, '…')}`);
   }
   // Panes too short for rows keep only the header so the composer stays visible.
   if (maxRows > 0 && items.length > maxRows) {
@@ -218,17 +221,16 @@ export function resolveTuiComposerPrompt(input: {
     ...(input.notice ? [style.magenta(sanitizeTerminalText(input.notice))] : []),
     input.cardFocusKind ? style.yellow(cardHint) : style.dim(cardHint),
   ].join('\n');
-  const queuedTray = formatTuiQueuedFollowUpsTray(input.queued, style, input.viewport);
-  const promptLabel = queuedTray ? `${queuedTray}\n${basePrompt}` : basePrompt;
   return {
-    promptLabel,
+    promptLabel: basePrompt,
     text: composeTuiComposerPromptWithSubagents(
-      promptLabel,
+      basePrompt,
       input.analytics,
       input.sessionState,
       input.nowMs,
       style,
       input.viewport,
+      input.queued,
     ),
     footer,
   };
@@ -256,7 +258,7 @@ export function formatTuiRunningLoaderText(
   return `${runnerLabel} is running…${suffix} (Esc to interrupt)`;
 }
 
-/** Combine the compact active subagent progress tray with the composer prompt label. */
+/** Stack the active subagent tray, then the queued follow-ups tray, above the composer prompt label. */
 export function composeTuiComposerPromptWithSubagents(
   promptLabel: string,
   analytics: NativeSessionAnalytics | undefined,
@@ -264,9 +266,14 @@ export function composeTuiComposerPromptWithSubagents(
   nowMs: number,
   style: TuiAnalyticsAnsi,
   viewport?: { rows?: number; columns?: number },
+  queued?: TuiQueuedSource,
 ): string {
-  const tray = formatTuiActiveSubagentsTray(analytics, sessionState, nowMs, style, viewport);
-  return tray ? `${tray}\n${promptLabel}` : promptLabel;
+  // Both trays are sized for the viewport on every call, so a resize reflows them on the next tick.
+  const trays = [
+    formatTuiActiveSubagentsTray(analytics, sessionState, nowMs, style, viewport),
+    formatTuiQueuedFollowUpsTray(queued, style, viewport),
+  ].filter(Boolean);
+  return [...trays, promptLabel].join('\n');
 }
 
 /** Format the `/model` notice: runner/model, effort, mode, approval and up to 6 catalog models. */

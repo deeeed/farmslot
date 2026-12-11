@@ -972,6 +972,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           now(),
           ansi,
           terminal,
+          getMatchingSnapshot(),
         ),
       );
     return telemetry;

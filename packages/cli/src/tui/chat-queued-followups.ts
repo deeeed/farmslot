@@ -21,16 +21,24 @@ export type TuiQueuedSource = Pick<
   'session' | 'commands' | 'events' | 'pendingRequests'
 >;
 
+// Conversation updates replace the snapshot, so one scan per snapshot serves every telemetry tick.
+const resolvedBySource = new WeakMap<TuiQueuedSource, NativeQueuedFollowUp[]>();
+
 /** Host-confirmed queued follow-ups in host order, from the snapshot's command receipts. */
 export function resolveTuiQueuedFollowUps(
   source: TuiQueuedSource | undefined,
 ): NativeQueuedFollowUp[] {
   if (!source) return [];
-  return resolveNativeQueuedFollowUps({
-    session: source.session,
-    receipts: source.commands,
-    events: source.events,
-  });
+  let items = resolvedBySource.get(source);
+  if (!items) {
+    items = resolveNativeQueuedFollowUps({
+      session: source.session,
+      receipts: source.commands,
+      events: source.events,
+    });
+    resolvedBySource.set(source, items);
+  }
+  return items;
 }
 
 /** Command Center "Steer all" guard; the TUI has no per-item Steer, so one queued item is enough. */
@@ -65,9 +73,20 @@ export async function steerAllTuiQueuedFollowUps(
       Methods.NATIVE_SESSION_STEER_ALL_QUEUED,
       params,
     );
-    if (!result.steered) return 'no queued follow-ups left to steer';
-    return `steered ${result.count} queued follow-up${result.count === 1 ? '' : 's'} into the running turn`;
+    return formatSteerAllNotice(result);
   } catch (error) {
     return `steer-queued failed: ${error instanceof Error ? error.message : String(error)}`;
   }
+}
+
+/** Describe only what the host confirmed: an interrupt queues the merge for the next turn. */
+function formatSteerAllNotice(result: NativeSessionSteerAllQueuedResult): string {
+  if (!result.steered) return 'no queued follow-ups left to steer';
+  const merged = `${result.count} queued follow-up${result.count === 1 ? '' : 's'}`;
+  if (result.state === 'failed') return `runner refused the steer; ${merged} kept in the queue`;
+  if (result.queued) return `interrupting the running turn; merged ${merged} run next`;
+  if (result.accepted || result.state === 'accepted' || result.state === 'completed') {
+    return `steered ${merged} into the running turn`;
+  }
+  return `sent ${merged} to the running turn; the runner has not confirmed it yet`;
 }

@@ -27,6 +27,7 @@ import {
   type NativeSessionDeltaPayload,
   type NativeSessionEvent,
   type NativeSessionInfo,
+  type NativeSessionSteerAllQueuedResult,
   type NativeSessionSubscribeResult,
 } from '@farmslot/protocol';
 
@@ -2606,7 +2607,7 @@ test('ChatTelemetryTracker tracks first turn live after seeding on an empty init
   assert.ok((live.tokensPerSecond ?? 0) > 10, `expected live tok/s, got ${live.tokensPerSecond}`);
 });
 
-test('pi-tui /steer-queued steers all queued follow-ups, surfaces failures with the tray unchanged, and the tray follows deltas', async (t) => {
+test('pi-tui /steer-queued reports the confirmed outcome, surfaces failures with the tray unchanged, and the tray follows deltas and resizes', async (t) => {
   const session = makeSession({
     state: 'running',
     capabilities: { ...makeSession().capabilities, steerAllQueued: true },
@@ -2624,6 +2625,12 @@ test('pi-tui /steer-queued steers all queued follow-ups, surfaces failures with 
   if (initial.kind === 'reset') initial.snapshot.commands = [queued('q-1', 'Alpha follow-up')];
   const calls: { method: string; params: unknown }[] = [];
   let failSteer = true;
+  // Host outcomes in order: interrupt-only runner, lost adapter reply, acknowledged mid-turn steer.
+  const steerOutcomes: Partial<NativeSessionSteerAllQueuedResult>[] = [
+    { queued: true, submitted: false, state: 'pending', accepted: false },
+    { submitted: true, state: 'unknown', accepted: false },
+    { submitted: true, state: 'accepted', accepted: true },
+  ];
   let emitEvent: ((frame: EventFrame) => void) | undefined;
   const connection: GatewayConnection = {
     call: async <T>(method: string, params?: unknown): Promise<T> => {
@@ -2632,7 +2639,13 @@ test('pi-tui /steer-queued steers all queued follow-ups, surfaces failures with 
       if (method === Methods.NATIVE_SESSION_STEER_ALL_QUEUED) {
         if (failSteer)
           throw new Error('A steered message is already interrupting the current turn');
-        return { steered: true, count: 2, mergedCommandIds: ['q-1', 'q-2'], commandId: 'c-1' } as T;
+        return {
+          steered: true,
+          count: 2,
+          mergedCommandIds: ['q-1', 'q-2'],
+          commandId: 'c-1',
+          ...steerOutcomes.shift(),
+        } satisfies NativeSessionSteerAllQueuedResult as T;
       }
       if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
       throw new Error(`Unexpected method: ${method}`);
@@ -2681,19 +2694,39 @@ test('pi-tui /steer-queued steers all queued follow-ups, surfaces failures with 
   delta([queued('q-1', 'Alpha follow-up'), queued('q-2', 'Bravo follow-up')]);
   await waitForScreen(handle, /2 queued follow-ups[\s\S]*↳ Bravo follow-up/u);
 
+  // Resize without a conversation update: the telemetry tick reflows the tray for the new pane.
+  const five = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'].map((name, i) =>
+    queued(`q-${i + 1}`, `${name} follow-up`),
+  );
+  delta(five);
+  await waitForScreen(handle, /↳ Charlie follow-up\s*\n\s*\+2 more/u);
+  terminal.resize(80, 16);
+  const resized = await waitForScreen(handle, /↳ Alpha follow-up\s*\n\s*\+4 more/u);
+  assert.doesNotMatch(resized, /↳ Bravo/u);
+  terminal.resize(100, 32);
+  delta([queued('q-1', 'Alpha follow-up'), queued('q-2', 'Bravo follow-up')]);
+  await waitForScreen(handle, /2 queued follow-ups[\s\S]*↳ Bravo follow-up/u);
+
   // Failure: the error is surfaced and the tray is unchanged.
   terminal.type('/steer-queued');
   terminal.send('\r');
   const failed = await waitForScreen(handle, /steer-queued failed: A steered message is already/u);
   assert.match(failed, /2 queued follow-ups[\s\S]*↳ Alpha follow-up[\s\S]*↳ Bravo follow-up/u);
 
-  // Success: same RPC and command-id snapshot as Command Center "Steer all".
+  // Success: same RPC and command-id snapshot as Command Center "Steer all"; the notice states
+  // only what the host confirmed.
   failSteer = false;
-  terminal.type('/steer-queued');
-  terminal.send('\r');
-  await waitForScreen(handle, /steered 2 queued follow-ups into the running turn/u);
+  for (const notice of [
+    /interrupting the running turn; merged 2 queued follow-ups run next/u,
+    /sent 2 queued follow-ups to the running turn; the runner has not confirmed it yet/u,
+    /steered 2 queued follow-ups into the running turn/u,
+  ]) {
+    terminal.type('/steer-queued');
+    terminal.send('\r');
+    await waitForScreen(handle, notice);
+  }
   const steerCalls = calls.filter((c) => c.method === Methods.NATIVE_SESSION_STEER_ALL_QUEUED);
-  assert.equal(steerCalls.length, 2);
+  assert.equal(steerCalls.length, 4);
   assert.deepEqual(steerCalls[1]!.params, {
     sessionId: session.id,
     executionNodeId: 'local',
@@ -2711,7 +2744,7 @@ test('pi-tui /steer-queued steers all queued follow-ups, surfaces failures with 
   terminal.type('/steer-queued');
   terminal.send('\r');
   await waitForScreen(handle, /no queued follow-ups to steer/u);
-  assert.equal(calls.filter((c) => c.method === Methods.NATIVE_SESSION_STEER_ALL_QUEUED).length, 2);
+  assert.equal(calls.filter((c) => c.method === Methods.NATIVE_SESSION_STEER_ALL_QUEUED).length, 4);
 
   handle.detach();
   await handle.done;
