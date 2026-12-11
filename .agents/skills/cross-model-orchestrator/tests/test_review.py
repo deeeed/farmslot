@@ -14,11 +14,19 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import common
+import lead
 import review
 
 
 def reviewer_command(argv):
     return argv[0] in review.REVIEWERS
+
+
+def git(cwd, *args):
+    return subprocess.check_output([
+        "git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+        "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        *args], cwd=cwd, text=True).strip()
 
 
 class RuleSourceTests(unittest.TestCase):
@@ -27,11 +35,6 @@ class RuleSourceTests(unittest.TestCase):
             root = Path(directory)
             owner, target = root / "owner", root / "target"
             rules = Path("projects/farmslot-farm/fixtures/runtime/review-quality.md")
-            def git(cwd, *args):
-                return subprocess.check_output([
-                    "git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
-                    "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                    *args], cwd=cwd, text=True).strip()
             for repo in (owner, target):
                 repo.mkdir()
                 git(repo, "init", "-q", "-b", "main")
@@ -88,17 +91,21 @@ class ProjectReviewRulesTests(unittest.TestCase):
         self.farmslot_rules = Path("projects/farmslot-farm/fixtures/runtime/review-quality.md")
         for repo in (self.owner, self.target):
             repo.mkdir()
-            self.git(repo, "init", "-q", "-b", "main")
+            git(repo, "init", "-q", "-b", "main")
             (repo / "README.md").write_text("fixture\n")
         (self.owner / self.farmslot_rules).parent.mkdir(parents=True)
         (self.owner / self.farmslot_rules).write_text("FSR-01 generic rules\n")
         (self.target / "docs").mkdir()
-        (self.target / "docs/review.md").write_text("Domain rule A1 committed domain checklist\n")
+        (self.target / "docs/review.md").write_text("Domain rule A1 from the base\n")
         for repo in (self.owner, self.target):
-            self.git(repo, "add", ".")
-            self.git(repo, "commit", "-qm", "test: fixture")
-        self.sha = self.git(self.target, "rev-parse", "HEAD")
-        (self.target / "docs/review.md").write_text("uncommitted checklist must not leak\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "test: fixture")
+        self.base = git(self.target, "rev-parse", "HEAD")
+        # The PR branch tries to weaken its own rules; reviews must keep the base copy.
+        git(self.target, "checkout", "-qb", "change")
+        (self.target / "docs/review.md").write_text("PR rewrote its own rules\n")
+        git(self.target, "commit", "-qam", "test: change")
+        self.sha = git(self.target, "rev-parse", "HEAD")
         self.prompts = []
         self.config = {"state_dir": str(self.root / "state"), "reviews": {}}
         self.args = argparse.Namespace(repo="example/app", pr=7, cwd=str(self.target),
@@ -106,13 +113,6 @@ class ProjectReviewRulesTests(unittest.TestCase):
 
     def tearDown(self):
         print(f"{self.id().split('.')[-1]}: {time.monotonic() - self.started:.3f}s")
-
-    @staticmethod
-    def git(cwd, *args):
-        return subprocess.check_output([
-            "git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
-            "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-            *args], cwd=cwd, text=True).strip()
 
     def review(self, rules=None):
         if rules is not None:
@@ -130,40 +130,69 @@ class ProjectReviewRulesTests(unittest.TestCase):
                 patch.object(review, "_reviewer", side_effect=reviewer):
             return review.review(self.config, self.args)
 
-    def test_default_keeps_generic_rules_only(self):
+    def test_default_prompt_keeps_generic_rules_without_section_headers(self):
         self.review()
+        self.assertEqual(2, len(self.prompts))
         for prompt in self.prompts:
-            self.assertIn("## Review rules 1 of 1", prompt)
-            self.assertIn(f"{self.farmslot_rules}\n\nFSR-01 generic rules", prompt)
-            self.assertNotIn("Domain rule A1", prompt)
+            self.assertIn(review.GENERIC_RULES_INTRO, prompt)
+            self.assertNotIn("## Review rules", prompt)
+            self.assertTrue(prompt.endswith(f"{self.farmslot_rules}\n\nFSR-01 generic rules\n\n"))
 
-    def test_generic_rules_and_file_at_reviewed_sha_are_concatenated(self):
+    def test_generic_rules_and_file_from_the_review_base_are_concatenated(self):
+        (self.target / "docs/review.md").write_text("uncommitted rules must not leak\n")
         self.review({"example/app": ["farmslot", {"path": "docs/review.md"}], "default": []})
         self.assertEqual(2, len(self.prompts))
         for prompt in self.prompts:
+            self.assertIn(review.CONFIGURED_RULES_INTRO, prompt)
             self.assertIn("## Review rules 1 of 2", prompt)
             self.assertIn("FSR-01 generic rules", prompt)
-            self.assertIn(f"## Review rules 2 of 2\nRules source: docs/review.md@{self.sha}", prompt)
-            self.assertIn("Domain rule A1 committed domain checklist", prompt)
-            self.assertNotIn("uncommitted checklist must not leak", prompt)
+            self.assertIn(f"## Review rules 2 of 2\nRules source: docs/review.md@{self.base}", prompt)
+            self.assertIn("Domain rule A1 from the base", prompt)
+            self.assertNotIn("PR rewrote its own rules", prompt)
+            self.assertNotIn("uncommitted rules must not leak", prompt)
 
-    def test_default_command_source_reads_stdout_in_the_pr_worktree(self):
-        self.git(self.target, "checkout", "-q", "--", "docs/review.md")
-        self.review({"default": [{"command": ["sh", "-c", "pwd; printf 'Domain rule A2 for %s\\n' \"$0\"", "{head}"]}]})
+    def test_operator_command_runs_in_the_pr_worktree_without_inherited_credentials(self):
+        script = "printf 'ran-in=%s\\n' \"$(pwd -P)\"; echo \"token=${EXAMPLE_TOKEN:-unset}\"; echo \"for $0 {other}\""
+        with patch.dict("os.environ", {"EXAMPLE_TOKEN": "secret-value"}):
+            self.review({"default": [{"command": ["/bin/sh", "-c", script, "{head}"]}]})
+        self.assertEqual(2, len(self.prompts))
         for prompt in self.prompts:
-            self.assertIn("Rules source: command", prompt)
-            self.assertIn(f"Domain rule A2 for {self.sha}", prompt)
-            self.assertIn(str(self.target.resolve()), prompt)
-            self.assertNotIn("FSR-01", prompt)
+            body = prompt.split(f"@{self.sha}\n\n", 1)[1]
+            self.assertIn(f"ran-in={self.target.resolve()}\n", body)
+            self.assertIn("token=unset", body)
+            self.assertNotIn("secret-value", prompt)
+            self.assertIn(f"for {self.sha} {{other}}", body)
 
-    def test_missing_or_failing_sources_stop_before_any_round(self):
-        self.git(self.target, "checkout", "-q", "--", "docs/review.md")
+    def test_changed_rules_invalidate_a_frozen_approval_on_the_same_head(self):
+        self.review()
+        self.assertEqual("frozen", self.review()["status"])
+        self.assertEqual(1, len(self.state_rounds()))
+        rules = {"example/app": ["farmslot", {"path": "docs/review.md"}]}
+        self.config["reviews"]["rules"] = rules
+        self.assertEqual({"codex": False, "claude": False}, lead.approvals(self.config, "example/app", 7, self.sha))
+        state = self.review(rules)
+        self.assertEqual(2, state["round"])
+        self.assertEqual("full", state["rounds"][-1]["mode"])
+        self.assertEqual(self.base, state["rounds"][-1]["base"])
+        self.assertNotEqual(state["rounds"][0]["rules_digest"], state["rounds"][1]["rules_digest"])
+        self.assertIn("Domain rule A1 from the base", self.prompts[-1])
+        self.assertEqual("frozen", state["status"])
+        self.assertEqual({"codex": True, "claude": True}, lead.approvals(self.config, "example/app", 7, self.sha))
+
+    def state_rounds(self):
+        return json.loads(review.review_state_path(self.config, "example/app", 7).read_text())["rounds"]
+
+    def test_missing_or_unsafe_sources_stop_before_any_round(self):
+        inside = self.target / "rules.sh"
         cases = (([], ValueError, "nonempty"),
-                 ([{"path": "docs/missing.md"}], RuntimeError, "missing at"),
+                 ([{"path": "docs/missing.md"}], RuntimeError, "not a regular file"),
+                 ([{"path": "docs"}], RuntimeError, "not a regular file"),
                  ([{"path": "../outside.md"}], ValueError, "normalized"),
-                 ([{"command": ["sh", "-c", "exit 3"]}], RuntimeError, "failed"),
-                 ([{"command": ["true"]}], RuntimeError, "no text"),
-                 ([{"command": ["sh", "-c", "echo rules; touch stray"]}], RuntimeError, "changed the PR worktree"),
+                 ([{"command": ["sh", "-c", "echo rules"]}], ValueError, "absolute path outside"),
+                 ([{"command": [str(inside)]}], ValueError, "absolute path outside"),
+                 ([{"command": ["/bin/sh", "-c", "exit 3"]}], RuntimeError, "failed"),
+                 ([{"command": ["/usr/bin/true"]}], RuntimeError, "no text"),
+                 ([{"command": ["/bin/sh", "-c", "echo rules; touch stray"]}], RuntimeError, "changed the PR worktree"),
                  ([{"url": "https://example.invalid"}], ValueError, "unknown"))
         for sources, error, message in cases:
             with self.subTest(sources=sources), self.assertRaisesRegex(error, message):

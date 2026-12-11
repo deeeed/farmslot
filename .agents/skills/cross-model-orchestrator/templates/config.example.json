@@ -10,7 +10,7 @@
       "example/app": [
         "farmslot",
         { "path": "docs/review-checklist.md" },
-        { "command": ["./scripts/review-rules.sh", "{head}"] }
+        { "command": ["/opt/review-rules/example-app.sh", "{head}"] }
       ]
     }
   },

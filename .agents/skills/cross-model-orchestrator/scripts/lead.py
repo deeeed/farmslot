@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from common import append_report, gh, locked_state, project_hook, read_json, resolve_path, write_json
-from review import parse_verdict, verdict_dir, review_state_path
+from review import parse_verdict, rule_sources, verdict_dir, review_state_path
 
 READY = re.compile(r"\bMERGE-READY ([\w.-]+/[\w.-]+)#(\d+) ([0-9a-f]{40})(?![0-9a-f])")
 PR_REF = re.compile(r"\b([\w.-]+/[\w.-]+)(?:#|/pull/)([1-9]\d*)\b")
@@ -85,6 +85,10 @@ def pr_view(repo, number):
 
 
 def approvals(config, repo, number, sha):
+    state = read_json(review_state_path(config, repo, number), {})
+    if "rules_sources" in state and state["rules_sources"] != rule_sources(config, repo):
+        # Approvals under a different configured rule set never count.
+        return {name: False for name in ("codex", "claude")}
     directory, legacy = verdict_dir(config, repo, number)
     return {name: parse_verdict(directory / f"{name}.md", sha, legacy=legacy)
             for name in ("codex", "claude")}

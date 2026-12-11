@@ -81,10 +81,13 @@ bound to one canonical PR. Missing or changed identity, pending questions, queue
 timeout fails the round. Fresh subprocess fallback records prior findings and its continuity choice.
 Project config may choose reviewer argv commands. Missing output never approves.
 `reviews.rules` maps `owner/repo` or `default` to a list of rule sources, concatenated in order:
-`"farmslot"` (the built-in rules, the default), `{"path": "<repo-relative file>"}` read at the
-reviewed SHA, or `{"command": [argv]}` whose stdout is the rules, run read-only in the PR worktree
-(`{head}`, `{base}`, `{repo}`, `{pr}` expand). Each header names its source. A missing, empty or
-failing source stops the review before a round starts.
+`"farmslot"` (the built-in rules, the default), `{"path": "<repo-relative file>"}` read from the
+review base (merge-base), so a PR cannot rewrite its own rules, or `{"command": [argv]}` whose stdout is
+the rules. Commands must be operator-owned absolute paths outside the PR worktree. They run there with
+only PATH, HOME, LANG and TMPDIR, a 60-second timeout, and `{head}`, `{base}`, `{repo}`, `{pr}` replaced.
+Each header names its source. A missing, empty or failing source stops the review before a round
+starts. Rounds record a digest of the rule text: changed rules void an approval and the next run
+reviews the full PR again.
 
 Configure `reviews.legacy_root` for existing PRs. Their canonical verdict files remain there until
 merge; do not copy historical rounds or start new state for them. Only new PRs use durable review

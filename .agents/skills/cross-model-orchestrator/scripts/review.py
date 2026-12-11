@@ -2,6 +2,7 @@
 
 import concurrent.futures
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -96,10 +97,50 @@ def _frozen_review_rules(cwd, sha):
     return f"Rules source: {source}@{sha}:{rules_path}\n\n{rules}"
 
 
-def _review_rules(config, repo, cwd, sha, fields):
-    """Every configured source must yield text; a review never runs without rules."""
+GENERIC_RULES_INTRO = """The canonical Farmslot rules are retained below from their owning checkout.
+Use those retained bytes; do not look for Farmslot's rules in an unrelated target repository."""
+CONFIGURED_RULES_INTRO = """The review rules are retained below, frozen from the source named in each header.
+Use those retained bytes; do not look for other rules in the target repository."""
+COMMAND_ENV = ("PATH", "HOME", "LANG", "TMPDIR")
+
+
+def rule_sources(config, repo):
     table = config.get("reviews", {}).get("rules", {})
-    sources = table.get(repo, table.get("default", ["farmslot"]))
+    return table.get(repo, table.get("default", ["farmslot"]))
+
+
+def _rule_file(cwd, base, path):
+    """Project files come from the review base, so a PR cannot rewrite its own rules."""
+    if Path(path).is_absolute() or ".." in Path(path).parts or str(Path(path)) != path:
+        raise ValueError(f"review rules path must be a normalized repository-relative path: {path}")
+    entry = run(["git", "ls-tree", base, "--", path], cwd=cwd).stdout.split("\t", 1)[0].split()
+    if len(entry) != 3 or entry[1] != "blob" or entry[0] == "120000":
+        raise RuntimeError(f"review rules {path} are not a regular file at base {base}")
+    return f"Rules source: {path}@{base}\n\n" + run(["git", "show", f"{base}:{path}"], cwd=cwd).stdout
+
+
+def _rule_command(cwd, sha, base, fields, command):
+    """Only operator-owned executables run, with no inherited credentials."""
+    executable = Path(command[0])
+    if not executable.is_absolute() or executable.resolve().is_relative_to(Path(cwd).resolve()):
+        raise ValueError(f"review rules command must be an absolute path outside the PR worktree: {command[0]}")
+    tokens = {"{head}": sha, "{base}": base, "{repo}": fields["repo"], "{pr}": fields["pr"]}
+    argv = []
+    for arg in command:
+        for token, value in tokens.items():
+            arg = arg.replace(token, value)
+        argv.append(arg)
+    env = {name: os.environ[name] for name in COMMAND_ENV if name in os.environ}
+    before = run(["git", "status", "--porcelain"], cwd=cwd).stdout
+    output = run(argv, cwd=cwd, env=env).stdout
+    if run(["git", "status", "--porcelain"], cwd=cwd).stdout != before:
+        raise RuntimeError(f"review rules command changed the PR worktree: {argv}")
+    return f"Rules source: command {json.dumps(argv)} in {cwd}@{sha}\n\n{output}"
+
+
+def _review_rules(config, repo, cwd, sha, base, fields):
+    """Every configured source must yield text; a review never runs without rules."""
+    sources = rule_sources(config, repo)
     if not isinstance(sources, list) or not sources:
         raise ValueError(f"reviews.rules for {repo} must be a nonempty list of sources")
     sections = []
@@ -107,32 +148,27 @@ def _review_rules(config, repo, cwd, sha, fields):
         if source == "farmslot":
             text = _frozen_review_rules(cwd, sha)
         elif isinstance(source, dict) and set(source) == {"path"} and isinstance(source["path"], str):
-            path = source["path"]
-            if Path(path).is_absolute() or ".." in Path(path).parts or str(Path(path)) != path:
-                raise ValueError(f"review rules path must be a normalized repository-relative path: {path}")
-            if not run(["git", "ls-tree", "--name-only", sha, "--", path], cwd=cwd).stdout.strip():
-                raise RuntimeError(f"review rules {path} are missing at {sha}")
-            text = f"Rules source: {path}@{sha}\n\n" + run(["git", "show", f"{sha}:{path}"], cwd=cwd).stdout
+            text = _rule_file(cwd, base, source["path"])
         elif (isinstance(source, dict) and set(source) == {"command"} and isinstance(source["command"], list)
               and source["command"] and all(isinstance(arg, str) for arg in source["command"])):
-            argv = [arg.format(**fields) for arg in source["command"]]
-            before = run(["git", "status", "--porcelain"], cwd=cwd).stdout
-            output = run(argv, cwd=cwd, timeout=config["reviews"].get("rules_timeout", 60)).stdout
-            if run(["git", "status", "--porcelain"], cwd=cwd).stdout != before:
-                raise RuntimeError(f"review rules command changed the PR worktree: {argv}")
-            text = f"Rules source: command {json.dumps(argv)} in {cwd}@{sha}\n\n{output}"
+            text = _rule_command(cwd, sha, base, fields, source["command"])
         else:
             raise ValueError(f"unknown review rules source for {repo}: {source!r}")
         if not text.split("\n\n", 1)[1].strip():
             raise RuntimeError(f"review rules source returned no text: {text.splitlines()[0]}")
-        sections.append(f"## Review rules {len(sections) + 1} of {len(sources)}\n{text}")
-    return "\n\n".join(sections)
+        sections.append(text)
+    # Headers carry moving commit IDs; approvals bind to the rule bytes alone.
+    digest = hashlib.sha256(json.dumps([text.split("\n\n", 1)[1] for text in sections]).encode()).hexdigest()
+    if sources == ["farmslot"]:
+        return GENERIC_RULES_INTRO, sections[0], digest
+    return CONFIGURED_RULES_INTRO, "\n\n".join(
+        f"## Review rules {number} of {len(sections)}\n{text}" for number, text in enumerate(sections, 1)), digest
 
 
-def _prompt(repo, pr, sha, base, number, mode, previous, diff_scope, review_rules):
+def _prompt(repo, pr, sha, base, number, mode, previous, diff_scope, rules_intro, review_rules):
     scope = (
         "Review the complete PR diff for this first round."
-        if number == 1
+        if mode == "full"
         else "Review ONLY this saved delta and whether earlier blockers were fixed."
     )
     if mode == "conflict-only":
@@ -166,8 +202,7 @@ home or proof they are dead. Evidence must prove behavior; recipe captures need 
 New default tests must finish in 5 seconds each and the default suite in 5 minutes. No fixed waits
 of 1 second or more and no background processes without teardown. Require measured test durations.
 
-The review rules are retained below, frozen from the source named in each header.
-Use those retained bytes; do not look for other rules in the target repository.
+{rules_intro}
 Include the rules' criteria ledger in your verdict, with a row for every rule, including exclusions:
 Rule ID | Applies and why | Outcome | Frozen source/test evidence or gap
 Confirmed applicable rule violations require REQUEST_CHANGES; missing proof remains NOT_CHECKED.
@@ -412,11 +447,19 @@ def _locked_review(config, args, directory):
         raise ValueError("--conflict-files requires --conflict-only")
     if getattr(args, "conflict_base", None) and not conflict_only:
         raise ValueError("--conflict-base requires --conflict-only")
+    merge_base = run(["git", "merge-base", args.base, sha], cwd=cwd).stdout.strip()
+    rules_intro, review_rules, rules_digest = _review_rules(config, args.repo, cwd, sha, merge_base,
+                                                           {"repo": args.repo, "pr": str(args.pr)})
+    # Approvals are bound to the exact rules text; a changed rule set needs a new full review.
+    rules_changed = bool(state["rounds"]) and state["rounds"][-1].get("rules_digest") != rules_digest
+    if rules_changed and (conflict_only or approved_delta):
+        raise RuntimeError("review rules changed since the last round; run a full review without delta modes")
     if state.get("frozen_sha") and not conflict_only and not approved_delta:
         if state["status"] != "frozen" or sha != state["frozen_sha"]:
             raise RuntimeError("approved PR is frozen; use --approved-delta for CI/test fixes or --conflict-only for resolutions")
-        _report_status(args.report, args.repo, args.pr, state, directory)
-        return state
+        if not rules_changed:
+            _report_status(args.report, args.repo, args.pr, state, directory)
+            return state
     if state["round"] >= 5:
         if state["status"] != "frozen":
             state["status"] = "stopped"
@@ -440,11 +483,11 @@ def _locked_review(config, args, directory):
         mode = "conflict-only"
         state["conflict_manifest"] = _conflict_manifest(args, state, cwd, sha)
         base = previous["head"] if previous["mode"] == "conflict-only" else state["conflict_manifest"]["baseline"]
-    elif state["rounds"]:
+    elif state["rounds"] and not rules_changed:
         base = state["rounds"][-1]["head"]
         mode = "approved-delta" if approved_delta else "delta"
     else:
-        base = run(["git", "merge-base", args.base, sha], cwd=cwd).stdout.strip()
+        base = merge_base
         mode = "full"
     fields = {"repo": args.repo, "pr": str(args.pr), "head": sha, "base": base,
               "round": str(number), "mode": mode}
@@ -453,21 +496,25 @@ def _locked_review(config, args, directory):
         if not run(["git", "diff", "--name-only", "-z", base, sha], cwd=cwd).stdout:
             raise RuntimeError("approved-delta requires changed review inputs")
         _require_retained_reviewers(config, state, cwd, fields)
-    review_rules = _review_rules(config, args.repo, cwd, sha, fields)
     round_dir = directory / f"r{number}"
     round_dir.mkdir()
     scope_script = Path(__file__).resolve().parents[4] / "packages/agent-runtime/scripts/review-diff-scope.cjs"
     approval_policy = config.get("projects", {}).get(args.repo, {}).get("approvalPolicy", {})
     diff_scope = run(["node", str(scope_script), "packet", str(cwd), args.base, sha, json.dumps(approval_policy)], cwd=cwd).stdout
-    prompt = _prompt(args.repo, args.pr, sha, base, number, mode, _previous(directory, state["rounds"]), diff_scope, review_rules)
+    prompt = _prompt(args.repo, args.pr, sha, base, number, mode, _previous(directory, state["rounds"]), diff_scope, rules_intro, review_rules)
     prompt_file = round_dir / "prompt.md"
     _save_text(prompt_file, prompt)
-    item = {"number": number, "head": sha, "base": base, "mode": mode, "started_at": time.time()}
+    item = {"number": number, "head": sha, "base": base, "mode": mode, "rules_digest": rules_digest,
+            "started_at": time.time()}
     if conflict_only:
         item["conflict_manifest"] = state["conflict_manifest"]
     write_json(round_dir / "request.json", item)
-    state.update(round=number, head=sha, status="running", report=str(args.report))
+    state.update(round=number, head=sha, status="running", report=str(args.report),
+                 rules_sources=rule_sources(config, args.repo))
     state.pop("error", None)
+    if rules_changed:
+        state.pop("frozen_sha", None)
+        state.pop("conflict_manifest", None)
     state["rounds"].append(item)
     # Reserve before subprocesses start: failures, timeouts and crashes cannot reset the cap.
     write_json(path, state)
