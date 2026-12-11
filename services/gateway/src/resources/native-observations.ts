@@ -549,6 +549,7 @@ export class GatewayNativeObservations {
     );
     this.local = local;
     await local.start();
+    if (desired.kind === 'valid') await local.setExecutableConfig(desired.digest);
     if (
       this.local === local &&
       this.localConfig.epoch === epoch &&
@@ -605,8 +606,7 @@ export class GatewayNativeObservations {
     if (receipt.ready) {
       const desired = this.syncDesiredForSource(receipt.nodeId, config);
       this.registrationDigests.delete(connection);
-      // Receipt readiness acknowledges the initial sample on this socket. An edit during
-      // registration must still use the ordinary live-configuration path.
+      // Readiness acknowledges the registration configuration; edits during it take the live path.
       if (
         !config.configuring &&
         desired.kind === 'valid' &&
@@ -1417,9 +1417,9 @@ export class GatewayNativeObservations {
         await local.setExecutableConfig(digest);
         if (this.local !== local || this.localConfig.epoch !== epoch) return;
         await local.retry();
-      } else {
-        await local.setExecutableConfig(digest);
       }
+      // Arming samples no accounts (here and in startLocal): commit after a sample of `digest`.
+      await local.setExecutableConfig(digest);
       if (this.local === local && this.localConfig.epoch === epoch) {
         this.localConfig.committedEpoch = epoch;
         this.localConfig.committedDigest = digest;

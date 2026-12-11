@@ -1,0 +1,1 @@
+- A node publishes its sessions before its first account sample, so it comes up as fast as its session scan instead of waiting on its slowest account probe.

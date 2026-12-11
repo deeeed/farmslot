@@ -2243,7 +2243,7 @@ done
   }
 });
 
-test('NativeHostObservation configuration epoch fences resolved/rejected refreshes and final startup scan', async () => {
+test('NativeHostObservation configuration epoch fences resolved/rejected refreshes, not session arming', async () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-epoch-inner-'));
   const farmHome = join(root, 'farm-home');
   const localStateRoot = join(root, 'local-state');
@@ -2292,12 +2292,15 @@ test('NativeHostObservation configuration epoch fences resolved/rejected refresh
       async () => [makeStatus('1.5.19')],
     ];
     const publishedReceipts: NativeSourceReceipt[] = [];
+    let firstSampled!: () => void;
+    const firstSample = new Promise<void>((resolve) => (firstSampled = resolve));
     const client = new NativeSessionClient(localStateRoot, 'local');
     obs = new NativeHostObservation(
       client,
       ownerId,
       (receipt) => {
         publishedReceipts.push(receipt);
+        if (receipt.revision > 0 && receipt.changed?.includes('profiles')) firstSampled();
       },
       farmHome,
       async () => {
@@ -2309,6 +2312,7 @@ test('NativeHostObservation configuration epoch fences resolved/rejected refresh
       canonicalTrustedExecutablesDigest({ antigravity: '/opt/agy-1.5.19' }),
     );
     await obs.start();
+    await firstSample; // Arming publishes sessions first; the account sample follows.
     assert.equal((await obs.profileStatus('work')).account.version, '1.5.19');
 
     // 1a) Hold a resolved refresh for executable B, invalidate to ambiguous, then resolve B.
@@ -2398,11 +2402,8 @@ test('NativeHostObservation configuration epoch fences resolved/rejected refresh
     assert.deepEqual(publishedReceipts.at(-1)?.changed, ['profiles']);
     assert.equal((await obs.profileStatus('work')).account.version, '1.5.22');
 
-    // 1d) Controlled arming interleaving: gate the final `after = await scan()` ITSELF (scan #2,
-    //     after `observeAccounts()` has already resolved) and invalidate executable config while
-    //     suspended inside that final scan. Moving `sampleChanged` before `await scan()` makes this
-    //     control fail.
-    const armingReceipts: NativeSourceReceipt[] = [];
+    // 1d) Arming samples no accounts, so an executable-config change during its final scan
+    //     leaves sessions armed and profiles unavailable until a valid config is sampled.
     let finalScanEntered!: () => void;
     const finalScanEnteredP = new Promise<void>((resolve) => {
       finalScanEntered = resolve;
@@ -2424,9 +2425,7 @@ test('NativeHostObservation configuration epoch fences resolved/rejected refresh
     const armingObs = new GatedFinalScanObservation(
       client,
       ownerId,
-      (receipt) => {
-        armingReceipts.push(receipt);
-      },
+      () => undefined,
       farmHome,
       async () => [makeStatus('1.5.19')],
       undefined,
@@ -2437,19 +2436,11 @@ test('NativeHostObservation configuration epoch fences resolved/rejected refresh
       await finalScanEnteredP;
       armingObs.invalidateExecutableConfig('invalid:arming-final-scan');
       releaseFinalScan();
-      await assert.rejects(startPromise, (error: unknown) => {
-        const err = error as { code?: string; reason?: string };
-        assert.equal(err.code, 'NATIVE_SOURCE_UNAVAILABLE');
-        assert.equal(err.reason, 'arming-source-changed');
-        return true;
+      await startPromise;
+      assert.equal(armingObs.current().ready, true);
+      await assert.rejects(armingObs.profileStatus('work'), {
+        code: 'NATIVE_PROFILES_UNAVAILABLE',
       });
-      assert.equal(armingObs.scanCalls, 2);
-      assert.equal(
-        armingReceipts.some((r) => r.ready),
-        false,
-        'arming invalidated during final scan must never publish a ready receipt',
-      );
-      assert.equal(armingObs.current().ready, false);
     } finally {
       armingObs.stop();
     }

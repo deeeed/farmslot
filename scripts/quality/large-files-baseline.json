@@ -245,7 +245,7 @@
     "packages/agent-runtime/src/native/client.ts": 1080,
     "packages/agent-runtime/src/native/codex.ts": 567,
     "packages/agent-runtime/src/native/ipc.ts": 632,
-    "packages/agent-runtime/src/native/observation.ts": 777,
+    "packages/agent-runtime/src/native/observation.ts": 749,
     "packages/agent-runtime/src/native/pi.ts": 635,
     "packages/agent-runtime/src/native/process-tree.ts": 508,
     "packages/agent-runtime/src/task-init/branch-update.ts": 1016,

@@ -1,0 +1,1 @@
+- The local native source commits its executable configuration after its first account sample under it, so the first `profiles` notice after start or re-arm is readable.

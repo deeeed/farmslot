@@ -136,6 +136,8 @@ export class NativeHostObservation {
   private failedSource?: string;
   private recovering?: Promise<void>;
   private arming = false;
+  /** Set by arming so its first account sample's failure is logged. */
+  private firstSamplePending = false;
   private retrying?: Promise<void>;
   private scanTail: Promise<unknown> = Promise.resolve();
   private queuedScan?: Promise<NativeSourceSnapshot>;
@@ -212,27 +214,14 @@ export class NativeHostObservation {
       const before = await scan();
       if (generation !== this.generation || this.stopped) return;
       const change = this.changes;
-      const configDigest = this.executableConfigDigest;
-      const configEpoch = this.executableConfigEpoch;
-      const configInvalid = this.executableConfigInvalid;
-      // A failed profile sample affects only profile reads (ADR-057 Amendment 11).
-      const accounts = configInvalid
-        ? undefined
-        : await this.observeAccounts().catch((error: unknown) => this.sampleFailed(error));
-      if (generation !== this.generation || this.stopped) return;
       const after = await scan();
       if (generation !== this.generation || this.stopped) return;
-      // Watcher delivery and executable configuration epochs fence the account sample; evaluate
-      // them after the final scan await so no await stands between the fence and publication.
-      const sampleChanged =
-        change !== this.changes ||
-        configDigest !== this.executableConfigDigest ||
-        configEpoch !== this.executableConfigEpoch ||
-        configInvalid !== this.executableConfigInvalid;
+      // Evaluate watcher delivery after the final scan await so no await stands between the
+      // fence and publication. The account sample after arming carries its own config fence.
       if (this.failed) throw new NativeSourceUnavailable('arming-source-changed');
-      if (sampleChanged || before.digest !== after.digest)
+      if (change !== this.changes || before.digest !== after.digest)
         throw new NativeSourceUnavailable('arming-source-changed');
-      this.setAccounts(accounts, configDigest, configEpoch);
+      this.setAccounts(undefined);
       this.snapshot = after;
       this.receipt = {
         ...this.receipt,
@@ -240,9 +229,13 @@ export class NativeHostObservation {
         revision: 0,
         ready: true,
         error: undefined,
-        changed: ['native-session', 'profiles'],
+        changed: ['native-session'],
       };
       this.publish(this.current());
+      // Sessions never wait for accounts (ADR-057 Amendment 11): the first sample runs now,
+      // fenced on its own; profile reads answer unavailable until its `profiles` publication.
+      this.firstSamplePending = true;
+      this.refreshAccounts();
     } catch (error) {
       if (generation !== this.generation || this.stopped) return;
       this.fail(error instanceof NativeSourceUnavailable ? error.reason : 'arming-failed');
@@ -370,7 +363,7 @@ export class NativeHostObservation {
 
   /** Logs a failed profile sample once per outage; sessions stay observable. */
   private sampleFailed(error: unknown): undefined {
-    if (this.accountsAvailable || !this.receipt.ready)
+    if (this.accountsAvailable || !this.receipt.ready || this.firstSamplePending)
       console.warn(
         '[native-observation]',
         JSON.stringify({
@@ -379,6 +372,7 @@ export class NativeHostObservation {
           nodeId: this.client.executionNodeId,
         }),
       );
+    this.firstSamplePending = false;
     return undefined;
   }
   private fail(reason: string): void {
@@ -468,7 +462,7 @@ export class NativeHostObservation {
   }
   /**
    * A failed source's events re-arm only when the source differs from the state arming failed
-   * on. Arming closes the recursive watchers and samples the accounts, so re-arming on every
+   * on. Arming closes the recursive watchers and starts an account sample, so re-arming on every
    * event of a source that stays broken (a dead host's files) spins the event loop.
    */
   private recoverWhenChanged(): void {
@@ -626,7 +620,8 @@ export class NativeHostObservation {
       .finally(() => {
         this.refreshing = false;
         if (this.refreshPromise === current) this.refreshPromise = undefined;
-        if (generation !== this.generation || this.stopped) return;
+        // A re-armed source queues its first sample behind an older one; arming publishes first.
+        if (this.stopped || this.arming) return;
         if (this.queued) {
           this.queued = false;
           if (!this.executableConfigInvalid) this.refreshAccounts();

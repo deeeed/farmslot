@@ -1039,11 +1039,15 @@ async function actualProducerFixture(t: import('node:test').TestContext) {
   };
   let probes = 0;
   let delivering = true;
+  let sampled!: () => void;
+  const firstSample = new Promise<void>((resolve) => (sampled = resolve));
   const producer = new NativeHostObservation(
     new NativeSessionClient(root, f.healthy),
     f.owner.id,
     (receipt) => {
       if (delivering) f.source.acceptRemote(f.socket, receipt, () => true);
+      // The first account sample publishes `profiles` after arming.
+      if (receipt.revision > 0 && receipt.changed?.includes('profiles')) sampled();
     },
     f.home,
     async () => {
@@ -1059,6 +1063,7 @@ async function actualProducerFixture(t: import('node:test').TestContext) {
     t.mock.timers.reset();
   });
   await producer.start();
+  await firstSample;
   const history: NativeInterest[] = [
     {
       key: { family: 'native-session', nodeId: f.healthy, ownerId: f.owner.id },
