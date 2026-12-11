@@ -10,8 +10,9 @@ import { claudeNativeAdapter } from './claude.js';
 import { codexNativeAdapter } from './codex.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
 
-// Each fixture asks for one tool approval and one question, and logs every reply it receives.
-const claudeFixture = (log: string) => `#!${process.execPath}
+// Each fixture asks for tool approvals and then one question, and logs every reply it receives.
+// The question's answer is written last, so once it is logged every earlier reply is logged too.
+const claudeFixture = (log: string) => `#!/usr/bin/env node
 const fs = require('node:fs');
 const flag = process.argv.includes('--resume') ? '--resume' : '--session-id';
 const session_id = process.argv[process.argv.indexOf(flag) + 1];
@@ -28,7 +29,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
 });
 `;
 
-const codexFixture = (log: string) => `#!${process.execPath}
+const codexFixture = (log: string) => `#!/usr/bin/env node
 const fs = require('node:fs');
 const send = m => process.stdout.write(JSON.stringify(m) + '\\n');
 require('node:readline').createInterface({input:process.stdin}).on('line', line => {
@@ -40,6 +41,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   send({id:m.id,result:{turn:{id:'turn-1'}}});
   send({method:'turn/started',params:{threadId:'thread-1',turn:{id:'turn-1'}}});
   send({id:'tool-1',method:'item/commandExecution/requestApproval',params:{threadId:'thread-1',command:'cd /tmp && ls'}});
+  send({id:'tool-2',method:'item/fileChange/requestApproval',params:{threadId:'thread-1',reason:'edit outside cwd'}});
+  send({id:'tool-3',method:'item/permissions/requestApproval',params:{threadId:'thread-1',permissions:{network:true}}});
   send({id:'q-1',method:'item/tool/requestUserInput',params:{threadId:'thread-1',questions:[{id:'q',question:'Which?'}]}});
  }
 });
@@ -49,32 +52,52 @@ const runners: Array<{
   name: string;
   adapter: NativeAdapter;
   fixture: (log: string) => string;
-  // Reply the runner receives when its tool request is granted.
-  granted: Record<string, unknown>;
+  answers: Record<string, string[]>;
+  // Replies the runner receives when its tool requests are granted, in request order.
+  granted: Array<Record<string, unknown>>;
 }> = [
   {
     name: 'Claude',
     adapter: claudeNativeAdapter,
     fixture: claudeFixture,
-    granted: {
-      subtype: 'success',
-      request_id: 'tool-1',
-      response: { behavior: 'allow', updatedInput: { command: 'cd /tmp && ls' } },
-    },
+    answers: { 'Which?': ['A'] },
+    granted: [
+      {
+        subtype: 'success',
+        request_id: 'tool-1',
+        response: { behavior: 'allow', updatedInput: { command: 'cd /tmp && ls' } },
+      },
+    ],
   },
   {
     name: 'Codex',
     adapter: codexNativeAdapter,
     fixture: codexFixture,
-    granted: { id: 'tool-1', result: { decision: 'accept' } },
+    answers: { q: ['A'] },
+    granted: [
+      { id: 'tool-1', result: { decision: 'accept' } },
+      { id: 'tool-2', result: { decision: 'accept' } },
+      { id: 'tool-3', result: { permissions: { network: true }, scope: 'turn' } },
+    ],
   },
 ];
 
+const replyId = (reply: Record<string, unknown>) => reply.request_id ?? reply.id;
+
+/** Runs one turn, answers the question, and returns every event and the tool replies received. */
 async function run(
   runner: (typeof runners)[number],
   approvalMode: NativeApprovalMode,
   t: test.TestContext,
+  liveMode?: NativeApprovalMode,
 ) {
+  const deadline = Date.now() + 5_000;
+  const waitFor = async (ready: () => boolean | Promise<boolean>, what: string) => {
+    while (!(await ready())) {
+      assert(Date.now() < deadline, `${runner.name} ${what} timed out`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
   const cwd = await mkdtemp(join(tmpdir(), 'farmslot-bypass-approve-'));
   const executable = join(cwd, 'runner');
   const log = join(cwd, 'replies.jsonl');
@@ -88,50 +111,64 @@ async function run(
     await session.close();
     await rm(cwd, { recursive: true, force: true });
   });
+  if (liveMode) await session.setApprovalMode!(liveMode);
   await session.send('Do the work', 'cmd-1');
-  const deadline = Date.now() + 5_000;
-  while (!events.some((event) => event.type === 'question.requested')) {
-    assert(Date.now() < deadline, `${runner.name} question request timed out`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+  await waitFor(() => events.some((event) => event.type === 'question.requested'), 'question');
+  await session.respond('q-1', { answers: runner.answers });
   const replies = async () =>
     (await readFile(log, 'utf8'))
       .split('\n')
       .filter(Boolean)
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-  return { events, replies };
+  await waitFor(async () => (await replies()).some((reply) => replyId(reply) === 'q-1'), 'answer');
+  const toolReplies = (await replies()).filter((reply) => replyId(reply) !== 'q-1');
+  const toolEvents = (type: NativeEventInput['type']) =>
+    events.filter((event) => event.type === type && event.nativeId !== 'q-1');
+  return { events, toolReplies, toolEvents };
 }
 
-for (const runner of runners) {
-  test(`${runner.name} bypass auto-approves runner tool requests and journals the grant`, async (t) => {
-    const { events, replies } = await run(runner, 'bypass', t);
-    const deadline = Date.now() + 5_000;
-    while ((await replies()).length === 0) {
-      assert(Date.now() < deadline, `${runner.name} grant was never written`);
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    assert.deepEqual(await replies(), [runner.granted]);
-    assert.equal(events.filter((event) => event.type === 'approval.requested').length, 0);
-    const resolved = events.find((event) => event.type === 'approval.resolved');
-    assert.equal(resolved?.nativeId, 'tool-1');
-    assert.equal(resolved?.request?.detail, 'cd /tmp && ls');
-    assert.equal(resolved?.data?.decision, 'approve');
-    assert.equal(resolved?.data?.automatic, true);
-    assert.equal(resolved?.data?.approvalMode, 'bypass');
-    // Questions still wait for a human in bypass.
-    assert.equal(events.find((event) => event.type === 'question.requested')?.nativeId, 'q-1');
-  });
+const grantCases: Array<[string, NativeApprovalMode, NativeApprovalMode?]> = [
+  ['bypass', 'bypass'],
+  ['a live switch to bypass', 'ask', 'bypass'],
+];
+const askCases: Array<[string, NativeApprovalMode, NativeApprovalMode?]> = [
+  ['ask mode', 'ask'],
+  ['a live switch to ask', 'bypass', 'ask'],
+];
 
-  test(`${runner.name} ask mode still publishes approval requests`, async (t) => {
-    const { events, replies } = await run(runner, 'ask', t);
-    const requested = events.find((event) => event.type === 'approval.requested');
-    assert.equal(requested?.nativeId, 'tool-1');
-    assert.equal(requested?.request?.detail, 'cd /tmp && ls');
-    assert.equal(events.filter((event) => event.type === 'approval.resolved').length, 0);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.deepEqual(
-      (await replies()).filter((reply) => reply.request_id === 'tool-1' || reply.id === 'tool-1'),
-      [],
-    );
-  });
+for (const runner of runners) {
+  for (const [label, startMode, liveMode] of grantCases) {
+    test(`${runner.name} ${label} auto-approves runner tool requests and journals each grant`, async (t) => {
+      const { events, toolReplies, toolEvents } = await run(runner, startMode, t, liveMode);
+      assert.deepEqual(toolReplies, runner.granted);
+      assert.deepEqual(toolEvents('approval.requested'), []);
+      const resolved = toolEvents('approval.resolved');
+      assert.deepEqual(
+        resolved.map((event) => event.nativeId),
+        runner.granted.map(replyId),
+      );
+      assert.equal(resolved[0]?.request?.detail, 'cd /tmp && ls');
+      for (const event of resolved) {
+        assert.equal(event.data?.decision, 'approve');
+        assert.equal(event.data?.automatic, true);
+        assert.equal(event.data?.approvalMode, 'bypass');
+      }
+      // Questions still wait for a human in bypass.
+      assert.equal(events.find((event) => event.type === 'question.requested')?.nativeId, 'q-1');
+    });
+  }
+
+  for (const [label, startMode, liveMode] of askCases) {
+    test(`${runner.name} ${label} still publishes approval requests`, async (t) => {
+      const { toolReplies, toolEvents } = await run(runner, startMode, t, liveMode);
+      assert.deepEqual(toolReplies, []);
+      assert.deepEqual(toolEvents('approval.resolved'), []);
+      const requested = toolEvents('approval.requested');
+      assert.deepEqual(
+        requested.map((event) => event.nativeId),
+        runner.granted.map(replyId),
+      );
+      assert.equal(requested[0]?.request?.detail, 'cd /tmp && ls');
+    });
+  }
 }

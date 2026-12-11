@@ -16,6 +16,7 @@ import {
 } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
 import { buildClaudeUserContent } from './attachment-delivery.js';
+import { bypassApprovalEvent, claudeApprovalReply } from './bypass-approval.js';
 import {
   claudeHeadlessDisallowedTools,
   claudeHeadlessEnvironment,
@@ -386,28 +387,10 @@ export const claudeNativeAdapter: NativeAdapter = {
               // Bypass still receives some tool checks from the runner (for example commands
               // that leave the session cwd). Grant them here, but journal each grant first.
               pendingRequests.delete(requestId);
-              publish({
-                type: 'approval.resolved',
-                nativeId: requestId,
-                request: approvalRequest,
-                data: {
-                  decision: 'approve',
-                  automatic: true,
-                  approvalMode: 'bypass',
-                  toolName,
-                  input,
-                  toolUseId,
-                },
-              });
-              process.write({
-                type: 'control_response',
-                response: {
-                  subtype: 'success',
-                  request_id: requestId,
-                  response: { behavior: 'allow', updatedInput: request.input },
-                },
-              });
-              return;
+              publish(
+                bypassApprovalEvent(requestId, approvalRequest, { toolName, input, toolUseId }),
+              );
+              return void process.write(claudeApprovalReply(requestId, true, request.input));
             }
             publish({
               type: 'approval.requested',
@@ -733,17 +716,8 @@ export const claudeNativeAdapter: NativeAdapter = {
           });
         } else {
           if (!response.decision) throw new Error('Approval response requires a decision');
-          process.write({
-            type: 'control_response',
-            response: {
-              subtype: 'success',
-              request_id: requestId,
-              response:
-                response.decision === 'approve'
-                  ? { behavior: 'allow', updatedInput: request.input }
-                  : { behavior: 'deny', message: 'User declined tool execution.' },
-            },
-          });
+          const approve = response.decision === 'approve';
+          process.write(claudeApprovalReply(requestId, approve, request.input));
         }
         pendingRequests.delete(requestId);
         publish({

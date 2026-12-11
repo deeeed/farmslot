@@ -19,6 +19,7 @@ import {
 } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
 import { buildCodexTurnInput } from './attachment-delivery.js';
+import { bypassApprovalEvent, codexApprovalResult } from './bypass-approval.js';
 import { buildCodexAppServerArgs } from './codex-args.js';
 import { handleCodexChildThreadNotification } from './codex-subagents.js';
 import { CodexSessionUsageTracker } from './codex-usage.js';
@@ -213,52 +214,25 @@ export const codexNativeAdapter: NativeAdapter = {
               'item/tool/requestUserInput',
             ].includes(method)
           ) {
-            if (approvalMode === 'bypass' && method !== 'item/tool/requestUserInput') {
-              // Bypass grants runner approvals without a human; journal each grant first.
-              publish({
-                type: 'approval.resolved',
-                nativeId: requestId,
-                request: {
-                  id: requestId,
-                  title: 'Allow runner action?',
-                  detail: optionalString(params.reason) ?? optionalString(params.command),
-                  tool: pendingTools.get(optionalString(params.itemId) ?? ''),
-                },
-                data: {
-                  ...params,
-                  method,
-                  decision: 'approve',
-                  automatic: true,
-                  approvalMode: 'bypass',
-                },
-              });
-              process.write({
-                id: message.id,
-                result:
-                  method === 'item/permissions/requestApproval'
-                    ? { permissions: params.permissions, scope: 'turn' }
-                    : { decision: 'accept' },
-              });
-              return;
+            const question = method === 'item/tool/requestUserInput';
+            const request = {
+              id: requestId,
+              title: question ? 'Answer runner questions' : 'Allow runner action?',
+              detail: optionalString(params.reason) ?? optionalString(params.command),
+              tool: pendingTools.get(optionalString(params.itemId) ?? ''),
+              questions: questions(params.questions),
+            };
+            if (approvalMode === 'bypass' && !question) {
+              publish(bypassApprovalEvent(requestId, request, { ...params, method }));
+              const result = codexApprovalResult(method, true, params);
+              return void process.write({ id: message.id, result });
             }
             requests.set(requestId, { id: message.id, method, params });
             publish({
-              type:
-                message.method === 'item/tool/requestUserInput'
-                  ? 'question.requested'
-                  : 'approval.requested',
+              type: question ? 'question.requested' : 'approval.requested',
               nativeId: requestId,
-              request: {
-                id: requestId,
-                title:
-                  message.method === 'item/tool/requestUserInput'
-                    ? 'Answer runner questions'
-                    : 'Allow runner action?',
-                detail: optionalString(params.reason) ?? optionalString(params.command),
-                tool: pendingTools.get(optionalString(params.itemId) ?? ''),
-                questions: questions(params.questions),
-              },
-              data: { ...params, method: message.method },
+              request,
+              data: { ...params, method },
             });
           } else {
             // Unsupported server requests fail closed instead of silently granting access.
@@ -570,13 +544,8 @@ export const codexNativeAdapter: NativeAdapter = {
           };
         } else {
           if (!response.decision) throw new Error('Approval response requires a decision');
-          result =
-            request.method === 'item/permissions/requestApproval'
-              ? {
-                  permissions: response.decision === 'approve' ? request.params.permissions : {},
-                  scope: 'turn',
-                }
-              : { decision: response.decision === 'approve' ? 'accept' : 'decline' };
+          const approve = response.decision === 'approve';
+          result = codexApprovalResult(request.method, approve, request.params);
         }
         process.write({ id: request.id, result });
         requests.delete(requestId);
