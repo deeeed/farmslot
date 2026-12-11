@@ -82,7 +82,7 @@ test('chunk failure overlays the error out of flow so the account slot keeps its
   assert.match(text, /\.fa-account-error \{\s*position: fixed;/);
   assert.match(String(litBinding(rendered, 'style=')), /^left: max\(8px, min\(56px, /);
   shellHost._sidebarExpanded = true;
-  // A saved sidebar wider than the window still leaves the overlay on screen (browser-proven).
+  // An expanded sidebar caps the offset at the window width minus the overlay, so it stays on screen.
   assert.match(
     String(litBinding(renderAccountControl(shellHost), 'style=')),
     /^left: max\(8px, min\(248px, calc\(100vw - 148px\)\)\); max-width: calc\(100vw - /,

@@ -107,6 +107,8 @@ function renderAccountMenuStyles(host: AppShellHost) {
       background: var(--color-bg-surface, #181820);
       color: var(--color-text-primary, #e8e8ee);
       box-shadow: 0 8px 24px #0005;
+      /* Device names are hostnames: break a long unbroken one rather than run off screen. */
+      overflow-wrap: anywhere;
     }
     .fa-account-options p {
       font-size: 12px;
@@ -129,6 +131,7 @@ function renderAccountMenuStyles(host: AppShellHost) {
       color: var(--color-text-primary, #e8e8ee);
       border: 1px solid var(--color-border, #494955);
       border-radius: 10px;
+      overflow-wrap: anywhere;
     }
     .fa-account-confirm::backdrop {
       background: #0009;
