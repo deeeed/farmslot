@@ -152,6 +152,16 @@ models resolve to `xai/…` through its shared model adapter. Custom providers t
 environment name must add an exact capability entry and a regression test. Prefer the runner's own
 config for custom provider authentication.
 
+## Project domain selection
+
+A dispatched trial also keeps the names its project's effective domain sets in
+`command_env.domains.<domain>.set`, such as the variables that pick the recipe
+library for the requested arm (`blindProjectEnvironment`). Only names cross:
+values still come from that overlay. Credential-shaped names (`*_KEY`,
+`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS`), names that are
+not upper-case, base `command_env.set` names and other domains' names stay
+dropped. Retained reloads do not apply the project overlay, so they add none.
+
 ## Node pool
 
 Core setup resolves its slot with `farmslot internal resolve-slot`, which reads the

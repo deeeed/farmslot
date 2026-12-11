@@ -1,0 +1,1 @@
+- A blind eval trial worker now keeps the variables its project's domain overlay (`command_env.domains.<domain>.set`) declares, such as the recipe library selection for the requested arm. Before, the capsule kept `RECIPE_LIBRARY_PATH` but dropped the selection, so the trial loaded every library. Credential-shaped names and undeclared names are still dropped.

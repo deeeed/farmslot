@@ -3,10 +3,13 @@ import path from 'node:path';
 
 import { type EvalProofSource, primaryRoleForFlow, type Run } from '@farmslot/protocol';
 import type { FarmPaths, legacyRemoteFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
+import type { RawProjectJson, SlotVars } from '../core/config.js';
 import { withFarmGitConfig } from '../core/farm-git.js';
+import { blindProjectEnvironment } from '../core/project-env.js';
 
 import { usesEvalTrialCapsule } from './trial-policy.js';
 
@@ -84,6 +87,8 @@ export function buildBlindGitCommand(
 
 export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'> & {
   browserCdpPort?: number;
+  /** Names the project's domain overlay sets (blindProjectEnvironment), e.g. its library selection. */
+  projectEnvironment?: readonly string[];
 };
 
 /** Exact names only. Reasons and provider exceptions: ./blind-environment.md. */
@@ -271,7 +276,7 @@ export function withBlindTrialBoundary(
 ): string {
   const boundary = `${trial.capsule}/boundary`;
   const deny = shSingleQuote(`${boundary}/bin/deny`);
-  const names = blindEnvironmentNames(modelEnvironment);
+  const names = blindEnvironmentNames([...modelEnvironment, ...(trial.projectEnvironment ?? [])]);
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
@@ -315,4 +320,17 @@ export function blindTrialWorkerBoundary(
   return usesEvalTrialCapsule(trial) && trial && capsule
     ? { capsule, baseSha: trial.baseSha, browserCdpPort: trial.isolation?.browserCdpPort }
     : undefined;
+}
+
+/** A dispatched trial worker's capsule; it keeps the names the run's project domain overlay sets. */
+export function blindTrialDispatchBoundary(
+  run: Run | null | undefined,
+  projectJson: RawProjectJson,
+  vars: Pick<SlotVars, 'domain'>,
+): BlindTrialWorkerBoundary | undefined {
+  const boundary = blindTrialWorkerBoundary(run);
+  const domain = resolveEffectiveDomain(run?.domain, vars.domain);
+  return (
+    boundary && { ...boundary, projectEnvironment: blindProjectEnvironment(projectJson, domain) }
+  );
 }

@@ -190,7 +190,7 @@ export {
   resolvePrRef,
   validateTicketRef,
 } from './ticket-ref.js';
-import { blindLaunchScript, blindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { blindLaunchScript, blindTrialDispatchBoundary } from '../../evals/blind-git.js';
 import { usesEvalTrialCapsule } from '../../evals/trial-policy.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js';
@@ -1823,7 +1823,7 @@ export async function dispatchExecute(
     );
   }
 
-  const blindTrialBoundary = blindTrialWorkerBoundary(currentRun);
+  const blindTrialBoundary = blindTrialDispatchBoundary(currentRun, projectJson, vars);
   let agentLaunch = buildLaunchCommand(vars, runner, model, taskPrompt, {
     taskFile: `${workerTaskDir}/TASK.md`,
     taskDir: workerTaskDir,

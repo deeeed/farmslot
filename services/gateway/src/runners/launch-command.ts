@@ -798,7 +798,10 @@ function blindMachineVars(
   boundary: BlindTrialWorkerBoundary | undefined,
 ): Awaited<ReturnType<typeof loadSlotVars>> {
   if (!boundary) return vars;
-  const names = new Set(blindLaunchEnvironment(vars, runner, model));
+  const names = new Set([
+    ...blindLaunchEnvironment(vars, runner, model),
+    ...(boundary.projectEnvironment ?? []),
+  ]);
   return {
     ...vars,
     machineEnv: Object.fromEntries(
