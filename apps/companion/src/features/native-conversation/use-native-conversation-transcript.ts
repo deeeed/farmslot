@@ -30,7 +30,11 @@ import {
 import { useViewChoice } from '../../components/view-state';
 import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
 import type { ConversationArtifactItem } from '../../lib/native-artifacts';
-import { nativeAwayFromEnd, type NativeTranscriptItem } from '../../lib/native-conversation';
+import {
+  nativeAwayFromEnd,
+  nativeFollowAction,
+  type NativeTranscriptItem,
+} from '../../lib/native-conversation';
 import type { NativeDisplayMode } from '../../lib/native-display-mode';
 
 import {
@@ -83,6 +87,9 @@ export interface NativeConversationTranscriptModel {
   onLayout: (event: LayoutChangeEvent) => void;
   onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   onScrollBeginDrag: () => void;
+  onScrollEndDrag: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  onMomentumScrollBegin: () => void;
+  onMomentumScrollEnd: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   onContentSizeChange: (_width: number, height: number) => void;
 }
 
@@ -104,8 +111,12 @@ function useTranscriptFollowScroll(params: {
   const followRef = useRef(follow);
   followRef.current = follow;
   const viewport = useRef({ offset: 0, height: 0, content: 0 });
+  const layoutHeight = useRef(0);
   const disclosedRef = useRef(false);
   const autoScrolling = useRef(false);
+  // A finger on the list, or the fling after it: the reader owns the position until it settles.
+  const dragging = useRef(false);
+  const flinging = useRef(false);
   const entryCount = useRef(entriesLength);
 
   const distanceFromEnd = useCallback(
@@ -122,6 +133,8 @@ function useTranscriptFollowScroll(params: {
     void listRef.current?.scrollToEnd({ animated: false });
   }, []);
   const handleJumpToLatest = useCallback(() => {
+    dragging.current = false;
+    flinging.current = false;
     setFollow(NATIVE_FOLLOW_LATEST);
     // Instant, like Command Center: an animated scroll reports positions short of the end.
     scrollToLatest(viewport.current.content);
@@ -148,11 +161,32 @@ function useTranscriptFollowScroll(params: {
   );
   useEffect(() => reportFollow(follow), [follow, reportFollow]);
 
-  const onLayout = useCallback((event: LayoutChangeEvent) => {
-    viewport.current.height = event.nativeEvent.layout.height;
-  }, []);
+  // The bars around the list (live activity, read status, subagents) change its height: a reader
+  // at the end stays there instead of the newest lines sliding under the composer.
+  const onLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const height = event.nativeEvent.layout.height;
+      const resized = layoutHeight.current !== 0 && layoutHeight.current !== height;
+      layoutHeight.current = height;
+      viewport.current.height = height;
+      if (
+        resized &&
+        nativeFollowAction({
+          following: followRef.current.following,
+          userScrolling: dragging.current || flinging.current,
+          disclosed: false,
+        }) === 'pin'
+      ) {
+        scrollToLatest(viewport.current.content);
+      }
+    },
+    [scrollToLatest],
+  );
   const onScrollBeginDrag = useCallback(() => {
     autoScrolling.current = false;
+    dragging.current = true;
+    // Touching the list ends an earlier fling, even one whose end was never reported.
+    flinging.current = false;
   }, []);
   const onScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -175,16 +209,41 @@ function useTranscriptFollowScroll(params: {
     },
     [distanceFromEnd, reportFollow],
   );
+  // Where the reader let go decides the follow; a fling then keeps the position until it stops.
+  const onScrollEndDrag = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      dragging.current = false;
+      onScroll(event);
+    },
+    [onScroll],
+  );
+  const onMomentumScrollBegin = useCallback(() => {
+    flinging.current = true;
+  }, []);
+  // The momentum's final offset, through the same follow rules as a scroll event: Android can drop
+  // the last scroll event of a fling (scrollEventThrottle).
+  const onMomentumScrollEnd = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      flinging.current = false;
+      onScroll(event);
+    },
+    [onScroll],
+  );
   const onContentSizeChange = useCallback(
     (_width: number, height: number) => {
       viewport.current.content = height;
       reportFollow(followRef.current);
       if (!nativeAwayFromEnd(distanceFromEnd(height))) autoScrolling.current = false;
-      if (disclosedRef.current) {
+      const action = nativeFollowAction({
+        following: followRef.current.following,
+        userScrolling: dragging.current || flinging.current,
+        disclosed: disclosedRef.current,
+      });
+      if (action === 'recheck') {
         disclosedRef.current = false;
         const distance = distanceFromEnd(height);
         setFollow((current) => nativeFollowScrolled(current, distance));
-      } else if (followRef.current.following) {
+      } else if (action === 'pin') {
         scrollToLatest(height);
       }
     },
@@ -200,6 +259,9 @@ function useTranscriptFollowScroll(params: {
     onLayout,
     onScroll,
     onScrollBeginDrag,
+    onScrollEndDrag,
+    onMomentumScrollBegin,
+    onMomentumScrollEnd,
     onContentSizeChange,
   };
 }
@@ -399,6 +461,9 @@ export function useNativeConversationTranscript(
       onLayout: scroll.onLayout,
       onScroll: scroll.onScroll,
       onScrollBeginDrag: scroll.onScrollBeginDrag,
+      onScrollEndDrag: scroll.onScrollEndDrag,
+      onMomentumScrollBegin: scroll.onMomentumScrollBegin,
+      onMomentumScrollEnd: scroll.onMomentumScrollEnd,
       onContentSizeChange: scroll.onContentSizeChange,
     }),
     [
@@ -414,6 +479,9 @@ export function useNativeConversationTranscript(
       scroll.onLayout,
       scroll.onScroll,
       scroll.onScrollBeginDrag,
+      scroll.onScrollEndDrag,
+      scroll.onMomentumScrollBegin,
+      scroll.onMomentumScrollEnd,
       scroll.onContentSizeChange,
     ],
   );

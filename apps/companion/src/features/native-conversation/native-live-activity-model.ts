@@ -46,9 +46,10 @@ function truncateInlineStatus(raw: string): string {
 
 /**
  * Resolve the compact 1-line live activity pill model shown above the composer while streaming.
+ * A dropped connection keeps the pill's line, saying so, so the conversation above never moves.
  */
 export function resolveLiveActivityPillModel(input: LiveActivityInput): LiveActivityPillModel {
-  if (!input.streaming || !input.connected) {
+  if (!input.streaming) {
     return {
       visible: false,
       statusLabel: '',
@@ -66,6 +67,15 @@ export function resolveLiveActivityPillModel(input: LiveActivityInput): LiveActi
         : input.nowMs;
 
   const elapsedLabel = formatLiveActivityElapsed(input.nowMs - startedAtMs);
+  if (!input.connected) {
+    return {
+      visible: true,
+      statusLabel: 'Reconnecting…',
+      detailLabel: null,
+      elapsedLabel,
+      accessibilityLabel: `Agent active, reconnecting, elapsed ${elapsedLabel}`,
+    };
+  }
   const rawTool = input.work?.tool?.trim() || '';
   const rawStep = input.activeStepLabel?.trim() || '';
 

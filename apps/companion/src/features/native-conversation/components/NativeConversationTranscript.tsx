@@ -354,10 +354,9 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
         onLayout={transcript.onLayout}
         onScroll={transcript.onScroll}
         onScrollBeginDrag={transcript.onScrollBeginDrag}
-        // The momentum's final offset, through the same follow rules as a scroll event: Android
-        // can drop the last scroll event of a fling (scrollEventThrottle), and the reader would
-        // otherwise stay marked away after flinging back to the end.
-        onMomentumScrollEnd={transcript.onScroll}
+        onScrollEndDrag={transcript.onScrollEndDrag}
+        onMomentumScrollBegin={transcript.onMomentumScrollBegin}
+        onMomentumScrollEnd={transcript.onMomentumScrollEnd}
         scrollEventThrottle={100}
         onContentSizeChange={transcript.onContentSizeChange}
       />

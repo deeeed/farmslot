@@ -155,6 +155,59 @@ export function nativeAwayFromEnd(distanceFromEnd: number): boolean {
   return !nativeFollowScrolled(NATIVE_FOLLOW_LATEST, distanceFromEnd).following;
 }
 
+/**
+ * What a change in the list's content or height does to the reader's place: keep the end in view
+ * (`pin`), re-read whether the reader is still at the end after opening a cell (`recheck`), or
+ * leave it (`hold`). A finger on the list or its fling owns the position, so it always holds:
+ * otherwise the next streamed token pulls a reader who just began scrolling up back to the end.
+ */
+export function nativeFollowAction(input: {
+  following: boolean;
+  userScrolling: boolean;
+  disclosed: boolean;
+}): 'pin' | 'recheck' | 'hold' {
+  if (input.disclosed) return 'recheck';
+  return input.following && !input.userScrolling ? 'pin' : 'hold';
+}
+
+function sameEvent(a: NativeSessionEvent, b: NativeSessionEvent): boolean {
+  return (
+    a.type === b.type &&
+    a.at === b.at &&
+    a.text === b.text &&
+    JSON.stringify(a) === JSON.stringify(b)
+  );
+}
+
+/**
+ * The events with one copy per sequence (the later wins), and each event a reconnect replayed
+ * unchanged kept as the object already shown. The timeline reuses rows by event identity, so a
+ * replay re-renders and re-measures nothing, and no two rows can share a key.
+ */
+export function nativeStableEvents(
+  events: NativeSessionEvent[],
+  previous: readonly NativeSessionEvent[] | undefined,
+): NativeSessionEvent[] {
+  const shown = new Map(previous?.map((event) => [event.sequence, event]));
+  const at = new Map<number, number>();
+  const result: NativeSessionEvent[] = [];
+  let changed = false;
+  for (const event of events) {
+    const old = shown.get(event.sequence);
+    const stable = old && old !== event && sameEvent(old, event) ? old : event;
+    if (stable !== event) changed = true;
+    const index = at.get(event.sequence);
+    if (index !== undefined) {
+      result[index] = stable;
+      changed = true;
+      continue;
+    }
+    at.set(event.sequence, result.length);
+    result.push(stable);
+  }
+  return changed ? result : events;
+}
+
 export interface SavedConversationControls<TPending = unknown> {
   draft?: string;
   pending?: TPending;
