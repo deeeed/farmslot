@@ -43,7 +43,6 @@ import {
 import { onNodeConnected } from '../fleet/machine-registry.js';
 import { prepareIsPinned } from '../projects/pinned-prepare-policy.js';
 import { STEP_TO_STATUS } from '../run-lifecycle/step-status.js';
-import { withRunTransition } from '../run-lifecycle/transition-coordinator.js';
 import {
   runnerNeedsPostLaunchPrompt,
   runnerResolvesPreTaskLaunchBlockers,
@@ -55,6 +54,7 @@ import { withSourcePlanning } from '../sources/runtime.js';
 
 import { pendingDecisionForRun } from './decision-projection.js';
 import { pendingReviewContinuation } from './gate-policy.js';
+import { resetOrphanedSlot } from './orphan-slot-reset.js';
 import { pinnedDispatchRefusal } from './pinned-prepare.js';
 import {
   publicationFinalizationAction,
@@ -230,6 +230,14 @@ export interface RunRecoveryCollaborators {
   resetSlotIf: (
     slotId: string,
     predicate: (slot: Readonly<Record<string, unknown>>) => boolean,
+  ) => Promise<boolean>;
+  /**
+   * Restore Git a blind trial left isolated on `slotId` while `stillOwned` holds, before the
+   * orphan reset publishes it ready. False keeps the slot as it is.
+   */
+  restoreLeftoverBlindTrialGit?: (
+    slotId: string,
+    stillOwned: (slot: Readonly<Record<string, unknown>>) => boolean,
   ) => Promise<boolean>;
   /** Conditional field write, for stamping a releasing fence that carries no age. */
   updateSlotStatusIf: (
@@ -1577,6 +1585,7 @@ type OrphanRecoveryCollaborators = Pick<
   | 'updateRun'
   | 'resetSlot'
   | 'resetSlotIf'
+  | 'restoreLeftoverBlindTrialGit'
   | 'updateSlotStatusIf'
   | 'broadcast'
   | 'retryOccupiedRunSlot'
@@ -1935,33 +1944,7 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
       console.log(`[run-engine] reconcile: ${slot.slot} awaits closed-run resource cleanup`);
       continue;
     }
-    const resetIfStillOrphaned = () =>
-      deps.resetSlotIf(slot.slot, (row) => {
-        // Fleet refresh may have awaited a slow or reconnecting node while a
-        // replay reclaimed this slot. Recheck at the serialized write, after
-        // that run's lifecycle transition has finished.
-        if (
-          row.current_run_id !== ownerId ||
-          row.lifecycle !== slot.lifecycle ||
-          (row.phase ?? null) !== (slot.phase ?? null) ||
-          row.phase === SLOT_PHASE_RELEASING ||
-          deps.isTerminalTeardownInFlight(slot.slot) ||
-          activeRunSlotIds(deps.listRuns({ active: true }).runs).has(slot.slot)
-        )
-          return false;
-        const currentOwner = typeof ownerId === 'string' ? deps.getRun(ownerId) : undefined;
-        return !(
-          currentOwner &&
-          (isCompletionPrerequisiteFailure(currentOwner) ||
-            isHeldForResultDecision(currentOwner) ||
-            (currentOwner.output?.closedAt &&
-              (currentOwner.output.cleanupPending || currentOwner.output.closeError)))
-        );
-      });
-    const reset =
-      typeof ownerId === 'string'
-        ? await withRunTransition(ownerId, resetIfStillOrphaned)
-        : await resetIfStillOrphaned();
+    const reset = await resetOrphanedSlot(deps, slot, ownerId);
     console.log(
       reset
         ? `[run-engine] reconcile: orphaned ${slot.slot} (${slot.lifecycle}/${slot.phase}) → ready`

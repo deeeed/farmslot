@@ -83,6 +83,34 @@ let slotRow: Record<string, unknown> | null = null;
 mock.module('../core/state.js', {
   namedExports: { ...state, readSlotRow: async () => slotRow },
 });
+const config = await import('../core/config.js');
+mock.module('../core/config.js', {
+  namedExports: {
+    ...config,
+    loadSlotVars: async (slotId: string) =>
+      ({ slotId }) as Awaited<ReturnType<typeof config.loadSlotVars>>,
+  },
+});
+const leftover = await import('../evals/blind-trial-leftover.js');
+/** The ended trial whose isolated Git the next heal restores, if any. */
+let leftoverTrial: string | null = null;
+const heals: string[] = [];
+mock.module('../evals/blind-trial-leftover.js', {
+  namedExports: {
+    ...leftover,
+    restoreLeftoverBlindTrialGit: async (
+      vars: { slotId: string },
+      assertOwnership: () => Promise<void>,
+    ) => {
+      heals.push(vars.slotId);
+      if (!leftoverTrial) return null;
+      await assertOwnership();
+      const restored = leftoverTrial;
+      leftoverTrial = null;
+      return restored;
+    },
+  },
+});
 let parkRunIds: (string | undefined)[];
 let parkHeads: (string | undefined)[];
 let exactFlags: (boolean | undefined)[] = [];
@@ -132,6 +160,8 @@ beforeEach(() => {
   parkHeads = [];
   exactFlags = [];
   slotRow = null;
+  leftoverTrial = null;
+  heals.length = 0;
   inspectGate = undefined;
   inspectOptions.length = 0;
 });
@@ -369,6 +399,42 @@ test('a node disconnect at the first inspection refuses before any mark; the ret
   });
   assert.deepEqual(parkRunIds, ['validation']);
   assert.deepEqual(parkHeads, ['a'.repeat(40)]);
+});
+
+// A done blind trial whose terminal restore never ran left the checkout on its isolated Git:
+// no origin, protocol.allow=never. The idle return's fetch fails until the Git is restored.
+test("an ended blind trial's leftover Git is restored when the idle return's fetch fails", async () => {
+  workspace.publication = 'baseline';
+  slotRow = { slot_epoch: 7, current_run_id: null };
+  leftoverTrial = 'trial-done';
+  inspectFailure = new Error('Cannot fetch the default branch (exit 128)');
+  assert.deepEqual(await reuseSafeIdleSlot('proof', () => {}, { epoch: 7, runId: null }), {
+    kind: 'ready',
+  });
+  assert.deepEqual(heals, ['proof']);
+  assert.equal(inspectOptions.length, 2, 'the fetch reruns after the restore');
+  assert.equal(recovered.length, 1);
+});
+
+test('a fetch failure with no leftover trial Git keeps its own reason', async () => {
+  slotRow = { slot_epoch: 7, current_run_id: null };
+  inspectFailure = new Error('Cannot fetch the default branch (exit 128)');
+  const result = await reuseSafeIdleSlot('proof', () => {}, { epoch: 7, runId: null });
+  assert.deepEqual(result, {
+    kind: 'unavailable',
+    reason: 'Cannot fetch the default branch (exit 128)',
+  });
+  assert.deepEqual(heals, ['proof']);
+  assert.deepEqual(recovered, []);
+});
+
+test('a leftover heal refuses when the slot moved to another epoch', async () => {
+  slotRow = { slot_epoch: 8, current_run_id: 'next' };
+  leftoverTrial = 'trial-done';
+  inspectFailure = new Error('Cannot fetch the default branch (exit 128)');
+  const result = await reuseSafeIdleSlot('proof', () => {}, { epoch: 7, runId: null });
+  assert.equal(result.kind, 'unavailable');
+  assert.deepEqual(heals, [], 'no restore under a successor');
 });
 
 test('unknown remote publication preserves local work before reset', async () => {

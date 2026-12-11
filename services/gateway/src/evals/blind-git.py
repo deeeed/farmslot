@@ -1166,7 +1166,7 @@ def preserve_submodule_candidates(repo, capsule, state, candidate):
         if staged:
             # The module's index, and blobs staged only there, return with its store.
             preserve_staged_blobs(worktree, capsule, destination, git_dir=source)
-            restore_module_index(worktree, source, destination)
+            restore_module_index(worktree, source, destination, module['commit'])
         if not exported:
             continue
         objects = capsule / 'module-candidate.objects'
@@ -1180,38 +1180,47 @@ def preserve_submodule_candidates(repo, capsule, state, candidate):
         objects.unlink()
 
 
-def restore_module_index(worktree, source, destination):
+def restore_module_index(worktree, source, destination, base):
     # The original module may sit past the trial's base, for example at a hidden
     # reference commit. Its HEAD stays, so only the worker's staged delta moves.
     head = git(worktree, 'rev-parse', 'HEAD', git_dir=source).stdout.decode().strip()
     if head == git(worktree, 'rev-parse', 'HEAD', git_dir=destination).stdout.decode().strip():
         shutil.copyfile(source / 'index', destination / 'index')
         return
-    fields = git(worktree, 'diff-index', '--cached', '--no-renames', '-z', 'HEAD',
-                 git_dir=source).stdout.decode(errors='surrogateescape').split('\0')
     entries = []
-    for meta, name in zip(fields[0::2], fields[1::2]):
-        _, mode, _, sha, status = meta[1:].split(' ')
+    names = []
+    staged = tree_changes(worktree, source, 'diff-index', '--cached', 'HEAD')
+    for name, (mode, sha, status) in staged.items():
         if status == 'U':
             raise RuntimeError('Cannot carry an unmerged index entry in %s onto its original module; '
                                'candidate store retained at %s' % (worktree, source))
         # Mode 000000 removes an entry the worker deleted from the index.
         entries.append('%s %s\t%s' % (mode, sha, name))
-    names = fields[1::2]
-    if names and head_entries(worktree, source, names) != head_entries(worktree, destination, names):
-        # A whole staged blob would also revert the original commit's own change to
-        # that path. Hold instead: nothing is written to the original index yet.
+        names.append(name)
+    # A whole staged blob would also revert the original commit's own change to that
+    # path. Hold only for that: the original side moved a staged path away from the
+    # trial base to something other than the worker's HEAD entry. A worker's own
+    # commits then a staged edit carry over. Nothing is written to the original index yet.
+    original = tree_changes(worktree, destination, 'diff-tree', base, 'HEAD') if names else {}
+    worker = tree_changes(worktree, source, 'diff-tree', base, 'HEAD') if original else {}
+    if any(name in original and worker.get(name, (None, None))[:2] != original[name][:2]
+           for name in names):
         raise RuntimeError('The original commit of %s also changes staged paths; '
                            'reconcile them by hand. Candidate store retained at %s' % (worktree, source))
     git(worktree, 'update-index', '-z', '--index-info', git_dir=destination,
         input=''.join(entry + '\0' for entry in entries).encode(errors='surrogateescape'))
 
 
-def head_entries(worktree, git_dir, names):
-    # One batched read of the HEAD tree entries for exactly these paths.
-    listing = git(worktree, 'ls-tree', '-r', '-z', '--full-tree', 'HEAD', '--',
-                  *(':(literal)' + name for name in names), git_dir=git_dir).stdout
-    return set(listing.split(b'\0')) - {b''}
+def tree_changes(worktree, git_dir, command, *revisions):
+    # Paths one diff command reports changed, with their new mode, object and status.
+    # The command line stays fixed however many paths changed.
+    fields = git(worktree, command, '-r', '--no-renames', '-z', *revisions,
+                 git_dir=git_dir).stdout.decode(errors='surrogateescape').split('\0')
+    changes = {}
+    for meta, name in zip(fields[0::2], fields[1::2]):
+        _, mode, _, sha, status = meta[1:].split(' ')
+        changes[name] = (mode, sha, status)
+    return changes
 
 
 def restore_submodule_entries(state):

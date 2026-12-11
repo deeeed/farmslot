@@ -128,6 +128,40 @@ test('a staged path the original head also changed holds the restore with the ca
   );
 });
 
+test('a worker commit in a submodule followed by a staged edit of the same file restores', () => {
+  const { repo, spec } = fixture('worker-commit', true);
+  const module = path.join(repo, 'sdk');
+  const base = git(module, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(module, 'value.txt'), 'module\nworker commit\n');
+  commit(module, 'worker commit');
+  writeFileSync(path.join(module, 'value.txt'), 'module\nworker commit\nstaged follow-up\n');
+  git(module, 'add', 'value.txt');
+  // Only the worker moved value.txt; the original module still sits at the trial base.
+  run('restore', spec);
+  assert.equal(spawnSync('git', ['-C', repo, 'config', 'farmslot.blindRun'], { env }).status, 1);
+  assert.equal(git(module, 'rev-parse', 'HEAD'), base, 'the original module head stays');
+  assert.equal(git(module, 'show', ':value.txt'), 'module\nworker commit\nstaged follow-up');
+});
+
+test('a bulk staged change in a submodule ahead of the trial base restores', () => {
+  const { repo, spec } = fixture('bulk', true, 'other-file');
+  const module = path.join(repo, 'sdk');
+  // More path bytes than any argument list holds (Linux 2 MiB, macOS 1 MiB).
+  const directory = path.join(module, `generated-${'a'.repeat(240)}`);
+  mkdirSync(directory);
+  const count = 9_000;
+  for (let index = 0; index < count; index++)
+    writeFileSync(path.join(directory, `file-${index}.txt`), `${index}\n`);
+  git(module, 'add', '.');
+  run('restore', spec);
+  assert.equal(spawnSync('git', ['-C', repo, 'config', 'farmslot.blindRun'], { env }).status, 1);
+  assert.match(
+    git(module, 'diff', '--cached', '--shortstat'),
+    new RegExp(`^${count} files changed`),
+    'every staged path carried over',
+  );
+});
+
 test('a restore interrupted right after the Git swap has already returned the staged index', () => {
   const { repo, spec } = fixture('swap', false);
   const staged = stageThenEdit(repo);

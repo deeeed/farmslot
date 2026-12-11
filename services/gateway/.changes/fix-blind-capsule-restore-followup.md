@@ -1,0 +1,3 @@
+- A finished blind eval trial no longer leaves its slot on the isolated capsule Git (no `origin`, fetches refused). Orphan reconcile, runless hold reclaim and a failed run's reset restore the trial's Git before publishing the slot ready, and keep the slot out of dispatch if the restore fails. An automatic idle return whose fetch fails restores leftover trial Git and fetches again.
+- Capsule restore no longer holds a submodule when the worker committed there and then staged a follow-up edit. Only a staged path the original commit also changed holds it.
+- Capsule restore no longer fails with "Argument list too long" when a submodule has many staged paths.

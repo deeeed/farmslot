@@ -84,7 +84,8 @@ mock.module('../methods/slot/slot-tracking.js', {
 
 const { buildBlindGitCommand } = await import('./blind-git.js');
 const { restoreFinishedBlindTrialGit } = await import('./blind-trial.js');
-const { restoreLeftoverBlindTrialGit } = await import('./blind-trial-leftover.js');
+const { restoreLeftoverBlindTrialGit, restoreLeftoverBlindTrialGitBeforeReset } =
+  await import('./blind-trial-leftover.js');
 
 function vars(): SlotVars {
   return {
@@ -280,4 +281,27 @@ test('a marker without a run record is refused, not guessed', async () => {
     /isolated for blind trial trial-orphan, which has no restorable run record/,
   );
   assert.equal(config('farmslot.blindRun'), 'trial-orphan');
+});
+
+test("a done trial's terminal cleanup restores its Git like a cancel", async () => {
+  const { upstream, candidate } = isolatedTrial('done', 'trial-done', 'done');
+  slotRow = { ...slotRow, lifecycle: 'busy', phase: 'working', current_run_id: 'trial-done' };
+  assert.equal(await restoreFinishedBlindTrialGit(runs.get('trial-done')!), null);
+  assertRestored(upstream, candidate);
+});
+
+test("a reset that skipped a done trial's release restores its Git first", async () => {
+  const { upstream, candidate } = isolatedTrial('reset', 'trial-reset', 'done');
+  slotRow = { ...slotRow, lifecycle: 'busy', phase: 'working', current_run_id: 'trial-reset' };
+  const owned = (row: Readonly<Record<string, unknown>>) => row.current_run_id === 'trial-reset';
+  assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned), true);
+  assertRestored(upstream, candidate);
+  // A slot whose owner changed is refused, and a run-less marker is never guessed.
+  isolatedTrial('reset-moved', 'trial-moved', 'done');
+  slotRow = { ...slotRow, current_run_id: 'successor' };
+  assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned), false);
+  assert.equal(config('farmslot.blindRun'), 'trial-moved');
+  runs.clear();
+  assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, () => true), false);
+  assert.equal(config('farmslot.blindRun'), 'trial-moved');
 });
