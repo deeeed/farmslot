@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { formatCheckIgnoreProblem } from './lib/prettier-ignore-path.mjs';
+import { prettierCheckIgnoreProblems } from './lib/prettier-ignore-path.mjs';
 
 const repoRoot = process.cwd();
 const failures = [];
@@ -66,15 +66,19 @@ function checkWorkspaceRoot(rootName, requiredScripts, requiredReadmeSections) {
 }
 
 function checkFormatIgnorePaths() {
+  const readIgnore = (relativePath) => {
+    const absolute = path.join(repoRoot, relativePath);
+    return existsSync(absolute) ? readFileSync(absolute, 'utf8') : undefined;
+  };
   for (const relativeDir of ['packages', 'services', 'apps'].flatMap(workspaceDirs)) {
-    const ownIgnorePath = path.join(repoRoot, relativeDir, '.prettierignore');
-    const problem = formatCheckIgnoreProblem({
-      repoRoot,
+    const { scripts } = readJson(`${relativeDir}/package.json`);
+    for (const problem of prettierCheckIgnoreProblems({
       workspaceDir: relativeDir,
-      script: readJson(`${relativeDir}/package.json`).scripts?.['format:check'],
-      ownIgnore: existsSync(ownIgnorePath) ? readFileSync(ownIgnorePath, 'utf8') : undefined,
-    });
-    if (problem) fail(problem);
+      scripts,
+      readIgnore,
+    })) {
+      fail(problem);
+    }
   }
 }
 
