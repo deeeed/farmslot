@@ -3,7 +3,13 @@
   "state_dir": "state",
   "reports": [],
   "ci": { "no_ci_repos": [], "workflow_skip_repos": [] },
-  "reviews": { "legacy_root": "legacy-reviews" },
+  "reviews": {
+    "legacy_root": "legacy-reviews",
+    "rules": {
+      "default": ["farmslot"],
+      "example/app": ["farmslot", { "path": "docs/review-checklist.md" }]
+    }
+  },
   "tmux": { "socket": "cross-model-demo" },
   "lanes": [
     {

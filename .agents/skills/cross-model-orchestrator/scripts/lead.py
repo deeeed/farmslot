@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from common import append_report, gh, locked_state, project_hook, read_json, resolve_path, write_json
-from review import parse_verdict, verdict_dir, review_state_path
+from review import parse_verdict, round_verdicts, verdict_dir, review_state_path
 
 READY = re.compile(r"\bMERGE-READY ([\w.-]+/[\w.-]+)#(\d+) ([0-9a-f]{40})(?![0-9a-f])")
 PR_REF = re.compile(r"\b([\w.-]+/[\w.-]+)(?:#|/pull/)([1-9]\d*)\b")
@@ -84,10 +84,17 @@ def pr_view(repo, number):
                          "state,headRefOid,isDraft,mergeable,statusCheckRollup"]).stdout)
 
 
-def approvals(config, repo, number, sha):
+def verdicts_and_issue(config, repo, number, sha):
     directory, legacy = verdict_dir(config, repo, number)
-    return {name: parse_verdict(directory / f"{name}.md", sha, legacy=legacy)
-            for name in ("codex", "claude")}
+    if legacy:
+        return {name: parse_verdict(directory / f"{name}.md", sha, legacy=True) for name in ("codex", "claude")}, None
+    # Durable reviews count only their atomically written round record, never the top-level files.
+    return round_verdicts(config, repo, number, sha)
+
+
+def approvals(config, repo, number, sha):
+    verdicts, issue = verdicts_and_issue(config, repo, number, sha)
+    return {name: approved and issue is None for name, approved in verdicts.items()}
 
 
 def unresolved_threads(repo, number):
@@ -124,7 +131,14 @@ def gate(config, repo, number, sha):
         return {**result, "reason": "PR not open or head changed"}
     if pr["mergeable"] == "CONFLICTING":
         return {**result, "reason": "merge conflict", "conflict": True}
-    if not all(approvals(config, repo, number, sha).values()):
+    try:
+        verdicts, issue = verdicts_and_issue(config, repo, number, sha)
+    except (RuntimeError, OSError, ValueError) as error:
+        return {**result, "reason": f"review rules unresolvable: {error}"}
+    # Missing or mismatched rule evidence is the real cause; report it before the verdict flags.
+    if issue:
+        return {**result, "reason": issue}
+    if not all(verdicts.values()):
         return {**result, "reason": "both latest verdicts must approve exact head"}
     issue = ci_issue(config, repo, pr)
     if issue:
