@@ -32,8 +32,13 @@ const PROVIDER_TOKEN = new RegExp(
 const PROVIDER_TOKEN_VALUE = new RegExp(`^${PROVIDER_TOKEN.source}$`);
 /** The password in a URL's user info, e.g. postgres://app:<password>@db/app. User info ends at
  * the authority: a `/`, `?` or `#` before the `@` means the `@` is in the path, query or fragment
- * (https://host:8443?email=ops@example.net has no password). */
-const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/?#@'"]*:)([^\s/?#@'"]+)@/gi;
+ * (https://host:8443?email=ops@example.net has no password). An apostrophe in user info is valid;
+ * single-quoted shell text writes it as `'\''` (the pool's shellQuote), which stays in the match. */
+const USERINFO_CHAR = String.raw`(?:'\\''|[^\s/?#@'"])`;
+const URL_PASSWORD = new RegExp(
+  String.raw`(\b[a-z][a-z0-9+.-]*:\/\/(?:'\\''|[^\s:/?#@'"])*:)(${USERINFO_CHAR}+)@`,
+  'gi',
+);
 /** A whole `$NAME` or `${NAME}` shell reference. */
 const SHELL_REFERENCE = /^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$/;
 /** A repo slug or file path such as org/repo or ~/dir/file. */

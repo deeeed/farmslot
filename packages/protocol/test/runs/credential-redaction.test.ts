@@ -25,6 +25,19 @@ test('a URL password with a literal $ is redacted; a whole shell reference is ke
     assert.equal(redacted(reference), reference);
 });
 
+test('an apostrophe in user info, written the way the pool quotes it, stays in the match', () => {
+  // shellQuote writes ' inside a single-quoted value as '\\''.
+  const quoted = (url: string) => `export DATABASE_URL='${url.replaceAll("'", "'\\''")}'`;
+  assert.equal(
+    redacted(quoted("postgres://app:Fixture'Pass42@db/app")),
+    `export DATABASE_URL='postgres://app:${REDACTED_CREDENTIAL}@db/app'`,
+  );
+  assert.equal(
+    redacted(quoted("postgres://o'neil:Fixture-Pass-42@db/app")),
+    quoted(`postgres://o'neil:${REDACTED_CREDENTIAL}@db/app`),
+  );
+});
+
 test('a single-quoted credential assignment with a literal $ is redacted', () => {
   assert.equal(
     redacted(`export DB_PASSWORD='fixture$42saltvalue'`),
