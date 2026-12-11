@@ -31,6 +31,7 @@ import {
 } from '../../core/index.js';
 import { assertNoNativeWorkerRecovery } from '../../core/native-worker-exclusion.js';
 import { shellQuote } from '../../core/tmux.js';
+import { restoreLeftoverBlindTrialGit } from '../../evals/blind-trial-leftover.js';
 import { cleanupSlotOwnedPaths, excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import {
@@ -305,6 +306,8 @@ export async function recoverSlotWorkspace(
         throw new Error('Workspace changed; renew discard confirmation');
     };
     await save('inspect');
+    // An ended blind trial's leftover Git refuses the fetch below; restore it under this fence.
+    if (await restoreLeftoverBlindTrialGit(vars, assertFence)) await advanceIdentity();
     workspace = await inspectSlotWorkspace(params.slotId, {
       fetch: true,
       timeoutMs: RECOVERY_PROBE_TIMEOUT_MS,
