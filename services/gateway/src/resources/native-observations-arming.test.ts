@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { NativeSessionClient } from '@farmslot/agent-runtime/native';
 import { NativeHostObservation } from '@farmslot/agent-runtime/native/observation';
@@ -57,12 +58,14 @@ async function armingFixture(t: import('node:test').TestContext) {
   const saved = Object.fromEntries(ENV.map((key) => [key, process.env[key]]));
   let observations: GatewayNativeObservations | undefined;
   // Teardown cancels a parked arming rather than releasing it: a released one would run the real
-  // start() after dispose and could leave watchers that keep the file alive.
+  // start() after dispose and could leave watchers that keep the file alive. Order: cancel, let
+  // started work settle (bounded), dispose, then delete the fixture directory.
   const parked: Array<() => void> = [];
   const starts: Array<Promise<void>> = [];
   t.after(async () => {
     for (const cancel of parked) cancel();
-    await Promise.allSettled(starts); // A cancelled start rejects; the test already reported.
+    // A cancelled start rejects; the test already reported its own failure.
+    await Promise.race([Promise.allSettled(starts), delay(1_000, undefined, { ref: false })]);
     observations?.dispose();
     for (const key of ENV)
       if (saved[key] === undefined) delete process.env[key];
@@ -144,19 +147,18 @@ async function armingFixture(t: import('node:test').TestContext) {
     holdNextArming() {
       let entered!: () => void;
       const arrived = new Promise<void>((resolve) => (entered = resolve));
-      let release!: () => void;
-      let cancel!: () => void;
-      const gate = new Promise<void>((resolve, reject) => {
-        release = resolve;
-        cancel = () => reject(new Error('arming cancelled by fixture teardown'));
-      });
-      parked.push(cancel);
+      // Settles with whether the arming may proceed. A gate cancelled before any arming reached
+      // it is never awaited, so cancellation resolves instead of rejecting.
+      let settle!: (proceed: boolean) => void;
+      const gate = new Promise<boolean>((resolve) => (settle = resolve));
+      const release = () => settle(true);
+      parked.push(() => settle(false));
       let finished!: () => void;
       const armed = new Promise<void>((resolve) => (finished = resolve));
       steps.push({
         before: async () => {
           entered();
-          await gate;
+          if (!(await gate)) throw new Error('arming cancelled by fixture teardown');
         },
         after: finished,
       });
