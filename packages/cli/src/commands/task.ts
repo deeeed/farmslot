@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -122,7 +121,7 @@ export async function runTaskCommand(
     }
     // A provider's closeout runs the handoff CLI named by HANDOFF_BIN. This CLI ships
     // @farmslot/handoff, so its copy is the default; an explicit HANDOFF_BIN still wins.
-    process.env.HANDOFF_BIN ||= createRequire(import.meta.url).resolve('@farmslot/handoff/cli');
+    process.env.HANDOFF_BIN ||= fileURLToPath(new URL('../../bin/handoff.mjs', import.meta.url));
     if (receipt.bindingIdentity === null) return shared.handleChecklist([action, ...argv]);
     return shared.withTaskProjectHost(
       await projectRecipeHostOptions('task', undefined, options),

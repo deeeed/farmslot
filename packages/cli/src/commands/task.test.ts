@@ -383,11 +383,9 @@ test('task closeout defaults HANDOFF_BIN to the handoff CLI this CLI ships', asy
   const task = retainedUnboundTask(t);
   await runTaskCloseout(task);
   const handoffBin = process.env.HANDOFF_BIN;
-  assert.ok(handoffBin && path.isAbsolute(handoffBin));
-  // Spawned as a provider does, the handoff CLI itself answers for the task.
-  const result = spawnSync(process.execPath, [handoffBin, 'closeout', task, '--json'], {
-    encoding: 'utf8',
-  });
+  assert.ok(handoffBin?.endsWith('/packages/cli/bin/handoff.mjs'), handoffBin);
+  // Spawned as a provider does (directly, it is executable), the handoff CLI answers for the task.
+  const result = spawnSync(handoffBin, ['closeout', task, '--json'], { encoding: 'utf8' });
   assert.equal(result.status, 1, result.stderr);
   assert.equal(JSON.parse(result.stdout).error.code, 'HANDOFF_CLOSEOUT_FAILED');
 });

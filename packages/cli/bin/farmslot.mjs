@@ -64,11 +64,15 @@ if (!process.env.FARMSLOT_HOME?.trim()) {
   }
   if (home) process.env.FARMSLOT_HOME = home;
 }
-const entry = resolve(
-  root,
-  'src',
-  process.argv[2] === 'scripted-runner' ? 'scripted-runner-entry.ts' : 'entry.ts',
-);
+// bin/handoff.mjs loads through here so the handoff CLI shares this runtime.
+const entry =
+  basename(process.argv[1] ?? '') === 'handoff.mjs'
+    ? resolve(root, '../handoff/src/bin/handoff.ts')
+    : resolve(
+        root,
+        'src',
+        process.argv[2] === 'scripted-runner' ? 'scripted-runner-entry.ts' : 'entry.ts',
+      );
 
 // Ignore a parent runner's relative tsconfig and use this checkout's source mappings.
 process.env.TSX_TSCONFIG_PATH = resolve(root, 'tsconfig.json');
