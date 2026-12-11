@@ -197,6 +197,8 @@ function workspaceFixture(t, { includeHelpersInSlot = true, includeServices = fa
   };
   delete env.GATEWAY_HOST;
   delete env.FARMSLOT_SKIP_DIST_BUILD;
+  // The farmslot CLI exports this for its own tsx children; it must not reach the fixture's stack.
+  delete env.TSX_TSCONFIG_PATH;
 
   return { root, protocolDir, credDir, extraLibDir, env, capture };
 }
