@@ -278,8 +278,10 @@ const scaffolding = await import('../../fleet/slot-scaffolding.js');
 mock.module('../../fleet/slot-scaffolding.js', {
   namedExports: { ...scaffolding, excludeSlotScaffolding: async () => {} },
 });
+const realFixtures = await import('./fixtures.js');
 mock.module('./fixtures.js', {
   namedExports: {
+    ...realFixtures,
     slotFixtureRefresh: async () => {
       await onFixtures();
       if (moves > 0) {
@@ -312,6 +314,45 @@ mock.module('../../run-engine/gate-held-lifecycle.js', {
 const fleet = await import('../fleet.js');
 mock.module('../fleet.js', {
   namedExports: { ...fleet, checkFixtures: async () => fixtures },
+});
+// The slot's configured runtime: an adopted owner's unconfirmed stop reruns its shutdown hook
+// through the shared stop loop. Hook outcomes themselves are covered by slot-teardown.test.ts.
+let resourceStop: 'stopped' | 'still running' = 'stopped';
+const resourceManager = await import('../../fleet/resource-manager.js');
+mock.module('../../fleet/resource-manager.js', {
+  namedExports: {
+    ...resourceManager,
+    resolveSlotResources: async () => [
+      {
+        id: 'dev-server',
+        definition: { type: 'service', controllable: true, hooks: { shutdown: 'stop-dev' } },
+      },
+    ],
+  },
+});
+mock.module('../../fleet/slot-cleanup.js', {
+  namedExports: {
+    shutdownSlotResource: async (slotId: string, resourceId: string) => {
+      const row = await core.readSlotRow(slotId);
+      calls.push(`shutdown:${resourceId}:${String(row?.cleanup_run_id)}:${String(row?.phase)}`);
+      return resourceStop === 'stopped'
+        ? { resourceId, kind: 'cleaned', torn: true }
+        : { resourceId, kind: 'skipped', reason: resourceStop, torn: false };
+    },
+  },
+});
+mock.module('../runtime-capabilities.js', {
+  namedExports: {
+    getRuntimeCapabilityRegistry: () => ({
+      withSlotResourceShutdown: async <T>(
+        _slotId: string,
+        _owner: string,
+        _resourceId: string,
+        _device: boolean,
+        shutdown: (retain: (running: Promise<unknown>) => void) => Promise<T>,
+      ) => ({ ok: true as const, value: await shutdown(() => {}) }),
+    }),
+  },
 });
 const { inspectSlotWorkspace } = await import('./workspace.js');
 const { recoverSlotWorkspace } = await import('./recover-workspace.js');
@@ -1066,7 +1107,8 @@ test('an unconfirmed cleanup stop on an idle checkout is rerun before its owner 
     expectedWorkspace: slotWorkspaceIdentity(observed),
   });
   assert.equal(result.refreshed, true, result.detail);
-  assert.deepEqual(calls, ['release']);
+  // The shutdown hook reruns for the adopted owner under the recovery fence, then release.
+  assert.deepEqual(calls, [`shutdown:dev-server:${run.id}:releasing`, 'release']);
   assert.equal(
     duringRelease?.['cleanup_run_id'],
     run.id,
@@ -1090,6 +1132,37 @@ test('a cleanup stop that fails again keeps its owner and the unconfirmed stop',
   assert.equal(row?.cleanup_run_id, run.id);
   assert.equal(row?.cleanup_stop_unconfirmed, true);
 });
+
+test('a shutdown hook that still fails keeps the owner and its unconfirmed stop, unreleased', async (t) => {
+  const run = await seedUnconfirmedCleanup(t);
+  resourceStop = 'still running';
+  t.after(() => (resourceStop = 'stopped'));
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.equal(result.reason, 'failed-phase');
+  assert.match(result.detail ?? '', /Cleanup stop is still unconfirmed: dev-server: still running/);
+  assert.deepEqual(calls, [`shutdown:dev-server:${run.id}:releasing`], 'release never ran');
+  const row = await core.readSlotRow('example-slot');
+  assert.notEqual(row?.lifecycle, 'ready');
+  assert.equal(row?.cleanup_run_id, run.id);
+  assert.equal(row?.cleanup_stop_unconfirmed, true);
+});
+
+for (const [probe, setup] of [
+  ['live', () => (paneRunner = 'present')],
+  ['unreadable', () => (paneListExit = 255)],
+] as const)
+  test(`an agent process that is ${probe} refuses an adopted cleanup owner's recovery`, async (t) => {
+    const run = await seedEndedCleanupOwner(t, 'failed');
+    setup();
+    const result = await recover();
+    assert.equal(result.refreshed, false);
+    assert.match(result.detail ?? '', /farmslot slot refresh example-slot --recover/);
+    assert.deepEqual(calls, []);
+    const row = await core.readSlotRow('example-slot');
+    assert.equal(row?.agent, 'working');
+    assert.equal(row?.cleanup_run_id, run.id);
+  });
 
 test('a recovery refused before its fence leaves the cleanup owner in place', async (t) => {
   const run = await seedUnconfirmedCleanup(t);

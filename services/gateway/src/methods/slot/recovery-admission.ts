@@ -13,6 +13,8 @@ import { loadFleetStatus, loadPoolConfigs } from '../../fleet/state.js';
 import { probeRunnerDescendantPids } from '../../runners/session-process.js';
 import { getRunWithArchived } from '../../runs/store.js';
 
+import { adoptableCleanupOwner } from './workspace-owners.js';
+
 type SlotLiveAgent = 'present' | 'absent' | 'unknown';
 /** What the node said when it could not be read, for the operator. */
 type SlotLiveProbe = { live: SlotLiveAgent; cause?: string };
@@ -110,7 +112,13 @@ async function slotSessionsGone(
  */
 async function settleSlotAgent(slotId: string): Promise<SlotLiveProbe | null> {
   const row = await readSlotRow(slotId);
-  if (row?.agent !== 'working' || row.cleanup_run_id || row.handoff_run_id) return null;
+  // A finished run's adopted cleanup still gets the live-process check before recovery kills.
+  if (
+    row?.agent !== 'working' ||
+    row.handoff_run_id ||
+    (row.cleanup_run_id && !(await adoptableCleanupOwner(row)))
+  )
+    return null;
   const owner = typeof row.current_run_id === 'string' ? row.current_run_id : null;
   const run = owner ? await getRunWithArchived(owner) : undefined;
   if (owner && (!run || !isTerminalRunStatus(run.status))) return null;
@@ -122,7 +130,7 @@ async function settleSlotAgent(slotId: string): Promise<SlotLiveProbe | null> {
       current.agent === 'working' &&
       current.slot_epoch === row.slot_epoch &&
       (current.current_run_id ?? null) === owner &&
-      !current.cleanup_run_id &&
+      (current.cleanup_run_id ?? null) === (row.cleanup_run_id ?? null) &&
       !current.handoff_run_id,
     { agent: 'idle' },
   );

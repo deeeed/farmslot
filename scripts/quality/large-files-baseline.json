@@ -593,7 +593,7 @@
     "services/gateway/src/run-engine/visual-repair.ts": 614,
     "services/gateway/src/run-lifecycle/cancel-transition.ts": 507,
     "services/gateway/src/run-lifecycle/idle-devserver-service.ts": 785,
-    "services/gateway/src/run-lifecycle/slot-teardown.ts": 1031,
+    "services/gateway/src/run-lifecycle/slot-teardown.ts": 976,
     "services/gateway/src/run-lifecycle/validation-run-commits.ts": 813,
     "services/gateway/src/runners/codex-observability.ts": 881,
     "services/gateway/src/runners/launch-command.ts": 1621,

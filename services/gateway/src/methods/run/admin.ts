@@ -291,9 +291,9 @@ async function releaseKeptSlot(
   slot: ArchiveSlotRelease,
   archive: boolean,
 ): Promise<void> {
-  // A run that failed at find-slot never held the checkout: the slot's own recovery, not this
-  // archive, settles it, even where the row still names this run.
-  if (!run.slotId || failedAtFindSlot(run)) return;
+  // A find-slot failure never held the checkout; `slot refresh --recover` adopts its cleanup from the
+  // archived record. Delete keeps the release guard, as recovery cannot adopt a missing record.
+  if (!run.slotId || (archive && failedAtFindSlot(run))) return;
   const slotId = run.slotId;
   // Another active run owns the slot now; it keeps it.
   const before = await readSlotRow(slotId);

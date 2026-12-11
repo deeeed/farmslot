@@ -8,11 +8,15 @@ import {
   type SlotWorkspace,
 } from '@farmslot/protocol';
 
-import { SLOT_CLEANUP_STOP_UNCONFIRMED } from '../../core/index.js';
+import { readSlotRow, SLOT_CLEANUP_STOP_UNCONFIRMED } from '../../core/index.js';
 import {
   findActiveGateHeldRunForSlot,
   findGateParkedRunForSlot,
 } from '../../run-engine/gate-held-lifecycle.js';
+import {
+  SHUTDOWN_HOOK_SETTLE_GRACE_MS,
+  stopSlotResources,
+} from '../../run-lifecycle/slot-resource-stop.js';
 import { getAllRuns, getRunWithArchived } from '../../runs/store.js';
 import { isActiveSlotHolder, slotPinIsRequestOnly } from '../dispatch/slot-scoring.js';
 
@@ -72,6 +76,33 @@ export function resumedRecoveryPhases(
         ? ['cleanup']
         : [];
   return adoptedCleanup ? kept.filter((phase) => phase !== 'cleanup') : kept;
+}
+
+/**
+ * Rerun an adopted owner's unconfirmed shutdown hooks while `fenced` holds. The release that
+ * follows keeps infrastructure up, so only these hooks can confirm the stop. Throws while any
+ * stop stays unconfirmed; the owner and its unconfirmed flag remain on the row.
+ */
+export async function confirmAdoptedCleanupStop(
+  slotId: string,
+  cleanupRunId: string,
+  fenced: (row: SlotRow) => boolean,
+): Promise<void> {
+  const row = await readSlotRow(slotId);
+  if (row?.[SLOT_CLEANUP_STOP_UNCONFIRMED] !== true) return;
+  const stillOwned = async () => {
+    const current = await readSlotRow(slotId);
+    return !!current && fenced(current) && text(current.cleanup_run_id) === cleanupRunId;
+  };
+  const stopped = await stopSlotResources(
+    slotId,
+    cleanupRunId,
+    stillOwned,
+    [],
+    SHUTDOWN_HOOK_SETTLE_GRACE_MS,
+  );
+  const failure = 'lost' in stopped ? stopped.lost : stopped.failures.join('; ');
+  if (failure) throw new Error(`Cleanup stop is still unconfirmed: ${failure}`);
 }
 
 /** A release under the recovery fence stopped the slot's processes, so any cleanup hold ends. */

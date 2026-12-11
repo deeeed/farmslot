@@ -61,6 +61,7 @@ import {
 } from './workspace.js';
 import {
   adoptableCleanupOwner,
+  confirmAdoptedCleanupStop,
   recoverEntryRefusal,
   resumedRecoveryPhases,
   STOPPED_CLEANUP_FIELDS,
@@ -360,7 +361,7 @@ export async function recoverSlotWorkspace(
         project,
         linked,
       );
-      // An adopted cleanup owner always takes the release, which reruns its stop.
+      // An adopted cleanup owner always takes the release, after its unconfirmed hooks rerun.
       const baseline =
         !authorized.cleanupRunId &&
         (options?.resetOnly ||
@@ -368,6 +369,8 @@ export async function recoverSlotWorkspace(
             isSlotIdleBranch(workspace.branch, tracking, defaultBranch, linked)));
       if (!baseline) {
         await verifyWork();
+        if (authorized.cleanupRunId)
+          await confirmAdoptedCleanupStop(params.slotId, authorized.cleanupRunId, ownsFence);
         const released = await slotRelease(
           { slotId: params.slotId, requestId, detachRuns: true },
           emit,
