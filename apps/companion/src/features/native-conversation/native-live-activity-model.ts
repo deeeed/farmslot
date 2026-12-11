@@ -46,7 +46,7 @@ function truncateInlineStatus(raw: string): string {
 
 /**
  * Resolve the compact 1-line live activity pill model shown above the composer while streaming.
- * A dropped connection keeps the pill's line, saying so, so the conversation above never moves.
+ * Offline, the pill keeps its line and says so, so the conversation above never moves.
  */
 export function resolveLiveActivityPillModel(input: LiveActivityInput): LiveActivityPillModel {
   if (!input.streaming) {
@@ -70,10 +70,11 @@ export function resolveLiveActivityPillModel(input: LiveActivityInput): LiveActi
   if (!input.connected) {
     return {
       visible: true,
-      statusLabel: 'Reconnecting…',
+      statusLabel: 'Offline',
       detailLabel: null,
       elapsedLabel,
-      accessibilityLabel: `Agent active, reconnecting, elapsed ${elapsedLabel}`,
+      // The turn may have ended while offline: its activity is unknown, its time the last known.
+      accessibilityLabel: `Offline. Agent activity unknown, last known elapsed ${elapsedLabel}`,
     };
   }
   const rawTool = input.work?.tool?.trim() || '';

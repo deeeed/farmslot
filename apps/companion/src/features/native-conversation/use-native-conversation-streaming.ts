@@ -23,7 +23,6 @@ import {
 import { useNativeConversation } from '../../hooks/useNativeConversation';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { currentFarmConnection } from '../../lib/connection-authority';
-import { nativeStableEvents } from '../../lib/native-conversation';
 import {
   buildCompanionNativeRunProgress,
   companionRunProgressTarget,
@@ -134,11 +133,10 @@ function useLinkedRunProgress(
 function useTimelineProjection(events: NativeSessionEvent[], historyIdentity: string) {
   const timelineMemo = useRef<NativeTimelineMemo & { work?: ReturnType<typeof nativeWork> }>({});
   // Built once per transcript change, never while typing. Unchanged entries and rows stay the same
-  // objects, so a streamed delta re-renders only the row it extends, and a reconnect's replay none.
+  // objects, so a streamed delta re-renders only the row it extends.
   return useMemo(() => {
     const previous = timelineMemo.current.session === historyIdentity ? timelineMemo.current : {};
-    const stable = nativeStableEvents(events, previous.events);
-    const entries = projectNativeTimeline(stable, previous.entries);
+    const entries = projectNativeTimeline(events, previous.entries);
     const rows = nativeTimelineRows(entries, previous.rows);
     const nextWork = nativeWork(events);
     const prevWork = previous.work;
@@ -146,7 +144,7 @@ function useTimelineProjection(events: NativeSessionEvent[], historyIdentity: st
       prevWork && nextWork && prevWork.since === nextWork.since && prevWork.tool === nextWork.tool
         ? prevWork
         : nextWork;
-    timelineMemo.current = { session: historyIdentity, events: stable, entries, rows, work };
+    timelineMemo.current = { session: historyIdentity, entries, rows, work };
     return { entries, rows, work };
   }, [events, historyIdentity]);
 }

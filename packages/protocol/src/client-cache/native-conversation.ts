@@ -174,6 +174,23 @@ function snapshotMatches(
           canonicalResourceJson(target.worker ?? null);
 }
 
+/**
+ * A reconnect's reset replays events the reader already has. Each one unchanged stays the object
+ * already shown, so timelines that reuse rows by event identity re-render none of them.
+ */
+function keepShownEvents(
+  events: NativeSessionEvent[],
+  shown: readonly NativeSessionEvent[],
+): NativeSessionEvent[] {
+  const bySequence = new Map(shown.map((event) => [event.sequence, event]));
+  return events.map((event) => {
+    const old = bySequence.get(event.sequence);
+    return old && old.type === event.type && JSON.stringify(old) === JSON.stringify(event)
+      ? old
+      : event;
+  });
+}
+
 /** One reducer for web, Companion and CLI. Input is normalized native events, never runner text. */
 export function reduceNativeConversation(
   previous: NativeConversationSnapshot | undefined,
@@ -188,14 +205,15 @@ export function reduceNativeConversation(
             historyBefore: (update.page.events[0]?.sequence ?? update.cursor.sequence + 1) - 1,
             truncated: true,
           };
-    const pinned = resolveResetPinnedState(
-      snapshot,
-      previous,
-      sameCursorSource(previous?.streamCursor, update.cursor),
-    );
+    const sameSource = sameCursorSource(previous?.streamCursor, update.cursor);
+    const pinned = resolveResetPinnedState(snapshot, previous, sameSource);
     const coalescedThrough = buildResetCoalescedThrough(snapshot);
     return {
       ...snapshot,
+      events:
+        previous && sameSource
+          ? keepShownEvents(snapshot.events, previous.events)
+          : snapshot.events,
       ...pinned,
       streamCursor: update.cursor,
       retainedBytes: snapshot.events.reduce((total, event) => total + bytes(event), 0),

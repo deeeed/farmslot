@@ -1,3 +1,2 @@
 - A running chat no longer jumps while you read it: scrolling up during a run is no longer pulled back to the end by the next streamed token, and the conversation stays at its end when the bars around it (live activity, read status, subagents) appear or resize.
-- The live activity pill keeps its line through a dropped connection ("Reconnecting…") instead of disappearing and shifting the chat.
-- A reconnect's history replay reuses the messages already shown and drops repeated events, so the list neither re-renders every message nor shows one twice.
+- The live activity pill keeps its line through a dropped connection, showing "Offline" with the last known elapsed time, instead of disappearing and shifting the chat.

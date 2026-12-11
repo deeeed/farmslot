@@ -353,10 +353,7 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
         ListHeaderComponent={listHeader}
         onLayout={transcript.onLayout}
         onScroll={transcript.onScroll}
-        onScrollBeginDrag={transcript.onScrollBeginDrag}
-        onScrollEndDrag={transcript.onScrollEndDrag}
-        onMomentumScrollBegin={transcript.onMomentumScrollBegin}
-        onMomentumScrollEnd={transcript.onMomentumScrollEnd}
+        {...transcript.scrollGestures}
         scrollEventThrottle={100}
         onContentSizeChange={transcript.onContentSizeChange}
       />

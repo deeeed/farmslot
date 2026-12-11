@@ -52,7 +52,6 @@ export type PendingCommand = NativeSessionSendParams & {
 /** The last timeline built for a conversation, so the next one can reuse its unchanged parts. */
 export interface NativeTimelineMemo {
   session?: string;
-  events?: NativeSessionEvent[];
   entries?: NativeTimelineEntry[];
   rows?: NativeTimelineRow[];
 }

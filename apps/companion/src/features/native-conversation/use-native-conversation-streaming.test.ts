@@ -16,7 +16,6 @@ import {
 } from '@farmslot/protocol/client-cache';
 
 import { mountHook } from '../../hooks/hook-harness.fixtures';
-import { nativeStableEvents } from '../../lib/native-conversation';
 import type {
   NativeWorkerViewSelection,
   NativeWorkerViewTarget,
@@ -61,7 +60,6 @@ test('useNativeConversationStreaming keeps worker historyTarget stable across fr
       '../../lib/connection-authority': {
         currentFarmConnection: () => () => true,
       },
-      '../../lib/native-conversation': { nativeStableEvents },
       '../../lib/native-run-progress': {
         buildCompanionNativeRunProgress: () => null,
         companionRunProgressTarget: () => undefined,

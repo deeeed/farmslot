@@ -14,7 +14,6 @@ import {
   nativeConversationWritable,
   nativeFollowAction,
   nativeRetryAvailable,
-  nativeStableEvents,
   nativeTranscriptItemKey,
   nativeTranscriptItemType,
   nativeTranscriptList,
@@ -223,56 +222,6 @@ test('new output follows only a reader at the end who is not scrolling', () => {
   // Opening a cell re-reads the reader's place instead of scrolling.
   assert.equal(at(true, false, true), 'recheck');
   assert.equal(at(false, true, true), 'recheck');
-});
-
-test("a reconnect's replay keeps the shown events, rows and keys, and never shows one twice", () => {
-  const live: NativeSessionEvent[] = [
-    event(1, 'command.submitted', 'hello'),
-    event(2, 'text.delta', 'Looking'),
-    event(3, 'text.delta', ' around'),
-  ];
-  const shown = nativeStableEvents(live, undefined);
-  assert.equal(shown, live);
-  const shownEntries = nativeTimeline(shown);
-  const shownRows = nativeTimelineRows(shownEntries);
-
-  // The reset after a reconnect carries equal copies, one of them twice, and one new event.
-  const replay = [
-    ...live.map((item) => ({ ...item })),
-    { ...live[2]! },
-    event(4, 'turn.completed'),
-  ];
-  const stable = nativeStableEvents(replay, shown);
-  assert.deepEqual(
-    stable.map((item) => item.sequence),
-    [1, 2, 3, 4],
-  );
-  assert.equal(stable[0], live[0]);
-  assert.equal(stable[1], live[1]);
-  assert.equal(stable[2], live[2]);
-  assert.equal(stable[3], replay[4]);
-
-  const rows = nativeTimelineRows(nativeTimeline(stable, shownEntries), shownRows);
-  // The rows already shown are the same objects, so their cells skip rendering.
-  assert.equal(rows[0], shownRows[0]);
-  assert.equal(rows[1], shownRows[1]);
-  const keys = nativeTranscriptList(rows, () => false, undefined, []).items.map(
-    nativeTranscriptItemKey,
-  );
-  assert.equal(new Set(keys).size, keys.length);
-  assert.deepEqual(keys, ['1', '2', '4']);
-});
-
-test('a changed event replaces the shown one, and an unchanged list stays the same array', () => {
-  const live: NativeSessionEvent[] = [
-    event(1, 'command.submitted', 'hi'),
-    event(2, 'text.delta', 'a'),
-  ];
-  assert.equal(nativeStableEvents(live, live), live);
-  const grown = [live[0]!, { ...live[1]!, text: 'ab' }];
-  const stable = nativeStableEvents(grown, live);
-  assert.equal(stable, grown);
-  assert.equal(stable[1]!.text, 'ab');
 });
 
 test('an Ask draft arriving before AsyncStorage restore completes never wipes saved pending or responses journals', () => {

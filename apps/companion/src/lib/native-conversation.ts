@@ -170,44 +170,6 @@ export function nativeFollowAction(input: {
   return input.following && !input.userScrolling ? 'pin' : 'hold';
 }
 
-function sameEvent(a: NativeSessionEvent, b: NativeSessionEvent): boolean {
-  return (
-    a.type === b.type &&
-    a.at === b.at &&
-    a.text === b.text &&
-    JSON.stringify(a) === JSON.stringify(b)
-  );
-}
-
-/**
- * The events with one copy per sequence (the later wins), and each event a reconnect replayed
- * unchanged kept as the object already shown. The timeline reuses rows by event identity, so a
- * replay re-renders and re-measures nothing, and no two rows can share a key.
- */
-export function nativeStableEvents(
-  events: NativeSessionEvent[],
-  previous: readonly NativeSessionEvent[] | undefined,
-): NativeSessionEvent[] {
-  const shown = new Map(previous?.map((event) => [event.sequence, event]));
-  const at = new Map<number, number>();
-  const result: NativeSessionEvent[] = [];
-  let changed = false;
-  for (const event of events) {
-    const old = shown.get(event.sequence);
-    const stable = old && old !== event && sameEvent(old, event) ? old : event;
-    if (stable !== event) changed = true;
-    const index = at.get(event.sequence);
-    if (index !== undefined) {
-      result[index] = stable;
-      changed = true;
-      continue;
-    }
-    at.set(event.sequence, result.length);
-    result.push(stable);
-  }
-  return changed ? result : events;
-}
-
 export interface SavedConversationControls<TPending = unknown> {
   draft?: string;
   pending?: TPending;

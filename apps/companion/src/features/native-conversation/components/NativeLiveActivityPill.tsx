@@ -21,8 +21,8 @@ export interface NativeLiveActivityPillProps {
 
 /**
  * Compact 1-line live activity pill rendered above the composer while the agent is actively
- * streaming, kept through a dropped connection. Owns its own 1s interval timer (cleaned up immediately on unmount or idle) so the
- * full transcript never re-renders on every tick.
+ * streaming, kept through a dropped connection. Owns its own 1s interval timer (cleaned up
+ * immediately on unmount or idle) so the full transcript never re-renders on every tick.
  */
 export const NativeLiveActivityPill = memo(function NativeLiveActivityPill({
   streaming,

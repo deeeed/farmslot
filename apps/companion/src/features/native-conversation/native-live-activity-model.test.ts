@@ -35,7 +35,10 @@ test('resolveLiveActivityPillModel keeps its line through a dropped connection',
     nowMs: 10_000,
   });
   assert.equal(model.visible, true);
-  assert.equal(model.statusLabel, 'Reconnecting…');
+  assert.equal(model.statusLabel, 'Offline');
+  // A turn can end while offline: the pill never claims the agent is still active.
+  assert.doesNotMatch(model.accessibilityLabel, /Agent active/);
+  assert.match(model.accessibilityLabel, /last known elapsed 5s/);
   assert.equal(model.detailLabel, null);
   assert.equal(model.elapsedLabel, '5s');
 });

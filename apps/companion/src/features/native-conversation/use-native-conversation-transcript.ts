@@ -19,22 +19,15 @@ import {
   viewToggleMapField,
 } from '@farmslot/protocol';
 import {
-  NATIVE_FOLLOW_LATEST,
   type NativeFollow,
-  nativeFollowGrew,
   nativeFollowLabel,
-  nativeFollowScrolled,
   nativeWatchTools,
 } from '@farmslot/protocol/client-cache';
 
 import { useViewChoice } from '../../components/view-state';
 import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
 import type { ConversationArtifactItem } from '../../lib/native-artifacts';
-import {
-  nativeAwayFromEnd,
-  nativeFollowAction,
-  type NativeTranscriptItem,
-} from '../../lib/native-conversation';
+import type { NativeTranscriptItem } from '../../lib/native-conversation';
 import type { NativeDisplayMode } from '../../lib/native-display-mode';
 
 import {
@@ -42,6 +35,10 @@ import {
   useTranscriptDerivedState,
 } from './native-conversation-transcript-state';
 import type { useNativeConversationController } from './use-native-conversation-controller';
+import {
+  type TranscriptScrollGestures,
+  useTranscriptFollowScroll,
+} from './use-transcript-follow-scroll';
 
 export type { TranscriptRenderState } from './native-conversation-transcript-state';
 
@@ -86,10 +83,7 @@ export interface NativeConversationTranscriptModel {
   scrollToArtifactEntry: (item: ConversationArtifactItem) => boolean;
   onLayout: (event: LayoutChangeEvent) => void;
   onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
-  onScrollBeginDrag: () => void;
-  onScrollEndDrag: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
-  onMomentumScrollBegin: () => void;
-  onMomentumScrollEnd: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  scrollGestures: TranscriptScrollGestures;
   onContentSizeChange: (_width: number, height: number) => void;
 }
 
@@ -98,172 +92,6 @@ interface LatestCellBindings {
   setFoldOpen: (updater: (current: Record<string, boolean>) => Record<string, boolean>) => void;
   actions: Controller['actions'];
   onSelect: (session: NativeSessionInfo) => void;
-}
-
-function useTranscriptFollowScroll(params: {
-  cardSessionScope: string;
-  entriesLength: number;
-  latestRef: RefObject<LatestCellBindings>;
-}) {
-  const { cardSessionScope, entriesLength, latestRef } = params;
-  const listRef = useRef<FlashListRef<NativeTranscriptItem>>(null);
-  const [follow, setFollow] = useState(NATIVE_FOLLOW_LATEST);
-  const followRef = useRef(follow);
-  followRef.current = follow;
-  const viewport = useRef({ offset: 0, height: 0, content: 0 });
-  const layoutHeight = useRef(0);
-  const disclosedRef = useRef(false);
-  const autoScrolling = useRef(false);
-  // A finger on the list, or the fling after it: the reader owns the position until it settles.
-  const dragging = useRef(false);
-  const flinging = useRef(false);
-  const entryCount = useRef(entriesLength);
-
-  const distanceFromEnd = useCallback(
-    (contentHeight: number) => contentHeight - viewport.current.offset - viewport.current.height,
-    [],
-  );
-  const disclose = useCallback(() => {
-    disclosedRef.current = true;
-  }, []);
-  const scrollToLatest = useCallback((contentHeight: number) => {
-    autoScrolling.current = nativeAwayFromEnd(
-      contentHeight - viewport.current.offset - viewport.current.height,
-    );
-    void listRef.current?.scrollToEnd({ animated: false });
-  }, []);
-  const handleJumpToLatest = useCallback(() => {
-    dragging.current = false;
-    flinging.current = false;
-    setFollow(NATIVE_FOLLOW_LATEST);
-    // Instant, like Command Center: an animated scroll reports positions short of the end.
-    scrollToLatest(viewport.current.content);
-  }, [scrollToLatest]);
-
-  useEffect(() => {
-    entryCount.current = entriesLength;
-    setFollow(NATIVE_FOLLOW_LATEST);
-  }, [cardSessionScope]);
-
-  useEffect(() => {
-    const added = entriesLength - entryCount.current;
-    entryCount.current = entriesLength;
-    setFollow((current) => nativeFollowGrew(current, added));
-  }, [entriesLength]);
-
-  const reportFollow = useCallback(
-    (state: NativeFollow) =>
-      latestRef.current.actions.reportFollow({
-        ...state,
-        distanceFromEnd: distanceFromEnd(viewport.current.content),
-      }),
-    [distanceFromEnd, latestRef],
-  );
-  useEffect(() => reportFollow(follow), [follow, reportFollow]);
-
-  // The bars around the list (live activity, read status, subagents) change its height: a reader
-  // at the end stays there instead of the newest lines sliding under the composer.
-  const onLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const height = event.nativeEvent.layout.height;
-      const resized = layoutHeight.current !== 0 && layoutHeight.current !== height;
-      layoutHeight.current = height;
-      viewport.current.height = height;
-      if (
-        resized &&
-        nativeFollowAction({
-          following: followRef.current.following,
-          userScrolling: dragging.current || flinging.current,
-          disclosed: false,
-        }) === 'pin'
-      ) {
-        scrollToLatest(viewport.current.content);
-      }
-    },
-    [scrollToLatest],
-  );
-  const onScrollBeginDrag = useCallback(() => {
-    autoScrolling.current = false;
-    dragging.current = true;
-    // Touching the list ends an earlier fling, even one whose end was never reported.
-    flinging.current = false;
-  }, []);
-  const onScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const { contentOffset, layoutMeasurement } = event.nativeEvent;
-      // Content height comes only from onContentSizeChange; Android can deliver older scroll sizes late.
-      viewport.current = {
-        ...viewport.current,
-        offset: contentOffset.y,
-        height: layoutMeasurement.height,
-      };
-      const distance = distanceFromEnd(viewport.current.content);
-      if (autoScrolling.current) {
-        if (!nativeAwayFromEnd(distance)) autoScrolling.current = false;
-        reportFollow(followRef.current);
-        return;
-      }
-      const next = nativeFollowScrolled(followRef.current, distance);
-      reportFollow(next);
-      setFollow((current) => nativeFollowScrolled(current, distance));
-    },
-    [distanceFromEnd, reportFollow],
-  );
-  // Where the reader let go decides the follow; a fling then keeps the position until it stops.
-  const onScrollEndDrag = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      dragging.current = false;
-      onScroll(event);
-    },
-    [onScroll],
-  );
-  const onMomentumScrollBegin = useCallback(() => {
-    flinging.current = true;
-  }, []);
-  // The momentum's final offset, through the same follow rules as a scroll event: Android can drop
-  // the last scroll event of a fling (scrollEventThrottle).
-  const onMomentumScrollEnd = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      flinging.current = false;
-      onScroll(event);
-    },
-    [onScroll],
-  );
-  const onContentSizeChange = useCallback(
-    (_width: number, height: number) => {
-      viewport.current.content = height;
-      reportFollow(followRef.current);
-      if (!nativeAwayFromEnd(distanceFromEnd(height))) autoScrolling.current = false;
-      const action = nativeFollowAction({
-        following: followRef.current.following,
-        userScrolling: dragging.current || flinging.current,
-        disclosed: disclosedRef.current,
-      });
-      if (action === 'recheck') {
-        disclosedRef.current = false;
-        const distance = distanceFromEnd(height);
-        setFollow((current) => nativeFollowScrolled(current, distance));
-      } else if (action === 'pin') {
-        scrollToLatest(height);
-      }
-    },
-    [distanceFromEnd, reportFollow, scrollToLatest],
-  );
-
-  return {
-    listRef,
-    follow,
-    disclosedRef,
-    disclose,
-    handleJumpToLatest,
-    onLayout,
-    onScroll,
-    onScrollBeginDrag,
-    onScrollEndDrag,
-    onMomentumScrollBegin,
-    onMomentumScrollEnd,
-    onContentSizeChange,
-  };
 }
 
 function useTranscriptCellActions(params: {
@@ -411,7 +239,7 @@ export function useNativeConversationTranscript(
   const scroll = useTranscriptFollowScroll({
     cardSessionScope,
     entriesLength: vm.entries.length,
-    latestRef,
+    reportFollow: actions.reportFollow,
   });
   const cellActions = useTranscriptCellActions({
     disclosedRef: scroll.disclosedRef,
@@ -460,10 +288,7 @@ export function useNativeConversationTranscript(
       scrollToArtifactEntry,
       onLayout: scroll.onLayout,
       onScroll: scroll.onScroll,
-      onScrollBeginDrag: scroll.onScrollBeginDrag,
-      onScrollEndDrag: scroll.onScrollEndDrag,
-      onMomentumScrollBegin: scroll.onMomentumScrollBegin,
-      onMomentumScrollEnd: scroll.onMomentumScrollEnd,
+      scrollGestures: scroll.scrollGestures,
       onContentSizeChange: scroll.onContentSizeChange,
     }),
     [
@@ -478,10 +303,7 @@ export function useNativeConversationTranscript(
       scrollToArtifactEntry,
       scroll.onLayout,
       scroll.onScroll,
-      scroll.onScrollBeginDrag,
-      scroll.onScrollEndDrag,
-      scroll.onMomentumScrollBegin,
-      scroll.onMomentumScrollEnd,
+      scroll.scrollGestures,
       scroll.onContentSizeChange,
     ],
   );
