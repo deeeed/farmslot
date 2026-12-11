@@ -109,6 +109,7 @@ class ProjectReviewRulesTests(unittest.TestCase):
         self.sha = git(self.target, "rev-parse", "HEAD")
         self.prompts = []
         self.verdict = "APPROVE"
+        self.during_review = lambda: None
         self.config = {"state_dir": str(self.root / "state"), "reviews": {}}
         self.args = argparse.Namespace(repo="example/app", pr=7, cwd=str(self.target),
                                        report=str(self.root / "REPORT.md"), base="main", conflict_only=False)
@@ -125,6 +126,7 @@ class ProjectReviewRulesTests(unittest.TestCase):
             return common.run(argv, **kwargs)
         def reviewer(_config, _name, prompt, _file, _cwd, fields, _prior):
             self.prompts.append(prompt)
+            self.during_review()
             return f"VERDICT: {self.verdict}\nCOMMIT: {fields['head']}\n", {"transport": "fixture"}
         with self.owner_checkout(), patch.object(review, "run", side_effect=command), \
                 patch.object(review, "_reviewer", side_effect=reviewer):
@@ -238,6 +240,13 @@ class ProjectReviewRulesTests(unittest.TestCase):
         with self.owner_checkout(), patch.object(lead, "pr_view", return_value=pr):
             return lead.gate(self.config, "example/app", 7, self.sha)["reason"]
 
+    def status_error(self):
+        self.config.update(projects={"example/app": {}}, lanes=[])
+        pr = {"state": "OPEN", "headRefOid": self.sha, "isDraft": False, "statusCheckRollup": []}
+        with self.owner_checkout(), patch.object(lead, "pr_view", return_value=pr), \
+                patch("lanes.status", return_value=[]):
+            return lead.heartbeat(self.config, read_only=True)["reviews"][0].get("error", "")
+
     def test_readiness_names_changed_rules(self):
         self.review()
         self.config["reviews"]["rules"] = {"example/app": [{"path": "docs/review.md"}]}
@@ -247,8 +256,31 @@ class ProjectReviewRulesTests(unittest.TestCase):
         self.review()
         shutil.rmtree(self.target)
         self.assertRegex(self.gate_reason(), r"^review rules unresolvable: .*target")
-        with self.owner_checkout(), self.assertRaises(OSError):
-            lead.approvals(self.config, "example/app", 7, self.sha)
+        self.assertIn("target", self.status_error())
+
+    def test_rule_read_timeout_is_an_unresolvable_reason_and_a_status_error(self):
+        self.review()
+        def stalled(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, 60)
+        with patch.object(review, "run", side_effect=stalled):
+            self.assertRegex(self.gate_reason(), r"^review rules unresolvable: timed out reading review rules")
+            self.assertIn("timed out reading review rules", self.status_error())
+
+    def test_stale_top_level_approvals_never_pair_with_a_rejecting_rerun(self):
+        self.review()
+        stale = {name: (review.review_dir(self.config, "example/app", 7) / f"{name}.md").read_text()
+                 for name in review.REVIEWERS}
+        self.config["reviews"]["rules"] = {"example/app": ["farmslot", {"path": "docs/review.md"}]}
+        self.verdict = "REQUEST_CHANGES"
+        during = []
+        self.during_review = lambda: during.append(self.gate_reason())
+        self.review()
+        self.assertTrue(during)
+        self.assertTrue(all("must approve" in reason for reason in during))
+        # A reader holding the old approval files still sees the rejecting round record.
+        for name, text in stale.items():
+            (review.review_dir(self.config, "example/app", 7) / f"{name}.md").write_text(text)
+        self.assertEqual("both latest verdicts must approve exact head", self.gate_reason())
 
     def test_changed_rules_after_a_final_round_approval_stop_with_their_reason(self):
         self.review()
@@ -261,6 +293,20 @@ class ProjectReviewRulesTests(unittest.TestCase):
         self.assertEqual("stopped", self.state()["status"])
         self.assertTrue(Path(self.args.report).read_text().startswith(
             "STOPPED example/app#7 r5: review rules changed after the final-round approval"))
+
+    def test_changed_rules_after_a_rejected_final_round_keep_the_stop_diagnosis(self):
+        self.verdict = "REQUEST_CHANGES"
+        self.review()
+        state = self.state()
+        state.update(round=5, status="stopped")
+        common.write_json(review.review_state_path(self.config, "example/app", 7), state)
+        self.config["reviews"]["rules"] = {"default": [{"path": "docs/review.md"}]}
+        with self.assertRaisesRegex(RuntimeError, "maximum 5"):
+            self.review()
+        self.assertEqual(2, len(self.prompts))
+        self.assertEqual("stopped", self.state()["status"])
+        self.assertNotIn("stop_reason", self.state())
+        self.assertNotIn("final-round approval", Path(self.args.report).read_text())
 
     def test_missing_unsafe_or_command_sources_stop_before_any_round(self):
         cases = (([], ValueError, "nonempty"),

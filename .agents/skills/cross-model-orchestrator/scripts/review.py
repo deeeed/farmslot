@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import time
 from pathlib import Path
 
@@ -140,16 +141,24 @@ def _review_rules(config, repo, cwd, sha, base):
         f"## Review rules {number} of {len(sections)}\n{text}" for number, text in enumerate(sections, 1)), digest
 
 
-def rules_issue(config, repo, pr, sha):
-    """None when the completed round's rules still resolve to its digest, else the reason.
+def round_verdicts(config, repo, pr, sha):
+    """Verdicts and their rules digest from one read of the completed, frozen round record.
 
-    Resolution failures, such as a removed worktree, raise with their cause for the caller to report.
+    Returns the verdicts and None, or a reason the approvals do not count. Rule resolution
+    failures, including timeouts, raise with their cause for the caller to report.
     """
-    bound = read_json(review_state_path(config, repo, pr), {}).get("verdict_round") or {}
-    if bound.get("head") != sha or not bound.get("rules_digest"):
-        return "no completed review round with recorded rules for this head"
-    digest = _review_rules(config, repo, Path(bound["cwd"]), sha, bound["rules_base"])[2]
-    return None if digest == bound["rules_digest"] else "review rules changed since the approved round"
+    state = read_json(review_state_path(config, repo, pr), {})
+    bound = state.get("verdict_round") or {}
+    verdicts = {name: bound.get("verdicts", {}).get(name) == "APPROVE" for name in REVIEWERS}
+    if state.get("frozen_sha") != sha or bound.get("head") != sha or not bound.get("rules_digest"):
+        return {name: False for name in REVIEWERS}, "no completed review round with recorded rules for this head"
+    if not all(verdicts.values()):
+        return verdicts, None
+    try:
+        digest = _review_rules(config, repo, Path(bound["cwd"]), sha, bound["rules_base"])[2]
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f"timed out reading review rules: {error}") from error
+    return verdicts, None if digest == bound["rules_digest"] else "review rules changed since the approved round"
 
 
 def _prompt(repo, pr, sha, base, number, mode, previous, diff_scope, rules_intro, review_rules):
@@ -449,10 +458,10 @@ def _locked_review(config, args, directory):
         return state
     if state["round"] >= 5:
         if state["status"] != "frozen" or rules_changed:
-            state["status"] = "stopped"
-            if rules_changed:
+            if state["status"] == "frozen":
                 state["stop_reason"] = ("review rules changed after the final-round approval; "
                                         "the lead decides whether to merge or restart the review")
+            state["status"] = "stopped"
             write_json(path, state)
             _report_status(args.report, args.repo, args.pr, state, directory)
         raise RuntimeError("hard maximum 5 review rounds reached; no new review or push is allowed")
@@ -545,9 +554,10 @@ def _locked_review(config, args, directory):
         state["error"] = result["error"]
     _save_text(round_dir / "result.json", json.dumps(result, indent=2) + "\n")
     state["reviewers"] = outcomes
-    # Saved with the verdicts in one write; readiness re-resolves these rules before trusting them.
+    # Readiness trusts only this record: verdicts and rules digest land in one state write.
     state["verdict_round"] = {"number": number, "head": sha, "rules_digest": rules_digest,
-                              "rules_base": merge_base, "cwd": str(cwd)}
+                              "rules_base": merge_base, "cwd": str(cwd),
+                              "verdicts": {name: outcomes[name]["verdict"] for name in REVIEWERS}}
     for reviewer, outcome in outcomes.items():
         if outcome.get("session_id"):
             state.setdefault("reviewer_bindings", {})[reviewer] = {
