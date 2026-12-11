@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { handleChecklist } from '../src/harness/commands/checklist.js';
 
@@ -327,4 +328,60 @@ test('a non-numbered mark still reaches the mark script with an invalid checklis
   writeFileSync(path.join(dir, 'checklist-target.json'), '{ not json');
   // With a valid reason, only the target error makes the mark script exit 2.
   assert.equal(await handleChecklist(['mark', dir, 'blocked', '--reason', 'waiting on review']), 2);
+});
+
+// A team review skill's task (CHECKLIST.md under a review-pr contract) marks through a host CLI,
+// which spawns the mark engine. The engine must still see the command that ran `mark`, or the
+// `for i in {4..34}; do mark $i; done` loop of mobile#41795 goes through.
+test('a hosted review mark refuses a second row from the same command', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'host-review-rows-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, 'inputs'), { recursive: true });
+  mkdirSync(path.join(dir, 'artifacts'), { recursive: true });
+  writeFileSync(
+    path.join(dir, 'CHECKLIST.md'),
+    '- [ ] 1. First\n- [ ] 2. Second\n- [ ] 3. Third\n',
+  );
+  writeFileSync(
+    path.join(dir, 'inputs', 'worker-terminal-contract.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      flowType: 'review-pr',
+      requireSignal: true,
+      commands: {
+        complete: { artifacts: [] },
+        'no-change': { artifacts: [] },
+        blocked: { artifacts: [] },
+      },
+      whenPresent: [],
+    }),
+  );
+  const host = path.join(dir, 'host.mts');
+  const checklist = fileURLToPath(new URL('../src/harness/commands/checklist.ts', import.meta.url));
+  writeFileSync(
+    host,
+    `import { handleChecklist } from ${JSON.stringify(checklist)};\nprocess.exitCode = await handleChecklist(['mark', ...process.argv.slice(2)]);\n`,
+  );
+  writeFileSync(
+    path.join(dir, 'mark'),
+    `#!/usr/bin/env bash\nexec ${JSON.stringify(process.execPath)} --import ${JSON.stringify(import.meta.resolve('tsx'))} ${JSON.stringify(host)} ${JSON.stringify(dir)} "$@"\n`,
+    { mode: 0o755 },
+  );
+  const env = { ...process.env };
+  delete env.FARMSLOT_MARK_CALLER_PID;
+  const command = (script: string) =>
+    spawnSync('bash', ['-c', script], { cwd: dir, encoding: 'utf8', env });
+  const steps = () =>
+    (
+      JSON.parse(readFileSync(path.join(dir, 'SIGNAL.json'), 'utf8')) as {
+        checklistTiming: { events: Array<{ stepNumber: number }> };
+      }
+    ).checklistTiming.events.map((event) => event.stepNumber);
+
+  const loop = command('for i in 1 2 3; do ./mark $i; done');
+  assert.match(loop.stderr, /step 2 comes from the same command that marked step 1/);
+  assert.deepEqual(steps(), [1]);
+  const separate = command('./mark 2');
+  assert.equal(separate.status, 0, separate.stderr);
+  assert.deepEqual(steps(), [1, 2]);
 });

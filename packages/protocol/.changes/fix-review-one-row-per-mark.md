@@ -1,0 +1,1 @@
+- `WorkerSignalChecklistEvent` gains optional `caller` and `callerUnverified`: the review row receipt that shows which command marked the row.

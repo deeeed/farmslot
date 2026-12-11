@@ -235,7 +235,7 @@
     "packages/adapter-web/src/web-dapp/wallet-host.mjs": 758,
     "packages/adapter-web/test/fixtures/web-dapp-stub-browser.mjs": 642,
     "packages/agent-runtime/scripts/check-task-artifact-contract.mjs": 1449,
-    "packages/agent-runtime/scripts/mark-checklist-step.cjs": 1171,
+    "packages/agent-runtime/scripts/mark-checklist-step.cjs": 1157,
     "packages/agent-runtime/scripts/review-coverage.cjs": 598,
     "packages/agent-runtime/scripts/subtask-unit.cjs": 1082,
     "packages/agent-runtime/scripts/worker-terminal-contract.cjs": 944,

@@ -1,0 +1,1 @@
+- `mark` on a review checklist (REVIEW.md, or a task whose contract is a `review`/`review-pr` flow) now refuses a second row from the same command, so a loop like `for i in {4..34}; do mark $i; done` stops after its first row. Each review row records the command that marked it, and `mark complete` rejects a ledger whose rows were marked together. Worker checklists are unchanged.

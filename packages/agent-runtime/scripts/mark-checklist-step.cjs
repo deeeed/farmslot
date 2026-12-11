@@ -4,6 +4,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { materializeReviewCoverage } = require('./review-coverage.cjs');
+const { assertOneReviewRowPerCommand } = require('./review-row-marks.cjs');
 const { validateEvidenceManifest, evidenceManifestArtifacts } = require('./evidence-manifest.cjs');
 const {
   expandedArtifactsForCommand,
@@ -22,7 +23,9 @@ const {
 const proofArtifacts = require('./proof-artifacts.cjs');
 const checklistOrder = require('./checklist-order.cjs');
 const {
+  assertChecklistComplete,
   atomicWrite,
+  checklistFullyChecked,
   markStepInLines,
   parseChecklist,
   pickSignalPassthrough,
@@ -382,30 +385,6 @@ function assertWorkerReport(taskDir, taskPath) {
   );
   process.exit(1);
   return null;
-}
-
-/** True when no step is left unchecked: the worker has run out of steps to do. */
-function checklistFullyChecked(file) {
-  try {
-    return parseChecklist(fs.readFileSync(file, 'utf8')).items.every((entry) => entry.checked);
-  } catch {
-    return false; // Unreadable: treat it as work outstanding rather than end a run.
-  }
-}
-
-function assertChecklistComplete(taskPath, { allowOneUnchecked = false } = {}) {
-  const parsed = parseChecklist(fs.readFileSync(taskPath, 'utf8'));
-  const unchecked = parsed.items.filter((entry) => !entry.checked);
-  if (unchecked.length === 0) return;
-  if (allowOneUnchecked && unchecked.length === 1) return;
-  const summary = unchecked
-    .slice(0, 5)
-    .map((entry) => `${entry.stepNumber}:${entry.label}`)
-    .join('; ');
-  console.error(
-    `checklist incomplete — ${unchecked.length} step(s) still [ ] (${summary}${unchecked.length > 5 ? '; …' : ''})`,
-  );
-  process.exit(1);
 }
 
 function assertArtifactContract(taskDir, taskPath, contract, terminalCommand) {
@@ -1045,6 +1024,13 @@ if (isStartCommand) {
     process.exit(1);
   }
 }
+// Before resolveTarget, which ticks the box.
+const caller = assertOneReviewRowPerCommand(taskPath, signalPath, {
+  stepNumber,
+  terminalCommand,
+  markLast: Boolean(opts['mark-last']),
+  flowType: loadTerminalContract(taskDir, taskPath)?.flowType,
+});
 const target =
   isStartCommand || isOperatorCommand
     ? { stepNumber: null, label: 'started' }
@@ -1097,6 +1083,7 @@ if (!isStartCommand && target.stepNumber != null && recordedEvent === -1) {
     stepNumber: target.stepNumber,
     label: target.label,
     checkedAt: now,
+    ...caller,
     // Two different claims, two fields. `reason` is why a step was waived and
     // is what the order check quotes back when a skip was not declared; `note`
     // is what the worker observed doing a step it did perform. Sharing one key
