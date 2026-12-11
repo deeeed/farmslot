@@ -16,7 +16,7 @@ test('formatLiveActivityElapsed formats seconds, zero-padded minutes, and hours'
   assert.equal(formatLiveActivityElapsed(3_780_000), '1h 03m');
 });
 
-test('resolveLiveActivityPillModel hides when idle or disconnected', () => {
+test('resolveLiveActivityPillModel hides when idle', () => {
   assert.equal(
     resolveLiveActivityPillModel({
       streaming: false,
@@ -25,15 +25,22 @@ test('resolveLiveActivityPillModel hides when idle or disconnected', () => {
     }).visible,
     false,
   );
-  assert.equal(
-    resolveLiveActivityPillModel({
-      streaming: true,
-      connected: false,
-      work: { since: 5_000, tool: 'Run tests' },
-      nowMs: 10_000,
-    }).visible,
-    false,
-  );
+});
+
+test('resolveLiveActivityPillModel keeps its line through a dropped connection', () => {
+  const model = resolveLiveActivityPillModel({
+    streaming: true,
+    connected: false,
+    work: { since: 5_000, tool: 'Run tests' },
+    nowMs: 10_000,
+  });
+  assert.equal(model.visible, true);
+  assert.equal(model.statusLabel, 'Offline');
+  // A turn can end while offline: the pill never claims the agent is still active.
+  assert.doesNotMatch(model.accessibilityLabel, /Agent active/);
+  assert.match(model.accessibilityLabel, /last known elapsed 5s/);
+  assert.equal(model.detailLabel, null);
+  assert.equal(model.elapsedLabel, '5s');
 });
 
 test('resolveLiveActivityPillModel prefers active tool label and computes elapsed from work.since', () => {

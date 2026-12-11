@@ -232,8 +232,9 @@ build_node_dependencies() {
   # so always building is cheap; fail loudly if one cannot build. Each dist/ is
   # switched into place atomically (scripts/build-dist-atomic.mjs), so whatever
   # imports these packages from this checkout never sees a missing dist/
-  # mid-build. --cli-only deploys no node bundle: it builds only the protocol
-  # dist the CLI stage reads, and only when that is missing.
+  # mid-build. The node itself runs from services/node/dist, built the same way.
+  # --cli-only deploys no node bundle: it builds only the protocol dist the CLI
+  # stage reads, and only when that is missing.
   BUILD_PACKAGES=()
   BUILD_DIRS=()
   while IFS=$'\t' read -r pkg_name pkg_dir needs_build; do
@@ -244,6 +245,7 @@ build_node_dependencies() {
     BUILD_PACKAGES+=("$pkg_name")
     BUILD_DIRS+=("$pkg_dir")
   done <<< "$FARMSLOT_DEPS"
+  [[ "$CLI_ONLY" == true ]] || BUILD_PACKAGES+=(@farmslot/node)
   if (( ${#BUILD_PACKAGES[@]} > 0 )); then
     echo "[deploy] building ${BUILD_PACKAGES[*]} (ships from dist/)..."
     if ! node "$SCRIPT_DIR/build-dist-atomic.mjs" "$REPO_ROOT" "${BUILD_PACKAGES[@]}" < /dev/null; then
@@ -256,6 +258,10 @@ build_node_dependencies() {
         exit 1
       fi
     done
+    if [[ "$CLI_ONLY" != true && ! -f "$NODE_SRC/dist/index.js" ]]; then
+      echo "[deploy] ERROR: services/node build reported success but dist/index.js is missing — refusing to deploy" >&2
+      exit 1
+    fi
   fi
 }
 
@@ -443,9 +449,10 @@ fi
 # login shell) would hand down, and so does the token check below, which shares
 # this invocation. Unset rather than set: the node's children inherit its env,
 # and a FARMSLOT_ROOT there would repoint slot scripts and the CLI at the install dir.
-NODE_TSX_ARGS=(/usr/bin/env -u FARMSLOT_ROOT "$NODE_PATH" --require "$REMOTE_DIR/node_modules/tsx/dist/preflight.cjs" --import "file://$REMOTE_DIR/node_modules/tsx/dist/loader.mjs")
-NODE_SERVICE_ARGS=("${NODE_TSX_ARGS[@]}" "$REMOTE_DIR/src/index.ts")
-NODE_TOKEN_CHECK_ARGS=("${NODE_TSX_ARGS[@]}" "$REMOTE_DIR/src/check-node-token.ts")
+# The node runs its compiled build: plain node, no TypeScript loader.
+NODE_RUN_ARGS=(/usr/bin/env -u FARMSLOT_ROOT "$NODE_PATH")
+NODE_SERVICE_ARGS=("${NODE_RUN_ARGS[@]}" "$REMOTE_DIR/dist/index.js")
+NODE_TOKEN_CHECK_ARGS=("${NODE_RUN_ARGS[@]}" "$REMOTE_DIR/dist/check-node-token.js")
 NODE_SERVICE_PATH="$NODE_DIR:/usr/local/bin:/usr/bin:/bin"
 if [[ "$REMOTE_OS" == "Darwin" ]]; then
   NODE_SERVICE_PATH="$REMOTE_DIR/node_modules/.bin:$NODE_DIR:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/usr/sbin:/bin"
@@ -729,11 +736,10 @@ if run "test -d $OLD_DIR 2>/dev/null"; then
   echo "[deploy] migration complete."
 fi
 
-# --- rsync node source ---
-echo "[deploy] syncing node source..."
-run "mkdir -p $(printf '%q' "$REMOTE_DIR/src")"
-rsync -a --delete "$NODE_SRC/src/" "${RSYNC_PREFIX}$REMOTE_DIR/src/"
-rsync -a "$NODE_SRC/tsconfig.json" "${RSYNC_PREFIX}$REMOTE_DIR/tsconfig.json"
+# --- rsync the node build ---
+echo "[deploy] syncing node build..."
+run "mkdir -p $(printf '%q' "$REMOTE_DIR/dist")"
+rsync -a --delete "$NODE_SRC/dist/" "${RSYNC_PREFIX}$REMOTE_DIR/dist/"
 
 # Framework scripts used by preflight/setup hooks via {{farmslot_dir}}/scripts/
 echo "[deploy] syncing framework scripts..."
@@ -1013,6 +1019,9 @@ else
   echo "[deploy] ERROR: unsupported OS '$REMOTE_OS'"
   exit 1
 fi
+
+# The node now runs from dist/; drop the TypeScript source an earlier deploy ran from.
+run "rm -rf $(printf '%q' "$REMOTE_DIR/src") $(printf '%q' "$REMOTE_DIR/tsconfig.json")"
 
 source "$SCRIPT_DIR/lib/node-cli-refresh.sh"
 

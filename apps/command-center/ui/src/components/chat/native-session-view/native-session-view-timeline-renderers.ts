@@ -256,7 +256,7 @@ function renderActiveSessionBody(
     ? host.receipts.find((receipt) => receipt.commandId === host.localCommand?.commandId)
     : host.receipts.at(-1);
   return html`
-    ${renderSessionIdentityBar(host, session)}
+    ${renderSessionIdentityBar(host, session, sessionAnalytics)}
     <div
       class="layout ${host.workspace && host.workspaceAllowed
         ? 'workspace-visible'

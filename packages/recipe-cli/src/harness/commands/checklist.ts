@@ -15,6 +15,7 @@ import {
 } from '@farmslot/protocol';
 
 import { harnessHost } from '../host.js';
+import { shellQuoteArg } from '../parse-args.js';
 import { EXIT } from '../shared.js';
 
 const require = createRequire(import.meta.url);
@@ -134,6 +135,11 @@ function parseChecklistArgv(argv: string[]): {
   };
 }
 
+function closeoutCommand(): string {
+  const host = harnessHost();
+  return host.closeoutCommand ?? `${host.name} checklist closeout`;
+}
+
 function stageLearningPackage(
   taskDir: string,
   step: string | undefined,
@@ -155,7 +161,7 @@ function stageLearningPackage(
     // Learning capture cannot change a successful task verdict.
   }
   console.error(
-    `Warning: learning capture could not be staged; rerun: ${harnessHost().name} checklist closeout ${taskDir}; task verdict is unchanged.`,
+    `Warning: learning capture could not be staged; rerun: ${closeoutCommand()} ${shellQuoteArg(taskDir)}; task verdict is unchanged.`,
   );
 }
 
@@ -182,7 +188,7 @@ function completedSignal(
     // The mark wrote or matched the signal, so this is unexpected. Its verdict
     // stands; only completion staging can't be decided, so say how to finish it.
     const next = canCloseout
-      ? `; if the run completed, run: ${harnessHost().name} checklist closeout ${taskDir}`
+      ? `; if the run completed, run: ${closeoutCommand()} ${shellQuoteArg(taskDir)}`
       : '';
     console.error(
       `Warning: the signal could not be read after the mark (${error instanceof Error ? error.message : String(error)})${next}; task verdict is unchanged.`,
@@ -299,7 +305,7 @@ export async function handleChecklist(
   if (action === 'closeout' && options.closeout) {
     const result = options.closeout(resolvedTaskDir, forwarded, 'inherit');
     if (result.error) {
-      console.error(`${host} checklist closeout: ${result.error.message}`);
+      console.error(`${closeoutCommand()}: ${result.error.message}`);
       return EXIT.runtime;
     }
     return result.status ?? EXIT.runtime;

@@ -23,9 +23,6 @@ return {
   mounted: true,
   selectedId: view.selectedId,
   inventoryIds: view.sessions.map((session) => session.id),
-  sessionChoices: [...root.querySelectorAll('[data-testid="native-session-select"] option')].map(
-    (option) => option.value,
-  ),
   sessionId: page?.session.id,
   status: state?.status,
   observedAt: state?.observedAt,

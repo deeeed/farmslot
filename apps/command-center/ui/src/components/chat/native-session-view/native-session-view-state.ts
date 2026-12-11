@@ -425,7 +425,6 @@ export abstract class NativeSessionViewState extends LitElement {
   abstract key(suffix: string): string;
   abstract sessionKey(suffix: string): string;
   abstract legacyCopilotSessionKey(suffix: string): string;
-  abstract sessionChoice(session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>): string;
   abstract connect(): Promise<void>;
   abstract loadLocal(): void;
   abstract refreshSessions(): Promise<void>;

@@ -241,7 +241,7 @@
     "packages/agent-runtime/scripts/worker-terminal-contract.cjs": 944,
     "packages/agent-runtime/src/native/acp.ts": 670,
     "packages/agent-runtime/src/native/attachments.ts": 591,
-    "packages/agent-runtime/src/native/claude.ts": 759,
+    "packages/agent-runtime/src/native/claude.ts": 720,
     "packages/agent-runtime/src/native/client.ts": 1080,
     "packages/agent-runtime/src/native/codex.ts": 567,
     "packages/agent-runtime/src/native/ipc.ts": 632,

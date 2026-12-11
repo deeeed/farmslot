@@ -12,6 +12,7 @@ import {
   mergeIncomingConversationDraft,
   nativeAwayFromEnd,
   nativeConversationWritable,
+  nativeFollowAction,
   nativeRetryAvailable,
   nativeTranscriptItemKey,
   nativeTranscriptItemType,
@@ -208,6 +209,19 @@ test('only a jump from beyond the follow slack counts as the screen scrolling it
   assert.equal(nativeAwayFromEnd(79), false);
   assert.equal(nativeAwayFromEnd(80), true);
   assert.equal(nativeAwayFromEnd(5000), true);
+});
+
+test('new output follows only a reader at the end who is not scrolling', () => {
+  const at = (following: boolean, userScrolling: boolean, disclosed = false) =>
+    nativeFollowAction({ following, userScrolling, disclosed });
+  assert.equal(at(true, false), 'pin');
+  // A reader who just began scrolling up is not pulled back by the next streamed token.
+  assert.equal(at(true, true), 'hold');
+  assert.equal(at(false, false), 'hold');
+  assert.equal(at(false, true), 'hold');
+  // Opening a cell re-reads the reader's place instead of scrolling.
+  assert.equal(at(true, false, true), 'recheck');
+  assert.equal(at(false, true, true), 'recheck');
 });
 
 test('an Ask draft arriving before AsyncStorage restore completes never wipes saved pending or responses journals', () => {

@@ -21,8 +21,8 @@ export interface NativeLiveActivityPillProps {
 
 /**
  * Compact 1-line live activity pill rendered above the composer while the agent is actively
- * streaming. Owns its own 1s interval timer (cleaned up immediately on unmount or idle) so the
- * full transcript never re-renders on every tick.
+ * streaming, kept through a dropped connection. Owns its own 1s interval timer (cleaned up
+ * immediately on unmount or idle) so the full transcript never re-renders on every tick.
  */
 export const NativeLiveActivityPill = memo(function NativeLiveActivityPill({
   streaming,
@@ -34,12 +34,13 @@ export const NativeLiveActivityPill = memo(function NativeLiveActivityPill({
 }: NativeLiveActivityPillProps) {
   const active = streaming && connected;
   const fallbackStartRef = useRef<number | null>(null);
+  // Offline, the elapsed time holds its last value, like the header's state.
   const nowMs = useSharedClock(1_000, active);
   const [expanded, setExpanded] = useState(false);
 
-  if (active && fallbackStartRef.current === null) {
+  if (streaming && fallbackStartRef.current === null) {
     fallbackStartRef.current = Date.now();
-  } else if (!active && fallbackStartRef.current !== null) {
+  } else if (!streaming && fallbackStartRef.current !== null) {
     fallbackStartRef.current = null;
   }
 

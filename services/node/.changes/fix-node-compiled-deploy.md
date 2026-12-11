@@ -1,0 +1,2 @@
+- Deployed nodes run the compiled build (`node dist/index.js`) instead of the TypeScript source through the tsx loader.
+- The node caps its service log: past 10 MB, `node.log` moves to `node.log.1` and starts again.

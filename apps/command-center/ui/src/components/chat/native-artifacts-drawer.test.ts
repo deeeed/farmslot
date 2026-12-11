@@ -244,7 +244,6 @@ test('header renders display mode toggle and shows Artifacts (N) badge only when
     },
   };
   const baseContext = {
-    sessions: [],
     selectedId: 'sess-1',
     selectedNodeId: 'local',
     session,
@@ -257,10 +256,8 @@ test('header renders display mode toggle and shows Artifacts (N) badge only when
     fullscreen: false,
     requestCount: 0,
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: () => 'local:sess-1',
     displayMode: 'quiet' as const,
     onCycleDisplayMode() {},
     artifactsOpen: false,

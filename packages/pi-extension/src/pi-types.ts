@@ -290,6 +290,22 @@ export interface PiToolCallEventResult {
   terminate?: boolean;
 }
 
+export interface PiToolResultEvent {
+  type: 'tool_result';
+  toolCallId: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  content: Array<PiTextContent | PiImageContent>;
+  /** Machine-readable result of tools that declare an output schema; pi drops it when a handler replaces `content` without returning it. */
+  structuredContent?: unknown;
+  isError: boolean;
+}
+
+export interface PiToolResultEventResult {
+  content?: Array<PiTextContent | PiImageContent>;
+  structuredContent?: unknown;
+}
+
 export interface PiToolExecutionStartEvent {
   type: 'tool_execution_start';
   toolCallId: string;
@@ -387,6 +403,7 @@ export interface PiExtensionEventMap {
   session_compact: { event: PiSessionCompactEvent; result: void };
   session_tree: { event: PiSessionTreeEvent; result: void };
   tool_call: { event: PiToolCallEvent; result: PiToolCallEventResult | void };
+  tool_result: { event: PiToolResultEvent; result: PiToolResultEventResult | void };
   tool_execution_start: { event: PiToolExecutionStartEvent; result: void };
   tool_execution_update: { event: PiToolExecutionUpdateEvent; result: void };
   tool_execution_end: { event: PiToolExecutionEndEvent; result: void };

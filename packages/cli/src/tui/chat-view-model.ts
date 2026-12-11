@@ -51,6 +51,7 @@ export const CHAT_SLASH_COMMANDS: readonly ChatSlashCommandSpec[] = [
   { name: 'standard', description: 'Show per-tool summaries (default)' },
   { name: 'verbose', description: 'Show thinking preview, tool outputs, and changed files' },
   { name: 'steer', description: 'Steer the currently running turn', argumentHint: '<message>' },
+  { name: 'steer-queued', description: 'Steer all queued follow-ups into the running turn' },
   { name: 'interrupt', description: 'Interrupt the active turn' },
   { name: 'stop', description: 'Alias for /interrupt' },
   { name: 'start', description: 'Start a stopped Co-Pilot session in safe mode' },
@@ -107,6 +108,7 @@ export type ChatSlashAction =
   | { kind: 'display-mode'; mode: ChatDisplayMode }
   | { kind: 'approval-mode'; approvalMode: NativeApprovalMode }
   | { kind: 'steer'; text: string }
+  | { kind: 'steer-queued' }
   | { kind: 'stop' }
   | { kind: 'start-copilot' }
   | { kind: 'rename'; name: string | null }

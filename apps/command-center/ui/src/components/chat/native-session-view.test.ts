@@ -212,8 +212,8 @@ for (const [executionNodeId, homeDirectory] of [
         },
       },
     });
-    // Header session selector is first; the working-directory selector is next.
-    const change = litBindings(Reflect.get(view, 'render').call(view), '@change=')[1];
+    // The header has no session selector, so the working-directory selector is first.
+    const change = litBindings(Reflect.get(view, 'render').call(view), '@change=')[0];
     assert(typeof change === 'function');
     const event = new Event('change');
     Object.defineProperty(event, 'target', { value: { value: `custom:${executionNodeId}` } });

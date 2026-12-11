@@ -1,0 +1,1 @@
+- Slot sandboxes run the dev stack without file watchers: gateway and node use their `start` scripts and the Command Center is built and served by `vite preview`. `FARMSLOT_DEV_WATCH=1` restores `tsx watch` and the Vite dev server; `yarn farmdev` is unchanged.

@@ -1650,12 +1650,12 @@
       "complexity": 64
     },
     "packages/agent-runtime/src/native/claude.ts::start": {
-      "lines": 628,
+      "lines": 588,
       "complexity": 20
     },
     "packages/agent-runtime/src/native/claude.ts::start.onMessage": {
-      "lines": 289,
-      "complexity": 75
+      "lines": 281,
+      "complexity": 72
     },
     "packages/agent-runtime/src/native/client.ts::NativeSessionClient.missingCapability": {
       "lines": 59,

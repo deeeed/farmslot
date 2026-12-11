@@ -1,6 +1,12 @@
 import { css, unsafeCSS } from 'lit';
 
-import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import {
+  colors,
+  fonts,
+  radii,
+  selectedItemDeclarations,
+  spacing,
+} from '../../styles/theme-tokens.js';
 
 /**
  * Shared visual tokens for work inventory tables.
@@ -72,13 +78,7 @@ export const workInventoryTableStyles = css`
   }
   .work-inventory-row.selected,
   .work-inventory-row.selected:hover {
-    background: color-mix(
-      in srgb,
-      var(--accent, ${unsafeCSS(colors.accent)}) 28%,
-      var(--bg-surface, ${unsafeCSS(colors.bgSurface)})
-    );
-    color: var(--text-primary, ${unsafeCSS(colors.textPrimary)});
-    border-color: ${unsafeCSS(colors.accent)}77;
+    ${unsafeCSS(selectedItemDeclarations)}
   }
   .work-inventory-row:focus-visible {
     outline: 2px solid ${unsafeCSS(colors.accent)};

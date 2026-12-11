@@ -280,8 +280,8 @@ export const runListStyles = css`
     gap: 6px;
   }
   /* Eval runs stay in the list but read as evals at a glance. */
-  .run-card.eval-run {
-    box-shadow: inset 3px 0 0 ${unsafeCSS(colors.accent)};
+  .run-card.eval-run:not(.selected) {
+    box-shadow: inset 3px 0 0 ${unsafeCSS(colors.lifecycleManual)};
   }
   .run-row-footer {
     display: flex;
@@ -443,10 +443,6 @@ export const runListStyles = css`
     align-items: center;
     font-size: 11px;
     color: ${unsafeCSS(colors.textMuted)};
-  }
-  .run-card.selected {
-    outline: 2px solid ${unsafeCSS(colors.accent)}66;
-    background: ${unsafeCSS(colors.accent)}12;
   }
   .selector-cell {
     display: flex;
