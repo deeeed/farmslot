@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
+import { nothing } from 'lit';
+
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
 import { colors, selectedItemDeclarations } from '../../styles/theme-tokens.js';
@@ -19,7 +21,8 @@ mock.module('../../gateway-client.js', {
   namedExports: { gateway: { connectionState: 'connected' } },
 });
 
-const { renderPinnedNativeSessionShortcut } = await import('./pinned-slots-renderers.js');
+const { pinnedAriaCurrent, renderPinnedNativeSessionShortcut } =
+  await import('./pinned-slots-renderers.js');
 
 const now = '2026-12-02T00:00:00.000Z';
 
@@ -67,17 +70,18 @@ const host = {
   nativeNodeParam: 'node-a',
 };
 
-test('selected pinned workspace carries aria-current and the shared selection class; attention is a dot', () => {
+test('selected pinned workspace carries aria-current and the shared selection class; attention stays a status dot', () => {
   const selected = litText(renderPinnedNativeSessionShortcut(host, pin('sess-selected')));
   assert.match(selected, /class="fa-active-run active"/);
-  assert.match(selected, /aria-current=page/);
-  assert.doesNotMatch(selected, /fa-active-run-attention/);
+  // No browser location in tests, so the selected pin is the current item.
+  assert.match(selected, /aria-current=true/);
 
   const waiting = litText(renderPinnedNativeSessionShortcut(host, pin('sess-waiting')));
   assert.match(waiting, /class="fa-active-run "/);
-  assert.doesNotMatch(waiting, /aria-current=page/);
+  assert.doesNotMatch(waiting, /aria-current=(page|true)/);
   assert.doesNotMatch(waiting, /needs-attention/);
-  assert.match(waiting, /class="fa-active-run-attention"[^>]*aria-label="Needs attention"/);
+  // Attention is the status dot and label in the meta row, never a border on the card.
+  assert.match(waiting, /fa-active-run-worker-dot"><\/span>waiting/);
 });
 
 test('sidebar pins and Runs rows share one selection style that never uses status colors', () => {
@@ -88,6 +92,19 @@ test('sidebar pins and Runs rows share one selection style that never uses statu
   const shellCss = compact(litText(renderAppShellStyles(true, 240)));
   assert.ok(shellCss.includes(declarations), 'sidebar .fa-active-run.active uses shared selection');
   assert.doesNotMatch(shellCss, /\.fa-active-run\.needs-attention/);
-  assert.ok(compact(runListStyles.cssText).includes(declarations), 'Runs .run-card.selected');
+  // Runs rows are work-inventory rows: one rule, and the eval bar never covers selection.
   assert.ok(compact(workInventoryTableStyles.cssText).includes(declarations), 'inventory rows');
+  assert.doesNotMatch(runListStyles.cssText, /\.run-card\.selected/);
+  assert.match(runListStyles.cssText, /\.run-card\.eval-run:not\(\.selected\)/);
+});
+
+test('aria-current is page only when the pin links to the open page', () => {
+  assert.equal(pinnedAriaCurrent(false, '#slot/a', '#slot/a'), nothing);
+  assert.equal(pinnedAriaCurrent(true, '#slot/a', '#slot/a'), 'page');
+  assert.equal(
+    pinnedAriaCurrent(true, '#native?sessionId=s1', '#native?sessionId=s1&executionNodeId=n'),
+    'page',
+  );
+  // Slot highlighted because its run detail is open: current item, not current page.
+  assert.equal(pinnedAriaCurrent(true, '#slot/a', '#run/r1'), 'true');
 });

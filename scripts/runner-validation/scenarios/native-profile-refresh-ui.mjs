@@ -42,6 +42,13 @@ export async function runScenario({ outDir, timeoutMs = 60000 }) {
     error:p?.querySelector('[role=alert]')?.textContent.trim()
   };`,
     );
+  // The chat header has no New session button; start one through the view's own action.
+  const startNewSession = () =>
+    cdp(
+      'eval',
+      'native',
+      "document.querySelector('native-session-view').selectRouted('');return true;",
+    );
   const click = (selector, profile = false) =>
     cdp(
       'eval',
@@ -93,7 +100,7 @@ export async function runScenario({ outDir, timeoutMs = 60000 }) {
       'native',
       "document.querySelector('whats-new-modal')?.shadowRoot.querySelector('button.primary')?.click();return true;",
     );
-    click('[data-testid=native-new]');
+    startNewSession();
     await wait(readUi, (state) => state.disabled === false, timeoutMs);
     if (readUi().node !== 'local')
       cdp('select', 'native', 'native-session-view >>> [data-testid=native-context]', ROOT);

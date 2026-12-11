@@ -273,6 +273,27 @@ test('renderSessionCostDetail shows priced cost, local-free, and tokens with cos
   assert.match(unpricedHtml, /Cost unavailable · 3\.5k tokens/);
   assert.doesNotMatch(unpricedHtml, /\$/);
 
+  // Live snapshot only: the producer's totalTokens wins over summing fields that overlap
+  // (cached input is already inside inputTokens).
+  const liveOnly = makeSession({
+    model: 'unpriced-model-x',
+    liveUsage: createLiveSessionUsage({
+      runner: 'claude',
+      runnerSessionId: 'acp-1',
+      inputTokens: 1_500_000,
+      cacheReadTokens: 1_470_208,
+      outputTokens: 103_637,
+      totalTokens: 1_603_637,
+      costUsd: null,
+      costSource: 'unavailable',
+      observedAt: '2026-12-10T00:01:00.000Z',
+    }),
+  });
+  assert.match(
+    litText(renderSessionCostDetail({ session: liveOnly, analytics: null })),
+    /· 1\.6M tokens</,
+  );
+
   // No analytics and no live usage at all.
   assert.match(
     litText(renderSessionCostDetail({ session: makeSession(), analytics: null })),
@@ -280,17 +301,27 @@ test('renderSessionCostDetail shows priced cost, local-free, and tokens with cos
   );
 });
 
-test('chat header renders the subagent count once when only subagent telemetry exists', () => {
-  const session = makeSession({ state: 'running' });
-  const analytics = {
-    ...deriveNativeSessionAnalytics({
-      session: { runner: 'claude', model: 'claude-sonnet-5' },
-      events: [],
-    }),
-    hasData: true,
-    subagentCount: 22,
-    compactSubagentLabel: '22 subagents',
-  };
+test('chat header renders the subagent count once, including in the context pill label', () => {
+  const session = makeSession({ state: 'idle' });
+  const subagentEvent = (sequence: number, id: string): NativeSessionEvent => ({
+    sessionId: 'sess-cc-1',
+    sequence,
+    generation: 'gen-1',
+    at: '2026-12-10T00:00:02.000Z',
+    type: 'subagent.started',
+    nativeId: id,
+    subagent: { id, childSessionId: id, label: `Worker ${id}` },
+  });
+  const analytics = deriveNativeSessionAnalytics({
+    session: { runner: 'claude', model: 'claude-sonnet-5', state: 'idle' },
+    events: [
+      usageEvent(1, { inputTokens: 40_000, outputTokens: 5_000, costUsd: 0.48 }),
+      subagentEvent(2, 'child-1'),
+      subagentEvent(3, 'child-2'),
+    ],
+  });
+  assert.equal(analytics.compactSubagentLabel, '2 subagents');
+  assert.match(analytics.compactSummaryLine ?? '', /2 subagents/);
   const html = litText(
     renderNativeSessionHeader({
       ...baseHeaderContext(session),
@@ -298,7 +329,24 @@ test('chat header renders the subagent count once when only subagent telemetry e
       onToggleSubagentsPopover() {},
     }),
   );
+  const contextPill = html.slice(html.indexOf('class="context-meter-pill"'));
   assert.match(html, /data-testid="native-subagents-pill"/);
-  assert.equal(html.match(/22 subagents/g)?.length, 3, 'label, aria-label and title of one pill');
-  assert.doesNotMatch(html, /context-meter-label">22 subagents/);
+  assert.match(contextPill, /context-meter-label/);
+  assert.doesNotMatch(contextPill, /subagent/);
+
+  // Only subagent telemetry: the context pill must not fall back to the subagent count.
+  const onlySubagents = litText(
+    renderNativeSessionHeader({
+      ...baseHeaderContext(session),
+      sessionAnalytics: {
+        ...deriveNativeSessionAnalytics({ session: { runner: 'claude' }, events: [] }),
+        hasData: true,
+        subagentCount: 22,
+        compactSubagentLabel: '22 subagents',
+      },
+      onToggleSubagentsPopover() {},
+    }),
+  );
+  assert.equal(onlySubagents.match(/22 subagents/g)?.length, 3, 'label, aria-label, title');
+  assert.doesNotMatch(onlySubagents, /context-meter-label">22 subagents/);
 });

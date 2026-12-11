@@ -22,17 +22,7 @@ export const colors = {
  * tinted accent fill plus a strong inset accent bar. Status colors (warn/fail) never reuse it, so a
  * row that needs attention can't read as the selected one.
  */
-export const selection = {
-  background: `color-mix(in srgb, ${colors.accent} 24%, ${colors.bgSurface})`,
-  bar: colors.accentHover,
-} as const;
-
-export const selectedItemDeclarations = `
-  background: ${selection.background};
-  border-color: ${selection.bar};
-  box-shadow: inset 4px 0 0 ${selection.bar};
-  color: ${colors.textPrimary};
-`;
+export const selectedItemDeclarations = `background: color-mix(in srgb, ${colors.accent} 24%, ${colors.bgSurface}); border-color: ${colors.accentHover}; box-shadow: inset 4px 0 0 ${colors.accentHover}; color: ${colors.textPrimary};`;
 
 export const fonts = {
   mono: "'SF Mono', 'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace",

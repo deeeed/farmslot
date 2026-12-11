@@ -132,10 +132,9 @@ try {
   );
   for (const session of sessions) {
     await cdp(
-      'select',
+      'eval',
       route,
-      'native-session-view >>> [data-testid="native-session-select"]',
-      session.nodeId === 'local' ? session.id : JSON.stringify([session.nodeId, session.id]),
+      `document.querySelector('native-session-view').selectRouted(${JSON.stringify(session.id)}, ${JSON.stringify(session.nodeId)}); return true;`,
     );
     const current = await until(
       (state) =>

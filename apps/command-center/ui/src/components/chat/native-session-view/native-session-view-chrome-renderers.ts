@@ -389,6 +389,13 @@ export function buildHeaderContext(
     fixedTarget: host.fixedTarget,
     copilotTarget: resolvedCopilotTarget(host),
     pinAllowed: host.hasFarmWorkspaceAccess,
+    sessionSwitcher:
+      host.hasFarmWorkspaceAccess || host.worker || host.fixedTarget
+        ? undefined
+        : {
+            sessions: host.sessions,
+            select: (id: string, node = 'local') => host.selectRouted(id, node),
+          },
     workspaceScope: host.storageScope || getResourceWorkspaceKey() || '',
     selectedId: host.selectedId,
     selectedNodeId: host.selectedNodeId,

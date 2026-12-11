@@ -66,6 +66,8 @@ function sessionTokenTotal(
   if (analytics && analytics.totalTokens > 0) return analytics.totalTokens;
   const usage = session.liveUsage;
   if (!usage?.available) return 0;
+  // Producers report totalTokens; cached input may already be inside inputTokens.
+  if (typeof usage.totalTokens === 'number') return usage.totalTokens;
   return (
     (usage.inputTokens ?? 0) +
     (usage.outputTokens ?? 0) +

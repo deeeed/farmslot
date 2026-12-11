@@ -33,10 +33,9 @@ await waitFor(
 const errors = Array.from(view.querySelectorAll('.error'))
   .map((element) => element.textContent.trim())
   .filter(Boolean);
-const selection = view.querySelector('[data-testid="native-session-select"]')?.value ?? '';
-const [executionNodeId, sessionId] = selection.startsWith('[')
-  ? JSON.parse(selection)
-  : ['local', selection];
+const host = panel.querySelector('native-session-view');
+const sessionId = host?.selectedId ?? '';
+const executionNodeId = sessionId ? (host?.selectedNodeId ?? 'local') : 'local';
 return {
   executionNodeId,
   sessionId,

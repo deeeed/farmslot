@@ -1120,7 +1120,7 @@ test(
               Buffer.from(screenshot.data, 'base64'),
             );
           }
-          await page.click('[data-testid="native-new"]');
+          await page.evaluate("document.querySelector('native-session-view').selectRouted('')");
           const newUrl = await page.evaluate<string>('location.hash');
           assert.equal(new URLSearchParams(newUrl.split('?')[1]).get('executionNodeId'), 'macwork');
           await page.navigate(`${url.split('#')[0]}?proofRestore=new${newUrl}`, 30_000);

@@ -572,7 +572,7 @@ export function renderAppShellStyles(
         display: flex;
         flex-direction: column;
         gap: 4px;
-        padding: 7px;
+        padding: 7px 7px 7px 11px;
         border-radius: 7px;
         border: 1px solid transparent;
         background: ${colors.bgCard};
@@ -607,17 +607,8 @@ export function renderAppShellStyles(
         color: ${colors.statusFail};
         border-color: ${colors.statusFail}88;
       }
-      farm-app .fa-active-run.active,
-      farm-app .fa-active-run.active:hover {
+      farm-app .fa-active-run.active {
         ${selectedItemDeclarations}
-        padding-left: 11px;
-      }
-      farm-app .fa-active-run-attention {
-        flex-shrink: 0;
-        width: 8px;
-        height: 8px;
-        border-radius: 999px;
-        background: ${colors.statusWarn};
       }
       farm-app .fa-active-run-top,
       farm-app .fa-active-run-meta {

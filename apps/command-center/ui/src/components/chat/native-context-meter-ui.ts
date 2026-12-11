@@ -185,10 +185,14 @@ export function renderContextFillPill(options: {
   const label = hasPrimaryTelemetry ? baseLabel : hasInspectorStats ? 'Stats' : undefined;
   if (!label) return nothing;
   const tone = metrics?.tone ?? 'ok';
-  const summary = [
-    metrics ? `Context fill: ${metrics.detailLabel}` : null,
-    analytics?.compactSummaryLine,
-  ]
+  const summaryLine =
+    hideSubagentLabel && analytics?.compactSubagentLabel
+      ? analytics.compactSummaryLine
+          ?.split(' · ')
+          .filter((part) => part !== analytics.compactSubagentLabel)
+          .join(' · ')
+      : analytics?.compactSummaryLine;
+  const summary = [metrics ? `Context fill: ${metrics.detailLabel}` : null, summaryLine]
     .filter(Boolean)
     .join(' · ');
   return html`<button

@@ -8,7 +8,7 @@ import {
 } from '@farmslot/protocol';
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
-import { litBinding, litText } from '../../testing/lit-text.js';
+import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
 
 import { renderNativeReadStatus } from './native-read-status-view.js';
 import { formatShortCwd } from './native-session-cwd-chip.js';
@@ -193,6 +193,48 @@ test('standalone chat header has no session switcher or New session button and k
   assert.equal(litBinding(template, '.nativeSessionId='), 'sess-closed-selected');
   assert.equal(litBinding(template, '.executionNodeId='), 'local');
   assert.equal(litBinding(template, '.label='), 'claude · farmslot');
+});
+
+test('native-only shell keeps the session switcher and New session in the header', () => {
+  const active = makeNativeSession('sess-active', { state: 'idle' });
+  const remote = makeNativeSession('sess-remote', { executionNodeId: 'node-b', state: 'running' });
+  const closed = makeNativeSession('sess-closed', { state: 'closed' });
+  const selections: Array<[string, string | undefined]> = [];
+  const template = renderNativeSessionHeader({
+    sessionSwitcher: {
+      sessions: [active, remote, closed],
+      select: (id, node) => selections.push([id, node]),
+    },
+    selectedId: 'sess-active',
+    selectedNodeId: 'local',
+    session: active,
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: true,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    toggleFullscreen() {},
+    refresh() {},
+    toggleWorkspace() {},
+  });
+  const output = litText(template);
+  assert.match(output, /data-testid="native-session-select"/);
+  assert.match(output, /data-testid="native-new"/);
+  assert.match(output, /value=\["node-b","sess-remote"\]\s+data-filter=active/);
+  assert.match(output, /value=sess-closed\s+data-filter=closed/);
+  assert.deepEqual(litBinding(template, '.filterPills='), [
+    { id: 'active', label: 'Active', count: 2 },
+    { id: 'all', label: 'All', count: 3 },
+  ]);
+  const change = litBindings(template, '@change=')[0];
+  assert(typeof change === 'function');
+  const event = new Event('change');
+  Object.defineProperty(event, 'target', { value: { value: '["node-b","sess-remote"]' } });
+  change(event);
+  assert.deepEqual(selections[0], ['sess-remote', 'node-b']);
 });
 
 test('workspace-pin labels Co-Pilot cleanly and omits pin control for worker-managed sessions', () => {

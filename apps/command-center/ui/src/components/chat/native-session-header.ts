@@ -25,6 +25,11 @@ import type { NativeReadStatusRowContext } from './native-read-status-view.js';
 import { renderHeaderTelemetryPills } from './native-session-cost-ui.js';
 import { renderSessionCwdChip } from './native-session-cwd-chip.js';
 import { renderNativeSessionRenameControl } from './native-session-rename-ui.js';
+import {
+  isLiveNativeSessionState,
+  type NativeSessionSwitcher,
+  renderNativeSessionSwitcher,
+} from './native-session-switcher.js';
 import { renderSubagentsPill } from './native-subagents-ui.js';
 import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
@@ -33,9 +38,7 @@ export interface NativeSessionCopilotTarget {
   executionNodeId: string;
 }
 
-export function isLiveNativeSessionState(state: NativeSessionInfo['state']): boolean {
-  return state !== 'closed' && state !== 'failed';
-}
+export { isLiveNativeSessionState };
 
 export function isCopilotNativeSession(
   session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>,
@@ -88,6 +91,8 @@ interface NativeSessionHeaderContext {
   fixedTarget?: boolean;
   copilotTarget?: NativeSessionCopilotTarget;
   pinAllowed?: boolean;
+  /** Native-only shell: no Sessions screen or Quick Actions, so the header keeps the switcher. */
+  sessionSwitcher?: NativeSessionSwitcher;
   workspaceScope?: string;
   selectedId: string;
   selectedNodeId: string;
@@ -150,8 +155,15 @@ function renderHeaderTargetControls(ctx: NativeSessionHeaderContext) {
     return html`<strong data-testid="native-worker-label">${ctx.worker.label}</strong>
       <a href=${`#run/${ctx.worker.runId}`}>Task controls</a>`;
   }
-  // Switching and starting sessions lives in the Sessions screen, Quick Actions and Co-Pilot.
-  return nothing;
+  // Farm users switch and start sessions from the Sessions screen, Quick Actions and Co-Pilot.
+  if (!ctx.sessionSwitcher) return nothing;
+  return renderNativeSessionSwitcher({
+    switcher: ctx.sessionSwitcher,
+    selectedId: ctx.selectedId,
+    selectedNodeId: ctx.selectedNodeId,
+    hasSession: Boolean(ctx.session),
+    busy: ctx.busy,
+  });
 }
 
 function renderHeaderContextPill(ctx: NativeSessionHeaderContext) {

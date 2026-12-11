@@ -1,5 +1,5 @@
-- Selected items in the sidebar pinned workspaces and the Runs list share one selection style (tinted fill, accent bar, `aria-current`/`aria-selected`); attention shows as a status dot instead of a competing border.
+- Selected items in the sidebar pinned workspaces and the Runs list share one selection style (tinted fill, accent bar, `aria-current`/`aria-selected`); attention shows only as the status dot and label, not a competing border.
 - Header Projects/Machines filter chips meet WCAG AA contrast, expose `aria-pressed`, and mark active filters with a check.
-- The chat header drops the session switcher and New session button; New Chat Session and Switch Chat Session are Quick Actions, and the Sessions screen keeps both.
+- The chat header drops the session switcher and New session button for farm users; New Chat Session and Switch Chat Session are Quick Actions, and the Sessions screen keeps both. Native-only users keep both in the header.
 - The subagent count renders once in the chat header.
 - Session details show session cost, or token totals with "Cost unavailable" when the session has no priced usage.

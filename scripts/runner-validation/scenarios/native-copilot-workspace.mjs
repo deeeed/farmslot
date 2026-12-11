@@ -170,18 +170,9 @@ export async function runScenario({ runnerAdapter, timeoutMs = 180000, outDir, m
     const selectSaved = async () => {
       const ui = await observe();
       if (ui.sessionId !== state.sessionId) {
-        await until(
-          () =>
-            evaluate(
-              `return Array.from(${viewRoot}?.querySelector('[data-testid="native-session-select"]')?.options??[]).some(option=>option.value===${JSON.stringify(selectionValue(state.sessionId))});`,
-            ),
-          'saved session option',
-        );
-        await cdp(
-          'select',
-          route,
-          `${viewSelector}[data-testid="native-session-select"]`,
-          selectionValue(state.sessionId),
+        // The chat header has no session switcher; select through the view's own action.
+        await evaluate(
+          `document.querySelector('native-session-view').selectRouted(${JSON.stringify(state.sessionId)}, ${JSON.stringify(executionNodeId)}); return true;`,
         );
       }
       await until(async () => {
@@ -299,7 +290,9 @@ export async function runScenario({ runnerAdapter, timeoutMs = 180000, outDir, m
           context,
           'Register the disposable execution-node slot in the isolated pool first',
         );
-        await click('[data-testid="native-new"]');
+        await evaluate(
+          "document.querySelector('native-session-view').selectRouted(''); return true;",
+        );
         await evaluate(`const button=Array.from(${viewRoot}?.querySelectorAll('button')??[]).find(item=>item.textContent.trim()==='Refresh sessions');
           if(!button || button.disabled)throw new Error('Refresh sessions unavailable');button.click();return true;`);
         await until(
@@ -363,7 +356,9 @@ export async function runScenario({ runnerAdapter, timeoutMs = 180000, outDir, m
         const matches = catalog.contexts.filter((context) => context.cwd === fixture);
         assert.ok(matches.some((context) => context.executionNodeId === executionNodeId));
         assert.ok(matches.some((context) => (context.executionNodeId ?? 'local') === 'local'));
-        await click('[data-testid="native-new"]');
+        await evaluate(
+          "document.querySelector('native-session-view').selectRouted(''); return true;",
+        );
         await click('[data-testid="native-refresh"]');
         await until(async () => {
           const ui = await observe();

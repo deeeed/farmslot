@@ -40,9 +40,12 @@ export async function runScenario({ explicit, outDir, timeoutMs = 120000 }) {
       `const view=document.querySelector('native-session-view');const root=view?.shadowRoot;${body}`,
     ]);
   const view = (body) => viewWithin(30000, body);
-  const click = (selector) =>
-    view(
-      `const button=root?.querySelector(${JSON.stringify(selector)});if(!button||button.disabled)throw Error('Control unavailable');button.click();return {clicked:true};`,
+  // The chat header has no New session button; start one through the view's own action.
+  const startNewSession = () =>
+    cdp(
+      'eval',
+      'native',
+      "document.querySelector('native-session-view').selectRouted('');return true;",
     );
   let target;
   let browser = false;
@@ -98,7 +101,7 @@ export async function runScenario({ explicit, outDir, timeoutMs = 120000 }) {
       30000,
     );
     const current = view('return {selected:!!view?.session};');
-    if (current.selected) click('[data-testid=native-new]');
+    if (current.selected) startNewSession();
     await wait(
       () => view('return {ready:!!root?.querySelector(\'[data-testid="native-prompt"]\')};'),
       (value) => value.ready,

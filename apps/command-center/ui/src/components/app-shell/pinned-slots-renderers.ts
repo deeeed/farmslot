@@ -48,16 +48,17 @@ export function renderWorkerReadStatus(host: AppShellHost) {
   `;
 }
 
-/** Attention is a status dot beside the label, never a border that competes with selection. */
-export function renderPinnedAttentionDot(needsAttention: boolean) {
-  return needsAttention
-    ? html`<span
-        class="fa-active-run-attention"
-        role="img"
-        aria-label="Needs attention"
-        title="Needs attention"
-      ></span>`
-    : nothing;
+/**
+ * `page` only when the pin's link leads to the open page; a slot highlighted because its run
+ * detail is open is the current item, not the current page.
+ */
+export function pinnedAriaCurrent(
+  selected: boolean,
+  href: string,
+  currentHash = typeof location === 'undefined' ? '' : location.hash,
+) {
+  if (!selected) return nothing;
+  return href.split('?')[0] === currentHash.split('?')[0] ? 'page' : 'true';
 }
 
 export function renderPinnedNativeSessionShortcut(
@@ -95,13 +96,12 @@ export function renderPinnedNativeSessionShortcut(
       <div class="fa-active-run-wrap" data-pinned-native-session=${pin.nativeSessionId}>
         <a
           class="fa-active-run ${view.selected ? 'active' : ''}"
-          aria-current=${view.selected ? 'page' : nothing}
+          aria-current=${pinnedAriaCurrent(view.selected, view.href)}
           href=${view.href}
           title=${view.title}
         >
           <div class="fa-active-run-top">
             <span class="fa-active-run-ticket">${view.displayLabel}</span>
-            ${renderPinnedAttentionDot(view.needsAttention)}
             <span
               class="fa-active-run-flow"
               style=${view.isCopilot
@@ -168,13 +168,12 @@ export function renderPinnedSlotShortcut(host: AppShellHost, pin: PinnedWorkspac
       <div class="fa-active-run-wrap">
         <a
           class="fa-active-run ${view.selected ? 'active' : ''}"
-          aria-current=${view.selected ? 'page' : nothing}
+          aria-current=${pinnedAriaCurrent(view.selected, view.href)}
           href=${view.href}
           title=${`${view.slotId ?? view.runId}${pin.label ? ` · ${pin.label}` : ''}${view.run ? ` · ${view.run.ticketOrPr}` : ''}`}
         >
           <div class="fa-active-run-top">
             <span class="fa-active-run-ticket">${view.displayLabel}</span>
-            ${renderPinnedAttentionDot(view.needsAttention)}
             ${view.machine || pin.label
               ? html`<span class="fa-active-run-flow" style="--flow-color:#94a3b8"
                   >${view.machine}</span

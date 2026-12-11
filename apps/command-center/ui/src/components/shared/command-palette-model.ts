@@ -139,18 +139,12 @@ function runPriority(status: string): number {
   return 2;
 }
 
-/**
- * Build categorized Command Palette items from current shell state (Quick Actions,
- * Navigation surfaces, active/waiting/parked Runs, and Fleet Slots).
- */
-export function buildCommandPaletteItems(input: CommandPaletteBuildInput): CommandPaletteItem[] {
-  const items: CommandPaletteItem[] = [];
-  const flags: FeatureFlagsMap = input.featureFlags
-    ? { ...input.featureFlags }
-    : { ...defaultFeatureFlags(), alphaFeatures: Boolean(input.alphaEnabled) };
-
-  // 1. Quick Actions
-  items.push(
+/** Quick Actions: direct jumps that don't map one-to-one onto a nav surface. */
+function buildQuickActionItems(
+  input: CommandPaletteBuildInput,
+  flags: FeatureFlagsMap,
+): CommandPaletteItem[] {
+  return [
     ...(flags.copilot
       ? [
           {
@@ -244,7 +238,21 @@ export function buildCommandPaletteItems(input: CommandPaletteBuildInput): Comma
       href: '#config',
       actionId: 'open-config',
     },
-  );
+  ];
+}
+
+/**
+ * Build categorized Command Palette items from current shell state (Quick Actions,
+ * Navigation surfaces, active/waiting/parked Runs, and Fleet Slots).
+ */
+export function buildCommandPaletteItems(input: CommandPaletteBuildInput): CommandPaletteItem[] {
+  const items: CommandPaletteItem[] = [];
+  const flags: FeatureFlagsMap = input.featureFlags
+    ? { ...input.featureFlags }
+    : { ...defaultFeatureFlags(), alphaFeatures: Boolean(input.alphaEnabled) };
+
+  // 1. Quick Actions
+  items.push(...buildQuickActionItems(input, flags));
 
   // 2. Navigation
   for (const nav of SHELL_NAV_ITEMS) {

@@ -25,7 +25,6 @@ export const planningChoiceStyles = css`
     border-color: ${unsafeCSS(colors.accentHover)};
     color: ${unsafeCSS(colors.textPrimary)};
   }
-  /* Contrast on the dark surfaces: idle text 5.4:1, idle border 3.6:1, active text 10:1. */
   .choice-button.active {
     background: color-mix(in srgb, ${unsafeCSS(colors.accent)} 28%, transparent);
     color: ${unsafeCSS(colors.textPrimary)};
