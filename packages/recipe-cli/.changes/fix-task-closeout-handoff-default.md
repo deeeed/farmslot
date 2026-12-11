@@ -1,0 +1,1 @@
+- Learning-capture warnings now name a closeout command that exists (`farmslot task closeout <task-dir>` from the farmslot CLI) instead of `farmslot recipe checklist closeout`. Hosts can set `closeoutCommand` to spell their own.

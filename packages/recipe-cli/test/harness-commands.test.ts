@@ -291,6 +291,26 @@ test('marking the completion row stages learnings and shows completion guidance'
   assert.deepEqual(calls, ['beforeComplete', 'closeout']);
 });
 
+// The farmslot front door for closeout is `farmslot task closeout`; there is no
+// `farmslot recipe checklist`, so the retry hint must name the command that exists.
+test('a failed learning capture names the closeout command the host exposes', async (t) => {
+  const { dir, options, signal } = completionRowTask(
+    t,
+    'Finish: run `<task>/mark complete --mark-last`',
+  );
+  const failing = { ...options, closeout: () => ({ status: 1 }) };
+  const errors = t.mock.method(console, 'error', () => {});
+  assert.equal(await handleChecklist(['mark', dir, '1'], failing), 0);
+  assert.equal(await handleChecklist(['mark', dir, '2'], failing), 0);
+  assert.equal(signal().status, 'complete');
+  const warnings = errors.mock.calls.map((call) => String(call.arguments[0]));
+  assert.ok(
+    warnings.some((line) => line.includes(`rerun: farmslot task closeout ${dir};`)),
+    warnings.join('\n'),
+  );
+  assert.ok(!warnings.some((line) => line.includes('checklist closeout')), warnings.join('\n'));
+});
+
 test('a completion row that waives learnings completes without staging them', async (t) => {
   const { dir, calls, options, signal } = completionRowTask(
     t,
