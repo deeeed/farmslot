@@ -331,9 +331,9 @@ test('a non-numbered mark still reaches the mark script with an invalid checklis
 });
 
 // A team review skill's task (CHECKLIST.md under a review-pr contract) marks through a host CLI,
-// which spawns the mark engine. The engine must still see the command that ran `mark`, or the
-// `for i in {4..34}; do mark $i; done` loop of mobile#41795 goes through.
-test('a hosted review mark refuses a second row from the same command', (t) => {
+// which spawns the mark engine. The `for i in {4..34}; do mark $i; done` loop of mobile#41795
+// must stop there too.
+test('a hosted review mark refuses rows marked back to back', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'host-review-rows-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(path.join(dir, 'inputs'), { recursive: true });
@@ -367,20 +367,21 @@ test('a hosted review mark refuses a second row from the same command', (t) => {
     `#!/usr/bin/env bash\nexec ${JSON.stringify(process.execPath)} --import ${JSON.stringify(import.meta.resolve('tsx'))} ${JSON.stringify(host)} ${JSON.stringify(dir)} "$@"\n`,
     { mode: 0o755 },
   );
-  const env = { ...process.env };
-  delete env.FARMSLOT_MARK_CALLER_PID;
   const command = (script: string) =>
-    spawnSync('bash', ['-c', script], { cwd: dir, encoding: 'utf8', env });
-  const steps = () =>
-    (
-      JSON.parse(readFileSync(path.join(dir, 'SIGNAL.json'), 'utf8')) as {
-        checklistTiming: { events: Array<{ stepNumber: number }> };
-      }
-    ).checklistTiming.events.map((event) => event.stepNumber);
+    spawnSync('bash', ['-c', script], { cwd: dir, encoding: 'utf8' });
+  const signalPath = path.join(dir, 'SIGNAL.json');
+  type Ledger = { checklistTiming: { events: Array<{ stepNumber: number; checkedAt: string }> } };
+  const ledger = () => JSON.parse(readFileSync(signalPath, 'utf8')) as Ledger;
+  const steps = () => ledger().checklistTiming.events.map((event) => event.stepNumber);
 
   const loop = command('for i in 1 2 3; do ./mark $i; done');
-  assert.match(loop.stderr, /step 2 comes from the same command that marked step 1/);
+  assert.match(loop.stderr, /step 2 follows step 1 with no review between them/);
   assert.deepEqual(steps(), [1]);
+  // The reviewer spends time on row 2: move the receipt back instead of waiting.
+  const aged = ledger();
+  for (const event of aged.checklistTiming.events)
+    event.checkedAt = new Date(Date.parse(event.checkedAt) - 10_000).toISOString();
+  writeFileSync(signalPath, JSON.stringify(aged));
   const separate = command('./mark 2');
   assert.equal(separate.status, 0, separate.stderr);
   assert.deepEqual(steps(), [1, 2]);

@@ -1,1 +1,1 @@
-- `WorkerSignalChecklistEvent` gains optional `caller` and `callerUnverified`: the review row receipt that shows which command marked the row.
+- `WorkerSignalChecklistEvent` gains optional `carried`: a review row that restates an earlier round's verdict, exempt from the review pace rule.

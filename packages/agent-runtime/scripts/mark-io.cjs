@@ -93,6 +93,26 @@ function parseChecklist(markdown) {
   return { lines, items };
 }
 
+/** A signal's checklist timing: its source checklist and a copy of its events. */
+function timingOf(signal, source) {
+  const timing =
+    signal.checklistTiming && typeof signal.checklistTiming === 'object'
+      ? signal.checklistTiming
+      : { schemaVersion: 1, source, events: [] };
+  const events = Array.isArray(timing.events) ? [...timing.events] : [];
+  return { source: timing.source || source, events };
+}
+
+/** Events plus a first event for `stepNumber`; unchanged when that step already has one. */
+function appendTimingEvent(events, stepNumber, label, now) {
+  if (stepNumber == null) return events;
+  const seen = events.some(
+    (event) => event && (event.stepNumber === stepNumber || event.index === stepNumber - 1),
+  );
+  if (seen) return events;
+  return [...events, { stepNumber, label, checkedAt: now }];
+}
+
 /** True when no step is left unchecked: the worker has run out of steps to do. */
 function checklistFullyChecked(file) {
   try {
@@ -149,6 +169,8 @@ module.exports = {
   pickSignalPassthrough,
   operatorWaitHistory,
   parseChecklist,
+  timingOf,
+  appendTimingEvent,
   markStepInLines,
   markStepInFile,
 };

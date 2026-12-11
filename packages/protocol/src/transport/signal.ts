@@ -208,13 +208,11 @@ export interface WorkerSignalChecklistEvent {
    */
   remarkedAt?: string;
   /**
-   * A review row's receipt: the pid of the command that ran its `mark` (its shell, or the
-   * mark's own first process when none). Two rows with one caller were marked together, which
-   * the mark refuses and review completion rejects. Absent on a worker's checklist.
+   * A review row that restates an earlier round's verdict for a scope that did not change
+   * (`mark N --carried "<reason>"`, reason in `reason`). It claims no review this round, so the
+   * one-row-at-a-time pace rule skips it.
    */
-  caller?: number;
-  /** Set when the caller's process name was hidden (a sandbox), so it was not known to be a shell. */
-  callerUnverified?: true;
+  carried?: true;
 }
 
 export interface WorkerSignalChecklistStepDuration {

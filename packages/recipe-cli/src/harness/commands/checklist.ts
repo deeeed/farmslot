@@ -281,16 +281,6 @@ function stepGatesReady(
   return gates.every((gate) => !gate.label.test(row.rawLabel) || gate.ready(taskDir, String(step)));
 }
 
-// The mark runtime refuses a second review row from one command, which it tells by the
-// process that ran `mark`. It would see this process instead, so pass this process's parent.
-function runMarkScript(taskDir: string, forwarded: readonly string[]): SpawnSyncReturns<Buffer> {
-  const caller = process.env.FARMSLOT_MARK_CALLER_PID || String(process.ppid);
-  return spawnSync(process.execPath, [MARK_SCRIPT, taskDir, ...forwarded], {
-    stdio: 'inherit',
-    env: { ...process.env, FARMSLOT_MARK_CALLER_PID: caller },
-  });
-}
-
 export async function handleChecklist(
   argv: string[],
   options: ChecklistCommandOptions = {},
@@ -357,7 +347,9 @@ export async function handleChecklist(
   if (!stepGatesReady(resolvedTaskDir, step, gates, targetOverrides.checklist)) return EXIT.runtime;
   if (step === 'complete') options.beforeComplete?.(resolvedTaskDir);
 
-  const result = runMarkScript(resolvedTaskDir, forwarded);
+  const result = spawnSync(process.execPath, [MARK_SCRIPT, resolvedTaskDir, ...forwarded], {
+    stdio: 'inherit',
+  });
   if (result.error) {
     console.error(`${host} checklist mark: ${result.error.message}`);
     return EXIT.runtime;

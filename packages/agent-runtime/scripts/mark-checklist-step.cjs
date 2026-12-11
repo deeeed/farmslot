@@ -4,7 +4,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { materializeReviewCoverage } = require('./review-coverage.cjs');
-const { assertOneReviewRowPerCommand } = require('./review-row-marks.cjs');
+const { reviewRowPaceRefusal } = require('./review-row-marks.cjs');
 const { validateEvidenceManifest, evidenceManifestArtifacts } = require('./evidence-manifest.cjs');
 const {
   expandedArtifactsForCommand,
@@ -199,6 +199,13 @@ if (isStartCommand && Object.keys(opts).length > 0) usage();
 if (stepToken === 'resume' && Object.keys(opts).length > 0) usage();
 if (skipReason !== null && stepNumber === null) {
   console.error('--skip applies to a numbered step: ./mark N --skip "<reason>"');
+  process.exit(2);
+}
+// `--carried "<reason>"`: a review row restating an earlier round's verdict (review-row-marks.cjs).
+const carriedReason = typeof opts.carried === 'string' ? opts.carried.trim() || null : null;
+const carryMisused = skipReason !== null || opts.reason !== undefined || stepNumber === null;
+if (opts.carried !== undefined && (carriedReason === null || carryMisused)) {
+  console.error('--carried takes a reason on a numbered step: ./mark N --carried "<why it holds>"');
   process.exit(2);
 }
 
@@ -1025,12 +1032,17 @@ if (isStartCommand) {
   }
 }
 // Before resolveTarget, which ticks the box.
-const caller = assertOneReviewRowPerCommand(taskPath, signalPath, {
+const paceRefusal = reviewRowPaceRefusal(taskPath, signalPath, {
   stepNumber,
-  terminalCommand,
-  markLast: Boolean(opts['mark-last']),
-  flowType: loadTerminalContract(taskDir, taskPath)?.flowType,
+  markLast: Boolean(terminalCommand && opts['mark-last']),
+  carried: carriedReason !== null,
+  skipped: skipReason !== null,
+  complete: terminalCommand === 'complete',
 });
+if (paceRefusal) {
+  console.error(paceRefusal);
+  process.exit(1);
+}
 const target =
   isStartCommand || isOperatorCommand
     ? { stepNumber: null, label: 'started' }
@@ -1083,7 +1095,7 @@ if (!isStartCommand && target.stepNumber != null && recordedEvent === -1) {
     stepNumber: target.stepNumber,
     label: target.label,
     checkedAt: now,
-    ...caller,
+    ...(carriedReason !== null ? { carried: true, reason: carriedReason } : {}),
     // Two different claims, two fields. `reason` is why a step was waived and
     // is what the order check quotes back when a skip was not declared; `note`
     // is what the worker observed doing a step it did perform. Sharing one key

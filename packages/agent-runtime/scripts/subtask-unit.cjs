@@ -31,9 +31,12 @@ const {
   pickSignalPassthrough,
   operatorWaitHistory,
   readJson,
+  timingOf,
+  appendTimingEvent,
   writeIndex,
   writeSignal,
 } = require('./mark-io.cjs');
+const { reviewRowPaceRefusal } = require('./review-row-marks.cjs');
 
 // Child checklist units (ADR-060; contract in docs/reference/agent-runtime.md
 // and docs/reference/task-directory-contract.md).
@@ -411,24 +414,6 @@ function readSubtaskSource(spec, taskDir) {
 
 // ---------------------------------------------------------------------------
 // signals
-
-function timingOf(signal, source) {
-  const timing =
-    signal.checklistTiming && typeof signal.checklistTiming === 'object'
-      ? signal.checklistTiming
-      : { schemaVersion: 1, source, events: [] };
-  const events = Array.isArray(timing.events) ? [...timing.events] : [];
-  return { source: timing.source || source, events };
-}
-
-function appendTimingEvent(events, stepNumber, label, now) {
-  if (stepNumber == null) return events;
-  const seen = events.some(
-    (event) => event && (event.stepNumber === stepNumber || event.index === stepNumber - 1),
-  );
-  if (seen) return events;
-  return [...events, { stepNumber, label, checkedAt: now }];
-}
 
 /**
  * The parent-signal effect of a child command. Shape-identical to a parent
@@ -940,6 +925,13 @@ function subComplete(taskDir, unit, rest) {
       );
     }
   }
+  // The parent row this completion awards is a review row like any other.
+  const parentSignal = path.join(taskDir, targetForChecklistBasename(unit.parent.checklist).signal);
+  const parentPath = path.join(taskDir, unit.parent.checklist);
+  const pace = reviewRowPaceRefusal(parentPath, parentSignal, {
+    stepNumber: unit.parent.stepNumber,
+  });
+  if (pace) throw new SubtaskRefusal(pace);
   tickRows(child, finalRows);
 
   const now = new Date().toISOString();

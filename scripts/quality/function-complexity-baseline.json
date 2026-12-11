@@ -2534,7 +2534,7 @@
       "complexity": 90
     },
     "packages/recipe-cli/src/harness/commands/checklist.ts::handleChecklist": {
-      "lines": 92,
+      "lines": 94,
       "complexity": 30
     },
     "packages/recipe-cli/src/harness/commands/discover.ts::handleActions": {
