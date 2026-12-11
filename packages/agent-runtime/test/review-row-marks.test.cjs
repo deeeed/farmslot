@@ -71,7 +71,7 @@ function command(dir, script) {
 const markedRows = (signal) => signal.checklistTiming.events.map((event) => event.stepNumber);
 const boxes = (dir) => readFileSync(path.join(dir, 'REVIEW.md'), 'utf8');
 
-// mobile#41795 warm r2: `for i in {4..34}; do mark $i; done` marked 31 rows in one command and
+// A production warm round ran `for i in {4..34}; do mark $i; done`: 31 rows in one command, and
 // finish accepted the review. Replayed here, only the loop's first row is recorded.
 test('a loop that marks review rows is refused after its first row, through any entry', (t) => {
   const { dir, signal, later } = reviewTask(t);
@@ -89,7 +89,7 @@ test('a loop that marks review rows is refused after its first row, through any 
   assert.equal(signal().status, 'running');
 });
 
-// mobile#41384: a helper script wrote the ledger and called mark for a batch of rows.
+// Another production round: a helper script wrote the ledger and called mark for a batch of rows.
 test('a helper script that marks a batch is refused after its first row', (t) => {
   const { dir, signal } = reviewTask(t);
   writeFileSync(

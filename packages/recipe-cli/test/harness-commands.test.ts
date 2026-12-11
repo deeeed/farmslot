@@ -331,7 +331,7 @@ test('a non-numbered mark still reaches the mark script with an invalid checklis
 });
 
 // A team review skill's task (CHECKLIST.md under a review-pr contract) marks through a host CLI,
-// which spawns the mark engine. The `for i in {4..34}; do mark $i; done` loop of mobile#41795
+// which spawns the mark engine. A production round's `for i in {4..34}; do mark $i; done` loop
 // must stop there too.
 test('a hosted review mark refuses rows marked back to back', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'host-review-rows-'));
