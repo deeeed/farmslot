@@ -20,6 +20,24 @@ function decodeHostReply(raw: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+/**
+ * Collects a socket's bytes up to `limit`, decoding once at the end. Re-measuring an
+ * accumulated string on every chunk is quadratic and blocked the gateway for seconds on large
+ * list replies.
+ */
+export function collectBoundedUtf8(limit: number, overflow: () => void) {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  return {
+    push(chunk: Buffer): void {
+      bytes += chunk.length;
+      if (bytes > limit) overflow();
+      else chunks.push(chunk);
+    },
+    text: (): string => Buffer.concat(chunks, bytes).toString('utf8'),
+  };
+}
+
 function buildHostError(result: Record<string, unknown>): Error {
   const errorCode = result.errorCode;
   const preserveCode =
@@ -44,9 +62,10 @@ function buildHostError(result: Record<string, unknown>): Error {
 export function requestHost<T>(host: HostIdentity, request: HostRequest): Promise<T> {
   return new Promise((resolve, reject) => {
     const socket = connect(host.socket);
-    let received = '';
+    const received = collectBoundedUtf8(8 * 1024 * 1024, () =>
+      socket.destroy(unknownReplyError('Native host reply exceeds limit')),
+    );
     let sent = false;
-    socket.setEncoding('utf8');
     socket.setTimeout(request.method === NATIVE_WORKER_COMPACT ? 180_000 : 45_000, () =>
       socket.destroy(unknownReplyError('Native host reply timed out; mutation outcome is unknown')),
     );
@@ -68,15 +87,11 @@ export function requestHost<T>(host: HostIdentity, request: HostRequest): Promis
       sent = true;
       socket.end(`${JSON.stringify({ token: host.token, request })}\n`);
     });
-    socket.on('data', (chunk: string) => {
-      received += chunk;
-      if (Buffer.byteLength(received) > 8 * 1024 * 1024)
-        socket.destroy(unknownReplyError('Native host reply exceeds limit'));
-    });
+    socket.on('data', (chunk: Buffer) => received.push(chunk));
     socket.on('end', () => {
       let result: Record<string, unknown>;
       try {
-        result = decodeHostReply(received);
+        result = decodeHostReply(received.text());
       } catch (error) {
         reject(
           unknownReplyError('Native host reply was truncated; mutation outcome is unknown', error),

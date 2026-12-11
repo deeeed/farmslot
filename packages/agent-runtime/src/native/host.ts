@@ -6,6 +6,7 @@ import { RUNNER_AUTH_REQUIRED_CODE } from './auth-error.js';
 import { NativeConversationSubscription } from './conversation.js';
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
 import { authenticated, decodeRequest, type HostIdentity, object } from './ipc.js';
+import { collectBoundedUtf8 } from './ipc-transport.js';
 import { NativeSessionManager } from './manager.js';
 import { privateDirectory, readJson } from './storage.js';
 import {
@@ -111,17 +112,13 @@ async function dispatchStandaloneAction(p: StandaloneActionRequest): Promise<unk
   }
 }
 const server = createServer({ allowHalfOpen: true }, (socket) => {
-  socket.setEncoding('utf8');
   socket.setTimeout(50_000, () => socket.destroy());
-  let input = '';
+  const input = collectBoundedUtf8(1024 * 1024, () => socket.destroy());
   socket.on('error', (error: NodeJS.ErrnoException) => {
     // Peer loss only ends this RPC. The host and its operation remain authoritative.
     if (!['EPIPE', 'ECONNRESET'].includes(error.code ?? '')) throw error;
   });
-  socket.on('data', (chunk: string) => {
-    input += chunk;
-    if (Buffer.byteLength(input) > 1024 * 1024) socket.destroy();
-  });
+  socket.on('data', (chunk: Buffer) => input.push(chunk));
   const commandObservation = new AbortController();
   let subscription: NativeConversationSubscription | undefined;
   socket.on('close', () => {
@@ -131,7 +128,7 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
   socket.on('end', () => {
     void (async () => {
       try {
-        const envelope = object(JSON.parse(input));
+        const envelope = object(JSON.parse(input.text()));
         if (!authenticated(envelope.token, identity.token))
           throw new Error('Native IPC authentication failed');
         const p = decodeRequest(envelope.request);

@@ -301,6 +301,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   assert.deepEqual(created.availableCommands, expected);
   const readBack = manager.read('owner', sessionId);
   assert.deepEqual(readBack.session.availableCommands, expected);
+  // The catalog is detail-only: list rows stay small.
   const listed = manager.list('owner').find((item) => item.id === sessionId);
-  assert.deepEqual(listed?.availableCommands, expected);
+  assert.ok(listed);
+  assert.equal('availableCommands' in listed, false);
 });

@@ -8,6 +8,8 @@ import {
   type NativeContextCompactionRequest,
   type NativeSessionEvent,
   type NativeSessionInfo,
+  type NativeSessionSummary,
+  nativeSessionSummary,
   normalizeNativeSessionName,
 } from '@farmslot/protocol';
 
@@ -85,13 +87,23 @@ export function waitCommandStatus(
   });
 }
 
-export function listSessions(state: ManagerState, owner: string): NativeSessionInfo[] {
-  return [...state.sessions.values()]
-    .filter((record) => record.info.ownerPrincipalId === owner)
-    .map((record) => {
-      reconcileMissingProcess(state, record, state.processObservations);
-      return snapshotSession(record);
-    });
+/** A dormant record is settled and read-only until something hydrates it, so its row is fixed. */
+const dormantRows = new WeakMap<SessionRecord, NativeSessionSummary>();
+
+export function listSessions(state: ManagerState, owner: string): NativeSessionSummary[] {
+  const rows: NativeSessionSummary[] = [];
+  for (const record of state.sessions.values()) {
+    if (record.info.ownerPrincipalId !== owner) continue;
+    if (state.dormant.has(record)) {
+      let row = dormantRows.get(record);
+      if (!row) dormantRows.set(record, (row = nativeSessionSummary(snapshotSession(record))));
+      rows.push(row);
+      continue;
+    }
+    reconcileMissingProcess(state, record, state.processObservations);
+    rows.push(nativeSessionSummary(snapshotSession(record)));
+  }
+  return rows;
 }
 
 export function readSession(
