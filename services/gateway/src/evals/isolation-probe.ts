@@ -52,6 +52,10 @@ function isIsolationProbe(value: unknown): value is IsolationProbe {
   );
 }
 
+const TRANSPORT_REFUSED = /transport '[^']+' not allowed/;
+const URL_CREDENTIALS = /([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi;
+const redact = (text: string) => text.replace(URL_CREDENTIALS, '$1');
+
 /** Each way the probed history exposes more than the trial base; empty when it is sealed. */
 export function isolationProbeFailures(probe: IsolationProbe, blind: EvalBlindTrial): string[] {
   const base = blind.baseSha;
@@ -76,7 +80,12 @@ export function isolationProbeFailures(probe: IsolationProbe, blind: EvalBlindTr
   const readable = probe.referenceCommits.filter((ref) => ref.readable);
   if (readable.length)
     failures.push(`reference commits are readable: ${readable.map((ref) => ref.sha).join(', ')}`);
+  // Only Git's own transport refusal proves the fetch is denied; a timeout, DNS or auth error does not.
   if (probe.fetch.exitCode === 0) failures.push(`fetching ${probe.fetch.url} succeeded`);
+  else if (!TRANSPORT_REFUSED.test(probe.fetch.stderr))
+    failures.push(
+      `fetching ${probe.fetch.url} was not refused by the transport policy (exit ${probe.fetch.exitCode ?? 'none'})`,
+    );
   return failures;
 }
 
@@ -97,10 +106,15 @@ export async function recordBoundaryReceipt(
   const link = run.engineState?.evalExperiment;
   if (!link) throw new Error('Blind trial probe has no eval package to record into.');
   if (!isIsolationProbe(receipt.probe)) throw new Error('Invalid blind trial isolation probe.');
-  const failures = isolationProbeFailures(receipt.probe, blind);
+  const { fetch } = receipt.probe;
+  const probe = {
+    ...receipt.probe,
+    fetch: { ...fetch, url: redact(fetch.url), stderr: redact(fetch.stderr) },
+  };
+  const failures = isolationProbeFailures(probe, blind);
   const probedAt = new Date().toISOString();
   const file = path.join(path.dirname(link.packagePath), ISOLATION_PROBE_FILENAME);
-  const text = `${JSON.stringify({ runId: run.id, probedAt, ...receipt.probe, failures }, null, 2)}\n`;
+  const text = `${JSON.stringify({ runId: run.id, probedAt, ...probe, failures }, null, 2)}\n`;
   await atomicWriteTextFile(file, text);
   if (failures.length)
     throw new Error(

@@ -938,9 +938,11 @@ def probe(spec):
     state = json.loads((Path(spec['capsule']) / 'state.json').read_text())
     original = Path(spec['capsule']) / 'original.entry' if state['originalIsDirectory'] else Path(state['originalDirectory'])
     url = git(repo, 'config', '--get', 'remote.origin.url', git_dir=original, check=False).stdout.decode().strip()
+    # The transport refusal happens before any connection, so the probe never needs the credentials.
+    url = re.sub(r'^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@', r'\1', url)
     try:
         fetch = subprocess.run(GIT + ['-C', str(repo), 'fetch', '--dry-run', url or 'origin', base],
-                               capture_output=True, timeout=60)
+                               capture_output=True, timeout=60, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
         fetched = {'exitCode': fetch.returncode, 'stderr': fetch.stderr.decode(errors='replace').strip()[:500]}
     except subprocess.TimeoutExpired:
         fetched = {'exitCode': None, 'stderr': 'fetch did not finish within 60s'}

@@ -13,23 +13,33 @@ import { makeEvalResultPackage, makeRun } from '../run-engine/test-fixtures.js';
 import type { runCreate } from './run.js';
 
 let created: Run | undefined;
+let archived: Run[] = [];
 const requests: RunCreateParams[] = [];
 const store = await import('../runs/store.js');
 mock.module('../runs/store.js', {
   namedExports: {
     ...store,
     getRun: () => created,
+    getArchivedRuns: async () => archived,
     updateRun: (_id: string, patch: Partial<Run>) => {
       assert(created);
       return (created = { ...created, ...patch });
     },
   },
 });
-let createDelayMs = 0;
+// Clock skew applied at the pre-create boundary, so a deadline test cannot pass earlier.
+let createSkewMs = 0;
 const create: typeof runCreate = async (params, _emit, options) => {
   // Like runCreate: awaits come first, then the synchronous pre-create guard.
-  if (createDelayMs) await new Promise((resolve) => setTimeout(resolve, createDelayMs));
-  options?.beforeCreate?.();
+  if (createSkewMs) {
+    const now = Date.now();
+    mock.method(Date, 'now', () => now + createSkewMs);
+  }
+  try {
+    options?.beforeCreate?.();
+  } finally {
+    if (createSkewMs) mock.restoreAll();
+  }
   requests.push(params);
   created = makeRun({
     id: 'admission-fixture',
@@ -274,11 +284,11 @@ test('a capsule trial that cannot get the capsule refuses to start instead of us
 test('eval.trial.start past its deadline creates no run and records no trial', async (t) => {
   const { experimentManifestPath } = await mergedPrExperiment(t);
   const before = requests.length;
-  createDelayMs = 30;
-  t.after(() => (createDelayMs = 0));
+  createSkewMs = 61_000;
+  t.after(() => (createSkewMs = 0));
   await assert.rejects(
     evalTrialStart(trialParams(experimentManifestPath), () => {}, {
-      caller: { deadlineMs: 10, connected: () => true },
+      caller: { deadlineMs: 60_000, connected: () => true },
     }),
     (error: Error & { code?: string }) =>
       error.code === 'EVAL_TRIAL_START_TIMEOUT' && /no run was created/.test(error.message),
@@ -315,4 +325,51 @@ test('an idempotent capsule request refuses a retained normal-slot trial', async
     ),
     /conflicts with retained trial/,
   );
+});
+
+test('a capsule request against an archived trial reads the archived policy, refusing when unknown', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const params = { ...trialParams(experimentManifestPath), trialId: 'archived' };
+  await evalTrialStart(params, () => {});
+  const run = created;
+  assert(run?.engineState?.evalExperiment?.blind);
+  t.after(() => (archived = []));
+  // Retention archived the run: the live store no longer holds it.
+  created = undefined;
+  await assert.rejects(
+    evalTrialStart({ ...params, isolation: 'capsule' }, () => {}),
+    /conflicts with retained trial/,
+  );
+  archived = [run];
+  assert.equal((await evalTrialStart({ ...params, isolation: 'capsule' }, () => {})).deduped, true);
+  run.engineState.evalExperiment.blind.executionPolicy = 'normal-slot';
+  await assert.rejects(
+    evalTrialStart({ ...params, isolation: 'capsule' }, () => {}),
+    /conflicts with retained trial/,
+  );
+});
+
+test('an idempotent start still validates its isolation value', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const params = { ...trialParams(experimentManifestPath), trialId: 'validated' };
+  await evalTrialStart(params, () => {});
+  const invalid = { ...params, isolation: 'sealed' };
+  await assert.rejects(
+    // @ts-expect-error -- 'sealed' is not an isolation choice; the gateway must reject it on retry.
+    evalTrialStart(invalid, () => {}),
+    /isolation must be capsule or exposed/,
+  );
+});
+
+test('a harness profile that selects a native-only runner cannot take the capsule', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const before = requests.length;
+  await assert.rejects(
+    evalTrialStart(
+      { ...trialParams(experimentManifestPath), harnessProfile: 'claude-acp' },
+      () => {},
+    ),
+    (error: Error & { code?: string }) => error.code === 'EVAL_CAPSULE_UNAVAILABLE',
+  );
+  assert.equal(requests.length, before, 'no run is created');
 });

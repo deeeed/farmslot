@@ -67,6 +67,8 @@ import { evalSuiteCapUsage, setEvalSuiteCap } from '../evals/suite-cap-store.js'
 import {
   admitBlindTrial,
   assertRetainedTrialIsolation,
+  assertTrialIsolationRequest,
+  boundTrialStart,
   trialCreateGuards,
   type TrialStartCaller,
 } from '../evals/trial-admission.js';
@@ -704,22 +706,34 @@ async function writeCandidateInputs(input: {
   }
 }
 
-export async function evalTrialStart(
+type EvalTrialStartOptions = {
+  beforeCreate?: () => void;
+  /** Sync stamp immediately after in-memory createRun (before awaitPersist). */
+  afterCreateSync?: (run: import('@farmslot/protocol').Run) => void;
+  /** Await durable queue stamp after afterCreateSync, before run JSON persist. */
+  durableStamp?: (run: import('@farmslot/protocol').Run) => void | Promise<void>;
+  /** Await run JSON write after create (queue claim handoff). */
+  awaitPersist?: boolean;
+  /** Called after durable createRun succeeds, before post-create package writes. */
+  afterCreate?: (run: import('@farmslot/protocol').Run) => void | Promise<void>;
+  /** A direct RPC caller; once it times out or disconnects, no run is created. */
+  caller?: TrialStartCaller;
+};
+
+export function evalTrialStart(
   params: EvalTrialStartParams,
   emit: (event: string, payload: unknown) => void,
-  options: {
-    beforeCreate?: () => void;
-    /** Sync stamp immediately after in-memory createRun (before awaitPersist). */
-    afterCreateSync?: (run: import('@farmslot/protocol').Run) => void;
-    /** Await durable queue stamp after afterCreateSync, before run JSON persist. */
-    durableStamp?: (run: import('@farmslot/protocol').Run) => void | Promise<void>;
-    /** Await run JSON write after create (queue claim handoff). */
-    awaitPersist?: boolean;
-    /** Called after durable createRun succeeds, before post-create package writes. */
-    afterCreate?: (run: import('@farmslot/protocol').Run) => void | Promise<void>;
-    /** A direct RPC caller; once it times out or disconnects, no run is created. */
-    caller?: TrialStartCaller;
-  } = {},
+  options: EvalTrialStartOptions = {},
+): Promise<EvalTrialStartResult> {
+  return boundTrialStart(options.caller, (caller) =>
+    startTrial(params, emit, { ...options, caller }),
+  );
+}
+
+async function startTrial(
+  params: EvalTrialStartParams,
+  emit: (event: string, payload: unknown) => void,
+  options: EvalTrialStartOptions,
 ): Promise<EvalTrialStartResult> {
   const startedAt = Date.now();
   assertEvalTrialStartParams(params);
@@ -841,7 +855,8 @@ export async function evalTrialStart(
     throw new Error(
       `Reviewer override conflicts with retained trial ${trialId}; start a new trial to change its reviewer.`,
     );
-  assertRetainedTrialIsolation(existingTrial, params.isolation, existingTrial?.runId);
+  assertTrialIsolationRequest(params, proof);
+  await assertRetainedTrialIsolation(existingTrial, params.isolation);
   const dedupedResult = await existingTrialStartResult({
     existingTrial,
     params,
@@ -861,6 +876,7 @@ export async function evalTrialStart(
     proof,
     evalRoot,
     baseSha: candidateStartRef.requestedRef,
+    runner: params.runner ?? requestedHarness?.runner,
   });
   const candidateDir = path.join(
     evalRoot,

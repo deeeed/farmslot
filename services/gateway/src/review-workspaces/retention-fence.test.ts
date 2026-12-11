@@ -134,3 +134,22 @@ test('a bounded storage wait gives up during a long reclamation without starting
   }, 20);
   assert.equal(started, true);
 });
+
+test('an unbounded storage wait outlasts a reclamation that holds across real timer ticks', async () => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  const reclaim = reclaimReviewWorkspaceStorage(async () => {
+    await held;
+    return [];
+  });
+  let started = false;
+  const admission = useReviewWorkspaceStorage(async () => {
+    started = true;
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(started, false);
+  release();
+  await reclaim;
+  await admission;
+  assert.equal(started, true);
+});

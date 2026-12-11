@@ -112,6 +112,18 @@ test('a merged-PR fix-bug capsule seals history at minute zero; candidate refs f
   assert.match(sealed.fetch.stderr, /not allowed/);
   assert.deepEqual(isolationProbeFailures(sealed, blind), []);
 
+  // A token in the parked origin URL never reaches the fetch arguments or the receipt.
+  const state = JSON.parse(readFileSync(path.join(spec.capsule, 'state.json'), 'utf8'));
+  const parked = state.originalIsDirectory
+    ? path.join(spec.capsule, 'original.entry')
+    : state.originalDirectory;
+  const tokenUrl = 'https://x-access-token:dummy-secret@example.invalid/repo.git';
+  execFileSync('git', ['--git-dir', parked, 'remote', 'set-url', 'origin', tokenUrl], { env });
+  const tokened: IsolationProbe = run('probe', spec);
+  assert.equal(tokened.fetch.url, 'https://example.invalid/repo.git');
+  assert.doesNotMatch(JSON.stringify(tokened), /dummy-secret/);
+  assert.deepEqual(isolationProbeFailures(tokened, blind), []);
+
   // The probe must fail on real history past the base, not just pass.
   writeFileSync(path.join(repo, 'value.txt'), 'candidate\n');
   git(repo, 'add', '.');
@@ -156,11 +168,27 @@ test('a leaking probe is recorded as evidence and refuses the worker start', asy
     refsPastBase: [],
     remoteRefs: [{ name: 'refs/remotes/origin/main', sha: base }],
     referenceCommits: [{ sha: merge, readable: false }],
-    fetch: { url: 'https://example.invalid/repo.git', exitCode: 128, stderr: 'not allowed' },
+    fetch: {
+      url: 'https://user:dummy-secret@example.invalid/repo.git',
+      exitCode: 128,
+      stderr: "fatal: transport 'https' not allowed",
+    },
   };
   const file = path.join(root, ISOLATION_PROBE_FILENAME);
   const ok = await recordBoundaryReceipt(run, blind, { browserCdpPort: 9400, probe: sealed });
   assert.equal(ok.probe?.path, file);
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /dummy-secret/);
+  // An inconclusive fetch (timeout, DNS or auth error) does not prove the transport is denied.
+  for (const fetch of [
+    { exitCode: null, stderr: 'fetch did not finish within 60s' },
+    { exitCode: 128, stderr: 'fatal: unable to access: Could not resolve host' },
+  ])
+    assert.deepEqual(
+      isolationProbeFailures({ ...sealed, fetch: { ...sealed.fetch, ...fetch } }, blind),
+      [
+        `fetching ${sealed.fetch.url} was not refused by the transport policy (exit ${fetch.exitCode ?? 'none'})`,
+      ],
+    );
   const leaked: IsolationProbe = {
     ...sealed,
     remoteRefs: [{ name: 'refs/remotes/origin/main', sha: merge }],

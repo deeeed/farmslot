@@ -108,8 +108,9 @@ export async function useReviewWorkspaceStorage<T>(
   waitMs?: number,
 ): Promise<T> {
   if (reclamation && reclamationOwner.getStore() === reclamation) return operation();
+  if (waitMs === undefined) while (reclamation) await reclamation;
   const startedAt = Date.now();
-  const deadline = waitMs === undefined ? Infinity : startedAt + waitMs;
+  const deadline = startedAt + (waitMs ?? 0);
   while (reclamation) {
     const remaining = deadline - Date.now();
     if (remaining <= 0 || !(await settlesWithin(reclamation, remaining)))

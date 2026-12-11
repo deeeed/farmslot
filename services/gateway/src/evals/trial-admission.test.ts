@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { mock, test } from 'node:test';
 
 import type { EvalCase, EvalTrialStartParams } from '@farmslot/protocol';
 
 import { proofInputFixture } from './first-output.test-support.js';
-import { trialCreateGuards, trialExecutionPolicy } from './trial-admission.js';
+import { boundTrialStart, trialCreateGuards, trialExecutionPolicy } from './trial-admission.js';
 
 const params: EvalTrialStartParams = { project: 'p', experimentManifestPath: '/e.json', axes: {} };
 const evalCase = (kind: 'merged-pr' | 'git-ref'): EvalCase => ({
@@ -58,4 +58,53 @@ test('the creation guard refuses once the deadline passed and runs the caller gu
   const gone = trialCreateGuards(Date.now(), { ...caller, connected: () => false });
   assert.throws(() => gone.beforeCreate?.(), /caller disconnected/);
   assert.equal(trialCreateGuards(0, undefined).storageWaitMs, undefined);
+});
+
+test('a stalled admission answers at its deadline and can no longer create its run', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    let release!: () => void;
+    const stalled = new Promise<void>((resolve) => (release = resolve));
+    let created = false;
+    const start = boundTrialStart({ deadlineMs: 60_000, connected: () => true }, async (caller) => {
+      const startedAt = Date.now();
+      await stalled; // a slow template, source or input write before creation
+      trialCreateGuards(startedAt, caller).beforeCreate?.();
+      created = true;
+    });
+    const answered = assert.rejects(start, /no run was created/);
+    mock.timers.tick(60_000);
+    await answered;
+    // The clock sits exactly at the deadline, so only the answered claim refuses creation.
+    release();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(created, false);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a run whose creation was claimed before the deadline is still returned', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    let release!: () => void;
+    const persisting = new Promise<void>((resolve) => (release = resolve));
+    const start = boundTrialStart({ deadlineMs: 60_000, connected: () => true }, async (caller) => {
+      trialCreateGuards(Date.now(), caller).beforeCreate?.();
+      await persisting;
+      return 'run';
+    });
+    mock.timers.tick(60_000);
+    release();
+    assert.equal(await start, 'run');
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a profile-selected native-only runner refuses the capsule', () => {
+  assert.throws(
+    () => trialExecutionPolicy(params, evalCase('merged-pr'), undefined, 'claude-acp'),
+    /native workers cannot start inside the capsule/,
+  );
 });
