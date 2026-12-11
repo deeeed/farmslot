@@ -6,7 +6,7 @@ import * as clientCache from '@farmslot/protocol/client-cache';
 
 import { mountHook } from '../../hooks/hook-harness.fixtures';
 import * as nativeConversation from '../../lib/native-conversation';
-import { NATIVE_FLING_HOLD_MS } from '../../lib/native-conversation';
+import { NATIVE_DRAG_HOLD_MS, NATIVE_FLING_HOLD_MS } from '../../lib/native-conversation';
 
 import type { TranscriptScrollGestures } from './use-transcript-follow-scroll';
 
@@ -27,7 +27,7 @@ function scrollAt(offset: number, height = 500): ScrollEvent {
 }
 
 /** A conversation 500px tall showing 1000px of content, with its reader at the end. */
-function mountAtEnd() {
+function mountAtEnd(os = 'android') {
   let now = 10_000;
   const blurListeners = new Set<() => void>();
   const appState = {
@@ -44,7 +44,7 @@ function mountAtEnd() {
     {
       '@farmslot/protocol/client-cache': clientCache,
       '../../lib/native-conversation': nativeConversation,
-      'react-native': { AppState: appState },
+      'react-native': { AppState: appState, Platform: { OS: os } },
     },
     { Date: { now: () => now } },
   );
@@ -67,6 +67,7 @@ function mountAtEnd() {
     rerender: () => (scroll = render(params)),
     advance: (ms: number) => (now += ms),
     blur: () => blurListeners.forEach((listener) => listener()),
+    blurListenerCount: () => blurListeners.size,
   };
 }
 
@@ -87,7 +88,7 @@ test('a finger resting on the list mid-drag keeps holding its place until it lif
   const list = mountAtEnd();
   list.scroll.scrollGestures.onScrollBeginDrag();
   list.scroll.onScroll(scrollAt(470));
-  list.advance(5 * 60_000);
+  list.advance(NATIVE_DRAG_HOLD_MS - 1);
   list.scroll.onContentSizeChange(0, 1050);
   assert.equal(list.pins, 0);
   list.scroll.scrollGestures.onScrollEndDrag(scrollAt(470));
@@ -101,6 +102,26 @@ test('a drag the system cancels with no end event stops holding when the app los
   list.scroll.onContentSizeChange(0, 1050);
   assert.equal(list.pins, 0);
   list.blur();
+  list.scroll.onContentSizeChange(0, 1100);
+  assert.equal(list.pins, 1);
+});
+
+test('a drag cancelled with no end event and no focus loss stops holding after the drag hold', () => {
+  const list = mountAtEnd();
+  list.scroll.scrollGestures.onScrollBeginDrag();
+  list.scroll.onScroll(scrollAt(495));
+  list.scroll.onContentSizeChange(0, 1050);
+  assert.equal(list.pins, 0);
+  list.advance(NATIVE_DRAG_HOLD_MS);
+  list.scroll.onContentSizeChange(0, 1100);
+  assert.equal(list.pins, 1);
+});
+
+test('iOS registers no blur listener, which it does not support', () => {
+  const list = mountAtEnd('ios');
+  assert.equal(list.blurListenerCount(), 0);
+  list.scroll.scrollGestures.onScrollBeginDrag();
+  list.scroll.scrollGestures.onScrollEndDrag(scrollAt(495));
   list.scroll.onContentSizeChange(0, 1100);
   assert.equal(list.pins, 1);
 });

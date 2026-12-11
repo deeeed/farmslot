@@ -1,6 +1,6 @@
 import type { FlashListRef } from '@shopify/flash-list';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, type LayoutChangeEvent, type NativeScrollEvent } from 'react-native';
+import { AppState, type LayoutChangeEvent, type NativeScrollEvent, Platform } from 'react-native';
 
 import {
   NATIVE_FOLLOW_LATEST,
@@ -10,6 +10,7 @@ import {
 } from '@farmslot/protocol/client-cache';
 
 import {
+  NATIVE_DRAG_HOLD_MS,
   NATIVE_FLING_HOLD_MS,
   nativeAwayFromEnd,
   nativeFollowAction,
@@ -20,13 +21,6 @@ import {
 interface ScrollEvent {
   nativeEvent: Pick<NativeScrollEvent, 'contentOffset' | 'layoutMeasurement'>;
 }
-
-/**
- * A drag holds until the finger lifts, however long it rests. Android sends no drag end when the
- * system cancels the drag (notification shade, dialog, call); those all take the window's focus, so
- * the app's `blur` ends the drag instead.
- */
-const NATIVE_DRAG_HOLD_MS = Number.POSITIVE_INFINITY;
 
 export interface TranscriptScrollGestures {
   onScrollBeginDrag: () => void;
@@ -50,7 +44,11 @@ function useReaderScrollHold(onScroll: (event: ScrollEvent) => void, onDragStart
   const release = useCallback(() => {
     heldUntil.current = 0;
   }, []);
+  // A drag holds until the finger lifts. Android sends no drag end when the system cancels it: the
+  // app's `blur` ends it when the system takes focus (shade, dialog, call), NATIVE_DRAG_HOLD_MS otherwise.
   useEffect(() => {
+    // iOS has no `blur` event (it logs an error), and its scroll view always ends a drag.
+    if (Platform.OS !== 'android') return undefined;
     const subscription = AppState.addEventListener('blur', release);
     return () => subscription.remove();
   }, [release]);

@@ -159,6 +159,12 @@ export function nativeAwayFromEnd(distanceFromEnd: number): boolean {
 export const NATIVE_FLING_HOLD_MS = 400;
 
 /**
+ * How long a drag holds the reader's place after its last scroll event. Android can cancel a drag
+ * (a rejected palm touch) with no drag end and no focus loss; this expiry ends it.
+ */
+export const NATIVE_DRAG_HOLD_MS = 60_000;
+
+/**
  * What a change in the list's content or height does to the reader's place: keep the end in view
  * (`pin`), re-read whether the reader is still at the end after opening a cell (`recheck`), or
  * leave it (`hold`). A finger on the list or its fling owns the position, so it always holds:
