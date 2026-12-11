@@ -336,6 +336,13 @@ test('task debrief validate rejects explicit empty --prompt-file= and --project-
 
 function retainedUnboundTask(t: TestContext): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-closeout-'));
+  // The task's pin goes to the pin store under FARMSLOT_HOME: keep it inside this fixture.
+  const previousFarmHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = path.join(root, 'pins');
+  t.after(() => {
+    if (previousFarmHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousFarmHome;
+  });
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const installed = path.join(root, 'installed');
   const task = path.join(root, 'task');
@@ -386,7 +393,10 @@ test('task closeout defaults HANDOFF_BIN to the handoff CLI this CLI ships', asy
   assert.ok(handoffBin, 'HANDOFF_BIN is set');
   assert.ok(handoffBin.endsWith('/packages/cli/bin/handoff.mjs'), handoffBin);
   // Spawned as a provider does (directly, it is executable), the handoff CLI answers for the task.
-  const result = spawnSync(handoffBin, ['closeout', task, '--json'], { encoding: 'utf8' });
+  const result = spawnSync(handoffBin, ['closeout', task, '--json'], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
   assert.equal(result.status, 1, result.stderr);
   assert.equal(JSON.parse(result.stdout).error.code, 'HANDOFF_CLOSEOUT_FAILED');
 });

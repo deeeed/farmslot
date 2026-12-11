@@ -64,7 +64,8 @@ if (!process.env.FARMSLOT_HOME?.trim()) {
   }
   if (home) process.env.FARMSLOT_HOME = home;
 }
-// bin/handoff.mjs loads through here so the handoff CLI shares this runtime.
+// bin/handoff.mjs loads through here so the handoff CLI shares this runtime. It is told apart
+// by its file name, so a link to it must keep the name handoff.mjs.
 const entry =
   basename(process.argv[1] ?? '') === 'handoff.mjs'
     ? resolve(root, '../handoff/src/bin/handoff.ts')

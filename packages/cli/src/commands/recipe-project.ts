@@ -519,6 +519,7 @@ export async function projectRecipeHostOptions(
       journaledCommands: ['run', 'call', 'launch', 'reload', 'stop', 'doctor'],
       doctorCommand: 'farmslot doctor',
       viewCommand: 'farmslot recipe view',
+      closeoutCommand: 'farmslot task closeout',
       doctorHint: `farmslot doctor ${doctorArgs.map(shared.shellQuoteArg).join(' ')}`,
     },
   };
