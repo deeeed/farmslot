@@ -34,6 +34,7 @@ import {
   type NativeSessionListResult,
   type NativeSessionReadResult,
   type NativeSessionRequester,
+  nativeSessionSummary,
 } from '@farmslot/protocol';
 
 import { lazyImport } from '../../core/lazy-import.js';
@@ -557,6 +558,9 @@ export async function routeNativeExecution(
           'Native node returned a mismatched session identity',
         );
     }
+    // A node on an older release still sends full rows; the list contract is summaries.
+    if (method === Methods.NATIVE_SESSION_LIST)
+      return { ...result, sessions: sessions.map(nativeSessionSummary) };
   }
   return result;
 }

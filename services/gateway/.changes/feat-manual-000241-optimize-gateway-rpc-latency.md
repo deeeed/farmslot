@@ -1,0 +1,1 @@
+- `native.session.list` strips the slash-command catalog and instruction metadata from rows an older execution node still sends, so mixed-version fleets get summary rows too.

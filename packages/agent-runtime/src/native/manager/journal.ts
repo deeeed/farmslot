@@ -57,7 +57,7 @@ export function summaryPath(state: Pick<ManagerState, 'root'>, journal: string):
   return join(state.root, 'summaries', `${basename(journal, '.journal')}.json`);
 }
 
-function isSettledState(info: NativeSessionInfo, pendingCount: number): boolean {
+export function isSettledState(info: NativeSessionInfo, pendingCount: number): boolean {
   return (
     ['closed', 'failed'].includes(info.state) && info.processStopped === true && pendingCount === 0
   );
