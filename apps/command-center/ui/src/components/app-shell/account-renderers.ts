@@ -1,7 +1,6 @@
 import { html, nothing } from 'lit';
 
 import { dismissDeletedDraftNotice, getDeletedDraftCount } from '../../resource-cache.js';
-import { renderLazyView } from '../shared/lazy-view-renderer.js';
 
 import { getLoadedAccountMenuModule } from './lazy-modal-bridges.js';
 import { shellLazyPanels } from './lazy-panels.js';
@@ -35,6 +34,18 @@ const accountControlStyles = html`<style>
   .fa-account-menu summary::-webkit-details-marker {
     display: none;
   }
+  .fa-account-retry {
+    display: block;
+    width: 32px;
+    margin: 0 auto;
+    padding: 2px 0;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--color-status-fail, #f87171);
+    font-size: 14px;
+    cursor: pointer;
+  }
   .fa-draft-notice {
     position: fixed;
     right: 12px;
@@ -49,19 +60,50 @@ const accountControlStyles = html`<style>
   }
 </style>`;
 
+function loadAccountMenu(host: AppShellHost, retry = false): void {
+  const pending = retry
+    ? shellLazyPanels.retry('account-menu')
+    : shellLazyPanels.load('account-menu');
+  void pending.finally(() => host.requestUpdate());
+}
+
+function onAccountMenuToggle(host: AppShellHost, event: Event): void {
+  const details = event.currentTarget;
+  if (details && 'open' in details && details.open === true) {
+    loadAccountMenu(host);
+  }
+}
+
+/** The menu chunk is fetched only once the disclosure opens; closed renders never import it. */
+function renderAccountMenuBody(host: AppShellHost) {
+  const state = shellLazyPanels.getState('account-menu');
+  if (state.status === 'loaded') {
+    return getLoadedAccountMenuModule()?.renderAccountMenu(host) ?? nothing;
+  }
+  if (state.status !== 'error') return nothing;
+  // Fits the 48 px collapsed sidebar; the full reason stays in the tooltip.
+  return html`<button
+    type="button"
+    class="fa-account-retry"
+    role="alert"
+    data-lazy-view-error="account-menu"
+    data-lazy-view-retry="account-menu"
+    aria-label="Account menu failed to load. Retry"
+    title=${`Account menu failed to load: ${state.error}. Click to retry.`}
+    @click=${() => loadAccountMenu(host, true)}
+  >
+    ↻
+  </button>`;
+}
+
 export function renderAccountControl(host: AppShellHost) {
   return html`
     ${accountControlStyles}
-    <details class="fa-account-menu">
+    <details class="fa-account-menu" @toggle=${(event: Event) => onAccountMenuToggle(host, event)}>
       <summary class="fa-nav-btn" aria-label="Account" title="Account" data-testid="account-menu">
         ⋯
       </summary>
-      ${renderLazyView(
-        shellLazyPanels,
-        'account-menu',
-        () => getLoadedAccountMenuModule()?.renderAccountMenu(host) ?? html``,
-        host,
-      )}
+      ${renderAccountMenuBody(host)}
     </details>
   `;
 }
