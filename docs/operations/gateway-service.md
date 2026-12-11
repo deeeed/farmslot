@@ -9,7 +9,7 @@ restart do.
 - **Gateway.** One daemon, `node services/gateway/dist/index.js`. One port serves WebSocket RPC
   (`/ws`), `/health` and the built Command Center UI (`apps/command-center/ui/dist`), so the page
   and its `ws://` connection share an origin.
-- **Node.** One per machine, running `node services/node/dist/index.js` when launched by compiled `farmslot up` (deployed fleet nodes installed via `scripts/deploy-node.sh` still run `src/index.ts` under `tsx` until node deployment is migrated). It connects to the gateway and runs that machine's slots, tmux sessions and capture.
+- **Node.** One per machine, running `node services/node/dist/index.js` when launched by compiled `farmslot up`; fleet nodes installed by `scripts/deploy-node.sh` run the same compiled build from their install's `dist/index.js`. It connects to the gateway and runs that machine's slots, tmux sessions and capture.
 - **Project.** Configuration, not a process: `projects/<name>/project.json` plus its hooks and
   templates. The gateway reads it and the node runs its hooks.
 

@@ -13,6 +13,8 @@
 # systemd_restart_script <unit> <node log path>
 # Both then wait for the new node's outcome in its log, matched by its pid: registered, or refused
 # because another process already holds the machine id at the gateway (the deploy fails, naming it).
+# A new node caps an oversized log at startup (services/node/src/service-log.ts): a log shorter
+# than the offset was truncated, so it is read from the start.
 
 # The node log check shared by both (POSIX sh). Expects $log, $log_offset (bytes before this
 # restart), $new_pid and current_pid (the node's pid now: a node restarted at boot gets a new one;
@@ -22,6 +24,7 @@ node_registration_check_fragment() {
 checks=${FARMSLOT_DEPLOY_REGISTRATION_CHECKS:-60}; outcome=''; check_count=0; refused_line=''; \
 while [ -z "$outcome" ] && [ "$check_count" -lt "$checks" ]; do \
   new_pid=$(current_pid); \
+  size=$(wc -c 2>/dev/null < "$log" | tr -d ' ' || true); [ "${size:-0}" -ge "$log_offset" ] || log_offset=0; \
   recent=$(tail -c +$((log_offset + 1)) "$log" 2>/dev/null || true); \
   if [ -n "$new_pid" ]; then \
     refused_line=$(printf '%s\n' "$recent" | grep NODE_ALREADY_CONNECTED | grep "refused pid $new_pid\$" | tail -n 1 || true); \
