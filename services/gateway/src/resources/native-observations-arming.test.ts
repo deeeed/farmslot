@@ -1,3 +1,4 @@
+// @farmslot:serial — reads its pool through the gateway config module, imported statically.
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
