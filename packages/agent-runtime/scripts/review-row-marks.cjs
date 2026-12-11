@@ -26,9 +26,11 @@
 // (task-lock.cjs) until the mark exits, so parallel marks cannot both pass these rules or drop
 // each other's receipt.
 
-const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+
+const { readNativeProcArgs } = require('@farmslot/protocol/scripts/native-proc-args.mjs');
+const { usablePython } = require('@farmslot/protocol/scripts/python.mjs');
 
 const { REVIEW_CHECKLIST, readFrozenTerminalContract } = require('./checklist-target.cjs');
 const { checklistFullyChecked, readJson } = require('./mark-io.cjs');
@@ -48,28 +50,10 @@ function isReviewChecklist(taskPath) {
   return REVIEW_FLOWS.has(readFrozenTerminalContract(path.dirname(taskPath), checklist)?.flowType);
 }
 
-// KERN_PROCARGS2 (macOS) holds a process's exact argument vector; ps only shows it joined by
-// spaces, which cannot tell a path with a space from two arguments. Prints the arguments as JSON,
-// or exits 1 when this process may not read them.
-const PROC_ARGS_SOURCE = String.raw`
-import ctypes, json, struct, sys
-libc = ctypes.CDLL(None, use_errno=True)
-argmax = ctypes.c_int()
-size = ctypes.c_size_t(ctypes.sizeof(argmax))
-if libc.sysctl((ctypes.c_int * 2)(1, 8), 2, ctypes.byref(argmax), ctypes.byref(size), None, 0):
-    sys.exit(1)
-buf = ctypes.create_string_buffer(argmax.value)
-size = ctypes.c_size_t(argmax.value)
-if libc.sysctl((ctypes.c_int * 3)(1, 49, int(sys.argv[1])), 3, buf, ctypes.byref(size), None, 0):
-    sys.exit(1)
-raw = buf.raw[:size.value]
-argc = struct.unpack('i', raw[:4])[0]
-rest = raw[4:]
-rest = rest[rest.index(b'\0') + 1:].lstrip(b'\0')
-print(json.dumps([part.decode('utf-8', 'replace') for part in rest.split(b'\0')[:argc]]))
-`;
-// Real interpreters only: /usr/bin/python3 is a stub that opens an install dialog until Command
-// Line Tools exist.
+// The fixed interpreters are checked first, so a mark skips the PATH lookup's extra spawns; a
+// python3 found only on PATH (pyenv, asdf) goes through the shared stub-safe resolver.
+// /usr/bin/python3 is not listed: it is a stub that opens an install dialog until Command Line
+// Tools exist.
 const MACOS_PYTHONS = [
   '/Library/Developer/CommandLineTools/usr/bin/python3',
   '/Applications/Xcode.app/Contents/Developer/usr/bin/python3',
@@ -77,16 +61,26 @@ const MACOS_PYTHONS = [
   '/usr/local/bin/python3',
 ];
 
-/** The pid's exact arguments, or null when they cannot be read exactly. */
+function macPython() {
+  return MACOS_PYTHONS.find((file) => fs.existsSync(file)) ?? usablePython();
+}
+
+/**
+ * The pid's exact arguments, or null when they cannot be read exactly. ps only shows them joined
+ * by spaces, which cannot tell a path with a space from two arguments; macOS keeps the vector in
+ * KERN_PROCARGS2, read through the shared native reader.
+ */
 function processArgs(pid) {
   if (process.platform === 'darwin') {
-    const python = MACOS_PYTHONS.find((file) => fs.existsSync(file));
-    if (!python) return null;
-    const read = spawnSync(python, ['-I', '-S', '-c', PROC_ARGS_SOURCE, String(pid)], {
-      encoding: 'utf8',
-      timeout: 5000,
-    });
-    return read.status === 0 ? JSON.parse(read.stdout) : null;
+    if (!macPython()) return null;
+    try {
+      return readNativeProcArgs(pid, { python: macPython })?.argv ?? null;
+    } catch (error) {
+      // A python that exits non-zero or times out leaves the caller unclassified: only the pace
+      // rule applies, as when no python exists. Anything else is a bug and propagates.
+      if (typeof error.status === 'number' || error.code === 'ETIMEDOUT') return null;
+      throw error;
+    }
   }
   try {
     return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').slice(0, -1);
