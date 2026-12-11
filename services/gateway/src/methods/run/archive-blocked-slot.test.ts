@@ -720,3 +720,24 @@ for (const checkout of [
     assert.equal(await readSlotField(slotId, 'current_run_id'), null);
   });
 }
+
+test('a run that failed at find-slot archives without its slot recovery, which keeps the row', async (t) => {
+  const run = blockedRun(t, 'archive-never-claimed', [
+    { name: 'find-slot', status: 'failed', detail: 'slot remains occupied' },
+    { name: 'prepare', status: 'skipped' },
+  ]);
+  updateRun(run.id, { status: 'failed', completedAt: new Date().toISOString() });
+  await holdSlotFor(t, run.id, 'working');
+  // The row still names the claimant beside the pending recovery it never ran.
+  const recovery = { id: 'recovery-never-claimed' };
+  await updateSlotStatus(slotId, { cleanup_run_id: run.id, workspace_recovery: recovery });
+  const { calls, slot } = recordingSlot();
+  slot.release = async () => assert.fail('the slot recovery, not archive, settles this checkout');
+  slot.returnToIdle = async () => assert.fail('archive must not return a checkout it never held');
+  await runArchive({ runId: run.id }, noopEmit, slot);
+  assert.equal(calls.preflight, 0);
+  assert.equal(getRun(run.id), undefined);
+  assert.ok((await getRunWithArchived(run.id))?.archivedAt);
+  assert.deepEqual(await readSlotField(slotId, 'workspace_recovery'), recovery);
+  t.after(() => rm(path.join(runsDirectory(), 'archive', `${run.id}.json`), { force: true }));
+});

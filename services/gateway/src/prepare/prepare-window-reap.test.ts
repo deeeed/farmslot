@@ -7,7 +7,10 @@ import { test, type TestContext } from 'node:test';
 
 import { TMUX_FIELD_SEPARATOR } from '../core/tmux-fields.js';
 
-import { buildPrepareWindowGroupReapCommand } from './prepare-window-reap.js';
+import {
+  buildPrepareWindowGroupReapCommand,
+  isConfirmedMissingTmuxSession,
+} from './prepare-window-reap.js';
 
 /** True when at least one non-zombie member of `pgid` is still running. */
 function hasLiveGroupMember(pgid: number): boolean {
@@ -180,4 +183,46 @@ test('refuses to signal an unrelated process group', (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), '');
   assert.equal(hasLiveGroupMember(pgid), true, 'unrelated process group must not be signalled');
+});
+
+let tmuxSockets = 0;
+
+/** Inventory stderr from a private tmux server, never the operator's default socket or config. */
+function privateTmuxListPanes(t: TestContext, session: string, serverUp: boolean): string {
+  // A short absolute path: the runner's TMUX_TMPDIR exceeds the socket path limit.
+  const socket = `/tmp/fs-reap-${process.pid}-${(tmuxSockets += 1)}`;
+  const tmux = (...args: string[]) =>
+    spawnSync('tmux', ['-f', '/dev/null', '-S', socket, ...args], {
+      encoding: 'utf-8',
+      timeout: 20_000,
+    });
+  t.after(() => {
+    tmux('kill-server');
+    rmSync(socket, { force: true });
+  });
+  if (serverUp) {
+    const started = tmux('new-session', '-d', '-s', 'other', 'sleep 30');
+    assert.equal(started.status, 0, started.stderr || String(started.error));
+  }
+  const listed = tmux('list-panes', '-s', '-t', session);
+  assert.equal(listed.error, undefined);
+  assert.notEqual(listed.status, 0);
+  return listed.stderr;
+}
+
+const hasTmux = spawnSync('tmux', ['-V'], { timeout: 5_000 }).status === 0;
+
+test(
+  'a missing tmux session counts as nothing to reap, whichever way tmux names it',
+  { skip: !hasTmux },
+  (t) => {
+    // A live server names a missing `list-panes -s` target "can't find window: core-1".
+    assert.ok(isConfirmedMissingTmuxSession(privateTmuxListPanes(t, 'core-1', true)));
+    assert.ok(isConfirmedMissingTmuxSession(privateTmuxListPanes(t, 'core-1', false)));
+  },
+);
+
+test('an unexplained inventory failure still blocks teardown', () => {
+  for (const stderr of ['tmux not found', 'Permission denied', 'exit 255', ''])
+    assert.equal(isConfirmedMissingTmuxSession(stderr), false, stderr);
 });

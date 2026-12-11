@@ -59,7 +59,7 @@ import {
   recoveryFromRow,
   workspaceProtectedReason,
 } from './workspace.js';
-import { adoptFinishedCleanup } from './workspace-owners.js';
+import { readRecoveryEntry } from './workspace-owners.js';
 
 const owner = (row: Readonly<Record<string, unknown>>, field: string): string | null =>
   typeof row[field] === 'string' && row[field] ? String(row[field]) : null;
@@ -144,15 +144,15 @@ export async function recoverSlotWorkspace(
     await assertSlotNotOperatorRoot(vars, 'refresh');
     const project = await loadProjectVars(vars.projectName);
     const defaultBranch = getProjectField(project.projectJson, 'default_branch') || DEFAULT_BRANCH;
-    const entryRow = await readSlotRow(params.slotId);
+    const { row: entryRow, expected } = await readRecoveryEntry(
+      params.slotId,
+      params.expectedWorkspace,
+    );
     const pendingRecovery = entryRow?.workspace_recovery;
     if (params.recover) {
       if (!entryRow || !pendingRecovery)
         return refuse('protected', 'Slot has no pending workspace recovery');
-      if (
-        owner(entryRow, 'handoff_run_id') ||
-        !(await adoptFinishedCleanup(params.slotId, entryRow))
-      )
+      if (owner(entryRow, 'cleanup_run_id') || owner(entryRow, 'handoff_run_id'))
         return refuse('protected', 'Slot has a cleanup or handoff owner');
       const protectedReason = await workspaceProtectedReason(params.slotId, entryRow);
       if (protectedReason) return refuse('protected', protectedReason);
@@ -172,16 +172,13 @@ export async function recoverSlotWorkspace(
       };
     parked = workspace.recovery?.parked?.slice() ?? [];
     if (
-      params.expectedWorkspace &&
+      expected &&
       (['epoch', 'currentRunId', 'cleanupRunId', 'handoffRunId', 'recoveryId'] as const).some(
-        (key) => workspace[key] !== params.expectedWorkspace?.[key],
+        (key) => workspace[key] !== expected[key],
       )
     )
       return refuse('identity-changed', 'Slot ownership changed; inspect again', workspace.branch);
-    if (
-      options?.exactWorkspace &&
-      (!params.expectedWorkspace || !sameSlotWorkspace(params.expectedWorkspace, workspace))
-    )
+    if (options?.exactWorkspace && (!expected || !sameSlotWorkspace(expected, workspace)))
       return refuse('identity-changed', 'Checkout changed since inspection', workspace.branch);
     const { status, refusal } = await slotRecoveryAdmission(params.slotId, workspace);
     let keepWarm = status?.warm ?? false;

@@ -3,9 +3,10 @@ import {
   isHeldForResultDecision,
   isTerminalRunStatus,
   type SlotWorkspace,
+  type SlotWorkspaceIdentity,
 } from '@farmslot/protocol';
 
-import { updateSlotStatusIf } from '../../core/index.js';
+import { readSlotRow, updateSlotStatusIf } from '../../core/index.js';
 import {
   findActiveGateHeldRunForSlot,
   findGateParkedRunForSlot,
@@ -49,6 +50,24 @@ export async function adoptFinishedCleanup(slotId: string, row: SlotRow): Promis
       JSON.stringify(current.workspace_recovery) === journal,
     { cleanup_run_id: null },
   );
+}
+
+/**
+ * The row a recovery starts from. With a pending journal, a finished run's cleanup is taken over
+ * first, whether the entry came from `--recover` alone or with the identity the CLI observed.
+ * That owner is the only change this entry made, so it leaves the expected identity too.
+ */
+export async function readRecoveryEntry(
+  slotId: string,
+  expected: SlotWorkspaceIdentity | undefined,
+): Promise<{ row: SlotRow | null; expected: SlotWorkspaceIdentity | undefined }> {
+  const row = await readSlotRow(slotId);
+  const owner = text(row?.cleanup_run_id);
+  if (!row || !owner || !(await adoptFinishedCleanup(slotId, row))) return { row, expected };
+  return {
+    row: await readSlotRow(slotId),
+    expected: expected?.cleanupRunId === owner ? { ...expected, cleanupRunId: null } : expected,
+  };
 }
 
 /** Who holds the inspected checkout, and whether a pending recovery may take over its cleanup. */

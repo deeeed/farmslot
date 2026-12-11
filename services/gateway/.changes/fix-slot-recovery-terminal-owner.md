@@ -1,3 +1,5 @@
 - Gateway restarts no longer rerun failed runs; a failed find-slot rerun could claim the slot again and leave it owned by a run nothing could release.
-- `slot refresh --recover` takes over a done or failed run's cleanup ownership, so a slot held by that run and a pending recovery returns to idle and the run can be archived.
+- `slot refresh --recover` takes over a done or failed run's cleanup ownership, so a slot held by that run and a pending recovery returns to idle and the run can be archived. This also holds when the CLI sends the workspace identity it observed, which still names that owner.
 - Resume and force-complete on a paused interactive dev run name the `farmslot run resolve-interactive` command that finishes it.
+- Archiving a run that failed at find-slot no longer goes through the slot's release or recovery: the run never held the checkout.
+- Terminal slot cleanup treats a tmux session reported as "can't find window" as already gone instead of holding the slot.

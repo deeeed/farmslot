@@ -974,3 +974,57 @@ test('a leftover restore that loses the recovery fence leaves the slot held with
   assert.match(result.detail ?? '', /Recovery ownership changed/);
   assert.deepEqual(gitOrder, []);
 });
+/** A claimant that failed at find-slot, left as owner and cleanup owner of a pending journal. */
+async function seedEndedCleanupOwner(
+  t: { after: (fn: () => unknown) => void },
+  status: 'failed' | 'monitoring',
+) {
+  const run = store.createRun({
+    project: 'example',
+    flowType: 'dev',
+    ticketOrPr: `EXAMPLE-CLEANUP-OWNER-${status}`,
+    slotId: 'example-slot',
+  });
+  store.updateRun(run.id, { status });
+  t.after(() => {
+    store.updateRun(run.id, { status: 'failed' });
+    return store.deleteRun(run.id);
+  });
+  await seed({
+    current_run_id: run.id,
+    cleanup_run_id: run.id,
+    lifecycle: 'busy',
+    phase: 'working',
+    agent: 'working',
+    held_reason: 'Recovery cleanup: parked checkout retained',
+    workspace_recovery: { ...recovery, completed: ['inspect'], phase: 'cleanup' },
+  });
+  return run;
+}
+
+test("an ended run's cleanup owner no longer blocks resuming the slot recovery", async (t) => {
+  await seedEndedCleanupOwner(t, 'failed');
+  // The CLI's `--recover` sends the identity it observed, owner fields included.
+  const observed = await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 });
+  assert.equal(observed.terminalCleanupOwner, true);
+  const result = await recover({
+    recover: false,
+    expectedWorkspace: slotWorkspaceIdentity(observed),
+  });
+  assert.equal(result.refreshed, true, result.detail);
+  const ready = await core.readSlotRow('example-slot');
+  assert.equal(ready?.lifecycle, 'ready');
+  assert.equal(ready?.cleanup_run_id, null);
+  assert.equal(ready?.workspace_recovery, null);
+});
+
+test('a live cleanup owner still refuses the slot recovery and keeps its row', async (t) => {
+  const run = await seedEndedCleanupOwner(t, 'monitoring');
+  const observed = await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 });
+  assert.equal(observed.terminalCleanupOwner, false);
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.equal(result.detail, 'Slot has a cleanup or handoff owner');
+  assert.deepEqual(calls, []);
+  assert.equal((await core.readSlotRow('example-slot'))?.cleanup_run_id, run.id);
+});
