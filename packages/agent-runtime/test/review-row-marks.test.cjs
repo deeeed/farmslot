@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,6 +13,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
+const { reviewRowMarkRefusal } = require('../scripts/review-row-marks.cjs');
 const {
   CHECKLIST_TARGET_MANIFEST,
   terminalContractInputForChecklist,
@@ -20,6 +22,13 @@ const {
 const helper = path.resolve(__dirname, '../scripts/mark-checklist-step.cjs');
 const ROWS = 6;
 const agentCli = path.resolve(__dirname, '../bin/farmslot-agent.mjs');
+
+function shiftReceipts(signalPath, ms) {
+  const ledger = JSON.parse(readFileSync(signalPath, 'utf8'));
+  for (const event of ledger.checklistTiming.events)
+    event.checkedAt = new Date(Date.parse(event.checkedAt) + ms).toISOString();
+  writeFileSync(signalPath, `${JSON.stringify(ledger, null, 2)}\n`);
+}
 
 /** A reviewer task as a review dispatch writes it: REVIEW.md, its contract and a `mark` shim. */
 function reviewTask(t) {
@@ -53,14 +62,14 @@ function reviewTask(t) {
   chmodSync(shim, 0o755);
   const signalPath = path.join(dir, 'REVIEW-SIGNAL.json');
   const signal = () => JSON.parse(readFileSync(signalPath, 'utf8'));
-  // Time passing between tool calls, without waiting: every receipt moves back 10s.
-  const later = () => {
-    const ledger = signal();
-    for (const event of ledger.checklistTiming.events)
-      event.checkedAt = new Date(Date.parse(event.checkedAt) - 10_000).toISOString();
-    writeFileSync(signalPath, `${JSON.stringify(ledger, null, 2)}\n`);
-  };
-  return { dir, signal, later };
+  const shift = (ms) => shiftReceipts(signalPath, ms);
+  // Time spent reviewing between tool calls, without waiting: every receipt moves back 10s
+  // (70s to undo `fresh`).
+  const later = (ms = 10_000) => shift(-ms);
+  // The opposite, independent of how long the next mark takes to start on a loaded host: the
+  // receipts move ahead of the clock, so the next mark always lands within the pace window.
+  const fresh = () => shift(60_000);
+  return { dir, signal, later, fresh };
 }
 
 // One bash process per agent tool call, as the runners issue commands.
@@ -69,20 +78,21 @@ function command(dir, script) {
 }
 
 const markedRows = (signal) => signal.checklistTiming.events.map((event) => event.stepNumber);
-const boxes = (dir) => readFileSync(path.join(dir, 'REVIEW.md'), 'utf8');
+const ticked = (dir, file = 'REVIEW.md') =>
+  (readFileSync(path.join(dir, file), 'utf8').match(/^- \[x\]/gm) ?? []).length;
 
 // A production warm round ran `for i in {4..34}; do mark $i; done`: 31 rows in one command, and
 // finish accepted the review. Replayed here, only the loop's first row is recorded.
 test('a loop that marks review rows is refused after its first row, through any entry', (t) => {
   const { dir, signal, later } = reviewTask(t);
   const loop = command(dir, `for i in {1..${ROWS}}; do ./mark $i; done`);
-  assert.match(loop.stderr, /step 2 follows step 1 with no review between them/);
+  assert.match(loop.stderr, /step 2 comes from the same command that marked step 1/);
   assert.deepEqual(markedRows(signal()), [1]);
-  assert.match(boxes(dir), /- \[ \] 2\./);
-  // The public CLI spawns the engine from its own process; the pace holds all the same.
+  assert.equal(ticked(dir), 1);
+  // The public CLI runs the engine from its own process and passes the command on.
   later();
   const cli = `for i in 2 3; do ${JSON.stringify(process.execPath)} ${JSON.stringify(agentCli)} mark . $i; done`;
-  assert.match(command(dir, cli).stderr, /step 3 follows step 2/);
+  assert.match(command(dir, cli).stderr, /step 3 comes from the same command that marked step 2/);
   assert.deepEqual(markedRows(signal()), [1, 2]);
   // The review cannot finish on rows it never marked.
   assert.notEqual(command(dir, './mark complete').status, 0);
@@ -114,21 +124,73 @@ test('the batch-mark repro ticks one row on a review-pr round', (t) => {
     encoding: 'utf8',
     env: { ...process.env, FARMSLOT_MARK_CMD: `${process.execPath} ${helper}` },
   });
-  const ticked = readFileSync(path.join(dir, 'CHECKLIST.md'), 'utf8').match(/^- \[x\]/gm) ?? [];
-  assert.equal(ticked.length, 1, loop.stdout);
-  assert.match(loop.stdout, /Refused: step 2 follows step 1/);
+  assert.equal(ticked(dir, 'CHECKLIST.md'), 1, loop.stdout);
+  assert.match(loop.stdout, /Refused: step 2 comes from the same command that marked step 1/);
 });
 
-// Another production round: a helper script wrote the ledger and called mark for a batch of rows.
-test('a helper script that marks a batch is refused after its first row', (t) => {
+// Another production round: a helper script wrote the ledger and called mark for each row. It
+// is not a shell, so the pace rule stops it.
+test('a helper script that marks a burst of rows is refused after its first row', (t) => {
   const { dir, signal } = reviewTask(t);
   writeFileSync(
     path.join(dir, 'apply.js'),
     "const { spawnSync } = require('node:child_process');\n" +
-      "for (const row of [1, 2, 3]) spawnSync('./mark', [String(row)], { stdio: 'inherit' });\n",
+      "const { readFileSync, writeFileSync } = require('node:fs');\n" +
+      `const burst = ${shiftReceipts.toString()};\n` +
+      'for (const row of [1, 2, 3]) {\n' +
+      "  spawnSync('./mark', [String(row)], { stdio: 'inherit' });\n" +
+      // Its marks land milliseconds apart; keep that true on a loaded host.
+      "  burst('REVIEW-SIGNAL.json', 60000);\n" +
+      '}\n',
   );
-  command(dir, `${JSON.stringify(process.execPath)} apply.js`);
+  const run = command(dir, `${JSON.stringify(process.execPath)} apply.js`);
+  assert.match(run.stderr, /step 2 follows step 1 with no review between them/);
   assert.deepEqual(markedRows(signal()), [1]);
+});
+
+// Parallel tool calls are separate commands that each pass the same-command rule. Review marks
+// on one task are serialized, so the second one sees the first one's receipt.
+test('parallel marks record one row and keep every receipt', async (t) => {
+  const { dir, signal, later } = reviewTask(t);
+  assert.equal(command(dir, './mark 1').status, 0);
+  later();
+  const marks = [2, 3, 4, 5].map(
+    (row) =>
+      new Promise((resolve) => {
+        const child = spawn(path.join(dir, 'mark'), [String(row)], { cwd: dir, stdio: 'ignore' });
+        child.on('exit', resolve);
+      }),
+  );
+  await Promise.all(marks);
+  assert.deepEqual(markedRows(signal()), [1, 2]);
+  assert.equal(ticked(dir), 2);
+});
+
+// Admission, tick and receipt of one review mark happen under a task lock, so a parallel mark
+// cannot pass the checks on a ledger the first one is about to change, or drop its receipt.
+test('a review mark waits for the task lock, and a dead holder does not block it', async (t) => {
+  const { dir, signal, later } = reviewTask(t);
+  const lock = path.join(dir, '.review-mark.lock');
+  writeFileSync(lock, String(process.pid));
+  // From a shell that outlives the mark, so the holder (this test) is not the mark's parent.
+  const child = spawn('bash', ['-c', './mark 1; exit $?'], { cwd: dir, stdio: 'ignore' });
+  const exited = new Promise((resolve) => child.on('exit', resolve));
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(child.exitCode, null, 'the mark waits while the lock is held');
+  assert.equal(ticked(dir), 0);
+  rmSync(lock);
+  assert.equal(await exited, 0);
+  assert.deepEqual(markedRows(signal()), [1]);
+  assert.equal(existsSync(lock), false, 'the mark releases its lock');
+  // A holder that died without releasing it.
+  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+    encoding: 'utf8',
+  }).stdout;
+  writeFileSync(lock, dead);
+  later();
+  const marked = command(dir, './mark 2');
+  assert.equal(marked.status, 0, marked.stderr);
+  assert.deepEqual(markedRows(signal()), [1, 2]);
 });
 
 test('review rows marked one at a time complete, and --mark-last after the last row is fine', (t) => {
@@ -145,10 +207,29 @@ test('review rows marked one at a time complete, and --mark-last after the last 
   const completed = command(dir, `./mark ${ROWS} && ./mark complete --mark-last`);
   assert.equal(completed.status, 0, completed.stderr);
   assert.equal(signal().status, 'complete');
+  const callers = signal().checklistTiming.events.map((event) => event.caller);
+  assert.equal(new Set(callers).size, ROWS, 'each row records its own command');
 });
 
-// Parallel tool calls can each read the ledger before the other writes, so both pass the mark;
-// an older engine never checked. The receipts still show it, and finish rejects them.
+test('separate commands 2.25s apart pass; rows 150ms apart do not', () => {
+  const at = (ms) => Date.UTC(2026, 11, 12, 0, 0, 0, ms);
+  const events = [{ stepNumber: 1, caller: 100, checkedAt: new Date(at(0)).toISOString() }];
+  const mark = (now) =>
+    reviewRowMarkRefusal({
+      events,
+      row: 2,
+      carried: false,
+      caller: { caller: 200, matches: [200] },
+      complete: false,
+      listed: new Map(),
+      now: at(now),
+    });
+  assert.equal(mark(2250), null);
+  assert.match(mark(150), /step 2 follows step 1/);
+});
+
+// Parallel calls that raced past the mark (an older engine had no lock), or a ledger written by
+// an engine without these rules: the receipts still show the batch, and finish rejects it.
 test('finish rejects a ledger whose rows were marked together', (t) => {
   const { dir, signal, later } = reviewTask(t);
   for (let row = 1; row <= ROWS; row += 1) {
@@ -156,19 +237,19 @@ test('finish rejects a ledger whose rows were marked together', (t) => {
     later();
   }
   const ledger = signal();
-  const [, second, third, fourth] = ledger.checklistTiming.events;
+  const [, second, third, fourth, fifth] = ledger.checklistTiming.events;
   third.checkedAt = new Date(Date.parse(second.checkedAt) + 150).toISOString();
-  fourth.checkedAt = new Date(Date.parse(second.checkedAt) + 300).toISOString();
+  fifth.caller = fourth.caller;
   writeFileSync(path.join(dir, 'REVIEW-SIGNAL.json'), `${JSON.stringify(ledger, null, 2)}\n`);
   const finish = command(dir, './mark complete');
   assert.equal(finish.status, 1, finish.stdout);
-  assert.match(finish.stderr, /review steps 3, 4 were each marked right after the row before/);
+  assert.match(finish.stderr, /review steps 3, 5 were each marked by the command that marked/);
   assert.equal(signal().status, 'running');
 });
 
 // The standard final row tells the reviewer to run `mark complete --mark-last`; `mark N` on it
-// runs that in a fresh process, which must not reset the pace.
-test('marking the completion row right after another row is refused', (t) => {
+// runs that in a fresh process, for the same command.
+test('marking the completion row in the same command as another row is refused', (t) => {
   const { dir, signal, later } = reviewTask(t);
   const rows = Array.from({ length: ROWS - 1 }, (_, i) => `- [ ] ${i + 1}. Review scope ${i + 1}`);
   writeFileSync(
@@ -180,44 +261,59 @@ test('marking the completion row right after another row is refused', (t) => {
     later();
   }
   const pair = command(dir, `./mark ${ROWS - 1} && ./mark ${ROWS}`);
-  assert.match(pair.stderr, /the last row follows step 5 with no review between them/);
+  assert.match(pair.stderr, /the last row comes from the same command that marked step 5/);
   assert.equal(signal().status, 'running');
-  assert.match(boxes(dir), new RegExp(`- \\[ \\] ${ROWS}\\.`));
+  assert.equal(ticked(dir), ROWS - 1);
 });
 
 // A domain review runs as a child unit; its completion ticks the parent review row.
-test('a child unit completion awards its parent review row at the same pace', (t) => {
-  const { dir, signal, later } = reviewTask(t);
+test('a child unit completion awards its parent review row under the same rules', (t) => {
+  const { dir, signal, later, fresh } = reviewTask(t);
   assert.equal(command(dir, './mark 1').status, 0);
   const start = command(dir, './mark sub start dr --step 2 --from "inline:- [ ] 1. Domain"');
   assert.equal(start.status, 0, start.stderr);
   assert.equal(command(dir, './mark sub dr 1').status, 0);
+  fresh();
   assert.match(command(dir, './mark sub dr complete').stderr, /step 2 follows step 1/);
-  later();
+  later(70_000);
   const chained = command(dir, './mark sub dr complete && ./mark 3');
-  assert.match(chained.stderr, /step 3 follows step 2/);
+  assert.match(chained.stderr, /step 3 comes from the same command that marked step 2/);
   assert.deepEqual(markedRows(signal()), [1, 2]);
 });
 
-// A warm round carries the rows whose scope did not change since the last round. Rows go in
-// order, so each carried row is ticked right after the reviewed row before it.
-test('carried rows neither wait for the pace nor reset it', (t) => {
-  const { dir, signal, later } = reviewTask(t);
-  const carry = (row) => `./mark ${row} --carried "unchanged since r1"`;
-  const opened = command(dir, `./mark 1 && ${carry(2)} && ${carry(3)}`);
+// A warm round's start lists the rows whose scope did not change since the last round, and each
+// is ticked right after the reviewed row before it, with no model turn.
+test('carried rows are exempt when the round start listed them', (t) => {
+  const { dir, signal, later, fresh } = reviewTask(t);
+  assert.match(
+    command(dir, './mark 1 --carried').stderr,
+    /step 1 is not listed in inputs\/carried.json/,
+  );
+  const listing = (rows) =>
+    writeFileSync(
+      path.join(dir, 'inputs', 'carried.json'),
+      JSON.stringify({ carried: rows.map((row) => ({ row, outcome: 'PASS', from_round: 'r1' })) }),
+    );
+  listing([2, 3, 5]);
+  const opened = command(dir, './mark 1 && ./mark 2 --carried && ./mark 3 --carried');
   assert.equal(opened.status, 0, opened.stderr);
   // Row 4 still needs its own review after row 1.
+  fresh();
   assert.match(command(dir, './mark 4').stderr, /step 4 follows step 1/);
-  later();
-  assert.equal(command(dir, `./mark 4 && ${carry(5)}`).status, 0);
+  later(70_000);
+  assert.equal(command(dir, './mark 4 && ./mark 5 --carried').status, 0);
   later();
   assert.equal(command(dir, './mark 6').status, 0);
+  // A carried row the listing no longer holds fails the ledger.
+  listing([2, 3]);
+  assert.match(command(dir, './mark complete').stderr, /steps 5 are marked carried/);
+  listing([2, 3, 5]);
   const completed = command(dir, './mark complete');
   assert.equal(completed.status, 0, completed.stderr);
   const carried = signal().checklistTiming.events.filter((event) => event.carried);
   assert.deepEqual(
-    carried.map((event) => [event.stepNumber, event.reason]),
-    [2, 3, 5].map((row) => [row, 'unchanged since r1']),
+    carried.map((event) => [event.stepNumber, event.carried]),
+    [2, 3, 5].map((row) => [row, { fromRound: 'r1' }]),
   );
 });
 
@@ -228,5 +324,6 @@ test('a worker checklist keeps marking several rows in one command', (t) => {
   assert.equal(command(dir, './mark 1 && ./mark 2').status, 0);
   const worker = JSON.parse(readFileSync(path.join(dir, 'SIGNAL.json'), 'utf8'));
   assert.deepEqual(markedRows(worker), [1, 2]);
+  assert.equal(worker.checklistTiming.events[0].caller, undefined);
   assert.throws(signal, /ENOENT/);
 });

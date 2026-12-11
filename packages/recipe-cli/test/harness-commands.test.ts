@@ -333,7 +333,7 @@ test('a non-numbered mark still reaches the mark script with an invalid checklis
 // A team review skill's task (CHECKLIST.md under a review-pr contract) marks through a host CLI,
 // which spawns the mark engine. A production round's `for i in {4..34}; do mark $i; done` loop
 // must stop there too.
-test('a hosted review mark refuses rows marked back to back', (t) => {
+test('a hosted review mark refuses a second row from the same command', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'host-review-rows-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(path.join(dir, 'inputs'), { recursive: true });
@@ -375,7 +375,7 @@ test('a hosted review mark refuses rows marked back to back', (t) => {
   const steps = () => ledger().checklistTiming.events.map((event) => event.stepNumber);
 
   const loop = command('for i in 1 2 3; do ./mark $i; done');
-  assert.match(loop.stderr, /step 2 follows step 1 with no review between them/);
+  assert.match(loop.stderr, /step 2 comes from the same command that marked step 1/);
   assert.deepEqual(steps(), [1]);
   // The reviewer spends time on row 2: move the receipt back instead of waiting.
   const aged = ledger();

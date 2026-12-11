@@ -103,14 +103,14 @@ function timingOf(signal, source) {
   return { source: timing.source || source, events };
 }
 
-/** Events plus a first event for `stepNumber`; unchanged when that step already has one. */
-function appendTimingEvent(events, stepNumber, label, now) {
+/** Events plus a first event for `stepNumber` (with `fields`); unchanged when that step has one. */
+function appendTimingEvent(events, stepNumber, label, now, fields = {}) {
   if (stepNumber == null) return events;
   const seen = events.some(
     (event) => event && (event.stepNumber === stepNumber || event.index === stepNumber - 1),
   );
   if (seen) return events;
-  return [...events, { stepNumber, label, checkedAt: now }];
+  return [...events, { stepNumber, label, checkedAt: now, ...fields }];
 }
 
 /** True when no step is left unchecked: the worker has run out of steps to do. */

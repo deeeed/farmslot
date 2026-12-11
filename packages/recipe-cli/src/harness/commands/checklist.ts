@@ -19,6 +19,9 @@ import { EXIT } from '../shared.js';
 
 const require = createRequire(import.meta.url);
 const MARK_SCRIPT = require.resolve('@farmslot/agent-runtime/scripts/mark-checklist-step.cjs');
+const { markCallerEnv } = require('@farmslot/agent-runtime/scripts/review-row-marks.cjs') as {
+  markCallerEnv(): NodeJS.ProcessEnv;
+};
 // The runtime owns which checklist and signal a task directory marks. An absent
 // checklist-target.json means the worker default; only a role switch writes it,
 // and an invalid one is an error the resolver raises rather than a silent
@@ -281,6 +284,15 @@ function stepGatesReady(
   return gates.every((gate) => !gate.label.test(row.rawLabel) || gate.ready(taskDir, String(step)));
 }
 
+// The engine tells one command's review rows apart by the process that ran `mark`: this one's
+// parent, which markCallerEnv passes on.
+function runMarkScript(taskDir: string, forwarded: readonly string[]): SpawnSyncReturns<Buffer> {
+  return spawnSync(process.execPath, [MARK_SCRIPT, taskDir, ...forwarded], {
+    stdio: 'inherit',
+    env: markCallerEnv(),
+  });
+}
+
 export async function handleChecklist(
   argv: string[],
   options: ChecklistCommandOptions = {},
@@ -347,9 +359,7 @@ export async function handleChecklist(
   if (!stepGatesReady(resolvedTaskDir, step, gates, targetOverrides.checklist)) return EXIT.runtime;
   if (step === 'complete') options.beforeComplete?.(resolvedTaskDir);
 
-  const result = spawnSync(process.execPath, [MARK_SCRIPT, resolvedTaskDir, ...forwarded], {
-    stdio: 'inherit',
-  });
+  const result = runMarkScript(resolvedTaskDir, forwarded);
   if (result.error) {
     console.error(`${host} checklist mark: ${result.error.message}`);
     return EXIT.runtime;

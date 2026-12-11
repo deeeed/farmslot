@@ -21,6 +21,7 @@
     "./scripts/mark-checklist-step.cjs": "./scripts/mark-checklist-step.cjs",
     "./scripts/checklist-target.cjs": "./scripts/checklist-target.cjs",
     "./scripts/mark-io.cjs": "./scripts/mark-io.cjs",
+    "./scripts/review-row-marks.cjs": "./scripts/review-row-marks.cjs",
     "./scripts/acceptance-ledger.cjs": "./scripts/acceptance-ledger.cjs",
     "./scripts/acceptance-contract.cjs": {
       "types": "./scripts/acceptance-contract.d.cts",

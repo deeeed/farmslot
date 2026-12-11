@@ -4,7 +4,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { materializeReviewCoverage } = require('./review-coverage.cjs');
-const { reviewRowPaceRefusal } = require('./review-row-marks.cjs');
+const { admitReviewMark, markCallerEnv } = require('./review-row-marks.cjs');
 const { validateEvidenceManifest, evidenceManifestArtifacts } = require('./evidence-manifest.cjs');
 const {
   expandedArtifactsForCommand,
@@ -164,7 +164,8 @@ for (let i = 0; i < rest.length; i += 1) {
     key === '--already-fixed' ||
     key === '--no-review' ||
     key === '--skip-learnings' ||
-    key === '--skip-checklist'
+    key === '--skip-checklist' ||
+    key === '--carried'
   ) {
     opts[key.slice(2)] = true;
     continue;
@@ -201,11 +202,12 @@ if (skipReason !== null && stepNumber === null) {
   console.error('--skip applies to a numbered step: ./mark N --skip "<reason>"');
   process.exit(2);
 }
-// `--carried "<reason>"`: a review row restating an earlier round's verdict (review-row-marks.cjs).
-const carriedReason = typeof opts.carried === 'string' ? opts.carried.trim() || null : null;
-const carryMisused = skipReason !== null || opts.reason !== undefined || stepNumber === null;
-if (opts.carried !== undefined && (carriedReason === null || carryMisused)) {
-  console.error('--carried takes a reason on a numbered step: ./mark N --carried "<why it holds>"');
+// `--carried`: a review row the round's start listed as carried (review-row-marks.cjs).
+const carried = opts.carried === true;
+if (carried && (skipReason !== null || opts.reason !== undefined || stepNumber === null)) {
+  console.error(
+    '--carried applies to a numbered step, without --skip or --reason: ./mark N --carried',
+  );
   process.exit(2);
 }
 
@@ -745,7 +747,7 @@ function completionRowFlags() {
 
 const completionFlags = completionRowFlags();
 if (completionFlags) {
-  // Run the instructed command itself, so the claim passes every check
+  // Run the instructed command itself, for the same caller, so the claim passes every check
   // `mark complete` makes. A refusal says why, and marking the row again retries.
   console.log(
     `step ${stepNumber} is the completion row: running mark complete ${completionFlags.join(' ')}`,
@@ -762,7 +764,7 @@ if (completionFlags) {
       'complete',
       ...completionFlags,
     ],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', env: markCallerEnv() },
   );
   process.exit(completed.status ?? 1);
 }
@@ -1032,15 +1034,15 @@ if (isStartCommand) {
   }
 }
 // Before resolveTarget, which ticks the box.
-const paceRefusal = reviewRowPaceRefusal(taskPath, signalPath, {
+const review = admitReviewMark(taskPath, signalPath, {
   stepNumber,
   markLast: Boolean(terminalCommand && opts['mark-last']),
-  carried: carriedReason !== null,
+  carried,
   skipped: skipReason !== null,
   complete: terminalCommand === 'complete',
 });
-if (paceRefusal) {
-  console.error(paceRefusal);
+if (review.refusal) {
+  console.error(review.refusal);
   process.exit(1);
 }
 const target =
@@ -1095,7 +1097,7 @@ if (!isStartCommand && target.stepNumber != null && recordedEvent === -1) {
     stepNumber: target.stepNumber,
     label: target.label,
     checkedAt: now,
-    ...(carriedReason !== null ? { carried: true, reason: carriedReason } : {}),
+    ...review.fields,
     // Two different claims, two fields. `reason` is why a step was waived and
     // is what the order check quotes back when a skip was not declared; `note`
     // is what the worker observed doing a step it did perform. Sharing one key

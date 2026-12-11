@@ -11,6 +11,7 @@ import { workspaceReviewRoundAdmissionId } from '@farmslot/protocol';
 import { recordedReviewRounds } from '../review/recorded-review-rounds.test-support.js';
 import { resolveConfiguredExecutionTemplate } from '../tasks/execution-template-catalog.js';
 
+import { ageReviewReceipts } from './review-receipts.test-support.js';
 import {
   materializeReviewWorkspaceTask,
   readReviewWorkspaceCompletion,
@@ -347,12 +348,7 @@ test('the copied shared marker works offline; completion rejects wrong SHA, stal
       '- No reusable learning from this fixture.\n',
     );
     await mark('1');
-    // A review row is refused within 3s of the previous one: age the receipt instead of waiting.
-    const signalPath = path.join(f.task, 'SIGNAL.json');
-    const ledger = JSON.parse(await readFile(signalPath, 'utf8'));
-    for (const event of ledger.checklistTiming.events)
-      event.checkedAt = new Date(Date.parse(event.checkedAt) - 10_000).toISOString();
-    await writeFile(signalPath, JSON.stringify(ledger));
+    await ageReviewReceipts(f.task);
     await mark('complete', '--mark-last');
     const completion = await readReviewWorkspaceCompletion(f.run.id, f.deps);
     assert.equal(completion?.result?.recommendation, 'APPROVE');

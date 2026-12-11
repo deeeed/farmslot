@@ -1,1 +1,1 @@
-- `WorkerSignalChecklistEvent` gains optional `carried`: a review row that restates an earlier round's verdict, exempt from the review pace rule.
+- `WorkerSignalChecklistEvent` gains optional `caller` (the command that marked a review row) and `carried` (`{ fromRound, evidenceRef?, rule? }` for a row carried from an earlier review round).

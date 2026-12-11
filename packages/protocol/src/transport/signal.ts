@@ -208,11 +208,18 @@ export interface WorkerSignalChecklistEvent {
    */
   remarkedAt?: string;
   /**
-   * A review row that restates an earlier round's verdict for a scope that did not change
-   * (`mark N --carried "<reason>"`, reason in `reason`). It claims no review this round, so the
-   * one-row-at-a-time pace rule skips it.
+   * A review row's receipt: the pid of the command that ran its `mark` (its shell, or the mark's
+   * own first process when none). A review row from a command that already marked another one
+   * is refused, and review completion rejects such a ledger. Absent on a worker's checklist and
+   * where a sandbox hides process names.
    */
-  carried?: true;
+  caller?: number;
+  /**
+   * A review row that restates an earlier round's verdict for a scope that did not change
+   * (`mark N --carried`), as the round's start listed it in `inputs/carried.json`. It claims no
+   * review this round, so the one-row-per-command and pace rules skip it.
+   */
+  carried?: { fromRound: string; evidenceRef?: string; rule?: string };
 }
 
 export interface WorkerSignalChecklistStepDuration {

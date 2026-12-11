@@ -28,8 +28,8 @@ function usage(exitCode = 0) {
   process.exit(exitCode);
 }
 
-function runNode(script, args) {
-  const result = spawnSync(process.execPath, [script, ...args], { stdio: 'inherit' });
+function runNode(script, args, env = process.env) {
+  const result = spawnSync(process.execPath, [script, ...args], { stdio: 'inherit', env });
   process.exit(result.status ?? 1);
 }
 
@@ -424,6 +424,7 @@ async function main() {
     runNode(
       path.join(packageRoot, 'scripts', 'mark-checklist-step.cjs'),
       [subcommand, ...rest].filter((arg) => arg !== undefined),
+      require('../scripts/review-row-marks.cjs').markCallerEnv(),
     );
   } else if (command === 'ac') {
     runNode(

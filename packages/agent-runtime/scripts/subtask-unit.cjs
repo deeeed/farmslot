@@ -36,7 +36,7 @@ const {
   writeIndex,
   writeSignal,
 } = require('./mark-io.cjs');
-const { reviewRowPaceRefusal } = require('./review-row-marks.cjs');
+const { admitReviewMark } = require('./review-row-marks.cjs');
 
 // Child checklist units (ADR-060; contract in docs/reference/agent-runtime.md
 // and docs/reference/task-directory-contract.md).
@@ -426,7 +426,7 @@ function writeParentSignal(taskDir, unit, { status, stepLabel, reason, event, no
   const signal = readJson(signalPath);
   const timing = timingOf(signal, unit.parent.checklist);
   const events = event
-    ? appendTimingEvent(timing.events, event.stepNumber, event.label, now)
+    ? appendTimingEvent(timing.events, event.stepNumber, event.label, now, event.fields)
     : timing.events;
   // Key order mirrors the parent mark path's buildSignalUpdate (passthrough,
   // step, checklistTiming, timestamp, then the status block) so a child-driven
@@ -928,10 +928,8 @@ function subComplete(taskDir, unit, rest) {
   // The parent row this completion awards is a review row like any other.
   const parentSignal = path.join(taskDir, targetForChecklistBasename(unit.parent.checklist).signal);
   const parentPath = path.join(taskDir, unit.parent.checklist);
-  const pace = reviewRowPaceRefusal(parentPath, parentSignal, {
-    stepNumber: unit.parent.stepNumber,
-  });
-  if (pace) throw new SubtaskRefusal(pace);
+  const review = admitReviewMark(parentPath, parentSignal, { stepNumber: unit.parent.stepNumber });
+  if (review.refusal) throw new SubtaskRefusal(review.refusal);
   tickRows(child, finalRows);
 
   const now = new Date().toISOString();
@@ -962,7 +960,7 @@ function subComplete(taskDir, unit, rest) {
   writeParentSignal(taskDir, unit, {
     status: 'running',
     stepLabel: parentRow.label,
-    event: { stepNumber: parentRow.stepNumber, label: parentRow.label },
+    event: { stepNumber: parentRow.stepNumber, label: parentRow.label, fields: review.fields },
     now,
   });
 
