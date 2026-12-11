@@ -7,8 +7,8 @@ import {
   type PiExtensionContext,
   type PiToolResultEvent,
   type PiToolResultEventResult,
-  sanitizeToolOutputText,
 } from '../src/index.js';
+import { sanitizeToolOutputText } from '../src/tool-output-sanitize.js';
 
 type ToolResultHandler = (
   event: PiToolResultEvent,
@@ -60,10 +60,28 @@ describe('tool output sanitization', () => {
     const handler = registeredToolResultHandler();
     const blob = '\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x01\0\0\0\x01\0\b\x06\0\0\0��';
     const result = await handler(toolResult(blob), ctx);
-    const bytes = Buffer.byteLength(blob, 'utf8');
     assert.deepEqual(result, {
-      content: [{ type: 'text', text: `[binary output omitted: ${bytes} bytes]` }],
+      content: [{ type: 'text', text: `[binary output omitted: ${blob.length} chars]` }],
     });
+  });
+
+  it('keeps structured results for programmatic callers when content changes', async () => {
+    const handler = registeredToolResultHandler();
+    const structuredContent = { output: 'src/index.ts\0src/extension.ts\0', exit_code: 0 };
+    const result = await handler(
+      { ...toolResult('src/index.ts\0src/extension.ts\0'), structuredContent },
+      ctx,
+    );
+    assert.deepEqual(result, {
+      content: [{ type: 'text', text: 'src/index.ts\\x00src/extension.ts\\x00' }],
+      structuredContent,
+    });
+  });
+
+  it('leaves ANSI-colored output untouched', async () => {
+    const handler = registeredToolResultHandler();
+    const colored = '\x1b[1m\x1b[32m✓\x1b[39m\x1b[22m ok\n'.repeat(3);
+    assert.equal(await handler(toolResult(colored), ctx), undefined);
   });
 
   it('leaves normal text and image blocks untouched', async () => {

@@ -221,9 +221,3 @@ export {
   type RolloverTone,
   type SessionUsageTotals,
 } from './telemetry.js';
-export {
-  BINARY_OUTPUT_RATIO,
-  binaryOutputPlaceholder,
-  sanitizeToolOutputText,
-  sanitizeToolResultEvent,
-} from './tool-output-sanitize.js';

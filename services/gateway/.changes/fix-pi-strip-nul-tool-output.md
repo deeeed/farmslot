@@ -1,0 +1,1 @@
+- Copy every Pi extension module into the runner support bundle (`observability-ui.ts`, `telemetry.ts`, `tool-output-sanitize.ts` were missing), so Pi workers launched from the copied bundle load the Farmslot extension again.

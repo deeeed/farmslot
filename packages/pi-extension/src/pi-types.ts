@@ -296,11 +296,14 @@ export interface PiToolResultEvent {
   toolName: string;
   input: Record<string, unknown>;
   content: Array<PiTextContent | PiImageContent>;
+  /** Machine-readable result of tools that declare an output schema; pi drops it when a handler replaces `content` without returning it. */
+  structuredContent?: unknown;
   isError: boolean;
 }
 
 export interface PiToolResultEventResult {
   content?: Array<PiTextContent | PiImageContent>;
+  structuredContent?: unknown;
 }
 
 export interface PiToolExecutionStartEvent {
