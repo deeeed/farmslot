@@ -13,7 +13,7 @@
 # systemd_restart_script <unit> <node log path>
 # Both then wait for the new node's outcome in its log, matched by its pid: registered, or refused
 # because another process already holds the machine id at the gateway (the deploy fails, naming it).
-# A new node caps an oversized log at startup (services/node/src/service-log.ts): a log shorter
+# A new node caps an oversized log at startup (packages/protocol/src/node/service-log.ts): a log shorter
 # than the offset was truncated, so it is read from the start.
 
 # The node log check shared by both (POSIX sh). Expects $log, $log_offset (bytes before this

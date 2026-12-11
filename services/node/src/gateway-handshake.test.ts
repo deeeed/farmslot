@@ -4,10 +4,11 @@ import test from 'node:test';
 
 import WebSocket, { WebSocketServer } from 'ws';
 
-import type { RequestFrame } from '@farmslot/protocol';
+import type { GatewayAuthConnectResult, RequestFrame } from '@farmslot/protocol';
 
 import {
   authenticateNode,
+  authenticateWhileDiscovering,
   GatewayRequestError,
   isDeterministicHandshakeRejection,
   registerNode,
@@ -303,4 +304,49 @@ test('a refusal while another connection for the machine is being admitted retri
     'Another connection for node m is being admitted; refused pid 2',
   );
   assert.equal(isDeterministicHandshakeRejection(busy), false);
+});
+
+test('auth.connect is sent before discovery starts, and its reply settles while discovery is held', async (t) => {
+  const accepted: GatewayAuthConnectResult = {
+    ok: true,
+    clientKind: 'node',
+    authMode: 'token',
+    authenticatedAt: 1_700_000_000_000,
+    capabilities: { httpBearerAuth: true, voiceInstructionFormatting: false },
+  };
+  const { client, close } = await serverWith((frame, server) =>
+    server.send(JSON.stringify({ type: 'res', id: frame.id, ok: true, payload: accepted })),
+  );
+  const order: string[] = [];
+  const send = client.send;
+  t.mock.method(client, 'send', function (this: unknown, ...args: unknown[]) {
+    order.push(`send ${(JSON.parse(String(args[0])) as RequestFrame).method}`);
+    return Reflect.apply(send, this, args);
+  });
+  let finish!: (value: string) => void;
+  const ack = once(client, 'message');
+  const started = authenticateWhileDiscovering(
+    client,
+    { machine: 'fixture-machine', credential: { token: 'node-secret' } },
+    () => {
+      order.push('discover');
+      return new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+    },
+  );
+  // Released at teardown too, so a regression that makes authentication wait fails, not hangs.
+  t.after(async () => {
+    finish('capabilities');
+    await close();
+  });
+  let authentication: GatewayAuthConnectResult | undefined;
+  void started.authentication.then((result) => (authentication = result));
+
+  assert.deepEqual(order, ['send auth.connect', 'discover']);
+  await ack;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(authentication, accepted);
+  finish('capabilities');
+  assert.equal(await started.discovery, 'capabilities');
 });

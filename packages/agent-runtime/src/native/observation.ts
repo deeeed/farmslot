@@ -5,7 +5,11 @@ import { dirname, join } from 'node:path';
 import type { NativeProfileStatusResult } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol/rpc';
 
-import { listNativeProfilesAsync, providerAccountsConfigPath } from './account-profiles.js';
+import {
+  listNativeProfilesAsync,
+  providerAccountsConfigPath,
+  sampleActiveProfiles,
+} from './account-profiles.js';
 import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
 import { scanObservedHost, statIfPresent } from './observation-host.js';
 import { routeNativeProfile } from './profile-service.js';
@@ -142,24 +146,18 @@ export class NativeHostObservation {
     ownerId: string,
     private readonly publish: (receipt: NativeSourceReceipt) => void,
     private readonly home?: string,
-    private readonly observeAccounts: () => Promise<NativeProfileStatusResult[]> = async () => {
-      const statuses: NativeProfileStatusResult[] = [];
-      for (const profile of await listNativeProfilesAsync(home)) {
-        if (profile.state === 'active')
-          statuses.push(
-            (await routeNativeProfile(
-              client,
-              ownerId,
-              Methods.NATIVE_PROFILE_STATUS,
-              {
-                profileId: profile.id,
-              },
-              { resolveExecutable: this.resolveExecutable },
-            )) as NativeProfileStatusResult,
-          );
-      }
-      return statuses;
-    },
+    private readonly observeAccounts: () => Promise<NativeProfileStatusResult[]> = async () =>
+      sampleActiveProfiles(
+        await listNativeProfilesAsync(home),
+        async (profile) =>
+          (await routeNativeProfile(
+            client,
+            ownerId,
+            Methods.NATIVE_PROFILE_STATUS,
+            { profileId: profile.id },
+            { resolveExecutable: this.resolveExecutable },
+          )) as NativeProfileStatusResult,
+      ),
     private readonly resolveExecutable?: (
       runner: string,
     ) => Promise<string | undefined> | string | undefined,

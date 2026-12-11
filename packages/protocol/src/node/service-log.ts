@@ -1,6 +1,6 @@
-// The node service appends stdout and stderr to <install>/node.log (launchd
-// StandardOutPath, systemd `append:`), and neither rotates it. Both open the
-// file with O_APPEND, so the node can cap it in place: archive it to node.log.1,
+// The gateway and node services append stdout and stderr to one log file
+// (launchd StandardOutPath, systemd `append:`), and neither rotates it. Both open
+// the file with O_APPEND, so the process can cap it in place: archive it to <file>.1,
 // then truncate it, and later writes land at the new end.
 import {
   closeSync,
@@ -27,6 +27,9 @@ import { pipeline } from 'node:stream/promises';
 export const SERVICE_LOG_MAX_BYTES = 10 * 1024 * 1024;
 const CHECK_INTERVAL_MS = 60_000;
 let attempts = 0;
+
+/** The log the gateway's launchd job writes: <FARMSLOT_HOME>/logs/gateway.log. */
+export const gatewayLogPath = (home: string): string => join(home, 'logs', 'gateway.log');
 
 function processIsAlive(pid: number): boolean {
   try {
@@ -125,10 +128,13 @@ function sweepAbandoned(file: string): void {
 function appendRange(input: number, staged: string, from: number, to: number): void {
   if (to <= from) return;
   const buffer = Buffer.alloc(to - from);
-  const length = readSync(input, buffer, 0, buffer.length, from);
+  if (readSync(input, buffer, 0, buffer.length, from) !== buffer.length)
+    throw new Error(`${staged}: the log shrank during its catch-up`);
   const target = openSync(staged, constants.O_WRONLY | constants.O_APPEND);
   try {
-    writeSync(target, buffer, 0, length);
+    // A write can land short (a disk filling up): finish it, or fail on the next write.
+    for (let written = 0; written < buffer.length; )
+      written += writeSync(target, buffer, written, buffer.length - written);
   } finally {
     closeSync(target);
   }
@@ -235,7 +241,7 @@ export async function capServiceLog(file: string, fd: number, maxBytes: number):
 
 /**
  * Caps the service log (fd 1, the service's stdout; stderr appends to the same file) now
- * and then every minute. The timer never keeps the node alive, and checks never overlap.
+ * and then every minute. The timer never keeps the process alive, and checks never overlap.
  * Resolves, after the first check, to a function that stops the minute checks.
  */
 export async function startServiceLogCap(
@@ -251,7 +257,7 @@ export async function startServiceLogCap(
       if (await capServiceLog(file, fd, maxBytes))
         console.log(`[service-log] ${file} passed ${maxBytes} bytes; previous kept in ${file}.1`);
     } catch (error) {
-      // Rotation is upkeep: a full disk or an unwritable archive must not stop the node.
+      // Rotation is upkeep: a full disk or an unwritable archive must not stop the service.
       // The active log and the previous archive are untouched, and the next check retries.
       const reason = error instanceof Error ? error.message : String(error);
       console.error(`[service-log] could not rotate ${file}: ${reason}`);

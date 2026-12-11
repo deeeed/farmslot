@@ -449,8 +449,10 @@ fi
 # login shell) would hand down, and so does the token check below, which shares
 # this invocation. Unset rather than set: the node's children inherit its env,
 # and a FARMSLOT_ROOT there would repoint slot scripts and the CLI at the install dir.
+# NODE_OPTIONS is unset the same way: a login profile's heap size or preload is meant for
+# interactive node, not for the service or the runners it starts.
 # The node runs its compiled build: plain node, no TypeScript loader.
-NODE_RUN_ARGS=(/usr/bin/env -u FARMSLOT_ROOT "$NODE_PATH")
+NODE_RUN_ARGS=(/usr/bin/env -u FARMSLOT_ROOT -u NODE_OPTIONS "$NODE_PATH")
 NODE_SERVICE_ARGS=("${NODE_RUN_ARGS[@]}" "$REMOTE_DIR/dist/index.js")
 NODE_TOKEN_CHECK_ARGS=("${NODE_RUN_ARGS[@]}" "$REMOTE_DIR/dist/check-node-token.js")
 NODE_SERVICE_PATH="$NODE_DIR:/usr/local/bin:/usr/bin:/bin"

@@ -384,15 +384,17 @@ for (const platform of ['Darwin', 'Linux']) {
           // Plain node runs the compiled build: no TypeScript loader.
           assert.equal(
             args[2],
-            `exec /usr/bin/env -u FARMSLOT_ROOT ${env.FARMSLOT_NODE_PATH} /home/node-validation/farmslot-node/dist/index.js`,
+            `exec /usr/bin/env -u FARMSLOT_ROOT -u NODE_OPTIONS ${env.FARMSLOT_NODE_PATH} /home/node-validation/farmslot-node/dist/index.js`,
           );
           assert.ok(servicePath.includes('/home/node-validation/.npm-global/bin'));
         } else {
-          // The service runs with FARMSLOT_ROOT unset, as the token check does.
+          // The service runs with FARMSLOT_ROOT and NODE_OPTIONS unset, as the token check does.
           assert.deepEqual(args, [
             '/usr/bin/env',
             '-u',
             'FARMSLOT_ROOT',
+            '-u',
+            'NODE_OPTIONS',
             env.FARMSLOT_NODE_PATH,
             '/home/node-validation/farmslot-node/dist/index.js',
           ]);
@@ -1579,13 +1581,19 @@ test('deploy-node deploys when the env file holds the deployed node token', (t) 
 
 // A native node runs as `$SHELL -lc 'exec …'`, and so does its check. The login
 // profile may print and may export FARMSLOT_ROOT: here at a decoy whose env file
-// holds the deployed token and, searched first, would hide the stale one.
+// holds the deployed token and, searched first, would hide the stale one. It may also
+// export NODE_OPTIONS, here a preload that would fail the check before it reads anything.
 test('deploy-node runs the native check through the login shell and still refuses a shadowing file', (t) => {
   const fixture = cliFixture(t);
   fixture.write('home/decoy/.env', 'FARMSLOT_NODE_TOKEN=fixture-node-credential\n');
   fixture.write(
     'home/.bash_profile',
-    'echo "login banner from the profile"\nexport FARMSLOT_ROOT="$HOME/decoy"\n',
+    'echo "login banner from the profile"\nexport FARMSLOT_ROOT="$HOME/decoy"\n' +
+      'export NODE_OPTIONS="--require $HOME/interactive-preload.cjs"\n',
+  );
+  fixture.write(
+    'home/interactive-preload.cjs',
+    "throw new Error('NODE_OPTIONS reached the node');\n",
   );
   fixture.write('home/farmslot-node/.env', 'FARMSLOT_NODE_TOKEN=stale-file-credential\n');
   assert.throws(

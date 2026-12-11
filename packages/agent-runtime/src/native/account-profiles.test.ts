@@ -17,11 +17,13 @@ import test from 'node:test';
 import {
   addNativeProfile,
   assertNativeProfileCurrent,
+  inspectNativeProfile,
   listNativeProfiles,
   nativeProfileEnvironment,
   providerAccountsConfigPath,
   removeNativeProfile,
   requireNativeProfile,
+  sampleActiveProfiles,
 } from './account-profiles.js';
 import { decodeRequest } from './ipc.js';
 import { nativeRunnerDefinitions } from './registry.js';
@@ -318,4 +320,68 @@ test('review preflight uses the configured executable outside PATH', () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+/** A promise the test opens by hand. */
+function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('active profiles are probed at once: every probe starts before any finishes', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'native-sample-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  for (const profileId of ['a', 'b', 'c'])
+    await addNativeProfile({ profileId, runner: 'codex' }, home);
+  // A runner's account read is a cold start: each probe waits until the test lets it finish.
+  const reads = gate();
+  const started: string[] = [];
+  const probe = (profile: { id: string }) =>
+    inspectNativeProfile(
+      profile.id,
+      async (current) => {
+        started.push(current.id);
+        await reads.opened;
+        return current.id;
+      },
+      home,
+    );
+
+  const sampling = sampleActiveProfiles(listNativeProfiles(home), probe);
+  await settle();
+  assert.deepEqual(started, ['a', 'b', 'c']);
+  reads.open();
+  assert.deepEqual(await sampling, ['a', 'b', 'c']);
+});
+
+test('a failed probe is reported once every other probe has settled', async () => {
+  const profiles = ['a', 'b'].map((id) => ({
+    id,
+    runner: 'codex' as const,
+    directory: `/profiles/${id}`,
+    accountContextId: '00000000-0000-4000-8000-000000000000',
+    state: 'active' as const,
+  }));
+  const slow = gate();
+  let finished = 0;
+  const probe = async (profile: { id: string }) => {
+    if (profile.id === 'a') throw new Error('runner refused');
+    await slow.opened;
+    finished += 1;
+    return profile.id;
+  };
+
+  let reported = false;
+  const sampling = sampleActiveProfiles(profiles, probe).finally(() => {
+    reported = true;
+  });
+  await settle();
+  assert.equal(reported, false);
+  slow.open();
+  await assert.rejects(sampling, /runner refused/);
+  assert.equal(finished, 1);
 });

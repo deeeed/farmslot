@@ -1,0 +1,1 @@
+- `farmslot gateway` reads the gateway log path from `@farmslot/protocol/node/service-log`.

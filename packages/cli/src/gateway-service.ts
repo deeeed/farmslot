@@ -23,6 +23,8 @@ import http from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
+import { gatewayLogPath } from '@farmslot/protocol/node/service-log';
+
 import { compiledEntryPath, serviceBuildState } from './prod-runtime.js';
 
 export type GatewayInstance = 'prod' | 'dev';
@@ -93,8 +95,6 @@ export class GatewayServiceError extends Error {}
 
 export const gatewayServiceLabel = (instance: GatewayInstance): string =>
   instance === 'dev' ? 'com.farmslot.gateway.dev' : 'com.farmslot.gateway';
-
-export const gatewayLogPath = (home: string): string => join(home, 'logs', 'gateway.log');
 
 export const gatewayPlistPath = (host: ServiceHost, instance: GatewayInstance): string =>
   join(host.launchAgentsDir, `${gatewayServiceLabel(instance)}.plist`);

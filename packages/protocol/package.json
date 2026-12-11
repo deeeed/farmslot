@@ -545,6 +545,11 @@
       "import": "./dist/node/farm-paths.js",
       "default": "./dist/node/farm-paths.js"
     },
+    "./node/service-log": {
+      "types": "./dist/node/service-log.d.ts",
+      "import": "./dist/node/service-log.js",
+      "default": "./dist/node/service-log.js"
+    },
     "./node/spotlight-exclude": {
       "types": "./dist/node/spotlight-exclude.d.ts",
       "import": "./dist/node/spotlight-exclude.js",

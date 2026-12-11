@@ -5,6 +5,7 @@ import { executionPlanLazyTabs } from '../plan/execution-plan-lazy-tabs.js';
 import { isExecutionPlanTab } from '../plan/execution-plan-model.js';
 
 import {
+  setLoadedAccountMenuModule,
   setLoadedCommandPaletteBuilder,
   setLoadedCopilotOverlayDrawerModule,
   setLoadedPairingModule,
@@ -38,6 +39,7 @@ export type ShellLazyPanelKey =
   | 'whats-new'
   | 'pairing'
   | 'version-details'
+  | 'account-menu'
   | 'copilot-overlay-drawer'
   | 'update-banner'
   | 'file-transfer-banner';
@@ -183,6 +185,13 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
       setLoadedVersionDetailsModule({
         renderVersionDetailsModalContent: mod.renderVersionDetailsModalContent,
       });
+    },
+  },
+  'account-menu': {
+    label: 'Account Menu',
+    load: async () => {
+      const mod = await import('./account-menu.js');
+      setLoadedAccountMenuModule({ renderAccountMenu: mod.renderAccountMenu });
     },
   },
   'copilot-overlay-drawer': {
