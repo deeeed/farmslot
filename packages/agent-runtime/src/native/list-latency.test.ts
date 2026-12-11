@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:net';
+import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -102,6 +102,7 @@ test(
   async () => {
     const root = mkdtempSync(join(tmpdir(), 'native-list-'));
     let server: Server | undefined;
+    let cutoff: NodeJS.Timeout | undefined;
     try {
       seed(root);
       const manager = new NativeSessionManager(root);
@@ -110,6 +111,17 @@ test(
         host.socket,
         () => JSON.stringify({ value: manager.list('owner') }),
         16 * 1024,
+      );
+      // At the sampling budget, close every open request so a missing reply fails the test
+      // now instead of holding the socket until the transport's 45 s idle timeout.
+      const open = new Set<Socket>();
+      server.on('connection', (connection: Socket) => {
+        open.add(connection);
+        connection.on('close', () => open.delete(connection));
+      });
+      cutoff = setTimeout(
+        () => open.forEach((connection) => connection.destroy()),
+        LIST_SAMPLES_BUDGET_MS,
       );
       const durations: number[] = [];
       let rows: NativeSessionInfo[] = [];
@@ -131,6 +143,7 @@ test(
       const again = new Map(manager.list('owner').map((row) => [row.id, row]));
       assert.ok(settled.length > 0 && settled.every((row) => again.get(row.id) === row));
     } finally {
+      clearTimeout(cutoff);
       server?.close();
       rmSync(root, { recursive: true, force: true });
     }

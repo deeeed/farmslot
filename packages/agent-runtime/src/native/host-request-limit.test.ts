@@ -10,8 +10,10 @@ import { readJson } from './storage.js';
 
 /** The host reads at most 1 MiB per request, counted in bytes on the wire. */
 const REQUEST_LIMIT = 1024 * 1024;
-/** Startup and both requests end by then, so teardown still runs inside the 5 s test timeout. */
+/** Startup and both requests end by then. */
 const WORK_BUDGET_MS = 3500;
+/** Startup, requests and confirmed teardown together finish inside the 5 s test timeout. */
+const TEST_BUDGET_MS = 4800;
 const START_LIMITS = { timeoutMs: 3000, noProgressMs: 3000, progressMs: 3000 };
 
 /** Rejects once the shared deadline passes, so a stalled step falls through to teardown. */
@@ -31,8 +33,9 @@ test(
   { timeout: 5000 },
   async () => {
     const fixture = setup();
+    const started = Date.now();
     try {
-      const deadline = Date.now() + WORK_BUDGET_MS;
+      const deadline = started + WORK_BUDGET_MS;
       const client = new NativeSessionClient(
         fixture.root,
         'local',
@@ -58,7 +61,7 @@ test(
         },
       );
     } finally {
-      await stopNativeStack(fixture);
+      await stopNativeStack(fixture, started + TEST_BUDGET_MS);
     }
   },
 );

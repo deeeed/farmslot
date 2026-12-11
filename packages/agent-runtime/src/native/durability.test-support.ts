@@ -126,7 +126,10 @@ function nativeStack(root: string): number[] {
  * `ps` join; killing the group reaches a host forked after a snapshot. A host whose
  * group is gone is killed directly. Teardown is confirmed, never assumed.
  */
-async function stopNativeStack(fixture: ReturnType<typeof setup>): Promise<void> {
+async function stopNativeStack(
+  fixture: ReturnType<typeof setup>,
+  deadline = Date.now() + 3_000,
+): Promise<void> {
   const kill = (pid: number) => {
     for (const target of [-pid, pid])
       try {
@@ -135,7 +138,6 @@ async function stopNativeStack(fixture: ReturnType<typeof setup>): Promise<void>
         if (!['ESRCH', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       }
   };
-  const deadline = Date.now() + 3_000;
   while (nativeStack(fixture.root).length && Date.now() < deadline) {
     nativeStack(fixture.root).forEach(kill);
     await new Promise((resolve) => setTimeout(resolve, 25));
