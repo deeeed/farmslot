@@ -357,13 +357,7 @@ test('command_env validates domain names and environment mutation shapes', () =>
       {
         command_env: {
           set: { SHARED: 'literal' },
-          domains: {
-            trading: {
-              unset: ['OLD'],
-              set: { LIBRARY: '{{repo}}' },
-              blind_environment: ['LIBRARY'],
-            },
-          },
+          domains: { trading: { unset: ['OLD'], set: { LIBRARY: '{{repo}}' } } },
         },
       },
       'project.json',
@@ -384,14 +378,6 @@ test('command_env validates domain names and environment mutation shapes', () =>
         'project.json',
       ),
     /valid environment names/,
-  );
-  assert.throws(
-    () =>
-      validateCommandEnvConfig(
-        { command_env: { domains: { trading: { blind_environment: ['lower_name'] } } } },
-        'project.json',
-      ),
-    /blind_environment must contain upper-case/,
   );
 });
 

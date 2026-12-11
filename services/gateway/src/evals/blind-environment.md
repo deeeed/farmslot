@@ -152,35 +152,25 @@ models resolve to `xai/…` through its shared model adapter. Custom providers t
 environment name must add an exact capability entry and a regression test. Prefer the runner's own
 config for custom provider authentication.
 
-## Project domain selection
+## Recipe library binding
 
-A dispatched trial also keeps the names its project's effective domain lists in
-`command_env.domains.<domain>.blind_environment` and assigns in that overlay's
-`set`, such as the variables that pick the recipe library for the requested arm
-(`blindProjectEnvironment`). Listing is the explicit capability: an overlay
-name that is not listed, such as a database password, stays dropped.
-Credential-shaped names (`isCredentialName`), base `command_env.set` names and
-other domains' names stay dropped even when listed. So do names the capsule owns
-(`isBlindCapsuleOwnedName` in blind-git.ts): every name the wrapper or launch
-shell sets, such as `CDP_PORT`, `RECIPE_CDP_PORT`, `ZDOTDIR`, `PATH`, `HOME`,
-`TMPDIR` and `PI_CODING_AGENT_DIR`, and names that change how a process loads
-code (`NODE_OPTIONS`, `BASH_ENV`, `ENV`, `GIT_*`, `GH_*`, `SSH_*`, `TMUX*`,
-`DYLD_*`, `LD_*`). The wrapper applies the same check to frozen values, so a
-listed capsule name never replaces the capsule's own value, including the
-trial's browser port.
+A dispatched trial's first launch resolves `RECIPE_LIBRARY_PATH` as its worker
+shell does (project `command_env` with the effective domain overlay and the
+task's pinned libraries) and freezes it on the trial's isolation record
+(`isolation.recipeLibraryBinding`, `blind-trial-library-binding.ts`). Nothing
+else from the project environment is stored or crosses `env -i` as a value.
+Every launch of that trial, including retained reloads, cold continuations,
+reopened sessions and operator-instruction restarts, passes the frozen path as
+a literal, so a pool `machineEnv` entry, an inherited value or a later config
+change cannot move the trial to another library arm. A domain without a
+selection freezes an empty binding, which is final. Trials recorded before the
+field existed keep the ordinary passthrough until their next dispatch freezes
+one. If the freeze cannot be saved, it is undone only while the same run
+generation owns the record, and the dispatch fails so a retry saves it again.
 
-The worker's first launch resolves those values as its launch resolves the
-overlay and freezes them on the trial's isolation record
-(`isolation.projectEnvironment`). Every launch of that trial, including retained
-reloads, cold continuations, reopened sessions and operator-instruction
-restarts, passes the frozen values to `env -i` as literals. A pool `machineEnv`
-entry or inherited value for the same name, including the fixed-list
-`RECIPE_LIBRARY_PATH`, cannot replace them, and a later project config change
-does not move a running trial to another arm. A trial that froze an empty set,
-because nothing was listed at its first launch, keeps it; a later
-`blind_environment` edit applies to new trials only. Trials recorded before this
-field existed carry no frozen values and resolve none. Run bundle exports drop
-`isolation.projectEnvironment`, since it can hold project configuration.
+Run bundles carry the binding like `capsulePath`. A mirror import refuses an
+unfinished capsule trial without one, since continuing it would resolve a new
+arm on the importing gateway.
 
 ## Node pool
 

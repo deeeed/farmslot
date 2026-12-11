@@ -84,31 +84,9 @@ export function buildBlindGitCommand(
 
 export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'> & {
   browserCdpPort?: number;
-  /** Frozen project domain values (blindProjectEnvironment), e.g. its library selection. */
-  projectEnvironment?: Readonly<Record<string, string>>;
+  /** The domain's RECIPE_LIBRARY_PATH frozen at the trial's first launch (recipeLibraryBinding). */
+  recipeLibraryPath?: string;
 };
-
-/** Set by this wrapper, never admitted with ambient or project values. */
-const BLIND_WRAPPER_ENVIRONMENT = [
-  'GH_CONFIG_DIR',
-  'ZDOTDIR',
-  'GIT_TERMINAL_PROMPT',
-  'FARMSLOT_CI_BASE_REF',
-  'FARMSLOT_BLIND_SEATBELT',
-  'FARMSLOT_BLIND_CDP_PORT',
-  'FARMSLOT_BLIND_BROKER_DIR',
-  'MAC_CHROMIUM_TMPDIR',
-  'CDP_PORT',
-  'RECIPE_CDP_PORT',
-  'GIT_TRACE2_EVENT',
-  'GIT_TRACE2_EVENT_NESTING',
-  'GIT_SSH_COMMAND',
-  'GIT_CONFIG_COUNT',
-  'GIT_CONFIG_KEY_0',
-  'GIT_CONFIG_VALUE_0',
-  'GIT_CONFIG_KEY_1',
-  'GIT_CONFIG_VALUE_1',
-];
 
 /** Exact names only. Reasons and provider exceptions: ./blind-environment.md. */
 const BLIND_ENVIRONMENT = [
@@ -200,7 +178,25 @@ const BLIND_ENVIRONMENT = [
   'CI',
   'NODE_ENV',
   'PYTHONDONTWRITEBYTECODE',
-  ...BLIND_WRAPPER_ENVIRONMENT,
+  // Set by this wrapper, never admitted with ambient values.
+  'GH_CONFIG_DIR',
+  'ZDOTDIR',
+  'GIT_TERMINAL_PROMPT',
+  'FARMSLOT_CI_BASE_REF',
+  'FARMSLOT_BLIND_SEATBELT',
+  'FARMSLOT_BLIND_CDP_PORT',
+  'FARMSLOT_BLIND_BROKER_DIR',
+  'MAC_CHROMIUM_TMPDIR',
+  'CDP_PORT',
+  'RECIPE_CDP_PORT',
+  'GIT_TRACE2_EVENT',
+  'GIT_TRACE2_EVENT_NESTING',
+  'GIT_SSH_COMMAND',
+  'GIT_CONFIG_COUNT',
+  'GIT_CONFIG_KEY_0',
+  'GIT_CONFIG_VALUE_0',
+  'GIT_CONFIG_KEY_1',
+  'GIT_CONFIG_VALUE_1',
 ];
 
 /** Every name a blind worker may receive: the fixed list plus its runner's model entries. */
@@ -230,19 +226,6 @@ const BLIND_LAUNCH_SHELL_ENVIRONMENT = [
   'TMUX',
   'TMUX_PANE',
 ];
-
-/**
- * Names a domain's frozen project values never replace: the wrapper's and the
- * launch shells' own, and names that change how a process loads code.
- */
-export function isBlindCapsuleOwnedName(name: string): boolean {
-  return (
-    /^(GIT_|GH_|SSH_|TMUX|DYLD_|LD_)/.test(name) ||
-    BLIND_WRAPPER_ENVIRONMENT.includes(name) ||
-    BLIND_LAUNCH_SHELL_ENVIRONMENT.includes(name) ||
-    ['TMP', 'TEMP', 'PI_CODING_AGENT_DIR', 'NODE_OPTIONS', 'BASH_ENV', 'ENV'].includes(name)
-  );
-}
 
 /**
  * tmux pane command for a blind launch script. The pane's own shell exits into
@@ -290,21 +273,17 @@ export function withBlindTrialBoundary(
 ): string {
   const boundary = `${trial.capsule}/boundary`;
   const deny = shSingleQuote(`${boundary}/bin/deny`);
-  const project = Object.fromEntries(
-    Object.entries(trial.projectEnvironment ?? {}).filter(
-      ([name]) => !isBlindCapsuleOwnedName(name),
-    ),
-  );
-  const names = blindEnvironmentNames([...modelEnvironment, ...Object.keys(project)]).filter(
-    (name) => !Object.hasOwn(project, name),
-  );
+  const names = blindEnvironmentNames(modelEnvironment);
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
-  // Frozen project values are literal, so pool or inherited values cannot replace them.
-  const environment = [
-    ...names.map((name) => `\${${name}+"${name}=$${name}"}`),
-    ...Object.entries(project).map(([name, value]) => shSingleQuote(`${name}=${value}`)),
-  ].join(' ');
+  // A frozen library binding is literal, so pool or inherited values cannot replace it.
+  const environment = names
+    .map((name) =>
+      name === 'RECIPE_LIBRARY_PATH' && trial.recipeLibraryPath !== undefined
+        ? shSingleQuote(`${name}=${trial.recipeLibraryPath}`)
+        : `\${${name}+"${name}=$${name}"}`,
+    )
+    .join(' ');
   return [
     'unset CDP_PORT RECIPE_CDP_PORT FARMSLOT_BLIND_CDP_PORT',
     `export FARMSLOT_CI_BASE_REF=${shSingleQuote(trial.baseSha)}`,
@@ -347,7 +326,7 @@ export function blindTrialWorkerBoundary(
         capsule,
         baseSha: trial.baseSha,
         browserCdpPort: trial.isolation?.browserCdpPort,
-        projectEnvironment: trial.isolation?.projectEnvironment,
+        recipeLibraryPath: trial.isolation?.recipeLibraryBinding?.recipeLibraryPath,
       }
     : undefined;
 }

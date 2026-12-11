@@ -1,0 +1,1 @@
+- Mirror import refuses an unfinished blind capsule trial whose bundle lacks its frozen recipe library binding, since continuing it could switch its library arm.

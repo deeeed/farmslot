@@ -4,11 +4,9 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { rebindRecipeLibraryPath } from '@farmslot/recipe-runner';
 import { withSourceEnvironment } from '@farmslot/slot-config';
 
-import { isBlindCapsuleOwnedName } from '../evals/blind-git.js';
 import { getNode } from '../fleet/machine-registry.js';
 
 import type { ProjectVars, RawProjectJson, SlotVars } from './config.js';
-import { isCredentialName } from './credential-redaction.js';
 import { isLocal } from './exec.js';
 import { expandTemplate } from './hooks.js';
 import { shellExpressionForRemotePath } from './remote-paths.js';
@@ -82,28 +80,6 @@ export function resolveProjectCommandEnv(
     mergedSet[name] = value;
   }
   return finish([...mergedUnset], mergedSet);
-}
-
-/**
- * Values a blind trial worker keeps from the project environment: the names the
- * effective domain lists in `command_env.domains.<domain>.blind_environment`
- * that its `set` also assigns, resolved as the worker launch resolves them.
- * Credential names and names the capsule owns stay dropped.
- */
-export function blindProjectEnvironment(
-  projectJson: RawProjectJson,
-  options: ProjectCommandEnvOptions,
-): Record<string, string> {
-  const overlay = options.domain ? projectJson.command_env?.domains?.[options.domain] : undefined;
-  const listed = (overlay?.blind_environment ?? []).filter(
-    (name) =>
-      Object.hasOwn(overlay?.set ?? {}, name) &&
-      !isCredentialName(name) &&
-      !isBlindCapsuleOwnedName(name),
-  );
-  if (listed.length === 0) return {};
-  const { set } = resolveProjectCommandEnv(projectJson, options);
-  return Object.fromEntries(Object.entries(set).filter(([name]) => listed.includes(name)));
 }
 
 export function buildProjectCommandEnvPrefix(

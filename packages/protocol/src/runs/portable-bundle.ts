@@ -30,8 +30,6 @@ export function sanitizeRunForBundleExport(run: Run, profile: RunBundleProfile):
   delete cloned.taskDebrief;
   delete cloned.priorTaskDebriefBundles;
   delete cloned.priorTaskDebriefs;
-  // Frozen project values are a local launch input and may hold project configuration; never export them.
-  delete cloned.engineState?.evalExperiment?.blind?.isolation?.projectEnvironment;
   if (profile === 'reference' || profile === 'family') {
     delete cloned.monitorState;
     if (cloned.engineState) {

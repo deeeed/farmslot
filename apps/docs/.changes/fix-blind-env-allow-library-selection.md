@@ -1,1 +1,1 @@
-- Document the per-domain `blind_environment` list that blind eval trial workers keep.
+- Document that a blind eval trial worker keeps its domain's recipe library selection, frozen at its first launch.

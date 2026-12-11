@@ -41,6 +41,7 @@ import {
   mergeDecisionHistoryFile,
 } from './decision-history.js';
 import { sha256File, sha256Text } from './hashing.js';
+import { assertMirrorableRun } from './mirror-guards.js';
 import { resolveRunsDir } from './paths.js';
 import { materializeRunBundle, openRunBundleStore, type RunBundleStore } from './retained.js';
 import {
@@ -350,7 +351,7 @@ export async function importBundle(
 
     for (const entry of manifest.runs) {
       const bundled = loadBundledRun(bundleDir, entry.runPath, manifest);
-      if (request.mode === 'mirror') assertSafeRunId(bundled.id);
+      if (request.mode === 'mirror') assertMirrorableRun(bundled);
       const livePath = path.join(runsDir, `${bundled.id}.json`);
       const archivedPath = path.join(runsDir, 'archive', `${bundled.id}.json`);
       const existingPath = existsSync(livePath) ? livePath : archivedPath;

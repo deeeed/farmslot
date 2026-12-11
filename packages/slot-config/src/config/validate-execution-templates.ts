@@ -12,8 +12,6 @@ import {
   validateSafeRelativePath,
 } from './validation-helpers.js';
 
-const BLIND_ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
-
 function validateEnvironmentMutation(value: unknown, field: string, projectConfig: string): void {
   const mutation = assertPlainObject(value, field, projectConfig);
   if (
@@ -22,17 +20,6 @@ function validateEnvironmentMutation(value: unknown, field: string, projectConfi
       mutation.unset.some((entry) => typeof entry !== 'string' || !ENV_NAME_RE.test(entry)))
   ) {
     throw new Error(`${projectConfig}: ${field}.unset must contain valid environment names`);
-  }
-  if (
-    mutation.blind_environment !== undefined &&
-    (!Array.isArray(mutation.blind_environment) ||
-      mutation.blind_environment.some(
-        (entry) => typeof entry !== 'string' || !BLIND_ENV_NAME_RE.test(entry),
-      ))
-  ) {
-    throw new Error(
-      `${projectConfig}: ${field}.blind_environment must contain upper-case environment names`,
-    );
   }
   if (mutation.set === undefined) return;
   const setEntries = assertPlainObject(mutation.set, `${field}.set`, projectConfig);

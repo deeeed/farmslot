@@ -65,8 +65,6 @@ export interface RawProjectJson {
       {
         unset?: string[];
         set?: Record<string, string>;
-        /** `set` names a blind eval trial worker keeps. Others stay dropped. */
-        blind_environment?: string[];
       }
     >;
   };
