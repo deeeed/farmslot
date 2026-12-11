@@ -23,6 +23,7 @@ import {
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
+import { gatewayLogPath, startServiceLogCap } from '@farmslot/protocol/node/service-log';
 
 import './projects/gateway-status-process.js';
 
@@ -370,6 +371,8 @@ async function main(): Promise<void> {
     pinnedGatewayHost,
     pinnedGatewayPort: String(PORT),
   });
+  // The log the installed launchd job appends to (farmslot gateway install); a no-op otherwise.
+  startServiceLogCap(gatewayLogPath(farmslotHome()));
   // Re-validate pressure admission env settings after applying .env overlays so
   // typos in checkout or home .env fail loud before binding.
   assertHostPressureAdmissionEnvValid();

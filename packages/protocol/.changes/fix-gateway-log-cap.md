@@ -1,0 +1,1 @@
+- Add `@farmslot/protocol/node/service-log`: caps a service log in place (copy to `<file>.1`, truncate) and names the gateway log path.

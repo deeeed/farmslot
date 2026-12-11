@@ -1,0 +1,1 @@
+- The gateway caps its service log: past 10 MB, `logs/gateway.log` moves to `gateway.log.1` and starts again.
