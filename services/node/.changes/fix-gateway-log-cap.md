@@ -1,0 +1,1 @@
+- The node caps `node.log` through the same shared module as the gateway, which now finishes a short catch-up write before publishing `node.log.1`.
