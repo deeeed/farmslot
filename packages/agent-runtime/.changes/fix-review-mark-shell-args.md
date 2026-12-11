@@ -1,0 +1,1 @@
+- On macOS, a persistent shell started with `--init-file` or `--rcfile` under a path with a space no longer reads as a script shell, so its separate review marks are no longer refused as one command.

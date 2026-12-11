@@ -14,7 +14,11 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const { batchMarkedRows, reviewRowMarkRefusal } = require('../scripts/review-row-marks.cjs');
+const {
+  batchMarkedRows,
+  reviewRowMarkRefusal,
+  shellRunsOneCommand,
+} = require('../scripts/review-row-marks.cjs');
 const {
   CHECKLIST_TARGET_MANIFEST,
   terminalContractInputForChecklist,
@@ -233,33 +237,66 @@ test('a child command refused by the lock changes nothing', async (t) => {
   assert.equal(signal().status, 'running');
 });
 
+/** Marks rows 1 and 2 from one shell reading commands from its input, with a review between. */
+function typedMarks(t, options) {
+  const { dir, signal } = reviewTask(t);
+  writeFileSync(
+    path.join(dir, 'review.js'),
+    `const shift = ${shiftReceipts.toString()};\n` +
+      "const { readFileSync, writeFileSync } = require('node:fs');\n" +
+      "shift('REVIEW-SIGNAL.json', -10000);\n",
+  );
+  const review = `${JSON.stringify(process.execPath)} review.js`;
+  const typed = spawnSync('bash', options, {
+    cwd: dir,
+    encoding: 'utf8',
+    input: `./mark 1\n${review}\n./mark 2\n`,
+  });
+  assert.deepEqual(markedRows(signal()), [1, 2], `bash ${options.join(' ')}: ${typed.stderr}`);
+  return { dir, review };
+}
+
 // A shell that reads commands from its input (an interactive one, or a runner's persistent
 // shell) outlives many commands, so it does not make its marks one command, whatever options it
 // started with. `-c` with options still runs one command.
 test('marks typed into one persistent shell are separate commands', (t) => {
-  const review = `${JSON.stringify(process.execPath)} review.js`;
-  for (const options of [[], ['-o', 'pipefail'], ['--norc', '-i', '-o', 'pipefail']]) {
-    const { dir, signal } = reviewTask(t);
-    writeFileSync(
-      path.join(dir, 'review.js'),
-      `const shift = ${shiftReceipts.toString()};\n` +
-        "const { readFileSync, writeFileSync } = require('node:fs');\n" +
-        "shift('REVIEW-SIGNAL.json', -10000);\n",
-    );
-    const typed = spawnSync('bash', options, {
-      cwd: dir,
-      encoding: 'utf8',
-      input: `./mark 1\n${review}\n./mark 2\n`,
-    });
-    assert.deepEqual(markedRows(signal()), [1, 2], `bash ${options.join(' ')}: ${typed.stderr}`);
-    if (options.length) continue;
-    spawnSync('bash', ['-c', review], { cwd: dir });
-    const chain = spawnSync('bash', ['-o', 'pipefail', '-c', './mark 3; ./mark 4'], {
-      cwd: dir,
-      encoding: 'utf8',
-    });
-    assert.match(chain.stderr, /step 4 comes from the same command that marked step 3/);
+  for (const options of [
+    ['-o', 'pipefail'],
+    ['--norc', '-i', '-o', 'pipefail'],
+  ]) {
+    typedMarks(t, options);
   }
+  const { dir, review } = typedMarks(t, []);
+  spawnSync('bash', ['-c', review], { cwd: dir });
+  const chain = spawnSync('bash', ['-o', 'pipefail', '-c', './mark 3; ./mark 4'], {
+    cwd: dir,
+    encoding: 'utf8',
+  });
+  assert.match(chain.stderr, /step 4 comes from the same command that marked step 3/);
+});
+
+// On macOS the shell's arguments come from ps, joined by spaces, so an init file under a path
+// with a space must not read as a script the shell runs.
+test('a persistent shell with an init file under a path with a space is many commands', (t) => {
+  const rcDir = mkdtempSync(path.join(tmpdir(), 'farmslot shell rc '));
+  t.after(() => rmSync(rcDir, { recursive: true, force: true }));
+  const rc = path.join(rcDir, 'rc');
+  writeFileSync(rc, '');
+  typedMarks(t, ['--init-file', rc]);
+  typedMarks(t, ['--init-file', rc, '-i']);
+});
+
+// The shell classification itself, for both argument sources: exact (procfs) and joined (ps).
+test('shell arguments: a path option value with spaces is never a script name', () => {
+  const joined = (line) => shellRunsOneCommand(line.split(' '), { joined: true });
+  assert.equal(joined('bash --init-file /tmp/a b/rc'), false);
+  assert.equal(joined('bash --init-file /tmp/a b/rc -i'), false);
+  assert.equal(joined('bash --rcfile /tmp/a b/rc -c for i in 1 2; do ./mark $i; done'), true);
+  assert.equal(joined('bash -o pipefail'), false);
+  assert.equal(joined('bash -o pipefail -c ./mark 1'), true);
+  assert.equal(joined('bash /tmp/my review.sh'), true);
+  assert.equal(shellRunsOneCommand(['bash', '--init-file', '/tmp/a b/rc', 'review.sh']), true);
+  assert.equal(shellRunsOneCommand(['bash', '--init-file', '/tmp/a b/rc']), false);
 });
 
 test('review rows marked one at a time complete, and --mark-last after the last row is fine', (t) => {

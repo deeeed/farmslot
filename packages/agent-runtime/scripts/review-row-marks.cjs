@@ -47,16 +47,20 @@ function isReviewChecklist(taskPath) {
   return REVIEW_FLOWS.has(readFrozenTerminalContract(path.dirname(taskPath), checklist)?.flowType);
 }
 
-/** The pid's arguments, or null when this process may not see them. */
+/**
+ * The pid's arguments, or null when this process may not see them. `joined` is true when they
+ * come from ps, which joins them with spaces, so one argument can span several words.
+ */
 function processArgs(pid) {
   try {
-    return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+    const args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+    return { args, joined: false };
   } catch (error) {
     // No procfs (macOS): ask ps. Any other read error is unexpected.
     if (error.code !== 'ENOENT') throw error;
     const ps = spawnSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' });
     if (ps.status !== 0 || !ps.stdout.trim()) return null;
-    return ps.stdout.trim().split(/\s+/);
+    return { args: ps.stdout.trim().split(/\s+/), joined: true };
   }
 }
 
@@ -64,20 +68,23 @@ function processArgs(pid) {
 const SHELL_OPTION_VALUES = new Set(['--rcfile', '--init-file']);
 
 /**
- * Whether the pid is a shell running one command (`-c`, or a script), or null when hidden. An
- * interactive (`-i`) or stdin-fed (`-s`, or no script) shell runs many commands.
+ * Whether these process arguments are a shell running one command (`-c`, or a script). An
+ * interactive (`-i`) or stdin-fed (`-s`, or no script) shell runs many commands. With `joined`
+ * arguments (see processArgs), the path an option takes runs up to the next option: a script name
+ * right after it reads as part of that path, which errs toward many commands, where only the pace
+ * rule applies.
  */
-function isCommandShell(pid) {
-  const args = processArgs(pid);
-  if (args === null) return null;
+function shellRunsOneCommand(args, { joined = false } = {}) {
   const [name = '', ...rest] = args;
   if (!SHELLS.has(path.basename(name).replace(/^-/, ''))) return false;
   let i = 0;
   while (i < rest.length) {
     const arg = rest[i];
     if (arg === '--' || arg === '-') return i + 1 < rest.length;
-    if (SHELL_OPTION_VALUES.has(arg)) i += 2;
-    else if (arg.startsWith('--')) i += 1;
+    if (SHELL_OPTION_VALUES.has(arg)) {
+      i += 2;
+      if (joined) while (i < rest.length && !/^[-+]/.test(rest[i])) i += 1;
+    } else if (arg.startsWith('--')) i += 1;
     else if (/^[-+]/.test(arg)) {
       const letters = arg.slice(1);
       if (arg[0] === '-' && letters.includes('c')) return true;
@@ -89,6 +96,12 @@ function isCommandShell(pid) {
     else return true;
   }
   return false;
+}
+
+/** Whether the pid is a shell running one command, or null when its arguments are hidden. */
+function isCommandShell(pid) {
+  const found = processArgs(pid);
+  return found && shellRunsOneCommand(found.args, { joined: found.joined });
 }
 
 /** The command that ran this mark: `caller` is recorded, `matches` are pids an earlier row of it carries. */
@@ -228,4 +241,5 @@ module.exports = {
   lockReviewSignal,
   markCallerEnv,
   reviewRowMarkRefusal,
+  shellRunsOneCommand,
 };
