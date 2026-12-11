@@ -1,0 +1,2 @@
+- Cancelling a blind capsule trial now restores the slot's original Git (origin remote, `protocol.allow`, no `farmslot.blindRun` marker) before releasing the slot, instead of holding the isolated Git for replay.
+- Slot refresh and workspace recovery restore Git left isolated by a blind trial that is no longer active, so the next run can fetch again. An active trial's Git is never touched.

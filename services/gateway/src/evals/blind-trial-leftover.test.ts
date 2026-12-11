@@ -1,0 +1,240 @@
+// A blind trial's capsule removes origin, sets protocol.allow=never and marks the slot repo
+// with farmslot.blindRun. Git runs for real against a temp repo isolated by the real
+// blind-git.py; the slot row and run store live in memory.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, beforeEach, mock, test } from 'node:test';
+
+import type { Run, RunStatus } from '@farmslot/protocol';
+
+import type { SlotVars } from '../core/config.js';
+import { makeRun } from '../methods/run/test-fixtures.js';
+
+import type { BlindGitSpec } from './blind-git.js';
+
+const root = mkdtempSync(path.join(tmpdir(), 'blind-leftover-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+const SLOT_ID = 'slot-1';
+const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+let repo = '';
+let slotRow: Record<string, unknown> = {};
+let runs = new Map<string, Run>();
+
+const realConfig = await import('../core/config.js');
+mock.module('../core/config.js', {
+  namedExports: {
+    ...realConfig,
+    loadSlotVars: async () => vars(),
+    loadProjectVars: async () => ({ projectJson: {} }),
+  },
+});
+const realState = await import('../core/state.js');
+mock.module('../core/state.js', {
+  namedExports: {
+    ...realState,
+    readSlotRow: async () => slotRow,
+    ownsRunSlotCleanup: (row: Record<string, unknown>, id: string) =>
+      row.current_run_id === id || row.cleanup_run_id === id,
+  },
+});
+const realExec = await import('../core/exec.js');
+mock.module('../core/exec.js', {
+  namedExports: {
+    ...realExec,
+    isLocal: () => true,
+    execLocal: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+    execOnSlot: async (_vars: SlotVars, command: string) => {
+      const result = spawnSync('bash', ['-c', command], {
+        cwd: repo,
+        env: gitEnv,
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      return { stdout: result.stdout, stderr: result.stderr, exitCode: result.status ?? 1 };
+    },
+  },
+});
+const realRuns = await import('../runs/store.js');
+mock.module('../runs/store.js', {
+  namedExports: {
+    ...realRuns,
+    getRun: (id: string) => runs.get(id),
+    getRunWithArchived: async (id: string) => runs.get(id),
+    updateRun: (id: string, update: Partial<Run>) => ({ ...runs.get(id)!, ...update }),
+    persistRunNow: async () => {},
+  },
+});
+mock.module('../methods/slot/slot-tracking.js', {
+  namedExports: { reprobeSlotRepoBlocker: async () => ({ readable: true, blocker: null }) },
+});
+
+const { buildBlindGitCommand } = await import('./blind-git.js');
+const { restoreFinishedBlindTrialGit } = await import('./blind-trial.js');
+const { restoreLeftoverBlindTrialGit } = await import('./blind-trial-leftover.js');
+
+function vars(): SlotVars {
+  return {
+    slotId: SLOT_ID,
+    machine: 'local',
+    platform: 'cli',
+    host: 'localhost',
+    sshUser: 'fixture',
+    osType: 'macos',
+    claudePath: '',
+    codexPath: '',
+    opencodePath: '',
+    cursorPath: '',
+    grokPath: '',
+    dispatchCmd: '',
+    recycleCmd: '',
+    repo,
+    remoteRepo: repo,
+    session: SLOT_ID,
+    slotMode: 'dispatch',
+    slotEnabled: true,
+    sshTarget: 'localhost',
+    projectName: 'fixture',
+    resourceVars: {},
+  };
+}
+function git(...args: string[]): string {
+  return execFileSync('git', ['-C', repo, ...args], { env: gitEnv, encoding: 'utf8' }).trim();
+}
+function config(key: string): string | null {
+  const result = spawnSync('git', ['-C', repo, 'config', '--get', key], {
+    env: gitEnv,
+    encoding: 'utf8',
+  });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+function commit(message: string): string {
+  git('add', '.');
+  git('commit', '-qm', message);
+  return git('rev-parse', 'HEAD');
+}
+
+/** A slot repo with an origin, isolated for `runId` by the real blind-git.py, with a candidate. */
+function isolatedTrial(label: string, runId: string, status: RunStatus) {
+  const dir = path.join(root, label);
+  repo = path.join(dir, 'repo');
+  const upstream = path.join(dir, 'upstream.git');
+  mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', upstream], { env: gitEnv });
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
+  git('config', 'protocol.allow', 'user');
+  writeFileSync(path.join(repo, 'value.txt'), 'base\n');
+  const baseSha = commit('base');
+  writeFileSync(path.join(repo, 'value.txt'), 'reference\n');
+  const reference = commit('reference');
+  git('remote', 'add', 'origin', upstream);
+  git('push', '-q', 'origin', 'main');
+  const spec: BlindGitSpec = {
+    slotId: SLOT_ID,
+    slotEpoch: 3,
+    repo,
+    capsule: path.join(dir, 'capsule'),
+    runId,
+    branch: 'eval/trial',
+    baseSha,
+    referenceCommits: [reference],
+  };
+  execFileSync('bash', ['-c', buildBlindGitCommand('isolate', spec)], { env: gitEnv });
+  writeFileSync(path.join(repo, 'value.txt'), 'candidate\n');
+  const candidate = commit('candidate');
+  assert.equal(config('farmslot.blindRun'), runId);
+  assert.equal(config('protocol.allow'), 'never');
+  assert.equal(config('remote.origin.url'), null);
+  runs.set(runId, {
+    ...makeRun({ id: runId, status, slotId: SLOT_ID, branch: spec.branch }),
+    engineState: {
+      evalExperiment: {
+        experimentId: 'experiment',
+        experimentKey: 'key',
+        experimentManifestPath: path.join(dir, 'experiment.json'),
+        packagePath: path.join(dir, 'candidate.json'),
+        candidateStrategyFingerprint: 'fingerprint',
+        trialId: runId,
+        blind: {
+          version: 1,
+          baseSha,
+          problemDigest: 'problem',
+          referenceCommits: [reference],
+          referencePatchId: 'reference',
+          forbiddenInputs: [],
+          isolation: {
+            slotId: SLOT_ID,
+            slotEpoch: 3,
+            capsulePath: spec.capsule,
+            verifiedAt: '2026-12-01T00:00:00.000Z',
+          },
+        },
+      },
+    },
+  });
+  return { upstream, candidate };
+}
+
+function assertRestored(upstream: string, candidate: string): void {
+  assert.equal(config('farmslot.blindRun'), null);
+  assert.equal(config('protocol.allow'), 'user', 'the pre-trial value, not just unset');
+  assert.equal(config('remote.origin.url'), upstream);
+  assert.equal(config('remote.origin.fetch'), '+refs/heads/*:refs/remotes/origin/*');
+  assert.equal(git('rev-parse', 'refs/heads/eval/trial'), candidate, 'candidate kept');
+  git('fetch', '-q', 'origin');
+}
+
+beforeEach(() => {
+  runs = new Map();
+  slotRow = { slot_epoch: 5, lifecycle: 'ready', phase: null, current_run_id: null };
+});
+
+test('a cancelled trial restores origin, protocol.allow and clears its marker', async () => {
+  const { upstream, candidate } = isolatedTrial('cancel', 'trial-cancel', 'cancelled');
+  slotRow = { ...slotRow, lifecycle: 'busy', phase: 'releasing', current_run_id: 'trial-cancel' };
+  assert.equal(await restoreFinishedBlindTrialGit(runs.get('trial-cancel')!), null);
+  assertRestored(upstream, candidate);
+  // Idempotent: a second terminal cleanup is a no-op on the restored journal.
+  assert.equal(await restoreFinishedBlindTrialGit(runs.get('trial-cancel')!), null);
+  assertRestored(upstream, candidate);
+});
+
+test('recovery heals a leftover marker of an ended trial on a free slot', async () => {
+  const { upstream, candidate } = isolatedTrial('leftover', 'trial-ended', 'cancelled');
+  let fenceChecks = 0;
+  const fence = async () => {
+    fenceChecks++;
+  };
+  assert.equal(await restoreLeftoverBlindTrialGit(vars(), fence), 'trial-ended');
+  assert.ok(fenceChecks > 0, 'the restore ran under the caller fence');
+  assertRestored(upstream, candidate);
+  assert.equal(await restoreLeftoverBlindTrialGit(vars(), fence), null, 'nothing left');
+});
+
+test('an active trial is never touched', async () => {
+  isolatedTrial('active', 'trial-active', 'monitoring');
+  assert.equal(
+    await restoreLeftoverBlindTrialGit(vars(), async () => {
+      throw new Error('must not restore');
+    }),
+    null,
+  );
+  assert.equal(config('farmslot.blindRun'), 'trial-active');
+  assert.equal(config('protocol.allow'), 'never');
+  assert.equal(config('remote.origin.url'), null);
+});
+
+test('a marker without a run record is refused, not guessed', async () => {
+  isolatedTrial('orphan', 'trial-orphan', 'cancelled');
+  runs.clear();
+  await assert.rejects(
+    restoreLeftoverBlindTrialGit(vars(), async () => {}),
+    /isolated for blind trial trial-orphan, which has no restorable run record/,
+  );
+  assert.equal(config('farmslot.blindRun'), 'trial-orphan');
+});
