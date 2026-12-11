@@ -22,7 +22,7 @@ const ENV = [
   'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID',
   'FARMSLOT_AGY_EXECUTABLE',
 ] as const;
-const DEADLINE = { timeout: 10_000 };
+const DEADLINE = { timeout: 5_000 };
 
 /**
  * A local gateway source whose arming attempts are scripted: each `start()` runs the next
@@ -56,7 +56,9 @@ async function armingFixture(t: import('node:test').TestContext) {
 
   const saved = Object.fromEntries(ENV.map((key) => [key, process.env[key]]));
   let observations: GatewayNativeObservations | undefined;
+  const held: Array<() => void> = [];
   t.after(() => {
+    for (const release of held) release(); // A test that failed mid-hold leaves no arming parked.
     observations?.dispose();
     for (const key of ENV)
       if (saved[key] === undefined) delete process.env[key];
@@ -135,6 +137,7 @@ async function armingFixture(t: import('node:test').TestContext) {
       const arrived = new Promise<void>((resolve) => (entered = resolve));
       let release!: () => void;
       const gate = new Promise<void>((resolve) => (release = resolve));
+      held.push(release);
       let finished!: () => void;
       const armed = new Promise<void>((resolve) => (finished = resolve));
       steps.push({
