@@ -152,6 +152,28 @@ models resolve to `xai/…` through its shared model adapter. Custom providers t
 environment name must add an exact capability entry and a regression test. Prefer the runner's own
 config for custom provider authentication.
 
+## Recipe library binding
+
+A dispatched trial's first launch resolves `RECIPE_LIBRARY_PATH` as its worker
+shell does (project `command_env` with the effective domain overlay and the
+task's pinned libraries) and saves it on the trial's isolation record
+(`isolation.recipeLibraryBinding`, `blind-trial-library-binding.ts`). Nothing
+else from the project environment is stored.
+
+- A saved path reaches `env -i` as a literal on every launch of the trial:
+  reloads, cold continuations, reopened sessions and operator restarts. Pool
+  `machineEnv`, inherited values and later config edits cannot change the arm.
+- A domain with no selection saves `null`; the worker then gets no
+  `RECIPE_LIBRARY_PATH` at all.
+- A trial recorded before the field keeps the launch shell's value until its
+  next dispatch saves one.
+
+The binding is written to the run file before it is visible in memory, so a
+launch never reads a binding a restarted gateway could lose. A failed save
+fails the dispatch and publishes nothing. If the run's generation changed
+during the save, the superseded dispatch fails and the replacement saves its
+own binding.
+
 ## Node pool
 
 Core setup resolves its slot with `farmslot internal resolve-slot`, which reads the

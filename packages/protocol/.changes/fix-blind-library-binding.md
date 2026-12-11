@@ -1,0 +1,1 @@
+- `EvalTrialIsolation.recipeLibraryBinding` records the `RECIPE_LIBRARY_PATH` a blind trial worker's first launch resolved, or `null` when its domain selects none.

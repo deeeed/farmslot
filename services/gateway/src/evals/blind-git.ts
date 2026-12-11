@@ -84,6 +84,8 @@ export function buildBlindGitCommand(
 
 export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'> & {
   browserCdpPort?: number;
+  /** The trial's saved library binding: a literal, `null` for none, absent for a legacy trial. */
+  recipeLibraryPath?: string | null;
 };
 
 /** Exact names only. Reasons and provider exceptions: ./blind-environment.md. */
@@ -274,7 +276,16 @@ export function withBlindTrialBoundary(
   const names = blindEnvironmentNames(modelEnvironment);
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
-  const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
+  // A saved library binding replaces the launch shell's value, so pool or inherited values cannot change it.
+  const library = trial.recipeLibraryPath;
+  const environment = names
+    .filter((name) => name !== 'RECIPE_LIBRARY_PATH' || library !== null)
+    .map((name) =>
+      name === 'RECIPE_LIBRARY_PATH' && typeof library === 'string'
+        ? shSingleQuote(`${name}=${library}`)
+        : `\${${name}+"${name}=$${name}"}`,
+    )
+    .join(' ');
   return [
     'unset CDP_PORT RECIPE_CDP_PORT FARMSLOT_BLIND_CDP_PORT',
     `export FARMSLOT_CI_BASE_REF=${shSingleQuote(trial.baseSha)}`,
@@ -313,6 +324,11 @@ export function blindTrialWorkerBoundary(
   const trial = run.engineState?.evalExperiment?.blind;
   const capsule = trial?.isolation?.capsulePath;
   return usesEvalTrialCapsule(trial) && trial && capsule
-    ? { capsule, baseSha: trial.baseSha, browserCdpPort: trial.isolation?.browserCdpPort }
+    ? {
+        capsule,
+        baseSha: trial.baseSha,
+        browserCdpPort: trial.isolation?.browserCdpPort,
+        recipeLibraryPath: trial.isolation?.recipeLibraryBinding?.recipeLibraryPath,
+      }
     : undefined;
 }
