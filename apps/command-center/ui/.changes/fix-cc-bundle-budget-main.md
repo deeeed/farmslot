@@ -1,0 +1,1 @@
+- Load the account menu (sign-out, signed-in devices) on demand and drop unused sidebar styles, bringing the cold-start bundle back under its 895 kB budget.
