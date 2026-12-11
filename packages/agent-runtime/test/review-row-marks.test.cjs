@@ -5,6 +5,7 @@ const {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -78,8 +79,35 @@ function command(dir, script, env = process.env) {
 }
 
 const markedRows = (signal) => signal.checklistTiming.events.map((event) => event.stepNumber);
-const ticked = (dir, file = 'REVIEW.md') =>
-  (readFileSync(path.join(dir, file), 'utf8').match(/^- \[x\]/gm) ?? []).length;
+const checkedRows = (dir, file = 'REVIEW.md') =>
+  [...readFileSync(path.join(dir, file), 'utf8').matchAll(/^- \[x\] (\d+)\./gm)].map((m) =>
+    Number(m[1]),
+  );
+const ticked = (dir, file) => checkedRows(dir, file).length;
+
+/** Every file under `dir` but the lock, with its content: what a refused command must not change. */
+function snapshot(dir) {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && !entry.parentPath.includes('.review-mark.lock'))
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .sort()
+    .map((file) => [path.relative(dir, file), readFileSync(file, 'utf8')]);
+}
+
+/** A live process holding the task's review-mark lock, and the env that waits 50ms for it. */
+function holdLock(t, dir) {
+  const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], {
+    stdio: 'ignore',
+  });
+  const gone = new Promise((resolve) => holder.on('exit', resolve));
+  t.after(() => holder.kill());
+  const lock = path.join(dir, '.review-mark.lock');
+  mkdirSync(lock);
+  writeFileSync(path.join(lock, `${holder.pid}-held`), '');
+  const env = { ...process.env, FARMSLOT_REVIEW_MARK_LOCK_WAIT_MS: '50' };
+  const refusal = new RegExp(`another review mark \\(process ${holder.pid}\\) is still running`);
+  return { holder, gone, lock, env, refusal };
+}
 
 // A production warm round ran `for i in {4..34}; do mark $i; done`: 31 rows in one command, and
 // finish accepted the review. Replayed here, only the loop's first row is recorded.
@@ -165,7 +193,8 @@ test('parallel marks keep a receipt for every box and no batched row', async (t)
   await Promise.all(marks);
   const { events } = signal().checklistTiming;
   assert.ok(events.length >= 2, 'the first parallel mark lands');
-  assert.equal(ticked(dir), events.length);
+  const receipts = events.map((event) => event.stepNumber).sort((a, b) => a - b);
+  assert.deepEqual(checkedRows(dir), receipts);
   assert.deepEqual(batchMarkedRows(events), []);
 });
 
@@ -173,21 +202,10 @@ test('parallel marks keep a receipt for every box and no batched row', async (t)
 // cannot pass the checks on a ledger the first one is about to change, or drop its receipt.
 test('a review mark waits for a live lock holder, and a dead one does not block it', async (t) => {
   const { dir, signal } = reviewTask(t);
-  const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], {
-    stdio: 'ignore',
-  });
-  const gone = new Promise((resolve) => holder.on('exit', resolve));
-  t.after(() => holder.kill());
-  const lock = path.join(dir, '.review-mark.lock');
-  mkdirSync(lock);
-  writeFileSync(path.join(lock, `${holder.pid}-held`), '');
-  const env = { ...process.env, FARMSLOT_REVIEW_MARK_LOCK_WAIT_MS: '50' };
+  const { holder, gone, lock, env, refusal } = holdLock(t, dir);
   const waited = command(dir, './mark 1', env);
   assert.equal(waited.status, 1);
-  assert.match(
-    waited.stderr,
-    new RegExp(`another review mark \\(process ${holder.pid}\\) is still running`),
-  );
+  assert.match(waited.stderr, refusal);
   assert.equal(ticked(dir), 0);
   // The holder exits without releasing the lock.
   holder.kill();
@@ -198,25 +216,50 @@ test('a review mark waits for a live lock holder, and a dead one does not block 
   assert.equal(existsSync(lock), false, 'the mark releases its lock');
 });
 
-// A shell that reads commands from its input (an interactive one, or a runner's persistent
-// shell) outlives many commands, so it does not make its marks one command. The pace rule still
-// applies to them.
-test('marks typed into one persistent shell are separate commands', (t) => {
+// A child command that can write the parent's review signal takes the lock before its first
+// write, so a refusal leaves the child, its checklist and the parent as they were.
+test('a child command refused by the lock changes nothing', async (t) => {
   const { dir, signal } = reviewTask(t);
-  writeFileSync(
-    path.join(dir, 'review.js'),
-    `const shift = ${shiftReceipts.toString()};\n` +
-      "const { readFileSync, writeFileSync } = require('node:fs');\n" +
-      "shift('REVIEW-SIGNAL.json', -10000);\n",
-  );
+  assert.equal(command(dir, './mark 1').status, 0);
+  const start = command(dir, './mark sub start dr --step 2 --from "inline:- [ ] 1. Domain"');
+  assert.equal(start.status, 0, start.stderr);
+  const before = snapshot(dir);
+  const { env, refusal } = holdLock(t, dir);
+  for (const step of ['sub dr blocked --reason stuck', 'sub dr 1', 'sub dr complete']) {
+    const refused = command(dir, `./mark ${step}`, env);
+    assert.match(refused.stderr, refusal, step);
+    assert.deepEqual(snapshot(dir), before, step);
+  }
+  assert.equal(signal().status, 'running');
+});
+
+// A shell that reads commands from its input (an interactive one, or a runner's persistent
+// shell) outlives many commands, so it does not make its marks one command, whatever options it
+// started with. `-c` with options still runs one command.
+test('marks typed into one persistent shell are separate commands', (t) => {
   const review = `${JSON.stringify(process.execPath)} review.js`;
-  const typed = spawnSync('bash', [], {
-    cwd: dir,
-    encoding: 'utf8',
-    input: `./mark 1\n${review}\n./mark 2\n./mark 3\n`,
-  });
-  assert.match(typed.stderr, /step 3 follows step 2 with no review between them/);
-  assert.deepEqual(markedRows(signal()), [1, 2]);
+  for (const options of [[], ['-o', 'pipefail'], ['--norc', '-i', '-o', 'pipefail']]) {
+    const { dir, signal } = reviewTask(t);
+    writeFileSync(
+      path.join(dir, 'review.js'),
+      `const shift = ${shiftReceipts.toString()};\n` +
+        "const { readFileSync, writeFileSync } = require('node:fs');\n" +
+        "shift('REVIEW-SIGNAL.json', -10000);\n",
+    );
+    const typed = spawnSync('bash', options, {
+      cwd: dir,
+      encoding: 'utf8',
+      input: `./mark 1\n${review}\n./mark 2\n`,
+    });
+    assert.deepEqual(markedRows(signal()), [1, 2], `bash ${options.join(' ')}: ${typed.stderr}`);
+    if (options.length) continue;
+    spawnSync('bash', ['-c', review], { cwd: dir });
+    const chain = spawnSync('bash', ['-o', 'pipefail', '-c', './mark 3; ./mark 4'], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+    assert.match(chain.stderr, /step 4 comes from the same command that marked step 3/);
+  }
 });
 
 test('review rows marked one at a time complete, and --mark-last after the last row is fine', (t) => {

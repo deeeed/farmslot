@@ -339,8 +339,6 @@ function readSubtaskSource(spec, taskDir) {
 function writeParentSignal(taskDir, unit, { status, stepLabel, reason, event, now }) {
   const target = targetForChecklistBasename(unit.parent.checklist);
   const signalPath = path.join(taskDir, target.signal);
-  const locked = lockReviewSignal(path.join(taskDir, unit.parent.checklist));
-  if (locked) throw new SubtaskRefusal(locked);
   const signal = readJson(signalPath);
   const timing = timingOf(signal, unit.parent.checklist);
   const events = event
@@ -950,6 +948,12 @@ function runSubtaskCommand(taskDirRaw, args) {
         `unknown subtask ${id}${known.length ? ` (registered: ${known.join(', ')})` : ''}; ` +
           `register it with ./mark sub start ${id} --step N --from <source>`,
       );
+    }
+    // A child command can write the parent's review signal, so it takes that signal's lock before
+    // its first write: a refusal then leaves the child, its checklist and the parent unchanged.
+    if (verb !== 'status') {
+      const locked = lockReviewSignal(path.join(taskDir, unit.parent.checklist));
+      if (locked) throw new SubtaskRefusal(locked);
     }
     if (verb === 'complete') return subComplete(taskDir, unit, args.slice(2));
     if (verb === 'blocked') return subBlocked(taskDir, unit, args.slice(2));

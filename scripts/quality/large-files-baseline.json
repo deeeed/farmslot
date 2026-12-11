@@ -237,7 +237,7 @@
     "packages/agent-runtime/scripts/check-task-artifact-contract.mjs": 1449,
     "packages/agent-runtime/scripts/mark-checklist-step.cjs": 1161,
     "packages/agent-runtime/scripts/review-coverage.cjs": 598,
-    "packages/agent-runtime/scripts/subtask-unit.cjs": 990,
+    "packages/agent-runtime/scripts/subtask-unit.cjs": 994,
     "packages/agent-runtime/scripts/worker-terminal-contract.cjs": 944,
     "packages/agent-runtime/src/native/acp.ts": 670,
     "packages/agent-runtime/src/native/attachments.ts": 591,

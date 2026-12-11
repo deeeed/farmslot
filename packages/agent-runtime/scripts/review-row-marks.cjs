@@ -60,13 +60,35 @@ function processArgs(pid) {
   }
 }
 
-/** Whether the pid is a shell running one command (`-c`, or a script), or null when hidden. */
+// Shell options that take the next argument as their value.
+const SHELL_OPTION_VALUES = new Set(['--rcfile', '--init-file']);
+
+/**
+ * Whether the pid is a shell running one command (`-c`, or a script), or null when hidden. An
+ * interactive (`-i`) or stdin-fed (`-s`, or no script) shell runs many commands.
+ */
 function isCommandShell(pid) {
   const args = processArgs(pid);
   if (args === null) return null;
   const [name = '', ...rest] = args;
   if (!SHELLS.has(path.basename(name).replace(/^-/, ''))) return false;
-  return rest.some((arg) => !arg.startsWith('-') || /^-[A-Za-z]*c[A-Za-z]*$/.test(arg));
+  let i = 0;
+  while (i < rest.length) {
+    const arg = rest[i];
+    if (arg === '--' || arg === '-') return i + 1 < rest.length;
+    if (SHELL_OPTION_VALUES.has(arg)) i += 2;
+    else if (arg.startsWith('--')) i += 1;
+    else if (/^[-+]/.test(arg)) {
+      const letters = arg.slice(1);
+      if (arg[0] === '-' && letters.includes('c')) return true;
+      if (arg[0] === '-' && /[is]/.test(letters)) return false;
+      // `-o pipefail`, `+O extglob`: each o/O takes the next argument.
+      i += 1 + (letters.match(/[oO]/g)?.length ?? 0);
+    }
+    // The first operand after the options names a script.
+    else return true;
+  }
+  return false;
 }
 
 /** The command that ran this mark: `caller` is recorded, `matches` are pids an earlier row of it carries. */
