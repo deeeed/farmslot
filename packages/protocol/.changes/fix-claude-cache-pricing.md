@@ -1,0 +1,1 @@
+- Live session cost estimates use the corrected Opus 5.5 ($0.20) and Sonnet 5.5 ($0.10) cache-read prices.
