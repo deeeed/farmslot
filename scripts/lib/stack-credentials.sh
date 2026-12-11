@@ -4,6 +4,8 @@
 clear_inherited_gateway_credentials() {
   unset FARMSLOT_NODE_TOKEN FARMSLOT_GATEWAY_TOKEN FARMSLOT_GATEWAY_PASSWORD
   unset GATEWAY_HOST FARMSLOT_GATEWAY_AUTH_MODE
+  # Proxy trust is a property of the exposed parent gateway, not of a fresh stack.
+  unset FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS
   unset FARMSLOT_UI_HOST FARMSLOT_UI_ALLOWED_HOSTS
 }
 
