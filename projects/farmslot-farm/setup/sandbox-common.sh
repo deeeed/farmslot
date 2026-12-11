@@ -36,7 +36,8 @@ sandbox_dev_watch_mode() {
 # launchers predate FARMSLOT_DEV_WATCH ignores it; a changed identity means the
 # running stack may no longer match what this checkout would launch.
 sandbox_launcher_fingerprint() {
-  cat "$1/apps/command-center/package.json" "$1"/scripts/dev-{gateway,node,ui}.sh 2>/dev/null |
+  # Older checkouts lack some launchers; their absence is part of the identity.
+  { cat "$1/apps/command-center/package.json" "$1"/scripts/dev-{gateway,node,ui}.sh 2>/dev/null || true; } |
     git hash-object --stdin
 }
 
