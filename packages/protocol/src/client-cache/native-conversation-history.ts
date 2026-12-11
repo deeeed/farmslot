@@ -47,6 +47,25 @@ export function dedupeConversationEventsBySequence(
 }
 
 /**
+ * A reconnect's reset replays events the reader already has (`shown`, from the same source). Each
+ * one unchanged stays the object already shown, so timelines reusing rows by event identity
+ * re-render none of them.
+ */
+export function keepShownEvents(
+  events: NativeSessionEvent[],
+  shown: readonly NativeSessionEvent[] | undefined,
+): NativeSessionEvent[] {
+  if (!shown?.length) return events;
+  const bySequence = new Map(shown.map((event) => [event.sequence, event]));
+  return events.map((event) => {
+    const old = bySequence.get(event.sequence);
+    return old && old.type === event.type && JSON.stringify(old) === JSON.stringify(event)
+      ? old
+      : event;
+  });
+}
+
+/**
  * Merge inline backward-loaded `prepended` events with the bounded live `live` projection tail.
  * Returns `live` unchanged (same reference) when no older events have been prepended.
  */
