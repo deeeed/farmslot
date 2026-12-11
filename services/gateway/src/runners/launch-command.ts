@@ -35,7 +35,11 @@ import {
   quoteRunnerArgValue,
   resolveEffectiveDomain,
 } from '../core/hooks.js';
-import { applyProjectCommandEnv, withMachineEnv } from '../core/project-env.js';
+import {
+  applyProjectCommandEnv,
+  type ProjectCommandEnvOptions,
+  withMachineEnv,
+} from '../core/project-env.js';
 import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { shellQuote } from '../core/tmux.js';
 import {
@@ -1113,28 +1117,32 @@ export function agentBrowserSessionExport(slotId: string): string {
  * runner launch here and `slot check` its runner probes, so a probe resolves
  * node and the runner exactly as the launch does.
  */
-export function wrapWorkerShellCommand(
-  command: string,
-  context: {
-    projectJson: RawProjectJson;
-    vars: Awaited<ReturnType<typeof loadSlotVars>>;
-    projectVars?: ProjectVars;
-    runDomain?: string | null;
-    /** A bound run's pinned recipe libraries (pinnedTaskLibraries). */
-    taskLibraries?: ReadonlyMap<string, string>;
-  },
-): string {
-  const domain = resolveEffectiveDomain(context.runDomain, context.vars.domain);
+export function wrapWorkerShellCommand(command: string, context: WorkerShellContext): string {
   return applyProjectCommandEnv(
     context.projectJson,
     `${WORKER_ENV_PREFIX} && ${agentBrowserSessionExport(context.vars.slotId)} && ${command}`,
-    {
-      ...(domain ? { domain } : {}),
-      ...(context.taskLibraries ? { taskLibraries: context.taskLibraries } : {}),
-      expandDomainValue: (value) =>
-        expandTemplate(value, context.vars, context.projectVars, { domain: domain ?? '' }),
-    },
+    workerProjectEnvOptions(context),
   );
+}
+
+export interface WorkerShellContext {
+  projectJson: RawProjectJson;
+  vars: Awaited<ReturnType<typeof loadSlotVars>>;
+  projectVars?: ProjectVars;
+  runDomain?: string | null;
+  /** A bound run's pinned recipe libraries (pinnedTaskLibraries). */
+  taskLibraries?: ReadonlyMap<string, string>;
+}
+
+/** The project `command_env` options a worker shell resolves with. */
+export function workerProjectEnvOptions(context: WorkerShellContext): ProjectCommandEnvOptions {
+  const domain = resolveEffectiveDomain(context.runDomain, context.vars.domain);
+  return {
+    ...(domain ? { domain } : {}),
+    ...(context.taskLibraries ? { taskLibraries: context.taskLibraries } : {}),
+    expandDomainValue: (value) =>
+      expandTemplate(value, context.vars, context.projectVars, { domain: domain ?? '' }),
+  };
 }
 
 export interface BuildLaunchOptions {

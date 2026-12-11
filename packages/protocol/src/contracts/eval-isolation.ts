@@ -10,6 +10,8 @@ export interface EvalTrialIsolation {
   repoKey?: string;
   /** Separate endpoint for the browser spawned inside the worker seatbelt. */
   browserCdpPort?: number;
+  /** Project domain values the worker keeps (`blind_environment`), frozen at its first launch so retained launches reuse them. */
+  projectEnvironment?: Record<string, string>;
   verifiedAt?: string;
   /** Minute-zero leak probe, run before the first worker launch and kept as trial evidence. */
   probe?: { path: string; sha256: string; probedAt: string };

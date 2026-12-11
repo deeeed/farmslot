@@ -3,13 +3,10 @@ import path from 'node:path';
 
 import { type EvalProofSource, primaryRoleForFlow, type Run } from '@farmslot/protocol';
 import type { FarmPaths, legacyRemoteFarmPaths } from '@farmslot/protocol/node/farm-paths';
-import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
-import type { RawProjectJson, SlotVars } from '../core/config.js';
 import { withFarmGitConfig } from '../core/farm-git.js';
-import { blindProjectEnvironment } from '../core/project-env.js';
 
 import { usesEvalTrialCapsule } from './trial-policy.js';
 
@@ -87,8 +84,8 @@ export function buildBlindGitCommand(
 
 export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'> & {
   browserCdpPort?: number;
-  /** Names the project's domain overlay sets (blindProjectEnvironment), e.g. its library selection. */
-  projectEnvironment?: readonly string[];
+  /** Frozen project domain values (blindProjectEnvironment), e.g. its library selection. */
+  projectEnvironment?: Readonly<Record<string, string>>;
 };
 
 /** Exact names only. Reasons and provider exceptions: ./blind-environment.md. */
@@ -276,10 +273,17 @@ export function withBlindTrialBoundary(
 ): string {
   const boundary = `${trial.capsule}/boundary`;
   const deny = shSingleQuote(`${boundary}/bin/deny`);
-  const names = blindEnvironmentNames([...modelEnvironment, ...(trial.projectEnvironment ?? [])]);
+  const project = trial.projectEnvironment ?? {};
+  const names = blindEnvironmentNames([...modelEnvironment, ...Object.keys(project)]).filter(
+    (name) => !Object.hasOwn(project, name),
+  );
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
-  const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
+  // Frozen project values are literal, so pool or inherited values cannot replace them.
+  const environment = [
+    ...names.map((name) => `\${${name}+"${name}=$${name}"}`),
+    ...Object.entries(project).map(([name, value]) => shSingleQuote(`${name}=${value}`)),
+  ].join(' ');
   return [
     'unset CDP_PORT RECIPE_CDP_PORT FARMSLOT_BLIND_CDP_PORT',
     `export FARMSLOT_CI_BASE_REF=${shSingleQuote(trial.baseSha)}`,
@@ -318,19 +322,11 @@ export function blindTrialWorkerBoundary(
   const trial = run.engineState?.evalExperiment?.blind;
   const capsule = trial?.isolation?.capsulePath;
   return usesEvalTrialCapsule(trial) && trial && capsule
-    ? { capsule, baseSha: trial.baseSha, browserCdpPort: trial.isolation?.browserCdpPort }
+    ? {
+        capsule,
+        baseSha: trial.baseSha,
+        browserCdpPort: trial.isolation?.browserCdpPort,
+        projectEnvironment: trial.isolation?.projectEnvironment,
+      }
     : undefined;
-}
-
-/** A dispatched trial worker's capsule; it keeps the names the run's project domain overlay sets. */
-export function blindTrialDispatchBoundary(
-  run: Run | null | undefined,
-  projectJson: RawProjectJson,
-  vars: Pick<SlotVars, 'domain'>,
-): BlindTrialWorkerBoundary | undefined {
-  const boundary = blindTrialWorkerBoundary(run);
-  const domain = resolveEffectiveDomain(run?.domain, vars.domain);
-  return (
-    boundary && { ...boundary, projectEnvironment: blindProjectEnvironment(projectJson, domain) }
-  );
 }

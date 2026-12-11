@@ -84,20 +84,32 @@ export function resolveProjectCommandEnv(
 }
 
 /**
- * Names a blind trial worker keeps from the project environment: those the
+ * Values a blind trial worker keeps from the project environment: the names the
  * effective domain lists in `command_env.domains.<domain>.blind_environment`
- * that its `set` also assigns, minus credential names. The values still come
- * from the project overlay; the capsule only stops dropping them.
+ * that its `set` also assigns, resolved as the worker launch resolves them.
+ * Credential names and names the capsule owns stay dropped.
  */
 export function blindProjectEnvironment(
   projectJson: RawProjectJson,
-  domain: string | null | undefined,
-): string[] {
-  const overlay = domain ? projectJson.command_env?.domains?.[domain] : undefined;
-  const set = overlay?.set ?? {};
-  return (overlay?.blind_environment ?? []).filter(
+  options: ProjectCommandEnvOptions,
+): Record<string, string> {
+  const overlay = options.domain ? projectJson.command_env?.domains?.[options.domain] : undefined;
+  const listed = (overlay?.blind_environment ?? []).filter(
     (name) =>
-      /^[A-Z_][A-Z0-9_]*$/.test(name) && Object.hasOwn(set, name) && !isCredentialName(name),
+      Object.hasOwn(overlay?.set ?? {}, name) &&
+      !isCredentialName(name) &&
+      !isCapsuleOwnedName(name),
+  );
+  if (listed.length === 0) return {};
+  const { set } = resolveProjectCommandEnv(projectJson, options);
+  return Object.fromEntries(Object.entries(set).filter(([name]) => listed.includes(name)));
+}
+
+/** Names the capsule sets itself or that change how a process loads code. */
+function isCapsuleOwnedName(name: string): boolean {
+  return (
+    /^(GIT_|GH_|SSH_|TMUX|DYLD_|LD_)/.test(name) ||
+    ['NODE_OPTIONS', 'BASH_ENV', 'ENV', 'TMPDIR', 'TMP', 'TEMP', 'PATH', 'HOME'].includes(name)
   );
 }
 

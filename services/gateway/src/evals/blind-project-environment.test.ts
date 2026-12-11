@@ -8,9 +8,14 @@ import { test } from 'node:test';
 import type { Run } from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/config.js';
-import { applyProjectCommandEnv, blindProjectEnvironment } from '../core/project-env.js';
+import { blindProjectEnvironment } from '../core/project-env.js';
+import { deleteTestRunIfPresent } from '../run-engine/test-fixtures.js';
+import { buildRunnerSessionReloadCommand } from '../runners/launch-command.js';
+import { makeVars } from '../runners/test-fixtures.js';
+import { createRun, getRun, updateRun } from '../runs/store.js';
 
-import { blindTrialDispatchBoundary, withBlindTrialBoundary } from './blind-git.js';
+import { blindTrialWorkerBoundary, withBlindTrialBoundary } from './blind-git.js';
+import { blindTrialDispatchBoundary } from './blind-trial-project-environment.js';
 
 const projectJson: RawProjectJson = {
   command_env: {
@@ -28,6 +33,7 @@ const projectJson: RawProjectJson = {
           'RECIPE_LIBRARY_PATH',
           'RECIPE_LIBRARY_SELECTION',
           'ARM_SERVICE_TOKEN',
+          'NODE_OPTIONS',
           'UNSET_SELECTION',
         ],
       },
@@ -40,7 +46,11 @@ const projectJson: RawProjectJson = {
   },
 };
 
-function blindRun(capsulePath: string, domain: string): Run {
+function blindRun(
+  capsulePath: string,
+  domain: string,
+  projectEnvironment?: Record<string, string>,
+): Run {
   return {
     id: 'trial',
     familyId: 'family',
@@ -80,6 +90,7 @@ function blindRun(capsulePath: string, domain: string): Run {
             capsulePath,
             repoKey: 'd'.repeat(64),
             verifiedAt: 'now',
+            ...(projectEnvironment ? { projectEnvironment } : {}),
           },
         },
       },
@@ -87,19 +98,50 @@ function blindRun(capsulePath: string, domain: string): Run {
   };
 }
 
-test('blind project environment keeps only listed overlay names, never credentials', () => {
-  assert.deepEqual(blindProjectEnvironment(projectJson, 'arm-b'), [
-    'RECIPE_LIBRARY_PATH',
-    'RECIPE_LIBRARY_SELECTION',
-  ]);
-  assert.deepEqual(blindProjectEnvironment(projectJson, 'arm-c'), ['OTHER_ARM_SELECTION']);
-  assert.deepEqual(blindProjectEnvironment(projectJson, 'arm-d'), []);
-  assert.deepEqual(blindProjectEnvironment(projectJson, null), []);
-  assert.deepEqual(blindProjectEnvironment({}, 'arm-b'), []);
+const armB = {
+  RECIPE_LIBRARY_PATH: 'arm-b=/synthetic/libraries/arm-b',
+  RECIPE_LIBRARY_SELECTION: 'arm-b',
+};
+
+test('blind project environment keeps only listed, non-credential, non-capsule overlay values', () => {
+  assert.deepEqual(blindProjectEnvironment(projectJson, { domain: 'arm-b' }), armB);
+  assert.deepEqual(blindProjectEnvironment(projectJson, { domain: 'arm-c' }), {
+    OTHER_ARM_SELECTION: 'arm-c',
+  });
+  assert.deepEqual(blindProjectEnvironment(projectJson, { domain: 'arm-d' }), {});
+  assert.deepEqual(blindProjectEnvironment(projectJson, {}), {});
+  assert.deepEqual(blindProjectEnvironment({}, { domain: 'arm-b' }), {});
+  // Values resolve as the worker launch resolves them.
+  assert.equal(
+    blindProjectEnvironment(projectJson, {
+      domain: 'arm-b',
+      expandDomainValue: (value) => value.replace('/synthetic', '/slot'),
+    }).RECIPE_LIBRARY_PATH,
+    'arm-b=/slot/libraries/arm-b',
+  );
+});
+
+test('a retained reload keeps the frozen arm over pool values without the project overlay', () => {
+  const boundary = blindTrialWorkerBoundary(blindRun('/synthetic/capsule', 'arm-b', armB));
+  assert.deepEqual(boundary?.projectEnvironment, armB);
+  const vars = makeVars({
+    dispatchCmd: '',
+    machineEnv: { RECIPE_LIBRARY_PATH: 'all=/synthetic/libraries' },
+  });
+  const reload = buildRunnerSessionReloadCommand(vars, 'claude', null, 'sess-1', {
+    blindTrialBoundary: boundary,
+  });
+  const admitted = reload.slice(
+    reload.indexOf('/usr/bin/env -i'),
+    reload.indexOf('/usr/bin/sandbox-exec'),
+  );
+  assert.ok(admitted.includes(`'RECIPE_LIBRARY_PATH=${armB.RECIPE_LIBRARY_PATH}'`), admitted);
+  assert.ok(admitted.includes("'RECIPE_LIBRARY_SELECTION=arm-b'"), admitted);
+  assert.ok(!admitted.includes('${RECIPE_LIBRARY_PATH+'), admitted);
 });
 
 test(
-  'a blind worker receives its declared library selection and still loses undeclared names',
+  'a blind worker receives its frozen library selection and still loses undeclared names',
   { skip: process.platform !== 'darwin' && 'sandbox-exec is macOS only' },
   () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'blind-project-env-'));
@@ -109,29 +151,32 @@ test(
       mkdirSync(path.join(root, 'tmp'));
       symlinkSync(path.join(root, 'tmp'), path.join(boundary, 'tmp'));
       writeFileSync(path.join(boundary, 'sandbox.sb'), '(version 1)\n(allow default)\n');
-      const domain = 'arm-b';
-      const trialBoundary = blindTrialDispatchBoundary(blindRun(root, domain), projectJson, {
-        domain: 'arm-c',
-      });
+      const trialBoundary = blindTrialWorkerBoundary(
+        blindRun(root, 'arm-b', blindProjectEnvironment(projectJson, { domain: 'arm-b' })),
+      );
       assert.ok(trialBoundary);
       const worker = withBlindTrialBoundary(
-        // Names and the selection value only; the credential value never prints.
-        `/usr/bin/env | /usr/bin/cut -d= -f1; echo "selection=$RECIPE_LIBRARY_SELECTION"`,
+        // Names and the selection values only; no credential value prints.
+        `/usr/bin/env | /usr/bin/cut -d= -f1; echo "selection=$RECIPE_LIBRARY_SELECTION"; echo "path=$RECIPE_LIBRARY_PATH"`,
         trialBoundary,
       );
-      const result = spawnSync(
-        '/bin/sh',
-        ['-c', applyProjectCommandEnv(projectJson, worker, { domain })],
-        {
-          env: { PATH: '/usr/bin:/bin', HOME: root, UNDECLARED_SETTING: 'ambient' },
-          encoding: 'utf8',
-          timeout: 4500,
+      // A retained launch: no project overlay, a pool value for an allowlisted name.
+      const result = spawnSync('/bin/sh', ['-c', worker], {
+        env: {
+          PATH: '/usr/bin:/bin',
+          HOME: root,
+          UNDECLARED_SETTING: 'ambient',
+          RECIPE_LIBRARY_PATH: 'all=/synthetic/libraries',
+          NODE_OPTIONS: '--require=/synthetic/hook.js',
+          ARM_SERVICE_TOKEN: 'FAKE_SECRET-ambient',
         },
-      );
+        encoding: 'utf8',
+        timeout: 4500,
+      });
       assert.equal(result.status, 0, result.stderr);
       const lines = result.stdout.trim().split('\n');
       assert.ok(lines.includes('selection=arm-b'), result.stdout);
-      assert.ok(lines.includes('RECIPE_LIBRARY_PATH'));
+      assert.ok(lines.includes(`path=${armB.RECIPE_LIBRARY_PATH}`), result.stdout);
       for (const dropped of [
         'UNDECLARED_SETTING',
         'SHARED_SETTING',
@@ -146,3 +191,38 @@ test(
     }
   },
 );
+
+test('the first trial launch freezes its project values and retained launches reuse them', async (t) => {
+  const run = createRun({
+    project: 'blind-env-fixture',
+    flowType: 'dev',
+    mode: 'autonomous',
+    ticketOrPr: 'EVAL-fixture',
+    completionPolicy: 'artifact-only',
+    lane: 'comparison',
+    variant: 'blind-env',
+  });
+  t.after(() => deleteTestRunIfPresent(run.id));
+  updateRun(run.id, { domain: 'arm-b', engineState: blindRun('/synthetic', 'arm-b').engineState });
+  const worker = { projectJson, vars: makeVars({ domain: 'arm-c' }), runDomain: 'arm-b' };
+  const first = await blindTrialDispatchBoundary(getRun(run.id), worker);
+  assert.deepEqual(first?.projectEnvironment, armB);
+  const stored = () => getRun(run.id)?.engineState?.evalExperiment?.blind?.isolation;
+  assert.deepEqual(stored()?.projectEnvironment, armB);
+  const changed: RawProjectJson = {
+    command_env: {
+      domains: {
+        'arm-b': {
+          set: { RECIPE_LIBRARY_SELECTION: 'every-library' },
+          blind_environment: ['RECIPE_LIBRARY_SELECTION'],
+        },
+      },
+    },
+  };
+  const retained = await blindTrialDispatchBoundary(getRun(run.id), {
+    ...worker,
+    projectJson: changed,
+  });
+  assert.deepEqual(retained?.projectEnvironment, armB);
+  assert.deepEqual(stored()?.projectEnvironment, armB);
+});

@@ -158,12 +158,21 @@ A dispatched trial also keeps the names its project's effective domain lists in
 `command_env.domains.<domain>.blind_environment` and assigns in that overlay's
 `set`, such as the variables that pick the recipe library for the requested arm
 (`blindProjectEnvironment`). Listing is the explicit capability: an overlay
-name that is not listed, such as a database password or `NODE_OPTIONS`, stays
-dropped. Only names cross: values come from the project overlay, and pool
-`machineEnv` entries with those names are still dropped. Credential-shaped
-names (`isCredentialName`), base `command_env.set` names and other domains'
-names stay dropped even when listed. Retained reloads do not apply the project
-overlay, so they add none.
+name that is not listed, such as a database password, stays dropped.
+Credential-shaped names (`isCredentialName`), names the capsule sets itself or
+that change how a process loads code (`NODE_OPTIONS`, `BASH_ENV`, `ENV`, `PATH`,
+`HOME`, `TMPDIR`, `TMP`, `TEMP`, `GIT_*`, `GH_*`, `SSH_*`, `TMUX*`, `DYLD_*`,
+`LD_*`), base `command_env.set` names and other domains' names stay dropped even
+when listed.
+
+The worker's first launch resolves those values as its launch resolves the
+overlay and freezes them on the trial's isolation record
+(`isolation.projectEnvironment`). Every launch of that trial, including retained
+reloads, cold continuations, reopened sessions and operator-instruction
+restarts, passes the frozen values to `env -i` as literals. A pool `machineEnv`
+entry or inherited value for the same name, including the fixed-list
+`RECIPE_LIBRARY_PATH`, cannot replace them, and a later project config change
+does not move a running trial to another arm.
 
 ## Node pool
 

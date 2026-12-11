@@ -190,7 +190,8 @@ export {
   resolvePrRef,
   validateTicketRef,
 } from './ticket-ref.js';
-import { blindLaunchScript, blindTrialDispatchBoundary } from '../../evals/blind-git.js';
+import { blindLaunchScript } from '../../evals/blind-git.js';
+import { blindTrialDispatchBoundary } from '../../evals/blind-trial-project-environment.js';
 import { usesEvalTrialCapsule } from '../../evals/trial-policy.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js';
@@ -1823,7 +1824,14 @@ export async function dispatchExecute(
     );
   }
 
-  const blindTrialBoundary = blindTrialDispatchBoundary(currentRun, projectJson, vars);
+  const workerShell = {
+    projectJson,
+    vars,
+    projectVars,
+    runDomain: currentRun?.domain,
+    taskLibraries: pinnedTaskLibraries(taskDir),
+  };
+  const blindTrialBoundary = await blindTrialDispatchBoundary(currentRun, workerShell);
   let agentLaunch = buildLaunchCommand(vars, runner, model, taskPrompt, {
     taskFile: `${workerTaskDir}/TASK.md`,
     taskDir: workerTaskDir,
@@ -1841,13 +1849,7 @@ export async function dispatchExecute(
     harnessProfileId: explicitPiHarnessProfileForRun(currentRun, runner),
   });
 
-  agentLaunch = wrapWorkerShellCommand(agentLaunch, {
-    projectJson,
-    vars,
-    projectVars,
-    runDomain: currentRun?.domain,
-    taskLibraries: pinnedTaskLibraries(taskDir),
-  });
+  agentLaunch = wrapWorkerShellCommand(agentLaunch, workerShell);
 
   let sessionMeta: Awaited<ReturnType<typeof captureRunnerSessionMetadata>> = {
     runnerSessionPath: null,
