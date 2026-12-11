@@ -54,6 +54,8 @@ export interface CommandPaletteBuildInput {
   >[];
   decisionCount?: number;
   connection?: string;
+  /** Machine of the open Chat session, where New Chat Session starts too. */
+  nativeNodeParam?: string;
 }
 
 export {
@@ -181,7 +183,7 @@ function buildQuickActionItems(
       subtitle: 'Start a new Farmslot Chat session',
       icon: '+',
       keywords: ['new', 'session', 'chat', 'native', 'start', 'launch', 'quick'],
-      href: '#terminal?view=new&transport=native',
+      href: `#terminal?view=new&transport=native${input.route === 'native' && input.nativeNodeParam ? `&executionNodeId=${encodeURIComponent(input.nativeNodeParam)}` : ''}`,
       actionId: 'new-chat-session',
     },
     {

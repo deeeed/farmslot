@@ -14,12 +14,12 @@ import { renderNativeReadStatus } from './native-read-status-view.js';
 import { formatShortCwd } from './native-session-cwd-chip.js';
 import {
   isCopilotNativeSession,
-  isLiveNativeSessionState,
   isNativeSessionHostUpdatePending,
   NATIVE_HOST_UPDATE_PENDING_NOTICE,
   renderNativeSessionHeader,
 } from './native-session-header.js';
 import { renderSessionLivenessPill } from './native-session-liveness-ui.js';
+import { headerSessionSwitcher, isLiveNativeSessionState } from './native-session-switcher.js';
 import {
   renderActiveSubagentsStripContent,
   renderSubagentsPopoverContent,
@@ -927,4 +927,28 @@ test('header surfaces a clickable shortened cwd chip with full path title and Co
   assert.match(copiedText, /data-testid="native-session-cwd-copied"/);
   assert.match(copiedText, /Copied/);
   assert.equal(copied, 0);
+});
+
+test('only the native-only shell gets the session switcher', () => {
+  const selected: string[][] = [];
+  const host = (overrides: {
+    hasFarmWorkspaceAccess?: boolean;
+    worker?: object;
+    fixedTarget?: boolean;
+  }) => ({
+    hasFarmWorkspaceAccess: false,
+    sessions: [],
+    selectRouted: (id: string, node?: string) => selected.push([id, node ?? '']),
+    ...overrides,
+  });
+  const switcher = headerSessionSwitcher(host({}));
+  switcher?.select('s1', 'node-b');
+  switcher?.select('');
+  assert.deepEqual(selected, [
+    ['s1', 'node-b'],
+    ['', 'local'],
+  ]);
+  assert.equal(headerSessionSwitcher(host({ hasFarmWorkspaceAccess: true })), undefined);
+  assert.equal(headerSessionSwitcher(host({ worker: {} })), undefined);
+  assert.equal(headerSessionSwitcher(host({ fixedTarget: true })), undefined);
 });

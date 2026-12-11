@@ -19,6 +19,19 @@ test('isCommandPaletteShortcutKey matches Cmd/Ctrl+K without extra modifiers', (
   assert.equal(isCommandPaletteShortcutKey({ key: 'k' }), false);
 });
 
+test('New Chat Session from an open Chat session starts on the same machine', () => {
+  const newChatHref = (route: 'native' | 'fleet', nativeNodeParam: string) =>
+    buildCommandPaletteItems({ route, nativeNodeParam, runs: [], slots: [] }).find(
+      (item) => item.id === 'action:new-chat-session',
+    )?.href;
+  assert.equal(
+    newChatHref('native', 'node b'),
+    '#terminal?view=new&transport=native&executionNodeId=node%20b',
+  );
+  assert.equal(newChatHref('native', ''), '#terminal?view=new&transport=native');
+  assert.equal(newChatHref('fleet', 'node-b'), '#terminal?view=new&transport=native');
+});
+
 test('buildCommandPaletteItems creates categorized quick actions, nav, active runs, and slots', () => {
   const items = buildCommandPaletteItems({
     route: 'fleet',

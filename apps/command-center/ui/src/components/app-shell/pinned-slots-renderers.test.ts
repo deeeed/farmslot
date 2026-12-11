@@ -3,25 +3,39 @@ import { mock, test } from 'node:test';
 
 import { nothing } from 'lit';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import type { NativeSessionInfo, RunListRow } from '@farmslot/protocol';
 
 import { colors, selectedItemDeclarations } from '../../styles/theme-tokens.js';
 import { litText } from '../../testing/lit-text.js';
-import type { PinnedNativeSessionPreference } from '../../utils/pinned-slots.js';
+import type {
+  PinnedNativeSessionPreference,
+  PinnedRunPreference,
+} from '../../utils/pinned-slots.js';
 import { indexNativeSessions } from '../app-shell-nav-model.js';
 import { renderAppShellStyles } from '../app-shell-styles.js';
 import { runListStyles } from '../runs/run-list-styles.js';
 import { workInventoryTableStyles } from '../shared/work-inventory-table-styles.js';
 
-// Render the guarded template directly so the markup can be asserted.
+// Like Lit's guard: one cached render per pin, re-rendered only when a dependency changes.
+const guardCache = new Map<unknown, { deps: unknown[]; result: unknown }>();
 mock.module('lit/directives/guard.js', {
-  namedExports: { guard: (_deps: unknown, render: () => unknown) => render() },
+  namedExports: {
+    guard: (deps: unknown[], render: () => unknown) => {
+      const cached = guardCache.get(deps[0]);
+      if (cached && cached.deps.every((dep, index) => Object.is(dep, deps[index]))) {
+        return cached.result;
+      }
+      const result = render();
+      guardCache.set(deps[0], { deps, result });
+      return result;
+    },
+  },
 });
 mock.module('../../gateway-client.js', {
   namedExports: { gateway: { connectionState: 'connected' } },
 });
 
-const { pinnedAriaCurrent, renderPinnedNativeSessionShortcut } =
+const { pinnedAriaCurrent, renderPinnedNativeSessionShortcut, renderPinnedSlotShortcut } =
   await import('./pinned-slots-renderers.js');
 
 const now = '2026-12-02T00:00:00.000Z';
@@ -73,8 +87,7 @@ const host = {
 test('selected pinned workspace carries aria-current and the shared selection class; attention stays a status dot', () => {
   const selected = litText(renderPinnedNativeSessionShortcut(host, pin('sess-selected')));
   assert.match(selected, /class="fa-active-run active"/);
-  // No browser location in tests, so the selected pin is the current item.
-  assert.match(selected, /aria-current=true/);
+  assert.match(selected, /aria-current=page/);
 
   const waiting = litText(renderPinnedNativeSessionShortcut(host, pin('sess-waiting')));
   assert.match(waiting, /class="fa-active-run "/);
@@ -98,13 +111,76 @@ test('sidebar pins and Runs rows share one selection style that never uses statu
   assert.match(runListStyles.cssText, /\.run-card\.eval-run:not\(\.selected\)/);
 });
 
-test('aria-current is page only when the pin links to the open page', () => {
-  assert.equal(pinnedAriaCurrent(false, '#slot/a', '#slot/a'), nothing);
-  assert.equal(pinnedAriaCurrent(true, '#slot/a', '#slot/a'), 'page');
-  assert.equal(
-    pinnedAriaCurrent(true, '#native?sessionId=s1', '#native?sessionId=s1&executionNodeId=n'),
-    'page',
-  );
+test('aria-current is page only when the pin links to the open route', () => {
+  assert.equal(pinnedAriaCurrent(false, '#slot/a', 'slot'), nothing);
+  assert.equal(pinnedAriaCurrent(true, '#slot/a', 'slot'), 'page');
+  assert.equal(pinnedAriaCurrent(true, '#native?sessionId=s1', 'native'), 'page');
+  // `#chat` is an alias of the native route.
+  assert.equal(pinnedAriaCurrent(true, '#chat?sessionId=s1', 'native'), 'page');
   // Slot highlighted because its run detail is open: current item, not current page.
-  assert.equal(pinnedAriaCurrent(true, '#slot/a', '#run/r1'), 'true');
+  assert.equal(pinnedAriaCurrent(true, '#slot/a', 'run'), 'true');
+});
+
+function run(overrides: Partial<RunListRow> = {}): RunListRow {
+  return {
+    id: 'run-1',
+    familyId: 'family-1',
+    lane: 'production',
+    flowType: 'review-pr',
+    status: 'done',
+    project: 'farmslot',
+    ticketOrPr: 'PR-1',
+    slotId: null,
+    branch: 'main',
+    taskFile: null,
+    steps: [],
+    decisions: [],
+    metrics: { nudgeCount: 0, runner: 'codex', model: 'gpt-5', durationMs: 0 },
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function slotHost(route: 'run' | 'terminal', runs: RunListRow[]) {
+  return {
+    ...host,
+    fleetSlots: [],
+    runs,
+    tmuxWorkers: [],
+    route,
+    slotParam: '',
+    runParam: route === 'run' ? 'run-1' : '',
+    terminalRunParam: route === 'terminal' ? 'run-1' : '',
+  };
+}
+
+test('a guarded pin updates aria-current when the route changes but the pin data does not', () => {
+  const runPin: PinnedRunPreference = { runId: 'run-1', createdAt: now, updatedAt: now };
+  const runs = [run()];
+  const render = (route: 'run' | 'terminal') =>
+    litText(renderPinnedSlotShortcut(slotHost(route, runs), runPin));
+  assert.match(render('run'), /aria-current=page/);
+  // Same pin, same href, still selected: the run's terminal is open, so it is the current item.
+  assert.match(render('terminal'), /aria-current=true/);
+  assert.match(render('run'), /aria-current=page/);
+});
+
+test('a pinned run with an open decision says it needs attention next to its status', () => {
+  const runPin: PinnedRunPreference = { runId: 'run-1', createdAt: now, updatedAt: now };
+  const pending = run({
+    decisions: [
+      {
+        id: 'dec-1',
+        type: 'retrospective',
+        title: 'Retrospective',
+        description: 'Review the run',
+        actions: [],
+        createdAt: now,
+      },
+    ],
+  });
+  const text = litText(renderPinnedSlotShortcut(slotHost('run', [pending]), runPin));
+  assert.match(text, /fa-active-run-worker-dot"><\/span>done · needs attention/);
+  assert.match(text, /title=Run status: done · needs attention/);
 });

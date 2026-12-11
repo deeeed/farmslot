@@ -15,6 +15,18 @@ export interface NativeSessionSwitcher {
   select(id: string, executionNodeId?: string): void;
 }
 
+/** Only the native-only shell gets the switcher; worker and fixed-target views never do. */
+export function headerSessionSwitcher(host: {
+  hasFarmWorkspaceAccess: boolean;
+  worker?: unknown;
+  fixedTarget?: unknown;
+  sessions: readonly NativeSessionInfo[];
+  selectRouted(id: string, executionNodeId?: string): void;
+}): NativeSessionSwitcher | undefined {
+  if (host.hasFarmWorkspaceAccess || host.worker || host.fixedTarget) return undefined;
+  return { sessions: host.sessions, select: (id, node = 'local') => host.selectRouted(id, node) };
+}
+
 export function isLiveNativeSessionState(state: NativeSessionInfo['state']): boolean {
   return state !== 'closed' && state !== 'failed';
 }

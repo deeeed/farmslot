@@ -30,6 +30,7 @@ import {
   isNativeSessionHostUpdatePending,
 } from '../native-session-header.js';
 import { renderSessionInstructionsDisclosure } from '../native-session-origin-ui.js';
+import { headerSessionSwitcher } from '../native-session-switcher.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
 import { workspaceRefreshToken } from '../native-workspace/workspace-cache.js';
 
@@ -389,13 +390,7 @@ export function buildHeaderContext(
     fixedTarget: host.fixedTarget,
     copilotTarget: resolvedCopilotTarget(host),
     pinAllowed: host.hasFarmWorkspaceAccess,
-    sessionSwitcher:
-      host.hasFarmWorkspaceAccess || host.worker || host.fixedTarget
-        ? undefined
-        : {
-            sessions: host.sessions,
-            select: (id: string, node = 'local') => host.selectRouted(id, node),
-          },
+    sessionSwitcher: headerSessionSwitcher(host),
     workspaceScope: host.storageScope || getResourceWorkspaceKey() || '',
     selectedId: host.selectedId,
     selectedNodeId: host.selectedNodeId,

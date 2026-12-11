@@ -38,8 +38,6 @@ export interface NativeSessionCopilotTarget {
   executionNodeId: string;
 }
 
-export { isLiveNativeSessionState };
-
 export function isCopilotNativeSession(
   session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>,
   copilotTarget?: NativeSessionCopilotTarget,

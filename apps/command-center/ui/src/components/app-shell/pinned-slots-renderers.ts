@@ -9,13 +9,18 @@ import {
   unpinWorkspace,
 } from '../../utils/pinned-slots.js';
 import {
+  normalizeShellHashPath,
   pinnedWorkerReadError,
   resolvePinnedNativeSessionDisplay,
 } from '../app-shell-nav-model.js';
 import { renderChatGlyph } from '../shared/chat-icon.js';
 import { renderRunTitle } from '../shared/run-title.js';
 
-import { filteredPinnedSlots, resolvePinnedSlotShortcutView } from './pinned-slots-model.js';
+import {
+  filteredPinnedSlots,
+  type PinnedSlotViewHost,
+  resolvePinnedSlotShortcutView,
+} from './pinned-slots-model.js';
 import type { AppShellHost } from './types.js';
 
 export function renderWorkerReadStatus(host: AppShellHost) {
@@ -49,27 +54,28 @@ export function renderWorkerReadStatus(host: AppShellHost) {
 }
 
 /**
- * `page` only when the pin's link leads to the open page; a slot highlighted because its run
- * detail is open is the current item, not the current page.
+ * `page` only when the pin's link leads to the open route; a slot highlighted because its run
+ * detail is open is the current item, not the current page. Read from the shell route, not the raw
+ * hash, so `#chat` matches `#native` and the guarded render sees the change.
  */
-export function pinnedAriaCurrent(
-  selected: boolean,
-  href: string,
-  currentHash = typeof location === 'undefined' ? '' : location.hash,
-) {
+export function pinnedAriaCurrent(selected: boolean, href: string, route: string) {
   if (!selected) return nothing;
-  return href.split('?')[0] === currentHash.split('?')[0] ? 'page' : 'true';
+  return normalizeShellHashPath(href.slice(1).split('?')[0]).split('/')[0] === route
+    ? 'page'
+    : 'true';
 }
 
+type PinnedNativeSessionHost = Pick<
+  AppShellHost,
+  | 'pinnedNativeSessionsByKey'
+  | 'pinnedCopilotSession'
+  | 'route'
+  | 'nativeSessionParam'
+  | 'nativeNodeParam'
+>;
+
 export function renderPinnedNativeSessionShortcut(
-  host: Pick<
-    AppShellHost,
-    | 'pinnedNativeSessionsByKey'
-    | 'pinnedCopilotSession'
-    | 'route'
-    | 'nativeSessionParam'
-    | 'nativeNodeParam'
-  >,
+  host: PinnedNativeSessionHost,
   pin: PinnedNativeSessionPreference,
 ) {
   const view = resolvePinnedNativeSessionDisplay(pin, {
@@ -79,9 +85,11 @@ export function renderPinnedNativeSessionShortcut(
     nativeSessionParam: host.nativeSessionParam,
     nativeNodeParam: host.nativeNodeParam,
   });
+  const ariaCurrent = pinnedAriaCurrent(view.selected, view.href, host.route);
   return guard(
     [
       pin,
+      ariaCurrent,
       view.displayLabel,
       view.summary,
       view.statusLabel,
@@ -96,7 +104,7 @@ export function renderPinnedNativeSessionShortcut(
       <div class="fa-active-run-wrap" data-pinned-native-session=${pin.nativeSessionId}>
         <a
           class="fa-active-run ${view.selected ? 'active' : ''}"
-          aria-current=${pinnedAriaCurrent(view.selected, view.href)}
+          aria-current=${ariaCurrent}
           href=${view.href}
           title=${view.title}
         >
@@ -139,14 +147,19 @@ export function renderPinnedNativeSessionShortcut(
   );
 }
 
-export function renderPinnedSlotShortcut(host: AppShellHost, pin: PinnedWorkspacePreference) {
+export function renderPinnedSlotShortcut(
+  host: PinnedNativeSessionHost & PinnedSlotViewHost,
+  pin: PinnedWorkspacePreference,
+) {
   if ('nativeSessionId' in pin) {
     return renderPinnedNativeSessionShortcut(host, pin);
   }
   const view = resolvePinnedSlotShortcutView(host, pin);
+  const ariaCurrent = pinnedAriaCurrent(view.selected, view.href, host.route);
   return guard(
     [
       pin,
+      ariaCurrent,
       view.slotId,
       view.runId,
       view.run,
@@ -168,7 +181,7 @@ export function renderPinnedSlotShortcut(host: AppShellHost, pin: PinnedWorkspac
       <div class="fa-active-run-wrap">
         <a
           class="fa-active-run ${view.selected ? 'active' : ''}"
-          aria-current=${pinnedAriaCurrent(view.selected, view.href)}
+          aria-current=${ariaCurrent}
           href=${view.href}
           title=${`${view.slotId ?? view.runId}${pin.label ? ` · ${pin.label}` : ''}${view.run ? ` · ${view.run.ticketOrPr}` : ''}`}
         >

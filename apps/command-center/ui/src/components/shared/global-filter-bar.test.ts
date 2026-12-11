@@ -162,10 +162,11 @@ test('global filter chips meet WCAG AA contrast on the filter bar surface', asyn
   assert.ok(contrast(colors.textSecondary, surface) >= 4.5, 'idle text AA');
   assert.ok(contrast(mix(colors.textSecondary, surface, 0xbf / 255), surface) >= 3, 'idle border');
   // Active chip: 28% accent fill under primary text, accent-hover border.
-  assert.match(active, /color-mix\(in srgb, #[0-9a-f]{6} 28%, transparent\)/);
+  const fill = /color-mix\(in srgb, (#[0-9a-f]{6}) 28%, transparent\)/.exec(active)?.[1];
+  assert.ok(fill, 'active fill is a 28% color-mix');
   assert.match(active, new RegExp(`color: ${colors.textPrimary};`));
   assert.match(active, new RegExp(`border-color: ${colors.accentHover};`));
-  const activeFill = mix(colors.accent, surface, 0.28);
+  const activeFill = mix(fill, surface, 0.28);
   assert.ok(contrast(colors.textPrimary, activeFill) >= 4.5, 'active text AA');
   assert.ok(contrast(colors.accentHover, surface) >= 3, 'active border');
   assert.match(active, /font-weight: 700/);

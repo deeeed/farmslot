@@ -1120,7 +1120,9 @@ test(
               Buffer.from(screenshot.data, 'base64'),
             );
           }
-          await page.evaluate("document.querySelector('native-session-view').selectRouted('')");
+          // The farm shell starts a new session on the same target from the session inspector.
+          await page.click('[data-testid="native-context-meter-toggle"]');
+          await page.click('[data-testid="native-context-new-session"]');
           const newUrl = await page.evaluate<string>('location.hash');
           assert.equal(new URLSearchParams(newUrl.split('?')[1]).get('executionNodeId'), 'macwork');
           await page.navigate(`${url.split('#')[0]}?proofRestore=new${newUrl}`, 30_000);
