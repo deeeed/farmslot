@@ -4,6 +4,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -31,7 +32,8 @@ Object.assign(process.env, {
 after(() => rmSync(home, { recursive: true, force: true }));
 const { runsDirectory } = await import('../runs/store/paths.js');
 assert.equal(runsDirectory(), runsDir);
-const { createRun, getRun, updateRun } = await import('../runs/store.js');
+const { commitRunEvalLibraryBinding, createRun, getRun, updateRun } =
+  await import('../runs/store.js');
 const { enqueueRunWrite } = await import('../runs/store/persistence.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
 const { buildRunnerSessionReloadCommand } = await import('../runners/launch-command.js');
@@ -209,9 +211,11 @@ async function withReadOnlyRunsDir<T>(action: () => Promise<T>): Promise<T> {
   }
 }
 
+const inputsUnchanged = async () => {};
+
 /** Build a trial launch and admit it, as dispatch does after its last check. */
 async function admittedLaunch(id: string, worker: WorkerShellContext) {
-  const dispatch = blindTrialDispatchBoundary(getRun(id), worker);
+  const dispatch = blindTrialDispatchBoundary(getRun(id), worker, inputsUnchanged);
   assert.ok(dispatch);
   await dispatch.admit();
   return dispatch.boundary;
@@ -227,7 +231,7 @@ test('a launch saves its library binding only once admitted', async (t) => {
   };
   const pinned = 'arm-b=/pinned/arm-b';
   // Preflight refuses this launch: the project moved to another arm before respawn.
-  const refused = blindTrialDispatchBoundary(getRun(run.id), worker);
+  const refused = blindTrialDispatchBoundary(getRun(run.id), worker, inputsUnchanged);
   assert.ok(refused);
   assert.equal(refused.boundary.recipeLibraryPath, pinned);
   assert.equal(bindingOf(run.id), undefined);
@@ -268,28 +272,35 @@ test('a domain without a library selection saves an absence that later values ca
   assert.equal(later.recipeLibraryPath, null);
 });
 
-test('a launch superseded while its save is queued never reaches disk', async (t) => {
-  const run = trialRun(t);
-  const worker = { projectJson, vars: makeVars({}), runDomain: 'arm-b' };
-  const stale = blindTrialDispatchBoundary(getRun(run.id), worker);
-  assert.ok(stale);
-  // Another write holds the run's queue, so the stale save waits behind it.
+/** Another write holds the run's queue; a save started now waits until `release`. */
+async function holdRunQueue(id: string) {
   let release = () => {};
   const gate = new Promise<void>((resolve) => (release = resolve));
   let holding = () => {};
   const started = new Promise<void>((resolve) => (holding = resolve));
-  const holder = enqueueRunWrite(run.id, () => {
+  const holder = enqueueRunWrite(id, () => {
     holding();
     return gate;
   });
   await started;
+  return async () => {
+    release();
+    await holder;
+  };
+}
+
+test('a launch superseded while its save is queued never reaches disk', async (t) => {
+  const run = trialRun(t);
+  const worker = { projectJson, vars: makeVars({}), runDomain: 'arm-b' };
+  const stale = blindTrialDispatchBoundary(getRun(run.id), worker, inputsUnchanged);
+  assert.ok(stale);
+  const release = await holdRunQueue(run.id);
   const saving = stale.admit();
   // An operator replay takes the run while the save is queued.
   const current = getRun(run.id);
   assert.ok(current);
   updateRun(run.id, { engineState: { ...current.engineState, generation: 2 } });
-  release();
-  await holder;
+  await release();
   await assert.rejects(saving, /superseded/);
   // The durable record at the refused write, before any replacement dispatch runs.
   assert.equal(savedBindingOf(run.id), undefined);
@@ -300,4 +311,64 @@ test('a launch superseded while its save is queued never reaches disk', async (t
   });
   assert.equal(replacement.recipeLibraryPath, pool);
   assert.deepEqual(savedBindingOf(run.id), { recipeLibraryPath: pool });
+});
+
+test('a run superseded after its binding snapshot is built keeps its record on disk', async (t) => {
+  const run = trialRun(t);
+  await enqueueRunWrite(run.id, async () => {});
+  const before = readFileSync(path.join(runsDir, `${run.id}.json`), 'utf8');
+  assert.equal(JSON.parse(before).engineState.generation, 1);
+  const bound = trialState('/synthetic', { recipeLibraryPath: armB });
+  await assert.rejects(
+    commitRunEvalLibraryBinding(
+      run.id,
+      (live) => {
+        // A replay bumps the generation in memory after the snapshot's fields are taken.
+        live.engineState = { ...live.engineState, generation: 2 };
+        return { engineState: bound };
+      },
+      (live) => {
+        if (live.engineState?.generation !== 1) throw new Error('superseded');
+      },
+      inputsUnchanged,
+    ),
+    /superseded/,
+  );
+  // Neither the stale snapshot nor a corrective rewrite was renamed into place.
+  assert.equal(readFileSync(path.join(runsDir, `${run.id}.json`), 'utf8'), before);
+  assert.deepEqual(
+    readdirSync(runsDir).filter((name) => name.includes('.tmp.')),
+    [],
+  );
+});
+
+test('a config edit made while the save is queued refuses the launch and saves nothing', async (t) => {
+  const run = trialRun(t);
+  const config = path.join(home, `${run.id}-project.json`);
+  writeFileSync(config, JSON.stringify(projectJson));
+  const admittedConfig = readFileSync(config, 'utf8');
+  // The dispatch's launch-input check: the config this launch was built from is still current.
+  const launch = blindTrialDispatchBoundary(
+    getRun(run.id),
+    { projectJson, vars: makeVars({}), runDomain: 'arm-b' },
+    async () => {
+      if (readFileSync(config, 'utf8') !== admittedConfig)
+        throw new Error('Worker launch inputs changed during preflight');
+    },
+  );
+  assert.ok(launch);
+  assert.equal(launch.boundary.recipeLibraryPath, armB);
+  const release = await holdRunQueue(run.id);
+  const saving = launch.admit();
+  // The operator moves the project to another library while the save waits.
+  writeFileSync(
+    config,
+    JSON.stringify({
+      command_env: { domains: { 'arm-b': { set: { RECIPE_LIBRARY_PATH: pool } } } },
+    }),
+  );
+  await release();
+  await assert.rejects(saving, /inputs changed/);
+  assert.equal(bindingOf(run.id), undefined);
+  assert.equal(savedBindingOf(run.id), undefined);
 });

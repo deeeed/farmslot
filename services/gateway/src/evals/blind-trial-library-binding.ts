@@ -26,15 +26,16 @@ function withBinding(run: Run, binding: LibraryBinding): Pick<Run, 'engineState'
 }
 
 /**
- * Save the selection this launch was built with, after the dispatch's last admission check.
- * The store checks ownership before and after the write: a replay that bumped the generation,
- * or another launch that saved a different arm first, refuses it, and the record on disk is
- * rewritten from memory, so a superseded choice never stays there.
+ * Save the selection this launch was built with. In the run's write turn the launch's inputs are
+ * checked again, so a config edit made while the save waited refuses it; then ownership is checked
+ * immediately before the rename: a replay that bumped the generation, or another launch that saved
+ * a different arm first, refuses it, and nothing is written.
  */
 async function commitLibraryBinding(
   id: string,
   generation: number | undefined,
   binding: LibraryBinding,
+  assertLaunchInputs: () => Promise<void>,
 ): Promise<void> {
   await commitRunEvalLibraryBinding(
     id,
@@ -46,6 +47,7 @@ async function commitLibraryBinding(
       if (saved && saved.recipeLibraryPath !== binding.recipeLibraryPath)
         throw new Error(`Run ${id} already saved another recipe library; dispatch it again`);
     },
+    assertLaunchInputs,
   );
 }
 
@@ -66,6 +68,7 @@ export interface BlindTrialDispatch {
 export function blindTrialDispatchBoundary(
   run: Run | null | undefined,
   worker: WorkerShellContext,
+  assertLaunchInputs: () => Promise<void>,
 ): BlindTrialDispatch | undefined {
   const boundary = blindTrialWorkerBoundary(run);
   if (!run || !boundary) return undefined;
@@ -76,6 +79,6 @@ export function blindTrialDispatchBoundary(
   const generation = run.engineState?.generation;
   return {
     boundary: { ...boundary, recipeLibraryPath: binding.recipeLibraryPath },
-    admit: () => commitLibraryBinding(run.id, generation, binding),
+    admit: () => commitLibraryBinding(run.id, generation, binding, assertLaunchInputs),
   };
 }

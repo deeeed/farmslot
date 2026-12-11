@@ -1831,7 +1831,7 @@ export async function dispatchExecute(
     runDomain: currentRun?.domain,
     taskLibraries: pinnedTaskLibraries(taskDir),
   };
-  const blindTrial = blindTrialDispatchBoundary(currentRun, workerShell);
+  const blindTrial = blindTrialDispatchBoundary(currentRun, workerShell, assertPreflightCurrent);
   let agentLaunch = buildLaunchCommand(vars, runner, model, taskPrompt, {
     taskFile: `${workerTaskDir}/TASK.md`,
     taskDir: workerTaskDir,
@@ -1985,7 +1985,8 @@ export async function dispatchExecute(
       workerTarget = await ensureWorkerRoleTarget(vars, session, runner, workerRole);
       // Runs after the launch script is published, immediately before respawn.
       const beforeRoleRespawn = async () => {
-        await runPressureGate().then(() => blindTrial?.admit());
+        await runPressureGate();
+        await blindTrial?.admit();
         if (launchCarriesPrompt) await markPromptDeliveryStarted();
         options.onLaunchAttempt?.();
       };
@@ -2021,7 +2022,8 @@ export async function dispatchExecute(
       // on a deliberately torn-down slot.
       const launchCommand = await writeTmuxLaunchScript(vars, workerTarget, agentLaunch);
       if (launchCarriesPrompt) await markPromptDeliveryStarted();
-      await runPressureGate().then(() => blindTrial?.admit());
+      await runPressureGate();
+      await blindTrial?.admit();
       options.onLaunchAttempt?.();
       const launched = await runLaunchPreludeAndSend({
         runner,

@@ -33,11 +33,15 @@ async function commitLiveRetainedSnapshot(
   previousResources: ReturnType<typeof captureRunResources>,
   assertCurrent: (run: Run) => void,
 ): Promise<Run> {
-  await persistBody(live, snapshot, true);
-  try {
+  const assertUnchanged = () => {
     assertCurrent(live);
     if (getRun(id) !== live || !isDeepStrictEqual(live, baseline))
       throw new RetainedRunWriteConflict('Run changed during publication persistence');
+  };
+  // Checked before the rename, so a raced snapshot never reaches disk, and again after it.
+  await persistBody(live, snapshot, true, assertUnchanged);
+  try {
+    assertUnchanged();
   } catch (error) {
     // Keep the current execution authoritative if a runtime/auth change raced the write.
     await persistBody(live, live, true);
@@ -87,9 +91,12 @@ async function commitRetainedRunMutation(
   build: (run: Run) => Run,
   assertCurrent: (run: Run) => void,
   validateActivation = true,
+  beforeWrite?: () => Promise<void>,
 ): Promise<Run> {
   let committed!: Run;
   await enqueueRunWrite(id, async () => {
+    // Async checks run first; the live path then builds its snapshot without yielding.
+    await beforeWrite?.();
     const live = getRun(id);
     const file = path.join(archivedRunsDirectory(), `${id}.json`);
     // Read the raw archive so load-time migrations do not rewrite historical execution.
@@ -359,6 +366,7 @@ async function commitLiveRunFields(
   id: string,
   build: (run: Run) => Partial<Run>,
   assertCurrent: (run: Run) => void,
+  beforeWrite?: () => Promise<void>,
 ): Promise<Run> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -367,6 +375,7 @@ async function commitLiveRunFields(
         (run) => ({ ...run, ...build(run) }),
         assertCurrent,
         false,
+        beforeWrite,
       );
     } catch (error) {
       if (!(error instanceof RetainedRunWriteConflict) || attempt === 4) throw error;
@@ -375,16 +384,18 @@ async function commitLiveRunFields(
 }
 
 /**
- * Save a blind trial's recipe library selection before its worker launches. `assertCurrent`
- * runs against the live record before the write and again after it; a refused or raced write
- * is rewritten from memory, so a superseded choice never stays on disk.
+ * Save a blind trial's recipe library selection before its worker launches. In the run's write
+ * turn, `assertLaunchInputs` rechecks the launch's inputs, then `assertCurrent` runs against the
+ * live record immediately before the rename and again after it, so a superseded or refused
+ * choice never reaches disk.
  */
 export function commitRunEvalLibraryBinding(
   id: string,
   build: (run: Run) => Pick<Run, 'engineState'>,
   assertCurrent: (run: Run) => void,
+  assertLaunchInputs: () => Promise<void>,
 ): Promise<Run> {
-  return commitLiveRunFields(id, build, assertCurrent);
+  return commitLiveRunFields(id, build, assertCurrent, assertLaunchInputs);
 }
 
 /** Publication-only transaction. Archived execution is never loaded into the live map. */
