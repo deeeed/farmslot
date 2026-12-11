@@ -241,6 +241,33 @@ test('a stage swept by another rotation is never published as a fragment', async
   assert.deepEqual(staged(), []);
 });
 
+test('a rotation whose lock another process reclaimed neither publishes nor releases it', async (t) => {
+  const { root, file, fd } = logFixture(t);
+  writeFileSync(`${file}.1`, 'previous archive\n');
+  writeSync(fd, 'old line\n'.repeat(4));
+  // Mid-copy, another process judges this lock abandoned and takes its place.
+  const probe = await open(path.join(root, 'probe'), 'w');
+  const handle = Object.getPrototypeOf(probe) as {
+    write: (...args: unknown[]) => Promise<unknown>;
+  };
+  await probe.close();
+  const write = handle.write;
+  t.mock.method(handle, 'write', function (this: unknown, ...args: unknown[]) {
+    rmSync(`${file}.1.lock`, { force: true });
+    writeFileSync(`${file}.1.lock`, `${process.ppid}\n`);
+    return write.apply(this, args);
+  });
+
+  assert.equal(await capServiceLog(file, fd, 27), false);
+  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'previous archive\n');
+  assert.equal(readFileSync(file, 'utf8'), 'old line\n'.repeat(4));
+  assert.equal(readFileSync(`${file}.1.lock`, 'utf8'), `${process.ppid}\n`);
+  assert.deepEqual(
+    readdirSync(root).filter((name) => name.endsWith('.partial')),
+    [],
+  );
+});
+
 test('a full disk during the copy reports that error and keeps both files', async (t) => {
   const { root, file, fd, staged } = logFixture(t);
   writeFileSync(`${file}.1`, 'previous archive\n');
