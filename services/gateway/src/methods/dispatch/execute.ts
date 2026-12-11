@@ -1831,7 +1831,7 @@ export async function dispatchExecute(
     runDomain: currentRun?.domain,
     taskLibraries: pinnedTaskLibraries(taskDir),
   };
-  const blindTrialBoundary = await blindTrialDispatchBoundary(currentRun, workerShell);
+  const blindTrial = blindTrialDispatchBoundary(currentRun, workerShell);
   let agentLaunch = buildLaunchCommand(vars, runner, model, taskPrompt, {
     taskFile: `${workerTaskDir}/TASK.md`,
     taskDir: workerTaskDir,
@@ -1844,7 +1844,7 @@ export async function dispatchExecute(
     runtimeDir: projectVars?.runtimeDir,
     // Label only — installer expands credential path on the slot host.
     codexAccountLabel: accountBind?.bind.launchAccountLabel ?? null,
-    blindTrialBoundary,
+    blindTrialBoundary: blindTrial?.boundary,
     modelQuestions: modelQuestionsForRun(currentRun),
     harnessProfileId: explicitPiHarnessProfileForRun(currentRun, runner),
   });
@@ -1985,7 +1985,7 @@ export async function dispatchExecute(
       workerTarget = await ensureWorkerRoleTarget(vars, session, runner, workerRole);
       // Runs after the launch script is published, immediately before respawn.
       const beforeRoleRespawn = async () => {
-        await runPressureGate();
+        await runPressureGate().then(() => blindTrial?.admit());
         if (launchCarriesPrompt) await markPromptDeliveryStarted();
         options.onLaunchAttempt?.();
       };
@@ -1994,7 +1994,7 @@ export async function dispatchExecute(
         workerTarget,
         agentLaunch,
         beforeRoleRespawn,
-        blindTrialBoundary ? blindLaunchEnvironment(vars, runner, model) : undefined,
+        blindTrial ? blindLaunchEnvironment(vars, runner, model) : undefined,
       );
       await settleFreshRoleWindow();
     } else if (!resumedReviewSession) {
@@ -2021,7 +2021,7 @@ export async function dispatchExecute(
       // on a deliberately torn-down slot.
       const launchCommand = await writeTmuxLaunchScript(vars, workerTarget, agentLaunch);
       if (launchCarriesPrompt) await markPromptDeliveryStarted();
-      await runPressureGate();
+      await runPressureGate().then(() => blindTrial?.admit());
       options.onLaunchAttempt?.();
       const launched = await runLaunchPreludeAndSend({
         runner,

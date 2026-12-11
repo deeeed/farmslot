@@ -348,8 +348,18 @@ export async function commitRunTaskDebrief(
   build: (run: Run) => Partial<Pick<Run, 'taskDebrief' | 'priorTaskDebriefBundles' | 'decisions'>>,
   assertCurrent: (run: Run) => void,
 ): Promise<Run> {
-  // Completion and provider usage can update unrelated run fields during fsync.
-  // Rebuild against the new live run and recheck the accepted attempt on every retry.
+  return commitLiveRunFields(id, build, assertCurrent);
+}
+
+/**
+ * Completion and provider usage can update unrelated run fields during fsync. Rebuild against
+ * the new live run and recheck the caller's condition on every retry.
+ */
+async function commitLiveRunFields(
+  id: string,
+  build: (run: Run) => Partial<Run>,
+  assertCurrent: (run: Run) => void,
+): Promise<Run> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await commitRetainedRunMutation(
@@ -362,6 +372,19 @@ export async function commitRunTaskDebrief(
       if (!(error instanceof RetainedRunWriteConflict) || attempt === 4) throw error;
     }
   }
+}
+
+/**
+ * Save a blind trial's recipe library selection before its worker launches. `assertCurrent`
+ * runs against the live record before the write and again after it; a refused or raced write
+ * is rewritten from memory, so a superseded choice never stays on disk.
+ */
+export function commitRunEvalLibraryBinding(
+  id: string,
+  build: (run: Run) => Pick<Run, 'engineState'>,
+  assertCurrent: (run: Run) => void,
+): Promise<Run> {
+  return commitLiveRunFields(id, build, assertCurrent);
 }
 
 /** Publication-only transaction. Archived execution is never loaded into the live map. */

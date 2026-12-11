@@ -2,7 +2,7 @@ import type { EvalTrialIsolation, Run } from '@farmslot/protocol';
 
 import { resolveProjectCommandEnv } from '../core/project-env.js';
 import { workerProjectEnvOptions, type WorkerShellContext } from '../runners/launch-command.js';
-import { getRun, persistRunNow, updateRun } from '../runs/store.js';
+import { commitRunEvalLibraryBinding } from '../runs/store.js';
 
 import { type BlindTrialWorkerBoundary, blindTrialWorkerBoundary } from './blind-git.js';
 
@@ -26,44 +26,56 @@ function withBinding(run: Run, binding: LibraryBinding): Pick<Run, 'engineState'
 }
 
 /**
- * Save the trial's first library selection, then publish it. Until the save succeeds no
- * launch can read it, so a retry or replacement dispatch resolves and saves its own.
+ * Save the selection this launch was built with, after the dispatch's last admission check.
+ * The store checks ownership before and after the write: a replay that bumped the generation,
+ * or another launch that saved a different arm first, refuses it, and the record on disk is
+ * rewritten from memory, so a superseded choice never stays there.
  */
-async function freezeLibraryBinding(id: string, worker: WorkerShellContext) {
-  const live = getRun(id);
-  if (!live) throw new Error(`Run ${id} is not in the run store`);
-  const saved = isolationOf(live)?.recipeLibraryBinding;
-  if (saved) return saved;
-  const resolved = resolveProjectCommandEnv(worker.projectJson, workerProjectEnvOptions(worker)).set
-    .RECIPE_LIBRARY_PATH;
-  const binding: LibraryBinding = { recipeLibraryPath: resolved ?? null };
-  const generation = live.engineState?.generation;
-  const reason = 'blind trial library binding';
-  await persistRunNow(live, reason, true, { ...live, ...withBinding(live, binding) });
-  const current = getRun(id);
-  if (current !== live || current.engineState?.generation !== generation)
-    throw new Error(`Run ${id} changed owner while its library binding was saved`);
-  // Another launch of this generation may have published first; every launch keeps that one.
-  const published = isolationOf(current)?.recipeLibraryBinding ?? binding;
-  updateRun(id, withBinding(current, published));
-  // A write queued before the publish may have replaced the file; land the published record.
-  await persistRunNow(current, reason, true);
-  return published;
+async function commitLibraryBinding(
+  id: string,
+  generation: number | undefined,
+  binding: LibraryBinding,
+): Promise<void> {
+  await commitRunEvalLibraryBinding(
+    id,
+    (run) => withBinding(run, binding),
+    (run) => {
+      if (run.engineState?.generation !== generation)
+        throw new Error(`Run ${id} was superseded before its library binding was saved`);
+      const saved = isolationOf(run)?.recipeLibraryBinding;
+      if (saved && saved.recipeLibraryPath !== binding.recipeLibraryPath)
+        throw new Error(`Run ${id} already saved another recipe library; dispatch it again`);
+    },
+  );
+}
+
+/** A trial worker's capsule, and the step that saves its library selection before launch. */
+export interface BlindTrialDispatch {
+  boundary: BlindTrialWorkerBoundary;
+  /** Run after the launch's last admission check, immediately before the worker starts. */
+  admit: () => Promise<void>;
 }
 
 /**
- * A dispatched trial worker's capsule. Its first launch saves the recipe library
- * selection its worker shell exports (RECIPE_LIBRARY_PATH, pinned libraries applied)
- * on the trial's isolation record, so every later launch keeps that arm. Nothing else
- * from the project environment is stored. Kept apart from blind-git.ts because it needs
- * launch-command.ts and the run store.
+ * A dispatched trial worker's capsule. Its first launch uses the recipe library selection its
+ * worker shell exports (RECIPE_LIBRARY_PATH, pinned libraries applied) and saves it on the
+ * trial's isolation record once the launch is admitted, so every later launch keeps that arm.
+ * Nothing else from the project environment is stored. Kept apart from blind-git.ts because it
+ * needs launch-command.ts and the run store.
  */
-export async function blindTrialDispatchBoundary(
+export function blindTrialDispatchBoundary(
   run: Run | null | undefined,
   worker: WorkerShellContext,
-): Promise<BlindTrialWorkerBoundary | undefined> {
+): BlindTrialDispatch | undefined {
   const boundary = blindTrialWorkerBoundary(run);
-  if (!run || !boundary || boundary.recipeLibraryPath !== undefined) return boundary;
-  const binding = await freezeLibraryBinding(run.id, worker);
-  return { ...boundary, recipeLibraryPath: binding.recipeLibraryPath };
+  if (!run || !boundary) return undefined;
+  if (boundary.recipeLibraryPath !== undefined) return { boundary, admit: async () => {} };
+  const resolved = resolveProjectCommandEnv(worker.projectJson, workerProjectEnvOptions(worker)).set
+    .RECIPE_LIBRARY_PATH;
+  const binding: LibraryBinding = { recipeLibraryPath: resolved ?? null };
+  const generation = run.engineState?.generation;
+  return {
+    boundary: { ...boundary, recipeLibraryPath: binding.recipeLibraryPath },
+    admit: () => commitLibraryBinding(run.id, generation, binding),
+  };
 }

@@ -11,9 +11,10 @@ export interface EvalTrialIsolation {
   /** Separate endpoint for the browser spawned inside the worker seatbelt. */
   browserCdpPort?: number;
   /**
-   * The `RECIPE_LIBRARY_PATH` the trial worker's first launch resolved, saved before
-   * that launch. `null` means the domain selects no library: the worker gets none.
-   * Absent on trials recorded before the field, which keep the launch shell's value.
+   * The `RECIPE_LIBRARY_PATH` the trial worker's first admitted launch resolved, saved before
+   * that launch starts. `null` means the domain selects no library: the worker's environment
+   * omits `RECIPE_LIBRARY_PATH`. Absent on trials recorded before the field, which keep the
+   * launch shell's value.
    */
   recipeLibraryBinding?: { recipeLibraryPath: string | null };
   verifiedAt?: string;

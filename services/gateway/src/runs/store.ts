@@ -57,6 +57,7 @@ export {
 } from './store/receipts.js';
 export {
   claimReviewWorkspaceTransfer,
+  commitRunEvalLibraryBinding,
   commitRunGraphAttachment,
   commitRunPublication,
   commitRunTaskDebrief,

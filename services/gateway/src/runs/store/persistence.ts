@@ -106,11 +106,9 @@ export async function persistRunNow(
   run: Run,
   reason = 'explicit',
   requireDurable = false,
-  /** Write this body instead, still only while `run` is the live record; memory is unchanged. */
-  snapshot: Run = run,
 ): Promise<void> {
   try {
-    await enqueueRunWrite(run.id, () => persistBody(run, snapshot, requireDurable));
+    await enqueueRunWrite(run.id, () => persistBody(run, run, requireDurable));
   } catch (err) {
     console.warn(
       `[run-store] failed to persist run ${run.id} after ${reason}: ${err instanceof Error ? err.message : String(err)}`,

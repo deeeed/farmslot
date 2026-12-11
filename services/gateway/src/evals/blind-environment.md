@@ -154,9 +154,9 @@ config for custom provider authentication.
 
 ## Recipe library binding
 
-A dispatched trial's first launch resolves `RECIPE_LIBRARY_PATH` as its worker
-shell does (project `command_env` with the effective domain overlay and the
-task's pinned libraries) and saves it on the trial's isolation record
+A dispatched trial's launch resolves `RECIPE_LIBRARY_PATH` as its worker
+shell would export it (run domain, then pinned libraries applied) and saves it
+once the launch passes its last admission check, just before the worker starts
 (`isolation.recipeLibraryBinding`, `blind-trial-library-binding.ts`). Nothing
 else from the project environment is stored.
 
@@ -168,11 +168,12 @@ else from the project environment is stored.
 - A trial recorded before the field keeps the launch shell's value until its
   next dispatch saves one.
 
-The binding is written to the run file before it is visible in memory, so a
-launch never reads a binding a restarted gateway could lose. A failed save
-fails the dispatch and publishes nothing. If the run's generation changed
-during the save, the superseded dispatch fails and the replacement saves its
-own binding.
+The binding is saved through the run store's durable transaction: it is
+written to the run file before it is visible in memory, and only while the
+dispatch still owns the run generation and no other launch saved a different
+arm. A refused or raced save leaves the run file as memory has it, so a
+superseded choice is never on disk. A launch refused before admission saves
+nothing; its retry resolves the arm from the config it is built with.
 
 ## Node pool
 

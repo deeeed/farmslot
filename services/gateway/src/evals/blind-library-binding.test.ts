@@ -16,6 +16,7 @@ import { after, test, type TestContext } from 'node:test';
 import type { EvalTrialIsolation, Run } from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/config.js';
+import type { WorkerShellContext } from '../runners/launch-command.js';
 
 // A test-owned Farmslot home and run store, checked before any run exists, so the
 // failed-write cases change permissions only here and no fixture reaches a live store.
@@ -31,6 +32,7 @@ after(() => rmSync(home, { recursive: true, force: true }));
 const { runsDirectory } = await import('../runs/store/paths.js');
 assert.equal(runsDirectory(), runsDir);
 const { createRun, getRun, updateRun } = await import('../runs/store.js');
+const { enqueueRunWrite } = await import('../runs/store/persistence.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
 const { buildRunnerSessionReloadCommand } = await import('../runners/launch-command.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
@@ -156,7 +158,7 @@ test(
             DATABASE_URL: 'postgres://user:FAKE_SECRET@db/app',
           },
           encoding: 'utf8',
-          timeout: 4500,
+          timeout: 2000,
         });
         assert.equal(result.status, 0, result.stderr);
         const lines = result.stdout.trim().split('\n');
@@ -207,7 +209,15 @@ async function withReadOnlyRunsDir<T>(action: () => Promise<T>): Promise<T> {
   }
 }
 
-test('the first launch saves its library binding before any launch can read it', async (t) => {
+/** Build a trial launch and admit it, as dispatch does after its last check. */
+async function admittedLaunch(id: string, worker: WorkerShellContext) {
+  const dispatch = blindTrialDispatchBoundary(getRun(id), worker);
+  assert.ok(dispatch);
+  await dispatch.admit();
+  return dispatch.boundary;
+}
+
+test('a launch saves its library binding only once admitted', async (t) => {
   const run = trialRun(t);
   const worker = {
     projectJson,
@@ -215,57 +225,79 @@ test('the first launch saves its library binding before any launch can read it',
     runDomain: 'arm-b',
     taskLibraries: new Map([['arm-b', '/pinned/arm-b']]),
   };
+  const pinned = 'arm-b=/pinned/arm-b';
+  // Preflight refuses this launch: the project moved to another arm before respawn.
+  const refused = blindTrialDispatchBoundary(getRun(run.id), worker);
+  assert.ok(refused);
+  assert.equal(refused.boundary.recipeLibraryPath, pinned);
+  assert.equal(bindingOf(run.id), undefined);
   if (canFailWrites) {
-    await withReadOnlyRunsDir(async () => {
-      const failing = blindTrialDispatchBoundary(getRun(run.id), worker);
-      // Nothing is published while the save is pending, so no other launch takes it early.
-      assert.equal(bindingOf(run.id), undefined);
-      await assert.rejects(failing);
-    });
+    await withReadOnlyRunsDir(() => assert.rejects(admittedLaunch(run.id, worker)));
     assert.equal(bindingOf(run.id), undefined);
   }
-  const pinned = 'arm-b=/pinned/arm-b';
-  const first = await blindTrialDispatchBoundary(getRun(run.id), worker);
-  assert.equal(first?.recipeLibraryPath, pinned);
-  assert.deepEqual(bindingOf(run.id), { recipeLibraryPath: pinned });
-  assert.deepEqual(savedBindingOf(run.id), { recipeLibraryPath: pinned });
-  const changed: RawProjectJson = {
+  // The retry is built from the new config, and its arm is the one saved.
+  const armB: RawProjectJson = {
     command_env: { domains: { 'arm-b': { set: { RECIPE_LIBRARY_PATH: pool } } } },
   };
-  const later = await blindTrialDispatchBoundary(getRun(run.id), {
+  const retry = await admittedLaunch(run.id, {
     ...worker,
-    projectJson: changed,
+    projectJson: armB,
+    taskLibraries: undefined,
   });
-  assert.equal(later?.recipeLibraryPath, pinned);
+  assert.equal(retry.recipeLibraryPath, pool);
+  assert.deepEqual(bindingOf(run.id), { recipeLibraryPath: pool });
+  assert.deepEqual(savedBindingOf(run.id), { recipeLibraryPath: pool });
+  // The refused launch can never land its arm afterwards.
+  await assert.rejects(refused.admit(), /already saved another recipe library/);
+  assert.deepEqual(savedBindingOf(run.id), { recipeLibraryPath: pool });
+  // Every later launch keeps the saved arm, whatever the config says now.
+  const later = await admittedLaunch(run.id, worker);
+  assert.equal(later.recipeLibraryPath, pool);
 });
 
 test('a domain without a library selection saves an absence that later values cannot fill', async (t) => {
   const run = trialRun(t, 'arm-d');
   const worker = { projectJson, vars: makeVars({}), runDomain: 'arm-d' };
-  const first = await blindTrialDispatchBoundary(getRun(run.id), worker);
-  assert.equal(first?.recipeLibraryPath, null);
+  const first = await admittedLaunch(run.id, worker);
+  assert.equal(first.recipeLibraryPath, null);
   assert.deepEqual(savedBindingOf(run.id), { recipeLibraryPath: null });
-  const later = await blindTrialDispatchBoundary(getRun(run.id), {
+  const later = await admittedLaunch(run.id, {
     ...worker,
     projectJson: { command_env: { set: { RECIPE_LIBRARY_PATH: pool } } },
   });
-  assert.equal(later?.recipeLibraryPath, null);
+  assert.equal(later.recipeLibraryPath, null);
 });
 
-test('a superseded launch publishes nothing and the replacement saves its own binding', async (t) => {
+test('a launch superseded while its save is queued never reaches disk', async (t) => {
   const run = trialRun(t);
   const worker = { projectJson, vars: makeVars({}), runDomain: 'arm-b' };
   const stale = blindTrialDispatchBoundary(getRun(run.id), worker);
-  // An operator replay takes the run while the first save is in flight.
+  assert.ok(stale);
+  // Another write holds the run's queue, so the stale save waits behind it.
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let holding = () => {};
+  const started = new Promise<void>((resolve) => (holding = resolve));
+  const holder = enqueueRunWrite(run.id, () => {
+    holding();
+    return gate;
+  });
+  await started;
+  const saving = stale.admit();
+  // An operator replay takes the run while the save is queued.
   const current = getRun(run.id);
   assert.ok(current);
   updateRun(run.id, { engineState: { ...current.engineState, generation: 2 } });
-  await assert.rejects(stale, /changed owner/);
+  release();
+  await holder;
+  await assert.rejects(saving, /superseded/);
+  // The durable record at the refused write, before any replacement dispatch runs.
+  assert.equal(savedBindingOf(run.id), undefined);
   assert.equal(bindingOf(run.id), undefined);
-  const replacement = await blindTrialDispatchBoundary(getRun(run.id), {
+  const replacement = await admittedLaunch(run.id, {
     ...worker,
     projectJson: { command_env: { domains: { 'arm-b': { set: { RECIPE_LIBRARY_PATH: pool } } } } },
   });
-  assert.equal(replacement?.recipeLibraryPath, pool);
+  assert.equal(replacement.recipeLibraryPath, pool);
   assert.deepEqual(savedBindingOf(run.id), { recipeLibraryPath: pool });
 });
