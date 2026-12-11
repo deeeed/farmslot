@@ -72,6 +72,8 @@ let paneRunner: 'present' | 'absent' = 'absent';
 let paneListExit = 0;
 let sessionExit = 1;
 let sessionStderr = 'no server running on /tmp/tmux-501/default';
+// `pgrep` for a tmux process: 1 when none runs.
+let tmuxProcessExit = 1;
 const calls: string[] = [];
 // Whether the prepare guard was still held at each moment the slot was published ready.
 const guardedAtReady: boolean[] = [];
@@ -109,6 +111,8 @@ mock.module('../../core/index.js', {
           : { exitCode: paneListExit, stdout: '', stderr: '' };
       if (command.includes('has-session'))
         return { exitCode: sessionExit, stdout: '', stderr: sessionStderr };
+      if (command.includes('pgrep -x'))
+        return { exitCode: tmuxProcessExit, stdout: '', stderr: '' };
       if (command.includes('FARMSLOT_RUNNER_PATTERN'))
         return { exitCode: 0, stdout: paneRunner === 'present' ? '0 0 4343' : '0 1 ', stderr: '' };
       if (command.includes('FARMSLOT_OWNED_PATH_CLEANUP')) {
@@ -347,6 +351,7 @@ beforeEach(async () => {
   paneListExit = 0;
   sessionExit = 1;
   sessionStderr = 'no server running on /tmp/tmux-501/default';
+  tmuxProcessExit = 1;
   head = 'a'.repeat(40);
   remote = head;
   branch = 'main';
@@ -482,7 +487,21 @@ test('a tmux socket that cannot be opened keeps a working state and refuses reco
   sessionStderr = 'error connecting to /tmp/tmux-501/default (Permission denied)';
   const result = await recover();
   assert.equal(result.refreshed, false);
-  assert.match(result.detail ?? '', /could not be read/);
+  assert.match(
+    result.detail ?? '',
+    /could not be read \(tmux has-session: error connecting to \S+ \(Permission denied\)\); restore tmux access on its node, then run `farmslot slot refresh example-slot --recover`$/,
+  );
+  assert.deepEqual(calls, []);
+  assert.equal((await core.readSlotRow('example-slot'))?.agent, 'working');
+});
+
+test('a missing tmux socket with a tmux process still running keeps a working state', async () => {
+  await seed({ agent: 'working' });
+  paneListExit = 1;
+  tmuxProcessExit = 0;
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.match(result.detail ?? '', /the tmux socket is missing but a tmux process still runs/);
   assert.deepEqual(calls, []);
   assert.equal((await core.readSlotRow('example-slot'))?.agent, 'working');
 });
