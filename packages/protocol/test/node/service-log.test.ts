@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import {
+import fs, {
   chmodSync,
   closeSync,
   existsSync,
@@ -16,6 +16,7 @@ import {
   writeSync,
 } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -84,6 +85,31 @@ test('lines written while the archive is copied are kept in it', async (t) => {
 
   assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3) + 'during the copy\n');
   assert.equal(readFileSync(file, 'utf8'), '');
+});
+
+test('a short catch-up write is finished before the archive is published', async (t) => {
+  const { file, fd } = logFixture(t);
+  writeSync(fd, 'old line\n'.repeat(4));
+  // A filling disk takes at most four bytes per write to the archive.
+  const original = fs.writeSync;
+  const writes = t.mock.method(fs, 'writeSync', function (this: unknown, ...args: unknown[]) {
+    const [target, buffer, offset, length] = args as [number, Buffer, number, number];
+    return target === fd
+      ? Reflect.apply(original, this, args)
+      : original(target, buffer, offset, Math.min(length, 4));
+  });
+  syncBuiltinESMExports();
+  try {
+    const capping = capServiceLog(file, fd, 27);
+    writeSync(fd, 'during the copy\n');
+    assert.equal(await capping, true);
+  } finally {
+    writes.mock.restore();
+    syncBuiltinESMExports();
+  }
+
+  assert.ok(writes.mock.callCount() > 2);
+  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3) + 'during the copy\n');
 });
 
 test('the archive is no more readable than the log it copies', async (t) => {
@@ -210,7 +236,8 @@ test('two processes contending for an abandoned lock publish one archive', async
   const results = await Promise.allSettled(runs);
 
   const outputs = results.map((result) => (result.status === 'fulfilled' ? result.value : ''));
-  assert.equal(outputs.filter((output) => output === 'true').length, 1, outputs.join(' | '));
+  // One rotates; the other finds the lock held or the log already capped, and neither fails.
+  assert.deepEqual(outputs.toSorted(), ['false', 'true'], outputs.join(' | '));
   assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3));
   assert.equal(readFileSync(file, 'utf8'), '');
   assert.deepEqual(staged(), []);
