@@ -109,6 +109,11 @@ export interface EvalTrialStartParams {
   /** Matrix/suite-wide cap group used by the shared dispatch scheduler. */
   capGroupId?: string;
   suiteId?: string;
+  /**
+   * Worker checkout for `dev`/`fix-bug`. Merged-PR sources default to `capsule`, which refuses
+   * to start when it cannot be had. `exposed` runs on a normal slot and is excluded from scoring.
+   */
+  isolation?: import('../contracts/eval-isolation.js').EvalTrialIsolationRequest;
 }
 
 export interface EvalTrialStartResult {

@@ -44,6 +44,7 @@ import {
   FULL_COMMIT,
   stablePatchId,
 } from './blind-inputs.js';
+import { recordBoundaryReceipt } from './isolation-probe.js';
 import { sha256Text } from './package-store.js';
 import { freezeProofOutput, readProofOutput } from './proof-output.js';
 import { usesEvalTrialCapsule } from './trial-policy.js';
@@ -305,22 +306,21 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
   const boundary = await executeGit(
     'boundary',
     vars,
-    { ...spec, siblingRepos, farmConfigRoots, ...blindHostRoots(paths) },
+    {
+      ...spec,
+      siblingRepos,
+      farmConfigRoots,
+      ...blindHostRoots(paths),
+      ...(blind.proof || isolation.verifiedAt ? {} : { probe: true }),
+    },
     signal,
   );
-  const browserCdpPort = boundary.browserCdpPort;
-  if (
-    !Number.isInteger(browserCdpPort) ||
-    typeof browserCdpPort !== 'number' ||
-    browserCdpPort < 1 ||
-    browserCdpPort > 65535
-  )
-    throw new Error('Blind trial browser CDP port is missing or invalid.');
+  const receipt = await recordBoundaryReceipt(run, blind, boundary);
   await ownedEpoch(run, epoch);
   await persistRunNow(
     updateBlind(runId, {
       ...blind,
-      isolation: { ...isolation, browserCdpPort, verifiedAt: new Date().toISOString() },
+      isolation: { ...isolation, ...receipt, verifiedAt: new Date().toISOString() },
     }),
     'blind trial Git isolated',
   );

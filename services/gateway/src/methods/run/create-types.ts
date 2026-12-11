@@ -54,6 +54,8 @@ export interface RunCreateInternalOptions {
   reviewQaContract?: import('@farmslot/protocol').ReviewQaContract;
   workflowExecution?: import('@farmslot/protocol').PRExecutionProfile;
   beforeCreateAsync?: () => Promise<void>;
+  /** Bound the wait for a running storage reclamation; omitted waits until it ends. */
+  storageWaitMs?: number;
   expectedExecutionTemplate?: ExecutionTemplateReference;
   /**
    * Called synchronously immediately before durable store createRun.

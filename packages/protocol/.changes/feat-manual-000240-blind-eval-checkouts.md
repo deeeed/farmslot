@@ -1,0 +1,1 @@
+- Add `EvalTrialStartParams.isolation` (`capsule` or `exposed`), `exposed` on blind trial provenance and experiment trials, and the `EvalTrialIsolation` record with its minute-zero `probe`.

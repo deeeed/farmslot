@@ -930,9 +930,37 @@ def refused_git_transport(trace):
     return ''
 
 
+def probe(spec):
+    # Minute zero, before any worker: what the isolated history exposes, recorded as trial evidence.
+    repo, base = Path(spec['repo']), spec['baseSha']
+    refs = [line.split(' ', 1) for line in
+            git(repo, 'for-each-ref', '--format=%(objectname) %(refname)').stdout.decode().splitlines()]
+    state = json.loads((Path(spec['capsule']) / 'state.json').read_text())
+    original = Path(spec['capsule']) / 'original.entry' if state['originalIsDirectory'] else Path(state['originalDirectory'])
+    url = git(repo, 'config', '--get', 'remote.origin.url', git_dir=original, check=False).stdout.decode().strip()
+    try:
+        fetch = subprocess.run(GIT + ['-C', str(repo), 'fetch', '--dry-run', url or 'origin', base],
+                               capture_output=True, timeout=60)
+        fetched = {'exitCode': fetch.returncode, 'stderr': fetch.stderr.decode(errors='replace').strip()[:500]}
+    except subprocess.TimeoutExpired:
+        fetched = {'exitCode': None, 'stderr': 'fetch did not finish within 60s'}
+    return {
+        'baseSha': base,
+        'logAllTip': git(repo, 'log', '--all', '-1', '--format=%H').stdout.decode().strip(),
+        'reachableCommits': git(repo, 'rev-list', '--all').stdout.decode().split(),
+        'refsPastBase': [name for sha, name in refs if sha != base],
+        'remoteRefs': [{'name': name, 'sha': sha} for sha, name in refs if name.startswith('refs/remotes/')],
+        'referenceCommits': [{'sha': commit, 'readable': git(repo, 'cat-file', '-e', commit + '^{commit}',
+                                                              check=False).returncode == 0}
+                             for commit in spec['referenceCommits']],
+        'fetch': {'url': url or 'origin', **fetched},
+    }
+
+
 def boundary(spec):
     port = prepare_boundary(spec, Path(spec['capsule']))
-    return {**verify(spec), 'browserCdpPort': port}
+    receipt = {**verify(spec), 'browserCdpPort': port}
+    return {**receipt, 'probe': probe(spec)} if spec.get('probe') else receipt
 
 
 def verify(spec, worker_boundary=True):
@@ -1536,5 +1564,5 @@ if __name__ == '__main__':
         repo_key = hashlib.sha256(os.path.abspath(repo / common).encode()).hexdigest()
         result = {'status': 'planned', 'capsule': str(capsule), 'repoKey': repo_key}
     else:
-        result = {'isolate': isolate, 'boundary': boundary, 'verify': verify, 'restore': restore, 'park-ignored': park_ignored}[action](request)
+        result = {'isolate': isolate, 'boundary': boundary, 'verify': verify, 'probe': probe, 'restore': restore, 'park-ignored': park_ignored}[action](request)
     print(json.dumps(result))

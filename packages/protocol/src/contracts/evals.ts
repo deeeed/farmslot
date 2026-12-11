@@ -1,4 +1,5 @@
 import type { WorkerTransport } from './agents.js';
+import type { EvalTrialIsolation } from './eval-isolation.js';
 import {
   type ExecutionTemplateReference,
   isSkillsSourceOverrideProvenance,
@@ -341,8 +342,10 @@ export interface EvalComparisonEligibility {
 /** Gateway provenance; reference material must never be copied into worker inputs. */
 export interface EvalBlindTrial {
   version: 1;
-  /** New before-fix trials use ordinary slots. Absent retains the capsule lifecycle. */
+  /** Ordinary slot: exposed trials and before-fix trials from a source other than a merged PR. Absent is the capsule. */
   executionPolicy?: 'normal-slot';
+  /** The operator chose to run outside the capsule; excluded from scoring. */
+  exposed?: true;
   /** Fresh normal-slot prepare parked earlier ignored inputs without swapping Git. */
   workspace?: { slotId: string; slotEpoch: number; preparedAt: string; baseVerifiedAt?: string };
   baseSha: string;
@@ -353,16 +356,7 @@ export interface EvalBlindTrial {
   /** Proof trials supply this patch as input and never compare it as an answer. */
   proof?: EvalProofInput;
   forbiddenInputs: string[];
-  isolation?: {
-    slotId: string;
-    slotEpoch: number;
-    capsulePath: string;
-    /** Original git-common-dir hash captured before isolation, stored only by the gateway. */
-    repoKey?: string;
-    /** Separate endpoint for the browser spawned inside the worker seatbelt. */
-    browserCdpPort?: number;
-    verifiedAt?: string;
-  };
+  isolation?: EvalTrialIsolation;
   firstOutput?: {
     headSha: string;
     capturedAt: string;
@@ -481,6 +475,8 @@ export interface ExperimentTrial {
   completedAt?: string;
   /** Deterministic harness capability snapshot stamped when this trial ran. */
   harnessProfile?: HarnessProfile;
+  /** Ran outside the blind capsule at the operator's request; excluded from scoring. */
+  exposed?: true;
   missingData: string[];
   comparisonEligibility?: EvalComparisonEligibility;
 }
@@ -1070,6 +1066,13 @@ function isExperimentTrialStatus(value: unknown): value is ExperimentTrialStatus
   return value === 'draft' || value === 'running' || value === 'final' || value === 'failed';
 }
 
+const isTrialJudgeChoice = (value: Record<string, unknown>) =>
+  value.review === false
+    ? value.reviewRunner === undefined && value.reviewModel === undefined
+    : value.review === undefined &&
+      isOptionalString(value.reviewRunner) &&
+      isOptionalString(value.reviewModel);
+
 function isExperimentTrial(value: unknown): value is ExperimentTrial {
   if (!isPlainRecord(value)) return false;
   if (
@@ -1082,13 +1085,8 @@ function isExperimentTrial(value: unknown): value is ExperimentTrial {
     typeof value.strategyId === 'string' &&
     typeof value.caseId === 'string' &&
     isExperimentTrialStatus(value.status) &&
-    (value.review === undefined || value.review === false) &&
-    !(
-      value.review === false &&
-      (value.reviewRunner !== undefined || value.reviewModel !== undefined)
-    ) &&
-    isOptionalString(value.reviewRunner) &&
-    isOptionalString(value.reviewModel) &&
+    isTrialJudgeChoice(value) &&
+    (value.exposed === undefined || value.exposed === true) &&
     isOptionalString(value.runId) &&
     isOptionalString(value.packageId) &&
     isOptionalString(value.packageHash) &&

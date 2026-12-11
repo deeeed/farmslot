@@ -25,7 +25,11 @@ mock.module('../runs/store.js', {
     },
   },
 });
+let createDelayMs = 0;
 const create: typeof runCreate = async (params, _emit, options) => {
+  // Like runCreate: awaits come first, then the synchronous pre-create guard.
+  if (createDelayMs) await new Promise((resolve) => setTimeout(resolve, createDelayMs));
+  options?.beforeCreate?.();
   requests.push(params);
   created = makeRun({
     id: 'admission-fixture',
@@ -147,4 +151,168 @@ test('new before-fix admission keeps neutral identity, frozen base and candidate
   const snapshot = request.engineState?.evalExperiment?.candidateTemplate?.path;
   assert(snapshot);
   assert.equal(await readFile(snapshot, 'utf8'), content);
+});
+
+async function mergedPrExperiment(t: { after: (fn: () => Promise<void>) => void }) {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-capsule-admission-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const baseSha = 'c'.repeat(40),
+    headSha = 'd'.repeat(40),
+    mergeCommitSha = 'e'.repeat(40);
+  await writeFile(
+    path.join(root, 'reference.diff'),
+    'diff --git a/value.ts b/value.ts\n--- a/value.ts\n+++ b/value.ts\n@@ -1 +1 @@\n-old\n+fixed\n',
+  );
+  const referencePackagePath = path.join(root, 'reference.json');
+  const reference = await writeResultPackageManifest(
+    referencePackagePath,
+    makeEvalResultPackage({
+      project: 'farmslot-farm',
+      role: 'reference',
+      taskProfile: 'fix-bug',
+      source: {
+        kind: 'merged-pr',
+        repo: 'owner/repo',
+        prNumber: 7,
+        baseSha,
+        headSha,
+        mergeCommitSha,
+      },
+      diff: {
+        source: 'artifact',
+        available: true,
+        kind: 'contribution',
+        baseSha,
+        headSha,
+        files: 1,
+        additions: 1,
+        deletions: 1,
+        artifactPath: 'reference.diff',
+      },
+    }),
+  );
+  const experimentManifestPath = path.join(root, 'artifacts', 'experiment.json');
+  await writeEvalExperimentManifest(experimentManifestPath, {
+    version: 1,
+    kind: 'eval-experiment',
+    experimentId: 'capsule-admission',
+    experimentKey: 'capsule-admission',
+    createdAt: 'now',
+    updatedAt: 'now',
+    project: 'farmslot-farm',
+    familyId: 'capsule-family',
+    case: {
+      caseId: 'case',
+      source: reference.source,
+      taskProfile: 'fix-bug',
+      objectiveHash: 'objective',
+      problemStatement: 'Fix the value.\n\n## Acceptance criteria\n- The value is correct.',
+      referencePackageId: reference.packageId,
+      referencePackageHash: reference.packageHash,
+      referencePackagePath,
+    },
+    rubric: {
+      taskProfile: 'fix-bug',
+      rubricId: 'default',
+      rubricVersion: '1',
+      requiredEvidence: [],
+    },
+    candidateStrategies: [],
+    trials: [],
+    missingData: [],
+  });
+  return { experimentManifestPath, baseSha, headSha, mergeCommitSha };
+}
+
+const trialParams = (experimentManifestPath: string) => ({
+  project: 'farmslot-farm',
+  experimentManifestPath,
+  axes: {},
+  review: false as const,
+});
+
+test('a merged-PR fix-bug trial defaults to the blind capsule at its base without merge refs', async (t) => {
+  const { experimentManifestPath, baseSha, headSha, mergeCommitSha } = await mergedPrExperiment(t);
+  const before = requests.length;
+  await evalTrialStart(trialParams(experimentManifestPath), () => {});
+  const blind = requests[before]?.engineState?.evalExperiment?.blind;
+  assert(blind);
+  assert.equal(blind.executionPolicy, undefined, 'absent policy is the capsule');
+  assert.equal(blind.exposed, undefined);
+  assert.equal(blind.baseSha, baseSha);
+  assert.deepEqual(blind.referenceCommits.sort(), [headSha, mergeCommitSha].sort());
+});
+
+test('an exposed merged-PR trial runs on a normal slot, recorded on run and trial', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const before = requests.length;
+  const result = await evalTrialStart(
+    { ...trialParams(experimentManifestPath), isolation: 'exposed' },
+    () => {},
+  );
+  const blind = requests[before]?.engineState?.evalExperiment?.blind;
+  assert.equal(blind?.executionPolicy, 'normal-slot');
+  assert.equal(blind?.exposed, true);
+  assert.equal(result.experimentManifest.trials.at(-1)?.exposed, true);
+  await assert.rejects(
+    evalTrialStart({ ...trialParams(experimentManifestPath), isolation: 'capsule' }, () => {}),
+    /conflicts with retained trial/,
+  );
+});
+
+test('a capsule trial that cannot get the capsule refuses to start instead of using a normal slot', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const before = requests.length;
+  await assert.rejects(
+    evalTrialStart({ ...trialParams(experimentManifestPath), transport: 'native' }, () => {}),
+    (error: Error & { code?: string }) =>
+      error.code === 'EVAL_CAPSULE_UNAVAILABLE' && /isolation: "exposed"/.test(error.message),
+  );
+  assert.equal(requests.length, before, 'no run is created');
+});
+
+test('eval.trial.start past its deadline creates no run and records no trial', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const before = requests.length;
+  createDelayMs = 30;
+  t.after(() => (createDelayMs = 0));
+  await assert.rejects(
+    evalTrialStart(trialParams(experimentManifestPath), () => {}, {
+      caller: { deadlineMs: 10, connected: () => true },
+    }),
+    (error: Error & { code?: string }) =>
+      error.code === 'EVAL_TRIAL_START_TIMEOUT' && /no run was created/.test(error.message),
+  );
+  assert.equal(requests.length, before);
+  const manifest: EvalExperimentManifest = JSON.parse(
+    await readFile(experimentManifestPath, 'utf8'),
+  );
+  assert.deepEqual(manifest.trials, []);
+});
+
+test('a caller that disconnected before creation leaves no run behind', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const before = requests.length;
+  await assert.rejects(
+    evalTrialStart(trialParams(experimentManifestPath), () => {}, {
+      caller: { deadlineMs: 60_000, connected: () => false },
+    }),
+    (error: Error & { code?: string }) => error.code === 'EVAL_TRIAL_START_CALLER_GONE',
+  );
+  assert.equal(requests.length, before);
+});
+
+test('an idempotent capsule request refuses a retained normal-slot trial', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  await evalTrialStart({ ...trialParams(experimentManifestPath), trialId: 'retained' }, () => {});
+  // The retained run predates the capsule default (Amendment 6 normal-slot provenance).
+  assert(created?.engineState?.evalExperiment?.blind);
+  created.engineState.evalExperiment.blind.executionPolicy = 'normal-slot';
+  await assert.rejects(
+    evalTrialStart(
+      { ...trialParams(experimentManifestPath), trialId: 'retained', isolation: 'capsule' },
+      () => {},
+    ),
+    /conflicts with retained trial/,
+  );
 });

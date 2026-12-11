@@ -202,16 +202,18 @@ export async function runCreate(
   assertValidTicketData(params.ticketData);
   if ('sourceProvenance' in params) throw new Error('Source provenance is gateway-owned');
   assertGatewayStorageAvailable();
-  return useReviewWorkspaceStorage(() =>
-    withTaskAdmission(params.taskFile, () =>
-      withSourceCreationPlan(params, options, (plan, seal, runId) =>
-        runCreateWithSources(
-          params,
-          emit,
-          { ...options, sourceCreationSeal: seal, sourceCreationRunId: runId },
-          plan,
+  return useReviewWorkspaceStorage(
+    () =>
+      withTaskAdmission(params.taskFile, () =>
+        withSourceCreationPlan(params, options, (plan, seal, runId) =>
+          runCreateWithSources(
+            params,
+            emit,
+            { ...options, sourceCreationSeal: seal, sourceCreationRunId: runId },
+            plan,
+          ),
         ),
       ),
-    ),
+    options.storageWaitMs,
   );
 }

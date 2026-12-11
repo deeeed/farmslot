@@ -90,9 +90,34 @@ export function assertReviewWorkspaceAdmissionOpen(
     );
 }
 
-export async function useReviewWorkspaceStorage<T>(operation: () => Promise<T>): Promise<T> {
+/** True once `pending` settles, false if `ms` passes first. */
+function settlesWithin(pending: Promise<void>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    pending.then(() => true),
+    new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), ms))),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * `waitMs` bounds the wait for a running reclamation (run retention or review-workspace
+ * cleanup). The operation has not started when the wait gives up, so nothing is half done.
+ */
+export async function useReviewWorkspaceStorage<T>(
+  operation: () => Promise<T>,
+  waitMs?: number,
+): Promise<T> {
   if (reclamation && reclamationOwner.getStore() === reclamation) return operation();
-  while (reclamation) await reclamation;
+  const startedAt = Date.now();
+  const deadline = waitMs === undefined ? Infinity : startedAt + waitMs;
+  while (reclamation) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0 || !(await settlesWithin(reclamation, remaining)))
+      throw new GatewayMethodError(
+        'STORAGE_RECLAMATION_PENDING',
+        `Storage reclamation (run retention or review-workspace cleanup) still held the storage fence after a ${Math.round((Date.now() - startedAt) / 1000)}s wait; nothing was created. Retry once it finishes.`,
+      );
+  }
   users++;
   try {
     return await operation();

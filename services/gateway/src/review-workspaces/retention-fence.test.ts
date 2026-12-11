@@ -110,3 +110,27 @@ test('in-memory cleanedAt cannot release a retirement before its closeout is dur
     noteReviewWorkspaceRetirement(closed, true);
   }
 });
+
+test('a bounded storage wait gives up during a long reclamation without starting its operation', async () => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  const reclaim = reclaimReviewWorkspaceStorage(async () => {
+    await held;
+    return [];
+  });
+  let started = false;
+  await assert.rejects(
+    useReviewWorkspaceStorage(async () => {
+      started = true;
+    }, 20),
+    (error: Error & { code?: string }) =>
+      error.code === 'STORAGE_RECLAMATION_PENDING' && /nothing was created/.test(error.message),
+  );
+  assert.equal(started, false);
+  release();
+  await reclaim;
+  await useReviewWorkspaceStorage(async () => {
+    started = true;
+  }, 20);
+  assert.equal(started, true);
+});
