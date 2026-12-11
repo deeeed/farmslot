@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { NativeProfileAddParams, NativeProfileInfo } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import { exclusiveProfileOperation, sharedProfileOperation } from './profile-queue.js';
 import { nativeRunnerDefinitions } from './registry.js';
 import { durableWrite } from './storage.js';
 
@@ -136,31 +137,29 @@ export function nativeProfileEnvironment(
   };
 }
 
-// Node-local profile mutations share one queue. Retirement holds it through
-// process cleanup; ordinary profile reads still observe the persisted retiring state.
-const mutations = new Map<string, Promise<void>>();
-async function mutate<T>(home: string, operation: () => Promise<T> | T): Promise<T> {
-  const previous = mutations.get(home);
-  let release!: () => void;
-  const current = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  mutations.set(home, current);
-  await previous;
-  try {
-    return await operation();
-  } finally {
-    release();
-    if (mutations.get(home) === current) mutations.delete(home);
-  }
-}
-
 export function inspectNativeProfile<T>(
   id: string,
   inspect: (profile: NativeProfileInfo) => Promise<T>,
   home = currentFarmPaths('node').config,
 ): Promise<T> {
-  return mutate(home, () => inspect(requireNativeProfile(id, undefined, home)));
+  return sharedProfileOperation(home, () => inspect(requireNativeProfile(id, undefined, home)));
+}
+
+/**
+ * Probes every active profile at once, so a sample takes as long as its slowest probe rather
+ * than their sum. Every probe settles (and stops its runner) before this does; the first
+ * failure in profile order is the one reported.
+ */
+export async function sampleActiveProfiles<T>(
+  profiles: readonly NativeProfileInfo[],
+  probe: (profile: NativeProfileInfo) => Promise<T>,
+): Promise<T[]> {
+  const settled = await Promise.allSettled(
+    profiles.filter((profile) => profile.state === 'active').map((profile) => probe(profile)),
+  );
+  const failed = settled.find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
+  return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
 }
 
 export function addNativeProfile(
@@ -171,7 +170,7 @@ export function addNativeProfile(
   profileId(params.profileId);
   if (!Object.hasOwn(nativeRunnerDefinitions, params.runner))
     throw new Error('Runner has no native profile support');
-  return mutate(home, () => {
+  return exclusiveProfileOperation(home, () => {
     const config = readConfig(home);
     const profiles = config.nativeProfiles ?? {};
     const existing = Object.hasOwn(profiles, params.profileId)
@@ -226,7 +225,7 @@ export function removeNativeProfile(
   home = currentFarmPaths('node').config,
 ): Promise<void> {
   profileId(id);
-  return mutate(home, async () => {
+  return exclusiveProfileOperation(home, async () => {
     const config = readConfig(home);
     const profile = Object.hasOwn(config.nativeProfiles ?? {}, id)
       ? config.nativeProfiles![id]

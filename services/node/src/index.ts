@@ -228,13 +228,13 @@ async function handshake(socket: WebSocket): Promise<void> {
     // Re-read on every connection attempt so issued/rotated node credentials take
     // effect on reconnect without restarting the daemon.
     const credential = resolveGatewayCredential();
+    const capabilities = collectCaptureCapabilities(); // never rejects; overlaps authentication
     const authentication = await authenticateNode(socket, { machine: MACHINE_NAME, credential });
     step = 'registration';
-    const capabilities = await collectCaptureCapabilities();
     const registered = await registerNode(socket, {
       machine: MACHINE_NAME,
       pid: process.pid,
-      capabilities,
+      capabilities: await capabilities,
       farmPaths,
       nativeSessions: nativeSessions.declaration,
       gatewayUrl: GATEWAY_URL,

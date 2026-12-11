@@ -1,0 +1,1 @@
+- The native account sample probes every active profile at once, so it takes as long as the slowest probe instead of their sum. Profile status checks run alongside each other; adding, retiring and removing a profile still run alone.

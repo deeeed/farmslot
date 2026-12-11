@@ -1,0 +1,1 @@
+- The node discovers its capture-helper capabilities while it authenticates with the gateway, instead of after.

@@ -17,11 +17,13 @@ import test from 'node:test';
 import {
   addNativeProfile,
   assertNativeProfileCurrent,
+  inspectNativeProfile,
   listNativeProfiles,
   nativeProfileEnvironment,
   providerAccountsConfigPath,
   removeNativeProfile,
   requireNativeProfile,
+  sampleActiveProfiles,
 } from './account-profiles.js';
 import { decodeRequest } from './ipc.js';
 import { nativeRunnerDefinitions } from './registry.js';
@@ -318,4 +320,53 @@ test('review preflight uses the configured executable outside PATH', () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('active profiles are probed at once: a sample takes its slowest probe, not the sum', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'native-sample-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  for (const profileId of ['a', 'b', 'c'])
+    await addNativeProfile({ profileId, runner: 'codex' }, home);
+  // A runner's account read is a cold start; 150 ms stands in for it here.
+  const probeMs = 150;
+  let inFlight = 0;
+  let mostInFlight = 0;
+  const probe = (profile: { id: string }) =>
+    inspectNativeProfile(
+      profile.id,
+      async (current) => {
+        mostInFlight = Math.max(mostInFlight, (inFlight += 1));
+        await new Promise((resolve) => setTimeout(resolve, probeMs));
+        inFlight -= 1;
+        return current.id;
+      },
+      home,
+    );
+
+  const started = performance.now();
+  assert.deepEqual(await sampleActiveProfiles(listNativeProfiles(home), probe), ['a', 'b', 'c']);
+  const elapsed = performance.now() - started;
+
+  assert.equal(mostInFlight, 3);
+  assert.ok(elapsed < 2 * probeMs, `three ${probeMs} ms probes took ${elapsed.toFixed(0)} ms`);
+});
+
+test('a failed probe is reported once every other probe has settled', async () => {
+  const profiles = ['a', 'b'].map((id) => ({
+    id,
+    runner: 'codex' as const,
+    directory: `/profiles/${id}`,
+    accountContextId: '00000000-0000-4000-8000-000000000000',
+    state: 'active' as const,
+  }));
+  let finished = 0;
+  const probe = async (profile: { id: string }) => {
+    if (profile.id === 'a') throw new Error('runner refused');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    finished += 1;
+    return profile.id;
+  };
+
+  await assert.rejects(sampleActiveProfiles(profiles, probe), /runner refused/);
+  assert.equal(finished, 1);
 });
