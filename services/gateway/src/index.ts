@@ -1219,7 +1219,7 @@ async function main(): Promise<void> {
 
 // The log the installed launchd job appends to (farmslot gateway install pins FARMSLOT_HOME in
 // its plist); a no-op for a gateway whose output goes anywhere else.
-startServiceLogCap(gatewayLogPath(farmslotHome()));
+void startServiceLogCap(gatewayLogPath(farmslotHome()));
 
 main().catch((err) => {
   console.error('Gateway failed to start:', err);
