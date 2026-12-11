@@ -1,4 +1,4 @@
-// chat-analytics-view.ts — compact TUI header analytics segments, live subagent tray, and `/stats` formatting.
+// chat-analytics-view.ts — compact TUI header analytics segments, live subagent and queued follow-up trays, and `/stats` formatting.
 
 import {
   deriveNativeSessionAnalytics,
@@ -15,13 +15,20 @@ import {
   type NativeConversationSnapshot,
   resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
+import { summarizeNativeQueuedFollowUp } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import { sanitizeTerminalText } from '../commands/chat-model.js';
 
+import {
+  canSteerAllTuiQueued,
+  resolveTuiQueuedFollowUps,
+  type TuiQueuedSource,
+} from './chat-queued-followups.js';
 import { formatElapsedDuration, formatTokensPerSecond } from './chat-telemetry.js';
 import type { ChatSlashAction } from './chat-view-model.js';
 
 const MAX_VISIBLE_TUI_SUBAGENT_ROWS = 5;
+const MAX_VISIBLE_TUI_QUEUED_ROWS = 3;
 
 export interface TuiAnalyticsAnsi {
   green: (s: string) => string;
@@ -92,6 +99,33 @@ function resolveTuiTrayMaxRows(terminalRows?: number): number {
 }
 
 /**
+ * Format the compact queued follow-ups tray shown above the composer while messages are queued:
+ * `3 queued follow-ups · /steer-queued to steer all`, one truncated row each, then `+N more`.
+ */
+export function formatTuiQueuedFollowUpsTray(
+  source: TuiQueuedSource | undefined,
+  style: TuiAnalyticsAnsi,
+  viewport?: { rows?: number; columns?: number },
+): string {
+  const items = resolveTuiQueuedFollowUps(source);
+  if (items.length === 0) return '';
+  const maxCols = Math.max(32, (viewport?.columns ?? 120) - 2);
+  const maxRows = Math.min(MAX_VISIBLE_TUI_QUEUED_ROWS, resolveTuiTrayMaxRows(viewport?.rows));
+  const count = `${items.length} queued follow-up${items.length === 1 ? '' : 's'}`;
+  const hint = canSteerAllTuiQueued(source, items) ? ' · /steer-queued to steer all' : '';
+  const lines = [style.cyan(clampTuiLine(`${count}${hint}`, maxCols))];
+  for (const item of items.slice(0, maxRows)) {
+    const preview = sanitizeTerminalText(summarizeNativeQueuedFollowUp(item, maxCols - 4));
+    lines.push(`${style.dim('  ↳')} ${clampTuiLine(preview, maxCols - 4)}`);
+  }
+  // Panes too short for rows keep only the header so the composer stays visible.
+  if (maxRows > 0 && items.length > maxRows) {
+    lines.push(style.dim(`  +${items.length - maxRows} more`));
+  }
+  return lines.join('\n');
+}
+
+/**
  * Format compact live subagent progress lines anchored right above the TUI composer:
  * `● self: Audit routes · gemini-4-neon-high   Reading file · 50s`
  * Respects terminal height & width so the composer prompt and editor remain visible in short panes.
@@ -141,13 +175,17 @@ export function formatTuiActiveSubagentsTray(
   return lines.join('\n');
 }
 
-/** Resolve the TUI composer prompt label and prepend the compact active subagent tray when running. */
+/**
+ * Resolve the TUI composer prompt and prepend the queued follow-ups and active subagent trays.
+ * `promptLabel` already carries the queued tray; the telemetry tick re-wraps it with the subagent tray.
+ */
 export function resolveTuiComposerPrompt(input: {
   questionStep?: { current: number; total: number };
   cardFocusKind?: string;
   hasInteractiveCard?: boolean;
   hasActiveRequest?: boolean;
   notice?: string | null;
+  queued?: TuiQueuedSource;
   isRunningOrWaiting: boolean;
   stoppedCopilot: boolean;
   analytics: NativeSessionAnalytics | undefined;
@@ -160,7 +198,7 @@ export function resolveTuiComposerPrompt(input: {
     boldGreen: (s: string) => string;
     magenta: (s: string) => string;
   };
-}): { basePrompt: string; text: string; footer: string } {
+}): { promptLabel: string; text: string; footer: string } {
   const { style } = input;
   const basePrompt = input.questionStep
     ? style.boldCyan(
@@ -180,10 +218,12 @@ export function resolveTuiComposerPrompt(input: {
     ...(input.notice ? [style.magenta(sanitizeTerminalText(input.notice))] : []),
     input.cardFocusKind ? style.yellow(cardHint) : style.dim(cardHint),
   ].join('\n');
+  const queuedTray = formatTuiQueuedFollowUpsTray(input.queued, style, input.viewport);
+  const promptLabel = queuedTray ? `${queuedTray}\n${basePrompt}` : basePrompt;
   return {
-    basePrompt,
+    promptLabel,
     text: composeTuiComposerPromptWithSubagents(
-      basePrompt,
+      promptLabel,
       input.analytics,
       input.sessionState,
       input.nowMs,
@@ -227,6 +267,27 @@ export function composeTuiComposerPromptWithSubagents(
 ): string {
   const tray = formatTuiActiveSubagentsTray(analytics, sessionState, nowMs, style, viewport);
   return tray ? `${tray}\n${promptLabel}` : promptLabel;
+}
+
+/** Format the `/model` notice: runner/model, effort, mode, approval and up to 6 catalog models. */
+export function formatTuiModelNotice(live: NativeSessionInfo, models: readonly string[]): string {
+  const effectiveModel = live.observedModel ?? live.model ?? 'default';
+  const requestedNote =
+    live.observedModel && live.model && live.observedModel !== live.model
+      ? ` (requested: ${live.model})`
+      : '';
+  const meta = [
+    `${live.runner}/${effectiveModel}${requestedNote}`,
+    ...(live.effort ? [`effort:${live.effort}`] : []),
+    `mode:${live.mode}`,
+    ...(live.approvalMode ? [`approval:${live.approvalMode}`] : []),
+  ];
+  const preview = models.slice(0, 6).join(', ');
+  const availableNote =
+    models.length > 0
+      ? ` · available: ${preview}${models.length > 6 ? `, +${models.length - 6} more` : ''}`
+      : '';
+  return `Model: ${meta.join(' · ')}${availableNote} · switch via \`farmslot chat new --runner ${live.runner} --model <id>\``;
 }
 
 /** Format the local `/stats` (alias `/cost`) report without hitting the LLM. */
@@ -277,6 +338,7 @@ export const SIMPLE_CHAT_SLASH_ACTIONS: Readonly<Record<string, ChatSlashAction>
   '/quiet': { kind: 'display-mode', mode: 'quiet' },
   '/standard': { kind: 'display-mode', mode: 'standard' },
   '/verbose': { kind: 'display-mode', mode: 'verbose' },
+  '/steer-queued': { kind: 'steer-queued' },
   '/stop': { kind: 'stop' },
   '/interrupt': { kind: 'stop' },
   '/start': { kind: 'start-copilot' },

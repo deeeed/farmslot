@@ -23,6 +23,7 @@ import {
   type InteractiveReviewGateCard,
   type InteractiveVisualCard,
   Methods,
+  type NativeCommandReceipt,
   type NativeSessionDeltaPayload,
   type NativeSessionEvent,
   type NativeSessionInfo,
@@ -2603,4 +2604,115 @@ test('ChatTelemetryTracker tracks first turn live after seeding on an empty init
   assert.equal(live.isStreaming, true);
   assert.equal(live.ttftMs, 350);
   assert.ok((live.tokensPerSecond ?? 0) > 10, `expected live tok/s, got ${live.tokensPerSecond}`);
+});
+
+test('pi-tui /steer-queued steers all queued follow-ups, surfaces failures with the tray unchanged, and the tray follows deltas', async (t) => {
+  const session = makeSession({
+    state: 'running',
+    capabilities: { ...makeSession().capabilities, steerAllQueued: true },
+  });
+  const queued = (commandId: string, text: string): NativeCommandReceipt => ({
+    generation: session.generation,
+    commandId,
+    state: 'pending',
+    submitted: false,
+    accepted: false,
+    queued: true,
+    text,
+  });
+  const initial = makeSubscribeResult(session);
+  if (initial.kind === 'reset') initial.snapshot.commands = [queued('q-1', 'Alpha follow-up')];
+  const calls: { method: string; params: unknown }[] = [];
+  let failSteer = true;
+  let emitEvent: ((frame: EventFrame) => void) | undefined;
+  const connection: GatewayConnection = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      calls.push({ method, params });
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) return initial as T;
+      if (method === Methods.NATIVE_SESSION_STEER_ALL_QUEUED) {
+        if (failSteer)
+          throw new Error('A steered message is already interrupting the current turn');
+        return { steered: true, count: 2, mergedCommandIds: ['q-1', 'q-2'], commandId: 'c-1' } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+    onEvent(handler) {
+      emitEvent = handler;
+      return () => {
+        emitEvent = undefined;
+      };
+    },
+    onClose() {
+      return () => {};
+    },
+    close() {},
+  };
+  // Metadata-only deltas carry receipts without advancing the event cursor.
+  const delta = (commands: NativeCommandReceipt[]) =>
+    emitEvent?.({
+      type: 'event',
+      event: Events.NATIVE_SESSION_DELTA,
+      payload: {
+        subscriptionId: `sub-${session.id}`,
+        kind: 'delta',
+        cursor: {
+          executionNodeId: 'local',
+          hostGeneration: 'h1',
+          sessionId: session.id,
+          generation: session.generation,
+          sequence: 0,
+        },
+        page: { cursor: 0, events: [], commands },
+      } satisfies NativeSessionDeltaPayload,
+    });
+
+  const terminal = new VirtualTerminal(100, 32);
+  const handle = startTrackedChatPiTui(t, {
+    connection,
+    gatewayUrl: 'ws://test:1',
+    initialSession: session,
+    terminal,
+  });
+  await waitForScreen(handle, /1 queued follow-up · \/steer-queued to steer all/u);
+  assert.match(screenText(handle), /↳ Alpha follow-up/u);
+
+  // Live: a second message queued by another client grows the tray.
+  delta([queued('q-1', 'Alpha follow-up'), queued('q-2', 'Bravo follow-up')]);
+  await waitForScreen(handle, /2 queued follow-ups[\s\S]*↳ Bravo follow-up/u);
+
+  // Failure: the error is surfaced and the tray is unchanged.
+  terminal.type('/steer-queued');
+  terminal.send('\r');
+  const failed = await waitForScreen(handle, /steer-queued failed: A steered message is already/u);
+  assert.match(failed, /2 queued follow-ups[\s\S]*↳ Alpha follow-up[\s\S]*↳ Bravo follow-up/u);
+
+  // Success: same RPC and command-id snapshot as Command Center "Steer all".
+  failSteer = false;
+  terminal.type('/steer-queued');
+  terminal.send('\r');
+  await waitForScreen(handle, /steered 2 queued follow-ups into the running turn/u);
+  const steerCalls = calls.filter((c) => c.method === Methods.NATIVE_SESSION_STEER_ALL_QUEUED);
+  assert.equal(steerCalls.length, 2);
+  assert.deepEqual(steerCalls[1]!.params, {
+    sessionId: session.id,
+    executionNodeId: 'local',
+    commandIds: ['q-1', 'q-2'],
+  });
+
+  // The host settles the merged receipts: the tray disappears.
+  delta([
+    { ...queued('q-1', 'Alpha follow-up'), queued: false, state: 'failed' },
+    { ...queued('q-2', 'Bravo follow-up'), queued: false, state: 'failed' },
+  ]);
+  await waitForScreen(handle, /^(?![\s\S]*↳)/u);
+
+  // Empty queue: local notice, no RPC.
+  terminal.type('/steer-queued');
+  terminal.send('\r');
+  await waitForScreen(handle, /no queued follow-ups to steer/u);
+  assert.equal(calls.filter((c) => c.method === Methods.NATIVE_SESSION_STEER_ALL_QUEUED).length, 2);
+
+  handle.detach();
+  await handle.done;
 });

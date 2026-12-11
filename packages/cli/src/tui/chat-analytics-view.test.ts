@@ -12,8 +12,10 @@ import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 import {
   formatTuiActiveSubagentsTray,
   formatTuiAnalyticsHeaderSegments,
+  formatTuiQueuedFollowUpsTray,
   formatTuiStatsReport,
   resolveLocalNoticeAction,
+  resolveTuiComposerPrompt,
 } from './chat-analytics-view.js';
 import { buildChatHeaderViewModel, parseChatComposerInput } from './chat-view-model.js';
 
@@ -255,4 +257,121 @@ test('formatTuiActiveSubagentsTray and header segments show live active subagent
     analytics: injectedAnalytics,
   });
   assert.equal(cleanStats.includes('\x1b'), false);
+});
+
+const queuedSession: NativeSessionInfo = {
+  ...sampleSession,
+  state: 'running',
+  capabilities: { ...sampleSession.capabilities, steer: true, steerAllQueued: true },
+};
+
+function queuedSource(texts: string[], session: NativeSessionInfo = queuedSession) {
+  return {
+    session,
+    events: [],
+    pendingRequests: [],
+    commands: texts.map((text, index) => ({
+      generation: 'gen-1',
+      commandId: `q-${index + 1}`,
+      state: 'pending' as const,
+      submitted: false,
+      accepted: false,
+      queued: true,
+      text,
+    })),
+  };
+}
+
+test('formatTuiQueuedFollowUpsTray renders nothing when empty, one row, and caps many with +N more', () => {
+  const viewport = { rows: 32, columns: 60 };
+  assert.equal(formatTuiQueuedFollowUpsTray(undefined, plainStyle, viewport), '');
+  assert.equal(formatTuiQueuedFollowUpsTray(queuedSource([]), plainStyle, viewport), '');
+
+  // Settled or other-generation receipts are not queued follow-ups.
+  const settled = queuedSource(['Done already']);
+  settled.commands[0] = { ...settled.commands[0]!, submitted: true };
+  assert.equal(formatTuiQueuedFollowUpsTray(settled, plainStyle, viewport), '');
+
+  const one = formatTuiQueuedFollowUpsTray(
+    queuedSource([`Fix the flaky test ${'x'.repeat(80)}\nsecond line`]),
+    plainStyle,
+    viewport,
+  ).split('\n');
+  assert.deepEqual(one[0], '1 queued follow-up · /steer-queued to steer all');
+  assert.equal(one.length, 2);
+  assert.match(one[1]!, /^ {2}↳ Fix the flaky test x+…$/u);
+  assert.ok(one[1]!.length <= viewport.columns - 2);
+  assert.doesNotMatch(one[1]!, /second line/u);
+
+  const many = formatTuiQueuedFollowUpsTray(
+    queuedSource(['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo']),
+    plainStyle,
+    viewport,
+  ).split('\n');
+  assert.deepEqual(many, [
+    '5 queued follow-ups · /steer-queued to steer all',
+    '  ↳ Alpha',
+    '  ↳ Bravo',
+    '  ↳ Charlie',
+    '  +2 more',
+  ]);
+
+  // Short panes keep the header and count; the steer hint drops when steer-all is unavailable.
+  const short = formatTuiQueuedFollowUpsTray(
+    queuedSource(['Alpha', 'Bravo'], { ...queuedSession, workerManaged: true }),
+    plainStyle,
+    { rows: 12, columns: 60 },
+  );
+  assert.equal(short, '2 queued follow-ups');
+});
+
+test('resolveTuiComposerPrompt stacks the subagent tray, the queued tray, then the prompt', () => {
+  const analytics = deriveNativeSessionAnalytics({
+    session: { ...queuedSession, state: 'running' },
+    events: [
+      {
+        sessionId: 'sess-analytics-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: '2026-12-07T00:00:01.000Z',
+        type: 'subagent.started',
+        nativeId: 'sa-queued-1',
+        subagent: {
+          id: 'sa-queued-1',
+          label: 'Audit routes',
+          agentType: 'self',
+          currentActivity: 'Reading file',
+          async: true,
+        },
+      },
+    ],
+  });
+  const style = {
+    ...plainStyle,
+    boldCyan: (s: string) => s,
+    boldYellow: (s: string) => s,
+    boldGreen: (s: string) => s,
+    magenta: (s: string) => s,
+  };
+  const base = {
+    isRunningOrWaiting: true,
+    stoppedCopilot: false,
+    analytics,
+    sessionState: 'running' as const,
+    nowMs: Date.parse('2026-12-07T00:00:10.000Z'),
+    viewport: { rows: 32, columns: 80 },
+    style,
+  };
+  const withQueue = resolveTuiComposerPrompt({ ...base, queued: queuedSource(['Alpha']) });
+  assert.equal(
+    withQueue.promptLabel,
+    '1 queued follow-up · /steer-queued to steer all\n  ↳ Alpha\nsteer/queue>',
+  );
+  const lines = withQueue.text.split('\n');
+  assert.match(lines[0]!, /Audit routes/u);
+  assert.deepEqual(lines.slice(-3), withQueue.promptLabel.split('\n'));
+
+  const empty = resolveTuiComposerPrompt({ ...base, queued: queuedSource([]) });
+  assert.equal(empty.promptLabel, 'steer/queue>');
+  assert.equal(parseChatComposerInput('/steer-queued').kind, 'steer-queued');
 });

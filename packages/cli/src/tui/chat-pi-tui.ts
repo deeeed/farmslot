@@ -72,6 +72,7 @@ import type { GatewayConnection } from '../gateway-client.js';
 import {
   composeTuiComposerPromptWithSubagents,
   formatTuiAnalyticsHeaderSegments,
+  formatTuiModelNotice,
   formatTuiRunningLoaderText,
   resolveLocalNoticeAction,
   resolveTuiComposerPrompt,
@@ -104,6 +105,7 @@ import {
   ChatPickerListComponent,
   createChatSlashAutocompleteProvider,
 } from './chat-pi-tui-components.js';
+import { steerAllTuiQueuedFollowUps } from './chat-queued-followups.js';
 import {
   ChatTelemetryTracker,
   formatElapsedDuration,
@@ -161,7 +163,7 @@ export interface ChatPiTuiHandle {
 }
 
 const HELP_LINE =
-  'Commands: /quiet /standard /verbose · /stats (/cost) · /card [arg] · /open [n] · /diff · /model · /steer <msg> · /interrupt · /start · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /quit';
+  'Commands: /quiet /standard /verbose · /stats (/cost) · /card [arg] · /open [n] · /diff · /model · /steer <msg> · /steer-queued · /interrupt · /start · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /quit';
 
 interface TrackedCardRef {
   cardKey: string;
@@ -1400,7 +1402,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       Boolean((isRunning || (lastAnalytics?.activeSubagentCount ?? 0) > 0) && !stoppedCopilot),
     );
     const {
-      basePrompt,
+      promptLabel,
       text: promptText,
       footer,
     } = resolveTuiComposerPrompt({
@@ -1412,6 +1414,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       hasInteractiveCard: Boolean(activeInteractiveCard),
       hasActiveRequest: Boolean(activeRequest),
       notice,
+      queued: matching,
       isRunningOrWaiting: isRunning || isWaiting,
       stoppedCopilot,
       analytics: lastAnalytics,
@@ -1420,7 +1423,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       viewport: terminal,
       style: ansi,
     });
-    lastComposerPromptLabel = basePrompt;
+    lastComposerPromptLabel = promptLabel;
     composerPromptText.setText(promptText);
     footerText.setText(footer);
 
@@ -2281,18 +2284,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           syncUi();
           return;
         }
-        const effectiveModel = live.observedModel ?? live.model ?? 'default';
-        const requestedNote =
-          live.observedModel && live.model && live.observedModel !== live.model
-            ? ` (requested: ${live.model})`
-            : '';
-        const meta = [
-          `${live.runner}/${effectiveModel}${requestedNote}`,
-          ...(live.effort ? [`effort:${live.effort}`] : []),
-          `mode:${live.mode}`,
-          ...(live.approvalMode ? [`approval:${live.approvalMode}`] : []),
-        ];
-        let availableNote = '';
+        let models: string[] = [];
         try {
           const catalog = await connection.call<NativeSessionCatalogResult>(
             Methods.NATIVE_SESSION_CATALOG,
@@ -2300,17 +2292,19 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           );
           if (stopped) return;
           const runnerOpt = catalog.runners.find((r) => r.runner === live.runner);
-          if (runnerOpt) {
-            const models = nativeRunnerModels(runnerOpt, live.executionNodeId);
-            if (models.length > 0) {
-              const preview = models.slice(0, 6).join(', ');
-              availableNote = ` · available: ${preview}${models.length > 6 ? `, +${models.length - 6} more` : ''}`;
-            }
-          }
+          if (runnerOpt) models = nativeRunnerModels(runnerOpt, live.executionNodeId);
         } catch {
           // Best-effort catalog lookup; current session model info still displays cleanly.
         }
-        notice = `Model: ${meta.join(' · ')}${availableNote} · switch via \`farmslot chat new --runner ${live.runner} --model <id>\``;
+        notice = formatTuiModelNotice(live, models);
+        syncUi();
+        return;
+      }
+      case 'steer-queued': {
+        const reqEpoch = navEpoch;
+        const steerNotice = await steerAllTuiQueuedFollowUps(connection, getMatchingSnapshot());
+        if (live && !isSameSessionTarget(reqEpoch, live.id, live.executionNodeId)) return;
+        notice = steerNotice;
         syncUi();
         return;
       }

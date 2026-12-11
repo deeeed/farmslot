@@ -126,15 +126,17 @@ export function coalesceNativeQueuedTexts(texts: readonly string[]): string {
 
 /**
  * Whether `Steer all (N)` can be invoked right now: standalone session with `steerAllQueued`
- * support, at least 2 active queued follow-ups, none already interrupting, and steer available.
+ * support, at least `minItems` active queued follow-ups (2 where a per-item Steer covers one),
+ * none already interrupting, and steer available.
  */
 export function canSteerAllQueuedFollowUps(
   session: Pick<NativeSessionInfo, 'state' | 'capabilities' | 'workerManaged'> | undefined,
   items: readonly NativeQueuedFollowUp[],
   pendingRequests: readonly unknown[] = [],
+  minItems = 2,
 ): boolean {
   if (!session || session.workerManaged || !session.capabilities.steerAllQueued) return false;
-  if (items.length < 2) return false;
+  if (items.length < minItems) return false;
   if (items.some((item) => item.deliveryLabel === 'Interrupting turn to send next')) return false;
   return nativeSteerAvailable(session, pendingRequests);
 }

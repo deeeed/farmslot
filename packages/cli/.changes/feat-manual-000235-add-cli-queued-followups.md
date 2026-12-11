@@ -1,0 +1,2 @@
+- `farmslot chat` shows a compact tray of queued follow-ups above the composer (one-line previews, `+N more` past three rows) that updates live as messages are queued, steered or consumed.
+- New `/steer-queued` slash command steers every queued follow-up into the running turn through `native.session.steerAllQueued`, like Command Center "Steer all"; failures show as a notice and leave the queue untouched.
