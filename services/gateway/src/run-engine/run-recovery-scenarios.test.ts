@@ -9,6 +9,7 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, test, type TestContext } from 'node:test';
 
@@ -25,6 +26,17 @@ const f = await import('./run-recovery-fixture.js');
 
 after(f.close);
 const budget = { timeout: 5000 };
+
+/** An unused loopback port, so the fixture never collides with a running slot. */
+async function freePort(): Promise<number> {
+  const server = createServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  server.close();
+  await once(server, 'close');
+  return address.port;
+}
 
 async function processFixture(t: TestContext) {
   const child = spawn(process.execPath, ['-e', 'process.send("ready");setInterval(()=>{},20)'], {
@@ -162,9 +174,12 @@ test(
     mkdirSync(runtime);
     writeFileSync(path.join(runtime, 'isolated-home'), path.join(f.root, 'obsolete-home'));
     // Bind choice is explicit; this fixture tests sandbox identity, not activation.
+    const gatewayPort = await freePort();
+    let vitePort = await freePort();
+    while (vitePort === gatewayPort) vitePort = await freePort();
     writeFileSync(
       path.join(checkout, '.env.ports'),
-      'GATEWAY_PORT=0\nVITE_PORT=0\nGATEWAY_HOST=127.0.0.1\n',
+      `GATEWAY_PORT=${gatewayPort}\nVITE_PORT=${vitePort}\nGATEWAY_HOST=127.0.0.1\n`,
     );
     const bin = path.join(checkout, 'bin');
     mkdirSync(bin);
@@ -174,7 +189,12 @@ test(
       `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(capture)},JSON.stringify({node:process.env.FARMSLOT_NODE_TOKEN??null,gateway:process.env.FARMSLOT_GATEWAY_TOKEN??null,password:process.env.FARMSLOT_GATEWAY_PASSWORD??null,home:process.env.FARMSLOT_HOME}));setInterval(()=>{},20);\n`,
       { mode: 0o755 },
     );
-    writeFileSync(path.join(bin, 'lsof'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    // Readiness needs every answering port held by the launched stack.
+    writeFileSync(
+      path.join(bin, 'lsof'),
+      `#!/bin/sh\ncat '${path.join(runtime, 'sandbox-dev.pid')}' 2>/dev/null\nexit 0\n`,
+      { mode: 0o755 },
+    );
     writeFileSync(
       path.join(bin, 'curl'),
       `#!/usr/bin/env node\nif(process.env.RECOVERY_STALE_HEALTH==='1')process.exit(0);const fs=require('node:fs');if(!fs.existsSync(${JSON.stringify(path.join(runtime, 'sandbox-dev.pid'))}))process.exit(1);const end=Date.now()+500;function poll(){if(fs.existsSync(${JSON.stringify(capture)}))process.exit(0);if(Date.now()>=end)process.exit(1);setTimeout(poll,10);}poll();\n`,
@@ -185,12 +205,12 @@ test(
       slot_actions: {
         'sandbox-health': {
           label: 'Sandbox health',
-          command: `${command} RECOVERY_STALE_HEALTH=1 bash '${launcher}' health --gateway-port 0`,
+          command: `${command} RECOVERY_STALE_HEALTH=1 bash '${launcher}' health --gateway-port ${gatewayPort}`,
           refresh: ['none'],
         },
         'sandbox-start': {
           label: 'Sandbox start',
-          command: `${command} bash '${launcher}' start --gateway-port 0`,
+          command: `${command} bash '${launcher}' start --gateway-port ${gatewayPort}`,
           refresh: ['none'],
         },
       },

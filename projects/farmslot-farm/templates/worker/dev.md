@@ -84,6 +84,7 @@ the limitation and replacement validation here, then skip the recipe steps (6, 7
       Run only the files you touched: `node scripts/quality/run-tsx-tests.mjs --cwd <package> --tsconfig tsconfig.json <file>...`; step 12 runs `ci:local`.
       Never run the unsharded `yarn workspace @farmslot/gateway test` locally: it outlives the idle timeout on farm hosts, and PR CI runs it in 9 shards.
       After editing `packages/protocol` or `packages/agent-runtime`, rebuild its `dist/` (`yarn workspace @farmslot/protocol build` or `yarn workspace @farmslot/agent-runtime build`) before testing a package that imports it.
+      A prepared slot sandbox runs without file watchers. Only when preparation provided it and a recipe or visual proof uses it (gateway :{{WATCHER_PORT}} or its UI), reload it after editing gateway, node or UI code: `FARMSLOT_SLOT_REPO={{REPO}} bash {{NODE_SUPPORT_DIR}}/projects/farmslot-farm/setup/sandbox-dev.sh restart --gateway-port {{WATCHER_PORT}}` (it keeps the stack's watch mode). Never start a sandbox preparation did not provide.
 - [ ] **9. Unit tests** [OPTIONAL: the change adds no gateway logic] — add `node:test` coverage for new gateway logic.
 
 ### Phase 4: Self-review (before validation)
