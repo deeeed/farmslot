@@ -624,6 +624,7 @@
     "recipe_runner_resolve_cmd": "{{repo}}/apps/command-center/scripts/agentic/run-recipe.mjs",
     "recipe_manifest_path": "{{farmslot_dir}}/docs/examples/recipes/farmslot-v1.action-manifest.json",
     "recipe_validate_wrapper": "{{repo}}/projects/farmslot-farm/setup/validate-recipe.sh",
+    "sandbox_dev_script": "{{farmslot_dir}}/projects/farmslot-farm/setup/sandbox-dev.sh",
     "recipe_quality_path": "{{runtime_dir}}/recipe-quality.md",
     "review_quality_path": "{{runtime_dir}}/review-quality.md",
     "recipe_example_banner": "{{farmslot_dir}}/docs/examples/recipes/farmslot/demo-red-banner.recipe.json"

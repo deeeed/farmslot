@@ -94,31 +94,142 @@ const sh = (script, ...args) =>
   execFileSync('bash', ['-c', `source "$0"; ${script}`, common, ...args], {
     env: { PATH: process.env.PATH },
     encoding: 'utf8',
+    timeout: 15_000,
   }).trim();
 
-test('a legacy launch is reused for the same launchers and restarted once the checkout updates them', (t) => {
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15_000 });
+
+test('a healthy stack is reused only for the source it launched', (t) => {
   const checkout = mkdtempSync(path.join(os.tmpdir(), 'dev-start-mode-checkout-'));
   t.after(() => rmSync(checkout, { recursive: true, force: true }));
   mkdirSync(path.join(checkout, 'scripts'));
-  mkdirSync(path.join(checkout, 'apps/command-center'), { recursive: true });
-  writeFileSync(path.join(checkout, 'apps/command-center/package.json'), '{}\n');
-  for (const name of ['gateway', 'node', 'ui'])
-    writeFileSync(path.join(checkout, `scripts/dev-${name}.sh`), `exec yarn ${name} dev\n`);
+  writeFileSync(path.join(checkout, 'scripts/dev-ui.sh'), 'exec yarn dev\n');
+  writeFileSync(path.join(checkout, 'app.ts'), 'export const a = 1;\n');
+  git(checkout, 'init', '-q');
+  git(checkout, 'add', '.');
+  git(checkout, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'a');
   const record = path.join(checkout, 'sandbox-dev.mode');
-  const legacy = sh('sandbox_launcher_fingerprint "$1"', checkout);
+  const fingerprint = () => sh('sandbox_source_fingerprint "$1"', checkout);
+  const reusable = (mode, value) =>
+    sh('sandbox_stack_reusable "$1" "$2" "$3" && echo yes || echo no', record, mode, value);
+  const launched = fingerprint();
+  assert.equal(fingerprint(), launched, 'stable for an unchanged checkout');
   // An older checkout ignored the no-watch request and launched watchers.
-  writeFileSync(record, `no-watch watch ${legacy}\n`);
-  const reusable = (mode, fingerprint) =>
-    sh('sandbox_stack_reusable "$1" "$2" "$3" && echo yes || echo no', record, mode, fingerprint);
-  assert.equal(reusable('no-watch', legacy), 'yes', 'same launchers: no restart loop');
-  assert.equal(reusable('watch', legacy), 'no', 'a different request restarts');
+  writeFileSync(record, `no-watch watch ${launched}\n`);
+  assert.equal(reusable('no-watch', launched), 'yes', 'same source: no restart loop');
+  assert.equal(reusable('watch', launched), 'no', 'a different request restarts');
 
-  writeFileSync(path.join(checkout, 'scripts/dev-ui.sh'), 'exec yarn preview\n');
-  const updated = sh('sandbox_launcher_fingerprint "$1"', checkout);
-  assert.notEqual(updated, legacy);
-  assert.equal(reusable('no-watch', updated), 'no', 'updated launchers restart the watched stack');
+  const changes = [
+    [
+      'a new commit with unchanged launchers',
+      () => {
+        writeFileSync(path.join(checkout, 'app.ts'), 'export const a = 2;\n');
+        git(checkout, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'b');
+      },
+    ],
+    [
+      'an uncommitted edit',
+      () => writeFileSync(path.join(checkout, 'app.ts'), 'export const a = 3;\n'),
+    ],
+    [
+      'a second edit to the same dirty file',
+      () => writeFileSync(path.join(checkout, 'app.ts'), 'export const a = 4;\n'),
+    ],
+    ['a new untracked file', () => writeFileSync(path.join(checkout, 'new.ts'), 'export {};\n')],
+    [
+      'an edit to that untracked file',
+      () => writeFileSync(path.join(checkout, 'new.ts'), 'export const b = 1;\n'),
+    ],
+  ];
+  let previous = launched;
+  for (const [label, change] of changes) {
+    change();
+    const current = fingerprint();
+    assert.notEqual(current, previous, label);
+    assert.equal(reusable('no-watch', current), 'no', `${label} restarts the stack`);
+    previous = current;
+  }
   rmSync(record);
-  assert.equal(reusable('no-watch', updated), 'no', 'no record restarts');
+  assert.equal(reusable('no-watch', previous), 'no', 'no record restarts');
+});
+
+/** Spawns a TCP listener from <cwd> and resolves its pid and port. */
+async function listener(t, cwd) {
+  const child = spawn(
+    process.execPath,
+    [
+      '-e',
+      "const s=require('node:net').createServer((c)=>c.destroy()).listen(0,'127.0.0.1',()=>console.log(s.address().port))",
+    ],
+    { cwd, stdio: ['ignore', 'pipe', 'ignore'] },
+  );
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await exited;
+  });
+  const port = await new Promise((resolve) =>
+    child.stdout.once('data', (d) => resolve(String(d).trim())),
+  );
+  return { child, port, exited };
+}
+
+test('sandbox-dev never signals a slot-port listener it does not own', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dev-start-mode-owner-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const checkout = path.join(root, 'slot');
+  const elsewhere = path.join(root, 'elsewhere');
+  mkdirSync(checkout);
+  mkdirSync(elsewhere);
+  const foreign = await listener(t, elsewhere);
+  const owned = await listener(t, checkout);
+  const gatewayPort = (await listener(t, elsewhere)).port;
+  const sandbox = (action, vitePort) => {
+    writeFileSync(path.join(checkout, '.env.ports'), `VITE_PORT=${vitePort}\n`);
+    try {
+      return {
+        status: 0,
+        out: execFileSync(
+          'bash',
+          [
+            path.join(repo, 'projects/farmslot-farm/setup/sandbox-dev.sh'),
+            action,
+            '--gateway-port',
+            gatewayPort,
+          ],
+          {
+            env: {
+              PATH: process.env.PATH,
+              HOME: root,
+              FARMSLOT_SLOT_REPO: checkout,
+              FARMSLOT_RUNTIME_DIR: path.join(root, 'runtime'),
+            },
+            encoding: 'utf8',
+            stdio: 'pipe',
+            timeout: 15_000,
+          },
+        ),
+      };
+    } catch (error) {
+      return { status: error.status, out: `${error.stdout}${error.stderr}` };
+    }
+  };
+
+  // The gateway port belongs to another process too: restart refuses and launches nothing.
+  const refused = sandbox('restart', foreign.port);
+  assert.equal(refused.status, 1, refused.out);
+  assert.match(refused.out, /port conflict/);
+  assert.equal(foreign.child.exitCode, null);
+  assert.equal(foreign.child.signalCode, null);
+
+  // stop signals the listener running from the slot checkout and leaves the foreign one alone.
+  const stopped = sandbox('stop', owned.port);
+  assert.equal(stopped.status, 0, stopped.out);
+  await owned.exited;
+  const stillForeign = sandbox('stop', foreign.port);
+  assert.equal(stillForeign.status, 0, stillForeign.out);
+  assert.equal(foreign.child.exitCode, null);
+  assert.equal(foreign.child.signalCode, null);
 });
 
 test('the observed mode comes from the argv of the launched processes', async (t) => {

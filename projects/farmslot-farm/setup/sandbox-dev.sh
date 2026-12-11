@@ -143,7 +143,11 @@ fi
 ISOLATED_HOME_RECORD="$RUNTIME_DIR/isolated-home"
 MODE_RECORD="$RUNTIME_DIR/sandbox-dev.mode"
 DEV_MODE="$(sandbox_dev_watch_mode)"
-LAUNCHER_FINGERPRINT="$(sandbox_launcher_fingerprint "$REPO_ROOT")"
+# A restart keeps the running stack's mode unless the caller sets FARMSLOT_DEV_WATCH.
+if [[ "$ACTION" == restart && -z "${FARMSLOT_DEV_WATCH+x}" && -f "$MODE_RECORD" ]]; then
+  read -r recorded_mode _ <"$MODE_RECORD" || true
+  if [[ "${recorded_mode:-}" == watch || "${recorded_mode:-}" == no-watch ]]; then DEV_MODE="$recorded_mode"; fi
+fi
 if [[ "$PRIMARY_CHECKOUT" != 1 ]]; then isolate_sandbox_home "$RUNTIME_DIR"; fi
 
 # This records the running stack's private home, not scripts or launch freshness.
@@ -178,15 +182,31 @@ ui_health() {
     || curl -sf -g "http://[::1]:${VITE_PORT}/" >/dev/null 2>&1
 }
 
-kill_port_listeners() {
-  local port="$1"
-  lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | xargs kill 2>/dev/null || true
+recorded_stack_pid() {
+  cat "$PID_FILE" 2>/dev/null || true
 }
 
+slot_port_listeners() {
+  sandbox_port_listeners "$(recorded_stack_pid)" "$REPO_ROOT" "$GATEWAY_PORT" "$VITE_PORT"
+}
+
+# Refuse to start over a slot port another process holds; never signal it.
+refuse_foreign_listeners() {
+  local foreign
+  foreign="$(sed -n 's/^foreign //p' <<<"$1")"
+  [[ -z "$foreign" ]] && return 0
+  echo "[sandbox-dev] port conflict: :${GATEWAY_PORT}/:${VITE_PORT} held by a process this sandbox does not own (pid ${foreign//$'\n'/ }). Stop it or free the port, then retry." >&2
+  exit 1
+}
+
+# stop_sandbox_dev [listeners]: stops the stack and the slot-port listeners it owns.
 stop_sandbox_dev() {
+  # Resolve ownership before the stack pid exits and its children lose their parent.
+  local owned
+  owned="$(sed -n 's/^owned //p' <<<"${1-$(slot_port_listeners)}")"
   if [[ -f "$PID_FILE" ]]; then
     local pid
-    pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+    pid="$(recorded_stack_pid)"
     if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
       kill "$pid" 2>/dev/null || true
       for _ in $(seq 1 10); do
@@ -197,8 +217,10 @@ stop_sandbox_dev() {
     fi
     rm -f "$PID_FILE"
   fi
-  kill_port_listeners "$GATEWAY_PORT"
-  kill_port_listeners "$VITE_PORT"
+  if [[ -n "$owned" ]]; then
+    # shellcheck disable=SC2086
+    kill $owned 2>/dev/null || true
+  fi
   rm -f "$MODE_RECORD"
   clear_shared_runs_marker
 }
@@ -282,11 +304,12 @@ case "$ACTION" in
     fi
 
     resolve_primary_runs_dir
+    SOURCE_FINGERPRINT="$(sandbox_source_fingerprint "$REPO_ROOT")"
 
     if [[ "$ACTION" == restart ]]; then
       echo "[sandbox-dev] restarting gateway :${GATEWAY_PORT} ui :${VITE_PORT} to pick up code changes"
-    elif ! sandbox_stack_reusable "$MODE_RECORD" "$DEV_MODE" "$LAUNCHER_FINGERPRINT" && gateway_health; then
-      echo "[sandbox-dev] restarting gateway on :${GATEWAY_PORT} to apply ${DEV_MODE} mode with the checkout's current launchers"
+    elif ! sandbox_stack_reusable "$MODE_RECORD" "$DEV_MODE" "$SOURCE_FINGERPRINT" && gateway_health; then
+      echo "[sandbox-dev] restarting gateway on :${GATEWAY_PORT} to serve the checkout's current source in ${DEV_MODE} mode"
     elif gateway_health && ui_health && sandbox_home_matches; then
       if [[ -z "${FARMSLOT_RUNS_DIR:-}" ]]; then
         echo "[sandbox-dev] gateway and UI already healthy on :${GATEWAY_PORT}/:${VITE_PORT} — skipping start"
@@ -305,7 +328,9 @@ case "$ACTION" in
       echo "[sandbox-dev] restarting gateway on :${GATEWAY_PORT} to apply shared run history"
     fi
 
-    stop_sandbox_dev
+    listeners="$(slot_port_listeners)"
+    refuse_foreign_listeners "$listeners"
+    stop_sandbox_dev "$listeners"
 
     echo "[sandbox-dev] starting gateway :${GATEWAY_PORT} ui :${VITE_PORT} (${DEV_MODE})"
     : >"$LOG_FILE"
@@ -336,7 +361,7 @@ case "$ACTION" in
     if wait_for_gateway 90 && wait_for_ui 90; then
       (umask 077; printf '%s\n' "$FARMSLOT_HOME" >"$ISOLATED_HOME_RECORD")
       observed_mode="$(sandbox_observed_dev_mode "$(cat "$PID_FILE")")"
-      printf '%s %s %s\n' "$DEV_MODE" "$observed_mode" "$LAUNCHER_FINGERPRINT" >"$MODE_RECORD"
+      printf '%s %s %s\n' "$DEV_MODE" "$observed_mode" "$SOURCE_FINGERPRINT" >"$MODE_RECORD"
       if [[ "$observed_mode" != "$DEV_MODE" ]]; then
         echo "[sandbox-dev] WARN: requested ${DEV_MODE}, but this checkout's launchers run ${observed_mode}"
       fi

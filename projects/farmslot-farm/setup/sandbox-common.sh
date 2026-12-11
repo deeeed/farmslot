@@ -32,13 +32,53 @@ sandbox_dev_watch_mode() {
   if [[ "${FARMSLOT_DEV_WATCH:-0}" == 1 ]]; then echo watch; else echo no-watch; fi
 }
 
-# Identity of the launchers a checkout runs for its stack. A checkout whose
-# launchers predate FARMSLOT_DEV_WATCH ignores it; a changed identity means the
-# running stack may no longer match what this checkout would launch.
-sandbox_launcher_fingerprint() {
-  # Older checkouts lack some launchers; their absence is part of the identity.
-  { cat "$1/apps/command-center/package.json" "$1"/scripts/dev-{gateway,node,ui}.sh 2>/dev/null || true; } |
-    git hash-object --stdin
+# Identity of the source a checkout's stack serves: HEAD plus uncommitted tracked
+# and untracked changes (launchers included). A no-watch stack keeps serving the
+# code it started with, so any change here means the running stack is stale.
+sandbox_source_fingerprint() {
+  {
+    git -C "$1" rev-parse HEAD 2>/dev/null || true
+    git -C "$1" diff HEAD --binary 2>/dev/null || true
+    (cd "$1" && git ls-files --others --exclude-standard -z 2>/dev/null |
+      xargs -0 git hash-object -- 2>/dev/null) || true
+    git -C "$1" ls-files --others --exclude-standard 2>/dev/null || true
+  } | git hash-object --stdin
+}
+
+# Pids in the process tree rooted at <pid> (empty when <pid> is empty).
+sandbox_process_tree() {
+  [[ "$1" =~ ^[0-9]+$ ]] || return 0
+  ps -axo pid=,ppid= | awk -v root="$1" '
+    { pid[NR] = $1; parent[$1] = $2 }
+    END {
+      keep[root] = 1
+      do { grew = 0; for (i in pid) { p = pid[i]; if (!(p in keep) && (parent[p] in keep)) { keep[p] = 1; grew = 1 } } } while (grew)
+      for (p in keep) print p
+    }'
+}
+
+# Classify listeners on <port>... as "owned <pid>" or "foreign <pid>". A listener
+# is owned when it descends from the recorded stack <pid> or runs from inside the
+# slot <repo> (an orphan of an earlier stack); anything else is not ours to stop.
+sandbox_port_listeners() {
+  local stack_pid="$1" repo tree port pid cwd
+  local -a filters=()
+  repo="$(cd "$2" && pwd -P)"
+  shift 2
+  for port in "$@"; do
+    if [[ "$port" =~ ^[1-9][0-9]*$ ]]; then filters+=(-iTCP:"$port"); fi
+  done
+  ((${#filters[@]})) || return 0
+  tree="$(sandbox_process_tree "$stack_pid")"
+  { lsof -nP "${filters[@]}" -sTCP:LISTEN -t 2>/dev/null || true; } | sort -u | while read -r pid; do
+    [[ -n "$pid" ]] || continue
+    cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)"
+    if grep -qx "$pid" <<<"$tree" || [[ "$cwd" == "$repo" || "$cwd" == "$repo"/* ]]; then
+      echo "owned $pid"
+    else
+      echo "foreign $pid"
+    fi
+  done
 }
 
 # Mode the stack under <pid> actually runs, from its processes' argv.
@@ -54,8 +94,8 @@ sandbox_observed_dev_mode() {
     }'
 }
 
-# A healthy stack is reusable when it was launched for the requested mode by the
-# checkout's current launchers. Record: "<requested> <observed> <fingerprint>".
+# A healthy stack is reusable when it was launched for the requested mode from
+# the checkout's current source. Record: "<requested> <observed> <fingerprint>".
 sandbox_stack_reusable() {
   local record="$1" mode="$2" fingerprint="$3" requested observed launched
   [[ -f "$record" ]] || return 1
