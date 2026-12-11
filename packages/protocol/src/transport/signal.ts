@@ -207,6 +207,13 @@ export interface WorkerSignalChecklistEvent {
    * Amendment 5). The original `checkedAt` is retained.
    */
   remarkedAt?: string;
+  /**
+   * A review row's receipt: the pid of the command that ran its `mark` (its shell, or the mark's
+   * own first process when none). A review row from a command that already marked another one
+   * is refused, and review completion rejects such a ledger. Absent on a worker's checklist and
+   * where a sandbox hides process names.
+   */
+  caller?: number;
 }
 
 export interface WorkerSignalChecklistStepDuration {

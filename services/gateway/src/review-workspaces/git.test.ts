@@ -12,6 +12,8 @@ import type { GitDiffParams, Run } from '@farmslot/protocol';
 
 import { makeRun } from '../methods/run/test-fixtures.js';
 
+import { ageReviewReceipts } from './review-receipts.test-support.js';
+
 let run: Run;
 let hostCalls = 0;
 let authorized = true;
@@ -447,6 +449,7 @@ for (const rebased of [true, false]) {
       );
       await writeFile(path.join(f.task, 'artifacts/learnings.md'), '- No reusable learning.\n');
       mark('1');
+      await ageReviewReceipts(f.task);
       mark('complete', '--mark-last');
       const completion = await readReviewWorkspaceCompletion(run.id, f.deps);
       assert.ok(completion?.result);

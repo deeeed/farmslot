@@ -1,0 +1,1 @@
+- `WorkerSignalChecklistEvent` gains optional `caller`: the command that marked a review row.

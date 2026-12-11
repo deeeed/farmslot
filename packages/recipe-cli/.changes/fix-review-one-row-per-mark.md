@@ -1,0 +1,1 @@
+- `checklist mark` passes the command that ran it to the mark engine, so a review loop through a host CLI is refused like one through the task shim.
