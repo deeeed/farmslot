@@ -20,7 +20,10 @@ test('isCommandPaletteShortcutKey matches Cmd/Ctrl+K without extra modifiers', (
 });
 
 test('New Chat Session from an open Chat session starts on the same machine', () => {
-  const newChatHref = (route: 'native' | 'fleet', nativeNodeParam: string) =>
+  const newChatHref = (
+    route: 'native' | 'terminal' | 'copilot' | 'fleet',
+    nativeNodeParam: string,
+  ) =>
     buildCommandPaletteItems({ route, nativeNodeParam, runs: [], slots: [] }).find(
       (item) => item.id === 'action:new-chat-session',
     )?.href;
@@ -29,6 +32,15 @@ test('New Chat Session from an open Chat session starts on the same machine', ()
     '#terminal?view=new&transport=native&executionNodeId=node%20b',
   );
   assert.equal(newChatHref('native', ''), '#terminal?view=new&transport=native');
+  // A Chat opened from Sessions stays on the Sessions route.
+  assert.equal(
+    newChatHref('terminal', 'macb'),
+    '#terminal?view=new&transport=native&executionNodeId=macb',
+  );
+  assert.equal(
+    newChatHref('copilot', 'macb'),
+    '#terminal?view=new&transport=native&executionNodeId=macb',
+  );
   assert.equal(newChatHref('fleet', 'node-b'), '#terminal?view=new&transport=native');
 });
 

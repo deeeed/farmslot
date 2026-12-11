@@ -146,6 +146,11 @@ function buildQuickActionItems(
   input: CommandPaletteBuildInput,
   flags: FeatureFlagsMap,
 ): CommandPaletteItem[] {
+  // Chat, Sessions and Co-Pilot keep the open session's machine in the address.
+  const newChatNode =
+    /^(native|terminal|copilot)$/.test(input.route) && input.nativeNodeParam
+      ? `&executionNodeId=${encodeURIComponent(input.nativeNodeParam)}`
+      : '';
   return [
     ...(flags.copilot
       ? [
@@ -183,7 +188,7 @@ function buildQuickActionItems(
       subtitle: 'Start a new Farmslot Chat session',
       icon: '+',
       keywords: ['new', 'session', 'chat', 'native', 'start', 'launch', 'quick'],
-      href: `#terminal?view=new&transport=native${input.route === 'native' && input.nativeNodeParam ? `&executionNodeId=${encodeURIComponent(input.nativeNodeParam)}` : ''}`,
+      href: `#terminal?view=new&transport=native${newChatNode}`,
       actionId: 'new-chat-session',
     },
     {

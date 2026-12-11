@@ -210,8 +210,18 @@ for (const machine of machines) {
       } else if (frame.params.method === Methods.NATIVE_SESSION_READ) {
         result = {
           session: { ...sessions.get(machine), workerManaged: worker },
-          events: [],
-          cursor: 0,
+          // Runner-reported context occupancy, so the session inspector renders its toggle.
+          events: [
+            {
+              sessionId: `${machine}-session`,
+              sequence: 1,
+              generation: 'generation',
+              at: '2026-01-01T00:00:00.000Z',
+              type: 'turn.usage',
+              usage: { context: { used: 20_000, size: 200_000 } },
+            },
+          ],
+          cursor: 1,
           hasMore: false,
           commands: [],
           pendingRequests: [],
