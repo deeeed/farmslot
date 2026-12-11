@@ -47,7 +47,8 @@ test('a refused repeat claim drops only its own ownership and keeps recovery hel
     }),
     {
       message:
-        'Slot example-slot cannot be claimed: slot remains occupied: Recovery interrupted; release it with `farmslot slot release example-slot` — pick a slot again',
+        // `slot release` refuses a slot holding a recovery; name the command that resumes it.
+        'Slot example-slot cannot be claimed: slot remains occupied: Recovery interrupted; resume its recovery with `farmslot slot refresh example-slot --recover` — pick a slot again',
     },
   );
   const row = await core.readSlotRow('example-slot');

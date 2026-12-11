@@ -256,7 +256,12 @@ export function slotClaimBlocker(
   slot: Readonly<Record<string, unknown>>,
   runId: string,
   ownerRunLookup: (id: string) => { status: string } | undefined,
-): { kind: 'releasing' | 'occupied' | 'handoff' | 'live-owner'; detail: string } | null {
+): {
+  kind: 'releasing' | 'occupied' | 'handoff' | 'live-owner';
+  detail: string;
+  /** A failed workspace recovery holds the slot: only `slot refresh --recover` resumes it. */
+  pendingRecovery?: true;
+} | null {
   const manual = manualReservationFromRow(slot);
   if (manual) {
     return {
@@ -274,7 +279,11 @@ export function slotClaimBlocker(
   }
   if (release === 'occupied') {
     const reason = slot.held_reason;
-    return { kind: 'occupied', detail: typeof reason === 'string' ? reason : 'no reason recorded' };
+    return {
+      kind: 'occupied',
+      detail: typeof reason === 'string' ? reason : 'no reason recorded',
+      ...(slot.workspace_recovery ? { pendingRecovery: true as const } : {}),
+    };
   }
   const handoff = slotClaimBlockedByHandoff(slot, runId);
   if (handoff) return { kind: 'handoff', detail: handoff };

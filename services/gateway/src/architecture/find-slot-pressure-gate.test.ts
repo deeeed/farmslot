@@ -33,6 +33,8 @@ test('every slot binding in FIND_SLOT is pressure-gated before its claim', () =>
 
   const gates = callLines('await assertEngineBoundSlotPressureAdmitted(');
   const claims = callLines('await claimSelectedSlot(');
+  // Affinity claims through a wrapper that falls back to selection on a refusal.
+  const claimSites = [...claims, ...callLines('await claimAffinitySlot(')];
 
   // Exactly eight gated binding families: warm-session reuse, wizard nudge,
   // freshReuse wizard-shortcut, held-slot affinity reuse, decision-card
@@ -53,7 +55,7 @@ test('every slot binding in FIND_SLOT is pressure-gated before its claim', () =>
 
   // Every gate precedes its claim in source order within the same branch.
   for (const gateLine of gates) {
-    const followingClaim = claims.find((line) => line > gateLine && line - gateLine <= 40);
+    const followingClaim = claimSites.find((line) => line > gateLine && line - gateLine <= 40);
     assert.ok(
       followingClaim,
       `gate at line ${gateLine} has no claim within its branch — dead gate or reordered flow`,

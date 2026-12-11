@@ -41,6 +41,7 @@ import { activePrepareSlots } from '../core/native-worker-exclusion.js';
 import {
   activeRunIds,
   activeRunSlotIds,
+  affinitySlotReusable,
   assertAllowedSlotSelection,
   automaticSlotLoadBlocker,
   automaticSlotLoads,
@@ -48,9 +49,6 @@ import {
   AutomaticSlotLoadWaitError,
   capturePressureAdmissionDecisionsLightweight,
   companionResourceBlocker,
-  compareDispatchPriority,
-  compareSlotLoads,
-  compareSlotModelAvailability,
   consumedPressureAdmissionRef,
   findAffinitySlot,
   findBestSlot,
@@ -164,6 +162,7 @@ import {
 import { canReconcileReviewQaRun, reviewQaMigrationPatch } from './review-qa-migration.js';
 import { runSupersededSince } from './run-generation.js';
 import { slotCapabilityBlocker, slotCapabilityCatalogs } from './slot-capability-requirements.js';
+import { describeSlotClaimBlocker, type SlotHistoryRun } from './slot-claim-blocker.js';
 
 interface StepIO {
   inputs?: Record<string, unknown>;
@@ -596,23 +595,30 @@ async function claimAdmittedSlot(
   }
 
   if (!run.engineState?.flags?.skipPrepare) {
-    if (!run.engineState?.flags?.freshReuse && !opts?.takeoverLiveOwner && !opts?.reserveOnly) {
-      const before = await readSlotRow(slotId);
-      try {
-        await reclaimFinishedSlot(slotId, run, emit);
-      } catch (error) {
-        // Someone else acting on the slot (a recovery, a rival claim) ends by itself, whatever
-        // refusal it caused here: select again or wait rather than fail the run.
-        if (slotChangedUnderAttempt(slotId, before, await readSlotRow(slotId)))
-          throw slotClaimRefusedError(slotId, 'the slot changed during reclaim', true);
-        throw error;
-      }
-    }
+    if (!run.engineState?.flags?.freshReuse && !opts?.takeoverLiveOwner && !opts?.reserveOnly)
+      await reclaimFinishedSlotForClaim(slotId, run, emit);
     await releaseBranchHolderForSelection(slotId, run.branch);
   }
   await commitSlotClaim(slotId, runId, generation, phase, agent, opts);
   if (selectedExecutionTemplate && !run.executionTemplate) {
     updateRun(runId, { executionTemplate: selectedExecutionTemplate });
+  }
+}
+
+/** Someone else acting on the slot (a recovery, a rival claim) ends by itself, whatever refusal it
+ * caused: select again or wait. A held recovery journal refuses the slot, not the run, so a caller
+ * with other slots (affinity) selects again. */
+async function reclaimFinishedSlotForClaim(slotId: string, run: Run, emit: BroadcastFn) {
+  const before = await readSlotRow(slotId);
+  try {
+    await reclaimFinishedSlot(slotId, run, emit);
+  } catch (error) {
+    const after = await readSlotRow(slotId);
+    if (slotChangedUnderAttempt(slotId, before, after))
+      throw slotClaimRefusedError(slotId, 'the slot changed during reclaim', true);
+    if (after && recoveryFromRow(after))
+      throw slotClaimRefusedError(slotId, error instanceof Error ? error.message : String(error));
+    throw error;
   }
 }
 
@@ -985,42 +991,38 @@ export function slotClaimAllowed(
   return blocker === null || (takeoverLiveOwner && blocker.kind === 'live-owner');
 }
 
+/**
+ * Affinity only prefers a held slot already on the PR's branch. When that slot refuses its claim
+ * (an occupancy hold, a recovery in flight), the run selects among the other slots instead of
+ * failing; the refusal is returned for the step inputs.
+ */
+async function claimAffinitySlot(
+  slotId: string,
+  runId: string,
+  generation: number,
+  context: Pick<FindSlotStepContext, 'broadcastFn' | 'createEngineDecision'>,
+): Promise<string | null> {
+  try {
+    await claimSelectedSlot(slotId, runId, generation, context, 'preparing');
+    return null;
+  } catch (error) {
+    // Only a refused claim falls back; an operator's abort or a run that changed still stops.
+    if (!isSlotClaimRefusedError(error) || slotClaimAttemptEnded(getRun(runId), generation))
+      throw error;
+    // As after a lost claim: the attempt bound the slot and spent the preview's pressure
+    // admission first, so the fallback pick starts unbound and is admitted afresh.
+    updateRun(runId, { slotId: null, pressureAdmissionRef: undefined });
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`[run-engine] affinity slot ${slotId} refused, selecting another: ${reason}`);
+    return reason;
+  }
+}
+
 function slotClaimAttemptEnded(
   run: Pick<Run, 'status' | 'engineState'> | undefined,
   generation: number,
 ): boolean {
   return runSupersededSince(run, generation) || Boolean(run && isTerminalRunStatus(run.status));
-}
-
-type SlotHistoryRun = Pick<
-  Run,
-  'id' | 'status' | 'slotId' | 'slotTeardownSkipped' | 'statusChangedAt' | 'steps'
->;
-
-/**
- * The blocker as the operator needs it. An occupancy hold row keeps only its
- * reason; the run that left it recorded the same reason as
- * `slotTeardownSkipped`, so name that run (one that actually bound the slot,
- * not a run refused before claiming whose census saw the same occupant).
- */
-async function describeSlotClaimBlocker(
-  slotId: string,
-  blocker: NonNullable<ReturnType<typeof slotClaimBlocker>>,
-  listSlotRuns: () => Promise<SlotHistoryRun[]>,
-): Promise<string> {
-  if (blocker.kind !== 'occupied') return blocker.detail;
-  const leftBy = (await listSlotRuns())
-    .filter(
-      (run) =>
-        run.slotId === slotId &&
-        run.slotTeardownSkipped === blocker.detail &&
-        run.steps.some((step) => step.name === 'find-slot' && step.status === 'done'),
-    )
-    .sort((a, b) => (b.statusChangedAt ?? '').localeCompare(a.statusChangedAt ?? ''))[0];
-  const since = leftBy
-    ? ` since ${leftBy.statusChangedAt ?? 'an unknown time'}, left by run ${leftBy.id} (${leftBy.status})`
-    : '';
-  return `slot remains occupied${since}: ${blocker.detail}; release it with \`farmslot slot release ${slotId}\``;
 }
 
 /** Reclaim can restore a blind trial's Git; the saved repo verdict predates that restore. */
@@ -2005,32 +2007,29 @@ async function findSlotAttempt(
     if (
       affinitySlot &&
       !activePrepareSlots.has(affinitySlot.slot) &&
-      !eligibleFreeSlots.some(
-        (slot) =>
-          (compareSlotModelAvailability(slot, affinitySlot, selectionOptions) ||
-            compareDispatchPriority(slot, affinitySlot) ||
-            compareSlotLoads(slot, affinitySlot, selectionOptions)) < 0,
-      ) &&
-      !validateSlotForDispatch(affinitySlot, fleet.slots, optionsFor(affinitySlot))
+      affinitySlotReusable(affinitySlot, eligibleFreeSlots, fleet.slots, selectionOptions)
     ) {
       console.log(
         `[run-engine] ${run.flowType} affinity: reusing slot ${affinitySlot.slot} (branch=${affinitySlot.branch})`,
       );
       // Held-slot affinity reuse still launches a fresh worker on the machine.
       await assertEngineBoundSlotPressureAdmitted(runId, run, affinitySlot.machine);
-      await claimSelectedSlot(affinitySlot.slot, runId, generation, context, 'preparing');
-      broadcastFn(Events.FLEET_UPDATED, { fleet: await loadFleetStatus() });
-      return {
-        inputs,
-        outputs: {
-          selectedSlot: affinitySlot.slot,
-          selectionMethod: 'affinity',
-          selectionReason: selectionReason(affinitySlot.machine),
-          branch: affinitySlot.branch,
-          candidateCount: freeSlots.length,
-          candidates,
-        },
-      };
+      const refused = await claimAffinitySlot(affinitySlot.slot, runId, generation, context);
+      if (refused) inputs.affinityRefusal = { slotId: affinitySlot.slot, reason: refused };
+      else {
+        broadcastFn(Events.FLEET_UPDATED, { fleet: await loadFleetStatus() });
+        return {
+          inputs,
+          outputs: {
+            selectedSlot: affinitySlot.slot,
+            selectionMethod: 'affinity',
+            selectionReason: selectionReason(affinitySlot.machine),
+            branch: affinitySlot.branch,
+            candidateCount: freeSlots.length,
+            candidates,
+          },
+        };
+      }
     }
 
     // Headless branch-affinity nudge — entry points without a wizard (CI-watch chained

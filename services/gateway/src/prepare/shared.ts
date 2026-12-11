@@ -16,8 +16,14 @@ import type { PinnedPrepareArtifact } from './pinned-prepare.js';
 import type { PrepareProfileFallback } from './prepare-profile-config.js';
 
 /** Names the supported exit from a held slot whose workspace recovery failed. */
-export const RECOVER_HINT =
-  "Resume this slot's recovery with `farmslot slot refresh <slot> --recover`.";
+export function recoverHint(slotId: string): string {
+  return `Resume this slot's recovery with \`farmslot slot refresh ${slotId} --recover\`.`;
+}
+
+/** Release and prepare refuse a slot whose workspace recovery is pending. */
+export function recoveryPendingRefusal(slotId: string): string {
+  return `Slot recovery must be retried through slot.refresh. ${recoverHint(slotId)}`;
+}
 
 export type EventEmitter = (event: string, payload: unknown) => void;
 export type SlotPrepareResult = {

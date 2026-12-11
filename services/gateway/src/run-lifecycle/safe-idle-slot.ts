@@ -149,13 +149,9 @@ export async function reuseSafeIdleSlot(
         workspace.handoffRunId)
     )
       return { kind: 'unavailable', reason: 'Slot ownership changed before idle return' };
-    const fleet = await loadFleetStatus(true);
-    const slot = fleet.slots.find((candidate) => candidate.slot === slotId);
-    const eligibility = slotRecoveryEligibility(
-      slot ? { ...slot, workspace, workspaceError: undefined } : undefined,
-    );
-    if (!eligibility.allowed)
-      return { kind: 'unavailable', reason: eligibility.detail ?? 'Slot is protected' };
+    const { slotRecoveryAdmission } = await import('../methods/slot/recovery-admission.js');
+    const { refusal } = await slotRecoveryAdmission(slotId, workspace);
+    if (refusal) return { kind: 'unavailable', reason: refusal.detail };
     // Publication and dirt never grant ownership; the fenced recovery saves them first.
     let parkRunId: string | undefined;
     let parkHeadSha: string | undefined;

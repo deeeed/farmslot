@@ -27,7 +27,6 @@ import {
   getProjectField,
   loadProjectVars,
   loadSlotVars,
-  markSlotBusy,
   markSlotStatusIf,
   ownsRunSlotCleanup,
   type ProjectVars,
@@ -132,7 +131,7 @@ import {
   activePrepareAborts,
   applySelectedApp,
   type EventEmitter,
-  RECOVER_HINT,
+  recoveryPendingRefusal,
 } from './shared.js';
 import {
   assertSlotNotOperatorRoot,
@@ -335,8 +334,7 @@ async function releasePreflight(
   // the same epoch would run a second destructive pass.
   const row = await readSlotRow(params.slotId);
   const recovery = options?.workspaceRecovery;
-  if (row?.workspace_recovery && !recovery)
-    throw new Error(`Slot recovery must be retried through slot.refresh. ${RECOVER_HINT}`);
+  if (row?.workspace_recovery && !recovery) throw new Error(recoveryPendingRefusal(params.slotId));
   if (
     recovery &&
     ((Number(row?.slot_epoch) || 0) !== recovery.epoch ||
@@ -1056,13 +1054,14 @@ async function slotReleaseImpl(
     : null;
   // ADR-039 Amendment 10: a graded working tree names the ref its commits were parked under.
   if (parked && parkOwner) recordParkedRef(parkOwner.id, parked.ref);
-  // A recovery started to park a run's commits never resets a checkout that turned out not to be them.
-  if (options?.workspaceRecovery?.parkRunId && !parked) {
-    await markSlotBusy(params.slotId, 'working');
-    throw new Error(
-      `Slot ${params.slotId} holds work that is not run ${options.workspaceRecovery.parkRunId}'s own branch commits; nothing was parked or reset.`,
+  // A PR branch rebased past the run's dispatch baseline, or carrying other authors' commits, is
+  // not attributable to the run. The recovery already parked every commit missing from the
+  // default branch, and verifyWork above proved the checkout unchanged since, so it still resets.
+  if (options?.workspaceRecovery?.parkRunId && !parked)
+    step(
+      'park',
+      `Run ${options.workspaceRecovery.parkRunId.slice(0, 8)}'s own commits are not attributable here; the recovery's capture keeps the checkout`,
     );
-  }
 
   // A named discard performs Close after release. Retain its final result before that source
   // disappears, just as the result-decision action does before settling the run.
