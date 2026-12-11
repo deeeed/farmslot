@@ -8,7 +8,8 @@ import { mountHook } from '../../hooks/hook-harness.fixtures';
 import * as nativeConversation from '../../lib/native-conversation';
 
 import {
-  NATIVE_SCROLL_HOLD_MS,
+  NATIVE_DRAG_HOLD_MS,
+  NATIVE_FLING_HOLD_MS,
   type TranscriptScrollGestures,
 } from './use-transcript-follow-scroll';
 
@@ -75,12 +76,32 @@ test('a reader who starts scrolling up mid-stream is not pulled back to the end'
   assert.equal(list.pins, 0);
 });
 
-test('a gesture cancelled with no end event stops holding once it goes quiet', () => {
+test('a finger resting on the list mid-drag keeps holding its place', () => {
   const list = mountAtEnd();
   list.scroll.scrollGestures.onScrollBeginDrag();
+  list.scroll.onScroll(scrollAt(470));
+  list.advance(NATIVE_FLING_HOLD_MS * 2);
   list.scroll.onContentSizeChange(0, 1050);
   assert.equal(list.pins, 0);
-  list.advance(NATIVE_SCROLL_HOLD_MS);
+});
+
+test('a drag the system cancels with no end event stops holding once it stays still', () => {
+  const list = mountAtEnd();
+  list.scroll.scrollGestures.onScrollBeginDrag();
+  list.advance(NATIVE_DRAG_HOLD_MS);
+  list.scroll.onContentSizeChange(0, 1050);
+  assert.equal(list.pins, 1);
+});
+
+test('a fling whose end is dropped stops holding once its scroll events stop', () => {
+  const list = mountAtEnd();
+  list.scroll.scrollGestures.onScrollBeginDrag();
+  list.scroll.scrollGestures.onScrollEndDrag(scrollAt(490));
+  list.scroll.scrollGestures.onMomentumScrollBegin();
+  list.scroll.onScroll(scrollAt(495));
+  list.scroll.onContentSizeChange(0, 1050);
+  assert.equal(list.pins, 0);
+  list.advance(NATIVE_FLING_HOLD_MS);
   list.scroll.onContentSizeChange(0, 1100);
   assert.equal(list.pins, 1);
 });

@@ -1,1 +1,1 @@
-- A reconnect's conversation reset keeps each event the reader already has as the same object, so chat timelines that reuse rows by event identity no longer re-render every message after a reconnect.
+- A reconnect's conversation reset keeps each unchanged event the reader already has as the same object, so chat timelines that reuse rows by event identity can keep those rows.

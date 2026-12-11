@@ -33,9 +33,9 @@ import {
   applyLegacyConversationDelta,
   carryInlineHistoryState,
   computeEarliestLoadedSequence,
-  keepShownEvents,
   runEarlierHistoryLoad,
 } from './native-conversation-history.js';
+import { keepShownEvents } from './native-conversation-reset.js';
 import {
   buildResetCoalescedThrough,
   MAX_TOOL_OUTPUT_DELTA_BYTES,

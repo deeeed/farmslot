@@ -21,10 +21,15 @@ interface ScrollEvent {
 }
 
 /**
- * How long a drag or fling holds the reader's place after its last sign of motion. A gesture the
- * system cancels (a pulled-down notification shade) ends with no event, so the hold runs out.
+ * How long a fling holds the reader's place after its last scroll event: Android can drop its end.
  */
-export const NATIVE_SCROLL_HOLD_MS = 400;
+export const NATIVE_FLING_HOLD_MS = 400;
+/**
+ * A drag holds until the finger lifts. Android sends no end for a drag the system cancels (a
+ * pulled-down notification shade), and nothing tells it from a finger resting on the list, so a
+ * drag still after this long stops holding.
+ */
+export const NATIVE_DRAG_HOLD_MS = 5_000;
 
 export interface TranscriptScrollGestures {
   onScrollBeginDrag: () => void;
@@ -39,8 +44,10 @@ export interface TranscriptScrollGestures {
  */
 function useReaderScrollHold(onScroll: (event: ScrollEvent) => void, onDragStart: () => void) {
   const heldUntil = useRef(0);
-  const hold = useCallback(() => {
-    heldUntil.current = Date.now() + NATIVE_SCROLL_HOLD_MS;
+  const holdMs = useRef(NATIVE_FLING_HOLD_MS);
+  const hold = useCallback((ms = holdMs.current) => {
+    holdMs.current = ms;
+    heldUntil.current = Date.now() + ms;
   }, []);
   const holding = useCallback(() => Date.now() < heldUntil.current, []);
   const release = useCallback(() => {
@@ -50,13 +57,13 @@ function useReaderScrollHold(onScroll: (event: ScrollEvent) => void, onDragStart
     () => ({
       onScrollBeginDrag: () => {
         onDragStart();
-        hold();
+        hold(NATIVE_DRAG_HOLD_MS);
       },
       onScrollEndDrag: (event) => {
         release();
         onScroll(event);
       },
-      onMomentumScrollBegin: hold,
+      onMomentumScrollBegin: () => hold(NATIVE_FLING_HOLD_MS),
       // Android can drop the last scroll event of a fling (scrollEventThrottle).
       onMomentumScrollEnd: (event) => {
         release();
