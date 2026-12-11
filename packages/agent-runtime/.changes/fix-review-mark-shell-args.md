@@ -1,1 +1,1 @@
-- On macOS, a persistent shell started with `--init-file` or `--rcfile` under a path with a space no longer reads as a script shell, so its separate review marks are no longer refused as one command.
+- On macOS, a persistent shell started with `--init-file` or `--rcfile` under a path with a space, or with `-` in it, no longer reads as a script shell, so its separate review marks are no longer refused as one command. A script named after such a path still counts as one command when the path names a file.

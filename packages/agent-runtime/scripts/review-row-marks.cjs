@@ -64,15 +64,32 @@ function processArgs(pid) {
   }
 }
 
-// Shell options that take the next argument as their value.
+// Shell options that take a file path as their value.
 const SHELL_OPTION_VALUES = new Set(['--rcfile', '--init-file']);
+// A word that is a shell option: `-ic`, `--login`, `+O`. A lone `-` is not one: in joined
+// arguments it can be a word inside a path (`/Volumes/Work - Backup/rc`).
+const SHELL_OPTION = /^(?:[-+][A-Za-z]+|--(?:[a-z][a-z-]*)?)$/;
+
+/**
+ * How many words the path a value option takes spans. Exact arguments keep it in one word. Joined
+ * ones (see processArgs) split it at its spaces: the path is the shortest run of words naming a
+ * file, or else every word up to the next shell option, which errs toward many commands, where
+ * only the pace rule applies.
+ */
+function pathWords(words, start, joined) {
+  if (!joined) return 1;
+  for (let end = start + 1; end <= words.length; end += 1) {
+    const candidate = words.slice(start, end).join(' ');
+    if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) return end - start;
+  }
+  let end = start + 1;
+  while (end < words.length && !SHELL_OPTION.test(words[end])) end += 1;
+  return end - start;
+}
 
 /**
  * Whether these process arguments are a shell running one command (`-c`, or a script). An
- * interactive (`-i`) or stdin-fed (`-s`, or no script) shell runs many commands. With `joined`
- * arguments (see processArgs), the path an option takes runs up to the next option: a script name
- * right after it reads as part of that path, which errs toward many commands, where only the pace
- * rule applies.
+ * interactive (`-i`) or stdin-fed (`-s`, or no script) shell runs many commands.
  */
 function shellRunsOneCommand(args, { joined = false } = {}) {
   const [name = '', ...rest] = args;
@@ -81,10 +98,8 @@ function shellRunsOneCommand(args, { joined = false } = {}) {
   while (i < rest.length) {
     const arg = rest[i];
     if (arg === '--' || arg === '-') return i + 1 < rest.length;
-    if (SHELL_OPTION_VALUES.has(arg)) {
-      i += 2;
-      if (joined) while (i < rest.length && !/^[-+]/.test(rest[i])) i += 1;
-    } else if (arg.startsWith('--')) i += 1;
+    if (SHELL_OPTION_VALUES.has(arg)) i += 1 + pathWords(rest, i + 1, joined);
+    else if (arg.startsWith('--')) i += 1;
     else if (/^[-+]/.test(arg)) {
       const letters = arg.slice(1);
       if (arg[0] === '-' && letters.includes('c')) return true;

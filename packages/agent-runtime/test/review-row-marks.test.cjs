@@ -278,12 +278,13 @@ test('marks typed into one persistent shell are separate commands', (t) => {
 // On macOS the shell's arguments come from ps, joined by spaces, so an init file under a path
 // with a space must not read as a script the shell runs.
 test('a persistent shell with an init file under a path with a space is many commands', (t) => {
-  const rcDir = mkdtempSync(path.join(tmpdir(), 'farmslot shell rc '));
+  const rcDir = mkdtempSync(path.join(tmpdir(), 'farmslot shell rc - backup '));
   t.after(() => rmSync(rcDir, { recursive: true, force: true }));
   const rc = path.join(rcDir, 'rc');
   writeFileSync(rc, '');
   typedMarks(t, ['--init-file', rc]);
   typedMarks(t, ['--init-file', rc, '-i']);
+  typedMarks(t, ['--rcfile', rc, '-i']);
 });
 
 // The shell classification itself, for both argument sources: exact (procfs) and joined (ps).
@@ -297,6 +298,24 @@ test('shell arguments: a path option value with spaces is never a script name', 
   assert.equal(joined('bash /tmp/my review.sh'), true);
   assert.equal(shellRunsOneCommand(['bash', '--init-file', '/tmp/a b/rc', 'review.sh']), true);
   assert.equal(shellRunsOneCommand(['bash', '--init-file', '/tmp/a b/rc']), false);
+  // A lone `-` inside a joined path is a word of that path, not the end of the options.
+  assert.equal(joined('bash --rcfile /Volumes/Work - Backup/review.rc -i'), false);
+  assert.equal(joined('bash --rcfile /Volumes/Work - Backup/review.rc -c ./mark 1'), true);
+  assert.equal(
+    shellRunsOneCommand(['bash', '--rcfile', '/Volumes/Work - Backup/review.rc', '-i']),
+    false,
+  );
+});
+
+test('shell arguments: a joined path that names a file ends there, so a script after it counts', (t) => {
+  const rcDir = mkdtempSync(path.join(tmpdir(), 'Work - Backup '));
+  t.after(() => rmSync(rcDir, { recursive: true, force: true }));
+  const rc = path.join(rcDir, 'review.rc');
+  writeFileSync(rc, '');
+  const joined = (...words) => shellRunsOneCommand(words.join(' ').split(' '), { joined: true });
+  assert.equal(joined('bash', '--rcfile', rc, 'review.sh'), true);
+  assert.equal(joined('bash', '--rcfile', rc, '-i'), false);
+  assert.equal(joined('bash', '--rcfile', rc), false);
 });
 
 test('review rows marked one at a time complete, and --mark-last after the last row is fine', (t) => {
