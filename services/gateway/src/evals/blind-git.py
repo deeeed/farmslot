@@ -1459,6 +1459,23 @@ def preserve_parked_work(repo, capsule, source, destination):
     objects.unlink()
 
 
+def preserve_staged_blobs(repo, capsule, destination):
+    # The candidate index moves back with the original Git, but a blob staged and
+    # then edited again lives only in the isolated store that restore deletes.
+    listed = git(repo, 'ls-files', '--stage', '-z').stdout.decode(errors='surrogateescape')
+    blobs = {entry.split(' ')[1] for entry in listed.split('\0')
+             if entry and not entry.startswith('160000 ')}
+    # Intent-to-add entries name the empty blob without storing it.
+    checked = git(repo, 'cat-file', '--batch-check=%(objectname) %(objecttype)',
+                  input=''.join(sha + '\n' for sha in sorted(blobs)).encode()).stdout.decode()
+    present = [line.split(' ')[0] for line in checked.splitlines() if line.endswith(' blob')]
+    if not present:
+        return
+    objects = capsule / 'staged.objects'
+    objects.write_text('\n'.join(present) + '\n')
+    pack_into(repo, destination, [], objects)
+
+
 def restore(spec):
     # Terminal cleanup and an operator release may restore the same capsule.
     # Share isolation's lock before reading the journal or moving Git metadata.
@@ -1511,6 +1528,7 @@ def restore_locked(spec):
             commits = capsule / 'candidate.objects'
             commits.write_text(head + '\n^' + spec['baseSha'] + '\n')
             pack_into(repo, source, ['--revs'], commits)
+        preserve_staged_blobs(repo, capsule, source)
         branch = 'refs/heads/' + spec['branch']
         current = git(repo, 'rev-parse', '--verify', branch, git_dir=source, check=False)
         if current.returncode == 0:
@@ -1534,6 +1552,9 @@ def restore_locked(spec):
                                       retained if retained.exists() else repo / '.git')
         state['submodulesExported'] = True
         save(journal, state)
+    # Ignored files return while the marker still names this trial: once the
+    # original Git is back, nothing on the slot says a retry is owed.
+    restore_ignored(repo, capsule, state)
     if original.exists():
         if (repo / '.git').exists():
             if git(repo, 'config', '--get', 'farmslot.blindRun').stdout.decode().strip() != spec['runId']:
@@ -1548,10 +1569,9 @@ def restore_locked(spec):
     if retained.exists():
         shutil.copyfile(retained / 'index', directory / 'index')
         shutil.rmtree(retained)
-    restore_ignored(repo, capsule, state)
     state['phase'] = 'restored'
     save(journal, state)
-    for name in ['base.objects', 'candidate.objects']:
+    for name in ['base.objects', 'candidate.objects', 'staged.objects']:
         (capsule / name).unlink(missing_ok=True)
     remove_worker_temp(capsule)
     return {'status': 'restored', 'runId': spec['runId'], 'headSha': head}

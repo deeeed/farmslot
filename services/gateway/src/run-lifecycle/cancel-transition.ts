@@ -20,7 +20,7 @@ import {
   SLOT_RELEASING_SINCE,
   updateSlotStatusIf,
 } from '../core/index.js';
-import { runUsesEvalTrialCapsule, usesEvalTrialCapsule } from '../evals/trial-policy.js';
+import { runUsesEvalTrialCapsule } from '../evals/trial-policy.js';
 import { invalidateWarmReviewerSessions } from '../review/session-mode.js';
 import { cancelRunEngine } from '../run-engine/orchestrator.js';
 import type { InterruptedCancelFence, InterruptedCancelResult } from '../run-engine/recovery.js';
@@ -407,11 +407,7 @@ export async function finishCancelledSlot(
   // Keep replay by default; on-demand selection releases the confirmed owned cleanup.
   // A reclaimed blind trial gets its original Git back while it still owns the slot.
   let releaseBlocker = blocker;
-  if (
-    !releaseBlocker &&
-    !keepSlot &&
-    usesEvalTrialCapsule(run.engineState?.evalExperiment?.blind)
-  ) {
+  if (!releaseBlocker && !keepSlot && runUsesEvalTrialCapsule(run)) {
     const { restoreFinishedBlindTrialGit } = await import('../evals/blind-trial.js');
     releaseBlocker = await restoreFinishedBlindTrialGit(run);
     if (releaseBlocker) await recordSlotTeardownSkipped(run, releaseBlocker);

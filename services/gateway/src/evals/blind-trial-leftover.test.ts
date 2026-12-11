@@ -67,6 +67,10 @@ mock.module('../runs/store.js', {
     persistRunNow: async () => {},
   },
 });
+let liveAgent: 'present' | 'absent' | 'unknown' = 'absent';
+mock.module('../methods/slot/recovery-admission.js', {
+  namedExports: { probeSlotLiveAgent: async () => ({ live: liveAgent }) },
+});
 mock.module('../methods/slot/slot-tracking.js', {
   namedExports: { reprobeSlotRepoBlocker: async () => ({ readable: true, blocker: null }) },
 });
@@ -190,18 +194,38 @@ function assertRestored(upstream: string, candidate: string): void {
 }
 
 beforeEach(() => {
+  liveAgent = 'absent';
   runs = new Map();
   slotRow = { slot_epoch: 5, lifecycle: 'ready', phase: null, current_run_id: null };
 });
 
-test('a cancelled trial restores origin, protocol.allow and clears its marker', async () => {
+test('a cancelled trial restores origin, protocol.allow and staged work, and clears its marker', async () => {
   const { upstream, candidate } = isolatedTrial('cancel', 'trial-cancel', 'cancelled');
+  // A blob staged and then edited again lives only in the store the restore deletes.
+  writeFileSync(path.join(repo, 'value.txt'), 'staged\n');
+  git('add', 'value.txt');
+  const staged = git('rev-parse', ':value.txt');
+  writeFileSync(path.join(repo, 'value.txt'), 'edited after staging\n');
   slotRow = { ...slotRow, lifecycle: 'busy', phase: 'releasing', current_run_id: 'trial-cancel' };
   assert.equal(await restoreFinishedBlindTrialGit(runs.get('trial-cancel')!), null);
   assertRestored(upstream, candidate);
+  assert.equal(git('rev-parse', ':value.txt'), staged, 'the index still stages it');
+  assert.equal(git('cat-file', 'blob', staged), 'staged');
   // Idempotent: a second terminal cleanup is a no-op on the restored journal.
   assert.equal(await restoreFinishedBlindTrialGit(runs.get('trial-cancel')!), null);
   assertRestored(upstream, candidate);
+});
+
+test('a live agent process keeps an ended trial isolated', async () => {
+  isolatedTrial('live', 'trial-live', 'cancelled');
+  for (const state of ['present', 'unknown'] as const) {
+    liveAgent = state;
+    await assert.rejects(
+      restoreLeftoverBlindTrialGit(vars(), async () => {}),
+      /until its agent process is confirmed stopped/,
+    );
+    assert.equal(config('farmslot.blindRun'), 'trial-live');
+  }
 });
 
 test('recovery heals a leftover marker of an ended trial on a free slot', async () => {

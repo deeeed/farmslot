@@ -85,7 +85,9 @@ This section applies to capsule trials.
 - Before implementation-trial worker launch, verify that reference answer commits are unavailable, remote URLs are absent and fetch protocols are disabled. Proof trials check hidden proof commits while admitting their explicit source pair. Recheck the boundary at dispatch and first-output capture.
 - Existing slot Git metadata is retained outside the worker checkout under the trial's lease. Preparation and recovery must not fetch into the isolated repository.
 - Teardown stops the owned worker, retains its candidate commits, then restores the original Git metadata before ordinary slot cleanup. Restoration is bound to the original run and slot ownership. A failed restoration keeps the slot fenced.
-- A finished trial's run-end cleanup restores the original Git while the run still owns the slot; a failed restoration holds the slot for retry. With the first output frozen, the checkout then returns to idle and the candidate branch stays. A run that retains its workspace for completion replay or a result decision keeps it until that is settled; a cancelled trial kept for replay is restored when its slot is reclaimed.
+- A finished trial's run-end cleanup restores the original Git while the run still owns the slot; a failed restoration holds the slot for retry. With the first output frozen, the checkout then returns to idle and the candidate branch stays. A run that retains its workspace for completion replay or a result decision keeps it until that is settled. A cancel is never held for replay: it restores the original Git before releasing the slot, and a failed restoration holds the slot for retry.
+- Restoration carries staged index blobs into the original object store and returns ignored files before the Git swap, so an interrupted restore keeps its marker for the retry.
+- Slot refresh and workspace recovery restore Git still marked by an ended trial, under the recovery fence and before any fetch. They refuse while the slot's agent process is present or unreadable, and never touch an active trial's Git.
 
 ## Worker boundary
 

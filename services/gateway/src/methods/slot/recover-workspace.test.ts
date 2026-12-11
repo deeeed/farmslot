@@ -75,6 +75,15 @@ let sessionStderr = 'no server running on /tmp/tmux-501/default';
 // The node user's process command lines that `pgrep -f` matches against.
 let processLines: string[] = [];
 const calls: string[] = [];
+// Blind-trial leftover restores and fetches, in the order recovery ran them.
+const gitOrder: string[] = [];
+let restoreLeftover = async (_assertOwnership: () => Promise<void>): Promise<string | null> => null;
+mock.module('../../evals/blind-trial-leftover.js', {
+  namedExports: {
+    restoreLeftoverBlindTrialGit: (_vars: SlotVars, assertOwnership: () => Promise<void>) =>
+      restoreLeftover(assertOwnership),
+  },
+});
 // Whether the prepare guard was still held at each moment the slot was published ready.
 const guardedAtReady: boolean[] = [];
 let afterReady = async () => {};
@@ -127,8 +136,10 @@ mock.module('../../core/index.js', {
           ? { exitCode: 1, stdout: '', stderr: 'support cleanup refused' }
           : { exitCode: 0, stdout: JSON.stringify({ removed: ['CLAUDE.local.md'] }), stderr: '' };
       }
-      if (command.includes(' fetch --no-tags '))
+      if (command.includes(' fetch --no-tags ')) {
+        gitOrder.push('fetch');
         return { exitCode: fetchExitCode, stdout: '', stderr: '' };
+      }
       if (command.includes('refs/heads/main^{commit}'))
         return { exitCode: 3, stdout: '', stderr: '' };
       if (command.includes('update-ref')) {
@@ -369,6 +380,8 @@ beforeEach(async () => {
   ownedCleanupFailure = false;
   moves = 0;
   calls.length = 0;
+  gitOrder.length = 0;
+  restoreLeftover = async () => null;
   onFixtures = async () => {};
   beforeMark = async () => {};
   await seed();
@@ -920,4 +933,28 @@ test('ordinary refresh parks dirty local work under the recovery fence and keeps
   assert.equal(result.refreshed, true, result.detail);
   assert.deepEqual(calls, ['park', 'reset']);
   assert.equal((await core.readSlotRow('example-slot'))?.warm, true);
+});
+
+test("an ended blind trial's leftover Git is restored under the recovery fence before the fetch", async () => {
+  restoreLeftover = async (assertOwnership) => {
+    await assertOwnership();
+    gitOrder.push('restore');
+    return 'trial-ended';
+  };
+  const result = await recover();
+  assert.equal(result.refreshed, true, result.detail);
+  assert.deepEqual(gitOrder.slice(0, 2), ['restore', 'fetch']);
+});
+
+test('a leftover restore that loses the recovery fence leaves the slot held without fetching', async () => {
+  restoreLeftover = async (assertOwnership) => {
+    await core.updateSlotStatusIf('example-slot', () => true, { slot_epoch: 9 });
+    await assertOwnership();
+    gitOrder.push('restore');
+    return 'trial-ended';
+  };
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.match(result.detail ?? '', /Recovery ownership changed/);
+  assert.deepEqual(gitOrder, []);
 });

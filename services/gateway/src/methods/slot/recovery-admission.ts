@@ -21,7 +21,7 @@ type SlotLiveProbe = { live: SlotLiveAgent; cause?: string };
  * Whether a runner process runs under any pane of the slot's tmux session. A slot with no such
  * session has no agent; a failed read is `unknown`, never `absent`.
  */
-async function probeSlotLiveAgent(slotId: string): Promise<SlotLiveProbe> {
+export async function probeSlotLiveAgent(slotId: string): Promise<SlotLiveProbe> {
   const vars = await loadSlotVars(slotId);
   const { candidates } = tmuxSessionCandidates(slotId, vars, await loadPoolConfigs());
   const listing = await execOnSlot(
