@@ -2886,7 +2886,7 @@
       "complexity": 26
     },
     "packages/slot-config/src/session-usage.ts::summarizeClaude": {
-      "lines": 84,
+      "lines": 79,
       "complexity": 33
     },
     "packages/slot-config/src/session-usage.ts::summarizeCodex": {

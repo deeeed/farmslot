@@ -20,7 +20,10 @@ export { checklistMarks, checklistMarksFromSignal } from './ledger.js';
 export { LiveToolUsage, type LiveUsageSummary } from './live.js';
 export {
   CLAUDE_PRICING,
+  claudeCostUsd,
+  claudeLongCacheWrites,
   type ClaudePricing,
+  type ClaudeTokens,
   OPENAI_PRICING,
   openaiCostUsd,
   openaiModelPricing,
