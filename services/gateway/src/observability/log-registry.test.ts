@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { listFarmslotLogsTool, readFarmslotFileTool } from '../chat/self-inspection-tools.js';
+
 import { findRegisteredLogEntry, listLogRegistryEntries } from './log-registry.js';
 
 test('runtime log fallback stays inside its canonical log tree', async (t) => {
@@ -77,4 +79,50 @@ test('log registry honors intelligence audit directory override', async (t) => {
   );
   assert.ok(entry);
   assert.equal(entry?.path, await realpath(file));
+});
+
+test('the installed gateway log and its archive are listed and read in either home layout', async (t) => {
+  const prev = { home: process.env.FARMSLOT_HOME, logs: process.env.FARMSLOT_LOG_DIR };
+  t.after(() => {
+    for (const [name, value] of [
+      ['FARMSLOT_HOME', prev.home],
+      ['FARMSLOT_LOG_DIR', prev.logs],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  delete process.env.FARMSLOT_LOG_DIR;
+  // A legacy home scans <home>/logs itself; a migrated (layout 2) home scans <home>/state/logs.
+  for (const [layout, display] of [
+    ['legacy', '<farmslot-logs>'],
+    ['2', '<farmslot-home>/logs'],
+  ] as const) {
+    const home = mkdtempSync(path.join(tmpdir(), `farmslot-log-archive-${layout}-`));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    process.env.FARMSLOT_HOME = home;
+    await mkdir(path.join(home, 'logs'));
+    if (layout === '2') {
+      await mkdir(path.join(home, 'config'));
+      await writeFile(path.join(home, 'config', 'instance.json'), '{"layout":2}');
+    }
+    await writeFile(path.join(home, 'logs', 'gateway.log'), 'now\n');
+    await writeFile(
+      path.join(home, 'logs', 'gateway.log.1'),
+      'before the rotation token=hunter2-secret\n',
+    );
+    // Not a log, archived or not.
+    await writeFile(path.join(home, 'logs', 'state.json.1'), '{}\n');
+
+    const realHome = await realpath(home);
+    const listed = (await listFarmslotLogsTool())
+      .filter((e) => e.path.startsWith(realHome))
+      .map((e) => e.displayPath)
+      .sort();
+    assert.deepEqual(listed, [`${display}/gateway.log`, `${display}/gateway.log.1`], layout);
+    const read = await readFarmslotFileTool({ path: `${display}/gateway.log.1` });
+    assert.equal(read.redacted, true);
+    assert.match(read.content, /before the rotation/);
+    assert.doesNotMatch(read.content, /hunter2-secret/);
+  }
 });

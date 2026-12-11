@@ -16,6 +16,7 @@ import {
   type RequestFrame,
   type ResponseFrame,
 } from '@farmslot/protocol';
+import { startServiceLogCap } from '@farmslot/protocol/node/service-log';
 import { configuredNodeLinkEnabled } from '@farmslot/protocol/node/slot-by-repo';
 
 import { exec, resolveExecPoolDir } from './commands/exec.js';
@@ -97,7 +98,6 @@ import {
   isDeterministicHandshakeRejection,
   registerNode,
 } from './gateway-handshake.js';
-import { startServiceLogCap } from './service-log.js';
 
 // Cap the install's service log (scripts/deploy-node.sh) before registration is logged.
 await startServiceLogCap(fileURLToPath(new URL('../node.log', import.meta.url)));

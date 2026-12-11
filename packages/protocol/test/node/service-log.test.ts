@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import {
+import fs, {
   chmodSync,
   closeSync,
   existsSync,
@@ -16,12 +16,13 @@ import {
   writeSync,
 } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { capServiceLog, startServiceLogCap } from './service-log.js';
+import { capServiceLog, gatewayLogPath, startServiceLogCap } from '../../src/node/service-log.js';
 
 const logFixture = (t: test.TestContext) => {
   const root = mkdtempSync(path.join(tmpdir(), 'service-log-'));
@@ -86,6 +87,31 @@ test('lines written while the archive is copied are kept in it', async (t) => {
   assert.equal(readFileSync(file, 'utf8'), '');
 });
 
+test('a short catch-up write is finished before the archive is published', async (t) => {
+  const { file, fd } = logFixture(t);
+  writeSync(fd, 'old line\n'.repeat(4));
+  // A filling disk takes at most four bytes per write to the archive.
+  const original = fs.writeSync;
+  const writes = t.mock.method(fs, 'writeSync', function (this: unknown, ...args: unknown[]) {
+    const [target, buffer, offset, length] = args as [number, Buffer, number, number];
+    return target === fd
+      ? Reflect.apply(original, this, args)
+      : original(target, buffer, offset, Math.min(length, 4));
+  });
+  syncBuiltinESMExports();
+  try {
+    const capping = capServiceLog(file, fd, 27);
+    writeSync(fd, 'during the copy\n');
+    assert.equal(await capping, true);
+  } finally {
+    writes.mock.restore();
+    syncBuiltinESMExports();
+  }
+
+  assert.ok(writes.mock.callCount() > 2);
+  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3) + 'during the copy\n');
+});
+
 test('the archive is no more readable than the log it copies', async (t) => {
   // A shared host's default umask would leave a new file readable by everyone.
   const umask = process.umask(0o022);
@@ -112,7 +138,7 @@ test('a failed archive leaves the active log and the previous archive as they we
 
 test('two services sharing one log rotate it once', async (t) => {
   const { file, fd, staged } = logFixture(t);
-  // A second service appending to the same log, such as an old node still running while the new one starts.
+  // A second service appending to the same log, as prod and dev gateways on one home do.
   const other = openSync(file, 'a');
   t.after(() => closeSync(other));
   writeSync(fd, 'old line\n'.repeat(4));
@@ -164,7 +190,7 @@ test('a lock and staged copy left by a stopped rotation are reclaimed', async (t
 
 /** Runs a rotation in its own process once `go` exists, so separate processes contend. */
 function rotator(t: test.TestContext, root: string, file: string, name: string) {
-  const module = fileURLToPath(new URL('./service-log.ts', import.meta.url));
+  const module = fileURLToPath(new URL('../../src/node/service-log.ts', import.meta.url));
   const script = `
     import { existsSync, openSync, writeFileSync } from 'node:fs';
     import { capServiceLog } from ${JSON.stringify(module)};
@@ -210,7 +236,8 @@ test('two processes contending for an abandoned lock publish one archive', async
   const results = await Promise.allSettled(runs);
 
   const outputs = results.map((result) => (result.status === 'fulfilled' ? result.value : ''));
-  assert.equal(outputs.filter((output) => output === 'true').length, 1, outputs.join(' | '));
+  // One rotates; the other finds the lock held or the log already capped, and neither fails.
+  assert.deepEqual([...outputs].sort(), ['false', 'true'], outputs.join(' | '));
   assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3));
   assert.equal(readFileSync(file, 'utf8'), '');
   assert.deepEqual(staged(), []);
@@ -365,4 +392,8 @@ test('output that is not the service log file is never truncated', async (t) => 
   writeSync(other, 'x');
   assert.equal(await capServiceLog(file, other, 0), false);
   assert.equal(readFileSync(file, 'utf8'), 'line\n'.repeat(10));
+});
+
+test('the gateway log lives under the Farmslot home', () => {
+  assert.equal(gatewayLogPath('/home/x/.farmslot'), '/home/x/.farmslot/logs/gateway.log');
 });

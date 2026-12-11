@@ -4,6 +4,8 @@ import { lstat, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
+import { gatewayLogPath } from '@farmslot/protocol/node/service-log';
 
 import { intelligenceAuditDir } from '../auto-recovery/audit-writer.js';
 import { isPathInside } from '../core/path.js';
@@ -11,6 +13,9 @@ import { farmslotRuntimeLogDir } from '../projects/repo-root.js';
 
 const MAX_LOG_SOURCES = 200;
 const LOG_FILE_EXTENSIONS = new Set(['.log', '.out', '.err', '.txt', '.ndjson']);
+// A capped service log keeps one previous generation beside it (gateway.log.1).
+const isLogFileName = (name: string): boolean =>
+  LOG_FILE_EXTENSIONS.has(path.extname(name.endsWith('.1') ? name.slice(0, -2) : name));
 // Short TTL avoids repeated filesystem scans during one Co-Pilot tool loop;
 // operators may see newly-created log files up to this many ms later.
 const LOG_REGISTRY_CACHE_MS = 1_000;
@@ -110,6 +115,32 @@ function staticLogSpecs(): StaticLogSpec[] {
       displayPath: '<tmp>/farmslot-dev.log',
       description:
         'Development gateway log produced by the local command-center dev server wrapper.',
+    },
+  ];
+}
+
+// The installed service's log stays at <home>/logs in every home layout. Listed after the
+// directory scans, so a scan that already covers it keeps its existing id and display path.
+function installedServiceLogSpecs(): StaticLogSpec[] {
+  const log = gatewayLogPath(farmslotHome());
+  return [
+    {
+      id: 'gateway-service-log',
+      label: 'Gateway service log',
+      category: 'gateway',
+      owner: 'gateway',
+      path: log,
+      displayPath: '<farmslot-home>/logs/gateway.log',
+      description: 'Log the installed gateway service appends to.',
+    },
+    {
+      id: 'gateway-service-log-archive',
+      label: 'Gateway service log (previous)',
+      category: 'gateway',
+      owner: 'gateway',
+      path: `${log}.1`,
+      displayPath: '<farmslot-home>/logs/gateway.log.1',
+      description: 'The gateway service log before its last rotation at 10 MB.',
     },
   ];
 }
@@ -223,7 +254,7 @@ async function scanDirectory(
     if (logs.length >= maxEntries) break;
     // Dirent.isFile() is false for symlink leaves; keep scans non-following.
     if (!entry.isFile()) continue;
-    if (!LOG_FILE_EXTENSIONS.has(path.extname(entry.name))) continue;
+    if (!isLogFileName(entry.name)) continue;
 
     const absPath = path.join(realDir, entry.name);
     const realFile = await realpath(absPath).catch((err: unknown) => {
@@ -262,7 +293,12 @@ async function scanDirectory(
 }
 
 export async function listLogRegistryEntries(): Promise<LogRegistryEntry[]> {
-  const cacheKey = [configuredLogDir(), intelligenceAuditDir(), ...extraLogDirs()].join('\0');
+  const cacheKey = [
+    farmslotHome(),
+    configuredLogDir(),
+    intelligenceAuditDir(),
+    ...extraLogDirs(),
+  ].join('\0');
   const now = Date.now();
   if (registryCache?.key === cacheKey && registryCache.expiresAt > now) {
     return registryCache.entries.map((entry) => ({ ...entry }));
@@ -280,12 +316,15 @@ export async function listLogRegistryEntries(): Promise<LogRegistryEntry[]> {
   for (const entry of await Promise.all(staticLogSpecs().map(staticEntry))) {
     addEntry(entry);
   }
+  const installed = await Promise.all(installedServiceLogSpecs().map(staticEntry));
+  const scanLimit = MAX_LOG_SOURCES - installed.length;
   for (const spec of logDirectorySpecs()) {
-    if (entries.length >= MAX_LOG_SOURCES) break;
-    for (const entry of await scanDirectory(spec, MAX_LOG_SOURCES - entries.length)) {
+    if (entries.length >= scanLimit) break;
+    for (const entry of await scanDirectory(spec, scanLimit - entries.length)) {
       addEntry(entry);
     }
   }
+  for (const entry of installed) addEntry(entry);
 
   const sortedEntries = entries
     // Missing files have no mtime and sort after existing log files.
@@ -326,7 +365,7 @@ export async function findRegisteredLogEntry(
   // registry's directory listings are intentionally shallow. A run may still
   // disclose one of those exact paths in step evidence; admit that bounded
   // path without widening Co-Pilot access to the rest of the checkout.
-  if (!absRequested || !realRequested || !LOG_FILE_EXTENSIONS.has(path.extname(realRequested))) {
+  if (!absRequested || !realRequested || !isLogFileName(realRequested)) {
     return null;
   }
   const realRuntimeDir = await realpath(runtimeLogRoot).catch((err: unknown) => {
