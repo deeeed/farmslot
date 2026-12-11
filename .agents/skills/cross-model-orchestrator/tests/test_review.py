@@ -276,7 +276,8 @@ class ProjectReviewRulesTests(unittest.TestCase):
         self.during_review = lambda: during.append(self.gate_reason())
         self.review()
         self.assertTrue(during)
-        self.assertTrue(all("must approve" in reason for reason in during))
+        self.assertTrue(all(reason == "no completed review round with recorded rules for this head"
+                            for reason in during))
         # A reader holding the old approval files still sees the rejecting round record.
         for name, text in stale.items():
             (review.review_dir(self.config, "example/app", 7) / f"{name}.md").write_text(text)

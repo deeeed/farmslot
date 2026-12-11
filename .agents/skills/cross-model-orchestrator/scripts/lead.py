@@ -135,10 +135,11 @@ def gate(config, repo, number, sha):
         verdicts, issue = verdicts_and_issue(config, repo, number, sha)
     except (RuntimeError, OSError, ValueError) as error:
         return {**result, "reason": f"review rules unresolvable: {error}"}
-    if not all(verdicts.values()):
-        return {**result, "reason": "both latest verdicts must approve exact head"}
+    # Missing or mismatched rule evidence is the real cause; report it before the verdict flags.
     if issue:
         return {**result, "reason": issue}
+    if not all(verdicts.values()):
+        return {**result, "reason": "both latest verdicts must approve exact head"}
     issue = ci_issue(config, repo, pr)
     if issue:
         return {**result, "reason": issue}

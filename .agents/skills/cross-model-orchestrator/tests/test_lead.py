@@ -63,6 +63,14 @@ class LeadTests(unittest.TestCase):
         (self.directory / 'claude.md').write_text(f'VERDICT: APPROVE\nCOMMIT: {SHA}\n')
         self.assertFalse(lead.gate(self.config, 'owner/repo', 1, SHA)['ready'])
 
+    def test_gate_reports_missing_rule_evidence_before_verdicts(self):
+        state_path = review.review_state_path(self.config, 'owner/repo', 1)
+        state = json.loads(state_path.read_text())
+        del state['verdict_round']['rules_digest']
+        write_json(state_path, state)
+        self.assertEqual('no completed review round with recorded rules for this head',
+                         lead.gate(self.config, 'owner/repo', 1, SHA)['reason'])
+
     def test_pending_failure_and_empty_ci_never_merge(self):
         for checks in ([], [{'name': 'x', 'status': 'IN_PROGRESS', 'conclusion': 'SUCCESS'}],
                        [{'context': 'x', 'state': 'PENDING'}],
