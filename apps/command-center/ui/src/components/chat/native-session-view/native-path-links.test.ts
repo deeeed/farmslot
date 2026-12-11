@@ -7,7 +7,7 @@ import type { NativeTimelineEntry } from '@farmslot/protocol/client-cache';
 import { chatMarkdownHtml } from '../../../utils/markdown.js';
 import { workspaceOpenError } from '../native-workspace/workspace-open-error.js';
 
-import { NativePathLinks } from './native-path-links.js';
+import { NativePathLinks, pathLinkTarget } from './native-path-links.js';
 
 const MESSAGE = [
   'Read `notes/in-cwd.md`, `02-org-adoption/CONTEXT.md`, `missing/nowhere.md`',
@@ -97,6 +97,8 @@ test('a node that cannot check paths leaves them as plain text', async () => {
   const links = new NativePathLinks(
     () => Promise.reject(Object.assign(new Error('Unknown method'), { code: 'METHOD_NOT_FOUND' })),
     () => changed++,
+    Date.now,
+    () => {},
   );
   const message = entry(1, 'assistant', MESSAGE);
   links.targets({ sessionId: 's', executionNodeId: 'local' }, [message], message, MESSAGE);
@@ -112,6 +114,8 @@ test('a failed lookup or a miss is asked again later, and a new approval mode as
   let clock = 0;
   let online = false;
   let exists = false;
+  let renders = 0;
+  const retries: Array<{ run: () => void; ms: number }> = [];
   const requests: string[][] = [];
   const links = new NativePathLinks(
     async (_target, paths) => {
@@ -119,8 +123,9 @@ test('a failed lookup or a miss is asked again later, and a new approval mode as
       if (!online) throw new Error('Not connected');
       return { resolved: paths.map((path) => (exists ? `/workspace/project/${path}` : null)) };
     },
-    () => {},
+    () => renders++,
     () => clock,
+    (run, ms) => retries.push({ run, ms }),
   );
   const text = 'See `notes/plan.md`.';
   const message = entry(1, 'assistant', text);
@@ -134,9 +139,16 @@ test('a failed lookup or a miss is asked again later, and a new approval mode as
   ask();
   await settle();
   assert.equal(requests.length, 1, 'a failure is not retried on every render');
+  assert.deepEqual(
+    retries.map(({ ms }) => ms),
+    [5_000],
+    'a failure schedules one render for when it is due',
+  );
 
   online = true;
   clock += 5_000;
+  retries[0]!.run();
+  assert.equal(renders, 1, 'an idle view renders again once the retry is due');
   ask();
   await settle();
   assert.equal(requests.length, 2, 'a failed request is retried after reconnecting');
@@ -157,30 +169,71 @@ test('a failed lookup or a miss is asked again later, and a new approval mode as
   assert.equal(requests.length, 4, 'a new approval mode is asked again');
 });
 
-test('a long history is looked up a few requests at a time', async () => {
+test('a long history is looked up two requests at a time, across renders', async () => {
+  const held: Array<{ paths: string[]; answer: () => void }> = [];
   let active = 0;
   let peak = 0;
+  const asked: string[] = [];
+  const answered: string[] = [];
   const links = new NativePathLinks(
-    async (_target, paths) => {
+    (_target, paths) => {
       active += 1;
       peak = Math.max(peak, active);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      active -= 1;
-      return { resolved: paths.map(() => null) };
+      asked.push(...paths);
+      return new Promise((resolve) =>
+        held.push({
+          paths,
+          answer: () => {
+            active -= 1;
+            answered.push(...paths);
+            resolve({ resolved: paths.map(() => null) });
+          },
+        }),
+      );
     },
     () => {},
   );
   const timeline = Array.from({ length: 12 }, (_, index) =>
-    entry(index, 'assistant', `In /workspace/dir-${index} see \`file-${index}.md\`.`),
+    entry(index, 'assistant', `In /workspace/dir-${index} see \`notes/file-${index}.md\`.`),
   );
   const target = { sessionId: 's', executionNodeId: 'remote' };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   for (const message of timeline) links.targets(target, timeline, message, message.text);
-  for (let tick = 0; tick < 20; tick += 1) await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.ok(peak <= 2, `peak ${peak}`);
+  await settle();
+  assert.equal(held.length, 2, 'two requests start');
+
+  // A timeline update renders again while both are held: its lookup waits in the same queue.
+  const later = entry(12, 'assistant', 'In /workspace/dir-12 see `notes/file-12.md`.');
+  const grown = [...timeline, later];
+  for (const message of grown) links.targets(target, grown, message, message.text);
+  await settle();
+  assert.equal(active, 2, 'a second render does not start more requests');
+
+  for (let next = 0; next < held.length; next += 1) {
+    held[next]!.answer();
+    await settle();
+    assert.ok(active <= 2, `active ${active}`);
+  }
+  const expected = Array.from({ length: 13 }, (_, index) => `notes/file-${index}.md`);
+  assert.deepEqual([...asked].sort(), [...expected].sort(), 'every path is asked once');
+  assert.deepEqual([...answered].sort(), [...expected].sort(), 'every lookup completes');
+  assert.equal(active, 0);
+  assert.equal(peak, 2);
+});
+
+test('the lookup target carries the confirmed session approval mode', () => {
+  const session = { id: 's', executionNodeId: 'remote', approvalMode: 'bypass' as const };
+  assert.deepEqual(pathLinkTarget(session, undefined), {
+    sessionId: 's',
+    executionNodeId: 'remote',
+    worker: undefined,
+    approvalMode: 'bypass',
+  });
 });
 
 test('a relative reference link is looked up and opens the file it resolved to', async () => {
-  const text = 'See [the plan][plan].\n\n[plan]: docs/plan.md';
+  const text =
+    'See [the plan][plan] and [the spec][spec].\n\n[plan]: docs/plan.md\n[spec]:\n  docs/spec.md';
   const links = new NativePathLinks(
     async (_target, paths) => ({ resolved: paths.map((path) => `/workspace/project/${path}`) }),
     () => {},
@@ -192,6 +245,7 @@ test('a relative reference link is looked up and opens the file it resolved to',
   const pathTargets = links.targets(target, [message], message, text);
   const html = chatMarkdownHtml(text, { fileLinks: true, pathTargets });
   assert.match(html, /data-file-path="\/workspace\/project\/docs\/plan.md"/);
+  assert.match(html, /data-file-path="\/workspace\/project\/docs\/spec.md"/);
 });
 
 test('a file that cannot open is named in a short message', () => {

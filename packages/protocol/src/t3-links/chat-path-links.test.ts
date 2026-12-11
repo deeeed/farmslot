@@ -32,12 +32,18 @@ test('relative candidates come from code spans and link destinations, not absolu
 
 test('a reference link destination is a candidate too', () => {
   const markdown = [
-    'See [the plan][plan] and [notes].',
+    'See [the plan][plan], [notes] and [the spec][spec].',
     '',
     '[plan]: docs/plan.md',
     '[notes]: <notes/a b.md>',
+    '[spec]:',
+    '  docs/spec.md',
   ].join('\n');
-  assert.deepEqual(chatRelativePathCandidates(markdown), ['docs/plan.md', 'notes/a b.md']);
+  assert.deepEqual(chatRelativePathCandidates(markdown), [
+    'docs/plan.md',
+    'notes/a b.md',
+    'docs/spec.md',
+  ]);
 });
 
 test('absolute directories are read from prose, including the folder of a named file', () => {

@@ -21,9 +21,10 @@ export interface ScopedNativeWorkspaceResolve {
 
 /**
  * Validates `native.session.workspace.resolve` and keeps only the base directories the caller
- * could preview: inside a registered slot on the session's node, or, for an admin in a Bypass
- * session, any directory the sensitive-file denylist allows. The cwd is always searched. A Bypass
- * target outside the cwd must also pass the denylist itself, as the preview checks it per file.
+ * could preview, in the preview's order of tiers: inside a registered slot on the session's node
+ * (any mode) first, then, for an admin in a Bypass session, any directory the sensitive-file
+ * denylist allows. The cwd is always searched first. A Bypass target outside the cwd and the
+ * slots must also pass the denylist itself, as the preview checks it per file.
  */
 export async function scopeNativeWorkspaceResolveParams(
   principal: Principal,
@@ -33,7 +34,7 @@ export async function scopeNativeWorkspaceResolveParams(
 ): Promise<ScopedNativeWorkspaceResolve> {
   const input = normalizeNativeWorkspaceResolveInput(params);
   if (!input.ok) throw new GatewayMethodError('INVALID_PARAMS', input.error);
-  const admitAll = (result: unknown) => result;
+  const admitAll = (result: unknown) => wellFormed(result, input.paths.length);
   if (input.baseDirs.length === 0)
     return { params: { ...params, paths: input.paths, baseDirs: [] }, admit: admitAll };
   const { session, owner } = await (deps.resolveSession ?? defaultResolveSession)(
@@ -46,38 +47,44 @@ export async function scopeNativeWorkspaceResolveParams(
     owner,
   );
   const bypassAdmin = isAdminPrincipal(principal) && session.approvalMode === 'bypass';
-  const slots = bypassAdmin
-    ? []
-    : await (deps.listSlotRoots ?? listRegisteredSlotRootsForNode)(
-        session.executionNodeId,
-        homeDir,
-      );
-  const baseDirs = input.baseDirs.filter(
-    (dir) =>
-      !checkExternalFileDenylist(dir, { homeDir }).blocked &&
-      (bypassAdmin || slots.some((slot) => isWithin(slot.root, dir))),
+  const slots = await (deps.listSlotRoots ?? listRegisteredSlotRootsForNode)(
+    session.executionNodeId,
+    homeDir,
   );
+  const inSlot = (dir: string) => slots.some((slot) => isWithin(slot.root, dir));
+  const allowed = (dir: string) => !checkExternalFileDenylist(dir, { homeDir }).blocked;
+  // Slot bases come first, so a denied file in another directory cannot hide a slot's match.
+  const baseDirs = [
+    ...input.baseDirs.filter(inSlot),
+    ...(bypassAdmin ? input.baseDirs.filter((dir) => !inSlot(dir) && allowed(dir)) : []),
+  ];
   const admitTarget = (target: string | null) =>
-    target === null ||
-    isWithin(session.cwd, target) ||
-    !checkExternalFileDenylist(target, { homeDir }).blocked
+    target === null || isWithin(session.cwd, target) || inSlot(target) || allowed(target)
       ? target
       : null;
   return {
     params: { ...params, paths: input.paths, baseDirs },
-    admit: bypassAdmin
-      ? (result) =>
-          isResolveResult(result)
-            ? { ...result, resolved: result.resolved.map(admitTarget) }
-            : result
-      : admitAll,
+    admit: (result) => {
+      const checked = wellFormed(result, input.paths.length);
+      return bypassAdmin && isResolveResult(checked)
+        ? { ...checked, resolved: checked.resolved.map(admitTarget) }
+        : checked;
+    },
   };
 }
 
+/** A result with one string or null per requested path; anything else resolves nothing. */
+function wellFormed(result: unknown, count: number): unknown {
+  return isResolveResult(result) && result.resolved.length === count
+    ? result
+    : { resolved: Array.from({ length: count }, () => null) };
+}
+
 function isResolveResult(value: unknown): value is { resolved: (string | null)[] } {
+  if (typeof value !== 'object' || value === null || !('resolved' in value)) return false;
+  const { resolved } = value;
   return (
-    typeof value === 'object' &&
-    value !== null &&
-    Array.isArray((value as { resolved?: unknown }).resolved)
+    Array.isArray(resolved) &&
+    resolved.every((target) => target === null || typeof target === 'string')
   );
 }

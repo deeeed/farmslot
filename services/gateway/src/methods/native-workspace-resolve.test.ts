@@ -69,15 +69,49 @@ test('an admin in Bypass keeps any base directory the denylist allows', async ()
 test('a Bypass target the preview would refuse is not reported as resolved', async () => {
   const scoped = await scopeNativeWorkspaceResolveParams(
     ADMIN,
-    params([`${HOME}/dev/acme/notes-repo`]),
+    { ...params([`${HOME}/dev/acme/notes-repo`, SLOT]), paths: ['a.md', 'b.md', 'c.md', 'd.md'] },
     true,
     deps('local', 'bypass'),
   );
   const cwdEnv = `${HOME}/xreview/lead/.env`;
   const outsideEnv = `${HOME}/dev/acme/notes-repo/.env`;
-  const plan = `${HOME}/dev/acme/notes-repo/plan.md`;
-  assert.deepEqual(scoped.admit({ resolved: [cwdEnv, outsideEnv, plan, null] }), {
-    resolved: [cwdEnv, null, plan, null],
+  const slotEnv = `${SLOT}/config/.env`;
+  assert.deepEqual(scoped.admit({ resolved: [cwdEnv, outsideEnv, slotEnv, null] }), {
+    resolved: [cwdEnv, null, slotEnv, null],
+  });
+});
+
+test('registered slot bases are searched first in every mode, as the preview admits them', async () => {
+  const other = `${HOME}/dev/acme/notes-repo`;
+  const bypass = await scopeNativeWorkspaceResolveParams(
+    ADMIN,
+    params([other, `${HOME}/.ssh`, `${SLOT}/config`]),
+    true,
+    deps('local', 'bypass'),
+  );
+  assert.deepEqual(bypass.params.baseDirs, [`${SLOT}/config`, other]);
+  const ask = await scopeNativeWorkspaceResolveParams(
+    ADMIN,
+    params([other, `${SLOT}/config`]),
+    true,
+    deps('local', 'ask'),
+  );
+  assert.deepEqual(ask.params.baseDirs, [`${SLOT}/config`]);
+});
+
+test('a result without one string or null per path resolves nothing', async () => {
+  const scoped = await scopeNativeWorkspaceResolveParams(
+    OPERATOR,
+    params([`${SLOT}/docs`]),
+    true,
+    deps('local', 'ask'),
+  );
+  const none = { resolved: [null] };
+  assert.deepEqual(scoped.admit({ resolved: [`${SLOT}/docs/a.md`, null] }), none);
+  assert.deepEqual(scoped.admit({ resolved: [42] }), none);
+  assert.deepEqual(scoped.admit(undefined), none);
+  assert.deepEqual(scoped.admit({ resolved: [`${SLOT}/docs/a.md`] }), {
+    resolved: [`${SLOT}/docs/a.md`],
   });
 });
 

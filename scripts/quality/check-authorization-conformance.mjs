@@ -198,11 +198,7 @@ const nativeOwnerMethods = new Set([
   'native.session.editQueued',
   'native.session.steerAllQueued',
   'native.session.close',
-  'native.session.workspace.list',
-  'native.session.workspace.read',
-  'native.session.workspace.changes',
-  'native.session.workspace.diff',
-  'native.session.workspace.resolve',
+  ...['list', 'read', 'changes', 'diff', 'resolve'].map((op) => `native.session.workspace.${op}`),
   'native.session.turn.diff',
 ]);
 for (const method of nativeOwnerMethods) {

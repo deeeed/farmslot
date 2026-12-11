@@ -32,6 +32,13 @@ export class WorkspaceReadUnavailableError extends Error {
   }
 }
 
+/** A cancelled read or an unavailable observation is not a failure a preview reports. */
+export function isSilentWorkspaceError(error: unknown): boolean {
+  return (
+    error instanceof WorkspaceReadCancelledError || error instanceof WorkspaceReadUnavailableError
+  );
+}
+
 interface OpenRead {
   stop?: () => void;
   bind(): void;
@@ -168,7 +175,17 @@ export class WorkspaceReads implements ReactiveController {
       [...this.reads.values()].filter((read) => read.state.error).map((read) => read.retry()),
     );
   }
-  read<T>(method: string, params: unknown, apply: (value: T) => void): Promise<T> {
+  /**
+   * Opens a read; `apply` sees every snapshot, retained ones included. The promise settles on the
+   * first snapshot, or with `current`, once the read is ready or fails, so retained bytes of a
+   * since-deleted file do not count as a successful open.
+   */
+  read<T>(
+    method: string,
+    params: unknown,
+    apply: (value: T) => void,
+    { current = false }: { current?: boolean } = {},
+  ): Promise<T> {
     const pinnedRun = this.runId?.();
     if (pinnedRun && params && typeof params === 'object' && Reflect.get(params, 'slotId'))
       params = { ...params, runId: pinnedRun };
@@ -257,24 +274,15 @@ export class WorkspaceReads implements ReactiveController {
                   appliedOwner = owner;
                   apply(state.data);
                 }
-                if (!settled) {
+                if (!settled && (!current || state.status === 'ready')) {
                   settled = true;
                   resolve(state.data);
                 }
               }
-              if (!settled) {
-                if (isExpectedReadAbsence(state)) {
-                  settled = true;
-                  reject(
-                    new WorkspaceReadUnavailableError(
-                      state.error?.message || 'Workspace observation unavailable',
-                    ),
-                  );
-                } else if (state.error && !isSupersededRead(state.error)) {
-                  settled = true;
-                  // The code travels with the message: a preview names a NOT_FOUND file plainly.
-                  reject(Object.assign(new Error(state.error.message), { code: state.error.code }));
-                }
+              const failure = settled ? undefined : readFailure(state);
+              if (failure) {
+                settled = true;
+                reject(failure);
               }
               if (changed) {
                 this.changed();
@@ -289,6 +297,18 @@ export class WorkspaceReads implements ReactiveController {
       read.bind();
     });
   }
+}
+
+/** What a read that has not settled fails with for `state`, if anything. */
+function readFailure(state: ResourceQueryState<unknown>): Error | undefined {
+  if (isExpectedReadAbsence(state))
+    return new WorkspaceReadUnavailableError(
+      state.error?.message || 'Workspace observation unavailable',
+    );
+  // The code travels with the message: a preview names a NOT_FOUND file plainly.
+  if (state.error && !isSupersededRead(state.error))
+    return Object.assign(new Error(state.error.message), { code: state.error.code });
+  return undefined;
 }
 
 export function retainOpenedChildren<T extends { path: string; children?: T[] }>(

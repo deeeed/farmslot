@@ -1,5 +1,6 @@
 import {
   NATIVE_WORKSPACE_RESOLVE_PATH_LIMIT,
+  type NativeSessionInfo,
   type NativeWorkspaceResolveResult,
 } from '@farmslot/protocol';
 import type { NativeTimelineEntry } from '@farmslot/protocol/client-cache';
@@ -47,14 +48,26 @@ interface PendingGroup {
   paths: Set<string>;
 }
 
+interface LookupJob {
+  key: string;
+  target: PathLinkTarget;
+  baseDirs: string[];
+  chunk: string[];
+}
+
 /**
  * Which relative paths in a conversation are links: each is checked once on the session's node,
  * under the cwd and then under absolute directories named nearby. Until its answer arrives, and
- * when nothing is found, the path stays plain text; a miss or failed request is asked again later.
+ * when nothing is found, the path stays plain text. A miss is asked again on a render after
+ * `MISS_RECHECK_MS`; a failed request schedules its own render once it may be retried.
  */
 export class NativePathLinks {
   private readonly known = new Map<string, KnownPath>();
   private readonly pending = new Map<string, PendingGroup>();
+  /** One queue for every render, so lookups in flight never exceed `FLUSH_CONCURRENCY`. */
+  private readonly queue: LookupJob[] = [];
+  private active = 0;
+  private retryScheduled = false;
   /** Bumped when answers arrive; a message's targets are reused until then or a recheck is due. */
   private revision = 0;
   private readonly memo = new Map<
@@ -74,6 +87,8 @@ export class NativePathLinks {
     private readonly resolve: ResolveRequest,
     private readonly changed: () => void,
     private readonly now: () => number = Date.now,
+    private readonly schedule: (run: () => void, ms: number) => void = (run, ms) =>
+      void setTimeout(run, ms),
   ) {}
 
   /**
@@ -120,7 +135,7 @@ export class NativePathLinks {
       if (!pending) {
         pending = { key: group, target, baseDirs, paths: new Set() };
         this.pending.set(group, pending);
-        if (this.pending.size === 1) queueMicrotask(() => void this.flush());
+        if (this.pending.size === 1) queueMicrotask(() => this.enqueue());
       }
       pending.paths.add(path);
     }
@@ -155,48 +170,73 @@ export class NativePathLinks {
     return dirs;
   }
 
-  private async flush(): Promise<void> {
-    const groups = [...this.pending.values()];
-    this.pending.clear();
-    const jobs = groups.flatMap(({ key, target, baseDirs, paths }) => {
+  /** Moves this render's paths onto the shared queue and starts workers up to the limit. */
+  private enqueue(): void {
+    for (const { key, target, baseDirs, paths } of this.pending.values()) {
       const list = [...paths];
-      const chunks = [];
       for (let start = 0; start < list.length; start += NATIVE_WORKSPACE_RESOLVE_PATH_LIMIT)
-        chunks.push({
+        this.queue.push({
           key,
           target,
           baseDirs,
           chunk: list.slice(start, start + NATIVE_WORKSPACE_RESOLVE_PATH_LIMIT),
         });
-      return chunks;
-    });
+    }
+    this.pending.clear();
+    while (this.active < FLUSH_CONCURRENCY && this.queue.length > 0) void this.work();
+  }
+
+  private async work(): Promise<void> {
+    this.active += 1;
     let linked = false;
-    let next = 0;
-    const work = async () => {
-      while (next < jobs.length) {
-        const { key, target, baseDirs, chunk } = jobs[next++]!;
-        // An older native host, an offline node or a refused request cannot check paths: they
-        // stay plain text, since a link that cannot open is worse than none, and are retried.
-        const resolved = await this.resolve(target, chunk, baseDirs).then(
-          (result) => ({ files: result.resolved, retryMs: MISS_RECHECK_MS }),
-          () => ({ files: chunk.map(() => null), retryMs: FAILURE_RETRY_MS }),
-        );
-        const recheckAt = this.now() + resolved.retryMs;
-        chunk.forEach((path, index) => {
-          const file = resolved.files[index] ?? null;
-          putCapped(this.known, `${key}\0${path}`, { file, recheckAt }, KNOWN_LIMIT);
-          linked ||= file !== null;
-        });
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(FLUSH_CONCURRENCY, jobs.length) }, work));
+    let failed = false;
+    for (let job = this.queue.shift(); job; job = this.queue.shift()) {
+      const { key, target, baseDirs, chunk } = job;
+      // An older native host, an offline node or a refused request cannot check paths: they
+      // stay plain text, since a link that cannot open is worse than none, and are retried.
+      const resolved = await this.resolve(target, chunk, baseDirs).then(
+        (result) => ({ files: result.resolved, retryMs: MISS_RECHECK_MS }),
+        () => ({ files: chunk.map(() => null), retryMs: FAILURE_RETRY_MS }),
+      );
+      failed ||= resolved.retryMs === FAILURE_RETRY_MS;
+      const recheckAt = this.now() + resolved.retryMs;
+      chunk.forEach((path, index) => {
+        const file = resolved.files[index] ?? null;
+        putCapped(this.known, `${key}\0${path}`, { file, recheckAt }, KNOWN_LIMIT);
+        linked ||= file !== null;
+      });
+    }
+    this.active -= 1;
     // Every answer sets when its paths are asked again, so messages are recomputed; only a new
-    // link renders.
+    // link renders. A failure renders again once it is due, so an idle view retries it too.
     this.revision += 1;
     if (linked) this.changed();
+    if (failed && !this.retryScheduled) {
+      this.retryScheduled = true;
+      this.schedule(() => {
+        this.retryScheduled = false;
+        this.changed();
+      }, FAILURE_RETRY_MS);
+    }
   }
 }
 
 function sameTargets(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
   return a.size === b.size && [...a].every(([path, file]) => b.get(path) === file);
+}
+
+/**
+ * The lookup target of a session. Its confirmed approval mode, not the launcher's, keys the
+ * answers, so switching Tool approvals in an open conversation asks again.
+ */
+export function pathLinkTarget(
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'approvalMode'>,
+  worker: PathLinkTarget['worker'],
+): PathLinkTarget {
+  return {
+    sessionId: session.id,
+    executionNodeId: session.executionNodeId,
+    worker,
+    approvalMode: session.approvalMode,
+  };
 }

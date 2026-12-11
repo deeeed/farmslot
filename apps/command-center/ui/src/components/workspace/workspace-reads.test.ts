@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
+import type { ResourceChangedPayload } from '@farmslot/protocol';
 import {
   createGatewayResourceCache,
   createMemoryResourceStore,
@@ -501,3 +502,100 @@ test('a failed read keeps its error code for the preview', { timeout: 5000 }, as
     { code: 'NOT_FOUND', message: 'Not found in this workspace' },
   );
 });
+
+test(
+  'a current read shows retained bytes but fails once the reread finds the file gone',
+  { timeout: 5000 },
+  async (t) => {
+    let announce: ((payload: ResourceChangedPayload) => void) | undefined;
+    const replies: Array<{ resolve: (reply: unknown) => void; reject: (error: Error) => void }> =
+      [];
+    const transport: ResourceCacheTransport = {
+      getConnection: () => ({
+        id: 1,
+        connected: true,
+        authMode: 'none',
+        scope: { gatewayUrl: 'ws://retained.test' },
+        capabilities: {
+          httpBearerAuth: true,
+          voiceInstructionFormatting: false,
+          resourceChanges: {
+            version: 1,
+            epoch: 'retained',
+            versionLists: false,
+            observedReads: 1,
+            workspaceReads: 1,
+          },
+        },
+      }),
+      resynchronize() {},
+      onConnectionChange: () => () => {},
+      onResourceChanged: (listener) => {
+        announce = listener;
+        return () => {};
+      },
+      request: <T>() =>
+        new Promise((resolve, reject) => {
+          replies.push({ resolve: resolve as (reply: unknown) => void, reject });
+        }) as Promise<ResourceReadResult<T>>,
+    };
+    const ownedCache = createGatewayResourceCache({ transport });
+    cache = ownedCache;
+    owner = 'retained-owner';
+    const host = new FakeControllerHost();
+    const reads = new WorkspaceReads(host);
+    host.connect();
+    t.after(async () => {
+      host.disconnect();
+      await ownedCache.dispose();
+      cache = undefined;
+      owner = 'first-owner';
+    });
+    const until = async (done: () => boolean) => {
+      const end = Date.now() + 2000;
+      while (!done() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 1));
+    };
+    const method = 'native.session.workspace.read';
+    const params = { sessionId: 's1', path: 'notes.md' };
+    const query = resourceQuery<{ content: string }>(method, params, owner);
+
+    const opened = reads.read<{ content: string }>(method, params, () => {});
+    await until(() => replies.length === 1);
+    replies[0]!.resolve({
+      data: { content: 'saved' },
+      resourceState: {
+        epoch: 'retained',
+        dependencies: query.dependencies.map((key) => ({ key, revision: 0 })),
+      },
+    });
+    assert.deepEqual(await opened, { content: 'saved' });
+
+    // The file is deleted: its key changes, and the retained bytes are stale until reread.
+    announce!({
+      version: 1,
+      epoch: 'retained',
+      changes: query.dependencies.map((key) => ({ key, revision: 1, kind: 'updated' as const })),
+    });
+    const shown: string[] = [];
+    let settled = false;
+    const reopened = reads.read<{ content: string }>(
+      method,
+      params,
+      (row) => shown.push(row.content),
+      { current: true },
+    );
+    void reopened.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await until(() => replies.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(replies.length, 2);
+    assert.deepEqual(shown, ['saved'], 'the saved bytes stay on screen during the reread');
+    assert.equal(settled, false, 'retained bytes are not a successful open');
+    replies[1]!.reject(
+      Object.assign(new Error('Not found in this workspace'), { code: 'NOT_FOUND' }),
+    );
+    await assert.rejects(reopened, { code: 'NOT_FOUND', message: 'Not found in this workspace' });
+  },
+);

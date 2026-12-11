@@ -9,7 +9,9 @@ import {
 
 import type { FileEntry } from '../../workspace/file-tree.js';
 import {
+  isSilentWorkspaceError,
   WorkspaceReadCancelledError,
+  type WorkspaceReads,
   WorkspaceReadUnavailableError,
 } from '../../workspace/workspace-reads.js';
 
@@ -47,7 +49,7 @@ export interface WorkspaceReadHandle {
   status: string;
   error: string;
   retry(): Promise<unknown>;
-  read<T>(method: string, params: unknown, apply: (value: T) => void): Promise<T>;
+  read: WorkspaceReads['read'];
 }
 
 export interface WorkspaceTarget {
@@ -96,12 +98,6 @@ export function workspaceParams(
   };
 }
 
-export function isSilentWorkspaceError(error: unknown): boolean {
-  return (
-    error instanceof WorkspaceReadCancelledError || error instanceof WorkspaceReadUnavailableError
-  );
-}
-
 /**
  * Opens `path` in the Files tab at `line`. The file is read first; the tree moves to its directory
  * only once the read succeeds; a failed read, even over stale cached bytes, leaves the tree.
@@ -111,7 +107,7 @@ export async function openWorkspacePath(
   path: string,
   line = 0,
 ): Promise<void> {
-  const read = { path, display: 'source' as const, target: ctx.target, line };
+  const read = { path, display: 'source' as const, target: ctx.target, line, current: true };
   if (!(await loadWorkspaceFile(ctx, read))) return;
   const directory = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.';
   if (ctx.host.tab === 'files' && ctx.host.directory === directory) return;
@@ -237,9 +233,11 @@ export async function loadWorkspaceFile(
     target: WorkspaceTarget;
     line: number;
     background?: boolean;
+    /** Settle on the current read outcome, not on bytes retained from an earlier read. */
+    current?: boolean;
   },
 ): Promise<boolean> {
-  const { path, display, target, line, background = false } = params;
+  const { path, display, target, line, background = false, current = false } = params;
   const revision = ctx.nextRevision();
   ctx.host.externalPath = '';
   ctx.host.line = line;
@@ -280,6 +278,7 @@ export async function loadWorkspaceFile(
         Methods.NATIVE_SESSION_WORKSPACE_READ,
         workspaceParams(target, { path }),
         apply,
+        { current },
       );
       apply(result);
     } else {

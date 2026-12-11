@@ -4,7 +4,7 @@ import type { NativeTimelineEntry } from '@farmslot/protocol/client-cache';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
 import { workspaceParams } from '../native-workspace/workspace-io.js';
 
-import { NativePathLinks } from './native-path-links.js';
+import { NativePathLinks, pathLinkTarget } from './native-path-links.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
 const viewLinks = new WeakMap<NativeSessionViewState, NativePathLinks>();
@@ -30,12 +30,7 @@ export function nativeMessagePathTargets(
     viewLinks.set(host, links);
   }
   return links.targets(
-    {
-      sessionId: session.id,
-      executionNodeId: session.executionNodeId,
-      worker: host.worker ? nativeWorkerViewPin(host.worker) : undefined,
-      approvalMode: host.approvalMode,
-    },
+    pathLinkTarget(session, host.worker ? nativeWorkerViewPin(host.worker) : undefined),
     host.timeline(),
     entry,
     text,
