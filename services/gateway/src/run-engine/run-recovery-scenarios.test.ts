@@ -164,7 +164,7 @@ test(
     // Bind choice is explicit; this fixture tests sandbox identity, not activation.
     writeFileSync(
       path.join(checkout, '.env.ports'),
-      'GATEWAY_PORT=0\nVITE_PORT=0\nGATEWAY_HOST=127.0.0.1\n',
+      'GATEWAY_PORT=8808\nVITE_PORT=8809\nGATEWAY_HOST=127.0.0.1\n',
     );
     const bin = path.join(checkout, 'bin');
     mkdirSync(bin);
@@ -174,7 +174,12 @@ test(
       `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(capture)},JSON.stringify({node:process.env.FARMSLOT_NODE_TOKEN??null,gateway:process.env.FARMSLOT_GATEWAY_TOKEN??null,password:process.env.FARMSLOT_GATEWAY_PASSWORD??null,home:process.env.FARMSLOT_HOME}));setInterval(()=>{},20);\n`,
       { mode: 0o755 },
     );
-    writeFileSync(path.join(bin, 'lsof'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    // Readiness needs every answering port held by the launched stack.
+    writeFileSync(
+      path.join(bin, 'lsof'),
+      `#!/bin/sh\ncat '${path.join(runtime, 'sandbox-dev.pid')}' 2>/dev/null\nexit 0\n`,
+      { mode: 0o755 },
+    );
     writeFileSync(
       path.join(bin, 'curl'),
       `#!/usr/bin/env node\nif(process.env.RECOVERY_STALE_HEALTH==='1')process.exit(0);const fs=require('node:fs');if(!fs.existsSync(${JSON.stringify(path.join(runtime, 'sandbox-dev.pid'))}))process.exit(1);const end=Date.now()+500;function poll(){if(fs.existsSync(${JSON.stringify(capture)}))process.exit(0);if(Date.now()>=end)process.exit(1);setTimeout(poll,10);}poll();\n`,
@@ -185,12 +190,12 @@ test(
       slot_actions: {
         'sandbox-health': {
           label: 'Sandbox health',
-          command: `${command} RECOVERY_STALE_HEALTH=1 bash '${launcher}' health --gateway-port 0`,
+          command: `${command} RECOVERY_STALE_HEALTH=1 bash '${launcher}' health --gateway-port 8808`,
           refresh: ['none'],
         },
         'sandbox-start': {
           label: 'Sandbox start',
-          command: `${command} bash '${launcher}' start --gateway-port 0`,
+          command: `${command} bash '${launcher}' start --gateway-port 8808`,
           refresh: ['none'],
         },
       },
