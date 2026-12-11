@@ -113,8 +113,8 @@ test(
     const { createRun, getRun, updateRun } = await import('../runs/store.js');
     const { loadSlotVars, readSlotRow, updateSlotStatus } = await import('../core/index.js');
     const { nodeSupportRetentionReferences } = await import('../node-support/activation.js');
-    const { startRun, initRunEngine, cleanupSlotAfterRunFailure } =
-      await import('../run-engine/orchestrator.js');
+    const { startRun, initRunEngine } = await import('../run-engine/orchestrator.js');
+    const { cleanupSlotAfterRunFailure } = await import('../run-engine/failed-run-slot-cleanup.js');
     initRunEngine(() => {});
     const alive = (pid: number) => {
       try {

@@ -119,7 +119,7 @@ export async function cleanupSlotAfterRunFailure(
     const fenced = (slot: Readonly<Record<string, unknown>>) =>
       (Number(slot.slot_epoch) || 0) === (transition.epoch ?? -1);
     // Like a failed kill, a failed blind trial Git restore leaves the fence up.
-    await restoreTrialGitBeforeReset(slotId, runId, reason, fenced);
+    await restoreTrialGitBeforeReset(slotId, runId, reason, fenced, destructiveFailure);
     await resetSlotIf(slotId, fenced);
     if (destructiveFailure) {
       console.warn(
@@ -156,17 +156,24 @@ async function restoreTrialGitBeforeReset(
   runId: string,
   reason: string,
   fenced: (slot: Readonly<Record<string, unknown>>) => boolean,
+  destructiveFailure: Error | undefined,
 ): Promise<void> {
   const owner = (await readSlotRow(slotId))?.current_run_id;
-  const capsule = [runId, owner].some((id) => {
+  const released = [runId, owner];
+  const capsule = released.some((id) => {
     const run = typeof id === 'string' ? getRun(id) : undefined;
     return !!run && runUsesEvalTrialCapsule(run);
   });
   if (!capsule) return;
   const { restoreLeftoverBlindTrialGitBeforeReset } =
     await import('../evals/blind-trial-leftover.js');
-  if (!(await restoreLeftoverBlindTrialGitBeforeReset(slotId, fenced)))
+  // A blocked worker has not ended, but this reset takes its slot back: its trial is released.
+  if (!(await restoreLeftoverBlindTrialGitBeforeReset(slotId, fenced, released)))
     throw new Error(
-      `blind trial Git restore failed for ${slotId} after ${reason}; slot left fenced as releasing`,
+      `blind trial Git restore failed for ${slotId} after ${reason}; slot left fenced as releasing` +
+        (destructiveFailure
+          ? `; destructive cleanup also failed: ${destructiveFailure.message.slice(0, 200)}`
+          : ''),
+      destructiveFailure && { cause: destructiveFailure },
     );
 }

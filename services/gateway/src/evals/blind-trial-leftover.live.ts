@@ -4,7 +4,7 @@
 // Run from services/gateway: TSX_TSCONFIG_PATH=tsconfig.json node --import tsx --experimental-test-module-mocks --test src/evals/blind-trial-leftover.live.ts
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, mock, test } from 'node:test';
@@ -129,7 +129,7 @@ function commit(message: string): string {
 }
 
 /** A slot repo with an origin, isolated for `runId` by the real blind-git.py, with a candidate. */
-function isolatedTrial(label: string, runId: string, status: RunStatus) {
+function isolatedTrial(label: string, runId: string, status: RunStatus, withModule = false) {
   const dir = path.join(root, label);
   repo = path.join(dir, 'repo');
   const upstream = path.join(dir, 'upstream.git');
@@ -141,6 +141,31 @@ function isolatedTrial(label: string, runId: string, status: RunStatus) {
   git('config', 'commit.gpgsign', 'false');
   git('config', 'protocol.allow', 'user');
   writeFileSync(path.join(repo, 'value.txt'), 'base\n');
+  if (withModule) {
+    const module = path.join(dir, 'module');
+    mkdirSync(module);
+    execFileSync('git', ['-C', module, 'init', '-q', '-b', 'main'], { env: gitEnv });
+    writeFileSync(path.join(module, 'value.txt'), 'module\n');
+    execFileSync('git', ['-C', module, 'add', '.'], { env: gitEnv });
+    execFileSync(
+      'git',
+      [
+        '-C',
+        module,
+        '-c',
+        'user.name=F',
+        '-c',
+        'user.email=f@example.invalid',
+        'commit',
+        '-qm',
+        'module',
+      ],
+      { env: gitEnv },
+    );
+    // An embedded module Git directory: isolation moves it aside and restore moves it back.
+    execFileSync('git', ['clone', '-q', module, path.join(repo, 'sdk')], { env: gitEnv });
+    git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', module, 'sdk');
+  }
   const baseSha = commit('base');
   writeFileSync(path.join(repo, 'value.txt'), 'reference\n');
   const reference = commit('reference');
@@ -189,7 +214,7 @@ function isolatedTrial(label: string, runId: string, status: RunStatus) {
       },
     },
   });
-  return { upstream, candidate };
+  return { upstream, candidate, spec };
 }
 
 function assertRestored(upstream: string, candidate: string): void {
@@ -260,13 +285,13 @@ test('recovery heals a leftover marker of an ended trial on a free slot', async 
   assert.equal(await restoreLeftoverBlindTrialGit(vars(), fence), null, 'nothing left');
 });
 
-test('an active trial is never touched', async () => {
+test('an active trial is never touched, and its marker is no clean slot', async () => {
   isolatedTrial('active', 'trial-active', 'monitoring');
-  assert.equal(
-    await restoreLeftoverBlindTrialGit(vars(), async () => {
+  await assert.rejects(
+    restoreLeftoverBlindTrialGit(vars(), async () => {
       throw new Error('must not restore');
     }),
-    null,
+    /isolated for blind trial trial-active, which has not ended \(monitoring\)/,
   );
   assert.equal(config('farmslot.blindRun'), 'trial-active');
   assert.equal(config('protocol.allow'), 'never');
@@ -294,14 +319,76 @@ test("a reset that skipped a done trial's release restores its Git first", async
   const { upstream, candidate } = isolatedTrial('reset', 'trial-reset', 'done');
   slotRow = { ...slotRow, lifecycle: 'busy', phase: 'working', current_run_id: 'trial-reset' };
   const owned = (row: Readonly<Record<string, unknown>>) => row.current_run_id === 'trial-reset';
-  assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned), true);
+  assert.equal(
+    await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned, ['trial-reset']),
+    true,
+  );
   assertRestored(upstream, candidate);
   // A slot whose owner changed is refused, and a run-less marker is never guessed.
   isolatedTrial('reset-moved', 'trial-moved', 'done');
   slotRow = { ...slotRow, current_run_id: 'successor' };
-  assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned), false);
+  assert.equal(
+    await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned, ['trial-reset']),
+    false,
+  );
   assert.equal(config('farmslot.blindRun'), 'trial-moved');
   runs.clear();
-  assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, () => true), false);
+  assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, () => true, []), false);
   assert.equal(config('farmslot.blindRun'), 'trial-moved');
+});
+
+test("a blocked worker's reset restores its trial Git only when the reset releases it", async () => {
+  const { upstream, candidate } = isolatedTrial('blocked', 'trial-blocked', 'blocked');
+  slotRow = { ...slotRow, lifecycle: 'busy', phase: 'releasing', current_run_id: 'trial-blocked' };
+  const owned = (row: Readonly<Record<string, unknown>>) => row.current_run_id === 'trial-blocked';
+  // Not ended and not released by this caller: the slot stays out of dispatch.
+  assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned, []), false);
+  assert.equal(config('farmslot.blindRun'), 'trial-blocked');
+  assert.equal(
+    await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned, ['trial-blocked']),
+    true,
+  );
+  assertRestored(upstream, candidate);
+});
+
+test('a restore stopped after the Git swap finishes submodule links before the reset', async () => {
+  const { upstream, candidate, spec } = isolatedTrial('swap', 'trial-swap', 'done', true);
+  // Stop the moment the original Git returns: the marker left with the trial's Git, while
+  // the submodule's .git still points into the trial's store and the journal is unfinished.
+  const interrupted = spawnSync(
+    'python3',
+    [
+      '-c',
+      `
+import json, runpy, sys
+from pathlib import Path
+module = runpy.run_path(sys.argv[1], run_name='fixture')
+rename = Path.rename
+def interrupt(source, target):
+    result = rename(source, target)
+    if source.name == 'original.entry':
+        raise RuntimeError('fixture interrupted restore')
+    return result
+Path.rename = interrupt
+module['restore'](json.loads(sys.argv[2]))
+`,
+      new URL('./blind-git.py', import.meta.url).pathname,
+      JSON.stringify(spec),
+    ],
+    { env: gitEnv, encoding: 'utf8' },
+  );
+  assert.match(interrupted.stderr, /fixture interrupted restore/);
+  assert.equal(config('farmslot.blindRun'), null, 'no marker names the unfinished restore');
+  const moduleGitDir = () =>
+    spawnSync('git', ['-C', path.join(repo, 'sdk'), 'rev-parse', '--absolute-git-dir'], {
+      env: gitEnv,
+      encoding: 'utf8',
+    }).stdout.trim();
+  const restoredModule = path.join(realpathSync(repo), 'sdk/.git');
+  assert.notEqual(moduleGitDir(), restoredModule, 'submodule .git still names the trial store');
+  slotRow = { ...slotRow, lifecycle: 'busy', phase: 'working', current_run_id: 'trial-swap' };
+  const owned = (row: Readonly<Record<string, unknown>>) => row.current_run_id === 'trial-swap';
+  assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned, ['trial-swap']), true);
+  assertRestored(upstream, candidate);
+  assert.equal(moduleGitDir(), restoredModule, 'submodule Git relinked');
 });

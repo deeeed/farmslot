@@ -1203,7 +1203,12 @@ def restore_module_index(worktree, source, destination, base):
     # commits then a staged edit carry over. Nothing is written to the original index yet.
     original = tree_changes(worktree, destination, 'diff-tree', base, 'HEAD') if names else {}
     worker = tree_changes(worktree, source, 'diff-tree', base, 'HEAD') if original else {}
-    if any(name in original and worker.get(name, (None, None))[:2] != original[name][:2]
+    # --index-info replaces a file with a directory and back, evicting entries the original
+    # commit added under or above a staged path. Any such overlap holds too.
+    directories = {name[:index] for name in original for index, char in enumerate(name) if char == '/'}
+    if any((name in original and worker.get(name, (None, None))[:2] != original[name][:2])
+           or name in directories
+           or any(name[:index] in original for index, char in enumerate(name) if char == '/')
            for name in names):
         raise RuntimeError('The original commit of %s also changes staged paths; '
                            'reconcile them by hand. Candidate store retained at %s' % (worktree, source))

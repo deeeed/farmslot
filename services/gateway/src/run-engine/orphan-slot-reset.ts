@@ -16,12 +16,15 @@ type OrphanResetCollaborators = Pick<
   | 'restoreLeftoverBlindTrialGit'
 >;
 
-/** Reset `slot` to ready while it is still the orphan observed; resolves whether it was. */
+/**
+ * Reset `slot` to ready while it is still the orphan observed. Resolves `held` when its blind
+ * trial Git could not be restored, `changed` when the slot stopped being that orphan.
+ */
 export async function resetOrphanedSlot(
   deps: OrphanResetCollaborators,
   slot: { slot: string; lifecycle?: unknown; phase?: unknown },
   ownerId: unknown,
-): Promise<boolean> {
+): Promise<'reset' | 'held' | 'changed'> {
   const stillOrphaned = (row: Readonly<Record<string, unknown>>) => {
     // Fleet refresh may have awaited a slow or reconnecting node while a
     // replay reclaimed this slot. Recheck at the serialized write, after
@@ -45,10 +48,16 @@ export async function resetOrphanedSlot(
     );
   };
   // A terminal owner whose release never ran can leave its blind trial's isolated Git.
-  const resetIfStillOrphaned = async () =>
-    (!deps.restoreLeftoverBlindTrialGit ||
-      (await deps.restoreLeftoverBlindTrialGit(slot.slot, stillOrphaned))) &&
-    (await deps.resetSlotIf(slot.slot, stillOrphaned));
+  const resetIfStillOrphaned = async () => {
+    if (
+      deps.restoreLeftoverBlindTrialGit &&
+      !(await deps.restoreLeftoverBlindTrialGit(slot.slot, stillOrphaned, [ownerId]))
+    )
+      return 'held' as const;
+    return (await deps.resetSlotIf(slot.slot, stillOrphaned))
+      ? ('reset' as const)
+      : ('changed' as const);
+  };
   return typeof ownerId === 'string'
     ? withRunTransition(ownerId, resetIfStillOrphaned)
     : resetIfStillOrphaned();

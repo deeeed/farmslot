@@ -2434,8 +2434,9 @@ test("orphan reconcile restores an ended blind trial's isolated Git before the s
     }),
     readSlotField: async () => owner.id,
     getRun: (id: string) => (id === owner.id ? owner : undefined),
-    restoreLeftoverBlindTrialGit: async (slotId, stillOwned) => {
+    restoreLeftoverBlindTrialGit: async (slotId, stillOwned, released) => {
       assert.equal(stillOwned(row), true, 'the restore runs under the same orphan predicate');
+      assert.deepEqual(released, [owner.id], 'an unfinished owner restore is replayed');
       restores.push(slotId);
       return restored;
     },

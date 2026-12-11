@@ -700,9 +700,9 @@ export async function reclaimRunlessHold(
       !row.handoff_run_id &&
       row[SLOT_CLEANUP_STOP_UNCONFIRMED] !== true &&
       !getRun(runId);
-    const leftover = await import('../evals/blind-trial-leftover.js');
-    const restored = await leftover.restoreLeftoverBlindTrialGitBeforeReset(slotId, stillHeld);
-    return restored && (await resetSlotIf(slotId, stillHeld));
+    const { restoreLeftoverBlindTrialGitBeforeReset: restore } =
+      await import('../evals/blind-trial-leftover.js');
+    return (await restore(slotId, stillHeld, [runId])) && (await resetSlotIf(slotId, stillHeld));
   } finally {
     endTerminalTeardown(slotId);
   }

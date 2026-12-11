@@ -217,8 +217,6 @@ class MonitorTerminalError extends Error {
 }
 const S = PipelineSteps;
 
-export { cleanupSlotAfterRunFailure };
-
 // Active monitor abort controllers — keyed by runId
 const activeMonitors = new Map<string, AbortController>();
 // ADR-027 Phase 2: runtime flags + replay generation counter persist on Run.engineState
@@ -1747,10 +1745,10 @@ function buildRecoveryDeps(): RunRecoveryCollaborators {
     setRunFlags,
     resetSlot,
     resetSlotIf,
-    restoreLeftoverBlindTrialGit: async (slotId, stillOwned) => {
+    restoreLeftoverBlindTrialGit: async (slotId, stillOwned, released) => {
       const { restoreLeftoverBlindTrialGitBeforeReset } =
         await import('../evals/blind-trial-leftover.js');
-      return restoreLeftoverBlindTrialGitBeforeReset(slotId, stillOwned);
+      return restoreLeftoverBlindTrialGitBeforeReset(slotId, stillOwned, released);
     },
     updateSlotStatusIf,
     isTerminalTeardownInFlight,

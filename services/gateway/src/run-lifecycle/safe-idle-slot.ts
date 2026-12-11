@@ -118,26 +118,12 @@ async function readCleanIdleSlot(slotId: string): Promise<boolean> {
 }
 
 /**
- * Restore the Git of an ended blind trial that still isolates this checkout, while the slot
- * row stays as observed. Resolves whether anything was restored.
+ * Whether a blind trial's isolated Git (no origin, fetch refused) explains a failed fetch. Only
+ * the fenced recovery restores it, after the ownership and admission checks every return passes.
  */
-async function healLeftoverBlindTrialGit(slotId: string, epoch?: number): Promise<boolean> {
-  const { loadSlotVars } = await import('../core/config.js');
-  const { readSlotRow } = await import('../core/state.js');
-  const { restoreLeftoverBlindTrialGit } = await import('../evals/blind-trial-leftover.js');
-  const observed = await readSlotRow(slotId);
-  if (!observed || (epoch !== undefined && Number(observed.slot_epoch) !== epoch)) return false;
-  const restored = await restoreLeftoverBlindTrialGit(await loadSlotVars(slotId), async () => {
-    const row = await readSlotRow(slotId);
-    if (
-      !row ||
-      row.slot_epoch !== observed.slot_epoch ||
-      row.current_run_id !== observed.current_run_id ||
-      row.phase === 'releasing'
-    )
-      throw new Error('Slot ownership changed before idle return');
-  });
-  return restored !== null;
+async function blindTrialGitIsolated(slotId: string): Promise<boolean> {
+  const { readSlotBlindTrialMarker } = await import('../evals/blind-trial-leftover.js');
+  return (await readSlotBlindTrialMarker(slotId)) !== null;
 }
 
 /** Automatic callers use the same positive evidence and fenced recovery as fleet release. */
@@ -163,16 +149,17 @@ export async function reuseSafeIdleSlot(
     // Keep the recovery graph lazy: replay also consumes the pure receipt reader.
     const { inspectSlotWorkspace } = await import('../methods/slot/workspace.js');
     const { loadFleetStatus } = await import('../fleet/state.js');
+    let isolated = false;
     const workspace = await inspectSlotWorkspace(slotId, { fetch: true }).catch(
       async (error: unknown) => {
-        // Isolated Git a blind trial left behind refuses the fetch; a heal answers it.
-        const healed = await healLeftoverBlindTrialGit(slotId, expected?.epoch).catch(
-          (heal: unknown) => {
-            throw new Error(`${(error as Error).message}; ${(heal as Error).message}`);
-          },
-        );
-        if (!healed) throw error;
-        return inspectSlotWorkspace(slotId, { fetch: true });
+        // Isolated Git a blind trial left behind refuses the fetch. Inspect it without one;
+        // the fenced recovery below restores it, then fetches.
+        const marked = await blindTrialGitIsolated(slotId).catch((read: unknown) => {
+          throw new Error(`${(error as Error).message}; ${(read as Error).message}`);
+        });
+        if (!marked) throw error;
+        isolated = true;
+        return inspectSlotWorkspace(slotId);
       },
     );
     if (
@@ -196,7 +183,7 @@ export async function reuseSafeIdleSlot(
       parkRunId = resolveIdleReturnParkRunId(owner, workspace, recordedHead);
       if (parkRunId) parkHeadSha = workspace.headSha;
     }
-    if (atVerifiedDefault(workspace)) return { kind: 'ready' };
+    if (!isolated && atVerifiedDefault(workspace)) return { kind: 'ready' };
     if (
       expected?.exactHead &&
       (!parkRunId || workspace.dirtyCount || workspace.headSha !== expected.parkHeadSha)

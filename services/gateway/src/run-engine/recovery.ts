@@ -233,11 +233,13 @@ export interface RunRecoveryCollaborators {
   ) => Promise<boolean>;
   /**
    * Restore Git a blind trial left isolated on `slotId` while `stillOwned` holds, before the
-   * orphan reset publishes it ready. False keeps the slot as it is.
+   * orphan reset publishes it ready, finishing any restore `released` runs left unfinished.
+   * False keeps the slot as it is.
    */
   restoreLeftoverBlindTrialGit?: (
     slotId: string,
     stillOwned: (slot: Readonly<Record<string, unknown>>) => boolean,
+    released: readonly unknown[],
   ) => Promise<boolean>;
   /** Conditional field write, for stamping a releasing fence that carries no age. */
   updateSlotStatusIf: (
@@ -1946,9 +1948,11 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
     }
     const reset = await resetOrphanedSlot(deps, slot, ownerId);
     console.log(
-      reset
+      reset === 'reset'
         ? `[run-engine] reconcile: orphaned ${slot.slot} (${slot.lifecycle}/${slot.phase}) → ready`
-        : `[run-engine] reconcile: ${slot.slot} ownership changed while refreshing; left alone`,
+        : reset === 'held'
+          ? `[run-engine] reconcile: ${slot.slot} kept: blind trial Git not restored; retried next pass`
+          : `[run-engine] reconcile: ${slot.slot} ownership changed while refreshing; left alone`,
     );
   }
 }

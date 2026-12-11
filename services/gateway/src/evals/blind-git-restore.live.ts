@@ -31,7 +31,7 @@ const packs = (directory: string) =>
 function fixture(
   label: string,
   withModule: boolean,
-  moduleAhead: false | 'other-file' | 'same-file' = false,
+  moduleAhead: false | 'other-file' | 'same-file' | 'directory' = false,
 ) {
   const dir = path.join(root, label);
   const repo = path.join(dir, 'repo');
@@ -54,6 +54,10 @@ function fixture(
     writeFileSync(path.join(repo, 'sdk/answer.txt'), 'reference-only\n');
     if (moduleAhead === 'same-file')
       writeFileSync(path.join(repo, 'sdk/value.txt'), 'module\nreference line\n');
+    if (moduleAhead === 'directory') {
+      mkdirSync(path.join(repo, 'sdk/config'));
+      writeFileSync(path.join(repo, 'sdk/config/defaults.json'), '{}\n');
+    }
     moduleHead = commit(path.join(repo, 'sdk'), 'hidden module answer');
     commit(repo, 'hidden answer');
   }
@@ -125,6 +129,26 @@ test('a staged path the original head also changed holds the restore with the ca
     git(module, 'show', ':value.txt'),
     'module edited by worker',
     'the staged work is intact',
+  );
+});
+
+test('a staged file where the original head added a directory holds the restore', () => {
+  const { repo, spec, moduleHead } = fixture('ahead-directory', true, 'directory');
+  const module = path.join(repo, 'sdk');
+  // The worker stages a file named like the directory the hidden commit adds.
+  writeFileSync(path.join(module, 'config'), 'worker file\n');
+  git(module, 'add', 'config');
+  // Replacing the directory with this file would stage deletion of config/defaults.json.
+  assert.throws(() => run('restore', spec), /original commit of .* also changes staged paths/);
+  assert.equal(git(repo, 'config', 'farmslot.blindRun'), 'trial', 'the trial marker stays');
+  // The retained original store; its core.worktree is relative to where it used to live.
+  const original = [`--git-dir=${path.join(spec.capsule, 'original.entry/modules/sdk')}`];
+  original.push(`--work-tree=${module}`);
+  assert.equal(git(module, ...original, 'rev-parse', 'HEAD'), moduleHead);
+  assert.match(
+    git(module, ...original, 'ls-files', '--stage', 'config/defaults.json'),
+    /\tconfig\/defaults\.json$/,
+    'the original module index still holds the added file',
   );
 });
 

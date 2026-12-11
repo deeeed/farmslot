@@ -12,21 +12,37 @@ import { readBlindTrialMarker, restoreBlindTrialGit } from './blind-trial.js';
  * reset that skipped the terminal restore leaves the capsule's Git (no remote, fetch refused)
  * for the next run. The capsule kept the original Git directory, so its exact remotes and
  * protocol settings come back. An active trial's Git, or one a live agent still uses, is never
- * touched.
- * Resolves to the restored trial's run id, or null when there was nothing to restore.
+ * touched: its marker is an error, never a clean slot.
+ * `released` names runs whose slot the caller is taking back even though they have not ended
+ * (a blocked worker's reset). Without a marker their capsule journals are still replayed: a
+ * restore stopped after the original Git returned has cleared the marker but not yet relinked
+ * submodule Git or finished the journal. A finished journal is a no-op.
+ * Resolves to the restored trial's run id, or null when no marker named one.
  */
 export async function restoreLeftoverBlindTrialGit(
   vars: SlotVars,
   assertOwnership: () => Promise<void>,
+  released: readonly string[] = [],
 ): Promise<string | null> {
   const runId = await readBlindTrialMarker(vars);
-  if (!runId) return null;
+  if (!runId) {
+    for (const id of new Set(released)) {
+      const run = await getRunWithArchived(id);
+      if (run?.engineState?.evalExperiment?.blind?.isolation?.slotId !== vars.slotId) continue;
+      const epoch = Number((await readSlotRow(vars.slotId))?.slot_epoch);
+      await restoreBlindTrialGit(run, vars, epoch, assertOwnership);
+    }
+    return null;
+  }
   const run = await getRunWithArchived(runId);
   if (!run)
     throw new Error(
       `Slot ${vars.slotId} Git is still isolated for blind trial ${runId}, which has no restorable run record`,
     );
-  if (!isTerminalRunStatus(run.status)) return null;
+  if (!isTerminalRunStatus(run.status) && !released.includes(runId))
+    throw new Error(
+      `Slot ${vars.slotId} Git is still isolated for blind trial ${runId}, which has not ended (${run.status})`,
+    );
   // An ended run's row says idle even when a gateway crash left its worker running.
   const { probeSlotLiveAgent } = await import('../methods/slot/recovery-admission.js');
   // Recorded panes cover a worker whose session was renamed away from the slot's name.
@@ -47,21 +63,33 @@ export async function restoreLeftoverBlindTrialGit(
   return runId;
 }
 
+/** The blind trial whose isolated Git `slotId`'s checkout still holds, if any. */
+export async function readSlotBlindTrialMarker(slotId: string): Promise<string | null> {
+  return readBlindTrialMarker(await loadSlotVars(slotId));
+}
+
 /**
  * Paths that publish a terminal owner's slot as ready without its run's release (orphan
- * reconcile, runless hold reclaim, failed-run reset) call this first. Resolves false when the
- * slot must stay as it is: its Git is still isolated and could not be restored here.
+ * reconcile, runless hold reclaim, failed-run reset) call this first, naming the runs whose
+ * slot they release. Resolves false when the slot must stay as it is: its Git is still
+ * isolated, or a released trial's restore is unfinished, and it could not be restored here.
  */
 export async function restoreLeftoverBlindTrialGitBeforeReset(
   slotId: string,
   stillOwned: (row: Readonly<Record<string, unknown>>) => boolean,
+  released: readonly unknown[],
 ): Promise<boolean> {
   try {
     const vars = await loadSlotVars(slotId);
-    await restoreLeftoverBlindTrialGit(vars, async () => {
-      const row = await readSlotRow(slotId);
-      if (!row || !stillOwned(row)) throw new Error('Slot ownership changed during the restore');
-    });
+    const runIds = released.filter((id): id is string => typeof id === 'string' && id !== '');
+    await restoreLeftoverBlindTrialGit(
+      vars,
+      async () => {
+        const row = await readSlotRow(slotId);
+        if (!row || !stillOwned(row)) throw new Error('Slot ownership changed during the restore');
+      },
+      runIds,
+    );
     return true;
   } catch (error) {
     // Not a swallowed failure: the caller keeps the slot out of dispatch and a later
