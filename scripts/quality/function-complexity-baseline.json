@@ -3545,9 +3545,9 @@
       "lines": 172,
       "complexity": 23
     },
-    "services/gateway/src/methods/eval.ts::evalTrialStart": {
-      "lines": 410,
-      "complexity": 71
+    "services/gateway/src/methods/eval.ts::startTrial": {
+      "lines": 384,
+      "complexity": 64
     },
     "services/gateway/src/methods/eval/candidate-setup.ts::resolveCandidateTemplate": {
       "lines": 224,

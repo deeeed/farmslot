@@ -1384,7 +1384,10 @@ test('evalTrialStart keeps a native transport distinct from the tmux default', a
     assert.equal(tmux.candidatePackage.axes.transport, undefined);
 
     const native = await runWithSessionOriginator(owner, () =>
-      evalTrialStart({ ...trialBase, transport: 'native', nativeProfile }, () => {}),
+      evalTrialStart(
+        { ...trialBase, transport: 'native', nativeProfile, isolation: 'exposed' },
+        () => {},
+      ),
     );
     if (native.run) runIds.push(native.run.id);
     assert.equal(native.deduped, false);
@@ -1406,7 +1409,10 @@ test('evalTrialStart keeps a native transport distinct from the tmux default', a
     assert.equal(axesInput.transport, 'native');
 
     const again = await runWithSessionOriginator(owner, () =>
-      evalTrialStart({ ...trialBase, transport: 'native', nativeProfile }, () => {}),
+      evalTrialStart(
+        { ...trialBase, transport: 'native', nativeProfile, isolation: 'exposed' },
+        () => {},
+      ),
     );
     assert.equal(again.deduped, true);
     assert.equal(again.run?.id, native.run?.id);

@@ -36,6 +36,8 @@ export interface BlindGitSpec {
   /** Protocol-owned directory name, resolved beside the real checkout on the node. */
   priorWorkDirectory?: string;
   proof?: EvalProofSource;
+  /** `boundary` also runs the minute-zero leak probe (implementation trials, first preparation). */
+  probe?: boolean;
   /** Captured from the admitted project/task, never from worker arguments. */
   proofBoundary?: {
     taskRoot: string;
@@ -70,7 +72,7 @@ export function blindHostRoots(
 const script = readFileSync(new URL('./blind-git.py', import.meta.url), 'utf8');
 
 export function buildBlindGitCommand(
-  action: 'plan' | 'isolate' | 'boundary' | 'verify' | 'restore' | 'park-ignored',
+  action: 'plan' | 'isolate' | 'boundary' | 'verify' | 'probe' | 'restore' | 'park-ignored',
   spec: BlindGitSpec,
 ): string {
   // Each slot's launch directory, own slot first, as tmux-launch-script.ts writes it.

@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
   type CandidateStrategy,
-  type EvalBlindTrial,
   evalComparisonEligibility,
   type EvalExperimentCreateParams,
   type EvalExperimentCreateResult,
@@ -43,14 +42,7 @@ import {
 import { getQueueSnapshot, tryDispatchNext } from '../backlog/dispatch-queue.js';
 import { EVAL_TASK_FLOW, loadProjectVars, loadSlotVars } from '../core/config.js';
 import { getOrchestratorTaskRoot } from '../core/index.js';
-import {
-  assertBlindProblem,
-  FULL_COMMIT,
-  referenceCommits,
-  referenceInputMarkers,
-  sourceComparisonDiff,
-  stablePatchId,
-} from '../evals/blind-inputs.js';
+import { FULL_COMMIT } from '../evals/blind-inputs.js';
 import {
   CANDIDATE_PACKAGE_FILENAME,
   computeCandidateStrategyFingerprint,
@@ -63,7 +55,6 @@ import {
   readResultPackageManifest,
   REFERENCE_PACKAGE_FILENAME,
   RESULT_PACKAGE_DIR,
-  sha256Text,
   syntheticEvalTicket,
   unavailableDiff,
   visualEvidenceFromArtifacts,
@@ -73,12 +64,20 @@ import {
 } from '../evals/package-store.js';
 import { resolveProofInput } from '../evals/proof-profile.js';
 import { evalSuiteCapUsage, setEvalSuiteCap } from '../evals/suite-cap-store.js';
+import {
+  admitBlindTrial,
+  assertRetainedTrialIsolation,
+  assertTrialIsolationRequest,
+  boundTrialStart,
+  candidateWriteLease,
+  trialCreateGuards,
+  type TrialStartCaller,
+} from '../evals/trial-admission.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
 import { resolveSkillsSourceOverrideForPlacement } from '../host-services/skills-source-override.js';
 import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
 import { resolveReviewRunnerModel } from '../review/orchestrator.js';
 import { getReviewConfig } from '../review/templates.js';
-import { resolveProjectSourceDiffFilter } from '../run-engine/diff-artifacts.js';
 import { isKnownRunner, resolveRequestedHarnessProfile } from '../runners/registry.js';
 import { getRun, updateRun } from '../runs/store.js';
 import { TEMPLATE_PROVENANCE_INPUT } from '../tasks/writer.js';
@@ -169,31 +168,6 @@ function candidateStartRefForReferencePackage(
   if (params.startRef?.trim() && params.startRef.trim() !== base)
     throw new Error("A blind trial must start at the reference package's verified base commit.");
   return { requestedRef: base, source: { kind: 'manual' }, auto: !params.startRef?.trim() };
-}
-
-async function referenceDiffText(
-  reference: ResultPackageManifest,
-  evalRoot: string,
-): Promise<string> {
-  if (!reference.diff.artifactPath)
-    throw new Error('A native reference diff is required for a blind trial.');
-  const roots = [evalRoot];
-  if (reference.source.kind === 'package' && reference.source.packagePath)
-    roots.push(path.dirname(path.dirname(path.dirname(reference.source.packagePath))));
-  if (reference.source.kind === 'prior-run' && reference.source.taskFile)
-    roots.push(path.dirname(reference.source.taskFile));
-  for (const root of roots) {
-    const file = path.resolve(root, reference.diff.artifactPath);
-    const relative = path.relative(root, file);
-    if (relative.startsWith('..') || path.isAbsolute(relative))
-      throw new Error('Reference diff must be a retained package artifact.');
-    try {
-      return await readFile(file, 'utf8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-  }
-  throw new Error('The retained reference diff is unavailable; recreate the reference package.');
 }
 
 function buildReferencePackage(input: {
@@ -521,6 +495,7 @@ const EVAL_TRIAL_START_PARAMS: Record<keyof EvalTrialStartParams, true> = {
   trialId: true,
   capGroupId: true,
   suiteId: true,
+  isolation: true,
 };
 
 function assertEvalTrialStartParams(params: EvalTrialStartParams): void {
@@ -659,6 +634,39 @@ async function existingTrialStartResult(input: {
   };
 }
 
+/** The retained trial's start result, refusing a reviewer or isolation change; undefined to create it. */
+async function retainedTrialStart(input: {
+  params: EvalTrialStartParams;
+  explicitTrialId: string | undefined;
+  experimentManifest: EvalExperimentManifest;
+  caseId: string;
+  strategyId: string;
+  trialId: string;
+  candidateStrategyFingerprint: string;
+  reviewer: { reviewRunner: string; model?: string } | undefined;
+}): Promise<EvalTrialStartResult | undefined> {
+  const { params, reviewer, trialId } = input;
+  const existingTrial = input.experimentManifest.trials.find(
+    (trial) =>
+      trial.caseId === input.caseId &&
+      trial.strategyId === input.strategyId &&
+      trial.trialId === trialId,
+  );
+  if (
+    existingTrial &&
+    ((params.review === false && existingTrial.review !== false) ||
+      (reviewer &&
+        (existingTrial.review === false ||
+          existingTrial.reviewRunner !== reviewer.reviewRunner ||
+          existingTrial.reviewModel !== reviewer.model)))
+  )
+    throw new Error(
+      `Reviewer override conflicts with retained trial ${trialId}; start a new trial to change its reviewer.`,
+    );
+  await assertRetainedTrialIsolation(existingTrial, params.isolation);
+  return existingTrialStartResult({ ...input, existingTrial });
+}
+
 function candidateDirectoryName(
   candidateStrategyFingerprint: string,
   trialSuffix?: string,
@@ -732,21 +740,38 @@ async function writeCandidateInputs(input: {
   }
 }
 
-export async function evalTrialStart(
+type EvalTrialStartOptions = {
+  beforeCreate?: () => void;
+  /** Sync stamp immediately after in-memory createRun (before awaitPersist). */
+  afterCreateSync?: (run: import('@farmslot/protocol').Run) => void;
+  /** Await durable queue stamp after afterCreateSync, before run JSON persist. */
+  durableStamp?: (run: import('@farmslot/protocol').Run) => void | Promise<void>;
+  /** Await run JSON write after create (queue claim handoff). */
+  awaitPersist?: boolean;
+  /** Called after durable createRun succeeds, before post-create package writes. */
+  afterCreate?: (run: import('@farmslot/protocol').Run) => void | Promise<void>;
+  /** A direct RPC caller; once it times out or disconnects, no run is created. */
+  caller?: TrialStartCaller;
+};
+
+export function evalTrialStart(
   params: EvalTrialStartParams,
   emit: (event: string, payload: unknown) => void,
-  options: {
-    beforeCreate?: () => void;
-    /** Sync stamp immediately after in-memory createRun (before awaitPersist). */
-    afterCreateSync?: (run: import('@farmslot/protocol').Run) => void;
-    /** Await durable queue stamp after afterCreateSync, before run JSON persist. */
-    durableStamp?: (run: import('@farmslot/protocol').Run) => void | Promise<void>;
-    /** Await run JSON write after create (queue claim handoff). */
-    awaitPersist?: boolean;
-    /** Called after durable createRun succeeds, before post-create package writes. */
-    afterCreate?: (run: import('@farmslot/protocol').Run) => void | Promise<void>;
-  } = {},
+  options: EvalTrialStartOptions = {},
 ): Promise<EvalTrialStartResult> {
+  return boundTrialStart(options.caller, (caller) => {
+    const writes = candidateWriteLease();
+    return startTrial(params, emit, { ...options, caller }, writes).finally(writes.release);
+  });
+}
+
+async function startTrial(
+  params: EvalTrialStartParams,
+  emit: (event: string, payload: unknown) => void,
+  options: EvalTrialStartOptions,
+  writes: ReturnType<typeof candidateWriteLease>,
+): Promise<EvalTrialStartResult> {
+  const startedAt = Date.now();
   assertEvalTrialStartParams(params);
   for (const key of ['reviewRunner', 'reviewModel'] as const) {
     const value = params[key];
@@ -762,7 +787,7 @@ export async function evalTrialStart(
           params.harnessProfile,
         )
       : undefined;
-  const experimentManifest = await readEvalExperimentManifest(params.experimentManifestPath);
+  let experimentManifest = await readEvalExperimentManifest(params.experimentManifestPath);
   if (experimentManifest.project !== params.project)
     throw new Error(
       `Experiment manifest project mismatch: expected ${params.project}, got ${experimentManifest.project}`,
@@ -836,12 +861,6 @@ export async function evalTrialStart(
   const trialId = trialIdFor(candidateStrategyFingerprint, trialSuffix);
   const variant = candidateVariant(params, candidateStrategyFingerprint, trialSuffix);
 
-  const existingTrial = experimentManifest.trials.find(
-    (trial) =>
-      trial.caseId === evalCase.caseId &&
-      trial.strategyId === strategyId &&
-      trial.trialId === trialId,
-  );
   const reviewer =
     params.reviewRunner !== undefined || params.reviewModel !== undefined
       ? resolveReviewRunnerModel(await getReviewConfig(params.project), {
@@ -855,60 +874,29 @@ export async function evalTrialStart(
       ? { review: false as const }
       : {};
 
-  if (
-    existingTrial &&
-    ((params.review === false && existingTrial.review !== false) ||
-      (reviewer &&
-        (existingTrial.review === false ||
-          existingTrial.reviewRunner !== reviewer.reviewRunner ||
-          existingTrial.reviewModel !== reviewer.model)))
-  )
-    throw new Error(
-      `Reviewer override conflicts with retained trial ${trialId}; start a new trial to change its reviewer.`,
-    );
-  const dedupedResult = await existingTrialStartResult({
-    existingTrial,
+  assertTrialIsolationRequest(params, proof);
+  const retained = {
     params,
     explicitTrialId,
-    experimentManifest,
+    caseId: evalCase.caseId,
     strategyId,
     trialId,
     candidateStrategyFingerprint,
-  });
+    reviewer,
+  };
+  const dedupedResult = await retainedTrialStart({ ...retained, experimentManifest });
   if (dedupedResult) return dedupedResult;
 
   const evalRoot = path.dirname(path.dirname(params.experimentManifestPath));
-  const allowed = proof
-    ? [proof.source.baseSha, proof.source.headSha].flatMap((sha) => [sha, sha.slice(0, 7)])
-    : [];
-  const markers = referenceInputMarkers(
+  const { blind, problem } = await admitBlindTrial({
+    params,
+    evalCase,
     referencePackage,
-    params.experimentManifestPath,
-    evalCase.referencePackagePath,
-  ).filter((marker) => !allowed.includes(marker));
-  const problem = assertBlindProblem(evalCase.problemStatement, markers);
-  const { sourceFilter } = await resolveProjectSourceDiffFilter(params.project);
-  const rawDiff = await referenceDiffText(referencePackage, evalRoot);
-  if (proof && sha256Text(rawDiff) !== proof.source.diffSha256)
-    throw new Error('Supplied implementation diff changed after proof admission.');
-  const referencePatchId = await stablePatchId(
-    proof ? rawDiff : sourceComparisonDiff(rawDiff, sourceFilter),
-  );
-  const commits = referenceCommits(referencePackage).filter(
-    (sha) => !proof || ![proof.source.baseSha, proof.source.headSha].includes(sha),
-  );
-  if (!referencePatchId || (!proof && commits.length === 0))
-    throw new Error('A blind trial requires a nonempty reference patch and head identity.');
-  const blind: EvalBlindTrial = {
-    version: 1,
-    ...(proof ? {} : { executionPolicy: 'normal-slot' }),
+    proof,
+    evalRoot,
     baseSha: candidateStartRef.requestedRef,
-    problemDigest: sha256Text(problem),
-    referenceCommits: commits,
-    referencePatchId,
-    forbiddenInputs: markers,
-    ...(proof ? { proof } : {}),
-  };
+    runner: params.runner ?? requestedHarness?.runner,
+  });
   const candidateDir = path.join(
     evalRoot,
     'candidates',
@@ -917,6 +905,11 @@ export async function evalTrialStart(
   const artifactsDir = path.join(candidateDir, 'artifacts');
   const packageDir = path.join(artifactsDir, RESULT_PACKAGE_DIR);
   const candidatePackagePath = path.join(packageDir, CANDIDATE_PACKAGE_FILENAME);
+  await writes.acquire(candidateDir, options.caller);
+  // A start of the same trial may have recorded it while this one waited for the lease.
+  experimentManifest = await readEvalExperimentManifest(params.experimentManifestPath);
+  const recordedResult = await retainedTrialStart({ ...retained, experimentManifest });
+  if (recordedResult) return recordedResult;
   await mkdir(packageDir, { recursive: true });
 
   const candidatePackageDraft = await writeResultPackageManifest(candidatePackagePath, {
@@ -1060,7 +1053,7 @@ export async function evalTrialStart(
         : {}),
       expectedExecutionTemplate: params.slotId ? templateResolution.executionTemplate : undefined,
       ...(skillsSourceOverride ? { expectedSkillsSourceOverride: skillsSourceOverride } : {}),
-      beforeCreate: options.beforeCreate,
+      ...trialCreateGuards(startedAt, options.caller, options.beforeCreate),
       afterCreateSync: (run) => {
         if (proof) run.qaSource = { baseSha: proof.source.baseSha, headSha: proof.source.headSha };
         // A queued trial has no slot yet. Retain the selected snapshot so final
@@ -1108,6 +1101,7 @@ export async function evalTrialStart(
     packagePath: candidatePackagePath,
     startedAt: run.createdAt,
     ...(resolvedHarnessProfile ? { harnessProfile: resolvedHarnessProfile } : {}),
+    ...(blind.exposed ? { exposed: true as const } : {}),
     missingData: candidatePackage.missingData,
   };
   const updatedEvalExperimentManifest: EvalExperimentManifest = {

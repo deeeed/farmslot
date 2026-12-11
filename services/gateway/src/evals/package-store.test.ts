@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -969,4 +969,50 @@ test('finalizeEvalResultPackageForRun distinguishes pi-stock vs pi-farmslot-v1 r
   });
   assert.notEqual(fpStock, fpV1);
   assert.notEqual(fpDefault, fpV1);
+});
+
+test('an experiment manifest is replaced whole, never rewritten under a reader', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'experiment-manifest-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const manifestPath = path.join(root, 'experiment.json');
+  const manifest: EvalExperimentManifest = {
+    version: 1,
+    kind: 'eval-experiment',
+    experimentId: 'experiment-1',
+    experimentKey: 'experiment-key-1',
+    createdAt: '2026-05-09T00:00:00.000Z',
+    updatedAt: '2026-05-09T00:00:00.000Z',
+    project: 'example-project',
+    familyId: 'family-1',
+    case: {
+      caseId: 'case-1',
+      source: {
+        kind: 'merged-pr',
+        repo: 'owner/repo',
+        prNumber: 123,
+        mergedAt: '2026-05-08T00:00:00.000Z',
+        headSha: 'abc123',
+      },
+      taskProfile: 'fix-bug',
+      objectiveHash: 'objective-1',
+      referencePackageId: 'reference-1',
+      referencePackageHash: 'hash-1',
+      referencePackagePath: path.join(root, 'reference.json'),
+    },
+    rubric: { taskProfile: 'fix-bug', rubricId: 'r', rubricVersion: '1', requiredEvidence: [] },
+    candidateStrategies: [],
+    trials: [],
+    missingData: [],
+  };
+  await writeEvalExperimentManifest(manifestPath, manifest);
+  const before = await readFile(manifestPath, 'utf8');
+  // A reader that opened the manifest before a trial finalizes still reads the complete prior file.
+  const reader = await open(manifestPath, 'r');
+  t.after(() => reader.close());
+  await writeEvalExperimentManifest(manifestPath, {
+    ...manifest,
+    updatedAt: '2026-05-10T00:00:00.000Z',
+  });
+  assert.equal(await reader.readFile('utf8'), before);
+  assert.match(await readFile(manifestPath, 'utf8'), /2026-05-10/);
 });

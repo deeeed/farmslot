@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { readTaskProvenance } from '@farmslot/agent-runtime';
@@ -27,6 +27,7 @@ import {
   type toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 
+import { writeAtomicText } from '../core/atomic-json.js';
 import { inferArtifactPurpose } from '../core/index.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
 
@@ -272,8 +273,7 @@ export function unavailableDiff(
 }
 
 export async function writeJsonFile(filePath: string, value: unknown): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, 'utf-8');
+  await writeAtomicText(filePath, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 export async function fileExists(filePath: string): Promise<boolean> {
