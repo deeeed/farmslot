@@ -10,6 +10,12 @@ import {
 
 import { redactCommandCredentials, REDACTED_CREDENTIAL } from '../core/credential-redaction.js';
 import {
+  describeScopeTicketSelection,
+  type ScopeTicketField,
+  type ScopeTicketSelection,
+  selectScopeTickets,
+} from '../dispatch/scope-ticket.js';
+import {
   type FetchedJiraIssue,
   fetchJiraIssue,
   type JiraConfig,
@@ -112,61 +118,55 @@ function normalizeHttpBaseUrl(raw: string | null | undefined): string | null {
 }
 
 /**
- * Extract linked Jira issue keys from explicit refs, PR title, branch name, and body.
+ * Select the review's scope tickets from explicit refs, PR title, branch name, and body.
  * When `projectPrefix` is configured, only keys matching `<projectPrefix>-<number>`
- * are extracted so prose identifiers (such as RFC-123 or AC-1) are ignored.
- * Deduplicated in priority order and bounded to `maxTickets` (default 3).
+ * are considered so prose identifiers (such as RFC-123 or AC-1) are ignored.
+ * Keys the PR closes or fixes come first, then Refs and explicit refs, then other
+ * mentions; keys marked as follow-up or related work are skipped. Bounded to
+ * `maxTickets` (default 3).
  */
-export function extractLinkedJiraKeys(input: TicketKeyExtractionInput): string[] {
+export function selectLinkedJiraKeys(input: TicketKeyExtractionInput): ScopeTicketSelection {
   const maxTickets = Math.max(1, Math.floor(input.maxTickets ?? DEFAULT_MAX_TICKETS));
   const rawPrefix = typeof input.projectPrefix === 'string' ? input.projectPrefix.trim() : '';
   const prefix = VALID_PROJECT_PREFIX.test(rawPrefix) ? rawPrefix.toUpperCase() : null;
   const baseUrl = normalizeHttpBaseUrl(input.baseUrl);
-  const seen = new Set<string>();
-  const keys: string[] = [];
-
-  const record = (raw: string): boolean => {
+  const normalize = (raw: string): string | null => {
     const key = raw.trim().toUpperCase();
-    if (!VALID_JIRA_KEY.test(key)) return false;
-    if (prefix && !key.startsWith(`${prefix}-`)) return false;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    keys.push(key);
-    return keys.length >= maxTickets;
+    if (!VALID_JIRA_KEY.test(key)) return null;
+    return prefix && !key.startsWith(`${prefix}-`) ? null : key;
   };
 
-  for (const explicit of input.explicitKeys ?? []) {
-    if (record(explicit)) return keys;
-  }
-
+  let pattern: RegExp | undefined;
+  let fields: ScopeTicketField[] = [];
   if (prefix) {
-    const pattern = new RegExp(
+    pattern = new RegExp(
       `(?<![A-Za-z0-9])(${escapeRegExp(prefix)}-[1-9]\\d*)(?![A-Za-z0-9])`,
       'gi',
     );
-    for (const source of [input.title, input.branch, input.body]) {
-      if (typeof source !== 'string' || !source) continue;
-      for (const match of source.matchAll(pattern)) {
-        if (record(match[1]!)) return keys;
-      }
-    }
-    return keys;
-  }
-
-  if (baseUrl) {
-    const linkPattern = new RegExp(
+    fields = [
+      { name: 'PR title', text: input.title },
+      { name: 'branch name', text: input.branch },
+      { name: 'PR body', text: input.body },
+    ];
+  } else if (baseUrl) {
+    pattern = new RegExp(
       `${escapeRegExp(baseUrl)}/browse/([A-Z][A-Z0-9]*-[1-9]\\d*)(?![A-Za-z0-9])`,
       'gi',
     );
-    for (const source of [input.title, input.body]) {
-      if (typeof source !== 'string' || !source) continue;
-      for (const match of source.matchAll(linkPattern)) {
-        if (record(match[1]!)) return keys;
-      }
-    }
+    fields = [
+      { name: 'PR title', text: input.title },
+      { name: 'PR body', text: input.body },
+    ];
   }
 
-  return keys;
+  const selection = selectScopeTickets({
+    explicitKeys: input.explicitKeys,
+    fields,
+    pattern,
+    normalize,
+  });
+  const chosen = selection.chosen.slice(0, maxTickets);
+  return { ...selection, keys: chosen.map(({ key }) => key), chosen };
 }
 
 /**
@@ -264,7 +264,7 @@ export async function prefetchReviewTicketContext(
   const baseUrl = normalizeHttpBaseUrl(input.jira?.base_url);
   if (!baseUrl) return null;
 
-  const keys = extractLinkedJiraKeys({
+  const selection = selectLinkedJiraKeys({
     projectPrefix: input.jira?.project,
     baseUrl,
     title: input.title,
@@ -273,7 +273,13 @@ export async function prefetchReviewTicketContext(
     explicitKeys: input.explicitKeys,
     maxTickets: input.maxTickets,
   });
-  if (keys.length === 0) return null;
+  const warn = deps.warn ?? ((message: string) => console.warn(message));
+  const { keys } = selection;
+  if (keys.length === 0) {
+    if (selection.skipped.length > 0)
+      warn(`[review-ticket-context] ${describeScopeTicketSelection(selection)}`);
+    return null;
+  }
 
   const config: JiraConfig = {
     baseUrl,
@@ -281,7 +287,6 @@ export async function prefetchReviewTicketContext(
     apiTokenEnv: input.jira?.api_token_env,
   };
   const resolveAuth = deps.resolveAuth ?? resolveJiraAuth;
-  const warn = deps.warn ?? ((message: string) => console.warn(message));
   const auth = resolveAuth(config);
   const secretValues = [
     auth.token ?? '',
@@ -325,8 +330,8 @@ export async function prefetchReviewTicketContext(
     artifactPath: TICKET_CONTEXT_ARTIFACT,
     keys: tickets.map((ticket) => ticket.key),
     tickets,
-    markdown: renderTicketContextMarkdown(tickets),
-    inlineSummary: renderTicketContextInlineSummary(tickets),
+    markdown: renderTicketContextMarkdown(tickets, selection),
+    inlineSummary: renderTicketContextInlineSummary(tickets, selection),
   };
 }
 

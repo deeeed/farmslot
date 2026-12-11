@@ -1,0 +1,3 @@
+- Review diff-scope rule: a sensitive change the PR title or description states as its purpose without a covering ticket is now a minor question ("Link the ticket that covers <change>") instead of a blocker; silent dependency, CI and agent-config changes stay blockers.
+- Missing or ambiguous scope is reported as "Scope unverified" with a plain ask, never a blocker by itself.
+- Published scope findings name the ticket key, what it covers and which files fall outside it, without internal process terms such as "frozen", "authorization", "Trigger:" or "the task".

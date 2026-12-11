@@ -10,15 +10,15 @@ import { withReviewWorkspaceTaskFixture } from '../review-workspaces/task-fixtur
 import { buildReviewExecutionContract } from '../tasks/writer.js';
 
 import {
-  extractLinkedJiraKeys,
   prefetchReviewTicketContext,
   sanitizeTicketText,
+  selectLinkedJiraKeys,
   TICKET_CONTEXT_ARTIFACT,
   writeReviewTicketContextForRun,
 } from './ticket-context.js';
 
-test('extractLinkedJiraKeys extracts from title, branch, and body respecting project prefix and deduping', () => {
-  const keys = extractLinkedJiraKeys({
+test('selectLinkedJiraKeys puts the closed key first, then title, branch, and body mentions respecting project prefix and deduping', () => {
+  const { keys } = selectLinkedJiraKeys({
     projectPrefix: 'ABC',
     baseUrl: 'https://jira.example.test',
     title: '[abc-101] Fix settlement rounding (see XYZ-999)',
@@ -29,11 +29,11 @@ test('extractLinkedJiraKeys extracts from title, branch, and body respecting pro
     ].join('\n'),
   });
 
-  assert.deepEqual(keys, ['ABC-101', 'ABC-202', 'ABC-303']);
+  assert.deepEqual(keys, ['ABC-303', 'ABC-101', 'ABC-202']);
 });
 
-test('extractLinkedJiraKeys prioritizes explicit keys and respects custom maxTickets bound', () => {
-  const keys = extractLinkedJiraKeys({
+test('selectLinkedJiraKeys puts explicit keys before mentions and respects custom maxTickets bound', () => {
+  const { keys } = selectLinkedJiraKeys({
     projectPrefix: 'ABC',
     explicitKeys: ['abc-900', 'XYZ-12'],
     title: 'ABC-100 title',
@@ -45,8 +45,8 @@ test('extractLinkedJiraKeys prioritizes explicit keys and respects custom maxTic
   assert.deepEqual(keys, ['ABC-900', 'ABC-100']);
 });
 
-test('extractLinkedJiraKeys falls back to Jira browse URLs when projectPrefix is omitted', () => {
-  const keys = extractLinkedJiraKeys({
+test('selectLinkedJiraKeys falls back to Jira browse URLs when projectPrefix is omitted', () => {
+  const { keys } = selectLinkedJiraKeys({
     baseUrl: 'https://jira.example.test/',
     title: 'Fix bug ABC-111 without prefix config',
     branch: 'fix/abc-222',
@@ -126,6 +126,55 @@ test('prefetchReviewTicketContext fetches summary, status, description, AC and r
     result.inlineSummary,
     /\*\*ABC-123\*\* \(In Progress\) — Enforce billing cap \[2 AC\]/,
   );
+});
+
+test('prefetchReviewTicketContext never fetches a follow-up key and records the chosen scope source', async () => {
+  const fetched: string[] = [];
+  const warnings: string[] = [];
+  const deps = {
+    resolveAuth: () => ({
+      email: 'bot@example.test',
+      token: 'token-value',
+      emailVar: 'E',
+      tokenVar: 'T',
+    }),
+    fetchIssue: async (key: string) => {
+      fetched.push(key);
+      return { source: 'jira' as const, jiraKey: key, title: `Ticket ${key}` };
+    },
+    warn: (message: string) => warnings.push(message),
+  };
+  const jira = { project: 'ABC', base_url: 'https://jira.example.test' };
+
+  const followUpOnly = await prefetchReviewTicketContext(
+    {
+      jira,
+      title: 'chore: upgrade example-lib to 29.0.0',
+      body: 'Upgrade example-lib.\n\nFollow-up: ABC-7 tracks the docs migration.',
+    },
+    deps,
+  );
+  assert.equal(followUpOnly, null);
+  assert.deepEqual(fetched, []);
+  assert.deepEqual(warnings, [
+    '[review-ticket-context] no scope ticket; skipped ABC-7 (the PR body marks it as follow-up or related work)',
+  ]);
+
+  const closes = await prefetchReviewTicketContext(
+    {
+      jira,
+      title: 'fix: guard empty order list',
+      body: 'Follow-up: ABC-2 tracks cleanup.\nCloses ABC-1',
+    },
+    deps,
+  );
+  assert(closes);
+  assert.deepEqual(fetched, ['ABC-1']);
+  assert.match(
+    closes.markdown,
+    /## Scope ticket selection\n\n- ABC-1: chosen because the PR body closes or fixes it\.\n- ABC-2: skipped because the PR body marks it as follow-up or related work\./,
+  );
+  assert.match(closes.inlineSummary, /### Scope ticket selection\n\n- ABC-1: chosen because/);
 });
 
 test('prefetchReviewTicketContext fails open when jira config or credentials are absent', async () => {

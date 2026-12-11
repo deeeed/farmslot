@@ -1,0 +1,142 @@
+/**
+ * Which tickets a PR names as its scope. A PR that closes or fixes a ticket names its
+ * scope; Refs lines and dispatch refs come next, then other mentions. A key the PR marks
+ * as follow-up, related or tracking other work is never its scope.
+ */
+
+/** Scope sources, strongest first. */
+export type ScopeTicketSource = 'closes' | 'refs' | 'mention';
+
+export interface ScopeTicketChoice {
+  key: string;
+  source: ScopeTicketSource;
+  /** Plain-language reason, e.g. "the PR body closes or fixes it". */
+  reason: string;
+}
+
+export interface ScopeTicketSelection {
+  /** Scope keys, strongest source first. */
+  keys: string[];
+  chosen: ScopeTicketChoice[];
+  skipped: Array<{ key: string; reason: string }>;
+}
+
+export interface ScopeTicketField {
+  /** Shown in reasons: "PR title", "PR body", "branch name". */
+  name: string;
+  text: string | null | undefined;
+}
+
+export interface SelectScopeTicketsInput {
+  /** Dispatch or operator refs; the PR text never skips them. */
+  explicitKeys?: readonly string[];
+  fields: readonly ScopeTicketField[];
+  /** Global pattern whose first capture group is the key; without one, fields are not read. */
+  pattern?: RegExp;
+  /** Returns the canonical key, or null to ignore the match. */
+  normalize: (raw: string) => string | null;
+}
+
+const RANK: Record<ScopeTicketSource, number> = { closes: 0, refs: 1, mention: 2 };
+// Optional markdown link label or bracket between the keyword and the key.
+const LINK_LEAD = String.raw`\s*:?\s*(?:\[[^\]\n]*\]\(|\[)?$`;
+const CLOSES_BEFORE = new RegExp(
+  String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)${LINK_LEAD}`,
+  'i',
+);
+const REFS_BEFORE = new RegExp(String.raw`\b(?:refs?|references?)${LINK_LEAD}`, 'i');
+const REFS_LINE = /^\W*(?:refs?|references?)\s*:/i;
+const FOLLOW_UP_CLAUSE =
+  /\bfollow[- ]?ups?\b|\brelate[sd]?\s+(?:to|tickets?|issues?|work)\b|\brelated\s*:|\btracks\b|\btracked\s+(?:in|by)\b|\bsee\s+also\b/i;
+const FOLLOW_UP_AFTER =
+  /^[\])\s:—–-]*(?:tracks\b|tracked\s+(?:in|by)\b|is\s+(?:a\s+)?follow[- ]?up\b)/i;
+const FOLLOW_UP_HEADING = /\bfollow[- ]?ups?\b|\brelated\b|\bsee\s+also\b/i;
+const HEADING = /^\s{0,3}(?:#{1,6}\s+(.*)|\*\*([^*\n]+)\*\*:?)\s*$/;
+
+type Mention =
+  | { kind: 'scope'; source: ScopeTicketSource; reason: string }
+  | { kind: 'skip'; reason: string };
+
+function nearestHeading(text: string, lineStart: number): string | null {
+  const lines = text.slice(0, lineStart).split('\n');
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const heading = HEADING.exec(lines[i]!);
+    if (heading) return heading[1] ?? heading[2] ?? null;
+  }
+  return null;
+}
+
+function classifyMention(field: string, text: string, start: number, end: number): Mention {
+  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+  const lineEnd = text.indexOf('\n', end);
+  // A bare key inside a tracker link reads as the link: drop the URL before it.
+  const before = text.slice(lineStart, start).replace(/https?:\/\/\S*$/, '');
+  const after = text.slice(end, lineEnd === -1 ? undefined : lineEnd);
+  // The clause is the text since the last sentence break on this line.
+  const clause = before.split(/[.;!?](?:\s|$)/).at(-1) ?? before;
+  if (CLOSES_BEFORE.test(before))
+    return { kind: 'scope', source: 'closes', reason: `the ${field} closes or fixes it` };
+  if (FOLLOW_UP_CLAUSE.test(clause) || FOLLOW_UP_AFTER.test(after))
+    return { kind: 'skip', reason: `the ${field} marks it as follow-up or related work` };
+  const heading = nearestHeading(text, lineStart);
+  if (heading && FOLLOW_UP_HEADING.test(heading))
+    return { kind: 'skip', reason: `the ${field} lists it under "${heading.trim()}"` };
+  if (REFS_BEFORE.test(before) || REFS_LINE.test(before))
+    return { kind: 'scope', source: 'refs', reason: `the ${field} lists it as Refs` };
+  return { kind: 'scope', source: 'mention', reason: `the ${field} mentions it` };
+}
+
+export function selectScopeTickets(input: SelectScopeTicketsInput): ScopeTicketSelection {
+  const best = new Map<string, ScopeTicketChoice & { order: number }>();
+  const skipped = new Map<string, string>();
+  let order = 0;
+  const offer = (choice: ScopeTicketChoice) => {
+    const previous = best.get(choice.key);
+    if (!previous || RANK[choice.source] < RANK[previous.source])
+      best.set(choice.key, { ...choice, order: previous?.order ?? order++ });
+  };
+
+  const explicit = new Set<string>();
+  for (const raw of input.explicitKeys ?? []) {
+    const key = input.normalize(raw);
+    if (!key) continue;
+    explicit.add(key);
+    offer({ key, source: 'refs', reason: 'the dispatch names it' });
+  }
+  const { pattern } = input;
+  for (const field of input.fields) {
+    if (!field.text || !pattern) continue;
+    for (const match of field.text.matchAll(pattern)) {
+      const key = input.normalize(match[1]!);
+      if (!key) continue;
+      const start = match.index!;
+      const mention = classifyMention(field.name, field.text, start, start + match[0].length);
+      if (mention.kind === 'scope') offer({ key, ...mention });
+      else if (!explicit.has(key) && !skipped.has(key)) skipped.set(key, mention.reason);
+    }
+  }
+
+  // A key the PR marks as follow-up anywhere is not its scope, unless it says it closes it.
+  const chosen = [...best.values()]
+    .filter(({ key, source }) => source === 'closes' || explicit.has(key) || !skipped.has(key))
+    .sort((a, b) => RANK[a.source] - RANK[b.source] || a.order - b.order)
+    .map(({ key, source, reason }) => ({ key, source, reason }));
+  const kept = new Set(chosen.map(({ key }) => key));
+  return {
+    keys: chosen.map(({ key }) => key),
+    chosen,
+    skipped: [...skipped]
+      .filter(([key]) => !kept.has(key))
+      .map(([key, reason]) => ({ key, reason })),
+  };
+}
+
+/** One line for logs and the review's ticket context. */
+export function describeScopeTicketSelection(selection: ScopeTicketSelection): string {
+  const chosen = selection.chosen.map(({ key, reason }) => `${key} (${reason})`);
+  const skipped = selection.skipped.map(({ key, reason }) => `${key} (${reason})`);
+  return [
+    chosen.length ? `scope ticket ${chosen.join(', ')}` : 'no scope ticket',
+    ...(skipped.length ? [`skipped ${skipped.join(', ')}`] : []),
+  ].join('; ');
+}

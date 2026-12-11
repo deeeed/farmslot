@@ -59,10 +59,12 @@ The step that writes a recipe requires `.sandbox/farmslot-farm/agent/recipe-qual
 
 ## Diff scope
 
-Apply this rule in every self-review, review and review-pr, including paired reviews. Compare every changed file in the whole current contribution against the frozen ticket description and acceptance criteria. Each file must serve an AC or a required test for it.
-Warm reviews keep correctness checks on their saved delta, and so does the delta-scoped cold review that runs when a warm reviewer session can't continue; both still inventory the whole current contribution for scope. Earlier approval does not authorize extra files. Preserve explicit ticket authorizations; do not infer authorization from a previous reviewer, a passing test or a helpful change.
+Apply this rule in every self-review, review and review-pr, including paired reviews. Compare every changed file in the whole current contribution with the scope ticket's description and acceptance criteria. Each file must serve an acceptance criterion or a test it requires.
+Warm reviews keep correctness checks on their saved delta, and so does the delta-scoped cold review that runs when a warm reviewer session can't continue; both still list every file of the whole current contribution for scope. An earlier approval does not put extra files in scope. Keep what the ticket explicitly allows; a previous reviewer, a passing test or a helpful change does not put a change in scope.
 
-BLOCKER unless the ticket explicitly authorizes the change:
+Scope ticket: use the ticket the PR closes or fixes, then tickets listed as Refs, then other linked tickets. A ticket the PR marks as follow-up, related or tracking other work is never the scope ticket. State which ticket you used and where it came from.
+
+BLOCKER when the scope ticket does not cover the change and the PR title or description does not state it as the PR's purpose (a silent change):
 - CI/workflow.
 - agent/editor configuration.
 - dependency/lockfile.
@@ -70,10 +72,15 @@ BLOCKER unless the ticket explicitly authorizes the change:
 - Repository-wide formatting churn.
 - Behavioral or production-code changes beyond the ticket's root cause (extra features, unsolicited edits to neighboring components or callers, or speculative fixes for unrelated paths not required by the ticket's acceptance criteria).
 
-A required test does not by itself authorize a CI job, agent configuration or dependency change. Inspect sensitive-path candidates against the actual ticket; a path match is a review prompt, not proof of authorization or a waiver.
+QUESTION, not a blocker: when the scope ticket does not cover one of these changes but the PR title or description states it as the PR's purpose, report a minor finding that asks "Link the ticket that covers <change>."
+Scope unverified: when no scope ticket was found, or several could apply and none is preferred, report a minor finding that says "Scope unverified" and asks for the ticket link. Scope unverified is never a blocker by itself; a silent sensitive change is still a blocker.
+
+A required test does not by itself put a CI job, agent configuration or dependency change in scope. Check sensitive-path candidates against the actual ticket; a path match is a review prompt, not proof that the ticket covers or waives the change.
 SHOULD-FIX: unrelated refactors, renames or dead-code removal outside the touched area, and new abstractions with one caller (a parameter added to an existing function is not one).
 
-The verdict or self-review report must contain a `## Diff scope` section with one row per changed file: `File | Ticket AC or required test | Scope justification or finding`. Identify the source of any explicit authorization. List out-of-scope changes as findings. Any scope BLOCKER requires REQUEST_CHANGES, never APPROVE. For self-review, fix the scope blocker before marking the review complete. Missing ticket scope or an unavailable inventory is unverified, never a clean scope result.
+The verdict or self-review report must contain a `## Diff scope` section that first names the scope ticket and where it came from, then lists one row per changed file: `File | Ticket AC or required test | Scope note or finding`. List out-of-scope changes as findings. Any scope BLOCKER requires REQUEST_CHANGES, never APPROVE. For self-review, fix the scope blocker before marking the review complete. Missing ticket scope or an unavailable file list is "Scope unverified", never a clean scope result.
+Write scope findings in plain language. Name the ticket key, say what it covers and which files fall outside it, for example: "<KEY> covers <what the ticket asks for>; <files> change <category>, which it does not cover."
+Published wording: do not use internal process words in published findings: "frozen", "authorization" or "authorize", "Trigger:", "the task".
 
 ## Checklist
 

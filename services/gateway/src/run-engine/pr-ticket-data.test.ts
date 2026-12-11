@@ -126,6 +126,31 @@ test('PR body browse links to the project Jira are prefetched; other hosts and p
   assert.equal(data.jiraKey, 'TAT-4355');
 });
 
+test('a PR body link marked as follow-up never becomes the run ticket; the closed ticket leads', async () => {
+  body = [
+    'Upgrade example-lib to 29.0.0.',
+    '',
+    'Follow-up: https://jira.example.test/browse/TAT-5001 tracks the docs migration.',
+  ].join('\n');
+  runs.set('run', run());
+  requestedKeys.length = 0;
+  await fetchPRData('run');
+  let data = runs.get('run')!.ticketData!;
+  assert.deepEqual(requestedKeys, []);
+  assert.equal(data.jiraKey, undefined);
+  assert.deepEqual(data.linkedTickets ?? [], []);
+
+  body = [
+    'See https://jira.example.test/browse/TAT-5003 for history.',
+    'Follow-up: https://jira.example.test/browse/TAT-5001 tracks the docs migration.',
+    'Closes https://jira.example.test/browse/TAT-5002',
+  ].join('\n');
+  await fetchPRData('run');
+  data = runs.get('run')!.ticketData!;
+  assert.deepEqual(requestedKeys, ['TAT-5002', 'TAT-5003']);
+  assert.equal(data.jiraKey, 'TAT-5002');
+});
+
 test('a later fetch follows the current PR body: a replaced or removed link drops its ticket', async () => {
   body = 'Fixes: https://jira.example.test/browse/TAT-1001';
   runs.set('run', run());
