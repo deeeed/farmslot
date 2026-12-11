@@ -387,7 +387,23 @@ test('sandbox-dev never signals a root recorded without a start time', async (t)
 /** A copy of the launcher in a temp tree whose scripts/dev.sh is <devSh>. */
 async function freshFixture(t, devSh) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'dev-start-mode-fresh-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const runtime = path.join(root, 'runtime');
+  // Process groups of detached launchers; each holds the stack, curls and
+  // subshells that launcher started. Killed with the recorded stack pid before
+  // the tree goes, whichever way the test ended.
+  const groups = new Set();
+  t.after(() => {
+    const pidFile = path.join(runtime, 'sandbox-dev.pid');
+    const recorded = existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8').trim()) : 0;
+    for (const pid of [...[...groups].map((g) => -g), recorded].filter(Boolean)) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Expected: the group or pid is already gone.
+      }
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
   const setup = path.join(root, 'tree/projects/farmslot-farm/setup');
   mkdirSync(setup, { recursive: true });
   mkdirSync(path.join(root, 'tree/scripts'));
@@ -397,7 +413,6 @@ async function freshFixture(t, devSh) {
   }
   writeFileSync(path.join(root, 'tree/scripts/dev.sh'), devSh);
   const checkout = path.join(root, 'slot');
-  const runtime = path.join(root, 'runtime');
   mkdirSync(checkout);
   mkdirSync(path.join(runtime, 'home'), { recursive: true });
   const [gatewayPort, vitePort] = await Promise.all([freePort(), freePort()]);
@@ -410,7 +425,7 @@ async function freshFixture(t, devSh) {
     FARMSLOT_RUNTIME_DIR: runtime,
   };
   const sandbox = (action) => runSandboxDev(script, action, gatewayPort, env);
-  return { checkout, runtime, gatewayPort, vitePort, script, env, sandbox };
+  return { checkout, runtime, gatewayPort, vitePort, script, env, sandbox, groups };
 }
 
 const listen = (port) =>
@@ -500,21 +515,17 @@ const acceptedBy = (checkout) => {
 };
 
 /**
- * Runs <action>, SIGKILLs its launcher once the gateway accepts a new probe it
- * will never answer, waits for the launcher to exit, and adds every stack pid
- * seen so far to <stackPids>.
+ * Runs <action> in its own process group, SIGKILLs the launcher once the
+ * gateway accepts a new probe it will never answer, and waits for it to exit.
  */
-async function killDuringProbe(
-  t,
-  { script, env, gatewayPort, checkout, runtime },
-  action,
-  stackPids,
-) {
+async function killDuringProbe(t, { script, env, gatewayPort, checkout, groups }, action) {
   const before = acceptedBy(checkout).length;
   const launcher = spawn('bash', [script, action, '--gateway-port', gatewayPort], {
     env,
     stdio: 'ignore',
+    detached: true,
   });
+  groups.add(launcher.pid);
   const exited = new Promise((resolve) => launcher.once('exit', resolve));
   t.after(async () => {
     if (launcher.exitCode === null && launcher.signalCode === null) launcher.kill('SIGKILL');
@@ -527,32 +538,19 @@ async function killDuringProbe(
   }
   launcher.kill('SIGKILL');
   await within15s(exited, `${action} launcher did not exit`);
-  const pidFile = path.join(runtime, 'sandbox-dev.pid');
-  if (existsSync(pidFile)) stackPids.add(readFileSync(pidFile, 'utf8').trim());
-  for (const pid of acceptedBy(checkout)) stackPids.add(pid);
 }
 
 test('a launcher killed during a stalled readiness probe does not keep the lock', async (t) => {
   // The gateway accepts connections, records each one, and never answers, so
   // the probe stalls; the test kills the launcher only once that happened.
+  // Fixture teardown kills both launchers' groups, stacks included.
   const fixture = await freshFixture(
     t,
     `exec "${process.execPath}" -e "require('node:net').createServer(()=>require('node:fs').appendFileSync('accepted',process.pid+' ')).listen($GATEWAY_PORT,'127.0.0.1')"\n`,
   );
-  // Registered before any launch; filled as stacks show up, read only at teardown.
-  const stackPids = new Set();
-  t.after(() => {
-    for (const pid of [...stackPids].filter(Boolean)) {
-      try {
-        process.kill(Number(pid));
-      } catch {
-        // Expected: the pid is already gone.
-      }
-    }
-  });
-  await killDuringProbe(t, fixture, 'start', stackPids);
+  await killDuringProbe(t, fixture, 'start');
   // restart probes the still-running stalled stack before stopping it.
-  await killDuringProbe(t, fixture, 'restart', stackPids);
+  await killDuringProbe(t, fixture, 'restart');
 
   // Nothing the killed launchers left behind (stalled curls, subshells) holds the lock.
   await execFileAsync('python3', [
