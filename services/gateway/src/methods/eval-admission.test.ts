@@ -49,8 +49,15 @@ mock.module('../run-engine/diff-artifacts.js', {
 // Clock skew applied at the pre-create boundary, so a deadline test cannot pass earlier.
 let createSkewMs = 0;
 // Like runCreate: the storage fence and other awaits come first, then the synchronous guard.
-const create: typeof runCreate = (params, _emit, options) =>
-  useReviewWorkspaceStorage(async () => createFixture(params, options), options?.storageWaitMs);
+// Notified as a start reaches run creation, before the storage fence arms its wait.
+let onCreate: (() => void) | undefined;
+const create: typeof runCreate = (params, _emit, options) => {
+  onCreate?.();
+  return useReviewWorkspaceStorage(
+    async () => createFixture(params, options),
+    options?.storageWaitMs,
+  );
+};
 const createFixture = (
   params: Parameters<typeof runCreate>[0],
   options: Parameters<typeof runCreate>[2],
@@ -427,6 +434,34 @@ test('a start abandoned before its writes cannot overwrite the retry that finish
   assert.equal(candidate.packageHash, recorded?.packageHash);
 });
 
+test('a retry that waited behind a finished start returns its run and keeps its package', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const params = { ...trialParams(experimentManifestPath), trialId: 'queued' };
+  let resume!: () => void;
+  let reached!: () => void;
+  const stalled = new Promise<void>((resolve) => (reached = resolve));
+  stallAdmission = () => {
+    reached();
+    return new Promise<void>((resolve) => (resume = resolve));
+  };
+  const before = requests.length;
+  // The retry read the experiment before the trial was recorded, then stalls before its writes.
+  const retry = evalTrialStart(params, () => {}, {
+    caller: { deadlineMs: 60_000, connected: () => true },
+  });
+  await stalled;
+  const first = await evalTrialStart(params, () => {});
+  resume();
+  const retried = await retry;
+  assert.equal(retried.deduped, true);
+  assert.equal(retried.run?.id, first.run?.id);
+  assert.equal(requests.length, before + 1);
+  const recorded = first.experimentManifest.trials.find((trial) => trial.trialId === first.trialId);
+  const candidate = JSON.parse(await readFile(first.candidatePackagePath, 'utf8'));
+  assert.equal(candidate.runId, first.run?.id);
+  assert.equal(candidate.packageHash, recorded?.packageHash);
+});
+
 test('a storage reclamation held through admission answers STORAGE_RECLAMATION_PENDING', async (t) => {
   const { experimentManifestPath } = await mergedPrExperiment(t);
   let release!: () => void;
@@ -436,16 +471,25 @@ test('a storage reclamation held through admission answers STORAGE_RECLAMATION_P
     return [];
   });
   t.after(async () => {
+    onCreate = undefined;
     release();
     await reclaim;
   });
+  let atFence!: () => void;
+  const fenced = new Promise<void>((resolve) => (atFence = resolve));
+  onCreate = atFence;
+  mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => mock.timers.reset());
   const before = requests.length;
+  const start = evalTrialStart(trialParams(experimentManifestPath), () => {}, {
+    caller: { deadlineMs: 60_000, connected: () => true },
+  });
+  let outcome: unknown;
+  void start.catch((error: unknown) => (outcome = error));
+  await fenced;
   // The fence gives up 1 s before the caller's deadline, so its specific error wins the race.
-  await assert.rejects(
-    evalTrialStart(trialParams(experimentManifestPath), () => {}, {
-      caller: { deadlineMs: 1_200, connected: () => true },
-    }),
-    (error: Error & { code?: string }) => error.code === 'STORAGE_RECLAMATION_PENDING',
-  );
+  mock.timers.tick(59_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal((outcome as { code?: string } | undefined)?.code, 'STORAGE_RECLAMATION_PENDING');
   assert.equal(requests.length, before);
 });

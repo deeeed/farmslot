@@ -1,1 +1,2 @@
 - `farmslot rpc eval.trial.start` waits at least 90 s (`EVAL_TRIAL_START_TIMEOUT_MS`), so the gateway answers by its 60 s admission deadline instead of the client dropping the call.
+- Long-lived gateway connections also wait at least `EVAL_TRIAL_START_TIMEOUT_MS` for `eval.trial.start`.

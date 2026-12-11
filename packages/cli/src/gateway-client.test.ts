@@ -7,8 +7,11 @@ import test, { type TestContext } from 'node:test';
 
 import { WebSocketServer } from 'ws';
 
+import { EVAL_TRIAL_START_TIMEOUT_MS, Methods } from '@farmslot/protocol';
+
 import {
   cliReconnectWindowMs,
+  connectionCallTimeoutMs,
   connectionFailed,
   GATEWAY_RECONNECT_WINDOW_MS,
   GatewayClient,
@@ -353,3 +356,12 @@ test(
     await closed;
   },
 );
+
+test('a long-lived connection waits out the trial-start deadline and keeps a longer wait', () => {
+  assert.equal(
+    connectionCallTimeoutMs(Methods.EVAL_TRIAL_START, 30_000),
+    EVAL_TRIAL_START_TIMEOUT_MS,
+  );
+  assert.equal(connectionCallTimeoutMs(Methods.EVAL_TRIAL_START, 200_000), 200_000);
+  assert.equal(connectionCallTimeoutMs('gateway.status', 30_000), 30_000);
+});

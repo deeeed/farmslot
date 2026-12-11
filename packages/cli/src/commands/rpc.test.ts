@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   EVAL_TRIAL_START_DEADLINE_MS,
+  EVAL_TRIAL_START_TIMEOUT_MS,
   Methods,
   OWNED_WORKER_IDLE_WAIT_MS,
   RUN_REFRESH_PUBLISH_PACKAGE_TIMEOUT_MS,
@@ -29,8 +30,12 @@ test('a package refresh outlasts the gateway wait for a busy worker', () => {
 });
 
 test('a trial start outlasts the gateway admission deadline', () => {
-  const timeout = resolveRpcGatewayTimeoutMs(Methods.EVAL_TRIAL_START, {}, '30000');
-  assert.ok(timeout !== undefined && timeout > EVAL_TRIAL_START_DEADLINE_MS);
+  assert.ok(EVAL_TRIAL_START_TIMEOUT_MS > EVAL_TRIAL_START_DEADLINE_MS);
+  assert.equal(
+    resolveRpcGatewayTimeoutMs(Methods.EVAL_TRIAL_START, {}, '30000'),
+    EVAL_TRIAL_START_TIMEOUT_MS,
+  );
+  assert.equal(resolveRpcGatewayTimeoutMs(Methods.EVAL_TRIAL_START, {}, '200000'), 200_000);
 });
 
 test('raw RPC leaves time for simulator boot and dependent capability acquisition', () => {

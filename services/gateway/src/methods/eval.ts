@@ -634,6 +634,39 @@ async function existingTrialStartResult(input: {
   };
 }
 
+/** The retained trial's start result, refusing a reviewer or isolation change; undefined to create it. */
+async function retainedTrialStart(input: {
+  params: EvalTrialStartParams;
+  explicitTrialId: string | undefined;
+  experimentManifest: EvalExperimentManifest;
+  caseId: string;
+  strategyId: string;
+  trialId: string;
+  candidateStrategyFingerprint: string;
+  reviewer: { reviewRunner: string; model?: string } | undefined;
+}): Promise<EvalTrialStartResult | undefined> {
+  const { params, reviewer, trialId } = input;
+  const existingTrial = input.experimentManifest.trials.find(
+    (trial) =>
+      trial.caseId === input.caseId &&
+      trial.strategyId === input.strategyId &&
+      trial.trialId === trialId,
+  );
+  if (
+    existingTrial &&
+    ((params.review === false && existingTrial.review !== false) ||
+      (reviewer &&
+        (existingTrial.review === false ||
+          existingTrial.reviewRunner !== reviewer.reviewRunner ||
+          existingTrial.reviewModel !== reviewer.model)))
+  )
+    throw new Error(
+      `Reviewer override conflicts with retained trial ${trialId}; start a new trial to change its reviewer.`,
+    );
+  await assertRetainedTrialIsolation(existingTrial, params.isolation);
+  return existingTrialStartResult({ ...input, existingTrial });
+}
+
 function candidateDirectoryName(
   candidateStrategyFingerprint: string,
   trialSuffix?: string,
@@ -754,7 +787,7 @@ async function startTrial(
           params.harnessProfile,
         )
       : undefined;
-  const experimentManifest = await readEvalExperimentManifest(params.experimentManifestPath);
+  let experimentManifest = await readEvalExperimentManifest(params.experimentManifestPath);
   if (experimentManifest.project !== params.project)
     throw new Error(
       `Experiment manifest project mismatch: expected ${params.project}, got ${experimentManifest.project}`,
@@ -828,12 +861,6 @@ async function startTrial(
   const trialId = trialIdFor(candidateStrategyFingerprint, trialSuffix);
   const variant = candidateVariant(params, candidateStrategyFingerprint, trialSuffix);
 
-  const existingTrial = experimentManifest.trials.find(
-    (trial) =>
-      trial.caseId === evalCase.caseId &&
-      trial.strategyId === strategyId &&
-      trial.trialId === trialId,
-  );
   const reviewer =
     params.reviewRunner !== undefined || params.reviewModel !== undefined
       ? resolveReviewRunnerModel(await getReviewConfig(params.project), {
@@ -847,28 +874,17 @@ async function startTrial(
       ? { review: false as const }
       : {};
 
-  if (
-    existingTrial &&
-    ((params.review === false && existingTrial.review !== false) ||
-      (reviewer &&
-        (existingTrial.review === false ||
-          existingTrial.reviewRunner !== reviewer.reviewRunner ||
-          existingTrial.reviewModel !== reviewer.model)))
-  )
-    throw new Error(
-      `Reviewer override conflicts with retained trial ${trialId}; start a new trial to change its reviewer.`,
-    );
   assertTrialIsolationRequest(params, proof);
-  await assertRetainedTrialIsolation(existingTrial, params.isolation);
-  const dedupedResult = await existingTrialStartResult({
-    existingTrial,
+  const retained = {
     params,
     explicitTrialId,
-    experimentManifest,
+    caseId: evalCase.caseId,
     strategyId,
     trialId,
     candidateStrategyFingerprint,
-  });
+    reviewer,
+  };
+  const dedupedResult = await retainedTrialStart({ ...retained, experimentManifest });
   if (dedupedResult) return dedupedResult;
 
   const evalRoot = path.dirname(path.dirname(params.experimentManifestPath));
@@ -890,6 +906,10 @@ async function startTrial(
   const packageDir = path.join(artifactsDir, RESULT_PACKAGE_DIR);
   const candidatePackagePath = path.join(packageDir, CANDIDATE_PACKAGE_FILENAME);
   await writes.acquire(candidateDir, options.caller);
+  // A start of the same trial may have recorded it while this one waited for the lease.
+  experimentManifest = await readEvalExperimentManifest(params.experimentManifestPath);
+  const recordedResult = await retainedTrialStart({ ...retained, experimentManifest });
+  if (recordedResult) return recordedResult;
   await mkdir(packageDir, { recursive: true });
 
   const candidatePackageDraft = await writeResultPackageManifest(candidatePackagePath, {
