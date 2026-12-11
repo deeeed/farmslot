@@ -84,6 +84,24 @@ const runners: Array<{
 
 const replyId = (reply: Record<string, unknown>) => reply.request_id ?? reply.id;
 
+/** Adapters wait 30 s for a mode-change acknowledgement; fail well before that. */
+async function within<T>(promise: Promise<T>, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${what} was not acknowledged within 3 s`)),
+          3_000,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Runs one turn, answers the question, and returns every event and the tool replies received. */
 async function run(
   runner: (typeof runners)[number],
@@ -104,14 +122,19 @@ async function run(
   await writeFile(log, '');
   await writeFile(executable, runner.fixture(log), { mode: 0o700 });
   const events: NativeEventInput[] = [];
-  const session = await runner.adapter.start({ cwd, executable, approvalMode }, (event) =>
+  // Starting in ask also waits for the runner to acknowledge the mode change.
+  const starting = runner.adapter.start({ cwd, executable, approvalMode }, (event) =>
     events.push(event),
   );
+  const session = await within(starting, 'start').catch((error: unknown) => {
+    void starting.then((late) => late.close()).catch(() => {});
+    throw error;
+  });
   t.after(async () => {
     await session.close();
     await rm(cwd, { recursive: true, force: true });
   });
-  if (liveMode) await session.setApprovalMode!(liveMode);
+  if (liveMode) await within(session.setApprovalMode!(liveMode), `live switch to ${liveMode}`);
   await session.send('Do the work', 'cmd-1');
   await waitFor(() => events.some((event) => event.type === 'question.requested'), 'question');
   await session.respond('q-1', { answers: runner.answers });
@@ -138,7 +161,7 @@ const askCases: Array<[string, NativeApprovalMode, NativeApprovalMode?]> = [
 
 for (const runner of runners) {
   for (const [label, startMode, liveMode] of grantCases) {
-    test(`${runner.name} ${label} auto-approves runner tool requests and journals each grant`, async (t) => {
+    test(`${runner.name} ${label} auto-approves runner tool requests and emits an approval.resolved event per grant`, async (t) => {
       const { events, toolReplies, toolEvents } = await run(runner, startMode, t, liveMode);
       assert.deepEqual(toolReplies, runner.granted);
       assert.deepEqual(toolEvents('approval.requested'), []);
