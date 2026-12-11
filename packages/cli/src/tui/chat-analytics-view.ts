@@ -1,6 +1,6 @@
 // chat-analytics-view.ts — compact TUI header analytics segments, live subagent and queued follow-up trays, and `/stats` formatting.
 
-import { Text, truncateToWidth } from '@earendil-works/pi-tui';
+import { type Component, Text, truncateToWidth } from '@earendil-works/pi-tui';
 
 import {
   deriveNativeSessionAnalytics,
@@ -289,9 +289,14 @@ export function composeTuiComposerPromptWithSubagents(
 export class TuiComposerPromptText extends Text {
   private sizeKey = '';
 
+  /**
+   * @param fixedRows Rows that never shrink in the composer layout (header, editor). Under 14 rows
+   * the count yields its row to them so the editor's active draft line stays on screen.
+   */
   constructor(
     private readonly viewport: { rows: number },
     private readonly compose: () => string | undefined,
+    private readonly fixedRows: () => readonly Component[] = () => [],
   ) {
     super('', 1, 0);
   }
@@ -308,7 +313,13 @@ export class TuiComposerPromptText extends Text {
       this.sizeKey = sizeKey;
       this.refresh();
     }
-    return super.render(width);
+    const lines = super.render(width);
+    const { rows } = this.viewport;
+    if (rows >= 14 || lines.length === 0) return lines;
+    // One transcript row (its minSize) plus the footer, shown from 13 rows, also stay on screen.
+    let reserved = 1 + (rows >= 13 ? 1 : 0) + lines.length;
+    for (const component of this.fixedRows()) reserved += component.render(width).length;
+    return reserved > rows ? [] : lines;
   }
 }
 

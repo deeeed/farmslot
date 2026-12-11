@@ -611,21 +611,24 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   loader.stop();
   let loaderRunning = false;
   const loaderContainer = new Container();
-  const composerPromptText = new TuiComposerPromptText(terminal, () =>
-    lastComposerPromptLabel
-      ? composeTuiComposerPromptWithSubagents(
-          lastComposerPromptLabel,
-          lastAnalytics,
-          getLiveSession()?.state,
-          now(),
-          ansi,
-          terminal,
-          getMatchingSnapshot(),
-        )
-      : undefined,
+  const editorSlot = new Container();
+  const composerPromptText = new TuiComposerPromptText(
+    terminal,
+    () =>
+      lastComposerPromptLabel
+        ? composeTuiComposerPromptWithSubagents(
+            lastComposerPromptLabel,
+            lastAnalytics,
+            getLiveSession()?.state,
+            now(),
+            ansi,
+            terminal,
+            getMatchingSnapshot(),
+          )
+        : undefined,
+    () => [headerText, editorSlot],
   );
   const slashAutocompleteProvider = createChatSlashAutocompleteProvider();
-  const editorSlot = new Container();
 
   function createSessionEditor(): Editor {
     const instance = new Editor(tui, CHAT_EDITOR_THEME, { paddingX: 1, autocompleteMaxVisible: 6 });
