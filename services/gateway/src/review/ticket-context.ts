@@ -11,6 +11,7 @@ import { redactCommandCredentials, REDACTED_CREDENTIAL } from '../core/credentia
 import {
   describeScopeTicketSelection,
   dispatchTicketRefs,
+  linkedJiraKeyPattern,
   type ScopeTicketField,
   type ScopeTicketSelection,
   selectScopeTickets,
@@ -149,10 +150,7 @@ export function selectLinkedJiraKeys(input: TicketKeyExtractionInput): ScopeTick
       { name: 'PR body', text: input.body },
     ];
   } else if (baseUrl) {
-    pattern = new RegExp(
-      `${escapeRegExp(baseUrl)}/browse/([A-Z][A-Z0-9]*-[1-9]\\d*)(?![A-Za-z0-9])`,
-      'gi',
-    );
+    pattern = linkedJiraKeyPattern(baseUrl, [input.title, input.body]);
     fields = [
       { name: 'PR title', text: input.title },
       { name: 'PR body', text: input.body },
@@ -398,6 +396,19 @@ export function prefetchReviewWorkspaceTicketContext(
   );
 }
 
+/**
+ * The PR body alone: run enrichment appends the primary Jira ticket's description after
+ * `\n\n---\n\n` (`fetchPRData`), and that ticket text must not be read as PR text.
+ */
+function prBodyOf(ticketData: Run['ticketData']): string | undefined {
+  const description = ticketData?.description;
+  const primary = ticketData?.linkedTickets?.find((t) => t.ref === ticketData.jiraKey);
+  if (!description || ticketData?.source !== 'both' || !primary?.description) return description;
+  if (description === primary.description) return '';
+  const suffix = `\n\n---\n\n${primary.description}`;
+  return description.endsWith(suffix) ? description.slice(0, -suffix.length) : description;
+}
+
 /** Fail-open pre-fetch and write of `artifacts/ticket-context.md` for slot-based `review-pr` runs. */
 export async function writeReviewTicketContextForRun(
   taskAbsDir: string,
@@ -412,7 +423,7 @@ export async function writeReviewTicketContextForRun(
       jira,
       title: run.ticketData?.title,
       branch: run.branch ?? branch,
-      body: run.ticketData?.description,
+      body: prBodyOf(run.ticketData),
       explicitKeys: dispatchTicketRefs(run),
     },
     prefetcher,

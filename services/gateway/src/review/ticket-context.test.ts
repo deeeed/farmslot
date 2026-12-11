@@ -525,3 +525,83 @@ test('slot review reads PR-body tickets from the PR text, not as dispatch refs',
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('selectLinkedJiraKeys keeps every dispatch key even beyond maxTickets', () => {
+  const { keys } = selectLinkedJiraKeys({
+    projectPrefix: 'ABC',
+    explicitKeys: ['ABC-1', 'ABC-2', 'ABC-3'],
+    body: 'Fixes ABC-4',
+    maxTickets: 2,
+  });
+  assert.deepEqual(keys, ['ABC-1', 'ABC-2', 'ABC-3']);
+});
+
+test('without a project prefix, a linked key the PR also names as related is skipped', () => {
+  const selection = selectLinkedJiraKeys({
+    baseUrl: 'https://jira.example.test',
+    title: 'chore: upgrade example-lib',
+    body: 'Background: https://jira.example.test/browse/ABC-7\n\nRelated: ABC-7',
+  });
+  assert.deepEqual(selection.keys, []);
+  assert.equal(selection.skipped[0]?.key, 'ABC-7');
+});
+
+test('slot review reads the PR body without the appended Jira description', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'review-ticket-body-'));
+  try {
+    const prBody = 'Implements https://jira.example.test/browse/ABC-7';
+    const jiraDescription = 'Refs: ABC-9 for the older design.';
+    // fetchPRData appends the primary ticket's description to the PR body.
+    const run = makeRun({
+      id: 'slot-review-body',
+      flowType: 'review-pr',
+      project: 'example',
+      ticketOrPr: 'example/repo#44',
+      branch: 'feat/export',
+      ticketData: {
+        source: 'both',
+        title: 'feat: export',
+        description: `${prBody}\n\n---\n\n${jiraDescription}`,
+        acceptanceCriteria: [],
+        affectedArea: '',
+        stepsToReproduce: [],
+        screenshots: [],
+        labels: [],
+        jiraKey: 'ABC-7',
+        linkedTickets: [
+          {
+            ref: 'ABC-7',
+            url: 'https://jira.example.test/browse/ABC-7',
+            title: 'Export',
+            description: jiraDescription,
+            source: 'jira',
+            fromPrBody: true,
+          },
+        ],
+      },
+    });
+    const fetched: string[] = [];
+    await writeReviewTicketContextForRun(
+      dir,
+      { project: 'ABC', base_url: 'https://jira.example.test' },
+      run,
+      run.branch,
+      async (input) =>
+        prefetchReviewTicketContext(input, {
+          resolveAuth: () => ({
+            email: 'bot@example.test',
+            token: 'token-value-123456',
+            emailVar: 'JIRA_EMAIL',
+            tokenVar: 'JIRA_API_TOKEN',
+          }),
+          fetchIssue: async (key) => {
+            fetched.push(key);
+            return { source: 'jira', jiraKey: key, title: 't', description: '' };
+          },
+        }),
+    );
+    assert.deepEqual(fetched, ['ABC-7']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

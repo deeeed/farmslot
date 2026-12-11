@@ -4,13 +4,17 @@ import {
   parseGitHubRef,
   type PrIntegrationStatus,
   type Run,
-  runLinkedTicketRefs,
   type RunTicketData,
   taskTitleText,
 } from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/config.js';
-import { describeScopeTicketSelection, selectScopeTickets } from '../dispatch/scope-ticket.js';
+import {
+  describeScopeTicketSelection,
+  dispatchTicketRefs,
+  linkedJiraKeyPattern,
+  selectScopeTickets,
+} from '../dispatch/scope-ticket.js';
 import { JIRA_KEY_RE } from '../dispatch/ticket-ref.js';
 import { fetchGitHubIssue, fetchGitHubPR } from '../external/github.js';
 import { fetchJiraIssue, type JiraConfig, resolveJiraAuth } from '../external/jira.js';
@@ -69,17 +73,10 @@ function prScopeTicketKeys(
   explicitKeys: readonly string[],
 ): string[] {
   if (!baseUrl) return [];
-  const base = baseUrl.replace(/\/+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const link = new RegExp(`${base}/browse/([A-Z][A-Z0-9]*-\\d+)(?![\\w-])`, 'gi');
-  const linked = [...new Set([...(body ?? '').matchAll(link)].map((m) => m[1]!.toUpperCase()))];
   const selection = selectScopeTickets({
     explicitKeys,
     fields: [{ name: 'PR body', text: body }],
-    // Only linked keys can be scope, but every mention of them counts: a bare
-    // "Related: KEY" elsewhere skips the linked key, as the review's selection does.
-    pattern: linked.length
-      ? new RegExp(`(?<![A-Za-z0-9])(${linked.join('|')})(?![A-Za-z0-9])`, 'gi')
-      : undefined,
+    pattern: linkedJiraKeyPattern(baseUrl, [body]),
     normalize: (raw) => raw.toUpperCase(),
   });
   console.log(`[run-engine] ${describeScopeTicketSelection(selection)}`);
@@ -158,7 +155,10 @@ export async function fetchPRData(
   };
 
   // Operator additions stay editable metadata, never promoted into dispatch ticket data.
-  const explicitKeys = runLinkedTicketRefs({ ticketOrPr: run.ticketOrPr, ticketData: dispatch });
+  const explicitKeys = dispatchTicketRefs({
+    ticketOrPr: run.ticketOrPr,
+    ticketData: run.ticketData,
+  });
 
   if (explicitKeys.length > 0 || BROWSE_LINK.test(prData.body ?? '')) {
     try {

@@ -49,10 +49,11 @@ const CLOSES_BEFORE = new RegExp(
 const REFS_BEFORE = new RegExp(String.raw`\b(?:refs?|references?)${LINK_LEAD}`, 'i');
 const REFS_LINE = /^\W*(?:refs?|references?)\s*:/i;
 const FOLLOW_UP_CLAUSE =
-  /\bfollow[- ]?ups?\b|\brelate[sd]?\s+(?:to|tickets?|issues?|work)\b|\brelated\s*:|\btracks\s*:?\s*$|\btracked\s+(?:in|by)\b|\bsee\s+also\b/i;
-// "a later PR will fix ABC-7" describes other work, not this PR's directive.
-const FUTURE_CLOSE =
-  /\b(?:will|would|should|shall|could|can|may|might|to)\s+(?:\w+\s+)?(?:close|fix|resolve)\b/i;
+  /\bfollow[- ]?ups?\b|\brelate[sd]?\s+(?:to|tickets?|issues?|work)\b|\brelated\s*:|\btracked\s+(?:in|by)\b|\bsee\s+also\b/i;
+const TRACKS_BEFORE = new RegExp(String.raw`\btracks${LINK_LEAD}`, 'i');
+// "a separate PR will fix ABC-7" names other work; "this PR will fix ABC-7" does not.
+const OTHER_WORK =
+  /\b(?:separate|later|another|other|future|next|subsequent)\s+(?:PRs?|pull\s+requests?|changes?|commits?|work)\b/i;
 const FOLLOW_UP_AFTER =
   /^[\])\s:—–-]*(?:tracks\b|tracked\s+(?:in|by)\b|is\s+(?:a\s+)?follow[- ]?up\b)/i;
 const FOLLOW_UP_HEADING = /\bfollow[- ]?ups?\b|\brelated\b|\bsee\s+also\b/i;
@@ -79,10 +80,10 @@ function classifyMention(field: string, text: string, start: number, end: number
   const after = text.slice(end, lineEnd === -1 ? undefined : lineEnd);
   // The clause is the text since the last sentence break on this line.
   const clause = before.split(/[.;!?](?:\s|$)/).at(-1) ?? before;
-  if (FOLLOW_UP_CLAUSE.test(clause) || FOLLOW_UP_AFTER.test(after))
+  if (FOLLOW_UP_CLAUSE.test(clause) || TRACKS_BEFORE.test(before) || FOLLOW_UP_AFTER.test(after))
     return { kind: 'skip', reason: `the ${field} marks it as follow-up or related work` };
   if (CLOSES_BEFORE.test(before)) {
-    if (FUTURE_CLOSE.test(clause))
+    if (OTHER_WORK.test(clause))
       return { kind: 'skip', reason: `the ${field} says other work will close it` };
     return { kind: 'scope', source: 'closes', reason: `the ${field} closes or fixes it` };
   }
@@ -137,6 +138,24 @@ export function selectScopeTickets(input: SelectScopeTicketsInput): ScopeTicketS
       .filter(([key]) => !kept.has(key))
       .map(([key, reason]) => ({ key, reason })),
   };
+}
+
+/**
+ * A pattern matching every mention, bare or linked, of the keys `texts` link as
+ * `<baseUrl>/browse/KEY`; undefined when none are linked. Only linked keys can be scope, but a
+ * bare "Related: KEY" elsewhere still skips a linked key. Keys are `[A-Z0-9-]`, safe to join.
+ */
+export function linkedJiraKeyPattern(
+  baseUrl: string,
+  texts: ReadonlyArray<string | null | undefined>,
+): RegExp | undefined {
+  const base = baseUrl.replace(/\/+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const link = new RegExp(`${base}/browse/([A-Z][A-Z0-9]*-\\d+)(?![\\w-])`, 'gi');
+  const linked = new Set(
+    texts.flatMap((text) => [...(text ?? '').matchAll(link)].map((m) => m[1]!.toUpperCase())),
+  );
+  if (linked.size === 0) return undefined;
+  return new RegExp(`(?<![A-Za-z0-9])(${[...linked].join('|')})(?![A-Za-z0-9])`, 'gi');
 }
 
 /** The run's dispatch and operator ticket refs, without keys a PR fetch took from the PR body. */
