@@ -373,7 +373,7 @@ export class GatewayClient {
             return Promise.reject(new GatewayConnectionError('Connection is closed'));
           }
           const id = `tui-${++seq}`;
-          const callTimeout = options?.timeoutMs ?? connectionCallTimeoutMs(method, timeout);
+          const callTimeout = connectionCallTimeoutMs(method, options?.timeoutMs ?? timeout);
           return new Promise<T>((resolve, reject) => {
             const timer = setTimeout(() => {
               if (pending.delete(id)) {

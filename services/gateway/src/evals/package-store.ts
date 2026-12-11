@@ -27,6 +27,7 @@ import {
   type toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 
+import { writeAtomicText } from '../core/atomic-json.js';
 import { inferArtifactPurpose } from '../core/index.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
 
@@ -300,7 +301,8 @@ export async function writeEvalExperimentManifest(
 ): Promise<void> {
   if (!isEvalExperimentManifest(manifest))
     throw new Error(`Refusing to write invalid eval manifest: ${filePath}`);
-  await writeJsonFile(filePath, manifest);
+  // Admission reads the manifest while trials finalize; a reader sees the old or new file whole.
+  await writeAtomicText(filePath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 export async function readResultPackageManifest(filePath: string): Promise<ResultPackageManifest> {

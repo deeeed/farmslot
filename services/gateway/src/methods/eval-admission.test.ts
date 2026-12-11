@@ -478,7 +478,8 @@ test('a storage reclamation held through admission answers STORAGE_RECLAMATION_P
   let atFence!: () => void;
   const fenced = new Promise<void>((resolve) => (atFence = resolve));
   onCreate = atFence;
-  mock.timers.enable({ apis: ['setTimeout'] });
+  // Real setup time cannot count toward the deadline: the clock only moves on tick.
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   t.after(() => mock.timers.reset());
   const before = requests.length;
   const start = evalTrialStart(trialParams(experimentManifestPath), () => {}, {
