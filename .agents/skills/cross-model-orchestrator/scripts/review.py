@@ -9,7 +9,7 @@ import re
 import time
 from pathlib import Path
 
-from common import append_report, resolve_path, run, write_json
+from common import append_report, read_json, resolve_path, run, write_json
 import lanes
 
 
@@ -140,17 +140,16 @@ def _review_rules(config, repo, cwd, sha, base):
         f"## Review rules {number} of {len(sections)}\n{text}" for number, text in enumerate(sections, 1)), digest
 
 
-def rules_bound(config, repo, pr, sha):
-    """Approvals count only for a completed round whose rules still resolve to the same digest."""
-    path = review_state_path(config, repo, pr)
-    bound = (json.loads(path.read_text()) if path.exists() else {}).get("verdict_round") or {}
+def rules_issue(config, repo, pr, sha):
+    """None when the completed round's rules still resolve to its digest, else the reason.
+
+    Resolution failures, such as a removed worktree, raise with their cause for the caller to report.
+    """
+    bound = read_json(review_state_path(config, repo, pr), {}).get("verdict_round") or {}
     if bound.get("head") != sha or not bound.get("rules_digest"):
-        return False
-    try:
-        digest = _review_rules(config, repo, Path(bound["cwd"]), sha, bound["rules_base"])[2]
-    except Exception:
-        return False
-    return digest == bound["rules_digest"]
+        return "no completed review round with recorded rules for this head"
+    digest = _review_rules(config, repo, Path(bound["cwd"]), sha, bound["rules_base"])[2]
+    return None if digest == bound["rules_digest"] else "review rules changed since the approved round"
 
 
 def _prompt(repo, pr, sha, base, number, mode, previous, diff_scope, rules_intro, review_rules):
@@ -394,7 +393,7 @@ def _report_status(report, repo, pr, state, directory):
     if state["status"] == "frozen":
         append_report(report, f"FROZEN {identity} {state['frozen_sha']}: both reviews approve; lead must check CI and merge gates")
     elif number >= 5:
-        append_report(report, f"STOPPED {identity} r5: {_stop_reason(directory, number)}")
+        append_report(report, f"STOPPED {identity} r5: {state.get('stop_reason') or _stop_reason(directory, number)}")
     elif number == 4:
         append_report(report, f"ESCALATE {identity} r4: {_stop_reason(directory, number)}")
     else:
@@ -449,8 +448,11 @@ def _locked_review(config, args, directory):
         _report_status(args.report, args.repo, args.pr, state, directory)
         return state
     if state["round"] >= 5:
-        if state["status"] != "frozen":
+        if state["status"] != "frozen" or rules_changed:
             state["status"] = "stopped"
+            if rules_changed:
+                state["stop_reason"] = ("review rules changed after the final-round approval; "
+                                        "the lead decides whether to merge or restart the review")
             write_json(path, state)
             _report_status(args.report, args.repo, args.pr, state, directory)
         raise RuntimeError("hard maximum 5 review rounds reached; no new review or push is allowed")

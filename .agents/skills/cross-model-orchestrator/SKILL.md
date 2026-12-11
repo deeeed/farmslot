@@ -85,8 +85,9 @@ Project config may choose reviewer argv commands. Missing output never approves.
 read at the review merge-base so a PR cannot rewrite its own rules. Commit generated rules as a file.
 Each header names its source. A missing, empty or non-file source stops the review before a round starts.
 Each completed round stores a digest of every source's identity and text with its verdicts. Readiness
-re-resolves the rules and needs a matching digest. Changed or unrecorded rules make the next run,
-in any mode, a full review of the current head within the five-round cap.
+re-resolves the rules and needs a matching digest; it reports changed or unresolvable rules with
+their cause. Changed or unrecorded rules make the next run, in any mode, a full review of the current
+head within the five-round cap. After a round-5 approval they write STOPPED, and the lead decides.
 
 Configure `reviews.legacy_root` for existing PRs. Their canonical verdict files remain there until
 merge; do not copy historical rounds or start new state for them. Only new PRs use durable review

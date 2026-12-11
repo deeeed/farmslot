@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -231,6 +232,36 @@ class ProjectReviewRulesTests(unittest.TestCase):
         self.assertEqual(self.prompts[0].split("\n\n")[-2], self.prompts[-1].split("\n\n")[-2])
         self.assertTrue(self.ready())
 
+    def gate_reason(self):
+        self.config["projects"] = {"example/app": {}}
+        pr = {"state": "OPEN", "headRefOid": self.sha, "isDraft": False, "mergeable": "MERGEABLE"}
+        with self.owner_checkout(), patch.object(lead, "pr_view", return_value=pr):
+            return lead.gate(self.config, "example/app", 7, self.sha)["reason"]
+
+    def test_readiness_names_changed_rules(self):
+        self.review()
+        self.config["reviews"]["rules"] = {"example/app": [{"path": "docs/review.md"}]}
+        self.assertEqual("review rules changed since the approved round", self.gate_reason())
+
+    def test_readiness_and_status_surface_unresolvable_rules(self):
+        self.review()
+        shutil.rmtree(self.target)
+        self.assertRegex(self.gate_reason(), r"^review rules unresolvable: .*target")
+        with self.owner_checkout(), self.assertRaises(OSError):
+            lead.approvals(self.config, "example/app", 7, self.sha)
+
+    def test_changed_rules_after_a_final_round_approval_stop_with_their_reason(self):
+        self.review()
+        state = self.state()
+        state["round"] = 5
+        common.write_json(review.review_state_path(self.config, "example/app", 7), state)
+        self.config["reviews"]["rules"] = {"default": [{"path": "docs/review.md"}]}
+        with self.assertRaisesRegex(RuntimeError, "maximum 5"):
+            self.review()
+        self.assertEqual("stopped", self.state()["status"])
+        self.assertTrue(Path(self.args.report).read_text().startswith(
+            "STOPPED example/app#7 r5: review rules changed after the final-round approval"))
+
     def test_missing_unsafe_or_command_sources_stop_before_any_round(self):
         cases = (([], ValueError, "nonempty"),
                  ([{"path": "docs/missing.md"}], RuntimeError, "not a regular file"),
@@ -243,7 +274,6 @@ class ProjectReviewRulesTests(unittest.TestCase):
                 self.review({"example/app": sources})
         self.assertEqual([], self.prompts)
         self.assertFalse(review.review_state_path(self.config, self.args.repo, self.args.pr).exists())
-        self.assertFalse(hasattr(review, "_rule_command"))
 
 
 class WorkerReviewRulesTests(unittest.TestCase):
