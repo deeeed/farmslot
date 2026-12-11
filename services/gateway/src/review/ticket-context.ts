@@ -12,6 +12,7 @@ import {
   describeScopeTicketSelection,
   dispatchTicketRefs,
   linkedJiraKeyPattern,
+  PR_TICKET_SEPARATOR,
   type ScopeTicketField,
   type ScopeTicketSelection,
   selectScopeTickets,
@@ -397,16 +398,19 @@ export function prefetchReviewWorkspaceTicketContext(
 }
 
 /**
- * The PR body alone: run enrichment appends the primary Jira ticket's description after
- * `\n\n---\n\n` (`fetchPRData`), and that ticket text must not be read as PR text.
+ * The PR body alone. Run enrichment (`fetchPRData`) appends the primary Jira ticket's
+ * description after `PR_TICKET_SEPARATOR`, and task preparation may append more context after
+ * that; none of it is PR text, so cut at the inserted ticket description.
  */
 function prBodyOf(ticketData: Run['ticketData']): string | undefined {
   const description = ticketData?.description;
   const primary = ticketData?.linkedTickets?.find((t) => t.ref === ticketData.jiraKey);
   if (!description || ticketData?.source !== 'both' || !primary?.description) return description;
-  if (description === primary.description) return '';
-  const suffix = `\n\n---\n\n${primary.description}`;
-  return description.endsWith(suffix) ? description.slice(0, -suffix.length) : description;
+  // An empty PR body leaves only the ticket description, possibly followed by more context.
+  if (description === primary.description || description.startsWith(`${primary.description}\n\n`))
+    return '';
+  const at = description.indexOf(`${PR_TICKET_SEPARATOR}${primary.description}`);
+  return at === -1 ? description : description.slice(0, at);
 }
 
 /** Fail-open pre-fetch and write of `artifacts/ticket-context.md` for slot-based `review-pr` runs. */

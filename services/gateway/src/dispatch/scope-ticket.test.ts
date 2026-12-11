@@ -94,6 +94,8 @@ test('a closing verb about other or future work is not a closing directive', () 
     'Follow-up: a separate PR will fix ABC-7.',
     'A later PR will fix ABC-7.',
     'Another PR should resolve https://jira.example.test/browse/ABC-7.',
+    'We still need to resolve ABC-7 separately.',
+    'We still need to resolve https://jira.example.test/browse/ABC-7 separately.',
   ]) {
     const selection = select(body);
     assert.deepEqual(selection.keys, [], body);
@@ -104,6 +106,8 @@ test('a closing verb about other or future work is not a closing directive', () 
     'This PR will fix https://jira.example.test/browse/ABC-7',
     'This should fix ABC-7.',
     'This PR aims to fix https://jira.example.test/browse/ABC-7',
+    'This PR builds on another PR and fixes ABC-7.',
+    'Along with other changes, this fixes ABC-7.',
   ])
     assert.equal(select(body).chosen[0]?.source, 'closes', body);
 });

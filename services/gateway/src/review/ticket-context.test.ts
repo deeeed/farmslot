@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { PR_TICKET_SEPARATOR } from '../dispatch/scope-ticket.js';
 import { makeRun } from '../methods/run/test-fixtures.js';
 import { materializeReviewWorkspaceTask } from '../review-workspaces/task.js';
 import { withReviewWorkspaceTaskFixture } from '../review-workspaces/task-fixture.test-support.js';
@@ -561,7 +562,8 @@ test('slot review reads the PR body without the appended Jira description', asyn
       ticketData: {
         source: 'both',
         title: 'feat: export',
-        description: `${prBody}\n\n---\n\n${jiraDescription}`,
+        // Task preparation may append more context after the ticket description.
+        description: `${prBody}${PR_TICKET_SEPARATOR}${jiraDescription}\n\nAdditional Farmslot context:\nSee ABC-11.`,
         acceptanceCriteria: [],
         affectedArea: '',
         stepsToReproduce: [],
@@ -604,4 +606,15 @@ test('slot review reads the PR body without the appended Jira description', asyn
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('without a project prefix, a same-key link to another Jira instance does not skip the linked key', () => {
+  const { keys } = selectLinkedJiraKeys({
+    baseUrl: 'https://jira.example.test',
+    body: [
+      'Implements https://jira.example.test/browse/ABC-7',
+      'Related: https://partner.example.test/browse/ABC-7',
+    ].join('\n'),
+  });
+  assert.deepEqual(keys, ['ABC-7']);
 });

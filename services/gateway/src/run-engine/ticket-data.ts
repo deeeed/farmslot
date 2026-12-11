@@ -4,6 +4,7 @@ import {
   parseGitHubRef,
   type PrIntegrationStatus,
   type Run,
+  runLinkedTicketRefs,
   type RunTicketData,
   taskTitleText,
 } from '@farmslot/protocol';
@@ -11,9 +12,10 @@ import {
 import type { RawProjectJson } from '../core/config.js';
 import {
   describeScopeTicketSelection,
-  dispatchTicketRefs,
   linkedJiraKeyPattern,
+  PR_TICKET_SEPARATOR,
   selectScopeTickets,
+  withoutPrBodyTickets,
 } from '../dispatch/scope-ticket.js';
 import { JIRA_KEY_RE } from '../dispatch/ticket-ref.js';
 import { fetchGitHubIssue, fetchGitHubPR } from '../external/github.js';
@@ -83,21 +85,6 @@ function prScopeTicketKeys(
   return selection.keys;
 }
 
-/** Dispatch ticket data without the tickets a previous fetch derived from the PR body. */
-function withoutPrBodyTickets(ticketData: RunTicketData | undefined): RunTicketData | undefined {
-  const derived = new Set(
-    ticketData?.linkedTickets?.filter((ticket) => ticket.fromPrBody).map((ticket) => ticket.ref),
-  );
-  if (!ticketData || derived.size === 0) return ticketData;
-  const { jiraKey, linkedTickets, ...rest } = ticketData;
-  const kept = linkedTickets?.filter((ticket) => !ticket.fromPrBody) ?? [];
-  return {
-    ...rest,
-    ...(jiraKey && !derived.has(jiraKey) ? { jiraKey } : {}),
-    ...(kept.length > 0 ? { linkedTickets: kept } : {}),
-  };
-}
-
 export async function fetchPRData(
   runId: string,
 ): Promise<Awaited<ReturnType<typeof fetchGitHubPR>> | null> {
@@ -155,7 +142,7 @@ export async function fetchPRData(
   };
 
   // Operator additions stay editable metadata, never promoted into dispatch ticket data.
-  const explicitKeys = dispatchTicketRefs({ ticketOrPr: run.ticketOrPr, ticketData: dispatch });
+  const explicitKeys = runLinkedTicketRefs({ ticketOrPr: run.ticketOrPr, ticketData: dispatch });
 
   if (explicitKeys.length > 0 || BROWSE_LINK.test(prData.body ?? '')) {
     try {
@@ -204,7 +191,7 @@ export async function fetchPRData(
           ticketData.source = 'both';
           ticketData.description = [prData.body, primary.data.description]
             .filter(Boolean)
-            .join('\n\n---\n\n');
+            .join(PR_TICKET_SEPARATOR);
           ticketData.acceptanceCriteria = primary.data.acceptanceCriteria ?? [];
           ticketData.affectedArea = primary.data.affectedArea ?? '';
           ticketData.screenshots = primary.data.screenshots ?? [];
