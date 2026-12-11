@@ -2,6 +2,7 @@ import { isTerminalRunStatus } from '@farmslot/protocol';
 
 import type { SlotVars } from '../core/config.js';
 import { readSlotRow } from '../core/state.js';
+import { contextPaneId } from '../runners/session-record.js';
 import { getRunWithArchived } from '../runs/store.js';
 
 import { readBlindTrialMarker, restoreBlindTrialGit } from './blind-trial.js';
@@ -28,7 +29,12 @@ export async function restoreLeftoverBlindTrialGit(
   if (!isTerminalRunStatus(run.status)) return null;
   // An ended run's row says idle even when a gateway crash left its worker running.
   const { probeSlotLiveAgent } = await import('../methods/slot/recovery-admission.js');
-  const agent = await probeSlotLiveAgent(vars.slotId);
+  // Recorded panes cover a worker whose session was renamed away from the slot's name.
+  const panes = (run.agentContexts ?? []).flatMap((context) => {
+    const paneId = context.target && contextPaneId(context.target);
+    return paneId ? [paneId] : [];
+  });
+  const agent = await probeSlotLiveAgent(vars.slotId, panes);
   if (agent.live !== 'absent')
     throw new Error(
       `Slot ${vars.slotId} keeps blind trial ${runId} Git isolated until its agent process is confirmed stopped${agent.cause ? ` (${agent.cause})` : ''}`,

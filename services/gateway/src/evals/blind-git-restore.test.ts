@@ -1,0 +1,120 @@
+// Staged work across a blind trial's restore. Real Git, isolated by the real blind-git.py.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+
+import { type BlindGitSpec, buildBlindGitCommand } from './blind-git.js';
+
+const root = mkdtempSync(path.join(tmpdir(), 'blind-git-restore-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+const script = new URL('./blind-git.py', import.meta.url).pathname;
+
+function git(repo: string, ...args: string[]): string {
+  return execFileSync('git', ['-C', repo, ...args], { env, encoding: 'utf8' }).trim();
+}
+function commit(repo: string, message: string): string {
+  git(repo, 'add', '.');
+  git(repo, '-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', message);
+  return git(repo, 'rev-parse', 'HEAD');
+}
+function run(action: 'isolate' | 'restore', spec: BlindGitSpec): void {
+  execFileSync('bash', ['-c', buildBlindGitCommand(action, spec)], { env, stdio: 'pipe' });
+}
+const packs = (directory: string) =>
+  readdirSync(path.join(directory, 'objects/pack')).filter((name) => name.endsWith('.pack'));
+
+function fixture(label: string, withModule: boolean) {
+  const dir = path.join(root, label);
+  const repo = path.join(dir, 'repo');
+  mkdirSync(repo, { recursive: true });
+  git(repo, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(repo, 'value.txt'), 'base\n');
+  writeFileSync(path.join(repo, 'other.txt'), 'other\n');
+  if (withModule) {
+    const upstream = path.join(dir, 'module');
+    mkdirSync(upstream);
+    git(upstream, 'init', '-q', '-b', 'main');
+    writeFileSync(path.join(upstream, 'value.txt'), 'module\n');
+    commit(upstream, 'module');
+    git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', upstream, 'sdk');
+  }
+  const baseSha = commit(repo, 'base');
+  const spec: BlindGitSpec = {
+    slotId: 'restore-fixture',
+    slotEpoch: 1,
+    repo,
+    capsule: path.join(dir, '.farmslot-blind-evals/restore-fixture/trial-1'),
+    runId: 'trial',
+    branch: 'eval/trial',
+    baseSha,
+    referenceCommits: [],
+  };
+  run('isolate', spec);
+  return { repo, spec };
+}
+
+/** Stage `staged`, then edit the file again: the staged blob exists only in the trial's store. */
+function stageThenEdit(worktree: string): string {
+  writeFileSync(path.join(worktree, 'value.txt'), 'staged\n');
+  git(worktree, 'add', 'value.txt');
+  writeFileSync(path.join(worktree, 'value.txt'), 'edited after staging\n');
+  return git(worktree, 'rev-parse', ':value.txt');
+}
+
+test('a staged blob inside an initialized submodule survives restore', () => {
+  const { repo, spec } = fixture('module', true);
+  const module = path.join(repo, 'sdk');
+  const staged = stageThenEdit(module);
+  run('restore', spec);
+  // The superproject index is clean: every blob it names was already in the original store.
+  assert.deepEqual(packs(path.join(repo, '.git')), [], 'no staged-object pack');
+  assert.equal(git(module, 'rev-parse', ':value.txt'), staged, 'the module index still stages it');
+  assert.equal(git(module, 'cat-file', 'blob', staged), 'staged');
+  assert.equal(readFileSync(path.join(module, 'value.txt'), 'utf8'), 'edited after staging\n');
+});
+
+test('a restore interrupted right after the Git swap has already returned the staged index', () => {
+  const { repo, spec } = fixture('swap', false);
+  const staged = stageThenEdit(repo);
+  // Stop the moment the original Git returns: the marker left with the trial's Git.
+  const interrupted = spawnSync(
+    'python3',
+    [
+      '-c',
+      `
+import json, runpy, sys
+from pathlib import Path
+module = runpy.run_path(sys.argv[1], run_name='fixture')
+rename = Path.rename
+def interrupt(source, target):
+    result = rename(source, target)
+    if source.name == 'original.entry':
+        raise RuntimeError('fixture interrupted restore')
+    return result
+Path.rename = interrupt
+module['restore'](json.loads(sys.argv[2]))
+`,
+      script,
+      JSON.stringify(spec),
+    ],
+    { env, encoding: 'utf8' },
+  );
+  assert.match(interrupted.stderr, /fixture interrupted restore/);
+  assert.equal(spawnSync('git', ['-C', repo, 'config', 'farmslot.blindRun'], { env }).status, 1);
+  assert.equal(git(repo, 'branch', '--show-current'), 'eval/trial');
+  assert.equal(git(repo, 'rev-parse', ':value.txt'), staged, 'the index returned before the swap');
+  assert.equal(git(repo, 'cat-file', 'blob', staged), 'staged');
+  const [pack] = packs(path.join(repo, '.git'));
+  const objects = git(repo, 'verify-pack', '-v', path.join(repo, '.git/objects/pack', pack!))
+    .split('\n')
+    .filter((line) => /^[0-9a-f]{40} /.test(line));
+  assert.deepEqual(
+    objects.map((line) => line.split(' ')[0]),
+    [staged],
+    'only the blob missing from the original travels',
+  );
+});

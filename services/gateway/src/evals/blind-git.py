@@ -22,11 +22,11 @@ os.umask(0o077)
 GIT = ['git', '-c', 'submodule.recurse=false', '--no-optional-locks']
 
 
-def git(repo, *args, git_dir=None, check=True, input=None):
+def git(repo, *args, git_dir=None, check=True, input=None, env=None):
     command = GIT + ['-C', str(repo)]
     if git_dir:
         command += ['--git-dir=' + str(git_dir), '--work-tree=' + str(repo)]
-    result = subprocess.run(command + list(args), input=input, capture_output=True)
+    result = subprocess.run(command + list(args), input=input, capture_output=True, env=env)
     if check and result.returncode:
         raise RuntimeError(result.stderr.decode(errors='replace').strip() or 'Git operation failed')
     return result
@@ -1146,8 +1146,6 @@ def preserve_submodule_candidates(repo, capsule, state, candidate):
         originals[str(worktree)] = (destination, Path(module['directory']))
         admitted = set((source / 'shallow').read_text().split())
         exported = sorted(roots - admitted)
-        if not exported:
-            continue
         # Resolve original stores across both root-entry renames and embedded
         # module-entry moves.
         if module['embedded'] and Path(module['embedded']).exists():
@@ -1156,11 +1154,21 @@ def preserve_submodule_candidates(repo, capsule, state, candidate):
             original_root = Path(state['originalDirectory'])
             if inside(destination, original_root):
                 destination = capsule / 'original.entry' / destination.relative_to(original_root)
+        staged = (source / 'index').exists() and git(
+            worktree, 'diff-index', '--cached', '--quiet', 'HEAD', git_dir=source, check=False).returncode
+        if not exported and not staged:
+            continue
         if not (destination / 'objects').is_dir():
             raise RuntimeError('Cannot locate original submodule store for %s; '
                                'restore the cached store at %s and retry restoration. '
                                'Candidate store retained at %s'
                                % (worktree.relative_to(repo.resolve()), destination, source))
+        if staged:
+            # The module's index, and blobs staged only there, return with its store.
+            preserve_staged_blobs(worktree, capsule, destination, git_dir=source)
+            shutil.copyfile(source / 'index', destination / 'index')
+        if not exported:
+            continue
         objects = capsule / 'module-candidate.objects'
         objects.write_text('\n'.join(exported) + '\n')
         pack_into(repo, destination, ['--revs'], objects, git_dir=source)
@@ -1459,21 +1467,29 @@ def preserve_parked_work(repo, capsule, source, destination):
     objects.unlink()
 
 
-def preserve_staged_blobs(repo, capsule, destination):
+def missing_objects(repo, objects, git_dir):
+    # A partial-clone original must answer from its own store, never its promisor.
+    checked = git(repo, 'cat-file', '--batch-check=%(objectname) %(objecttype)', git_dir=git_dir,
+                  input=''.join(sha + '\n' for sha in sorted(objects)).encode(),
+                  env={**os.environ, 'GIT_NO_LAZY_FETCH': '1'}).stdout.decode()
+    return {line.split(' ')[0] for line in checked.splitlines() if line.endswith(' missing')}
+
+
+def preserve_staged_blobs(repo, capsule, destination, git_dir=None):
     # The candidate index moves back with the original Git, but a blob staged and
     # then edited again lives only in the isolated store that restore deletes.
-    listed = git(repo, 'ls-files', '--stage', '-z').stdout.decode(errors='surrogateescape')
+    listed = git(repo, 'ls-files', '--stage', '-z', git_dir=git_dir).stdout.decode(errors='surrogateescape')
     blobs = {entry.split(' ')[1] for entry in listed.split('\0')
              if entry and not entry.startswith('160000 ')}
-    # Intent-to-add entries name the empty blob without storing it.
-    checked = git(repo, 'cat-file', '--batch-check=%(objectname) %(objecttype)',
-                  input=''.join(sha + '\n' for sha in sorted(blobs)).encode()).stdout.decode()
-    present = [line.split(' ')[0] for line in checked.splitlines() if line.endswith(' blob')]
-    if not present:
+    # Only blobs the original lacks travel; intent-to-add entries name the
+    # empty blob without storing it, so the isolated store lacks them too.
+    exported = sorted(missing_objects(repo, blobs, destination)
+                      - missing_objects(repo, blobs, git_dir or repo / '.git'))
+    if not exported:
         return
     objects = capsule / 'staged.objects'
-    objects.write_text('\n'.join(present) + '\n')
-    pack_into(repo, destination, [], objects)
+    objects.write_text('\n'.join(exported) + '\n')
+    pack_into(repo, destination, [], objects, git_dir=git_dir)
 
 
 def restore(spec):
@@ -1556,6 +1572,13 @@ def restore_locked(spec):
     # original Git is back, nothing on the slot says a retry is owed.
     restore_ignored(repo, capsule, state)
     if original.exists():
+        # Finish HEAD and the staged index against the original before the swap
+        # removes the marker; after it nothing names a retry.
+        target = original if state['originalIsDirectory'] else Path(state['originalDirectory'])
+        git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/' + spec['branch'], git_dir=target)
+        if git(repo, 'rev-parse', 'HEAD', git_dir=target).stdout.decode().strip() != head:
+            raise RuntimeError('Restored candidate branch does not match its retained head')
+        shutil.copyfile((retained if retained.exists() else repo / '.git') / 'index', target / 'index')
         if (repo / '.git').exists():
             if git(repo, 'config', '--get', 'farmslot.blindRun').stdout.decode().strip() != spec['runId']:
                 raise RuntimeError('Blind trial interrupted restoration lost Git ownership')

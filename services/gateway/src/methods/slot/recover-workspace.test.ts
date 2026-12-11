@@ -68,6 +68,8 @@ let moves = 0;
 let remoteReads = 0;
 // What the slot's tmux pane runs: a runner process, or an idle shell.
 let paneRunner: 'present' | 'absent' = 'absent';
+// The session holding the slot's pane; an operator may rename it.
+let paneSession = 'example-slot';
 // tmux's answers: list-panes exits 1 with no server; has-session exits 1 for a missing session.
 let paneListExit = 0;
 let sessionExit = 1;
@@ -116,7 +118,11 @@ mock.module('../../core/index.js', {
     execOnSlot: async (_vars: SlotVars, command: string) => {
       if (command.includes('list-panes -a'))
         return paneListExit === 0
-          ? { exitCode: 0, stdout: `example-slot${TMUX_FIELD_SEPARATOR}4242`, stderr: '' }
+          ? {
+              exitCode: 0,
+              stdout: [paneSession, '%7', '4242'].join(TMUX_FIELD_SEPARATOR),
+              stderr: '',
+            }
           : { exitCode: paneListExit, stdout: '', stderr: '' };
       if (command.includes('has-session'))
         return { exitCode: sessionExit, stdout: '', stderr: sessionStderr };
@@ -306,6 +312,7 @@ mock.module('../fleet.js', {
 const { inspectSlotWorkspace } = await import('./workspace.js');
 const { recoverSlotWorkspace } = await import('./recover-workspace.js');
 const { slotRefresh } = await import('./refresh.js');
+const { probeSlotLiveAgent } = await import('./recovery-admission.js');
 const { loadFleetStatus } = await import('../../fleet/state.js');
 const store = await import('../../runs/store.js');
 const recovery = {
@@ -365,6 +372,7 @@ const recover = (extra: Partial<SlotRefreshParams> = {}) =>
 beforeEach(async () => {
   remoteReads = 0;
   paneRunner = 'absent';
+  paneSession = 'example-slot';
   paneListExit = 0;
   sessionExit = 1;
   sessionStderr = 'no server running on /tmp/tmux-501/default';
@@ -529,6 +537,14 @@ for (const process of [
     assert.deepEqual(calls, []);
     assert.equal((await core.readSlotRow('example-slot'))?.agent, 'working');
   });
+
+test('a recorded worker pane in a renamed session is still probed', async () => {
+  await seed({});
+  paneSession = 'renamed-by-operator';
+  paneRunner = 'present';
+  assert.equal((await probeSlotLiveAgent('example-slot')).live, 'absent', 'names alone miss it');
+  assert.equal((await probeSlotLiveAgent('example-slot', ['%7'])).live, 'present');
+});
 
 test('a failed pane listing with the session still present stays unknown', async () => {
   await seed({ agent: 'working' });

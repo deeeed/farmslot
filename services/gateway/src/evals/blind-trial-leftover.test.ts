@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, mock, test } from 'node:test';
 
-import type { Run, RunStatus } from '@farmslot/protocol';
+import type { AgentContext, Run, RunStatus } from '@farmslot/protocol';
 
 import type { SlotVars } from '../core/config.js';
 import { makeRun } from '../methods/run/test-fixtures.js';
@@ -68,8 +68,14 @@ mock.module('../runs/store.js', {
   },
 });
 let liveAgent: 'present' | 'absent' | 'unknown' = 'absent';
+let probedPanes: readonly string[] = [];
 mock.module('../methods/slot/recovery-admission.js', {
-  namedExports: { probeSlotLiveAgent: async () => ({ live: liveAgent }) },
+  namedExports: {
+    probeSlotLiveAgent: async (_slotId: string, panes: readonly string[] = []) => {
+      probedPanes = panes;
+      return { live: liveAgent };
+    },
+  },
 });
 mock.module('../methods/slot/slot-tracking.js', {
   namedExports: { reprobeSlotRepoBlocker: async () => ({ readable: true, blocker: null }) },
@@ -218,6 +224,17 @@ test('a cancelled trial restores origin, protocol.allow and staged work, and cle
 
 test('a live agent process keeps an ended trial isolated', async () => {
   isolatedTrial('live', 'trial-live', 'cancelled');
+  const run = runs.get('trial-live')!;
+  const worker: AgentContext = {
+    id: 'worker',
+    role: 'dev',
+    label: 'Worker',
+    status: 'complete',
+    slotId: SLOT_ID,
+    runId: run.id,
+    target: { session: 'renamed', window: 'dev', paneId: '%9', target: 'renamed:dev' },
+  };
+  runs.set(run.id, { ...run, agentContexts: [worker] });
   for (const state of ['present', 'unknown'] as const) {
     liveAgent = state;
     await assert.rejects(
@@ -225,6 +242,7 @@ test('a live agent process keeps an ended trial isolated', async () => {
       /until its agent process is confirmed stopped/,
     );
     assert.equal(config('farmslot.blindRun'), 'trial-live');
+    assert.deepEqual(probedPanes, ['%9'], 'the recorded pane is probed whatever its session');
   }
 });
 
