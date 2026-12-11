@@ -1,0 +1,1 @@
+- `deploy-node.sh` starts the node, and its token check, with `NODE_OPTIONS` unset as well as `FARMSLOT_ROOT`. A login profile's `NODE_OPTIONS` (heap size, preloads) no longer reaches the service or the runners it starts. Takes effect on the next deploy.
