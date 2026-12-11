@@ -15,11 +15,9 @@ import type {
 
 import './native-read-status-view.js';
 import './native-session-liveness-ui.js';
-import '../shared/sleek-select.js';
 import '../shared/workspace-pin.js';
 
 import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
-import type { SleekPickerFilterPill } from '../shared/sleek-picker-model.js';
 
 import type { NativeDisplayMode } from './native-display-mode.js';
 import { nativeDisplayModeDescription, nativeDisplayModeLabel } from './native-display-mode.js';
@@ -48,16 +46,6 @@ export function isCopilotNativeSession(
     session.id === copilotTarget.sessionId &&
     session.executionNodeId === (copilotTarget.executionNodeId || 'local')
   );
-}
-
-export function nativeSessionFilterPills(
-  sessions: readonly Pick<NativeSessionInfo, 'state'>[],
-): SleekPickerFilterPill[] {
-  const activeCount = sessions.filter((item) => isLiveNativeSessionState(item.state)).length;
-  return [
-    { id: 'active', label: 'Active', count: activeCount },
-    { id: 'all', label: 'All', count: sessions.length },
-  ];
 }
 
 export const NATIVE_HOST_UPDATE_PENDING_NOTICE =
@@ -101,7 +89,6 @@ interface NativeSessionHeaderContext {
   copilotTarget?: NativeSessionCopilotTarget;
   pinAllowed?: boolean;
   workspaceScope?: string;
-  sessions: NativeSessionInfo[];
   selectedId: string;
   selectedNodeId: string;
   session?: NativeSessionInfo;
@@ -115,8 +102,6 @@ interface NativeSessionHeaderContext {
   fullscreen: boolean;
   toggleFullscreen(): void;
   requestCount: number;
-  sessionChoice(session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>): string;
-  select(id: string, node?: string): void;
   readError?: string;
   readErrorCode?: string;
   unavailableSince?: number;
@@ -157,45 +142,7 @@ interface NativeSessionHeaderContext {
   onCopyCwd?: () => void;
 }
 
-function renderSessionOption(ctx: NativeSessionHeaderContext, item: NativeSessionInfo) {
-  const isCopilot = isCopilotNativeSession(item, ctx.copilotTarget);
-  const isSelected = item.id === ctx.selectedId && item.executionNodeId === ctx.selectedNodeId;
-  const filterKey = isLiveNativeSessionState(item.state) || isSelected ? 'active' : 'closed';
-  const folder = item.cwd.split('/').filter(Boolean).at(-1) || item.id.slice(0, 8);
-  const badgeTone = isCopilot
-    ? 'accent'
-    : item.state === 'idle'
-      ? 'ok'
-      : item.state === 'failed'
-        ? 'fail'
-        : item.state === 'closed'
-          ? 'default'
-          : 'accent';
-  const alias = item.name?.trim();
-  const keywords = [isCopilot ? 'co-pilot copilot' : '', alias ?? ''].filter(Boolean).join(' ');
-  const profileLabel = item.profileId ?? 'node default';
-  const modelLabel = item.model ?? 'default';
-  return html`<option
-    value=${ctx.sessionChoice(item)}
-    data-filter=${filterKey}
-    data-keywords=${keywords}
-    data-subtitle=${isCopilot
-      ? `${item.state} · ${item.cwd} · ${item.executionNodeId} · ${profileLabel}`
-      : `${item.cwd} · ${item.executionNodeId} · ${profileLabel}`}
-    data-badge=${isCopilot ? 'Co-Pilot' : item.state}
-    data-badge-tone=${badgeTone}
-    .selected=${isSelected}
-  >
-    ${isCopilot
-      ? `Co-Pilot · ${item.runner} · ${modelLabel} · ${folder} · ${item.executionNodeId} · ${item.id.slice(0, 8)} · ${item.state}`
-      : `${alias ? `${alias} · ` : ''}${item.runner} · ${modelLabel} · ${folder} · ${item.executionNodeId} · ${profileLabel} · ${item.id.slice(0, 8)} · ${item.state}`}
-  </option>`;
-}
-
-function renderHeaderTargetControls(
-  ctx: NativeSessionHeaderContext,
-  session: NativeSessionInfo | undefined,
-) {
+function renderHeaderTargetControls(ctx: NativeSessionHeaderContext) {
   if (ctx.fixedTarget) {
     return html`<strong>Co-Pilot</strong><a href="#native">Launch another agent</a>`;
   }
@@ -203,74 +150,15 @@ function renderHeaderTargetControls(
     return html`<strong data-testid="native-worker-label">${ctx.worker.label}</strong>
       <a href=${`#run/${ctx.worker.runId}`}>Task controls</a>`;
   }
-  const orderedSessions = ctx.copilotTarget
-    ? [
-        ...ctx.sessions.filter((item) => isCopilotNativeSession(item, ctx.copilotTarget)),
-        ...ctx.sessions.filter((item) => !isCopilotNativeSession(item, ctx.copilotTarget)),
-      ]
-    : ctx.sessions;
-  const filterPills = nativeSessionFilterPills(ctx.sessions);
-  const selectedMissing =
-    Boolean(ctx.selectedId) &&
-    !ctx.sessions.some(
-      (item) => item.id === ctx.selectedId && item.executionNodeId === ctx.selectedNodeId,
-    );
-  return html`<label class="inline"
-      >Sessions<sleek-select
-        compact
-        searchable
-        mode="modal"
-        heading="Switch Chat"
-        description="Resume an existing session or start a new one."
-        searchPlaceholder="Search sessions by runner, folder, or node…"
-        activeFilter="active"
-        .filterPills=${filterPills}
-        data-testid="native-session-select"
-        @change=${(e: Event) => {
-          const value = (e.target as HTMLElement & { value: string }).value;
-          const selected = ctx.sessions.find((item) => ctx.sessionChoice(item) === value);
-          if (selected) ctx.select(selected.id, selected.executionNodeId);
-          else if (!value) ctx.select('');
-        }}
-        .value=${ctx.selectedId
-          ? ctx.sessionChoice({ id: ctx.selectedId, executionNodeId: ctx.selectedNodeId })
-          : ''}
-      >
-        <option
-          value=""
-          data-filter="active"
-          data-subtitle="Start a new Farmslot Chat session"
-          .selected=${!ctx.selectedId}
-        >
-          Existing sessions
-        </option>
-        ${selectedMissing
-          ? html`<option
-              .selected=${true}
-              data-filter="active"
-              data-badge="Unavailable"
-              data-badge-tone="fail"
-              value=${ctx.sessionChoice({
-                id: ctx.selectedId,
-                executionNodeId: ctx.selectedNodeId,
-              })}
-            >
-              ${ctx.selectedNodeId} · ${ctx.selectedId.slice(0, 8)} · Unavailable
-            </option>`
-          : nothing}
-        ${orderedSessions.map((item) => renderSessionOption(ctx, item))}
-      </sleek-select></label
-    >
-    ${session
-      ? html`<button data-testid="native-new" ?disabled=${ctx.busy} @click=${() => ctx.select('')}>
-          New session
-        </button>`
-      : nothing}`;
+  // Switching and starting sessions lives in the Sessions screen, Quick Actions and Co-Pilot.
+  return nothing;
 }
 
 function renderHeaderContextPill(ctx: NativeSessionHeaderContext) {
   return renderHeaderTelemetryPills({
     session: ctx.session,
+    // The subagents pill owns the subagent count; the context pill must not repeat it.
+    hideSubagentLabel: Boolean(ctx.session && ctx.onToggleSubagentsPopover),
     metrics: ctx.contextFill,
     analytics: ctx.sessionAnalytics,
     historyWindow: ctx.historyWindow,
@@ -468,7 +356,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
       : '';
   return html`
     <div class="bar">
-      ${renderHeaderTargetControls(ctx, session)} ${renderHeaderRenameControl(ctx, session)}
+      ${renderHeaderTargetControls(ctx)} ${renderHeaderRenameControl(ctx, session)}
       ${renderSessionCwdChip({
         cwd: session?.cwd,
         homeDirectory: ctx.cwdHomeDirectory,

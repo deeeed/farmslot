@@ -12,7 +12,7 @@ import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
 import { litText } from '../../testing/lit-text.js';
 
-import { renderSessionCostPill } from './native-session-cost-ui.js';
+import { renderSessionCostDetail, renderSessionCostPill } from './native-session-cost-ui.js';
 import { renderNativeSessionHeader } from './native-session-header.js';
 
 function makeSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionInfo {
@@ -64,7 +64,6 @@ function usageEvent(
 
 function baseHeaderContext(session: NativeSessionInfo) {
   return {
-    sessions: [session],
     selectedId: session.id,
     selectedNodeId: session.executionNodeId,
     session,
@@ -77,11 +76,8 @@ function baseHeaderContext(session: NativeSessionInfo) {
     fullscreen: false,
     requestCount: 0,
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: (item: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) =>
-      `${item.executionNodeId}:${item.id}`,
     onToggleContextPopover() {},
   };
 }
@@ -220,4 +216,89 @@ test('renderNativeSessionHeader displays inline live session cost without duplic
   );
   assert.doesNotMatch(localHtml, /data-testid="native-session-cost"/);
   assert.doesNotMatch(localHtml, /\$0\.00/);
+});
+
+test('renderSessionCostDetail shows priced cost, local-free, and tokens with cost unavailable', () => {
+  const reported = deriveNativeSessionAnalytics({
+    session: { runner: 'claude', model: 'claude-sonnet-5' },
+    events: [usageEvent(1, { inputTokens: 10_000, outputTokens: 2_000, costUsd: 0.42 })],
+  });
+  const reportedHtml = litText(
+    renderSessionCostDetail({ session: makeSession(), analytics: reported }),
+  );
+  assert.match(reportedHtml, /data-testid="native-session-cost-detail"/);
+  assert.match(reportedHtml, /data-cost-source=reported/);
+  assert.match(reportedHtml, /Cost \$0\.42 · 12k tokens</);
+
+  const estimated = deriveNativeSessionAnalytics({
+    session: { runner: 'codex', model: 'gpt-5.3-codex' },
+    events: [usageEvent(1, { inputTokens: 1_000_000, outputTokens: 100_000 })],
+  });
+  assert.match(
+    litText(
+      renderSessionCostDetail({
+        session: makeSession({ runner: 'codex', model: 'gpt-5.3-codex' }),
+        analytics: estimated,
+      }),
+    ),
+    /~\$3\.15 est\./,
+  );
+
+  const local = deriveNativeSessionAnalytics({
+    session: { runner: 'pi', model: 'local/local-coder-32b' },
+    events: [usageEvent(1, { inputTokens: 8_000, outputTokens: 2_000, local: true })],
+  });
+  assert.match(
+    litText(
+      renderSessionCostDetail({
+        session: makeSession({ runner: 'pi', model: 'local/local-coder-32b' }),
+        analytics: local,
+      }),
+    ),
+    /\$0\.00 local/,
+  );
+
+  // Unpriced model: tokens are known, cost is not invented.
+  const unpriced = deriveNativeSessionAnalytics({
+    session: { runner: 'claude', model: 'unpriced-model-x' },
+    events: [usageEvent(1, { inputTokens: 3_000, outputTokens: 500 })],
+  });
+  const unpricedHtml = litText(
+    renderSessionCostDetail({
+      session: makeSession({ model: 'unpriced-model-x' }),
+      analytics: unpriced,
+    }),
+  );
+  assert.match(unpricedHtml, /data-cost-source=unavailable/);
+  assert.match(unpricedHtml, /Cost unavailable · 3\.5k tokens/);
+  assert.doesNotMatch(unpricedHtml, /\$/);
+
+  // No analytics and no live usage at all.
+  assert.match(
+    litText(renderSessionCostDetail({ session: makeSession(), analytics: null })),
+    />Cost unavailable</,
+  );
+});
+
+test('chat header renders the subagent count once when only subagent telemetry exists', () => {
+  const session = makeSession({ state: 'running' });
+  const analytics = {
+    ...deriveNativeSessionAnalytics({
+      session: { runner: 'claude', model: 'claude-sonnet-5' },
+      events: [],
+    }),
+    hasData: true,
+    subagentCount: 22,
+    compactSubagentLabel: '22 subagents',
+  };
+  const html = litText(
+    renderNativeSessionHeader({
+      ...baseHeaderContext(session),
+      sessionAnalytics: analytics,
+      onToggleSubagentsPopover() {},
+    }),
+  );
+  assert.match(html, /data-testid="native-subagents-pill"/);
+  assert.equal(html.match(/22 subagents/g)?.length, 3, 'label, aria-label and title of one pill');
+  assert.doesNotMatch(html, /context-meter-label">22 subagents/);
 });

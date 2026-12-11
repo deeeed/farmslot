@@ -91,7 +91,6 @@ import {
   computeTimeline,
   computeTimelineRows,
   computeWork,
-  formatSessionChoice,
   getCachedAssistantSegments,
   isLaunchReady,
   legacyCopilotSessionKeyForView,
@@ -240,9 +239,6 @@ export class NativeSessionView extends NativeSessionViewState {
   }
   legacyCopilotSessionKey(suffix: string) {
     return legacyCopilotSessionKeyForView(this, suffix);
-  }
-  sessionChoice(session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) {
-    return formatSessionChoice(session);
   }
   connect() {
     return connectSessionState(this);

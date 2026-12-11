@@ -159,9 +159,11 @@ export function renderContextFillPill(options: {
   historyWindow?: NativeHistoryWindowSummary | null;
   open: boolean;
   hideCost?: boolean;
+  hideSubagentLabel?: boolean;
   onToggle: () => void;
 }): TemplateResult | typeof nothing {
-  const { metrics, analytics, historyWindow, open, hideCost, onToggle } = options;
+  const { metrics, analytics, historyWindow, open, hideCost, hideSubagentLabel, onToggle } =
+    options;
   const baseLabel = formatSessionAnalyticsPillLabel(metrics, analytics, { includeCost: !hideCost });
   const hasInspectorStats =
     Boolean(
@@ -178,7 +180,7 @@ export function renderContextFillPill(options: {
     (analytics &&
       (analytics.totalTokens > 0 ||
         (!hideCost && analytics.compactCostLabel) ||
-        analytics.compactSubagentLabel)),
+        (!hideSubagentLabel && analytics.compactSubagentLabel))),
   );
   const label = hasPrimaryTelemetry ? baseLabel : hasInspectorStats ? 'Stats' : undefined;
   if (!label) return nothing;

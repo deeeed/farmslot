@@ -1,6 +1,12 @@
 import { html } from 'lit';
 
-import { colors, fonts, layout, spacing } from '../styles/theme-tokens.js';
+import {
+  colors,
+  fonts,
+  layout,
+  selectedItemDeclarations,
+  spacing,
+} from '../styles/theme-tokens.js';
 
 export function renderAppShellAuthStyles(embedded = false) {
   return html`
@@ -601,22 +607,17 @@ export function renderAppShellStyles(
         color: ${colors.statusFail};
         border-color: ${colors.statusFail}88;
       }
-      farm-app .fa-active-run.active {
-        background: ${colors.bgBase};
-      }
       farm-app .fa-active-run.active,
-      farm-app .fa-active-run.active.needs-attention {
-        border-color: ${colors.accent};
-        box-shadow:
-          0 0 0 1px ${colors.accent}55,
-          0 0 16px ${colors.accent}55,
-          0 12px 22px rgba(0, 0, 0, 0.35);
+      farm-app .fa-active-run.active:hover {
+        ${selectedItemDeclarations}
+        padding-left: 11px;
       }
-      farm-app .fa-active-run.needs-attention {
-        border-color: ${colors.statusWarn}aa;
-        box-shadow:
-          0 0 0 1px ${colors.statusWarn}22,
-          0 0 18px ${colors.statusWarn}18;
+      farm-app .fa-active-run-attention {
+        flex-shrink: 0;
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: ${colors.statusWarn};
       }
       farm-app .fa-active-run-top,
       farm-app .fa-active-run-meta {

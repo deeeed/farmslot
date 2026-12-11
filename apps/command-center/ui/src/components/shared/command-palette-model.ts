@@ -30,7 +30,14 @@ export interface CommandPaletteItem {
   shortcut?: string;
   keywords: readonly string[];
   href: string;
-  actionId?: 'open-copilot' | 'toggle-copilot-overlay' | 'open-afk' | 'open-drops' | 'open-config';
+  actionId?:
+    | 'open-copilot'
+    | 'toggle-copilot-overlay'
+    | 'new-chat-session'
+    | 'switch-chat-session'
+    | 'open-afk'
+    | 'open-drops'
+    | 'open-config';
 }
 
 export interface CommandPaletteBuildInput {
@@ -173,6 +180,26 @@ export function buildCommandPaletteItems(input: CommandPaletteBuildInput): Comma
           },
         ]
       : []),
+    {
+      id: 'action:new-chat-session',
+      category: 'Quick Actions',
+      title: 'New Chat Session',
+      subtitle: 'Start a new Farmslot Chat session',
+      icon: '+',
+      keywords: ['new', 'session', 'chat', 'native', 'start', 'launch', 'quick'],
+      href: '#terminal?view=new&transport=native',
+      actionId: 'new-chat-session',
+    },
+    {
+      id: 'action:switch-chat-session',
+      category: 'Quick Actions',
+      title: 'Switch Chat Session',
+      subtitle: 'Browse and resume existing sessions',
+      icon: '⇄',
+      keywords: ['switch', 'resume', 'session', 'sessions', 'chat', 'native', 'quick'],
+      href: '#terminal',
+      actionId: 'switch-chat-session',
+    },
     {
       id: 'action:open-afk',
       category: 'Quick Actions',

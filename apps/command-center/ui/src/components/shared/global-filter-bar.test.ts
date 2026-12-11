@@ -109,3 +109,26 @@ test('global filter bar stays visible to clear active filters even on a single-p
   assert.match(bothActive, /<span class="sep">\|<\/span>/);
   assert.match(bothActive, /Clear/);
 });
+
+test('global filter chips expose pressed state and mark the active filter with a check', () => {
+  const rendered = litText(
+    renderBar([slot('app-a', 'mac-1'), slot('app-b', 'mac-2')], { projects: ['app-a'] }),
+  );
+  assert.match(
+    rendered,
+    /class="choice-button active"[^>]*aria-pressed=true[^>]*global-filter-projects-app-a[^>]*>\s*<span class="choice-check" aria-hidden="true">✓<\/span>app-a/,
+  );
+  assert.match(rendered, /aria-pressed=false[^>]*global-filter-projects-app-b/);
+  assert.equal(rendered.match(/choice-check/g)?.length, 1);
+});
+
+test('global filter chip styles meet AA contrast tokens instead of the muted text color', async () => {
+  const { planningChoiceStyles } = await import('./planning-controls.js');
+  const { colors } = await import('../../styles/theme-tokens.js');
+  const cssText = planningChoiceStyles.cssText;
+  const idleStart = cssText.indexOf('.choice-button {');
+  const idle = cssText.slice(idleStart, cssText.indexOf('}', idleStart));
+  assert.match(idle, new RegExp(`color: ${colors.textSecondary};`));
+  assert.doesNotMatch(idle, new RegExp(colors.textMuted));
+  assert.match(cssText, /\.choice-button\.active \{[^}]*font-weight: 700/);
+});

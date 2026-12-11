@@ -17,7 +17,6 @@ import {
   isLiveNativeSessionState,
   isNativeSessionHostUpdatePending,
   NATIVE_HOST_UPDATE_PENDING_NOTICE,
-  nativeSessionFilterPills,
   renderNativeSessionHeader,
 } from './native-session-header.js';
 import { renderSessionLivenessPill } from './native-session-liveness-ui.js';
@@ -29,7 +28,6 @@ import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
 test('a superseded history read shows Refreshing history rather than a source error', () => {
   const context = {
-    sessions: [],
     selectedId: 'session',
     selectedNodeId: 'node',
     connected: true,
@@ -42,10 +40,8 @@ test('a superseded history read shows Refreshing history rather than a source er
     fullscreen: false,
     requestCount: 0,
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: () => 'session',
   };
   const row = litBinding(renderNativeSessionHeader(context), '.context=');
   assert(row && typeof row === 'object');
@@ -146,26 +142,9 @@ function makeNativeSession(
   } as NativeSessionInfo;
 }
 
-test('Switch native session modal labels and badges active Co-Pilot, defaults to Active filter, and keeps selected closed session visible', () => {
-  const copilot = makeNativeSession('sess-copilot', {
-    runner: 'codex',
-    model: 'gpt-5',
-    state: 'running',
-  });
-  const activeOther = makeNativeSession('sess-active', {
-    executionNodeId: 'mini',
-    runner: 'claude',
-    model: 'opus',
-    cwd: '/Users/arthur/dev/metamask',
-    state: 'idle',
-  });
-  const closedSelected = makeNativeSession('sess-closed-selected', {
-    state: 'closed',
-  });
-  const failedHidden = makeNativeSession('sess-failed-hidden', {
-    state: 'failed',
-  });
-  const sessions = [activeOther, failedHidden, copilot, closedSelected];
+test('standalone chat header has no session switcher or New session button and keeps the pin', () => {
+  const copilot = makeNativeSession('sess-copilot', { state: 'running' });
+  const closedSelected = makeNativeSession('sess-closed-selected', { state: 'closed' });
 
   assert.equal(isLiveNativeSessionState('starting'), true);
   assert.equal(isLiveNativeSessionState('running'), true);
@@ -178,16 +157,14 @@ test('Switch native session modal labels and badges active Co-Pilot, defaults to
     true,
   );
   assert.equal(
-    isCopilotNativeSession(activeOther, { sessionId: 'sess-copilot', executionNodeId: 'local' }),
+    isCopilotNativeSession(closedSelected, {
+      sessionId: 'sess-copilot',
+      executionNodeId: 'local',
+    }),
     false,
   );
-  assert.deepEqual(nativeSessionFilterPills(sessions), [
-    { id: 'active', label: 'Active', count: 2 },
-    { id: 'all', label: 'All', count: 4 },
-  ]);
 
   const template = renderNativeSessionHeader({
-    sessions,
     copilotTarget: { sessionId: 'sess-copilot', executionNodeId: 'local' },
     selectedId: 'sess-closed-selected',
     selectedNodeId: 'local',
@@ -201,29 +178,16 @@ test('Switch native session modal labels and badges active Co-Pilot, defaults to
     fullscreen: false,
     requestCount: 0,
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: (item) => `${item.executionNodeId}:${item.id}`,
   });
 
-  const pills = litBinding(template, '.filterPills=');
-  assert.deepEqual(pills, [
-    { id: 'active', label: 'Active', count: 2 },
-    { id: 'all', label: 'All', count: 4 },
-  ]);
   const output = litText(template);
-  assert.match(output, /activeFilter="active"/);
-  assert.match(output, /data-badge=Co-Pilot/);
-  assert.match(output, /Co-Pilot · codex · gpt-5 · farmslot · local · sess-cop · running/);
-  // Co-Pilot row is ordered before other sessions in the modal.
-  assert.ok(
-    output.indexOf('Co-Pilot · codex') < output.indexOf('claude · opus · metamask'),
-    'Co-Pilot should appear before standalone sessions in the switcher modal',
-  );
-  // Selected closed session stays visible under Active; unselected failed session is filtered under closed.
-  assert.match(output, /value=local:sess-closed-selected\s+data-filter=active/);
-  assert.match(output, /value=local:sess-failed-hidden\s+data-filter=closed/);
+  // Switching/starting sessions lives in the Sessions screen, Quick Actions and Co-Pilot.
+  assert.doesNotMatch(output, /native-session-select/);
+  assert.doesNotMatch(output, /<sleek-select/);
+  assert.doesNotMatch(output, /data-testid="native-new"/);
+  assert.doesNotMatch(output, /New session/);
   // Standalone native session header renders workspace-pin with its target and default label.
   assert.match(output, /<workspace-pin[\s\S]*data-testid="native-session-pin"/);
   assert.equal(litBinding(template, '.nativeSessionId='), 'sess-closed-selected');
@@ -235,7 +199,6 @@ test('workspace-pin labels Co-Pilot cleanly and omits pin control for worker-man
   const session = makeNativeSession('sess-cp', { runner: 'claude', cwd: '/dev/farmslot' });
   const copilotTemplate = renderNativeSessionHeader({
     fixedTarget: true,
-    sessions: [session],
     selectedId: session.id,
     selectedNodeId: session.executionNodeId,
     session,
@@ -248,10 +211,8 @@ test('workspace-pin labels Co-Pilot cleanly and omits pin control for worker-man
     fullscreen: false,
     requestCount: 0,
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: (item) => item.id,
   });
   assert.equal(litBinding(copilotTemplate, '.nativeSessionId='), 'sess-cp');
   assert.equal(litBinding(copilotTemplate, '.label='), 'Co-Pilot');
@@ -266,7 +227,6 @@ test('workspace-pin labels Co-Pilot cleanly and omits pin control for worker-man
         generation: 'gen-1',
       },
     } as never,
-    sessions: [],
     selectedId: session.id,
     selectedNodeId: session.executionNodeId,
     session,
@@ -279,17 +239,14 @@ test('workspace-pin labels Co-Pilot cleanly and omits pin control for worker-man
     fullscreen: false,
     requestCount: 0,
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: (item) => item.id,
   });
   assert.doesNotMatch(litText(workerTemplate), /<workspace-pin/);
 
   // Native-only accounts without a farm sidebar hide workspace-pin.
   const nativeOnlyTemplate = renderNativeSessionHeader({
     pinAllowed: false,
-    sessions: [session],
     selectedId: session.id,
     selectedNodeId: session.executionNodeId,
     session,
@@ -302,10 +259,8 @@ test('workspace-pin labels Co-Pilot cleanly and omits pin control for worker-man
     fullscreen: false,
     requestCount: 0,
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: (item) => item.id,
   });
   assert.doesNotMatch(litText(nativeOnlyTemplate), /<workspace-pin/);
 });
@@ -314,7 +269,6 @@ test('header renders context fill pill only when real context metrics are availa
   const session = makeNativeSession('sess-ctx', { runner: 'claude', model: 'sonnet' });
   const withoutMetrics = litText(
     renderNativeSessionHeader({
-      sessions: [session],
       selectedId: session.id,
       selectedNodeId: session.executionNodeId,
       session,
@@ -327,10 +281,8 @@ test('header renders context fill pill only when real context metrics are availa
       fullscreen: false,
       requestCount: 0,
       toggleFullscreen() {},
-      select() {},
       refresh() {},
       toggleWorkspace() {},
-      sessionChoice: (item) => item.id,
       contextFill: null,
       contextPopoverOpen: false,
       onToggleContextPopover() {},
@@ -345,7 +297,6 @@ test('header renders context fill pill only when real context metrics are availa
   });
   const withMetrics = litText(
     renderNativeSessionHeader({
-      sessions: [session],
       selectedId: session.id,
       selectedNodeId: session.executionNodeId,
       session,
@@ -358,10 +309,8 @@ test('header renders context fill pill only when real context metrics are availa
       fullscreen: false,
       requestCount: 0,
       toggleFullscreen() {},
-      select() {},
       refresh() {},
       toggleWorkspace() {},
-      sessionChoice: (item) => item.id,
       contextFill: metrics,
       contextPopoverOpen: false,
       onToggleContextPopover() {},
@@ -375,7 +324,6 @@ test('header renders context fill pill only when real context metrics are availa
 test('header mounts isolated liveness pill only when connected, caught up, and summary is present', () => {
   const session = makeNativeSession('sess-live', { state: 'running' });
   const baseContext = {
-    sessions: [session],
     selectedId: session.id,
     selectedNodeId: session.executionNodeId,
     session,
@@ -388,10 +336,8 @@ test('header mounts isolated liveness pill only when connected, caught up, and s
     fullscreen: false,
     requestCount: 0,
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: (item: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) => item.id,
   };
 
   assert.doesNotMatch(
@@ -477,7 +423,6 @@ test('compact embedded worker header collapses into a single toolbar with inline
   const compactRunning = renderNativeSessionHeader({
     compact: true,
     worker: makeWorkerTarget(runningSession),
-    sessions: [],
     selectedId: runningSession.id,
     selectedNodeId: runningSession.executionNodeId,
     session: runningSession,
@@ -495,10 +440,8 @@ test('compact embedded worker header collapses into a single toolbar with inline
       readSavedCalls += 1;
     },
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: (item) => item.id,
   });
 
   const runningText = litText(compactRunning);
@@ -523,7 +466,6 @@ test('compact embedded worker header collapses into a single toolbar with inline
     renderNativeSessionHeader({
       compact: true,
       worker: makeWorkerTarget(idleSession),
-      sessions: [],
       selectedId: idleSession.id,
       selectedNodeId: idleSession.executionNodeId,
       session: idleSession,
@@ -536,10 +478,8 @@ test('compact embedded worker header collapses into a single toolbar with inline
       fullscreen: false,
       requestCount: 0,
       toggleFullscreen() {},
-      select() {},
       refresh() {},
       toggleWorkspace() {},
-      sessionChoice: (item) => item.id,
     }),
   );
   assert.match(compactIdle, /data-testid="native-compact-worker-bar"/);
@@ -549,7 +489,6 @@ test('compact embedded worker header collapses into a single toolbar with inline
   // Non-compact header renders Read saved output inline inside .bar when omissions exist.
   const fullHeader = litText(
     renderNativeSessionHeader({
-      sessions: [idleSession],
       selectedId: idleSession.id,
       selectedNodeId: idleSession.executionNodeId,
       session: idleSession,
@@ -564,10 +503,8 @@ test('compact embedded worker header collapses into a single toolbar with inline
       omissionNotice: 'Additional output is available in the saved journal.',
       onReadSavedOutput() {},
       toggleFullscreen() {},
-      select() {},
       refresh() {},
       toggleWorkspace() {},
-      sessionChoice: (item) => item.id,
     }),
   );
   assert.match(fullHeader, /data-testid="native-read-saved-output"/);
@@ -603,7 +540,6 @@ test('renders live subagents pill, active strip, and popover details for running
   ];
   const headerRunning = litText(
     renderNativeSessionHeader({
-      sessions: [runningSession],
       selectedId: runningSession.id,
       selectedNodeId: runningSession.executionNodeId,
       session: runningSession,
@@ -639,10 +575,8 @@ test('renders live subagents pill, active strip, and popover details for running
       subagentsPopoverOpen: false,
       onToggleSubagentsPopover() {},
       toggleFullscreen() {},
-      select() {},
       refresh() {},
       toggleWorkspace() {},
-      sessionChoice: (item) => item.id,
     }),
   );
   assert.match(headerRunning, /data-testid="native-subagents-pill"/);
@@ -684,7 +618,6 @@ test('renders live subagents pill, active strip, and popover details for running
   const orphanedRunning = [subagents[0]!];
   const headerIdle = litText(
     renderNativeSessionHeader({
-      sessions: [idleSession],
       selectedId: idleSession.id,
       selectedNodeId: idleSession.executionNodeId,
       session: idleSession,
@@ -720,10 +653,8 @@ test('renders live subagents pill, active strip, and popover details for running
       subagentsPopoverOpen: false,
       onToggleSubagentsPopover() {},
       toggleFullscreen() {},
-      select() {},
       refresh() {},
       toggleWorkspace() {},
-      sessionChoice: (item) => item.id,
     }),
   );
   assert.match(headerIdle, /data-state=idle/);
@@ -785,7 +716,6 @@ test('renders live subagents pill, active strip, and popover details for running
 test('renders inline session rename button, edit input, and validation error in standalone header', () => {
   const unnamed = makeNativeSession('sess-rename', { state: 'idle' });
   const baseCtx = {
-    sessions: [unnamed],
     selectedId: unnamed.id,
     selectedNodeId: unnamed.executionNodeId,
     session: unnamed,
@@ -803,10 +733,8 @@ test('renders inline session rename button, edit input, and validation error in 
     onSaveRename() {},
     onCancelRename() {},
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: (item: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) => item.id,
   };
 
   const idleUnnamed = litText(renderNativeSessionHeader({ ...baseCtx, renameOpen: false }));
@@ -838,7 +766,6 @@ test('renders inline session rename button, edit input, and validation error in 
 
 test('native session header renders a subtle notice when hostUpdatePending is set and omits it otherwise', () => {
   const base = {
-    sessions: [],
     selectedId: 'session-1',
     selectedNodeId: 'node-a',
     connected: true,
@@ -850,10 +777,8 @@ test('native session header renders a subtle notice when hostUpdatePending is se
     fullscreen: false,
     requestCount: 0,
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: () => 'session-1',
   };
 
   const withoutNotice = litText(renderNativeSessionHeader({ ...base, hostUpdatePending: false }));
@@ -928,7 +853,6 @@ test('header surfaces a clickable shortened cwd chip with full path title and Co
     state: 'idle',
   });
   const baseCtx = {
-    sessions: [session],
     selectedId: session.id,
     selectedNodeId: session.executionNodeId,
     session,
@@ -945,10 +869,8 @@ test('header surfaces a clickable shortened cwd chip with full path title and Co
       copied += 1;
     },
     toggleFullscreen() {},
-    select() {},
     refresh() {},
     toggleWorkspace() {},
-    sessionChoice: (item: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) => item.id,
   };
 
   const idleTpl = renderNativeSessionHeader({ ...baseCtx, cwdCopied: false });

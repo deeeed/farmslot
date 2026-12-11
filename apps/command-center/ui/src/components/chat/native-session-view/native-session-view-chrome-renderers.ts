@@ -24,6 +24,7 @@ import { getState } from '../../../state.js';
 import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
+import { renderSessionCostDetail } from '../native-session-cost-ui.js';
 import {
   isCopilotNativeSession,
   isNativeSessionHostUpdatePending,
@@ -98,6 +99,7 @@ export function renderSavedPageDialog(host: NativeSessionViewState) {
 export function renderCompactSessionDetails(
   host: NativeSessionViewState,
   session: NativeSessionInfo,
+  sessionAnalytics?: NativeSessionAnalytics | null,
 ) {
   return html`<details
     class="compact-details-menu"
@@ -137,14 +139,19 @@ export function renderCompactSessionDetails(
         })}
       </div>
       <div class="meta compact-details-ids">
-        Session ${session.id}<br />Conversation ${session.nativeSessionId}<br />Version
+        ${renderSessionCostDetail({ session, analytics: sessionAnalytics })}<br />Session
+        ${session.id}<br />Conversation ${session.nativeSessionId}<br />Version
         ${session.version}<br />${session.executionNodeId} · ${session.accountContextId}
       </div>
     </div>
   </details>`;
 }
 
-export function renderSessionIdentityBar(host: NativeSessionViewState, session: NativeSessionInfo) {
+export function renderSessionIdentityBar(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo,
+  sessionAnalytics?: NativeSessionAnalytics | null,
+) {
   if (host.compact) return nothing;
   return html`<div class="identity">
     <strong
@@ -164,7 +171,8 @@ export function renderSessionIdentityBar(host: NativeSessionViewState, session: 
     <details>
       <summary>Session details</summary>
       <div class="meta">
-        Session ${session.id}<br />Conversation ${session.nativeSessionId}<br />Version
+        ${renderSessionCostDetail({ session, analytics: sessionAnalytics })}<br />Session
+        ${session.id}<br />Conversation ${session.nativeSessionId}<br />Version
         ${session.version}<br />${session.executionNodeId} · ${session.accountContextId}
       </div>
     </details>
@@ -382,7 +390,6 @@ export function buildHeaderContext(
     copilotTarget: resolvedCopilotTarget(host),
     pinAllowed: host.hasFarmWorkspaceAccess,
     workspaceScope: host.storageScope || getResourceWorkspaceKey() || '',
-    sessions: host.sessions,
     selectedId: host.selectedId,
     selectedNodeId: host.selectedNodeId,
     session,
@@ -399,9 +406,6 @@ export function buildHeaderContext(
     fullscreen: host.fullscreen,
     toggleFullscreen: () => void toggleFullscreen(host),
     requestCount: host.requests.length,
-    sessionChoice: (item: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) =>
-      host.sessionChoice(item),
-    select: (id: string, node = 'local') => host.selectRouted(id, node),
     readError,
     readErrorCode: host.pollError
       ? host.historyObservation.error?.code
@@ -473,7 +477,7 @@ export function buildHeaderContext(
     onReadSavedOutput: omissionNotice ? () => readSavedPage(host) : undefined,
     detailsPopover:
       host.compact && host.worker && session
-        ? renderCompactSessionDetails(host, session)
+        ? renderCompactSessionDetails(host, session, sessionAnalytics)
         : undefined,
     ...buildHeaderCwdContext(host, session),
   };

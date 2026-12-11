@@ -1,6 +1,12 @@
 import { css, unsafeCSS } from 'lit';
 
-import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import {
+  colors,
+  fonts,
+  radii,
+  selectedItemDeclarations,
+  spacing,
+} from '../../styles/theme-tokens.js';
 
 export const runListStyles = css`
   :host {
@@ -281,7 +287,7 @@ export const runListStyles = css`
   }
   /* Eval runs stay in the list but read as evals at a glance. */
   .run-card.eval-run {
-    box-shadow: inset 3px 0 0 ${unsafeCSS(colors.accent)};
+    box-shadow: inset 3px 0 0 ${unsafeCSS(colors.lifecycleManual)};
   }
   .run-row-footer {
     display: flex;
@@ -444,9 +450,9 @@ export const runListStyles = css`
     font-size: 11px;
     color: ${unsafeCSS(colors.textMuted)};
   }
-  .run-card.selected {
-    outline: 2px solid ${unsafeCSS(colors.accent)}66;
-    background: ${unsafeCSS(colors.accent)}12;
+  .run-card.selected,
+  .run-card.selected:hover {
+    ${unsafeCSS(selectedItemDeclarations)}
   }
   .selector-cell {
     display: flex;
