@@ -6,13 +6,14 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { type BlindGitSpec, buildBlindGitCommand } from './blind-git.js';
 
 const root = mkdtempSync(path.join(tmpdir(), 'blind-git-restore-'));
 after(() => rmSync(root, { recursive: true, force: true }));
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-const script = new URL('./blind-git.py', import.meta.url).pathname;
+const script = fileURLToPath(new URL('./blind-git.py', import.meta.url));
 
 function git(repo: string, ...args: string[]): string {
   return execFileSync('git', ['-C', repo, ...args], { env, encoding: 'utf8' }).trim();
@@ -31,7 +32,7 @@ const packs = (directory: string) =>
 function fixture(
   label: string,
   withModule: boolean,
-  moduleAhead: false | 'other-file' | 'same-file' | 'directory' = false,
+  moduleAhead: false | 'other-file' | 'same-file' | 'directory' | 'deleted-directory' = false,
 ) {
   const dir = path.join(root, label);
   const repo = path.join(dir, 'repo');
@@ -44,6 +45,10 @@ function fixture(
     mkdirSync(upstream);
     git(upstream, 'init', '-q', '-b', 'main');
     writeFileSync(path.join(upstream, 'value.txt'), 'module\n');
+    if (moduleAhead === 'deleted-directory') {
+      mkdirSync(path.join(upstream, 'config'));
+      writeFileSync(path.join(upstream, 'config/defaults.json'), '{}\n');
+    }
     commit(upstream, 'module');
     git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', upstream, 'sdk');
   }
@@ -58,6 +63,8 @@ function fixture(
       mkdirSync(path.join(repo, 'sdk/config'));
       writeFileSync(path.join(repo, 'sdk/config/defaults.json'), '{}\n');
     }
+    if (moduleAhead === 'deleted-directory')
+      rmSync(path.join(repo, 'sdk/config'), { recursive: true });
     moduleHead = commit(path.join(repo, 'sdk'), 'hidden module answer');
     commit(repo, 'hidden answer');
   }
@@ -150,6 +157,21 @@ test('a staged file where the original head added a directory holds the restore'
     /\tconfig\/defaults\.json$/,
     'the original module index still holds the added file',
   );
+});
+
+test('a staged file where the original head deleted the directory restores', () => {
+  const { repo, spec, moduleHead } = fixture('deleted-directory', true, 'deleted-directory');
+  const module = path.join(repo, 'sdk');
+  // The worker commits a file in place of config/, then stages an edit to it. The original
+  // head removed config/defaults.json, so installing the file evicts no original entry.
+  rmSync(path.join(module, 'config'), { recursive: true });
+  writeFileSync(path.join(module, 'config'), 'worker file\n');
+  commit(module, 'worker replaces config');
+  writeFileSync(path.join(module, 'config'), 'worker file\nstaged edit\n');
+  git(module, 'add', 'config');
+  run('restore', spec);
+  assert.equal(git(module, 'rev-parse', 'HEAD'), moduleHead, 'the original module head stays');
+  assert.equal(git(module, 'show', ':config'), 'worker file\nstaged edit');
 });
 
 test('a worker commit in a submodule followed by a staged edit of the same file restores', () => {

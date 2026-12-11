@@ -54,7 +54,7 @@ import { withSourcePlanning } from '../sources/runtime.js';
 
 import { pendingDecisionForRun } from './decision-projection.js';
 import { pendingReviewContinuation } from './gate-policy.js';
-import { resetOrphanedSlot } from './orphan-slot-reset.js';
+import { logOrphanReset, resetOrphanedSlot } from './orphan-slot-reset.js';
 import { pinnedDispatchRefusal } from './pinned-prepare.js';
 import {
   publicationFinalizationAction,
@@ -234,7 +234,8 @@ export interface RunRecoveryCollaborators {
   /**
    * Restore Git a blind trial left isolated on `slotId` while `stillOwned` holds, before the
    * orphan reset publishes it ready, finishing any restore `released` runs left unfinished.
-   * False keeps the slot as it is.
+   * False keeps the slot as it is. The orphan pass runs it behind the slot's releasing fence
+   * and does not wait for it.
    */
   restoreLeftoverBlindTrialGit?: (
     slotId: string,
@@ -1946,13 +1947,6 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
       console.log(`[run-engine] reconcile: ${slot.slot} awaits closed-run resource cleanup`);
       continue;
     }
-    const reset = await resetOrphanedSlot(deps, slot, ownerId);
-    console.log(
-      reset === 'reset'
-        ? `[run-engine] reconcile: orphaned ${slot.slot} (${slot.lifecycle}/${slot.phase}) → ready`
-        : reset === 'held'
-          ? `[run-engine] reconcile: ${slot.slot} kept: blind trial Git not restored; retried next pass`
-          : `[run-engine] reconcile: ${slot.slot} ownership changed while refreshing; left alone`,
-    );
+    logOrphanReset(slot, await resetOrphanedSlot(deps, slot, ownerId));
   }
 }

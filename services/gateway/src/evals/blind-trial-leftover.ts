@@ -14,9 +14,10 @@ import { readBlindTrialMarker, restoreBlindTrialGit } from './blind-trial.js';
  * protocol settings come back. An active trial's Git, or one a live agent still uses, is never
  * touched: its marker is an error, never a clean slot.
  * `released` names runs whose slot the caller is taking back even though they have not ended
- * (a blocked worker's reset). Without a marker their capsule journals are still replayed: a
- * restore stopped after the original Git returned has cleared the marker but not yet relinked
- * submodule Git or finished the journal. A finished journal is a no-op.
+ * (a blocked worker's reset). A restore stopped after the original Git returned keeps a restore
+ * marker in that Git directory until its journal finishes, so the marker path replays it. Without
+ * a marker the released runs' journals are still replayed: an isolate stopped before its Git swap
+ * set none. No worker ran on that Git, so no agent probe applies. A finished journal is a no-op.
  * Resolves to the restored trial's run id, or null when no marker named one.
  */
 export async function restoreLeftoverBlindTrialGit(

@@ -1204,16 +1204,23 @@ def restore_module_index(worktree, source, destination, base):
     original = tree_changes(worktree, destination, 'diff-tree', base, 'HEAD') if names else {}
     worker = tree_changes(worktree, source, 'diff-tree', base, 'HEAD') if original else {}
     # --index-info replaces a file with a directory and back, evicting entries the original
-    # commit added under or above a staged path. Any such overlap holds too.
-    directories = {name[:index] for name in original for index, char in enumerate(name) if char == '/'}
+    # commit added or changed under or above a staged path. Any such overlap holds too; a
+    # path the original commit deleted has no entry to evict.
+    surviving = {name for name, (_, _, status) in original.items() if status != 'D'}
     if any((name in original and worker.get(name, (None, None))[:2] != original[name][:2])
-           or name in directories
-           or any(name[:index] in original for index, char in enumerate(name) if char == '/')
+           or any(path.startswith(name + '/') for path in surviving)
+           or any(parent in surviving for parent in parent_paths(name))
            for name in names):
         raise RuntimeError('The original commit of %s also changes staged paths; '
                            'reconcile them by hand. Candidate store retained at %s' % (worktree, source))
     git(worktree, 'update-index', '-z', '--index-info', git_dir=destination,
         input=''.join(entry + '\0' for entry in entries).encode(errors='surrogateescape'))
+
+
+def parent_paths(name):
+    # 'a/b/c' -> 'a', 'a/b'
+    parts = name.split('/')
+    return ['/'.join(parts[:index]) for index in range(1, len(parts))]
 
 
 def tree_changes(worktree, git_dir, command, *revisions):
@@ -1540,6 +1547,22 @@ def preserve_staged_blobs(repo, capsule, destination, git_dir=None):
     pack_into(repo, destination, [], objects, git_dir=git_dir)
 
 
+# Names the trial whose restore moved the original Git back but has not finished: submodule
+# links, the staged index and the journal still follow. It sits in that Git directory, so the
+# slot reads as isolated until the restore completes and the next replay can finish it.
+RESTORE_MARKER = 'farmslot-blind-restore'
+
+
+def hold_restore(git_dir, run_id):
+    (git_dir / RESTORE_MARKER).write_text(run_id)
+
+
+def clear_restore(repo, run_id):
+    marker = Path(git(repo, 'rev-parse', '--absolute-git-dir').stdout.decode().strip()) / RESTORE_MARKER
+    if marker.exists() and marker.read_text() == run_id:
+        marker.unlink()
+
+
 def restore(spec):
     # Terminal cleanup and an operator release may restore the same capsule.
     # Share isolation's lock before reading the journal or moving Git metadata.
@@ -1561,6 +1584,7 @@ def restore_locked(spec):
     if any(state.get(key) != spec.get(key) for key in ['runId', 'repo', 'baseSha', 'branch', 'slotId', 'slotEpoch', 'referenceCommits', 'proof']):
         raise RuntimeError('Blind trial restoration owner does not match')
     if state['phase'] == 'restored':
+        clear_restore(repo, spec['runId'])
         remove_worker_temp(capsule)
         return {'status': 'restored', 'runId': spec['runId']}
     original = capsule / 'original.entry'
@@ -1570,6 +1594,8 @@ def restore_locked(spec):
                 if git(repo, 'config', '--get', 'farmslot.blindRun', check=False).stdout.decode().strip() != spec['runId']:
                     raise RuntimeError('Blind trial interrupted preparation lost Git ownership')
                 (repo / '.git').rename(capsule / 'interrupted.git')
+            hold_restore(original if state['originalIsDirectory'] else Path(state['originalDirectory']),
+                         spec['runId'])
             original.rename(repo / '.git')
             git(repo, 'reset', '--hard', state['originalHead'])
         elif git(repo, 'config', '--get', 'farmslot.blindRun', check=False).stdout.strip():
@@ -1578,6 +1604,7 @@ def restore_locked(spec):
         restore_ignored(repo, capsule, state)
         state['phase'] = 'restored'
         save(journal, state)
+        clear_restore(repo, spec['runId'])
         remove_worker_temp(capsule)
         return {'status': 'restored', 'runId': spec['runId']}
     retained = capsule / 'candidate.git'
@@ -1616,12 +1643,11 @@ def restore_locked(spec):
                                       retained if retained.exists() else repo / '.git')
         state['submodulesExported'] = True
         save(journal, state)
-    # Ignored files return while the marker still names this trial: once the
-    # original Git is back, nothing on the slot says a retry is owed.
+    # Ignored files return while the isolated Git still names this trial.
     restore_ignored(repo, capsule, state)
     if original.exists():
-        # Finish HEAD and the staged index against the original before the swap
-        # removes the marker; after it nothing names a retry.
+        # Finish HEAD and the staged index against the original before the swap. After it
+        # only the restore marker names the retry, until the journal says restored.
         target = original if state['originalIsDirectory'] else Path(state['originalDirectory'])
         git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/' + spec['branch'], git_dir=target)
         if git(repo, 'rev-parse', 'HEAD', git_dir=target).stdout.decode().strip() != head:
@@ -1631,6 +1657,7 @@ def restore_locked(spec):
             if git(repo, 'config', '--get', 'farmslot.blindRun').stdout.decode().strip() != spec['runId']:
                 raise RuntimeError('Blind trial interrupted restoration lost Git ownership')
             (repo / '.git').rename(retained)
+        hold_restore(target, spec['runId'])
         original.rename(repo / '.git')
     git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/' + spec['branch'])
     if git(repo, 'rev-parse', 'HEAD').stdout.decode().strip() != head:
@@ -1642,6 +1669,7 @@ def restore_locked(spec):
         shutil.rmtree(retained)
     state['phase'] = 'restored'
     save(journal, state)
+    clear_restore(repo, spec['runId'])
     for name in ['base.objects', 'candidate.objects', 'staged.objects']:
         (capsule / name).unlink(missing_ok=True)
     remove_worker_temp(capsule)

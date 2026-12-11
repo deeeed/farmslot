@@ -2419,37 +2419,6 @@ test('orphan reconcile preserves a persisted closed-run cleanup obligation', asy
   assert.deepEqual(reset, ['closed-slot']);
 });
 
-test("orphan reconcile restores an ended blind trial's isolated Git before the slot is ready", async () => {
-  // A done trial whose release never ran: publishing its slot ready would hand the next
-  // run a checkout with no origin and fetches refused.
-  const owner = minimalActiveRun({ status: 'done', id: 'trial-done' });
-  const row = { current_run_id: owner.id, lifecycle: 'busy', phase: 'working' };
-  const reset: string[] = [];
-  const restores: string[] = [];
-  let restored = false;
-  const deps = orphanCollaborators({
-    listRuns: () => ({ runs: [] }),
-    loadFleetStatus: async () => ({
-      slots: [{ slot: 'trial-slot', lifecycle: 'busy', phase: 'working' }],
-    }),
-    readSlotField: async () => owner.id,
-    getRun: (id: string) => (id === owner.id ? owner : undefined),
-    restoreLeftoverBlindTrialGit: async (slotId, stillOwned, released) => {
-      assert.equal(stillOwned(row), true, 'the restore runs under the same orphan predicate');
-      assert.deepEqual(released, [owner.id], 'an unfinished owner restore is replayed');
-      restores.push(slotId);
-      return restored;
-    },
-    resetSlotIf: recordOrphanReset(reset, row),
-  });
-  await reconcileOrphanedSlots(deps);
-  assert.deepEqual(reset, [], 'a failed restore keeps the slot out of dispatch');
-  restored = true;
-  await reconcileOrphanedSlots(deps);
-  assert.deepEqual(restores, ['trial-slot', 'trial-slot']);
-  assert.deepEqual(reset, ['trial-slot']);
-});
-
 test('orphan reconcile leaves a slot a release already fenced', async () => {
   // The same claim for a release this process did not start: `releasing` is the
   // marker every other teardown path already respects.
