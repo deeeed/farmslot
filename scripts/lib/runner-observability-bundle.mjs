@@ -9,9 +9,12 @@ export const PI_EXTENSION_COPY_PATHS = [
   'packages/pi-extension/src/explore-guard.ts',
   'packages/pi-extension/src/image-context-budget.ts',
   'packages/pi-extension/src/mark.ts',
+  'packages/pi-extension/src/observability-ui.ts',
   'packages/pi-extension/src/pi-types.ts',
   'packages/pi-extension/src/profile.ts',
   'packages/pi-extension/src/task-workspace.ts',
+  'packages/pi-extension/src/telemetry.ts',
+  'packages/pi-extension/src/tool-output-sanitize.ts',
 ];
 export const RUNNER_OBSERVABILITY_COPY_PATHS = [
   'scripts/runners/hook-progress.mjs',

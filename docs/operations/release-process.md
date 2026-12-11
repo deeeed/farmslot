@@ -135,7 +135,7 @@ branch. Merge required installation fixes before installing the release.
    is busy; see [native host refresh](native-host-refresh.md).
    The shared `farmdev` UI disables automatic source/reconnect reloads so open
    review actions survive a stack restart. Reload the browser manually to load new
-   UI code. Isolated stacks retain HMR; `FARMSLOT_DEV_UI_HMR=1` explicitly enables
+   UI code. Isolated stacks with watchers (`FARMSLOT_DEV_WATCH=1` for slot sandboxes) retain HMR; `FARMSLOT_DEV_UI_HMR=1` explicitly enables
    it, and `0` disables it for a directly started UI dev server.
 5. Using each deployment's configured CLI/profile, check `gateway.status` and
    `farmslot node status --json`: gateway version and release-note version must

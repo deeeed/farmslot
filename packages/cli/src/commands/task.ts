@@ -119,6 +119,9 @@ export async function runTaskCommand(
       );
       return 0;
     }
+    // A provider's closeout runs the handoff CLI named by HANDOFF_BIN. This CLI ships
+    // @farmslot/handoff, so its copy is the default; an explicit HANDOFF_BIN still wins.
+    process.env.HANDOFF_BIN ||= fileURLToPath(new URL('../../bin/handoff.mjs', import.meta.url));
     if (receipt.bindingIdentity === null) return shared.handleChecklist([action, ...argv]);
     return shared.withTaskProjectHost(
       await projectRecipeHostOptions('task', undefined, options),

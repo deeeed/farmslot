@@ -2,7 +2,8 @@
 set -euo pipefail
 
 gateway_script=start
-if [[ "${FARMSLOT_DISABLE_ORCHESTRATION:-}" == "1" ]]; then
+# Isolated stacks watch source unless the caller turns watchers off (FARMSLOT_DEV_WATCH=0).
+if [[ "${FARMSLOT_DISABLE_ORCHESTRATION:-}" == "1" && "${FARMSLOT_DEV_WATCH:-1}" != "0" ]]; then
   gateway_script=dev
 fi
 # Isolated source-watch stacks already have tsx's own restart owner.
