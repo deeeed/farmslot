@@ -176,14 +176,16 @@ resolve_primary_runs_dir() {
 
 # Probes run without the lifecycle lock fd and with bounded time, so a stalled
 # listener can neither hang a command nor keep the lock after its shell dies.
+# The fd is closed on curl itself: bash 3.2 saves fd 9 for a function-level
+# `9>&-` into an inheritable copy, which curl would keep.
 gateway_health() {
-  curl -sf --connect-timeout 2 --max-time 5 "http://127.0.0.1:${GATEWAY_PORT}/health" >/dev/null 2>&1
-} 9>&-
+  curl -sf --connect-timeout 2 --max-time 5 "http://127.0.0.1:${GATEWAY_PORT}/health" >/dev/null 2>&1 9>&-
+}
 
 ui_health() {
-  curl -sf --connect-timeout 2 --max-time 5 "http://127.0.0.1:${VITE_PORT}/" >/dev/null 2>&1 \
-    || curl -sf --connect-timeout 2 --max-time 5 -g "http://[::1]:${VITE_PORT}/" >/dev/null 2>&1
-} 9>&-
+  curl -sf --connect-timeout 2 --max-time 5 "http://127.0.0.1:${VITE_PORT}/" >/dev/null 2>&1 9>&- \
+    || curl -sf --connect-timeout 2 --max-time 5 -g "http://[::1]:${VITE_PORT}/" >/dev/null 2>&1 9>&-
+}
 
 # The recorded stack root, printed only while it is still the process this script
 # launched (same start time). A root recorded without a start time predates
