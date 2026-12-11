@@ -14,21 +14,25 @@ export const planningChoiceStyles = css`
     align-items: center;
     gap: 5px;
     padding: 2px 8px;
+    border: 1px solid ${unsafeCSS(colors.textSecondary)}bf;
     border-radius: ${unsafeCSS(radii.lg)};
-    border-color: ${unsafeCSS(colors.bgCard)};
     background: transparent;
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(colors.textSecondary)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
     line-height: 1.4;
   }
   .choice-button:hover {
-    border-color: ${unsafeCSS(colors.accent)}66;
-    color: ${unsafeCSS(colors.textSecondary)};
+    border-color: ${unsafeCSS(colors.accentHover)};
+    color: ${unsafeCSS(colors.textPrimary)};
   }
   .choice-button.active {
-    background: ${unsafeCSS(colors.accent)}22;
-    color: ${unsafeCSS(colors.accent)};
-    border-color: ${unsafeCSS(colors.accent)};
+    background: color-mix(in srgb, ${unsafeCSS(colors.accent)} 28%, transparent);
+    color: ${unsafeCSS(colors.textPrimary)};
+    border-color: ${unsafeCSS(colors.accentHover)};
+    font-weight: 700;
+  }
+  .choice-check {
+    color: ${unsafeCSS(colors.accentHover)};
   }
   .choice-group {
     flex-basis: 100%;
@@ -98,10 +102,13 @@ export function renderToggleChips<T extends string>(input: {
         html`<button
           class="choice-button ${input.selected.includes(option) ? 'active' : ''}"
           type="button"
+          aria-pressed=${String(input.selected.includes(option))}
           data-testid=${input.testId ? `${input.testId}-${option}` : ''}
           @click=${() => input.onToggle(option)}
         >
-          ${labels[option] ?? option}
+          ${input.selected.includes(option)
+            ? html`<span class="choice-check" aria-hidden="true">✓</span>`
+            : nothing}${labels[option] ?? option}
         </button>`,
     )}
   </div>`;

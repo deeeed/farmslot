@@ -19,6 +19,48 @@ test('isCommandPaletteShortcutKey matches Cmd/Ctrl+K without extra modifiers', (
   assert.equal(isCommandPaletteShortcutKey({ key: 'k' }), false);
 });
 
+test('New Chat Session from an open Chat session starts on the same machine', () => {
+  const newChatHref = (
+    route: 'native' | 'terminal' | 'copilot' | 'fleet',
+    nativeNodeParam: string,
+  ) =>
+    buildCommandPaletteItems({ route, nativeNodeParam, runs: [], slots: [] }).find(
+      (item) => item.id === 'action:new-chat-session',
+    )?.href;
+  assert.equal(
+    newChatHref('native', 'node b'),
+    '#terminal?view=new&transport=native&executionNodeId=node%20b',
+  );
+  assert.equal(newChatHref('native', ''), '#terminal?view=new&transport=native');
+  // A Chat opened from Sessions stays on the Sessions route.
+  assert.equal(
+    newChatHref('terminal', 'macb'),
+    '#terminal?view=new&transport=native&executionNodeId=macb',
+  );
+  assert.equal(
+    newChatHref('copilot', 'macb'),
+    '#terminal?view=new&transport=native&executionNodeId=macb',
+  );
+  assert.equal(newChatHref('fleet', 'node-b'), '#terminal?view=new&transport=native');
+});
+
+test('New Chat Session from one Chat tiled inline in Sessions starts on its machine', () => {
+  const newChatHref = (hash: string) =>
+    buildCommandPaletteItems({ route: 'terminal', hash, runs: [], slots: [] }).find(
+      (item) => item.id === 'action:new-chat-session',
+    )?.href;
+  assert.equal(
+    newChatHref('#terminal?nativePanes=node%20b%3Asess-1'),
+    '#terminal?view=new&transport=native&executionNodeId=node%20b',
+  );
+  // Two tiled Chats are ambiguous, so the launcher picks the machine.
+  assert.equal(
+    newChatHref('#terminal?nativePanes=node-a%3As1&nativePanes=node-b%3As2'),
+    '#terminal?view=new&transport=native',
+  );
+  assert.equal(newChatHref('#terminal'), '#terminal?view=new&transport=native');
+});
+
 test('buildCommandPaletteItems creates categorized quick actions, nav, active runs, and slots', () => {
   const items = buildCommandPaletteItems({
     route: 'fleet',
@@ -73,18 +115,29 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
   const categories = new Set(items.map((item) => item.category));
   assert.deepEqual([...categories], ['Quick Actions', 'Navigation', 'Active Runs', 'Slots']);
 
-  // Quick actions include Co-Pilot, Toggle Co-Pilot Overlay (Cmd+J), AFK Mode, Drops, Config
+  // Quick actions include Co-Pilot, Toggle Co-Pilot Overlay (Cmd+J), chat session entry points
+  // (the chat header no longer carries a session switcher), AFK Mode, Drops, Config
   const quickActions = items.filter((i) => i.category === 'Quick Actions');
   assert.deepEqual(
     quickActions.map((i) => i.title),
-    ['Open Co-Pilot', 'Toggle Co-Pilot Overlay', 'Open AFK Mode', 'Go to Drops', 'Open Config'],
+    [
+      'Open Co-Pilot',
+      'Toggle Co-Pilot Overlay',
+      'New Chat Session',
+      'Switch Chat Session',
+      'Open AFK Mode',
+      'Go to Drops',
+      'Open Config',
+    ],
   );
   assert.equal(quickActions[0]?.shortcut, undefined);
   assert.equal(quickActions[1]?.shortcut, '⌘J');
   assert.equal(quickActions[1]?.actionId, 'toggle-copilot-overlay');
-  assert.equal(quickActions[3]?.href, '#drops');
-  assert.ok(quickActions[3]?.keywords.includes('clipboard'));
-  assert.ok(quickActions[3]?.keywords.includes('clip'));
+  assert.equal(quickActions[2]?.href, '#terminal?view=new&transport=native');
+  assert.equal(quickActions[3]?.href, '#terminal');
+  assert.equal(quickActions[5]?.href, '#drops');
+  assert.ok(quickActions[5]?.keywords.includes('clipboard'));
+  assert.ok(quickActions[5]?.keywords.includes('clip'));
   const dropsNav = items.find((i) => i.id === 'nav:drops');
   assert.equal(dropsNav?.title, 'Drops');
   assert.equal(dropsNav?.href, '#drops');

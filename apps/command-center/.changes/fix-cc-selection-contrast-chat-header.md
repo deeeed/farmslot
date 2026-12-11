@@ -1,0 +1,1 @@
+- Native store proof and Co-Pilot probe select sessions through the chat view instead of the removed header switcher.

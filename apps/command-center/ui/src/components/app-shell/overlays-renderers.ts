@@ -129,6 +129,7 @@ export function renderCommandPalette(host: AppShellHost) {
           slots: host.fleetSlots,
           decisionCount: host.decisionCount,
           connection: host.connection,
+          nativeNodeParam: host.nativeNodeParam,
         })
       : [];
     return html`

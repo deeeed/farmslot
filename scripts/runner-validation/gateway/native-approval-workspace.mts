@@ -315,7 +315,7 @@ try {
     { timeoutMs: 30_000 },
   );
   await screenshot('non-git-files');
-  await page.click('[data-testid=native-new]');
+  await page.evaluate("document.querySelector('native-session-view').selectRouted('')");
   await page.waitForSelector('[data-testid=native-prompt]');
   await page.click('[data-testid=native-approval-mode]');
   await page.click('[data-choice-value=bypass]');
