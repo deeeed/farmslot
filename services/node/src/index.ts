@@ -98,6 +98,10 @@ import {
   isDeterministicHandshakeRejection,
   registerNode,
 } from './gateway-handshake.js';
+import { startServiceLogCap } from './service-log.js';
+
+// The service log the install's launchd job or systemd unit appends to (scripts/deploy-node.sh).
+startServiceLogCap(fileURLToPath(new URL('../node.log', import.meta.url)));
 
 const GATEWAY_URL = process.env.GATEWAY_URL ?? 'ws://localhost:7777';
 const MACHINE_NAME = process.env.MACHINE_NAME ?? hostname();

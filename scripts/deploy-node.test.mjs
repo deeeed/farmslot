@@ -22,6 +22,14 @@ buildSync({
   format: 'esm',
 });
 const { legacyCliBinDirs } = await import(pathToFileURL(farmPathsModule).href);
+// The node's compiled token check, as the deploy runs it from the synced dist/.
+const nodeTokenCheck = buildSync({
+  entryPoints: [path.join(repo, 'services/node/src/check-node-token.ts')],
+  bundle: true,
+  write: false,
+  platform: 'node',
+  format: 'esm',
+}).outputFiles[0].text;
 
 // Both the platform matrix and owner cases read generated plists on Linux CI.
 const readRenderedPlist = (file) =>
@@ -111,6 +119,9 @@ const deployFixture = (t, prefix) => {
       format: 'esm',
     }).outputFiles[0].text,
   );
+  // The node's own build, which the fake tsc copies into place like the packages' dist/.
+  write('services/node/dist/index.js', 'export {};\n');
+  write('services/node/dist/check-node-token.js', nodeTokenCheck);
   write('node-token', 'fixture-node-credential');
   // tsc for the atomic dist builds: logs the package it builds and emits the current dist
   // (plus a BUILT stamp) into the requested outDir.
@@ -370,22 +381,21 @@ for (const platform of ['Darwin', 'Linux']) {
           ]);
           assert.equal(args.length, 3);
           // Unset after the login shell, so a profile export cannot bring it back.
-          assert.ok(
-            args[2].startsWith(
-              `exec /usr/bin/env -u FARMSLOT_ROOT ${env.FARMSLOT_NODE_PATH} --require `,
-            ),
+          // Plain node runs the compiled build: no TypeScript loader.
+          assert.equal(
+            args[2],
+            `exec /usr/bin/env -u FARMSLOT_ROOT ${env.FARMSLOT_NODE_PATH} /home/node-validation/farmslot-node/dist/index.js`,
           );
           assert.ok(servicePath.includes('/home/node-validation/.npm-global/bin'));
         } else {
           // The service runs with FARMSLOT_ROOT unset, as the token check does.
-          assert.deepEqual(args.slice(0, 5), [
+          assert.deepEqual(args, [
             '/usr/bin/env',
             '-u',
             'FARMSLOT_ROOT',
             env.FARMSLOT_NODE_PATH,
-            '--require',
+            '/home/node-validation/farmslot-node/dist/index.js',
           ]);
-          assert.equal(args.length, 9);
         }
       });
     }
@@ -808,18 +818,10 @@ esac
       nodeTokenFile = true,
       env: extraEnv = {},
     } = {}) => {
-      // rsync is stubbed, so stand in for the synced node: the token check the
-      // deploy runs there, with tsx as the install provides it.
+      // rsync is stubbed, so stand in for the synced node: the compiled token
+      // check the deploy runs there with plain node.
       const install = path.join(home, `farmslot-node${instance === 'dev' ? '-dev' : ''}`);
-      for (const name of ['check-node-token.ts', 'gateway-credential.ts'])
-        write(
-          path.relative(root, path.join(install, 'src', name)),
-          fs.readFileSync(path.join(repo, 'services/node/src', name)),
-        );
-      if (!fs.existsSync(path.join(install, 'node_modules/tsx'))) {
-        fs.mkdirSync(path.join(install, 'node_modules'), { recursive: true });
-        fs.symlinkSync(path.join(repo, 'node_modules/tsx'), path.join(install, 'node_modules/tsx'));
-      }
+      write(path.relative(root, path.join(install, 'dist/check-node-token.js')), nodeTokenCheck);
       const env = {
         ...process.env,
         // Only the fixture's stubs, node and the system tools: nothing from the
@@ -1409,7 +1411,7 @@ test('deploy-node --packs-only syncs pack files and leaves the node install and 
       file,
     );
   assert.doesNotMatch(output, /syncing node source|installing dependencies|workspace packages/);
-  for (const absent of ['src/index.ts', 'package.json', 'scripts', 'node_modules/@farmslot'])
+  for (const absent of ['dist/index.js', 'package.json', 'scripts', 'node_modules/@farmslot'])
     assert.equal(fs.existsSync(path.join(node, absent)), false, absent);
   assert.deepEqual(fixture.tscBuilds(), []);
   assert.deepEqual(fixture.systemctl(), []);
