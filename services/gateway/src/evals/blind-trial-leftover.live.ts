@@ -1,6 +1,7 @@
 // A blind trial's capsule removes origin, sets protocol.allow=never and marks the slot repo
 // with farmslot.blindRun. Git runs for real against a temp repo isolated by the real
 // blind-git.py; the slot row and run store live in memory.
+// Run from services/gateway: TSX_TSCONFIG_PATH=tsconfig.json node --import tsx --experimental-test-module-mocks --test src/evals/blind-trial-leftover.live.ts
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

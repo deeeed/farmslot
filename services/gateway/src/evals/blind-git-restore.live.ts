@@ -1,4 +1,5 @@
 // Staged work across a blind trial's restore. Real Git, isolated by the real blind-git.py.
+// Run from services/gateway: TSX_TSCONFIG_PATH=tsconfig.json node --import tsx --test src/evals/blind-git-restore.live.ts
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -27,7 +28,11 @@ function run(action: 'isolate' | 'restore', spec: BlindGitSpec): void {
 const packs = (directory: string) =>
   readdirSync(path.join(directory, 'objects/pack')).filter((name) => name.endsWith('.pack'));
 
-function fixture(label: string, withModule: boolean, moduleAhead = false) {
+function fixture(
+  label: string,
+  withModule: boolean,
+  moduleAhead: false | 'other-file' | 'same-file' = false,
+) {
   const dir = path.join(root, label);
   const repo = path.join(dir, 'repo');
   mkdirSync(repo, { recursive: true });
@@ -47,6 +52,8 @@ function fixture(label: string, withModule: boolean, moduleAhead = false) {
   if (moduleAhead) {
     // A reference-only file past the trial's base: the original module keeps this HEAD.
     writeFileSync(path.join(repo, 'sdk/answer.txt'), 'reference-only\n');
+    if (moduleAhead === 'same-file')
+      writeFileSync(path.join(repo, 'sdk/value.txt'), 'module\nreference line\n');
     moduleHead = commit(path.join(repo, 'sdk'), 'hidden module answer');
     commit(repo, 'hidden answer');
   }
@@ -85,7 +92,7 @@ test('a staged blob inside an initialized submodule survives restore', () => {
 });
 
 test('a submodule whose original head differs from the trial base receives only the staged delta', () => {
-  const { repo, spec, moduleHead } = fixture('ahead', true, true);
+  const { repo, spec, moduleHead } = fixture('ahead', true, 'other-file');
   const module = path.join(repo, 'sdk');
   writeFileSync(path.join(module, 'value.txt'), 'staged\n');
   git(module, 'add', 'value.txt');
@@ -99,6 +106,26 @@ test('a submodule whose original head differs from the trial base receives only 
     'answer.txt is not staged for deletion',
   );
   assert.equal(git(module, 'show', ':value.txt'), 'staged');
+});
+
+test('a staged path the original head also changed holds the restore with the candidate intact', () => {
+  const { repo, spec } = fixture('ahead-same', true, 'same-file');
+  const module = path.join(repo, 'sdk');
+  // The worker edits a different line of a file the hidden commit also changed.
+  writeFileSync(path.join(module, 'value.txt'), 'module edited by worker\n');
+  git(module, 'add', 'value.txt');
+  // A whole-blob install would stage a reversal of "reference line" the worker never made.
+  assert.throws(() => run('restore', spec), /original commit of .* also changes staged paths/);
+  assert.equal(
+    git(repo, 'config', 'farmslot.blindRun'),
+    'trial',
+    'the trial marker stays for a retry',
+  );
+  assert.equal(
+    git(module, 'show', ':value.txt'),
+    'module edited by worker',
+    'the staged work is intact',
+  );
 });
 
 test('a restore interrupted right after the Git swap has already returned the staged index', () => {

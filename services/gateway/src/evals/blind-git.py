@@ -1197,8 +1197,21 @@ def restore_module_index(worktree, source, destination):
                                'candidate store retained at %s' % (worktree, source))
         # Mode 000000 removes an entry the worker deleted from the index.
         entries.append('%s %s\t%s' % (mode, sha, name))
+    names = fields[1::2]
+    if names and head_entries(worktree, source, names) != head_entries(worktree, destination, names):
+        # A whole staged blob would also revert the original commit's own change to
+        # that path. Hold instead: nothing is written to the original index yet.
+        raise RuntimeError('The original commit of %s also changes staged paths; '
+                           'reconcile them by hand. Candidate store retained at %s' % (worktree, source))
     git(worktree, 'update-index', '-z', '--index-info', git_dir=destination,
         input=''.join(entry + '\0' for entry in entries).encode(errors='surrogateescape'))
+
+
+def head_entries(worktree, git_dir, names):
+    # One batched read of the HEAD tree entries for exactly these paths.
+    listing = git(worktree, 'ls-tree', '-r', '-z', '--full-tree', 'HEAD', '--',
+                  *(':(literal)' + name for name in names), git_dir=git_dir).stdout
+    return set(listing.split(b'\0')) - {b''}
 
 
 def restore_submodule_entries(state):
