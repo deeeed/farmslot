@@ -51,7 +51,13 @@ function runScript(script, bin, shell = 'eval', env = {}) {
 
 function launchdFixture(
   t,
-  { newNodeLogs = [registered(NEW_PID)], ignoreTerm = true, loaded = true, restartedPid } = {},
+  {
+    newNodeLogs = [registered(NEW_PID)],
+    ignoreTerm = true,
+    loaded = true,
+    restartedPid,
+    capsLog = false,
+  } = {},
 ) {
   const root = mkdtempSync(path.join(tmpdir(), 'launchd-reload-'));
   const bin = path.join(root, 'bin');
@@ -92,7 +98,7 @@ case "$1" in
     if [ -s "$state.next" ]; then mv "$state.next" "$state"; fi ;;
   bootout) pid=$(cat "$state"); : > "$state"; [ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null || true ;;
   enable) ;;
-  bootstrap) echo ${NEW_PID} > "$state"; ${restartedPid ? `echo ${restartedPid} > "$state.next"; ` : ''}printf '%s\\n' ${newNodeLogs.map((line) => JSON.stringify(line)).join(' ')} >> ${JSON.stringify(log)} ;;
+  bootstrap) echo ${NEW_PID} > "$state"; ${restartedPid ? `echo ${restartedPid} > "$state.next"; ` : ''}${capsLog ? `: > ${JSON.stringify(log)}; ` : ''}printf '%s\\n' ${newNodeLogs.map((line) => JSON.stringify(line)).join(' ')} >> ${JSON.stringify(log)} ;;
   *) echo "unexpected launchctl $*" >&2; exit 2 ;;
 esac
 `,
@@ -213,6 +219,14 @@ test('a node restarted at boot under a new pid is matched by that pid', (t) => {
 test('an earlier refusal in the log does not fail this deploy', (t) => {
   const f = launchdFixture(t, { ignoreTerm: false });
   writeFileSync(f.log, `${refused(NEW_PID)}\n`, { flag: 'a' });
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /node registered with the gateway/);
+});
+
+test('a new node that truncates its oversized log at startup is still seen registering', (t) => {
+  const f = launchdFixture(t, { ignoreTerm: false, capsLog: true });
+  writeFileSync(f.log, `${'previous node output\n'.repeat(50)}`, { flag: 'a' });
   const result = f.run();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /node registered with the gateway/);
