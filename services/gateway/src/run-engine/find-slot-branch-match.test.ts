@@ -1788,6 +1788,55 @@ test('a held affinity slot that refuses its claim falls back to another eligible
   );
 });
 
+test("an affinity slot whose previous run's recovery is held falls back before the claim", async () => {
+  reset('pr-complete', 'example-org/terminal#210');
+  affinitySlot = { ...candidate('held-journal', 'node-a', branch), lifecycle: 'held' };
+  const free = candidate('free-b', 'node-b', 'main');
+  slots.splice(0, slots.length, affinitySlot, free);
+  cleanSlots.add(free.slot);
+  expectedSlot = free.slot;
+  // The previous run's recovery journal holds the checkout; its cleanup refuses as a plain error.
+  liveRows.set(affinitySlot.slot, {
+    workspace_recovery: {
+      id: 'previous-recovery',
+      phase: 'cleanup',
+      completed: ['inspect'],
+      identity: {
+        epoch: 3,
+        branch,
+        headSha: 'a'.repeat(40),
+        dirtyFingerprint: '',
+        currentRunId: null,
+        cleanupRunId: null,
+        handoffRunId: null,
+        recoveryId: 'previous-recovery',
+      },
+    },
+  });
+  finishedRefusal = 'Finished slot held-journal cleanup refused: recovery is held';
+  finishedRefusalOnce = true;
+  pressureRefs = true;
+  run.pressureAdmissionRef = { machine: 'node-a', pressureGeneration: 'current' };
+  for (const [machine, cpu] of [
+    ['node-a', 0.2],
+    ['node-b', 0.6],
+  ] as const)
+    pressureDecisions.set(machine, {
+      outcome: 'admitted',
+      machine,
+      state: 'green',
+      evidence: loadDecision(machine, cpu).evidence,
+    });
+  const result = await executeFindSlotStep(run.id, run, 0, context);
+  assert.deepEqual(finishedReclaims, [affinitySlot.slot, free.slot]);
+  assert.equal(result.outputs?.selectedSlot, free.slot);
+  assert.deepEqual(claims, [free.slot]);
+  assert.match(
+    String((result.inputs?.affinityRefusal as { reason?: string } | undefined)?.reason),
+    /cleanup refused: recovery is held/,
+  );
+});
+
 test('the branch-affinity card does not offer a free slot still under a prepare guard', async (t) => {
   reset('pr-complete', 'example-org/terminal#210');
   const busy: SlotStatus = {

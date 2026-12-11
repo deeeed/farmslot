@@ -595,23 +595,30 @@ async function claimAdmittedSlot(
   }
 
   if (!run.engineState?.flags?.skipPrepare) {
-    if (!run.engineState?.flags?.freshReuse && !opts?.takeoverLiveOwner && !opts?.reserveOnly) {
-      const before = await readSlotRow(slotId);
-      try {
-        await reclaimFinishedSlot(slotId, run, emit);
-      } catch (error) {
-        // Someone else acting on the slot (a recovery, a rival claim) ends by itself, whatever
-        // refusal it caused here: select again or wait rather than fail the run.
-        if (slotChangedUnderAttempt(slotId, before, await readSlotRow(slotId)))
-          throw slotClaimRefusedError(slotId, 'the slot changed during reclaim', true);
-        throw error;
-      }
-    }
+    if (!run.engineState?.flags?.freshReuse && !opts?.takeoverLiveOwner && !opts?.reserveOnly)
+      await reclaimFinishedSlotForClaim(slotId, run, emit);
     await releaseBranchHolderForSelection(slotId, run.branch);
   }
   await commitSlotClaim(slotId, runId, generation, phase, agent, opts);
   if (selectedExecutionTemplate && !run.executionTemplate) {
     updateRun(runId, { executionTemplate: selectedExecutionTemplate });
+  }
+}
+
+/** Someone else acting on the slot (a recovery, a rival claim) ends by itself, whatever refusal it
+ * caused: select again or wait. A held recovery journal refuses the slot, not the run, so a caller
+ * with other slots (affinity) selects again. */
+async function reclaimFinishedSlotForClaim(slotId: string, run: Run, emit: BroadcastFn) {
+  const before = await readSlotRow(slotId);
+  try {
+    await reclaimFinishedSlot(slotId, run, emit);
+  } catch (error) {
+    const after = await readSlotRow(slotId);
+    if (slotChangedUnderAttempt(slotId, before, after))
+      throw slotClaimRefusedError(slotId, 'the slot changed during reclaim', true);
+    if (after && recoveryFromRow(after))
+      throw slotClaimRefusedError(slotId, error instanceof Error ? error.message : String(error));
+    throw error;
   }
 }
 

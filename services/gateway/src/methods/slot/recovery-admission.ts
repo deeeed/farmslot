@@ -7,7 +7,7 @@ import {
 } from '@farmslot/protocol';
 
 import { execOnSlot, loadSlotVars, readSlotRow, updateSlotStatusIf } from '../../core/index.js';
-import { tmuxSessionCandidates, tmuxShellSnippet } from '../../core/tmux.js';
+import { shellQuote, tmuxSessionCandidates, tmuxShellSnippet } from '../../core/tmux.js';
 import { splitTmuxFields, tmuxFieldFormat } from '../../core/tmux-fields.js';
 import { loadFleetStatus, loadPoolConfigs } from '../../fleet/state.js';
 import { probeRunnerDescendantPids } from '../../runners/session-process.js';
@@ -29,6 +29,9 @@ async function probeSlotLiveAgent(slotId: string): Promise<SlotLiveAgent> {
     ),
     { cwd: '/', noRetry: true },
   );
+  // tmux exits 1 with no server; a healthy node whose last session closed answers that way.
+  if (listing.exitCode === 1)
+    return (await slotSessionsGone(vars, candidates)) ? 'absent' : 'unknown';
   if (listing.exitCode !== 0) return 'unknown';
   const panes = listing.stdout
     .split('\n')
@@ -39,6 +42,22 @@ async function probeSlotLiveAgent(slotId: string): Promise<SlotLiveAgent> {
   const states = await probeRunnerDescendantPids(vars, panes, { cwd: '/' }, { exec: execOnSlot });
   if (states.includes('present')) return 'present';
   return states.every((state) => state === 'absent') ? 'absent' : 'unknown';
+}
+
+/** Every candidate session is confirmed missing (exit 1), not merely unreadable. */
+async function slotSessionsGone(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  candidates: readonly string[],
+): Promise<boolean> {
+  for (const session of candidates) {
+    const probe = await execOnSlot(
+      vars,
+      tmuxShellSnippet(`has-session -t ${shellQuote(`=${session}`)} 2>/dev/null`),
+      { cwd: '/', noRetry: true },
+    );
+    if (probe.exitCode !== 1) return false;
+  }
+  return true;
 }
 
 /**
@@ -68,16 +87,21 @@ async function settleSlotAgent(slotId: string): Promise<SlotLiveAgent | null> {
   return live;
 }
 
-/** The one next step when a live agent process keeps a slot from recovering. */
-function liveAgentRefusal(slotId: string, live: SlotLiveAgent): string {
+/**
+ * The one next step when a live agent process keeps a slot from recovering. `--recover` only
+ * resumes a pending journal; without one the plain refresh is the retry.
+ */
+function liveAgentRefusal(slotId: string, live: SlotLiveAgent, journal: boolean): string {
+  const retry = `\`farmslot slot refresh ${slotId}${journal ? ' --recover' : ''}\``;
   return live === 'present'
-    ? `An agent process still runs in slot ${slotId}'s tmux session; stop it, then run \`farmslot slot refresh ${slotId} --recover\``
-    : `Slot ${slotId}'s agent process could not be read; once its node answers, run \`farmslot slot refresh ${slotId} --recover\``;
+    ? `An agent process still runs in slot ${slotId}'s tmux session; stop it, then run ${retry}`
+    : `Slot ${slotId}'s agent process could not be read; once its node answers, run ${retry}`;
 }
 
 /**
  * The fleet row recovery acts on, and why it may not, for every recovery entry (refresh, idle
  * return). Its agent state comes from the live process first, so a finished run cannot keep it.
+ * A live or unreadable process refuses even where eligibility exempts a terminal owner's journal.
  */
 export async function slotRecoveryAdmission(
   slotId: string,
@@ -88,13 +112,23 @@ export async function slotRecoveryAdmission(
 }> {
   const live = await settleSlotAgent(slotId);
   const status = (await loadFleetStatus(true)).slots.find((slot) => slot.slot === slotId);
+  if (live === 'present' || live === 'unknown')
+    return {
+      status,
+      refusal: {
+        reason: live === 'present' ? 'protected' : 'unknown',
+        detail: liveAgentRefusal(slotId, live, !!workspace.recovery),
+      },
+    };
   const eligibility = slotRecoveryEligibility(
     status ? { ...status, workspace, workspaceError: undefined } : undefined,
   );
   if (eligibility.allowed) return { status };
-  const detail =
-    live && live !== 'absent' && status?.agent === 'working'
-      ? liveAgentRefusal(slotId, live)
-      : (eligibility.detail ?? 'Slot is protected');
-  return { status, refusal: { reason: eligibility.reason ?? 'protected', detail } };
+  return {
+    status,
+    refusal: {
+      reason: eligibility.reason ?? 'protected',
+      detail: eligibility.detail ?? 'Slot is protected',
+    },
+  };
 }

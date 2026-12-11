@@ -68,6 +68,9 @@ let moves = 0;
 let remoteReads = 0;
 // What the slot's tmux pane runs: a runner process, or an idle shell.
 let paneRunner: 'present' | 'absent' = 'absent';
+// tmux's answers: list-panes exits 1 with no server; has-session exits 1 for a missing session.
+let paneListExit = 0;
+let sessionExit = 1;
 const calls: string[] = [];
 // Whether the prepare guard was still held at each moment the slot was published ready.
 const guardedAtReady: boolean[] = [];
@@ -100,7 +103,10 @@ mock.module('../../core/index.js', {
     },
     execOnSlot: async (_vars: SlotVars, command: string) => {
       if (command.includes('list-panes -a'))
-        return { exitCode: 0, stdout: `example-slot${TMUX_FIELD_SEPARATOR}4242`, stderr: '' };
+        return paneListExit === 0
+          ? { exitCode: 0, stdout: `example-slot${TMUX_FIELD_SEPARATOR}4242`, stderr: '' }
+          : { exitCode: paneListExit, stdout: '', stderr: '' };
+      if (command.includes('has-session')) return { exitCode: sessionExit, stdout: '', stderr: '' };
       if (command.includes('FARMSLOT_RUNNER_PATTERN'))
         return { exitCode: 0, stdout: paneRunner === 'present' ? '0 0 4343' : '0 1 ', stderr: '' };
       if (command.includes('FARMSLOT_OWNED_PATH_CLEANUP')) {
@@ -336,6 +342,8 @@ const recover = (extra: Partial<SlotRefreshParams> = {}) =>
 beforeEach(async () => {
   remoteReads = 0;
   paneRunner = 'absent';
+  paneListExit = 0;
+  sessionExit = 1;
   head = 'a'.repeat(40);
   remote = head;
   branch = 'main';
@@ -433,6 +441,58 @@ test("a finished run's working state with no live agent process is cleared and r
   const row = await core.readSlotRow('example-slot');
   assert.equal(row?.agent, 'idle');
   assert.equal(row?.lifecycle, 'ready');
+});
+
+for (const [probe, setup] of [
+  ['live', () => (paneRunner = 'present')],
+  ['unreadable', () => (paneListExit = 255)],
+] as const)
+  test(`an agent process that is ${probe} refuses a terminal owner's pending journal`, async (t) => {
+    const run = store.createRun({
+      project: 'example',
+      flowType: 'dev',
+      ticketOrPr: `EXAMPLE-LIVE-${probe}`,
+      slotId: 'example-slot',
+    });
+    store.updateRun(run.id, { status: 'failed' });
+    t.after(() => store.deleteRun(run.id));
+    await seed({ current_run_id: run.id, lifecycle: 'busy', phase: 'working', agent: 'working' });
+    setup();
+    const result = await recover();
+    assert.equal(result.refreshed, false);
+    assert.match(result.detail ?? '', /farmslot slot refresh example-slot --recover/);
+    assert.deepEqual(calls, []);
+    assert.equal((await core.readSlotRow('example-slot'))?.agent, 'working');
+  });
+
+test('with no tmux server on a healthy node, a stale working state is cleared', async () => {
+  await seed({ agent: 'working' });
+  paneListExit = 1;
+  const result = await recover();
+  assert.equal(result.refreshed, true, result.detail);
+  assert.equal((await core.readSlotRow('example-slot'))?.agent, 'idle');
+});
+
+test('a failed pane listing with the session still present stays unknown', async () => {
+  await seed({ agent: 'working' });
+  paneListExit = 1;
+  sessionExit = 0;
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.match(result.detail ?? '', /could not be read/);
+  assert.equal((await core.readSlotRow('example-slot'))?.agent, 'working');
+});
+
+test('without a pending journal the refusal names the plain refresh', async () => {
+  await seed({ agent: 'working', lifecycle: 'ready', phase: null, workspace_recovery: null });
+  paneRunner = 'present';
+  const expectedWorkspace = slotWorkspaceIdentity(
+    await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 }),
+  );
+  const result = await recover({ recover: false, expectedWorkspace });
+  assert.equal(result.refreshed, false);
+  assert.match(result.detail ?? '', /then run `farmslot slot refresh example-slot`$/);
+  assert.deepEqual(calls, []);
 });
 
 test('unconfirmed support cleanup leaves recovery held', async () => {
