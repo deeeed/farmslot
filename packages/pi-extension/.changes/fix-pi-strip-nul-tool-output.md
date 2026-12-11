@@ -1,0 +1,1 @@
+- Sanitize tool results in a `tool_result` hook before pi stores them: NUL and other control characters (except tab, newline, CR) become visible `\xNN` escapes, and binary-looking output becomes `[binary output omitted: N bytes]`, so a tool that prints a binary file no longer leaves session history that providers reject on every later request.
