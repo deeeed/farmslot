@@ -51,6 +51,9 @@ const TMUX_NO_SESSION = /^can't find session/m;
 const TMUX_NO_SOCKET =
   /^(no server running on |error connecting to .*\(No such file or directory\)$)/m;
 
+/** A tmux client or server command line, by bare name or path. */
+const TMUX_PROCESS = '^([^ ]*/)?tmux(:| |$)';
+
 const firstLine = (text: string) => text.trim().split('\n')[0]!.slice(0, 160);
 
 /**
@@ -79,7 +82,8 @@ async function slotSessionsGone(
       };
   }
   if (!socketMissing) return { live: 'absent' };
-  const server = await execOnSlot(vars, 'pgrep -x -u "$(id -u)" tmux', {
+  // Full command lines: Linux shows a detached server as `tmux: server`, others keep argv.
+  const server = await execOnSlot(vars, `pgrep -u "$(id -u)" -f '${TMUX_PROCESS}'`, {
     cwd: '/',
     noRetry: true,
   });
