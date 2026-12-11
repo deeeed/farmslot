@@ -43,6 +43,7 @@ export interface ClaudeTokens {
 
 /** Claude usage at one model's rates, with hour-long cache writes at twice the input rate. */
 export function claudeCostUsd(prices: ClaudePricing, tokens: ClaudeTokens): number {
+  // The hour-long count is a part of the total; a record claiming more bills its total at that rate.
   const longWrites = Math.min(tokens.cacheWrite1h, tokens.cacheWrite);
   return (
     (tokens.input * prices.input +
