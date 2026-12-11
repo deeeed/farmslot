@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import type { ResourceChangedPayload } from '@farmslot/protocol';
 import {
   createGatewayResourceCache,
   createMemoryResourceStore,
@@ -504,10 +503,9 @@ test('a failed read keeps its error code for the preview', { timeout: 5000 }, as
 });
 
 test(
-  'a current read shows retained bytes but fails once the reread finds the file gone',
+  'a current read rereads a ready entry, showing its bytes, and fails once the file is gone',
   { timeout: 5000 },
   async (t) => {
-    let announce: ((payload: ResourceChangedPayload) => void) | undefined;
     const replies: Array<{ resolve: (reply: unknown) => void; reject: (error: Error) => void }> =
       [];
     const transport: ResourceCacheTransport = {
@@ -530,10 +528,7 @@ test(
       }),
       resynchronize() {},
       onConnectionChange: () => () => {},
-      onResourceChanged: (listener) => {
-        announce = listener;
-        return () => {};
-      },
+      onResourceChanged: () => () => {},
       request: <T>() =>
         new Promise((resolve, reject) => {
           replies.push({ resolve: resolve as (reply: unknown) => void, reject });
@@ -570,12 +565,11 @@ test(
     });
     assert.deepEqual(await opened, { content: 'saved' });
 
-    // The file is deleted: its key changes, and the retained bytes are stale until reread.
-    announce!({
-      version: 1,
-      epoch: 'retained',
-      changes: query.dependencies.map((key) => ({ key, revision: 1, kind: 'updated' as const })),
-    });
+    // The file is deleted, and its change notice has not arrived: the entry is still `ready`.
+    // Another view still observes the file, so its entry stays clean and `ready`.
+    const stopOther = ownedCache.observe(query, () => {});
+    t.after(stopOther);
+    assert.equal(ownedCache.read(query).status, 'ready');
     const shown: string[] = [];
     let settled = false;
     const reopened = reads.read<{ content: string }>(

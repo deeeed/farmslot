@@ -69,8 +69,12 @@ export class NativePathLinks {
   private active = 0;
   /** The latest failure retry a render is already scheduled for. */
   private retryAt = 0;
-  /** Bumped when answers arrive; a message's targets are reused until then or a recheck is due. */
+  /**
+   * The revision of each lookup group, bumped when its answers arrive: a message's targets are
+   * reused until its own group changes or a recheck is due, so other messages are not recomputed.
+   */
   private revision = 0;
+  private readonly revisions = new Map<string, number>();
   private readonly memo = new Map<
     string,
     { revision: number; recheckAt: number; targets: ReadonlyMap<string, string> }
@@ -119,7 +123,8 @@ export class NativePathLinks {
     const memoKey = `${group}\0${text}`;
     const memo = this.memo.get(memoKey);
     const now = this.now();
-    if (memo?.revision === this.revision && now < memo.recheckAt) return memo.targets;
+    const revision = this.revisions.get(group) ?? 0;
+    if (memo?.revision === revision && now < memo.recheckAt) return memo.targets;
     const found = new Map<string, string>();
     let recheckAt = Infinity;
     for (const path of paths) {
@@ -141,7 +146,7 @@ export class NativePathLinks {
       pending.paths.add(path);
     }
     const targets = memo && sameTargets(memo.targets, found) ? memo.targets : found;
-    putCapped(this.memo, memoKey, { revision: this.revision, recheckAt, targets }, MEMO_LIMIT);
+    putCapped(this.memo, memoKey, { revision, recheckAt, targets }, MEMO_LIMIT);
     return targets;
   }
 
@@ -204,9 +209,9 @@ export class NativePathLinks {
         putCapped(this.known, `${key}\0${path}`, { file, recheckAt }, KNOWN_LIMIT);
         linked ||= file !== null;
       });
-      // Every answer sets when its paths are asked again, so messages are recomputed; only a new
-      // link renders, as soon as it arrives.
-      this.revision += 1;
+      // Every answer sets when its paths are asked again, so its group's messages are recomputed;
+      // only a new link renders, as soon as it arrives.
+      putCapped(this.revisions, key, ++this.revision, KNOWN_LIMIT);
       if (linked) this.changed();
       // A failure renders again once it is due, so an idle view retries it too. A later failure
       // gets its own render: an earlier one, answered by then, would leave it waiting.

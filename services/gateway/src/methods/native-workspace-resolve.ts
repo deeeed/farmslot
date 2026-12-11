@@ -54,7 +54,8 @@ export async function scopeNativeWorkspaceResolveParams(
   const inSlot = (dir: string) => slots.some((slot) => isWithin(slot.root, dir));
   const allowed = (dir: string) => !checkExternalFileDenylist(dir, { homeDir }).blocked;
   // The conversation's order is kept, nearest named directory first, so a path resolves where
-  // the message that names it points. A denied first match is refused, not replaced.
+  // the message that names it points. The host's first existing match decides: in Bypass, a
+  // denied one is refused rather than replaced by a later match, as the name is ambiguous.
   const baseDirs = input.baseDirs.filter((dir) => inSlot(dir) || (bypassAdmin && allowed(dir)));
   const admitTarget = (target: string | null) =>
     target === null || isWithin(session.cwd, target) || inSlot(target) || allowed(target)

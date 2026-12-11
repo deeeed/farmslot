@@ -39,6 +39,14 @@ export function isSilentWorkspaceError(error: unknown): boolean {
   );
 }
 
+const NATIVE_READER_REQUIRED: ResourceQueryState<unknown> = {
+  status: 'unsupported',
+  error: {
+    code: 'AUTH_REQUIRED',
+    message: 'Native workspace requires its saved authenticated reader.',
+  },
+};
+
 interface OpenRead {
   stop?: () => void;
   bind(): void;
@@ -175,10 +183,24 @@ export class WorkspaceReads implements ReactiveController {
       [...this.reads.values()].filter((read) => read.state.error).map((read) => read.retry()),
     );
   }
+  /** Stops the read open under `readKey`, or, for a new key, the oldest once 200 are open. */
+  private makeRoom(readKey: string): void {
+    const old = this.reads.get(readKey);
+    old?.stop?.();
+    old?.cancel();
+    // Bound active opened snapshots too; durable per-slot/run shared bounds live in ResourceStore.
+    if (!old && this.reads.size >= 200) {
+      const first = this.reads.keys().next().value!;
+      const evicted = this.reads.get(first)!;
+      evicted.stop?.();
+      evicted.cancel();
+      this.reads.delete(first);
+    }
+  }
   /**
    * Opens a read; `apply` sees every snapshot, retained ones included. The promise settles on the
-   * first snapshot, or with `current`, once the read is ready or fails, so retained bytes of a
-   * since-deleted file do not count as a successful open.
+   * first snapshot, or with `current`, on the outcome of a fresh fetch: neither retained bytes nor
+   * a cached `ready` entry of a since-deleted file counts as a successful open.
    */
   read<T>(
     method: string,
@@ -195,20 +217,20 @@ export class WorkspaceReads implements ReactiveController {
         ? undefined
         : resourceQuery<T>(method as ResourceReadMethod, params, initialReader);
     let readKey = query?.id ?? `unsupported:${method}:${JSON.stringify(params)}`;
-    const old = this.reads.get(readKey);
-    old?.stop?.();
-    old?.cancel();
-    // Bound active opened snapshots too; durable per-slot/run shared bounds live in ResourceStore.
-    if (!old && this.reads.size >= 200) {
-      const first = this.reads.keys().next().value!;
-      const evicted = this.reads.get(first)!;
-      evicted.stop?.();
-      evicted.cancel();
-      this.reads.delete(first);
-    }
+    this.makeRoom(readKey);
     const generation = this.generation;
     return new Promise<T>((resolve, reject) => {
       let settled = false;
+      // A current read settles only once its own fetch has answered.
+      let fetched = !current;
+      const settle = (state: ResourceQueryState<T>) => {
+        if (settled || !fetched) return;
+        const failure = readFailure(state);
+        if (state.data !== undefined && (!current || state.status === 'ready')) resolve(state.data);
+        else if (failure) reject(failure);
+        else return;
+        settled = true;
+      };
       let bindVersion = 0;
       let applied: T | undefined;
       let appliedOwner: string | undefined;
@@ -229,13 +251,7 @@ export class WorkspaceReads implements ReactiveController {
           const owner = getResourceWorkspaceKey();
           const reader = getResourceNativeOwnerId();
           if (method.startsWith('native.') && !reader) {
-            read.state = {
-              status: 'unsupported',
-              error: {
-                code: 'AUTH_REQUIRED',
-                message: 'Native workspace requires its saved authenticated reader.',
-              },
-            };
+            read.state = NATIVE_READER_REQUIRED;
             if (!settled) {
               settled = true;
               reject(new WorkspaceReadUnavailableError(read.state.error?.message));
@@ -274,21 +290,26 @@ export class WorkspaceReads implements ReactiveController {
                   appliedOwner = owner;
                   apply(state.data);
                 }
-                if (!settled && (!current || state.status === 'ready')) {
-                  settled = true;
-                  resolve(state.data);
-                }
               }
-              const failure = settled ? undefined : readFailure(state);
-              if (failure) {
-                settled = true;
-                reject(failure);
-              }
+              settle(state);
               if (changed) {
                 this.changed();
                 this.host.requestUpdate();
               }
             });
+          if (cache && this.connected && !fetched)
+            cache.retry(nextQuery).then(
+              (state) => {
+                if (binding !== bindVersion) return;
+                fetched = true;
+                settle(state);
+              },
+              (error: unknown) => {
+                if (settled) return;
+                settled = true;
+                reject(error);
+              },
+            );
           this.changed();
           this.host.requestUpdate();
         },

@@ -169,6 +169,46 @@ test('a failed lookup or a miss is asked again later, and a new approval mode as
   assert.equal(requests.length, 4, 'a new approval mode is asked again');
 });
 
+test('an answer recomputes only the messages of its own lookup group', async () => {
+  const held: Array<() => void> = [];
+  const links = new NativePathLinks(
+    (_target, paths) =>
+      new Promise((resolve) =>
+        held.push(() => resolve({ resolved: paths.map((path) => `/workspace/project/${path}`) })),
+      ),
+    () => {},
+  );
+  const target = { sessionId: 's', executionNodeId: 'remote' };
+  const first = entry(1, 'assistant', 'In /workspace/one see `notes/a.md`.');
+  const second = entry(2, 'user', 'Thanks.');
+  const third = entry(3, 'assistant', 'In /workspace/two see `notes/b.md`.');
+  const fourth = entry(4, 'user', 'Thanks.');
+  const fifth = entry(5, 'user', 'Thanks.');
+  const timeline = [first, second, third, fourth, fifth];
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const at = (message: NativeTimelineEntry) =>
+    links.targets(target, timeline, message, message.text);
+
+  at(first);
+  const before = at(third);
+  await settle();
+  assert.equal(held.length, 2, 'the two messages name different directories');
+  held[0]!();
+  await settle();
+  // Count per-path lookups: a recomputed message reads each of its paths again.
+  const known: Map<string, unknown> = Reflect.get(links, 'known');
+  const get = known.get.bind(known);
+  let lookups = 0;
+  known.get = (key) => {
+    lookups += 1;
+    return get(key);
+  };
+  assert.equal(at(third), before);
+  assert.equal(lookups, 0, "the other group's message is not recomputed");
+  assert.equal(at(first).get('notes/a.md'), '/workspace/project/notes/a.md');
+  assert.equal(lookups, 1, 'the answered message is');
+});
+
 test('failures at different times each get a retry render', async () => {
   let clock = 0;
   let online = false;

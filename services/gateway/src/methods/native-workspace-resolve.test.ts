@@ -99,6 +99,32 @@ test('base directories keep the conversation order, nearest named first, in ever
   assert.deepEqual(ask.params.baseDirs, [`${SLOT}/config`]);
 });
 
+test('in Bypass the first existing match decides: an eligible one wins, a denied one is refused', async () => {
+  const other = `${HOME}/dev/acme/notes-repo`;
+  const scoped = await scopeNativeWorkspaceResolveParams(
+    ADMIN,
+    { ...params([other, SLOT]), paths: ['docs/plan.md', '.env'] },
+    true,
+    deps('local', 'bypass'),
+  );
+  // As the native host does: the cwd, then each base in order, first existing file wins.
+  const existing = new Set([
+    `${other}/docs/plan.md`,
+    `${SLOT}/docs/plan.md`,
+    `${other}/.env`,
+    `${SLOT}/.env`,
+  ]);
+  const host = (paths: string[], baseDirs: string[]) => ({
+    resolved: paths.map(
+      (path) => baseDirs.map((dir) => `${dir}/${path}`).find((file) => existing.has(file)) ?? null,
+    ),
+  });
+  assert.deepEqual(scoped.params.baseDirs, [other, SLOT]);
+  assert.deepEqual(scoped.admit(host(['docs/plan.md', '.env'], [other, SLOT])), {
+    resolved: [`${other}/docs/plan.md`, null],
+  });
+});
+
 test('a result without one string or null per path resolves nothing', async () => {
   const scoped = await scopeNativeWorkspaceResolveParams(
     OPERATOR,
