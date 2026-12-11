@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -228,6 +239,7 @@ async function ownerFixture(t, { legacy = false } = {}) {
     server(t, legacy ? { argv: ['/x/.yarn/releases/yarn.cjs', 'dev'], cwd: checkout } : {}),
     server(t),
   ]);
+  const script = path.join(repo, 'projects/farmslot-farm/setup/sandbox-dev.sh');
   const fingerprint = sh('sandbox_source_fingerprint "$1"', checkout);
   const identity = sh('sandbox_pid_identity "$1"', stack.pid);
   writeFileSync(path.join(runtime, 'sandbox-dev.pid'), `${stack.pid}\n`);
@@ -246,44 +258,74 @@ async function ownerFixture(t, { legacy = false } = {}) {
     const identityFile = path.join(runtime, 'sandbox-dev.pid.identity');
     if (recorded === null) rmSync(identityFile, { force: true });
     else writeFileSync(identityFile, `${recorded}\n`);
-    const result = await execFileAsync(
-      'bash',
-      [
-        path.join(repo, 'projects/farmslot-farm/setup/sandbox-dev.sh'),
-        action,
-        '--gateway-port',
-        stack.port,
-      ],
-      {
-        env: {
-          PATH,
-          HOME: root,
-          FARMSLOT_SLOT_REPO: checkout,
-          FARMSLOT_RUNTIME_DIR: runtime,
-        },
-        encoding: 'utf8',
-        timeout: 15_000,
-      },
-    ).then(
-      (r) => ({ ...r, code: 0 }),
-      (error) => error,
-    );
-    return { status: result.code, out: `${result.stdout}${result.stderr}` };
+    return runSandboxDev(script, action, stack.port, {
+      PATH,
+      HOME: root,
+      FARMSLOT_SLOT_REPO: checkout,
+      FARMSLOT_RUNTIME_DIR: runtime,
+    });
   };
   return { stack, foreign, runtime, blind, sandbox };
 }
 
+async function runSandboxDev(script, action, gatewayPort, env) {
+  const result = await execFileAsync('bash', [script, action, '--gateway-port', gatewayPort], {
+    env,
+    encoding: 'utf8',
+    timeout: 15_000,
+  }).then(
+    (r) => ({ ...r, code: 0 }),
+    (error) => error,
+  );
+  return { status: result.code, out: `${result.stdout}${result.stderr}` };
+}
+
+/** Holds the slot lifecycle lock from another process until the test ends. */
+async function holdLifecycleLock(t, lockFile) {
+  const holder = spawn(
+    'python3',
+    [
+      '-I',
+      '-c',
+      'import fcntl,sys,time\nf=open(sys.argv[1],"a")\nfcntl.flock(f,fcntl.LOCK_EX)\nprint("held",flush=True)\ntime.sleep(60)',
+      lockFile,
+    ],
+    { stdio: ['ignore', 'pipe', 'ignore'] },
+  );
+  const exited = new Promise((resolve) => holder.once('exit', resolve));
+  t.after(async () => {
+    holder.kill();
+    await exited;
+  });
+  await within15s(
+    new Promise((resolve) => holder.stdout.once('data', resolve)),
+    'lock holder not ready',
+  );
+  return async () => {
+    holder.kill('SIGKILL');
+    await within15s(exited, 'lock holder did not exit');
+  };
+}
+
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(String(port)));
+    });
+    s.once('error', reject);
+  });
+
 test('sandbox-dev serializes lifecycle commands and reuses only endpoints it owns', async (t) => {
   const { stack, foreign, runtime, blind, sandbox } = await ownerFixture(t);
   // Another lifecycle command holds the slot: refuse instead of interleaving records.
-  const lock = path.join(runtime, 'lifecycle.lock.d');
-  mkdirSync(lock);
-  writeFileSync(path.join(lock, 'pid'), `${process.pid}\n`);
+  const release = await holdLifecycleLock(t, path.join(runtime, 'lifecycle.lock'));
   const busy = await sandbox('stop', foreign.port);
   assert.equal(busy.status, 1, busy.out);
-  assert.match(busy.out, new RegExp(`another start/restart/stop \\(pid ${process.pid}\\)`));
-  rmSync(lock, { recursive: true });
+  assert.match(busy.out, /another start\/restart\/stop holds/);
   assert.ok(await serves(stack.port), 'busy stop signals nothing');
+  // A holder killed mid-command releases the lock; the leftover file never wedges the slot.
+  await release();
 
   // Warm reuse needs a listener it positively owns on each healthy endpoint.
   const owned = await sandbox('start', stack.port);
@@ -328,12 +370,74 @@ test('sandbox-dev signals only listeners of the stack it launched', async (t) =>
   assert.ok(await serves(foreign.port), 'foreign server survives stop');
 });
 
-test("sandbox-dev stops a legacy stack that exec'd into yarn dev", async (t) => {
+test('sandbox-dev never signals a root recorded without a start time', async (t) => {
+  // Even one that looks like this checkout's `yarn dev`: the pid may have been reused.
   const { stack, foreign, sandbox } = await ownerFixture(t, { legacy: true });
-  const drained = await sandbox('stop', foreign.port);
-  assert.equal(drained.status, 0, drained.out);
-  await within15s(stack.exited, 'stop left the legacy stack running');
-  assert.ok(await serves(foreign.port), 'foreign server survives legacy stop');
+  const stopped = await sandbox('stop', foreign.port);
+  assert.equal(stopped.status, 0, stopped.out);
+  assert.match(stopped.out, new RegExp(`pid ${stack.pid} was recorded without a start time`));
+  assert.ok(await serves(stack.port), 'unverified legacy root survives');
+  assert.ok(await serves(foreign.port), 'foreign server survives');
+});
+
+test('a fresh launch is ready only when its own listeners answer', async (t) => {
+  // A copy of the launcher whose dev.sh serves the gateway and lets an unrelated
+  // process (reparented away from the stack) take the UI port after launch.
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dev-start-mode-fresh-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const setup = path.join(root, 'tree/projects/farmslot-farm/setup');
+  mkdirSync(setup, { recursive: true });
+  mkdirSync(path.join(root, 'tree/scripts'));
+  symlinkSync(path.join(repo, 'scripts/lib'), path.join(root, 'tree/scripts/lib'));
+  for (const f of ['sandbox-dev.sh', 'sandbox-common.sh']) {
+    copyFileSync(path.join(repo, 'projects/farmslot-farm/setup', f), path.join(setup, f));
+  }
+  const listen = (port) =>
+    `"${process.execPath}" -e "require('node:http').createServer((q,r)=>r.end('ok')).listen(${port},'127.0.0.1')"`;
+  writeFileSync(
+    path.join(root, 'tree/scripts/dev.sh'),
+    `( ${listen('$VITE_PORT')} & echo $! >"$PWD/foreign.pid" )\nexec ${listen('$GATEWAY_PORT')}\n`,
+  );
+  const checkout = path.join(root, 'slot');
+  const runtime = path.join(root, 'runtime');
+  mkdirSync(checkout);
+  mkdirSync(path.join(runtime, 'home'), { recursive: true });
+  const [gatewayPort, vitePort] = await Promise.all([freePort(), freePort()]);
+  writeFileSync(path.join(checkout, '.env.ports'), `VITE_PORT=${vitePort}\n`);
+  const sandbox = (action) =>
+    runSandboxDev(path.join(setup, 'sandbox-dev.sh'), action, gatewayPort, {
+      PATH: process.env.PATH,
+      HOME: root,
+      FARMSLOT_SLOT_REPO: checkout,
+      FARMSLOT_RUNTIME_DIR: runtime,
+    });
+  const started = await sandbox('start');
+  // Read now: the temp tree is gone by the time later after-hooks run.
+  const [foreignPid, stackPid] = [
+    path.join(checkout, 'foreign.pid'),
+    path.join(runtime, 'sandbox-dev.pid'),
+  ].map((file) => (existsSync(file) ? readFileSync(file, 'utf8').trim() : ''));
+  t.after(() => {
+    for (const pid of [foreignPid, stackPid].filter(Boolean)) {
+      try {
+        process.kill(Number(pid));
+      } catch {
+        // Expected: stop already reaped the stack, or the pid is gone.
+      }
+    }
+  });
+  assert.equal(started.status, 1, started.out);
+  assert.match(started.out, new RegExp(`:${vitePort} answers from pid ${foreignPid}\\b`));
+  assert.ok(!existsSync(path.join(runtime, 'sandbox-dev.mode')), 'readiness not recorded');
+  assert.ok(await serves(gatewayPort), 'launched gateway is up');
+
+  // The launched stack does not hold the lifecycle lock, so stop proceeds and
+  // reaps the stack it launched while the foreign server keeps running.
+  const stopped = await sandbox('stop');
+  assert.equal(stopped.status, 0, stopped.out);
+  assert.match(stopped.out, new RegExp(`leaving pid ${foreignPid} `));
+  assert.ok(!(await serves(gatewayPort)), 'launched gateway stopped');
+  assert.ok(await serves(vitePort), 'foreign server survives');
 });
 
 test('the observed mode comes from the argv of the launched processes', async (t) => {

@@ -184,24 +184,21 @@ ui_health() {
 }
 
 # The recorded stack root, printed only while it is still the process this script
-# launched: same start time, or for a stack launched before identities were
-# recorded, this checkout's dev.sh (or the `yarn dev` it execs into). Anything
-# else is unverified and never signaled.
+# launched (same start time). A root recorded without a start time predates
+# identities and is never signaled: the operator drains it by hand.
 verified_stack_pid() {
-  local pid cwd repo
+  local pid
   pid="$(cat "$PID_FILE" 2>/dev/null || true)"
-  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 0
-  if [[ -f "$PID_IDENTITY_FILE" ]]; then
-    [[ "$(sandbox_pid_identity "$pid")" == "$(cat "$PID_IDENTITY_FILE")" ]] && echo "$pid"
-    return 0
-  fi
-  local cmd
-  cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
-  [[ "$cmd" == *bash*/scripts/dev.sh* || "$cmd" =~ yarn[^[:space:]]*[[:space:]]+dev$ ]] || return 0
-  cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)"
-  repo="$(cd "$REPO_ROOT" && pwd -P)"
-  [[ "$cwd" == "$repo" || "$cwd" == "$repo"/* ]] && echo "$pid"
+  [[ "$pid" =~ ^[0-9]+$ && -f "$PID_IDENTITY_FILE" ]] && kill -0 "$pid" 2>/dev/null || return 0
+  [[ "$(sandbox_pid_identity "$pid")" == "$(cat "$PID_IDENTITY_FILE")" ]] && echo "$pid"
   return 0
+}
+
+warn_unverified_legacy_root() {
+  local pid
+  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+  [[ "$pid" =~ ^[0-9]+$ && ! -f "$PID_IDENTITY_FILE" ]] && kill -0 "$pid" 2>/dev/null || return 0
+  echo "[sandbox-dev] pid ${pid} was recorded without a start time; not signaling it. If it is this slot's old stack, stop it by hand." >&2
 }
 
 slot_port_listeners() {
@@ -232,21 +229,21 @@ refuse_unverified_endpoints() {
 }
 
 # One start/restart/stop per slot at a time, so PID and identity records always
-# describe the launch whose readiness was checked.
-LIFECYCLE_LOCK="$RUNTIME_DIR/lifecycle.lock.d"
+# describe the launch whose readiness was checked. The kernel lock lives on fd 9
+# of this shell and is released when it exits, however it exits; the launched
+# stack closes fd 9 so it never holds the lock.
+LIFECYCLE_LOCK="$RUNTIME_DIR/lifecycle.lock"
 acquire_lifecycle_lock() {
-  local holder
-  if ! mkdir "$LIFECYCLE_LOCK" 2>/dev/null; then
-    holder="$(cat "$LIFECYCLE_LOCK/pid" 2>/dev/null || true)"
-    if [[ ! "$holder" =~ ^[0-9]+$ ]] || kill -0 "$holder" 2>/dev/null; then
-      echo "[sandbox-dev] another start/restart/stop (pid ${holder:-starting}) holds ${LIFECYCLE_LOCK}; retry when it finishes" >&2
-      exit 1
-    fi
-    rm -rf "$LIFECYCLE_LOCK"  # holder died without releasing
-    mkdir "$LIFECYCLE_LOCK" || { echo "[sandbox-dev] lost the race for ${LIFECYCLE_LOCK}; retry" >&2; exit 1; }
-  fi
-  echo $$ >"$LIFECYCLE_LOCK/pid"
-  trap 'rm -rf "$LIFECYCLE_LOCK"' EXIT
+  exec 9>>"$LIFECYCLE_LOCK"
+  python3 -I -c '
+import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(75)' || {
+    echo "[sandbox-dev] another start/restart/stop holds ${LIFECYCLE_LOCK}; retry when it finishes" >&2
+    exit 1
+  }
 }
 
 # stop_sandbox_dev [listeners]: stops the verified stack and the slot-port
@@ -256,6 +253,7 @@ stop_sandbox_dev() {
   listeners="${1-$(slot_port_listeners)}"
   owned="$(sed -n 's/^owned //p' <<<"$listeners")"
   foreign="$(sed -n 's/^foreign //p' <<<"$listeners")"
+  warn_unverified_legacy_root
   if [[ -n "$foreign" ]]; then
     echo "[sandbox-dev] leaving pid ${foreign//$'\n'/ } on :${GATEWAY_PORT}/:${VITE_PORT}: not owned by this sandbox" >&2
   fi
@@ -278,28 +276,22 @@ stop_sandbox_dev() {
   clear_shared_runs_marker
 }
 
-wait_for_gateway() {
-  local max="${1:-90}"
-  local i=0
-  while (( i < max )); do
-    if gateway_health; then
-      return 0
+# wait_for_owned <port> <health>: ready once <port> answers through listeners
+# that all descend from the launch just recorded. Another process answering
+# there is not this launch's readiness: refuse instead of recording it.
+wait_for_owned() {
+  local port="$1" health="$2" listeners foreign i
+  for ((i = 0; i < 180; i++)); do
+    if "$health"; then
+      listeners="$(sandbox_port_listeners "$(verified_stack_pid)" "$port")"
+      foreign="$(sed -n 's/^foreign //p' <<<"$listeners")"
+      if [[ -n "$foreign" ]]; then
+        echo "[sandbox-dev] :${port} answers from pid ${foreign//$'\n'/ }, not the stack just launched; not recording it ready. Stop it, then restart." >&2
+        exit 1
+      fi
+      grep -q '^owned ' <<<"$listeners" && return 0
     fi
-    sleep 1
-    i=$((i + 1))
-  done
-  return 1
-}
-
-wait_for_ui() {
-  local max="${1:-90}"
-  local i=0
-  while (( i < max )); do
-    if ui_health; then
-      return 0
-    fi
-    sleep 1
-    i=$((i + 1))
+    sleep 0.5
   done
   return 1
 }
@@ -392,6 +384,7 @@ case "$ACTION" in
     echo "[sandbox-dev] starting gateway :${GATEWAY_PORT} ui :${VITE_PORT} (${DEV_MODE})"
     : >"$LOG_FILE"
     (
+      exec 9>&-
       cd "$REPO_ROOT"
       export GATEWAY_PORT="$GATEWAY_PORT"
       export VITE_PORT="$VITE_PORT"
@@ -416,7 +409,7 @@ case "$ACTION" in
     echo $! >"$PID_FILE"
     sandbox_pid_identity "$!" >"$PID_IDENTITY_FILE"
 
-    if wait_for_gateway 90 && wait_for_ui 90; then
+    if wait_for_owned "$GATEWAY_PORT" gateway_health && wait_for_owned "$VITE_PORT" ui_health; then
       (umask 077; printf '%s\n' "$FARMSLOT_HOME" >"$ISOLATED_HOME_RECORD")
       observed_mode="$(sandbox_observed_dev_mode "$(cat "$PID_FILE")")"
       printf '%s %s %s\n' "$DEV_MODE" "$observed_mode" "$SOURCE_FINGERPRINT" >"$MODE_RECORD"
