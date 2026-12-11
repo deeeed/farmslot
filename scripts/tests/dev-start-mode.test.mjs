@@ -493,13 +493,17 @@ setInterval(() => {
   assert.equal(stopped.status, 0, stopped.out);
 });
 
-test('a launcher killed during a stalled readiness probe does not keep the lock', async (t) => {
-  // The gateway accepts connections and never answers, so the probe stalls.
-  const { runtime, gatewayPort, script, env, sandbox } = await freshFixture(
-    t,
-    `exec "${process.execPath}" -e "require('node:net').createServer(()=>{}).listen($GATEWAY_PORT,'127.0.0.1')"\n`,
+/** Pids of readiness probes against <gatewayPort>'s /health. */
+const probePids = (gatewayPort) =>
+  execFileAsync('pgrep', ['-f', `127.0.0.1:${gatewayPort}/health`]).then(
+    (r) => r.stdout.split('\n').filter(Boolean),
+    () => [],
   );
-  const launcher = spawn('bash', [script, 'start', '--gateway-port', gatewayPort], {
+
+/** Runs <action>, SIGKILLs its launcher once it starts a new gateway probe, and waits for it to exit. */
+async function killDuringProbe(t, { script, env, gatewayPort }, action) {
+  const before = new Set(await probePids(gatewayPort));
+  const launcher = spawn('bash', [script, action, '--gateway-port', gatewayPort], {
     env,
     stdio: 'ignore',
   });
@@ -508,24 +512,33 @@ test('a launcher killed during a stalled readiness probe does not keep the lock'
     if (launcher.exitCode === null && launcher.signalCode === null) launcher.kill('SIGKILL');
     await exited;
   });
-  const probe = `127.0.0.1:${gatewayPort}/health`;
   const deadline = Date.now() + 15_000;
-  while (
-    !(await execFileAsync('pgrep', ['-f', probe]).then(
-      () => true,
-      () => false,
-    ))
-  ) {
-    assert.ok(Date.now() < deadline, 'readiness probe never started');
+  while (!(await probePids(gatewayPort)).some((pid) => !before.has(pid))) {
+    assert.ok(Date.now() < deadline, `${action} readiness probe never started`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   launcher.kill('SIGKILL');
-  await within15s(exited, 'launcher did not exit');
-  reapRecorded(t, path.join(runtime, 'sandbox-dev.pid'));
+  await within15s(exited, `${action} launcher did not exit`);
+}
 
-  const stopped = await sandbox('stop');
-  assert.equal(stopped.status, 0, stopped.out);
-  assert.doesNotMatch(stopped.out, /another start\/restart\/stop holds/);
+test('a launcher killed during a stalled readiness probe does not keep the lock', async (t) => {
+  // The gateway accepts connections and never answers, so the probe stalls.
+  const fixture = await freshFixture(
+    t,
+    `exec "${process.execPath}" -e "require('node:net').createServer(()=>{}).listen($GATEWAY_PORT,'127.0.0.1')"\n`,
+  );
+  await killDuringProbe(t, fixture, 'start');
+  reapRecorded(t, path.join(fixture.runtime, 'sandbox-dev.pid'));
+  // restart probes the still-running stalled stack before stopping it.
+  await killDuringProbe(t, fixture, 'restart');
+
+  // Nothing the killed launchers left behind (stalled curls, subshells) holds the lock.
+  await execFileAsync('python3', [
+    '-I',
+    '-c',
+    'import fcntl,sys\nfcntl.flock(open(sys.argv[1],"a"),fcntl.LOCK_EX|fcntl.LOCK_NB)',
+    path.join(fixture.runtime, 'lifecycle.lock'),
+  ]);
 });
 
 test('the observed mode comes from the argv of the launched processes', async (t) => {

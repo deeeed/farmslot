@@ -231,7 +231,8 @@ port_owned() { sandbox_port_listeners "$(verified_stack_pid)" "$1" | grep -q '^o
 
 refuse_unverified_endpoints() {
   local port
-  for port in $(gateway_health && echo "$GATEWAY_PORT"; ui_health && echo "$VITE_PORT"); do
+  # The substitution subshell drops fd 9 so a stalled probe cannot keep the lock.
+  for port in $(exec 9>&-; gateway_health && echo "$GATEWAY_PORT"; ui_health && echo "$VITE_PORT"); do
     if ! port_owned "$port"; then
       echo "[sandbox-dev] :${port} answers but no listener on it could be verified as this sandbox's stack; not starting the ${DEV_MODE} stack. Check lsof, stop whatever serves :${port}, then retry." >&2
       exit 1
