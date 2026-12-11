@@ -56,9 +56,13 @@ async function armingFixture(t: import('node:test').TestContext) {
 
   const saved = Object.fromEntries(ENV.map((key) => [key, process.env[key]]));
   let observations: GatewayNativeObservations | undefined;
-  const held: Array<() => void> = [];
-  t.after(() => {
-    for (const release of held) release(); // A test that failed mid-hold leaves no arming parked.
+  // Teardown cancels a parked arming rather than releasing it: a released one would run the real
+  // start() after dispose and could leave watchers that keep the file alive.
+  const parked: Array<() => void> = [];
+  const starts: Array<Promise<void>> = [];
+  t.after(async () => {
+    for (const cancel of parked) cancel();
+    await Promise.allSettled(starts); // A cancelled start rejects; the test already reported.
     observations?.dispose();
     for (const key of ENV)
       if (saved[key] === undefined) delete process.env[key];
@@ -129,6 +133,11 @@ async function armingFixture(t: import('node:test').TestContext) {
     observations,
     owner: owner.id,
     applied,
+    startLocal() {
+      const starting = observations!.startLocal(owner.id);
+      starts.push(starting);
+      return starting;
+    },
     writePool,
     poolEdited: () => observations!.catalogChanged({ scope: 'all', reason: 'pool' }),
     /** The next arming waits at entry until `release()`; `armed` resolves once it has run. */
@@ -136,8 +145,12 @@ async function armingFixture(t: import('node:test').TestContext) {
       let entered!: () => void;
       const arrived = new Promise<void>((resolve) => (entered = resolve));
       let release!: () => void;
-      const gate = new Promise<void>((resolve) => (release = resolve));
-      held.push(release);
+      let cancel!: () => void;
+      const gate = new Promise<void>((resolve, reject) => {
+        release = resolve;
+        cancel = () => reject(new Error('arming cancelled by fixture teardown'));
+      });
+      parked.push(cancel);
       let finished!: () => void;
       const armed = new Promise<void>((resolve) => (finished = resolve));
       steps.push({
@@ -171,7 +184,7 @@ test(
     const f = await armingFixture(t);
     f.writePool('aux-a.json');
     const arming = f.holdNextArming();
-    const starting = f.observations.startLocal(f.owner);
+    const starting = f.startLocal();
     await arming.entered;
     f.writePool('aux-b.json'); // Two pools now claim the local machine: its executables are ambiguous.
     f.poolEdited();
@@ -189,7 +202,7 @@ test(
     const f = await armingFixture(t);
     f.writePool('aux-a.json');
     f.failNextArming();
-    await assert.rejects(f.observations.startLocal(f.owner), /injected arming failure/);
+    await assert.rejects(f.startLocal(), /injected arming failure/);
     // A pool edit on a source that is not ready re-arms it through `retry()`; hold that arming.
     const arming = f.holdNextArming();
     f.writePool('aux-a.json');
