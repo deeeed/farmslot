@@ -44,37 +44,56 @@ function processIsAlive(pid: number): boolean {
 /** A lock this old is abandoned even if its pid is alive again (reused); a rotation takes seconds. */
 const LOCK_ABANDONED_MS = 10 * 60_000;
 
+const sameFile = (a: Stats, b: Stats): boolean => a.dev === b.dev && a.ino === b.ino;
+
+/** Whether `lock` is still the file `mine` (another process may have reclaimed it). */
+function holds(lock: string, mine: Stats): boolean {
+  try {
+    return sameFile(statSync(lock), mine);
+  } catch (error) {
+    // Removed by a process that judged it abandoned.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
 /**
- * Takes `lock` for this process. The pid is written before the lock appears (link), so a
- * reader always sees its owner. False while another live process holds it.
+ * Takes `lock` for this process and returns it. The pid is written before the lock appears
+ * (link), so a reader always sees its owner. Undefined while another live process holds it.
  */
-function takeRotationLock(lock: string): boolean {
+function takeRotationLock(lock: string): Stats | undefined {
   const claim = `${lock}.${process.pid}-${attempts}`;
   writeFileSync(claim, `${process.pid}\n`, { mode: 0o600 });
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         linkSync(claim, lock);
-        return true;
+        return statSync(claim);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       }
+      let held: Stats;
       let owner: number;
-      let age: number;
       try {
-        owner = Number.parseInt(readFileSync(lock, 'utf8'), 10);
-        age = Date.now() - statSync(lock).mtimeMs;
+        const handle = openSync(lock, 'r');
+        try {
+          held = fstatSync(handle);
+          owner = Number.parseInt(readFileSync(handle, 'utf8'), 10);
+        } finally {
+          closeSync(handle);
+        }
       } catch (error) {
         // Released between the link and the read: try again.
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
         throw error;
       }
-      if (processIsAlive(owner) && age < LOCK_ABANDONED_MS) return false;
-      // Its owner stopped mid-rotation. Two processes can both remove it and both go on; the
-      // sweep in rotate() and the no-create catch-up below let at most one of them publish.
-      rmSync(lock, { force: true });
+      if (processIsAlive(owner) && Date.now() - held.mtimeMs < LOCK_ABANDONED_MS) return undefined;
+      // Its owner stopped mid-rotation. Remove only the lock just read, so one reclaimed by
+      // another process meanwhile stays. Two processes can still both get past this; each
+      // checks the lock is its own before publishing and before releasing.
+      if (holds(lock, held)) rmSync(lock, { force: true });
     }
-    return false;
+    return undefined;
   } finally {
     rmSync(claim, { force: true });
   }
@@ -114,15 +133,17 @@ function appendRange(input: number, staged: string, from: number, to: number): v
   }
 }
 
-const sameFile = (a: Stats, b: Stats): boolean => a.dev === b.dev && a.ino === b.ino;
-
-/** Archives the newest `maxBytes` of the log (`input`, verified as `log`) and truncates `fd`. */
+/**
+ * Archives the newest `maxBytes` of the log (`input`, verified as `log`) and truncates `fd`,
+ * as long as this process still `owns` the rotation lock.
+ */
 async function rotate(
   file: string,
   fd: number,
   input: number,
   log: Stats,
   maxBytes: number,
+  owns: () => boolean,
 ): Promise<boolean> {
   const size = fstatSync(fd).size;
   // Another service sharing this log rotated it while this one waited for the lock.
@@ -152,10 +173,11 @@ async function rotate(
     // between this size check and the truncate is lost; copy-and-truncate cannot close
     // that window without the supervisor.
     const now = fstatSync(fd).size;
-    if (now < size || now - size > Math.max(64 * 1024, maxBytes / 10)) {
-      // Truncated by someone else, or more output during the copy than one synchronous
-      // step should carry: keep the log whole and try again at the next check.
-      rmSync(staged);
+    if (!owns() || now < size || now - size > Math.max(64 * 1024, maxBytes / 10)) {
+      // Another process reclaimed the lock, the log was truncated by someone else, or more
+      // output came during the copy than one synchronous step should carry: keep the log
+      // whole and try again at the next check.
+      rmSync(staged, { force: true });
       return false;
     }
     appendRange(input, staged, size, now);
@@ -196,11 +218,12 @@ export async function capServiceLog(file: string, fd: number, maxBytes: number):
   try {
     if (!sameFile(fstatSync(input), log)) return false;
     const lock = `${file}.1.lock`;
-    if (!takeRotationLock(lock)) return false;
+    const mine = takeRotationLock(lock);
+    if (!mine) return false;
     try {
-      return await rotate(file, fd, input, log, maxBytes);
+      return await rotate(file, fd, input, log, maxBytes, () => holds(lock, mine));
     } finally {
-      rmSync(lock, { force: true });
+      if (holds(lock, mine)) rmSync(lock, { force: true });
     }
   } finally {
     closeSync(input);
