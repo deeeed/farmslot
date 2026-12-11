@@ -5,12 +5,12 @@ import {
   normalizeAcceptanceCriteria,
   type ReviewWorkspaceSubject,
   type Run,
-  runLinkedTicketRefs,
 } from '@farmslot/protocol';
 
 import { redactCommandCredentials, REDACTED_CREDENTIAL } from '../core/credential-redaction.js';
 import {
   describeScopeTicketSelection,
+  dispatchTicketRefs,
   type ScopeTicketField,
   type ScopeTicketSelection,
   selectScopeTickets,
@@ -121,9 +121,9 @@ function normalizeHttpBaseUrl(raw: string | null | undefined): string | null {
  * Select the review's scope tickets from explicit refs, PR title, branch name, and body.
  * When `projectPrefix` is configured, only keys matching `<projectPrefix>-<number>`
  * are considered so prose identifiers (such as RFC-123 or AC-1) are ignored.
- * Keys the PR closes or fixes come first, then Refs and explicit refs, then other
+ * Explicit refs come first, then keys the PR closes or fixes, then Refs, then other
  * mentions; keys marked as follow-up or related work are skipped. Bounded to
- * `maxTickets` (default 3).
+ * `maxTickets` (default 3), but explicit refs are never cut.
  */
 export function selectLinkedJiraKeys(input: TicketKeyExtractionInput): ScopeTicketSelection {
   const maxTickets = Math.max(1, Math.floor(input.maxTickets ?? DEFAULT_MAX_TICKETS));
@@ -165,7 +165,9 @@ export function selectLinkedJiraKeys(input: TicketKeyExtractionInput): ScopeTick
     pattern,
     normalize,
   });
-  const chosen = selection.chosen.slice(0, maxTickets);
+  // Dispatch refs rank first and are never cut by the bound.
+  const dispatched = selection.chosen.filter(({ source }) => source === 'dispatch').length;
+  const chosen = selection.chosen.slice(0, Math.max(maxTickets, dispatched));
   return { ...selection, keys: chosen.map(({ key }) => key), chosen };
 }
 
@@ -304,6 +306,7 @@ export async function prefetchReviewTicketContext(
   const fetchIssue = deps.fetchIssue ?? fetchJiraIssue;
   const timeoutMs = Math.max(250, Math.floor(input.timeoutMs ?? DEFAULT_TICKET_FETCH_TIMEOUT_MS));
 
+  const unreadable: Array<{ key: string; reason: string }> = [];
   const results = await Promise.all(
     keys.map(async (key): Promise<PrefetchedTicketEntry | null> => {
       try {
@@ -318,6 +321,7 @@ export async function prefetchReviewTicketContext(
           secretValues,
         );
         warn(`[review-ticket-context] Jira pre-fetch failed for ${key} (non-fatal): ${reason}`);
+        unreadable.push({ key, reason });
         return null;
       }
     }),
@@ -325,13 +329,14 @@ export async function prefetchReviewTicketContext(
 
   const tickets = results.filter((entry): entry is PrefetchedTicketEntry => entry !== null);
   if (tickets.length === 0) return null;
+  const rendered = { ...selection, unreadable };
 
   return {
     artifactPath: TICKET_CONTEXT_ARTIFACT,
     keys: tickets.map((ticket) => ticket.key),
     tickets,
-    markdown: renderTicketContextMarkdown(tickets, selection),
-    inlineSummary: renderTicketContextInlineSummary(tickets, selection),
+    markdown: renderTicketContextMarkdown(tickets, rendered),
+    inlineSummary: renderTicketContextInlineSummary(tickets, rendered),
   };
 }
 
@@ -387,7 +392,7 @@ export function prefetchReviewWorkspaceTicketContext(
       title: subject.title,
       branch: subject.branch,
       body: subject.body,
-      explicitKeys: runLinkedTicketRefs(run),
+      explicitKeys: dispatchTicketRefs(run),
     },
     prefetcher,
   );
@@ -408,7 +413,7 @@ export async function writeReviewTicketContextForRun(
       title: run.ticketData?.title,
       branch: run.branch ?? branch,
       body: run.ticketData?.description,
-      explicitKeys: runLinkedTicketRefs(run),
+      explicitKeys: dispatchTicketRefs(run),
     },
     prefetcher,
   );

@@ -81,7 +81,7 @@ test('a follow-up-only ticket with a dependency-upgrade PR asks for the ticket, 
   );
   assert.match(
     packet,
-    /use the ticket the PR closes or fixes, then tickets listed as Refs, then other linked tickets/,
+    /use the dispatch ticket, then the ticket the PR closes or fixes, then tickets listed as Refs, then other linked tickets/,
   );
   // Stated purpose: a minor question, not a blocker.
   assert.match(

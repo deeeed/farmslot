@@ -1,11 +1,13 @@
 /**
- * Which tickets a PR names as its scope. A PR that closes or fixes a ticket names its
- * scope; Refs lines and dispatch refs come next, then other mentions. A key the PR marks
+ * Which tickets a PR names as its scope. Dispatch and operator refs come first; then a
+ * ticket the PR closes or fixes, then Refs lines, then other mentions. A key the PR marks
  * as follow-up, related or tracking other work is never its scope.
  */
 
+import { runLinkedTicketRefs, type RunTicketSource } from '@farmslot/protocol';
+
 /** Scope sources, strongest first. */
-export type ScopeTicketSource = 'closes' | 'refs' | 'mention';
+export type ScopeTicketSource = 'dispatch' | 'closes' | 'refs' | 'mention';
 
 export interface ScopeTicketChoice {
   key: string;
@@ -37,7 +39,7 @@ export interface SelectScopeTicketsInput {
   normalize: (raw: string) => string | null;
 }
 
-const RANK: Record<ScopeTicketSource, number> = { closes: 0, refs: 1, mention: 2 };
+const RANK: Record<ScopeTicketSource, number> = { dispatch: 0, closes: 1, refs: 2, mention: 3 };
 // Optional markdown link label or bracket between the keyword and the key.
 const LINK_LEAD = String.raw`\s*:?\s*(?:\[[^\]\n]*\]\(|\[)?$`;
 const CLOSES_BEFORE = new RegExp(
@@ -47,7 +49,10 @@ const CLOSES_BEFORE = new RegExp(
 const REFS_BEFORE = new RegExp(String.raw`\b(?:refs?|references?)${LINK_LEAD}`, 'i');
 const REFS_LINE = /^\W*(?:refs?|references?)\s*:/i;
 const FOLLOW_UP_CLAUSE =
-  /\bfollow[- ]?ups?\b|\brelate[sd]?\s+(?:to|tickets?|issues?|work)\b|\brelated\s*:|\btracks\b|\btracked\s+(?:in|by)\b|\bsee\s+also\b/i;
+  /\bfollow[- ]?ups?\b|\brelate[sd]?\s+(?:to|tickets?|issues?|work)\b|\brelated\s*:|\btracks\s*:?\s*$|\btracked\s+(?:in|by)\b|\bsee\s+also\b/i;
+// "a later PR will fix ABC-7" describes other work, not this PR's directive.
+const FUTURE_CLOSE =
+  /\b(?:will|would|should|shall|could|can|may|might|to)\s+(?:\w+\s+)?(?:close|fix|resolve)\b/i;
 const FOLLOW_UP_AFTER =
   /^[\])\s:—–-]*(?:tracks\b|tracked\s+(?:in|by)\b|is\s+(?:a\s+)?follow[- ]?up\b)/i;
 const FOLLOW_UP_HEADING = /\bfollow[- ]?ups?\b|\brelated\b|\bsee\s+also\b/i;
@@ -74,10 +79,13 @@ function classifyMention(field: string, text: string, start: number, end: number
   const after = text.slice(end, lineEnd === -1 ? undefined : lineEnd);
   // The clause is the text since the last sentence break on this line.
   const clause = before.split(/[.;!?](?:\s|$)/).at(-1) ?? before;
-  if (CLOSES_BEFORE.test(before))
-    return { kind: 'scope', source: 'closes', reason: `the ${field} closes or fixes it` };
   if (FOLLOW_UP_CLAUSE.test(clause) || FOLLOW_UP_AFTER.test(after))
     return { kind: 'skip', reason: `the ${field} marks it as follow-up or related work` };
+  if (CLOSES_BEFORE.test(before)) {
+    if (FUTURE_CLOSE.test(clause))
+      return { kind: 'skip', reason: `the ${field} says other work will close it` };
+    return { kind: 'scope', source: 'closes', reason: `the ${field} closes or fixes it` };
+  }
   const heading = nearestHeading(text, lineStart);
   if (heading && FOLLOW_UP_HEADING.test(heading))
     return { kind: 'skip', reason: `the ${field} lists it under "${heading.trim()}"` };
@@ -101,7 +109,7 @@ export function selectScopeTickets(input: SelectScopeTicketsInput): ScopeTicketS
     const key = input.normalize(raw);
     if (!key) continue;
     explicit.add(key);
-    offer({ key, source: 'refs', reason: 'the dispatch names it' });
+    offer({ key, source: 'dispatch', reason: 'the dispatch names it' });
   }
   const { pattern } = input;
   for (const field of input.fields) {
@@ -129,6 +137,20 @@ export function selectScopeTickets(input: SelectScopeTicketsInput): ScopeTicketS
       .filter(([key]) => !kept.has(key))
       .map(([key, reason]) => ({ key, reason })),
   };
+}
+
+/** The run's dispatch and operator ticket refs, without keys a PR fetch took from the PR body. */
+export function dispatchTicketRefs(run: RunTicketSource): string[] {
+  const ticket = run.ticketData;
+  const derived = new Set(ticket?.linkedTickets?.filter((t) => t.fromPrBody).map((t) => t.ref));
+  if (!ticket || derived.size === 0) return runLinkedTicketRefs(run);
+  return runLinkedTicketRefs({
+    ...run,
+    ticketData: {
+      jiraKey: ticket.jiraKey && !derived.has(ticket.jiraKey) ? ticket.jiraKey : undefined,
+      linkedTickets: ticket.linkedTickets?.filter((t) => !t.fromPrBody),
+    },
+  });
 }
 
 /** One line for logs and the review's ticket context. */

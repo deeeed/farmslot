@@ -151,6 +151,30 @@ test('a PR body link marked as follow-up never becomes the run ticket; the close
   assert.equal(data.jiraKey, 'TAT-5002');
 });
 
+test('a linked key the body also names as related elsewhere never becomes the run ticket', async () => {
+  body = [
+    '## Background',
+    'Context: https://jira.example.test/browse/ABC-7',
+    '',
+    'Related: ABC-7',
+  ].join('\n');
+  runs.set('run', run());
+  requestedKeys.length = 0;
+  await fetchPRData('run');
+  const data = runs.get('run')!.ticketData!;
+  assert.deepEqual(requestedKeys, []);
+  assert.equal(data.jiraKey, undefined);
+});
+
+test('a dispatch ticket stays the run ticket when the PR body closes another', async () => {
+  body = 'Closes https://jira.example.test/browse/ABC-2';
+  runs.set('run', run({ ticketOrPr: 'ABC-1' }));
+  requestedKeys.length = 0;
+  await fetchPRData('run');
+  assert.deepEqual(requestedKeys, ['ABC-1', 'ABC-2']);
+  assert.equal(runs.get('run')!.ticketData!.jiraKey, 'ABC-1');
+});
+
 test('a later fetch follows the current PR body: a replaced or removed link drops its ticket', async () => {
   body = 'Fixes: https://jira.example.test/browse/TAT-1001';
   runs.set('run', run());

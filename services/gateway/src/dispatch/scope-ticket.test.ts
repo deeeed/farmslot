@@ -78,7 +78,31 @@ test('a closes mention wins over a follow-up mark of the same key; dispatch refs
   assert.deepEqual(select('Fixes ABC-1.\nFollow-up: ABC-1 tracks docs.').keys, ['ABC-1']);
   const dispatched = select('Follow-up: ABC-7 tracks docs.', 'chore: upgrade', ['abc-7']);
   assert.deepEqual(dispatched.chosen, [
-    { key: 'ABC-7', source: 'refs', reason: 'the dispatch names it' },
+    { key: 'ABC-7', source: 'dispatch', reason: 'the dispatch names it' },
   ]);
   assert.deepEqual(dispatched.skipped, []);
+});
+
+test('dispatch refs outrank a ticket the PR body closes', () => {
+  const selection = select('Closes https://jira.example.test/browse/ABC-2', 'fix: x', ['ABC-1']);
+  assert.deepEqual(selection.keys, ['ABC-1', 'ABC-2']);
+  assert.equal(selection.chosen[0]?.source, 'dispatch');
+});
+
+test('a closing verb about other or future work is not a closing directive', () => {
+  for (const body of [
+    'Follow-up: a separate PR will fix ABC-7.',
+    'A later PR will fix ABC-7.',
+    'We still need to resolve ABC-7 separately.',
+  ]) {
+    const selection = select(body);
+    assert.deepEqual(selection.keys, [], body);
+    assert.equal(selection.skipped[0]?.key, 'ABC-7', body);
+  }
+  assert.equal(select('Upgrade example-lib.\nFixes ABC-7').chosen[0]?.source, 'closes');
+});
+
+test('the verb "tracks" in prose does not skip a key it does not lead into', () => {
+  assert.deepEqual(select('This change tracks user clicks for ABC-5.').keys, ['ABC-5']);
+  assert.deepEqual(select('Tracks: ABC-5').keys, []);
 });

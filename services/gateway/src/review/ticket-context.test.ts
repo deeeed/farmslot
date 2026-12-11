@@ -251,6 +251,14 @@ test('prefetchReviewTicketContext fails open on HTTP errors and timeouts and pre
 
   assert(partial);
   assert.deepEqual(partial.keys, ['ABC-2']);
+  // The preferred ticket's criteria are missing: the review must see scope as unverified.
+  assert.match(
+    partial.markdown,
+    /Scope unverified: Jira did not return ABC-1, the preferred scope ticket/,
+  );
+  assert.match(partial.markdown, /- ABC-1: chosen because [^\n]*; lookup failed \(HTTP 503/);
+  assert.match(partial.inlineSummary, /Scope unverified: Jira did not return ABC-1/);
+  assert.doesNotMatch(partial.markdown, new RegExp(fakeToken));
   assert.equal(warnings.length, 1);
   assert.doesNotMatch(warnings[0], new RegExp(fakeToken));
   assert.match(warnings[0], /\[REDACTED\]/);
@@ -441,6 +449,78 @@ test('writeReviewTicketContextForRun writes frozen artifact and buildReviewExecu
     assert.match(contract, /## Frozen ticket context/);
     assert.match(contract, /artifacts\/ticket-context\.md/);
     assert.match(contract, /\*\*ABC-321\*\* \(In Progress\)/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('selectLinkedJiraKeys never cuts dispatch keys when the PR body closes more tickets', () => {
+  const { keys } = selectLinkedJiraKeys({
+    projectPrefix: 'ABC',
+    explicitKeys: ['ABC-1'],
+    body: 'Fixes ABC-2\nFixes ABC-3\nFixes ABC-4',
+    maxTickets: 3,
+  });
+  assert.deepEqual(keys, ['ABC-1', 'ABC-2', 'ABC-3']);
+});
+
+test('slot review reads PR-body tickets from the PR text, not as dispatch refs', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'review-ticket-scope-'));
+  try {
+    // A previous PR fetch promoted the browse link to the run ticket.
+    const run = makeRun({
+      id: 'slot-review-scope',
+      flowType: 'review-pr',
+      project: 'example',
+      ticketOrPr: 'example/repo#43',
+      branch: 'chore/upgrade-lib',
+      ticketData: {
+        source: 'both',
+        title: 'chore: upgrade example-lib',
+        description: 'Background: https://jira.example.test/browse/ABC-7\n\nRelated: ABC-7',
+        acceptanceCriteria: [],
+        affectedArea: '',
+        stepsToReproduce: [],
+        screenshots: [],
+        labels: [],
+        jiraKey: 'ABC-7',
+        linkedTickets: [
+          {
+            ref: 'ABC-7',
+            url: 'https://jira.example.test/browse/ABC-7',
+            title: 'Docs migration',
+            description: '',
+            source: 'jira',
+            fromPrBody: true,
+          },
+        ],
+      },
+    });
+    const fetched: string[] = [];
+    const warnings: string[] = [];
+    const context = await writeReviewTicketContextForRun(
+      dir,
+      { project: 'ABC', base_url: 'https://jira.example.test' },
+      run,
+      run.branch,
+      async (input) =>
+        prefetchReviewTicketContext(input, {
+          resolveAuth: () => ({
+            email: 'bot@example.test',
+            token: 'token-value-123456',
+            emailVar: 'JIRA_EMAIL',
+            tokenVar: 'JIRA_API_TOKEN',
+          }),
+          fetchIssue: async (key) => {
+            fetched.push(key);
+            return { source: 'jira', jiraKey: key, title: 't', description: '' };
+          },
+          warn: (msg) => warnings.push(msg),
+        }),
+    );
+    assert.equal(context, null);
+    assert.deepEqual(fetched, []);
+    assert.match(warnings.join('\n'), /skipped ABC-7/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

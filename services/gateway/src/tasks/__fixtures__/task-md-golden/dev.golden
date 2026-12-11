@@ -62,7 +62,7 @@ The step that writes a recipe requires `.sandbox/farmslot-farm/agent/recipe-qual
 Apply this rule in every self-review, review and review-pr, including paired reviews. Compare every changed file in the whole current contribution with the scope ticket's description and acceptance criteria. Each file must serve an acceptance criterion or a test it requires.
 Warm reviews keep correctness checks on their saved delta, and so does the delta-scoped cold review that runs when a warm reviewer session can't continue; both still list every file of the whole current contribution for scope. An earlier approval does not put extra files in scope. Keep what the ticket explicitly allows; a previous reviewer, a passing test or a helpful change does not put a change in scope.
 
-Scope ticket: use the ticket the PR closes or fixes, then tickets listed as Refs, then other linked tickets. A ticket the PR marks as follow-up, related or tracking other work is never the scope ticket. State which ticket you used and where it came from.
+Scope ticket: use the dispatch ticket, then the ticket the PR closes or fixes, then tickets listed as Refs, then other linked tickets. A ticket the PR marks as follow-up, related or tracking other work is never the scope ticket. State which ticket you used and where it came from.
 
 BLOCKER when the scope ticket does not cover the change and the PR title or description does not state it as the PR's purpose (a silent change):
 - CI/workflow.

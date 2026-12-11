@@ -70,10 +70,16 @@ function prScopeTicketKeys(
 ): string[] {
   if (!baseUrl) return [];
   const base = baseUrl.replace(/\/+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const link = new RegExp(`${base}/browse/([A-Z][A-Z0-9]*-\\d+)(?![\\w-])`, 'gi');
+  const linked = [...new Set([...(body ?? '').matchAll(link)].map((m) => m[1]!.toUpperCase()))];
   const selection = selectScopeTickets({
     explicitKeys,
     fields: [{ name: 'PR body', text: body }],
-    pattern: new RegExp(`${base}/browse/([A-Z][A-Z0-9]*-\\d+)(?![\\w-])`, 'gi'),
+    // Only linked keys can be scope, but every mention of them counts: a bare
+    // "Related: KEY" elsewhere skips the linked key, as the review's selection does.
+    pattern: linked.length
+      ? new RegExp(`(?<![A-Za-z0-9])(${linked.join('|')})(?![A-Za-z0-9])`, 'gi')
+      : undefined,
     normalize: (raw) => raw.toUpperCase(),
   });
   console.log(`[run-engine] ${describeScopeTicketSelection(selection)}`);
