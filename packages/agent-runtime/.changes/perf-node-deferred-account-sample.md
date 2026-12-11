@@ -1,0 +1,2 @@
+- Native session observation no longer waits for the account sample before going ready. Sessions publish first; the first sample runs right after and publishes `profiles` when it lands. Until then profile reads answer `NATIVE_PROFILES_UNAVAILABLE`.
+- A session read no longer fails when an account sample lands mid-read, and session metadata changes no longer throw away a finished account sample.
