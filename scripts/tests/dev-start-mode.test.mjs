@@ -372,17 +372,20 @@ test('sandbox-dev signals only listeners of the stack it launched', async (t) =>
 
 test('sandbox-dev never signals a root recorded without a start time', async (t) => {
   // Even one that looks like this checkout's `yarn dev`: the pid may have been reused.
-  const { stack, foreign, sandbox } = await ownerFixture(t, { legacy: true });
+  const { stack, foreign, runtime, sandbox } = await ownerFixture(t, { legacy: true });
   const stopped = await sandbox('stop', foreign.port);
-  assert.equal(stopped.status, 0, stopped.out);
+  // The slot ports are still served, so the shutdown is incomplete and its record stays.
+  assert.equal(stopped.status, 1, stopped.out);
   assert.match(stopped.out, new RegExp(`pid ${stack.pid} was recorded without a start time`));
+  assert.match(stopped.out, /still in use; stop this slot's old stack by hand/);
+  assert.doesNotMatch(stopped.out, /stopped sandbox dev/);
+  assert.ok(existsSync(path.join(runtime, 'sandbox-dev.pid')), 'legacy record kept');
   assert.ok(await serves(stack.port), 'unverified legacy root survives');
   assert.ok(await serves(foreign.port), 'foreign server survives');
 });
 
-test('a fresh launch is ready only when its own listeners answer', async (t) => {
-  // A copy of the launcher whose dev.sh serves the gateway and lets an unrelated
-  // process (reparented away from the stack) take the UI port after launch.
+/** A copy of the launcher in a temp tree whose scripts/dev.sh is <devSh>. */
+async function freshFixture(t, devSh) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'dev-start-mode-fresh-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const setup = path.join(root, 'tree/projects/farmslot-farm/setup');
@@ -392,25 +395,34 @@ test('a fresh launch is ready only when its own listeners answer', async (t) => 
   for (const f of ['sandbox-dev.sh', 'sandbox-common.sh']) {
     copyFileSync(path.join(repo, 'projects/farmslot-farm/setup', f), path.join(setup, f));
   }
-  const listen = (port) =>
-    `"${process.execPath}" -e "require('node:http').createServer((q,r)=>r.end('ok')).listen(${port},'127.0.0.1')"`;
-  writeFileSync(
-    path.join(root, 'tree/scripts/dev.sh'),
-    `( ${listen('$VITE_PORT')} & echo $! >"$PWD/foreign.pid" )\nexec ${listen('$GATEWAY_PORT')}\n`,
-  );
+  writeFileSync(path.join(root, 'tree/scripts/dev.sh'), devSh);
   const checkout = path.join(root, 'slot');
   const runtime = path.join(root, 'runtime');
   mkdirSync(checkout);
   mkdirSync(path.join(runtime, 'home'), { recursive: true });
   const [gatewayPort, vitePort] = await Promise.all([freePort(), freePort()]);
   writeFileSync(path.join(checkout, '.env.ports'), `VITE_PORT=${vitePort}\n`);
-  const sandbox = (action) =>
-    runSandboxDev(path.join(setup, 'sandbox-dev.sh'), action, gatewayPort, {
-      PATH: process.env.PATH,
-      HOME: root,
-      FARMSLOT_SLOT_REPO: checkout,
-      FARMSLOT_RUNTIME_DIR: runtime,
-    });
+  const script = path.join(setup, 'sandbox-dev.sh');
+  const env = {
+    PATH: process.env.PATH,
+    HOME: root,
+    FARMSLOT_SLOT_REPO: checkout,
+    FARMSLOT_RUNTIME_DIR: runtime,
+  };
+  const sandbox = (action) => runSandboxDev(script, action, gatewayPort, env);
+  return { checkout, runtime, gatewayPort, vitePort, script, env, sandbox };
+}
+
+const listen = (port) =>
+  `"${process.execPath}" -e "require('node:http').createServer((q,r)=>r.end('ok')).listen(${port},'127.0.0.1')"`;
+
+test('a fresh launch is ready only when its own listeners answer', async (t) => {
+  // dev.sh serves the gateway and lets an unrelated process (reparented away
+  // from the stack) take the UI port after launch.
+  const { checkout, runtime, gatewayPort, vitePort, sandbox } = await freshFixture(
+    t,
+    `( ${listen('$VITE_PORT')} & echo $! >"$PWD/foreign.pid" )\nexec ${listen('$GATEWAY_PORT')}\n`,
+  );
   const started = await sandbox('start');
   // Read now: the temp tree is gone by the time later after-hooks run.
   const [foreignPid, stackPid] = [
@@ -438,6 +450,82 @@ test('a fresh launch is ready only when its own listeners answer', async (t) => 
   assert.match(stopped.out, new RegExp(`leaving pid ${foreignPid} `));
   assert.ok(!(await serves(gatewayPort)), 'launched gateway stopped');
   assert.ok(await serves(vitePort), 'foreign server survives');
+});
+
+/** Kills <pidFile>'s pid when the test ends, if stop did not already reap it. */
+function reapRecorded(t, pidFile) {
+  const pid = existsSync(pidFile) ? readFileSync(pidFile, 'utf8').trim() : '';
+  t.after(() => {
+    try {
+      if (pid) process.kill(Number(pid));
+    } catch {
+      // Expected: stop already reaped the stack, or the pid is gone.
+    }
+  });
+}
+
+test('a fresh launch is not ready when its gateway is lost while the UI starts', async (t) => {
+  // The gateway answers its first probe; the UI starts only after that, and the
+  // gateway exits as soon as the UI accepts connections.
+  const { checkout, runtime, sandbox } = await freshFixture(
+    t,
+    `"${process.execPath}" gateway.js &\nwhile [ ! -e probed ]; do sleep 0.1; done\nsleep 2\nexec ${listen('$VITE_PORT')}\n`,
+  );
+  writeFileSync(
+    path.join(checkout, 'gateway.js'),
+    `const { GATEWAY_PORT, VITE_PORT } = process.env;
+require('node:http')
+  .createServer((q, r) => r.end('ok', () => require('node:fs').writeFileSync('probed', '')))
+  .listen(GATEWAY_PORT, '127.0.0.1');
+setInterval(() => {
+  const c = require('node:net').connect(VITE_PORT, '127.0.0.1');
+  c.on('connect', () => process.exit()).on('error', () => {});
+}, 50);
+`,
+  );
+  const started = await sandbox('start');
+  reapRecorded(t, path.join(runtime, 'sandbox-dev.pid'));
+  assert.equal(started.status, 1, started.out);
+  assert.match(started.out, /gateway did not become healthy/);
+  assert.doesNotMatch(started.out, /\] ready/);
+  assert.ok(!existsSync(path.join(runtime, 'sandbox-dev.mode')), 'readiness not recorded');
+  const stopped = await sandbox('stop');
+  assert.equal(stopped.status, 0, stopped.out);
+});
+
+test('a launcher killed during a stalled readiness probe does not keep the lock', async (t) => {
+  // The gateway accepts connections and never answers, so the probe stalls.
+  const { runtime, gatewayPort, script, env, sandbox } = await freshFixture(
+    t,
+    `exec "${process.execPath}" -e "require('node:net').createServer(()=>{}).listen($GATEWAY_PORT,'127.0.0.1')"\n`,
+  );
+  const launcher = spawn('bash', [script, 'start', '--gateway-port', gatewayPort], {
+    env,
+    stdio: 'ignore',
+  });
+  const exited = new Promise((resolve) => launcher.once('exit', resolve));
+  t.after(async () => {
+    if (launcher.exitCode === null && launcher.signalCode === null) launcher.kill('SIGKILL');
+    await exited;
+  });
+  const probe = `127.0.0.1:${gatewayPort}/health`;
+  const deadline = Date.now() + 15_000;
+  while (
+    !(await execFileAsync('pgrep', ['-f', probe]).then(
+      () => true,
+      () => false,
+    ))
+  ) {
+    assert.ok(Date.now() < deadline, 'readiness probe never started');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  launcher.kill('SIGKILL');
+  await within15s(exited, 'launcher did not exit');
+  reapRecorded(t, path.join(runtime, 'sandbox-dev.pid'));
+
+  const stopped = await sandbox('stop');
+  assert.equal(stopped.status, 0, stopped.out);
+  assert.doesNotMatch(stopped.out, /another start\/restart\/stop holds/);
 });
 
 test('the observed mode comes from the argv of the launched processes', async (t) => {

@@ -174,14 +174,16 @@ resolve_primary_runs_dir() {
   fi
 }
 
+# Probes run without the lifecycle lock fd and with bounded time, so a stalled
+# listener can neither hang a command nor keep the lock after its shell dies.
 gateway_health() {
-  curl -sf "http://127.0.0.1:${GATEWAY_PORT}/health" >/dev/null 2>&1
-}
+  curl -sf --connect-timeout 2 --max-time 5 "http://127.0.0.1:${GATEWAY_PORT}/health" >/dev/null 2>&1
+} 9>&-
 
 ui_health() {
-  curl -sf "http://127.0.0.1:${VITE_PORT}/" >/dev/null 2>&1 \
-    || curl -sf -g "http://[::1]:${VITE_PORT}/" >/dev/null 2>&1
-}
+  curl -sf --connect-timeout 2 --max-time 5 "http://127.0.0.1:${VITE_PORT}/" >/dev/null 2>&1 \
+    || curl -sf --connect-timeout 2 --max-time 5 -g "http://[::1]:${VITE_PORT}/" >/dev/null 2>&1
+} 9>&-
 
 # The recorded stack root, printed only while it is still the process this script
 # launched (same start time). A root recorded without a start time predates
@@ -194,11 +196,18 @@ verified_stack_pid() {
   return 0
 }
 
-warn_unverified_legacy_root() {
+# refuse_legacy_root <foreign listeners>: a live root recorded without a start
+# time is never signaled. While the slot ports are still in use the shutdown is
+# incomplete: fail and keep its record until the operator drains it.
+refuse_legacy_root() {
   local pid
   pid="$(cat "$PID_FILE" 2>/dev/null || true)"
   [[ "$pid" =~ ^[0-9]+$ && ! -f "$PID_IDENTITY_FILE" ]] && kill -0 "$pid" 2>/dev/null || return 0
-  echo "[sandbox-dev] pid ${pid} was recorded without a start time; not signaling it. If it is this slot's old stack, stop it by hand." >&2
+  echo "[sandbox-dev] pid ${pid} was recorded without a start time; not signaling it." >&2
+  if [[ -n "$1" ]] || gateway_health || ui_health; then
+    echo "[sandbox-dev] :${GATEWAY_PORT}/:${VITE_PORT} still in use; stop this slot's old stack by hand, then retry." >&2
+    return 1
+  fi
 }
 
 slot_port_listeners() {
@@ -253,7 +262,7 @@ stop_sandbox_dev() {
   listeners="${1-$(slot_port_listeners)}"
   owned="$(sed -n 's/^owned //p' <<<"$listeners")"
   foreign="$(sed -n 's/^foreign //p' <<<"$listeners")"
-  warn_unverified_legacy_root
+  refuse_legacy_root "$foreign" || return 1
   if [[ -n "$foreign" ]]; then
     echo "[sandbox-dev] leaving pid ${foreign//$'\n'/ } on :${GATEWAY_PORT}/:${VITE_PORT}: not owned by this sandbox" >&2
   fi
@@ -332,7 +341,7 @@ case "$ACTION" in
       exit 0
     fi
     acquire_lifecycle_lock
-    stop_sandbox_dev
+    stop_sandbox_dev || exit 1
     echo "[sandbox-dev] stopped sandbox dev on :${GATEWAY_PORT}"
     ;;
   start|restart)
@@ -379,7 +388,7 @@ case "$ACTION" in
       echo "[sandbox-dev] restarting gateway on :${GATEWAY_PORT} to apply shared run history"
     fi
 
-    stop_sandbox_dev "$listeners"
+    stop_sandbox_dev "$listeners" || exit 1
 
     echo "[sandbox-dev] starting gateway :${GATEWAY_PORT} ui :${VITE_PORT} (${DEV_MODE})"
     : >"$LOG_FILE"
@@ -409,7 +418,10 @@ case "$ACTION" in
     echo $! >"$PID_FILE"
     sandbox_pid_identity "$!" >"$PID_IDENTITY_FILE"
 
-    if wait_for_owned "$GATEWAY_PORT" gateway_health && wait_for_owned "$VITE_PORT" ui_health; then
+    # The final pass checks both endpoints together: the gateway may have died
+    # or lost its port while the UI was still building.
+    if wait_for_owned "$GATEWAY_PORT" gateway_health && wait_for_owned "$VITE_PORT" ui_health \
+      && gateway_health && port_owned "$GATEWAY_PORT"; then
       (umask 077; printf '%s\n' "$FARMSLOT_HOME" >"$ISOLATED_HOME_RECORD")
       observed_mode="$(sandbox_observed_dev_mode "$(cat "$PID_FILE")")"
       printf '%s %s %s\n' "$DEV_MODE" "$observed_mode" "$SOURCE_FINGERPRINT" >"$MODE_RECORD"
