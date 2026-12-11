@@ -20,6 +20,7 @@ import type {
   NativeTurnUsage,
 } from './native-session-analytics.js';
 import type { NativeSessionAdvertisedCommand } from './native-session-commands.js';
+import type { NativeSessionSummary } from './native-session-summary.js';
 
 export type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
 export type {
@@ -57,6 +58,7 @@ export {
   NATIVE_SESSION_NAME_MAX_LENGTH,
   normalizeNativeSessionName,
 } from './native-session-name.js';
+export { type NativeSessionSummary, nativeSessionSummary } from './native-session-summary.js';
 
 /** Server-derived audit metadata; never accepted as public launch parameters. */
 export interface NativeSessionRequester {
@@ -240,7 +242,7 @@ export interface NativeNodeSessionEnvelope {
   hostRelease?: string[];
 }
 export interface NativeSessionListResult {
-  sessions: NativeSessionInfo[];
+  sessions: NativeSessionSummary[];
   unavailableExecutionNodes?: Array<{ executionNodeId: string; message: string }>;
 }
 export interface NativeSessionReadParams extends NativeSessionTargetParams {

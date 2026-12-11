@@ -16,6 +16,7 @@ import type {
   NativeSessionResponse,
   NativeSessionSendResult,
   NativeSessionSteerAllQueuedResult,
+  NativeSessionSummary,
 } from '@farmslot/protocol';
 
 import { prepareIdleRunnerUpgrade, prepareUpgrade } from './manager/admission.js';
@@ -242,7 +243,7 @@ export class NativeSessionManager {
     return archiveSessions(this.state, owner, ids);
   }
 
-  list(owner: string): NativeSessionInfo[] {
+  list(owner: string): NativeSessionSummary[] {
     return listSessions(this.state, owner);
   }
 
