@@ -44,6 +44,23 @@ test('New Chat Session from an open Chat session starts on the same machine', ()
   assert.equal(newChatHref('fleet', 'node-b'), '#terminal?view=new&transport=native');
 });
 
+test('New Chat Session from one Chat tiled inline in Sessions starts on its machine', () => {
+  const newChatHref = (hash: string) =>
+    buildCommandPaletteItems({ route: 'terminal', hash, runs: [], slots: [] }).find(
+      (item) => item.id === 'action:new-chat-session',
+    )?.href;
+  assert.equal(
+    newChatHref('#terminal?nativePanes=node%20b%3Asess-1'),
+    '#terminal?view=new&transport=native&executionNodeId=node%20b',
+  );
+  // Two tiled Chats are ambiguous, so the launcher picks the machine.
+  assert.equal(
+    newChatHref('#terminal?nativePanes=node-a%3As1&nativePanes=node-b%3As2'),
+    '#terminal?view=new&transport=native',
+  );
+  assert.equal(newChatHref('#terminal'), '#terminal?view=new&transport=native');
+});
+
 test('buildCommandPaletteItems creates categorized quick actions, nav, active runs, and slots', () => {
   const items = buildCommandPaletteItems({
     route: 'fleet',

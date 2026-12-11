@@ -7,6 +7,7 @@ import {
   taskTitleText,
 } from '@farmslot/protocol';
 
+import { hashParams } from '../../utils/url-state.js';
 import {
   isShellRouteEnabled,
   SHELL_NAV_ITEMS,
@@ -14,6 +15,7 @@ import {
   sidebarRunRoute,
   sidebarRunSummary,
 } from '../app-shell-nav-model.js';
+import { decodeNativePaneUrlEntry, NATIVE_PANES_FIELD } from '../terminal/split-view-model.js';
 
 export type CommandPaletteCategory = 'Quick Actions' | 'Navigation' | 'Active Runs' | 'Slots';
 
@@ -56,6 +58,8 @@ export interface CommandPaletteBuildInput {
   connection?: string;
   /** Machine of the open Chat session, where New Chat Session starts too. */
   nativeNodeParam?: string;
+  /** Shell hash; defaults to the current address. */
+  hash?: string;
 }
 
 export { clampPaletteActiveIndex, stepPaletteIndex } from './command-palette-index.js';
@@ -142,16 +146,23 @@ function runPriority(status: string): number {
   return 2;
 }
 
+/** Machine of the open Chat in Chat, Sessions or Co-Pilot, or '' when unknown or ambiguous. */
+function openChatNode(input: CommandPaletteBuildInput): string {
+  if (!/^(native|terminal|copilot)$/.test(input.route)) return '';
+  if (input.nativeNodeParam) return input.nativeNodeParam;
+  if (input.route !== 'terminal') return '';
+  // A Chat tiled inline in Sessions keeps its machine in the pane list instead.
+  const [pane, ...rest] = NATIVE_PANES_FIELD.read(hashParams(input.hash));
+  return pane && !rest.length ? (decodeNativePaneUrlEntry(pane)?.executionNodeId ?? '') : '';
+}
+
 /** Quick Actions: direct jumps that don't map one-to-one onto a nav surface. */
 function buildQuickActionItems(
   input: CommandPaletteBuildInput,
   flags: FeatureFlagsMap,
 ): CommandPaletteItem[] {
-  // Chat, Sessions and Co-Pilot keep the open session's machine in the address.
-  const newChatNode =
-    /^(native|terminal|copilot)$/.test(input.route) && input.nativeNodeParam
-      ? `&executionNodeId=${encodeURIComponent(input.nativeNodeParam)}`
-      : '';
+  const node = openChatNode(input);
+  const newChatNode = node ? `&executionNodeId=${encodeURIComponent(node)}` : '';
   return [
     ...(flags.copilot
       ? [
