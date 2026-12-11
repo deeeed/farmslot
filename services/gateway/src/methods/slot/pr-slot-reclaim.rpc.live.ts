@@ -48,7 +48,10 @@ test('a finished PR run slot is reclaimed, parked and recoverable without a loop
 
   // Each slot's tmux session shows one pane: an idle shell with no runner under it. Every other
   // tmux command answers "no server"; Git and the process snapshot run for real.
-  const idleShell: ChildProcess = spawn('sleep', ['600'], { stdio: 'ignore' });
+  // It waits on our stdin, so it exits with this process even when a timeout kills it.
+  const idleShell: ChildProcess = spawn('sh', ['-c', 'read _'], {
+    stdio: ['pipe', 'ignore', 'ignore'],
+  });
   t.after(() => idleShell.kill());
   const { TMUX_FIELD_SEPARATOR } = await import('../../core/tmux-fields.js');
   const execution = await import('../../core/exec.js');
