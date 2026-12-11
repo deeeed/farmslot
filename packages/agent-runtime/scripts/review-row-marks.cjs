@@ -14,7 +14,8 @@
 //    identifies none either. Without a command shell as parent, the command is the mark's own
 //    first process. A process that runs the engine for a mark (a host CLI, `farmslot-agent`,
 //    the completion-row shortcut) passes its own parent in FARMSLOT_MARK_CALLER_PID
-//    (markCallerEnv). Where a sandbox hides process names, only rule 2 applies.
+//    (markCallerEnv). Where a process's exact arguments cannot be read (no procfs, no Python on
+//    macOS, a sandbox), only rule 2 applies.
 // 2. Pace: a row checked less than MIN_ROW_GAP_MS after the previous reviewed row had no model
 //    turn between them. This covers what rule 1 cannot see: parallel tool calls, a helper script
 //    that is not a shell, and loops typed into an interactive shell. Honest production rounds put
@@ -47,58 +48,70 @@ function isReviewChecklist(taskPath) {
   return REVIEW_FLOWS.has(readFrozenTerminalContract(path.dirname(taskPath), checklist)?.flowType);
 }
 
-/**
- * The pid's arguments, or null when this process may not see them. `joined` is true when they
- * come from ps, which joins them with spaces, so one argument can span several words.
- */
+// KERN_PROCARGS2 (macOS) holds a process's exact argument vector; ps only shows it joined by
+// spaces, which cannot tell a path with a space from two arguments. Prints the arguments as JSON,
+// or exits 1 when this process may not read them.
+const PROC_ARGS_SOURCE = String.raw`
+import ctypes, json, struct, sys
+libc = ctypes.CDLL(None, use_errno=True)
+argmax = ctypes.c_int()
+size = ctypes.c_size_t(ctypes.sizeof(argmax))
+if libc.sysctl((ctypes.c_int * 2)(1, 8), 2, ctypes.byref(argmax), ctypes.byref(size), None, 0):
+    sys.exit(1)
+buf = ctypes.create_string_buffer(argmax.value)
+size = ctypes.c_size_t(argmax.value)
+if libc.sysctl((ctypes.c_int * 3)(1, 49, int(sys.argv[1])), 3, buf, ctypes.byref(size), None, 0):
+    sys.exit(1)
+raw = buf.raw[:size.value]
+argc = struct.unpack('i', raw[:4])[0]
+rest = raw[4:]
+rest = rest[rest.index(b'\0') + 1:].lstrip(b'\0')
+print(json.dumps([part.decode('utf-8', 'replace') for part in rest.split(b'\0')[:argc]]))
+`;
+// Real interpreters only: /usr/bin/python3 is a stub that opens an install dialog until Command
+// Line Tools exist.
+const MACOS_PYTHONS = [
+  '/Library/Developer/CommandLineTools/usr/bin/python3',
+  '/Applications/Xcode.app/Contents/Developer/usr/bin/python3',
+  '/opt/homebrew/bin/python3',
+  '/usr/local/bin/python3',
+];
+
+/** The pid's exact arguments, or null when they cannot be read exactly. */
 function processArgs(pid) {
+  if (process.platform === 'darwin') {
+    const python = MACOS_PYTHONS.find((file) => fs.existsSync(file));
+    if (!python) return null;
+    const read = spawnSync(python, ['-I', '-S', '-c', PROC_ARGS_SOURCE, String(pid)], {
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    return read.status === 0 ? JSON.parse(read.stdout) : null;
+  }
   try {
-    const args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
-    return { args, joined: false };
+    return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').slice(0, -1);
   } catch (error) {
-    // No procfs (macOS): ask ps. Any other read error is unexpected.
-    if (error.code !== 'ENOENT') throw error;
-    const ps = spawnSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' });
-    if (ps.status !== 0 || !ps.stdout.trim()) return null;
-    return { args: ps.stdout.trim().split(/\s+/), joined: true };
+    // No procfs, or the process is gone or hidden: nothing exact to read.
+    if (['ENOENT', 'EACCES', 'ESRCH'].includes(error.code)) return null;
+    throw error;
   }
 }
 
-// Shell options that take a file path as their value.
+// Shell options that take the next argument as their value.
 const SHELL_OPTION_VALUES = new Set(['--rcfile', '--init-file']);
-// A word that is a shell option: `-ic`, `--login`, `+O`. A lone `-` is not one: in joined
-// arguments it can be a word inside a path (`/Volumes/Work - Backup/rc`).
-const SHELL_OPTION = /^(?:[-+][A-Za-z]+|--(?:[a-z][a-z-]*)?)$/;
-
-/**
- * How many words the path a value option takes spans. Exact arguments keep it in one word. Joined
- * ones (see processArgs) split it at its spaces: the path is the shortest run of words naming a
- * file, or else every word up to the next shell option, which errs toward many commands, where
- * only the pace rule applies.
- */
-function pathWords(words, start, joined) {
-  if (!joined) return 1;
-  for (let end = start + 1; end <= words.length; end += 1) {
-    const candidate = words.slice(start, end).join(' ');
-    if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) return end - start;
-  }
-  let end = start + 1;
-  while (end < words.length && !SHELL_OPTION.test(words[end])) end += 1;
-  return end - start;
-}
 
 /**
  * Whether these process arguments are a shell running one command (`-c`, or a script). An
  * interactive (`-i`) or stdin-fed (`-s`, or no script) shell runs many commands.
  */
-function shellRunsOneCommand(args, { joined = false } = {}) {
+function shellRunsOneCommand(args) {
   const [name = '', ...rest] = args;
   if (!SHELLS.has(path.basename(name).replace(/^-/, ''))) return false;
   let i = 0;
   while (i < rest.length) {
     const arg = rest[i];
     if (arg === '--' || arg === '-') return i + 1 < rest.length;
-    if (SHELL_OPTION_VALUES.has(arg)) i += 1 + pathWords(rest, i + 1, joined);
+    if (SHELL_OPTION_VALUES.has(arg)) i += 2;
     else if (arg.startsWith('--')) i += 1;
     else if (/^[-+]/.test(arg)) {
       const letters = arg.slice(1);
@@ -115,8 +128,8 @@ function shellRunsOneCommand(args, { joined = false } = {}) {
 
 /** Whether the pid is a shell running one command, or null when its arguments are hidden. */
 function isCommandShell(pid) {
-  const found = processArgs(pid);
-  return found && shellRunsOneCommand(found.args, { joined: found.joined });
+  const args = processArgs(pid);
+  return args && shellRunsOneCommand(args);
 }
 
 /** The command that ran this mark: `caller` is recorded, `matches` are pids an earlier row of it carries. */
@@ -255,6 +268,7 @@ module.exports = {
   batchMarkedRows,
   lockReviewSignal,
   markCallerEnv,
+  processArgs,
   reviewRowMarkRefusal,
   shellRunsOneCommand,
 };
