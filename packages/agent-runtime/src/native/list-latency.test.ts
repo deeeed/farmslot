@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test, { mock } from 'node:test';
+import test from 'node:test';
 
 import { Methods, type NativeSessionInfo } from '@farmslot/protocol';
 
@@ -96,41 +96,48 @@ function percentile(values: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]!;
 }
 
-test('native session list over 150 sessions returns summary rows within the latency budget', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'native-list-'));
-  let server: Server | undefined;
-  try {
-    seed(root);
-    const manager = new NativeSessionManager(root);
-    const host: HostIdentity = { pid: process.pid, token: 'fixture', socket: join(root, 's') };
-    server = await replyServer(
-      host.socket,
-      () => JSON.stringify({ value: manager.list('owner') }),
-      16 * 1024,
-    );
-    const durations: number[] = [];
-    let rows: NativeSessionInfo[] = [];
-    const sampling = performance.now();
-    while (durations.length < 20 && performance.now() - sampling < LIST_SAMPLES_BUDGET_MS) {
-      const started = performance.now();
-      rows = await requestHost<NativeSessionInfo[]>(host, { method: 'list', owner: 'owner' });
-      durations.push(performance.now() - started);
+test(
+  'native session list over 150 sessions returns summary rows within the latency budget',
+  { timeout: 5000 },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), 'native-list-'));
+    let server: Server | undefined;
+    try {
+      seed(root);
+      const manager = new NativeSessionManager(root);
+      const host: HostIdentity = { pid: process.pid, token: 'fixture', socket: join(root, 's') };
+      server = await replyServer(
+        host.socket,
+        () => JSON.stringify({ value: manager.list('owner') }),
+        16 * 1024,
+      );
+      const durations: number[] = [];
+      let rows: NativeSessionInfo[] = [];
+      const sampling = performance.now();
+      while (durations.length < 20 && performance.now() - sampling < LIST_SAMPLES_BUDGET_MS) {
+        const started = performance.now();
+        rows = await requestHost<NativeSessionInfo[]>(host, { method: 'list', owner: 'owner' });
+        durations.push(performance.now() - started);
+      }
+      const sampled = performance.now() - sampling;
+      // Checked after the loop too, so one stalled final reply cannot pass unmeasured.
+      assert.ok(sampled < LIST_SAMPLES_BUDGET_MS, `20 lists took ${Math.round(sampled)} ms`);
+      assert.equal(durations.length, 20, `only ${durations.length} lists within the budget`);
+      assert.equal(rows.length, SESSIONS);
+      assert.ok(rows.every((row) => !('availableCommands' in row) && !('instructions' in row)));
+      assert.ok(percentile(durations, 95) < LIST_P95_BUDGET_MS, `p95 ${percentile(durations, 95)}`);
+      // Settled sessions are computed once; a later list reuses their rows.
+      const settled = manager.list('owner').filter((row) => row.state === 'closed');
+      const again = new Map(manager.list('owner').map((row) => [row.id, row]));
+      assert.ok(settled.length > 0 && settled.every((row) => again.get(row.id) === row));
+    } finally {
+      server?.close();
+      rmSync(root, { recursive: true, force: true });
     }
-    assert.equal(durations.length, 20, `only ${durations.length} lists within the budget`);
-    assert.equal(rows.length, SESSIONS);
-    assert.ok(rows.every((row) => !('availableCommands' in row) && !('instructions' in row)));
-    assert.ok(percentile(durations, 95) < LIST_P95_BUDGET_MS, `p95 ${percentile(durations, 95)}`);
-    // Settled sessions are computed once; a later list reuses their rows.
-    const settled = manager.list('owner').filter((row) => row.state === 'closed');
-    const again = new Map(manager.list('owner').map((row) => [row.id, row]));
-    assert.ok(settled.length > 0 && settled.every((row) => again.get(row.id) === row));
-  } finally {
-    server?.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+  },
+);
 
-test('host replies of several megabytes decode once and intact across split UTF-8 characters', async () => {
+test('host replies of several megabytes decode once and intact across split UTF-8 characters', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'native-reply-'));
   let server: Server | undefined;
   try {
@@ -139,12 +146,12 @@ test('host replies of several megabytes decode once and intact across split UTF-
     // An odd chunk size splits multi-byte characters across socket reads.
     server = await replyServer(host.socket, () => JSON.stringify({ value }), 1021);
     // Re-measuring the accumulated reply on every chunk made decoding quadratic.
-    const byteLength = mock.method(Buffer, 'byteLength');
+    // The test context restores the spy even when the request rejects.
+    const byteLength = t.mock.method(Buffer, 'byteLength');
     const decoded = await requestHost<typeof value>(host, { method: 'list', owner: 'owner' });
     const remeasured = byteLength.mock.calls.filter(
       (call) => typeof call.arguments[0] === 'string' && call.arguments[0].length > 1024 * 1024,
     ).length;
-    byteLength.mock.restore();
     assert.equal(remeasured, 0, 'the reply is measured in bytes, not re-measured as a string');
     assert.deepEqual(decoded, value);
   } finally {

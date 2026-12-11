@@ -10,6 +10,21 @@ import { readJson } from './storage.js';
 
 /** The host reads at most 1 MiB per request, counted in bytes on the wire. */
 const REQUEST_LIMIT = 1024 * 1024;
+/** Startup and both requests end by then, so teardown still runs inside the 5 s test timeout. */
+const WORK_BUDGET_MS = 3500;
+const START_LIMITS = { timeoutMs: 3000, noProgressMs: 3000, progressMs: 3000 };
+
+/** Rejects once the shared deadline passes, so a stalled step falls through to teardown. */
+function by<T>(deadline: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('host request test exceeded its budget')),
+      deadline - Date.now(),
+    );
+  });
+  return Promise.race([work, expired]).finally(() => clearTimeout(timer));
+}
 
 test(
   'the host answers a request of exactly its byte limit and drops one byte more',
@@ -17,7 +32,15 @@ test(
   async () => {
     const fixture = setup();
     try {
-      await new NativeSessionClient(fixture.root).warm();
+      const deadline = Date.now() + WORK_BUDGET_MS;
+      const client = new NativeSessionClient(
+        fixture.root,
+        'local',
+        undefined,
+        undefined,
+        START_LIMITS,
+      );
+      await by(deadline, client.warm());
       const host = readJson<HostIdentity>(join(fixture.root, 'host.json'));
       // A two-byte character in the owner makes the byte count differ from the string length.
       const sized = (bytes: number) => {
@@ -26,11 +49,14 @@ test(
         );
         return { method: 'list' as const, owner: `é${'x'.repeat(bytes - base)}` };
       };
-      assert.deepEqual(await requestHost(host, sized(REQUEST_LIMIT)), []);
-      await assert.rejects(requestHost(host, sized(REQUEST_LIMIT + 1)), (error: Error) => {
-        assert.equal(Reflect.get(error, 'code'), 'NATIVE_HOST_REPLY_UNKNOWN');
-        return true;
-      });
+      assert.deepEqual(await by(deadline, requestHost(host, sized(REQUEST_LIMIT))), []);
+      await assert.rejects(
+        by(deadline, requestHost(host, sized(REQUEST_LIMIT + 1))),
+        (error: Error) => {
+          assert.equal(Reflect.get(error, 'code'), 'NATIVE_HOST_REPLY_UNKNOWN');
+          return true;
+        },
+      );
     } finally {
       await stopNativeStack(fixture);
     }
