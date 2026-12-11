@@ -186,6 +186,8 @@ test('a session closed under the running host reuses its row until a rename chan
     assert.equal(renamed.name, 'renamed');
     assert.equal(row(), renamed);
   } finally {
+    // Stops the runner even when an assertion failed first; close confirms the process exit.
+    for (const session of manager.list('owner')) await manager.close('owner', session.id);
     fixture.restore();
   }
 });
