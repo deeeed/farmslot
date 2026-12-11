@@ -343,6 +343,20 @@ test('formatTuiQueuedFollowUpsTray keeps wide-character previews on one terminal
   assert.match(rendered[4]!, /\+1 more/u);
 });
 
+test('formatTuiQueuedFollowUpsTray keeps the row cap in a 28-column pane', () => {
+  const long = (name: string) => `${name} follow-up with a long prompt that would wrap`;
+  const tray = formatTuiQueuedFollowUpsTray(
+    queuedSource([long('Alpha'), long('Bravo'), long('Charlie'), long('Delta')]),
+    plainStyle,
+    { rows: 32, columns: 28 },
+  );
+  const rendered = new Text(tray, 1, 0).render(28).map((line) => stripTerminalSequences(line));
+  assert.equal(rendered.length, 5);
+  for (const line of rendered) assert.ok(visibleWidth(line) <= 28, line);
+  assert.match(rendered[1]!, /↳ Alpha follow-up.*…/u);
+  assert.match(rendered[4]!, /\+1 more/u);
+});
+
 test('resolveTuiComposerPrompt stacks the subagent tray, the queued tray, then the prompt', () => {
   const analytics = deriveNativeSessionAnalytics({
     session: { ...queuedSession, state: 'running' },

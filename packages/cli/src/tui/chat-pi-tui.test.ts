@@ -2607,7 +2607,7 @@ test('ChatTelemetryTracker tracks first turn live after seeding on an empty init
   assert.ok((live.tokensPerSecond ?? 0) > 10, `expected live tok/s, got ${live.tokensPerSecond}`);
 });
 
-test('pi-tui /steer-queued reports the confirmed outcome, surfaces failures with the tray unchanged, and the tray follows deltas and resizes', async (t) => {
+test('pi-tui /steer-queued reports the confirmed outcome, surfaces failures with the tray unchanged, and the tray follows deltas', async (t) => {
   const session = makeSession({
     state: 'running',
     capabilities: { ...makeSession().capabilities, steerAllQueued: true },
@@ -2694,16 +2694,11 @@ test('pi-tui /steer-queued reports the confirmed outcome, surfaces failures with
   delta([queued('q-1', 'Alpha follow-up'), queued('q-2', 'Bravo follow-up')]);
   await waitForScreen(handle, /2 queued follow-ups[\s\S]*↳ Bravo follow-up/u);
 
-  // Resize without a conversation update: the telemetry tick reflows the tray for the new pane.
   const five = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'].map((name, i) =>
     queued(`q-${i + 1}`, `${name} follow-up`),
   );
   delta(five);
   await waitForScreen(handle, /↳ Charlie follow-up\s*\n\s*\+2 more/u);
-  terminal.resize(80, 16);
-  const resized = await waitForScreen(handle, /↳ Alpha follow-up\s*\n\s*\+4 more/u);
-  assert.doesNotMatch(resized, /↳ Bravo/u);
-  terminal.resize(100, 32);
   delta([queued('q-1', 'Alpha follow-up'), queued('q-2', 'Bravo follow-up')]);
   await waitForScreen(handle, /2 queued follow-ups[\s\S]*↳ Bravo follow-up/u);
 
@@ -2718,7 +2713,7 @@ test('pi-tui /steer-queued reports the confirmed outcome, surfaces failures with
   failSteer = false;
   for (const notice of [
     /interrupting the running turn; merged 2 queued follow-ups run next/u,
-    /sent 2 queued follow-ups to the running turn; the runner has not confirmed it yet/u,
+    /merged 2 queued follow-ups into one steer; delivery to the running turn is unconfirmed/u,
     /steered 2 queued follow-ups into the running turn/u,
   ]) {
     terminal.type('/steer-queued');
@@ -2745,6 +2740,64 @@ test('pi-tui /steer-queued reports the confirmed outcome, surfaces failures with
   terminal.send('\r');
   await waitForScreen(handle, /no queued follow-ups to steer/u);
   assert.equal(calls.filter((c) => c.method === Methods.NATIVE_SESSION_STEER_ALL_QUEUED).length, 4);
+
+  handle.detach();
+  await handle.done;
+});
+
+test('pi-tui queued tray reflows on resize while the runner waits for approval', async (t) => {
+  // `waiting` keeps the telemetry tick off, so only the resize itself can resize the tray.
+  const session = makeSession({ state: 'waiting' });
+  const approval: NativeSessionEvent = {
+    sessionId: session.id,
+    sequence: 1,
+    generation: session.generation,
+    at: '2026-12-03T00:00:01Z',
+    type: 'approval.requested',
+    request: { id: 'req-1', title: 'Run yarn test' },
+  };
+  const initial = makeSubscribeResult(session, [approval], [approval]);
+  if (initial.kind === 'reset') {
+    initial.snapshot.commands = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'].map((name, i) => ({
+      generation: session.generation,
+      commandId: `q-${i + 1}`,
+      state: 'pending',
+      submitted: false,
+      accepted: false,
+      queued: true,
+      text: `${name} follow-up`,
+    }));
+  }
+  const connection: GatewayConnection = {
+    call: async <T>(method: string): Promise<T> => {
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) return initial as T;
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+    onEvent: () => () => {},
+    onClose: () => () => {},
+    close() {},
+  };
+  const terminal = new VirtualTerminal(100, 32);
+  const handle = startTrackedChatPiTui(t, {
+    connection,
+    gatewayUrl: 'ws://test:1',
+    initialSession: session,
+    terminal,
+  });
+  await waitForScreen(handle, /Approval required: Run yarn test/u);
+  await waitForScreen(handle, /5 queued follow-ups[\s\S]*↳ Charlie follow-up\s*\n\s*\+2 more/u);
+
+  terminal.resize(80, 16);
+  const short = await waitForScreen(handle, /↳ Alpha follow-up\s*\n\s*\+4 more/u);
+  assert.doesNotMatch(short, /↳ Bravo/u);
+
+  // Below 14 rows the layout hides the whole composer prompt so the editor stays usable.
+  terminal.resize(80, 12);
+  await waitForScreen(handle, /^(?![\s\S]*queued follow-up)/u);
+
+  terminal.resize(100, 32);
+  await waitForScreen(handle, /↳ Charlie follow-up\s*\n\s*\+2 more/u);
 
   handle.detach();
   await handle.done;

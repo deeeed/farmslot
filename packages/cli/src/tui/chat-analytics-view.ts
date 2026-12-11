@@ -1,6 +1,6 @@
 // chat-analytics-view.ts — compact TUI header analytics segments, live subagent and queued follow-up trays, and `/stats` formatting.
 
-import { truncateToWidth } from '@earendil-works/pi-tui';
+import { Text, truncateToWidth } from '@earendil-works/pi-tui';
 
 import {
   deriveNativeSessionAnalytics,
@@ -111,15 +111,17 @@ export function formatTuiQueuedFollowUpsTray(
 ): string {
   const items = resolveTuiQueuedFollowUps(source);
   if (items.length === 0) return '';
-  const maxCols = Math.max(32, (viewport?.columns ?? 120) - 2);
+  // The composer `Text` pads one column each side, so rows get the pane width minus two.
+  const maxCols = Math.max(1, (viewport?.columns ?? 120) - 2);
   const maxRows = Math.min(MAX_VISIBLE_TUI_QUEUED_ROWS, resolveTuiTrayMaxRows(viewport?.rows));
   const count = `${items.length} queued follow-up${items.length === 1 ? '' : 's'}`;
   const hint = canSteerAllTuiQueued(source, items) ? ' · /steer-queued to steer all' : '';
   // Truncate by terminal cells: wide characters (CJK, emoji) take two columns each.
   const lines = [style.cyan(truncateToWidth(`${count}${hint}`, maxCols, '…'))];
   for (const item of items.slice(0, maxRows)) {
-    const preview = sanitizeTerminalText(summarizeNativeQueuedFollowUp(item, maxCols - 4));
-    lines.push(`${style.dim('  ↳')} ${truncateToWidth(preview, maxCols - 4, '…')}`);
+    const previewCols = Math.max(1, maxCols - 4);
+    const preview = sanitizeTerminalText(summarizeNativeQueuedFollowUp(item, previewCols));
+    lines.push(`${style.dim('  ↳')} ${truncateToWidth(preview, previewCols, '…')}`);
   }
   // Panes too short for rows keep only the header so the composer stays visible.
   if (maxRows > 0 && items.length > maxRows) {
@@ -180,7 +182,7 @@ export function formatTuiActiveSubagentsTray(
 
 /**
  * Resolve the TUI composer prompt and prepend the queued follow-ups and active subagent trays.
- * `promptLabel` already carries the queued tray; the telemetry tick re-wraps it with the subagent tray.
+ * `promptLabel` is the bare label; the telemetry tick and resizes re-wrap it with both trays.
  */
 export function resolveTuiComposerPrompt(input: {
   questionStep?: { current: number; total: number };
@@ -268,12 +270,42 @@ export function composeTuiComposerPromptWithSubagents(
   viewport?: { rows?: number; columns?: number },
   queued?: TuiQueuedSource,
 ): string {
-  // Both trays are sized for the viewport on every call, so a resize reflows them on the next tick.
+  // Both trays are sized for the viewport on every call; `TuiComposerPromptText` recalls this on resize.
   const trays = [
     formatTuiActiveSubagentsTray(analytics, sessionState, nowMs, style, viewport),
     formatTuiQueuedFollowUpsTray(queued, style, viewport),
   ].filter(Boolean);
   return [...trays, promptLabel].join('\n');
+}
+
+/**
+ * Composer prompt `Text` that recomposes its trays whenever the pane size changes, so they reflow
+ * on resize in every session state, not only while the telemetry tick runs.
+ */
+export class TuiComposerPromptText extends Text {
+  private sizeKey = '';
+
+  constructor(
+    private readonly viewport: { rows: number },
+    private readonly compose: () => string | undefined,
+  ) {
+    super('', 1, 0);
+  }
+
+  /** Recompose for the current state and viewport; a no-op until the first full render. */
+  refresh(): void {
+    const text = this.compose();
+    if (text !== undefined) this.setText(text);
+  }
+
+  override render(width: number): readonly string[] {
+    const sizeKey = `${width}x${this.viewport.rows}`;
+    if (sizeKey !== this.sizeKey) {
+      this.sizeKey = sizeKey;
+      this.refresh();
+    }
+    return super.render(width);
+  }
 }
 
 /** Format the `/model` notice: runner/model, effort, mode, approval and up to 6 catalog models. */

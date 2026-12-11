@@ -76,6 +76,7 @@ import {
   formatTuiRunningLoaderText,
   resolveLocalNoticeAction,
   resolveTuiComposerPrompt,
+  TuiComposerPromptText,
 } from './chat-analytics-view.js';
 import {
   canSubmitChoiceCard,
@@ -610,7 +611,19 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   loader.stop();
   let loaderRunning = false;
   const loaderContainer = new Container();
-  const composerPromptText = new Text('', 1, 0);
+  const composerPromptText = new TuiComposerPromptText(terminal, () =>
+    lastComposerPromptLabel
+      ? composeTuiComposerPromptWithSubagents(
+          lastComposerPromptLabel,
+          lastAnalytics,
+          getLiveSession()?.state,
+          now(),
+          ansi,
+          terminal,
+          getMatchingSnapshot(),
+        )
+      : undefined,
+  );
   const slashAutocompleteProvider = createChatSlashAutocompleteProvider();
   const editorSlot = new Container();
 
@@ -963,18 +976,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     }
 
     lastAnalytics = headerVm?.analytics;
-    if (lastComposerPromptLabel)
-      composerPromptText.setText(
-        composeTuiComposerPromptWithSubagents(
-          lastComposerPromptLabel,
-          lastAnalytics,
-          live?.state,
-          now(),
-          ansi,
-          terminal,
-          getMatchingSnapshot(),
-        ),
-      );
+    composerPromptText.refresh();
     return telemetry;
   }
 

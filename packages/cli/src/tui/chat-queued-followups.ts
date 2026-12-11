@@ -88,5 +88,5 @@ function formatSteerAllNotice(result: NativeSessionSteerAllQueuedResult): string
   if (result.accepted || result.state === 'accepted' || result.state === 'completed') {
     return `steered ${merged} into the running turn`;
   }
-  return `sent ${merged} to the running turn; the runner has not confirmed it yet`;
+  return `merged ${merged} into one steer; delivery to the running turn is unconfirmed`;
 }
