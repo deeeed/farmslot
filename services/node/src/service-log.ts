@@ -2,12 +2,36 @@
 // StandardOutPath, systemd `append:`), and neither rotates it. Both open the
 // file with O_APPEND, so the node can cap it in place: archive it to node.log.1,
 // then truncate it, and later writes land at the new end.
-import { createReadStream, createWriteStream, fstatSync, ftruncateSync, statSync } from 'node:fs';
-import { rename, rm } from 'node:fs/promises';
+import {
+  appendFileSync,
+  closeSync,
+  createReadStream,
+  fstatSync,
+  ftruncateSync,
+  openSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
+import { open as openFile, rm } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 
 export const SERVICE_LOG_MAX_BYTES = 10 * 1024 * 1024;
 const CHECK_INTERVAL_MS = 60_000;
+let attempts = 0;
+
+/** Appends bytes [from, to) of `source` to `target`. */
+function appendRange(source: string, target: string, from: number, to: number): void {
+  if (to <= from) return;
+  const buffer = Buffer.alloc(to - from);
+  const input = openSync(source, 'r');
+  try {
+    appendFileSync(target, buffer.subarray(0, readSync(input, buffer, 0, buffer.length, from)));
+  } finally {
+    closeSync(input);
+  }
+}
 
 /**
  * Keeps one previous generation in `<file>.1` once `fd` grows past `maxBytes`.
@@ -30,18 +54,36 @@ export async function capServiceLog(file: string, fd: number, maxBytes: number):
     throw error;
   }
   if (onDisk.dev !== open.dev || onDisk.ino !== open.ino) return false;
-  const staged = `${file}.1.partial`;
+  // One name per attempt, created exclusively and no more readable than the log: two
+  // services sharing a log (a prod and a dev gateway) never write or remove each
+  // other's staged copy.
+  attempts += 1;
+  const staged = `${file}.1.${process.pid}-${attempts}.partial`;
+  const out = await openFile(staged, 'wx', open.mode & 0o777);
   try {
     await pipeline(
       createReadStream(file, { start: open.size - maxBytes, end: open.size - 1 }),
-      createWriteStream(staged),
+      out.createWriteStream(),
     );
-    await rename(staged, `${file}.1`);
+    // Nothing below yields to the event loop, so every line this process wrote during
+    // the copy goes into the archive and none can land between it and the truncate.
+    const now = fstatSync(fd).size;
+    if (now < open.size) {
+      // Another service sharing this log rotated it first; its archive stands.
+      rmSync(staged);
+      return false;
+    }
+    appendRange(file, staged, open.size, now);
+    renameSync(staged, `${file}.1`);
   } catch (error) {
-    await rm(staged, { recursive: true, force: true });
+    await rm(staged, { force: true }).catch((cleanupError: unknown) => {
+      throw new AggregateError(
+        [error, cleanupError],
+        `could not archive ${file} or remove ${staged}`,
+      );
+    });
     throw error;
   }
-  // Lines written while the archive was copied land in neither generation.
   ftruncateSync(fd, 0);
   return true;
 }
@@ -49,12 +91,13 @@ export async function capServiceLog(file: string, fd: number, maxBytes: number):
 /**
  * Caps the service log (fd 1, the service's stdout; stderr appends to the same file) now
  * and then every minute. The timer never keeps the node alive, and checks never overlap.
+ * Resolves, after the first check, to a function that stops the minute checks.
  */
 export async function startServiceLogCap(
   file: string,
   fd = 1,
   maxBytes = SERVICE_LOG_MAX_BYTES,
-): Promise<void> {
+): Promise<() => void> {
   let running = false;
   const check = async () => {
     if (running) return;
@@ -65,11 +108,14 @@ export async function startServiceLogCap(
     } catch (error) {
       // Rotation is upkeep: a full disk or an unwritable archive must not stop the node.
       // The active log and the previous archive are untouched, and the next check retries.
-      console.error(`[service-log] could not rotate ${file}: ${(error as Error).message}`);
+      const reason = error instanceof Error ? error.message : String(error);
+      console.error(`[service-log] could not rotate ${file}: ${reason}`);
     } finally {
       running = false;
     }
   };
   await check();
-  setInterval(() => void check(), CHECK_INTERVAL_MS).unref();
+  const timer = setInterval(() => void check(), CHECK_INTERVAL_MS);
+  timer.unref();
+  return () => clearInterval(timer);
 }
