@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 
 import { Command } from 'commander';
 
@@ -331,4 +332,77 @@ test('task debrief validate rejects explicit empty --prompt-file= and --project-
     cli().parseAsync(['task', 'debrief', 'validate', root, '--project-dir='], { from: 'user' }),
     /handoff debrief prepare\|finalize\|validate\|show/,
   );
+});
+
+function retainedUnboundTask(t: TestContext): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-closeout-'));
+  // The task's pin goes to the pin store under FARMSLOT_HOME: keep it inside this fixture.
+  const previousFarmHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = path.join(root, 'pins');
+  t.after(() => {
+    if (previousFarmHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousFarmHome;
+  });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const installed = path.join(root, 'installed');
+  const task = path.join(root, 'task');
+  fs.mkdirSync(installed);
+  fs.writeFileSync(
+    path.join(installed, 'package.json'),
+    '{"name":"@farmslot/cli","version":"1.0.0"}',
+  );
+  fs.writeFileSync(path.join(installed, 'farmslot'), '#!/usr/bin/env node\n');
+  retainTaskExecution(task, {
+    executable: path.join(installed, 'farmslot'),
+    packageRoot: installed,
+    distributionRoot: installed,
+    bindingIdentity: null,
+    inputs: [],
+    selectedConfiguration: '{"identity":null}',
+  });
+  return task;
+}
+
+async function runTaskCloseout(task: string): Promise<void> {
+  const program = cli();
+  const closeout = program.commands
+    .find((entry) => entry.name() === 'task')!
+    .commands.find((entry) => entry.name() === 'closeout')!;
+  closeout.action(() => {});
+  await program.parseAsync(['task', 'closeout', task], { from: 'user' });
+  // An unbound task offers no closeout, so this only reaches the default.
+  await runTaskCommand('closeout', closeout);
+}
+
+function restoreHandoffBin(t: TestContext, value: string | undefined): void {
+  const previous = process.env.HANDOFF_BIN;
+  if (value === undefined) delete process.env.HANDOFF_BIN;
+  else process.env.HANDOFF_BIN = value;
+  t.after(() => {
+    if (previous === undefined) delete process.env.HANDOFF_BIN;
+    else process.env.HANDOFF_BIN = previous;
+  });
+}
+
+// A provider's closeout spawns HANDOFF_BIN and refused to run when nothing set it.
+test('task closeout defaults HANDOFF_BIN to the handoff CLI this CLI ships', async (t) => {
+  restoreHandoffBin(t, undefined);
+  const task = retainedUnboundTask(t);
+  await runTaskCloseout(task);
+  const handoffBin = process.env.HANDOFF_BIN;
+  assert.ok(handoffBin, 'HANDOFF_BIN is set');
+  assert.ok(handoffBin.endsWith('/packages/cli/bin/handoff.mjs'), handoffBin);
+  // Spawned as a provider does (directly, it is executable), the handoff CLI answers for the task.
+  const result = spawnSync(handoffBin, ['closeout', task, '--json'], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(JSON.parse(result.stdout).error.code, 'HANDOFF_CLOSEOUT_FAILED');
+});
+
+test('task closeout keeps an explicit HANDOFF_BIN', async (t) => {
+  restoreHandoffBin(t, '/opt/custom/handoff');
+  await runTaskCloseout(retainedUnboundTask(t));
+  assert.equal(process.env.HANDOFF_BIN, '/opt/custom/handoff');
 });

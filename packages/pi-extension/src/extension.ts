@@ -44,6 +44,7 @@ import {
   type TaskWorkspaceSnapshot,
 } from './task-workspace.js';
 import { LiveTelemetryTracker } from './telemetry.js';
+import { sanitizeToolResultEvent } from './tool-output-sanitize.js';
 
 export const TASK_ANCHOR_SECTION_KEY = 'farmslot_task_anchor' as const;
 export const TASK_ANCHOR_CUSTOM_TYPE = 'farmslot-task-anchor' as const;
@@ -646,6 +647,9 @@ export function createFarmslotPiExtension(
       telemetry.onToolExecutionUpdate(event, ctx);
       uiController.syncActivityTimer(ctx);
     });
+
+    // Runs before pi persists the tool result: keep NUL/binary output out of session history.
+    pi.on('tool_result', (event) => sanitizeToolResultEvent(event));
 
     pi.on('tool_execution_end', (event, ctx) => {
       telemetry.onToolExecutionEnd(event, ctx);

@@ -51,6 +51,8 @@ export interface HarnessHost {
   supportsLast?: boolean;
   /** Non-secret gateway selector arguments inherited by the task lifecycle CLI reader. */
   taskRunCliArgs?: readonly string[];
+  /** The command that stages a task's learnings; default `<name> checklist closeout`. */
+  closeoutCommand?: string;
   /** The command a run's end prints to open its evidence page; none is printed without one. */
   viewCommand?: string;
   /**
@@ -69,6 +71,7 @@ const defaultHost: HarnessHost = {
   packageRoot: fileURLToPath(new URL('../..', import.meta.url)),
   // The default host journals nothing; a host lists the commands it journals.
   journaledCommands: [],
+  closeoutCommand: 'farmslot task closeout',
   viewCommand: 'farmslot recipe view',
 };
 
