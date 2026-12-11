@@ -35,6 +35,7 @@ import {
   computeEarliestLoadedSequence,
   runEarlierHistoryLoad,
 } from './native-conversation-history.js';
+import { keepShownEvents } from './native-conversation-reset.js';
 import {
   buildResetCoalescedThrough,
   MAX_TOOL_OUTPUT_DELTA_BYTES,
@@ -188,14 +189,12 @@ export function reduceNativeConversation(
             historyBefore: (update.page.events[0]?.sequence ?? update.cursor.sequence + 1) - 1,
             truncated: true,
           };
-    const pinned = resolveResetPinnedState(
-      snapshot,
-      previous,
-      sameCursorSource(previous?.streamCursor, update.cursor),
-    );
+    const sameSource = sameCursorSource(previous?.streamCursor, update.cursor);
+    const pinned = resolveResetPinnedState(snapshot, previous, sameSource);
     const coalescedThrough = buildResetCoalescedThrough(snapshot);
     return {
       ...snapshot,
+      events: keepShownEvents(snapshot.events, sameSource ? previous?.events : undefined),
       ...pinned,
       streamCursor: update.cursor,
       retainedBytes: snapshot.events.reduce((total, event) => total + bytes(event), 0),
