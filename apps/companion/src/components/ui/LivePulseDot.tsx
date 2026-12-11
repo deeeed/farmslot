@@ -10,7 +10,10 @@ export interface LivePulseDotProps {
 }
 
 const PULSE_DURATION_MS = 950;
-const PULSE_EASING = Easing.inOut(Easing.ease);
+const EASE_IN_OUT = Easing.inOut(Easing.ease);
+// One cycle rises over the first half and falls over the second, each half eased in and out.
+const PULSE_CYCLE_EASING = (t: number) =>
+  t < 0.5 ? EASE_IN_OUT(t * 2) / 2 : 0.5 + EASE_IN_OUT(t * 2 - 1) / 2;
 const STATIC_STYLE = { opacity: 1, transform: [{ scale: 1 }] };
 
 /**
@@ -31,14 +34,16 @@ export function LivePulseDot({ color, active = true, size = 7, style, testID }: 
       return;
     }
     pulse.setValue(0);
-    const step = (toValue: number) =>
+    // A single native-driver timing loops on the native side (no JS callback between legs or
+    // cycles), so the pulse keeps its cadence while the JS thread is busy.
+    const loop = Animated.loop(
       Animated.timing(pulse, {
-        toValue,
-        duration: PULSE_DURATION_MS,
-        easing: PULSE_EASING,
+        toValue: 1,
+        duration: PULSE_DURATION_MS * 2,
+        easing: PULSE_CYCLE_EASING,
         useNativeDriver: true,
-      });
-    const loop = Animated.loop(Animated.sequence([step(1), step(0)]));
+      }),
+    );
     loop.start();
     return () => loop.stop();
   }, [active, pulse]);
@@ -47,9 +52,14 @@ export function LivePulseDot({ color, active = true, size = 7, style, testID }: 
     () =>
       active
         ? {
-            opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] }),
+            opacity: pulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.45, 1, 0.45] }),
             transform: [
-              { scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1.08] }) },
+              {
+                scale: pulse.interpolate({
+                  inputRange: [0, 0.5, 1],
+                  outputRange: [0.88, 1.08, 0.88],
+                }),
+              },
             ],
           }
         : STATIC_STYLE,
