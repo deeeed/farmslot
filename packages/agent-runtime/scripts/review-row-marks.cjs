@@ -6,26 +6,24 @@
 // before the box is ticked, and again over the whole ledger by `complete`:
 //
 // 1. Same command: each row records the command that ran `mark`, and a different row from the
-//    same command is refused. A command is its shell while one runs it: a loop or `&&` chain
-//    keeps the shell alive around each mark. `bash -c` execs a single command, and the last one
-//    of a chain, straight into the mark, so that process takes over the shell's pid while its
-//    parent is the agent, which every tool call shares and so identifies nothing. Without a shell
-//    parent the command is therefore the mark's own first process. A process that runs the
-//    engine for a mark (a host CLI, `farmslot-agent`, the completion-row shortcut) passes its own
-//    parent in FARMSLOT_MARK_CALLER_PID (markCallerEnv). Where a sandbox hides process names,
-//    the command is unknown and only rule 2 applies.
+//    same command is refused. A command is the shell running it (`sh -c …`, or a script): a
+//    loop or `&&` chain keeps that shell alive around each mark. `bash -c` execs a single
+//    command, and the last one of a chain, straight into the mark, so that process takes over
+//    the shell's pid while its parent is the agent, which every tool call shares and so
+//    identifies nothing. An interactive or stdin-fed shell outlives many commands, so it
+//    identifies none either. Without a command shell as parent, the command is the mark's own
+//    first process. A process that runs the engine for a mark (a host CLI, `farmslot-agent`,
+//    the completion-row shortcut) passes its own parent in FARMSLOT_MARK_CALLER_PID
+//    (markCallerEnv). Where a sandbox hides process names, only rule 2 applies.
 // 2. Pace: a row checked less than MIN_ROW_GAP_MS after the previous reviewed row had no model
-//    turn between them. This covers what rule 1 cannot see: parallel tool calls, and a helper
-//    script that is not a shell. Honest production rounds put rows 6s or more apart, and the
-//    fastest separate tool calls measured 2.2s; batched rows land about 0.2s apart.
+//    turn between them. This covers what rule 1 cannot see: parallel tool calls, a helper script
+//    that is not a shell, and loops typed into an interactive shell. Honest production rounds put
+//    rows 6s or more apart, and the fastest separate tool calls measured 2.2s; batched rows land
+//    about 0.2s apart.
 //
-// Review marks on one task are serialized (a lock held until the mark exits), so parallel marks
-// cannot both pass rule 2 or drop each other's receipt.
-//
-// A carried row restates an earlier round's verdict for a scope that did not change. The
-// round's start decides which rows carry and lists them in inputs/carried.json; only a listed
-// row can be marked `--carried`. It is ticked right after the reviewed row before it, with no
-// model turn, so it is exempt from both rules and does not reset the pace.
+// Review marks on one task, and child-unit writes to a review signal, hold a task lock
+// (task-lock.cjs) until the mark exits, so parallel marks cannot both pass these rules or drop
+// each other's receipt.
 
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -33,14 +31,14 @@ const path = require('node:path');
 
 const { REVIEW_CHECKLIST, readFrozenTerminalContract } = require('./checklist-target.cjs');
 const { checklistFullyChecked, readJson } = require('./mark-io.cjs');
+const { taskLock } = require('./task-lock.cjs');
 
 const REVIEW_FLOWS = new Set(['review', 'review-pr']);
 const SHELLS = new Set(['bash', 'zsh', 'sh', 'dash', 'ksh', 'mksh', 'ash', 'fish']);
 const MIN_ROW_GAP_MS = 2000;
 // A pid comes back only after the pid space wraps; an older row from a reused pid is outside this.
 const SAME_CALLER_WINDOW_MS = 10 * 60 * 1000;
-const CARRIED_INPUT = path.join('inputs', 'carried.json');
-const LOCK_FILE = '.review-mark.lock';
+const LOCK_DIR = '.review-mark.lock';
 const LOCK_WAIT_MS = 15_000;
 
 function isReviewChecklist(taskPath) {
@@ -49,19 +47,26 @@ function isReviewChecklist(taskPath) {
   return REVIEW_FLOWS.has(readFrozenTerminalContract(path.dirname(taskPath), checklist)?.flowType);
 }
 
-/** True or false, or null when this process may not see the pid's name. */
-function isShell(pid) {
-  let name;
+/** The pid's arguments, or null when this process may not see them. */
+function processArgs(pid) {
   try {
-    name = fs.readFileSync(`/proc/${pid}/comm`, 'utf8');
+    return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
   } catch (error) {
     // No procfs (macOS): ask ps. Any other read error is unexpected.
     if (error.code !== 'ENOENT') throw error;
-    const ps = spawnSync('ps', ['-o', 'comm=', '-p', String(pid)], { encoding: 'utf8' });
+    const ps = spawnSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' });
     if (ps.status !== 0 || !ps.stdout.trim()) return null;
-    name = ps.stdout;
+    return ps.stdout.trim().split(/\s+/);
   }
-  return SHELLS.has(path.basename(name.trim()).replace(/^-/, ''));
+}
+
+/** Whether the pid is a shell running one command (`-c`, or a script), or null when hidden. */
+function isCommandShell(pid) {
+  const args = processArgs(pid);
+  if (args === null) return null;
+  const [name = '', ...rest] = args;
+  if (!SHELLS.has(path.basename(name).replace(/^-/, ''))) return false;
+  return rest.some((arg) => !arg.startsWith('-') || /^-[A-Za-z]*c[A-Za-z]*$/.test(arg));
 }
 
 /** The command that ran this mark: `caller` is recorded, `matches` are pids an earlier row of it carries. */
@@ -69,7 +74,7 @@ function markCaller(env = process.env) {
   const hosted = Boolean(env.FARMSLOT_MARK_CALLER_PID);
   const parent = Number(hosted ? env.FARMSLOT_MARK_CALLER_PID : process.ppid);
   const self = hosted ? process.ppid : process.pid;
-  const shell = Number.isInteger(parent) && parent > 1 ? isShell(parent) : false;
+  const shell = Number.isInteger(parent) && parent > 1 ? isCommandShell(parent) : false;
   if (shell === null) return null;
   return shell ? { caller: parent, matches: [parent, self] } : { caller: self, matches: [self] };
 }
@@ -79,54 +84,24 @@ function markCallerEnv(env = process.env) {
   return { ...env, FARMSLOT_MARK_CALLER_PID: env.FARMSLOT_MARK_CALLER_PID || String(process.ppid) };
 }
 
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-}
+const heldLocks = new Set();
 
-/** Serializes review marks on one task until this process (or the mark that started it) exits. */
+/**
+ * Takes the task's review-mark lock until this process exits, or returns why it could not. The
+ * engine runs itself for a mark it is making (the blocked exit of a refused completion): that
+ * child works under its parent's lock.
+ */
 function holdReviewMarkLock(taskDir) {
-  const lock = path.join(taskDir, LOCK_FILE);
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
-      process.on('exit', () => fs.rmSync(lock, { force: true }));
-      return;
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-    }
-    let holder;
-    try {
-      holder = Number(fs.readFileSync(lock, 'utf8'));
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error; // Released between the two calls: retry.
-      continue;
-    }
-    // The engine runs itself for a mark it is making (the blocked exit of a refused completion):
-    // that child works under its parent's lock.
-    if (holder === process.ppid) return;
-    // A mark that died without its exit hook leaves its lock behind.
-    if (!(holder > 0) || !alive(holder)) fs.rmSync(lock, { force: true });
-    else if (Date.now() > deadline) throw new Error(`another review mark still holds ${lock}`);
-    else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-  }
-}
-
-/** The rows the round's start listed as carried, by row number. */
-function carriedRows(taskDir) {
-  const file = path.join(taskDir, CARRIED_INPUT);
-  if (!fs.existsSync(file)) return new Map();
-  const listed = readJson(file).carried;
-  return new Map(
-    (Array.isArray(listed) ? listed : [])
-      .filter((entry) => Number.isInteger(entry?.row) && typeof entry.from_round === 'string')
-      .map((entry) => [entry.row, entry]),
-  );
+  if (heldLocks.has(taskDir)) return null;
+  const lock = taskLock(path.join(taskDir, LOCK_DIR), { kind: 'review mark lock' });
+  if (lock.owners().includes(process.ppid)) return null;
+  const waitMs = Number(process.env.FARMSLOT_REVIEW_MARK_LOCK_WAIT_MS) || LOCK_WAIT_MS;
+  const token = lock.acquire(waitMs);
+  if (!token)
+    return `Refused: another review mark (${lock.holder()}) is still running on this task. Retry when it finishes.`;
+  heldLocks.add(taskDir);
+  process.on('exit', () => lock.release(token));
+  return null;
 }
 
 /** Rows this round reviewed, oldest first. */
@@ -136,7 +111,6 @@ function reviewedRows(events) {
       (event) =>
         Number.isInteger(event?.stepNumber) &&
         !event.skipped &&
-        !event.carried &&
         Number.isFinite(Date.parse(event.checkedAt)),
     )
     .sort((a, b) => Date.parse(a.checkedAt) - Date.parse(b.checkedAt));
@@ -167,17 +141,15 @@ function batchMarkedRows(events) {
  * The refusal for this mark, or null. `row` is the review row it would add (a step number,
  * 'last' for the row `--mark-last` ticks, or null); `caller` is markCaller()'s answer.
  */
-function reviewRowMarkRefusal({ events, row, carried, caller, complete, listed, now }) {
+function reviewRowMarkRefusal({ events, row, caller, complete, now }) {
   const name = row === 'last' ? 'the last row' : `step ${row}`;
-  if (row !== null && carried && !listed.has(row))
-    return `Refused: ${name} is not listed in ${CARRIED_INPUT}, so it cannot be carried. Review it, then mark it.`;
-  if (row !== null && !carried) {
+  if (row !== null) {
     const reviewed = reviewedRows(events);
     const same = caller && reviewed.find((event) => sameCommand(event, caller.matches, now));
     if (same)
       return (
         `Refused: ${name} comes from the same command that marked step ${same.stepNumber}. ` +
-        "Mark one review row per command, after reviewing that row's scope."
+        "Mark each review row with its own command, after reviewing that row's scope."
       );
     const previous = reviewed[reviewed.length - 1];
     if (previous && now - Date.parse(previous.checkedAt) < MIN_ROW_GAP_MS)
@@ -187,9 +159,6 @@ function reviewRowMarkRefusal({ events, row, carried, caller, complete, listed, 
       );
   }
   if (!complete) return null;
-  const unlisted = events.filter((event) => event?.carried && !listed.has(event.stepNumber));
-  if (unlisted.length > 0)
-    return `Refused: steps ${unlisted.map((event) => event.stepNumber).join(', ')} are marked carried, but ${CARRIED_INPUT} does not list them.`;
   const batched = batchMarkedRows(events);
   if (batched.length === 0) return null;
   return (
@@ -206,11 +175,11 @@ function reviewRowMarkRefusal({ events, row, carried, caller, complete, listed, 
 function admitReviewMark(
   taskPath,
   signalPath,
-  { stepNumber, markLast = false, carried = false, skipped = false, complete = false },
+  { stepNumber, markLast = false, skipped = false, complete = false },
 ) {
   if (!isReviewChecklist(taskPath)) return { refusal: null, fields: {} };
-  const taskDir = path.dirname(taskPath);
-  holdReviewMarkLock(taskDir);
+  const locked = holdReviewMarkLock(path.dirname(taskPath));
+  if (locked) return { refusal: locked, fields: {} };
   const recorded = fs.existsSync(signalPath) ? readJson(signalPath).checklistTiming?.events : null;
   const events = Array.isArray(recorded) ? recorded : [];
   let row = null;
@@ -221,36 +190,20 @@ function admitReviewMark(
   // `--mark-last` on a fully checked list ticks nothing.
   else if (markLast && !checklistFullyChecked(taskPath)) row = 'last';
   const caller = markCaller();
-  const listed = carriedRows(taskDir);
-  const refusal = reviewRowMarkRefusal({
-    events,
-    row,
-    carried,
-    caller,
-    complete,
-    listed,
-    now: Date.now(),
-  });
-  const entry = carried && typeof row === 'number' ? listed.get(row) : null;
-  const fields = {
-    ...(caller ? { caller: caller.caller } : {}),
-    ...(entry
-      ? {
-          carried: {
-            fromRound: entry.from_round,
-            ...(typeof entry.evidence_ref === 'string' ? { evidenceRef: entry.evidence_ref } : {}),
-            ...(typeof entry.rule === 'string' ? { rule: entry.rule } : {}),
-          },
-        }
-      : {}),
-  };
-  return { refusal, fields };
+  const refusal = reviewRowMarkRefusal({ events, row, caller, complete, now: Date.now() });
+  return { refusal, fields: caller ? { caller: caller.caller } : {} };
+}
+
+/** Takes the review-mark lock before a write to a review checklist's signal; why not, or null. */
+function lockReviewSignal(taskPath) {
+  return isReviewChecklist(taskPath) ? holdReviewMarkLock(path.dirname(taskPath)) : null;
 }
 
 module.exports = {
   MIN_ROW_GAP_MS,
   admitReviewMark,
   batchMarkedRows,
+  lockReviewSignal,
   markCallerEnv,
   reviewRowMarkRefusal,
 };

@@ -164,8 +164,7 @@ for (let i = 0; i < rest.length; i += 1) {
     key === '--already-fixed' ||
     key === '--no-review' ||
     key === '--skip-learnings' ||
-    key === '--skip-checklist' ||
-    key === '--carried'
+    key === '--skip-checklist'
   ) {
     opts[key.slice(2)] = true;
     continue;
@@ -200,14 +199,6 @@ if (isStartCommand && Object.keys(opts).length > 0) usage();
 if (stepToken === 'resume' && Object.keys(opts).length > 0) usage();
 if (skipReason !== null && stepNumber === null) {
   console.error('--skip applies to a numbered step: ./mark N --skip "<reason>"');
-  process.exit(2);
-}
-// `--carried`: a review row the round's start listed as carried (review-row-marks.cjs).
-const carried = opts.carried === true;
-if (carried && (skipReason !== null || opts.reason !== undefined || stepNumber === null)) {
-  console.error(
-    '--carried applies to a numbered step, without --skip or --reason: ./mark N --carried',
-  );
   process.exit(2);
 }
 
@@ -1037,7 +1028,6 @@ if (isStartCommand) {
 const review = admitReviewMark(taskPath, signalPath, {
   stepNumber,
   markLast: Boolean(terminalCommand && opts['mark-last']),
-  carried,
   skipped: skipReason !== null,
   complete: terminalCommand === 'complete',
 });

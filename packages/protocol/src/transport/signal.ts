@@ -214,12 +214,6 @@ export interface WorkerSignalChecklistEvent {
    * where a sandbox hides process names.
    */
   caller?: number;
-  /**
-   * A review row that restates an earlier round's verdict for a scope that did not change
-   * (`mark N --carried`), as the round's start listed it in `inputs/carried.json`. It claims no
-   * review this round, so the one-row-per-command and pace rules skip it.
-   */
-  carried?: { fromRound: string; evidenceRef?: string; rule?: string };
 }
 
 export interface WorkerSignalChecklistStepDuration {

@@ -20,6 +20,7 @@ import { EXIT } from '../shared.js';
 
 const require = createRequire(import.meta.url);
 const MARK_SCRIPT = require.resolve('@farmslot/agent-runtime/scripts/mark-checklist-step.cjs');
+// The engine tells one command's review rows apart by the process that ran `mark`.
 const { markCallerEnv } = require('@farmslot/agent-runtime/scripts/review-row-marks.cjs') as {
   markCallerEnv(): NodeJS.ProcessEnv;
 };
@@ -290,13 +291,26 @@ function stepGatesReady(
   return gates.every((gate) => !gate.label.test(row.rawLabel) || gate.ready(taskDir, String(step)));
 }
 
-// The engine tells one command's review rows apart by the process that ran `mark`: this one's
-// parent, which markCallerEnv passes on.
-function runMarkScript(taskDir: string, forwarded: readonly string[]): SpawnSyncReturns<Buffer> {
-  return spawnSync(process.execPath, [MARK_SCRIPT, taskDir, ...forwarded], {
-    stdio: 'inherit',
-    env: markCallerEnv(),
-  });
+// `sub <id> complete` ticks the unit's parent row, so that row's gates apply.
+function subtaskParentGates(
+  taskDir: string,
+  unitId: string | undefined,
+  gates: readonly ChecklistStepGate[],
+): number | null {
+  try {
+    const unit = readSubtaskIndex(taskDir)?.units.find((candidate) => candidate.id === unitId);
+    if (
+      unit &&
+      !stepGatesReady(taskDir, String(unit.parent.stepNumber), gates, unit.parent.checklist)
+    ) {
+      return EXIT.runtime;
+    }
+    return null;
+  } catch (error) {
+    if (!(error instanceof SubtaskRefusal)) throw error;
+    console.error(error.message);
+    return error.code;
+  }
 }
 
 export async function handleChecklist(
@@ -341,31 +355,16 @@ export async function handleChecklist(
   if (preserved !== null) return preserved;
   const gates = options.stepGates ?? [];
   if (step === 'sub' && forwarded[2] === 'complete') {
-    try {
-      const unit = readSubtaskIndex(resolvedTaskDir)?.units.find(
-        (candidate) => candidate.id === forwarded[1],
-      );
-      if (
-        unit &&
-        !stepGatesReady(
-          resolvedTaskDir,
-          String(unit.parent.stepNumber),
-          gates,
-          unit.parent.checklist,
-        )
-      ) {
-        return EXIT.runtime;
-      }
-    } catch (error) {
-      if (!(error instanceof SubtaskRefusal)) throw error;
-      console.error(error.message);
-      return error.code;
-    }
+    const refused = subtaskParentGates(resolvedTaskDir, forwarded[1], gates);
+    if (refused !== null) return refused;
   }
   if (!stepGatesReady(resolvedTaskDir, step, gates, targetOverrides.checklist)) return EXIT.runtime;
   if (step === 'complete') options.beforeComplete?.(resolvedTaskDir);
 
-  const result = runMarkScript(resolvedTaskDir, forwarded);
+  const result = spawnSync(process.execPath, [MARK_SCRIPT, resolvedTaskDir, ...forwarded], {
+    stdio: 'inherit',
+    env: markCallerEnv(),
+  });
   if (result.error) {
     console.error(`${host} checklist mark: ${result.error.message}`);
     return EXIT.runtime;
