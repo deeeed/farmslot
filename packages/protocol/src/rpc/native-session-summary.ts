@@ -8,6 +8,8 @@ import type { NativeSessionInfo } from './native-session.js';
 export type NativeSessionSummary = Omit<NativeSessionInfo, 'availableCommands' | 'instructions'>;
 
 export function nativeSessionSummary(session: NativeSessionInfo): NativeSessionSummary {
+  // A current host or node already sends summaries; pass them through without a copy.
+  if (!('availableCommands' in session) && !('instructions' in session)) return session;
   const {
     availableCommands: _availableCommands,
     instructions: _instructions,

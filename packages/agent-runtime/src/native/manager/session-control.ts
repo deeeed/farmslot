@@ -97,7 +97,8 @@ interface SettledRow {
 /**
  * A settled session's row changes only when its record is persisted again (rename, resume) or
  * hydrated, and each of those replaces its persisted snapshot. A dormant record has none until
- * hydration. Either way the row is computed once per change, not on every list.
+ * hydration. Either way the row is computed once per change, not on every list. An edit to a
+ * settled record's info that is never persisted would keep serving the stale row.
  */
 const settledRows = new WeakMap<SessionRecord, SettledRow>();
 

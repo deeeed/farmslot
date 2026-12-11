@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 
 import { Methods, type NativeSessionInfo } from '@farmslot/protocol';
 
@@ -21,6 +21,8 @@ const SESSIONS = 150;
  * controlled benchmark; a shared test run cannot tell a scheduler pause from a blocked loop.
  */
 const LIST_P95_BUDGET_MS = 2000;
+/** Keeps the default test under 5 s: the sampled lists share one budget, not one each. */
+const LIST_SAMPLES_BUDGET_MS = 2000;
 
 /** A real Claude session advertises ~170 skills; the catalog dominated each list row. */
 const catalog = Array.from({ length: 170 }, (_, i) => ({
@@ -108,11 +110,13 @@ test('native session list over 150 sessions returns summary rows within the late
     );
     const durations: number[] = [];
     let rows: NativeSessionInfo[] = [];
-    for (let i = 0; i < 20; i += 1) {
+    const sampling = performance.now();
+    while (durations.length < 20 && performance.now() - sampling < LIST_SAMPLES_BUDGET_MS) {
       const started = performance.now();
       rows = await requestHost<NativeSessionInfo[]>(host, { method: 'list', owner: 'owner' });
       durations.push(performance.now() - started);
     }
+    assert.equal(durations.length, 20, `only ${durations.length} lists within the budget`);
     assert.equal(rows.length, SESSIONS);
     assert.ok(rows.every((row) => !('availableCommands' in row) && !('instructions' in row)));
     assert.ok(percentile(durations, 95) < LIST_P95_BUDGET_MS, `p95 ${percentile(durations, 95)}`);
@@ -126,7 +130,7 @@ test('native session list over 150 sessions returns summary rows within the late
   }
 });
 
-test('host replies of several megabytes decode intact across split UTF-8 characters', async () => {
+test('host replies of several megabytes decode once and intact across split UTF-8 characters', async () => {
   const root = mkdtempSync(join(tmpdir(), 'native-reply-'));
   let server: Server | undefined;
   try {
@@ -134,7 +138,14 @@ test('host replies of several megabytes decode intact across split UTF-8 charact
     const host: HostIdentity = { pid: process.pid, token: 'fixture', socket: join(root, 's') };
     // An odd chunk size splits multi-byte characters across socket reads.
     server = await replyServer(host.socket, () => JSON.stringify({ value }), 1021);
+    // Re-measuring the accumulated reply on every chunk made decoding quadratic.
+    const byteLength = mock.method(Buffer, 'byteLength');
     const decoded = await requestHost<typeof value>(host, { method: 'list', owner: 'owner' });
+    const remeasured = byteLength.mock.calls.filter(
+      (call) => typeof call.arguments[0] === 'string' && call.arguments[0].length > 1024 * 1024,
+    ).length;
+    byteLength.mock.restore();
+    assert.equal(remeasured, 0, 'the reply is measured in bytes, not re-measured as a string');
     assert.deepEqual(decoded, value);
   } finally {
     server?.close();
@@ -155,39 +166,43 @@ test('the bounded reader keeps a message of exactly its limit and refuses one by
 
 test('the list route returns summaries when an older host still sends full rows', async () => {
   const full = fixtureInfo('/repo', true, false);
+  const { availableCommands: _commands, instructions: _instructions, ...summary } = full;
   const olderHost = new (class extends NativeSessionClient {
     override async list(): Promise<NativeSessionInfo[]> {
-      return [full];
+      return [full, summary];
     }
   })('/unused-native-host-fixture');
-  const { availableCommands: _commands, instructions: _instructions, ...summary } = full;
-  assert.deepEqual(
-    await routeNativeSession(olderHost, 'owner', Methods.NATIVE_SESSION_LIST, {
-      executionNodeId: 'local',
-    }),
-    { sessions: [summary] },
-  );
+  const result = await routeNativeSession(olderHost, 'owner', Methods.NATIVE_SESSION_LIST, {
+    executionNodeId: 'local',
+  });
+  assert.deepEqual(result, { sessions: [summary, summary] });
+  // A row that is already a summary passes through without a copy.
+  assert.equal(Reflect.get(result, 'sessions')[1], summary);
 });
 
-test('a session closed under the running host reuses its row until a rename changes it', async () => {
-  const fixture = setup();
-  const manager = new NativeSessionManager(fixture.root);
-  try {
-    const { id } = await manager.create('owner', { runner: 'codex', cwd: fixture.cwd });
-    const row = () => manager.list('owner').find((candidate) => candidate.id === id)!;
-    assert.notEqual(row(), row(), 'a live session is listed fresh each time');
-    await manager.close('owner', id);
-    await until(() => row().state === 'closed' && row().processStopped === true);
-    const settled = row();
-    assert.equal(row(), settled);
-    manager.rename('owner', id, 'renamed');
-    const renamed = row();
-    assert.notEqual(renamed, settled);
-    assert.equal(renamed.name, 'renamed');
-    assert.equal(row(), renamed);
-  } finally {
-    // Stops the runner even when an assertion failed first; close confirms the process exit.
-    for (const session of manager.list('owner')) await manager.close('owner', session.id);
-    fixture.restore();
-  }
-});
+test(
+  'a session closed under the running host reuses its row until a rename changes it',
+  { timeout: 5000 },
+  async () => {
+    const fixture = setup();
+    const manager = new NativeSessionManager(fixture.root);
+    try {
+      const { id } = await manager.create('owner', { runner: 'codex', cwd: fixture.cwd });
+      const row = () => manager.list('owner').find((candidate) => candidate.id === id)!;
+      assert.notEqual(row(), row(), 'a live session is listed fresh each time');
+      await manager.close('owner', id);
+      await until(() => row().state === 'closed' && row().processStopped === true);
+      const settled = row();
+      assert.equal(row(), settled);
+      manager.rename('owner', id, 'renamed');
+      const renamed = row();
+      assert.notEqual(renamed, settled);
+      assert.equal(renamed.name, 'renamed');
+      assert.equal(row(), renamed);
+    } finally {
+      // Stops the runner even when an assertion failed first; close confirms the process exit.
+      for (const session of manager.list('owner')) await manager.close('owner', session.id);
+      fixture.restore();
+    }
+  },
+);
