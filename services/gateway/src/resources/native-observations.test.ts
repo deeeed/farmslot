@@ -1162,6 +1162,43 @@ test('actual native account sampling publishes only profile keys without journal
   await f.publication([f.profiles.key]);
 });
 
+test('a held remote session list outlives a profiles-only sample; a held profile read does not', async (t) => {
+  const f = await actualProducerFixture(t);
+  let entered = 0;
+  let reached!: () => void;
+  const bothHeld = new Promise<void>((resolve) => (reached = resolve));
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  // The same path a node RPC takes: node read fence, envelope check, then the gateway bracket.
+  const read = (interest: NativeInterest) =>
+    f.source.read(
+      f.connection,
+      [interest],
+      async () => {
+        const envelope = await f.producer.read(async () => {
+          if (++entered === 2) reached();
+          await held;
+          return f.journal();
+        }, interest.key.family === 'native-session');
+        return f.source.unwrapRemote(f.socket, f.healthy, envelope, interest.method);
+      },
+      () => ({}),
+    );
+  const list = read(f.history[0]!);
+  const status = read(f.profiles);
+  await bothHeld;
+  const observedAt = '2026-12-12T00:02:00.000Z';
+  f.changeAccount(observedAt);
+  t.mock.timers.tick(60_000); // The periodic sample takes the first sample's profiles-only path.
+  for (let turn = 0; (await f.sampledAt()) !== observedAt; turn++) {
+    assert(turn < 100, 'Profiles-only sample did not land');
+    await Promise.resolve();
+  }
+  release();
+  assert.equal((await list).payload, f.journal());
+  await assert.rejects(status, { code: 'RESOURCE_OBSERVATION_CHANGED' });
+});
+
 test('actual native source stop invalidates both private families and refuses late reads without replay', async (t) => {
   const f = await actualProducerFixture(t);
   f.producer.stop();

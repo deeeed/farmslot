@@ -13,68 +13,24 @@ import {
 import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
 import { scanObservedHost, statIfPresent } from './observation-host.js';
 import { routeNativeProfile } from './profile-service.js';
+import {
+  assertNativeSessionsCurrent,
+  assertNativeSourceCurrent,
+  type NativeSourceReceipt,
+  NativeSourceUnavailable,
+} from './source-receipt.js';
 import { readJsonAsync } from './storage.js';
 
-/** Private node transport metadata. Never contains session IDs, paths or account data. */
-export interface NativeSourceReceipt {
-  version: 1;
-  nodeId: string;
-  ownerId: string;
-  incarnation: string;
-  revision: number;
-  ready: boolean;
-  error?: 'SOURCE_UNAVAILABLE';
-  changed?: ('native-session' | 'profiles')[];
-}
-
-export class NativeSourceUnavailable extends Error {
-  readonly code = 'NATIVE_SOURCE_UNAVAILABLE';
-  constructor(readonly reason = 'source-not-ready') {
-    super('Native observation source unavailable. Retry after source recovery.');
-  }
-}
-
-export class NativeSourceChanged extends Error {
-  readonly code = 'RESOURCE_OBSERVATION_CHANGED';
-  constructor() {
-    super('Native history changed during this read. Refreshing history.');
-  }
-}
-
-/** A healthy advancing source supersedes a page; lost admission remains an error. */
-export function assertNativeSourceCurrent(
-  before: NativeSourceReceipt,
-  after: NativeSourceReceipt,
-  reason: 'node-read' | 'gateway-read' | 'remote-envelope',
-): void {
-  if (sameNativeSource(before, after)) return;
-  if (
-    before.ready &&
-    after.ready &&
-    before.nodeId === after.nodeId &&
-    before.ownerId === after.ownerId &&
-    before.incarnation === after.incarnation &&
-    after.revision > before.revision
-  ) {
-    console.info(
-      '[native-observation]',
-      JSON.stringify({
-        code: 'RESOURCE_OBSERVATION_CHANGED',
-        reason,
-        nodeId: after.nodeId,
-        beforeRevision: before.revision,
-        afterRevision: after.revision,
-      }),
-    );
-    throw new NativeSourceChanged();
-  }
-  const unavailable = new NativeSourceUnavailable(`${reason}-source-replaced-or-unavailable`);
-  console.warn(
-    '[native-observation]',
-    JSON.stringify({ code: unavailable.code, reason: unavailable.reason, nodeId: after.nodeId }),
-  );
-  throw unavailable;
-}
+export {
+  assertNativeSessionsCurrent,
+  assertNativeSourceCurrent,
+  NativeSourceChanged,
+  type NativeSourceReceipt,
+  NativeSourceUnavailable,
+  nextSessionRevision,
+  readsNativeSessions,
+  sameNativeSource,
+} from './source-receipt.js';
 
 /** Recursive fs.watch is native on macOS and Windows; on Linux it is per-file and inode-bound. */
 const REARM_EVERY_EVENT = process.platform === 'linux';
@@ -109,6 +65,8 @@ export class NativeHostObservation {
   private watchers: FSWatcher[] = [];
   private armedIdentity = '';
   private receipt: NativeSourceReceipt;
+  /** The receipt revision of the last session change, so session reads outlive profile samples. */
+  private sessionRevision = 0;
   private snapshot?: NativeSourceSnapshot;
   private accountDigest = '';
   /** Digest of the desired trusted executable configuration. */
@@ -231,6 +189,7 @@ export class NativeHostObservation {
         error: undefined,
         changed: ['native-session'],
       };
+      this.sessionRevision = 0;
       this.publish(this.current());
       // Sessions never wait for accounts (ADR-057 Amendment 11): the first sample runs now,
       // fenced on its own; profile reads answer unavailable until its `profiles` publication.
@@ -307,7 +266,10 @@ export class NativeHostObservation {
     }
   }
 
-  async read<T>(read: () => Promise<T>): Promise<{ value: T; nativeSource: NativeSourceReceipt }> {
+  async read<T>(
+    read: () => Promise<T>,
+    sessions = false,
+  ): Promise<{ value: T; nativeSource: NativeSourceReceipt }> {
     const before = await this.fence();
     let value!: T;
     let failure: unknown;
@@ -319,7 +281,8 @@ export class NativeHostObservation {
       failure = error;
     }
     const after = await this.fence();
-    assertNativeSourceCurrent(before, after, 'node-read');
+    if (sessions) assertNativeSessionsCurrent(before, after, this.sessionRevision, 'node-read');
+    else assertNativeSourceCurrent(before, after, 'node-read');
     if (rejected) throw failure;
     return { value, nativeSource: before };
   }
@@ -362,7 +325,8 @@ export class NativeHostObservation {
   }
 
   /** Logs a failed profile sample once per outage; sessions stay observable. */
-  private sampleFailed(error: unknown): undefined {
+  private sampleFailed(error: unknown, generation: number): undefined {
+    if (generation !== this.generation) return undefined; // A retired arming's probe.
     if (this.accountsAvailable || !this.receipt.ready || this.firstSamplePending)
       console.warn(
         '[native-observation]',
@@ -399,6 +363,7 @@ export class NativeHostObservation {
     changed: ('native-session' | 'profiles')[] = ['native-session', 'profiles'],
   ): void {
     this.receipt = { ...this.receipt, revision: this.receipt.revision + 1, changed };
+    if (changed.includes('native-session')) this.sessionRevision = this.receipt.revision;
     this.publish(this.current());
   }
   /** Re-arms only when a watched directory moved, appeared or was replaced. Closing a
@@ -557,7 +522,6 @@ export class NativeHostObservation {
     this.refreshing = true;
     const generation = this.generation;
     const wasReady = !this.failed && Boolean(this.snapshot);
-    let change: number;
     let configDigest: string;
     let configEpoch: number;
     let configInvalid: boolean;
@@ -566,12 +530,13 @@ export class NativeHostObservation {
     const current = Promise.resolve()
       .then(async () => {
         before = await this.scan();
-        change = this.changes;
         configDigest = this.executableConfigDigest;
         configEpoch = this.executableConfigEpoch;
         configInvalid = this.executableConfigInvalid;
         if (configInvalid) return undefined;
-        return this.observeAccounts().catch((error: unknown) => this.sampleFailed(error));
+        return this.observeAccounts().catch((error: unknown) =>
+          this.sampleFailed(error, generation),
+        );
       })
       .then(async (accounts) => {
         if (generation !== this.generation || this.stopped) return;
@@ -587,10 +552,8 @@ export class NativeHostObservation {
           return;
         }
         if (this.executableConfigInvalid) return;
-        if (
-          after.accounts !== before.accounts ||
-          (change !== this.changes && after.digest !== before.digest)
-        ) {
+        // Accounts depend on host, registrations and executables, not on session metadata.
+        if (after.accounts !== before.accounts) {
           this.queued = true;
           return;
         }
@@ -735,14 +698,4 @@ function accountsDigest(accounts: NativeProfileStatusResult[] | undefined): stri
 }
 function hash(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex');
-}
-export function sameNativeSource(a: NativeSourceReceipt, b: NativeSourceReceipt): boolean {
-  return (
-    a.ready &&
-    b.ready &&
-    a.nodeId === b.nodeId &&
-    a.ownerId === b.ownerId &&
-    a.incarnation === b.incarnation &&
-    a.revision === b.revision
-  );
 }

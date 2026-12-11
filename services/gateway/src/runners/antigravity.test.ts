@@ -3660,6 +3660,51 @@ async function setupRemoteEpochHarness(prefix: string): Promise<RemoteEpochHarne
   }
 }
 
+test('a stale configure reply that carries a session change still rejects older session envelopes', async () => {
+  const h = await setupRemoteEpochHarness('agy-epoch-sessrev-');
+  try {
+    let resolveStale!: (receipt: NativeSourceReceipt) => void;
+    let started!: () => void;
+    const configuring = new Promise<void>((resolve) => (started = resolve));
+    h.setConfigureHandlerA(
+      () =>
+        new Promise<NativeSourceReceipt>((resolve) => {
+          resolveStale = resolve;
+          started();
+        }),
+    );
+    h.writePool(`${h.machineA}.json`, h.machineA, '/opt/agy-v2');
+    h.gatewayObs.catalogChanged({ scope: 'all', reason: 'pool' });
+    await configuring;
+    unlinkSync(join(h.tempPoolRoot, `${h.machineA}.json`)); // A newer epoch makes the reply stale.
+    h.gatewayObs.catalogChanged({ scope: 'all', reason: 'pool' });
+    const receipt = (revision: number, changed?: NativeSourceReceipt['changed']) => ({
+      version: 1 as const,
+      nodeId: h.machineA,
+      ownerId: h.ownerId,
+      incarnation: h.incA,
+      revision,
+      ready: true,
+      ...(changed ? { changed } : {}),
+    });
+    const before = receipt(h.currentRevA());
+    resolveStale(receipt(h.nextRevA(), ['native-session']));
+    await h.waitMicrotasks();
+    assert.throws(
+      () =>
+        h.gatewayObs.unwrapRemote(
+          h.transportA.ws,
+          h.machineA,
+          { nativeSource: before, value: [] },
+          'native.session.list',
+        ),
+      { code: 'RESOURCE_OBSERVATION_CHANGED' },
+    );
+  } finally {
+    await h.dispose();
+  }
+});
+
 test('remote observation configuration epoch fences stale resolved and rejected configure replies while preserving unaffected nodes', async () => {
   const h = await setupRemoteEpochHarness('agy-epoch-stale-');
   try {

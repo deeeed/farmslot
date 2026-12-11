@@ -2,12 +2,15 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 import type { NativeSessionClient } from '@farmslot/agent-runtime/native';
 import {
+  assertNativeSessionsCurrent,
   assertNativeSourceCurrent,
   canonicalTrustedExecutablesDigest,
   EMPTY_TRUSTED_EXECUTABLES_DIGEST,
   NativeHostObservation,
   type NativeSourceReceipt,
   NativeSourceUnavailable,
+  nextSessionRevision,
+  readsNativeSessions,
 } from '@farmslot/agent-runtime/native/observation';
 import type {
   NativeExecutionNodeDeclaration,
@@ -339,6 +342,8 @@ interface RemoteSource {
   connection: object;
   current: () => boolean;
   receipt: NativeSourceReceipt;
+  /** Revision of the receipt's last session change; session reads outlive profile samples. */
+  sessionRevision: number;
   readonly supportsObservationConfiguration: boolean;
   readonly config: SourceConfigState;
 }
@@ -505,7 +510,7 @@ export class GatewayNativeObservations {
           ? { receipt: this.localReceipt, sessionRevision: this.localSessionRevision }
           : undefined;
         this.localReceipt = receipt;
-        this.localSessionRevision = this.nextSessionRevision(prev, receipt);
+        this.localSessionRevision = nextSessionRevision(prev, receipt);
         if (
           receipt.ready &&
           this.localConfig.desired?.kind === 'valid' &&
@@ -549,7 +554,9 @@ export class GatewayNativeObservations {
     );
     this.local = local;
     await local.start();
-    if (desired.kind === 'valid') await local.setExecutableConfig(desired.digest);
+    // A pool edit during arming owns the configuration now; never apply this older digest over it.
+    if (desired.kind === 'valid' && this.local === local && this.localConfig.epoch === epoch)
+      await local.setExecutableConfig(desired.digest);
     if (
       this.local === local &&
       this.localConfig.epoch === epoch &&
@@ -598,6 +605,7 @@ export class GatewayNativeObservations {
       connection,
       current,
       receipt: { ...receipt },
+      sessionRevision: nextSessionRevision(isNewConnection ? undefined : previous, receipt),
       supportsObservationConfiguration: supportsConfig,
       config,
     };
@@ -729,7 +737,6 @@ export class GatewayNativeObservations {
     client.standaloneAdmin = isStandaloneAdmin(reader);
     let collectionOwners: Readonly<Record<string, string>> | undefined;
     const sources = new Map<string, NativeSourceReceipt>();
-    let localSessionRevisionBefore: number | undefined;
     const admittedProfileEpochs = new Map<string, AdmittedProfileEpoch>();
     let catalogBefore: NativeCatalogSourceReceipt | undefined;
     const poolCatalogBefore = this.poolCatalogRevision;
@@ -805,7 +812,6 @@ export class GatewayNativeObservations {
           if (node === 'local' && this.local && !this.local.current().ready)
             await this.local.retry();
           sources.set(node, await this.fence(node, sourceOwner(authority, node)));
-          if (node === 'local') localSessionRevisionBefore = this.localSessionRevision;
           if (partialList) admitted!.add(node);
         } catch (error) {
           // Only source/transport unavailability is a partial-inventory outcome.
@@ -876,13 +882,8 @@ export class GatewayNativeObservations {
             }
             const before = sources.get(node);
             if (!before) throw new NativeSourceUnavailable('gateway-read-receipt-missing');
-            this.assertReceiptFacetCurrent(
-              interest,
-              node,
-              before,
-              node === 'local' ? (localSessionRevisionBefore ?? before.revision) : before.revision,
-              this.cachedFence(node, sourceOwner(authority, node)),
-            );
+            const after = this.cachedFence(node, sourceOwner(authority, node));
+            this.assertReceiptFacetCurrent(interest, node, before, after);
           }
         }
       }
@@ -960,13 +961,8 @@ export class GatewayNativeObservations {
         }
         const before = sources.get(node);
         if (!before) throw new NativeSourceUnavailable('gateway-read-receipt-missing');
-        this.assertReceiptFacetCurrent(
-          interest,
-          node,
-          before,
-          node === 'local' ? (localSessionRevisionBefore ?? before.revision) : before.revision,
-          await this.fence(node, sourceOwner(authority, node)),
-        );
+        const after = await this.fence(node, sourceOwner(authority, node));
+        this.assertReceiptFacetCurrent(interest, node, before, after);
       }
     }
     // No await follows this aggregate check: an earlier source cannot go stale behind a later scan.
@@ -997,7 +993,7 @@ export class GatewayNativeObservations {
   }
 
   /** Validates the node's internal envelope while routing through the existing native.session RPC. */
-  unwrapRemote<T>(connection: object, nodeId: string, envelope: unknown): T {
+  unwrapRemote<T>(connection: object, nodeId: string, envelope: unknown, method?: string): T {
     const source = this.remote.get(nodeId);
     if (!source || source.connection !== connection || !source.current())
       throw new NativeSourceUnavailable();
@@ -1012,7 +1008,14 @@ export class GatewayNativeObservations {
       throw new NativeSourceUnavailable();
     const receipt = envelope.nativeSource as NativeSourceReceipt;
     validateReceipt(receipt);
-    assertNativeSourceCurrent(receipt, source.receipt, 'remote-envelope');
+    if (method && readsNativeSessions(method))
+      assertNativeSessionsCurrent(
+        receipt,
+        source.receipt,
+        source.sessionRevision,
+        'remote-envelope',
+      );
+    else assertNativeSourceCurrent(receipt, source.receipt, 'remote-envelope');
     return envelope.value as T;
   }
   dispose(): void {
@@ -1139,52 +1142,21 @@ export class GatewayNativeObservations {
     }
   }
 
-  private nextSessionRevision(
-    previous: { receipt: NativeSourceReceipt; sessionRevision: number } | undefined,
-    next: NativeSourceReceipt,
-  ): number {
-    if (
-      !previous ||
-      previous.receipt.incarnation !== next.incarnation ||
-      !next.ready ||
-      !next.changed ||
-      next.changed.includes('native-session')
-    ) {
-      return next.revision;
-    }
-    return previous.sessionRevision;
-  }
-
-  /**
-   * Fence a marked read against receipt changes for its own facet:
-   * - Local `native-session` reads survive profile-only advances (`changed: ['profiles']`) on the
-   *   same ready incarnation while still rejecting on any real session change, unavailability, or
-   *   incarnation replacement. Remote reads retain the existing full-receipt envelope check
-   *   without widening the remote wire contract.
-   * - `profiles` reads check the full source receipt.
-   */
+  /** Marked `native-session` reads outlive profiles-only advances, local or remote; any session
+   * change, unavailability or new incarnation still rejects. `profiles` reads check the receipt. */
   private assertReceiptFacetCurrent(
     interest: NativeInterest,
     nodeId: string,
     before: NativeSourceReceipt,
-    beforeSessionRevision: number,
     after: NativeSourceReceipt,
   ): void {
-    if (nodeId === 'local' && interest.key.family === 'native-session') {
-      if (!before.ready || !after.ready || before.incarnation !== after.incarnation) {
-        assertNativeSourceCurrent(before, after, 'gateway-read');
-        return;
-      }
-      if (this.localSessionRevision !== beforeSessionRevision) {
-        assertNativeSourceCurrent(
-          before,
-          { ...after, revision: Math.max(after.revision, before.revision + 1) },
-          'gateway-read',
-        );
-      }
-      return;
-    }
-    assertNativeSourceCurrent(before, after, 'gateway-read');
+    if (interest.key.family !== 'native-session')
+      return assertNativeSourceCurrent(before, after, 'gateway-read');
+    assertNativeSessionsCurrent(before, after, this.sessionRevisionOf(nodeId), 'gateway-read');
+  }
+  private sessionRevisionOf(nodeId: string): number {
+    if (nodeId === 'local') return this.localSessionRevision;
+    return this.remote.get(nodeId)?.sessionRevision ?? Number.POSITIVE_INFINITY;
   }
 
   /**
@@ -1417,6 +1389,7 @@ export class GatewayNativeObservations {
         await local.setExecutableConfig(digest);
         if (this.local !== local || this.localConfig.epoch !== epoch) return;
         await local.retry();
+        if (this.local !== local || this.localConfig.epoch !== epoch) return;
       }
       // Arming samples no accounts (here and in startLocal): commit after a sample of `digest`.
       await local.setExecutableConfig(digest);
@@ -1639,6 +1612,7 @@ export class GatewayNativeObservations {
           parsed.incarnation !== currentSource.receipt.incarnation ||
           parsed.revision >= currentSource.receipt.revision
         ) {
+          currentSource.sessionRevision = nextSessionRevision(currentSource, parsed);
           currentSource.receipt = { ...parsed };
           if (!parsed.changed || parsed.changed.includes('native-session')) {
             this.invalidateSource(nodeId, ownerId, ['native-session']);
@@ -1796,7 +1770,7 @@ export function nativeReadInterests(
   const params = value as Record<string, unknown>;
   if ('ownerId' in params || 'ownerGeneration' in params)
     throw new GatewayMethodError('INVALID_PARAMS', 'Native reader comes from authentication');
-  const family = method.startsWith('native.profile.') ? 'profiles' : 'native-session';
+  const family = readsNativeSessions(method) ? 'native-session' : 'profiles';
   let key: NativeObservationKey;
   if (params.executionNodeId === undefined && method !== 'native.session.read') {
     key = { family, scope: 'owner', ownerId: readerId };
