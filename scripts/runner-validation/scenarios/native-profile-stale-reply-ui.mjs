@@ -54,6 +54,13 @@ export async function runScenario({
       listGuard:!!p?.refresh?.toString().match(/revision\\s*!==\\s*this\\.revision/),
       statusGuard:!!p?.choose?.toString().match(/revision\\s*!==\\s*this\\.revision/)};`,
     );
+  // The chat header has no New session button; start one through the view's own action.
+  const startNewSession = () =>
+    cdp(
+      'eval',
+      'native',
+      "document.querySelector('native-session-view').selectRouted('');return true;",
+    );
   const click = (selector) =>
     cdp(
       'eval',
@@ -154,12 +161,8 @@ export async function runScenario({
       'native',
       "document.querySelector('whats-new-modal')?.shadowRoot.querySelector('button.primary')?.click();return true;",
     );
-    await wait(
-      () => cdp('eval', 'native', roots + "return !!r?.querySelector('[data-testid=native-new]');"),
-      Boolean,
-      timeoutMs,
-    );
-    click('[data-testid=native-new]');
+    await wait(() => cdp('eval', 'native', roots + 'return !!v?.session;'), Boolean, timeoutMs);
+    startNewSession();
     await wait(inspect, (state) => !!state.contexts.length, timeoutMs);
     if (inspect().node !== 'local') {
       const local = inspect().contexts.find((value) => value.startsWith('/'));

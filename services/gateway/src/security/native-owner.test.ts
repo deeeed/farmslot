@@ -112,6 +112,7 @@ test('role-free enrollment grants only native ingress, never farm HTTP or broadc
       Methods.NATIVE_SESSION_WORKSPACE_READ,
       Methods.NATIVE_SESSION_WORKSPACE_CHANGES,
       Methods.NATIVE_SESSION_WORKSPACE_DIFF,
+      Methods.NATIVE_SESSION_WORKSPACE_RESOLVE,
     ])
       assert.equal(authorizeGatewayMethod(runtime, state, method).id, owner.id);
     for (const method of [

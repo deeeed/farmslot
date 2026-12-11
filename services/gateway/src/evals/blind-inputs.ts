@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 import {
+  EVAL_EXPOSED_TRIAL_REASON,
   type EvalBlindTrial,
   type EvalComparisonEligibility,
   type ResultPackageManifest,
@@ -138,6 +139,7 @@ export function blindTrialEligibility(
     candidatePatchId: blind.firstOutput.patchId,
     referencePatchId: blind.referencePatchId,
   };
+  if (blind.exposed) return { ...identity, status: 'invalid', reason: EVAL_EXPOSED_TRIAL_REASON };
   if (blind.proof)
     return blind.firstOutput.proofPackage
       ? { ...identity, status: 'eligible' }

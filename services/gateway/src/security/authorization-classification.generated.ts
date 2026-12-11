@@ -211,6 +211,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'native.session.workspace.diff': { classification: 'native-owner' },
   'native.session.workspace.list': { classification: 'native-owner' },
   'native.session.workspace.read': { classification: 'native-owner' },
+  'native.session.workspace.resolve': { classification: 'native-owner' },
   'node.connect': { classification: 'node-subject' },
   'node.health': { classification: 'operator' },
   'node.health.all': { classification: 'operator' },

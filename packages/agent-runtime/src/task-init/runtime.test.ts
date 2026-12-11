@@ -284,7 +284,9 @@ test('all worker review paths receive the shared scope rule exactly once', () =>
       hasTicketData: true,
     });
     assert.equal(document.split('\n## Diff scope\n').length - 1, 1);
-    assert.ok(document.includes('Each file must serve an AC or a required test'));
+    assert.ok(
+      document.includes('Each file must serve an acceptance criterion or a test it requires'),
+    );
     assert.ok(document.includes('Any scope BLOCKER requires REQUEST_CHANGES, never APPROVE'));
   }
 });

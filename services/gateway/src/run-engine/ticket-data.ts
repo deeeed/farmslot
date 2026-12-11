@@ -10,6 +10,13 @@ import {
 } from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/config.js';
+import {
+  describeScopeTicketSelection,
+  linkedJiraKeyPattern,
+  PR_TICKET_SEPARATOR,
+  selectScopeTickets,
+  withoutPrBodyTickets,
+} from '../dispatch/scope-ticket.js';
 import { JIRA_KEY_RE } from '../dispatch/ticket-ref.js';
 import { fetchGitHubIssue, fetchGitHubPR } from '../external/github.js';
 import { fetchJiraIssue, type JiraConfig, resolveJiraAuth } from '../external/jira.js';
@@ -57,28 +64,25 @@ function buildPrIntegrationNote(
 const BROWSE_LINK = /\/browse\/[A-Z][A-Z0-9]*-\d+/i;
 
 /**
- * Keys the PR body links as browse URLs on the project's own Jira. A link is an
- * explicit reference; a bare key in prose is not (HIP-3, AC-1 and EIP-1193 look like keys).
+ * Scope ticket keys from dispatch refs and browse URLs the PR body links on the project's own
+ * Jira. A link is an explicit reference; a bare key in prose is not (HIP-3, AC-1 and
+ * EIP-1193 look like keys). Links the body marks as follow-up or related work are skipped,
+ * and the chosen source is logged.
  */
-function jiraBrowseKeys(body: string | undefined, baseUrl: string): string[] {
-  const base = baseUrl.replace(/\/+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const link = new RegExp(`${base}/browse/([A-Z][A-Z0-9]*-\\d+)(?![\\w-])`, 'gi');
-  return [...(body ?? '').matchAll(link)].map((match) => match[1]!.toUpperCase());
-}
-
-/** Dispatch ticket data without the tickets a previous fetch derived from the PR body. */
-function withoutPrBodyTickets(ticketData: RunTicketData | undefined): RunTicketData | undefined {
-  const derived = new Set(
-    ticketData?.linkedTickets?.filter((ticket) => ticket.fromPrBody).map((ticket) => ticket.ref),
-  );
-  if (!ticketData || derived.size === 0) return ticketData;
-  const { jiraKey, linkedTickets, ...rest } = ticketData;
-  const kept = linkedTickets?.filter((ticket) => !ticket.fromPrBody) ?? [];
-  return {
-    ...rest,
-    ...(jiraKey && !derived.has(jiraKey) ? { jiraKey } : {}),
-    ...(kept.length > 0 ? { linkedTickets: kept } : {}),
-  };
+function prScopeTicketKeys(
+  body: string | undefined,
+  baseUrl: string | undefined,
+  explicitKeys: readonly string[],
+): string[] {
+  if (!baseUrl) return [];
+  const selection = selectScopeTickets({
+    explicitKeys,
+    fields: [{ name: 'PR body', text: body }],
+    pattern: linkedJiraKeyPattern(baseUrl, [body]),
+    normalize: (raw) => raw.toUpperCase(),
+  });
+  console.log(`[run-engine] ${describeScopeTicketSelection(selection)}`);
+  return selection.keys;
 }
 
 export async function fetchPRData(
@@ -145,9 +149,7 @@ export async function fetchPRData(
       const pv = await loadProjectVarsOrNull(run.project, 'run recovery', run.id);
       const pj: RawProjectJson | undefined = pv?.projectJson;
       const baseUrl: string | undefined = pj?.jira?.base_url;
-      const jiraKeys = baseUrl
-        ? [...new Set([...explicitKeys, ...jiraBrowseKeys(prData.body, baseUrl)])]
-        : [];
+      const jiraKeys = prScopeTicketKeys(prData.body, baseUrl, explicitKeys);
       if (baseUrl && jiraKeys.length > 0) {
         const jiraConfig = {
           baseUrl,
@@ -189,7 +191,7 @@ export async function fetchPRData(
           ticketData.source = 'both';
           ticketData.description = [prData.body, primary.data.description]
             .filter(Boolean)
-            .join('\n\n---\n\n');
+            .join(PR_TICKET_SEPARATOR);
           ticketData.acceptanceCriteria = primary.data.acceptanceCriteria ?? [];
           ticketData.affectedArea = primary.data.affectedArea ?? '';
           ticketData.screenshots = primary.data.screenshots ?? [];

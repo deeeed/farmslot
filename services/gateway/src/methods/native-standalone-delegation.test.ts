@@ -210,8 +210,18 @@ for (const machine of machines) {
       } else if (frame.params.method === Methods.NATIVE_SESSION_READ) {
         result = {
           session: { ...sessions.get(machine), workerManaged: worker },
-          events: [],
-          cursor: 0,
+          // Runner-reported context occupancy, so the session inspector renders its toggle.
+          events: [
+            {
+              sessionId: `${machine}-session`,
+              sequence: 1,
+              generation: 'generation',
+              at: '2026-01-01T00:00:00.000Z',
+              type: 'turn.usage',
+              usage: { context: { used: 20_000, size: 200_000 } },
+            },
+          ],
+          cursor: 1,
           hasMore: false,
           commands: [],
           pendingRequests: [],
@@ -1120,7 +1130,9 @@ test(
               Buffer.from(screenshot.data, 'base64'),
             );
           }
-          await page.click('[data-testid="native-new"]');
+          // The farm shell starts a new session on the same target from the session inspector.
+          await page.click('[data-testid="native-context-meter-toggle"]');
+          await page.click('[data-testid="native-context-new-session"]');
           const newUrl = await page.evaluate<string>('location.hash');
           assert.equal(new URLSearchParams(newUrl.split('?')[1]).get('executionNodeId'), 'macwork');
           await page.navigate(`${url.split('#')[0]}?proofRestore=new${newUrl}`, 30_000);

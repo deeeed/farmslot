@@ -91,7 +91,7 @@ export function createExternalRemoteRequester(
       : sendNodeRequest(node!, method, params, { timeout: FILE_TRANSFER_CHUNK_RPC_TIMEOUT_MS });
 }
 
-async function defaultResolveHomeDir(
+export async function defaultResolveHomeDir(
   executionNodeId: string,
   owner?: string,
 ): Promise<string | undefined> {

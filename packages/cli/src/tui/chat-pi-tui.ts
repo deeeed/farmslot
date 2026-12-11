@@ -72,9 +72,11 @@ import type { GatewayConnection } from '../gateway-client.js';
 import {
   composeTuiComposerPromptWithSubagents,
   formatTuiAnalyticsHeaderSegments,
+  formatTuiModelNotice,
   formatTuiRunningLoaderText,
   resolveLocalNoticeAction,
   resolveTuiComposerPrompt,
+  TuiComposerPromptText,
 } from './chat-analytics-view.js';
 import {
   canSubmitChoiceCard,
@@ -104,6 +106,7 @@ import {
   ChatPickerListComponent,
   createChatSlashAutocompleteProvider,
 } from './chat-pi-tui-components.js';
+import { steerAllTuiQueuedFollowUps } from './chat-queued-followups.js';
 import {
   ChatTelemetryTracker,
   formatElapsedDuration,
@@ -161,7 +164,7 @@ export interface ChatPiTuiHandle {
 }
 
 const HELP_LINE =
-  'Commands: /quiet /standard /verbose · /stats (/cost) · /card [arg] · /open [n] · /diff · /model · /steer <msg> · /interrupt · /start · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /quit';
+  'Commands: /quiet /standard /verbose · /stats (/cost) · /card [arg] · /open [n] · /diff · /model · /steer <msg> · /steer-queued · /interrupt · /start · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /quit';
 
 interface TrackedCardRef {
   cardKey: string;
@@ -608,9 +611,25 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   loader.stop();
   let loaderRunning = false;
   const loaderContainer = new Container();
-  const composerPromptText = new Text('', 1, 0);
-  const slashAutocompleteProvider = createChatSlashAutocompleteProvider();
   const editorSlot = new Container();
+  const composerPromptText = new TuiComposerPromptText(
+    terminal,
+    () =>
+      lastComposerPromptLabel
+        ? composeTuiComposerPromptWithSubagents(
+            lastComposerPromptLabel,
+            lastAnalytics,
+            getLiveSession()?.state,
+            now(),
+            ansi,
+            terminal,
+            getMatchingSnapshot(),
+          )
+        : undefined,
+    () => [headerText, editorSlot],
+    () => (editor.capturesViewportInput ? 0 : 1),
+  );
+  const slashAutocompleteProvider = createChatSlashAutocompleteProvider();
 
   function createSessionEditor(): Editor {
     const instance = new Editor(tui, CHAT_EDITOR_THEME, { paddingX: 1, autocompleteMaxVisible: 6 });
@@ -670,7 +689,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     { component: transcriptScrollView, grow: 1, shrink: 1, minSize: 1 },
     { component: bannersScrollView, shrink: 1, minSize: 0 },
     { component: loaderContainer, shrink: 0, visible: (vp) => vp.height >= 14 },
-    { component: composerPromptText, shrink: 0, visible: (vp) => vp.height >= 14 },
+    { component: composerPromptText, shrink: 0 },
     { component: editorSlot, shrink: 0, minSize: 3 },
     { component: footerText, shrink: 1, minSize: 1, visible: (vp) => vp.height >= 13 },
   ]);
@@ -961,17 +980,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     }
 
     lastAnalytics = headerVm?.analytics;
-    if (lastComposerPromptLabel)
-      composerPromptText.setText(
-        composeTuiComposerPromptWithSubagents(
-          lastComposerPromptLabel,
-          lastAnalytics,
-          live?.state,
-          now(),
-          ansi,
-          terminal,
-        ),
-      );
+    composerPromptText.refresh();
     return telemetry;
   }
 
@@ -1400,7 +1409,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       Boolean((isRunning || (lastAnalytics?.activeSubagentCount ?? 0) > 0) && !stoppedCopilot),
     );
     const {
-      basePrompt,
+      promptLabel,
       text: promptText,
       footer,
     } = resolveTuiComposerPrompt({
@@ -1412,6 +1421,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       hasInteractiveCard: Boolean(activeInteractiveCard),
       hasActiveRequest: Boolean(activeRequest),
       notice,
+      queued: matching,
       isRunningOrWaiting: isRunning || isWaiting,
       stoppedCopilot,
       analytics: lastAnalytics,
@@ -1420,7 +1430,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       viewport: terminal,
       style: ansi,
     });
-    lastComposerPromptLabel = basePrompt;
+    lastComposerPromptLabel = promptLabel;
     composerPromptText.setText(promptText);
     footerText.setText(footer);
 
@@ -2281,18 +2291,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           syncUi();
           return;
         }
-        const effectiveModel = live.observedModel ?? live.model ?? 'default';
-        const requestedNote =
-          live.observedModel && live.model && live.observedModel !== live.model
-            ? ` (requested: ${live.model})`
-            : '';
-        const meta = [
-          `${live.runner}/${effectiveModel}${requestedNote}`,
-          ...(live.effort ? [`effort:${live.effort}`] : []),
-          `mode:${live.mode}`,
-          ...(live.approvalMode ? [`approval:${live.approvalMode}`] : []),
-        ];
-        let availableNote = '';
+        let models: string[] = [];
         try {
           const catalog = await connection.call<NativeSessionCatalogResult>(
             Methods.NATIVE_SESSION_CATALOG,
@@ -2300,17 +2299,19 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           );
           if (stopped) return;
           const runnerOpt = catalog.runners.find((r) => r.runner === live.runner);
-          if (runnerOpt) {
-            const models = nativeRunnerModels(runnerOpt, live.executionNodeId);
-            if (models.length > 0) {
-              const preview = models.slice(0, 6).join(', ');
-              availableNote = ` · available: ${preview}${models.length > 6 ? `, +${models.length - 6} more` : ''}`;
-            }
-          }
+          if (runnerOpt) models = nativeRunnerModels(runnerOpt, live.executionNodeId);
         } catch {
           // Best-effort catalog lookup; current session model info still displays cleanly.
         }
-        notice = `Model: ${meta.join(' · ')}${availableNote} · switch via \`farmslot chat new --runner ${live.runner} --model <id>\``;
+        notice = formatTuiModelNotice(live, models);
+        syncUi();
+        return;
+      }
+      case 'steer-queued': {
+        const reqEpoch = navEpoch;
+        const steerNotice = await steerAllTuiQueuedFollowUps(connection, getMatchingSnapshot());
+        if (live && !isSameSessionTarget(reqEpoch, live.id, live.executionNodeId)) return;
+        notice = steerNotice;
         syncUi();
         return;
       }

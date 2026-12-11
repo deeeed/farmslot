@@ -23,9 +23,11 @@ import {
   type InteractiveReviewGateCard,
   type InteractiveVisualCard,
   Methods,
+  type NativeCommandReceipt,
   type NativeSessionDeltaPayload,
   type NativeSessionEvent,
   type NativeSessionInfo,
+  type NativeSessionSteerAllQueuedResult,
   type NativeSessionSubscribeResult,
 } from '@farmslot/protocol';
 
@@ -2603,4 +2605,216 @@ test('ChatTelemetryTracker tracks first turn live after seeding on an empty init
   assert.equal(live.isStreaming, true);
   assert.equal(live.ttftMs, 350);
   assert.ok((live.tokensPerSecond ?? 0) > 10, `expected live tok/s, got ${live.tokensPerSecond}`);
+});
+
+test('pi-tui /steer-queued reports the confirmed outcome, surfaces failures with the tray unchanged, and the tray follows deltas', async (t) => {
+  const session = makeSession({
+    state: 'running',
+    capabilities: { ...makeSession().capabilities, steerAllQueued: true },
+  });
+  const queued = (commandId: string, text: string): NativeCommandReceipt => ({
+    generation: session.generation,
+    commandId,
+    state: 'pending',
+    submitted: false,
+    accepted: false,
+    queued: true,
+    text,
+  });
+  const initial = makeSubscribeResult(session);
+  if (initial.kind === 'reset') initial.snapshot.commands = [queued('q-1', 'Alpha follow-up')];
+  const calls: { method: string; params: unknown }[] = [];
+  let failSteer = true;
+  // Host outcomes in order: interrupt-only runner, lost adapter reply, acknowledged mid-turn steer.
+  const steerOutcomes: Partial<NativeSessionSteerAllQueuedResult>[] = [
+    { queued: true, submitted: false, state: 'pending', accepted: false },
+    { submitted: true, state: 'unknown', accepted: false },
+    { submitted: true, state: 'accepted', accepted: true },
+  ];
+  let emitEvent: ((frame: EventFrame) => void) | undefined;
+  const connection: GatewayConnection = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      calls.push({ method, params });
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) return initial as T;
+      if (method === Methods.NATIVE_SESSION_STEER_ALL_QUEUED) {
+        if (failSteer)
+          throw new Error('A steered message is already interrupting the current turn');
+        return {
+          steered: true,
+          count: 2,
+          mergedCommandIds: ['q-1', 'q-2'],
+          commandId: 'c-1',
+          ...steerOutcomes.shift(),
+        } satisfies NativeSessionSteerAllQueuedResult as T;
+      }
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+    onEvent(handler) {
+      emitEvent = handler;
+      return () => {
+        emitEvent = undefined;
+      };
+    },
+    onClose() {
+      return () => {};
+    },
+    close() {},
+  };
+  // Metadata-only deltas carry receipts without advancing the event cursor.
+  const delta = (commands: NativeCommandReceipt[]) =>
+    emitEvent?.({
+      type: 'event',
+      event: Events.NATIVE_SESSION_DELTA,
+      payload: {
+        subscriptionId: `sub-${session.id}`,
+        kind: 'delta',
+        cursor: {
+          executionNodeId: 'local',
+          hostGeneration: 'h1',
+          sessionId: session.id,
+          generation: session.generation,
+          sequence: 0,
+        },
+        page: { cursor: 0, events: [], commands },
+      } satisfies NativeSessionDeltaPayload,
+    });
+
+  const terminal = new VirtualTerminal(100, 32);
+  const handle = startTrackedChatPiTui(t, {
+    connection,
+    gatewayUrl: 'ws://test:1',
+    initialSession: session,
+    terminal,
+  });
+  await waitForScreen(handle, /1 queued follow-up · \/steer-queued to steer all/u);
+  assert.match(screenText(handle), /↳ Alpha follow-up/u);
+
+  // Live: a second message queued by another client grows the tray.
+  delta([queued('q-1', 'Alpha follow-up'), queued('q-2', 'Bravo follow-up')]);
+  await waitForScreen(handle, /2 queued follow-ups[\s\S]*↳ Bravo follow-up/u);
+
+  const five = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'].map((name, i) =>
+    queued(`q-${i + 1}`, `${name} follow-up`),
+  );
+  delta(five);
+  await waitForScreen(handle, /↳ Charlie follow-up\s*\n\s*\+2 more/u);
+  delta([queued('q-1', 'Alpha follow-up'), queued('q-2', 'Bravo follow-up')]);
+  await waitForScreen(handle, /2 queued follow-ups[\s\S]*↳ Bravo follow-up/u);
+
+  // Failure: the error is surfaced and the tray is unchanged.
+  terminal.type('/steer-queued');
+  terminal.send('\r');
+  const failed = await waitForScreen(handle, /steer-queued failed: A steered message is already/u);
+  assert.match(failed, /2 queued follow-ups[\s\S]*↳ Alpha follow-up[\s\S]*↳ Bravo follow-up/u);
+
+  // Success: same RPC and command-id snapshot as Command Center "Steer all"; the notice states
+  // only what the host confirmed.
+  failSteer = false;
+  for (const notice of [
+    /interrupting the running turn; merged 2 queued follow-ups run next/u,
+    /merged 2 queued follow-ups into one steer; delivery to the running turn is unconfirmed/u,
+    /steered 2 queued follow-ups into the running turn/u,
+  ]) {
+    terminal.type('/steer-queued');
+    terminal.send('\r');
+    await waitForScreen(handle, notice);
+  }
+  const steerCalls = calls.filter((c) => c.method === Methods.NATIVE_SESSION_STEER_ALL_QUEUED);
+  assert.equal(steerCalls.length, 4);
+  assert.deepEqual(steerCalls[1]!.params, {
+    sessionId: session.id,
+    executionNodeId: 'local',
+    commandIds: ['q-1', 'q-2'],
+  });
+
+  // The host settles the merged receipts: the tray disappears.
+  delta([
+    { ...queued('q-1', 'Alpha follow-up'), queued: false, state: 'failed' },
+    { ...queued('q-2', 'Bravo follow-up'), queued: false, state: 'failed' },
+  ]);
+  await waitForScreen(handle, /^(?![\s\S]*↳)/u);
+
+  // Empty queue: local notice, no RPC.
+  terminal.type('/steer-queued');
+  terminal.send('\r');
+  await waitForScreen(handle, /no queued follow-ups to steer/u);
+  assert.equal(calls.filter((c) => c.method === Methods.NATIVE_SESSION_STEER_ALL_QUEUED).length, 4);
+
+  handle.detach();
+  await handle.done;
+});
+
+test('pi-tui queued tray reflows on resize while the runner waits for approval', async (t) => {
+  // `waiting` keeps the telemetry tick off, so only the resize itself can resize the tray.
+  const session = makeSession({ state: 'waiting' });
+  const approval: NativeSessionEvent = {
+    sessionId: session.id,
+    sequence: 1,
+    generation: session.generation,
+    at: '2026-12-03T00:00:01Z',
+    type: 'approval.requested',
+    request: { id: 'req-1', title: 'Run yarn test' },
+  };
+  const initial = makeSubscribeResult(session, [approval], [approval]);
+  if (initial.kind === 'reset') {
+    initial.snapshot.commands = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'].map((name, i) => ({
+      generation: session.generation,
+      commandId: `q-${i + 1}`,
+      state: 'pending',
+      submitted: false,
+      accepted: false,
+      queued: true,
+      text: `${name} follow-up`,
+    }));
+  }
+  const connection: GatewayConnection = {
+    call: async <T>(method: string): Promise<T> => {
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) return initial as T;
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+    onEvent: () => () => {},
+    onClose: () => () => {},
+    close() {},
+  };
+  const terminal = new VirtualTerminal(100, 32);
+  const handle = startTrackedChatPiTui(t, {
+    connection,
+    gatewayUrl: 'ws://test:1',
+    initialSession: session,
+    terminal,
+  });
+  await waitForScreen(handle, /Approval required: Run yarn test/u);
+  await waitForScreen(handle, /5 queued follow-ups[\s\S]*↳ Charlie follow-up\s*\n\s*\+2 more/u);
+
+  terminal.resize(80, 16);
+  const short = await waitForScreen(handle, /↳ Alpha follow-up\s*\n\s*\+4 more/u);
+  assert.doesNotMatch(short, /↳ Bravo/u);
+
+  // Below 14 rows only the queued count stays above the editor.
+  terminal.resize(80, 12);
+  const tiny = await waitForScreen(handle, /^(?![\s\S]*↳)[\s\S]*5 queued follow-ups/u);
+  assert.doesNotMatch(tiny, /steer\/queue>/u);
+
+  // In an 8-row pane the count keeps its row while only the editor's bottom border is clipped,
+  // then yields it to a fifth draft line so the active line stays visible.
+  terminal.resize(80, 8);
+  await waitForScreen(handle, /5 queued follow-ups/u);
+  for (const line of ['d1', 'd2', 'd3']) {
+    terminal.type(line);
+    terminal.send('\x1b\r');
+  }
+  terminal.type('d4');
+  await waitForScreen(handle, /5 queued follow-ups[\s\S]*d3\s*│?\s*\n[\s\S]*d4/u);
+  terminal.send('\x1b\r');
+  terminal.type('d5');
+  const cramped = await waitForScreen(handle, /^(?![\s\S]*queued follow-ups)[\s\S]*d5/u);
+  assert.match(cramped, /d4\s*│?\s*\n[\s\S]*d5/u);
+
+  terminal.resize(100, 32);
+  await waitForScreen(handle, /↳ Charlie follow-up\s*\n\s*\+2 more/u);
+
+  handle.detach();
+  await handle.done;
 });

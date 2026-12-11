@@ -74,6 +74,13 @@ export async function runScenario({ outDir, timeoutMs = 120000, via }) {
     errors:[...(p?.querySelectorAll('[role="alert"]')??[])].map(e=>e.textContent.trim())
   };`,
     );
+  // The chat header has no New session button; start one through the view's own action.
+  const startNewSession = () =>
+    cdp(
+      'eval',
+      'native',
+      "document.querySelector('native-session-view').selectRouted('');return true;",
+    );
   const click = (selector, profile = false) =>
     cdp(
       'eval',
@@ -137,7 +144,7 @@ export async function runScenario({ outDir, timeoutMs = 120000, via }) {
       `const modal=document.querySelector('whats-new-modal');
       if(modal?.open)modal.shadowRoot.querySelector('button.primary').click();return true;`,
     );
-    click('[data-testid="native-new"]');
+    startNewSession();
     await wait(inspect, (state) => state.creating && state.createDisabled === false, timeoutMs);
     ensureAdvancedOpen();
     choose(authenticatedId);
@@ -150,7 +157,7 @@ export async function runScenario({ outDir, timeoutMs = 120000, via }) {
       inspect().manageLinkHref?.startsWith('#config'),
       'Non-manageable profile selector omitted Config management link',
     );
-    click('[data-testid="native-new"]');
+    startNewSession();
     ensureAdvancedOpen();
     await wait(inspect, (state) => state.selected === '' && !state.createDisabled, timeoutMs);
     report.checks.push(
@@ -254,7 +261,7 @@ export async function runScenario({ outDir, timeoutMs = 120000, via }) {
     await wait(inspect, (state) => state.connected && state.catalogReady, timeoutMs);
 
     if (mode === PROFILE_UI_MODES.FULL) {
-      click('[data-testid="native-new"]');
+      startNewSession();
       await wait(inspect, (state) => state.creating && state.createDisabled === false, timeoutMs);
       ensureAdvancedOpen();
       choose(authenticatedId);

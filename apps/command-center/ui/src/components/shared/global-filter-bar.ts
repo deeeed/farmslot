@@ -39,7 +39,7 @@ export class GlobalFilterBar extends LitElement {
         box-sizing: border-box;
       }
       .label {
-        color: ${unsafeCSS(colors.textMuted)};
+        color: ${unsafeCSS(colors.textSecondary)};
         white-space: nowrap;
       }
       .sep {
@@ -50,7 +50,7 @@ export class GlobalFilterBar extends LitElement {
         margin-left: auto;
         background: transparent;
         border: none;
-        color: ${unsafeCSS(colors.textMuted)};
+        color: ${unsafeCSS(colors.textSecondary)};
         cursor: pointer;
         font-family: inherit;
         font-size: 10px;
@@ -58,7 +58,7 @@ export class GlobalFilterBar extends LitElement {
         text-decoration: underline;
       }
       .clear-btn:hover {
-        color: ${unsafeCSS(colors.textSecondary)};
+        color: ${unsafeCSS(colors.textPrimary)};
       }
     `,
   ];

@@ -5,7 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { type EvalBlindTrial, evalComparisonEligibility } from '@farmslot/protocol';
+import {
+  EVAL_EXPOSED_TRIAL_REASON,
+  type EvalBlindTrial,
+  evalComparisonEligibility,
+} from '@farmslot/protocol';
 
 import { buildSourceDiffFilter } from '../core/source-diff-filter.js';
 
@@ -120,6 +124,8 @@ test('only a verified, distinct first output can enter comparison; legacy output
     'patch equality alone is not answer access',
   );
   assert.equal(blindTrialEligibility({ ...normal, firstOutput: undefined }).status, 'invalid');
+  const exposed = blindTrialEligibility({ ...normal, exposed: true });
+  assert.deepEqual([exposed.status, exposed.reason], ['invalid', EVAL_EXPOSED_TRIAL_REASON]);
   assert.equal(
     blindTrialEligibility({ ...normal, invalidReason: 'Changed frozen bytes' }).status,
     'invalid',

@@ -8,7 +8,6 @@ import {
   slotParkedDetail,
   slotParkedSummary,
   type SlotRecovery,
-  slotRecoveryEligibility,
   type SlotRecoveryPhase,
   type SlotRecoveryRefusal,
   type SlotRefreshParams,
@@ -43,6 +42,7 @@ import { getRun, getRunWithArchived } from '../../runs/store.js';
 import { checkFixtures } from '../fleet.js';
 
 import { slotFixtureRefresh } from './fixtures.js';
+import { slotRecoveryAdmission } from './recovery-admission.js';
 import { assertReleaseRunGuards, slotRelease } from './release.js';
 import { activePrepareSlots, type EventEmitter } from './shared.js';
 import {
@@ -178,18 +178,9 @@ export async function recoverSlotWorkspace(
       (!params.expectedWorkspace || !sameSlotWorkspace(params.expectedWorkspace, workspace))
     )
       return refuse('identity-changed', 'Checkout changed since inspection', workspace.branch);
-    const fleet = await loadFleetStatus(true);
-    const status = fleet.slots.find((slot) => slot.slot === params.slotId);
+    const { status, refusal } = await slotRecoveryAdmission(params.slotId, workspace);
     let keepWarm = status?.warm ?? false;
-    const eligibility = slotRecoveryEligibility(
-      status ? { ...status, workspace, workspaceError: undefined } : undefined,
-    );
-    if (!eligibility.allowed)
-      return refuse(
-        eligibility.reason ?? 'protected',
-        eligibility.detail ?? 'Slot is protected',
-        workspace.branch,
-      );
+    if (refusal) return refuse(refusal.reason, refusal.detail, workspace.branch);
     const existing = workspace.recovery;
     recovery = {
       id: existing?.id ?? randomUUID(),

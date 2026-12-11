@@ -16,6 +16,8 @@ import {
   PerformanceRecorder,
 } from '@farmslot/protocol/performance';
 
+import { connectionCallTimeoutMs } from './call-timeout.js';
+
 export interface GatewayClientOpts {
   url: string;
   timeout: number;
@@ -357,11 +359,9 @@ export class GatewayClient {
         options?: { timeoutMs?: number },
       ): Promise<T> {
         return measureClientRequest(metrics, method, performanceActionClass(method), (received) => {
-          if (closed) {
-            return Promise.reject(new GatewayConnectionError('Connection is closed'));
-          }
+          if (closed) return Promise.reject(new GatewayConnectionError('Connection is closed'));
           const id = `tui-${++seq}`;
-          const callTimeout = options?.timeoutMs ?? timeout;
+          const callTimeout = connectionCallTimeoutMs(method, options?.timeoutMs ?? timeout);
           return new Promise<T>((resolve, reject) => {
             const timer = setTimeout(() => {
               if (pending.delete(id)) {

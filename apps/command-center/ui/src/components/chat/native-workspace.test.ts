@@ -112,7 +112,7 @@ test('non-git Changes is a quiet empty state and Files remains a selectable view
   assert.doesNotMatch(text, /No workspace changes/);
 });
 
-test('a file link opens its file in the Files tab at its line, listing its directory', async () => {
+test('a file link opens its file in the Files tab at its line, then lists its directory', async () => {
   const requests: { method: string; params: unknown }[] = [];
   const view = makeWorkspace(async (method, params) => {
     requests.push({ method, params });
@@ -130,13 +130,68 @@ test('a file link opens its file in the Files tab at its line, listing its direc
   assert.deepEqual(
     requests.map(({ method, params }) => [method, (params as { path: string }).path]),
     [
-      ['native.session.workspace.list', 'src/lib'],
       ['native.session.workspace.read', 'src/lib/app.ts'],
+      ['native.session.workspace.list', 'src/lib'],
     ],
   );
   // Choosing another file from the list drops the link's line.
   await view.openFile('src/lib/other.ts', 'source');
   assert.equal(view.line, 0);
+});
+
+test('a file link that cannot open says so briefly and leaves the tree as it was', async () => {
+  const methods: string[] = [];
+  const view = makeWorkspace(async (method) => {
+    methods.push(method);
+    throw Object.assign(new Error("ENOENT: no such file or directory, lstat '/w/02-org'"), {
+      code: 'NOT_FOUND',
+    });
+  });
+  view.tab = 'files';
+  view.directory = 'docs';
+
+  await view.openPath('02-org-adoption/CONTEXT.md');
+
+  assert.deepEqual(methods, ['native.session.workspace.read']);
+  assert.equal(view.directory, 'docs');
+  assert.equal(Reflect.get(view, 'error'), '02-org-adoption/CONTEXT.md was not found.');
+});
+
+test('a stale cached file whose reread is missing keeps the tree where it was', async () => {
+  const view = makeWorkspace(async () => {
+    throw Object.assign(new Error('Not found in this workspace'), { code: 'NOT_FOUND' });
+  });
+  const cache = Reflect.get(view, 'getCache').call(view);
+  cache.reads.set('src/gone.ts', { path: 'src/gone.ts', content: 'old' }, 0);
+  view.tab = 'files';
+  view.directory = 'docs';
+
+  await view.openPath('src/gone.ts');
+
+  assert.equal(view.directory, 'docs');
+  assert.equal(Reflect.get(view, 'error'), 'src/gone.ts was not found.');
+});
+
+test('a second click on a deleted file rereads it and still leaves the tree', async () => {
+  const view = makeWorkspace(async () => undefined);
+  const cache = Reflect.get(view, 'getCache').call(view);
+  cache.reads.set('src/gone.ts', { path: 'src/gone.ts', content: 'old' }, 0);
+  let reads = 0;
+  // As WorkspaceReads does for a current read: retained bytes paint, then the reread fails.
+  Reflect.set(Reflect.get(view, 'reads'), 'read', async (...args: unknown[]) => {
+    reads += 1;
+    (args[2] as (value: unknown) => void)({ path: 'src/gone.ts', content: 'old' });
+    throw Object.assign(new Error('Not found in this workspace'), { code: 'NOT_FOUND' });
+  });
+  view.tab = 'files';
+  view.directory = 'docs';
+
+  for (const click of [1, 2]) {
+    await view.openPath('src/gone.ts');
+    assert.equal(reads, click, 'each click waits for the current read');
+    assert.equal(view.directory, 'docs');
+    assert.equal(Reflect.get(view, 'error'), 'src/gone.ts was not found.');
+  }
 });
 
 test('expected read absence clears native-workspace loading without painting an error', async () => {

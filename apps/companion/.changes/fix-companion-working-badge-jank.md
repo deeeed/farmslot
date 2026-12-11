@@ -1,0 +1,2 @@
+- A running chat no longer jumps while you read it: scrolling up during a run is no longer pulled back to the end by the next streamed token, and the conversation stays at its end when the bars around it (live activity, read status, subagents) appear or resize.
+- The live activity pill keeps its line through a dropped connection, showing "Offline" with the last known elapsed time, instead of disappearing and shifting the chat.

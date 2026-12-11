@@ -256,7 +256,7 @@ function renderActiveSessionBody(
     ? host.receipts.find((receipt) => receipt.commandId === host.localCommand?.commandId)
     : host.receipts.at(-1);
   return html`
-    ${renderSessionIdentityBar(host, session)}
+    ${renderSessionIdentityBar(host, session, sessionAnalytics)}
     <div
       class="layout ${host.workspace && host.workspaceAllowed
         ? 'workspace-visible'
@@ -379,7 +379,9 @@ function renderHeaderOrCompactStatus(
 function renderStatusBanners(host: NativeSessionViewState) {
   const showWorkerReadOnly =
     host.worker && (host.taskHistory || (host.session && !host.workerControl));
-  return html`${!host.compact || host.error
+  // The launcher keeps a row for its error so the form does not move; a conversation shows the
+  // row only while there is an error to read.
+  return html`${host.error || (!host.compact && host.creating)
     ? html`<div
         class="error launch-error"
         role=${host.error ? 'alert' : 'status'}

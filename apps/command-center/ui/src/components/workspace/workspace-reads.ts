@@ -32,6 +32,21 @@ export class WorkspaceReadUnavailableError extends Error {
   }
 }
 
+/** A cancelled read or an unavailable observation is not a failure a preview reports. */
+export function isSilentWorkspaceError(error: unknown): boolean {
+  return (
+    error instanceof WorkspaceReadCancelledError || error instanceof WorkspaceReadUnavailableError
+  );
+}
+
+const NATIVE_READER_REQUIRED: ResourceQueryState<unknown> = {
+  status: 'unsupported',
+  error: {
+    code: 'AUTH_REQUIRED',
+    message: 'Native workspace requires its saved authenticated reader.',
+  },
+};
+
 interface OpenRead {
   stop?: () => void;
   bind(): void;
@@ -168,16 +183,8 @@ export class WorkspaceReads implements ReactiveController {
       [...this.reads.values()].filter((read) => read.state.error).map((read) => read.retry()),
     );
   }
-  read<T>(method: string, params: unknown, apply: (value: T) => void): Promise<T> {
-    const pinnedRun = this.runId?.();
-    if (pinnedRun && params && typeof params === 'object' && Reflect.get(params, 'slotId'))
-      params = { ...params, runId: pinnedRun };
-    const initialReader = getResourceNativeOwnerId();
-    let query =
-      method.startsWith('native.') && !initialReader
-        ? undefined
-        : resourceQuery<T>(method as ResourceReadMethod, params, initialReader);
-    let readKey = query?.id ?? `unsupported:${method}:${JSON.stringify(params)}`;
+  /** Stops the read open under `readKey`, or, for a new key, the oldest once 200 are open. */
+  private makeRoom(readKey: string): void {
     const old = this.reads.get(readKey);
     old?.stop?.();
     old?.cancel();
@@ -189,9 +196,41 @@ export class WorkspaceReads implements ReactiveController {
       evicted.cancel();
       this.reads.delete(first);
     }
+  }
+  /**
+   * Opens a read; `apply` sees every snapshot, retained ones included. The promise settles on the
+   * first snapshot, or with `current`, on the outcome of a fresh fetch: neither retained bytes nor
+   * a cached `ready` entry of a since-deleted file counts as a successful open.
+   */
+  read<T>(
+    method: string,
+    params: unknown,
+    apply: (value: T) => void,
+    { current = false }: { current?: boolean } = {},
+  ): Promise<T> {
+    const pinnedRun = this.runId?.();
+    if (pinnedRun && params && typeof params === 'object' && Reflect.get(params, 'slotId'))
+      params = { ...params, runId: pinnedRun };
+    const initialReader = getResourceNativeOwnerId();
+    let query =
+      method.startsWith('native.') && !initialReader
+        ? undefined
+        : resourceQuery<T>(method as ResourceReadMethod, params, initialReader);
+    let readKey = query?.id ?? `unsupported:${method}:${JSON.stringify(params)}`;
+    this.makeRoom(readKey);
     const generation = this.generation;
     return new Promise<T>((resolve, reject) => {
       let settled = false;
+      // A current read settles only once its own fetch has answered.
+      let fetched = !current;
+      const settle = (state: ResourceQueryState<T>) => {
+        if (settled || !fetched) return;
+        const failure = readFailure(state);
+        if (state.data !== undefined && (!current || state.status === 'ready')) resolve(state.data);
+        else if (failure) reject(failure);
+        else return;
+        settled = true;
+      };
       let bindVersion = 0;
       let applied: T | undefined;
       let appliedOwner: string | undefined;
@@ -212,13 +251,7 @@ export class WorkspaceReads implements ReactiveController {
           const owner = getResourceWorkspaceKey();
           const reader = getResourceNativeOwnerId();
           if (method.startsWith('native.') && !reader) {
-            read.state = {
-              status: 'unsupported',
-              error: {
-                code: 'AUTH_REQUIRED',
-                message: 'Native workspace requires its saved authenticated reader.',
-              },
-            };
+            read.state = NATIVE_READER_REQUIRED;
             if (!settled) {
               settled = true;
               reject(new WorkspaceReadUnavailableError(read.state.error?.message));
@@ -257,29 +290,26 @@ export class WorkspaceReads implements ReactiveController {
                   appliedOwner = owner;
                   apply(state.data);
                 }
-                if (!settled) {
-                  settled = true;
-                  resolve(state.data);
-                }
               }
-              if (!settled) {
-                if (isExpectedReadAbsence(state)) {
-                  settled = true;
-                  reject(
-                    new WorkspaceReadUnavailableError(
-                      state.error?.message || 'Workspace observation unavailable',
-                    ),
-                  );
-                } else if (state.error && !isSupersededRead(state.error)) {
-                  settled = true;
-                  reject(new Error(state.error.message));
-                }
-              }
+              settle(state);
               if (changed) {
                 this.changed();
                 this.host.requestUpdate();
               }
             });
+          if (cache && this.connected && !fetched)
+            cache.retry(nextQuery).then(
+              (state) => {
+                if (binding !== bindVersion) return;
+                fetched = true;
+                settle(state);
+              },
+              (error: unknown) => {
+                if (settled) return;
+                settled = true;
+                reject(error);
+              },
+            );
           this.changed();
           this.host.requestUpdate();
         },
@@ -288,6 +318,18 @@ export class WorkspaceReads implements ReactiveController {
       read.bind();
     });
   }
+}
+
+/** What a read that has not settled fails with for `state`, if anything. */
+function readFailure(state: ResourceQueryState<unknown>): Error | undefined {
+  if (isExpectedReadAbsence(state))
+    return new WorkspaceReadUnavailableError(
+      state.error?.message || 'Workspace observation unavailable',
+    );
+  // The code travels with the message: a preview names a NOT_FOUND file plainly.
+  if (state.error && !isSupersededRead(state.error))
+    return Object.assign(new Error(state.error.message), { code: state.error.code });
+  return undefined;
 }
 
 export function retainOpenedChildren<T extends { path: string; children?: T[] }>(

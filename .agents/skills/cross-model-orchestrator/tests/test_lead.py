@@ -31,8 +31,18 @@ class LeadTests(unittest.TestCase):
             (self.directory / f'{reviewer}.md').write_text(f'VERDICT: APPROVE\nCOMMIT: {SHA}\n')
         self.addCleanup(patch.stopall)
         patch.object(lead, 'unresolved_threads', return_value=False).start()
+        # Rule resolution has its own real-Git coverage in test_review.
+        patch.object(review, '_review_rules', return_value=('', '', 'digest')).start()
+        self.bind()
         self.mock_gh = patch.object(lead, 'gh').start()
         self.mock_gh.side_effect = self.gh
+
+    def bind(self, head=SHA, claude='APPROVE', **state):
+        """Durable reviews count only the verdicts in the completed round record."""
+        write_json(review.review_state_path(self.config, 'owner/repo', 1), {
+            'repo': 'owner/repo', 'pr': 1, 'frozen_sha': head, **state, 'verdict_round': {
+                'head': head, 'rules_digest': 'digest', 'rules_base': head, 'cwd': str(self.root),
+                'verdicts': {'codex': 'APPROVE', 'claude': claude}}})
 
     def gh(self, args, **kwargs):
         from types import SimpleNamespace
@@ -40,13 +50,26 @@ class LeadTests(unittest.TestCase):
             return SimpleNamespace(stdout='+portable code\n')
         return SimpleNamespace(stdout=json.dumps(self.pr))
 
-    def test_gate_requires_exact_head_and_latest_top_level_verdicts(self):
+    def test_gate_requires_exact_head_and_the_round_record_verdicts(self):
         self.assertTrue(lead.gate(self.config, 'owner/repo', 1, SHA)['ready'])
         self.pr['headRefOid'] = 'b' * 40
         self.assertFalse(lead.gate(self.config, 'owner/repo', 1, SHA)['ready'])
         self.pr['headRefOid'] = SHA
-        (self.directory / 'claude.md').write_text(f'VERDICT: APPROVE\nCOMMIT: {"b" * 40}\n')
+        self.bind(head='b' * 40)
         self.assertFalse(lead.gate(self.config, 'owner/repo', 1, SHA)['ready'])
+        self.bind(claude='REQUEST_CHANGES')
+        self.assertFalse(lead.gate(self.config, 'owner/repo', 1, SHA)['ready'])
+        # Top-level files written outside the round record never override it.
+        (self.directory / 'claude.md').write_text(f'VERDICT: APPROVE\nCOMMIT: {SHA}\n')
+        self.assertFalse(lead.gate(self.config, 'owner/repo', 1, SHA)['ready'])
+
+    def test_gate_reports_missing_rule_evidence_before_verdicts(self):
+        state_path = review.review_state_path(self.config, 'owner/repo', 1)
+        state = json.loads(state_path.read_text())
+        del state['verdict_round']['rules_digest']
+        write_json(state_path, state)
+        self.assertEqual('no completed review round with recorded rules for this head',
+                         lead.gate(self.config, 'owner/repo', 1, SHA)['reason'])
 
     def test_pending_failure_and_empty_ci_never_merge(self):
         for checks in ([], [{'name': 'x', 'status': 'IN_PROGRESS', 'conclusion': 'SUCCESS'}],
@@ -213,6 +236,7 @@ class LeadTests(unittest.TestCase):
     def test_legacy_verdicts_read_without_review_state_migration(self):
         legacy = self.root / 'legacy' / 'repo-1'
         legacy.mkdir(parents=True)
+        review.review_state_path(self.config, 'owner/repo', 1).unlink()
         self.config['reviews'] = {'legacy_root': str(legacy.parent)}
         for name in ('codex', 'claude'):
             (legacy / f'{name}.md').write_text(f'VERDICT: APPROVE\nCOMMIT: {SHA}\n')
@@ -225,8 +249,7 @@ class LeadTests(unittest.TestCase):
 
     def test_heartbeat_discovers_report_prs_and_surfaces_approvals_ci_round_and_hooks(self):
         self.report('PR https://github.com/owner/repo/pull/1\n')
-        write_json(review.review_state_path(self.config, 'owner/repo', 1),
-                   {'repo': 'owner/repo', 'pr': 1, 'round': 4, 'status': 'needs_changes'})
+        self.bind(round=4, status='needs_changes')
         project = self.config['projects']['owner/repo']
         project.update(heartbeat_hooks=['machine', 'lock'], mutating_heartbeat_hooks=['machine'],
                        hooks={'nodes': ['nodes'], 'machine': ['awake'], 'lock': ['lock']}, expected_nodes=['one', 'two'])
@@ -245,7 +268,7 @@ class LeadTests(unittest.TestCase):
         self.assertIn('skipped', info['machine'])
         self.assertIn('error', info['lock'])
         self.assertEqual(result['reviews'][0]['alarm'], 'approved but unmerged')
-        (self.directory / 'claude.md').unlink()
+        self.bind(claude='REQUEST_CHANGES', round=4, status='needs_changes')
         with patch('lanes.status', return_value=[]), patch.object(lead, 'project_hook', side_effect=hook):
             self.assertEqual(lead.heartbeat(self.config, True)['reviews'][0]['alarm'], 'review round >=4')
 

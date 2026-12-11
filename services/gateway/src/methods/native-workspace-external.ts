@@ -174,7 +174,7 @@ async function readLocalExternalFile(
   }
 }
 
-async function defaultResolveSession(
+export async function defaultResolveSession(
   principal: Principal,
   params: Record<string, unknown>,
   allowWorkers: boolean,

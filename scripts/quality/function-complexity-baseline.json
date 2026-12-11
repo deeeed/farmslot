@@ -1650,24 +1650,24 @@
       "complexity": 64
     },
     "packages/agent-runtime/src/native/claude.ts::start": {
-      "lines": 635,
+      "lines": 588,
       "complexity": 20
     },
     "packages/agent-runtime/src/native/claude.ts::start.onMessage": {
-      "lines": 297,
-      "complexity": 83
+      "lines": 281,
+      "complexity": 72
     },
     "packages/agent-runtime/src/native/client.ts::NativeSessionClient.missingCapability": {
       "lines": 59,
       "complexity": 40
     },
     "packages/agent-runtime/src/native/codex.ts::start": {
-      "lines": 401,
+      "lines": 391,
       "complexity": 29
     },
     "packages/agent-runtime/src/native/codex.ts::start.<anon:1>": {
       "lines": 163,
-      "complexity": 48
+      "complexity": 43
     },
     "packages/agent-runtime/src/native/conversation-ipc.ts::subscribeHost": {
       "lines": 127,
@@ -3545,9 +3545,9 @@
       "lines": 172,
       "complexity": 23
     },
-    "services/gateway/src/methods/eval.ts::evalTrialStart": {
-      "lines": 410,
-      "complexity": 71
+    "services/gateway/src/methods/eval.ts::startTrial": {
+      "lines": 384,
+      "complexity": 64
     },
     "services/gateway/src/methods/eval/candidate-setup.ts::resolveCandidateTemplate": {
       "lines": 224,

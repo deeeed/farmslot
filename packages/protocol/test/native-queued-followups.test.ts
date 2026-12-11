@@ -252,6 +252,9 @@ test('coalesceNativeQueuedTexts, inlineEditable, cross-client edit sync, and can
 
   assert.equal(canSteerAllQueuedFollowUps(session, items), true);
   assert.equal(canSteerAllQueuedFollowUps(session, items.slice(0, 1)), false);
+  // Clients without a per-item Steer (the CLI TUI) steer a single queued follow-up too.
+  assert.equal(canSteerAllQueuedFollowUps(session, items.slice(0, 1), [], 1), true);
+  assert.equal(canSteerAllQueuedFollowUps(session, [], [], 1), false);
   assert.equal(canSteerAllQueuedFollowUps({ ...session, workerManaged: true }, items), false);
   assert.equal(
     canSteerAllQueuedFollowUps(

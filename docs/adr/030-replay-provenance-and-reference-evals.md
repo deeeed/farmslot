@@ -435,3 +435,13 @@ Status: Proposed. Scope approved on 2026-11-15; paired review is pending.
 **Rationale and consequences.** Eval sandbox restrictions prevented normal harness tools from running. Benchmark collection owns detecting answer fetch/read access and discarding exposed rows. Farm eligibility does not wait on that check or treat a matching patch alone as exposure for normal-slot trials. A successful farm run is not a clean benchmark certification.
 
 **Public surface.** No new RPC or caller flag. Protocol-owned trial provenance gains an internal execution policy consumed by gateway prepare, dispatch, collection and cleanup. The gateway Git adapter uses protocol/node/farm-paths' `EVAL_PRIOR_WORK_DIRECTORY` for same-volume prior-input parking. Existing task-init, result-package and harness interfaces remain in use. Matching protocol/gateway readers are required. See the [normal-slot replay contract](../reference/blind-eval-trials.md#normal-slot-before-fix-replays).
+
+## Amendment 7: merged-PR trials default to the capsule, 2026-12-11
+
+Status: Proposed. Scope approved on 2026-12-11 (MANUAL-000240); paired review is pending.
+
+**Decision.** A `dev` or `fix-bug` trial whose case source is a merged PR runs in the blind capsule by default, and any before-fix trial can request it with `isolation: "capsule"`. A trial that needs the capsule and cannot get it refuses to start; it never falls back to a normal slot. `isolation: "exposed"` runs the trial on a normal slot as in Amendment 6, records `exposed` on the run's blind provenance and on the experiment trial, and makes its comparison eligibility `invalid`. A minute-zero probe runs once before the first worker launch and is kept beside the candidate package. Other sources keep Amendment 6's normal slot. Proof trials are unchanged.
+
+**Rationale and consequences.** A normal slot keeps every ref, so a worker can read the merged answer. Patch equality and benchmark ref-checks catch only some of that. The capsule keeps dependency caches, a browser CDP port and `FARMSLOT_CI_BASE_REF` for the fix-bug loop; the steps it cannot run are documented rather than solved by dropping isolation. A direct `eval.trial.start` call now has a deadline: after it, the call fails and no run is created, rather than a late run appearing after the caller gave up.
+
+**Public surface.** Additive protocol fields: `EvalTrialStartParams.isolation`, `EvalBlindTrial.exposed`, `ExperimentTrial.exposed`, `EvalTrialIsolation.probe`. No new RPC or CLI command. See the [capsule default contract](../reference/blind-eval-trials.md#capsule-default-for-merged-pr-trials).

@@ -213,3 +213,86 @@ test('interrupt-backed steer rolls back persisted queued command on non-race int
     fixture.restore();
   }
 });
+
+// Claude stream-json fixture: after the first turn it wakes itself (as a background task
+// notification or teammate message does) and runs a turn no host command started.
+const claudeSelfStartFixture = `#!${process.execPath}
+if (process.argv.includes('--version')) { console.log('2.1.322'); process.exit(0); }
+const fs = require('node:fs');
+const flag = process.argv.includes('--resume') ? '--resume' : '--session-id';
+const session_id = process.argv[process.argv.indexOf(flag) + 1];
+const send = (m) => process.stdout.write(JSON.stringify({ ...m, session_id }) + '\\n');
+let selfTurnActive = false;
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.type === 'control_request') {
+    send({ type: 'control_response', response: { request_id: m.request_id, subtype: 'success', response: {} } });
+    // Claude reports an interrupted turn's result as success.
+    if (m.request.subtype === 'interrupt' && selfTurnActive) {
+      selfTurnActive = false;
+      send({ type: 'result', subtype: 'success', is_error: false });
+    }
+    return;
+  }
+  if (m.type !== 'user') return;
+  fs.appendFileSync('prompts.log', m.message.content + '\\n');
+  send(m);
+  send({ type: 'stream_event', event: { type: 'message_start', message: { id: 'host-' + Date.now() } } });
+  send({ type: 'result', subtype: 'success', is_error: false });
+  if (m.message.content !== 'start-background') return;
+  setTimeout(() => {
+    selfTurnActive = true;
+    send({ type: 'stream_event', event: { type: 'message_start', message: { id: 'self-turn' } } });
+    send({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Background task finished' } } });
+  }, 20);
+});
+`;
+
+test('interrupt-backed steer interrupts a self-started Claude turn and runs the steered message next', async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'native-claude-self-steer-'));
+  const executable = join(cwd, 'claude');
+  writeFileSync(executable, claudeSelfStartFixture, { mode: 0o700 });
+  const manager = new NativeSessionManager(join(cwd, 'state'));
+  let sessionId = '';
+  t.after(async () => {
+    if (sessionId) await manager.close('owner', sessionId);
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  sessionId = (
+    await manager.create('owner', { runner: 'claude', cwd }, undefined, undefined, executable)
+  ).id;
+  const events = () => manager.read('owner', sessionId, 0, 500).events;
+
+  await manager.send('owner', sessionId, 'c-first', 'start-background');
+  await until(
+    () =>
+      manager.inspect('owner', sessionId).state === 'running' &&
+      events().some((event) => event.type === 'turn.started' && event.nativeId === 'self-turn'),
+  );
+  const selfStarted = events().find((event) => event.nativeId === 'self-turn');
+  assert.equal(selfStarted?.commandId, undefined);
+
+  const steered = await manager.steer('owner', sessionId, 'c-steer', 'steer-now');
+  assert.equal(steered.steered, true);
+  assert.equal(steered.queued, true);
+
+  await until(
+    () =>
+      manager.inspect('owner', sessionId).state === 'idle' &&
+      manager.read('owner', sessionId).commands.find((c) => c.commandId === 'c-steer')?.state ===
+        'completed',
+  );
+  const completions = events().filter((event) => event.type === 'turn.completed');
+  assert.deepEqual(
+    completions.map((event) => [event.commandId, event.status]),
+    [
+      ['c-first', 'completed'],
+      [undefined, 'interrupted'],
+      ['c-steer', 'completed'],
+    ],
+  );
+  assert.deepEqual(readFileSync(join(cwd, 'prompts.log'), 'utf8').trim().split('\n'), [
+    'start-background',
+    'steer-now',
+  ]);
+});

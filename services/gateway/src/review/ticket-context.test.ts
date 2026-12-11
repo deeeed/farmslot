@@ -4,21 +4,22 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { PR_TICKET_SEPARATOR } from '../dispatch/scope-ticket.js';
 import { makeRun } from '../methods/run/test-fixtures.js';
 import { materializeReviewWorkspaceTask } from '../review-workspaces/task.js';
 import { withReviewWorkspaceTaskFixture } from '../review-workspaces/task-fixture.test-support.js';
 import { buildReviewExecutionContract } from '../tasks/writer.js';
 
 import {
-  extractLinkedJiraKeys,
   prefetchReviewTicketContext,
   sanitizeTicketText,
+  selectLinkedJiraKeys,
   TICKET_CONTEXT_ARTIFACT,
   writeReviewTicketContextForRun,
 } from './ticket-context.js';
 
-test('extractLinkedJiraKeys extracts from title, branch, and body respecting project prefix and deduping', () => {
-  const keys = extractLinkedJiraKeys({
+test('selectLinkedJiraKeys puts the closed key first, then title, branch, and body mentions respecting project prefix and deduping', () => {
+  const { keys } = selectLinkedJiraKeys({
     projectPrefix: 'ABC',
     baseUrl: 'https://jira.example.test',
     title: '[abc-101] Fix settlement rounding (see XYZ-999)',
@@ -29,11 +30,11 @@ test('extractLinkedJiraKeys extracts from title, branch, and body respecting pro
     ].join('\n'),
   });
 
-  assert.deepEqual(keys, ['ABC-101', 'ABC-202', 'ABC-303']);
+  assert.deepEqual(keys, ['ABC-303', 'ABC-101', 'ABC-202']);
 });
 
-test('extractLinkedJiraKeys prioritizes explicit keys and respects custom maxTickets bound', () => {
-  const keys = extractLinkedJiraKeys({
+test('selectLinkedJiraKeys puts explicit keys before mentions and respects custom maxTickets bound', () => {
+  const { keys } = selectLinkedJiraKeys({
     projectPrefix: 'ABC',
     explicitKeys: ['abc-900', 'XYZ-12'],
     title: 'ABC-100 title',
@@ -45,8 +46,8 @@ test('extractLinkedJiraKeys prioritizes explicit keys and respects custom maxTic
   assert.deepEqual(keys, ['ABC-900', 'ABC-100']);
 });
 
-test('extractLinkedJiraKeys falls back to Jira browse URLs when projectPrefix is omitted', () => {
-  const keys = extractLinkedJiraKeys({
+test('selectLinkedJiraKeys falls back to Jira browse URLs when projectPrefix is omitted', () => {
+  const { keys } = selectLinkedJiraKeys({
     baseUrl: 'https://jira.example.test/',
     title: 'Fix bug ABC-111 without prefix config',
     branch: 'fix/abc-222',
@@ -128,6 +129,55 @@ test('prefetchReviewTicketContext fetches summary, status, description, AC and r
   );
 });
 
+test('prefetchReviewTicketContext never fetches a follow-up key and records the chosen scope source', async () => {
+  const fetched: string[] = [];
+  const warnings: string[] = [];
+  const deps = {
+    resolveAuth: () => ({
+      email: 'bot@example.test',
+      token: 'token-value',
+      emailVar: 'E',
+      tokenVar: 'T',
+    }),
+    fetchIssue: async (key: string) => {
+      fetched.push(key);
+      return { source: 'jira' as const, jiraKey: key, title: `Ticket ${key}` };
+    },
+    warn: (message: string) => warnings.push(message),
+  };
+  const jira = { project: 'ABC', base_url: 'https://jira.example.test' };
+
+  const followUpOnly = await prefetchReviewTicketContext(
+    {
+      jira,
+      title: 'chore: upgrade example-lib to 29.0.0',
+      body: 'Upgrade example-lib.\n\nFollow-up: ABC-7 tracks the docs migration.',
+    },
+    deps,
+  );
+  assert.equal(followUpOnly, null);
+  assert.deepEqual(fetched, []);
+  assert.deepEqual(warnings, [
+    '[review-ticket-context] no scope ticket; skipped ABC-7 (the PR body marks it as follow-up or related work)',
+  ]);
+
+  const closes = await prefetchReviewTicketContext(
+    {
+      jira,
+      title: 'fix: guard empty order list',
+      body: 'Follow-up: ABC-2 tracks cleanup.\nCloses ABC-1',
+    },
+    deps,
+  );
+  assert(closes);
+  assert.deepEqual(fetched, ['ABC-1']);
+  assert.match(
+    closes.markdown,
+    /## Scope ticket selection\n\n- ABC-1: chosen because the PR body closes or fixes it\.\n- ABC-2: skipped because the PR body marks it as follow-up or related work\./,
+  );
+  assert.match(closes.inlineSummary, /### Scope ticket selection\n\n- ABC-1: chosen because/);
+});
+
 test('prefetchReviewTicketContext fails open when jira config or credentials are absent', async () => {
   let fetchCalls = 0;
   const warnings: string[] = [];
@@ -202,6 +252,14 @@ test('prefetchReviewTicketContext fails open on HTTP errors and timeouts and pre
 
   assert(partial);
   assert.deepEqual(partial.keys, ['ABC-2']);
+  // The preferred ticket's criteria are missing: the review must see scope as unverified.
+  assert.match(
+    partial.markdown,
+    /Scope unverified: Jira did not return ABC-1, the preferred scope ticket/,
+  );
+  assert.match(partial.markdown, /- ABC-1: chosen because [^\n]*; lookup failed \(HTTP 503/);
+  assert.match(partial.inlineSummary, /Scope unverified: Jira did not return ABC-1/);
+  assert.doesNotMatch(partial.markdown, new RegExp(fakeToken));
   assert.equal(warnings.length, 1);
   assert.doesNotMatch(warnings[0], new RegExp(fakeToken));
   assert.match(warnings[0], /\[REDACTED\]/);
@@ -395,4 +453,238 @@ test('writeReviewTicketContextForRun writes frozen artifact and buildReviewExecu
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('selectLinkedJiraKeys never cuts dispatch keys when the PR body closes more tickets', () => {
+  const { keys } = selectLinkedJiraKeys({
+    projectPrefix: 'ABC',
+    explicitKeys: ['ABC-1'],
+    body: 'Fixes ABC-2\nFixes ABC-3\nFixes ABC-4',
+    maxTickets: 3,
+  });
+  assert.deepEqual(keys, ['ABC-1', 'ABC-2', 'ABC-3']);
+});
+
+test('slot review reads PR-body tickets from the PR text, not as dispatch refs', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'review-ticket-scope-'));
+  try {
+    // A previous PR fetch promoted the browse link to the run ticket.
+    const run = makeRun({
+      id: 'slot-review-scope',
+      flowType: 'review-pr',
+      project: 'example',
+      ticketOrPr: 'example/repo#43',
+      branch: 'chore/upgrade-lib',
+      ticketData: {
+        source: 'both',
+        title: 'chore: upgrade example-lib',
+        description: 'Background: https://jira.example.test/browse/ABC-7\n\nRelated: ABC-7',
+        acceptanceCriteria: [],
+        affectedArea: '',
+        stepsToReproduce: [],
+        screenshots: [],
+        labels: [],
+        jiraKey: 'ABC-7',
+        linkedTickets: [
+          {
+            ref: 'ABC-7',
+            url: 'https://jira.example.test/browse/ABC-7',
+            title: 'Docs migration',
+            description: '',
+            source: 'jira',
+            fromPrBody: true,
+          },
+        ],
+      },
+    });
+    const fetched: string[] = [];
+    const warnings: string[] = [];
+    const context = await writeReviewTicketContextForRun(
+      dir,
+      { project: 'ABC', base_url: 'https://jira.example.test' },
+      run,
+      run.branch,
+      async (input) =>
+        prefetchReviewTicketContext(input, {
+          resolveAuth: () => ({
+            email: 'bot@example.test',
+            token: 'token-value-123456',
+            emailVar: 'JIRA_EMAIL',
+            tokenVar: 'JIRA_API_TOKEN',
+          }),
+          fetchIssue: async (key) => {
+            fetched.push(key);
+            return { source: 'jira', jiraKey: key, title: 't', description: '' };
+          },
+          warn: (msg) => warnings.push(msg),
+        }),
+    );
+    assert.equal(context, null);
+    assert.deepEqual(fetched, []);
+    assert.match(warnings.join('\n'), /skipped ABC-7/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('selectLinkedJiraKeys keeps every dispatch key even beyond maxTickets', () => {
+  const { keys } = selectLinkedJiraKeys({
+    projectPrefix: 'ABC',
+    explicitKeys: ['ABC-1', 'ABC-2', 'ABC-3'],
+    body: 'Fixes ABC-4',
+    maxTickets: 2,
+  });
+  assert.deepEqual(keys, ['ABC-1', 'ABC-2', 'ABC-3']);
+});
+
+test('without a project prefix, a linked key the PR also names as related is skipped', () => {
+  const selection = selectLinkedJiraKeys({
+    baseUrl: 'https://jira.example.test',
+    title: 'chore: upgrade example-lib',
+    body: 'Background: https://jira.example.test/browse/ABC-7\n\nRelated: ABC-7',
+  });
+  assert.deepEqual(selection.keys, []);
+  assert.equal(selection.skipped[0]?.key, 'ABC-7');
+});
+
+test('slot review reads the PR body without the appended Jira description', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'review-ticket-body-'));
+  try {
+    const prBody = 'Implements https://jira.example.test/browse/ABC-7';
+    const jiraDescription = 'Refs: ABC-9 for the older design.';
+    // fetchPRData appends the primary ticket's description to the PR body.
+    const run = makeRun({
+      id: 'slot-review-body',
+      flowType: 'review-pr',
+      project: 'example',
+      ticketOrPr: 'example/repo#44',
+      branch: 'feat/export',
+      ticketData: {
+        source: 'both',
+        title: 'feat: export',
+        // Task preparation may append more context after the ticket description.
+        description: `${prBody}${PR_TICKET_SEPARATOR}${jiraDescription}\n\nAdditional Farmslot context:\nSee ABC-11.`,
+        acceptanceCriteria: [],
+        affectedArea: '',
+        stepsToReproduce: [],
+        screenshots: [],
+        labels: [],
+        jiraKey: 'ABC-7',
+        linkedTickets: [
+          {
+            ref: 'ABC-7',
+            url: 'https://jira.example.test/browse/ABC-7',
+            title: 'Export',
+            description: jiraDescription,
+            source: 'jira',
+            fromPrBody: true,
+          },
+        ],
+      },
+    });
+    const fetched: string[] = [];
+    await writeReviewTicketContextForRun(
+      dir,
+      { project: 'ABC', base_url: 'https://jira.example.test' },
+      run,
+      run.branch,
+      async (input) =>
+        prefetchReviewTicketContext(input, {
+          resolveAuth: () => ({
+            email: 'bot@example.test',
+            token: 'token-value-123456',
+            emailVar: 'JIRA_EMAIL',
+            tokenVar: 'JIRA_API_TOKEN',
+          }),
+          fetchIssue: async (key) => {
+            fetched.push(key);
+            return { source: 'jira', jiraKey: key, title: 't', description: '' };
+          },
+        }),
+    );
+    assert.deepEqual(fetched, ['ABC-7']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('without a project prefix, a same-key link to another Jira instance does not skip the linked key', () => {
+  const { keys } = selectLinkedJiraKeys({
+    baseUrl: 'https://jira.example.test',
+    body: [
+      'Implements https://jira.example.test/browse/ABC-7',
+      'Related: https://partner.example.test/browse/ABC-7',
+    ].join('\n'),
+  });
+  assert.deepEqual(keys, ['ABC-7']);
+});
+
+test('slot review keeps a PR body that starts with the pasted ticket description', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'review-ticket-pasted-'));
+  try {
+    const jiraDescription = 'Export orders as CSV.';
+    const prBody = `${jiraDescription}\n\nCloses https://jira.example.test/browse/ABC-7`;
+    const run = makeRun({
+      id: 'slot-review-pasted',
+      flowType: 'review-pr',
+      project: 'example',
+      ticketOrPr: 'example/repo#45',
+      branch: 'feat/export',
+      ticketData: {
+        source: 'both',
+        title: 'feat: export',
+        description: `${prBody}${PR_TICKET_SEPARATOR}${jiraDescription}`,
+        acceptanceCriteria: [],
+        affectedArea: '',
+        stepsToReproduce: [],
+        screenshots: [],
+        labels: [],
+        jiraKey: 'ABC-7',
+        linkedTickets: [
+          {
+            ref: 'ABC-7',
+            url: 'https://jira.example.test/browse/ABC-7',
+            title: 'Export',
+            description: jiraDescription,
+            source: 'jira',
+            fromPrBody: true,
+          },
+        ],
+      },
+    });
+    const fetched: string[] = [];
+    await writeReviewTicketContextForRun(
+      dir,
+      { base_url: 'https://jira.example.test' },
+      run,
+      run.branch,
+      async (input) =>
+        prefetchReviewTicketContext(input, {
+          resolveAuth: () => ({
+            email: 'bot@example.test',
+            token: 'token-value-123456',
+            emailVar: 'JIRA_EMAIL',
+            tokenVar: 'JIRA_API_TOKEN',
+          }),
+          fetchIssue: async (key) => {
+            fetched.push(key);
+            return { source: 'jira', jiraKey: key, title: 't', description: '' };
+          },
+        }),
+    );
+    assert.deepEqual(fetched, ['ABC-7']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('without a project prefix, a link label pointing at another Jira instance does not skip the key', () => {
+  const { keys } = selectLinkedJiraKeys({
+    baseUrl: 'https://jira.example.test',
+    body: [
+      'Implements https://jira.example.test/browse/ABC-7',
+      'Related: [ABC-7](https://partner.example.test/browse/ABC-7)',
+    ].join('\n'),
+  });
+  assert.deepEqual(keys, ['ABC-7']);
 });

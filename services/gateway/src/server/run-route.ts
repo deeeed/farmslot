@@ -62,6 +62,7 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { readEvalBenchComparison } from '../evals/bench-comparison.js';
 import { readEvalBench } from '../evals/bench-store.js';
+import { liveCaller } from '../evals/trial-admission.js';
 import {
   evalExperimentCreate,
   evalSuiteCapGet,
@@ -163,7 +164,7 @@ export async function routeRunMethod(
   p: unknown,
   context: RouteRunMethodContext,
 ): Promise<RouteRunMethodResult> {
-  const { broadcast } = context;
+  const { broadcast, callerConnected } = context;
   // Run mutations change shared state. The RPC response goes to the caller,
   // but lifecycle updates must also reach other tabs and connected clients.
   const emit = (event: string, payload: unknown) => {
@@ -381,7 +382,7 @@ export async function routeRunMethod(
     case Methods.EVAL_EXPERIMENT_CREATE:
       return handled(evalExperimentCreate(p as EvalExperimentCreateParams));
     case Methods.EVAL_TRIAL_START:
-      return handled(evalTrialStart(p as EvalTrialStartParams, emit));
+      return handled(evalTrialStart(p as EvalTrialStartParams, emit, liveCaller(callerConnected)));
     case Methods.EVAL_BENCH_COMPARISON_GET:
       return handled(readEvalBenchComparison(p as EvalBenchComparisonGetParams));
     case Methods.EVAL_BENCH_GET:

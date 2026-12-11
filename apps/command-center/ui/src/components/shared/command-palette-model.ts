@@ -7,6 +7,7 @@ import {
   taskTitleText,
 } from '@farmslot/protocol';
 
+import { hashParams } from '../../utils/url-state.js';
 import {
   isShellRouteEnabled,
   SHELL_NAV_ITEMS,
@@ -14,6 +15,7 @@ import {
   sidebarRunRoute,
   sidebarRunSummary,
 } from '../app-shell-nav-model.js';
+import { decodeNativePaneUrlEntry, NATIVE_PANES_FIELD } from '../terminal/split-view-model.js';
 
 export type CommandPaletteCategory = 'Quick Actions' | 'Navigation' | 'Active Runs' | 'Slots';
 
@@ -30,7 +32,14 @@ export interface CommandPaletteItem {
   shortcut?: string;
   keywords: readonly string[];
   href: string;
-  actionId?: 'open-copilot' | 'toggle-copilot-overlay' | 'open-afk' | 'open-drops' | 'open-config';
+  actionId?:
+    | 'open-copilot'
+    | 'toggle-copilot-overlay'
+    | 'new-chat-session'
+    | 'switch-chat-session'
+    | 'open-afk'
+    | 'open-drops'
+    | 'open-config';
 }
 
 export interface CommandPaletteBuildInput {
@@ -47,8 +56,13 @@ export interface CommandPaletteBuildInput {
   >[];
   decisionCount?: number;
   connection?: string;
+  /** Machine of the open Chat session, where New Chat Session starts too. */
+  nativeNodeParam?: string;
+  /** Shell hash; defaults to the current address. */
+  hash?: string;
 }
 
+export { clampPaletteActiveIndex, stepPaletteIndex } from './command-palette-index.js';
 export {
   isCommandPaletteShortcutKey,
   type PaletteShortcutEvent,
@@ -132,18 +146,24 @@ function runPriority(status: string): number {
   return 2;
 }
 
-/**
- * Build categorized Command Palette items from current shell state (Quick Actions,
- * Navigation surfaces, active/waiting/parked Runs, and Fleet Slots).
- */
-export function buildCommandPaletteItems(input: CommandPaletteBuildInput): CommandPaletteItem[] {
-  const items: CommandPaletteItem[] = [];
-  const flags: FeatureFlagsMap = input.featureFlags
-    ? { ...input.featureFlags }
-    : { ...defaultFeatureFlags(), alphaFeatures: Boolean(input.alphaEnabled) };
+/** Machine of the open Chat in Chat, Sessions or Co-Pilot, or '' when unknown or ambiguous. */
+function openChatNode(input: CommandPaletteBuildInput): string {
+  if (!/^(native|terminal|copilot)$/.test(input.route)) return '';
+  if (input.nativeNodeParam) return input.nativeNodeParam;
+  if (input.route !== 'terminal') return '';
+  // A Chat tiled inline in Sessions keeps its machine in the pane list instead.
+  const [pane, ...rest] = NATIVE_PANES_FIELD.read(hashParams(input.hash));
+  return pane && !rest.length ? (decodeNativePaneUrlEntry(pane)?.executionNodeId ?? '') : '';
+}
 
-  // 1. Quick Actions
-  items.push(
+/** Quick Actions: direct jumps that don't map one-to-one onto a nav surface. */
+function buildQuickActionItems(
+  input: CommandPaletteBuildInput,
+  flags: FeatureFlagsMap,
+): CommandPaletteItem[] {
+  const node = openChatNode(input);
+  const newChatNode = node ? `&executionNodeId=${encodeURIComponent(node)}` : '';
+  return [
     ...(flags.copilot
       ? [
           {
@@ -173,6 +193,26 @@ export function buildCommandPaletteItems(input: CommandPaletteBuildInput): Comma
           },
         ]
       : []),
+    {
+      id: 'action:new-chat-session',
+      category: 'Quick Actions',
+      title: 'New Chat Session',
+      subtitle: 'Start a new Farmslot Chat session',
+      icon: '+',
+      keywords: ['new', 'session', 'chat', 'native', 'start', 'launch', 'quick'],
+      href: `#terminal?view=new&transport=native${newChatNode}`,
+      actionId: 'new-chat-session',
+    },
+    {
+      id: 'action:switch-chat-session',
+      category: 'Quick Actions',
+      title: 'Switch Chat Session',
+      subtitle: 'Browse and resume existing sessions',
+      icon: '⇄',
+      keywords: ['switch', 'resume', 'session', 'sessions', 'chat', 'native', 'quick'],
+      href: '#terminal',
+      actionId: 'switch-chat-session',
+    },
     {
       id: 'action:open-afk',
       category: 'Quick Actions',
@@ -217,7 +257,21 @@ export function buildCommandPaletteItems(input: CommandPaletteBuildInput): Comma
       href: '#config',
       actionId: 'open-config',
     },
-  );
+  ];
+}
+
+/**
+ * Build categorized Command Palette items from current shell state (Quick Actions,
+ * Navigation surfaces, active/waiting/parked Runs, and Fleet Slots).
+ */
+export function buildCommandPaletteItems(input: CommandPaletteBuildInput): CommandPaletteItem[] {
+  const items: CommandPaletteItem[] = [];
+  const flags: FeatureFlagsMap = input.featureFlags
+    ? { ...input.featureFlags }
+    : { ...defaultFeatureFlags(), alphaFeatures: Boolean(input.alphaEnabled) };
+
+  // 1. Quick Actions
+  items.push(...buildQuickActionItems(input, flags));
 
   // 2. Navigation
   for (const nav of SHELL_NAV_ITEMS) {
@@ -439,25 +493,4 @@ export function filterCommandPaletteItems(
 
   scored.sort((a, b) => b.score - a.score || a.index - b.index);
   return scored.map((entry) => entry.item);
-}
-
-/**
- * Clamp an active selection index into `[0, count - 1]`, or `-1` when the list is empty.
- * Ensures keyboard execution (`Enter`) always targets the exact visually highlighted row
- * even when live updates shrink the result list.
- */
-export function clampPaletteActiveIndex(count: number, current: number): number {
-  if (count <= 0) return -1;
-  if (!Number.isFinite(current) || current < 0) return 0;
-  if (current >= count) return count - 1;
-  return Math.floor(current);
-}
-
-/**
- * Wrap-around keyboard index stepping for ↑ / ↓ navigation in the Command Palette.
- */
-export function stepPaletteIndex(count: number, current: number, delta: number): number {
-  if (count <= 0) return -1;
-  const normalizedCurrent = current >= 0 && current < count ? current : delta >= 0 ? -1 : 0;
-  return (((normalizedCurrent + delta) % count) + count) % count;
 }

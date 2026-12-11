@@ -219,11 +219,16 @@ test('current sandbox launcher isolates home even for an older slot dev script',
   // Bind selection is explicit here; other tests exercise the activation lookup.
   writeFileSync(
     path.join(f.root, '.env.ports'),
-    'GATEWAY_PORT=0\nVITE_PORT=8809\nGATEWAY_HOST=127.0.0.1\n',
+    'GATEWAY_PORT=8808\nVITE_PORT=8809\nGATEWAY_HOST=127.0.0.1\n',
   );
   writeFileSync(path.join(f.root, 'scripts/dev.sh'), '#!/bin/sh\nexec yarn dev\n');
   const bin = path.join(f.root, 'bin');
-  writeFileSync(path.join(bin, 'lsof'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  // Readiness needs every answering port held by the launched stack.
+  writeFileSync(
+    path.join(bin, 'lsof'),
+    '#!/bin/sh\ncat "$FARMSLOT_RUNTIME_DIR/sandbox-dev.pid" 2>/dev/null\nexit 0\n',
+    { mode: 0o755 },
+  );
   writeFileSync(
     path.join(bin, 'curl'),
     '#!/usr/bin/env node\nconst fs=require("node:fs");if(!fs.existsSync(process.env.FARMSLOT_RUNTIME_DIR+"/sandbox-dev.pid"))process.exit(1);const deadline=Date.now()+5000;function poll(){if(fs.existsSync(process.env.STACK_CREDENTIAL_CAPTURE))process.exit(0);if(Date.now()>=deadline)process.exit(1);setTimeout(poll,10);}poll();\n',
@@ -236,7 +241,7 @@ test('current sandbox launcher isolates home even for an older slot dev script',
         path.join(f.root, 'framework/projects/farmslot-farm/setup/sandbox-dev.sh'),
         'start',
         '--gateway-port',
-        '0',
+        '8808',
       ],
       {
         env: { ...f.env, STACK_KEEP_CAPTURE_RUNNING: '1', FARMSLOT_RUNS_DIR: '' },

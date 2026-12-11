@@ -7,7 +7,7 @@ import './chat-action-card.js';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { highlightGeneration, onHighlighterReady } from '../../utils/code-highlight.js';
-import { renderChatMarkdown } from '../../utils/markdown.js';
+import { chatPathTargetsKey, renderChatMarkdown } from '../../utils/markdown.js';
 
 /** Asks the chat view to open a workspace file a message names (a file chip was clicked). */
 export interface ChatOpenFileDetail {
@@ -240,6 +240,8 @@ export class ChatMessageElement extends LitElement {
    * (`chat-open-file`, detail ChatOpenFileDetail). Only a host with a workspace to open them sets it.
    */
   @property({ type: Boolean }) fileLinks = false;
+  /** Files that relative paths resolved to; a relative path missing here is not a chip. */
+  @property({ attribute: false }) pathTargets?: ReadonlyMap<string, string>;
   private stopHighlightListener?: () => void;
 
   protected override createRenderRoot() {
@@ -302,9 +304,16 @@ export class ChatMessageElement extends LitElement {
   private markdownHtml(source: string): string {
     // The generation is in every key, but only code blocks re-render when it changes: the block
     // cache keys the rest without it.
-    const key = `${this.fileLinks ? 'f' : ''}${highlightGeneration()}\0${source}`;
+    const links = this.fileLinks ? `f${chatPathTargetsKey(this.pathTargets)}` : '';
+    const key = `${links}${highlightGeneration()}\0${source}`;
     if (this.markdown?.key !== key)
-      this.markdown = { key, html: renderChatMarkdown(source, { fileLinks: this.fileLinks }) };
+      this.markdown = {
+        key,
+        html: renderChatMarkdown(source, {
+          fileLinks: this.fileLinks,
+          pathTargets: this.pathTargets,
+        }),
+      };
     return this.markdown.html;
   }
 

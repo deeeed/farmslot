@@ -118,8 +118,13 @@ export function pinnedSlotWorkerTitle(worker: TmuxWorkerSummary | null): string 
   return `${worker.status.label} · ${signal}${attention}`;
 }
 
+export type PinnedSlotViewHost = Pick<
+  AppShellHost,
+  'fleetSlots' | 'runs' | 'tmuxWorkers' | 'route' | 'slotParam' | 'terminalRunParam' | 'runParam'
+>;
+
 export function pinnedSlotRun(
-  host: AppShellHost,
+  host: Pick<AppShellHost, 'runs' | 'route' | 'runParam'>,
   slotId: string,
   currentRunId?: string | null,
   slotBusy = false,
@@ -182,11 +187,11 @@ function resolvePinnedSlotDisplayStatus(
   const needsAttention =
     pinnedSlotNeedsAttention(worker) ||
     Boolean(runId && run?.decisions?.some((decision) => !decision.resolvedAt));
+  const attention = needsAttention ? 'needs attention' : '';
+  // A run pin keeps its status and names the attention, so the yellow dot is never the only cue.
   const workerStatus = runId
-    ? (run?.status ?? 'unavailable')
-    : needsAttention
-      ? 'needs attention'
-      : pinnedSlotWorkerStatus(worker);
+    ? [run?.status ?? 'unavailable', attention].filter(Boolean).join(' · ')
+    : attention || pinnedSlotWorkerStatus(worker);
   const statusColor = needsAttention
     ? '#ffcc00'
     : runId && run
@@ -196,7 +201,7 @@ function resolvePinnedSlotDisplayStatus(
 }
 
 function isPinnedSlotSelected(
-  host: AppShellHost,
+  host: PinnedSlotViewHost,
   slotId: string | undefined,
   runId: string | undefined,
   run: RunListRow | null,
@@ -209,7 +214,7 @@ function isPinnedSlotSelected(
 }
 
 export function resolvePinnedSlotShortcutView(
-  host: AppShellHost,
+  host: PinnedSlotViewHost,
   pin: PinnedSlotPreference | PinnedRunPreference,
 ): PinnedSlotShortcutView {
   const slotId = 'slotId' in pin ? pin.slotId : undefined;

@@ -7,6 +7,9 @@ import test, { type TestContext } from 'node:test';
 
 import { WebSocketServer } from 'ws';
 
+import { EVAL_TRIAL_START_TIMEOUT_MS, Methods } from '@farmslot/protocol';
+
+import { connectionCallTimeoutMs } from './call-timeout.js';
 import {
   cliReconnectWindowMs,
   connectionFailed,
@@ -15,7 +18,7 @@ import {
   GatewayConnectionError,
 } from './gateway-client.js';
 
-type Upgrade = 'answer' | 'refuse-503' | 'drop' | 'hang';
+type Upgrade = 'answer' | 'refuse-503' | 'drop' | 'hang' | 'silent';
 
 /** A local gateway stand-in that answers each request, or fails the upgrade the way a restarting gateway does. */
 async function gateway(t: TestContext, upgrade: Upgrade): Promise<string> {
@@ -30,6 +33,8 @@ async function gateway(t: TestContext, upgrade: Upgrade): Promise<string> {
       );
     } else if (upgrade === 'drop') {
       socket.destroy();
+    } else if (upgrade === 'silent') {
+      wss.handleUpgrade(req, socket, head, () => {});
     } else if (upgrade === 'answer') {
       wss.handleUpgrade(req, socket, head, (ws) =>
         ws.on('message', (raw) => {
@@ -353,3 +358,27 @@ test(
     await closed;
   },
 );
+
+test('a long-lived connection waits out the trial-start deadline and keeps a longer wait', () => {
+  assert.equal(
+    connectionCallTimeoutMs(Methods.EVAL_TRIAL_START, 30_000),
+    EVAL_TRIAL_START_TIMEOUT_MS,
+  );
+  assert.equal(connectionCallTimeoutMs(Methods.EVAL_TRIAL_START, 200_000), 200_000);
+  assert.equal(connectionCallTimeoutMs('gateway.status', 30_000), 30_000);
+});
+
+test('an open connection keeps waiting for a trial start after other calls time out', async (t) => {
+  const url = await gateway(t, 'silent');
+  const connection = await new GatewayClient({ url, timeout: 50 }).connect();
+  t.after(() => connection.close());
+  let trialSettled = false;
+  const trial = connection
+    .call(Methods.EVAL_TRIAL_START, {}, { timeoutMs: 10 })
+    .catch(() => undefined)
+    .finally(() => (trialSettled = true));
+  await assert.rejects(connection.call('gateway.status'), /Timeout/);
+  assert.equal(trialSettled, false, 'the trial start still waits for its reply');
+  connection.close();
+  await trial;
+});

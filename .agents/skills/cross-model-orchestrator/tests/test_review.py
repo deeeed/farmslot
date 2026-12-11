@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,11 +15,19 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import common
+import lead
 import review
 
 
 def reviewer_command(argv):
     return argv[0] in review.REVIEWERS
+
+
+def git(cwd, *args):
+    return subprocess.check_output([
+        "git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+        "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        *args], cwd=cwd, text=True).strip()
 
 
 class RuleSourceTests(unittest.TestCase):
@@ -27,11 +36,6 @@ class RuleSourceTests(unittest.TestCase):
             root = Path(directory)
             owner, target = root / "owner", root / "target"
             rules = Path("projects/farmslot-farm/fixtures/runtime/review-quality.md")
-            def git(cwd, *args):
-                return subprocess.check_output([
-                    "git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
-                    "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                    *args], cwd=cwd, text=True).strip()
             for repo in (owner, target):
                 repo.mkdir()
                 git(repo, "init", "-q", "-b", "main")
@@ -76,6 +80,247 @@ class RuleSourceTests(unittest.TestCase):
                 for prompt in prompts[-2:]:
                     self.assertIn("FSR-01 reviewed target rules", prompt)
                     self.assertNotIn("FSR-01 owner committed rules", prompt)
+
+
+class ProjectReviewRulesTests(unittest.TestCase):
+    def setUp(self):
+        self.started = time.monotonic()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.owner, self.target = self.root / "owner", self.root / "target"
+        self.farmslot_rules = Path("projects/farmslot-farm/fixtures/runtime/review-quality.md")
+        for repo in (self.owner, self.target):
+            repo.mkdir()
+            git(repo, "init", "-q", "-b", "main")
+            (repo / "README.md").write_text("fixture\n")
+        (self.owner / self.farmslot_rules).parent.mkdir(parents=True)
+        (self.owner / self.farmslot_rules).write_text("FSR-01 generic rules\n")
+        (self.target / "docs").mkdir()
+        (self.target / "docs/review.md").write_text("Domain rule A1 from the base\n")
+        for repo in (self.owner, self.target):
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "test: fixture")
+        self.base = git(self.target, "rev-parse", "HEAD")
+        # The PR branch tries to weaken its own rules; reviews must keep the base copy.
+        git(self.target, "checkout", "-qb", "change")
+        (self.target / "docs/review.md").write_text("PR rewrote its own rules\n")
+        git(self.target, "commit", "-qam", "test: change")
+        self.sha = git(self.target, "rev-parse", "HEAD")
+        self.prompts = []
+        self.verdict = "APPROVE"
+        self.during_review = lambda: None
+        self.config = {"state_dir": str(self.root / "state"), "reviews": {}}
+        self.args = argparse.Namespace(repo="example/app", pr=7, cwd=str(self.target),
+                                       report=str(self.root / "REPORT.md"), base="main", conflict_only=False)
+
+    def tearDown(self):
+        print(f"{self.id().split('.')[-1]}: {time.monotonic() - self.started:.3f}s")
+
+    def review(self, rules=None):
+        if rules is not None:
+            self.config["reviews"]["rules"] = rules
+        def command(argv, **kwargs):
+            if argv[0] == "node":
+                return subprocess.CompletedProcess(argv, 0, "## Diff scope\n", "")
+            return common.run(argv, **kwargs)
+        def reviewer(_config, _name, prompt, _file, _cwd, fields, _prior):
+            self.prompts.append(prompt)
+            self.during_review()
+            return f"VERDICT: {self.verdict}\nCOMMIT: {fields['head']}\n", {"transport": "fixture"}
+        with self.owner_checkout(), patch.object(review, "run", side_effect=command), \
+                patch.object(review, "_reviewer", side_effect=reviewer):
+            return review.review(self.config, self.args)
+
+    def owner_checkout(self):
+        return patch.object(review, "__file__", str(self.owner / ".agents/skills/cross-model-orchestrator/scripts/review.py"))
+
+    def test_default_prompt_keeps_generic_rules_without_section_headers(self):
+        self.review()
+        self.assertEqual(2, len(self.prompts))
+        for prompt in self.prompts:
+            self.assertIn(review.GENERIC_RULES_INTRO, prompt)
+            self.assertNotIn("## Review rules", prompt)
+            self.assertTrue(prompt.endswith(f"{self.farmslot_rules}\n\nFSR-01 generic rules\n\n"))
+
+    def test_generic_rules_and_file_from_the_review_base_are_concatenated(self):
+        (self.target / "docs/review.md").write_text("uncommitted rules must not leak\n")
+        self.review({"example/app": ["farmslot", {"path": "docs/review.md"}], "default": []})
+        self.assertEqual(2, len(self.prompts))
+        for prompt in self.prompts:
+            self.assertIn(review.CONFIGURED_RULES_INTRO, prompt)
+            self.assertIn("## Review rules 1 of 2", prompt)
+            self.assertIn("FSR-01 generic rules", prompt)
+            self.assertIn(f"## Review rules 2 of 2\nRules source: docs/review.md@{self.base}", prompt)
+            self.assertIn("Domain rule A1 from the base", prompt)
+            self.assertNotIn("PR rewrote its own rules", prompt)
+            self.assertNotIn("uncommitted rules must not leak", prompt)
+
+    def ready(self):
+        with self.owner_checkout():
+            return all(lead.approvals(self.config, "example/app", 7, git(self.target, "rev-parse", "HEAD")).values())
+
+    def state(self):
+        return json.loads(review.review_state_path(self.config, "example/app", 7).read_text())
+
+    def commit(self, name):
+        (self.target / name).write_text(f"{name}\n")
+        git(self.target, "add", name)
+        git(self.target, "commit", "-qm", f"test: {name}")
+
+    def test_changed_rules_on_the_same_head_void_the_approval_and_rerun_in_full(self):
+        self.review()
+        self.assertTrue(self.ready())
+        self.assertEqual("frozen", self.review()["status"])
+        self.assertEqual(1, self.state()["round"])
+        self.config["reviews"]["rules"] = {"example/app": ["farmslot", {"path": "docs/review.md"}]}
+        self.assertFalse(self.ready())
+        self.verdict = "REQUEST_CHANGES"
+        state = self.review()
+        self.assertEqual((2, "full", self.base), (state["round"], state["rounds"][-1]["mode"], state["rounds"][-1]["base"]))
+        self.assertIn("Review the complete PR diff in this round", self.prompts[-1])
+        self.assertFalse(self.ready())
+        self.verdict = "APPROVE"
+        self.assertEqual("frozen", self.review()["status"])
+        self.assertTrue(self.ready())
+
+    def stale_freeze_runs_a_full_round(self, case, mode):
+        self.review()
+        if case == "changed":
+            self.config["reviews"]["rules"] = {"default": [{"path": "docs/review.md"}]}
+        else:
+            state = self.state()
+            state["rounds"][-1].pop("rules_digest")
+            state.pop("verdict_round")
+            common.write_json(review.review_state_path(self.config, "example/app", 7), state)
+        self.commit("fix.txt")
+        self.assertFalse(self.ready())
+        if mode:
+            setattr(self.args, mode, True)
+        self.verdict = "REQUEST_CHANGES"
+        state = self.review()
+        self.assertEqual((2, "full"), (state["round"], state["rounds"][-1]["mode"]))
+        self.assertNotIn("frozen_sha", state)
+        self.assertFalse(self.ready())
+        vars(self.args).update(conflict_only=False, approved_delta=False)
+        self.verdict = "APPROVE"
+        self.assertEqual("frozen", self.review()["status"])
+        self.assertTrue(self.ready())
+
+    def test_frozen_pr_with_a_new_head_and_changed_rules_runs_a_full_conflict_round(self):
+        self.stale_freeze_runs_a_full_round("changed", "conflict_only")
+
+    def test_frozen_pr_with_a_new_head_and_no_recorded_digest_runs_a_full_delta_round(self):
+        self.stale_freeze_runs_a_full_round("legacy", "approved_delta")
+
+    def test_frozen_pr_with_a_new_head_and_no_recorded_digest_runs_a_full_plain_round(self):
+        self.stale_freeze_runs_a_full_round("legacy", None)
+
+    def test_moving_the_same_text_to_another_source_counts_as_a_rule_change(self):
+        git(self.target, "checkout", "-q", "main")
+        (self.target / "docs/copy.md").write_text((self.target / "docs/review.md").read_text())
+        git(self.target, "add", ".")
+        git(self.target, "commit", "-qm", "test: copy rules")
+        git(self.target, "checkout", "-q", "change")
+        git(self.target, "rebase", "-q", "main")
+        self.review({"example/app": [{"path": "docs/review.md"}]})
+        self.assertTrue(self.ready())
+        before = self.state()["verdict_round"]["rules_digest"]
+        self.config["reviews"]["rules"] = {"example/app": [{"path": "docs/copy.md"}]}
+        self.assertFalse(self.ready())
+        state = self.review()
+        self.assertEqual((2, "full"), (state["round"], state["rounds"][-1]["mode"]))
+        self.assertNotEqual(before, state["verdict_round"]["rules_digest"])
+        self.assertEqual(self.prompts[0].split("\n\n")[-2], self.prompts[-1].split("\n\n")[-2])
+        self.assertTrue(self.ready())
+
+    def gate_reason(self):
+        self.config["projects"] = {"example/app": {}}
+        pr = {"state": "OPEN", "headRefOid": self.sha, "isDraft": False, "mergeable": "MERGEABLE"}
+        with self.owner_checkout(), patch.object(lead, "pr_view", return_value=pr):
+            return lead.gate(self.config, "example/app", 7, self.sha)["reason"]
+
+    def status_error(self):
+        self.config.update(projects={"example/app": {}}, lanes=[])
+        pr = {"state": "OPEN", "headRefOid": self.sha, "isDraft": False, "statusCheckRollup": []}
+        with self.owner_checkout(), patch.object(lead, "pr_view", return_value=pr), \
+                patch("lanes.status", return_value=[]):
+            return lead.heartbeat(self.config, read_only=True)["reviews"][0].get("error", "")
+
+    def test_readiness_names_changed_rules(self):
+        self.review()
+        self.config["reviews"]["rules"] = {"example/app": [{"path": "docs/review.md"}]}
+        self.assertEqual("review rules changed since the approved round", self.gate_reason())
+
+    def test_readiness_and_status_surface_unresolvable_rules(self):
+        self.review()
+        shutil.rmtree(self.target)
+        self.assertRegex(self.gate_reason(), r"^review rules unresolvable: .*target")
+        self.assertIn("target", self.status_error())
+
+    def test_rule_read_timeout_is_an_unresolvable_reason_and_a_status_error(self):
+        self.review()
+        def stalled(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, 60)
+        with patch.object(review, "run", side_effect=stalled):
+            self.assertRegex(self.gate_reason(), r"^review rules unresolvable: timed out reading review rules")
+            self.assertIn("timed out reading review rules", self.status_error())
+
+    def test_stale_top_level_approvals_never_pair_with_a_rejecting_rerun(self):
+        self.review()
+        stale = {name: (review.review_dir(self.config, "example/app", 7) / f"{name}.md").read_text()
+                 for name in review.REVIEWERS}
+        self.config["reviews"]["rules"] = {"example/app": ["farmslot", {"path": "docs/review.md"}]}
+        self.verdict = "REQUEST_CHANGES"
+        during = []
+        self.during_review = lambda: during.append(self.gate_reason())
+        self.review()
+        self.assertTrue(during)
+        self.assertTrue(all(reason == "no completed review round with recorded rules for this head"
+                            for reason in during))
+        # A reader holding the old approval files still sees the rejecting round record.
+        for name, text in stale.items():
+            (review.review_dir(self.config, "example/app", 7) / f"{name}.md").write_text(text)
+        self.assertEqual("both latest verdicts must approve exact head", self.gate_reason())
+
+    def test_changed_rules_after_a_final_round_approval_stop_with_their_reason(self):
+        self.review()
+        state = self.state()
+        state["round"] = 5
+        common.write_json(review.review_state_path(self.config, "example/app", 7), state)
+        self.config["reviews"]["rules"] = {"default": [{"path": "docs/review.md"}]}
+        with self.assertRaisesRegex(RuntimeError, "maximum 5"):
+            self.review()
+        self.assertEqual("stopped", self.state()["status"])
+        self.assertTrue(Path(self.args.report).read_text().startswith(
+            "STOPPED example/app#7 r5: review rules changed after the final-round approval"))
+
+    def test_changed_rules_after_a_rejected_final_round_keep_the_stop_diagnosis(self):
+        self.verdict = "REQUEST_CHANGES"
+        self.review()
+        state = self.state()
+        state.update(round=5, status="stopped")
+        common.write_json(review.review_state_path(self.config, "example/app", 7), state)
+        self.config["reviews"]["rules"] = {"default": [{"path": "docs/review.md"}]}
+        with self.assertRaisesRegex(RuntimeError, "maximum 5"):
+            self.review()
+        self.assertEqual(2, len(self.prompts))
+        self.assertEqual("stopped", self.state()["status"])
+        self.assertNotIn("stop_reason", self.state())
+        self.assertNotIn("final-round approval", Path(self.args.report).read_text())
+
+    def test_missing_unsafe_or_command_sources_stop_before_any_round(self):
+        cases = (([], ValueError, "nonempty"),
+                 ([{"path": "docs/missing.md"}], RuntimeError, "not a regular file"),
+                 ([{"path": "docs"}], RuntimeError, "not a regular file"),
+                 ([{"path": "../outside.md"}], ValueError, "normalized"),
+                 ([{"command": ["/bin/sh", "-c", "echo rules"]}], ValueError, "unknown"),
+                 ([{"path": "docs/review.md", "command": ["/bin/echo"]}], ValueError, "unknown"))
+        for sources, error, message in cases:
+            with self.subTest(sources=sources), self.assertRaisesRegex(error, message):
+                self.review({"example/app": sources})
+        self.assertEqual([], self.prompts)
+        self.assertFalse(review.review_state_path(self.config, self.args.repo, self.args.pr).exists())
 
 
 class WorkerReviewRulesTests(unittest.TestCase):

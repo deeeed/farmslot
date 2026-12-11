@@ -5,8 +5,6 @@ import type { Run, SlotStatus, SlotWorkspace } from '@farmslot/protocol';
 
 await import('../runtime/mock-pty.test-support.js');
 const fleet = await import('../fleet/state.js');
-const work = await import('../methods/slot/workspace.js');
-const recovery = await import('../methods/slot/recover-workspace.js');
 const store = await import('../runs/store.js');
 const { makeRun } = await import('../run-engine/test-fixtures.js');
 let workspace: SlotWorkspace;
@@ -40,6 +38,9 @@ const slot: SlotStatus = {
 mock.module('../fleet/state.js', {
   namedExports: { ...fleet, loadFleetStatus: async () => ({ slots: [slot] }) },
 });
+// Recovery admission reads the fleet too: load the recovery graph after this mock.
+const work = await import('../methods/slot/workspace.js');
+const recovery = await import('../methods/slot/recover-workspace.js');
 let inspectGate: Promise<void> | undefined;
 /** Thrown by the next inspection only. */
 let inspectFailure: Error | undefined;

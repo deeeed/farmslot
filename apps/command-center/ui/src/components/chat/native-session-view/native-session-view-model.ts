@@ -96,14 +96,6 @@ export function legacyCopilotSessionKeyForView(
   return `farmslot-copilot:${host.storageScope}:${scopedSuffix}`;
 }
 
-export function formatSessionChoice(
-  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>,
-): string {
-  return session.executionNodeId === 'local'
-    ? session.id
-    : JSON.stringify([session.executionNodeId, session.id]);
-}
-
 export function computeTimeline(host: NativeSessionViewState): NativeTimelineEntry[] {
   if (host.timelineEvents !== host.transcript.events) {
     host.timelineEvents = host.transcript.events;

@@ -155,6 +155,30 @@ export function nativeAwayFromEnd(distanceFromEnd: number): boolean {
   return !nativeFollowScrolled(NATIVE_FOLLOW_LATEST, distanceFromEnd).following;
 }
 
+/** How long a fling holds the reader's place after its last scroll event: Android can drop its end. */
+export const NATIVE_FLING_HOLD_MS = 400;
+
+/**
+ * How long a drag holds the reader's place after its last scroll event. Android can cancel a drag
+ * (a rejected palm touch) with no drag end and no focus loss; this expiry ends it.
+ */
+export const NATIVE_DRAG_HOLD_MS = 60_000;
+
+/**
+ * What a change in the list's content or height does to the reader's place: keep the end in view
+ * (`pin`), re-read whether the reader is still at the end after opening a cell (`recheck`), or
+ * leave it (`hold`). A finger on the list or its fling owns the position, so it always holds:
+ * otherwise the next streamed token pulls a reader who just began scrolling up back to the end.
+ */
+export function nativeFollowAction(input: {
+  following: boolean;
+  userScrolling: boolean;
+  disclosed: boolean;
+}): 'pin' | 'recheck' | 'hold' {
+  if (input.disclosed) return 'recheck';
+  return input.following && !input.userScrolling ? 'pin' : 'hold';
+}
+
 export interface SavedConversationControls<TPending = unknown> {
   draft?: string;
   pending?: TPending;

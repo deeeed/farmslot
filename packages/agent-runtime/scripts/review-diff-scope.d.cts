@@ -4,6 +4,7 @@ export interface DiffScopeCandidate {
 }
 
 export const REVIEW_DIFF_SCOPE_RULE: string;
+export function publishedWordingViolations(text: string): string[];
 export function diffScopeCandidates(files: readonly string[]): DiffScopeCandidate[];
 export function buildDiffScopePacket(
   files: readonly string[],

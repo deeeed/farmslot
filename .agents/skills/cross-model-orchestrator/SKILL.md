@@ -80,13 +80,22 @@ IDs in `reviews.clean_sessions`; fresh lanes start without a worker goal. Sessio
 bound to one canonical PR. Missing or changed identity, pending questions, queued input, or a
 timeout fails the round. Fresh subprocess fallback records prior findings and its continuity choice.
 Project config may choose reviewer argv commands. Missing output never approves.
+`reviews.rules` maps `owner/repo` or `default` to a list of rule sources, concatenated in order:
+`"farmslot"` (the built-in rules, the default) or `{"path": "<repo-relative file>"}`, a regular file
+read at the review merge-base so a PR cannot rewrite its own rules. Commit generated rules as a file.
+Each header names its source. A missing, empty or non-file source stops the review before a round starts.
+Each completed round stores its parsed verdicts and a digest of every source's identity and text in one
+state write. Readiness for durable reviews reads only that frozen round record, re-resolves the rules
+and needs a matching digest; it reports changed or unresolvable rules with their cause. Changed or unrecorded rules make the next run, in any mode, a full review of the current
+head within the five-round cap. After a round-5 approval they write STOPPED, and the lead decides;
+a rejected round 5 keeps its reviewer diagnosis.
 
 Configure `reviews.legacy_root` for existing PRs. Their canonical verdict files remain there until
 merge; do not copy historical rounds or start new state for them. Only new PRs use durable review
 state. A new review state always owns its verdicts exclusively, with no fallback to old approvals.
 
-Only the latest top-level `codex.md` and `claude.md` in the PR's review directory count.
-Their first two lines must be exactly:
+Each reviewer's output, saved as the top-level `codex.md` and `claude.md`, is parsed into the round
+record. Legacy reviews read those files directly. Their first two lines must be exactly:
 
 ```text
 VERDICT: APPROVE

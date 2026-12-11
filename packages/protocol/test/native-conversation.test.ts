@@ -22,6 +22,7 @@ import {
   NATIVE_CONVERSATION_LIMITS,
   type NativeConversationUpdate,
   type NativeSessionDeltaPayload,
+  type NativeSessionEvent,
   type NativeSessionReadResult,
   type NativeSessionSubscribeParams,
 } from '../src/rpc/native-session.js';
@@ -192,6 +193,32 @@ test('bounded active text retains the prefix and exposes its original journal co
   snapshot = reduceNativeConversation(snapshot, reset);
   assert.equal(snapshot.events[0].text, 'durable prefix');
   assert.equal(snapshot.cursor, 30);
+});
+
+test("a reconnect's reset keeps the events already shown as the same objects", () => {
+  let snapshot = reduceNativeConversation(undefined, initial);
+  snapshot = reduceNativeConversation(snapshot, delta(1, 'hello'));
+  const shown = snapshot.events[0];
+  const before = snapshot;
+  const streamCursor = before.streamCursor;
+  assert.ok(shown && streamCursor);
+  const reset = (events: NativeSessionEvent[], hostGeneration = streamCursor.hostGeneration) => ({
+    ...initial,
+    kind: 'reset' as const,
+    cursor: { ...streamCursor, hostGeneration },
+    snapshot: { ...before, events },
+  });
+
+  const replayed = reduceNativeConversation(snapshot, reset([{ ...shown }]));
+  assert.equal(replayed.events[0], shown);
+
+  const changed = reduceNativeConversation(snapshot, reset([{ ...shown, text: 'hello again' }]));
+  assert.notEqual(changed.events[0], shown);
+  assert.equal(changed.events[0]?.text, 'hello again');
+
+  // Another host's history is a new source: nothing carries over.
+  const restarted = reduceNativeConversation(snapshot, reset([{ ...shown }], 'other-host'));
+  assert.notEqual(restarted.events[0], shown);
 });
 
 test('streaming text and thinking deltas evict older history before recording mid-message omissions', () => {

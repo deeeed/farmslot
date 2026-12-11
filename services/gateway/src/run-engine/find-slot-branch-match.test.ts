@@ -221,6 +221,8 @@ function applyRivalClaim(id: string, holder: Run): void {
 }
 // The load-pin policy each selection pass ran under.
 const previewPins: Array<boolean | undefined> = [];
+// Slots whose occupancy hold must refuse the claim predicate instead of failing the test.
+const heldClaims = new Set<string>();
 const claim: typeof core.claimSlotStatusIf = async (id, predicate, fields) => {
   if (rivalClaim?.slot === id) {
     const { rival } = rivalClaim;
@@ -234,6 +236,7 @@ const claim: typeof core.claimSlotStatusIf = async (id, predicate, fields) => {
     phase: null,
     ...liveRows.get(id),
   };
+  if (heldClaims.has(id) && !predicate(row)) return { claimed: false, epoch: null };
   assert.equal(predicate(row), true);
   claims.push(id);
   const epoch = (Number(row.slot_epoch) || 0) + 1;
@@ -301,7 +304,11 @@ mock.module('../dispatch/index.js', {
       return { ...ref, consumedAt: new Date().toISOString() };
     },
     resolveExecutePressureOutcome: ({ decision }: { decision?: PressureAdmissionDecision }) => {
-      assert.equal(decision?.state, 'disabled');
+      // Enforced (green) admission only where a test models a pressure preview.
+      assert.equal(
+        decision?.state,
+        pressureRefs && decision?.state === 'green' ? 'green' : 'disabled',
+      );
       return { rejection: null, acceptedOverride: null };
     },
     PressureAdmissionRejectedError: class extends Error {},
@@ -1738,6 +1745,96 @@ test('branch affinity skips a held slot still under a prepare guard', async (t) 
   assert.equal(result.outputs?.selectedSlot, free.slot);
   assert.notEqual(result.outputs?.selectionMethod, 'affinity');
   assert.deepEqual(claims, [free.slot]);
+});
+
+test('a held affinity slot that refuses its claim falls back to another eligible slot', async (t) => {
+  reset('pr-complete', 'example-org/terminal#210');
+  affinitySlot = { ...candidate('held-recovery', 'node-a', branch), lifecycle: 'held' };
+  const free = candidate('free-b', 'node-b', 'main');
+  slots.splice(0, slots.length, affinitySlot, free);
+  // The preview admitted the affinity machine; the fallback lands on another one.
+  pressureRefs = true;
+  run.pressureAdmissionRef = { machine: 'node-a', pressureGeneration: 'current' };
+  cleanSlots.add(free.slot);
+  expectedSlot = free.slot;
+  liveRows.set(affinitySlot.slot, {
+    lifecycle: 'held',
+    phase: 'occupied',
+    current_run_id: null,
+    held_reason: 'Recovery cleanup: checkout could not be parked',
+    workspace_recovery: { id: 'failed-recovery' },
+  });
+  heldClaims.add(affinitySlot.slot);
+  t.after(() => heldClaims.clear());
+  for (const [machine, cpu] of [
+    ['node-a', 0.2],
+    ['node-b', 0.6],
+  ] as const)
+    // Evaluated and green: an enforced decision, unlike `loadDecision`'s disabled gate.
+    pressureDecisions.set(machine, {
+      outcome: 'admitted',
+      machine,
+      state: 'green',
+      evidence: loadDecision(machine, cpu).evidence,
+    });
+  const result = await executeFindSlotStep(run.id, run, 0, context);
+  assert.equal(result.outputs?.selectedSlot, free.slot);
+  assert.equal(run.pressureAdmissionRef, undefined, 'the fallback pick is admitted afresh');
+  assert.notEqual(result.outputs?.selectionMethod, 'affinity');
+  assert.deepEqual(claims, [free.slot]);
+  assert.match(
+    String((result.inputs?.affinityRefusal as { reason?: string } | undefined)?.reason),
+    /resume its recovery with `farmslot slot refresh held-recovery --recover`/,
+  );
+});
+
+test("an affinity slot whose previous run's recovery is held falls back before the claim", async () => {
+  reset('pr-complete', 'example-org/terminal#210');
+  affinitySlot = { ...candidate('held-journal', 'node-a', branch), lifecycle: 'held' };
+  const free = candidate('free-b', 'node-b', 'main');
+  slots.splice(0, slots.length, affinitySlot, free);
+  cleanSlots.add(free.slot);
+  expectedSlot = free.slot;
+  // The previous run's recovery journal holds the checkout; its cleanup refuses as a plain error.
+  liveRows.set(affinitySlot.slot, {
+    workspace_recovery: {
+      id: 'previous-recovery',
+      phase: 'cleanup',
+      completed: ['inspect'],
+      identity: {
+        epoch: 3,
+        branch,
+        headSha: 'a'.repeat(40),
+        dirtyFingerprint: '',
+        currentRunId: null,
+        cleanupRunId: null,
+        handoffRunId: null,
+        recoveryId: 'previous-recovery',
+      },
+    },
+  });
+  finishedRefusal = 'Finished slot held-journal cleanup refused: recovery is held';
+  finishedRefusalOnce = true;
+  pressureRefs = true;
+  run.pressureAdmissionRef = { machine: 'node-a', pressureGeneration: 'current' };
+  for (const [machine, cpu] of [
+    ['node-a', 0.2],
+    ['node-b', 0.6],
+  ] as const)
+    pressureDecisions.set(machine, {
+      outcome: 'admitted',
+      machine,
+      state: 'green',
+      evidence: loadDecision(machine, cpu).evidence,
+    });
+  const result = await executeFindSlotStep(run.id, run, 0, context);
+  assert.deepEqual(finishedReclaims, [affinitySlot.slot, free.slot]);
+  assert.equal(result.outputs?.selectedSlot, free.slot);
+  assert.deepEqual(claims, [free.slot]);
+  assert.match(
+    String((result.inputs?.affinityRefusal as { reason?: string } | undefined)?.reason),
+    /cleanup refused: recovery is held/,
+  );
 });
 
 test('the branch-affinity card does not offer a free slot still under a prepare guard', async (t) => {

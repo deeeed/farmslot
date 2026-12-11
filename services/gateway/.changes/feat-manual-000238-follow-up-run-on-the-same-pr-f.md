@@ -1,0 +1,4 @@
+- A follow-up run on the same PR now reclaims the previous run's clean, pushed slot: a branch rebased past the earlier run's dispatch baseline is parked under a ref and reset instead of failing find-slot with "holds work that is not run X's own branch commits".
+- Branch affinity falls back to another eligible slot when the held slot refuses its claim, instead of failing the run.
+- Slot recovery reads the agent's live runner process before trusting a `working` row: a finished run's leftover `working` state is cleared, and a live agent is refused with the one command to run next.
+- `slot release`, `slot prepare` and find-slot refusals for a slot held by a failed recovery name `farmslot slot refresh <slot> --recover` with the real slot id, so the operator is never sent back to `slot release`.

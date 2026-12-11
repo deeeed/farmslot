@@ -5,10 +5,18 @@ import {
   normalizeAcceptanceCriteria,
   type ReviewWorkspaceSubject,
   type Run,
-  runLinkedTicketRefs,
 } from '@farmslot/protocol';
 
 import { redactCommandCredentials, REDACTED_CREDENTIAL } from '../core/credential-redaction.js';
+import {
+  describeScopeTicketSelection,
+  dispatchTicketRefs,
+  linkedJiraKeyPattern,
+  PR_TICKET_SEPARATOR,
+  type ScopeTicketField,
+  type ScopeTicketSelection,
+  selectScopeTickets,
+} from '../dispatch/scope-ticket.js';
 import {
   type FetchedJiraIssue,
   fetchJiraIssue,
@@ -112,61 +120,54 @@ function normalizeHttpBaseUrl(raw: string | null | undefined): string | null {
 }
 
 /**
- * Extract linked Jira issue keys from explicit refs, PR title, branch name, and body.
+ * Select the review's scope tickets from explicit refs, PR title, branch name, and body.
  * When `projectPrefix` is configured, only keys matching `<projectPrefix>-<number>`
- * are extracted so prose identifiers (such as RFC-123 or AC-1) are ignored.
- * Deduplicated in priority order and bounded to `maxTickets` (default 3).
+ * are considered so prose identifiers (such as RFC-123 or AC-1) are ignored.
+ * Explicit refs come first, then keys the PR closes or fixes, then Refs, then other
+ * mentions; keys marked as follow-up or related work are skipped. Bounded to
+ * `maxTickets` (default 3), but explicit refs are never cut.
  */
-export function extractLinkedJiraKeys(input: TicketKeyExtractionInput): string[] {
+export function selectLinkedJiraKeys(input: TicketKeyExtractionInput): ScopeTicketSelection {
   const maxTickets = Math.max(1, Math.floor(input.maxTickets ?? DEFAULT_MAX_TICKETS));
   const rawPrefix = typeof input.projectPrefix === 'string' ? input.projectPrefix.trim() : '';
   const prefix = VALID_PROJECT_PREFIX.test(rawPrefix) ? rawPrefix.toUpperCase() : null;
   const baseUrl = normalizeHttpBaseUrl(input.baseUrl);
-  const seen = new Set<string>();
-  const keys: string[] = [];
-
-  const record = (raw: string): boolean => {
+  const normalize = (raw: string): string | null => {
     const key = raw.trim().toUpperCase();
-    if (!VALID_JIRA_KEY.test(key)) return false;
-    if (prefix && !key.startsWith(`${prefix}-`)) return false;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    keys.push(key);
-    return keys.length >= maxTickets;
+    if (!VALID_JIRA_KEY.test(key)) return null;
+    return prefix && !key.startsWith(`${prefix}-`) ? null : key;
   };
 
-  for (const explicit of input.explicitKeys ?? []) {
-    if (record(explicit)) return keys;
-  }
-
+  let pattern: RegExp | undefined;
+  let fields: ScopeTicketField[] = [];
   if (prefix) {
-    const pattern = new RegExp(
+    pattern = new RegExp(
       `(?<![A-Za-z0-9])(${escapeRegExp(prefix)}-[1-9]\\d*)(?![A-Za-z0-9])`,
       'gi',
     );
-    for (const source of [input.title, input.branch, input.body]) {
-      if (typeof source !== 'string' || !source) continue;
-      for (const match of source.matchAll(pattern)) {
-        if (record(match[1]!)) return keys;
-      }
-    }
-    return keys;
+    fields = [
+      { name: 'PR title', text: input.title },
+      { name: 'branch name', text: input.branch },
+      { name: 'PR body', text: input.body },
+    ];
+  } else if (baseUrl) {
+    pattern = linkedJiraKeyPattern(baseUrl, [input.title, input.body]);
+    fields = [
+      { name: 'PR title', text: input.title },
+      { name: 'PR body', text: input.body },
+    ];
   }
 
-  if (baseUrl) {
-    const linkPattern = new RegExp(
-      `${escapeRegExp(baseUrl)}/browse/([A-Z][A-Z0-9]*-[1-9]\\d*)(?![A-Za-z0-9])`,
-      'gi',
-    );
-    for (const source of [input.title, input.body]) {
-      if (typeof source !== 'string' || !source) continue;
-      for (const match of source.matchAll(linkPattern)) {
-        if (record(match[1]!)) return keys;
-      }
-    }
-  }
-
-  return keys;
+  const selection = selectScopeTickets({
+    explicitKeys: input.explicitKeys,
+    fields,
+    pattern,
+    normalize,
+  });
+  // Dispatch refs rank first and are never cut by the bound.
+  const dispatched = selection.chosen.filter(({ source }) => source === 'dispatch').length;
+  const chosen = selection.chosen.slice(0, Math.max(maxTickets, dispatched));
+  return { ...selection, keys: chosen.map(({ key }) => key), chosen };
 }
 
 /**
@@ -264,7 +265,7 @@ export async function prefetchReviewTicketContext(
   const baseUrl = normalizeHttpBaseUrl(input.jira?.base_url);
   if (!baseUrl) return null;
 
-  const keys = extractLinkedJiraKeys({
+  const selection = selectLinkedJiraKeys({
     projectPrefix: input.jira?.project,
     baseUrl,
     title: input.title,
@@ -273,7 +274,13 @@ export async function prefetchReviewTicketContext(
     explicitKeys: input.explicitKeys,
     maxTickets: input.maxTickets,
   });
-  if (keys.length === 0) return null;
+  const warn = deps.warn ?? ((message: string) => console.warn(message));
+  const { keys } = selection;
+  if (keys.length === 0) {
+    if (selection.skipped.length > 0)
+      warn(`[review-ticket-context] ${describeScopeTicketSelection(selection)}`);
+    return null;
+  }
 
   const config: JiraConfig = {
     baseUrl,
@@ -281,7 +288,6 @@ export async function prefetchReviewTicketContext(
     apiTokenEnv: input.jira?.api_token_env,
   };
   const resolveAuth = deps.resolveAuth ?? resolveJiraAuth;
-  const warn = deps.warn ?? ((message: string) => console.warn(message));
   const auth = resolveAuth(config);
   const secretValues = [
     auth.token ?? '',
@@ -299,6 +305,7 @@ export async function prefetchReviewTicketContext(
   const fetchIssue = deps.fetchIssue ?? fetchJiraIssue;
   const timeoutMs = Math.max(250, Math.floor(input.timeoutMs ?? DEFAULT_TICKET_FETCH_TIMEOUT_MS));
 
+  const unreadable: Array<{ key: string; reason: string }> = [];
   const results = await Promise.all(
     keys.map(async (key): Promise<PrefetchedTicketEntry | null> => {
       try {
@@ -313,6 +320,7 @@ export async function prefetchReviewTicketContext(
           secretValues,
         );
         warn(`[review-ticket-context] Jira pre-fetch failed for ${key} (non-fatal): ${reason}`);
+        unreadable.push({ key, reason });
         return null;
       }
     }),
@@ -320,13 +328,14 @@ export async function prefetchReviewTicketContext(
 
   const tickets = results.filter((entry): entry is PrefetchedTicketEntry => entry !== null);
   if (tickets.length === 0) return null;
+  const rendered = { ...selection, unreadable };
 
   return {
     artifactPath: TICKET_CONTEXT_ARTIFACT,
     keys: tickets.map((ticket) => ticket.key),
     tickets,
-    markdown: renderTicketContextMarkdown(tickets),
-    inlineSummary: renderTicketContextInlineSummary(tickets),
+    markdown: renderTicketContextMarkdown(tickets, rendered),
+    inlineSummary: renderTicketContextInlineSummary(tickets, rendered),
   };
 }
 
@@ -382,10 +391,29 @@ export function prefetchReviewWorkspaceTicketContext(
       title: subject.title,
       branch: subject.branch,
       body: subject.body,
-      explicitKeys: runLinkedTicketRefs(run),
+      explicitKeys: dispatchTicketRefs(run),
     },
     prefetcher,
   );
+}
+
+/**
+ * The PR body alone. Run enrichment (`fetchPRData`) appends the primary Jira ticket's
+ * description after `PR_TICKET_SEPARATOR`, and task preparation may append more context after
+ * that; none of it is PR text, so cut at the inserted ticket description.
+ */
+function prBodyOf(ticketData: Run['ticketData']): string | undefined {
+  const description = ticketData?.description;
+  const primary = ticketData?.linkedTickets?.find((t) => t.ref === ticketData.jiraKey);
+  if (!description || ticketData?.source !== 'both' || !primary?.description) return description;
+  // An empty PR body leaves only the ticket description, possibly followed by task context.
+  if (
+    description === primary.description ||
+    description.startsWith(`${primary.description}\n\nAdditional Farmslot context:\n`)
+  )
+    return '';
+  const at = description.indexOf(`${PR_TICKET_SEPARATOR}${primary.description}`);
+  return at === -1 ? description : description.slice(0, at);
 }
 
 /** Fail-open pre-fetch and write of `artifacts/ticket-context.md` for slot-based `review-pr` runs. */
@@ -402,8 +430,8 @@ export async function writeReviewTicketContextForRun(
       jira,
       title: run.ticketData?.title,
       branch: run.branch ?? branch,
-      body: run.ticketData?.description,
-      explicitKeys: runLinkedTicketRefs(run),
+      body: prBodyOf(run.ticketData),
+      explicitKeys: dispatchTicketRefs(run),
     },
     prefetcher,
   );

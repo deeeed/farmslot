@@ -2,13 +2,15 @@
 
 import concurrent.futures
 import fcntl
+import hashlib
 import json
 import os
 import re
+import subprocess
 import time
 from pathlib import Path
 
-from common import append_report, resolve_path, run, write_json
+from common import append_report, read_json, resolve_path, run, write_json
 import lanes
 
 
@@ -96,10 +98,77 @@ def _frozen_review_rules(cwd, sha):
     return f"Rules source: {source}@{sha}:{rules_path}\n\n{rules}"
 
 
-def _prompt(repo, pr, sha, base, number, mode, previous, diff_scope, review_rules):
+GENERIC_RULES_INTRO = """The canonical Farmslot rules are retained below from their owning checkout.
+Use those retained bytes; do not look for Farmslot's rules in an unrelated target repository."""
+CONFIGURED_RULES_INTRO = """The review rules are retained below, frozen from the source named in each header.
+Use those retained bytes; do not look for other rules in the target repository."""
+
+
+def _rule_file(cwd, base, path):
+    """Project files come from the review base, so a PR cannot rewrite its own rules."""
+    if Path(path).is_absolute() or ".." in Path(path).parts or str(Path(path)) != path:
+        raise ValueError(f"review rules path must be a normalized repository-relative path: {path}")
+    entry = run(["git", "ls-tree", base, "--", path], cwd=cwd).stdout.split("\t", 1)[0].split()
+    if len(entry) != 3 or entry[1] != "blob" or entry[0] == "120000":
+        raise RuntimeError(f"review rules {path} are not a regular file at base {base}")
+    return f"Rules source: {path}@{base}\n\n" + run(["git", "show", f"{base}:{path}"], cwd=cwd).stdout
+
+
+def _review_rules(config, repo, cwd, sha, base):
+    """Every configured source must yield text; a review never runs without rules."""
+    table = config.get("reviews", {}).get("rules", {})
+    sources = table.get(repo, table.get("default", ["farmslot"]))
+    if not isinstance(sources, list) or not sources:
+        raise ValueError(f"reviews.rules for {repo} must be a nonempty list of sources")
+    sections, identity = [], []
+    for source in sources:
+        if source == "farmslot":
+            text = _frozen_review_rules(cwd, sha)
+        elif isinstance(source, dict) and set(source) == {"path"} and isinstance(source["path"], str):
+            text = _rule_file(cwd, base, source["path"])
+        else:
+            raise ValueError(f"unknown review rules source for {repo}: {source!r}")
+        body = text.split("\n\n", 1)[1]
+        if not body.strip():
+            raise RuntimeError(f"review rules source returned no text: {text.splitlines()[0]}")
+        sections.append(text)
+        # Headers carry moving commit IDs; the digest binds each source's identity to its bytes.
+        identity.append([source, body])
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    if sources == ["farmslot"]:
+        return GENERIC_RULES_INTRO, sections[0], digest
+    return CONFIGURED_RULES_INTRO, "\n\n".join(
+        f"## Review rules {number} of {len(sections)}\n{text}" for number, text in enumerate(sections, 1)), digest
+
+
+def round_verdicts(config, repo, pr, sha):
+    """Verdicts and their rules digest from one read of the completed, frozen round record.
+
+    Returns the verdicts and None, or a reason the approvals do not count. Rule resolution
+    failures, including timeouts, raise with their cause for the caller to report.
+    """
+    state = read_json(review_state_path(config, repo, pr), {})
+    bound = state.get("verdict_round") or {}
+    verdicts = {name: bound.get("verdicts", {}).get(name) == "APPROVE" for name in REVIEWERS}
+    if bound.get("head") != sha or not bound.get("rules_digest"):
+        return {name: False for name in REVIEWERS}, "no completed review round with recorded rules for this head"
+    if state.get("frozen_sha") != sha:
+        return {name: False for name in REVIEWERS}, None
+    if not all(verdicts.values()):
+        return verdicts, None
+    try:
+        digest = _review_rules(config, repo, Path(bound["cwd"]), sha, bound["rules_base"])[2]
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f"timed out reading review rules: {error}") from error
+    return verdicts, None if digest == bound["rules_digest"] else "review rules changed since the approved round"
+
+
+def _prompt(repo, pr, sha, base, number, mode, previous, diff_scope, rules_intro, review_rules):
     scope = (
         "Review the complete PR diff for this first round."
         if number == 1
+        else "Review the complete PR diff in this round; the review rules changed since the last round."
+        if mode == "full"
         else "Review ONLY this saved delta and whether earlier blockers were fixed."
     )
     if mode == "conflict-only":
@@ -133,8 +202,7 @@ home or proof they are dead. Evidence must prove behavior; recipe captures need 
 New default tests must finish in 5 seconds each and the default suite in 5 minutes. No fixed waits
 of 1 second or more and no background processes without teardown. Require measured test durations.
 
-The canonical Farmslot rules are retained below from their owning checkout.
-Use those retained bytes; do not look for Farmslot's rules in an unrelated target repository.
+{rules_intro}
 Include the rules' criteria ledger in your verdict, with a row for every rule, including exclusions:
 Rule ID | Applies and why | Outcome | Frozen source/test evidence or gap
 Confirmed applicable rule violations require REQUEST_CHANGES; missing proof remains NOT_CHECKED.
@@ -336,7 +404,7 @@ def _report_status(report, repo, pr, state, directory):
     if state["status"] == "frozen":
         append_report(report, f"FROZEN {identity} {state['frozen_sha']}: both reviews approve; lead must check CI and merge gates")
     elif number >= 5:
-        append_report(report, f"STOPPED {identity} r5: {_stop_reason(directory, number)}")
+        append_report(report, f"STOPPED {identity} r5: {state.get('stop_reason') or _stop_reason(directory, number)}")
     elif number == 4:
         append_report(report, f"ESCALATE {identity} r4: {_stop_reason(directory, number)}")
     else:
@@ -379,13 +447,22 @@ def _locked_review(config, args, directory):
         raise ValueError("--conflict-files requires --conflict-only")
     if getattr(args, "conflict_base", None) and not conflict_only:
         raise ValueError("--conflict-base requires --conflict-only")
-    if state.get("frozen_sha") and not conflict_only and not approved_delta:
+    merge_base = run(["git", "merge-base", args.base, sha], cwd=cwd).stdout.strip()
+    rules_intro, review_rules, rules_digest = _review_rules(config, args.repo, cwd, sha, merge_base)
+    # Changed or unrecorded rules void earlier approvals: any mode becomes a full round on this head.
+    rules_changed = bool(state["rounds"]) and state["rounds"][-1].get("rules_digest") != rules_digest
+    if rules_changed:
+        conflict_only = approved_delta = False
+    if state.get("frozen_sha") and not conflict_only and not approved_delta and not rules_changed:
         if state["status"] != "frozen" or sha != state["frozen_sha"]:
             raise RuntimeError("approved PR is frozen; use --approved-delta for CI/test fixes or --conflict-only for resolutions")
         _report_status(args.report, args.repo, args.pr, state, directory)
         return state
     if state["round"] >= 5:
-        if state["status"] != "frozen":
+        if state["status"] != "frozen" or rules_changed:
+            if state["status"] == "frozen":
+                state["stop_reason"] = ("review rules changed after the final-round approval; "
+                                        "the lead decides whether to merge or restart the review")
             state["status"] = "stopped"
             write_json(path, state)
             _report_status(args.report, args.repo, args.pr, state, directory)
@@ -407,11 +484,11 @@ def _locked_review(config, args, directory):
         mode = "conflict-only"
         state["conflict_manifest"] = _conflict_manifest(args, state, cwd, sha)
         base = previous["head"] if previous["mode"] == "conflict-only" else state["conflict_manifest"]["baseline"]
-    elif state["rounds"]:
+    elif state["rounds"] and not rules_changed:
         base = state["rounds"][-1]["head"]
         mode = "approved-delta" if approved_delta else "delta"
     else:
-        base = run(["git", "merge-base", args.base, sha], cwd=cwd).stdout.strip()
+        base = merge_base
         mode = "full"
     fields = {"repo": args.repo, "pr": str(args.pr), "head": sha, "base": base,
               "round": str(number), "mode": mode}
@@ -420,21 +497,25 @@ def _locked_review(config, args, directory):
         if not run(["git", "diff", "--name-only", "-z", base, sha], cwd=cwd).stdout:
             raise RuntimeError("approved-delta requires changed review inputs")
         _require_retained_reviewers(config, state, cwd, fields)
-    review_rules = _frozen_review_rules(cwd, sha)
     round_dir = directory / f"r{number}"
     round_dir.mkdir()
     scope_script = Path(__file__).resolve().parents[4] / "packages/agent-runtime/scripts/review-diff-scope.cjs"
     approval_policy = config.get("projects", {}).get(args.repo, {}).get("approvalPolicy", {})
     diff_scope = run(["node", str(scope_script), "packet", str(cwd), args.base, sha, json.dumps(approval_policy)], cwd=cwd).stdout
-    prompt = _prompt(args.repo, args.pr, sha, base, number, mode, _previous(directory, state["rounds"]), diff_scope, review_rules)
+    prompt = _prompt(args.repo, args.pr, sha, base, number, mode, _previous(directory, state["rounds"]), diff_scope, rules_intro, review_rules)
     prompt_file = round_dir / "prompt.md"
     _save_text(prompt_file, prompt)
-    item = {"number": number, "head": sha, "base": base, "mode": mode, "started_at": time.time()}
+    item = {"number": number, "head": sha, "base": base, "mode": mode, "rules_digest": rules_digest,
+            "started_at": time.time()}
     if conflict_only:
         item["conflict_manifest"] = state["conflict_manifest"]
     write_json(round_dir / "request.json", item)
     state.update(round=number, head=sha, status="running", report=str(args.report))
     state.pop("error", None)
+    state.pop("verdict_round", None)
+    if rules_changed:
+        state.pop("frozen_sha", None)
+        state.pop("conflict_manifest", None)
     state["rounds"].append(item)
     # Reserve before subprocesses start: failures, timeouts and crashes cannot reset the cap.
     write_json(path, state)
@@ -475,6 +556,10 @@ def _locked_review(config, args, directory):
         state["error"] = result["error"]
     _save_text(round_dir / "result.json", json.dumps(result, indent=2) + "\n")
     state["reviewers"] = outcomes
+    # Readiness trusts only this record: verdicts and rules digest land in one state write.
+    state["verdict_round"] = {"number": number, "head": sha, "rules_digest": rules_digest,
+                              "rules_base": merge_base, "cwd": str(cwd),
+                              "verdicts": {name: outcomes[name]["verdict"] for name in REVIEWERS}}
     for reviewer, outcome in outcomes.items():
         if outcome.get("session_id"):
             state.setdefault("reviewer_bindings", {})[reviewer] = {

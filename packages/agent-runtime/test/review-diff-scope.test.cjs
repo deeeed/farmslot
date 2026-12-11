@@ -6,8 +6,10 @@ const { mkdtempSync, writeFileSync, mkdirSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { renderApprovalPolicy } = require('@farmslot/protocol/review-approval-policy.cjs');
 const {
   REVIEW_DIFF_SCOPE_RULE,
+  publishedWordingViolations,
   diffScopeCandidates,
   buildDiffScopePacket,
   gitDiffScopeFiles,
@@ -39,15 +41,16 @@ test('scope packet lists every file without granting an exception or treating an
   assert.ok(packet.includes('"category":"agent/editor configuration"'));
   assert.ok(packet.includes('Any scope BLOCKER requires REQUEST_CHANGES, never APPROVE'));
   assert.ok(packet.includes('Warm reviews keep correctness checks on their saved delta'));
-  assert.ok(buildDiffScopePacket([], 'missing base').includes('UNVERIFIED: missing base'));
+  assert.ok(buildDiffScopePacket([], 'missing base').includes('Scope unverified: missing base'));
   assert.match(
     buildDiffScopePacket(['src/order.ts'], undefined, { maxNits: 0 }),
     /more than 0 nits requires COMMENT/,
   );
 });
 
-test('scope rule and packet footer flag behavioral changes beyond the ticket root cause as blockers', () => {
-  const blockerHeading = 'BLOCKER unless the ticket explicitly authorizes the change:';
+test('scope rule and packet footer flag silent behavioral changes beyond the ticket root cause as blockers', () => {
+  const blockerHeading =
+    "BLOCKER when the scope ticket does not cover the change and the PR title or description does not state it as the PR's purpose (a silent change):";
   const expectedBullet =
     "- Behavioral or production-code changes beyond the ticket's root cause (extra features, unsolicited edits to neighboring components or callers, or speculative fixes for unrelated paths not required by the ticket's acceptance criteria).";
   const expectedFooter =
@@ -55,13 +58,74 @@ test('scope rule and packet footer flag behavioral changes beyond the ticket roo
 
   const blockerIndex = REVIEW_DIFF_SCOPE_RULE.indexOf(blockerHeading);
   const bulletIndex = REVIEW_DIFF_SCOPE_RULE.indexOf(expectedBullet);
-  const shouldFixIndex = REVIEW_DIFF_SCOPE_RULE.indexOf('SHOULD-FIX:');
+  const questionIndex = REVIEW_DIFF_SCOPE_RULE.indexOf('QUESTION, not a blocker');
   assert.ok(blockerIndex >= 0);
-  assert.ok(bulletIndex > blockerIndex && bulletIndex < shouldFixIndex);
+  assert.ok(bulletIndex > blockerIndex && bulletIndex < questionIndex);
 
   const packet = buildDiffScopePacket(['src/order.ts']);
   assert.ok(packet.includes(expectedBullet));
   assert.ok(packet.includes(expectedFooter));
+});
+
+test('a follow-up-only ticket with a dependency-upgrade PR asks for the ticket, while a silent dependency change stays a blocker', () => {
+  // Generic fixture: "chore: upgrade example-lib to 29.0.0" changes package.json and yarn.lock,
+  // and its body names one ticket only as "Follow-up: ABC-7 tracks the docs migration".
+  const packet = buildDiffScopePacket(['package.json', 'yarn.lock']);
+  assert.deepEqual(
+    diffScopeCandidates(['package.json', 'yarn.lock']).map(({ category }) => category),
+    ['dependency/lockfile', 'dependency/lockfile'],
+  );
+  assert.match(
+    packet,
+    /A ticket the PR marks as follow-up, related or tracking other work is never the scope ticket\./,
+  );
+  assert.match(
+    packet,
+    /use the dispatch ticket, then the ticket the PR closes or fixes, then tickets listed as Refs, then other linked tickets/,
+  );
+  // Stated purpose: a minor question, not a blocker.
+  assert.match(
+    packet,
+    /QUESTION, not a blocker: when the scope ticket does not cover one of these changes but the PR title or description states it as the PR's purpose, report a minor finding that asks "Link the ticket that covers <change>\."/,
+  );
+  // Silent change with an unrelated ticket: still a blocker that blocks approval.
+  assert.match(packet, /^- dependency\/lockfile\.$/m);
+  assert.match(packet, /a silent sensitive change is still a blocker/);
+  assert.match(packet, /Any scope BLOCKER requires REQUEST_CHANGES, never APPROVE/);
+});
+
+test('missing or ambiguous scope is a plain "Scope unverified" ask, never a blocker by itself', () => {
+  assert.match(
+    REVIEW_DIFF_SCOPE_RULE,
+    /when no scope ticket was found, or several could apply and none is preferred, report a minor finding that says "Scope unverified" and asks for the ticket link\. Scope unverified is never a blocker by itself/,
+  );
+  const packet = buildDiffScopePacket([], 'fatal: bad revision');
+  assert.ok(packet.includes('Scope unverified: fatal: bad revision'));
+  assert.ok(!packet.includes('UNVERIFIED'));
+});
+
+test('published wording: findings name the ticket, and the rendered rule and report template carry no process jargon', () => {
+  assert.match(
+    REVIEW_DIFF_SCOPE_RULE,
+    /Name the ticket key, say what it covers and which files fall outside it/,
+  );
+  assert.match(
+    REVIEW_DIFF_SCOPE_RULE,
+    /`File \| Ticket AC or required test \| Scope note or finding`/,
+  );
+  const rendered = [
+    REVIEW_DIFF_SCOPE_RULE,
+    renderApprovalPolicy(),
+    buildDiffScopePacket(['package.json', 'src/order.ts']),
+  ].join('\n');
+  assert.deepEqual(publishedWordingViolations(rendered), []);
+  // The lint catches each banned term outside the line that names them.
+  assert.deepEqual(
+    publishedWordingViolations(
+      'Per the frozen ticket the task requires authorization.\nTrigger: package.json',
+    ).map((term) => term.toLowerCase()),
+    ['frozen', 'the task', 'authorization', 'trigger:'],
+  );
 });
 
 test('whole-contribution inventory uses the publication merge base and includes deleted rename paths', (t) => {

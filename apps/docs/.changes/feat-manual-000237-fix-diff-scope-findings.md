@@ -1,0 +1,1 @@
+- Document how review diff scope picks the scope ticket and when a scope finding is a question, a blocker or "Scope unverified".

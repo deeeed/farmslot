@@ -9,13 +9,13 @@ import { loadSlotVars } from '../../core/index.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 
 import { recoverSlotWorkspace } from './recover-workspace.js';
-import { type EventEmitter, RECOVER_HINT } from './shared.js';
+import { type EventEmitter, recoverHint } from './shared.js';
 import { inspectSlotWorkspace } from './workspace.js';
 
 export function slotRefreshBlockedReason(slot: SlotStatus | undefined): string | null {
   if (!slot) return null;
   if (slot.workspace?.recovery)
-    return `Slot ${slot.slot} requires verified recovery. ${RECOVER_HINT}`;
+    return `Slot ${slot.slot} requires verified recovery. ${recoverHint(slot.slot)}`;
   const lc = slot.lifecycle;
   if (lc !== 'busy' && lc !== 'held' && !slot.currentRunId) return null;
   const runRef = slot.currentRunId ? ` (run ${slot.currentRunId.slice(0, 8)})` : '';

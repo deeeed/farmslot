@@ -514,7 +514,7 @@ test('slotRefreshBlockedReason names the --recover exit for a slot with recovery
     }),
   );
   assert.match(reason ?? '', /demo-1 requires verified recovery/);
-  assert.match(reason ?? '', /farmslot slot refresh <slot> --recover/);
+  assert.match(reason ?? '', /`farmslot slot refresh demo-1 --recover`/);
 });
 
 test('slotRefreshBlockedReason rejects held lifecycle and includes run reference', () => {
