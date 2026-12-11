@@ -27,7 +27,7 @@ function run(action: 'isolate' | 'restore', spec: BlindGitSpec): void {
 const packs = (directory: string) =>
   readdirSync(path.join(directory, 'objects/pack')).filter((name) => name.endsWith('.pack'));
 
-function fixture(label: string, withModule: boolean) {
+function fixture(label: string, withModule: boolean, moduleAhead = false) {
   const dir = path.join(root, label);
   const repo = path.join(dir, 'repo');
   mkdirSync(repo, { recursive: true });
@@ -43,6 +43,13 @@ function fixture(label: string, withModule: boolean) {
     git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', upstream, 'sdk');
   }
   const baseSha = commit(repo, 'base');
+  let moduleHead: string | undefined;
+  if (moduleAhead) {
+    // A reference-only file past the trial's base: the original module keeps this HEAD.
+    writeFileSync(path.join(repo, 'sdk/answer.txt'), 'reference-only\n');
+    moduleHead = commit(path.join(repo, 'sdk'), 'hidden module answer');
+    commit(repo, 'hidden answer');
+  }
   const spec: BlindGitSpec = {
     slotId: 'restore-fixture',
     slotEpoch: 1,
@@ -54,7 +61,7 @@ function fixture(label: string, withModule: boolean) {
     referenceCommits: [],
   };
   run('isolate', spec);
-  return { repo, spec };
+  return { repo, spec, moduleHead };
 }
 
 /** Stage `staged`, then edit the file again: the staged blob exists only in the trial's store. */
@@ -75,6 +82,23 @@ test('a staged blob inside an initialized submodule survives restore', () => {
   assert.equal(git(module, 'rev-parse', ':value.txt'), staged, 'the module index still stages it');
   assert.equal(git(module, 'cat-file', 'blob', staged), 'staged');
   assert.equal(readFileSync(path.join(module, 'value.txt'), 'utf8'), 'edited after staging\n');
+});
+
+test('a submodule whose original head differs from the trial base receives only the staged delta', () => {
+  const { repo, spec, moduleHead } = fixture('ahead', true, true);
+  const module = path.join(repo, 'sdk');
+  writeFileSync(path.join(module, 'value.txt'), 'staged\n');
+  git(module, 'add', 'value.txt');
+  writeFileSync(path.join(module, 'added.txt'), 'added\n');
+  git(module, 'add', 'added.txt');
+  run('restore', spec);
+  assert.equal(git(module, 'rev-parse', 'HEAD'), moduleHead, 'the original module head stays');
+  assert.equal(
+    git(module, 'diff', '--cached', '--name-status'),
+    'A\tadded.txt\nM\tvalue.txt',
+    'answer.txt is not staged for deletion',
+  );
+  assert.equal(git(module, 'show', ':value.txt'), 'staged');
 });
 
 test('a restore interrupted right after the Git swap has already returned the staged index', () => {

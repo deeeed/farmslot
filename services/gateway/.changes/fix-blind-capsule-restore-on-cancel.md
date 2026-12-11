@@ -1,4 +1,4 @@
 - Cancelling a blind capsule trial now restores the slot's original Git (origin remote, `protocol.allow`, no `farmslot.blindRun` marker) before releasing the slot, instead of holding the isolated Git for replay.
 - Slot refresh and workspace recovery restore Git left isolated by a blind trial that is no longer active, so the next run can fetch again. An active trial's Git, or Git a still-running agent process uses, is never touched.
-- Restoring a blind trial's Git keeps staged changes, including staged changes in submodules, and copies only the staged objects the original Git lacks. A restore interrupted before the Git swap is retried by the next refresh.
+- Restoring a blind trial's Git keeps staged changes, including staged changes in submodules (applied as a delta when the submodule's original commit differs from the trial base), and copies only the staged objects the original Git lacks. A restore interrupted before the Git swap is retried by the next refresh.
 - Refresh also refuses to restore while a trial's recorded worker pane still runs an agent, even after its tmux session was renamed.

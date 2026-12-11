@@ -1166,7 +1166,7 @@ def preserve_submodule_candidates(repo, capsule, state, candidate):
         if staged:
             # The module's index, and blobs staged only there, return with its store.
             preserve_staged_blobs(worktree, capsule, destination, git_dir=source)
-            shutil.copyfile(source / 'index', destination / 'index')
+            restore_module_index(worktree, source, destination)
         if not exported:
             continue
         objects = capsule / 'module-candidate.objects'
@@ -1178,6 +1178,27 @@ def preserve_submodule_candidates(repo, capsule, state, candidate):
             git(repo, '-c', 'core.logAllRefUpdates=false', 'update-ref',
                 'refs/farmslot/candidate/' + trial + '/' + sha, sha, git_dir=destination)
         objects.unlink()
+
+
+def restore_module_index(worktree, source, destination):
+    # The original module may sit past the trial's base, for example at a hidden
+    # reference commit. Its HEAD stays, so only the worker's staged delta moves.
+    head = git(worktree, 'rev-parse', 'HEAD', git_dir=source).stdout.decode().strip()
+    if head == git(worktree, 'rev-parse', 'HEAD', git_dir=destination).stdout.decode().strip():
+        shutil.copyfile(source / 'index', destination / 'index')
+        return
+    fields = git(worktree, 'diff-index', '--cached', '--no-renames', '-z', 'HEAD',
+                 git_dir=source).stdout.decode(errors='surrogateescape').split('\0')
+    entries = []
+    for meta, name in zip(fields[0::2], fields[1::2]):
+        _, mode, _, sha, status = meta[1:].split(' ')
+        if status == 'U':
+            raise RuntimeError('Cannot carry an unmerged index entry in %s onto its original module; '
+                               'candidate store retained at %s' % (worktree, source))
+        # Mode 000000 removes an entry the worker deleted from the index.
+        entries.append('%s %s\t%s' % (mode, sha, name))
+    git(worktree, 'update-index', '-z', '--index-info', git_dir=destination,
+        input=''.join(entry + '\0' for entry in entries).encode(errors='surrogateescape'))
 
 
 def restore_submodule_entries(state):
