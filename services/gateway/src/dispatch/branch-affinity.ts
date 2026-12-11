@@ -61,6 +61,23 @@ function matchesAffinitySlot(
   return slot.branch.includes(ticketSlug) || (prNumber != null && slot.prHealth?.pr === prNumber);
 }
 
+/** A held affinity slot is reused unless a free slot outranks it or it fails dispatch checks. */
+export function affinitySlotReusable(
+  affinity: SlotStatus,
+  freeSlots: readonly SlotStatus[],
+  slots: SlotStatus[],
+  options: SlotSelectionOptions,
+): boolean {
+  return (
+    !freeSlots.some(
+      (slot) =>
+        (compareSlotModelAvailability(slot, affinity, options) ||
+          compareDispatchPriority(slot, affinity) ||
+          compareSlotLoads(slot, affinity, options)) < 0,
+    ) && !validateSlotForDispatch(affinity, slots, slotSelectionOptionsFor(affinity, options))
+  );
+}
+
 /** Prefer a held, non-working slot already on this PR's branch. */
 export function findAffinitySlot(
   slots: SlotStatus[],

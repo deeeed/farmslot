@@ -52,6 +52,7 @@ await writeFile(
 );
 await import('../../runtime/mock-pty.test-support.js');
 const core = await import('../../core/index.js');
+const { TMUX_FIELD_SEPARATOR } = await import('../../core/tmux-fields.js');
 let head = 'a'.repeat(40),
   remote = head,
   branch = 'main',
@@ -65,6 +66,8 @@ let onFixtures = async () => {};
 let beforeMark = async () => {};
 let moves = 0;
 let remoteReads = 0;
+// What the slot's tmux pane runs: a runner process, or an idle shell.
+let paneRunner: 'present' | 'absent' = 'absent';
 const calls: string[] = [];
 // Whether the prepare guard was still held at each moment the slot was published ready.
 const guardedAtReady: boolean[] = [];
@@ -96,6 +99,10 @@ mock.module('../../core/index.js', {
         : project;
     },
     execOnSlot: async (_vars: SlotVars, command: string) => {
+      if (command.includes('list-panes -a'))
+        return { exitCode: 0, stdout: `example-slot${TMUX_FIELD_SEPARATOR}4242`, stderr: '' };
+      if (command.includes('FARMSLOT_RUNNER_PATTERN'))
+        return { exitCode: 0, stdout: paneRunner === 'present' ? '0 0 4343' : '0 1 ', stderr: '' };
       if (command.includes('FARMSLOT_OWNED_PATH_CLEANUP')) {
         calls.push('owned-support');
         return ownedCleanupFailure
@@ -328,6 +335,7 @@ const recover = (extra: Partial<SlotRefreshParams> = {}) =>
   );
 beforeEach(async () => {
   remoteReads = 0;
+  paneRunner = 'absent';
   head = 'a'.repeat(40);
   remote = head;
   branch = 'main';
@@ -403,13 +411,28 @@ test('late working observation cannot suppress the final recovery remote lookup'
   assert.equal(branch, 'main');
 });
 
-test('a working agent at recovery entry still refuses an ownerless slot', async () => {
+test('a live agent process at recovery entry still refuses an ownerless slot', async () => {
   await seed({ agent: 'working' });
+  paneRunner = 'present';
   const result = await recover();
   assert.equal(result.refreshed, false);
+  assert.match(
+    result.detail ?? '',
+    /stop it, then run `farmslot slot refresh example-slot --recover`/,
+    'the refusal names one next action',
+  );
   assert.deepEqual(calls, []);
   assert.equal(remoteReads, 0);
   assert.equal((await core.readSlotRow('example-slot'))?.agent, 'working');
+});
+
+test("a finished run's working state with no live agent process is cleared and recovered", async () => {
+  await seed({ agent: 'working' });
+  const result = await recover();
+  assert.equal(result.refreshed, true, result.detail);
+  const row = await core.readSlotRow('example-slot');
+  assert.equal(row?.agent, 'idle');
+  assert.equal(row?.lifecycle, 'ready');
 });
 
 test('unconfirmed support cleanup leaves recovery held', async () => {

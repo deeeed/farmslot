@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -728,4 +729,83 @@ test('a live teardown prevents both inspection and acquisition of an old fence',
   });
   assert.equal(probeCalls, 0);
   assert.deepEqual(await readRow(), before);
+});
+
+test('a recovery that cannot attribute a rebased PR branch to its run still releases', async () => {
+  // The run's dispatch baseline is not an ancestor of the rebased PR head, so its commits
+  // cannot be parked as the run's own; the recovery's earlier capture already parked them.
+  const repo = path.join(root, 'repo');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', repo, ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    }).trim();
+  git('init', '-q', '-b', 'main');
+  git(
+    '-c',
+    'user.name=proof',
+    '-c',
+    'user.email=proof@example.invalid',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'base',
+  );
+  git('checkout', '-q', '-b', 'pr-210');
+  const head = git('rev-parse', 'HEAD');
+  const prRun = store.createRun({
+    project: 'proof',
+    flowType: 'pr-complete',
+    ticketOrPr: '210',
+    mode: 'validation',
+    slotId: 'owned-recovery',
+  });
+  store.updateRun(prRun.id, {
+    status: 'done',
+    completedAt: new Date().toISOString(),
+    branch: 'pr-210',
+    worktreeHeadAtDispatch: 'c'.repeat(40),
+  });
+  const pending: SlotRecovery = {
+    ...recovery,
+    id: 'recovery-pr',
+    identity: { ...recovery.identity, epoch: 9, currentRunId: prRun.id, recoveryId: 'recovery-pr' },
+  };
+  await writeFile(
+    path.join(root, 'status.json'),
+    JSON.stringify({
+      slots: [{ ...row, slot_epoch: 9, current_run_id: prRun.id, workspace_recovery: pending }],
+    }),
+  );
+  afterMarker = async () => {};
+  beforeSettlement = async () => {};
+  const steps: { name: string; detail: string }[] = [];
+  let verified = 0;
+  await assert.rejects(
+    slotRelease(
+      { slotId: 'owned-recovery', preserveAgents: true },
+      (event, payload) => {
+        if (event === 'slot.release.step') steps.push(payload as { name: string; detail: string });
+      },
+      {
+        workspaceRecovery: {
+          id: pending.id,
+          epoch: 9,
+          // The second check guards the reset itself: stop there, past the park decision.
+          verifyWork: async () => {
+            if (++verified > 1) throw new Error('RESET_REACHED');
+          },
+          discardLocalWork: false,
+          parkRunId: prRun.id,
+          parkHeadSha: head,
+        },
+      },
+    ),
+    /RESET_REACHED/,
+  );
+  assert.ok(
+    steps.some((step) => step.name === 'park' && /not attributable/.test(step.detail)),
+    JSON.stringify(steps),
+  );
 });

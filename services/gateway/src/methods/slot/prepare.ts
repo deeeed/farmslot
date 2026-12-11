@@ -172,7 +172,7 @@ import {
   applySelectedApp,
   type EventEmitter,
   type PrepareCommandError,
-  RECOVER_HINT,
+  recoveryPendingRefusal,
   sanitizePhaseName,
   type SlotPrepareInternalOptions,
   type SlotPrepareResult,
@@ -204,7 +204,7 @@ async function assertWorkspaceRecoverySettled(
 ): Promise<void> {
   // Recovery's internal release path already validates its owner and epoch.
   if (!duringRelease && (await readSlotRow(slotId))?.workspace_recovery)
-    throw new Error(`Slot recovery must be retried through slot.refresh. ${RECOVER_HINT}`);
+    throw new Error(recoveryPendingRefusal(slotId));
 }
 
 export async function slotPrepare(
