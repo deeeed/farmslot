@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { formatCheckIgnoreProblem } from './lib/prettier-ignore-path.mjs';
+
 const repoRoot = process.cwd();
 const failures = [];
 
@@ -60,6 +62,19 @@ function checkWorkspaceRoot(rootName, requiredScripts, requiredReadmeSections) {
     }
     checkWorkspaceReadme(relativeDir, requiredReadmeSections);
     checkScripts(pkg, relativeDir, requiredScripts);
+  }
+}
+
+function checkFormatIgnorePaths() {
+  for (const relativeDir of ['packages', 'services', 'apps'].flatMap(workspaceDirs)) {
+    const ownIgnorePath = path.join(repoRoot, relativeDir, '.prettierignore');
+    const problem = formatCheckIgnoreProblem({
+      repoRoot,
+      workspaceDir: relativeDir,
+      script: readJson(`${relativeDir}/package.json`).scripts?.['format:check'],
+      ownIgnore: existsSync(ownIgnorePath) ? readFileSync(ownIgnorePath, 'utf8') : undefined,
+    });
+    if (problem) fail(problem);
   }
 }
 
@@ -125,6 +140,7 @@ checkWorkspaceRoot(
 );
 checkReadmeDocumentsExpectations();
 checkMovedServiceReferences();
+checkFormatIgnorePaths();
 
 if (failures.length > 0) {
   console.error('Workspace structure guard failed:');

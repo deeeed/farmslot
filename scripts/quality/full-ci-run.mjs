@@ -12,6 +12,22 @@ import path from 'node:path';
 import { isMainModule } from './lib/step-timing.mjs';
 import { latestFullReceipts, verifyFullReceipts } from './full-ci-receipts.mjs';
 
+/**
+ * One line per task that failed in this stage. The job runs every task and exits non-zero at the
+ * end, so without this the cause sits somewhere in thousands of log lines.
+ */
+export function failedTaskSummary(job, failed) {
+  if (!failed.length) return '';
+  const labels = new Map(job.tasks.map((task) => [task.id, task.label ?? task.id]));
+  return [
+    `Full CI job ${job.id}: ${failed.length} task(s) failed`,
+    ...failed.map((task) => {
+      const cause = [`status ${task.status}`, task.signal, task.error].filter(Boolean).join(', ');
+      return `- [${labels.get(task.id)}] (${task.cwd}) ${task.command}: ${cause}`;
+    }),
+  ].join('\n');
+}
+
 export function runFullJob(
   plan,
   job,
@@ -32,6 +48,7 @@ export function runFullJob(
   const stage = job.tasks.filter((task) => task.node === node);
   if (!stage.length) throw new Error(`No full CI tasks for Node ${node} in ${job.id}`);
   let stageStatus = 'ok';
+  const failed = [];
   for (const task of stage) {
     const directory = path.join(root, '.cache/full-ci/timings', task.id);
     mkdirSync(directory, { recursive: true });
@@ -78,7 +95,10 @@ export function runFullJob(
       }
     }
     receipt.tasks.push(record);
-    if (record.status !== 0) stageStatus = 'fail';
+    if (record.status !== 0) {
+      stageStatus = 'fail';
+      failed.push(record);
+    }
     // A failed independent guard must not hide the later suites in this job.
     mkdirSync(path.join(root, '.cache/full-ci/receipts'), { recursive: true });
     writeFileSync(
@@ -98,7 +118,7 @@ export function runFullJob(
     path.join(root, '.cache/full-ci/receipts', `${job.id}.json`),
     `${JSON.stringify(receipt, null, 2)}\n`,
   );
-  return { ...receipt, stageStatus };
+  return { ...receipt, stageStatus, failed };
 }
 
 if (isMainModule(import.meta.url)) {
@@ -120,6 +140,12 @@ if (isMainModule(import.meta.url)) {
     if (process.env.GITHUB_SHA && plan.sha !== process.env.GITHUB_SHA)
       throw new Error('Full plan does not match the checked-out commit');
     const receipt = runFullJob(plan, job, root);
-    if (receipt.stageStatus !== 'ok') process.exitCode = 1;
+    if (receipt.stageStatus !== 'ok') {
+      const summary = failedTaskSummary(job, receipt.failed);
+      console.error(summary);
+      if (process.env.GITHUB_STEP_SUMMARY)
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${summary}\n`);
+      process.exitCode = 1;
+    }
   }
 }

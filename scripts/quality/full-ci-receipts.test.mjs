@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { latestFullReceipts, verifyFullReceipts } from './full-ci-receipts.mjs';
-import { runFullJob } from './full-ci-run.mjs';
+import { failedTaskSummary, runFullJob } from './full-ci-run.mjs';
 
 const task = (id, node = 22) => ({ id, node, command: `echo ${id}`, cwd: '.' });
 function fixture() {
@@ -85,4 +85,25 @@ test('worker continues independent tasks, and Node24 is required before a mixed 
   assert.equal(second.stageStatus, 'ok');
   assert.equal(second.status, 'fail');
   assert.equal(second.tasks.length, 2);
+});
+
+test('a failed stage names each failed task, and a passing one prints nothing', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'full-summary-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { plan } = fixture();
+  const job = {
+    id: 'guards',
+    tasks: [
+      { ...task('format'), label: '@farmslot/run-bundle', cwd: 'packages/run-bundle' },
+      task('lint'),
+    ],
+  };
+  const spawn = (_program, args) => ({ status: args.at(-1) === 'echo format' ? 1 : 0 });
+  const result = runFullJob({ ...plan, jobs: [job] }, job, root, spawn, 22);
+
+  assert.equal(
+    failedTaskSummary(job, result.failed),
+    'Full CI job guards: 1 task(s) failed\n- [@farmslot/run-bundle] (packages/run-bundle) echo format: status 1',
+  );
+  assert.equal(failedTaskSummary(job, []), '');
 });
