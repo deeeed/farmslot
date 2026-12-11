@@ -169,6 +169,53 @@ test('a failed lookup or a miss is asked again later, and a new approval mode as
   assert.equal(requests.length, 4, 'a new approval mode is asked again');
 });
 
+test('failures at different times each get a retry render', async () => {
+  let clock = 0;
+  let online = false;
+  const retries: Array<{ run: () => void; ms: number }> = [];
+  const requests: string[][] = [];
+  const links = new NativePathLinks(
+    async (_target, paths) => {
+      requests.push(paths);
+      if (!online) throw new Error('Not connected');
+      return { resolved: paths.map((path) => `/workspace/project/${path}`) };
+    },
+    () => {},
+    () => clock,
+    (run, ms) => retries.push({ run, ms }),
+  );
+  const target = { sessionId: 's', executionNodeId: 'remote' };
+  const first = entry(1, 'assistant', 'See `notes/a.md`.');
+  const second = entry(2, 'assistant', 'See `notes/b.md`.');
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  links.targets(target, [first], first, first.text);
+  await settle();
+  clock = 4_000;
+  links.targets(target, [first, second], second, second.text);
+  await settle();
+  assert.equal(retries.length, 2, 'the later failure schedules its own render');
+
+  online = true;
+  clock = 5_000;
+  retries[0]!.run();
+  links.targets(target, [first, second], first, first.text);
+  links.targets(target, [first, second], second, second.text);
+  await settle();
+  assert.deepEqual(requests.slice(2), [['notes/a.md']], 'only the first failure is due');
+
+  clock = 9_000;
+  retries[1]!.run();
+  const linked = links.targets(target, [first, second], second, second.text);
+  await settle();
+  assert.deepEqual(requests.slice(3), [['notes/b.md']], 'the second failure is retried too');
+  assert.equal(linked.size, 0);
+  assert.equal(
+    links.targets(target, [first, second], second, second.text).get('notes/b.md'),
+    '/workspace/project/notes/b.md',
+  );
+});
+
 test('a long history is looked up two requests at a time, across renders', async () => {
   const held: Array<{ paths: string[]; answer: () => void }> = [];
   let active = 0;

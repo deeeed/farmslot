@@ -172,6 +172,28 @@ test('a stale cached file whose reread is missing keeps the tree where it was', 
   assert.equal(Reflect.get(view, 'error'), 'src/gone.ts was not found.');
 });
 
+test('a second click on a deleted file rereads it and still leaves the tree', async () => {
+  const view = makeWorkspace(async () => undefined);
+  const cache = Reflect.get(view, 'getCache').call(view);
+  cache.reads.set('src/gone.ts', { path: 'src/gone.ts', content: 'old' }, 0);
+  let reads = 0;
+  // As WorkspaceReads does for a current read: retained bytes paint, then the reread fails.
+  Reflect.set(Reflect.get(view, 'reads'), 'read', async (...args: unknown[]) => {
+    reads += 1;
+    (args[2] as (value: unknown) => void)({ path: 'src/gone.ts', content: 'old' });
+    throw Object.assign(new Error('Not found in this workspace'), { code: 'NOT_FOUND' });
+  });
+  view.tab = 'files';
+  view.directory = 'docs';
+
+  for (const click of [1, 2]) {
+    await view.openPath('src/gone.ts');
+    assert.equal(reads, click, 'each click waits for the current read');
+    assert.equal(view.directory, 'docs');
+    assert.equal(Reflect.get(view, 'error'), 'src/gone.ts was not found.');
+  }
+});
+
 test('expected read absence clears native-workspace loading without painting an error', async () => {
   const { WorkspaceReadUnavailableError } = await import('../workspace/workspace-reads.js');
   const view = makeWorkspace(() =>

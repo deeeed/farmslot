@@ -44,6 +44,9 @@ test('a reference link destination is a candidate too', () => {
     'notes/a b.md',
     'docs/spec.md',
   ]);
+  assert.deepEqual(chatRelativePathCandidates('See [spec].\r\n\r\n[spec]:\r\n  docs/spec.md\r\n'), [
+    'docs/spec.md',
+  ]);
 });
 
 test('absolute directories are read from prose, including the folder of a named file', () => {

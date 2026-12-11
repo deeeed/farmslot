@@ -81,7 +81,7 @@ test('a Bypass target the preview would refuse is not reported as resolved', asy
   });
 });
 
-test('registered slot bases are searched first in every mode, as the preview admits them', async () => {
+test('base directories keep the conversation order, nearest named first, in every mode', async () => {
   const other = `${HOME}/dev/acme/notes-repo`;
   const bypass = await scopeNativeWorkspaceResolveParams(
     ADMIN,
@@ -89,7 +89,7 @@ test('registered slot bases are searched first in every mode, as the preview adm
     true,
     deps('local', 'bypass'),
   );
-  assert.deepEqual(bypass.params.baseDirs, [`${SLOT}/config`, other]);
+  assert.deepEqual(bypass.params.baseDirs, [other, `${SLOT}/config`]);
   const ask = await scopeNativeWorkspaceResolveParams(
     ADMIN,
     params([other, `${SLOT}/config`]),

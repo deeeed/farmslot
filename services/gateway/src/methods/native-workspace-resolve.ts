@@ -21,9 +21,9 @@ export interface ScopedNativeWorkspaceResolve {
 
 /**
  * Validates `native.session.workspace.resolve` and keeps only the base directories the caller
- * could preview, in the preview's order of tiers: inside a registered slot on the session's node
- * (any mode) first, then, for an admin in a Bypass session, any directory the sensitive-file
- * denylist allows. The cwd is always searched first. A Bypass target outside the cwd and the
+ * could preview, in the conversation's order: inside a registered slot on the session's node (any
+ * mode) or, for an admin in a Bypass session, any directory the sensitive-file denylist allows.
+ * The cwd is always searched first. A Bypass target outside the cwd and the
  * slots must also pass the denylist itself, as the preview checks it per file.
  */
 export async function scopeNativeWorkspaceResolveParams(
@@ -53,11 +53,9 @@ export async function scopeNativeWorkspaceResolveParams(
   );
   const inSlot = (dir: string) => slots.some((slot) => isWithin(slot.root, dir));
   const allowed = (dir: string) => !checkExternalFileDenylist(dir, { homeDir }).blocked;
-  // Slot bases come first, so a denied file in another directory cannot hide a slot's match.
-  const baseDirs = [
-    ...input.baseDirs.filter(inSlot),
-    ...(bypassAdmin ? input.baseDirs.filter((dir) => !inSlot(dir) && allowed(dir)) : []),
-  ];
+  // The conversation's order is kept, nearest named directory first, so a path resolves where
+  // the message that names it points. A denied first match is refused, not replaced.
+  const baseDirs = input.baseDirs.filter((dir) => inSlot(dir) || (bypassAdmin && allowed(dir)));
   const admitTarget = (target: string | null) =>
     target === null || isWithin(session.cwd, target) || inSlot(target) || allowed(target)
       ? target

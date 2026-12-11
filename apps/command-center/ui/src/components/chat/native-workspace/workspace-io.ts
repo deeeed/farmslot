@@ -233,7 +233,7 @@ export async function loadWorkspaceFile(
     target: WorkspaceTarget;
     line: number;
     background?: boolean;
-    /** Settle on the current read outcome, not on bytes retained from an earlier read. */
+    /** Settle on the current read outcome, not on cached or retained bytes of an earlier read. */
     current?: boolean;
   },
 ): Promise<boolean> {
@@ -258,7 +258,7 @@ export async function loadWorkspaceFile(
       ctx.host.source = undefined;
     }
     ctx.host.loading = false;
-    if (isCacheEntryFresh(hit) && !background) return true;
+    if (isCacheEntryFresh(hit) && !background && !current) return true;
   } else if (!background) {
     ctx.host.source = undefined;
     ctx.host.diff = undefined;

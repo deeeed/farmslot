@@ -67,7 +67,8 @@ export class NativePathLinks {
   /** One queue for every render, so lookups in flight never exceed `FLUSH_CONCURRENCY`. */
   private readonly queue: LookupJob[] = [];
   private active = 0;
-  private retryScheduled = false;
+  /** The latest failure retry a render is already scheduled for. */
+  private retryAt = 0;
   /** Bumped when answers arrive; a message's targets are reused until then or a recheck is due. */
   private revision = 0;
   private readonly memo = new Map<
@@ -188,8 +189,6 @@ export class NativePathLinks {
 
   private async work(): Promise<void> {
     this.active += 1;
-    let linked = false;
-    let failed = false;
     for (let job = this.queue.shift(); job; job = this.queue.shift()) {
       const { key, target, baseDirs, chunk } = job;
       // An older native host, an offline node or a refused request cannot check paths: they
@@ -198,26 +197,25 @@ export class NativePathLinks {
         (result) => ({ files: result.resolved, retryMs: MISS_RECHECK_MS }),
         () => ({ files: chunk.map(() => null), retryMs: FAILURE_RETRY_MS }),
       );
-      failed ||= resolved.retryMs === FAILURE_RETRY_MS;
       const recheckAt = this.now() + resolved.retryMs;
+      let linked = false;
       chunk.forEach((path, index) => {
         const file = resolved.files[index] ?? null;
         putCapped(this.known, `${key}\0${path}`, { file, recheckAt }, KNOWN_LIMIT);
         linked ||= file !== null;
       });
+      // Every answer sets when its paths are asked again, so messages are recomputed; only a new
+      // link renders, as soon as it arrives.
+      this.revision += 1;
+      if (linked) this.changed();
+      // A failure renders again once it is due, so an idle view retries it too. A later failure
+      // gets its own render: an earlier one, answered by then, would leave it waiting.
+      if (resolved.retryMs === FAILURE_RETRY_MS && recheckAt > this.retryAt) {
+        this.retryAt = recheckAt;
+        this.schedule(() => this.changed(), FAILURE_RETRY_MS);
+      }
     }
     this.active -= 1;
-    // Every answer sets when its paths are asked again, so messages are recomputed; only a new
-    // link renders. A failure renders again once it is due, so an idle view retries it too.
-    this.revision += 1;
-    if (linked) this.changed();
-    if (failed && !this.retryScheduled) {
-      this.retryScheduled = true;
-      this.schedule(() => {
-        this.retryScheduled = false;
-        this.changed();
-      }, FAILURE_RETRY_MS);
-    }
   }
 }
 

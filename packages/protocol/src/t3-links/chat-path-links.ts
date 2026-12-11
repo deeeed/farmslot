@@ -14,8 +14,9 @@ const ABSOLUTE_PATH_PATTERN = /(?:^|[\s"'`(<[])(\/[^\s"'`()<>[\]]+)/g;
 const TRAILING_PUNCTUATION_PATTERN = /[.,;:!?]+$/;
 const FILE_EXTENSION_PATTERN = /\.[A-Za-z0-9_-]+$/;
 // A reference link definition: `[label]: destination`, with the destination optionally in `<>`
-// and, as CommonMark allows, on the line after the label.
-const REFERENCE_DEFINITION_PATTERN = /^ {0,3}\[[^\]\n]+\]:[ \t]*\n?[ \t]*(?:<([^>\n]+)>|(\S+))/gm;
+// and, as CommonMark allows, on the line after the label, whatever the line ending.
+const REFERENCE_DEFINITION_PATTERN =
+  /^ {0,3}\[[^\]\n]+\]:[ \t]*(?:\r\n?|\n)?[ \t]*(?:<([^>\n]+)>|(\S+))/gm;
 
 /**
  * True for a chat path that links only once the session's node finds it: relative, not
