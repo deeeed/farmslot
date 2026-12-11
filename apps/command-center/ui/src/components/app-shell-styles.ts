@@ -552,18 +552,10 @@ export function renderAppShellStyles(
         text-transform: uppercase;
         padding: 0 2px;
       }
-      farm-app .fa-active-runs-empty,
-      farm-app .fa-active-runs-more {
+      farm-app .fa-active-runs-empty {
         color: ${colors.textMuted};
         font-size: 11px;
         padding: 6px 2px 2px;
-      }
-      farm-app .fa-active-runs-more {
-        color: ${colors.accent};
-        text-decoration: none;
-      }
-      farm-app .fa-active-runs-more:hover {
-        text-decoration: underline;
       }
       farm-app .fa-active-run-wrap {
         position: relative;
@@ -667,19 +659,6 @@ export function renderAppShellStyles(
       farm-app .fa-pinned-run-pipeline {
         width: 100%;
         padding-top: 1px;
-      }
-      farm-app .fa-active-run-steps {
-        display: flex;
-        gap: 4px;
-        padding-top: 1px;
-      }
-      farm-app .fa-active-run-step {
-        height: 4px;
-        flex: 1;
-        min-width: 10px;
-        border-radius: 999px;
-        background: var(--step-color, ${colors.textMuted});
-        opacity: 0.9;
       }
       farm-app .fa-main {
         flex: 1;
