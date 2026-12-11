@@ -13,6 +13,7 @@ import { retireDraftScope } from '../../draft-scopes.js';
 import { gateway } from '../../gateway-client.js';
 import { getEditorDrafts, getEditorDraftScopeId } from '../../resource-cache.js';
 
+import { accountOverlayInset } from './account-overlay-position.js';
 import { navigateShellRoute } from './navigation-controller.js';
 import type { AppShellHost } from './types.js';
 
@@ -93,14 +94,13 @@ async function revokePersonDevice(host: AppShellHost, device: PersonDeviceSessio
   }
 }
 
-function renderAccountMenuStyles(sidebarExpanded: boolean, sidebarWidth: number) {
+function renderAccountMenuStyles(host: AppShellHost) {
   return html`<style>
     .fa-account-options {
       position: fixed;
       bottom: 16px;
-      left: ${sidebarExpanded ? sidebarWidth + 8 : 56}px;
+      ${accountOverlayInset(host, 200)}
       z-index: 100;
-      min-width: 200px;
       padding: 14px;
       border: 1px solid var(--color-border, #393945);
       border-radius: 8px;
@@ -225,7 +225,7 @@ export function renderAccountMenu(host: AppShellHost) {
     host.revokeTarget ? 0 : host.signOutUnsavedDrafts,
   );
   return html`
-    ${renderAccountMenuStyles(host._sidebarExpanded, host._sidebarWidth)}
+    ${renderAccountMenuStyles(host)}
     <div class="fa-account-options">
       <p>${personSessionCaption(gateway.personSession) || 'Account'}</p>
       <button

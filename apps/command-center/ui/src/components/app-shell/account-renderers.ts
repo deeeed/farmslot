@@ -2,6 +2,7 @@ import { html, nothing } from 'lit';
 
 import { dismissDeletedDraftNotice, getDeletedDraftCount } from '../../resource-cache.js';
 
+import { accountOverlayInset } from './account-overlay-position.js';
 import { getLoadedAccountMenuModule } from './lazy-modal-bridges.js';
 import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
@@ -39,6 +40,7 @@ const accountControlStyles = html`<style>
     bottom: 16px;
     z-index: 100;
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     padding: 6px;
     border: 1px solid var(--color-status-fail, #f87171);
@@ -67,6 +69,9 @@ const accountControlStyles = html`<style>
   }
 </style>`;
 
+/** Retry and Reload side by side, with the overlay's padding and border. */
+const ERROR_OVERLAY_WIDTH = 140;
+
 function loadAccountMenu(host: AppShellHost, retry = false): void {
   const pending = retry
     ? shellLazyPanels.retry('account-menu')
@@ -90,11 +95,10 @@ function renderAccountMenuBody(host: AppShellHost) {
   if (state.status !== 'error') return nothing;
   // Fixed like the loaded menu, so a failure never resizes the sidebar or the native header.
   // Reload covers a redeploy that removed the old hashed chunk, which Retry would refetch in vain.
-  const left = host._sidebarExpanded ? host._sidebarWidth + 8 : 56;
   return html`<div
     class="fa-account-error"
     role="alert"
-    style=${`left: ${left}px`}
+    style=${accountOverlayInset(host, ERROR_OVERLAY_WIDTH)}
     data-lazy-view-error="account-menu"
     title=${`Account menu failed to load: ${state.error}`}
   >

@@ -1,0 +1,1 @@
+- The account menu and its load-error buttons stay on screen when the window is narrower than the saved sidebar width.
