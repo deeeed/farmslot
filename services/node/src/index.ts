@@ -91,7 +91,7 @@ import { discoverCaptureCapabilities } from './capture-capabilities.js';
 import { nodeReportedFarmPaths } from './farm-paths.js';
 import { resolveGatewayCredential } from './gateway-credential.js';
 import {
-  authenticateNode,
+  authenticateWhileDiscovering,
   describeHandshakeFailure,
   GatewayRequestError,
   isDeterministicHandshakeRejection,
@@ -227,15 +227,14 @@ async function handshake(socket: WebSocket): Promise<void> {
     // Re-read on every connection attempt so issued/rotated node credentials take
     // effect on reconnect without restarting the daemon.
     const credential = resolveGatewayCredential();
-    const authenticating = authenticateNode(socket, { machine: MACHINE_NAME, credential });
-    // Started once auth.connect is sent, so its synchronous helper lookup never delays it.
-    const capabilities = discoverCaptureCapabilities();
-    const authentication = await authenticating;
+    const node = { machine: MACHINE_NAME, credential };
+    const started = authenticateWhileDiscovering(socket, node, discoverCaptureCapabilities);
+    const authentication = await started.authentication;
     step = 'registration';
     const registered = await registerNode(socket, {
       machine: MACHINE_NAME,
       pid: process.pid,
-      capabilities: await capabilities,
+      capabilities: await started.discovery,
       farmPaths,
       nativeSessions: nativeSessions.declaration,
       gatewayUrl: GATEWAY_URL,

@@ -8,6 +8,7 @@ import type { RequestFrame } from '@farmslot/protocol';
 
 import {
   authenticateNode,
+  authenticateWhileDiscovering,
   GatewayRequestError,
   isDeterministicHandshakeRejection,
   registerNode,
@@ -303,4 +304,33 @@ test('a refusal while another connection for the machine is being admitted retri
     'Another connection for node m is being admitted; refused pid 2',
   );
   assert.equal(isDeterministicHandshakeRejection(busy), false);
+});
+
+test('auth.connect is sent before discovery starts, and its reply does not wait for discovery', async (t) => {
+  const { client, close } = await serverWith((frame, server) =>
+    server.send(JSON.stringify({ type: 'res', id: frame.id, ok: true, payload: { ok: true } })),
+  );
+  t.after(close);
+  const order: string[] = [];
+  const send = client.send;
+  t.mock.method(client, 'send', function (this: unknown, ...args: unknown[]) {
+    order.push(`send ${(JSON.parse(String(args[0])) as RequestFrame).method}`);
+    return Reflect.apply(send, this, args);
+  });
+  let finish!: (value: string) => void;
+  const started = authenticateWhileDiscovering(
+    client,
+    { machine: 'fixture-machine', credential: null },
+    () => {
+      order.push('discover');
+      return new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+    },
+  );
+
+  assert.deepEqual(order, ['send auth.connect', 'discover']);
+  await started.authentication;
+  finish('capabilities');
+  assert.equal(await started.discovery, 'capabilities');
 });

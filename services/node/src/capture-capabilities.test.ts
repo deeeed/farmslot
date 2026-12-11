@@ -1,15 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { discoverCaptureCapabilities } from './capture-capabilities.js';
+import { shareDiscovery } from './capture-capabilities.js';
 
-test('overlapping connection attempts share one capture discovery, and a later one starts afresh', async () => {
-  const first = discoverCaptureCapabilities();
-  assert.equal(discoverCaptureCapabilities(), first);
-  const capabilities = await first;
-  assert.ok(capabilities.some((entry) => entry.capability === 'capture.screenshot'));
+test('overlapping discoveries share one run, and a later one starts afresh', async () => {
+  const runs: Array<() => void> = [];
+  const discover = shareDiscovery(
+    () => new Promise<number>((resolve) => runs.push(() => resolve(runs.length))),
+  );
 
-  const next = discoverCaptureCapabilities();
+  const first = discover();
+  assert.equal(discover(), first);
+  assert.equal(runs.length, 1);
+  runs[0]!();
+  assert.equal(await first, 1);
+
+  const next = discover();
   assert.notEqual(next, first);
-  await next;
+  assert.equal(runs.length, 2);
+  runs[1]!();
+  assert.equal(await next, 2);
 });

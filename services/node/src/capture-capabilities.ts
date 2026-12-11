@@ -5,17 +5,13 @@ import type { RecipeRuntimeCapabilityDeclaration } from '@farmslot/protocol';
 import { captureHelperPath } from './commands/capture-helper-path.js';
 import { exec } from './commands/exec.js';
 
-let discovery: Promise<RecipeRuntimeCapabilityDeclaration[]> | undefined;
-
-/**
- * The node's capture capabilities. Never rejects. Connection attempts that overlap share one
- * discovery, so a reconnect never starts a second doctor while one is running.
- */
-export function discoverCaptureCapabilities(): Promise<RecipeRuntimeCapabilityDeclaration[]> {
-  discovery ??= collectCaptureCapabilities().finally(() => {
-    discovery = undefined;
-  });
-  return discovery;
+/** Runs `discover` at most once at a time: callers that overlap share the running one. */
+export function shareDiscovery<T>(discover: () => Promise<T>): () => Promise<T> {
+  let running: Promise<T> | undefined;
+  return () =>
+    (running ??= discover().finally(() => {
+      running = undefined;
+    }));
 }
 
 interface CaptureHelperDoctorDocument {
@@ -94,3 +90,9 @@ function captureCapabilities(
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/**
+ * The node's capture capabilities. Never rejects. Connection attempts that overlap share one
+ * discovery, so a reconnect never starts a second doctor while one is running.
+ */
+export const discoverCaptureCapabilities = shareDiscovery(collectCaptureCapabilities);

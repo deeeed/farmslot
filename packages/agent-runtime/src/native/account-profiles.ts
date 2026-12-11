@@ -146,9 +146,9 @@ export function inspectNativeProfile<T>(
 }
 
 /**
- * Probes every active profile at once, so a sample takes as long as its slowest probe rather
- * than their sum. Every probe settles (and stops its runner) before this does; the first
- * failure in profile order is the one reported.
+ * Probes active profiles together (the inspection queue runs four at a time), so a sample of up
+ * to four takes as long as its slowest probe rather than their sum. Every probe settles (and
+ * stops its runner) before this does; the first failure in profile order is the one reported.
  */
 export async function sampleActiveProfiles<T>(
   profiles: readonly NativeProfileInfo[],

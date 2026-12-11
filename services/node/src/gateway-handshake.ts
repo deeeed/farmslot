@@ -195,6 +195,19 @@ export function authenticateNode(
   );
 }
 
+/**
+ * Sends auth.connect, then starts `discover` while its reply is pending, so discovery (whose
+ * helper lookup can block the event loop) never delays the request. Both settle independently.
+ */
+export function authenticateWhileDiscovering<T>(
+  socket: WebSocket,
+  options: NodeAuthenticateOptions,
+  discover: () => Promise<T>,
+): { authentication: Promise<GatewayAuthConnectResult>; discovery: Promise<T> } {
+  const authentication = authenticateNode(socket, options);
+  return { authentication, discovery: discover() };
+}
+
 export interface NodeRegisterOptions {
   farmPaths?: NodeFarmPaths;
   machine: string;
