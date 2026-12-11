@@ -155,10 +155,7 @@ export async function fetchPRData(
   };
 
   // Operator additions stay editable metadata, never promoted into dispatch ticket data.
-  const explicitKeys = dispatchTicketRefs({
-    ticketOrPr: run.ticketOrPr,
-    ticketData: run.ticketData,
-  });
+  const explicitKeys = dispatchTicketRefs({ ticketOrPr: run.ticketOrPr, ticketData: dispatch });
 
   if (explicitKeys.length > 0 || BROWSE_LINK.test(prData.body ?? '')) {
     try {
