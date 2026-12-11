@@ -34,16 +34,23 @@ const accountControlStyles = html`<style>
   .fa-account-menu summary::-webkit-details-marker {
     display: none;
   }
-  .fa-account-retry {
-    display: block;
-    width: 32px;
-    margin: 0 auto;
-    padding: 2px 0;
-    border: 1px solid currentColor;
+  .fa-account-error {
+    position: fixed;
+    bottom: 16px;
+    z-index: 100;
+    display: flex;
+    gap: 6px;
+    padding: 6px;
+    border: 1px solid var(--color-status-fail, #f87171);
+    border-radius: 6px;
+    background: var(--color-bg-surface, #181820);
+  }
+  .fa-account-error button {
+    padding: 2px 8px;
+    border: 1px solid var(--color-border, #494955);
     border-radius: 4px;
     background: transparent;
-    color: var(--color-status-fail, #f87171);
-    font-size: 14px;
+    color: var(--color-text-primary, #e8e8ee);
     cursor: pointer;
   }
   .fa-draft-notice {
@@ -81,19 +88,27 @@ function renderAccountMenuBody(host: AppShellHost) {
     return getLoadedAccountMenuModule()?.renderAccountMenu(host) ?? nothing;
   }
   if (state.status !== 'error') return nothing;
-  // Fits the 48 px collapsed sidebar; the full reason stays in the tooltip.
-  return html`<button
-    type="button"
-    class="fa-account-retry"
+  // Fixed like the loaded menu, so a failure never resizes the sidebar or the native header.
+  // Reload covers a redeploy that removed the old hashed chunk, which Retry would refetch in vain.
+  const left = host._sidebarExpanded ? host._sidebarWidth + 8 : 56;
+  return html`<div
+    class="fa-account-error"
     role="alert"
+    style=${`left: ${left}px`}
     data-lazy-view-error="account-menu"
-    data-lazy-view-retry="account-menu"
-    aria-label="Account menu failed to load. Retry"
-    title=${`Account menu failed to load: ${state.error}. Click to retry.`}
-    @click=${() => loadAccountMenu(host, true)}
+    title=${`Account menu failed to load: ${state.error}`}
   >
-    ↻
-  </button>`;
+    <button
+      type="button"
+      data-lazy-view-retry="account-menu"
+      @click=${() => loadAccountMenu(host, true)}
+    >
+      Retry
+    </button>
+    <button type="button" data-lazy-view-reload="account-menu" @click=${() => location.reload()}>
+      Reload
+    </button>
+  </div>`;
 }
 
 export function renderAccountControl(host: AppShellHost) {

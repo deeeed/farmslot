@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import { litBinding, litText } from '../../testing/lit-text.js';
+import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
 import { createLazyViewRegistry } from '../../utils/lazy-views.js';
 
 import type { AppShellHost } from './types.js';
@@ -28,6 +28,8 @@ const { renderAccountControl } = await import('./account-renderers.js');
 
 let updates = 0;
 const shellHost = {
+  _sidebarExpanded: false,
+  _sidebarWidth: 240,
   requestUpdate: () => {
     updates += 1;
   },
@@ -66,19 +68,47 @@ test('opening the account menu fetches the chunk once and re-renders', async () 
   assert.equal(loadCalls, 1);
 });
 
-test('chunk failure renders a compact retry that reloads the chunk', async () => {
+async function failedRender(): Promise<unknown> {
   reset();
   failLoad = true;
   await toggle(true);
-  const rendered = renderAccountControl(shellHost);
+  return renderAccountControl(shellHost);
+}
+
+test('chunk failure overlays the error out of flow so the account slot keeps its size', async () => {
+  const rendered = await failedRender();
   const text = litText(rendered);
-  assert.match(text, /class="fa-account-retry"/);
-  assert.doesNotMatch(text, /fa-lazy-error|If Command Center was recently/);
+  assert.match(text, /class="fa-account-error"/);
+  assert.match(text, /\.fa-account-error \{\s*position: fixed;/);
+  assert.equal(litBinding(rendered, 'style='), 'left: 56px');
+  shellHost._sidebarExpanded = true;
+  assert.equal(litBinding(renderAccountControl(shellHost), 'style='), 'left: 248px');
+  shellHost._sidebarExpanded = false;
+});
+
+test('retry reloads the chunk after a failure', async () => {
+  const rendered = await failedRender();
   failLoad = false;
-  const retry = litBinding(rendered, '@click=');
+  const [retry] = litBindings(rendered, '@click=');
   assert.equal(typeof retry, 'function');
   (retry as () => void)();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(loadCalls, 2);
   assert.equal(registry.getState('account-menu').status, 'loaded');
+});
+
+test('reload refreshes the page when a redeploy removed the old chunk', async () => {
+  const rendered = await failedRender();
+  const reload = mock.fn();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { value: { reload }, configurable: true });
+  try {
+    const [, reloadClick] = litBindings(rendered, '@click=');
+    (reloadClick as () => void)();
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'location', original);
+    else Reflect.deleteProperty(globalThis, 'location');
+  }
+  assert.equal(reload.mock.callCount(), 1);
+  assert.equal(loadCalls, 1);
 });
