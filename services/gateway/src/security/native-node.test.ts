@@ -92,6 +92,7 @@ test('native node declarations keep every declared boolean capability', () => {
     supportsSessionArchive: true,
     supportsAttachments: true,
     supportsRename: true,
+    supportsSessionEnv: true,
   } satisfies Required<
     Omit<NativeExecutionNodeDeclaration, 'ownerPrincipalId' | 'conversationStreaming'>
   >;

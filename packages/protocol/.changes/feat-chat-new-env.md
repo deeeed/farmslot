@@ -1,0 +1,1 @@
+- Add optional `env` standalone session environment overrides to `NativeSessionCreateParams`, `supportsSessionEnv` to `NativeExecutionNodeDeclaration`, and shared `parseNativeSessionEnvEntry` / `normalizeNativeSessionEnv` validation with a denylist for reserved control-plane, transport, executable, and dynamic-loader variables.

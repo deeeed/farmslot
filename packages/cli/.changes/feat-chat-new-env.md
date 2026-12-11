@@ -1,0 +1,1 @@
+- Add repeatable `--env KEY=VALUE` support to `farmslot chat new` (and `createChatSession`), validating POSIX variable names and reserved keys locally before dispatching `native.session.create`.

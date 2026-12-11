@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import type { Principal } from '@farmslot/protocol';
 
+import { runWithSessionOriginator } from '../security/work-originator.js';
+
 import { nativeRouteError, nativeSessionRoute } from './native-session.js';
 
 test('native RPC fails closed without an authenticated pinned profile owner', async () => {
@@ -38,4 +40,42 @@ test('the gateway preserves native runtime-skew errors from execution nodes', ()
     }),
   );
   assert.equal(error.code, 'NATIVE_HOST_VERSION_SKEW');
+});
+
+test('nativeSessionRoute rejects invalid or blocked env overrides before execution', async () => {
+  const principal: Principal = {
+    id: 'owner-1',
+    subject: { type: 'person', displayName: 'Owner' },
+    roles: [],
+  };
+  await assert.rejects(
+    runWithSessionOriginator(principal, () =>
+      nativeSessionRoute(
+        'native.session.create',
+        { runner: 'codex', cwd: '/tmp', env: { FARMSLOT_GATEWAY_TOKEN: 'secret' } },
+        principal,
+      ),
+    ),
+    { code: 'INVALID_PARAMS', message: /reserved and cannot be overridden/ },
+  );
+  await assert.rejects(
+    runWithSessionOriginator(principal, () =>
+      nativeSessionRoute(
+        'native.session.create',
+        { runner: 'codex', cwd: '/tmp', env: { 'BAD-NAME': '1' } },
+        principal,
+      ),
+    ),
+    { code: 'INVALID_PARAMS', message: /Invalid environment variable name/ },
+  );
+  await assert.rejects(
+    runWithSessionOriginator(principal, () =>
+      nativeSessionRoute(
+        'native.session.ensure',
+        { runner: 'codex', cwd: '/tmp', env: ['NOT=A_MAP'] },
+        principal,
+      ),
+    ),
+    { code: 'INVALID_PARAMS', message: /map of KEY -> VALUE/i },
+  );
 });

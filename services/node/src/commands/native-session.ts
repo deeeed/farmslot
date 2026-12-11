@@ -73,6 +73,7 @@ export class NativeNodeSessions {
         supportsSessionArchive: true,
         supportsAttachments: true,
         supportsRename: true,
+        supportsSessionEnv: true,
         supportsObservations: true,
         supportsObservationConfiguration: true,
         supportsInitialObservationConfiguration: true,

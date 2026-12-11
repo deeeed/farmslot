@@ -1,0 +1,1 @@
+- Validate standalone session `env` overrides on `native.session.create` / `native.session.ensure`, recognize `supportsSessionEnv` on execution node declarations, and fail closed when forwarding `env` overrides to older nodes that lack `supportsSessionEnv`.

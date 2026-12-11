@@ -5,6 +5,7 @@ import {
   type NativeSessionInfo,
   type NativeSessionRequester,
   type NativeSessionResponse,
+  normalizeNativeSessionEnv,
   normalizeNativeSessionName,
 } from '@farmslot/protocol';
 import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
@@ -222,6 +223,13 @@ async function routeQueuedOrLifecycleMethod(
   }
 }
 
+function applyRouteSessionEnv(params: NativeSessionCreateParams, rawEnv: unknown): void {
+  if (rawEnv === undefined) return;
+  const parsedEnv = normalizeNativeSessionEnv(rawEnv);
+  if (!parsedEnv.ok) throw new NativeSessionMethodError('INVALID_PARAMS', parsedEnv.error);
+  if (parsedEnv.env !== undefined) params.env = parsedEnv.env;
+}
+
 export async function routeNativeSession(
   client: NativeSessionClient,
   principal: string,
@@ -347,6 +355,7 @@ export async function routeNativeSession(
             throw new NativeSessionMethodError('INVALID_PARAMS', parsedName.error);
           if (parsedName.name !== undefined) params.name = parsedName.name;
         }
+        applyRouteSessionEnv(params, p.env);
         const resolvedExecutable =
           options?.executable ?? (await options?.resolveExecutable?.(params.runner))?.trim();
         if (method === Methods.NATIVE_SESSION_ENSURE) {

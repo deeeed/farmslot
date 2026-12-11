@@ -3,6 +3,7 @@ import {
   Methods,
   type NativeSessionInfo,
   type NativeSessionListResult,
+  normalizeNativeSessionEnv,
   normalizeNativeSessionName,
   type Principal,
 } from '@farmslot/protocol';
@@ -148,6 +149,25 @@ function assertValidNativeRouteParams(
   return params;
 }
 
+function validateNativeSessionEnvParam(
+  method: string,
+  params: Record<string, unknown>,
+): Record<string, unknown> {
+  if (
+    (method !== Methods.NATIVE_SESSION_CREATE && method !== Methods.NATIVE_SESSION_ENSURE) ||
+    params.env === undefined
+  )
+    return params;
+  const parsed = normalizeNativeSessionEnv(params.env);
+  if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
+  if (parsed.env === undefined) {
+    const rest = { ...params };
+    delete rest.env;
+    return rest;
+  }
+  return { ...params, env: parsed.env };
+}
+
 function maybeReadExternalWorkspace(
   method: string,
   params: Record<string, unknown>,
@@ -181,7 +201,10 @@ export async function nativeSessionRoute(
     );
   const allowWorkers = nativeOwnerCanUseWorkers(actingPrincipal);
   try {
-    const params = assertValidNativeRouteParams(value, allowWorkers);
+    const params = validateNativeSessionEnvParam(
+      method,
+      assertValidNativeRouteParams(value, allowWorkers),
+    );
     const externalRead = maybeReadExternalWorkspace(method, params, actingPrincipal, allowWorkers);
     if (externalRead) return await externalRead;
     // Pinned worker routes validate the stored owner and the caller's supervision authority.

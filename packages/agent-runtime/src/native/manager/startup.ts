@@ -34,6 +34,7 @@ import {
   createdSession,
   existingCreation,
   type NativeRunnerTransport,
+  parseRequestedSessionEnv,
   parseRequestedSessionName,
   resolveFilesystemProtection,
   resolveResumePrevious,
@@ -70,6 +71,7 @@ async function resolveLaunchRuntime(options: {
   relocation?: NativeWorkerResumeParams['relocation'];
   trustedExecutable?: string;
   sessionEnvironmentOverrides?: Readonly<Record<string, string>>;
+  standaloneEnv?: Readonly<Record<string, string>>;
 }) {
   const {
     state,
@@ -82,6 +84,7 @@ async function resolveLaunchRuntime(options: {
     relocation,
     trustedExecutable,
     sessionEnvironmentOverrides,
+    standaloneEnv,
   } = options;
   const baseEnvironment = resolveBaseEnvironment(workerLaunch, sessionEnvironmentOverrides);
   const environment = profile
@@ -120,6 +123,8 @@ async function resolveLaunchRuntime(options: {
     transport,
     hostProtection,
     workerLaunch,
+    standaloneEnv,
+    profile,
   );
   if (filesystemPolicy)
     transport.trustWorkspace?.(params.cwd, runnerEnvironment, ownerPrincipalId, {
@@ -143,6 +148,25 @@ function assertNoActiveResumeOwner(state: ManagerState, resumeSessionId?: string
     throw new Error('Native session already has an input owner');
 }
 
+function validateInitialSessionOptions(
+  state: ManagerState,
+  params: NativeSessionCreateParams,
+  workerLaunch?: NativeWorkerLaunch,
+) {
+  if (workerLaunch && params.approvalMode !== undefined)
+    throw new Error('Workers retain their launch approval policy');
+  const requestedName = parseRequestedSessionName(params.name, workerLaunch);
+  const requestedEnv = parseRequestedSessionEnv(params.env, workerLaunch);
+  const profile = params.profileId
+    ? requireNativeProfile(params.profileId, params.runner)
+    : undefined;
+  if (profile && params.accountContextId !== profile.accountContextId)
+    throw new Error('Native account profile changed; select its current account binding');
+  if (params.executionNodeId !== undefined && params.executionNodeId !== state.executionNodeId)
+    throw new Error('Native session targets another execution node');
+  return { requestedName, requestedEnv, profile };
+}
+
 async function startSession(options: StartSessionOptions): Promise<NativeSessionInfo> {
   const {
     state,
@@ -157,16 +181,11 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     sessionEnvironmentOverrides,
   } = options;
   assertResumeCurrent?.();
-  if (workerLaunch && params.approvalMode !== undefined)
-    throw new Error('Workers retain their launch approval policy');
-  const requestedName = parseRequestedSessionName(params.name, workerLaunch);
-  const profile = params.profileId
-    ? requireNativeProfile(params.profileId, params.runner)
-    : undefined;
-  if (profile && params.accountContextId !== profile.accountContextId)
-    throw new Error('Native account profile changed; select its current account binding');
-  if (params.executionNodeId !== undefined && params.executionNodeId !== state.executionNodeId)
-    throw new Error('Native session targets another execution node');
+  const { requestedName, requestedEnv, profile } = validateInitialSessionOptions(
+    state,
+    params,
+    workerLaunch,
+  );
   if (reservedId !== undefined) {
     const existing = existingCreation(state, ownerPrincipalId, params, reservedId, workerLaunch);
     if (existing) return createdSession(existing);
@@ -200,6 +219,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
       relocation,
       trustedExecutable,
       sessionEnvironmentOverrides,
+      standaloneEnv: requestedEnv,
     });
   // Validation above awaits filesystem/process probes. Recheck synchronously before reservation.
   assertResumeCurrent?.();
@@ -243,7 +263,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
   const record = reserveSessionRecord(
     state,
     info,
-    executionContext(workerLaunch, params.runner, profile),
+    executionContext(workerLaunch, params.runner, profile, requestedEnv),
     discoveredSkills,
     previous,
   );

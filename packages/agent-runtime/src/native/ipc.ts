@@ -11,6 +11,7 @@ import {
   type NativeSessionEnsureParams,
   type NativeSessionRequester,
   type NativeSessionResponse,
+  normalizeNativeSessionEnv,
   normalizeNativeSessionName,
 } from '@farmslot/protocol';
 import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
@@ -76,6 +77,8 @@ export interface HostIdentity {
   supportsAttachments?: boolean;
   /** Host supports atomic idle-guarded `close` (`ifIdle: true`) returning `NATIVE_SESSION_BUSY`. */
   supportsGuardedClose?: boolean;
+  /** Host supports optional `env` process environment overrides on standalone creation. */
+  supportsSessionEnv?: boolean;
   pid: number;
   token: string;
   socket: string;
@@ -280,6 +283,18 @@ function parseAllowedSessionEnvironment(value: unknown): Record<string, string> 
   return Object.keys(parsed).length > 0 ? parsed : undefined;
 }
 
+function applyCreateEnv(
+  params: NativeSessionCreateParams,
+  raw: Record<string, unknown>,
+  isWorker: boolean,
+): void {
+  if (raw.env === undefined) return;
+  if (isWorker) throw new Error('Worker sessions do not accept standalone env overrides');
+  const parsed = normalizeNativeSessionEnv(raw.env);
+  if (!parsed.ok) throw new Error(parsed.error);
+  if (parsed.env !== undefined) params.env = parsed.env;
+}
+
 function decodeWorkerTransferRequest(
   target: { owner: string; id: string; generation: string; leaseId: string },
   p: Record<string, unknown>,
@@ -355,6 +370,7 @@ export function decodeRequest(value: unknown): HostRequest {
       if (!parsed.ok) throw new Error(parsed.error);
       if (parsed.name !== undefined) params.name = parsed.name;
     }
+    applyCreateEnv(params, v, method === NATIVE_WORKER_ENSURE || method === NATIVE_WORKER_RESUME);
     if (method === 'ensure' || method === NATIVE_WORKER_ENSURE) {
       if (v.resumeSessionId !== undefined) throw new Error('Reserved sessionId is not for resume');
       if (method === NATIVE_WORKER_ENSURE)

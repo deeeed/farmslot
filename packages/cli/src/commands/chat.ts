@@ -26,7 +26,9 @@ import {
   type NativeSessionSendResult,
   type NativeSessionSubscribeResult,
   type NativeSessionTargetParams,
+  normalizeNativeSessionEnv,
   normalizeNativeSessionName,
+  parseNativeSessionEnvEntry,
 } from '@farmslot/protocol';
 import {
   createNativeConversationCache,
@@ -273,6 +275,45 @@ export async function listChatSessions(
   };
 }
 
+function collectEnvOption(value: string, previous: string[]): string[] {
+  return [...previous, value];
+}
+
+const CHAT_ENV_USER_ACTION =
+  'Pass environment overrides as --env KEY=VALUE with a valid POSIX variable name (repeatable).';
+
+export function parseChatEnvOptions(
+  input: readonly string[] | Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (input === undefined) return undefined;
+  let candidate: Record<string, string>;
+  if (Array.isArray(input)) {
+    if (input.length === 0) return undefined;
+    const entries = new Map<string, string>();
+    for (const raw of input) {
+      const parsed = parseNativeSessionEnvEntry(raw);
+      if (!parsed.ok) {
+        throw Object.assign(new Error(parsed.error), {
+          code: 'INVALID_PARAMS',
+          userAction: CHAT_ENV_USER_ACTION,
+        });
+      }
+      entries.set(parsed.key, parsed.value);
+    }
+    candidate = Object.fromEntries(entries);
+  } else {
+    candidate = input as Record<string, string>;
+  }
+  const normalized = normalizeNativeSessionEnv(candidate);
+  if (!normalized.ok) {
+    throw Object.assign(new Error(normalized.error), {
+      code: 'INVALID_PARAMS',
+      userAction: CHAT_ENV_USER_ACTION,
+    });
+  }
+  return normalized.env;
+}
+
 export async function createChatSession(
   client: Pick<GatewayClient, 'call'>,
   options: {
@@ -284,6 +325,7 @@ export async function createChatSession(
     effort?: string;
     mode?: string;
     approvalMode?: string;
+    env?: string[] | Record<string, string>;
   },
 ): Promise<{ session: NativeSessionInfo; summary: ChatSessionSummary }> {
   let normalizedName: string | undefined;
@@ -298,6 +340,7 @@ export async function createChatSession(
     }
     normalizedName = parsed.name;
   }
+  const normalizedEnv = parseChatEnvOptions(options.env);
   if (options.mode !== undefined && options.mode !== 'default' && options.mode !== 'plan') {
     throw Object.assign(
       new Error(`Invalid --mode '${options.mode}'. Expected 'default' or 'plan'.`),
@@ -350,6 +393,7 @@ export async function createChatSession(
     ...(options.mode ? { mode: options.mode as 'default' | 'plan' } : {}),
     ...(options.approvalMode ? { approvalMode: options.approvalMode as NativeApprovalMode } : {}),
     ...(normalizedName ? { name: normalizedName } : {}),
+    ...(normalizedEnv ? { env: normalizedEnv } : {}),
   };
 
   const created = await client.call<{ session: NativeSessionInfo }>(
@@ -952,6 +996,73 @@ function selectedNodeOption(cmd: Command): string | undefined {
   return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
 }
 
+function registerChatNewCommand(chat: Command): void {
+  chat
+    .command('new')
+    .description('Create a new Farmslot Chat session (optionally named and/or attached)')
+    .option('--name <alias>', 'Assign a friendly single-line session name')
+    .option('--cwd <dir>', 'Working directory (default: current directory)')
+    .option(
+      '--runner <runner>',
+      'Runner harness (claude, codex, antigravity, cursor, opencode, pi)',
+    )
+    .option('--model <model>', 'Model id')
+    .option('--effort <effort>', 'Reasoning effort')
+    .option('--mode <mode>', 'Interaction mode (default | plan)')
+    .option('--approval-mode <mode>', 'Tool approval policy (ask | bypass)')
+    .option(
+      '--env <KEY=VALUE>',
+      'Set an environment variable for the spawned session process (repeatable)',
+      collectEnvOption,
+      [],
+    )
+    .option('--attach', 'Attach interactive TUI immediately after creating the session')
+    .action(
+      async (
+        opts: {
+          name?: string;
+          cwd?: string;
+          runner?: string;
+          model?: string;
+          effort?: string;
+          mode?: string;
+          approvalMode?: string;
+          env?: string[];
+          attach?: boolean;
+        },
+        cmd: Command,
+      ) => {
+        const ctx = resolveContext(cmd);
+        const emit = createEmitter(ctx.output, cmd);
+        if (opts.attach && !requireTtyForInteractiveChat(emit)) return;
+        try {
+          const { session, summary } = await createChatSession(ctx.client, {
+            ...opts,
+            node: selectedNodeOption(cmd),
+          });
+          if (opts.attach) {
+            await launchChatTui(ctx, session.id, {
+              node: session.executionNodeId,
+              initialSession: session,
+            });
+            return;
+          }
+          if (emit.machine) {
+            emit.ok({ session: summary });
+            return;
+          }
+          writeLine(
+            ctx.output,
+            `${green('Created')} ${bold(summary.name ?? summary.id.slice(0, 8))} (${summary.id}) · ${summary.runner}${summary.model ? `/${summary.model}` : ''} @ ${summary.executionNodeId}`,
+          );
+          writeLine(ctx.output, dim(`Attach with: farmslot chat ${summary.id}`));
+        } catch (err) {
+          emit.fail(err);
+        }
+      },
+    );
+}
+
 export function registerChatCommand(program: Command): void {
   const chat = program
     .command('chat')
@@ -1009,63 +1120,7 @@ export function registerChatCommand(program: Command): void {
       }
     });
 
-  chat
-    .command('new')
-    .description('Create a new Farmslot Chat session (optionally named and/or attached)')
-    .option('--name <alias>', 'Assign a friendly single-line session name')
-    .option('--cwd <dir>', 'Working directory (default: current directory)')
-    .option(
-      '--runner <runner>',
-      'Runner harness (claude, codex, antigravity, cursor, opencode, pi)',
-    )
-    .option('--model <model>', 'Model id')
-    .option('--effort <effort>', 'Reasoning effort')
-    .option('--mode <mode>', 'Interaction mode (default | plan)')
-    .option('--approval-mode <mode>', 'Tool approval policy (ask | bypass)')
-    .option('--attach', 'Attach interactive TUI immediately after creating the session')
-    .action(
-      async (
-        opts: {
-          name?: string;
-          cwd?: string;
-          runner?: string;
-          model?: string;
-          effort?: string;
-          mode?: string;
-          approvalMode?: string;
-          attach?: boolean;
-        },
-        cmd: Command,
-      ) => {
-        const ctx = resolveContext(cmd);
-        const emit = createEmitter(ctx.output, cmd);
-        if (opts.attach && !requireTtyForInteractiveChat(emit)) return;
-        try {
-          const { session, summary } = await createChatSession(ctx.client, {
-            ...opts,
-            node: selectedNodeOption(cmd),
-          });
-          if (opts.attach) {
-            await launchChatTui(ctx, session.id, {
-              node: session.executionNodeId,
-              initialSession: session,
-            });
-            return;
-          }
-          if (emit.machine) {
-            emit.ok({ session: summary });
-            return;
-          }
-          writeLine(
-            ctx.output,
-            `${green('Created')} ${bold(summary.name ?? summary.id.slice(0, 8))} (${summary.id}) · ${summary.runner}${summary.model ? `/${summary.model}` : ''} @ ${summary.executionNodeId}`,
-          );
-          writeLine(ctx.output, dim(`Attach with: farmslot chat ${summary.id}`));
-        } catch (err) {
-          emit.fail(err);
-        }
-      },
-    );
+  registerChatNewCommand(chat);
 
   chat
     .command('rename')
