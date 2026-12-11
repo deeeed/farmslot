@@ -31,6 +31,20 @@ test('inspections of one home run together', async () => {
   assert.deepEqual(await Promise.all(results), ['a', 'b', 'c']);
 });
 
+test('at most four inspections run at once, and each that finishes lets the next start', async () => {
+  const started: string[] = [];
+  const probes = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => held(started, name));
+  const results = probes.map((probe) => sharedProfileOperation('/home-bounded', probe.operation));
+  await settle();
+  assert.deepEqual(started, ['a', 'b', 'c', 'd']);
+
+  probes[1]!.finish();
+  await settle();
+  assert.deepEqual(started, ['a', 'b', 'c', 'd', 'e']);
+  for (const probe of probes) probe.finish();
+  assert.deepEqual(await Promise.all(results), ['a', 'b', 'c', 'd', 'e', 'f']);
+});
+
 test('a mutation waits for inspections in flight, and a later inspection waits for it', async () => {
   const started: string[] = [];
   const first = held(started, 'inspect-1');

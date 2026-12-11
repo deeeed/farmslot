@@ -13,13 +13,11 @@ import {
   type NodeFsWatchResult,
   NodeLinkFailure,
   PROTOCOL_VERSION,
-  type RecipeRuntimeCapabilityDeclaration,
   type RequestFrame,
   type ResponseFrame,
 } from '@farmslot/protocol';
 import { configuredNodeLinkEnabled } from '@farmslot/protocol/node/slot-by-repo';
 
-import { captureHelperPath } from './commands/capture-helper-path.js';
 import { exec, resolveExecPoolDir } from './commands/exec.js';
 import { ExecRequests } from './commands/exec-requests.js';
 import {
@@ -89,6 +87,7 @@ import {
   MAX_TRANSPORT_BACKOFF,
   nodeLinkReconnectDelay,
 } from './link/reconnect.js';
+import { discoverCaptureCapabilities } from './capture-capabilities.js';
 import { nodeReportedFarmPaths } from './farm-paths.js';
 import { resolveGatewayCredential } from './gateway-credential.js';
 import {
@@ -228,8 +227,10 @@ async function handshake(socket: WebSocket): Promise<void> {
     // Re-read on every connection attempt so issued/rotated node credentials take
     // effect on reconnect without restarting the daemon.
     const credential = resolveGatewayCredential();
-    const capabilities = collectCaptureCapabilities(); // never rejects; overlaps authentication
-    const authentication = await authenticateNode(socket, { machine: MACHINE_NAME, credential });
+    const authenticating = authenticateNode(socket, { machine: MACHINE_NAME, credential });
+    // Started once auth.connect is sent, so its synchronous helper lookup never delays it.
+    const capabilities = discoverCaptureCapabilities();
+    const authentication = await authenticating;
     step = 'registration';
     const registered = await registerNode(socket, {
       machine: MACHINE_NAME,
@@ -349,83 +350,6 @@ async function handshake(socket: WebSocket): Promise<void> {
     // whether a reconnect is due.
     socket.close();
   }
-}
-
-interface CaptureHelperDoctorDocument {
-  ok?: boolean;
-  checks?: Array<{ ok?: boolean; required?: boolean; code?: string; message?: string }>;
-}
-
-async function collectCaptureCapabilities(): Promise<RecipeRuntimeCapabilityDeclaration[]> {
-  if (process.platform !== 'darwin') {
-    return captureCapabilities('unsupported', 'capture-helper capture is macOS-only');
-  }
-  try {
-    const helper = shellQuote(captureHelperPath());
-    const { stdout, stderr, exitCode } = await exec({
-      cmd: `${helper} doctor --json`,
-      timeout: 10_000,
-      maxBuffer: 1024 * 1024,
-    });
-    if (exitCode !== 0) {
-      throw new Error(stderr.trim() || stdout.trim() || `exit ${exitCode}`);
-    }
-    const doctor = JSON.parse(stdout) as CaptureHelperDoctorDocument;
-    if (doctor.ok === false) {
-      const failed = (doctor.checks ?? []).filter((check) => check.required && !check.ok);
-      const reason =
-        failed
-          .map((check) => check.message ?? check.code)
-          .filter(Boolean)
-          .join('; ') || 'capture-helper doctor reported required failures';
-      return captureCapabilities('unsupported', reason);
-    }
-    return captureCapabilities('supported');
-  } catch (error) {
-    // Capability discovery is recoverable: report unsupported status so the gateway can show
-    // the install/permission problem instead of hiding the node.
-    return captureCapabilities(
-      'unsupported',
-      `capture-helper doctor failed: ${errorMessage(error)}`,
-    );
-  }
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-function captureCapabilities(
-  status: RecipeRuntimeCapabilityDeclaration['status'],
-  reason?: string,
-): RecipeRuntimeCapabilityDeclaration[] {
-  const unsupported = status === 'unsupported';
-  return [
-    {
-      capability: 'capture.screenshot',
-      status,
-      provider: 'capture-helper',
-      ...(unsupported ? { reason } : { platforms: ['macos'], artifactTypes: ['image/png'] }),
-    },
-    {
-      capability: 'capture.stream',
-      status,
-      provider: 'capture-helper',
-      ...(unsupported ? { reason } : { platforms: ['macos'], modes: ['framed-h264'] }),
-    },
-    {
-      capability: 'record.video',
-      status,
-      provider: 'capture-helper',
-      ...(unsupported
-        ? { reason }
-        : { platforms: ['macos'], modes: ['full_run'], artifactTypes: ['video/mp4'] }),
-    },
-  ];
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function sendResponse(

@@ -3,10 +3,20 @@
 // mutation: a retirement still waits for every probe in flight, and a probe that arrives
 // after a queued mutation waits for it.
 
+/**
+ * Inspections that run at once. Each probe ends with a cleanup census, which runs four at a
+ * time against a deadline that counts its wait (process-tree.ts); a larger burst would queue
+ * censuses into that deadline.
+ */
+const RUNNING_INSPECTIONS = 4;
+
 interface Inspections {
   /** Settles when everything queued before these inspections has finished. */
   ready: Promise<void>;
   active: number;
+  running: number;
+  /** Inspections waiting for a running one to hand over its slot. */
+  waiting: Array<() => void>;
   finish: () => void;
 }
 interface HomeQueue {
@@ -56,15 +66,20 @@ export async function sharedProfileOperation<T>(
     const finished = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    queue.inspections = { ready: queue.tail, active: 0, finish };
+    queue.inspections = { ready: queue.tail, active: 0, running: 0, waiting: [], finish };
     queue.tail = finished;
   }
   const inspections = queue.inspections;
   inspections.active += 1;
   await inspections.ready;
+  if (inspections.running < RUNNING_INSPECTIONS) inspections.running += 1;
+  else await new Promise<void>((resolve) => inspections.waiting.push(resolve));
   try {
     return await operation();
   } finally {
+    const next = inspections.waiting.shift();
+    if (next) next();
+    else inspections.running -= 1;
     inspections.active -= 1;
     if (inspections.active === 0) {
       if (queue.inspections === inspections) queue.inspections = undefined;

@@ -322,33 +322,40 @@ test('review preflight uses the configured executable outside PATH', () => {
   }
 });
 
-test('active profiles are probed at once: a sample takes its slowest probe, not the sum', async (t) => {
+/** A promise the test opens by hand. */
+function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('active profiles are probed at once: every probe starts before any finishes', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'native-sample-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   for (const profileId of ['a', 'b', 'c'])
     await addNativeProfile({ profileId, runner: 'codex' }, home);
-  // A runner's account read is a cold start; 150 ms stands in for it here.
-  const probeMs = 150;
-  let inFlight = 0;
-  let mostInFlight = 0;
+  // A runner's account read is a cold start: each probe waits until the test lets it finish.
+  const reads = gate();
+  const started: string[] = [];
   const probe = (profile: { id: string }) =>
     inspectNativeProfile(
       profile.id,
       async (current) => {
-        mostInFlight = Math.max(mostInFlight, (inFlight += 1));
-        await new Promise((resolve) => setTimeout(resolve, probeMs));
-        inFlight -= 1;
+        started.push(current.id);
+        await reads.opened;
         return current.id;
       },
       home,
     );
 
-  const started = performance.now();
-  assert.deepEqual(await sampleActiveProfiles(listNativeProfiles(home), probe), ['a', 'b', 'c']);
-  const elapsed = performance.now() - started;
-
-  assert.equal(mostInFlight, 3);
-  assert.ok(elapsed < 2 * probeMs, `three ${probeMs} ms probes took ${elapsed.toFixed(0)} ms`);
+  const sampling = sampleActiveProfiles(listNativeProfiles(home), probe);
+  await settle();
+  assert.deepEqual(started, ['a', 'b', 'c']);
+  reads.open();
+  assert.deepEqual(await sampling, ['a', 'b', 'c']);
 });
 
 test('a failed probe is reported once every other probe has settled', async () => {
@@ -359,14 +366,22 @@ test('a failed probe is reported once every other probe has settled', async () =
     accountContextId: '00000000-0000-4000-8000-000000000000',
     state: 'active' as const,
   }));
+  const slow = gate();
   let finished = 0;
   const probe = async (profile: { id: string }) => {
     if (profile.id === 'a') throw new Error('runner refused');
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await slow.opened;
     finished += 1;
     return profile.id;
   };
 
-  await assert.rejects(sampleActiveProfiles(profiles, probe), /runner refused/);
+  let reported = false;
+  const sampling = sampleActiveProfiles(profiles, probe).finally(() => {
+    reported = true;
+  });
+  await settle();
+  assert.equal(reported, false);
+  slow.open();
+  await assert.rejects(sampling, /runner refused/);
   assert.equal(finished, 1);
 });

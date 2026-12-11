@@ -1,1 +1,1 @@
-- The node discovers its capture-helper capabilities while it authenticates with the gateway, instead of after.
+- The node discovers its capture-helper capabilities while it waits for the gateway to accept its authentication, instead of after. Reconnect attempts that overlap share one discovery.
