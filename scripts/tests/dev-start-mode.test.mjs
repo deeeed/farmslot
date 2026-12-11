@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -87,4 +87,68 @@ test('sandboxes default to no-watch and opt into watch only with FARMSLOT_DEV_WA
   assert.equal(mode(undefined), 'no-watch');
   assert.equal(mode('0'), 'no-watch');
   assert.equal(mode('1'), 'watch');
+});
+
+const common = path.join(repo, 'projects/farmslot-farm/setup/sandbox-common.sh');
+const sh = (script, ...args) =>
+  execFileSync('bash', ['-c', `source "$0"; ${script}`, common, ...args], {
+    env: { PATH: process.env.PATH },
+    encoding: 'utf8',
+  }).trim();
+
+test('a legacy launch is reused for the same launchers and restarted once the checkout updates them', (t) => {
+  const checkout = mkdtempSync(path.join(os.tmpdir(), 'dev-start-mode-checkout-'));
+  t.after(() => rmSync(checkout, { recursive: true, force: true }));
+  mkdirSync(path.join(checkout, 'scripts'));
+  mkdirSync(path.join(checkout, 'apps/command-center'), { recursive: true });
+  writeFileSync(path.join(checkout, 'apps/command-center/package.json'), '{}\n');
+  for (const name of ['gateway', 'node', 'ui'])
+    writeFileSync(path.join(checkout, `scripts/dev-${name}.sh`), `exec yarn ${name} dev\n`);
+  const record = path.join(checkout, 'sandbox-dev.mode');
+  const legacy = sh('sandbox_launcher_fingerprint "$1"', checkout);
+  // An older checkout ignored the no-watch request and launched watchers.
+  writeFileSync(record, `no-watch watch ${legacy}\n`);
+  const reusable = (mode, fingerprint) =>
+    sh('sandbox_stack_reusable "$1" "$2" "$3" && echo yes || echo no', record, mode, fingerprint);
+  assert.equal(reusable('no-watch', legacy), 'yes', 'same launchers: no restart loop');
+  assert.equal(reusable('watch', legacy), 'no', 'a different request restarts');
+
+  writeFileSync(path.join(checkout, 'scripts/dev-ui.sh'), 'exec yarn preview\n');
+  const updated = sh('sandbox_launcher_fingerprint "$1"', checkout);
+  assert.notEqual(updated, legacy);
+  assert.equal(reusable('no-watch', updated), 'no', 'updated launchers restart the watched stack');
+  rmSync(record);
+  assert.equal(reusable('no-watch', updated), 'no', 'no record restarts');
+});
+
+test('the observed mode comes from the argv of the launched processes', async (t) => {
+  const launch = (...argv) => {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', ...argv], {
+      stdio: 'ignore',
+    });
+    t.after(() => child.kill());
+    return child.pid;
+  };
+  assert.equal(
+    sh(
+      'sandbox_observed_dev_mode "$1"',
+      String(launch('/x/tsx/dist/cli.mjs', 'watch', 'src/index.ts')),
+    ),
+    'watch',
+  );
+  assert.equal(
+    sh('sandbox_observed_dev_mode "$1"', String(launch('/x/vite/bin/vite.js'))),
+    'watch',
+  );
+  assert.equal(
+    sh(
+      'sandbox_observed_dev_mode "$1"',
+      String(launch('/x/vite/bin/vite.js', 'preview', '--port', '1')),
+    ),
+    'no-watch',
+  );
+  assert.equal(
+    sh('sandbox_observed_dev_mode "$1"', String(launch('/x/tsx/dist/cli.mjs', 'src/index.ts'))),
+    'no-watch',
+  );
 });

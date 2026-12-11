@@ -143,15 +143,12 @@ fi
 ISOLATED_HOME_RECORD="$RUNTIME_DIR/isolated-home"
 MODE_RECORD="$RUNTIME_DIR/sandbox-dev.mode"
 DEV_MODE="$(sandbox_dev_watch_mode)"
+LAUNCHER_FINGERPRINT="$(sandbox_launcher_fingerprint "$REPO_ROOT")"
 if [[ "$PRIMARY_CHECKOUT" != 1 ]]; then isolate_sandbox_home "$RUNTIME_DIR"; fi
 
 # This records the running stack's private home, not scripts or launch freshness.
 sandbox_home_matches() {
   [[ -f "$ISOLATED_HOME_RECORD" && "$(cat "$ISOLATED_HOME_RECORD")" == "$FARMSLOT_HOME" ]]
-}
-
-sandbox_mode_matches() {
-  [[ -f "$MODE_RECORD" && "$(cat "$MODE_RECORD")" == "$DEV_MODE" ]]
 }
 export GATEWAY_PORT
 export VITE_PORT
@@ -288,8 +285,8 @@ case "$ACTION" in
 
     if [[ "$ACTION" == restart ]]; then
       echo "[sandbox-dev] restarting gateway :${GATEWAY_PORT} ui :${VITE_PORT} to pick up code changes"
-    elif ! sandbox_mode_matches && gateway_health; then
-      echo "[sandbox-dev] restarting gateway on :${GATEWAY_PORT} to apply ${DEV_MODE} mode"
+    elif ! sandbox_stack_reusable "$MODE_RECORD" "$DEV_MODE" "$LAUNCHER_FINGERPRINT" && gateway_health; then
+      echo "[sandbox-dev] restarting gateway on :${GATEWAY_PORT} to apply ${DEV_MODE} mode with the checkout's current launchers"
     elif gateway_health && ui_health && sandbox_home_matches; then
       if [[ -z "${FARMSLOT_RUNS_DIR:-}" ]]; then
         echo "[sandbox-dev] gateway and UI already healthy on :${GATEWAY_PORT}/:${VITE_PORT} — skipping start"
@@ -338,13 +335,17 @@ case "$ACTION" in
 
     if wait_for_gateway 90 && wait_for_ui 90; then
       (umask 077; printf '%s\n' "$FARMSLOT_HOME" >"$ISOLATED_HOME_RECORD")
-      printf '%s\n' "$DEV_MODE" >"$MODE_RECORD"
+      observed_mode="$(sandbox_observed_dev_mode "$(cat "$PID_FILE")")"
+      printf '%s %s %s\n' "$DEV_MODE" "$observed_mode" "$LAUNCHER_FINGERPRINT" >"$MODE_RECORD"
+      if [[ "$observed_mode" != "$DEV_MODE" ]]; then
+        echo "[sandbox-dev] WARN: requested ${DEV_MODE}, but this checkout's launchers run ${observed_mode}"
+      fi
       if [[ -n "${FARMSLOT_RUNS_DIR:-}" ]]; then
         write_shared_runs_marker "$FARMSLOT_RUNS_DIR"
       else
         clear_shared_runs_marker
       fi
-      echo "[sandbox-dev] ready (${DEV_MODE}) — gateway http://127.0.0.1:${GATEWAY_PORT} ui http://127.0.0.1:${VITE_PORT}"
+      echo "[sandbox-dev] ready (${observed_mode}) — gateway http://127.0.0.1:${GATEWAY_PORT} ui http://127.0.0.1:${VITE_PORT}"
       echo "[sandbox-dev] log: ${LOG_FILE}"
       exit 0
     fi
