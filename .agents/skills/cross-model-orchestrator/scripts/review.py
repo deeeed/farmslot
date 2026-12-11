@@ -150,8 +150,10 @@ def round_verdicts(config, repo, pr, sha):
     state = read_json(review_state_path(config, repo, pr), {})
     bound = state.get("verdict_round") or {}
     verdicts = {name: bound.get("verdicts", {}).get(name) == "APPROVE" for name in REVIEWERS}
-    if state.get("frozen_sha") != sha or bound.get("head") != sha or not bound.get("rules_digest"):
+    if bound.get("head") != sha or not bound.get("rules_digest"):
         return {name: False for name in REVIEWERS}, "no completed review round with recorded rules for this head"
+    if state.get("frozen_sha") != sha:
+        return {name: False for name in REVIEWERS}, None
     if not all(verdicts.values()):
         return verdicts, None
     try:
