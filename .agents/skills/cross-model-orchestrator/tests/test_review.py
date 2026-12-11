@@ -78,6 +78,101 @@ class RuleSourceTests(unittest.TestCase):
                     self.assertNotIn("FSR-01 owner committed rules", prompt)
 
 
+class ProjectReviewRulesTests(unittest.TestCase):
+    def setUp(self):
+        self.started = time.monotonic()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.owner, self.target = self.root / "owner", self.root / "target"
+        self.farmslot_rules = Path("projects/farmslot-farm/fixtures/runtime/review-quality.md")
+        for repo in (self.owner, self.target):
+            repo.mkdir()
+            self.git(repo, "init", "-q", "-b", "main")
+            (repo / "README.md").write_text("fixture\n")
+        (self.owner / self.farmslot_rules).parent.mkdir(parents=True)
+        (self.owner / self.farmslot_rules).write_text("FSR-01 generic rules\n")
+        (self.target / "docs").mkdir()
+        (self.target / "docs/review.md").write_text("Domain rule A1 committed domain checklist\n")
+        for repo in (self.owner, self.target):
+            self.git(repo, "add", ".")
+            self.git(repo, "commit", "-qm", "test: fixture")
+        self.sha = self.git(self.target, "rev-parse", "HEAD")
+        (self.target / "docs/review.md").write_text("uncommitted checklist must not leak\n")
+        self.prompts = []
+        self.config = {"state_dir": str(self.root / "state"), "reviews": {}}
+        self.args = argparse.Namespace(repo="example/app", pr=7, cwd=str(self.target),
+                                       report=str(self.root / "REPORT.md"), base="main", conflict_only=False)
+
+    def tearDown(self):
+        print(f"{self.id().split('.')[-1]}: {time.monotonic() - self.started:.3f}s")
+
+    @staticmethod
+    def git(cwd, *args):
+        return subprocess.check_output([
+            "git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+            "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            *args], cwd=cwd, text=True).strip()
+
+    def review(self, rules=None):
+        if rules is not None:
+            self.config["reviews"]["rules"] = rules
+        def command(argv, **kwargs):
+            if argv[0] == "node":
+                return subprocess.CompletedProcess(argv, 0, "## Diff scope\n", "")
+            return common.run(argv, **kwargs)
+        def reviewer(_config, _name, prompt, _file, _cwd, fields, _prior):
+            self.prompts.append(prompt)
+            return f"VERDICT: APPROVE\nCOMMIT: {fields['head']}\n", {"transport": "fixture"}
+        script = self.owner / ".agents/skills/cross-model-orchestrator/scripts/review.py"
+        with patch.object(review, "__file__", str(script)), \
+                patch.object(review, "run", side_effect=command), \
+                patch.object(review, "_reviewer", side_effect=reviewer):
+            return review.review(self.config, self.args)
+
+    def test_default_keeps_generic_rules_only(self):
+        self.review()
+        for prompt in self.prompts:
+            self.assertIn("## Review rules 1 of 1", prompt)
+            self.assertIn(f"{self.farmslot_rules}\n\nFSR-01 generic rules", prompt)
+            self.assertNotIn("Domain rule A1", prompt)
+
+    def test_generic_rules_and_file_at_reviewed_sha_are_concatenated(self):
+        self.review({"example/app": ["farmslot", {"path": "docs/review.md"}], "default": []})
+        self.assertEqual(2, len(self.prompts))
+        for prompt in self.prompts:
+            self.assertIn("## Review rules 1 of 2", prompt)
+            self.assertIn("FSR-01 generic rules", prompt)
+            self.assertIn(f"## Review rules 2 of 2\nRules source: docs/review.md@{self.sha}", prompt)
+            self.assertIn("Domain rule A1 committed domain checklist", prompt)
+            self.assertNotIn("uncommitted checklist must not leak", prompt)
+
+    def test_default_command_source_reads_stdout_in_the_pr_worktree(self):
+        self.git(self.target, "checkout", "-q", "--", "docs/review.md")
+        self.review({"default": [{"command": ["sh", "-c", "pwd; printf 'Domain rule A2 for %s\\n' \"$0\"", "{head}"]}]})
+        for prompt in self.prompts:
+            self.assertIn("Rules source: command", prompt)
+            self.assertIn(f"Domain rule A2 for {self.sha}", prompt)
+            self.assertIn(str(self.target.resolve()), prompt)
+            self.assertNotIn("FSR-01", prompt)
+
+    def test_missing_or_failing_sources_stop_before_any_round(self):
+        self.git(self.target, "checkout", "-q", "--", "docs/review.md")
+        cases = (([], ValueError, "nonempty"),
+                 ([{"path": "docs/missing.md"}], RuntimeError, "missing at"),
+                 ([{"path": "../outside.md"}], ValueError, "normalized"),
+                 ([{"command": ["sh", "-c", "exit 3"]}], RuntimeError, "failed"),
+                 ([{"command": ["true"]}], RuntimeError, "no text"),
+                 ([{"command": ["sh", "-c", "echo rules; touch stray"]}], RuntimeError, "changed the PR worktree"),
+                 ([{"url": "https://example.invalid"}], ValueError, "unknown"))
+        for sources, error, message in cases:
+            with self.subTest(sources=sources), self.assertRaisesRegex(error, message):
+                self.review({"example/app": sources})
+            (self.target / "stray").unlink(missing_ok=True)
+        self.assertEqual([], self.prompts)
+        self.assertFalse(review.review_state_path(self.config, self.args.repo, self.args.pr).exists())
+
+
 class WorkerReviewRulesTests(unittest.TestCase):
     def test_worker_quality_step_stops_when_rules_are_missing_and_reads_present_rules(self):
         root = Path(__file__).resolve().parents[4]

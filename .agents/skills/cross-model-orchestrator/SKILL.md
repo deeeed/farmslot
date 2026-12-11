@@ -80,6 +80,11 @@ IDs in `reviews.clean_sessions`; fresh lanes start without a worker goal. Sessio
 bound to one canonical PR. Missing or changed identity, pending questions, queued input, or a
 timeout fails the round. Fresh subprocess fallback records prior findings and its continuity choice.
 Project config may choose reviewer argv commands. Missing output never approves.
+`reviews.rules` maps `owner/repo` or `default` to a list of rule sources, concatenated in order:
+`"farmslot"` (the built-in rules, the default), `{"path": "<repo-relative file>"}` read at the
+reviewed SHA, or `{"command": [argv]}` whose stdout is the rules, run read-only in the PR worktree
+(`{head}`, `{base}`, `{repo}`, `{pr}` expand). Each header names its source. A missing, empty or
+failing source stops the review before a round starts.
 
 Configure `reviews.legacy_root` for existing PRs. Their canonical verdict files remain there until
 merge; do not copy historical rounds or start new state for them. Only new PRs use durable review
