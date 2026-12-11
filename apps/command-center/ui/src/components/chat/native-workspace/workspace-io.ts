@@ -14,6 +14,7 @@ import {
 } from '../../workspace/workspace-reads.js';
 
 import { isCacheEntryFresh, type NativeWorkspaceCache } from './workspace-cache.js';
+import { workspaceOpenError } from './workspace-open-error.js';
 import { mergeTreeChildren, toFileEntries } from './workspace-tree.js';
 
 /** Commands a native view sends. Its reads come from the shared resource cache. */
@@ -29,6 +30,7 @@ export type NativeSessionCommand =
   | typeof Methods.NATIVE_SESSION_EDIT_QUEUED
   | typeof Methods.NATIVE_SESSION_STEER_ALL_QUEUED
   | typeof Methods.NATIVE_SESSION_TURN_DIFF
+  | typeof Methods.NATIVE_SESSION_WORKSPACE_RESOLVE
   | typeof Methods.NATIVE_SESSION_CLOSE
   | typeof Methods.NATIVE_PROFILE_ADD
   | typeof Methods.NATIVE_PROFILE_REMOVE
@@ -100,25 +102,23 @@ export function isSilentWorkspaceError(error: unknown): boolean {
   );
 }
 
-/** Opens `path` in Files tab at `line`, listing its directory when switching tabs/dirs. */
+/**
+ * Opens `path` in the Files tab at `line`. The file is read first; the tree moves to its directory
+ * only once it opened, so a path that cannot open leaves the tree as it was.
+ */
 export async function openWorkspacePath(
   ctx: WorkspaceIoContext,
   path: string,
   line = 0,
 ): Promise<void> {
-  ctx.host.externalPath = '';
-  const directory = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.';
-  if (ctx.host.tab !== 'files' || ctx.host.directory !== directory) {
-    ctx.reads.clear();
-    ctx.host.tab = 'files';
-    ctx.host.directory = directory;
-    ctx.host.treeEntries = [];
-    ctx.host.selected = '';
-    ctx.host.source = undefined;
-    ctx.host.diff = undefined;
-    await refreshWorkspaceTab(ctx);
-  }
   await loadWorkspaceFile(ctx, { path, display: 'source', target: ctx.target, line });
+  if (!ctx.host.source || ctx.host.selected !== path) return;
+  const directory = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.';
+  if (ctx.host.tab === 'files' && ctx.host.directory === directory) return;
+  ctx.host.tab = 'files';
+  ctx.host.directory = directory;
+  ctx.host.treeEntries = [];
+  await refreshWorkspaceTab(ctx);
 }
 
 /**
@@ -159,7 +159,7 @@ export async function openExternalWorkspacePath(
     apply(result);
   } catch (error) {
     if (ctx.isCurrentRevision(revision) && !isSilentWorkspaceError(error)) {
-      ctx.host.error = (error as Error).message;
+      ctx.host.error = workspaceOpenError(path, error);
     }
   } finally {
     if (ctx.isCurrentRevision(revision)) ctx.host.loading = false;
@@ -300,7 +300,7 @@ export async function loadWorkspaceFile(
     }
   } catch (error) {
     if (ctx.isCurrentRevision(revision) && !isSilentWorkspaceError(error)) {
-      ctx.host.error = (error as Error).message;
+      ctx.host.error = workspaceOpenError(path, error);
     }
   } finally {
     if (ctx.isCurrentRevision(revision)) ctx.host.loading = false;

@@ -1,0 +1,2 @@
+- Resolve relative chat paths on the session's node, under the cwd first and then under directories named in the conversation.
+- Report a missing workspace file or folder as `NOT_FOUND` instead of a raw `lstat` error.

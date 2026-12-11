@@ -202,6 +202,7 @@ const nativeOwnerMethods = new Set([
   'native.session.workspace.read',
   'native.session.workspace.changes',
   'native.session.workspace.diff',
+  'native.session.workspace.resolve',
   'native.session.turn.diff',
 ]);
 for (const method of nativeOwnerMethods) {

@@ -34,6 +34,7 @@ import { currentSessionOriginator } from '../security/work-originator.js';
 import { nativeNodeListDir } from './native-node-dir.js';
 import { nativeCatalog } from './native-workspace.js';
 import { readExternalNativeWorkspaceFile } from './native-workspace-external.js';
+import { scopeNativeWorkspaceResolveParams } from './native-workspace-resolve.js';
 
 const ownerNameLocks = new Map<string, Promise<unknown>>();
 
@@ -201,10 +202,14 @@ export async function nativeSessionRoute(
     );
   const allowWorkers = nativeOwnerCanUseWorkers(actingPrincipal);
   try {
-    const params = validateNativeSessionEnvParam(
+    const validated = validateNativeSessionEnvParam(
       method,
       assertValidNativeRouteParams(value, allowWorkers),
     );
+    const params =
+      method === Methods.NATIVE_SESSION_WORKSPACE_RESOLVE
+        ? await scopeNativeWorkspaceResolveParams(actingPrincipal, validated, allowWorkers)
+        : validated;
     const externalRead = maybeReadExternalWorkspace(method, params, actingPrincipal, allowWorkers);
     if (externalRead) return await externalRead;
     // Pinned worker routes validate the stored owner and the caller's supervision authority.

@@ -112,7 +112,7 @@ test('non-git Changes is a quiet empty state and Files remains a selectable view
   assert.doesNotMatch(text, /No workspace changes/);
 });
 
-test('a file link opens its file in the Files tab at its line, listing its directory', async () => {
+test('a file link opens its file in the Files tab at its line, then lists its directory', async () => {
   const requests: { method: string; params: unknown }[] = [];
   const view = makeWorkspace(async (method, params) => {
     requests.push({ method, params });
@@ -130,13 +130,31 @@ test('a file link opens its file in the Files tab at its line, listing its direc
   assert.deepEqual(
     requests.map(({ method, params }) => [method, (params as { path: string }).path]),
     [
-      ['native.session.workspace.list', 'src/lib'],
       ['native.session.workspace.read', 'src/lib/app.ts'],
+      ['native.session.workspace.list', 'src/lib'],
     ],
   );
   // Choosing another file from the list drops the link's line.
   await view.openFile('src/lib/other.ts', 'source');
   assert.equal(view.line, 0);
+});
+
+test('a file link that cannot open says so briefly and leaves the tree as it was', async () => {
+  const methods: string[] = [];
+  const view = makeWorkspace(async (method) => {
+    methods.push(method);
+    throw Object.assign(new Error("ENOENT: no such file or directory, lstat '/w/02-org'"), {
+      code: 'NOT_FOUND',
+    });
+  });
+  view.tab = 'files';
+  view.directory = 'docs';
+
+  await view.openPath('02-org-adoption/CONTEXT.md');
+
+  assert.deepEqual(methods, ['native.session.workspace.read']);
+  assert.equal(view.directory, 'docs');
+  assert.equal(Reflect.get(view, 'error'), '02-org-adoption/CONTEXT.md was not found.');
 });
 
 test('expected read absence clears native-workspace loading without painting an error', async () => {

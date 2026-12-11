@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { NativeApprovalMode, Principal } from '@farmslot/protocol';
+
+import { GatewayMethodError } from '../core/method-error.js';
+
+import { readExternalNativeWorkspaceFile } from './native-workspace-external.js';
+import { scopeNativeWorkspaceResolveParams } from './native-workspace-resolve.js';
+
+const ADMIN: Principal = {
+  id: 'principal-admin',
+  subject: { type: 'person', displayName: 'admin' },
+  roles: [{ role: 'admin', scope: { kind: 'global' } }],
+};
+const OPERATOR: Principal = {
+  id: 'principal-owner',
+  subject: { type: 'person', displayName: 'native-user' },
+  roles: [{ role: 'operator', scope: { kind: 'global' } }],
+};
+const HOME = '/Users/me';
+const SLOT = '/Users/me/dev/farmslot-wt/slot-1';
+
+function deps(executionNodeId: string, approvalMode: NativeApprovalMode, seen: string[] = []) {
+  return {
+    resolveHomeDir: async (node: string) => {
+      seen.push(`home:${node}`);
+      return HOME;
+    },
+    listSlotRoots: async (node: string) => {
+      seen.push(`slots:${node}`);
+      return [{ slotId: 'slot-1', root: SLOT }];
+    },
+    resolveSession: async () => ({
+      session: { id: 'sess-1', cwd: `${HOME}/xreview/lead`, executionNodeId, approvalMode },
+      owner: 'owner',
+    }),
+  };
+}
+
+const params = (baseDirs: string[]) => ({
+  sessionId: 'sess-1',
+  executionNodeId: 'local',
+  paths: ['02-org-adoption/CONTEXT.md'],
+  baseDirs,
+});
+
+test('an Ask session keeps only base directories inside a registered slot', async () => {
+  const scoped = await scopeNativeWorkspaceResolveParams(
+    OPERATOR,
+    params([`${HOME}/dev/acme/notes-repo`, `${SLOT}/docs`, SLOT]),
+    true,
+    deps('local', 'ask'),
+  );
+  assert.deepEqual(scoped.baseDirs, [`${SLOT}/docs`, SLOT]);
+  assert.deepEqual(scoped.paths, ['02-org-adoption/CONTEXT.md']);
+});
+
+test('an admin in Bypass keeps any base directory the denylist allows', async () => {
+  const scoped = await scopeNativeWorkspaceResolveParams(
+    ADMIN,
+    params([`${HOME}/dev/acme/notes-repo`, `${HOME}/.ssh`]),
+    true,
+    deps('local', 'bypass'),
+  );
+  assert.deepEqual(scoped.baseDirs, [`${HOME}/dev/acme/notes-repo`]);
+});
+
+test('base directories are checked against the remote node of the session', async () => {
+  const seen: string[] = [];
+  const scoped = await scopeNativeWorkspaceResolveParams(
+    OPERATOR,
+    { ...params([`${SLOT}/docs`]), executionNodeId: 'workstation-a' },
+    true,
+    deps('workstation-a', 'ask', seen),
+  );
+  assert.deepEqual(scoped.baseDirs, [`${SLOT}/docs`]);
+  assert.deepEqual(seen, ['home:workstation-a', 'slots:workstation-a']);
+});
+
+test('absolute, home and parent paths are refused before any node is asked', async () => {
+  for (const paths of [['/etc/passwd'], ['~/notes.md'], ['../up/file.md'], []]) {
+    await assert.rejects(
+      scopeNativeWorkspaceResolveParams(
+        ADMIN,
+        { sessionId: 'sess-1', paths },
+        true,
+        deps('local', 'bypass'),
+      ),
+      (error: unknown) => error instanceof GatewayMethodError && error.code === 'INVALID_PARAMS',
+    );
+  }
+  await assert.rejects(
+    scopeNativeWorkspaceResolveParams(
+      ADMIN,
+      params(['relative/dir']),
+      true,
+      deps('local', 'bypass'),
+    ),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'INVALID_PARAMS',
+  );
+});
+
+test('an absolute path on a remote node opens through that node', async () => {
+  const file = `${SLOT}/docs/plan.md`;
+  const calls: string[] = [];
+  const bytes = Buffer.from('# plan\n');
+  const result = await readExternalNativeWorkspaceFile(
+    OPERATOR,
+    { sessionId: 'sess-1', executionNodeId: 'workstation-a', path: file },
+    true,
+    {
+      ...deps('workstation-a', 'ask'),
+      remoteRequest: async (machine: string, method: string) => {
+        calls.push(`${machine}:${method}`);
+        return method === 'fs.stat'
+          ? { size: bytes.length, isFile: true }
+          : { offset: 0, bytesRead: bytes.length, content: bytes.toString('base64'), eof: true };
+      },
+    },
+  );
+  assert.equal(result.content, '# plan\n');
+  assert.equal(result.path, file);
+  assert.deepEqual(calls, ['workstation-a:fs.stat', 'workstation-a:fs.readChunk']);
+});

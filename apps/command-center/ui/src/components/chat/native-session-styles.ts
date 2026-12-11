@@ -223,6 +223,12 @@ export const nativeSessionStyles = css`
     gap: 8px;
     border-bottom: 1px solid #1e1e36;
   }
+  /* A header control sits beside its label, so the header stays one row high. */
+  .identity > label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
   .status {
     color: ${unsafeCSS(colors.statusWarn)};
   }

@@ -238,6 +238,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.workspace.diff`         | native           | bounded-write | —                                  | —                                  | Native Session Workspace Diff gateway method.         |
 | `native.session.workspace.list`         | native           | read-only     | —                                  | —                                  | Native Session Workspace List gateway method.         |
 | `native.session.workspace.read`         | native           | read-only     | —                                  | —                                  | Native Session Workspace Read gateway method.         |
+| `native.session.workspace.resolve`      | native           | high-impact   | —                                  | —                                  | Native Session Workspace Resolve gateway method.      |
 | `node.health`                           | node             | bounded-write | —                                  | —                                  | Node Health gateway method.                           |
 | `node.health.all`                       | node             | bounded-write | —                                  | —                                  | Node Health All gateway method.                       |
 | `nodes.deploy`                          | nodes            | bounded-write | —                                  | —                                  | Nodes Deploy gateway method.                          |
