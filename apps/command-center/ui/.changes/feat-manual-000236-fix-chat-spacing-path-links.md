@@ -1,3 +1,3 @@
-- Chat links a relative file path only once the session's node finds the file, under the cwd or a directory named in recent messages; otherwise it stays plain text.
+- Chat links a relative file path only once the session's node finds the file, under the cwd or a directory named in recent messages; otherwise it stays plain text. A path not found is checked again after 30 seconds, and a failed check after 5; a native host too old to check paths leaves relative paths plain.
 - A file that cannot open shows a short message and leaves the file tree as it was.
 - The native chat view no longer reserves an empty row under the header when there is no error, and the Tool approvals control sits on one line.

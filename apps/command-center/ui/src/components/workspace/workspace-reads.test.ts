@@ -455,3 +455,49 @@ test(
     assert.ok(seenErrors.some((msg) => /EACCES/.test(msg)));
   },
 );
+
+test('a failed read keeps its error code for the preview', { timeout: 5000 }, async (t) => {
+  const transport: ResourceCacheTransport = {
+    getConnection: () => ({
+      id: 1,
+      connected: true,
+      authMode: 'none',
+      scope: { gatewayUrl: 'ws://not-found.test' },
+      capabilities: {
+        httpBearerAuth: true,
+        voiceInstructionFormatting: false,
+        resourceChanges: {
+          version: 1,
+          epoch: 'not-found',
+          versionLists: false,
+          observedReads: 1,
+          workspaceReads: 1,
+        },
+      },
+    }),
+    resynchronize() {},
+    onConnectionChange: () => () => {},
+    onResourceChanged: () => () => {},
+    request: () =>
+      Promise.reject(
+        Object.assign(new Error('Not found in this workspace'), { code: 'NOT_FOUND' }),
+      ),
+  };
+  const ownedCache = createGatewayResourceCache({ transport });
+  cache = ownedCache;
+  owner = 'not-found-owner';
+  const host = new FakeControllerHost();
+  const reads = new WorkspaceReads(host);
+  host.connect();
+  t.after(async () => {
+    host.disconnect();
+    await ownedCache.dispose();
+    cache = undefined;
+    owner = 'first-owner';
+  });
+
+  await assert.rejects(
+    reads.read('native.session.workspace.read', { sessionId: 's1', path: 'gone.md' }, () => {}),
+    { code: 'NOT_FOUND', message: 'Not found in this workspace' },
+  );
+});

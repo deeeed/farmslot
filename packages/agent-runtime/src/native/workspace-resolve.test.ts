@@ -134,3 +134,32 @@ test('the session host resolves paths and reports a missing file as NOT_FOUND', 
         !error.message.includes('lstat'),
     );
 });
+
+test('a missing git binary is not reported as a missing workspace file', async (t) => {
+  const { root, cwd } = await fixture();
+  const savedPath = process.env.PATH;
+  // No directory on PATH holds git, so spawning it fails with ENOENT.
+  process.env.PATH = path.join(root, 'no-bin');
+  t.after(async () => {
+    process.env.PATH = savedPath;
+    await rm(root, { recursive: true, force: true });
+  });
+  const client = new SessionClient(session(cwd));
+  await assert.rejects(
+    routeNativeSession(client, 'owner', Methods.NATIVE_SESSION_WORKSPACE_CHANGES, {
+      sessionId: 'session',
+    }),
+    (error: unknown) =>
+      error instanceof NativeSessionMethodError &&
+      error.code !== 'NOT_FOUND' &&
+      /spawn git ENOENT/.test(error.message),
+  );
+});
+
+test('a directory in the cwd does not shadow a file of the same path in a base directory', async (t) => {
+  const { root, cwd, other } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(cwd, '02-org-adoption', 'CONTEXT.md'), { recursive: true });
+  const { resolved } = await nativeWorkspaceResolve(cwd, ['02-org-adoption/CONTEXT.md'], [other]);
+  assert.deepEqual(resolved, [path.join(other, '02-org-adoption', 'CONTEXT.md')]);
+});

@@ -206,17 +206,19 @@ export async function nativeSessionRoute(
       method,
       assertValidNativeRouteParams(value, allowWorkers),
     );
-    const params =
+    const scoped =
       method === Methods.NATIVE_SESSION_WORKSPACE_RESOLVE
         ? await scopeNativeWorkspaceResolveParams(actingPrincipal, validated, allowWorkers)
-        : validated;
+        : undefined;
+    const params = scoped?.params ?? validated;
+    const admit = scoped?.admit ?? ((result: unknown) => result);
     const externalRead = maybeReadExternalWorkspace(method, params, actingPrincipal, allowWorkers);
     if (externalRead) return await externalRead;
     // Pinned worker routes validate the stored owner and the caller's supervision authority.
     if (params.worker !== undefined && NATIVE_WORKER_INPUT_METHODS.includes(method))
       return await routeNativeWorkerInput(method, params, emit);
     if (params.worker !== undefined && NATIVE_WORKER_READ_METHODS.includes(method))
-      return await routeNativeWorkerRead(method, params);
+      return admit(await routeNativeWorkerRead(method, params));
     if (params.worker !== undefined)
       throw new GatewayMethodError('INVALID_PARAMS', 'Worker control requires its pinned route');
     const delegated = isStandaloneAdmin(actingPrincipal);
@@ -380,7 +382,7 @@ export async function nativeSessionRoute(
         sessions: inventory.sessions.filter((session) => !session.workerManaged),
       };
     }
-    return result;
+    return admit(result);
   } catch (error) {
     throw nativeRouteError(error);
   }

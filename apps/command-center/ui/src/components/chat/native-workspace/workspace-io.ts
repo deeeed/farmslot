@@ -104,15 +104,15 @@ export function isSilentWorkspaceError(error: unknown): boolean {
 
 /**
  * Opens `path` in the Files tab at `line`. The file is read first; the tree moves to its directory
- * only once it opened, so a path that cannot open leaves the tree as it was.
+ * only once the read succeeds; a failed read, even over stale cached bytes, leaves the tree.
  */
 export async function openWorkspacePath(
   ctx: WorkspaceIoContext,
   path: string,
   line = 0,
 ): Promise<void> {
-  await loadWorkspaceFile(ctx, { path, display: 'source', target: ctx.target, line });
-  if (!ctx.host.source || ctx.host.selected !== path) return;
+  const read = { path, display: 'source' as const, target: ctx.target, line };
+  if (!(await loadWorkspaceFile(ctx, read))) return;
   const directory = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.';
   if (ctx.host.tab === 'files' && ctx.host.directory === directory) return;
   ctx.host.tab = 'files';
@@ -238,7 +238,7 @@ export async function loadWorkspaceFile(
     line: number;
     background?: boolean;
   },
-): Promise<void> {
+): Promise<boolean> {
   const { path, display, target, line, background = false } = params;
   const revision = ctx.nextRevision();
   ctx.host.externalPath = '';
@@ -260,7 +260,7 @@ export async function loadWorkspaceFile(
       ctx.host.source = undefined;
     }
     ctx.host.loading = false;
-    if (isCacheEntryFresh(hit) && !background) return;
+    if (isCacheEntryFresh(hit) && !background) return true;
   } else if (!background) {
     ctx.host.source = undefined;
     ctx.host.diff = undefined;
@@ -298,10 +298,12 @@ export async function loadWorkspaceFile(
       );
       apply(result);
     }
+    return ctx.isCurrentRevision(revision);
   } catch (error) {
     if (ctx.isCurrentRevision(revision) && !isSilentWorkspaceError(error)) {
       ctx.host.error = workspaceOpenError(path, error);
     }
+    return false;
   } finally {
     if (ctx.isCurrentRevision(revision)) ctx.host.loading = false;
   }

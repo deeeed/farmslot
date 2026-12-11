@@ -13,8 +13,9 @@ const MISSING_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP', 
 // the session cwd stays inside the workspace even when the cwd is reached through a symlink.
 async function existingTarget(root: string, relative: string): Promise<string | null> {
   try {
-    await stat(await workspacePath(root, relative));
-    return path.resolve(root, relative);
+    // The preview opens only regular files, so a directory of the same name does not match.
+    const stats = await stat(await workspacePath(root, relative));
+    return stats.isFile() ? path.resolve(root, relative) : null;
   } catch (error) {
     if (MISSING_CODES.has(String((error as NodeJS.ErrnoException).code))) return null;
     throw error;

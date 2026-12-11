@@ -34,6 +34,7 @@ export function nativeMessagePathTargets(
       sessionId: session.id,
       executionNodeId: session.executionNodeId,
       worker: host.worker ? nativeWorkerViewPin(host.worker) : undefined,
+      approvalMode: host.approvalMode,
     },
     host.timeline(),
     entry,

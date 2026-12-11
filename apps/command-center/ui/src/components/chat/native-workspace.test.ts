@@ -157,6 +157,21 @@ test('a file link that cannot open says so briefly and leaves the tree as it was
   assert.equal(Reflect.get(view, 'error'), '02-org-adoption/CONTEXT.md was not found.');
 });
 
+test('a stale cached file whose reread is missing keeps the tree where it was', async () => {
+  const view = makeWorkspace(async () => {
+    throw Object.assign(new Error('Not found in this workspace'), { code: 'NOT_FOUND' });
+  });
+  const cache = Reflect.get(view, 'getCache').call(view);
+  cache.reads.set('src/gone.ts', { path: 'src/gone.ts', content: 'old' }, 0);
+  view.tab = 'files';
+  view.directory = 'docs';
+
+  await view.openPath('src/gone.ts');
+
+  assert.equal(view.directory, 'docs');
+  assert.equal(Reflect.get(view, 'error'), 'src/gone.ts was not found.');
+});
+
 test('expected read absence clears native-workspace loading without painting an error', async () => {
   const { WorkspaceReadUnavailableError } = await import('../workspace/workspace-reads.js');
   const view = makeWorkspace(() =>

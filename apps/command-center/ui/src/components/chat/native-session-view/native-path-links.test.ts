@@ -108,6 +108,92 @@ test('a node that cannot check paths leaves them as plain text', async () => {
   );
 });
 
+test('a failed lookup or a miss is asked again later, and a new approval mode asks again', async () => {
+  let clock = 0;
+  let online = false;
+  let exists = false;
+  const requests: string[][] = [];
+  const links = new NativePathLinks(
+    async (_target, paths) => {
+      requests.push(paths);
+      if (!online) throw new Error('Not connected');
+      return { resolved: paths.map((path) => (exists ? `/workspace/project/${path}` : null)) };
+    },
+    () => {},
+    () => clock,
+  );
+  const text = 'See `notes/plan.md`.';
+  const message = entry(1, 'assistant', text);
+  const target = { sessionId: 's', executionNodeId: 'remote', approvalMode: 'ask' };
+  const ask = (at = target) => links.targets(at, [message], message, text);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  ask();
+  await settle();
+  assert.equal(requests.length, 1);
+  ask();
+  await settle();
+  assert.equal(requests.length, 1, 'a failure is not retried on every render');
+
+  online = true;
+  clock += 5_000;
+  ask();
+  await settle();
+  assert.equal(requests.length, 2, 'a failed request is retried after reconnecting');
+  assert.equal(ask().size, 0);
+
+  exists = true;
+  ask();
+  await settle();
+  assert.equal(requests.length, 2, 'a miss is kept for a while');
+  clock += 30_000;
+  ask();
+  await settle();
+  assert.equal(requests.length, 3, 'a miss is asked again later');
+  assert.equal(ask().get('notes/plan.md'), '/workspace/project/notes/plan.md');
+
+  ask({ ...target, approvalMode: 'bypass' });
+  await settle();
+  assert.equal(requests.length, 4, 'a new approval mode is asked again');
+});
+
+test('a long history is looked up a few requests at a time', async () => {
+  let active = 0;
+  let peak = 0;
+  const links = new NativePathLinks(
+    async (_target, paths) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      active -= 1;
+      return { resolved: paths.map(() => null) };
+    },
+    () => {},
+  );
+  const timeline = Array.from({ length: 12 }, (_, index) =>
+    entry(index, 'assistant', `In /workspace/dir-${index} see \`file-${index}.md\`.`),
+  );
+  const target = { sessionId: 's', executionNodeId: 'remote' };
+  for (const message of timeline) links.targets(target, timeline, message, message.text);
+  for (let tick = 0; tick < 20; tick += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.ok(peak <= 2, `peak ${peak}`);
+});
+
+test('a relative reference link is looked up and opens the file it resolved to', async () => {
+  const text = 'See [the plan][plan].\n\n[plan]: docs/plan.md';
+  const links = new NativePathLinks(
+    async (_target, paths) => ({ resolved: paths.map((path) => `/workspace/project/${path}`) }),
+    () => {},
+  );
+  const message = entry(1, 'assistant', text);
+  const target = { sessionId: 's', executionNodeId: 'local' };
+  links.targets(target, [message], message, text);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const pathTargets = links.targets(target, [message], message, text);
+  const html = chatMarkdownHtml(text, { fileLinks: true, pathTargets });
+  assert.match(html, /data-file-path="\/workspace\/project\/docs\/plan.md"/);
+});
+
 test('a file that cannot open is named in a short message', () => {
   const missing = Object.assign(new Error("ENOENT: no such file, lstat '/x'"), {
     code: 'NOT_FOUND',

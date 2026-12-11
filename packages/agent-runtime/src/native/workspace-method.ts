@@ -8,9 +8,16 @@ import { nativeWorkspaceChanges, nativeWorkspaceDiff, nativeWorkspaceList } from
 import { readWorkspaceFile } from './workspace-files.js';
 import { nativeWorkspaceResolve } from './workspace-resolve.js';
 
+/** Reads whose ENOENT/ENOTDIR can only come from the requested path, not a spawned command. */
+const PATH_READ_METHODS: ReadonlySet<string> = new Set([
+  Methods.NATIVE_SESSION_WORKSPACE_READ,
+  Methods.NATIVE_SESSION_WORKSPACE_LIST,
+]);
+
 /**
- * One workspace read of `session`: changes, path resolution, a listing, a file or a diff. A path
- * the workspace does not hold is the caller's miss (NOT_FOUND), not a host failure.
+ * One workspace read of `session`: changes, path resolution, a listing, a file or a diff. A file
+ * or listing the workspace does not hold is the caller's miss (NOT_FOUND), not a host failure; a
+ * missing `git` stays the error it is.
  */
 export async function nativeWorkspaceMethod(
   client: NativeSessionClient,
@@ -23,7 +30,7 @@ export async function nativeWorkspaceMethod(
     return await workspaceRead(client, principal, method, p, session);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR')
+    if (PATH_READ_METHODS.has(method) && (code === 'ENOENT' || code === 'ENOTDIR'))
       throw new NativeSessionMethodError('NOT_FOUND', 'Not found in this workspace');
     throw error;
   }

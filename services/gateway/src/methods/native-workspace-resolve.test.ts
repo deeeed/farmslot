@@ -52,8 +52,8 @@ test('an Ask session keeps only base directories inside a registered slot', asyn
     true,
     deps('local', 'ask'),
   );
-  assert.deepEqual(scoped.baseDirs, [`${SLOT}/docs`, SLOT]);
-  assert.deepEqual(scoped.paths, ['02-org-adoption/CONTEXT.md']);
+  assert.deepEqual(scoped.params.baseDirs, [`${SLOT}/docs`, SLOT]);
+  assert.deepEqual(scoped.params.paths, ['02-org-adoption/CONTEXT.md']);
 });
 
 test('an admin in Bypass keeps any base directory the denylist allows', async () => {
@@ -63,7 +63,22 @@ test('an admin in Bypass keeps any base directory the denylist allows', async ()
     true,
     deps('local', 'bypass'),
   );
-  assert.deepEqual(scoped.baseDirs, [`${HOME}/dev/acme/notes-repo`]);
+  assert.deepEqual(scoped.params.baseDirs, [`${HOME}/dev/acme/notes-repo`]);
+});
+
+test('a Bypass target the preview would refuse is not reported as resolved', async () => {
+  const scoped = await scopeNativeWorkspaceResolveParams(
+    ADMIN,
+    params([`${HOME}/dev/acme/notes-repo`]),
+    true,
+    deps('local', 'bypass'),
+  );
+  const cwdEnv = `${HOME}/xreview/lead/.env`;
+  const outsideEnv = `${HOME}/dev/acme/notes-repo/.env`;
+  const plan = `${HOME}/dev/acme/notes-repo/plan.md`;
+  assert.deepEqual(scoped.admit({ resolved: [cwdEnv, outsideEnv, plan, null] }), {
+    resolved: [cwdEnv, null, plan, null],
+  });
 });
 
 test('base directories are checked against the remote node of the session', async () => {
@@ -74,7 +89,7 @@ test('base directories are checked against the remote node of the session', asyn
     true,
     deps('workstation-a', 'ask', seen),
   );
-  assert.deepEqual(scoped.baseDirs, [`${SLOT}/docs`]);
+  assert.deepEqual(scoped.params.baseDirs, [`${SLOT}/docs`]);
   assert.deepEqual(seen, ['home:workstation-a', 'slots:workstation-a']);
 });
 

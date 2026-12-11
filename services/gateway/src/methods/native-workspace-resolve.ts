@@ -13,20 +13,29 @@ import {
 
 const isWithin = (root: string, dir: string) => dir === root || dir.startsWith(`${root}/`);
 
+/** The scoped request and the check each returned target must pass before the caller sees it. */
+export interface ScopedNativeWorkspaceResolve {
+  params: Record<string, unknown>;
+  admit(result: unknown): unknown;
+}
+
 /**
  * Validates `native.session.workspace.resolve` and keeps only the base directories the caller
  * could preview: inside a registered slot on the session's node, or, for an admin in a Bypass
- * session, any directory the sensitive-file denylist allows. The cwd is always searched.
+ * session, any directory the sensitive-file denylist allows. The cwd is always searched. A Bypass
+ * target outside the cwd must also pass the denylist itself, as the preview checks it per file.
  */
 export async function scopeNativeWorkspaceResolveParams(
   principal: Principal,
   params: Record<string, unknown>,
   allowWorkers: boolean,
   deps: ExternalWorkspaceDeps = {},
-): Promise<Record<string, unknown>> {
+): Promise<ScopedNativeWorkspaceResolve> {
   const input = normalizeNativeWorkspaceResolveInput(params);
   if (!input.ok) throw new GatewayMethodError('INVALID_PARAMS', input.error);
-  if (input.baseDirs.length === 0) return { ...params, paths: input.paths, baseDirs: [] };
+  const admitAll = (result: unknown) => result;
+  if (input.baseDirs.length === 0)
+    return { params: { ...params, paths: input.paths, baseDirs: [] }, admit: admitAll };
   const { session, owner } = await (deps.resolveSession ?? defaultResolveSession)(
     principal,
     params,
@@ -48,5 +57,27 @@ export async function scopeNativeWorkspaceResolveParams(
       !checkExternalFileDenylist(dir, { homeDir }).blocked &&
       (bypassAdmin || slots.some((slot) => isWithin(slot.root, dir))),
   );
-  return { ...params, paths: input.paths, baseDirs };
+  const admitTarget = (target: string | null) =>
+    target === null ||
+    isWithin(session.cwd, target) ||
+    !checkExternalFileDenylist(target, { homeDir }).blocked
+      ? target
+      : null;
+  return {
+    params: { ...params, paths: input.paths, baseDirs },
+    admit: bypassAdmin
+      ? (result) =>
+          isResolveResult(result)
+            ? { ...result, resolved: result.resolved.map(admitTarget) }
+            : result
+      : admitAll,
+  };
+}
+
+function isResolveResult(value: unknown): value is { resolved: (string | null)[] } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Array.isArray((value as { resolved?: unknown }).resolved)
+  );
 }

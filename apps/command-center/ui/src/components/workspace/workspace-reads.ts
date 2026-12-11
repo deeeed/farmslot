@@ -272,7 +272,8 @@ export class WorkspaceReads implements ReactiveController {
                   );
                 } else if (state.error && !isSupersededRead(state.error)) {
                   settled = true;
-                  reject(new Error(state.error.message));
+                  // The code travels with the message: a preview names a NOT_FOUND file plainly.
+                  reject(Object.assign(new Error(state.error.message), { code: state.error.code }));
                 }
               }
               if (changed) {
