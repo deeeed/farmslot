@@ -55,17 +55,21 @@ function holds(lock: string, mine: Stats): boolean {
 }
 
 /**
- * Takes `lock` for this process and returns it. The pid is written before the lock appears
- * (link), so a reader always sees its owner. Undefined while another live process holds it.
+ * Takes `lock` for this process and returns its claim: a second link to the lock, kept until
+ * release so the lock's inode cannot be reused while this process checks it. The pid is
+ * written before the lock appears (link), so a reader always sees its owner. Undefined while
+ * another live process holds it.
  */
-function takeRotationLock(lock: string): Stats | undefined {
+function takeRotationLock(lock: string): string | undefined {
   const claim = `${lock}.${process.pid}-${attempts}`;
   writeFileSync(claim, `${process.pid}\n`, { mode: 0o600 });
+  let taken = false;
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         linkSync(claim, lock);
-        return statSync(claim);
+        taken = true;
+        return claim;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       }
@@ -92,7 +96,7 @@ function takeRotationLock(lock: string): Stats | undefined {
     }
     return undefined;
   } finally {
-    rmSync(claim, { force: true });
+    if (!taken) rmSync(claim, { force: true });
   }
 }
 
@@ -215,12 +219,14 @@ export async function capServiceLog(file: string, fd: number, maxBytes: number):
   try {
     if (!sameFile(fstatSync(input), log)) return false;
     const lock = `${file}.1.lock`;
-    const mine = takeRotationLock(lock);
-    if (!mine) return false;
+    const claim = takeRotationLock(lock);
+    if (!claim) return false;
+    const mine = statSync(claim);
     try {
       return await rotate(file, fd, input, log, maxBytes, () => holds(lock, mine));
     } finally {
       if (holds(lock, mine)) rmSync(lock, { force: true });
+      rmSync(claim, { force: true });
     }
   } finally {
     closeSync(input);
