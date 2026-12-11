@@ -1,0 +1,1 @@
+- A dispatch's recorded `launchCommand` no longer includes the project's `command_env` values; the executed shell still gets them. Command redaction also removes passwords in URLs (`postgres://app:<password>@db`) from launch, CLI and failed-command records, including records saved before this change when they load.

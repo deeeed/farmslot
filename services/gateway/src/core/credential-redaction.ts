@@ -1,6 +1,6 @@
 // Records keep credential names, never their values. Only real credential
-// values are replaced: a secret-looking value assigned to a credential name, or
-// a known provider token shape anywhere in text.
+// values are replaced: a secret-looking value assigned to a credential name, a
+// known provider token shape anywhere in text, or the password in a URL.
 
 export const REDACTED_CREDENTIAL = '[REDACTED]';
 
@@ -30,6 +30,8 @@ const PROVIDER_TOKEN = new RegExp(
   'g',
 );
 const PROVIDER_TOKEN_VALUE = new RegExp(`^${PROVIDER_TOKEN.source}$`);
+/** The password in a URL's user info, e.g. postgres://app:<password>@db/app. */
+const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:)([^\s/@'"]+)@/gi;
 /** A repo slug or file path such as org/repo or ~/dir/file. */
 const SLUG_OR_PATH = /^[~.]?\/?[\w.-]+(?:\/[\w.-]+)+\/?$/;
 
@@ -89,10 +91,17 @@ export function redactCommandCredentials(command: string): { text: string; count
       return `${quote}${name}${quote}${separator}${marker}`;
     },
   );
-  const text = assigned.replace(PROVIDER_TOKEN, () => {
-    count += 1;
-    return REDACTED_CREDENTIAL;
-  });
+  const text = assigned
+    .replace(PROVIDER_TOKEN, () => {
+      count += 1;
+      return REDACTED_CREDENTIAL;
+    })
+    .replace(URL_PASSWORD, (match, prefix: string, password: string) => {
+      // A `$NAME` reference is not a value; a redacted marker is already safe.
+      if (password.includes('$') || password === REDACTED_CREDENTIAL) return match;
+      count += 1;
+      return `${prefix}${REDACTED_CREDENTIAL}@`;
+    });
   return { text, count };
 }
 

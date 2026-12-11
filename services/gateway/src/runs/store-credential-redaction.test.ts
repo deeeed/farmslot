@@ -20,16 +20,19 @@ import {
 
 const FAKE_KEY = 'fixture-provider-value-0001';
 const FAKE_TOKEN = "fixture-quoted'token-0001";
+const FAKE_DB_PASSWORD = 'fixture-db-value';
 const launch = [
   `export LITELLM_API_KEY='${FAKE_KEY}'`,
   `export JIRA_API_TOKEN='${FAKE_TOKEN.replace(/'/g, `'\\''`)}'`,
   "export FARMSLOT_HOME='/fixture/home'",
+  `export DATABASE_URL='postgres://app:${FAKE_DB_PASSWORD}@db/app'`,
   `/usr/bin/env -i \${LITELLM_API_KEY+"LITELLM_API_KEY=$LITELLM_API_KEY"} pi`,
 ].join(' && ');
 
 test('command redaction keeps names, references and shell shape, and is idempotent', () => {
   const first = redactCommandCredentials(launch);
-  assert.equal(first.count, 2);
+  assert.equal(first.count, 3);
+  assert.ok(first.text.includes("export DATABASE_URL='postgres://app:[REDACTED]@db/app'"));
   assert.ok(!first.text.includes(FAKE_KEY));
   assert.ok(!first.text.includes('fixture-quoted'));
   assert.match(
@@ -44,6 +47,20 @@ test('command redaction keeps names, references and shell shape, and is idempote
       'GIT_CONFIG_KEY_0=credential.helper GH_TOKEN=x GITHUB_TOKEN=fixture-github-value-0004 cmd',
     ).text,
     'GIT_CONFIG_KEY_0=credential.helper GH_TOKEN=x GITHUB_TOKEN=[REDACTED] cmd',
+  );
+});
+
+test('command redaction removes URL passwords only', () => {
+  for (const kept of [
+    'git clone ssh://git@github.com/org/repo',
+    'curl http://localhost:8080/health',
+    "export DATABASE_URL='postgres://app:$DB_PASSWORD@db/app'",
+    'open https://user@example.com/path',
+  ])
+    assert.deepEqual(redactCommandCredentials(kept), { text: kept, count: 0 });
+  assert.deepEqual(
+    redactCommandCredentials(`git remote add o https://bot:${FAKE_DB_PASSWORD}@git.example/r`),
+    { text: 'git remote add o https://bot:[REDACTED]@git.example/r', count: 1 },
   );
 });
 
@@ -103,6 +120,8 @@ test('persisted and served dispatch outputs keep credential names, never values'
     assert.ok(record.includes('JIRA_API_TOKEN'));
     assert.ok(!record.includes(FAKE_KEY));
     assert.ok(!record.includes('fixture-quoted'));
+    assert.ok(record.includes('DATABASE_URL'));
+    assert.ok(!record.includes(FAKE_DB_PASSWORD));
   }
 });
 
@@ -113,4 +132,5 @@ test('loading a legacy record redacts its stored launch line', () => {
   const stored = String(legacy.steps[0].outputs?.launchCommand);
   assert.ok(stored.includes('LITELLM_API_KEY=[REDACTED]'));
   assert.ok(!stored.includes(FAKE_KEY));
+  assert.ok(!stored.includes(FAKE_DB_PASSWORD));
 });
