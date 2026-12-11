@@ -14,6 +14,7 @@ import type { NativeAdapter, NativeEventInput } from './types.js';
 // The question's answer is written last, so once it is logged every earlier reply is logged too.
 const claudeFixture = (log: string) => `#!/usr/bin/env node
 const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(`${log}.pid`)}, String(process.pid));
 const flag = process.argv.includes('--resume') ? '--resume' : '--session-id';
 const session_id = process.argv[process.argv.indexOf(flag) + 1];
 const send = m => process.stdout.write(JSON.stringify(m) + '\\n');
@@ -31,6 +32,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
 
 const codexFixture = (log: string) => `#!/usr/bin/env node
 const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(`${log}.pid`)}, String(process.pid));
 const send = m => process.stdout.write(JSON.stringify(m) + '\\n');
 require('node:readline').createInterface({input:process.stdin}).on('line', line => {
  const m = JSON.parse(line);
@@ -126,8 +128,21 @@ async function run(
   const starting = runner.adapter.start({ cwd, executable, approvalMode }, (event) =>
     events.push(event),
   );
-  const session = await within(starting, 'start').catch((error: unknown) => {
-    void starting.then((late) => late.close()).catch(() => {});
+  const session = await within(starting, 'start').catch(async (error: unknown) => {
+    // Stop the runner so the pending start settles now instead of outliving the test.
+    const pid = Number(await readFile(`${log}.pid`, 'utf8').catch(() => ''));
+    if (pid) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Already exited.
+      }
+    }
+    await within(starting, 'stopped start').then(
+      (late) => late.close(),
+      () => {},
+    );
+    await rm(cwd, { recursive: true, force: true });
     throw error;
   });
   t.after(async () => {
