@@ -89,6 +89,36 @@ test('a loop that marks review rows is refused after its first row, through any 
   assert.equal(signal().status, 'running');
 });
 
+// The batch-mark repro, on a team review skill's round: CHECKLIST.md under a review-pr contract,
+// and the round's `mark` shim as such a round writes it (exec of FARMSLOT_MARK_CMD or the host
+// CLI). One shell command loops over three rows from outside the round directory.
+test('the batch-mark repro ticks one row on a review-pr round', (t) => {
+  const { dir } = reviewTask(t);
+  writeFileSync(path.join(dir, CHECKLIST_TARGET_MANIFEST), '{"checklist":"CHECKLIST.md"}\n');
+  const rows = ['Record what is under review', 'List the changed files', 'Trace each change'];
+  writeFileSync(
+    path.join(dir, 'CHECKLIST.md'),
+    rows.map((row, i) => `- [ ] ${i + 1}. ${row}\n`).join(''),
+  );
+  writeFileSync(
+    path.join(dir, 'inputs', 'worker-terminal-contract.json'),
+    JSON.stringify({ schemaVersion: 1, flowType: 'review-pr', requireSignal: true }),
+  );
+  writeFileSync(
+    path.join(dir, 'mark'),
+    '#!/usr/bin/env bash\nset -euo pipefail\nDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"\n' +
+      'exec ${FARMSLOT_MARK_CMD:-host-cli checklist mark} "$DIR" "$@"\n',
+  );
+  const loop = spawnSync('bash', ['-c', `for n in 1 2 3; do '${dir}/mark' $n 2>&1; done`], {
+    cwd: tmpdir(),
+    encoding: 'utf8',
+    env: { ...process.env, FARMSLOT_MARK_CMD: `${process.execPath} ${helper}` },
+  });
+  const ticked = readFileSync(path.join(dir, 'CHECKLIST.md'), 'utf8').match(/^- \[x\]/gm) ?? [];
+  assert.equal(ticked.length, 1, loop.stdout);
+  assert.match(loop.stdout, /Refused: step 2 follows step 1/);
+});
+
 // Another production round: a helper script wrote the ledger and called mark for a batch of rows.
 test('a helper script that marks a batch is refused after its first row', (t) => {
   const { dir, signal } = reviewTask(t);
