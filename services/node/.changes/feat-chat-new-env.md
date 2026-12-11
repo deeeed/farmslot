@@ -1,0 +1,1 @@
+- Declare `supportsSessionEnv` in the native execution node capability declaration so gateways can safely forward standalone session `env` overrides.

@@ -13,7 +13,6 @@ import {
   NATIVE_WORKER_STATE,
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_TRANSFER,
-  NATIVE_WORKER_UPLOAD_ATTACHMENT,
 } from '@farmslot/agent-runtime/native';
 import {
   NATIVE_HOST_START_TIMEOUT_MS,
@@ -64,6 +63,7 @@ import { normalizeRunner, runnerRequiresAccountResolvedModel } from '../registry
 import { knownNativeExecutionNodes } from './execution-nodes.js';
 import { nodeLaunchRelease } from './host-refresh.js';
 import { nativeSessionManager, validateNativeRunner } from './manager.js';
+import { assertRemoteNodeCapabilities } from './node-capabilities.js';
 
 // Both modules route through this one (a cycle).
 const loadNativeObservations = lazyImport(() => import('../../resources/native-observations.js'));
@@ -356,55 +356,7 @@ export async function routeNativeExecution(
   );
   const node = resolved instanceof Promise ? await resolved : resolved;
   assertNodeReconnectCurrent();
-  if (
-    (params.approvalMode !== undefined || method === Methods.NATIVE_SESSION_SET_APPROVAL_MODE) &&
-    !node.nativeSessions.supportsApprovalMode
-  )
-    throw new GatewayMethodError(
-      'NATIVE_SESSION_ERROR',
-      'Execution node upgrade required for per-session approval modes',
-    );
-  if (
-    (method === Methods.NATIVE_SESSION_RENAME || params.name !== undefined) &&
-    !node.nativeSessions.supportsRename
-  )
-    throw new GatewayMethodError(
-      'NATIVE_SESSION_ERROR',
-      'Execution node upgrade required for renameable native sessions',
-    );
-  if (
-    method === NATIVE_WORKER_CONFIRM_STOPPED &&
-    !node.nativeSessions.supportsWorkerStopAttestation
-  )
-    throw new GatewayMethodError(
-      'NATIVE_SESSION_ERROR',
-      'Execution node upgrade required for explicit stopped-process confirmation; existing sessions remain readable',
-    );
-  if (needsProfiles && !node.nativeSessions.supportsProfiles)
-    throw new GatewayMethodError(
-      'NATIVE_SESSION_ERROR',
-      'Execution node upgrade required for native account profiles',
-    );
-  if (method === Methods.NATIVE_SESSION_ENSURE && !node.nativeSessions.supportsEnsure)
-    throw new GatewayMethodError(
-      'NATIVE_SESSION_ERROR',
-      'Native execution node upgrade required for idempotent creation; existing sessions remain available',
-    );
-  if (
-    (method === Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD ||
-      method === NATIVE_WORKER_UPLOAD_ATTACHMENT ||
-      (Array.isArray(params.attachments) && params.attachments.length > 0)) &&
-    !node.nativeSessions.supportsAttachments
-  )
-    throw new GatewayMethodError(
-      'NATIVE_SESSION_ERROR',
-      'Execution node upgrade required for multimodal chat attachments',
-    );
-  if (worker && !node.nativeSessions.supportsWorkers)
-    throw new GatewayMethodError(
-      'NATIVE_SESSION_ERROR',
-      'Native execution node upgrade required for worker launch configuration',
-    );
+  assertRemoteNodeCapabilities(node.nativeSessions, method, params, worker, needsProfiles);
   const remoteExecutable =
     (method === Methods.NATIVE_SESSION_CREATE || method === Methods.NATIVE_SESSION_ENSURE) &&
     typeof params.runner === 'string'

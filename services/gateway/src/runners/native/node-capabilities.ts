@@ -1,0 +1,87 @@
+import {
+  NATIVE_WORKER_CONFIRM_STOPPED,
+  NATIVE_WORKER_UPLOAD_ATTACHMENT,
+} from '@farmslot/agent-runtime/native';
+import { Methods, type NativeExecutionNodeDeclaration } from '@farmslot/protocol';
+
+import { GatewayMethodError } from '../../core/method-error.js';
+
+interface RemoteNodeCapabilityCheck {
+  needed: (
+    method: string,
+    params: Record<string, unknown>,
+    worker: boolean,
+    needsProfiles: boolean,
+  ) => boolean;
+  supported: (capabilities: NativeExecutionNodeDeclaration) => boolean;
+  message: string;
+}
+
+const REMOTE_NODE_CAPABILITY_CHECKS: readonly RemoteNodeCapabilityCheck[] = [
+  {
+    needed: (method, params) =>
+      params.approvalMode !== undefined || method === Methods.NATIVE_SESSION_SET_APPROVAL_MODE,
+    supported: (caps) => Boolean(caps.supportsApprovalMode),
+    message: 'Execution node upgrade required for per-session approval modes',
+  },
+  {
+    needed: (method, params) =>
+      method === Methods.NATIVE_SESSION_RENAME || params.name !== undefined,
+    supported: (caps) => Boolean(caps.supportsRename),
+    message: 'Execution node upgrade required for renameable native sessions',
+  },
+  {
+    needed: (_method, params) =>
+      params.env !== undefined &&
+      typeof params.env === 'object' &&
+      params.env !== null &&
+      Object.keys(params.env).length > 0,
+    supported: (caps) => Boolean(caps.supportsSessionEnv),
+    message: 'Execution node upgrade required for per-session environment overrides',
+  },
+  {
+    needed: (method) => method === NATIVE_WORKER_CONFIRM_STOPPED,
+    supported: (caps) => Boolean(caps.supportsWorkerStopAttestation),
+    message:
+      'Execution node upgrade required for explicit stopped-process confirmation; existing sessions remain readable',
+  },
+  {
+    needed: (_method, _params, _worker, needsProfiles) => needsProfiles,
+    supported: (caps) => Boolean(caps.supportsProfiles),
+    message: 'Execution node upgrade required for native account profiles',
+  },
+  {
+    needed: (method) => method === Methods.NATIVE_SESSION_ENSURE,
+    supported: (caps) => Boolean(caps.supportsEnsure),
+    message:
+      'Native execution node upgrade required for idempotent creation; existing sessions remain available',
+  },
+  {
+    needed: (method, params) =>
+      method === Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD ||
+      method === NATIVE_WORKER_UPLOAD_ATTACHMENT ||
+      (Array.isArray(params.attachments) && params.attachments.length > 0),
+    supported: (caps) => Boolean(caps.supportsAttachments),
+    message: 'Execution node upgrade required for multimodal chat attachments',
+  },
+  {
+    needed: (_method, _params, worker) => worker,
+    supported: (caps) => Boolean(caps.supportsWorkers),
+    message: 'Native execution node upgrade required for worker launch configuration',
+  },
+];
+
+/** Fail closed before forwarding native session RPCs to a node lacking required capabilities. */
+export function assertRemoteNodeCapabilities(
+  capabilities: NativeExecutionNodeDeclaration,
+  method: string,
+  params: Record<string, unknown>,
+  worker: boolean,
+  needsProfiles: boolean,
+): void {
+  for (const check of REMOTE_NODE_CAPABILITY_CHECKS) {
+    if (check.needed(method, params, worker, needsProfiles) && !check.supported(capabilities)) {
+      throw new GatewayMethodError('NATIVE_SESSION_ERROR', check.message);
+    }
+  }
+}

@@ -23,6 +23,7 @@ import type { GatewayClient, GatewayConnection } from '../gateway-client.js';
 import {
   createChatSession,
   listChatSessions,
+  parseChatEnvOptions,
   readChatSession,
   registerChatCommand,
   renameChatSession,
@@ -1365,4 +1366,127 @@ test('formatInteractiveCardsPlainText summarizes all 8 card kinds and projectCha
   ]);
   assert.equal(turns[0]?.tools[0]?.startedAt, '2026-12-03T00:00:01.000Z');
   assert.equal(turns[0]?.tools[0]?.completedAt, '2026-12-03T00:00:07.400Z');
+});
+
+test('parseChatEnvOptions collects repeatable KEY=VALUE overrides and rejects invalid or reserved entries', () => {
+  assert.equal(parseChatEnvOptions(undefined), undefined);
+  assert.equal(parseChatEnvOptions([]), undefined);
+  assert.equal(parseChatEnvOptions({}), undefined);
+
+  assert.deepEqual(
+    parseChatEnvOptions([
+      'FEATURE_X=1',
+      'LIBRARY_ALLOWLIST=alpha,beta',
+      'EXPR=a=b=c',
+      'EMPTY_VAL=',
+      'FEATURE_X=2',
+      'PATH=/tmp/candidate-bin',
+    ]),
+    {
+      FEATURE_X: '2',
+      LIBRARY_ALLOWLIST: 'alpha,beta',
+      EXPR: 'a=b=c',
+      EMPTY_VAL: '',
+      PATH: '/tmp/candidate-bin',
+    },
+  );
+
+  for (const invalid of [
+    ['MISSING_EQUALS'],
+    ['=value'],
+    ['1INVALID=val'],
+    ['BAD-KEY=val'],
+    ['FARMSLOT_GATEWAY_TOKEN=secret'],
+    ['FARMSLOT_NODE_TOKEN=secret'],
+    ['LD_PRELOAD=/tmp/lib.so'],
+  ]) {
+    assert.throws(
+      () => parseChatEnvOptions(invalid),
+      (err: unknown) => {
+        const e = err as { code?: string; userAction?: string };
+        return e.code === 'INVALID_PARAMS' && typeof e.userAction === 'string';
+      },
+      `expected ${invalid.join(', ')} to be rejected`,
+    );
+  }
+});
+
+test('createChatSession and `chat new --env` forward repeatable env overrides without breaking default launches', async () => {
+  const calls: Array<{ method: string; params: unknown }> = [];
+  const client: Pick<GatewayClient, 'call'> = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      calls.push({ method, params });
+      if (method === Methods.NATIVE_SESSION_CATALOG) {
+        return {
+          runners: [
+            { runner: 'claude', models: ['sonnet'], defaultModel: 'sonnet', modes: ['default'] },
+          ],
+          contexts: [],
+        } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_CREATE) {
+        const p = params as { runner: string; cwd: string; name?: string };
+        return {
+          session: makeSession({
+            id: '33333333-3333-4333-8333-333333333333',
+            runner: p.runner,
+            cwd: p.cwd,
+            name: p.name,
+          }),
+        } as T;
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+  };
+
+  // Default launch omits env key altogether.
+  await createChatSession(client, { runner: 'claude', cwd: '/tmp' });
+  const defaultCreate = calls.find((c) => c.method === Methods.NATIVE_SESSION_CREATE)
+    ?.params as Record<string, unknown>;
+  assert.equal('env' in defaultCreate, false);
+
+  // Explicit --env array forwards normalized map.
+  calls.length = 0;
+  await createChatSession(client, {
+    runner: 'claude',
+    cwd: '/tmp',
+    env: ['FLAG_A=true', 'PATH=/tmp/candidate-bin', 'EQ=x=y'],
+  });
+  const envCreate = calls.find((c) => c.method === Methods.NATIVE_SESSION_CREATE)?.params as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(envCreate.env, {
+    FLAG_A: 'true',
+    PATH: '/tmp/candidate-bin',
+    EQ: 'x=y',
+  });
+
+  // Invalid env fails before calling any gateway RPC.
+  calls.length = 0;
+  await assert.rejects(
+    createChatSession(client, {
+      runner: 'claude',
+      cwd: '/tmp',
+      env: ['NOT_VALID'],
+    }),
+    { code: 'INVALID_PARAMS' },
+  );
+  assert.equal(calls.length, 0);
+
+  // Commander CLI option parsing collects repeatable --env flags.
+  const program = new Command();
+  registerChatCommand(program);
+  const chatCmd = program.commands.find((c) => c.name() === 'chat');
+  const newCmd = chatCmd?.commands.find((c) => c.name() === 'new');
+  assert.ok(newCmd, 'expected chat new subcommand');
+  const capturedEnv: string[][] = [];
+  newCmd.action((opts: { env?: string[] }) => {
+    capturedEnv.push(opts.env ?? []);
+  });
+  await program.parseAsync(
+    ['chat', 'new', '--env', 'A=1', '--env', 'B=two=three', '--env', 'PATH=/tmp/cand'],
+    { from: 'user' },
+  );
+  assert.deepEqual(capturedEnv, [['A=1', 'B=two=three', 'PATH=/tmp/cand']]);
 });

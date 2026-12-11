@@ -96,6 +96,15 @@ const HOST_CAPABILITY_REQUIREMENTS: readonly CapabilityRequirement[] = [
     message: 'Native host upgrade required for idle-guarded session close',
   },
   {
+    needed: (request) =>
+      'params' in request &&
+      'env' in request.params &&
+      request.params.env !== undefined &&
+      Object.keys(request.params.env).length > 0,
+    supported: (host) => Boolean(host.supportsSessionEnv),
+    message: 'Native host upgrade required for per-session environment overrides',
+  },
+  {
     needed: (request) => STREAMING_LAUNCH_METHODS.has(request.method),
     supported: (host) => host.conversationStreaming === 1,
     message: 'Native host upgrade required for conversation streaming before launching new work',

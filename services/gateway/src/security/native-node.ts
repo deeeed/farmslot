@@ -24,6 +24,7 @@ const BOOLEAN_CAPABILITIES: Record<BooleanCapability, true> = {
   supportsSessionArchive: true,
   supportsAttachments: true,
   supportsRename: true,
+  supportsSessionEnv: true,
 };
 
 export function nativeNodeDeclaration(

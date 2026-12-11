@@ -9,6 +9,7 @@ import {
   type NativeProfileInfo,
   type NativeSessionCreateParams,
   type NativeSessionInfo,
+  normalizeNativeSessionEnv,
   normalizeNativeSessionName,
 } from '@farmslot/protocol';
 
@@ -89,7 +90,8 @@ function assertReservedContextMatch(
   const profile = params.profileId
     ? requireNativeProfile(params.profileId, params.runner)
     : undefined;
-  const currentContext = executionContext(workerLaunch, params.runner, profile);
+  const normalizedEnv = parseRequestedSessionEnv(params.env, workerLaunch);
+  const currentContext = executionContext(workerLaunch, params.runner, profile, normalizedEnv);
   const previousContext = workerLaunch
     ? { ...record.context, workerLaunchDigest: currentContext.workerLaunchDigest }
     : record.context;
@@ -134,6 +136,20 @@ export function parseRequestedSessionName(
   const parsedName = normalizeNativeSessionName(name);
   if (!parsedName.ok) throw Object.assign(new Error(parsedName.error), { code: 'INVALID_PARAMS' });
   return parsedName.name;
+}
+
+export function parseRequestedSessionEnv(
+  env: Record<string, string> | undefined,
+  workerLaunch?: NativeWorkerLaunch,
+): Record<string, string> | undefined {
+  if (env === undefined) return undefined;
+  if (workerLaunch)
+    throw Object.assign(new Error('Worker sessions do not accept standalone env overrides'), {
+      code: 'INVALID_PARAMS',
+    });
+  const parsedEnv = normalizeNativeSessionEnv(env);
+  if (!parsedEnv.ok) throw Object.assign(new Error(parsedEnv.error), { code: 'INVALID_PARAMS' });
+  return parsedEnv.env;
 }
 
 export async function validateTransportAndWorkspace(

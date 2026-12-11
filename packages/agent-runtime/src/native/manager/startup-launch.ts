@@ -170,9 +170,10 @@ export async function launchAdapter(options: {
     // A read-only checkout is never written, so its turns change nothing to checkpoint.
     record.readOnlyCheckout = !!filesystemPolicy;
     record.startupAbort = new AbortController();
+    const { env: _standaloneEnv, ...adapterParams } = params;
     record.startup = transport.adapter.start(
       {
-        ...params,
+        ...adapterParams,
         resultSchema: info.resultSchema,
         signal: record.startupAbort.signal,
         mode,

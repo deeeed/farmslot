@@ -14,7 +14,7 @@ import { NativeWorkerHistory } from '../worker-history.js';
 import { type NativeWorkerLaunch, nativeWorkerProjectToolsFirst } from '../worker-launch.js';
 import { discoverWorkspaceInstructionSources } from '../workspace-files.js';
 
-import { nativeEnvironment } from './environment.js';
+import { applyStandaloneSessionEnv, nativeEnvironment } from './environment.js';
 import { persistRecord } from './journal.js';
 import { assertUniqueActiveName, findActiveSessionByName } from './session-control.js';
 import type { NativeRunnerTransport, resolveFilesystemProtection } from './startup-validation.js';
@@ -149,6 +149,8 @@ export function buildRunnerEnvironment(
   transport: NativeRunnerTransport,
   hostProtection: Awaited<ReturnType<typeof resolveFilesystemProtection>>['hostProtection'],
   workerLaunch?: NativeWorkerLaunch,
+  standaloneEnv?: Readonly<Record<string, string>>,
+  profile?: NativeProfileInfo,
 ): NodeJS.ProcessEnv {
   // A private worker source policy identifies a farm-created review workspace.
   // Ordinary native conversations never write trust into the operator's configuration.
@@ -168,7 +170,8 @@ export function buildRunnerEnvironment(
   });
   // A worker resolves Node like its launch probe: project-pinned tools ahead of the runner's own
   // directory, which may hold the Node the runner was installed with (F318).
-  return workerLaunch ? nativeWorkerProjectToolsFirst(sessionEnvironment) : sessionEnvironment;
+  if (workerLaunch) return nativeWorkerProjectToolsFirst(sessionEnvironment);
+  return applyStandaloneSessionEnv(sessionEnvironment, standaloneEnv, profile);
 }
 
 export function reserveSessionRecord(

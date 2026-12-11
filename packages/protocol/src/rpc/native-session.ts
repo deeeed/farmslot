@@ -52,6 +52,7 @@ export type {
   NativeSessionAdvertisedCommand,
   NativeSessionCommandSource,
 } from './native-session-commands.js';
+export * from './native-session-env.js';
 export {
   NATIVE_SESSION_NAME_MAX_LENGTH,
   normalizeNativeSessionName,
@@ -145,6 +146,8 @@ export interface NativeSessionCreateParams {
   resumeSessionId?: string;
   /** Optional operator-assigned friendly alias for this standalone session. */
   name?: string;
+  /** Optional operator-provided process environment overrides for standalone sessions. */
+  env?: Record<string, string>;
 }
 
 export interface NativeSessionRenameParams extends NativeSessionTargetParams {
@@ -212,6 +215,8 @@ export interface NativeExecutionNodeDeclaration {
   supportsAttachments?: boolean;
   /** Node supports `native.session.rename` and optional `name` on standalone creation. */
   supportsRename?: boolean;
+  /** Node supports optional `env` process environment overrides on standalone creation. */
+  supportsSessionEnv?: boolean;
 }
 
 /**

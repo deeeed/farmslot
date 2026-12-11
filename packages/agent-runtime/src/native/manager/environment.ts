@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -87,10 +88,19 @@ export async function resolveNativeExecutable(
   return { executable, version };
 }
 
+/**
+ * Bind standalone session environment overrides to a journal context without storing raw values.
+ */
+export function nativeSessionEnvDigest(env: Readonly<Record<string, string>>): string {
+  const entries = Object.entries(env).sort(([a], [b]) => a.localeCompare(b));
+  return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+}
+
 export function executionContext(
   workerLaunch?: NativeWorkerLaunch,
   runner?: string,
   profile?: NativeProfileInfo,
+  sessionEnv?: Readonly<Record<string, string>>,
 ): Record<string, string> {
   const environment = profile
     ? nativeProfileEnvironment(
@@ -111,6 +121,9 @@ export function executionContext(
       : {}),
     ...(runner === 'grok' ? { grokHome: environment.GROK_HOME ?? '' } : {}),
     ...(workerLaunch ? { workerLaunchDigest: nativeWorkerLaunchDigest(workerLaunch) } : {}),
+    ...(!workerLaunch && sessionEnv && Object.keys(sessionEnv).length > 0
+      ? { sessionEnvDigest: nativeSessionEnvDigest(sessionEnv) }
+      : {}),
     ...(profile
       ? {
           profileId: profile.id,
@@ -119,6 +132,51 @@ export function executionContext(
         }
       : {}),
   };
+}
+
+/**
+ * Prepend operator-provided `PATH` entries ahead of the base runner/host `PATH` while removing
+ * duplicates and retaining required runner and system directories.
+ */
+export function mergeNativeSessionPath(overridePath: string, basePath: string | undefined): string {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const raw of [overridePath, basePath ?? '']) {
+    for (const entry of raw.split(delimiter)) {
+      if (!entry || seen.has(entry)) continue;
+      seen.add(entry);
+      merged.push(entry);
+    }
+  }
+  return merged.join(delimiter);
+}
+
+/**
+ * Merge validated standalone session environment overrides into the spawned runner environment.
+ * Preserves `PATH` precedence (user entries first, followed by deduplicated runner/host entries)
+ * and keeps named account profile isolation authoritative when a profile is active.
+ */
+export function applyStandaloneSessionEnv(
+  base: NodeJS.ProcessEnv,
+  overrides: Readonly<Record<string, string>> | undefined,
+  profile?: NativeProfileInfo,
+): NodeJS.ProcessEnv {
+  if (!overrides || Object.keys(overrides).length === 0) return base;
+  const mergedEntries: Array<[string, string | undefined]> = Object.entries(base);
+  let pathOverride: string | undefined;
+  for (const [key, value] of Object.entries(overrides)) {
+    if (key === 'PATH') {
+      pathOverride = value;
+      continue;
+    }
+    mergedEntries.push([key, value]);
+  }
+  const env: NodeJS.ProcessEnv = Object.fromEntries(mergedEntries);
+  if (pathOverride !== undefined) {
+    env.PATH = mergeNativeSessionPath(pathOverride, base.PATH);
+  }
+  delete env.CLAUDECODE;
+  return profile ? nativeProfileEnvironment(profile, env) : env;
 }
 
 export function nativeEnvironment(
