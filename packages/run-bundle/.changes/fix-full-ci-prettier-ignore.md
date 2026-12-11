@@ -1,0 +1,1 @@
+- `format:check` and `quality` use the repository's root `.prettierignore`, so built `dist/` output is no longer checked.

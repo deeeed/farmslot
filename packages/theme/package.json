@@ -12,10 +12,10 @@
   "scripts": {
     "typecheck": "tsc --noEmit --project tsconfig.json",
     "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format:check": "prettier --check --ignore-path ../../.prettierignore .",
     "lint": "eslint \"src/**/*.ts\"",
     "lint:fix": "eslint \"src/**/*.ts\" --fix",
-    "quality": "prettier --check . && eslint \"src/**/*.ts\" && tsc --noEmit --project tsconfig.json"
+    "quality": "yarn format:check && eslint \"src/**/*.ts\" && tsc --noEmit --project tsconfig.json"
   },
   "devDependencies": {
     "eslint": "^10.3.0",

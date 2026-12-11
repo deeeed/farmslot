@@ -59,6 +59,7 @@ export const STEPS = [
       'scripts/quality/check-large-files.test.mjs',
       'scripts/quality/check-type-escape-ratchet.test.mjs',
       'scripts/quality/check-companion-structure.test.mjs',
+      'scripts/quality/check-workspace-structure.test.mjs',
       'scripts/quality/check-swallowed-exceptions.test.mjs',
       'scripts/quality/check-docs-hygiene.test.mjs',
       'scripts/quality/check-orphan-probes.test.mjs',
