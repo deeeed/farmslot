@@ -59,7 +59,12 @@ import {
   recoveryFromRow,
   workspaceProtectedReason,
 } from './workspace.js';
-import { readRecoveryEntry } from './workspace-owners.js';
+import {
+  adoptableCleanupOwner,
+  recoverEntryRefusal,
+  resumedRecoveryPhases,
+  STOPPED_CLEANUP_FIELDS,
+} from './workspace-owners.js';
 
 const owner = (row: Readonly<Record<string, unknown>>, field: string): string | null =>
   typeof row[field] === 'string' && row[field] ? String(row[field]) : null;
@@ -144,19 +149,15 @@ export async function recoverSlotWorkspace(
     await assertSlotNotOperatorRoot(vars, 'refresh');
     const project = await loadProjectVars(vars.projectName);
     const defaultBranch = getProjectField(project.projectJson, 'default_branch') || DEFAULT_BRANCH;
-    const { row: entryRow, expected } = await readRecoveryEntry(
-      params.slotId,
-      params.expectedWorkspace,
-    );
+    const entryRow = await readSlotRow(params.slotId);
+    const expected = params.expectedWorkspace;
     const pendingRecovery = entryRow?.workspace_recovery;
-    if (params.recover) {
-      if (!entryRow || !pendingRecovery)
-        return refuse('protected', 'Slot has no pending workspace recovery');
-      if (owner(entryRow, 'cleanup_run_id') || owner(entryRow, 'handoff_run_id'))
-        return refuse('protected', 'Slot has a cleanup or handoff owner');
-      const protectedReason = await workspaceProtectedReason(params.slotId, entryRow);
-      if (protectedReason) return refuse('protected', protectedReason);
-    }
+    // A finished run's unfinished cleanup (possibly a stop that never confirmed) is taken over,
+    // not dropped: its owner stays on the row until this recovery's release has stopped it.
+    const adoptedCleanup = entryRow ? await adoptableCleanupOwner(entryRow) : null;
+    const entryRefusal =
+      params.recover && (await recoverEntryRefusal(params.slotId, entryRow, adoptedCleanup));
+    if (entryRefusal) return refuse('protected', entryRefusal);
     let workspace = await inspectSlotWorkspace(params.slotId, {
       timeoutMs: RECOVERY_PROBE_TIMEOUT_MS,
     });
@@ -187,12 +188,7 @@ export async function recoverSlotWorkspace(
     recovery = {
       id: existing?.id ?? randomUUID(),
       identity: slotWorkspaceIdentity(workspace),
-      completed:
-        existing && sameSlotWorkspace(existing.identity, workspace)
-          ? existing.completed
-          : existing?.completed.includes('cleanup')
-            ? ['cleanup']
-            : [],
+      completed: resumedRecoveryPhases(existing, workspace, adoptedCleanup),
       phase: 'inspect',
       parked,
     };
@@ -216,7 +212,7 @@ export async function recoverSlotWorkspace(
           (row.agent === 'working' && !(pendingRecovery && workspace.terminalOwner)) ||
           (pendingRecovery &&
             (JSON.stringify(row.workspace_recovery) !== JSON.stringify(pendingRecovery) ||
-              owner(row, 'cleanup_run_id') ||
+              owner(row, 'cleanup_run_id') !== adoptedCleanup ||
               owner(row, 'handoff_run_id') ||
               (workspace.currentRunId && (!ownerRun || !isTerminalRunStatus(ownerRun.status)))))
         )
@@ -291,7 +287,7 @@ export async function recoverSlotWorkspace(
         current.epoch !== entryEpoch ||
         current.recoveryId !== marker.id ||
         current.currentRunId !== authorized.currentRunId ||
-        current.cleanupRunId ||
+        current.cleanupRunId !== authorized.cleanupRunId ||
         current.handoffRunId
       )
         throw new Error('Recovery ownership changed during phase');
@@ -364,10 +360,12 @@ export async function recoverSlotWorkspace(
         project,
         linked,
       );
+      // An adopted cleanup owner always takes the release, which reruns its stop.
       const baseline =
-        options?.resetOnly ||
-        (!authorized.currentRunId &&
-          isSlotIdleBranch(workspace.branch, tracking, defaultBranch, linked));
+        !authorized.cleanupRunId &&
+        (options?.resetOnly ||
+          (!authorized.currentRunId &&
+            isSlotIdleBranch(workspace.branch, tracking, defaultBranch, linked)));
       if (!baseline) {
         await verifyWork();
         const released = await slotRelease(
@@ -391,8 +389,12 @@ export async function recoverSlotWorkspace(
         if (!released.released) throw new Error(released.reason ?? 'Cleanup did not finish');
         keepWarm = false;
         // Completed teardown must stay cold even if cancellation arrived during release.
-        if (!(await updateSlotStatusIf(params.slotId, ownsFence, { warm: false })))
+        const stopped = { warm: false, ...STOPPED_CLEANUP_FIELDS };
+        const sameCleanup = (row: Readonly<Record<string, unknown>>) =>
+          ownsFence(row) && owner(row, 'cleanup_run_id') === authorized.cleanupRunId;
+        if (!(await updateSlotStatusIf(params.slotId, sameCleanup, stopped)))
           throw new Error('Recovery fence changed');
+        authorized = { ...authorized, cleanupRunId: null };
         if (signal?.aborted) throw new Error('Recovery cancelled; retry to finish verification');
         // The existing release clears its own ownership fields and resets Git.
         await advanceIdentity();

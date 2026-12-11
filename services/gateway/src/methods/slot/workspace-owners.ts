@@ -2,11 +2,13 @@ import {
   isCompletionPrerequisiteFailure,
   isHeldForResultDecision,
   isTerminalRunStatus,
+  sameSlotWorkspace,
+  type SlotRecovery,
+  type SlotRecoveryPhase,
   type SlotWorkspace,
-  type SlotWorkspaceIdentity,
 } from '@farmslot/protocol';
 
-import { readSlotRow, updateSlotStatusIf } from '../../core/index.js';
+import { SLOT_CLEANUP_STOP_UNCONFIRMED } from '../../core/index.js';
 import {
   findActiveGateHeldRunForSlot,
   findGateParkedRunForSlot,
@@ -34,41 +36,49 @@ export async function isTerminalCleanupOwner(row: SlotRow): Promise<boolean> {
 }
 
 /**
- * A pending recovery takes over a finished run's unfinished cleanup (its release reruns the same
- * stop), so the run no longer holds the slot. False while an owner the recovery waits for remains.
+ * The finished run whose unfinished cleanup a pending recovery takes over, or null. Read-only: the
+ * owner stays on the row, under the recovery fence, until that recovery's release has stopped it.
  */
-export async function adoptFinishedCleanup(slotId: string, row: SlotRow): Promise<boolean> {
+export async function adoptableCleanupOwner(row: SlotRow): Promise<string | null> {
   const owner = text(row.cleanup_run_id);
-  if (!owner) return true;
-  if (!row.workspace_recovery || !(await isTerminalCleanupOwner(row))) return false;
-  const journal = JSON.stringify(row.workspace_recovery);
-  return updateSlotStatusIf(
-    slotId,
-    (current) =>
-      current.cleanup_run_id === owner &&
-      current.slot_epoch === row.slot_epoch &&
-      JSON.stringify(current.workspace_recovery) === journal,
-    { cleanup_run_id: null },
-  );
+  return owner && row.workspace_recovery && (await isTerminalCleanupOwner(row)) ? owner : null;
+}
+
+/** Why a `--recover` entry may not start; an adoptable finished cleanup owner does not block. */
+export async function recoverEntryRefusal(
+  slotId: string,
+  row: SlotRow | null,
+  adoptedCleanup: string | null,
+): Promise<string | undefined> {
+  if (!row?.workspace_recovery) return 'Slot has no pending workspace recovery';
+  if ((text(row.cleanup_run_id) && !adoptedCleanup) || text(row.handoff_run_id))
+    return 'Slot has a cleanup or handoff owner';
+  return workspaceProtectedReason(slotId, row);
 }
 
 /**
- * The row a recovery starts from. With a pending journal, a finished run's cleanup is taken over
- * first, whether the entry came from `--recover` alone or with the identity the CLI observed.
- * That owner is the only change this entry made, so it leaves the expected identity too.
+ * The journal phases a recovery may skip. An adopted owner's stop is unproven, so its cleanup
+ * always runs again.
  */
-export async function readRecoveryEntry(
-  slotId: string,
-  expected: SlotWorkspaceIdentity | undefined,
-): Promise<{ row: SlotRow | null; expected: SlotWorkspaceIdentity | undefined }> {
-  const row = await readSlotRow(slotId);
-  const owner = text(row?.cleanup_run_id);
-  if (!row || !owner || !(await adoptFinishedCleanup(slotId, row))) return { row, expected };
-  return {
-    row: await readSlotRow(slotId),
-    expected: expected?.cleanupRunId === owner ? { ...expected, cleanupRunId: null } : expected,
-  };
+export function resumedRecoveryPhases(
+  existing: SlotRecovery | undefined,
+  workspace: SlotWorkspace,
+  adoptedCleanup: string | null,
+): SlotRecoveryPhase[] {
+  const kept: SlotRecoveryPhase[] =
+    existing && sameSlotWorkspace(existing.identity, workspace)
+      ? existing.completed
+      : existing?.completed.includes('cleanup')
+        ? ['cleanup']
+        : [];
+  return adoptedCleanup ? kept.filter((phase) => phase !== 'cleanup') : kept;
 }
+
+/** A release under the recovery fence stopped the slot's processes, so any cleanup hold ends. */
+export const STOPPED_CLEANUP_FIELDS = {
+  cleanup_run_id: null,
+  [SLOT_CLEANUP_STOP_UNCONFIRMED]: null,
+} as const;
 
 /** Who holds the inspected checkout, and whether a pending recovery may take over its cleanup. */
 export async function readWorkspaceOwners(

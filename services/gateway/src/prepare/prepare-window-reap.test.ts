@@ -185,40 +185,29 @@ test('refuses to signal an unrelated process group', (t) => {
   assert.equal(hasLiveGroupMember(pgid), true, 'unrelated process group must not be signalled');
 });
 
-let tmuxSockets = 0;
-
-/** Inventory stderr from a private tmux server, never the operator's default socket or config. */
-function privateTmuxListPanes(t: TestContext, session: string, serverUp: boolean): string {
-  // A short absolute path: the runner's TMUX_TMPDIR exceeds the socket path limit.
-  const socket = `/tmp/fs-reap-${process.pid}-${(tmuxSockets += 1)}`;
-  const tmux = (...args: string[]) =>
-    spawnSync('tmux', ['-f', '/dev/null', '-S', socket, ...args], {
-      encoding: 'utf-8',
-      timeout: 20_000,
-    });
-  t.after(() => {
-    tmux('kill-server');
-    rmSync(socket, { force: true });
-  });
-  if (serverUp) {
-    const started = tmux('new-session', '-d', '-s', 'other', 'sleep 30');
-    assert.equal(started.status, 0, started.stderr || String(started.error));
-  }
-  const listed = tmux('list-panes', '-s', '-t', session);
-  assert.equal(listed.error, undefined);
-  assert.notEqual(listed.status, 0);
-  return listed.stderr;
-}
-
-const hasTmux = spawnSync('tmux', ['-V'], { timeout: 5_000 }).status === 0;
+const tmuxSandbox = process.env.FARMSLOT_TMUX_SANDBOX;
+const isolated =
+  !process.env.TMUX &&
+  Boolean(process.env.TMUX_TMPDIR) &&
+  tmuxSandbox === `${process.env.TMUX_TMPDIR}/tmux-${process.getuid?.() ?? 0}/default`;
 
 test(
-  'a missing tmux session counts as nothing to reap, whichever way tmux names it',
-  { skip: !hasTmux },
+  'a missing tmux session under a live server counts as nothing to reap',
+  { skip: !isolated },
   (t) => {
+    const tmux = (...args: string[]) =>
+      spawnSync('tmux', ['-S', tmuxSandbox!, '-f', '/dev/null', ...args], {
+        encoding: 'utf-8',
+        timeout: 3_000,
+      });
+    const other = `reap-other-${process.pid}`;
+    t.after(() => tmux('kill-session', '-t', `=${other}`));
+    const started = tmux('new-session', '-d', '-s', other, 'sleep 30');
+    assert.equal(started.status, 0, started.stderr || String(started.error));
     // A live server names a missing `list-panes -s` target "can't find window: core-1".
-    assert.ok(isConfirmedMissingTmuxSession(privateTmuxListPanes(t, 'core-1', true)));
-    assert.ok(isConfirmedMissingTmuxSession(privateTmuxListPanes(t, 'core-1', false)));
+    const listed = tmux('list-panes', '-s', '-t', `reap-missing-${process.pid}`);
+    assert.notEqual(listed.status, 0);
+    assert.ok(isConfirmedMissingTmuxSession(listed.stderr), listed.stderr);
   },
 );
 

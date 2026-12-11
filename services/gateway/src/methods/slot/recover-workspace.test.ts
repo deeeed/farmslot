@@ -63,6 +63,8 @@ let fetchExitCode = 0;
 let ownedSupport = false;
 let ownedCleanupFailure = false;
 let onFixtures = async () => {};
+let onRelease = async () => {};
+let releaseRefusal: string | undefined;
 let beforeMark = async () => {};
 let moves = 0;
 let remoteReads = 0;
@@ -292,6 +294,8 @@ mock.module('./release.js', {
     assertReleaseRunGuards: () => {},
     slotRelease: async () => {
       calls.push('release');
+      await onRelease();
+      if (releaseRefusal) return { released: false, reason: releaseRefusal };
       head = remote;
       branch = 'main';
       return { released: true };
@@ -391,6 +395,8 @@ beforeEach(async () => {
   gitOrder.length = 0;
   restoreLeftover = async () => null;
   onFixtures = async () => {};
+  onRelease = async () => {};
+  releaseRefusal = undefined;
   beforeMark = async () => {};
   await seed();
 });
@@ -1027,4 +1033,77 @@ test('a live cleanup owner still refuses the slot recovery and keeps its row', a
   assert.equal(result.detail, 'Slot has a cleanup or handoff owner');
   assert.deepEqual(calls, []);
   assert.equal((await core.readSlotRow('example-slot'))?.cleanup_run_id, run.id);
+});
+
+/** A failed run whose shutdown hook timed out: no current owner, its cleanup and stop unconfirmed. */
+async function seedUnconfirmedCleanup(t: { after: (fn: () => unknown) => void }) {
+  const run = store.createRun({
+    project: 'example',
+    flowType: 'dev',
+    ticketOrPr: 'EXAMPLE-STOP-UNCONFIRMED',
+    slotId: 'example-slot',
+  });
+  store.updateRun(run.id, { status: 'failed' });
+  t.after(() => store.deleteRun(run.id));
+  await seed({
+    cleanup_run_id: run.id,
+    cleanup_stop_unconfirmed: true,
+    held_reason: 'Shutdown hook timed out',
+    workspace_recovery: { ...recovery, completed: ['inspect', 'cleanup'], phase: 'reset' },
+  });
+  return run;
+}
+
+test('an unconfirmed cleanup stop on an idle checkout is rerun before its owner is cleared', async (t) => {
+  const run = await seedUnconfirmedCleanup(t);
+  const observed = await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 });
+  let duringRelease: Record<string, unknown> | null = null;
+  onRelease = async () => {
+    duringRelease = await core.readSlotRow('example-slot');
+  };
+  const result = await recover({
+    recover: false,
+    expectedWorkspace: slotWorkspaceIdentity(observed),
+  });
+  assert.equal(result.refreshed, true, result.detail);
+  assert.deepEqual(calls, ['release']);
+  assert.equal(
+    duringRelease?.['cleanup_run_id'],
+    run.id,
+    'the owner stays bound while it is stopped',
+  );
+  assert.equal(duringRelease?.['cleanup_stop_unconfirmed'], true);
+  const ready = await core.readSlotRow('example-slot');
+  assert.equal(ready?.lifecycle, 'ready');
+  assert.equal(ready?.cleanup_run_id, null);
+  assert.equal(ready?.cleanup_stop_unconfirmed ?? null, null);
+});
+
+test('a cleanup stop that fails again keeps its owner and the unconfirmed stop', async (t) => {
+  const run = await seedUnconfirmedCleanup(t);
+  releaseRefusal = 'Slot example-slot stays held: runner still running';
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.equal(result.reason, 'failed-phase');
+  const row = await core.readSlotRow('example-slot');
+  assert.equal(row?.lifecycle, 'held');
+  assert.equal(row?.cleanup_run_id, run.id);
+  assert.equal(row?.cleanup_stop_unconfirmed, true);
+});
+
+test('a recovery refused before its fence leaves the cleanup owner in place', async (t) => {
+  const run = await seedUnconfirmedCleanup(t);
+  const observed = await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 });
+  const stale = { ...slotWorkspaceIdentity(observed), epoch: observed.epoch - 1 };
+  const result = await recover({ recover: false, expectedWorkspace: stale });
+  assert.equal(result.reason, 'identity-changed');
+  assert.deepEqual(calls, []);
+  const row = await core.readSlotRow('example-slot');
+  assert.equal(row?.cleanup_run_id, run.id);
+  assert.equal(row?.cleanup_stop_unconfirmed, true);
+  assert.deepEqual(row?.workspace_recovery, {
+    ...recovery,
+    completed: ['inspect', 'cleanup'],
+    phase: 'reset',
+  });
 });
