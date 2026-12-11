@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   closeSync,
@@ -15,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { capServiceLog, startServiceLogCap } from './service-log.js';
 
@@ -27,7 +29,8 @@ const logFixture = (t: test.TestContext) => {
     closeSync(fd);
     rmSync(root, { recursive: true, force: true });
   });
-  const staged = () => readdirSync(root).filter((name) => name.endsWith('.partial'));
+  // Staged copies, locks and claims: nothing a rotation should leave behind.
+  const staged = () => readdirSync(root).filter((name) => name.startsWith('service.log.1.'));
   return { root, file, fd, staged };
 };
 
@@ -106,7 +109,7 @@ test('a failed archive leaves the active log and the previous archive as they we
 
 test('two services sharing one log rotate it once', async (t) => {
   const { file, fd, staged } = logFixture(t);
-  // A second process appending to the same log through its own descriptor.
+  // A second service appending to the same log, such as an old node still running while the new one starts.
   const other = openSync(file, 'a');
   t.after(() => closeSync(other));
   writeSync(fd, 'old line\n'.repeat(4));
@@ -118,13 +121,84 @@ test('two services sharing one log rotate it once', async (t) => {
   assert.deepEqual(staged(), []);
 });
 
+test('output past the catch-up bound during the copy keeps the log whole for the next check', async (t) => {
+  const { file, fd, staged } = logFixture(t);
+  writeSync(fd, 'old line\n'.repeat(4));
+
+  const capping = capServiceLog(file, fd, 27);
+  // More than one synchronous step should carry (64 KiB at small caps).
+  writeSync(fd, 'x'.repeat(65 * 1024));
+  assert.equal(await capping, false);
+
+  assert.equal(readFileSync(file, 'utf8'), 'old line\n'.repeat(4) + 'x'.repeat(65 * 1024));
+  assert.deepEqual(readdirSync(path.dirname(file)).sort(), ['service.log']);
+  assert.deepEqual(staged(), []);
+});
+
+test('a rotation lock held by another live process leaves the log alone', async (t) => {
+  const { file, fd } = logFixture(t);
+  writeSync(fd, 'old line\n'.repeat(4));
+  // The parent process is alive and is not this one.
+  writeFileSync(`${file}.1.lock`, `${process.ppid}\n`);
+
+  assert.equal(await capServiceLog(file, fd, 27), false);
+  assert.equal(readFileSync(file, 'utf8'), 'old line\n'.repeat(4));
+  assert.equal(readFileSync(`${file}.1.lock`, 'utf8'), `${process.ppid}\n`);
+});
+
+test('a lock and staged copy left by a stopped rotation are reclaimed', async (t) => {
+  const { file, fd, staged } = logFixture(t);
+  writeSync(fd, 'old line\n'.repeat(4));
+  const child = spawnSync(process.execPath, ['-e', ''], { stdio: 'ignore' });
+  assert.equal(child.status, 0);
+  writeFileSync(`${file}.1.lock`, `${child.pid}\n`);
+  writeFileSync(`${file}.1.${child.pid}-1.partial`, 'half a copy');
+
+  assert.equal(await capServiceLog(file, fd, 27), true);
+  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3));
+  assert.deepEqual(staged(), []);
+});
+
+test('two processes sharing one log rotate it once', async (t) => {
+  const { file, fd, staged } = logFixture(t);
+  writeSync(fd, 'old line\n'.repeat(4));
+  const module = fileURLToPath(new URL('./service-log.ts', import.meta.url));
+  const rotator = `
+    import { openSync } from 'node:fs';
+    import { capServiceLog } from ${JSON.stringify(module)};
+    const [file, cap] = process.argv.slice(1);
+    process.stdout.write(String(await capServiceLog(file, openSync(file, 'a'), Number(cap))));`;
+  const run = () =>
+    new Promise<string>((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        ['--import', 'tsx', '--input-type=module', '-e', rotator, file, '27'],
+        { stdio: ['ignore', 'pipe', 'inherit'] },
+      );
+      let out = '';
+      child.stdout.on('data', (chunk: Buffer) => (out += String(chunk)));
+      child.on('error', reject);
+      child.on('exit', (code) => (code === 0 ? resolve(out) : reject(new Error(`exit ${code}`))));
+    });
+
+  const results = await Promise.all([run(), run()]);
+  assert.deepEqual(results.sort(), ['false', 'true']);
+  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3));
+  assert.equal(readFileSync(file, 'utf8'), '');
+  assert.deepEqual(staged(), []);
+});
+
 test('a failed rotation is reported, the service keeps running, and the minute check retries', async (t) => {
   const { file, fd } = logFixture(t);
   writeSync(fd, 'line\n'.repeat(10));
   blockArchive(file);
   const reported: string[] = [];
-  t.mock.method(console, 'error', (message: string) => reported.push(message));
-  t.mock.method(console, 'log', (message: string) => reported.push(message));
+  // Only the cap's own lines: Node 22 reports the mock timers' ExperimentalWarning here too.
+  const record = (message: unknown) => {
+    if (String(message).startsWith('[service-log]')) reported.push(String(message));
+  };
+  t.mock.method(console, 'error', record);
+  t.mock.method(console, 'log', record);
   t.mock.timers.enable({ apis: ['setInterval'] });
 
   t.after(await startServiceLogCap(file, fd, 15));
