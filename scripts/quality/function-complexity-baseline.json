@@ -1650,24 +1650,24 @@
       "complexity": 64
     },
     "packages/agent-runtime/src/native/claude.ts::start": {
-      "lines": 635,
+      "lines": 628,
       "complexity": 20
     },
     "packages/agent-runtime/src/native/claude.ts::start.onMessage": {
-      "lines": 297,
-      "complexity": 83
+      "lines": 289,
+      "complexity": 75
     },
     "packages/agent-runtime/src/native/client.ts::NativeSessionClient.missingCapability": {
       "lines": 59,
       "complexity": 40
     },
     "packages/agent-runtime/src/native/codex.ts::start": {
-      "lines": 401,
+      "lines": 391,
       "complexity": 29
     },
     "packages/agent-runtime/src/native/codex.ts::start.<anon:1>": {
       "lines": 163,
-      "complexity": 48
+      "complexity": 43
     },
     "packages/agent-runtime/src/native/conversation-ipc.ts::subscribeHost": {
       "lines": 127,
