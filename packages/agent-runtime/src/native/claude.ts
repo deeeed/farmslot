@@ -151,6 +151,7 @@ export const claudeNativeAdapter: NativeAdapter = {
         }
       | undefined;
     let pendingCompaction: PendingContextCompaction | undefined;
+    let approvalMode = options.approvalMode;
     let resolveInitialized: (() => void) | undefined;
     let rejectInitialized: ((error: Error) => void) | undefined;
     const pendingCommands = new Map<string, string>();
@@ -376,14 +377,42 @@ export const claudeNativeAdapter: NativeAdapter = {
               data: { toolName, input, toolUseId },
             });
           } else {
+            const approvalRequest = {
+              id: requestId,
+              title: 'Allow runner action?',
+              detail: typeof input.command === 'string' ? input.command : toolName,
+            };
+            if (approvalMode === 'bypass') {
+              // Bypass still receives some tool checks from the runner (for example commands
+              // that leave the session cwd). Grant them here, but journal each grant first.
+              pendingRequests.delete(requestId);
+              publish({
+                type: 'approval.resolved',
+                nativeId: requestId,
+                request: approvalRequest,
+                data: {
+                  decision: 'approve',
+                  automatic: true,
+                  approvalMode: 'bypass',
+                  toolName,
+                  input,
+                  toolUseId,
+                },
+              });
+              process.write({
+                type: 'control_response',
+                response: {
+                  subtype: 'success',
+                  request_id: requestId,
+                  response: { behavior: 'allow', updatedInput: request.input },
+                },
+              });
+              return;
+            }
             publish({
               type: 'approval.requested',
               nativeId: requestId,
-              request: {
-                id: requestId,
-                title: 'Allow runner action?',
-                detail: typeof input.command === 'string' ? input.command : toolName,
-              },
+              request: approvalRequest,
               data: { toolName, input, toolUseId },
             });
           }
@@ -587,6 +616,7 @@ export const claudeNativeAdapter: NativeAdapter = {
           reject(error);
         }
       });
+      approvalMode = mode;
     };
 
     try {

@@ -213,6 +213,34 @@ export const codexNativeAdapter: NativeAdapter = {
               'item/tool/requestUserInput',
             ].includes(method)
           ) {
+            if (approvalMode === 'bypass' && method !== 'item/tool/requestUserInput') {
+              // Bypass grants runner approvals without a human; journal each grant first.
+              publish({
+                type: 'approval.resolved',
+                nativeId: requestId,
+                request: {
+                  id: requestId,
+                  title: 'Allow runner action?',
+                  detail: optionalString(params.reason) ?? optionalString(params.command),
+                  tool: pendingTools.get(optionalString(params.itemId) ?? ''),
+                },
+                data: {
+                  ...params,
+                  method,
+                  decision: 'approve',
+                  automatic: true,
+                  approvalMode: 'bypass',
+                },
+              });
+              process.write({
+                id: message.id,
+                result:
+                  method === 'item/permissions/requestApproval'
+                    ? { permissions: params.permissions, scope: 'turn' }
+                    : { decision: 'accept' },
+              });
+              return;
+            }
             requests.set(requestId, { id: message.id, method, params });
             publish({
               type:

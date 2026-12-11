@@ -1,0 +1,1 @@
+- Auto-approve runner tool approval requests in Claude and Codex native sessions running in `bypass` approval mode, journaling each grant as an automatic `approval.resolved` event with the command or tool name; questions still wait for a human and `ask` mode is unchanged.
