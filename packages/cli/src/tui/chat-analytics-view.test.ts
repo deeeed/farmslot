@@ -418,6 +418,10 @@ test('resolveTuiComposerPrompt stacks the subagent tray, the queued tray, then t
     );
   assert.match(compose(32), /↳ Charlie\n {2}\+2 more\nsteer\/queue>$/u);
   assert.match(compose(16), /\n {2}↳ Alpha\n {2}\+4 more\nsteer\/queue>$/u);
+  // Short panes keep only the queued count line above the editor.
+  const countOnly = '5 queued follow-ups · /steer-queued to steer all';
+  assert.equal(compose(13), countOnly);
+  assert.equal(compose(12), countOnly);
 
   const empty = resolveTuiComposerPrompt({ ...base, queued: queuedSource([]) });
   assert.equal(empty.promptLabel, 'steer/queue>');

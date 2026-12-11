@@ -685,7 +685,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     { component: transcriptScrollView, grow: 1, shrink: 1, minSize: 1 },
     { component: bannersScrollView, shrink: 1, minSize: 0 },
     { component: loaderContainer, shrink: 0, visible: (vp) => vp.height >= 14 },
-    { component: composerPromptText, shrink: 0, visible: (vp) => vp.height >= 14 },
+    { component: composerPromptText, shrink: 0 },
     { component: editorSlot, shrink: 0, minSize: 3 },
     { component: footerText, shrink: 1, minSize: 1, visible: (vp) => vp.height >= 13 },
   ]);

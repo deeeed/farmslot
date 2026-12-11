@@ -271,6 +271,10 @@ export function composeTuiComposerPromptWithSubagents(
   queued?: TuiQueuedSource,
 ): string {
   // Both trays are sized for the viewport on every call; `TuiComposerPromptText` recalls this on resize.
+  // Panes under 14 rows keep only the queued count so the editor keeps its rows.
+  if (viewport?.rows !== undefined && viewport.rows < 14) {
+    return formatTuiQueuedFollowUpsTray(queued, style, viewport).split('\n')[0]!;
+  }
   const trays = [
     formatTuiActiveSubagentsTray(analytics, sessionState, nowMs, style, viewport),
     formatTuiQueuedFollowUpsTray(queued, style, viewport),

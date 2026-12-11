@@ -2792,9 +2792,10 @@ test('pi-tui queued tray reflows on resize while the runner waits for approval',
   const short = await waitForScreen(handle, /↳ Alpha follow-up\s*\n\s*\+4 more/u);
   assert.doesNotMatch(short, /↳ Bravo/u);
 
-  // Below 14 rows the layout hides the whole composer prompt so the editor stays usable.
+  // Below 14 rows only the queued count stays above the editor.
   terminal.resize(80, 12);
-  await waitForScreen(handle, /^(?![\s\S]*queued follow-up)/u);
+  const tiny = await waitForScreen(handle, /^(?![\s\S]*↳)[\s\S]*5 queued follow-ups/u);
+  assert.doesNotMatch(tiny, /steer\/queue>/u);
 
   terminal.resize(100, 32);
   await waitForScreen(handle, /↳ Charlie follow-up\s*\n\s*\+2 more/u);
