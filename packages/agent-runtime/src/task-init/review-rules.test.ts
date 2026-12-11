@@ -383,8 +383,17 @@ function markRun(checklist: string, skipStep: number, reason: string, steps: num
       path.join(dir, 'inputs', 'worker-terminal-contract.json'),
       `${JSON.stringify(checklistOrder.freeze({ schemaVersion: 1, flowType: 'review-pr', requireSignal: true }, checklist, 'CHECKLIST.md'))}\n`,
     );
-    const mark = (...args: string[]) =>
-      spawnSync(process.execPath, [markHelper, dir, ...args], { encoding: 'utf8' });
+    const signalPath = path.join(dir, 'SIGNAL.json');
+    // Review rows are refused within 3s of the previous one; move every receipt back instead
+    // of waiting, as if the reviewer spent that time on the row.
+    const mark = (...args: string[]) => {
+      const result = spawnSync(process.execPath, [markHelper, dir, ...args], { encoding: 'utf8' });
+      const ledger = JSON.parse(readFileSync(signalPath, 'utf8'));
+      for (const event of ledger.checklistTiming?.events ?? [])
+        event.checkedAt = new Date(Date.parse(event.checkedAt) - 10_000).toISOString();
+      writeFileSync(signalPath, JSON.stringify(ledger));
+      return result;
+    };
     assert.equal(mark('1').status, 0);
     const refused = mark('2', '--skip', 'small diff');
     assert.notEqual(refused.status, 0, 'a selected family is not optional');
@@ -393,8 +402,11 @@ function markRun(checklist: string, skipStep: number, reason: string, steps: num
       const result = step === skipStep ? mark(String(step), '--skip', reason) : mark(String(step));
       assert.equal(result.status, 0, result.stderr);
     }
-    const events = JSON.parse(readFileSync(path.join(dir, 'SIGNAL.json'), 'utf8')).checklistTiming
-      .events as { stepNumber: number; skipped?: boolean; reason?: string }[];
+    const events = JSON.parse(readFileSync(signalPath, 'utf8')).checklistTiming.events as {
+      stepNumber: number;
+      skipped?: boolean;
+      reason?: string;
+    }[];
     return events
       .filter((event) => event.skipped === true)
       .map(({ stepNumber, reason: recorded }) => ({ stepNumber, reason: recorded }));

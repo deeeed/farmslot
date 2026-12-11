@@ -8,6 +8,8 @@ import {
   type NativeContextCompactionRequest,
   type NativeSessionEvent,
   type NativeSessionInfo,
+  type NativeSessionSummary,
+  nativeSessionSummary,
   normalizeNativeSessionName,
 } from '@farmslot/protocol';
 
@@ -17,7 +19,7 @@ import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
 import { toPassiveCommandReceipt, toPublicCommandReceipt } from './command-receipts.js';
 import { openConversation, snapshotSession } from './conversation-view.js';
 import { appendSessionEvent } from './events.js';
-import { persistRecord, sessionRecord } from './journal.js';
+import { isSettledState, persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import type { ManagerState, SessionRecord } from './types.js';
 import { assertUnmanagedSession, assertWorkerLease } from './worker-lifecycle.js';
@@ -85,13 +87,54 @@ export function waitCommandStatus(
   });
 }
 
-export function listSessions(state: ManagerState, owner: string): NativeSessionInfo[] {
-  return [...state.sessions.values()]
-    .filter((record) => record.info.ownerPrincipalId === owner)
-    .map((record) => {
-      reconcileMissingProcess(state, record, state.processObservations);
-      return snapshotSession(record);
-    });
+interface SettledRow {
+  persisted: unknown;
+  analytics: SessionRecord['analytics'];
+  workerLeaseError: SessionRecord['workerLeaseError'];
+  reservationError: SessionRecord['reservationError'];
+  row: NativeSessionSummary;
+}
+/**
+ * A settled session's row changes only when its record is persisted again (rename, resume) or
+ * hydrated, and each of those replaces its persisted snapshot. A dormant record has none until
+ * hydration. Either way the row is computed once per change, not on every list. An edit to a
+ * settled record's info that is never persisted would keep serving the stale row.
+ */
+const settledRows = new WeakMap<SessionRecord, SettledRow>();
+
+function settledRow(state: ManagerState, record: SessionRecord): NativeSessionSummary {
+  const key = {
+    persisted: state.persisted.get(record),
+    analytics: record.analytics,
+    workerLeaseError: record.workerLeaseError,
+    reservationError: record.reservationError,
+  };
+  const cached = settledRows.get(record);
+  if (
+    cached &&
+    cached.persisted === key.persisted &&
+    cached.analytics === key.analytics &&
+    cached.workerLeaseError === key.workerLeaseError &&
+    cached.reservationError === key.reservationError
+  )
+    return cached.row;
+  const row = nativeSessionSummary(snapshotSession(record));
+  settledRows.set(record, { ...key, row });
+  return row;
+}
+
+export function listSessions(state: ManagerState, owner: string): NativeSessionSummary[] {
+  const rows: NativeSessionSummary[] = [];
+  for (const record of state.sessions.values()) {
+    if (record.info.ownerPrincipalId !== owner) continue;
+    if (isSettledState(record.info, record.pendingRequests.size)) {
+      rows.push(settledRow(state, record));
+      continue;
+    }
+    reconcileMissingProcess(state, record, state.processObservations);
+    rows.push(nativeSessionSummary(snapshotSession(record)));
+  }
+  return rows;
 }
 
 export function readSession(

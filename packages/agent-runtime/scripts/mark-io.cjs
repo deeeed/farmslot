@@ -93,6 +93,50 @@ function parseChecklist(markdown) {
   return { lines, items };
 }
 
+/** A signal's checklist timing: its source checklist and a copy of its events. */
+function timingOf(signal, source) {
+  const timing =
+    signal.checklistTiming && typeof signal.checklistTiming === 'object'
+      ? signal.checklistTiming
+      : { schemaVersion: 1, source, events: [] };
+  const events = Array.isArray(timing.events) ? [...timing.events] : [];
+  return { source: timing.source || source, events };
+}
+
+/** Events plus a first event for `stepNumber` (with `fields`); unchanged when that step has one. */
+function appendTimingEvent(events, stepNumber, label, now, fields = {}) {
+  if (stepNumber == null) return events;
+  const seen = events.some(
+    (event) => event && (event.stepNumber === stepNumber || event.index === stepNumber - 1),
+  );
+  if (seen) return events;
+  return [...events, { stepNumber, label, checkedAt: now, ...fields }];
+}
+
+/** True when no step is left unchecked: the worker has run out of steps to do. */
+function checklistFullyChecked(file) {
+  try {
+    return parseChecklist(fs.readFileSync(file, 'utf8')).items.every((entry) => entry.checked);
+  } catch {
+    return false; // Unreadable: treat it as work outstanding rather than end a run.
+  }
+}
+
+function assertChecklistComplete(taskPath, { allowOneUnchecked = false } = {}) {
+  const parsed = parseChecklist(fs.readFileSync(taskPath, 'utf8'));
+  const unchecked = parsed.items.filter((entry) => !entry.checked);
+  if (unchecked.length === 0) return;
+  if (allowOneUnchecked && unchecked.length === 1) return;
+  const summary = unchecked
+    .slice(0, 5)
+    .map((entry) => `${entry.stepNumber}:${entry.label}`)
+    .join('; ');
+  console.error(
+    `checklist incomplete — ${unchecked.length} step(s) still [ ] (${summary}${unchecked.length > 5 ? '; …' : ''})`,
+  );
+  process.exit(1);
+}
+
 function markStepInLines(lines, item) {
   if (item.checked) return false;
   const before = lines[item.lineIndex];
@@ -113,6 +157,8 @@ function markStepInFile(filePath, item) {
 }
 
 module.exports = {
+  assertChecklistComplete,
+  checklistFullyChecked,
   atomicWrite,
   readJson,
   writeSignal,
@@ -123,6 +169,8 @@ module.exports = {
   pickSignalPassthrough,
   operatorWaitHistory,
   parseChecklist,
+  timingOf,
+  appendTimingEvent,
   markStepInLines,
   markStepInFile,
 };

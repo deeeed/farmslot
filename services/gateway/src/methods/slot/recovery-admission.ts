@@ -18,16 +18,20 @@ type SlotLiveAgent = 'present' | 'absent' | 'unknown';
 type SlotLiveProbe = { live: SlotLiveAgent; cause?: string };
 
 /**
- * Whether a runner process runs under any pane of the slot's tmux session. A slot with no such
- * session has no agent; a failed read is `unknown`, never `absent`.
+ * Whether a runner process runs under any pane of the slot's tmux session, or under a recorded
+ * worker pane that a session rename moved elsewhere. A slot with no such pane has no agent; a
+ * failed read is `unknown`, never `absent`.
  */
-async function probeSlotLiveAgent(slotId: string): Promise<SlotLiveProbe> {
+export async function probeSlotLiveAgent(
+  slotId: string,
+  recordedPanes: readonly string[] = [],
+): Promise<SlotLiveProbe> {
   const vars = await loadSlotVars(slotId);
   const { candidates } = tmuxSessionCandidates(slotId, vars, await loadPoolConfigs());
   const listing = await execOnSlot(
     vars,
     tmuxShellSnippet(
-      `list-panes -a -F '${tmuxFieldFormat('#{session_name}', '#{pane_pid}')}' 2>/dev/null`,
+      `list-panes -a -F '${tmuxFieldFormat('#{session_name}', '#{pane_id}', '#{pane_pid}')}' 2>/dev/null`,
     ),
     { cwd: '/', noRetry: true },
   );
@@ -36,9 +40,12 @@ async function probeSlotLiveAgent(slotId: string): Promise<SlotLiveProbe> {
   if (listing.exitCode !== 0) return { live: 'unknown' };
   const panes = listing.stdout
     .split('\n')
-    .map((line) => splitTmuxFields(line.trim(), 2))
-    .filter(([session, pid]) => session && pid && candidates.includes(session))
-    .map(([, panePid]) => ({ panePid: panePid!, runnerId: null }));
+    .map((line) => splitTmuxFields(line.trim(), 3))
+    .filter(
+      ([session, paneId, pid]) =>
+        session && pid && (candidates.includes(session) || recordedPanes.includes(paneId!)),
+    )
+    .map(([, , panePid]) => ({ panePid: panePid!, runnerId: null }));
   if (!panes.length) return { live: 'absent' };
   const states = await probeRunnerDescendantPids(vars, panes, { cwd: '/' }, { exec: execOnSlot });
   if (states.includes('present')) return { live: 'present' };

@@ -4,6 +4,7 @@ import {
   type NativeSessionCreateParams,
   type NativeSessionRequester,
   type NativeSessionResponse,
+  nativeSessionSummary,
   normalizeNativeSessionEnv,
   normalizeNativeSessionName,
 } from '@farmslot/protocol';
@@ -324,7 +325,8 @@ export async function routeNativeSession(
         };
       }
       case Methods.NATIVE_SESSION_LIST:
-        return { sessions: await client.list(principal) };
+        // An older host still sends full rows; the RPC answers with summaries either way.
+        return { sessions: (await client.list(principal)).map(nativeSessionSummary) };
       case Methods.NATIVE_SESSION_READ:
         if (p.limit !== undefined && typeof p.limit !== 'number')
           throw new NativeSessionMethodError('INVALID_PARAMS', 'limit must be an integer');

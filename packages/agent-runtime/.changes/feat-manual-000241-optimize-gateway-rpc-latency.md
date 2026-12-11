@@ -1,0 +1,2 @@
+- Native host replies are collected as bytes and decoded once. Measuring the accumulated reply on every socket chunk made large `native.session.list` replies quadratic and blocked the gateway for about a second per call.
+- `native.session.list` returns summary rows without the slash-command catalog or instruction metadata (read, inspect and subscribe still carry them), and a settled session's row is computed once and reused until the session changes, including sessions closed while the host runs.

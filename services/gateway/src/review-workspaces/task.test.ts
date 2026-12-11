@@ -11,6 +11,7 @@ import { workspaceReviewRoundAdmissionId } from '@farmslot/protocol';
 import { recordedReviewRounds } from '../review/recorded-review-rounds.test-support.js';
 import { resolveConfiguredExecutionTemplate } from '../tasks/execution-template-catalog.js';
 
+import { ageReviewReceipts } from './review-receipts.test-support.js';
 import {
   materializeReviewWorkspaceTask,
   readReviewWorkspaceCompletion,
@@ -347,6 +348,7 @@ test('the copied shared marker works offline; completion rejects wrong SHA, stal
       '- No reusable learning from this fixture.\n',
     );
     await mark('1');
+    await ageReviewReceipts(f.task);
     await mark('complete', '--mark-last');
     const completion = await readReviewWorkspaceCompletion(f.run.id, f.deps);
     assert.equal(completion?.result?.recommendation, 'APPROVE');

@@ -220,6 +220,17 @@ test('remote native routing validates reply shape and exact owner, node, and ses
       payload = { sessions };
       assert.deepEqual(await route(Methods.NATIVE_SESSION_LIST), payload);
     }
+    // A node on an older release still sends detail fields; the gateway lists summaries.
+    payload = {
+      sessions: [
+        {
+          ...session,
+          availableCommands: [{ name: 'review', source: 'runner' }],
+          instructions: { sources: ['AGENTS.md'] },
+        },
+      ],
+    };
+    assert.deepEqual(await route(Methods.NATIVE_SESSION_LIST), { sessions: [session] });
     const before = requests;
     await assert.rejects(
       routeNativeExecution('other-owner', Methods.NATIVE_SESSION_LIST, {

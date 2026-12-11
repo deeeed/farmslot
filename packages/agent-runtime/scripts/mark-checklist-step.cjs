@@ -4,6 +4,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { materializeReviewCoverage } = require('./review-coverage.cjs');
+const { admitReviewMark, markCallerEnv } = require('./review-row-marks.cjs');
 const { validateEvidenceManifest, evidenceManifestArtifacts } = require('./evidence-manifest.cjs');
 const {
   expandedArtifactsForCommand,
@@ -22,7 +23,9 @@ const {
 const proofArtifacts = require('./proof-artifacts.cjs');
 const checklistOrder = require('./checklist-order.cjs');
 const {
+  assertChecklistComplete,
   atomicWrite,
+  checklistFullyChecked,
   markStepInLines,
   parseChecklist,
   pickSignalPassthrough,
@@ -384,30 +387,6 @@ function assertWorkerReport(taskDir, taskPath) {
   return null;
 }
 
-/** True when no step is left unchecked: the worker has run out of steps to do. */
-function checklistFullyChecked(file) {
-  try {
-    return parseChecklist(fs.readFileSync(file, 'utf8')).items.every((entry) => entry.checked);
-  } catch {
-    return false; // Unreadable: treat it as work outstanding rather than end a run.
-  }
-}
-
-function assertChecklistComplete(taskPath, { allowOneUnchecked = false } = {}) {
-  const parsed = parseChecklist(fs.readFileSync(taskPath, 'utf8'));
-  const unchecked = parsed.items.filter((entry) => !entry.checked);
-  if (unchecked.length === 0) return;
-  if (allowOneUnchecked && unchecked.length === 1) return;
-  const summary = unchecked
-    .slice(0, 5)
-    .map((entry) => `${entry.stepNumber}:${entry.label}`)
-    .join('; ');
-  console.error(
-    `checklist incomplete — ${unchecked.length} step(s) still [ ] (${summary}${unchecked.length > 5 ? '; …' : ''})`,
-  );
-  process.exit(1);
-}
-
 function assertArtifactContract(taskDir, taskPath, contract, terminalCommand) {
   if (!fs.existsSync(ARTIFACT_CONTRACT_SCRIPT)) {
     console.error(`missing artifact contract script: ${ARTIFACT_CONTRACT_SCRIPT}`);
@@ -759,7 +738,7 @@ function completionRowFlags() {
 
 const completionFlags = completionRowFlags();
 if (completionFlags) {
-  // Run the instructed command itself, so the claim passes every check
+  // Run the instructed command itself, for the same caller, so the claim passes every check
   // `mark complete` makes. A refusal says why, and marking the row again retries.
   console.log(
     `step ${stepNumber} is the completion row: running mark complete ${completionFlags.join(' ')}`,
@@ -776,7 +755,7 @@ if (completionFlags) {
       'complete',
       ...completionFlags,
     ],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', env: markCallerEnv() },
   );
   process.exit(completed.status ?? 1);
 }
@@ -1045,6 +1024,17 @@ if (isStartCommand) {
     process.exit(1);
   }
 }
+// Before resolveTarget, which ticks the box.
+const review = admitReviewMark(taskPath, signalPath, {
+  stepNumber,
+  markLast: Boolean(terminalCommand && opts['mark-last']),
+  skipped: skipReason !== null,
+  complete: terminalCommand === 'complete',
+});
+if (review.refusal) {
+  console.error(review.refusal);
+  process.exit(1);
+}
 const target =
   isStartCommand || isOperatorCommand
     ? { stepNumber: null, label: 'started' }
@@ -1097,6 +1087,7 @@ if (!isStartCommand && target.stepNumber != null && recordedEvent === -1) {
     stepNumber: target.stepNumber,
     label: target.label,
     checkedAt: now,
+    ...review.fields,
     // Two different claims, two fields. `reason` is why a step was waived and
     // is what the order check quotes back when a skip was not declared; `note`
     // is what the worker observed doing a step it did perform. Sharing one key

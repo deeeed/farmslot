@@ -1,4 +1,4 @@
-const { createHash, randomUUID } = require('node:crypto');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
@@ -31,9 +31,13 @@ const {
   pickSignalPassthrough,
   operatorWaitHistory,
   readJson,
+  timingOf,
+  appendTimingEvent,
   writeIndex,
   writeSignal,
 } = require('./mark-io.cjs');
+const { admitReviewMark, lockReviewSignal } = require('./review-row-marks.cjs');
+const { taskLock } = require('./task-lock.cjs');
 
 // Child checklist units (ADR-060; contract in docs/reference/agent-runtime.md
 // and docs/reference/task-directory-contract.md).
@@ -123,108 +127,23 @@ const INDEX_LOCK_WAIT_MS = 30_000;
  * Registration reads the registry, checks ownership and replaces it, and parallel
  * reviewer lanes register children in one task directory. Unserialized, two starts
  * both succeed and the later write drops the other's unit, whose lane then cannot
- * tick or finish it.
- *
- * The lock is the directory `.subtask-registry.lock` beside `subtasks/`, holding one
- * empty file named by its owner's `<pid>-<nonce>` token, so a refused registration
- * writes nothing in the task. Every step is one atomic filesystem operation:
- * - acquire renames a prepared directory, token inside, onto the lock name. It fails
- *   while the lock holds a token, and replaces it only when it is empty, so a lock
- *   never has an owner other than the one who placed it;
- * - release, or a waiter clearing an owner that has exited, unlinks that exact token
- *   file, which succeeds for one caller only, then removes the directory, which fails
- *   if a new owner has already renamed its own into place.
- * A caller killed at any point leaves either a token naming an exited process, which
- * the next waiter clears, or an empty lock, which the next acquire replaces.
+ * tick or finish it. The lock is task-lock.cjs's, named `.subtask-registry.lock`.
  */
 function withSubtaskIndexLock(taskDir, action) {
-  const lock = path.join(taskDir, '.subtask-registry.lock');
-  const token = `${process.pid}-${randomUUID()}`;
-  const deadline = Date.now() + INDEX_LOCK_WAIT_MS;
-  while (!tryLock(lock, token)) {
-    clearExitedOwner(lock);
-    if (Date.now() > deadline)
-      throw new SubtaskRefusal(
-        `${SUBTASK_INDEX_REL} is locked by ${lockDescription(lock)}; retry when it finishes`,
-      );
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-  }
+  const lock = taskLock(path.join(taskDir, '.subtask-registry.lock'), {
+    kind: 'mark registry lock',
+    refuse: (message) => new SubtaskRefusal(message),
+  });
+  const token = lock.acquire(INDEX_LOCK_WAIT_MS);
+  if (!token)
+    throw new SubtaskRefusal(
+      `${SUBTASK_INDEX_REL} is locked by ${lock.holder()}; retry when it finishes`,
+    );
   try {
     return action();
   } finally {
-    removeToken(lock, token);
+    lock.release(token);
   }
-}
-
-function tryLock(lock, token) {
-  const prepared = `${lock}.${token}`;
-  fs.mkdirSync(prepared);
-  fs.writeFileSync(path.join(prepared, token), '');
-  try {
-    fs.renameSync(prepared, lock);
-    return true;
-  } catch (error) {
-    if (error.code === 'ENOTEMPTY' || error.code === 'EEXIST') return false;
-    if (error.code === 'ENOTDIR')
-      throw new SubtaskRefusal(`${lock} is not a mark registry lock; remove it, then retry`);
-    throw error;
-  } finally {
-    fs.rmSync(prepared, { recursive: true, force: true });
-  }
-}
-
-/** The owner tokens in the lock: one while it is held, none while it is free or being cleared. */
-function lockTokens(lock) {
-  try {
-    return fs.readdirSync(lock);
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    if (error.code === 'ENOTDIR')
-      throw new SubtaskRefusal(`${lock} is not a mark registry lock; remove it, then retry`);
-    throw error;
-  }
-}
-
-/** Unlink one token, then the lock if that left it empty. */
-function removeToken(lock, token) {
-  try {
-    fs.unlinkSync(path.join(lock, token));
-  } catch (error) {
-    // Another caller removed this token first.
-    if (error.code === 'ENOENT') return;
-    throw error;
-  }
-  try {
-    fs.rmdirSync(lock);
-  } catch (error) {
-    // A new owner has already taken the emptied lock, or another caller removed it.
-    if (error.code === 'ENOTEMPTY' || error.code === 'EEXIST' || error.code === 'ENOENT') return;
-    throw error;
-  }
-}
-
-function lockDescription(lock) {
-  const [token] = lockTokens(lock);
-  return token ? `process ${token.split('-')[0]}` : 'another mark';
-}
-
-function ownerExited(token) {
-  const pid = Number(token.split('-')[0]);
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    if (error.code === 'ESRCH') return true;
-    // EPERM: the pid runs under another user.
-    if (error.code === 'EPERM') return false;
-    throw error;
-  }
-}
-
-/** A `mark` that exited while holding the lock left its token: clear it for the next acquire. */
-function clearExitedOwner(lock) {
-  for (const token of lockTokens(lock)) if (ownerExited(token)) removeToken(lock, token);
 }
 
 function unitById(index, id) {
@@ -412,24 +331,6 @@ function readSubtaskSource(spec, taskDir) {
 // ---------------------------------------------------------------------------
 // signals
 
-function timingOf(signal, source) {
-  const timing =
-    signal.checklistTiming && typeof signal.checklistTiming === 'object'
-      ? signal.checklistTiming
-      : { schemaVersion: 1, source, events: [] };
-  const events = Array.isArray(timing.events) ? [...timing.events] : [];
-  return { source: timing.source || source, events };
-}
-
-function appendTimingEvent(events, stepNumber, label, now) {
-  if (stepNumber == null) return events;
-  const seen = events.some(
-    (event) => event && (event.stepNumber === stepNumber || event.index === stepNumber - 1),
-  );
-  if (seen) return events;
-  return [...events, { stepNumber, label, checkedAt: now }];
-}
-
 /**
  * The parent-signal effect of a child command. Shape-identical to a parent
  * `mark` write (same passthrough keys, same `checklistTiming`), so nothing
@@ -441,7 +342,7 @@ function writeParentSignal(taskDir, unit, { status, stepLabel, reason, event, no
   const signal = readJson(signalPath);
   const timing = timingOf(signal, unit.parent.checklist);
   const events = event
-    ? appendTimingEvent(timing.events, event.stepNumber, event.label, now)
+    ? appendTimingEvent(timing.events, event.stepNumber, event.label, now, event.fields)
     : timing.events;
   // Key order mirrors the parent mark path's buildSignalUpdate (passthrough,
   // step, checklistTiming, timestamp, then the status block) so a child-driven
@@ -940,6 +841,11 @@ function subComplete(taskDir, unit, rest) {
       );
     }
   }
+  // The parent row this completion awards is a review row like any other.
+  const parentSignal = path.join(taskDir, targetForChecklistBasename(unit.parent.checklist).signal);
+  const parentPath = path.join(taskDir, unit.parent.checklist);
+  const review = admitReviewMark(parentPath, parentSignal, { stepNumber: unit.parent.stepNumber });
+  if (review.refusal) throw new SubtaskRefusal(review.refusal);
   tickRows(child, finalRows);
 
   const now = new Date().toISOString();
@@ -970,7 +876,7 @@ function subComplete(taskDir, unit, rest) {
   writeParentSignal(taskDir, unit, {
     status: 'running',
     stepLabel: parentRow.label,
-    event: { stepNumber: parentRow.stepNumber, label: parentRow.label },
+    event: { stepNumber: parentRow.stepNumber, label: parentRow.label, fields: review.fields },
     now,
   });
 
@@ -1042,6 +948,12 @@ function runSubtaskCommand(taskDirRaw, args) {
         `unknown subtask ${id}${known.length ? ` (registered: ${known.join(', ')})` : ''}; ` +
           `register it with ./mark sub start ${id} --step N --from <source>`,
       );
+    }
+    // A child command can write the parent's review signal, so it takes that signal's lock before
+    // its first write: a refusal then leaves the child, its checklist and the parent unchanged.
+    if (verb !== 'status') {
+      const locked = lockReviewSignal(path.join(taskDir, unit.parent.checklist));
+      if (locked) throw new SubtaskRefusal(locked);
     }
     if (verb === 'complete') return subComplete(taskDir, unit, args.slice(2));
     if (verb === 'blocked') return subBlocked(taskDir, unit, args.slice(2));

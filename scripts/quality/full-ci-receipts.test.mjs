@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { latestFullReceipts, verifyFullReceipts } from './full-ci-receipts.mjs';
-import { runFullJob } from './full-ci-run.mjs';
+import { failedTaskSummary, runFullJob } from './full-ci-run.mjs';
 
 const task = (id, node = 22) => ({ id, node, command: `echo ${id}`, cwd: '.' });
 function fixture() {
@@ -85,4 +87,81 @@ test('worker continues independent tasks, and Node24 is required before a mixed 
   assert.equal(second.stageStatus, 'ok');
   assert.equal(second.status, 'fail');
   assert.equal(second.tasks.length, 2);
+});
+
+test('a failed stage names each failed task, and a passing one prints nothing', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'full-summary-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { plan } = fixture();
+  const job = {
+    id: 'guards',
+    tasks: [
+      { ...task('format'), label: '@farmslot/run-bundle', cwd: 'packages/run-bundle' },
+      task('lint'),
+    ],
+  };
+  const spawn = (_program, args) => ({ status: args.at(-1) === 'echo format' ? 1 : 0 });
+  const result = runFullJob({ ...plan, jobs: [job] }, job, root, spawn, 22);
+
+  assert.equal(
+    failedTaskSummary(job, result.failed),
+    'Full CI job guards: 1 task(s) failed\n- [@farmslot/run-bundle] (packages/run-bundle) echo format: status 1',
+  );
+  assert.equal(failedTaskSummary(job, []), '');
+});
+
+test('the stage entry point reports failed tasks on stderr and the step summary, and is quiet on success', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'full-stage-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // The runner spawns `yarn exec bash ...`; a shim keeps the temp root outside any Yarn project.
+  mkdirSync(path.join(root, 'bin'));
+  writeFileSync(path.join(root, 'bin/yarn'), '#!/bin/sh\nshift\nexec "$@"\n');
+  chmodSync(path.join(root, 'bin/yarn'), 0o755);
+  const node = Number(process.versions.node.split('.')[0]);
+  const stage = (commands) => {
+    const job = {
+      id: 'guards',
+      tasks: commands.map((command, i) => ({
+        id: `t${i}`,
+        node,
+        command,
+        cwd: '.',
+        label: `L${i}`,
+      })),
+    };
+    rmSync(path.join(root, '.cache'), { recursive: true, force: true });
+    mkdirSync(path.join(root, '.cache/full-ci'), { recursive: true });
+    writeFileSync(
+      path.join(root, '.cache/full-ci/plan.json'),
+      JSON.stringify({ sha: 'sha', jobs: [job], desktop: { id: 'desktop', tasks: [] } }),
+    );
+    const summaryPath = path.join(root, 'summary.md');
+    writeFileSync(summaryPath, '');
+    const { GITHUB_SHA: _sha, ...env } = process.env;
+    const result = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL('./full-ci-run.mjs', import.meta.url)), 'guards'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          ...env,
+          PATH: `${path.join(root, 'bin')}:${env.PATH}`,
+          GITHUB_STEP_SUMMARY: summaryPath,
+        },
+      },
+    );
+    return { ...result, summary: readFileSync(summaryPath, 'utf8') };
+  };
+
+  const failed = stage(['exit 3', 'true']);
+  const expected = 'Full CI job guards: 1 task(s) failed\n- [L0] (.) exit 3: status 3';
+  assert.equal(failed.status, 1);
+  assert.equal(failed.stderr.trim(), expected);
+  assert.equal(failed.summary, `\n${expected}\n`);
+
+  const passed = stage(['true']);
+  assert.equal(passed.status, 0);
+  assert.equal(passed.stderr, '');
+  assert.equal(passed.summary, '');
 });

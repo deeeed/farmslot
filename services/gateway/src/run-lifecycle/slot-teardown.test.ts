@@ -2032,25 +2032,28 @@ test('a selection that takes the slot during restoration keeps its new owner', a
   assert.equal(slotRow?.slot_epoch, 2);
 });
 
-test('a cancelled blind trial keeps its isolation for replay and gets its Git back on reclaim', async () => {
+test('a cancelled blind trial gets its Git back before the slot is released, never kept for replay', async () => {
   asFinishedBlindTrial();
   const cancel = defaultCancelCollaborators();
   await cancel.releaseCapabilities(run);
   await cancel.releaseSlot(run);
-  assertKeptForReplay();
-  assert.deepEqual(blindRestores, []);
-  otherRuns = [
-    {
-      ...run,
-      id: 'requester',
-      status: 'slot-finding',
-      steps: [{ name: 'find-slot', status: 'running' }],
-    },
-  ];
-  idleReturnResult = { kind: 'ready' };
-  assert.equal(await reclaimCancelledSlot(SLOT_ID, 'requester'), true);
+  // The restore mock asserts the run still owned the slot when it ran.
   assert.deepEqual(blindRestores, [RUN_ID]);
   assert.deepEqual(idleReturnRetained, [true]);
+  assert.equal(slotRow?.current_run_id, null);
+  assert.equal(slotRow?.lifecycle, 'ready');
+  assert.equal(await reclaimCancelledSlot(SLOT_ID, 'requester'), false, 'nothing left to reclaim');
+});
+
+test('a cancelled blind trial whose Git restore fails keeps the slot held for retry', async () => {
+  asFinishedBlindTrial();
+  blindRestoreResult = 'Blind trial Git was not restored: node unreachable';
+  const cancel = defaultCancelCollaborators();
+  await cancel.releaseCapabilities(run);
+  assert.deepEqual(await cancel.releaseSlot(run), { skipped: blindRestoreResult });
+  assert.deepEqual(blindRestores, [RUN_ID]);
+  assert.equal(slotRow?.lifecycle, 'held');
+  assert.equal(slotRow?.cleanup_run_id, RUN_ID, 'occupied-slot recovery retries the restore');
 });
 
 test('the engine cleans up a successful CI end that deferred no slot release', async () => {
@@ -2306,7 +2309,7 @@ test('interrupted-release inspection leaves managed daemons and browser sessions
   assert.equal(providerCleanups, 0);
 });
 
-test('pinned successor reclaims a cancelled capsule before first output only after recipe collection', async () => {
+test('a cancelled capsule before first output is ready only after its recipes are collected', async () => {
   asFinishedBlindTrial();
   delete run.engineState!.evalExperiment!.blind!.firstOutput;
   expectRecipeCollectionBeforeReady = true;
@@ -2314,18 +2317,6 @@ test('pinned successor reclaims a cancelled capsule before first output only aft
   const cancel = defaultCancelCollaborators();
   await cancel.releaseCapabilities(run);
   await cancel.releaseSlot(run);
-  assertKeptForReplay();
-  assert.equal(recipeCollections, 0, 'replay-held cancellation keeps recipe output');
-  assert.equal(recipeBucketsPresent, true);
-  otherRuns = [
-    {
-      ...run,
-      id: 'requester',
-      status: 'slot-finding',
-      steps: [{ name: 'find-slot', status: 'running' }],
-    },
-  ];
-  assert.equal(await reclaimCancelledSlot(SLOT_ID, 'requester'), true);
   assert.equal(recipeCollections, 1);
   assert.equal(recipeBucketsPresent, false);
   assert.equal(slotRow?.lifecycle, 'ready');
@@ -2338,19 +2329,10 @@ test('failed recipe retention keeps a cancelled capsule fenced away from its suc
   delete run.engineState!.evalExperiment!.blind!.firstOutput;
   expectRecipeCollectionBeforeReady = true;
   recipeBucketsPresent = true;
+  recipeArchiveError = new Error('recipe archive unavailable');
   const cancel = defaultCancelCollaborators();
   await cancel.releaseCapabilities(run);
-  await cancel.releaseSlot(run);
-  otherRuns = [
-    {
-      ...run,
-      id: 'requester',
-      status: 'slot-finding',
-      steps: [{ name: 'find-slot', status: 'running' }],
-    },
-  ];
-  recipeArchiveError = new Error('recipe archive unavailable');
-  await assert.rejects(reclaimCancelledSlot(SLOT_ID, 'requester'), /recipe archive unavailable/);
+  await assert.rejects(cancel.releaseSlot(run), /recipe archive unavailable/);
   assert.equal(recipeCollections, 1);
   assert.equal(recipeBucketsPresent, true);
   assert.equal(slotRow?.lifecycle, 'held');

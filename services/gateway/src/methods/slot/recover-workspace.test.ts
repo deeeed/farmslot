@@ -68,6 +68,8 @@ let moves = 0;
 let remoteReads = 0;
 // What the slot's tmux pane runs: a runner process, or an idle shell.
 let paneRunner: 'present' | 'absent' = 'absent';
+// The session holding the slot's pane; an operator may rename it.
+let paneSession = 'example-slot';
 // tmux's answers: list-panes exits 1 with no server; has-session exits 1 for a missing session.
 let paneListExit = 0;
 let sessionExit = 1;
@@ -75,6 +77,15 @@ let sessionStderr = 'no server running on /tmp/tmux-501/default';
 // The node user's process command lines that `pgrep -f` matches against.
 let processLines: string[] = [];
 const calls: string[] = [];
+// Blind-trial leftover restores and fetches, in the order recovery ran them.
+const gitOrder: string[] = [];
+let restoreLeftover = async (_assertOwnership: () => Promise<void>): Promise<string | null> => null;
+mock.module('../../evals/blind-trial-leftover.js', {
+  namedExports: {
+    restoreLeftoverBlindTrialGit: (_vars: SlotVars, assertOwnership: () => Promise<void>) =>
+      restoreLeftover(assertOwnership),
+  },
+});
 // Whether the prepare guard was still held at each moment the slot was published ready.
 const guardedAtReady: boolean[] = [];
 let afterReady = async () => {};
@@ -107,7 +118,11 @@ mock.module('../../core/index.js', {
     execOnSlot: async (_vars: SlotVars, command: string) => {
       if (command.includes('list-panes -a'))
         return paneListExit === 0
-          ? { exitCode: 0, stdout: `example-slot${TMUX_FIELD_SEPARATOR}4242`, stderr: '' }
+          ? {
+              exitCode: 0,
+              stdout: [paneSession, '%7', '4242'].join(TMUX_FIELD_SEPARATOR),
+              stderr: '',
+            }
           : { exitCode: paneListExit, stdout: '', stderr: '' };
       if (command.includes('has-session'))
         return { exitCode: sessionExit, stdout: '', stderr: sessionStderr };
@@ -127,8 +142,10 @@ mock.module('../../core/index.js', {
           ? { exitCode: 1, stdout: '', stderr: 'support cleanup refused' }
           : { exitCode: 0, stdout: JSON.stringify({ removed: ['CLAUDE.local.md'] }), stderr: '' };
       }
-      if (command.includes(' fetch --no-tags '))
+      if (command.includes(' fetch --no-tags ')) {
+        gitOrder.push('fetch');
         return { exitCode: fetchExitCode, stdout: '', stderr: '' };
+      }
       if (command.includes('refs/heads/main^{commit}'))
         return { exitCode: 3, stdout: '', stderr: '' };
       if (command.includes('update-ref')) {
@@ -295,6 +312,7 @@ mock.module('../fleet.js', {
 const { inspectSlotWorkspace } = await import('./workspace.js');
 const { recoverSlotWorkspace } = await import('./recover-workspace.js');
 const { slotRefresh } = await import('./refresh.js');
+const { probeSlotLiveAgent } = await import('./recovery-admission.js');
 const { loadFleetStatus } = await import('../../fleet/state.js');
 const store = await import('../../runs/store.js');
 const recovery = {
@@ -354,6 +372,7 @@ const recover = (extra: Partial<SlotRefreshParams> = {}) =>
 beforeEach(async () => {
   remoteReads = 0;
   paneRunner = 'absent';
+  paneSession = 'example-slot';
   paneListExit = 0;
   sessionExit = 1;
   sessionStderr = 'no server running on /tmp/tmux-501/default';
@@ -369,6 +388,8 @@ beforeEach(async () => {
   ownedCleanupFailure = false;
   moves = 0;
   calls.length = 0;
+  gitOrder.length = 0;
+  restoreLeftover = async () => null;
   onFixtures = async () => {};
   beforeMark = async () => {};
   await seed();
@@ -516,6 +537,14 @@ for (const process of [
     assert.deepEqual(calls, []);
     assert.equal((await core.readSlotRow('example-slot'))?.agent, 'working');
   });
+
+test('a recorded worker pane in a renamed session is still probed', async () => {
+  await seed({});
+  paneSession = 'renamed-by-operator';
+  paneRunner = 'present';
+  assert.equal((await probeSlotLiveAgent('example-slot')).live, 'absent', 'names alone miss it');
+  assert.equal((await probeSlotLiveAgent('example-slot', ['%7'])).live, 'present');
+});
 
 test('a failed pane listing with the session still present stays unknown', async () => {
   await seed({ agent: 'working' });
@@ -920,4 +949,28 @@ test('ordinary refresh parks dirty local work under the recovery fence and keeps
   assert.equal(result.refreshed, true, result.detail);
   assert.deepEqual(calls, ['park', 'reset']);
   assert.equal((await core.readSlotRow('example-slot'))?.warm, true);
+});
+
+test("an ended blind trial's leftover Git is restored under the recovery fence before the fetch", async () => {
+  restoreLeftover = async (assertOwnership) => {
+    await assertOwnership();
+    gitOrder.push('restore');
+    return 'trial-ended';
+  };
+  const result = await recover();
+  assert.equal(result.refreshed, true, result.detail);
+  assert.deepEqual(gitOrder.slice(0, 2), ['restore', 'fetch']);
+});
+
+test('a leftover restore that loses the recovery fence leaves the slot held without fetching', async () => {
+  restoreLeftover = async (assertOwnership) => {
+    await core.updateSlotStatusIf('example-slot', () => true, { slot_epoch: 9 });
+    await assertOwnership();
+    gitOrder.push('restore');
+    return 'trial-ended';
+  };
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.match(result.detail ?? '', /Recovery ownership changed/);
+  assert.deepEqual(gitOrder, []);
 });

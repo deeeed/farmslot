@@ -26,6 +26,7 @@ import type {
   NativeSessionResponse,
   NativeSessionSendResult,
   NativeSessionSteerAllQueuedResult,
+  NativeSessionSummary,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
@@ -929,7 +930,7 @@ export class NativeSessionClient {
   list(owner: string) {
     if (!existsSync(join(this.root, 'host.json')) && !existsSync(join(this.root, 'sessions')))
       return Promise.resolve([]);
-    return this.call<NativeSessionInfo[]>({ method: 'list', owner });
+    return this.call<NativeSessionSummary[]>({ method: 'list', owner });
   }
   read(owner: string, id: string, after?: number, limit?: number) {
     return this.call<NativeSessionReadResult>({ method: 'read', owner, id, after, limit });

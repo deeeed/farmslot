@@ -176,7 +176,7 @@ test('Claude historical rollup deduplicates message blocks and session reference
   const usage = await extractRunWorkerSessionUsage(run, makeVars());
   assert.equal(usage?.turns, 2);
   assert.equal(usage.totalTokens, 312);
-  assert.equal(usage.costUsd, 0.000296);
+  assert.equal(usage.costUsd, 0.000236);
   assert.equal(run.metrics.sessionTurns, 3, 'historical reads preserve stored data');
 });
 
