@@ -250,7 +250,8 @@ test('start does not re-open a completed run through the tool path', async (t) =
 });
 
 function completionRowTask(t: TestContext, lastRow: string, { report = true } = {}) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'host-completion-row-'));
+  // A space in the path keeps the printed retry commands honest about quoting.
+  const dir = mkdtempSync(path.join(tmpdir(), 'host completion-row-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(path.join(dir, 'artifacts'), { recursive: true });
   mkdirSync(path.join(dir, 'inputs'), { recursive: true });
@@ -289,6 +290,26 @@ test('marking the completion row stages learnings and shows completion guidance'
   // Marking the row again on the finished run stages nothing twice.
   assert.equal(await handleChecklist(['mark', dir, '2'], options), 0);
   assert.deepEqual(calls, ['beforeComplete', 'closeout']);
+});
+
+// The farmslot front door for closeout is `farmslot task closeout`; there is no
+// `farmslot recipe checklist`, so the retry hint must name the command that exists.
+test('a failed learning capture names the closeout command the host exposes', async (t) => {
+  const { dir, options, signal } = completionRowTask(
+    t,
+    'Finish: run `<task>/mark complete --mark-last`',
+  );
+  const failing = { ...options, closeout: () => ({ status: 1 }) };
+  const errors = t.mock.method(console, 'error', () => {});
+  assert.equal(await handleChecklist(['mark', dir, '1'], failing), 0);
+  assert.equal(await handleChecklist(['mark', dir, '2'], failing), 0);
+  assert.equal(signal().status, 'complete');
+  const warnings = errors.mock.calls.map((call) => String(call.arguments[0]));
+  assert.ok(
+    warnings.some((line) => line.includes(`rerun: farmslot task closeout '${dir}';`)),
+    warnings.join('\n'),
+  );
+  assert.ok(!warnings.some((line) => line.includes('checklist closeout')), warnings.join('\n'));
 });
 
 test('a completion row that waives learnings completes without staging them', async (t) => {
