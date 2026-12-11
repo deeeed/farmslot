@@ -121,6 +121,9 @@ function nativeStack(root: string): number[] {
     .map(Number);
 }
 
+/** Minimum time teardown keeps killing and polling after its first kill pass. */
+const KILL_GRACE_MS = 250;
+
 /**
  * The detached supervisor leads its own process group, which its host and census
  * `ps` join; killing the group reaches a host forked after a snapshot. A host whose
@@ -138,9 +141,15 @@ async function stopNativeStack(
         if (!['ESRCH', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       }
   };
-  while (nativeStack(fixture.root).length && Date.now() < deadline) {
-    nativeStack(fixture.root).forEach(kill);
+  // The first kill pass always runs, and the stack gets a short grace to be reaped, even
+  // when the caller's deadline has already passed; a late deadline must never skip cleanup.
+  const stopBy = Math.max(deadline, Date.now() + KILL_GRACE_MS);
+  let stack = nativeStack(fixture.root);
+  while (stack.length) {
+    stack.forEach(kill);
+    if (Date.now() >= stopBy) break;
     await new Promise((resolve) => setTimeout(resolve, 25));
+    stack = nativeStack(fixture.root);
   }
   fixture.restore();
   assert.deepEqual(nativeStack(fixture.root), [], 'no supervisor or host outlives the test');

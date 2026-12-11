@@ -91,6 +91,28 @@ function replyServer(socket: string, reply: () => string, chunkBytes: number): P
   return new Promise((resolve) => server.listen(socket, () => resolve(server)));
 }
 
+/**
+ * At the budget, stop accepting and drop every connection, open or accepted afterwards, so a
+ * missing reply fails the test now instead of holding the socket until the transport's 45 s
+ * idle timeout.
+ */
+function cutOffAfter(server: Server, budgetMs: number) {
+  let expired = false;
+  const open = new Set<Socket>();
+  server.on('connection', (connection: Socket) => {
+    if (expired) return void connection.destroy();
+    open.add(connection);
+    connection.on('close', () => open.delete(connection));
+  });
+  const fire = () => {
+    expired = true;
+    server.close();
+    open.forEach((connection) => connection.destroy());
+  };
+  const timer = setTimeout(fire, budgetMs);
+  return { fire, cancel: () => clearTimeout(timer) };
+}
+
 function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]!;
@@ -102,7 +124,7 @@ test(
   async () => {
     const root = mkdtempSync(join(tmpdir(), 'native-list-'));
     let server: Server | undefined;
-    let cutoff: NodeJS.Timeout | undefined;
+    let cutoff: ReturnType<typeof cutOffAfter> | undefined;
     try {
       seed(root);
       const manager = new NativeSessionManager(root);
@@ -112,17 +134,7 @@ test(
         () => JSON.stringify({ value: manager.list('owner') }),
         16 * 1024,
       );
-      // At the sampling budget, close every open request so a missing reply fails the test
-      // now instead of holding the socket until the transport's 45 s idle timeout.
-      const open = new Set<Socket>();
-      server.on('connection', (connection: Socket) => {
-        open.add(connection);
-        connection.on('close', () => open.delete(connection));
-      });
-      cutoff = setTimeout(
-        () => open.forEach((connection) => connection.destroy()),
-        LIST_SAMPLES_BUDGET_MS,
-      );
+      cutoff = cutOffAfter(server, LIST_SAMPLES_BUDGET_MS);
       const durations: number[] = [];
       let rows: NativeSessionInfo[] = [];
       const sampling = performance.now();
@@ -143,7 +155,7 @@ test(
       const again = new Map(manager.list('owner').map((row) => [row.id, row]));
       assert.ok(settled.length > 0 && settled.every((row) => again.get(row.id) === row));
     } finally {
-      clearTimeout(cutoff);
+      cutoff?.cancel();
       server?.close();
       rmSync(root, { recursive: true, force: true });
     }
@@ -223,6 +235,36 @@ test(
       // Stops the runner even when an assertion failed first; close confirms the process exit.
       for (const session of manager.list('owner')) await manager.close('owner', session.id);
       fixture.restore();
+    }
+  },
+);
+
+test(
+  'the list cutoff drops a stalled request accepted before it and refuses one after it',
+  {
+    timeout: 2000,
+  },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), 'native-cutoff-'));
+    const host: HostIdentity = { pid: process.pid, token: 'fixture', socket: join(root, 's') };
+    let accepted = false;
+    // Reads every request and never replies, as a stalled host does.
+    const server = createServer({ allowHalfOpen: true }, (connection) => {
+      accepted = true;
+      connection.resume();
+    });
+    await new Promise<void>((resolve) => server.listen(host.socket, resolve));
+    const cutoff = cutOffAfter(server, 60_000);
+    try {
+      const before = requestHost(host, { method: 'list', owner: 'owner' });
+      await until(() => accepted);
+      cutoff.fire();
+      await assert.rejects(before);
+      await assert.rejects(requestHost(host, { method: 'list', owner: 'owner' }));
+    } finally {
+      cutoff.cancel();
+      server.close();
+      rmSync(root, { recursive: true, force: true });
     }
   },
 );

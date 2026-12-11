@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { NativeSessionClient } from './client.js';
-import { setup, stopNativeStack } from './durability.test-support.js';
+import { nativeStack, setup, stopNativeStack } from './durability.test-support.js';
 import type { HostIdentity } from './ipc.js';
 import { requestHost } from './ipc-transport.js';
 import { readJson } from './storage.js';
@@ -65,3 +66,20 @@ test(
     }
   },
 );
+
+test('teardown kills a live stack even when its deadline has already passed', async () => {
+  const fixture = setup();
+  // A detached process carrying the fixture home in its argv, as the supervisor does.
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', fixture.root], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  try {
+    assert.deepEqual(nativeStack(fixture.root), [child.pid]);
+    await stopNativeStack(fixture, Date.now() - 1);
+    await exited;
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
