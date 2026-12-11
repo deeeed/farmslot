@@ -78,3 +78,28 @@ test('log registry honors intelligence audit directory override', async (t) => {
   assert.ok(entry);
   assert.equal(entry?.path, await realpath(file));
 });
+
+test('the capped gateway log archive is listed and readable', async (t) => {
+  const prev = process.env.FARMSLOT_LOG_DIR;
+  const dir = mkdtempSync(path.join(tmpdir(), 'farmslot-log-archive-'));
+  process.env.FARMSLOT_LOG_DIR = dir;
+  t.after(async () => {
+    if (prev === undefined) delete process.env.FARMSLOT_LOG_DIR;
+    else process.env.FARMSLOT_LOG_DIR = prev;
+    await rm(dir, { recursive: true, force: true });
+  });
+  await writeFile(path.join(dir, 'gateway.log'), 'now\n');
+  const archive = path.join(dir, 'gateway.log.1');
+  await writeFile(archive, 'before the rotation\n');
+  // Not a log, archived or not.
+  await writeFile(path.join(dir, 'state.json.1'), '{}\n');
+
+  const entries = await listLogRegistryEntries();
+  const listed = entries.filter((e) => e.displayPath.startsWith('<farmslot-logs>/'));
+  assert.deepEqual(listed.map((e) => e.displayPath).sort(), [
+    '<farmslot-logs>/gateway.log',
+    '<farmslot-logs>/gateway.log.1',
+  ]);
+  const entry = await findRegisteredLogEntry(archive, entries);
+  assert.equal(entry?.path, await realpath(archive));
+});

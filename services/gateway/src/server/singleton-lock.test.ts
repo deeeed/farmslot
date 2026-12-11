@@ -41,8 +41,12 @@ test('a lock left by a dead process is taken over', (t) => {
   const lock = lockFixture(t);
   acquireGatewaySingletonLock('/farm', 7777, lock);
   // A pid that has exited: the child is reaped before the lock names it.
-  const dead = spawnSync(process.execPath, ['-e', ''], { stdio: 'ignore' }).pid;
-  writeFileSync(lock, `${dead}\n`);
+  const child = spawnSync(process.execPath, ['-e', ''], { stdio: 'ignore' });
+  // A spawn that failed has no pid to stand in for a dead owner.
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 0);
+  assert.ok(child.pid > 0);
+  writeFileSync(lock, `${child.pid}\n`);
   acquireGatewaySingletonLock('/farm', 7777, lock);
   assert.equal(readFileSync(lock, 'utf8'), `${process.pid}\n`);
 });

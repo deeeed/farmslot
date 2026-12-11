@@ -1,1 +1,2 @@
-- The gateway caps its service log: past 10 MB, `logs/gateway.log` moves to `gateway.log.1` and starts again.
+- The gateway caps its service log: past 10 MB, `logs/gateway.log` moves to `gateway.log.1` and starts again. Only the gateway that holds the singleton lock rotates it.
+- Co-Pilot's log tools list and read the rotated `gateway.log.1`.

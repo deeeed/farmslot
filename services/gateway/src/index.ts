@@ -1217,11 +1217,11 @@ async function main(): Promise<void> {
   }
 }
 
-// The log the installed launchd job appends to (farmslot gateway install pins FARMSLOT_HOME in
-// its plist); a no-op for a gateway whose output goes anywhere else.
-void startServiceLogCap(gatewayLogPath(farmslotHome()));
-
-main().catch((err) => {
-  console.error('Gateway failed to start:', err);
-  process.exit(1);
-});
+// Cap the installed job's log (its plist pins FARMSLOT_HOME) only once this gateway holds the
+// singleton lock, so a refused second gateway never rotates it; a no-op for any other output.
+main()
+  .then(() => startServiceLogCap(gatewayLogPath(farmslotHome())))
+  .catch((err) => {
+    console.error('Gateway failed to start:', err);
+    process.exit(1);
+  });

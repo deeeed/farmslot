@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import {
+  chmodSync,
   closeSync,
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
@@ -24,7 +27,22 @@ const logFixture = (t: test.TestContext) => {
     closeSync(fd);
     rmSync(root, { recursive: true, force: true });
   });
-  return { root, file, fd };
+  const staged = () => readdirSync(root).filter((name) => name.endsWith('.partial'));
+  return { root, file, fd, staged };
+};
+
+/** Makes `<file>.1` impossible to replace: a directory that is not empty. */
+const blockArchive = (file: string) => {
+  mkdirSync(`${file}.1`);
+  writeFileSync(path.join(`${file}.1`, 'kept'), 'previous archive\n');
+};
+
+/** Resolves once `done` holds, checking every few milliseconds for up to two seconds. */
+const until = async (done: () => boolean) => {
+  for (let waited = 0; !done(); waited += 5) {
+    assert.ok(waited < 2_000, 'timed out');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 };
 
 test('a service log past the cap is kept as <file>.1 and later writes start the file again', async (t) => {
@@ -49,28 +67,76 @@ test('only the newest cap-sized part of a backlog is archived', async (t) => {
   assert.equal(readFileSync(file, 'utf8'), '');
 });
 
-test('a failed archive leaves the active log and the previous archive as they were', async (t) => {
+test('lines written while the archive is copied are kept in it', async (t) => {
   const { file, fd } = logFixture(t);
-  writeFileSync(`${file}.1`, 'previous archive\n');
+  writeSync(fd, 'old line\n'.repeat(4));
+
+  const capping = capServiceLog(file, fd, 27);
+  // The size was sampled; the copy has not finished.
+  writeSync(fd, 'during the copy\n');
+  assert.equal(await capping, true);
+
+  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3) + 'during the copy\n');
+  assert.equal(readFileSync(file, 'utf8'), '');
+});
+
+test('the archive is no more readable than the log it copies', async (t) => {
+  // A shared host's default umask would leave a new file readable by everyone.
+  const umask = process.umask(0o022);
+  t.after(() => process.umask(umask));
+  const { file, fd } = logFixture(t);
+  chmodSync(file, 0o600);
+  writeSync(fd, 'secret\n'.repeat(4));
+
+  assert.equal(await capServiceLog(file, fd, 14), true);
+  assert.equal(statSync(`${file}.1`).mode & 0o077, 0);
+});
+
+test('a failed archive leaves the active log and the previous archive as they were', async (t) => {
+  const { file, fd, staged } = logFixture(t);
   writeSync(fd, 'line\n'.repeat(10));
-  // The staged archive cannot be written (as with a full disk).
-  mkdirSync(`${file}.1.partial`);
+  // The staged copy is written in full, then cannot replace the archive.
+  blockArchive(file);
 
   await assert.rejects(capServiceLog(file, fd, 16));
   assert.equal(readFileSync(file, 'utf8'), 'line\n'.repeat(10));
-  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'previous archive\n');
+  assert.equal(readFileSync(path.join(`${file}.1`, 'kept'), 'utf8'), 'previous archive\n');
+  assert.deepEqual(staged(), []);
 });
 
-test('a rotation that fails is reported and does not stop the service', async (t) => {
+test('two services sharing one log rotate it once', async (t) => {
+  const { file, fd, staged } = logFixture(t);
+  // A second service appending to the same log, as prod and dev gateways on one home do.
+  const other = openSync(file, 'a');
+  t.after(() => closeSync(other));
+  writeSync(fd, 'old line\n'.repeat(4));
+
+  const capped = await Promise.all([capServiceLog(file, fd, 27), capServiceLog(file, other, 27)]);
+  assert.deepEqual([...capped].sort(), [false, true]);
+  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3));
+  assert.equal(readFileSync(file, 'utf8'), '');
+  assert.deepEqual(staged(), []);
+});
+
+test('a failed rotation is reported, the service keeps running, and the minute check retries', async (t) => {
   const { file, fd } = logFixture(t);
   writeSync(fd, 'line\n'.repeat(10));
-  mkdirSync(`${file}.1.partial`);
+  blockArchive(file);
   const reported: string[] = [];
   t.mock.method(console, 'error', (message: string) => reported.push(message));
+  t.mock.method(console, 'log', (message: string) => reported.push(message));
+  t.mock.timers.enable({ apis: ['setInterval'] });
 
-  await startServiceLogCap(file, fd, 16);
+  t.after(await startServiceLogCap(file, fd, 15));
   assert.match(reported[0] ?? '', /could not rotate/);
   assert.equal(readFileSync(file, 'utf8'), 'line\n'.repeat(10));
+
+  rmSync(`${file}.1`, { recursive: true });
+  t.mock.timers.tick(60_000);
+  await until(() => reported.length === 2);
+  assert.match(reported[1] ?? '', /previous kept in/);
+  assert.equal(readFileSync(`${file}.1`, 'utf8'), 'line\n'.repeat(3));
+  assert.equal(readFileSync(file, 'utf8'), '');
 });
 
 test('a service log within the cap is left alone', async (t) => {

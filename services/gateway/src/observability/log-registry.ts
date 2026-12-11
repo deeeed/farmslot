@@ -11,6 +11,9 @@ import { farmslotRuntimeLogDir } from '../projects/repo-root.js';
 
 const MAX_LOG_SOURCES = 200;
 const LOG_FILE_EXTENSIONS = new Set(['.log', '.out', '.err', '.txt', '.ndjson']);
+// A capped service log keeps one previous generation beside it (gateway.log.1).
+const isLogFileName = (name: string): boolean =>
+  LOG_FILE_EXTENSIONS.has(path.extname(name.endsWith('.1') ? name.slice(0, -2) : name));
 // Short TTL avoids repeated filesystem scans during one Co-Pilot tool loop;
 // operators may see newly-created log files up to this many ms later.
 const LOG_REGISTRY_CACHE_MS = 1_000;
@@ -223,7 +226,7 @@ async function scanDirectory(
     if (logs.length >= maxEntries) break;
     // Dirent.isFile() is false for symlink leaves; keep scans non-following.
     if (!entry.isFile()) continue;
-    if (!LOG_FILE_EXTENSIONS.has(path.extname(entry.name))) continue;
+    if (!isLogFileName(entry.name)) continue;
 
     const absPath = path.join(realDir, entry.name);
     const realFile = await realpath(absPath).catch((err: unknown) => {
@@ -326,7 +329,7 @@ export async function findRegisteredLogEntry(
   // registry's directory listings are intentionally shallow. A run may still
   // disclose one of those exact paths in step evidence; admit that bounded
   // path without widening Co-Pilot access to the rest of the checkout.
-  if (!absRequested || !realRequested || !LOG_FILE_EXTENSIONS.has(path.extname(realRequested))) {
+  if (!absRequested || !realRequested || !isLogFileName(realRequested)) {
     return null;
   }
   const realRuntimeDir = await realpath(runtimeLogRoot).catch((err: unknown) => {
