@@ -1,0 +1,1 @@
+- Review scope tickets skip keys the PR marks as follow-up, related or tracking other work, and prefer the dispatch ticket, then the ticket the PR closes or fixes, then Refs, then other links. The chosen ticket and skipped keys are recorded in the review's ticket context and the run log.
