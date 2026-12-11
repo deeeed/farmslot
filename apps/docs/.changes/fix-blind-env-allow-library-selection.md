@@ -1,0 +1,1 @@
+- Document the per-domain `blind_environment` list that blind eval trial workers keep.

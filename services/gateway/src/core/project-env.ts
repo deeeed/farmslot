@@ -85,19 +85,20 @@ export function resolveProjectCommandEnv(
 
 /**
  * Names a blind trial worker keeps from the project environment: those the
- * effective domain's `command_env.domains.<domain>.set` assigns (for example
- * the variables that select its recipe library), minus credential names. The
- * values still come from the project overlay; the capsule only stops dropping them.
- * The blind list takes upper-case names only, so other names stay dropped.
+ * effective domain lists in `command_env.domains.<domain>.blind_environment`
+ * that its `set` also assigns, minus credential names. The values still come
+ * from the project overlay; the capsule only stops dropping them.
  */
 export function blindProjectEnvironment(
   projectJson: RawProjectJson,
   domain: string | null | undefined,
 ): string[] {
-  const set = domain ? projectJson.command_env?.domains?.[domain]?.set : undefined;
-  return Object.keys(set ?? {})
-    .map((name) => name.trim())
-    .filter((name) => /^[A-Z_][A-Z0-9_]*$/.test(name) && !isCredentialName(name));
+  const overlay = domain ? projectJson.command_env?.domains?.[domain] : undefined;
+  const set = overlay?.set ?? {};
+  return (overlay?.blind_environment ?? []).filter(
+    (name) =>
+      /^[A-Z_][A-Z0-9_]*$/.test(name) && Object.hasOwn(set, name) && !isCredentialName(name),
+  );
 }
 
 export function buildProjectCommandEnvPrefix(

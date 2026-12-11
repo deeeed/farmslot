@@ -21,9 +21,21 @@ const projectJson: RawProjectJson = {
           RECIPE_LIBRARY_PATH: 'arm-b=/synthetic/libraries/arm-b',
           RECIPE_LIBRARY_SELECTION: 'arm-b',
           ARM_SERVICE_TOKEN: 'FAKE_SECRET-domain-token',
+          PGPASSWORD: 'FAKE_SECRET-db-password',
+          NODE_OPTIONS: '--require=/synthetic/hook.js',
         },
+        blind_environment: [
+          'RECIPE_LIBRARY_PATH',
+          'RECIPE_LIBRARY_SELECTION',
+          'ARM_SERVICE_TOKEN',
+          'UNSET_SELECTION',
+        ],
       },
-      'arm-c': { set: { OTHER_ARM_SELECTION: 'arm-c' } },
+      'arm-c': {
+        set: { OTHER_ARM_SELECTION: 'arm-c' },
+        blind_environment: ['OTHER_ARM_SELECTION'],
+      },
+      'arm-d': { set: { UNLISTED_SELECTION: 'arm-d' } },
     },
   },
 };
@@ -75,12 +87,13 @@ function blindRun(capsulePath: string, domain: string): Run {
   };
 }
 
-test('blind project environment keeps the effective domain names, never credentials', () => {
+test('blind project environment keeps only listed overlay names, never credentials', () => {
   assert.deepEqual(blindProjectEnvironment(projectJson, 'arm-b'), [
     'RECIPE_LIBRARY_PATH',
     'RECIPE_LIBRARY_SELECTION',
   ]);
   assert.deepEqual(blindProjectEnvironment(projectJson, 'arm-c'), ['OTHER_ARM_SELECTION']);
+  assert.deepEqual(blindProjectEnvironment(projectJson, 'arm-d'), []);
   assert.deepEqual(blindProjectEnvironment(projectJson, null), []);
   assert.deepEqual(blindProjectEnvironment({}, 'arm-b'), []);
 });
@@ -123,6 +136,8 @@ test(
         'UNDECLARED_SETTING',
         'SHARED_SETTING',
         'ARM_SERVICE_TOKEN',
+        'PGPASSWORD',
+        'NODE_OPTIONS',
         'OTHER_ARM_SELECTION',
       ])
         assert.ok(!lines.includes(dropped), `${dropped} reached the worker`);

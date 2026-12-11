@@ -67,7 +67,8 @@ That same value controls:
 - fixture sync and `{{domain}}` / `{{DOMAIN}}` expansion;
 - configured execution-template source/default filtering;
 - the matching `command_env.domains.<name>` overlay for prepare, lifecycle,
-  and worker commands.
+  and worker commands. A blind eval trial worker keeps only the overlay `set`
+  names listed in its `blind_environment` array.
 
 With `execution_templates` configured, a domain-scoped source adds the exact
 `domain:<name>` label to its templates. Selection uses that label and an

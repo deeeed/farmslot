@@ -154,13 +154,16 @@ config for custom provider authentication.
 
 ## Project domain selection
 
-A dispatched trial also keeps the names its project's effective domain sets in
-`command_env.domains.<domain>.set`, such as the variables that pick the recipe
-library for the requested arm (`blindProjectEnvironment`). Only names cross:
-values still come from that overlay. Credential-shaped names (`*_KEY`,
-`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_PAT`, `*_CREDENTIALS`), names that are
-not upper-case, base `command_env.set` names and other domains' names stay
-dropped. Retained reloads do not apply the project overlay, so they add none.
+A dispatched trial also keeps the names its project's effective domain lists in
+`command_env.domains.<domain>.blind_environment` and assigns in that overlay's
+`set`, such as the variables that pick the recipe library for the requested arm
+(`blindProjectEnvironment`). Listing is the explicit capability: an overlay
+name that is not listed, such as a database password or `NODE_OPTIONS`, stays
+dropped. Only names cross: values come from the project overlay, and pool
+`machineEnv` entries with those names are still dropped. Credential-shaped
+names (`isCredentialName`), base `command_env.set` names and other domains'
+names stay dropped even when listed. Retained reloads do not apply the project
+overlay, so they add none.
 
 ## Node pool
 
