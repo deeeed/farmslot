@@ -116,6 +116,15 @@ export interface EvalTrialStartParams {
   isolation?: import('../contracts/eval-isolation.js').EvalTrialIsolationRequest;
 }
 
+/** The gateway answers a direct `eval.trial.start` by this deadline and creates no run past it. */
+export const EVAL_TRIAL_START_DEADLINE_MS = 60_000;
+
+/**
+ * An `eval.trial.start` caller outlasts the gateway deadline. The gateway cannot see a request
+ * the client dropped on an open connection, so a shorter client wait can miss a created run.
+ */
+export const EVAL_TRIAL_START_TIMEOUT_MS = EVAL_TRIAL_START_DEADLINE_MS + 30_000;
+
 export interface EvalTrialStartResult {
   experimentId: string;
   experimentKey: string;

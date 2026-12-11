@@ -69,6 +69,7 @@ import {
   assertRetainedTrialIsolation,
   assertTrialIsolationRequest,
   boundTrialStart,
+  candidateWriteLease,
   trialCreateGuards,
   type TrialStartCaller,
 } from '../evals/trial-admission.js';
@@ -725,15 +726,17 @@ export function evalTrialStart(
   emit: (event: string, payload: unknown) => void,
   options: EvalTrialStartOptions = {},
 ): Promise<EvalTrialStartResult> {
-  return boundTrialStart(options.caller, (caller) =>
-    startTrial(params, emit, { ...options, caller }),
-  );
+  return boundTrialStart(options.caller, (caller) => {
+    const writes = candidateWriteLease();
+    return startTrial(params, emit, { ...options, caller }, writes).finally(writes.release);
+  });
 }
 
 async function startTrial(
   params: EvalTrialStartParams,
   emit: (event: string, payload: unknown) => void,
   options: EvalTrialStartOptions,
+  writes: ReturnType<typeof candidateWriteLease>,
 ): Promise<EvalTrialStartResult> {
   const startedAt = Date.now();
   assertEvalTrialStartParams(params);
@@ -886,6 +889,7 @@ async function startTrial(
   const artifactsDir = path.join(candidateDir, 'artifacts');
   const packageDir = path.join(artifactsDir, RESULT_PACKAGE_DIR);
   const candidatePackagePath = path.join(packageDir, CANDIDATE_PACKAGE_FILENAME);
+  await writes.acquire(candidateDir, options.caller);
   await mkdir(packageDir, { recursive: true });
 
   const candidatePackageDraft = await writeResultPackageManifest(candidatePackagePath, {

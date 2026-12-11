@@ -3,20 +3,21 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type {
-  EvalBlindTrial,
-  EvalCase,
-  EvalProofInput,
-  EvalTrialStartParams,
-  ExperimentTrial,
-  ResultPackageManifest,
+import {
+  EVAL_TRIAL_START_DEADLINE_MS,
+  type EvalBlindTrial,
+  type EvalCase,
+  type EvalProofInput,
+  type EvalTrialStartParams,
+  type ExperimentTrial,
+  type ResultPackageManifest,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import type { RunCreateInternalOptions } from '../methods/run/create-types.js';
 import { resolveProjectSourceDiffFilter } from '../run-engine/diff-artifacts.js';
 import { runnerRequiresNativeTransport } from '../runners/registry.js';
-import { getArchivedRuns, getRun } from '../runs/store.js';
+import { getRunWithArchived } from '../runs/store.js';
 
 import {
   assertBlindProblem,
@@ -28,8 +29,11 @@ import {
 import { sha256Text } from './package-store.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
 
-/** A direct eval.trial.start caller waits this long; past it the call fails and creates no run. */
-export const EVAL_TRIAL_START_DEADLINE_MS = 60_000;
+/**
+ * The storage fence gives up this long before the caller's deadline, so a held reclamation is
+ * answered with STORAGE_RECLAMATION_PENDING rather than the generic timeout.
+ */
+const STORAGE_ANSWER_MARGIN_MS = 1_000;
 
 /** A direct RPC caller: its wait, and whether its connection is still open. */
 export interface TrialStartCaller {
@@ -37,6 +41,8 @@ export interface TrialStartCaller {
   connected: () => boolean;
   /** Claims run creation; false once the caller was already answered with a timeout. */
   claim?: () => boolean;
+  /** True once the caller was answered with a timeout. */
+  answered?: () => boolean;
 }
 
 const trialStartTimeout = (deadlineMs: number) =>
@@ -68,7 +74,46 @@ export function boundTrialStart<T>(
       reject(trialStartTimeout(caller.deadlineMs));
     }, caller.deadlineMs);
   });
-  return Promise.race([start({ ...caller, claim }), expired]).finally(() => clearTimeout(timer));
+  const answered = () => state === 'answered';
+  return Promise.race([start({ ...caller, claim, answered }), expired]).finally(() =>
+    clearTimeout(timer),
+  );
+}
+
+/** Refuses an admission whose caller disconnected or was already answered with a timeout. */
+function assertCallerWaiting(caller: TrialStartCaller | undefined): void {
+  if (!caller) return;
+  if (!caller.connected())
+    throw new GatewayMethodError(
+      'EVAL_TRIAL_START_CALLER_GONE',
+      'eval.trial.start caller disconnected before the trial run was created; no run was created.',
+    );
+  if (caller.answered?.()) throw trialStartTimeout(caller.deadlineMs);
+}
+
+const candidateWriters = new Map<string, Promise<void>>();
+
+/**
+ * One writer at a time per candidate directory, held until its start settles. An abandoned
+ * start that resumes after a retry finished is refused before it rewrites the retry's inputs;
+ * one that is still writing makes the retry wait, then the retry rewrites every input.
+ */
+export function candidateWriteLease() {
+  let release = () => {};
+  return {
+    async acquire(candidateDir: string, caller: TrialStartCaller | undefined): Promise<void> {
+      const prior = candidateWriters.get(candidateDir);
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const tail = (prior ?? Promise.resolve()).then(() => held);
+      candidateWriters.set(candidateDir, tail);
+      void tail.then(() => {
+        if (candidateWriters.get(candidateDir) === tail) candidateWriters.delete(candidateDir);
+      });
+      await prior;
+      assertCallerWaiting(caller);
+    },
+    release: () => release(),
+  };
 }
 
 /** eval.trial.start options for a live RPC connection. */
@@ -154,18 +199,16 @@ export async function assertRetainedTrialIsolation(
   request: EvalTrialStartParams['isolation'],
 ): Promise<void> {
   if (!existing || request === undefined) return;
-  const { runId } = existing;
-  const retained = runId
-    ? (getRun(runId) ?? (await getArchivedRuns()).find((run) => run.id === runId))
-    : undefined;
-  const blind = retained?.engineState?.evalExperiment?.blind;
-  if (
-    (request === 'exposed') !== (existing.exposed === true) ||
-    (request === 'capsule' && (!blind || blind.executionPolicy === 'normal-slot'))
-  )
-    throw new Error(
+  const conflict = () =>
+    new Error(
       `${EVAL_TRIAL_START_VALIDATION_PREFIX} isolation ${request} conflicts with retained trial ${existing.trialId}; start a new trial to change it.`,
     );
+  // Exposure is retained on the trial itself; only a capsule request needs the run's policy.
+  if ((request === 'exposed') !== (existing.exposed === true)) throw conflict();
+  if (request !== 'capsule') return;
+  const retained = existing.runId ? await getRunWithArchived(existing.runId) : undefined;
+  const blind = retained?.engineState?.evalExperiment?.blind;
+  if (!blind || blind.executionPolicy === 'normal-slot') throw conflict();
 }
 
 export async function admitBlindTrial(input: {
@@ -226,13 +269,9 @@ export function trialCreateGuards(
   const { deadlineMs } = caller;
   const deadline = startedAt + deadlineMs;
   return {
-    storageWaitMs: Math.max(0, deadline - Date.now()),
+    storageWaitMs: Math.max(0, deadline - STORAGE_ANSWER_MARGIN_MS - Date.now()),
     beforeCreate: () => {
-      if (!caller.connected())
-        throw new GatewayMethodError(
-          'EVAL_TRIAL_START_CALLER_GONE',
-          'eval.trial.start caller disconnected before the trial run was created; no run was created.',
-        );
+      assertCallerWaiting(caller);
       if (Date.now() > deadline || (caller.claim && !caller.claim()))
         throw trialStartTimeout(deadlineMs);
       beforeCreate?.();

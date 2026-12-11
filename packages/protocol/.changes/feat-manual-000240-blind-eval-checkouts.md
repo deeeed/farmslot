@@ -1,1 +1,2 @@
 - Add `EvalTrialStartParams.isolation` (`capsule` or `exposed`), `exposed` on blind trial provenance and experiment trials, and the `EvalTrialIsolation` record with its minute-zero `probe`.
+- Add `EVAL_TRIAL_START_DEADLINE_MS` (60 s gateway admission deadline) and `EVAL_TRIAL_START_TIMEOUT_MS` (the client wait that outlasts it).

@@ -4,7 +4,12 @@ import { mock, test } from 'node:test';
 import type { EvalCase, EvalTrialStartParams } from '@farmslot/protocol';
 
 import { proofInputFixture } from './first-output.test-support.js';
-import { boundTrialStart, trialCreateGuards, trialExecutionPolicy } from './trial-admission.js';
+import {
+  boundTrialStart,
+  candidateWriteLease,
+  trialCreateGuards,
+  trialExecutionPolicy,
+} from './trial-admission.js';
 
 const params: EvalTrialStartParams = { project: 'p', experimentManifestPath: '/e.json', axes: {} };
 const evalCase = (kind: 'merged-pr' | 'git-ref'): EvalCase => ({
@@ -50,7 +55,8 @@ test('the creation guard refuses once the deadline passed and runs the caller gu
   const open = trialCreateGuards(Date.now(), caller, () => calls.push('inner'));
   open.beforeCreate?.();
   assert.deepEqual(calls, ['inner']);
-  assert(open.storageWaitMs! > 0 && open.storageWaitMs! <= 60_000);
+  // The fence answers before the caller's deadline, so its specific error is not masked.
+  assert(open.storageWaitMs! > 0 && open.storageWaitMs! <= 59_000);
   const late = trialCreateGuards(Date.now() - 61_000, caller, () => calls.push('late'));
   assert.equal(late.storageWaitMs, 0);
   assert.throws(() => late.beforeCreate?.(), /no run was created/);
@@ -107,4 +113,31 @@ test('a profile-selected native-only runner refuses the capsule', () => {
     () => trialExecutionPolicy(params, evalCase('merged-pr'), undefined, 'claude-acp'),
     /native workers cannot start inside the capsule/,
   );
+});
+
+test('a start answered with a timeout is refused its candidate writes when it resumes', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let resume!: () => void;
+    const paused = new Promise<void>((resolve) => (resume = resolve));
+    let inner!: Promise<void>;
+    let wrote = false;
+    const start = boundTrialStart({ deadlineMs: 60_000, connected: () => true }, (caller) => {
+      const lease = candidateWriteLease();
+      inner = (async () => {
+        await paused; // stalled before its first candidate write
+        await lease.acquire('/candidate', caller);
+        wrote = true;
+      })().finally(lease.release);
+      return inner;
+    });
+    const answered = assert.rejects(start, /no run was created/);
+    mock.timers.tick(60_000);
+    await answered;
+    resume();
+    await assert.rejects(inner, /no run was created/);
+    assert.equal(wrote, false);
+  } finally {
+    mock.timers.reset();
+  }
 });

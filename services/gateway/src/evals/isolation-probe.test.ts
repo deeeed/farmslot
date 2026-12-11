@@ -36,9 +36,12 @@ const commit = (repo: string, message: string, ...extra: string[]) => {
   );
   return git(repo, 'rev-parse', 'HEAD');
 };
-const run = (action: 'isolate' | 'probe', spec: BlindGitSpec) =>
+const run = (action: 'isolate' | 'probe', spec: BlindGitSpec, runEnv = env) =>
   JSON.parse(
-    execFileSync('bash', ['-c', buildBlindGitCommand(action, spec)], { env, encoding: 'utf8' }),
+    execFileSync('bash', ['-c', buildBlindGitCommand(action, spec)], {
+      env: runEnv,
+      encoding: 'utf8',
+    }),
   );
 
 test('a merged-PR fix-bug capsule seals history at minute zero; candidate refs fail the probe', (t) => {
@@ -112,14 +115,37 @@ test('a merged-PR fix-bug capsule seals history at minute zero; candidate refs f
   assert.match(sealed.fetch.stderr, /not allowed/);
   assert.deepEqual(isolationProbeFailures(sealed, blind), []);
 
-  // A token in the parked origin URL never reaches the fetch arguments or the receipt.
+  // A token in the parked origin URL never reaches the fetch arguments or the receipt, and a
+  // translated Git still reports the refusal the gateway classifies.
   const state = JSON.parse(readFileSync(path.join(spec.capsule, 'state.json'), 'utf8'));
   const parked = state.originalIsDirectory
     ? path.join(spec.capsule, 'original.entry')
     : state.originalDirectory;
   const tokenUrl = 'https://x-access-token:dummy-secret@example.invalid/repo.git';
   execFileSync('git', ['--git-dir', parked, 'remote', 'set-url', 'origin', tokenUrl], { env });
-  const tokened: IsolationProbe = run('probe', spec);
+  const bin = path.join(root, 'bin');
+  const calls = path.join(root, 'git-calls.log');
+  mkdirSync(bin);
+  const realGit = execFileSync('bash', ['-c', 'command -v git'], { env, encoding: 'utf8' }).trim();
+  writeFileSync(
+    path.join(bin, 'git'),
+    `#!/bin/bash\nprintf '%s|%s\\n' "$LC_ALL" "$*" >> '${calls}'\nexec '${realGit}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  const french = {
+    ...env,
+    PATH: `${bin}:${process.env.PATH}`,
+    LANG: 'fr_FR.UTF-8',
+    LANGUAGE: 'fr',
+    LC_ALL: 'fr_FR.UTF-8',
+  };
+  const tokened: IsolationProbe = run('probe', spec, french);
+  const fetches = readFileSync(calls, 'utf8')
+    .split('\n')
+    .filter((line) => line.includes(' fetch '));
+  assert.equal(fetches.length, 1);
+  assert.match(fetches[0]!, /^C\|.* fetch --dry-run https:\/\/example\.invalid\/repo\.git /);
+  assert.doesNotMatch(fetches[0]!, /dummy-secret/);
   assert.equal(tokened.fetch.url, 'https://example.invalid/repo.git');
   assert.doesNotMatch(JSON.stringify(tokened), /dummy-secret/);
   assert.deepEqual(isolationProbeFailures(tokened, blind), []);

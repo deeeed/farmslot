@@ -8,6 +8,10 @@ import { mock, test } from 'node:test';
 import type { EvalExperimentManifest, Run, RunCreateParams } from '@farmslot/protocol';
 
 import { writeEvalExperimentManifest, writeResultPackageManifest } from '../evals/package-store.js';
+import {
+  reclaimReviewWorkspaceStorage,
+  useReviewWorkspaceStorage,
+} from '../review-workspaces/storage-use.js';
 import { makeEvalResultPackage, makeRun } from '../run-engine/test-fixtures.js';
 
 import type { runCreate } from './run.js';
@@ -21,24 +25,42 @@ mock.module('../runs/store.js', {
     ...store,
     getRun: () => created,
     getArchivedRuns: async () => archived,
+    getRunWithArchived: async (id: string) => created ?? archived.find((run) => run.id === id),
     updateRun: (_id: string, patch: Partial<Run>) => {
       assert(created);
       return (created = { ...created, ...patch });
     },
   },
 });
+// Holds admission after the experiment is read and before any candidate write, once.
+let stallAdmission: (() => Promise<void>) | undefined;
+const diffArtifacts = await import('../run-engine/diff-artifacts.js');
+mock.module('../run-engine/diff-artifacts.js', {
+  namedExports: {
+    ...diffArtifacts,
+    resolveProjectSourceDiffFilter: async (project: string) => {
+      const stall = stallAdmission;
+      stallAdmission = undefined;
+      await stall?.();
+      return diffArtifacts.resolveProjectSourceDiffFilter(project);
+    },
+  },
+});
 // Clock skew applied at the pre-create boundary, so a deadline test cannot pass earlier.
 let createSkewMs = 0;
-const create: typeof runCreate = async (params, _emit, options) => {
-  // Like runCreate: awaits come first, then the synchronous pre-create guard.
-  if (createSkewMs) {
-    const now = Date.now();
-    mock.method(Date, 'now', () => now + createSkewMs);
-  }
+// Like runCreate: the storage fence and other awaits come first, then the synchronous guard.
+const create: typeof runCreate = (params, _emit, options) =>
+  useReviewWorkspaceStorage(async () => createFixture(params, options), options?.storageWaitMs);
+const createFixture = (
+  params: Parameters<typeof runCreate>[0],
+  options: Parameters<typeof runCreate>[2],
+): Awaited<ReturnType<typeof runCreate>> => {
+  const now = Date.now();
+  const skewed = createSkewMs ? mock.method(Date, 'now', () => now + createSkewMs) : undefined;
   try {
     options?.beforeCreate?.();
   } finally {
-    if (createSkewMs) mock.restoreAll();
+    skewed?.mock.restore();
   }
   requests.push(params);
   created = makeRun({
@@ -372,4 +394,58 @@ test('a harness profile that selects a native-only runner cannot take the capsul
     (error: Error & { code?: string }) => error.code === 'EVAL_CAPSULE_UNAVAILABLE',
   );
   assert.equal(requests.length, before, 'no run is created');
+});
+
+test('a start abandoned before its writes cannot overwrite the retry that finished first', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const params = { ...trialParams(experimentManifestPath), trialId: 'raced' };
+  let resume!: () => void;
+  let reached!: () => void;
+  const stalled = new Promise<void>((resolve) => (reached = resolve));
+  stallAdmission = () => {
+    reached();
+    return new Promise<void>((resolve) => (resume = resolve));
+  };
+  let connected = true;
+  const before = requests.length;
+  const abandoned = evalTrialStart(params, () => {}, {
+    caller: { deadlineMs: 60_000, connected: () => connected },
+  });
+  await stalled;
+  // The caller gave up while admission stalled; its retry creates and records the trial.
+  connected = false;
+  const retry = await evalTrialStart(params, () => {});
+  resume();
+  await assert.rejects(
+    abandoned,
+    (error: Error & { code?: string }) => error.code === 'EVAL_TRIAL_START_CALLER_GONE',
+  );
+  assert.equal(requests.length, before + 1);
+  const recorded = retry.experimentManifest.trials.find((trial) => trial.trialId === retry.trialId);
+  const candidate = JSON.parse(await readFile(retry.candidatePackagePath, 'utf8'));
+  assert.equal(candidate.runId, retry.run?.id);
+  assert.equal(candidate.packageHash, recorded?.packageHash);
+});
+
+test('a storage reclamation held through admission answers STORAGE_RECLAMATION_PENDING', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const reclaim = reclaimReviewWorkspaceStorage(async () => {
+    await held;
+    return [];
+  });
+  t.after(async () => {
+    release();
+    await reclaim;
+  });
+  const before = requests.length;
+  // The fence gives up 1 s before the caller's deadline, so its specific error wins the race.
+  await assert.rejects(
+    evalTrialStart(trialParams(experimentManifestPath), () => {}, {
+      caller: { deadlineMs: 1_200, connected: () => true },
+    }),
+    (error: Error & { code?: string }) => error.code === 'STORAGE_RECLAMATION_PENDING',
+  );
+  assert.equal(requests.length, before);
 });
