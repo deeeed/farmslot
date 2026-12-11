@@ -57,7 +57,8 @@ const OTHER_WORK_CLOSES = new RegExp(
   String.raw`\b(?:separate|later|another|other|future|next|subsequent)\s+(?:PRs?|pull\s+requests?|changes?|commits?|work)\s+(?:(?:will|would|should|shall|can|could|may|might|must|is\s+going\s+to)\s+)?(?:close|fix|resolve)\w*${LINK_LEAD}`,
   'i',
 );
-const DEFERRED_AFTER = /^[\])\s]*(?:separately|later)\b/i;
+// After the key, skip a Markdown link's "](url)" before looking for the deferral.
+const DEFERRED_AFTER = /^(?:\]\([^)\s]*\))?[\])\s]*(?:separately|later)\b/i;
 const FOLLOW_UP_AFTER =
   /^[\])\s:—–-]*(?:tracks\b|tracked\s+(?:in|by)\b|is\s+(?:a\s+)?follow[- ]?up\b)/i;
 const FOLLOW_UP_HEADING = /\bfollow[- ]?ups?\b|\brelated\b|\bsee\s+also\b/i;
@@ -160,9 +161,12 @@ export function linkedJiraKeyPattern(
   );
   if (linked.size === 0) return undefined;
   // A key in a link to another Jira instance is a different ticket: match only bare keys
-  // (not inside any URL path) and links to this instance.
+  // (not inside any URL path, and not a link label pointing elsewhere) and links to this one.
   const keys = [...linked].join('|');
-  return new RegExp(`(?:${base}/browse/|(?<![\\w/.:-]))(${keys})(?![A-Za-z0-9])`, 'gi');
+  return new RegExp(
+    `(?:${base}/browse/|(?<![\\w/.:-]))(${keys})(?![A-Za-z0-9])(?!\\]\\((?!${base}/browse/))`,
+    'gi',
+  );
 }
 
 /** Run enrichment joins the PR body and the primary ticket's description with this. */

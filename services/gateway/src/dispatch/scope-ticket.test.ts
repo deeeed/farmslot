@@ -96,6 +96,7 @@ test('a closing verb about other or future work is not a closing directive', () 
     'Another PR should resolve https://jira.example.test/browse/ABC-7.',
     'We still need to resolve ABC-7 separately.',
     'We still need to resolve https://jira.example.test/browse/ABC-7 separately.',
+    'We still need to resolve [ABC-7](https://jira.example.test/browse/ABC-7) separately.',
   ]) {
     const selection = select(body);
     assert.deepEqual(selection.keys, [], body);

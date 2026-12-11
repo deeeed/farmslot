@@ -618,3 +618,73 @@ test('without a project prefix, a same-key link to another Jira instance does no
   });
   assert.deepEqual(keys, ['ABC-7']);
 });
+
+test('slot review keeps a PR body that starts with the pasted ticket description', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'review-ticket-pasted-'));
+  try {
+    const jiraDescription = 'Export orders as CSV.';
+    const prBody = `${jiraDescription}\n\nCloses https://jira.example.test/browse/ABC-7`;
+    const run = makeRun({
+      id: 'slot-review-pasted',
+      flowType: 'review-pr',
+      project: 'example',
+      ticketOrPr: 'example/repo#45',
+      branch: 'feat/export',
+      ticketData: {
+        source: 'both',
+        title: 'feat: export',
+        description: `${prBody}${PR_TICKET_SEPARATOR}${jiraDescription}`,
+        acceptanceCriteria: [],
+        affectedArea: '',
+        stepsToReproduce: [],
+        screenshots: [],
+        labels: [],
+        jiraKey: 'ABC-7',
+        linkedTickets: [
+          {
+            ref: 'ABC-7',
+            url: 'https://jira.example.test/browse/ABC-7',
+            title: 'Export',
+            description: jiraDescription,
+            source: 'jira',
+            fromPrBody: true,
+          },
+        ],
+      },
+    });
+    const fetched: string[] = [];
+    await writeReviewTicketContextForRun(
+      dir,
+      { base_url: 'https://jira.example.test' },
+      run,
+      run.branch,
+      async (input) =>
+        prefetchReviewTicketContext(input, {
+          resolveAuth: () => ({
+            email: 'bot@example.test',
+            token: 'token-value-123456',
+            emailVar: 'JIRA_EMAIL',
+            tokenVar: 'JIRA_API_TOKEN',
+          }),
+          fetchIssue: async (key) => {
+            fetched.push(key);
+            return { source: 'jira', jiraKey: key, title: 't', description: '' };
+          },
+        }),
+    );
+    assert.deepEqual(fetched, ['ABC-7']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('without a project prefix, a link label pointing at another Jira instance does not skip the key', () => {
+  const { keys } = selectLinkedJiraKeys({
+    baseUrl: 'https://jira.example.test',
+    body: [
+      'Implements https://jira.example.test/browse/ABC-7',
+      'Related: [ABC-7](https://partner.example.test/browse/ABC-7)',
+    ].join('\n'),
+  });
+  assert.deepEqual(keys, ['ABC-7']);
+});

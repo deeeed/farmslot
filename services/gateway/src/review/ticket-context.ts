@@ -406,8 +406,11 @@ function prBodyOf(ticketData: Run['ticketData']): string | undefined {
   const description = ticketData?.description;
   const primary = ticketData?.linkedTickets?.find((t) => t.ref === ticketData.jiraKey);
   if (!description || ticketData?.source !== 'both' || !primary?.description) return description;
-  // An empty PR body leaves only the ticket description, possibly followed by more context.
-  if (description === primary.description || description.startsWith(`${primary.description}\n\n`))
+  // An empty PR body leaves only the ticket description, possibly followed by task context.
+  if (
+    description === primary.description ||
+    description.startsWith(`${primary.description}\n\nAdditional Farmslot context:\n`)
+  )
     return '';
   const at = description.indexOf(`${PR_TICKET_SEPARATOR}${primary.description}`);
   return at === -1 ? description : description.slice(0, at);
