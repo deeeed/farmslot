@@ -295,22 +295,26 @@ test('task progress shares run/context observations and keeps slot-only reads sc
   assert.throws(() => resourceQuery('task.progress'), /requires slotId/);
 });
 
-test('utf8ByteLength matches TextEncoder across ASCII, BMP, astral, and lone surrogates', () => {
-  const encoder = new TextEncoder();
-  const samples = [
-    '',
-    'plain ascii JSON {"ok":true}',
-    'café naïve résumé',
-    '日本語テスト 中文测试 한국어',
-    '🚀🎉👨‍👩‍👧‍👦',
-    'lone high \ud800 end',
-    'lone low \udc00 end',
-    'trailing high \ud83d',
-    'reversed \udc00\ud800 pair',
+test('utf8ByteLength counts UTF-8 bytes across ASCII, BMP, astral, and lone surrogates', () => {
+  const samples: Array<[string, number]> = [
+    ['', 0],
+    ['plain ascii JSON {"ok":true}', 28],
+    ['café', 5],
+    ['日本語', 9],
+    ['🚀', 4],
+    // ZWJ family: four astral emoji (4 bytes each) joined by three U+200D (3 bytes each).
+    ['👨‍👩‍👧‍👦', 25],
+    // A lone surrogate encodes as U+FFFD, 3 bytes.
+    ['a\ud800b', 5],
+    ['a\udc00b', 5],
+    ['trailing \ud83d', 12],
+    ['\udc00\ud800', 6],
   ];
-  for (const sample of samples) {
-    assert.equal(utf8ByteLength(sample), encoder.encode(sample).byteLength, sample);
-  }
+  for (const [sample, bytes] of samples) assert.equal(utf8ByteLength(sample), bytes, sample);
+  // Snapshot-sized payloads are what the byte counter is hot on: a conversation persisted on Back.
+  const line = '{"text":"line é ✓ 🚀"},'; // 19 ASCII + é (2) + ✓ (3) + 🚀 (4) = 28 bytes
+  assert.equal(utf8ByteLength(line), 28);
+  assert.equal(utf8ByteLength(line.repeat(40_000)), 28 * 40_000);
 });
 
 test('changedResources batches notifications across multiple changes and fetchEntry skips redundant start notify', async () => {
