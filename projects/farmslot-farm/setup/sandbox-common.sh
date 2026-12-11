@@ -57,10 +57,11 @@ sandbox_process_tree() {
     }'
 }
 
-# Start time of <pid>; a recycled pid does not share it.
+# Start time of <pid>; a recycled pid does not share it. Pinned locale and zone
+# so a worker shell and the node daemon print the same value for one process.
 sandbox_pid_identity() {
   [[ "$1" =~ ^[0-9]+$ ]] || return 0
-  ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//' || true
+  LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//' || true
 }
 
 # Classify listeners on <port>... as "owned <pid>" or "foreign <pid>". Only

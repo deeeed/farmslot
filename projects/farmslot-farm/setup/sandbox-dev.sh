@@ -185,7 +185,8 @@ ui_health() {
 
 # The recorded stack root, printed only while it is still the process this script
 # launched: same start time, or for a stack launched before identities were
-# recorded, this checkout's dev.sh. Anything else is unverified and never signaled.
+# recorded, this checkout's dev.sh (or the `yarn dev` it execs into). Anything
+# else is unverified and never signaled.
 verified_stack_pid() {
   local pid cwd repo
   pid="$(cat "$PID_FILE" 2>/dev/null || true)"
@@ -194,7 +195,9 @@ verified_stack_pid() {
     [[ "$(sandbox_pid_identity "$pid")" == "$(cat "$PID_IDENTITY_FILE")" ]] && echo "$pid"
     return 0
   fi
-  [[ "$(ps -o command= -p "$pid" 2>/dev/null)" == *bash*/scripts/dev.sh* ]] || return 0
+  local cmd
+  cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
+  [[ "$cmd" == *bash*/scripts/dev.sh* || "$cmd" =~ yarn[^[:space:]]*[[:space:]]+dev$ ]] || return 0
   cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)"
   repo="$(cd "$REPO_ROOT" && pwd -P)"
   [[ "$cwd" == "$repo" || "$cwd" == "$repo"/* ]] && echo "$pid"
@@ -212,6 +215,38 @@ refuse_foreign_listeners() {
   [[ -z "$foreign" ]] && return 0
   echo "[sandbox-dev] port conflict: :${GATEWAY_PORT}/:${VITE_PORT} held by a process this sandbox does not own or cannot verify (pid ${foreign//$'\n'/ }); not starting the ${DEV_MODE} stack. Stop it or free the port, then retry." >&2
   exit 1
+}
+
+# A healthy endpoint is this stack's only with a listener it positively owns;
+# an empty discovery (no lsof, or a listener it cannot see) proves nothing.
+port_owned() { sandbox_port_listeners "$(verified_stack_pid)" "$1" | grep -q '^owned '; }
+
+refuse_unverified_endpoints() {
+  local port
+  for port in $(gateway_health && echo "$GATEWAY_PORT"; ui_health && echo "$VITE_PORT"); do
+    if ! port_owned "$port"; then
+      echo "[sandbox-dev] :${port} answers but no listener on it could be verified as this sandbox's stack; not starting the ${DEV_MODE} stack. Check lsof, stop whatever serves :${port}, then retry." >&2
+      exit 1
+    fi
+  done
+}
+
+# One start/restart/stop per slot at a time, so PID and identity records always
+# describe the launch whose readiness was checked.
+LIFECYCLE_LOCK="$RUNTIME_DIR/lifecycle.lock.d"
+acquire_lifecycle_lock() {
+  local holder
+  if ! mkdir "$LIFECYCLE_LOCK" 2>/dev/null; then
+    holder="$(cat "$LIFECYCLE_LOCK/pid" 2>/dev/null || true)"
+    if [[ ! "$holder" =~ ^[0-9]+$ ]] || kill -0 "$holder" 2>/dev/null; then
+      echo "[sandbox-dev] another start/restart/stop (pid ${holder:-starting}) holds ${LIFECYCLE_LOCK}; retry when it finishes" >&2
+      exit 1
+    fi
+    rm -rf "$LIFECYCLE_LOCK"  # holder died without releasing
+    mkdir "$LIFECYCLE_LOCK" || { echo "[sandbox-dev] lost the race for ${LIFECYCLE_LOCK}; retry" >&2; exit 1; }
+  fi
+  echo $$ >"$LIFECYCLE_LOCK/pid"
+  trap 'rm -rf "$LIFECYCLE_LOCK"' EXIT
 }
 
 # stop_sandbox_dev [listeners]: stops the verified stack and the slot-port
@@ -304,6 +339,7 @@ case "$ACTION" in
       echo "[sandbox-dev] primary checkout — not stopping operator gateway on :${GATEWAY_PORT}"
       exit 0
     fi
+    acquire_lifecycle_lock
     stop_sandbox_dev
     echo "[sandbox-dev] stopped sandbox dev on :${GATEWAY_PORT}"
     ;;
@@ -321,11 +357,13 @@ case "$ACTION" in
       exit 1
     fi
 
+    acquire_lifecycle_lock
     resolve_primary_runs_dir
     SOURCE_FINGERPRINT="$(sandbox_source_fingerprint "$REPO_ROOT")"
     # Reuse and restart both need every slot-port listener to be this stack's own.
     listeners="$(slot_port_listeners)"
     refuse_foreign_listeners "$listeners"
+    refuse_unverified_endpoints
 
     if [[ "$ACTION" == restart ]]; then
       echo "[sandbox-dev] restarting gateway :${GATEWAY_PORT} ui :${VITE_PORT} (${DEV_MODE}) to pick up code changes"
