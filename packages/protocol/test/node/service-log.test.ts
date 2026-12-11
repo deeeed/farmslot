@@ -237,7 +237,7 @@ test('two processes contending for an abandoned lock publish one archive', async
 
   const outputs = results.map((result) => (result.status === 'fulfilled' ? result.value : ''));
   // One rotates; the other finds the lock held or the log already capped, and neither fails.
-  assert.deepEqual(outputs.toSorted(), ['false', 'true'], outputs.join(' | '));
+  assert.deepEqual([...outputs].sort(), ['false', 'true'], outputs.join(' | '));
   assert.equal(readFileSync(`${file}.1`, 'utf8'), 'old line\n'.repeat(3));
   assert.equal(readFileSync(file, 'utf8'), '');
   assert.deepEqual(staged(), []);
