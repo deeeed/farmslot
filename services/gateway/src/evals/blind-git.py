@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -755,9 +756,38 @@ def worker_temp(capsule):
     return directory
 
 
+def stop_trial_browser(directory):
+    # The gateway starts the trial browser from the worker temp directory
+    # (blind-trial-browser.ts). Stop it before that directory goes. Only a process
+    # running with this profile is the recorded owner; any other pid is left alone.
+    record = directory / 'farmslot-trial-browser'
+    try:
+        pid = int((record / 'pid').read_text().strip())
+    except (FileNotFoundError, ValueError):
+        return  # This trial never started a browser.
+    profile = '--user-data-dir=' + str(record / 'profile')
+    for sig in [signal.SIGTERM, signal.SIGKILL]:
+        command = subprocess.run(['/bin/ps', '-ww', '-o', 'command=', '-p', str(pid)],
+                                 capture_output=True).stdout.decode(errors='replace')
+        if profile not in command:
+            return
+        try:
+            os.kill(pid, sig)
+        except ProcessLookupError:
+            return  # It exited between the check and the signal.
+        for _ in range(50):
+            time.sleep(0.1)
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+    raise RuntimeError('Blind trial browser %d did not stop' % pid)
+
+
 def remove_worker_temp(capsule):
     link = capsule / 'boundary/tmp'
     if link.exists():
+        stop_trial_browser(worker_temp(capsule))
         shutil.rmtree(worker_temp(capsule))
         link.unlink()
 

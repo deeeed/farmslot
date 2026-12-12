@@ -206,6 +206,13 @@ export interface RawProjectJson {
       };
       hooks?: Record<string, string>;
       actions?: Record<string, RawSlotActionDefinition>;
+      /**
+       * Browser resources only. A blind capsule trial on this slot gets a
+       * browser the gateway starts inside the trial sandbox on the capsule CDP
+       * port, with a trial-owned profile, before the worker launches. The
+       * resource's hooks are not used for it.
+       */
+      blindTrialBrowser?: boolean;
     }
   >;
   evidence_prefilter?: { mode?: 'suggest' | 'autonomous'; min_runs_for_autonomous?: number };

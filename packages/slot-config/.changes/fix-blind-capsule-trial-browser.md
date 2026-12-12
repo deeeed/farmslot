@@ -1,0 +1,1 @@
+- Project resources accept `blindTrialBrowser` to give blind capsule trials a gateway-started browser on the capsule CDP port.

@@ -364,13 +364,19 @@ CDP flags use that allocation. Application and Metro ports retain their existing
 selection rules. Non-blind recipes retain slot and explicit-flag precedence.
 
 Prepare starts the slot browser outside the sandbox on the slot's own CDP port,
-which the boundary denies. So before a capsule worker launches, dispatch probes
-the allocated port from inside the boundary. If nothing answers, it runs the
-slot's `browser` resource `boot` hook there with `cdp_port` set to the
-allocated port, then probes again. A boot that fails, or a port that still does
-not answer, fails the dispatch with the boot output; the worker never starts.
-Projects without a slot-configured `browser` resource that has a `boot` hook
-are not affected.
+which the boundary denies. A project opts its slot `browser` resource in with
+`"blindTrialBrowser": true`. Before a capsule worker of such a slot launches,
+dispatch probes the allocated port from inside the boundary. Unless this
+trial's own browser answers there, it spawns headless Chrome directly inside
+the boundary, never through LaunchServices, with its profile, pid and log in
+the worker's private temp directory, then waits for it. The browser counts as
+the trial's own only when its recorded pid runs with that profile, holds the
+port's listening socket and answers the CDP version endpoint; a foreign
+listener never stands in. A browser that does not come up is stopped and fails
+the dispatch with its log; the worker never starts. `RECIPE_HARNESS_CHROME_BIN`
+overrides the Chrome binary. Restore stops the recorded browser before it
+removes the temp directory. Resource hooks are not used, and projects that do
+not opt in are not affected.
 
 | Entry                                         | Reason                                                                                            |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
