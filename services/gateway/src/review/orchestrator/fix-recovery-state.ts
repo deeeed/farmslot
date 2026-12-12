@@ -28,6 +28,8 @@ export interface RecoveredFixState {
     : undefined;
   lineage: string | undefined;
   reviewedLoop: number;
+  /** Launch times of the review context that raised the findings (its receipt identity). */
+  reviewedLaunchTimes: string[];
   recheckLoop: number;
   reviewSnapshot: ReviewDiffSnapshot | undefined;
   priorResult: ReviewAgentResult;
@@ -108,18 +110,21 @@ export async function loadRecoveredFixState(opts: {
   );
   const lineage = (ownerReview && reviewLineageId(ownerReview)) ?? reviewId ?? undefined;
   // The fix follows the review that raised its findings: re-review at the next loop.
+  const reviewedContext = [...(latestRun?.agentContexts ?? [])]
+    .reverse()
+    .find(
+      (context) =>
+        context.role === 'review' &&
+        !!lineage &&
+        context.reviewId === lineage &&
+        typeof context.reviewLoopNumber === 'number',
+    );
   const reviewedLoop =
-    [...(latestRun?.agentContexts ?? [])]
-      .reverse()
-      .find(
-        (context) =>
-          context.role === 'review' &&
-          !!lineage &&
-          context.reviewId === lineage &&
-          typeof context.reviewLoopNumber === 'number',
-      )?.reviewLoopNumber ??
-    ownerReview?.attempts?.at(-1)?.loopNumber ??
-    1;
+    reviewedContext?.reviewLoopNumber ?? ownerReview?.attempts?.at(-1)?.loopNumber ?? 1;
+  const reviewedLaunchTimes = [
+    reviewedContext?.startedAt,
+    reviewedContext?.attemptStartedAt,
+  ].filter((time): time is string => !!time);
   const recheckLoop = reviewedLoop + 1;
   // A pipeline review has no gate row: what it reviewed is in the snapshot it persisted.
   const reviewSnapshot =
@@ -143,6 +148,7 @@ export async function loadRecoveredFixState(opts: {
     ownerReview,
     lineage,
     reviewedLoop,
+    reviewedLaunchTimes,
     recheckLoop,
     reviewSnapshot,
     priorResult,
