@@ -46,7 +46,7 @@ import { buildReviewPlanningBrief } from '../run-engine/review-artifacts.js';
 import { publicationBaseForRun } from '../run-engine/stack-base.js';
 import { getRun } from '../runs/store.js';
 import { ledgerFromArtifactText } from '../tasks/acceptance-status.js';
-import { farmslotDirectoryForSlot, renderRoleTemplate } from '../tasks/agent-runtime-script.js';
+import { renderRoleTemplate, supportDirTemplateVars } from '../tasks/agent-runtime-script.js';
 import { REVIEW_FIX_CHECKLIST_TARGET } from '../tasks/checklist-target.js';
 import { resolveConfiguredExecutionTemplateForSlot } from '../tasks/execution-template-catalog.js';
 
@@ -445,7 +445,7 @@ Use the task's mark wrapper for this reviewer checklist. Preserve the parent wor
   }
 
   // Expand {{VAR}} placeholders
-  const farmslotDir = await farmslotDirectoryForSlot(vars);
+  const supportVars = await supportDirTemplateVars(vars, pv, template);
   const replacements: Record<string, string> = {
     TASK_DIR: taskDir,
     REPO: vars.remoteRepo,
@@ -459,8 +459,7 @@ Use the task's mark wrapper for this reviewer checklist. Preserve the parent wor
     VALIDATION_DEPTH: validationDepth,
     // Same value worker TASK.md templates get.
     DEFAULT_BRANCH: (pv && getProjectField(pv.projectJson, 'default_branch')) || DEFAULT_BRANCH,
-    FARMSLOT_DIR: farmslotDir,
-    farmslot_dir: farmslotDir,
+    ...supportVars,
   };
 
   assertNoUnknownPlaceholders(
@@ -477,7 +476,7 @@ Use the task's mark wrapper for this reviewer checklist. Preserve the parent wor
   }
   // Second pass: slot resources, project.json vars, reference repos — same
   // coverage as CI-fix task rendering, so templates can use {{recipe_*}} etc.
-  expanded = expandTemplate(expanded, vars, pv ?? undefined, { farmslot_dir: farmslotDir });
+  expanded = expandTemplate(expanded, vars, pv ?? undefined, supportVars);
   // Reviewers get the worker's frozen related-context snapshot, not a fresh
   // derivation: a prerequisite that moved since dispatch must be detectable.
   const planningBrief = await buildReviewPlanningBrief(run?.taskFile ?? null, taskDir);
@@ -534,11 +533,6 @@ export async function expandReviewFixTemplate(
   };
 
   template = expandSourceBindings(template, pv.sourceContext);
-  assertNoUnknownPlaceholders(
-    template,
-    [...Object.keys(replacements), ...knownTemplatePlaceholders(vars, pv)],
-    `Review fix template for ${run.project}`,
-  );
   // Hooks pass covers {{farmslot_dir}}, {{SLOT_ID}}, {{recipe_*}} beyond the
   // explicit set; explicit values land last so reviewer-authored ISSUES text
   // is never re-expanded and a colliding var cannot consume the placeholder.
@@ -550,7 +544,8 @@ export async function expandReviewFixTemplate(
   const feedbackSection = hasFeedbackList
     ? ''
     : `## Reviewer lane feedback\n\nRead every lane's feedback before applying the findings.\n\n${replacements.REVIEW_FEEDBACK_FILES}\n\n`;
-  return feedbackSection + (await renderRoleTemplate(template, vars, pv, replacements));
+  const source = `Review fix template for ${run.project}`;
+  return feedbackSection + (await renderRoleTemplate(template, vars, pv, replacements, source));
 }
 
 export async function getReviewConfig(project: string): Promise<ReviewConfig> {

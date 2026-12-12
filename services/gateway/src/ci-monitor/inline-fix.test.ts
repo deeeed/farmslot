@@ -84,6 +84,7 @@ test('CI follow-up commands use the connected node root through nested pack vari
     vars,
     projectVars,
     { CI_ISSUES: comment },
+    'CI-fix template',
   );
   assert.equal(
     rendered,

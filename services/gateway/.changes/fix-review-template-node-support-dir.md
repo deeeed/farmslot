@@ -1,0 +1,1 @@
+- Supply `NODE_SUPPORT_DIR` to review, review-fix and CI-fix templates from the same builder worker templates use, so a review-fix template that runs a pack script no longer fails the review step with an unexpanded placeholder.

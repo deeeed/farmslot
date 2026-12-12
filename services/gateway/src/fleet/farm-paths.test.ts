@@ -229,7 +229,10 @@ for (const ipHost of [false, true])
     if (!ipHost) assert.equal(expandTemplate('{{farmslot_dir}}', local), checkout);
     assert.equal(farmPathsForSlot(local).code.node, '~/farmslot-node');
     assert.equal(await farmslotDirectoryForSlot(local), checkout);
-    assert.equal(await renderRoleTemplate('{{farmslot_dir}}', local, undefined, {}), checkout);
+    assert.equal(
+      await renderRoleTemplate('{{farmslot_dir}}', local, undefined, {}, 'Role template'),
+      checkout,
+    );
     assert.ok(
       hostIdentityInspectionCommand(local, 'codex').includes(
         `${checkout}/scripts/provider-account-cli.mjs`,

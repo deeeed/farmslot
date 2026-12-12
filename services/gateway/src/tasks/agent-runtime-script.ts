@@ -6,10 +6,15 @@ import { reportedFarmPaths } from '@farmslot/slot-config';
 import { type ProjectVars, type SlotVars } from '../core/config.js';
 import { execOnSlot, isLocal } from '../core/exec.js';
 import { farmNodeCommand } from '../core/farm-node.js';
-import { expandTemplateWithReservedLast } from '../core/hooks.js';
+import {
+  assertNoUnknownPlaceholders,
+  expandTemplateWithReservedLast,
+  knownTemplatePlaceholders,
+} from '../core/hooks.js';
 import { shellQuote } from '../core/tmux.js';
 import { farmslotDirForSlot } from '../fleet/farm-paths.js';
 import { nodeExecArgv } from '../fleet/node-rpc.js';
+import { ensureNodeSupportBundle } from '../node-support/ensure.js';
 
 /** Resolve remote helpers from the connected node, which may be a dev deployment. */
 export async function agentRuntimeScriptForSlot(
@@ -70,15 +75,65 @@ export async function farmslotDirectoryForSlot(
   return legacyRemoteFarmPaths({}, installed).code.node;
 }
 
+export type SupportDirTemplateVars = Record<
+  'farmslot_dir' | 'FARMSLOT_DIR' | 'node_support_dir' | 'NODE_SUPPORT_DIR',
+  string
+>;
+
+const NODE_SUPPORT_TOKEN_RE = /\{\{(?:node_support_dir|NODE_SUPPORT_DIR)\}\}/;
+
+/**
+ * The installation and node-support roots every worker, review, review-fix and
+ * CI-fix template renders. One builder, so a template variable one path
+ * supplies cannot be missing from another. Pack scripts run from the slot's
+ * selected node-support bundle (ADR-035), the root its hooks and fixtures use.
+ *
+ * A role renderer passes its `template`: when it names no node-support token the
+ * bundle check (remote execs on a node slot) is skipped and both node-support
+ * names carry the installation root, which nothing in that template reads.
+ */
+export async function supportDirTemplateVars(
+  vars: SlotVars,
+  projectVars: ProjectVars | null | undefined,
+  template?: string,
+): Promise<SupportDirTemplateVars> {
+  const farmslotDir = await farmslotDirectoryForSlot(vars);
+  const support =
+    template === undefined || NODE_SUPPORT_TOKEN_RE.test(template)
+      ? await ensureNodeSupportBundle(vars, projectVars?.runtimeDir || '.agent', {
+          projectVars: projectVars ?? undefined,
+        })
+      : null;
+  const nodeSupportDir = support?.supportDir ?? farmslotDir;
+  return {
+    farmslot_dir: farmslotDir,
+    FARMSLOT_DIR: farmslotDir,
+    node_support_dir: nodeSupportDir,
+    NODE_SUPPORT_DIR: nodeSupportDir,
+  };
+}
+
+/**
+ * Renders a review-fix or CI-fix template: support roots from the shared
+ * builder, explicit `replacements` last, and any placeholder neither supplies
+ * refused under `source`.
+ */
 export async function renderRoleTemplate(
   template: string,
   vars: SlotVars,
   projectVars: ProjectVars | undefined,
   replacements: Record<string, string>,
+  source: string,
 ): Promise<string> {
-  const farmslotDir = await farmslotDirectoryForSlot(vars);
-  return expandTemplateWithReservedLast(template, vars, projectVars, replacements, {
-    farmslot_dir: farmslotDir,
+  const support = await supportDirTemplateVars(vars, projectVars, template);
+  const reserved = { ...support, ...replacements };
+  assertNoUnknownPlaceholders(
+    template,
+    [...Object.keys(reserved), ...knownTemplatePlaceholders(vars, projectVars)],
+    source,
+  );
+  return expandTemplateWithReservedLast(template, vars, projectVars, reserved, {
+    farmslot_dir: support.farmslot_dir,
   });
 }
 
