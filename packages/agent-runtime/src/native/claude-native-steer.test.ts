@@ -167,3 +167,19 @@ test('a message steered into a self-started Claude turn is delivered without an 
     [undefined, 'completed'],
   ]);
 });
+
+test('the session list shows when the running turn started and when queued input was queued', async (t) => {
+  const session = await claudeSession(t);
+  const { manager, id, events } = session;
+  await manager.send('owner', id, 'c-first', 'run-tool');
+  await until(() => session.toolRunning());
+  await manager.send('owner', id, 'c-after', 'after');
+  const [busy] = manager.list('owner');
+  assert.equal(busy.state, 'running');
+  assert.equal(busy.turnStartedAt, events().find((event) => event.type === 'turn.started')?.at);
+  assert.ok(busy.queuedInputSince && busy.queuedInputSince >= busy.turnStartedAt!);
+  await until(() => session.receipt('c-after')?.state === 'completed');
+  const [idle] = manager.list('owner');
+  assert.equal(idle.turnStartedAt, undefined);
+  assert.equal(idle.queuedInputSince, undefined);
+});

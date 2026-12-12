@@ -25,6 +25,8 @@ export interface StoredCommand extends NativeCommandReceipt {
   text: string;
   attachments?: NativeChatAttachmentInput[];
   leaseId?: string;
+  /** When the command entered the queue; absent on older journals. */
+  queuedAt?: string;
 }
 
 /** Keep idempotency for the full journal and bound the receipt window returned by reads. */

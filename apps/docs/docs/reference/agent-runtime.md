@@ -379,6 +379,14 @@ the message. A message that misses the turn runs as the next one and settles wit
 `steerAcceptance: 'consumption'`). ACP does not declare `steer`. `farmslot chat send` steers a
 running session that declares `steer` unless `--queue` is given. An older host refuses the method
 as unknown.
+A list row also says how long the session has waited: `turnStartedAt` while a turn runs,
+`pendingRequestSince` for the oldest open approval or question, and `queuedInputSince` for the
+oldest input still queued. Older hosts omit them. With orchestration enabled, the gateway reads
+every native host's list once a minute and raises a stall when an approval or question has
+waited more than 5 minutes, queued input more than 10, or one turn has run more than 30. Each
+stall is `prPush.list` attention of kind `native-stall` for every admin. It is pushed to their
+registered Companion devices, opens the session, and clears when the session moves on. A host
+that cannot be read keeps its last stalls.
 `read` accepts `after` and `limit`, returns a cursor and `hasMore`, and exposes the
 latest 100 receipts. Older IDs remain deduplicated across process generations;
 a missing receipt in a page does not mean the command was never submitted. Consume each page once and

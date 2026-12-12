@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { Events, Methods } from '@farmslot/protocol';
 
 import { farmslotRoot } from '../fleet/state.js';
+import { NativeStallMonitor } from '../observability/native-stalls.js';
 import type { PRMonitoringService } from '../pr-monitoring/service.js';
 import { PRPushService } from '../pr-push/service.js';
 import { prPushSources } from '../pr-push/sources.js';
@@ -17,6 +18,7 @@ import {
 } from '../security/work-originator.js';
 
 let service: PRPushService | undefined;
+let stalls: NativeStallMonitor | undefined;
 export async function initPRPush(
   auth: GatewayAuthRuntime,
   monitors: PRMonitoringService,
@@ -25,11 +27,14 @@ export async function initPRPush(
   publish: (ownerId: string, event: string, payload: unknown) => void,
 ): Promise<void> {
   service?.stop();
+  stalls?.stop();
   const authorized = ownerAdminAuthority(auth);
+  const stallMonitor = new NativeStallMonitor(() => service?.wake());
+  stalls = stallMonitor;
   service = new PRPushService(
     await PRPushStore.load(resolve(farmslotRoot(), '.pr-push.json')),
     authorized,
-    (id) => prPushSources(id, monitors, rules, authorized),
+    (id) => prPushSources(id, monitors, rules, authorized, Date.now(), stallMonitor.current()),
     undefined,
     (id, value) => publish(id, Events.PR_PUSH_UPDATED, value),
     () => [
@@ -37,6 +42,8 @@ export async function initPRPush(
       ...teamNotificationAudience(rules.store.snapshot().teams),
     ],
     async (ownerId, sourceId) => {
+      // A stall has no owner record to update; the push store keeps its acknowledgement.
+      if (sourceId.startsWith('native-stall:')) return;
       if (sourceId.startsWith('rule:')) {
         await rules.acknowledgeAction(ownerId, sourceId.slice(5));
         return;
@@ -52,7 +59,9 @@ export async function initPRPush(
       }
     },
   );
-  if (poll) service.start();
+  if (!poll) return;
+  service.start();
+  stallMonitor.start();
 }
 export async function prPushMethod(method: string, value: unknown): Promise<unknown> {
   if (!service) throw new Error('PR push delivery is not initialized');

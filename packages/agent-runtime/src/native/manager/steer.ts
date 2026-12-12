@@ -34,6 +34,7 @@ async function steerViaInterrupt(
     accepted: false,
     steered: true,
     leaseId: record.info.workerLeaseId,
+    queuedAt: new Date().toISOString(),
   };
   // Durable before interrupting so a crash or disconnect never loses the steered message.
   record.commands.set(commandId, queued);
@@ -84,6 +85,7 @@ async function steerDirectly(
     accepted: false,
     steered: true,
     leaseId: record.info.workerLeaseId,
+    queuedAt: new Date().toISOString(),
   };
   record.commands.set(commandId, command);
   (record.steering ??= new Set()).add(commandId);

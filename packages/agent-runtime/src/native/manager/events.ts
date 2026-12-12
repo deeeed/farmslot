@@ -57,6 +57,7 @@ function applyTurnCompleted(
 ): void {
   if (record.info.state !== 'closing') record.info.state = 'idle';
   record.pendingRequests.clear();
+  delete record.info.turnStartedAt;
   const priorContextTooLarge = record.turnContextTooLarge;
   record.turnContextTooLarge = undefined;
   if (event.status === 'completed') {
@@ -121,6 +122,7 @@ function applySessionClosed(
           ? 'process-missing'
           : 'process-exit';
   record.info.state = event.status === 'failed' ? 'failed' : 'closed';
+  delete record.info.turnStartedAt;
   if (event.status === 'failed') {
     const closedError = typeof event.data?.error === 'string' ? event.data.error : event.text;
     const contextTooLargeDetail =
@@ -181,6 +183,7 @@ function applyEventTransition(
     applySessionStartedEvent(record.info, event, record.discoveredSkills);
   else if (event.type === 'turn.started' && record.info.state !== 'closing') {
     if (record.pendingRequests.size === 0) record.info.state = 'running';
+    record.info.turnStartedAt ??= enriched.at;
     record.turnContextTooLarge = undefined;
     delete record.info.error;
     delete record.info.errorCode;

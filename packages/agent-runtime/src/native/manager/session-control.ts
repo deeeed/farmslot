@@ -22,6 +22,7 @@ import { appendSessionEvent } from './events.js';
 import { isSettledState, persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import type { ManagerState, SessionRecord } from './types.js';
+import { waitingSince } from './waiting-since.js';
 import { assertUnmanagedSession, assertWorkerLease } from './worker-lifecycle.js';
 
 export function inspectSession(state: ManagerState, owner: string, id: string): NativeSessionInfo {
@@ -132,7 +133,7 @@ export function listSessions(state: ManagerState, owner: string): NativeSessionS
       continue;
     }
     reconcileMissingProcess(state, record, state.processObservations);
-    rows.push(nativeSessionSummary(snapshotSession(record)));
+    rows.push(nativeSessionSummary({ ...snapshotSession(record), ...waitingSince(record) }));
   }
   return rows;
 }

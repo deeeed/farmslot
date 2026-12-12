@@ -59,6 +59,14 @@ export {
   normalizeNativeSessionName,
 } from './native-session-name.js';
 export { type NativeSessionSummary, nativeSessionSummary } from './native-session-summary.js';
+import type {
+  NativeProcessExitEvidence,
+  NativeSessionWaiting,
+} from './native-session-supervision.js';
+export type {
+  NativeProcessExitEvidence,
+  NativeSessionWaiting,
+} from './native-session-supervision.js';
 
 /** Server-derived audit metadata; never accepted as public launch parameters. */
 export interface NativeSessionRequester {
@@ -296,15 +304,8 @@ export interface NativeSessionRespondParams
   extends NativeSessionTargetParams, NativeSessionResponse {
   requestId: string;
 }
-export interface NativeProcessExitEvidence {
-  /** Null when the process exited by signal or its exit was not observed. */
-  exitCode: number | null;
-  signal: string | null;
-  /** Bounded diagnostic tail with credentials removed. */
-  stderrTail: string[];
-}
-
-export interface NativeSessionInfo extends Partial<NativeProcessExitEvidence> {
+export interface NativeSessionInfo
+  extends Partial<NativeProcessExitEvidence>, NativeSessionWaiting {
   /** Host-journal-confirmed reviewer identity. Absent on legacy hosts or uncertain writes. */
   workerLaunchDigest?: string;
   /** Durable maintenance receipts. Pending operations are reconciled, never replayed. */

@@ -139,6 +139,7 @@ export async function sendSessionInput(
       submitted: false,
       accepted: false,
       leaseId: record.info.workerLeaseId,
+      queuedAt: new Date().toISOString(),
     };
     record.commands.set(commandId, queued);
     persistRecord(state, record);

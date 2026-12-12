@@ -130,11 +130,18 @@ test('NativeSessionManager reports waiting during a live approval prompt and ret
     const waiting = manager.read('owner', session.id);
     assert.equal(waiting.session.state, 'waiting');
     assert.equal(manager.inspect('owner', session.id).state, 'waiting');
+    // A supervisor sees how long the request has waited from the list alone.
+    const [row] = manager.list('owner');
+    assert.equal(row.pendingRequestSince, waiting.pendingRequests[0]!.at);
+    assert.equal(typeof row.turnStartedAt, 'string');
 
     const requestId = waiting.pendingRequests[0]!.request!.id;
     await manager.respond('owner', session.id, requestId, { decision: 'approve' });
     await until(() => manager.read('owner', session.id).session.state === 'idle');
     assert.equal(manager.read('owner', session.id).pendingRequests.length, 0);
+    const [settled] = manager.list('owner');
+    assert.equal(settled.pendingRequestSince, undefined);
+    assert.equal(settled.turnStartedAt, undefined);
   } finally {
     for (const item of manager.list('owner')) await manager.close('owner', item.id);
     fixture.restore();

@@ -28,6 +28,11 @@ export function assertStandaloneAdmin(principal: Principal): void {
 /** Issued targets remain visible while disconnected; routing still needs a current socket. */
 export function standaloneOwners(principal: Principal): Map<string, string> {
   assertStandaloneAdmin(principal);
+  return nativeOwnerTargets();
+}
+
+/** Every native execution target and its configured owner, by machine (`local` included). */
+export function nativeOwnerTargets(): Map<string, string> {
   const owners = new Map<string, string>(
     readCredentialStoreSnapshot().principals.flatMap((p) =>
       p.subject.type === 'node' && p.subject.nativeOwnerPrincipalId
