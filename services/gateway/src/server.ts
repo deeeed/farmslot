@@ -44,6 +44,7 @@ import { getCopilotRuntime } from './copilot-runtime/controller.js';
 import { GatewayInternalError, GatewayMethodError } from './core/method-error.js';
 import { setSlotUpdateHook } from './core/state.js';
 import { noteNodeFrame, unregisterByWs } from './fleet/machine-registry.js';
+import { nodeClosedLine } from './fleet/node-close-log.js';
 import { getMachineHealth, markMachineOffline, updateMachineMetrics } from './fleet/node-health.js';
 import { acceptNodeLinkStream } from './fleet/node-link.js';
 import { failRequestsBoundTo, handleNodeExecOutput, handleNodeResponse } from './fleet/node-rpc.js';
@@ -464,9 +465,7 @@ export function createWebSocketServer(
             `[server] clearMachineResourceStatus failed for ${disconnectedMachine}: ${(err as Error).message}`,
           );
         });
-        console.log(
-          `Node disconnected: ${disconnectedMachine} (code ${code}${reason.length ? `: ${reason}` : ''})`,
-        );
+        console.log(nodeClosedLine(disconnectedMachine, code, reason));
         broadcast({
           type: 'event',
           event: Events.NODE_DISCONNECTED,
