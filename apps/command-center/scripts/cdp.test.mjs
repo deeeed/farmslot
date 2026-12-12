@@ -9,7 +9,6 @@ import {
   assertPasswordSignInCompleted,
   assertPostOnboardingSignInState,
   assertTabGatewayUrlMatches,
-  drivablePages,
   parseLoginArgs,
   resolveLoginCredential,
   resolveLoginGatewayUrl,
@@ -18,6 +17,7 @@ import {
   waitAcrossNavigation,
   withCdpConnection,
 } from './cdp.mjs';
+import { drivablePages } from './cdp-tabs.mjs';
 
 test('cdp login verifies the Command Center origin before reading or submitting credentials', () => {
   // Configured UI origin is allowed.

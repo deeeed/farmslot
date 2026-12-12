@@ -1,3 +1,6 @@
+import { connectBrowserCdp } from '@farmslot/adapter-web/browser-cdp';
+import { CdpWebPage, listCdpTargets } from '@farmslot/recipe-runner/runtime/cdp';
+
 const SIGN_IN_TIMEOUT_MS = 15_000;
 // The window debug-chrome.sh opens, so a recipe sees the same layout in both.
 const WINDOW = { width: 1200, height: 800 };
@@ -113,4 +116,18 @@ export async function signInRecipePage(page, uiUrl, gateway, timeoutMs = SIGN_IN
   await page.evaluate(inPage(storeToken, { token: gateway.credential.token }));
   await reloadPage(page, timeoutMs);
   await page.evaluate(inPage(waitForSignIn, { timeoutMs }), waiting);
+}
+
+/** A signed-in tab that only this run uses. It closes with `browser`. */
+export async function openSignedInTab(cdpPort, uiUrl, gateway) {
+  const browser = await connectBrowserCdp(cdpPort, { timeoutMs: 5000 });
+  const tabId = await openRecipeTab(browser);
+  const targets = await listCdpTargets('127.0.0.1', cdpPort);
+  const page = await CdpWebPage.connectToTarget(targets.find(({ id }) => id === tabId));
+  try {
+    await signInRecipePage(page, uiUrl, gateway);
+  } finally {
+    page.close();
+  }
+  return { browser, tabId };
 }

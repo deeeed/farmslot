@@ -48,6 +48,7 @@ import {
   automationGatewayUrl,
 } from '../../../scripts/lib/gateway-profile.mjs';
 
+import { selectReusableTab, selectTab } from './cdp-tabs.mjs';
 import {
   measureOfflineClientStore,
   observeIdleGatewayReads,
@@ -256,21 +257,8 @@ function matchesNavigatedRoute(actualUrl, expectedUrl) {
   return actual.hash === expected.hash || actual.hash.startsWith(`${expected.hash}?`);
 }
 
-// A signed-in recipe run has a tab of its own next to the slot's tab, on the same routes.
-export function drivablePages(tabs, targetId = process.env.FARMSLOT_CDP_TARGET) {
-  return tabs.filter((tab) => tab.type === 'page' && (!targetId || tab.id === targetId));
-}
-
 async function findTab(hash) {
-  const pages = drivablePages(await listTabs());
-  if (!hash || hash === '-') return pages[0];
-  if (hash.startsWith('@')) return pages.find((tab) => tab.id === hash.slice(1)) ?? null;
-  if (hash.startsWith('id:')) return pages.find((page) => page.id === hash.slice(3)) ?? null;
-  const needle = hash.startsWith('#') ? hash : `#${hash}`;
-  // Intentionally no fallback to pages[0] when a hash is specified: silently
-  // retargeting to another tab lets validation scripts "pass" against an
-  // unrelated page or mutate the wrong one. Caller handles null → die.
-  return pages.find((t) => t.url?.includes(needle)) ?? null;
+  return selectTab(await listTabs(), hash);
 }
 
 async function createTab(url) {
@@ -279,27 +267,6 @@ async function createTab(url) {
   });
   if (!res.ok) die(`failed to create CDP tab on :${CDP_PORT} (status ${res.status})`, 2);
   return res.json();
-}
-
-async function findReusableTab(url) {
-  const target = new URL(url);
-  const pages = drivablePages(await listTabs());
-  const parseUrl = (value) => {
-    try {
-      return new URL(value);
-    } catch {
-      return null;
-    }
-  };
-  const sameOrigin = pages.filter((tab) => parseUrl(tab.url)?.origin === target.origin);
-  return (
-    sameOrigin.find((tab) => {
-      const current = parseUrl(tab.url);
-      return current?.pathname === target.pathname && current.hash === target.hash;
-    }) ??
-    sameOrigin[0] ??
-    null
-  );
 }
 
 function connect(wsUrl, onEvent) {
@@ -399,7 +366,7 @@ async function waitForNavigatedRoute(call, url) {
 async function navigateTab(target, forceNew = false) {
   const url = commandCenterUrl(target);
   let reused = false;
-  let tab = forceNew ? null : await findReusableTab(url);
+  let tab = forceNew ? null : selectReusableTab(await listTabs(), url);
   if (tab) {
     reused = true;
   } else {

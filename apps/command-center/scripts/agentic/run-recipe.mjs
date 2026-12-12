@@ -46,7 +46,7 @@ import {
   listCdpTargets,
 } from '@farmslot/recipe-runner/runtime/cdp';
 
-import { openRecipeTab, resolveRecipeGateway, signInRecipePage } from './gateway-sign-in.mjs';
+import { openSignedInTab, resolveRecipeGateway } from './gateway-sign-in.mjs';
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -523,19 +523,6 @@ async function connectPage(cdpPort, preferredHash, uiUrl, tabId) {
     page.close();
     throw error;
   }
-}
-
-// A tab that only this run uses. It closes with `browser`.
-async function openSignedInTab(cdpPort, uiUrl, gateway) {
-  const browser = await connectBrowserCdp(cdpPort, { timeoutMs: 5000 });
-  const tabId = await openRecipeTab(browser);
-  const page = await connectPage(cdpPort, '', uiUrl, tabId);
-  try {
-    await signInRecipePage(page, uiUrl, gateway);
-  } finally {
-    page.close();
-  }
-  return { browser, tabId };
 }
 
 // The recipe Chrome's pid on its CDP port. lsof runs synchronously, so its wait is
