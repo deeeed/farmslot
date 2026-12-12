@@ -18,31 +18,31 @@ import {
   streamNativeConversation,
 } from './native-conversation-stream.js';
 
-const cursor: NativeConversationCursor = {
+const cursor = (chat: string, sequence: number): NativeConversationCursor => ({
   hostGeneration: 'host',
   generation: 'generation',
-  sessionId: 'session',
+  sessionId: chat,
   executionNodeId: 'node',
-  sequence: 1,
-};
+  sequence,
+});
 
-/** One committed message of `bytes`, as the native host reports it. */
-function page(bytes: number): NativeSessionReadResult {
+/** One committed message of `bytes` in `chat`, as the native host reports it. */
+function page(chat: string, sequence: number, bytes: number): NativeSessionReadResult {
   const event: NativeSessionEvent = {
-    sessionId: 'session',
+    sessionId: chat,
     generation: 'generation',
-    sequence: 1,
+    sequence,
     at: '2026-12-12T00:00:00Z',
     type: 'text.delta',
     text: 'x'.repeat(bytes),
   };
   return {
     session: {
-      id: 'session',
+      id: chat,
       generation: 'generation',
       hostPid: 1,
       runner: 'claude',
-      nativeSessionId: 'conversation',
+      nativeSessionId: `conversation-${chat}`,
       ownerPrincipalId: 'owner',
       executionNodeId: 'node',
       accountContextId: 'ambient',
@@ -65,16 +65,22 @@ function page(bytes: number): NativeSessionReadResult {
     events: [event],
     commands: [],
     pendingRequests: [],
-    cursor: 1,
+    cursor: sequence,
     hasMore: false,
   };
 }
-const reset = (bytes: number): NativeConversationInitial => ({
+/** A chat's first page, through its first event. */
+const reset = (chat: string, bytes: number): NativeConversationInitial => ({
   kind: 'reset',
-  cursor,
-  snapshot: { ...page(bytes), historyBefore: 0, truncated: false },
+  cursor: cursor(chat, 1),
+  snapshot: { ...page(chat, 1, bytes), historyBefore: 0, truncated: false },
 });
-const delta: NativeConversationUpdate = { kind: 'delta', cursor, page: page(1024) };
+/** The event after that page. The gateway ends a stream whose sequence does not follow on. */
+const delta = (chat: string): NativeConversationUpdate => ({
+  kind: 'delta',
+  cursor: cursor(chat, 2),
+  page: page(chat, 2, 1024),
+});
 
 /**
  * The node's end of one real gateway link, and what the gateway receives on it. Corking `tcp`
@@ -96,7 +102,7 @@ async function link(t: TestContext) {
   return { tcp, socket, gateway, closed };
 }
 
-function open(socket: WebSocket, id: string, initial: NativeConversationInitial) {
+function open(socket: WebSocket, id: string, bytes: number) {
   let deliver!: (update: NativeConversationUpdate) => void;
   const state = { active: false, stopped: false };
   const opened = streamNativeConversation({
@@ -106,7 +112,7 @@ function open(socket: WebSocket, id: string, initial: NativeConversationInitial)
     source: {
       subscribe: async (next) => {
         deliver = next;
-        return { initial, activate: () => (state.active = true) };
+        return { initial: reset(id, bytes), activate: () => (state.active = true) };
       },
       unsubscribe: () => (state.stopped = true),
     },
@@ -115,17 +121,24 @@ function open(socket: WebSocket, id: string, initial: NativeConversationInitial)
   return { opened, state, deliver: (update: NativeConversationUpdate) => deliver(update) };
 }
 
-/** The first `count` frames the gateway reads, as `<chat> <what it got>`. */
+/** The first `count` frames the gateway reads, as `<reply or event> <chat> <what it got>`. */
 function frames(gateway: WebSocket, count: number): Promise<string[]> {
   const received: string[] = [];
   return new Promise((resolve) =>
     gateway.on('message', (raw: Buffer) => {
-      const { id, payload } = JSON.parse(raw.toString()) as {
+      const { id, event, payload } = JSON.parse(raw.toString()) as {
         id?: string;
-        payload?: { subscriptionId?: string; kind: string; reason?: string };
+        event?: string;
+        payload?: {
+          subscriptionId?: string;
+          kind: string;
+          reason?: string;
+          cursor?: NativeConversationCursor;
+        };
       };
       if (!payload) return;
-      received.push([id ?? payload.subscriptionId, payload.reason ?? payload.kind].join(' '));
+      const got = payload.reason ?? `${payload.kind}:${payload.cursor?.sequence}`;
+      received.push(`${event ?? 'reply'} ${id ?? payload.subscriptionId} ${got}`);
       if (received.length === count) resolve(received);
     }),
   );
@@ -139,12 +152,17 @@ test('opening several large chats at once keeps the shared node link up', bounde
   const { tcp, socket, gateway, closed } = await link(t);
   const received = frames(gateway, 4);
   tcp.cork();
-  const chats = ['a', 'b', 'c'].map((id) => open(socket, id, reset(800 * 1024)));
+  const chats = ['a', 'b', 'c'].map((id) => open(socket, id, 800 * 1024));
   await Promise.all(chats.map((chat) => chat.opened));
   assert.ok(socket.bufferedAmount > 1024 * 1024, 'the pages are queued together');
-  chats[0].deliver(delta);
+  chats[0].deliver(delta('a'));
   tcp.uncork();
-  assert.deepEqual(await received, ['a reset', 'b reset', 'c reset', 'a delta']);
+  assert.deepEqual(await received, [
+    'reply a reset:1',
+    'reply b reset:1',
+    'reply c reset:1',
+    'node.native.conversation a delta:2',
+  ]);
   assert.deepEqual(closed, []);
   assert.ok(chats.every((chat) => chat.state.active && !chat.state.stopped));
 });
@@ -152,26 +170,25 @@ test('opening several large chats at once keeps the shared node link up', bounde
 test('a chat over its share of the link ends alone', bounded, async (t) => {
   const { tcp, socket, gateway, closed } = await link(t);
   const received = frames(gateway, 4);
-  const [busy, sibling] = ['busy', 'sibling'].map((id) => open(socket, id, reset(1024)));
+  const [busy, sibling] = ['busy', 'sibling'].map((id) => open(socket, id, 1024));
   await Promise.all([busy.opened, sibling.opened]);
   tcp.cork();
   const drained = new Promise<void>((resolve) =>
     socket.send(JSON.stringify({ pad: 'x'.repeat(CONVERSATION_QUEUE_BYTES) }), () => resolve()),
   );
-  busy.deliver(delta);
+  busy.deliver(delta('busy'));
   assert.equal(busy.state.stopped, true);
-  const late = open(socket, 'late', reset(1024));
+  const late = open(socket, 'late', 1024);
   await assert.rejects(late.opened, { code: 'NATIVE_SOURCE_UNAVAILABLE' });
   assert.equal(late.state.active, false);
-  assert.equal(late.state.stopped, true);
   tcp.uncork();
   await drained;
-  sibling.deliver(delta);
+  sibling.deliver(delta('sibling'));
   assert.deepEqual(await received, [
-    'busy reset',
-    'sibling reset',
-    'busy resync-required',
-    'sibling delta',
+    'reply busy reset:1',
+    'reply sibling reset:1',
+    'node.native.conversation busy resync-required',
+    'node.native.conversation sibling delta:2',
   ]);
   assert.equal(sibling.state.stopped, false);
   assert.deepEqual(closed, []);

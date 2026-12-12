@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { WebSocket } from 'ws';
+
 import type { WorkerSessionHistorySnapshot } from '@farmslot/protocol';
+
+import { getNode, registerNode, unregisterByWs } from '../fleet/machine-registry.js';
+import { handleNodeResponse } from '../fleet/node-rpc.js';
 
 import { LegacySessionAppends } from './legacy-session-appends.js';
 
@@ -85,3 +90,78 @@ test(
     right.stop();
   },
 );
+
+// The node's one connection carries every chat and command on that machine.
+test('a node that answers the watch stop late keeps its connection', async (t) => {
+  // ws exposes its accepted-server constructor at runtime but omits it from ClientOptions.
+  const ws: WebSocket = Reflect.construct(WebSocket, [null, undefined, {}]);
+  Object.defineProperty(ws, 'readyState', { value: WebSocket.OPEN });
+  const closed: number[] = [];
+  t.mock.method(ws, 'close', (code: number) => closed.push(code));
+  const path = '/fixture/session.jsonl';
+  const requests: { id: string; method: string; params: { requestId?: string } }[] = [];
+  t.mock.method(ws, 'send', (raw: string) => {
+    const request = JSON.parse(raw) as (typeof requests)[number];
+    requests.push(request);
+    const reply =
+      request.method === 'fs.watch'
+        ? { notificationsOnly: 1 }
+        : request.method === 'fs.readChunk'
+          ? { content: '', bytesRead: 0, size: 0, eof: true, offset: 0, encoding: 'base64' }
+          : undefined;
+    if (reply)
+      queueMicrotask(() =>
+        handleNodeResponse(
+          request.id,
+          true,
+          { ...reply, fileIdentity: '1:1' },
+          undefined,
+          undefined,
+          ws,
+        ),
+      );
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  registerNode(
+    'history-node',
+    1,
+    ws,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    {
+      fileAppends: 1,
+    },
+  );
+  t.after(() => unregisterByWs(ws));
+  const node = getNode('history-node');
+  assert.ok(node);
+  const reader = await new LegacySessionAppends().observe(
+    'source',
+    path,
+    node,
+    async () => ({
+      slotId: 'fixture',
+      runId: 'run',
+      runner: 'codex',
+      source: 'transcript',
+      runnerSessionId: 'conversation',
+      runnerSessionPath: path,
+      messages: [],
+      generatedAt: 'now',
+      cursor: { fileIdentity: '1:1', path, offset: 0, messageCount: 0 },
+    }),
+    { changed: () => undefined, failed: (error) => assert.fail(error) },
+  );
+  reader.stop();
+  const watch = requests.find((request) => request.method === 'fs.watch');
+  const stop = requests.at(-1)!;
+  assert.equal(stop.method, 'fs.watch.stop');
+  assert.equal(stop.params.requestId, watch?.id, 'the stop names the watch it ends');
+  t.mock.timers.tick(30_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(closed, []);
+});

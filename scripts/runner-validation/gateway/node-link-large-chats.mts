@@ -1,6 +1,6 @@
 /**
  * Opens two large chats on one node together, again and again. The node's one gateway link carries
- * both pages, and must stay up. Isolated: its own gateway, node, native host
+ * both pages, and must stay up. Then both chats answer while both are open. Isolated: its own gateway, node, native host
  * and homes, with a synthetic Claude peer; no model is called.
  *
  * node --import tsx scripts/runner-validation/gateway/node-link-large-chats.mts [evidence dir]
@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { GatewayClient, type GatewayConnection } from '../../../packages/cli/src/gateway-client.js';
 import type {
+  NativeSessionDeltaPayload,
   NativeSessionInfo,
   NativeSessionListResult,
 } from '../../../packages/protocol/src/index.js';
@@ -66,7 +67,15 @@ const env: NodeJS.ProcessEnv = {
 };
 await mkdir(env.HOME!, { recursive: true });
 const reaper = startReaper();
+// The native host is detached from every group here, but its arguments name this fixture.
+reaper.command(['pkill', '-KILL', '-f', fixture], { PATH: '/usr/bin:/bin' });
 reaper.path(fixture);
+/** The native host and supervisor that belong to this proof's private home alone. */
+const hostPids = () =>
+  execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' })
+    .split('\n')
+    .filter((line) => line.includes(fixture) && /native\/(supervisor|host)/.test(line))
+    .map((line) => Number(line.trim().split(' ')[0]));
 const parts: IsolatedStackParts = {};
 const sessions: string[] = [];
 const viewers: GatewayConnection[] = [];
@@ -79,18 +88,16 @@ const cleanup = cleanupOnExit(async () => {
   parts.connection?.close();
   await stopProcess(parts.node);
   await stopProcess(parts.gateway);
-  // The detached native host belongs to this proof's private home alone.
-  const hosts = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' })
-    .split('\n')
-    .filter((line) => line.includes(fixture) && /native\/(supervisor|host)/.test(line));
-  for (const line of hosts) {
+  for (const pid of hostPids()) {
     try {
-      process.kill(Number(line.trim().split(' ')[0]), 'SIGTERM');
+      process.kill(pid, 'SIGTERM');
     } catch (error) {
       // It may have exited with its supervisor between the listing and now.
       if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
     }
   }
+  // Their home goes next. If one stays, this throws and the reaper kills it.
+  await poll('the native host to exit', async () => (hostPids().length ? undefined : true), 15_000);
   await rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   reaper.done();
 });
@@ -180,19 +187,24 @@ try {
   for (const _ of sessions)
     chats.push(await new GatewayClient({ url, timeout: 30_000, credential: { token } }).connect());
   viewers.push(...chats);
-  const pages: number[] = [];
+  // Bytes of every page, per chat: one chat staying small would prove nothing.
+  const pages: number[][] = sessions.map(() => []);
   const refusals: string[] = [];
+  const open = async (index: number) => {
+    const page = await chats[index].call<{ subscriptionId: string }>('native.session.subscribe', {
+      executionNodeId: machine,
+      sessionId: sessions[index],
+    });
+    pages[index].push(Buffer.byteLength(JSON.stringify(page)));
+    return page.subscriptionId;
+  };
   // Whether the second page is queued behind the first is a race, so the pair is opened many times.
   for (let round = 0; round < ROUNDS; round += 1)
     await Promise.all(
       chats.map(async (viewer, index) => {
         try {
-          const page = await viewer.call<{ subscriptionId: string }>('native.session.subscribe', {
-            executionNodeId: machine,
-            sessionId: sessions[index],
-          });
-          pages.push(Buffer.byteLength(JSON.stringify(page)));
-          await viewer.call('native.session.unsubscribe', { subscriptionId: page.subscriptionId });
+          const subscriptionId = await open(index);
+          await viewer.call('native.session.unsubscribe', { subscriptionId });
         } catch (error) {
           // What a viewer sees when the node closed the link; asserted empty below.
           refusals.push((error as Error).message);
@@ -200,21 +212,70 @@ try {
         }
       }),
     );
+
+  // Both stay open while both answer, so live text shares the link with two large chats.
+  const live = chats.map((viewer) => {
+    const seen = { deltas: 0, ended: [] as string[] };
+    viewer.onEvent(({ event, payload }) => {
+      if (event !== 'native.session.delta') return;
+      const update = payload as NativeSessionDeltaPayload;
+      if (update.kind === 'terminal') seen.ended.push(update.reason);
+      else if (
+        update.kind === 'delta' &&
+        update.page.events.some((row) => row.type === 'text.delta')
+      )
+        seen.deltas += 1;
+    });
+    return seen;
+  });
+  let liveError: string | undefined;
+  try {
+    await Promise.all(chats.map((_, index) => open(index)));
+    await Promise.all(
+      sessions.map((sessionId) =>
+        connection.call('native.session.send', {
+          executionNodeId: machine,
+          sessionId,
+          commandId: crypto.randomUUID(),
+          text: 'Another [short] answer.',
+        }),
+      ),
+    );
+    await poll(
+      'live text in both chats',
+      async () => live.every((seen) => seen.deltas || seen.ended.length) || undefined,
+      15_000,
+    );
+  } catch (error) {
+    // Kept in the evidence; the run fails on it below.
+    liveError = (error as Error).message;
+  }
+
   const log = await nodeLog();
   const drops = log.split('Disconnected from gateway').length - before;
+  const smallestPages = pages.map((sizes) => Math.min(...sizes));
+  const checks = {
+    'the node link stayed up': drops === 0,
+    'every chat opened': !refusals.length && pages.every((sizes) => sizes.length === ROUNDS + 1),
+    'both chats were large on every open': smallestPages.every((size) => size > 600 * 1024),
+    'both open chats kept receiving live text':
+      !liveError && live.every((seen) => seen.deltas > 0 && !seen.ended.length),
+  };
+  const failed = Object.entries(checks).flatMap(([name, ok]) => (ok ? [] : [name]));
   const result = {
-    pass: drops === 0 && refusals.length === 0,
+    pass: failed.length === 0,
+    failed,
     drops,
-    opened: pages.length,
-    largestPage: Math.max(0, ...pages),
+    opened: pages.map((sizes) => sizes.length),
+    smallestPages,
+    live,
+    liveError,
     refusals: [...new Set(refusals)],
     nodeCloses: [...new Set(log.match(/Disconnected from gateway.*/g) ?? [])],
   };
   await writeJson(path.join(evidence, 'result.json'), result);
   console.log(JSON.stringify(result));
-  assert.equal(drops, 0, 'the node link stayed up');
-  assert.deepEqual(refusals, [], 'every chat opened');
-  assert.ok(result.largestPage > 600 * 1024, 'the chats are large enough to prove it');
+  assert.deepEqual(failed, []);
 } catch (error) {
   failure = error;
 } finally {

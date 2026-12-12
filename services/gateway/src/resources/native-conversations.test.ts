@@ -56,12 +56,12 @@ const cursor = {
   generation: 'process',
   sequence: 0,
 };
-const initial: NativeConversationUpdate = {
+const initial: Extract<NativeConversationUpdate, { kind: 'reset' }> = {
   kind: 'reset',
   cursor,
   snapshot: { ...page, historyBefore: 0, truncated: false },
 };
-const delta: NativeConversationUpdate = {
+const delta: Extract<NativeConversationUpdate, { kind: 'delta' }> = {
   kind: 'delta',
   cursor: { ...cursor, sequence: 1 },
   page: {
@@ -364,6 +364,64 @@ test('a late unsubscribe reply keeps the node connection; a refused one closes i
     } finally {
       f.close();
     }
+  }
+});
+
+// The frames the node sends when one chat goes over its share of the link: see
+// services/node/src/native-conversation-stream.test.ts.
+test('a stream the node ended stops its viewer only; a sibling on that link still gets updates', async () => {
+  const f = fixture();
+  const taps = new Map<string, string>();
+  const broker = new NativeConversations(async (_node, method, value) => {
+    if (method.endsWith('unsubscribe')) return { ok: true };
+    const { sessionId, subscriptionId } = value as { sessionId: string; subscriptionId: string };
+    taps.set(sessionId, subscriptionId);
+    return {
+      ...initial,
+      cursor: { ...cursor, sessionId },
+      snapshot: { ...initial.snapshot, session: { ...page.session, id: sessionId } },
+    };
+  });
+  const viewers = new Map(['busy', 'sibling'].map((id) => [id, client()]));
+  const received = new Map<string, unknown[]>();
+  try {
+    for (const [sessionId, viewer] of viewers) {
+      const got: unknown[] = [];
+      received.set(sessionId, got);
+      const { subscriptionId } = await broker.subscribe(
+        viewer,
+        { ...target, sessionId },
+        () => f.reader,
+        (_event, payload) => got.push(decoded(payload)),
+      );
+      broker.activate(viewer, subscriptionId);
+    }
+    broker.accept(f.ws, {
+      kind: 'terminal',
+      reason: 'resync-required',
+      subscriptionId: taps.get('busy')!,
+    });
+    broker.accept(f.ws, {
+      ...delta,
+      cursor: { ...delta.cursor, sessionId: 'sibling' },
+      page: {
+        ...delta.page,
+        session: { ...page.session, id: 'sibling' },
+        events: delta.page.events.map((event) => ({ ...event, sessionId: 'sibling' })),
+      },
+      subscriptionId: taps.get('sibling')!,
+    });
+    await settle();
+    const kinds = (id: string) =>
+      received.get(id)!.map((payload) => {
+        const update = payload as NativeConversationUpdate;
+        return update.kind === 'terminal' ? update.reason : update.kind;
+      });
+    assert.deepEqual(kinds('busy'), ['resync-required']);
+    assert.deepEqual(kinds('sibling'), ['delta']);
+  } finally {
+    for (const viewer of viewers.values()) broker.disconnect(viewer);
+    f.close();
   }
 });
 

@@ -1,14 +1,14 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "Large chats keep the node link up",
-  "description": "Isolated: a synthetic Claude peer writes two chats of about 700 KB on a real node and native host, and two viewers open them together 20 times through a real gateway. Fails when the node's gateway link closes or a chat is refused. No model is called. Evidence is written under FARMSLOT_LARGE_CHATS_OUTPUT.",
+  "description": "Isolated: a synthetic Claude peer writes two chats of about 700 KB on a real node and native host, and two viewers open them together 20 times through a real gateway, then keep both open while both answer. Fails when the node's gateway link closes, a chat is refused or small, or live text stops. No model is called. Evidence is written under FARMSLOT_LARGE_CHATS_OUTPUT.",
   "workflow": {
     "entry": "open",
     "nodes": {
       "open": {
         "action": "command",
         "cmd": "TSX_TSCONFIG_PATH=$PWD/services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/node-link-large-chats.mts \"${FARMSLOT_LARGE_CHATS_OUTPUT:-${TMPDIR:-/tmp}/node-link-large-chats}\"",
-        "intent": "All 40 opens succeed and the node logs no disconnect.",
+        "intent": "Every open succeeds with a large page, live text reaches both chats, and the node logs no disconnect.",
         "timeout_ms": 240000,
         "next": "done"
       },
