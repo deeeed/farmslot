@@ -4,7 +4,7 @@
 // Run from services/gateway: TSX_TSCONFIG_PATH=tsconfig.json node --import tsx --experimental-test-module-mocks --test src/evals/blind-trial-leftover.live.ts
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, mock, test } from 'node:test';
@@ -48,17 +48,18 @@ mock.module('../core/exec.js', {
     ...realExec,
     isLocal: () => true,
     execLocal: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
-    execOnSlot: async (_vars: SlotVars, command: string) => {
-      const result = spawnSync('bash', ['-c', command], {
-        cwd: repo,
-        env: gitEnv,
-        encoding: 'utf8',
-        timeout: 30_000,
-      });
-      return { stdout: result.stdout, stderr: result.stderr, exitCode: result.status ?? 1 };
-    },
+    execOnSlot: async (vars: SlotVars, command: string) => slotExec(vars, command),
   },
 });
+let slotExec = async (_vars: SlotVars, command: string) => {
+  const result = spawnSync('bash', ['-c', command], {
+    cwd: repo,
+    env: gitEnv,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  return { stdout: result.stdout, stderr: result.stderr, exitCode: result.status ?? 1 };
+};
 const realRuns = await import('../runs/store.js');
 mock.module('../runs/store.js', {
   namedExports: {
@@ -355,10 +356,8 @@ test("a blocked worker's reset restores its trial Git only when the reset releas
   assertRestored(upstream, candidate);
 });
 
-test('a restore stopped after the Git swap finishes submodule links before the reset', async () => {
-  const { upstream, candidate, spec } = isolatedTrial('swap', 'trial-swap', 'done', true);
-  // Stop the moment the original Git returns: the config marker left with the trial's Git,
-  // while the submodule's .git still points into the trial's store and the journal is unfinished.
+/** Run the real restore of `spec` and stop it right after the rename of `stopAfter`. */
+function interruptRestoreAfterRename(spec: BlindGitSpec, stopAfter: string): void {
   const interrupted = spawnSync(
     'python3',
     [
@@ -370,7 +369,7 @@ module = runpy.run_path(sys.argv[1], run_name='fixture')
 rename = Path.rename
 def interrupt(source, target):
     result = rename(source, target)
-    if source.name == 'original.entry':
+    if source.name == sys.argv[3]:
         raise RuntimeError('fixture interrupted restore')
     return result
 Path.rename = interrupt
@@ -378,10 +377,64 @@ module['restore'](json.loads(sys.argv[2]))
 `,
       fileURLToPath(new URL('./blind-git.py', import.meta.url)),
       JSON.stringify(spec),
+      stopAfter,
     ],
     { env: gitEnv, encoding: 'utf8' },
   );
   assert.match(interrupted.stderr, /fixture interrupted restore/);
+}
+
+test('a restore stopped between its two Git renames still names the trial', async () => {
+  const { upstream, candidate, spec } = isolatedTrial('gap', 'trial-gap', 'done', true);
+  // The trial's Git has moved away and the original has not returned: no Git directory at all.
+  interruptRestoreAfterRename(spec, '.git');
+  assert.equal(spawnSync('test', ['-e', path.join(repo, '.git')]).status, 1, 'no .git in place');
+  assert.equal(await readSlotBlindTrialMarker(SLOT_ID), 'trial-gap');
+  slotRow = { ...slotRow, lifecycle: 'held', phase: 'occupied', current_run_id: 'trial-gap' };
+  const owned = (row: Readonly<Record<string, unknown>>) => row.current_run_id === 'trial-gap';
+  // A runless hold reclaim gates its ready write on this: with no record it stays held.
+  const record = runs.get('trial-gap');
+  assert.ok(record);
+  runs.delete('trial-gap');
+  assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned, ['trial-gap']), false);
+  runs.set('trial-gap', record);
+  assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned, []), true);
+  assertRestored(upstream, candidate);
+  assert.equal(await readSlotBlindTrialMarker(SLOT_ID), null, 'the finished restore clears it');
+  assert.equal(git('status', '--porcelain'), '', 'no marker file left in the checkout');
+});
+
+test('an unconfirmed node outcome is a refusal only for callers that do not ask to see it', async () => {
+  const { NodeExecUnconfirmedError } = await import('../fleet/node-rpc.js');
+  isolatedTrial('unconfirmed', 'trial-unconfirmed', 'done');
+  slotRow = { ...slotRow, current_run_id: 'trial-unconfirmed' };
+  const exec = slotExec;
+  slotExec = async () => {
+    throw new NodeExecUnconfirmedError('node', 'restore', 'disconnected');
+  };
+  try {
+    const owned = () => true;
+    assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned, []), false);
+    await assert.rejects(
+      restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned, [], { rethrowUnconfirmed: true }),
+      NodeExecUnconfirmedError,
+    );
+  } finally {
+    slotExec = exec;
+  }
+});
+
+test('a restore stopped after the Git swap finishes submodule links before the reset', async () => {
+  const { upstream, candidate, spec } = isolatedTrial('swap', 'trial-swap', 'done', true);
+  // Stop the moment the original Git returns: the config marker left with the trial's Git,
+  // with the submodules already relinked, the trial's store retained and the journal unfinished.
+  interruptRestoreAfterRename(spec, 'original.entry');
+  // Recovery inspects the checkout before it replays the restore: that must still work.
+  assert.equal(
+    spawnSync('git', ['-C', repo, 'status', '--porcelain'], { env: gitEnv }).status,
+    0,
+    'the checkout is inspectable before the replay',
+  );
   assert.equal(config('farmslot.blindRun'), null, 'the config marker left with the trial Git');
   assert.equal(
     await readSlotBlindTrialMarker(SLOT_ID),
@@ -394,7 +447,8 @@ module['restore'](json.loads(sys.argv[2]))
       encoding: 'utf8',
     }).stdout.trim();
   const restoredModule = path.join(realpathSync(repo), 'sdk/.git');
-  assert.notEqual(moduleGitDir(), restoredModule, 'submodule .git still names the trial store');
+  assert.equal(moduleGitDir(), restoredModule, 'submodules relink before the swap');
+  const retained = path.join(spec.capsule, 'candidate.git');
   slotRow = { ...slotRow, lifecycle: 'busy', phase: 'working', current_run_id: 'trial-swap' };
   const owned = (row: Readonly<Record<string, unknown>>) => row.current_run_id === 'trial-swap';
   // A runless hold reclaim has no record to replay from: the slot stays held, not ready.
@@ -405,11 +459,12 @@ module['restore'](json.loads(sys.argv[2]))
     await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned, ['trial-swap']),
     false,
   );
-  assert.notEqual(moduleGitDir(), restoredModule, 'nothing replayed without the record');
+  assert.ok(existsSync(retained), 'nothing replayed without the record');
   runs.set('trial-swap', record);
   // The marker, not a caller's released list, names the replay.
   assert.equal(await restoreLeftoverBlindTrialGitBeforeReset(SLOT_ID, owned, []), true);
   assertRestored(upstream, candidate);
   assert.equal(await readSlotBlindTrialMarker(SLOT_ID), null, 'the finished restore clears it');
   assert.equal(moduleGitDir(), restoredModule, 'submodule Git relinked');
+  assert.equal(existsSync(retained), false, 'the replay finished the journal');
 });

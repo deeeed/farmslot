@@ -1748,7 +1748,9 @@ function buildRecoveryDeps(): RunRecoveryCollaborators {
     restoreLeftoverBlindTrialGit: async (slotId, stillOwned, released) => {
       const { restoreLeftoverBlindTrialGitBeforeReset } =
         await import('../evals/blind-trial-leftover.js');
-      return restoreLeftoverBlindTrialGitBeforeReset(slotId, stillOwned, released);
+      return restoreLeftoverBlindTrialGitBeforeReset(slotId, stillOwned, released, {
+        rethrowUnconfirmed: true,
+      });
     },
     updateSlotStatusIf,
     isTerminalTeardownInFlight,

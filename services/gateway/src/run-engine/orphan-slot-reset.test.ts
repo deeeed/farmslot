@@ -4,6 +4,7 @@ import test from 'node:test';
 import '../runtime/mock-pty.test-support.js';
 
 import { slotClaimBlockedByRelease } from '../dispatch/slot-scoring/claims.js';
+import { NodeExecUnconfirmedError } from '../fleet/node-rpc.js';
 
 import { orphanedSlotRestoresSettled } from './orphan-slot-reset.js';
 import { reconcileOrphanedSlots } from './recovery.js';
@@ -11,11 +12,12 @@ import { isTerminalTeardownInFlight } from './terminal-teardown-registry.js';
 
 type Collaborators = Parameters<typeof reconcileOrphanedSlots>[0];
 type Row = Record<string, unknown>;
+type FleetSlot = Awaited<ReturnType<Collaborators['loadFleetStatus']>>['slots'][number];
 type Restore = NonNullable<Collaborators['restoreLeftoverBlindTrialGit']>;
 
 /** Two terminal owners' slots, kept as rows the collaborators read and write conditionally. */
 function orphanFleet(restore: Restore) {
-  const rows = new Map<string, Row>([
+  const rows = new Map<string, Row & Pick<FleetSlot, 'lifecycle' | 'phase'>>([
     ['slot-a', { lifecycle: 'busy', phase: 'working', current_run_id: 'trial-a' }],
     ['slot-b', { lifecycle: 'busy', phase: 'working', current_run_id: 'run-b' }],
   ]);
@@ -27,14 +29,9 @@ function orphanFleet(restore: Restore) {
   };
   const deps: Collaborators = {
     listRuns: () => ({ runs: [] }),
-    loadFleetStatus: async () =>
-      ({
-        slots: [...rows].map(([slot, row]) => ({
-          slot,
-          lifecycle: row.lifecycle,
-          phase: row.phase,
-        })),
-      }) as Awaited<ReturnType<Collaborators['loadFleetStatus']>>,
+    loadFleetStatus: async () => ({
+      slots: [...rows].map(([slot, row]) => ({ slot, lifecycle: row.lifecycle, phase: row.phase })),
+    }),
     isTerminalTeardownInFlight,
     readSlotField: async (slotId, field) => rows.get(slotId)?.[field] ?? null,
     getRun: () => undefined,
@@ -110,7 +107,9 @@ test('a failed orphan restore reopens the slot as observed for the next pass', a
 
 test('an orphan restore whose fence is taken over never resets the slot', async () => {
   const { rows, deps } = orphanFleet(async (slotId, stillOwned) => {
-    rows.set(slotId, { ...rows.get(slotId), cleanup_release_token: 'operator-release' });
+    const row = rows.get(slotId);
+    assert.ok(row);
+    rows.set(slotId, { ...row, cleanup_release_token: 'operator-release' });
     return stillOwned(rows.get(slotId) ?? {});
   });
   rows.delete('slot-b');
@@ -118,4 +117,16 @@ test('an orphan restore whose fence is taken over never resets the slot', async 
   await orphanedSlotRestoresSettled();
   assert.equal(rows.get('slot-a')?.cleanup_release_token, 'operator-release');
   assert.equal(rows.get('slot-a')?.phase, 'releasing', 'left to the release that took it');
+});
+
+test('an orphan restore with an unconfirmed node outcome keeps its fence', async () => {
+  const { rows, deps } = orphanFleet(async () => {
+    throw new NodeExecUnconfirmedError('node', 'restore', 'disconnected');
+  });
+  rows.delete('slot-b');
+  await reconcileOrphanedSlots(deps);
+  await orphanedSlotRestoresSettled();
+  // The node may still be moving Git: a reconnect must not claim the slot.
+  assert.equal(rows.get('slot-a')?.phase, 'releasing');
+  assert.equal(slotClaimBlockedByRelease(rows.get('slot-a') ?? {}), 'releasing');
 });

@@ -29,10 +29,18 @@ function run(action: 'isolate' | 'restore', spec: BlindGitSpec): void {
 const packs = (directory: string) =>
   readdirSync(path.join(directory, 'objects/pack')).filter((name) => name.endsWith('.pack'));
 
+const BULK_COUNT = 9_000;
+
 function fixture(
   label: string,
   withModule: boolean,
-  moduleAhead: false | 'other-file' | 'same-file' | 'directory' | 'deleted-directory' = false,
+  moduleAhead:
+    | false
+    | 'other-file'
+    | 'same-file'
+    | 'directory'
+    | 'deleted-directory'
+    | 'bulk' = false,
 ) {
   const dir = path.join(root, label);
   const repo = path.join(dir, 'repo');
@@ -62,6 +70,12 @@ function fixture(
     if (moduleAhead === 'directory') {
       mkdirSync(path.join(repo, 'sdk/config'));
       writeFileSync(path.join(repo, 'sdk/config/defaults.json'), '{}\n');
+    }
+    if (moduleAhead === 'bulk') {
+      // A generated update on the original side, disjoint from the worker's staged one.
+      mkdirSync(path.join(repo, 'sdk/reference-generated'));
+      for (let index = 0; index < BULK_COUNT; index++)
+        writeFileSync(path.join(repo, `sdk/reference-generated/file-${index}.txt`), `${index}\n`);
     }
     if (moduleAhead === 'deleted-directory')
       rmSync(path.join(repo, 'sdk/config'), { recursive: true });
@@ -190,16 +204,19 @@ test('a worker commit in a submodule followed by a staged edit of the same file 
 });
 
 test('a bulk staged change in a submodule ahead of the trial base restores', () => {
-  const { repo, spec } = fixture('bulk', true, 'other-file');
+  // Both sides carry thousands of disjoint paths: the overlap check must stay linear.
+  const { repo, spec } = fixture('bulk', true, 'bulk');
   const module = path.join(repo, 'sdk');
   // More path bytes than any argument list holds (Linux 2 MiB, macOS 1 MiB).
   const directory = path.join(module, `generated-${'a'.repeat(240)}`);
   mkdirSync(directory);
-  const count = 9_000;
+  const count = BULK_COUNT;
   for (let index = 0; index < count; index++)
     writeFileSync(path.join(directory, `file-${index}.txt`), `${index}\n`);
   git(module, 'add', '.');
+  const started = performance.now();
   run('restore', spec);
+  console.log(`bulk restore: ${Math.round(performance.now() - started)} ms`);
   assert.equal(spawnSync('git', ['-C', repo, 'config', 'farmslot.blindRun'], { env }).status, 1);
   assert.match(
     git(module, 'diff', '--cached', '--shortstat'),

@@ -108,7 +108,7 @@ export async function resetOrphanedSlot(
       (outcome) => logOrphanReset(slot, outcome),
       (error: unknown) =>
         console.warn(
-          `[run-engine] reconcile: ${slot.slot} restore failed; fence kept: ${(error as Error).message}`,
+          `[run-engine] reconcile: ${slot.slot} restore or reset did not settle; fence kept: ${(error as Error).message}`,
         ),
     )
     .finally(() => {

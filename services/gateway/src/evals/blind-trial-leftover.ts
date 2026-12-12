@@ -2,6 +2,7 @@ import { isTerminalRunStatus } from '@farmslot/protocol';
 
 import { loadSlotVars, type SlotVars } from '../core/config.js';
 import { readSlotRow } from '../core/state.js';
+import { NodeExecUnconfirmedError } from '../fleet/node-rpc.js';
 import { contextPaneId } from '../runners/session-record.js';
 import { getRunWithArchived } from '../runs/store.js';
 
@@ -79,6 +80,7 @@ export async function restoreLeftoverBlindTrialGitBeforeReset(
   slotId: string,
   stillOwned: (row: Readonly<Record<string, unknown>>) => boolean,
   released: readonly unknown[],
+  options: { rethrowUnconfirmed?: boolean } = {},
 ): Promise<boolean> {
   try {
     const vars = await loadSlotVars(slotId);
@@ -93,6 +95,9 @@ export async function restoreLeftoverBlindTrialGitBeforeReset(
     );
     return true;
   } catch (error) {
+    // The node accepted the restore but its outcome is unknown: it may still be moving Git.
+    // Only a caller that leaves the slot fenced either way may treat that as a refusal.
+    if (options.rethrowUnconfirmed && error instanceof NodeExecUnconfirmedError) throw error;
     // Not a swallowed failure: the caller keeps the slot out of dispatch and a later
     // release or refresh retries the restore.
     console.warn(`[blind-trial] ${slotId}: not reset; ${(error as Error).message}`);

@@ -235,7 +235,8 @@ export interface RunRecoveryCollaborators {
    * Restore Git a blind trial left isolated on `slotId` while `stillOwned` holds, before the
    * orphan reset publishes it ready, finishing any restore `released` runs left unfinished.
    * False keeps the slot as it is. The orphan pass runs it behind the slot's releasing fence
-   * and does not wait for it.
+   * and does not wait for it. Rejects when the node accepted the restore but its outcome is
+   * unknown, so the fence stays until a restart turns it into a hold.
    */
   restoreLeftoverBlindTrialGit?: (
     slotId: string,

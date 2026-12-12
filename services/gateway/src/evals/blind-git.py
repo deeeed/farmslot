@@ -1207,8 +1207,9 @@ def restore_module_index(worktree, source, destination, base):
     # commit added or changed under or above a staged path. Any such overlap holds too; a
     # path the original commit deleted has no entry to evict.
     surviving = {name for name, (_, _, status) in original.items() if status != 'D'}
+    ancestors = {parent for path in surviving for parent in parent_paths(path)}
     if any((name in original and worker.get(name, (None, None))[:2] != original[name][:2])
-           or any(path.startswith(name + '/') for path in surviving)
+           or name in ancestors
            or any(parent in surviving for parent in parent_paths(name))
            for name in names):
         raise RuntimeError('The original commit of %s also changes staged paths; '
@@ -1551,6 +1552,8 @@ def preserve_staged_blobs(repo, capsule, destination, git_dir=None):
 # links, the staged index and the journal still follow. It sits in that Git directory, so the
 # slot reads as isolated until the restore completes and the next replay can finish it.
 RESTORE_MARKER = 'farmslot-blind-restore'
+# Names the restore in the checkout while neither Git directory is in place.
+RESTORE_SWAP_MARKER = '.farmslot-blind-restore'
 
 
 def hold_restore(git_dir, run_id):
@@ -1558,9 +1561,21 @@ def hold_restore(git_dir, run_id):
 
 
 def clear_restore(repo, run_id):
-    marker = Path(git(repo, 'rev-parse', '--absolute-git-dir').stdout.decode().strip()) / RESTORE_MARKER
-    if marker.exists() and marker.read_text() == run_id:
-        marker.unlink()
+    for marker in [Path(git(repo, 'rev-parse', '--absolute-git-dir').stdout.decode().strip()) / RESTORE_MARKER,
+                   repo / RESTORE_SWAP_MARKER]:
+        if marker.exists() and marker.read_text() == run_id:
+            marker.unlink()
+
+
+def swap_in_original(repo, original, away, run_id):
+    # Between the two renames the checkout has no Git directory to hold a marker, so the
+    # checkout itself names the restore until the journal says restored.
+    (repo / RESTORE_SWAP_MARKER).write_text(run_id)
+    if (repo / '.git').exists():
+        if git(repo, 'config', '--get', 'farmslot.blindRun', check=False).stdout.decode().strip() != run_id:
+            raise RuntimeError('Blind trial interrupted restoration lost Git ownership')
+        (repo / '.git').rename(away)
+    original.rename(repo / '.git')
 
 
 def restore(spec):
@@ -1590,13 +1605,10 @@ def restore_locked(spec):
     original = capsule / 'original.entry'
     if state['phase'] == 'preparing':
         if original.exists():
-            if (repo / '.git').exists():
-                if git(repo, 'config', '--get', 'farmslot.blindRun', check=False).stdout.decode().strip() != spec['runId']:
-                    raise RuntimeError('Blind trial interrupted preparation lost Git ownership')
-                (repo / '.git').rename(capsule / 'interrupted.git')
             hold_restore(original if state['originalIsDirectory'] else Path(state['originalDirectory']),
                          spec['runId'])
-            original.rename(repo / '.git')
+            restore_submodule_entries(state)
+            swap_in_original(repo, original, capsule / 'interrupted.git', spec['runId'])
             git(repo, 'reset', '--hard', state['originalHead'])
         elif git(repo, 'config', '--get', 'farmslot.blindRun', check=False).stdout.strip():
             raise RuntimeError('Blind trial interrupted preparation lost original Git metadata')
@@ -1653,12 +1665,11 @@ def restore_locked(spec):
         if git(repo, 'rev-parse', 'HEAD', git_dir=target).stdout.decode().strip() != head:
             raise RuntimeError('Restored candidate branch does not match its retained head')
         shutil.copyfile((retained if retained.exists() else repo / '.git') / 'index', target / 'index')
-        if (repo / '.git').exists():
-            if git(repo, 'config', '--get', 'farmslot.blindRun').stdout.decode().strip() != spec['runId']:
-                raise RuntimeError('Blind trial interrupted restoration lost Git ownership')
-            (repo / '.git').rename(retained)
         hold_restore(target, spec['runId'])
-        original.rename(repo / '.git')
+        # Relink submodules first: once the original Git is back, workspace inspection
+        # (git status) must work before any replay finishes the journal.
+        restore_submodule_entries(state)
+        swap_in_original(repo, original, retained, spec['runId'])
     git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/' + spec['branch'])
     if git(repo, 'rev-parse', 'HEAD').stdout.decode().strip() != head:
         raise RuntimeError('Restored candidate branch does not match its retained head')

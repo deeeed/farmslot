@@ -624,11 +624,11 @@ async function refreshRepoVerdict(vars: SlotVars): Promise<void> {
     );
 }
 
-/** The blind trial whose isolated Git, or unfinished restore of it, the slot repo holds. */
+/** The blind trial whose isolated Git, or unfinished restore of it (a checkout file between its Git renames), the slot holds. */
 export async function readBlindTrialMarker(vars: SlotVars): Promise<string | null> {
   const result = await execOnSlot(
     vars,
-    `git -C ${shSingleQuote(vars.remoteRepo)} config --get farmslot.blindRun; s=$?; [ $s -ne 1 ] && exit $s; d=$(git -C ${shSingleQuote(vars.remoteRepo)} rev-parse --absolute-git-dir 2>/dev/null) && [ -f "$d/farmslot-blind-restore" ] && exec cat "$d/farmslot-blind-restore"; exit 1`,
+    `f=${shSingleQuote(`${vars.remoteRepo}/.farmslot-blind-restore`)}; [ -f "$f" ] && exec cat "$f"; git -C ${shSingleQuote(vars.remoteRepo)} config --get farmslot.blindRun; s=$?; [ $s -ne 1 ] && exit $s; d=$(git -C ${shSingleQuote(vars.remoteRepo)} rev-parse --absolute-git-dir 2>/dev/null) && [ -f "$d/farmslot-blind-restore" ] && exec cat "$d/farmslot-blind-restore"; exit 1`,
     { timeout: 30_000 },
   );
   if (result.exitCode === 1) return null;
