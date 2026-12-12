@@ -1,3 +1,3 @@
-- An uncaught exception in node support activation is reported first (`ValueError: ...`), then its traceback, so a one-line log shows the cause.
-- A slot whose repo sits on an unmounted macOS volume fails activation with `repo volume not mounted: /Volumes/<name>` instead of a traceback. A leftover directory at the mount point counts as unmounted, so activation no longer writes to the boot disk in its place.
+- An uncaught exception in node support activation names its cause (`ValueError: ...`) before its traceback instead of after it.
+- A slot whose repo sits on an unmounted macOS volume fails activation with `repo volume not mounted: /Volumes/<name>` instead of a traceback. A leftover directory at the mount point counts as unmounted, however the path is cased, so activation no longer writes to the boot disk in its place.
 - Fleet refresh logs a slot's "slot probes did not run" reason once while it stays the same, not on every refresh, even when the slot's other probes keep running.

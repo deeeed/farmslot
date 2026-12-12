@@ -221,8 +221,11 @@ test('a failed activation leads its stderr with the exception, then the tracebac
   assert.equal(second, 'Traceback (most recent call last):');
 });
 
-for (const leftover of [false, true]) {
-  const state = leftover ? 'that left its directory behind' : 'with no directory';
+for (const { state, leftover, otherCase } of [
+  { state: 'with no directory', leftover: false, otherCase: false },
+  { state: 'that left its directory behind', leftover: true, otherCase: false },
+  { state: 'spelled in another case', leftover: true, otherCase: true },
+]) {
   test(`a slot repo on an unmounted volume ${state} is named, with nothing created or pruned`, async (t) => {
     const f = await fixture(t);
     for (const id of ['a', 'b'].map(hash)) await f.bundle(id);
@@ -230,12 +233,17 @@ for (const leftover of [false, true]) {
     t.after(() => rm(volumesRoot, { recursive: true, force: true }));
     const volume = path.join(volumesRoot, 'external');
     if (leftover) await mkdir(volume);
+    const spelled = otherCase
+      ? path.join(path.dirname(volumesRoot), path.basename(volumesRoot).toUpperCase(), 'external')
+      : volume;
+    if (otherCase && !(await present(spelled)))
+      return t.skip('this disk is case-sensitive: another case is another directory');
     const failure = await exec('/bin/sh', [
       '-c',
       buildNodeSupportActivationCommand({
         supportDir: path.join(f.root, hash('b')),
         supportHash: hash('b'),
-        selectionPath: path.join(volume, 'repo/.agent/node-support-hash'),
+        selectionPath: path.join(spelled, 'repo/.agent/node-support-hash'),
         volumesRoot,
         references: { selectionPaths: [], runHashes: [] },
         verifyCommand: 'true',

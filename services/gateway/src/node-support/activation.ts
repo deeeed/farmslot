@@ -348,11 +348,12 @@ with (root/'.activation.lock').open('a') as lock:
   selection=Path(d['selectionPath']).expanduser()
   # An absent volume, or the directory one left behind, is not a place to write: name it instead.
   mounts=d.get('volumesRoot') or ('/Volumes' if sys.platform=='darwin' else None)
-  if mounts:
-   mounts=Path(os.path.realpath(mounts));parent=Path(os.path.realpath(selection.parent))
-   if mounts in parent.parents:
-    volume=mounts/parent.relative_to(mounts).parts[0]
-    if not os.path.ismount(volume):sys.exit('repo volume not mounted: '+str(volume))
+  if mounts and os.path.isdir(mounts):
+   parent=Path(os.path.realpath(selection.parent))
+   # Compare directories, not spellings: /volumes is /Volumes on a case-insensitive disk.
+   for volume in (parent,*parent.parents):
+    if volume!=volume.parent and volume.parent.exists() and os.path.samefile(volume.parent,mounts) and not os.path.ismount(volume):
+     sys.exit('repo volume not mounted: '+str(Path(mounts)/volume.name))
   selection.parent.mkdir(parents=True,exist_ok=True)
   temporary=selection.with_name(selection.name+'.'+str(os.getpid())+'.tmp')
   try:
