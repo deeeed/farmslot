@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { execLocal } from '../core/exec.js';
 
-import { withBlindTrialBoundary } from './blind-git.js';
+import { withBlindTrialBoundary, withTrialBrowserLock } from './blind-git.js';
 import { startBlindTrialBrowser } from './blind-trial-browser.js';
 
 const python = fileURLToPath(new URL('./blind-git.py', import.meta.url));
@@ -59,7 +59,10 @@ test(
     const boundary = { capsule, baseSha: 'a'.repeat(40), browserCdpPort: port };
     const params = {
       port,
-      inBoundary: (command: string) => withBlindTrialBoundary(command, boundary),
+      inBoundary: (command: string, locked: boolean) => {
+        const bounded = withBlindTrialBoundary(command, boundary);
+        return locked ? withTrialBrowserLock(bounded, capsule) : bounded;
+      },
       exec: (command: string, timeout: number) => execLocal(command, { timeout }),
     };
     const started = Date.now();

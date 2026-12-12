@@ -17,6 +17,7 @@ import {
   type BlindTrialWorkerBoundary,
   blindTrialWorkerBoundary,
   withBlindTrialBoundary,
+  withTrialBrowserLock,
 } from './blind-git.js';
 import { verifyBlindTrialForDispatch } from './blind-trial.js';
 
@@ -24,6 +25,8 @@ import { verifyBlindTrialForDispatch } from './blind-trial.js';
 const READY_ATTEMPTS = 60;
 const READY_INTERVAL_S = 0.5;
 const PROBE_TIMEOUT_MS = 30_000;
+/** blind-git.py TRIAL_BROWSER_LOCK_WAIT_S: a start may first wait out a restore. */
+const LOCK_WAIT_MS = 180_000;
 
 /**
  * Whether the slot has a browser resource the gateway starts for a capsule
@@ -80,25 +83,16 @@ export function trialBrowserStartCommand(
   return [
     trialBrowserShell(port),
     'gone() { i=0; while kill -0 "$1" 2>/dev/null && [ "$i" -lt 50 ]; do i=$((i+1)); sleep 0.1; done; ! kill -0 "$1" 2>/dev/null; }',
-    // One start at a time, and never alongside restore: the `starting` link names
-    // its holder, a start's shell pid or `restore`. blind-git.py waits for a live
-    // start to end before it takes the link, so a start the gateway lost (a
-    // dropped node connection) finishes before restore looks for its browser. The
-    // temp directory is never recreated: a start after restore removed it fails.
-    'L="$D/starting"',
-    '{ mkdir "$D" 2>/dev/null || [ -d "$D" ]; } || { echo "the trial temp directory is gone" >&2; exit 3; }',
-    'if ! ln -s "$$" "$L" 2>/dev/null; then o=$(readlink "$L" 2>/dev/null); case "$o" in ""|*[!0-9]*) echo "the trial capsule is being restored" >&2; exit 1;; esac',
-    '  if kill -0 "$o" 2>/dev/null; then echo "an earlier start of this trial browser (shell $o) is still running" >&2; exit 1; fi',
-    '  ln -s "$$" "$L.$$" && mv -f "$L.$$" "$L" || exit 1; fi',
-    'trap \'rm -f "$L"\' EXIT',
     // A recorded browser that no longer answers as ours holds the profile. Its
     // record is kept until it has exited, so restore can still find it.
     'if recorded; then kill "$pid" 2>/dev/null; gone "$pid" || { kill -9 "$pid" 2>/dev/null; gone "$pid"; } || { echo "the previous trial browser (pid $pid) did not exit" >&2; exit 1; }; fi',
     'bin=',
     'for c in "${RECIPE_HARNESS_CHROME_BIN:-}" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "/Applications/Chromium.app/Contents/MacOS/Chromium"; do if [ -n "$c" ] && [ -x "$c" ]; then bin=$c; break; fi; done',
     '[ -n "$bin" ] || { echo "no Chrome to start: set RECIPE_HARNESS_CHROME_BIN or install Google Chrome" >&2; exit 3; }',
+    // The capsule lock (fd 9, closed for the browser) keeps restore from
+    // removing the temp directory until this start ends.
     'mkdir -p "$P"',
-    `"$bin" --headless=new --no-sandbox --no-first-run --no-default-browser-check --user-data-dir="$P" --remote-debugging-port="$PORT" ${origin} about:blank </dev/null >"$D/browser.log" 2>&1 &`,
+    `"$bin" --headless=new --no-sandbox --no-first-run --no-default-browser-check --user-data-dir="$P" --remote-debugging-port="$PORT" ${origin} about:blank </dev/null >"$D/browser.log" 2>&1 9>&- &`,
     'pid=$!; echo "$pid" >"$D/pid"',
     `i=0; while [ "$i" -lt ${attempts} ]; do owned && exit 0; kill -0 "$pid" 2>/dev/null || break; i=$((i+1)); sleep ${intervalSeconds}; done`,
     'kill "$pid" 2>/dev/null; gone "$pid" || kill -9 "$pid" 2>/dev/null',
@@ -116,11 +110,13 @@ function tail(text: string): string {
 /**
  * Starts the trial browser on its capsule CDP port, or throws an infra reason.
  * `inBoundary` wraps a command as the worker's own commands run, so the probe
- * also proves the worker can reach the port from inside its sandbox.
+ * also proves the worker can reach the port from inside its sandbox. The start
+ * is `locked`: it runs holding the capsule lock restore takes, outside the
+ * boundary, so a start and a restore never overlap (withTrialBrowserLock).
  */
 export async function startBlindTrialBrowser(params: {
   port: number;
-  inBoundary: (command: string) => string;
+  inBoundary: (command: string, locked: boolean) => string;
   exec: (
     command: string,
     timeoutMs: number,
@@ -132,13 +128,13 @@ export async function startBlindTrialBrowser(params: {
   const attempts = params.readyAttempts ?? READY_ATTEMPTS;
   const interval = params.readyIntervalSeconds ?? READY_INTERVAL_S;
   const probe = await params.exec(
-    params.inBoundary(trialBrowserProbeCommand(port)),
+    params.inBoundary(trialBrowserProbeCommand(port), false),
     PROBE_TIMEOUT_MS,
   );
   if (probe.exitCode === 0) return 'live';
   const started = await params.exec(
-    params.inBoundary(trialBrowserStartCommand(port, attempts, interval)),
-    PROBE_TIMEOUT_MS + attempts * interval * 1000,
+    params.inBoundary(trialBrowserStartCommand(port, attempts, interval), true),
+    LOCK_WAIT_MS + PROBE_TIMEOUT_MS + attempts * interval * 1000,
   );
   if (started.exitCode !== 0)
     throw new Error(
@@ -181,11 +177,16 @@ export async function ensureBlindTrialBrowser(
   const machineVars = withAllowedMachineEnv(vars, blindEnvironmentNames());
   return startBlindTrialBrowser({
     port,
-    inBoundary: (command) =>
-      wrapWorkerShellCommand(
-        withMachineEnv(withBlindTrialBoundary(command, boundary), machineVars),
+    inBoundary: (command, locked) => {
+      const bounded = withBlindTrialBoundary(command, boundary);
+      return wrapWorkerShellCommand(
+        withMachineEnv(
+          locked ? withTrialBrowserLock(bounded, boundary.capsule) : bounded,
+          machineVars,
+        ),
         { projectJson: project.projectJson, vars, projectVars: project, runDomain: run.domain },
-      ),
+      );
+    },
     exec: (command, timeoutMs) => deps.exec(vars.slotId, vars.remoteRepo, command, timeoutMs),
   });
 }

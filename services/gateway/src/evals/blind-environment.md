@@ -375,16 +375,25 @@ The browser counts as the trial's own only when its recorded pid runs with that
 profile, holds the listening socket on 127.0.0.1 and answers the CDP version
 endpoint there; a foreign listener, on either address family, never stands in.
 A browser that does not come up is stopped and fails the dispatch with its log;
-the worker never starts. A start and restore share one lock in the trial temp
-directory: one start runs per trial at a time, restore waits for a start in
-flight to end before it looks for the browser and keeps the lock until the
-directory is gone, and a start never recreates that directory.
+the worker never starts. A start and restore share one advisory lock per
+capsule, `boundary/trial-browser.lock`, taken on the node outside the sandbox
+and outside the worker temp directory; the worker can neither read nor write
+it. The start holds it for its whole run (the browser it spawns does not) and
+runs only while the temp allocation is intact; restore holds it from before it
+looks for the browser until the directory is gone. The kernel releases it when
+its holder exits, so an interrupted start leaves nothing to take over.
 `RECIPE_HARNESS_CHROME_BIN` in the pool machine environment overrides the Chrome
 binary; the slot browser's `FARMSLOT_CHROME` does not reach the boundary, so a
 host that relies on it sets `RECIPE_HARNESS_CHROME_BIN` too. Restore stops every
 process running with the trial profile before it removes the temp directory, and
 keeps the hold when it cannot list processes, a start outlasts its wait, or a
 browser does not exit. Resource hooks are not used.
+
+The `blindTrialBrowser: false` opt-out ships in the project pack's manifest,
+which the gateway reads from the installed pack. `farmslot update` syncs packs
+before it restarts the gateway; a gateway upgraded on its own must sync the
+installed packs before it dispatches their capsule trials, or a pack whose
+provider owns its browser still gets the generic trial browser.
 
 | Entry                                         | Reason                                                                                            |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
