@@ -10,7 +10,7 @@ import { withMachineEnv } from '../core/project-env.js';
 import { shellQuote } from '../core/tmux.js';
 import { execResourceCommand, type ResourceCommandExec } from '../fleet/resource-exec.js';
 import { isSlotResourceConfigured } from '../fleet/resource-manager.js';
-import { wrapWorkerShellCommand } from '../runners/launch-command.js';
+import { withAllowedMachineEnv, wrapWorkerShellCommand } from '../runners/launch-command.js';
 
 import {
   blindEnvironmentNames,
@@ -25,16 +25,16 @@ const READY_ATTEMPTS = 60;
 const READY_INTERVAL_S = 0.5;
 const PROBE_TIMEOUT_MS = 30_000;
 
-/** Whether the slot has a browser resource that opts into a capsule trial browser. */
+/**
+ * Whether the slot has a browser resource. Its capsule trial worker is pointed
+ * at the capsule CDP port, so that is where its browser must run.
+ */
 export function usesBlindTrialBrowser(
   projectJson: RawProjectJson,
   slotResources: Record<string, unknown> | undefined,
 ): boolean {
   return Object.entries(projectJson.resources ?? {}).some(
-    ([id, def]) =>
-      def.type === 'browser' &&
-      def.blindTrialBrowser === true &&
-      isSlotResourceConfigured(slotResources, id),
+    ([id, def]) => def.type === 'browser' && isSlotResourceConfigured(slotResources, id),
   );
 }
 
@@ -42,8 +42,9 @@ export function usesBlindTrialBrowser(
 // directory ($TMPDIR inside the boundary). blind-git.py stops the recorded
 // browser before restore removes that directory. `owned` holds only for the
 // browser this launcher started: its recorded pid runs with this profile, holds
-// the port's listening socket, and answers the CDP version endpoint. `ps` is
-// the boundary's own copy on PATH; the system one is denied in the seatbelt.
+// the listening socket on 127.0.0.1, the address the probe and the worker use,
+// and answers the CDP version endpoint there. `ps` is the boundary's own copy
+// on PATH; the system one is denied in the seatbelt.
 function trialBrowserShell(port: number): string {
   return [
     'set -u',
@@ -51,7 +52,7 @@ function trialBrowserShell(port: number): string {
     '[ -n "${TMPDIR:-}" ] || { echo "the trial boundary has no private temp directory" >&2; exit 3; }',
     'D="$TMPDIR/farmslot-trial-browser"; P="$D/profile"',
     'recorded() { pid=$(cat "$D/pid" 2>/dev/null) && [ -n "$pid" ] && ps -ww -o command= -p "$pid" 2>/dev/null | grep -qF -- "--user-data-dir=$P"; }',
-    'owned() { recorded && lsof -nP -a -p "$pid" -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1 && curl -fsS --max-time 2 "http://127.0.0.1:$PORT/json/version" 2>/dev/null | grep -qF webSocketDebuggerUrl; }',
+    'owned() { recorded && lsof -nP -a -p "$pid" -iTCP@127.0.0.1:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1 && curl -fsS --max-time 2 "http://127.0.0.1:$PORT/json/version" 2>/dev/null | grep -qF webSocketDebuggerUrl; }',
   ].join('\n');
 }
 
@@ -73,16 +74,25 @@ export function trialBrowserStartCommand(
   const origin = shellQuote(`--remote-allow-origins=http://127.0.0.1:${port}`);
   return [
     trialBrowserShell(port),
-    // A recorded browser that no longer answers as ours holds the profile; let it exit first.
-    'if recorded; then kill "$pid" 2>/dev/null; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 50 ]; do i=$((i+1)); sleep 0.1; done; fi',
+    'gone() { i=0; while kill -0 "$1" 2>/dev/null && [ "$i" -lt 50 ]; do i=$((i+1)); sleep 0.1; done; ! kill -0 "$1" 2>/dev/null; }',
+    // One start at a time: a start the gateway lost (a dropped node connection)
+    // still owns this trial's browser until it exits. Restore removes the lock,
+    // and a start whose lock is gone stops what it launched.
+    'L="$D/starting"; mkdir -p "$D"',
+    'if ! mkdir "$L" 2>/dev/null; then o=$(cat "$L/owner" 2>/dev/null); if [ -n "$o" ] && kill -0 "$o" 2>/dev/null; then echo "an earlier start of this trial browser (shell $o) is still running" >&2; exit 1; fi; fi',
+    'echo $$ >"$L/owner"; trap \'rm -rf "$L"\' EXIT',
+    // A recorded browser that no longer answers as ours holds the profile. Its
+    // record is kept until it has exited, so restore can still find it.
+    'if recorded; then kill "$pid" 2>/dev/null; gone "$pid" || { kill -9 "$pid" 2>/dev/null; gone "$pid"; } || { echo "the previous trial browser (pid $pid) did not exit" >&2; exit 1; }; fi',
     'bin=',
     'for c in "${RECIPE_HARNESS_CHROME_BIN:-}" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "/Applications/Chromium.app/Contents/MacOS/Chromium"; do if [ -n "$c" ] && [ -x "$c" ]; then bin=$c; break; fi; done',
     '[ -n "$bin" ] || { echo "no Chrome to start: set RECIPE_HARNESS_CHROME_BIN or install Google Chrome" >&2; exit 3; }',
     'mkdir -p "$P"',
     `"$bin" --headless=new --no-sandbox --no-first-run --no-default-browser-check --user-data-dir="$P" --remote-debugging-port="$PORT" ${origin} about:blank </dev/null >"$D/browser.log" 2>&1 &`,
     'pid=$!; echo "$pid" >"$D/pid"',
-    `i=0; while [ "$i" -lt ${attempts} ]; do owned && exit 0; kill -0 "$pid" 2>/dev/null || break; i=$((i+1)); sleep ${intervalSeconds}; done`,
-    'kill "$pid" 2>/dev/null',
+    `i=0; while [ "$i" -lt ${attempts} ] && [ -d "$L" ]; do owned && exit 0; kill -0 "$pid" 2>/dev/null || break; i=$((i+1)); sleep ${intervalSeconds}; done`,
+    'kill "$pid" 2>/dev/null; gone "$pid" || kill -9 "$pid" 2>/dev/null',
+    '[ -d "$L" ] || { echo "the trial capsule was restored while its browser was starting" >&2; exit 1; }',
     'echo "browser $bin (pid $pid) did not answer as this trial\'s own on port $PORT" >&2',
     'tail -c 600 "$D/browser.log" >&2',
     'exit 1',
@@ -142,9 +152,10 @@ const defaultDeps: BlindTrialBrowserDeps = {
 /**
  * A capsule trial's worker uses only its own browser on FARMSLOT_BLIND_CDP_PORT.
  * Prepare starts the slot browser outside the sandbox on the slot port, which
- * the boundary refuses, so for a project whose browser resource opts in, the
- * trial browser is started here, inside the boundary, before the worker
- * launches. A trial whose browser cannot start fails at launch with that reason.
+ * the boundary refuses. For a slot with a browser resource the trial browser is
+ * started here instead, inside the boundary, before the worker launches, on the
+ * port the worker environment names (the same `blindTrialWorkerBoundary`). A
+ * trial whose browser does not answer there fails at launch with that reason.
  */
 export async function ensureBlindTrialBrowser(
   run: Pick<Run, 'domain'>,
@@ -158,13 +169,7 @@ export async function ensureBlindTrialBrowser(
   if (!usesBlindTrialBrowser(project.projectJson, await deps.slotResources(vars.slotId)))
     return 'not-applicable';
   // The worker launch's own wrapping: only allowlisted pool entries reach the boundary.
-  const allowed = new Set(blindEnvironmentNames());
-  const machineVars = {
-    ...vars,
-    machineEnv: Object.fromEntries(
-      Object.entries(vars.machineEnv ?? {}).filter(([name]) => allowed.has(name)),
-    ),
-  };
+  const machineVars = withAllowedMachineEnv(vars, blindEnvironmentNames());
   return startBlindTrialBrowser({
     port,
     inBoundary: (command) =>

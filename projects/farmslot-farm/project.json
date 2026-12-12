@@ -324,7 +324,6 @@
       "label": "Browser / CDP",
       "streamable": true,
       "controllable": true,
-      "blindTrialBrowser": true,
       "watch": {
         "type": "port-listen",
         "port": "{{cdp_port}}"

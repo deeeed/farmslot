@@ -756,32 +756,40 @@ def worker_temp(capsule):
     return directory
 
 
+def trial_browser_pids(profile):
+    listing = subprocess.run(['/bin/ps', '-axww', '-o', 'pid=,command='], capture_output=True)
+    if listing.returncode != 0:
+        # Without a process listing a live browser cannot be ruled out; keep the hold.
+        raise RuntimeError('Cannot list processes to stop the blind trial browser')
+    pids = []
+    for line in listing.stdout.decode(errors='replace').splitlines():
+        pid, _, command = line.strip().partition(' ')
+        if profile in command.split(' '):
+            pids.append(int(pid))
+    return pids
+
+
 def stop_trial_browser(directory):
     # The gateway starts the trial browser from the worker temp directory
-    # (blind-trial-browser.ts). Stop it before that directory goes. Only a process
-    # running with this profile is the recorded owner; any other pid is left alone.
-    record = directory / 'farmslot-trial-browser'
-    try:
-        pid = int((record / 'pid').read_text().strip())
-    except (FileNotFoundError, ValueError):
-        return  # This trial never started a browser.
-    profile = '--user-data-dir=' + str(record / 'profile')
+    # (blind-trial-browser.ts). Stop it, and every helper or replacement running
+    # with its profile, before that directory goes. The worker can rewrite its
+    # pid record, so the profile in each process's arguments is the ownership
+    # evidence; a process without it is never signalled.
+    profile = '--user-data-dir=' + str(directory / 'farmslot-trial-browser/profile')
     for sig in [signal.SIGTERM, signal.SIGKILL]:
-        command = subprocess.run(['/bin/ps', '-ww', '-o', 'command=', '-p', str(pid)],
-                                 capture_output=True).stdout.decode(errors='replace')
-        if profile not in command:
+        pids = trial_browser_pids(profile)
+        if not pids:
             return
-        try:
-            os.kill(pid, sig)
-        except ProcessLookupError:
-            return  # It exited between the check and the signal.
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass  # It exited between the listing and the signal.
         for _ in range(50):
             time.sleep(0.1)
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
+            if not trial_browser_pids(profile):
                 return
-    raise RuntimeError('Blind trial browser %d did not stop' % pid)
+    raise RuntimeError('Blind trial browser %s did not stop' % trial_browser_pids(profile))
 
 
 def remove_worker_temp(capsule):

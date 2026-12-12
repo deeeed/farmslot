@@ -2120,10 +2120,6 @@
               "type": "boolean",
               "description": "Whether this resource supports boot/shutdown/relaunch controls."
             },
-            "blindTrialBrowser": {
-              "type": "boolean",
-              "description": "Browser resources only. A blind capsule trial on this slot gets a browser the gateway starts inside the trial sandbox on the capsule CDP port, with a trial-owned profile, before the worker launches. The resource's hooks are not used for it."
-            },
             "watch": {
               "type": "object",
               "description": "How the gateway monitors this resource's liveness.",
@@ -2166,10 +2162,18 @@
               "type": "object",
               "description": "Lifecycle hooks for the resource. Use {{var}} placeholders.",
               "properties": {
-                "boot": { "type": "string" },
-                "shutdown": { "type": "string" },
-                "relaunch": { "type": "string" },
-                "health": { "type": "string" }
+                "boot": {
+                  "type": "string"
+                },
+                "shutdown": {
+                  "type": "string"
+                },
+                "relaunch": {
+                  "type": "string"
+                },
+                "health": {
+                  "type": "string"
+                }
               },
               "additionalProperties": false
             },

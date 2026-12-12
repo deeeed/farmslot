@@ -32,9 +32,12 @@ if (process.env.FAKE_CHROME_MODE === 'quit') {
   console.error('fixture: GPU process unavailable');
   process.exit(0);
 }
-const server = createServer((_q, r) => r.end(JSON.stringify({ webSocketDebuggerUrl: 'ws://127.0.0.1:' + port + id })));
-server.on('error', (error) => { console.error('fixture: ' + error.code); process.exit(1); });
-server.listen(port, '127.0.0.1');
+if (process.env.FAKE_CHROME_MODE === 'hang') setInterval(() => {}, 1000);
+else {
+  const server = createServer((_q, r) => r.end(JSON.stringify({ webSocketDebuggerUrl: 'ws://127.0.0.1:' + port + id })));
+  server.on('error', (error) => { console.error('fixture: ' + error.code); process.exit(1); });
+  server.listen(port, process.env.FAKE_CHROME_MODE === 'ipv6' ? '::1' : '127.0.0.1');
+}
 `;
 
 function listen(t: TestContext, body: string): Promise<Server> {
@@ -52,13 +55,21 @@ async function freePort(t: TestContext): Promise<number> {
   return port;
 }
 
-function stopped(pid: number): void {
+function alive(pid: number): boolean {
   try {
-    process.kill(pid, 'SIGKILL');
+    process.kill(pid, 0);
+    return true;
   } catch (error) {
-    // Already gone: the test or restore stopped it.
     if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+    return false;
   }
+}
+
+/** Kills a fixture process and waits for it to exit. Never signals pid 0, the test's group. */
+async function stopped(pid: number | undefined): Promise<void> {
+  if (!pid || pid <= 0 || !alive(pid)) return;
+  process.kill(pid, 'SIGKILL');
+  for (let i = 0; i < 100 && alive(pid); i++) await new Promise((r) => setTimeout(r, 20));
 }
 
 /** A private temp directory standing in for the boundary's, and a fake Chrome. */
@@ -74,8 +85,7 @@ async function trialTemp(t: TestContext, mode = 'serve') {
   await chmod(chrome, 0o755);
   const pidFile = path.join(dir, 'farmslot-trial-browser/pid');
   t.after(async () => {
-    const pid = Number(await readFile(pidFile, 'utf8').catch(() => ''));
-    if (pid) stopped(pid);
+    await stopped(Number(await readFile(pidFile, 'utf8').catch(() => '')));
     await rm(dir, { recursive: true, force: true });
   });
   const inBoundary = (command: string) =>
@@ -117,6 +127,55 @@ test('a foreign listener on the capsule port never stands in for the trial brows
   );
 });
 
+test('a trial browser on ::1 never borrows a foreign 127.0.0.1 listener as its own', async (t) => {
+  const foreign = await listen(
+    t,
+    '{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/not-this-trial"}',
+  );
+  const port = portOf(foreign);
+  const { inBoundary } = await trialTemp(t, 'ipv6');
+  await assert.rejects(
+    startBlindTrialBrowser({ ...fast, readyAttempts: 3, port, inBoundary }),
+    /did not answer as this trial's own/,
+  );
+});
+
+test('a start never races an earlier start that is still running', async (t) => {
+  const port = await freePort(t);
+  const { dir, inBoundary } = await trialTemp(t);
+  const lock = path.join(dir, 'farmslot-trial-browser/starting');
+  await mkdir(lock, { recursive: true });
+  await writeFile(path.join(lock, 'owner'), String(process.pid));
+  await assert.rejects(
+    startBlindTrialBrowser({ ...fast, port, inBoundary }),
+    /an earlier start of this trial browser \(shell \d+\) is still running/,
+  );
+  // A lock whose shell is gone was left by a start the node already ended.
+  await writeFile(path.join(lock, 'owner'), '999999');
+  assert.equal(await startBlindTrialBrowser({ ...fast, port, inBoundary }), 'started');
+});
+
+// The ready budget far outlasts the test timeout: only the start noticing the
+// restore can end it in time.
+test(
+  'a start stops its browser when restore takes the capsule mid-start',
+  { timeout: 10_000 },
+  async (t) => {
+    const port = await freePort(t);
+    const { dir, pidFile, inBoundary } = await trialTemp(t, 'hang');
+    const starting = startBlindTrialBrowser({ ...fast, readyAttempts: 3000, port, inBoundary });
+    let pid = 0;
+    for (let i = 0; i < 200 && !pid; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      pid = Number(await readFile(pidFile, 'utf8').catch(() => ''));
+    }
+    assert.ok(pid > 0);
+    await rm(path.join(dir, 'farmslot-trial-browser/starting'), { recursive: true });
+    await assert.rejects(starting, /restored while its browser was starting/);
+    assert.equal(alive(pid), false);
+  },
+);
+
 test('a browser that exits 0 without answering fails the launch with its own output', async (t) => {
   const port = await freePort(t);
   const { inBoundary } = await trialTemp(t, 'quit');
@@ -139,34 +198,40 @@ test('capsule restore stops the recorded trial browser and no other process', as
     ]);
   // A recorded pid that is not running this trial's profile is left alone.
   const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-  t.after(() => stopped(other.pid ?? 0));
+  t.after(() => stopped(other.pid));
   await once(other, 'spawn');
   await mkdir(path.dirname(pidFile), { recursive: true });
   await writeFile(pidFile, String(other.pid));
   assert.equal((await stop()).exitCode, 0);
   assert.equal(other.exitCode, null);
-  process.kill(other.pid ?? 0, 0);
+  assert.equal(alive(other.pid ?? 0), true);
 
   assert.equal(await startBlindTrialBrowser({ ...fast, port, inBoundary }), 'started');
   const browser = Number(await readFile(pidFile, 'utf8'));
+  // The worker can rewrite the record: restore finds the browser by its profile.
+  await writeFile(pidFile, String(other.pid));
   const result = await stop();
   assert.equal(result.exitCode, 0, result.stderr);
-  assert.throws(() => process.kill(browser, 0), { code: 'ESRCH' });
+  assert.equal(alive(browser), false);
+  assert.equal(alive(other.pid ?? 0), true);
 });
 
-test('only a slot-configured browser resource that opts in gets a trial browser', () => {
+test('a slot-configured browser resource gets a trial browser, with or without hooks', () => {
   const projectJson: RawProjectJson = {
     resources: {
       viewer: { type: 'browser', label: 'Viewer', hooks: { boot: 'launch' } },
-      browser: { type: 'browser', label: 'Browser', blindTrialBrowser: true },
-      server: { type: 'dev-server', label: 'Server', blindTrialBrowser: true },
+      browser: { type: 'browser', label: 'Browser' },
+      server: { type: 'dev-server', label: 'Server' },
     },
   };
   assert.equal(usesBlindTrialBrowser(projectJson, { browser: {} }), true);
-  assert.equal(usesBlindTrialBrowser(projectJson, { viewer: {}, server: {} }), false);
+  assert.equal(usesBlindTrialBrowser(projectJson, { viewer: {} }), true);
+  assert.equal(usesBlindTrialBrowser(projectJson, { server: {} }), false);
   assert.equal(usesBlindTrialBrowser({}, { browser: {} }), false);
 });
 
+// Regression: prepare started the slot browser on the slot CDP port (7664) while
+// the worker environment named the capsule port (59745), where nothing listened.
 test('dispatch starts the trial browser inside the worker boundary on the capsule port', async () => {
   const vars: SlotVars = {
     slotId: 'trial',
@@ -193,7 +258,11 @@ test('dispatch starts the trial browser inside the worker boundary on the capsul
     machineEnv: { RECIPE_HARNESS_CHROME_BIN: '/opt/chrome', OPERATOR_SECRET: 'never' },
   };
   const resources: RawProjectJson['resources'] = {
-    browser: { type: 'browser', label: 'Browser', blindTrialBrowser: true },
+    browser: {
+      type: 'browser',
+      label: 'Browser',
+      hooks: { boot: 'launch-browser --port {{cdp_port}}' },
+    },
   };
   const project: ProjectVars = {
     projectName: 'fixture',
@@ -206,8 +275,9 @@ test('dispatch starts the trial browser inside the worker boundary on the capsul
   };
   const run: Pick<Run, 'domain'> = { domain: undefined };
   const sent: string[] = [];
+  let slotResources: Record<string, unknown> = { browser: {} };
   const deps = {
-    slotResources: async () => ({ browser: {} }),
+    slotResources: async () => slotResources,
     exec: async (_slot: string, _cwd: string, command: string) => {
       sent.push(command);
       // Nothing answers until the browser was started.
@@ -220,22 +290,20 @@ test('dispatch starts the trial browser inside the worker boundary on the capsul
   for (const command of sent) {
     assert.match(command, /sandbox-exec -f '\/caps\/boundary\/sandbox\.sb'/);
     assert.match(command, /PORT=59745/);
-    assert.doesNotMatch(command, /7664/);
+    assert.doesNotMatch(command, /7664|launch-browser/);
     // The worker's machine environment, filtered to what a blind worker may receive.
     assert.match(command, /RECIPE_HARNESS_CHROME_BIN=/);
     assert.doesNotMatch(command, /OPERATOR_SECRET/);
   }
   assert.match(sent[1], /--remote-debugging-port="\$PORT"/);
-  // Not opted in, or no capsule browser port: nothing runs.
+  // No browser on the slot, or no capsule browser port: nothing runs.
   sent.length = 0;
-  const optedOut = {
-    ...project,
-    projectJson: { resources: { browser: { type: 'browser', label: 'Browser' } } },
-  };
+  slotResources = {};
   assert.equal(
-    await ensureBlindTrialBrowser(run, boundary, { vars, project: optedOut }, deps),
+    await ensureBlindTrialBrowser(run, boundary, { vars, project }, deps),
     'not-applicable',
   );
+  slotResources = { browser: {} };
   assert.equal(
     await ensureBlindTrialBrowser(
       run,

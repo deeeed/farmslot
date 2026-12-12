@@ -33,8 +33,20 @@ test(
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const root = realpathSync(mkdtempSync(path.join(os.homedir(), '.blind-trial-browser-live-')));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
     const capsule = path.join(root, '.farmslot-blind-evals/fixture/run-epoch');
+    const restore = () =>
+      blindGit(`blind['remove_worker_temp'](pathlib.Path(${JSON.stringify(capsule)}))`);
+    let restored = false;
+    // One hook, in order: restore stops the browser through the capsule's temp
+    // link before the fixture holding that link is removed.
+    t.after(() => {
+      try {
+        if (!restored) restore();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
     mkdirSync(path.join(capsule, 'boundary'), { recursive: true });
     writeFileSync(path.join(capsule, 'state.json'), '{"originalIsDirectory":true}');
     blindGit(
@@ -48,13 +60,6 @@ test(
       inBoundary: (command: string) => withBlindTrialBoundary(command, boundary),
       exec: (command: string, timeout: number) => execLocal(command, { timeout }),
     };
-    const restore = () =>
-      blindGit(`blind['remove_worker_temp'](pathlib.Path(${JSON.stringify(capsule)}))`);
-    let restored = false;
-    t.after(() => {
-      if (!restored) restore();
-    });
-
     const started = Date.now();
     assert.equal(await startBlindTrialBrowser(params), 'started');
     console.log(`started in ${Date.now() - started} ms on capsule port ${port}`);
@@ -79,6 +84,12 @@ test(
     restore();
     restored = true;
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    // No helper outlives restore either: nothing runs with the trial profile.
+    const profile = `--user-data-dir=${path.join(temp, 'farmslot-trial-browser/profile')}`;
+    assert.equal(
+      execFileSync('/bin/ps', ['-axww', '-o', 'command='], { encoding: 'utf8' }).includes(profile),
+      false,
+    );
     await assert.rejects(fetch(`http://127.0.0.1:${port}/json/version`));
   },
 );
