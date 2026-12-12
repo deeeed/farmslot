@@ -467,7 +467,7 @@
     "services/gateway/src/evals/blind-launch-env.live.ts": 606,
     "services/gateway/src/evals/blind-seatbelt.live.ts": 2590,
     "services/gateway/src/evals/blind-submodules.live.ts": 567,
-    "services/gateway/src/evals/blind-trial.ts": 679,
+    "services/gateway/src/evals/blind-trial.ts": 665,
     "services/gateway/src/evals/package-store.ts": 849,
     "services/gateway/src/external/ticket-markdown.ts": 598,
     "services/gateway/src/family-observability/context.ts": 812,

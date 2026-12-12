@@ -14,7 +14,7 @@ import {
   EVAL_PRIOR_WORK_DIRECTORY,
   legacyRemoteFarmPaths,
 } from '@farmslot/protocol/node/farm-paths';
-import { reportedFarmPaths, resolveEffectiveDomain } from '@farmslot/slot-config';
+import { reportedFarmPaths } from '@farmslot/slot-config';
 
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import {
@@ -29,7 +29,6 @@ import {
   type SlotVars,
 } from '../core/config.js';
 import { execLocal, execOnSlot, isLocal } from '../core/exec.js';
-import { withProjectMachineEnv } from '../core/project-env.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../core/state.js';
 import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
@@ -37,6 +36,7 @@ import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 import { farmslotDirectoryForSlot } from '../tasks/agent-runtime-script.js';
 
+import { inWorkerLaunchEnvironment, slotResourcePorts } from './blind-boundary-launch.js';
 import { type BlindGitSpec, blindHostRoots, buildBlindGitCommand } from './blind-git.js';
 import {
   assertBlindProblem,
@@ -101,41 +101,16 @@ async function executeGit(
   vars: SlotVars,
   spec: BlindGitSpec,
   signal?: AbortSignal,
-  launchEnv?: { project: ProjectVars; domain?: string },
+  shell: (command: string) => string = (command) => command,
 ): Promise<Record<string, unknown>> {
   const command = buildBlindGitCommand(
     action,
-    action === 'boundary'
-      ? {
-          ...spec,
-          slotResourcePorts: Object.fromEntries(
-            Object.entries(vars.resourceVars)
-              .filter(
-                ([name, value]) => (name === 'port' || name.endsWith('_port')) && value.trim(),
-              )
-              .map(([name, value]) => [name, Number(value)]),
-          ),
-        }
-      : spec,
+    action === 'boundary' ? { ...spec, slotResourcePorts: slotResourcePorts(vars) } : spec,
   );
-  // Resolve credential and Pi-home denials under the environment the worker launches with:
-  // project/domain command_env first, then the pool's.
-  const result = await execOnSlot(
-    vars,
-    action === 'boundary' && launchEnv
-      ? withProjectMachineEnv(
-          command,
-          vars,
-          launchEnv.project.projectJson,
-          launchEnv.project,
-          launchEnv.domain,
-        )
-      : command,
-    {
-      timeout: 15 * 60_000,
-      signal,
-    },
-  );
+  const result = await execOnSlot(vars, shell(command), {
+    timeout: 15 * 60_000,
+    signal,
+  });
   if (result.exitCode !== 0)
     throw new Error(
       `Blind trial Git ${action} failed: ${result.stderr.trim() || result.stdout.trim()}`,
@@ -324,10 +299,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
       ...(blind.proof || isolation.verifiedAt ? {} : { probe: true }),
     },
     signal,
-    {
-      project: await loadProjectVars(run.project),
-      domain: resolveEffectiveDomain(run.domain, vars.domain),
-    },
+    await inWorkerLaunchEnvironment(run, vars),
   );
   const receipt = await recordBoundaryReceipt(run, blind, boundary);
   await ownedEpoch(run, epoch);
