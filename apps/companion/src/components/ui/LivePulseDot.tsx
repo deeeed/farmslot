@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Animated, Easing, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, type StyleProp, type ViewStyle } from 'react-native';
 
 export interface LivePulseDotProps {
   color: string;
@@ -17,7 +17,24 @@ const PULSE_CYCLE_EASING = (t: number) =>
 const STATIC_STYLE = { opacity: 1, transform: [{ scale: 1 }] };
 
 /**
- * Tiny breathing indicator. Only loops while `active` is true; renders as a static dot otherwise.
+ * Reports the system Reduce Motion setting now and on every change until the returned
+ * unsubscribe runs. The native-driver loop ignores that setting, so the dot has to honour it.
+ */
+export function subscribeReduceMotion(onChange: (reduced: boolean) => void): () => void {
+  let subscribed = true;
+  const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', onChange);
+  void AccessibilityInfo.isReduceMotionEnabled().then((reduced) => {
+    if (subscribed) onChange(reduced);
+  });
+  return () => {
+    subscribed = false;
+    subscription.remove();
+  };
+}
+
+/**
+ * Tiny breathing indicator. Only loops while `active` is true and the system Reduce Motion setting
+ * is off; renders as a static dot otherwise.
  *
  * The loop runs on the native animated driver, which writes opacity and scale straight to the
  * view. A Reanimated loop commits the whole shadow tree on every frame instead: with a few dots
@@ -25,10 +42,14 @@ const STATIC_STYLE = { opacity: 1, transform: [{ scale: 1 }] };
  * then starved React's own commits until Fabric aborted (ShadowTree commit attempts >= 1024).
  */
 export function LivePulseDot({ color, active = true, size = 7, style, testID }: LivePulseDotProps) {
-  const [pulse] = useState(() => new Animated.Value(active ? 0 : 1));
+  // Static until the setting is known, so a Reduce Motion user never sees a first pulse.
+  const [reduceMotion, setReduceMotion] = useState(true);
+  useEffect(() => subscribeReduceMotion(setReduceMotion), []);
+  const pulsing = active && !reduceMotion;
+  const [pulse] = useState(() => new Animated.Value(pulsing ? 0 : 1));
 
   useEffect(() => {
-    if (!active) {
+    if (!pulsing) {
       pulse.stopAnimation();
       pulse.setValue(1);
       return;
@@ -46,11 +67,11 @@ export function LivePulseDot({ color, active = true, size = 7, style, testID }: 
     );
     loop.start();
     return () => loop.stop();
-  }, [active, pulse]);
+  }, [pulsing, pulse]);
 
   const animatedStyle = useMemo(
     () =>
-      active
+      pulsing
         ? {
             opacity: pulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.45, 1, 0.45] }),
             transform: [
@@ -63,7 +84,7 @@ export function LivePulseDot({ color, active = true, size = 7, style, testID }: 
             ],
           }
         : STATIC_STYLE,
-    [active, pulse],
+    [pulsing, pulse],
   );
 
   return (
