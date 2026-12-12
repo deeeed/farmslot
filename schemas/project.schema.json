@@ -2166,18 +2166,10 @@
               "type": "object",
               "description": "Lifecycle hooks for the resource. Use {{var}} placeholders.",
               "properties": {
-                "boot": {
-                  "type": "string"
-                },
-                "shutdown": {
-                  "type": "string"
-                },
-                "relaunch": {
-                  "type": "string"
-                },
-                "health": {
-                  "type": "string"
-                }
+                "boot": { "type": "string" },
+                "shutdown": { "type": "string" },
+                "relaunch": { "type": "string" },
+                "health": { "type": "string" }
               },
               "additionalProperties": false
             },
