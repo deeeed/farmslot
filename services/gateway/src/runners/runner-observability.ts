@@ -268,6 +268,7 @@ export function buildPiAuthCheckCommand(
 ): string {
   return buildPiProviderCommand(
     vars,
+    piProviderHelper(piProviderSource(vars)),
     `${shellExpressionForRemotePath(binary)} ${shellQuote(model)}`,
   );
 }
@@ -277,10 +278,12 @@ export function buildPiModelCatalogCommand(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   binary: string,
 ): string {
-  const helper = piProviderHelper(vars);
-  const extension = piProviderHelper(vars, 'pi-farmslot-observability.ts');
+  const source = piProviderSource(vars);
+  const helper = piProviderHelper(source);
+  const extension = piProviderHelper(source, 'pi-farmslot-observability.ts');
   const listing = buildPiProviderCommand(
     vars,
+    helper,
     `--list-models ${shellExpressionForRemotePath(binary)} -e ${extension}`,
   );
   // The helper and extension travel through the same immutable bundle resolver.
@@ -291,17 +294,18 @@ export function buildPiModelCatalogCommand(
 
 function buildPiProviderCommand(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  helper: string,
   args: string,
 ): string {
-  return `cd ${shellExpressionForRemotePath(vars.remoteRepo)} && node ${piProviderHelper(vars)} ${args}`;
+  return `cd ${shellExpressionForRemotePath(vars.remoteRepo)} && node ${helper} ${args}`;
 }
 
-function piProviderHelper(
-  vars: Awaited<ReturnType<typeof loadSlotVars>>,
-  filename = 'pi-farmslot-providers.mjs',
-): string {
-  // A local slot's checks run the pinned helper, like its installer and launch preflight.
-  const source = runnerObservabilitySource(vars, farmslotDirForSlot(vars));
+/** A local slot's checks run the pinned helper, like its installer and launch preflight. */
+function piProviderSource(vars: Awaited<ReturnType<typeof loadSlotVars>>): string {
+  return runnerObservabilitySource(vars, farmslotDirForSlot(vars));
+}
+
+function piProviderHelper(source: string, filename = 'pi-farmslot-providers.mjs'): string {
   const helper = path.posix.join(source, 'scripts/runners', filename);
   // Preserve the literal remote-root prefix consumed by execOnSlot's immutable
   // support-bundle resolver. Expanding it to HOME here would bypass that owner.

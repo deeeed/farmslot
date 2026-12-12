@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import {
+import fs, {
   chmodSync,
   mkdirSync,
   mkdtempSync,
@@ -11,6 +11,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -26,6 +27,7 @@ import { runnerRuntimeDir } from '../../../../scripts/lib/runner-runtime.cjs';
 
 import {
   buildPiAuthCheckCommand,
+  buildPiModelCatalogCommand,
   buildRunnerObservabilityInstallCommand,
   PINNED_RUNNER_OBSERVABILITY_FILES,
   pinnedRunnerObservabilityRoot,
@@ -67,6 +69,23 @@ test('a copy that lost or changed a file is repaired on next use, leaving its ot
   assert.equal(statSync(untouched).ino, ino);
 });
 
+test('a Pi catalog refresh checks the copy once, and reads no unchanged file again', (t) => {
+  const root = pinnedRunnerObservabilityRoot();
+  const stat = t.mock.method(fs, 'statSync');
+  const read = t.mock.method(fs, 'readFileSync');
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const inCopy = (call: { arguments: unknown[] }) =>
+    String(call.arguments[0]).includes(`/${RUNNER_OBSERVABILITY_BUNDLE_HASH}/`);
+  const command = buildPiModelCatalogCommand(makeVars({ remoteRepo: checkout }), 'pi');
+  assert.ok(command.includes(root));
+  assert.equal(stat.mock.calls.filter(inCopy).length, PINNED_RUNNER_OBSERVABILITY_FILES.length);
+  assert.equal(read.mock.calls.filter(inCopy).length, 0);
+});
+
 test('processes racing on a cold cache all end with a complete copy', async () => {
   const cache = mkdtempSync(path.join(os.tmpdir(), 'pinned-observability-race-'));
   const module = new URL('./pinned-runner-observability.ts', import.meta.url).href;
@@ -92,9 +111,21 @@ test('processes racing on a cold cache all end with a complete copy', async () =
       { stdio: ['pipe', 'pipe', 'inherit'] },
     ),
   );
+  const exits = writers.map((writer) => once(writer, 'exit'));
+  // Covers a writer that hangs: killing it settles its exit, so every wait below ends.
+  const killAll = () => writers.forEach((writer) => writer.kill('SIGKILL'));
+  const hangGuard = setTimeout(killAll, 30_000);
   try {
-    const exits = writers.map((writer) => once(writer, 'exit'));
-    await Promise.all(writers.map((writer) => once(writer.stdout, 'data')));
+    await Promise.all(
+      writers.map((writer, index) =>
+        Promise.race([
+          once(writer.stdout, 'data'),
+          exits[index].then(([code, signal]) => {
+            throw new Error(`Writer ${index} exited before it was ready: ${code ?? signal}`);
+          }),
+        ]),
+      ),
+    );
     for (const writer of writers) writer.stdin.end(input);
     assert.deepEqual(
       (await Promise.all(exits)).map(([code]) => code),
@@ -109,7 +140,9 @@ test('processes racing on a cold cache all end with a complete copy', async () =
       [],
     );
   } finally {
-    for (const writer of writers) writer.kill('SIGKILL');
+    clearTimeout(hangGuard);
+    killAll();
+    await Promise.all(exits);
     rmSync(cache, { recursive: true, force: true });
   }
 });

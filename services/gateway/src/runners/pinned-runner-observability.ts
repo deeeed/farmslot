@@ -24,9 +24,20 @@ export interface PinnedSupportFile {
   mode: number;
 }
 
-function fileMatches(target: string, content: Buffer, mode: number): boolean {
+/** Each copied file's status when its content was last compared. */
+const verified = new Map<string, string>();
+
+/** A file is read again only after its status changed; any write or chmod moves its ctime. */
+function fileMatches(target: string, contentBase64: string, mode: number): boolean {
   try {
-    return (statSync(target).mode & 0o777) === mode && readFileSync(target).equals(content);
+    const { ino, size, mode: actual, mtimeMs, ctimeMs } = statSync(target);
+    const status = [ino, size, actual, mtimeMs, ctimeMs].join(':');
+    if (verified.get(target) === status) return true;
+    const matches =
+      (actual & 0o777) === mode &&
+      readFileSync(target).equals(Buffer.from(contentBase64, 'base64'));
+    if (matches) verified.set(target, status);
+    return matches;
   } catch (error) {
     // A missing file is written by the caller.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
@@ -49,12 +60,11 @@ export function pinSupportFiles(
   const root = path.join(cacheRoot, 'runner-observability', hash);
   for (const file of files) {
     const target = path.join(root, file.relativePath);
-    const content = Buffer.from(file.contentBase64, 'base64');
-    if (fileMatches(target, content, file.mode)) continue;
+    if (fileMatches(target, file.contentBase64, file.mode)) continue;
     mkdirSync(path.dirname(target), { recursive: true });
     const incoming = `${target}.${randomUUID()}.incoming`;
     try {
-      writeFileSync(incoming, content);
+      writeFileSync(incoming, file.contentBase64, 'base64');
       chmodSync(incoming, file.mode);
       renameSync(incoming, target);
     } finally {
