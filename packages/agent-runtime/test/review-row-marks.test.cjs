@@ -15,6 +15,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
+const { usablePython } = require('@farmslot/protocol/scripts/python.mjs');
 const {
   batchMarkedRows,
   reviewRowMarkRefusal,
@@ -299,48 +300,76 @@ test('process arguments are read exactly, spaces and all', (t) => {
   assert.equal(processArgs(spawnSync('/usr/bin/true').pid), null);
 });
 
-// A pyenv-only Mac: none of the fixed interpreters exist, and python3 is a shim on PATH.
+const FIXED_PYTHONS = [
+  '/Library/Developer/CommandLineTools/usr/bin/python3',
+  '/Applications/Xcode.app/Contents/Developer/usr/bin/python3',
+  '/opt/homebrew/bin/python3',
+  '/usr/local/bin/python3',
+];
+
+/**
+ * A pyenv-only Mac: the fixed interpreters are hidden by a sandbox and python3 is a PATH shim
+ * running `shimBody`. Marks rows 1 and 2 from one command, 10 s of review apart.
+ */
+function marksWithPathPython(t, shimBody) {
+  // The shim runs a real interpreter by its own path, which the sandbox leaves visible.
+  const candidate = usablePython() ?? FIXED_PYTHONS.find((file) => existsSync(file));
+  const backing = candidate && realpathSync(candidate);
+  if (!backing || FIXED_PYTHONS.includes(backing)) {
+    t.skip('no python3 outside the hidden fixed paths');
+    return null;
+  }
+  const { dir, signal } = reviewTask(t);
+  const bin = mkdtempSync(path.join(tmpdir(), 'pyenv-shims-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const used = path.join(bin, 'used');
+  writeFileSync(path.join(bin, 'python3'), `#!/bin/bash\ntouch '${used}'\n${shimBody(backing)}\n`, {
+    mode: 0o755,
+  });
+  const rewind = path.join(bin, 'rewind.cjs');
+  writeFileSync(
+    rewind,
+    `const fs = require('node:fs');
+const file = 'REVIEW-SIGNAL.json';
+const ledger = JSON.parse(fs.readFileSync(file, 'utf8'));
+for (const e of ledger.checklistTiming.events)
+  e.checkedAt = new Date(Date.parse(e.checkedAt) - 10000).toISOString();
+fs.writeFileSync(file, JSON.stringify(ledger, null, 2) + '\\n');
+`,
+  );
+  const hidden = FIXED_PYTHONS.map((file) => `(literal ${JSON.stringify(file)})`).join(' ');
+  // Mark 2 runs only when mark 1 and the rewind both succeeded.
+  const script = `./mark 1 && ${JSON.stringify(process.execPath)} ${JSON.stringify(rewind)} && ./mark 2`;
+  const run = spawnSync(
+    '/usr/bin/sandbox-exec',
+    ['-p', `(version 1)(allow default)(deny file-read* ${hidden})`, 'bash', '-c', script],
+    { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` } },
+  );
+  return { run, rows: markedRows(signal()), used: existsSync(used) };
+}
+
+const macOnly = { skip: process.platform !== 'darwin' && 'KERN_PROCARGS2 is macOS only' };
+
 test(
   'two paced marks from one command are refused with a python3 found only on PATH',
-  { skip: process.platform !== 'darwin' && 'KERN_PROCARGS2 is macOS only' },
+  macOnly,
   (t) => {
-    const { dir, signal } = reviewTask(t);
-    const fixed = [
-      '/Library/Developer/CommandLineTools/usr/bin/python3',
-      '/Applications/Xcode.app/Contents/Developer/usr/bin/python3',
-      '/opt/homebrew/bin/python3',
-      '/usr/local/bin/python3',
-    ];
-    const installed = fixed.find((file) => existsSync(file));
-    assert.ok(installed, 'this host needs one python3 to stand behind the shim');
-    const bin = mkdtempSync(path.join(tmpdir(), 'pyenv-shims-'));
-    t.after(() => rmSync(bin, { recursive: true, force: true }));
-    const used = path.join(bin, 'used');
-    writeFileSync(
-      path.join(bin, 'python3'),
-      `#!/bin/bash\ntouch '${used}'\nexec '${realpathSync(installed)}' "$@"\n`,
-      { mode: 0o755 },
-    );
-    const hidden = fixed.map((file) => `(literal ${JSON.stringify(file)})`).join(' ');
-    const profile = `(version 1)(allow default)(deny file-read* ${hidden})`;
-    // Review time between the marks without waiting: every receipt moves back 10s.
-    const rewind = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(
-      `const fs = require('fs'); const file = 'REVIEW-SIGNAL.json';
-       const ledger = JSON.parse(fs.readFileSync(file, 'utf8'));
-       for (const e of ledger.checklistTiming.events)
-         e.checkedAt = new Date(Date.parse(e.checkedAt) - 10000).toISOString();
-       fs.writeFileSync(file, JSON.stringify(ledger, null, 2) + '\\n');`,
-    )}`;
-    const run = spawnSync(
-      '/usr/bin/sandbox-exec',
-      ['-p', profile, 'bash', '-c', `./mark 1; ${rewind}; ./mark 2`],
-      { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` } },
-    );
-    assert.match(run.stderr, /step 2 comes from the same command that marked step 1/);
-    assert.deepEqual(markedRows(signal()), [1]);
-    assert.ok(existsSync(used), 'the PATH python3 was not used');
+    const result = marksWithPathPython(t, (backing) => `exec '${backing}' "$@"`);
+    if (!result) return;
+    assert.match(result.run.stderr, /step 2 comes from the same command that marked step 1/);
+    assert.deepEqual(result.rows, [1]);
+    assert.ok(result.used, 'the PATH python3 was not used');
   },
 );
+
+test('a PATH python3 that fails its lookup leaves marks to the pace rule', macOnly, (t) => {
+  // A stalled or broken shim: discovery fails, so the caller is unclassified, not a crash.
+  const result = marksWithPathPython(t, () => 'exit 3');
+  if (!result) return;
+  assert.equal(result.run.status, 0, result.run.stderr);
+  assert.deepEqual(result.rows, [1, 2]);
+  assert.ok(result.used, 'the PATH python3 was not asked');
+});
 
 test('shell arguments: a path option value is one argument', () => {
   const rc = '/home/dev/.bashrc local';

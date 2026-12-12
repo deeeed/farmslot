@@ -72,13 +72,17 @@ function macPython() {
  */
 function processArgs(pid) {
   if (process.platform === 'darwin') {
-    if (!macPython()) return null;
     try {
-      return readNativeProcArgs(pid, { python: macPython })?.argv ?? null;
+      // One lookup, inside the probe's error boundary: a stalled shim is the same as no python.
+      const python = macPython();
+      if (!python) return null;
+      return readNativeProcArgs(pid, { python: () => python })?.argv ?? null;
     } catch (error) {
-      // A python that exits non-zero or times out leaves the caller unclassified: only the pace
-      // rule applies, as when no python exists. Anything else is a bug and propagates.
-      if (typeof error.status === 'number' || error.code === 'ETIMEDOUT') return null;
+      // A python lookup or probe that exits non-zero, times out or loses its binary leaves the
+      // caller unclassified: only the pace rule applies, as when no python exists. Anything else
+      // is a bug and propagates.
+      if (typeof error.status === 'number' || ['ETIMEDOUT', 'ENOENT'].includes(error.code))
+        return null;
       throw error;
     }
   }
