@@ -52,6 +52,7 @@ import {
   skillsOverrideEnv,
   verifyResolvedSkillsSourceOverride,
 } from '../../host-services/skills-source-override.js';
+import { timedDeliveryProgress } from '../../node-support/delivery-timing.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import {
   assertNoOperatorCollision,
@@ -574,11 +575,14 @@ async function slotPrepareInner(
   const materializeHookSupport = async () => {
     if (!projectVars || hookSupportChecked) return;
     hookSupportChecked = true;
+    const timing = timedDeliveryProgress();
     const state = await ensureNodeSupportBundle(vars, runtimeDir, {
       step,
       projectVars,
       verify: 'full',
+      progress: timing.progress,
     });
+    if (state?.hash) step('support', `Node support bundle phases: ${timing.summary()}`);
     hookSupportDir = state?.supportDir;
   };
 
@@ -941,9 +945,11 @@ async function slotPrepareInner(
     );
   } else {
     if (!branch && !opts?.startRef) {
-      const idle = await resetSlotRepoToIdle(vars, projectJson, projectVars, defaultBranch);
+      const idle = await resetSlotRepoToIdle(vars, projectJson, projectVars, defaultBranch, {
+        time: timeGit,
+      });
       current = idle.linkedWorktree ? idle.trackingBranch : defaultBranch;
-      step('branch', `Returned to idle ${current}`);
+      step('branch', idle.unchanged ? `Already idle on ${current}` : `Returned to idle ${current}`);
     }
 
     // 2b. Force local view of origin/HEAD to defaultBranch.

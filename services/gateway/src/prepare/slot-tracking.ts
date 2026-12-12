@@ -5,6 +5,7 @@ import {
   DEFAULT_BRANCH,
   type DefaultBranchProbe,
   defaultBranchProbeCommand,
+  type ExecResult,
   isSlotIdleBranch,
   readDefaultBranchProbe,
   remoteBranchRefspec,
@@ -40,6 +41,7 @@ import {
   PRE_FETCH_CLEANUP_COMMAND,
   REFRESH_INDEX_AND_UNLOCK_COMMAND,
 } from './git-cleanup-commands.js';
+import { alreadyIdle, IDLE_STATE_MARKER, idleStateCommand, parseIdleState } from './idle-state.js';
 
 export type MergeMainStrategy = 'merge' | 'rebase';
 
@@ -224,7 +226,20 @@ export async function assertSlotNotOperatorRoot(
 interface IdleResetOptions extends ResetSlotRepoToIdleOptions {
   /** Recheck the caller's content/owner confirmation after the network fetch. */
   verifyWork?: () => Promise<void>;
+  /**
+   * False reuses the origin/<default> the slot already fetched (release: the next prepare
+   * fetches before any work starts). A slot that never fetched it still fetches.
+   */
+  fetch?: boolean;
+  /** Times each slot command, named by operation; prepare streams these as git sub-steps. */
+  time?: IdleResetTimer;
 }
+
+export type IdleResetTimer = <T extends Pick<ExecResult, 'exitCode'>>(
+  operation: string,
+  execute: () => Promise<T>,
+  scope?: 'command' | 'guarded-mutation',
+) => Promise<T>;
 
 export async function resetSlotRepoToIdle(
   vars: SlotVars,
@@ -232,10 +247,40 @@ export async function resetSlotRepoToIdle(
   projectVars: ProjectVars | undefined,
   defaultBranch: string,
   options?: IdleResetOptions,
-): Promise<SlotIdleResetResult> {
+): Promise<SlotIdleResetResult & { unchanged: boolean }> {
   await assertSlotNotOperatorRoot(vars, SLOT_DESTRUCTIVE_OPS.idleReset);
   const repo = shellQuote(vars.remoteRepo);
-  const linkedWorktree = options?.linkedWorktree ?? (await detectLinkedWorktree(vars));
+  const time: IdleResetTimer = options?.time ?? ((_operation, execute) => execute());
+  const baseRef = `origin/${defaultBranch}`;
+  // The fetch reports the post-fetch repo state in the same call: one node round trip.
+  const fetchAndInspect = () =>
+    time('idle-fetch', () =>
+      execSlotGitCommand(
+        vars,
+        withFarmGitConfig(
+          `cd ${repo} && { ${PRE_FETCH_CLEANUP_COMMAND}; } && git fetch origin ${shellQuote(remoteBranchRefspec(defaultBranch))} && { ${idleStateCommand(defaultBranch)}; }`,
+        ),
+      ),
+    );
+  let fetched =
+    options?.fetch === false
+      ? await time('idle-inspect', () =>
+          execSlotGitCommand(
+            vars,
+            withFarmGitConfig(`cd ${repo} && { ${idleStateCommand(defaultBranch)}; }`),
+          ),
+        )
+      : await fetchAndInspect();
+  if (options?.fetch === false && fetched.exitCode === 0 && !parseIdleState(fetched.stdout)?.base)
+    fetched = await fetchAndInspect();
+  for (const note of gitMaintenanceNotes(fetched.stdout.split(IDLE_STATE_MARKER)[0] ?? ''))
+    console.log(`[slot] ${vars.slotId}: git maintenance: ${note}`);
+  const state = parseIdleState(fetched.stdout);
+  if (fetched.exitCode !== 0 || !state)
+    throw new Error(
+      `git fetch origin ${defaultBranch} failed on ${vars.slotId}: ${fetched.stderr || fetched.stdout}`,
+    );
+  const linkedWorktree = options?.linkedWorktree ?? state.linked;
   const trackingBranch = resolveSlotTrackingBranchFromProject(
     projectJson,
     vars,
@@ -243,22 +288,10 @@ export async function resetSlotRepoToIdle(
     linkedWorktree,
   );
   const target = linkedWorktree ? trackingBranch : defaultBranch;
-  const baseRef = `origin/${defaultBranch}`;
-  const currentBranch = (
-    await execSlotGitCommand(vars, withFarmGitConfig(`git -C ${repo} rev-parse --abbrev-ref HEAD`))
-  ).stdout.trim();
-  const fetched = await execSlotGitCommand(
-    vars,
-    withFarmGitConfig(
-      `cd ${repo} && { ${PRE_FETCH_CLEANUP_COMMAND}; } && git fetch origin ${shellQuote(remoteBranchRefspec(defaultBranch))}`,
-    ),
-  );
-  for (const note of gitMaintenanceNotes(fetched.stdout))
-    console.log(`[slot] ${vars.slotId}: git maintenance: ${note}`);
-  if (fetched.exitCode !== 0)
-    throw new Error(
-      `git fetch origin ${defaultBranch} failed on ${vars.slotId}: ${fetched.stderr || fetched.stdout}`,
-    );
+  const currentBranch = state.branch;
+  // Recovery callers carry guards and confirmations; only a plain reset may skip its own work.
+  if (!options?.expect && !options?.verifyWork && alreadyIdle(state, target, defaultBranch))
+    return { trackingBranch, previousBranch: currentBranch, linkedWorktree, unchanged: true };
   await options?.verifyWork?.();
   const expect = options?.expect;
   const guards = expect
@@ -300,27 +333,34 @@ export async function resetSlotRepoToIdle(
       : []),
     `{ ${REFRESH_INDEX_AND_UNLOCK_COMMAND}; git reset --hard "$base"; }`,
   ].join(' && ');
-  const reset = await mutateSlotGit(
-    vars,
-    projectJson,
-    {
-      defaultBranch,
-      targetBranches: [target],
-      targetTrees: [baseRef],
-      verifyWork: options?.verifyWork,
-    },
-    script,
-    execSlotGitCommand,
+  const reset = await time(
+    'idle-reset',
+    () =>
+      mutateSlotGit(
+        vars,
+        projectJson,
+        {
+          defaultBranch,
+          targetBranches: [target],
+          targetTrees: [baseRef],
+          verifyWork: options?.verifyWork,
+        },
+        script,
+        execSlotGitCommand,
+      ),
+    'guarded-mutation',
   );
   if (reset.exitCode !== 0)
     throw new Error(`Idle reset refused on ${vars.slotId}: ${reset.stderr || reset.stdout}`);
-  return { trackingBranch, previousBranch: currentBranch, linkedWorktree };
+  return { trackingBranch, previousBranch: currentBranch, linkedWorktree, unchanged: false };
 }
 
 export function slotIdleResetStepDetail(
-  result: SlotIdleResetResult,
+  result: SlotIdleResetResult & { unchanged?: boolean },
   defaultBranch: string,
 ): string {
+  if (result.unchanged)
+    return `Already idle on ${result.previousBranch} @ origin/${defaultBranch}; nothing to reset`;
   if (result.linkedWorktree) {
     if (result.previousBranch === result.trackingBranch) {
       return `Already on ${result.trackingBranch} @ origin/${defaultBranch}`;

@@ -1,0 +1,3 @@
+- Slot release returns to idle from the origin/main the slot last fetched instead of fetching again; the next prepare fetches before any work starts.
+- An idle reset on a clean slot already at origin/main skips the destructive reset and parking, and reads the repo state in the same call as its fetch.
+- Prepare reports the idle reset's fetch and reset as timed git sub-steps, and how long each node support bundle phase took.
