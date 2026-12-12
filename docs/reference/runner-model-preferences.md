@@ -229,10 +229,12 @@ file list in one process. The installer receives those verified bytes directly;
 it does not rescan them. The existing node-support manifest hash format is unchanged.
 
 The gateway's identity is the bytes it read at startup, not its live checkout. It writes
-them once to `<state cache>/runner-observability/<hash>` (rewritten if removed or
-changed), and a local slot whose support directory is the gateway's checkout installs
-from that copy. A node support bundle ships the same start-time bytes for these files.
-A checkout or pull under the running gateway therefore does not fail prepare or launch;
+them to `<state cache>/runner-observability/<hash>` and checks that copy on every use,
+rewriting only a file that is missing or changed. A local slot whose support directory is
+the gateway's checkout installs from the copy and runs the Pi auth check and model listing
+from it. A node support bundle ships the same start-time bytes for these files without
+reading the checkout's. A checkout or pull under the running gateway therefore does not
+fail prepare or launch, even one that removes a runner file;
 the new bytes take effect at the next gateway start.
 
 Pi MUST NOT fall back from a missing selection to a global node installer. Its

@@ -1,20 +1,31 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+
+import '../core/private-cache.test-support.js';
 
 import {
   RUNNER_OBSERVABILITY_SOURCE_FILES,
   verifySupportBundle,
 } from '../../../../scripts/lib/runner-observability-bundle.mjs';
 import { runnerRuntimeDir } from '../../../../scripts/lib/runner-runtime.cjs';
-import type { NodeSupportFile } from '../node-support/files.js';
 
-import { pinSupportFiles, withPinnedSupportFiles } from './pinned-runner-observability.js';
 import {
+  buildPiAuthCheckCommand,
   buildRunnerObservabilityInstallCommand,
   PINNED_RUNNER_OBSERVABILITY_FILES,
   pinnedRunnerObservabilityRoot,
@@ -33,74 +44,100 @@ test('only a local slot reading the gateway checkout is sent to the pinned copy'
   assert.equal(runnerObservabilitySource(local, '/elsewhere/support'), '/elsewhere/support');
 });
 
-test('the pinned copy holds the start-time bytes and modes, and a tampered copy is rewritten', async () => {
-  const cache = mkdtempSync(path.join(os.tmpdir(), 'pinned-observability-'));
+const verifyCopy = (root: string) =>
+  verifySupportBundle(root, RUNNER_OBSERVABILITY_BUNDLE_HASH, RUNNER_OBSERVABILITY_SOURCE_FILES);
+
+test('a copy that lost or changed a file is repaired on next use, leaving its other files alone', async () => {
+  const root = pinnedRunnerObservabilityRoot();
+  assert.equal(path.basename(root), RUNNER_OBSERVABILITY_BUNDLE_HASH);
+  await verifyCopy(root);
+  const installer = path.join(root, 'scripts/install-runner-observability.mjs');
+  const untouched = path.join(root, 'scripts/lib/runner-runtime.cjs');
+  const { ino } = statSync(untouched);
+
+  rmSync(installer);
+  assert.equal(pinnedRunnerObservabilityRoot(), root);
+  await verifyCopy(root);
+
+  writeFileSync(installer, 'tampered');
+  chmodSync(installer, 0o600);
+  pinnedRunnerObservabilityRoot();
+  await verifyCopy(root);
+  // A reader of the copy never loses a valid file to a repair.
+  assert.equal(statSync(untouched).ino, ino);
+});
+
+test('processes racing on a cold cache all end with a complete copy', async () => {
+  const cache = mkdtempSync(path.join(os.tmpdir(), 'pinned-observability-race-'));
+  const module = new URL('./pinned-runner-observability.ts', import.meta.url).href;
+  const input = JSON.stringify([
+    RUNNER_OBSERVABILITY_BUNDLE_HASH,
+    PINNED_RUNNER_OBSERVABILITY_FILES,
+    cache,
+  ]);
+  // Each loads the module first, then waits for its input: all of them start writing together.
+  const writers = Array.from({ length: 4 }, () =>
+    spawn(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '-e',
+        `import { text } from 'node:stream/consumers';
+         const { pinSupportFiles } = await import(${JSON.stringify(module)});
+         console.log('ready');
+         pinSupportFiles(...JSON.parse(await text(process.stdin)));`,
+      ],
+      { stdio: ['pipe', 'pipe', 'inherit'] },
+    ),
+  );
   try {
-    const root = pinSupportFiles(
-      RUNNER_OBSERVABILITY_BUNDLE_HASH,
-      PINNED_RUNNER_OBSERVABILITY_FILES,
-      cache,
+    const exits = writers.map((writer) => once(writer, 'exit'));
+    await Promise.all(writers.map((writer) => once(writer.stdout, 'data')));
+    for (const writer of writers) writer.stdin.end(input);
+    assert.deepEqual(
+      (await Promise.all(exits)).map(([code]) => code),
+      [0, 0, 0, 0],
     );
-    assert.equal(root, path.join(cache, 'runner-observability', RUNNER_OBSERVABILITY_BUNDLE_HASH));
-    // The same check the installer command runs before it imports anything.
-    await verifySupportBundle(
-      root,
-      RUNNER_OBSERVABILITY_BUNDLE_HASH,
-      RUNNER_OBSERVABILITY_SOURCE_FILES,
-    );
-    const installer = path.join(root, 'scripts/install-runner-observability.mjs');
-    writeFileSync(installer, 'tampered');
-    chmodSync(installer, 0o600);
-    pinSupportFiles(RUNNER_OBSERVABILITY_BUNDLE_HASH, PINNED_RUNNER_OBSERVABILITY_FILES, cache);
-    await verifySupportBundle(
-      root,
-      RUNNER_OBSERVABILITY_BUNDLE_HASH,
-      RUNNER_OBSERVABILITY_SOURCE_FILES,
+    const copies = path.join(cache, 'runner-observability');
+    await verifyCopy(path.join(copies, RUNNER_OBSERVABILITY_BUNDLE_HASH));
+    assert.deepEqual(
+      readdirSync(copies, { recursive: true, encoding: 'utf8' }).filter((file) =>
+        file.endsWith('.incoming'),
+      ),
+      [],
     );
   } finally {
+    for (const writer of writers) writer.kill('SIGKILL');
     rmSync(cache, { recursive: true, force: true });
   }
 });
 
-test('a node bundle ships the pinned runner support whatever the checkout holds now', () => {
-  const file = (relativePath: string, text: string): NodeSupportFile => ({
-    relativePath,
-    contentBase64: Buffer.from(text).toString('base64'),
-    sha256: 'stale',
-    mode: 0o644,
-    size: text.length,
-  });
-  const pinned = [
-    {
-      relativePath: 'scripts/a.mjs',
-      contentBase64: Buffer.from('a@start').toString('base64'),
-      mode: 0o644,
-    },
-    {
-      relativePath: 'scripts/b.mjs',
-      contentBase64: Buffer.from('b@start').toString('base64'),
-      mode: 0o755,
-    },
-  ];
-  // The checkout moved: a.mjs changed, b.mjs was deleted; hooks.sh is not runner support.
-  const shipped = withPinnedSupportFiles(
-    [file('scripts/a.mjs', 'a@moved'), file('scripts/hooks.sh', 'hooks')],
-    pinned,
-  );
-  assert.deepEqual(
-    shipped.map((entry) => [
-      entry.relativePath,
-      Buffer.from(entry.contentBase64, 'base64').toString(),
-      entry.mode,
-      entry.size,
-    ]),
-    [
-      ['scripts/a.mjs', 'a@start', 0o644, 7],
-      ['scripts/hooks.sh', 'hooks', 0o644, 5],
-      ['scripts/b.mjs', 'b@start', 0o755, 7],
-    ],
-  );
-  assert.match(shipped[0].sha256, /^[a-f0-9]{64}$/);
+test('the local Pi auth check reaches a verdict after the checkout lost its helper', () => {
+  const moved = mkdtempSync(path.join(os.tmpdir(), 'pinned-observability-auth-'));
+  const previousRoot = process.env.FARMSLOT_ROOT;
+  try {
+    for (const marker of ['CLAUDE.md', 'scripts/dev.sh', 'services/gateway/package.json']) {
+      mkdirSync(path.dirname(path.join(moved, marker)), { recursive: true });
+      writeFileSync(path.join(moved, marker), '{}');
+    }
+    process.env.FARMSLOT_ROOT = moved;
+    const auth = buildPiAuthCheckCommand(
+      makeVars({ remoteRepo: moved }),
+      path.join(moved, 'absent-pi'),
+      'anthropic/claude-haiku-4-5',
+    );
+    const checked = spawnSync('/bin/bash', ['-c', auth], {
+      env: { HOME: moved, PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin` },
+      encoding: 'utf8',
+    });
+    assert.equal(typeof JSON.parse(checked.stdout).status, 'string', checked.stderr);
+  } finally {
+    if (previousRoot === undefined) delete process.env.FARMSLOT_ROOT;
+    else process.env.FARMSLOT_ROOT = previousRoot;
+    rmSync(moved, { recursive: true, force: true });
+  }
 });
 
 test('a local slot on the gateway checkout installs runner hooks from the pinned copy', () => {

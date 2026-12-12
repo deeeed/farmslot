@@ -17,7 +17,10 @@ import { hasRemoteFarmRef, remapRemoteFarmRefs } from '../node-support/remote-co
 import { assertStatusFileWritable } from '../projects/repo-root.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { hostIdentityInspectionCommand } from '../runners/provider-account-host.js';
-import { buildRunnerObservabilityInstallCommand } from '../runners/runner-observability.js';
+import {
+  buildRunnerObservabilityInstallCommand,
+  pinnedRunnerObservabilityRoot,
+} from '../runners/runner-observability.js';
 import {
   agentRuntimeScriptForSlot,
   farmslotDirectoryForSlot,
@@ -180,7 +183,7 @@ test('layout-2 status writes require the same gateway authority as the legacy st
 });
 
 for (const ipHost of [false, true])
-  test(`legacy registered local helpers use installed checkout, IP host=${ipHost}`, async (t) => {
+  test(`legacy registered local helpers use installed checkout and the pinned installer, IP host=${ipHost}`, async (t) => {
     const root = mkdtempSync(path.join(tmpdir(), 'installed-workspace-'));
     const prior = process.env;
     process.env = {
@@ -239,10 +242,14 @@ for (const ipHost of [false, true])
     const tokens = parse(install);
     const evalIdx = tokens.indexOf('-e');
     assert.notEqual(evalIdx, -1);
-    assert.deepEqual(tokens.slice(evalIdx + 3, evalIdx + 6), [checkout, '--runner', 'codex']);
+    assert.deepEqual(tokens.slice(evalIdx + 3, evalIdx + 6), [
+      pinnedRunnerObservabilityRoot(),
+      '--runner',
+      'codex',
+    ]);
   });
 
-test('IP host on gateway machine uses checkout for both helpers without a node report', (t) => {
+test('IP host on gateway machine uses checkout helpers and the pinned installer without a node report', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'local-helper-'));
   const prior = process.env;
   process.env = {
@@ -266,7 +273,11 @@ test('IP host on gateway machine uses checkout for both helpers without a node r
   const tokens = parse(install);
   const evalIdx = tokens.indexOf('-e');
   assert.notEqual(evalIdx, -1);
-  assert.deepEqual(tokens.slice(evalIdx + 3, evalIdx + 6), [checkout, '--runner', 'codex']);
+  assert.deepEqual(tokens.slice(evalIdx + 3, evalIdx + 6), [
+    pinnedRunnerObservabilityRoot(),
+    '--runner',
+    'codex',
+  ]);
 });
 
 test('connected legacy remote dev node resolves its reported install dir instead of ~/farmslot-node', (t) => {

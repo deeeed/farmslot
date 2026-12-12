@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,13 +41,12 @@ export const RUNNER_OBSERVABILITY_BUNDLE_HASH = gatewayBundle.hash;
 /** The runner support files as this gateway read them at start. */
 export const PINNED_RUNNER_OBSERVABILITY_FILES: readonly PinnedSupportFile[] = gatewayBundle.files;
 type SlotLocation = { host?: string; machine: string };
-let pinnedRoot: string | undefined;
-/** Where local runners install from: the start-time bytes, outside the live checkout. */
+/**
+ * Where local runners install from: the start-time bytes, outside the live checkout. Checked on
+ * every use, so a copy that lost or changed a file (a partial cache cleanup) is repaired here.
+ */
 export function pinnedRunnerObservabilityRoot(): string {
-  // Rewritten if removed (a `git clean -x` of the checkout's ignored cache).
-  if (!pinnedRoot || !existsSync(pinnedRoot))
-    pinnedRoot = pinSupportFiles(gatewayBundle.hash, gatewayBundle.files);
-  return pinnedRoot;
+  return pinSupportFiles(gatewayBundle.hash, gatewayBundle.files);
 }
 /** A local slot reading the gateway's own checkout reads the pinned copy instead. */
 export function runnerObservabilitySource(vars: SlotLocation, dir: string): string;
@@ -302,7 +300,9 @@ function piProviderHelper(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   filename = 'pi-farmslot-providers.mjs',
 ): string {
-  const helper = path.posix.join(farmslotDirForSlot(vars), 'scripts/runners', filename);
+  // A local slot's checks run the pinned helper, like its installer and launch preflight.
+  const source = runnerObservabilitySource(vars, farmslotDirForSlot(vars));
+  const helper = path.posix.join(source, 'scripts/runners', filename);
   // Preserve the literal remote-root prefix consumed by execOnSlot's immutable
   // support-bundle resolver. Expanding it to HOME here would bypass that owner.
   return helper.startsWith(`${legacyRemoteFarmPaths().code.node}/`)

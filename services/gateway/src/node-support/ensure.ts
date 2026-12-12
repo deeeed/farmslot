@@ -37,7 +37,7 @@ import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { farmPathsForSlot, farmslotDirForSlot } from '../fleet/farm-paths.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { validateProjectPackPortability } from '../host-services/pack-portability.js';
-import { withPinnedSupportFiles } from '../runners/pinned-runner-observability.js';
+import { pinnedSupportFilesUnder } from '../runners/pinned-runner-observability.js';
 import {
   nodeSupportHashPath,
   nodeSupportSelectionCommand,
@@ -228,19 +228,23 @@ export async function collectNodeSupportBundle(projectName: string, supportPaths
   if (portabilityErrors.length)
     throw new Error(`Project pack is not portable:\n${portabilityErrors.join('\n')}`);
   const farmslotRootRealPath = await realpath(farmslotRoot());
+  // Never read from the checkout, which may have moved under the running gateway.
+  const pinned = pinnedSupportFilesUnder(supportPaths, PINNED_RUNNER_OBSERVABILITY_FILES);
   const files: NodeSupportFile[] = (
     await Promise.all(
       supportPaths.map(async (supportPath) => {
+        if (pinned.has(supportPath)) return [];
         const sourcePath = path.join(farmslotRoot(), supportPath);
         const sourceRealPath = await realpath(sourcePath);
         if (!pathWithin(farmslotRootRealPath, sourceRealPath)) {
           throw new Error(`Node support path escapes Farmslot root: ${supportPath}`);
         }
-        return collectSupportFiles(sourcePath, supportPath, inputs.followed);
+        return collectSupportFiles(sourcePath, supportPath, inputs.followed, pinned);
       }),
     )
   ).flat();
   for (const file of files) inputs.followed.push(path.join(farmslotRoot(), file.relativePath));
+  files.push(...pinned.values());
   const { collectExternalTemplateCatalog } = await import('./template-catalog.js');
   for (const name of projects) {
     const project = await loadProjectVarsIfAny(name);
@@ -256,22 +260,20 @@ export async function collectNodeSupportBundle(projectName: string, supportPaths
   });
   if (shippedErrors.length)
     throw new Error(`Project support is not portable:\n${shippedErrors.join('\n')}`);
-  // A checkout move under the running gateway must not change the runner support it ships.
-  const shipped = withPinnedSupportFiles(files, PINNED_RUNNER_OBSERVABILITY_FILES);
   const manifest = {
     version: 1,
     project: projectName,
-    hash: supportHash(shipped),
+    hash: supportHash(files),
     paths: supportPaths,
-    fileCount: shipped.length,
-    files: shipped.map((file) => ({
+    fileCount: files.length,
+    files: files.map((file) => ({
       path: file.relativePath,
       sha256: file.sha256,
       mode: file.mode.toString(8).padStart(3, '0'),
       size: file.size,
     })),
   };
-  return { files: shipped, manifest, inputs };
+  return { files, manifest, inputs };
 }
 
 /** Where a bundle lives on a node. */

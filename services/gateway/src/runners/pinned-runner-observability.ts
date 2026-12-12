@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -24,26 +24,22 @@ export interface PinnedSupportFile {
   mode: number;
 }
 
-function copyMatches(root: string, files: readonly PinnedSupportFile[]): boolean {
+function fileMatches(target: string, content: Buffer, mode: number): boolean {
   try {
-    return files.every((file) => {
-      const target = path.join(root, file.relativePath);
-      return (
-        (statSync(target).mode & 0o777) === file.mode &&
-        readFileSync(target).equals(Buffer.from(file.contentBase64, 'base64'))
-      );
-    });
+    return (statSync(target).mode & 0o777) === mode && readFileSync(target).equals(content);
   } catch (error) {
-    // A missing or unreadable copy is rewritten below.
+    // A missing file is written by the caller.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
 }
 
 /**
- * Write the runner support files the gateway read at start to `<cache>/runner-observability/
- * <hash>`, once, and return that directory. A checkout or pull under the running gateway then
- * cannot change what its local runners install. An existing copy is reused only when it matches.
+ * Make `<cache>/runner-observability/<hash>` hold the runner support files the gateway read at
+ * start, and return it. A checkout or pull under the running gateway then cannot change what its
+ * local runners install. Only a missing or changed file is written, by a rename over its path:
+ * nothing is removed, so a reader never sees a gap and concurrent writers of the same hash
+ * converge on the same bytes.
  */
 export function pinSupportFiles(
   hash: string,
@@ -51,31 +47,29 @@ export function pinSupportFiles(
   cacheRoot = currentFarmPaths('gateway').state.cache,
 ): string {
   const root = path.join(cacheRoot, 'runner-observability', hash);
-  if (copyMatches(root, files)) return root;
-  mkdirSync(path.dirname(root), { recursive: true });
-  const incoming = mkdtempSync(`${root}.incoming-`);
-  try {
-    for (const file of files) {
-      const target = path.join(incoming, file.relativePath);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, Buffer.from(file.contentBase64, 'base64'));
-      chmodSync(target, file.mode);
+  for (const file of files) {
+    const target = path.join(root, file.relativePath);
+    const content = Buffer.from(file.contentBase64, 'base64');
+    if (fileMatches(target, content, file.mode)) continue;
+    mkdirSync(path.dirname(target), { recursive: true });
+    const incoming = `${target}.${randomUUID()}.incoming`;
+    try {
+      writeFileSync(incoming, content);
+      chmodSync(incoming, file.mode);
+      renameSync(incoming, target);
+    } finally {
+      rmSync(incoming, { force: true });
     }
-    // Only a stale or partial copy reaches here: nothing can be running from it.
-    rmSync(root, { recursive: true, force: true });
-    renameSync(incoming, root);
-  } finally {
-    rmSync(incoming, { recursive: true, force: true });
   }
-  return root;
+  // Real path: the Pi helper runs as a program only when its argument is its own module path.
+  return realpathSync(root);
 }
 
 /** True for the checkout the gateway runs from, under any of its names. */
 export function isGatewayCheckout(dir: string, gatewaySource: string): boolean {
   const resolved = path.resolve(dir);
-  return [gatewaySource, farmslotRoot(), currentFarmPaths('gateway').code.checkout].some(
-    (checkout) => path.resolve(checkout) === resolved,
-  );
+  const is = (checkout: string) => path.resolve(checkout) === resolved;
+  return is(gatewaySource) || is(currentFarmPaths('gateway').code.checkout) || is(farmslotRoot());
 }
 
 /** Local slots share the gateway's machine; node-linked slots run through their node. */
@@ -83,27 +77,24 @@ export function slotIsGatewayLocal(vars: { host?: string; machine: string }): bo
   return isLocal(vars.host, vars.machine) && !usesNodeLink(vars.machine);
 }
 
-/** The node support files with the pinned runner support bytes in place of the checkout's. */
-export function withPinnedSupportFiles(
-  files: readonly NodeSupportFile[],
+/**
+ * The pinned files these support paths cover (a file itself, or everything under a directory), as
+ * bundle entries by path. A bundle ships them in place of the checkout's, which are not read.
+ */
+export function pinnedSupportFilesUnder(
+  supportPaths: readonly string[],
   pinned: readonly PinnedSupportFile[],
-): NodeSupportFile[] {
-  const replacements = new Map(
-    pinned.map((file): [string, NodeSupportFile] => {
+): Map<string, NodeSupportFile> {
+  const covered = pinned.filter(({ relativePath }) =>
+    supportPaths.some(
+      (supportPath) => relativePath === supportPath || relativePath.startsWith(`${supportPath}/`),
+    ),
+  );
+  return new Map(
+    covered.map((file) => {
       const content = Buffer.from(file.contentBase64, 'base64');
-      return [
-        file.relativePath,
-        {
-          ...file,
-          sha256: createHash('sha256').update(content).digest('hex'),
-          size: content.length,
-        },
-      ];
+      const sha256 = createHash('sha256').update(content).digest('hex');
+      return [file.relativePath, { ...file, sha256, size: content.length }];
     }),
   );
-  const result = files.map((file) => replacements.get(file.relativePath) ?? file);
-  const present = new Set(files.map((file) => file.relativePath));
-  for (const [relativePath, file] of replacements)
-    if (!present.has(relativePath)) result.push(file);
-  return result;
 }

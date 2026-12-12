@@ -1,1 +1,1 @@
-- The gateway installs and ships the runner observability bundle it read at startup, so a checkout or pull under a running gateway no longer fails prepare and launch with `RUNNER_OBSERVABILITY_BUNDLE_MISMATCH`.
+- The gateway installs, checks and ships the runner observability bundle it read at startup, including the local Pi auth check and model listing. A checkout or pull under a running gateway no longer fails prepare and launch with `RUNNER_OBSERVABILITY_BUNDLE_MISMATCH`, even when it removes a runner file.
