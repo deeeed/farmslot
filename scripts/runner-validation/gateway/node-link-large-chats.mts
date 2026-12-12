@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -34,10 +34,11 @@ import {
 const ROUNDS = 20;
 const machine = 'large-chats-node';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const evidence = path.resolve(process.argv[2] ?? path.join(tmpdir(), 'node-link-large-chats'));
-await mkdir(evidence, { recursive: true });
-// A killed run writes no verdict, so an earlier one must not stand in for it.
-await rm(path.join(evidence, 'result.json'), { force: true });
+const output = path.resolve(process.argv[2] ?? path.join(tmpdir(), 'node-link-large-chats'));
+await mkdir(output, { recursive: true });
+// One directory per run, so a verdict can only be this run's own.
+const evidence = await mkdtemp(path.join(output, 'run-'));
+console.log(`evidence: ${evidence}`);
 const fixture = await realpath(await mkdtemp(path.join(tmpdir(), 'large-chats-')));
 const farm = path.join(fixture, 'farm');
 const work = path.join(fixture, 'work');
@@ -69,18 +70,26 @@ const env: NodeJS.ProcessEnv = {
 };
 await mkdir(env.HOME!, { recursive: true });
 // Stops every process that names this fixture (supervisor, host and runner; all detached), and
-// removes the fixture only once none is left. Normal exit and the reaper run the same command. The
-// path is passed in the environment, so the command does not match itself.
+// removes the fixture only once a process list shows none is left. Normal exit and the reaper run
+// the same command. The path is matched as plain text, and passed in the environment so the
+// command does not match itself.
 const teardown = {
   argv: [
     '/bin/sh',
     '-c',
-    `pkill -TERM -f "$FIXTURE"
+    `owned() {
+  all=$(ps -axwwo pid=,command=) && [ -n "$all" ] || return 1
+  printf '%s\\n' "$all" | awk 'index($0, ENVIRON["FIXTURE"]) { print $1 }'
+}
+signal=TERM
 i=0
-while pgrep -f "$FIXTURE" >/dev/null; do
+while :; do
+  left=$(owned) || { echo 'cannot list processes' >&2; exit 1; }
+  [ -z "$left" ] && break
+  [ $i -ge 32 ] && { echo "still running:" $left >&2; exit 1; }
+  # A failed kill means the process just exited; the next list decides.
+  [ $i -eq 0 ] || [ $i -eq 20 ] && { kill -$signal $left 2>/dev/null; signal=KILL; }
   i=$((i + 1))
-  [ $i -eq 20 ] && pkill -KILL -f "$FIXTURE"
-  [ $i -ge 32 ] && { echo "still running: $(pgrep -fl "$FIXTURE")" >&2; exit 1; }
   sleep 0.25
 done
 rm -rf "$FIXTURE"`,
@@ -228,7 +237,7 @@ try {
         for (const row of update.page.events)
           if (row.type === 'text.delta') live[index].text += row.text;
     });
-  // A [short] answer is two lines; the second proves the stream outlived its first frame.
+  // A [short] answer is two lines, and both must arrive.
   const answered = ({ text }: { text: string }) => /line 0 of/.test(text) && /line 1 of/.test(text);
   let liveError: string | undefined;
   try {
@@ -278,12 +287,12 @@ try {
     nodeCloses: [...new Set(log.match(/Disconnected from gateway.*/g) ?? [])],
   });
 } catch (error) {
-  result.failed.push(`the proof stopped early: ${(error as Error).message}`);
+  result.failed.push(`the proof stopped early: ${String(error)}`);
 }
 try {
   await cleanup();
 } catch (error) {
-  result.failed.push(`teardown: ${(error as Error).message}`);
+  result.failed.push(`teardown: ${String(error)}`);
 }
 // Written last, so a saved pass covers the teardown too.
 const verdict = { pass: result.failed.length === 0, ...result };
