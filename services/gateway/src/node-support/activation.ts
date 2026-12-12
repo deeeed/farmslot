@@ -301,6 +301,8 @@ export interface NodeSupportActivationParams {
   supportDir: string;
   supportHash: string;
   selectionPath?: string;
+  /** Where the node mounts external volumes; defaults to /Volumes on macOS, none elsewhere. */
+  volumesRoot?: string;
   readerTtlMs?: number;
   /** Unknown inventory permits selection, but cannot authorize any pruning. */
   references: NodeSupportRetentionReferences | null;
@@ -344,9 +346,13 @@ with (root/'.activation.lock').open('a') as lock:
   print(json.dumps({'reader':d['supportHash']}));sys.exit(0)
  def select():
   selection=Path(d['selectionPath']).expanduser()
-  # An unmounted volume is not a directory to create: name it rather than fail inside mkdir.
-  present=next(p for p in selection.parents if p.exists())
-  if present==Path('/Volumes'):sys.exit('repo volume not mounted: /Volumes/'+selection.relative_to('/Volumes').parts[0])
+  # An absent volume, or the directory one left behind, is not a place to write: name it instead.
+  mounts=d.get('volumesRoot') or ('/Volumes' if sys.platform=='darwin' else None)
+  if mounts:
+   mounts=Path(os.path.realpath(mounts));parent=Path(os.path.realpath(selection.parent))
+   if mounts in parent.parents:
+    volume=mounts/parent.relative_to(mounts).parts[0]
+    if not os.path.ismount(volume):sys.exit('repo volume not mounted: '+str(volume))
   selection.parent.mkdir(parents=True,exist_ok=True)
   temporary=selection.with_name(selection.name+'.'+str(os.getpid())+'.tmp')
   try:

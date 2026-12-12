@@ -504,7 +504,7 @@
     "services/gateway/src/methods/eval.ts": 1178,
     "services/gateway/src/methods/file-transfer.ts": 712,
     "services/gateway/src/methods/filesystem.ts": 1172,
-    "services/gateway/src/methods/fleet.ts": 1556,
+    "services/gateway/src/methods/fleet.ts": 1548,
     "services/gateway/src/methods/gateway-doctor.ts": 655,
     "services/gateway/src/methods/git.ts": 926,
     "services/gateway/src/methods/operator.ts": 743,

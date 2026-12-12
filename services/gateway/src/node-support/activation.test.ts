@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -220,20 +221,22 @@ test('a failed activation leads its stderr with the exception, then the tracebac
   assert.equal(second, 'Traceback (most recent call last):');
 });
 
-test(
-  'a slot repo on an unmounted volume is named, with nothing created or pruned',
-  { skip: process.platform !== 'darwin' && 'macOS mounts volumes under /Volumes' },
-  async (t) => {
+for (const leftover of [false, true]) {
+  const state = leftover ? 'that left its directory behind' : 'with no directory';
+  test(`a slot repo on an unmounted volume ${state} is named, with nothing created or pruned`, async (t) => {
     const f = await fixture(t);
     for (const id of ['a', 'b'].map(hash)) await f.bundle(id);
-    const volume = `/Volumes/farmslot-absent-${process.pid}`;
-    assert.equal(await present(volume), false);
+    const volumesRoot = await realpath(await mkdtemp(path.join(os.tmpdir(), 'support-volumes-')));
+    t.after(() => rm(volumesRoot, { recursive: true, force: true }));
+    const volume = path.join(volumesRoot, 'external');
+    if (leftover) await mkdir(volume);
     const failure = await exec('/bin/sh', [
       '-c',
       buildNodeSupportActivationCommand({
         supportDir: path.join(f.root, hash('b')),
         supportHash: hash('b'),
-        selectionPath: `${volume}/dev/repo/.agent/.observability/node-support-hash`,
+        selectionPath: path.join(volume, 'repo/.agent/node-support-hash'),
+        volumesRoot,
         references: { selectionPaths: [], runHashes: [] },
         verifyCommand: 'true',
       }),
@@ -242,10 +245,11 @@ test(
       (error: { stderr: string }) => error.stderr,
     );
     assert.equal(failure, `repo volume not mounted: ${volume}\n`);
-    assert.equal(await present(volume), false);
+    assert.deepEqual(await readdir(volumesRoot), leftover ? ['external'] : []);
+    if (leftover) assert.deepEqual(await readdir(volume), []);
     assert.ok((await readdir(f.root)).includes(hash('a')), 'nothing is pruned');
-  },
-);
+  });
+}
 
 test('unknown run inventory selects verified support without pruning bundles or retention journals', async (t) => {
   const f = await fixture(t);
