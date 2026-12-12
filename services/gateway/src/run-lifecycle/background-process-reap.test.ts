@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, afterEach, test } from 'node:test';
+
+import type { Run } from '@farmslot/protocol';
+
+import type { SlotVars } from '../core/config.js';
+
+import { reapRunBackgroundProcesses } from './background-process-reap.js';
+import { parseLsofNames, parseProcessCensus } from './process-census.js';
+
+// Real processes and the real census commands: only the slot's values are fixtures.
+const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'background-reap-')));
+const repo = path.join(root, 'slot');
+const elsewhere = path.join(root, 'elsewhere');
+for (const dir of [repo, elsewhere]) mkdirSync(dir);
+const adb = path.join(root, 'adb');
+symlinkSync(process.execPath, adb);
+after(() => rmSync(root, { recursive: true, force: true }));
+
+const vars: SlotVars = {
+  slotId: 'background-reap',
+  machine: 'local',
+  platform: 'cli',
+  host: 'localhost',
+  sshUser: 'fixture',
+  osType: 'macos',
+  claudePath: '',
+  codexPath: '',
+  opencodePath: '',
+  cursorPath: '',
+  grokPath: '',
+  dispatchCmd: '',
+  recycleCmd: '',
+  repo,
+  remoteRepo: repo,
+  session: 'background-reap',
+  slotMode: 'dispatch',
+  slotEnabled: true,
+  sshTarget: 'localhost',
+  projectName: 'fixture',
+  resourceVars: {},
+};
+// Pane ids no tmux server on this host has reached, unique to this test process.
+const PANE = `%9${process.pid}1`;
+const OTHER_PANE = `%9${process.pid}2`;
+const run: Pick<Run, 'slotId' | 'agentContexts'> = {
+  slotId: vars.slotId,
+  agentContexts: [
+    {
+      id: 'worker',
+      runId: 'run-fixture',
+      slotId: vars.slotId,
+      role: 'dev',
+      label: 'Worker',
+      status: 'complete',
+      target: { session: 'background-reap', target: 'background-reap:worker', paneId: PANE },
+    },
+  ],
+};
+
+const groups = new Set<number>();
+afterEach(() => {
+  for (const group of groups) spawnSync('kill', ['-KILL', '--', `-${group}`]);
+  groups.clear();
+});
+const IDLE = 'setInterval(() => {}, 1e6)';
+const alive = (pid: string) => spawnSync('kill', ['-0', pid]).status === 0;
+
+/** Run a worker's shell command in its own process group; it prints the pids it left behind. */
+async function leftBehind(
+  script: string,
+  { pane = PANE, cwd = repo, bin = process.execPath } = {},
+): Promise<string[]> {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.TMUX_PANE;
+  if (pane) env.TMUX_PANE = pane;
+  const shell = spawn('/bin/bash', ['-c', script, 'worker', bin, IDLE, elsewhere], {
+    cwd,
+    env,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  assert.ok(shell.pid);
+  groups.add(shell.pid);
+  let printed = '';
+  shell.stdout.on('data', (chunk) => (printed += String(chunk)));
+  await new Promise((resolve) => shell.once('close', resolve));
+  const pids = printed.trim().split('\n');
+  for (const pid of pids) assert.ok(/^\d+$/.test(pid) && alive(pid), `left ${pid} running`);
+  return pids;
+}
+const SERVER = '"$1" -e "$2" </dev/null >/dev/null 2>&1 & echo $!';
+// The shape of the incident: a background subshell whose child is the server.
+const SUBSHELL_SERVER =
+  '("$1" -e "$2" </dev/null >/dev/null 2>&1 3>&- & echo $! >&3; exec 3>&-; wait) 3>&1 >/dev/null 2>&1 & echo $!';
+
+function census() {
+  const ps = spawnSync('ps', ['-axo', 'pid=,ppid=,pgid=,lstart=,comm='], { encoding: 'utf8' });
+  const rows = parseProcessCensus(ps.stdout);
+  const pids = rows.filter((row) => groups.has(row.group)).map((row) => row.pid);
+  const cwds = spawnSync('lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', pids.join(',')], {
+    encoding: 'utf8',
+  });
+  const occupants = parseLsofNames(cwds.stdout).flatMap(([pid, cwd]) =>
+    cwd === repo ? [pid] : [],
+  );
+  return {
+    rows,
+    occupants,
+    residents: new Set<string>(),
+    leases: [] as Parameters<typeof reapRunBackgroundProcesses>[2]['leases'],
+    stillOwned: async () => true,
+  };
+}
+
+const [probe] = await leftBehind(SERVER);
+const detachedToInit =
+  spawnSync('ps', ['-o', 'ppid=', '-p', probe!], { encoding: 'utf8' }).stdout.trim() === '1';
+spawnSync('kill', ['-KILL', probe!]);
+const skip = !detachedToInit && 'orphans reparent to a subreaper on this host';
+
+test(
+  'a server a worker left behind its exited shell is stopped with its subshell',
+  { skip },
+  async () => {
+    const left = await leftBehind(SUBSHELL_SERVER);
+    assert.equal(left.length, 2);
+    const found = census();
+    assert.deepEqual([...found.occupants].sort(), [...left].sort());
+    assert.equal(await reapRunBackgroundProcesses(vars, run, found), true);
+    assert.deepEqual(left.map(alive), [false, false]);
+  },
+);
+
+test('a member of the group that moved out of the checkout goes with it', { skip }, async () => {
+  const left = await leftBehind(
+    `${SERVER}; cd "$3"; "$1" -e "$2" </dev/null >/dev/null 2>&1 & echo $!`,
+  );
+  const found = census();
+  assert.ok(found.occupants.length < found.rows.filter((row) => groups.has(row.group)).length);
+  assert.equal(await reapRunBackgroundProcesses(vars, run, found), true);
+  assert.equal(alive(left[0]!), false);
+  assert.ok(!census().rows.some((row) => groups.has(row.group)), 'nothing of the group is left');
+});
+
+test('a process nothing ties to the run is left running', { skip }, async () => {
+  for (const pane of ['', OTHER_PANE]) {
+    const [pid] = await leftBehind(SERVER, { pane });
+    assert.equal(await reapRunBackgroundProcesses(vars, run, census()), false);
+    assert.ok(alive(pid!));
+  }
+  const [pid] = await leftBehind(SERVER);
+  const otherSlot = { ...run, slotId: 'another-slot' };
+  otherSlot.agentContexts = run.agentContexts?.map((context) => ({
+    ...context,
+    slotId: vars.slotId,
+  }));
+  assert.equal(await reapRunBackgroundProcesses(vars, otherSlot, census()), false);
+  assert.ok(alive(pid!), 'a pane recorded on another host proves nothing here');
+});
+
+test('a process still attached to its parent is left running', async () => {
+  const child = spawn(process.execPath, ['-e', IDLE], {
+    cwd: repo,
+    env: { ...process.env, TMUX_PANE: PANE },
+    detached: true,
+    stdio: 'ignore',
+  });
+  assert.ok(child.pid);
+  groups.add(child.pid);
+  const found = census();
+  assert.deepEqual(found.occupants, [String(child.pid)]);
+  assert.equal(await reapRunBackgroundProcesses(vars, run, found), false);
+  assert.ok(alive(String(child.pid)));
+});
+
+test(
+  'residents, leased providers and shared daemons keep their whole group',
+  { skip },
+  async () => {
+    const left = await leftBehind(SUBSHELL_SERVER);
+    const found = census();
+    const group = found.rows.find((row) => row.pid === left[0])!.group;
+    for (const kept of [
+      { ...found, occupants: [left[0]!], residents: new Set([left[1]!]) },
+      { ...found, leases: [{ providerProcesses: [{ pid: 1, group, identity: 'leader gone' }] }] },
+      { ...found, stillOwned: async () => false },
+    ])
+      assert.equal(await reapRunBackgroundProcesses(vars, run, kept), false);
+    const [shared] = await leftBehind(SERVER, { bin: adb });
+    assert.equal(
+      await reapRunBackgroundProcesses(vars, run, { ...census(), occupants: [shared!] }),
+      false,
+    );
+    assert.deepEqual([...left, shared!].map(alive), [true, true, true]);
+  },
+);

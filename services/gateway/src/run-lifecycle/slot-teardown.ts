@@ -64,6 +64,7 @@ import { contextPaneId } from '../runners/session-record.js';
 import { getRun, getRunWithArchived, listRuns, updateRun } from '../runs/store.js';
 import { unwatchSlot } from '../tasks/watcher.js';
 
+import { reapRunBackgroundProcesses } from './background-process-reap.js';
 import { reapSlotBrowserSession } from './browser-session-reap.js';
 import {
   cleanupHoldRunId,
@@ -200,6 +201,8 @@ async function inspectSlotOwnership(
 export interface SlotTeardownInspectionOptions {
   /** Observe an interrupted fence without stopping any worker or managed process. */
   inspectReleaseFence?: true;
+  /** The run's background processes were already signalled: name what is left. */
+  backgroundReaped?: true;
 }
 /** A preserved worker window can finish as bash waiting on its interactive login shell. */
 async function idleOwnedShellChildren(
@@ -425,14 +428,15 @@ export async function slotTeardownBlocker(
   }
   // Pane ownership and shell quiescence must be proven before stopping a
   // managed daemon: an unrecorded worker for another task may share this home.
-  if (isTerminalRunStatus(run.status) && !options.inspectReleaseFence) {
-    const stillOwned = async () => {
-      const row = await readSlotRow(slotId);
-      return (
-        row?.slot_epoch === ownerAtInspection?.slot_epoch &&
-        (await slotOwnershipBlocker(run)) === null
-      );
-    };
+  const mayStop = isTerminalRunStatus(run.status) && !options.inspectReleaseFence;
+  const stillOwned = async () => {
+    const row = await readSlotRow(slotId);
+    return (
+      row?.slot_epoch === ownerAtInspection?.slot_epoch &&
+      (await slotOwnershipBlocker(run)) === null
+    );
+  };
+  if (mayStop) {
     const blocker = await cleanupSlotRunnerRuntimes(vars, { stillOwned });
     if (blocker) return blocker;
     const browserBlocker = await reapSlotBrowserSession(vars, {
@@ -508,19 +512,16 @@ export async function slotTeardownBlocker(
     if (!cwd || !isWithinPath(repo, cwd))
       return `Idle shell child ${child} changed workspace ownership; cleanup deferred`;
   }
-  for (const [pid, cwd] of currentCwds) {
-    if (
-      isWithinPath(repo, cwd) &&
-      livePids.has(pid) &&
-      !ownedShells.has(pid) &&
-      !logPanes.has(pid) &&
-      !passive.has(pid) &&
-      !ownedProviders.has(pid)
-    )
-      return processInSlotRepoReason(pid);
-  }
+  const residents = new Set([...ownedShells, ...logPanes, ...passive, ...ownedProviders]);
+  const occupants = currentCwds.flatMap(([pid, cwd]) =>
+    isWithinPath(repo, cwd) && livePids.has(pid) && !residents.has(pid) ? [pid] : [],
+  );
   // Automatic run cleanup never destroys the configured session itself.
-  return null;
+  if (occupants.length === 0) return null;
+  const found = { rows: censusRows, occupants, residents, leases: status.leases, stillOwned };
+  if (mayStop && !options.backgroundReaped && (await reapRunBackgroundProcesses(vars, run, found)))
+    return slotTeardownBlocker(run, { ...options, backgroundReaped: true });
+  return processInSlotRepoReason(occupants[0]!);
 }
 
 /**
