@@ -206,6 +206,12 @@ export interface RawProjectJson {
       };
       hooks?: Record<string, string>;
       actions?: Record<string, RawSlotActionDefinition>;
+      /**
+       * Browser resources only. `false` when the project's own provider launches
+       * and adopts this browser: a blind capsule trial then gets no
+       * gateway-started browser on its capsule CDP port.
+       */
+      blindTrialBrowser?: false;
     }
   >;
   evidence_prefilter?: { mode?: 'suggest' | 'autonomous'; min_runs_for_autonomous?: number };

@@ -38,13 +38,15 @@ test(
       blindGit(`blind['remove_worker_temp'](pathlib.Path(${JSON.stringify(capsule)}))`);
     let restored = false;
     // One hook, in order: restore stops the browser through the capsule's temp
-    // link before the fixture holding that link is removed.
+    // link before the fixture holding that link is removed. A failed restore
+    // keeps the fixture, so a browser it could not confirm stopped is findable.
     t.after(() => {
       try {
         if (!restored) restore();
-      } finally {
-        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        throw new Error(`restore failed; fixture kept at ${root}`, { cause: error });
       }
+      rmSync(root, { recursive: true, force: true });
     });
 
     mkdirSync(path.join(capsule, 'boundary'), { recursive: true });

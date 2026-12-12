@@ -769,12 +769,61 @@ def trial_browser_pids(profile):
     return pids
 
 
+TRIAL_BROWSER_START_WAIT_S = 120
+
+
+def process_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass  # It exists under another owner.
+    return True
+
+
+def hold_trial_browser_start(state):
+    # The trial browser start (blind-trial-browser.ts) holds the `starting` link,
+    # named for its shell pid, from admission until it exits. Restore takes the
+    # same link as `restore` once no live start holds it, and keeps it until the
+    # temp directory goes, so no start launches a browser after restore looked.
+    if state.is_symlink():
+        raise RuntimeError('Blind trial browser directory is not private')
+    state.mkdir(exist_ok=True)
+    lock = state / 'starting'
+    for _ in range(int(TRIAL_BROWSER_START_WAIT_S / 0.2)):
+        try:
+            os.symlink('restore', lock)
+            return
+        except FileExistsError:
+            pass
+        if not lock.is_symlink():
+            shutil.rmtree(lock)  # Not a start's link: the worker can write here.
+            continue
+        owner = os.readlink(lock)
+        if owner == 'restore':
+            return
+        if owner.isdigit() and int(owner) > 0 and process_alive(int(owner)):
+            time.sleep(0.2)
+            continue
+        # The start that named it has ended without removing it.
+        taken = state / 'starting.restore'
+        if taken.is_symlink():
+            taken.unlink()
+        os.symlink('restore', taken)
+        os.replace(taken, lock)
+        return
+    raise RuntimeError('A blind trial browser start (shell %s) is still running' % os.readlink(lock))
+
+
 def stop_trial_browser(directory):
     # The gateway starts the trial browser from the worker temp directory
-    # (blind-trial-browser.ts). Stop it, and every helper or replacement running
-    # with its profile, before that directory goes. The worker can rewrite its
-    # pid record, so the profile in each process's arguments is the ownership
-    # evidence; a process without it is never signalled.
+    # (blind-trial-browser.ts). Wait out a start in flight, then stop the
+    # browser, and every helper or replacement running with its profile, before
+    # that directory goes. The worker can rewrite its pid record, so the profile
+    # in each process's arguments is the ownership evidence; a process without
+    # it is never signalled.
+    hold_trial_browser_start(directory / 'farmslot-trial-browser')
     profile = '--user-data-dir=' + str(directory / 'farmslot-trial-browser/profile')
     for sig in [signal.SIGTERM, signal.SIGKILL]:
         pids = trial_browser_pids(profile)

@@ -1,0 +1,1 @@
+- Browser resources accept `blindTrialBrowser: false` when the project's own provider launches its browser, so blind capsule trials on that slot get no gateway-started browser on the capsule CDP port.

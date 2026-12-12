@@ -366,7 +366,8 @@ selection rules. Non-blind recipes retain slot and explicit-flag precedence.
 Prepare starts the slot browser outside the sandbox on the slot's own CDP port,
 which the boundary denies, while the worker environment names the allocated
 capsule port. So before a capsule worker of a slot with a configured `browser`
-resource launches, dispatch probes that same allocated port from inside the
+resource launches, unless that resource sets `blindTrialBrowser: false` because
+its own provider launches and adopts its browser, dispatch probes that same allocated port from inside the
 boundary. Unless this trial's own browser answers there, it spawns headless
 Chrome directly inside the boundary, never through LaunchServices, with its
 profile, pid and log in the worker's private temp directory, then waits for it.
@@ -374,11 +375,16 @@ The browser counts as the trial's own only when its recorded pid runs with that
 profile, holds the listening socket on 127.0.0.1 and answers the CDP version
 endpoint there; a foreign listener, on either address family, never stands in.
 A browser that does not come up is stopped and fails the dispatch with its log;
-the worker never starts. One start runs per trial at a time, and a start whose
-capsule is restored mid-start stops its browser. `RECIPE_HARNESS_CHROME_BIN`
-overrides the Chrome binary. Restore stops every process running with the trial
-profile before it removes the temp directory, and keeps the hold when it cannot
-list processes or a browser does not exit. Resource hooks are not used.
+the worker never starts. A start and restore share one lock in the trial temp
+directory: one start runs per trial at a time, restore waits for a start in
+flight to end before it looks for the browser and keeps the lock until the
+directory is gone, and a start never recreates that directory.
+`RECIPE_HARNESS_CHROME_BIN` in the pool machine environment overrides the Chrome
+binary; the slot browser's `FARMSLOT_CHROME` does not reach the boundary, so a
+host that relies on it sets `RECIPE_HARNESS_CHROME_BIN` too. Restore stops every
+process running with the trial profile before it removes the temp directory, and
+keeps the hold when it cannot list processes, a start outlasts its wait, or a
+browser does not exit. Resource hooks are not used.
 
 | Entry                                         | Reason                                                                                            |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------- |

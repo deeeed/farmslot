@@ -26,15 +26,20 @@ const READY_INTERVAL_S = 0.5;
 const PROBE_TIMEOUT_MS = 30_000;
 
 /**
- * Whether the slot has a browser resource. Its capsule trial worker is pointed
- * at the capsule CDP port, so that is where its browser must run.
+ * Whether the slot has a browser resource the gateway starts for a capsule
+ * trial. Its worker is pointed at the capsule CDP port, so that is where its
+ * browser must run. A resource whose own provider launches and adopts its
+ * browser sets `blindTrialBrowser: false` and keeps that port to itself.
  */
 export function usesBlindTrialBrowser(
   projectJson: RawProjectJson,
   slotResources: Record<string, unknown> | undefined,
 ): boolean {
   return Object.entries(projectJson.resources ?? {}).some(
-    ([id, def]) => def.type === 'browser' && isSlotResourceConfigured(slotResources, id),
+    ([id, def]) =>
+      def.type === 'browser' &&
+      def.blindTrialBrowser !== false &&
+      isSlotResourceConfigured(slotResources, id),
   );
 }
 
@@ -75,12 +80,17 @@ export function trialBrowserStartCommand(
   return [
     trialBrowserShell(port),
     'gone() { i=0; while kill -0 "$1" 2>/dev/null && [ "$i" -lt 50 ]; do i=$((i+1)); sleep 0.1; done; ! kill -0 "$1" 2>/dev/null; }',
-    // One start at a time: a start the gateway lost (a dropped node connection)
-    // still owns this trial's browser until it exits. Restore removes the lock,
-    // and a start whose lock is gone stops what it launched.
-    'L="$D/starting"; mkdir -p "$D"',
-    'if ! mkdir "$L" 2>/dev/null; then o=$(cat "$L/owner" 2>/dev/null); if [ -n "$o" ] && kill -0 "$o" 2>/dev/null; then echo "an earlier start of this trial browser (shell $o) is still running" >&2; exit 1; fi; fi',
-    'echo $$ >"$L/owner"; trap \'rm -rf "$L"\' EXIT',
+    // One start at a time, and never alongside restore: the `starting` link names
+    // its holder, a start's shell pid or `restore`. blind-git.py waits for a live
+    // start to end before it takes the link, so a start the gateway lost (a
+    // dropped node connection) finishes before restore looks for its browser. The
+    // temp directory is never recreated: a start after restore removed it fails.
+    'L="$D/starting"',
+    '{ mkdir "$D" 2>/dev/null || [ -d "$D" ]; } || { echo "the trial temp directory is gone" >&2; exit 3; }',
+    'if ! ln -s "$$" "$L" 2>/dev/null; then o=$(readlink "$L" 2>/dev/null); case "$o" in ""|*[!0-9]*) echo "the trial capsule is being restored" >&2; exit 1;; esac',
+    '  if kill -0 "$o" 2>/dev/null; then echo "an earlier start of this trial browser (shell $o) is still running" >&2; exit 1; fi',
+    '  ln -s "$$" "$L.$$" && mv -f "$L.$$" "$L" || exit 1; fi',
+    'trap \'rm -f "$L"\' EXIT',
     // A recorded browser that no longer answers as ours holds the profile. Its
     // record is kept until it has exited, so restore can still find it.
     'if recorded; then kill "$pid" 2>/dev/null; gone "$pid" || { kill -9 "$pid" 2>/dev/null; gone "$pid"; } || { echo "the previous trial browser (pid $pid) did not exit" >&2; exit 1; }; fi',
@@ -90,9 +100,8 @@ export function trialBrowserStartCommand(
     'mkdir -p "$P"',
     `"$bin" --headless=new --no-sandbox --no-first-run --no-default-browser-check --user-data-dir="$P" --remote-debugging-port="$PORT" ${origin} about:blank </dev/null >"$D/browser.log" 2>&1 &`,
     'pid=$!; echo "$pid" >"$D/pid"',
-    `i=0; while [ "$i" -lt ${attempts} ] && [ -d "$L" ]; do owned && exit 0; kill -0 "$pid" 2>/dev/null || break; i=$((i+1)); sleep ${intervalSeconds}; done`,
+    `i=0; while [ "$i" -lt ${attempts} ]; do owned && exit 0; kill -0 "$pid" 2>/dev/null || break; i=$((i+1)); sleep ${intervalSeconds}; done`,
     'kill "$pid" 2>/dev/null; gone "$pid" || kill -9 "$pid" 2>/dev/null',
-    '[ -d "$L" ] || { echo "the trial capsule was restored while its browser was starting" >&2; exit 1; }',
     'echo "browser $bin (pid $pid) did not answer as this trial\'s own on port $PORT" >&2',
     'tail -c 600 "$D/browser.log" >&2',
     'exit 1',
