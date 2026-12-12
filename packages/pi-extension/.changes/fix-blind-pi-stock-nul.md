@@ -1,1 +1,0 @@
-- Use the same tool-output sanitizer as the Pi runner.

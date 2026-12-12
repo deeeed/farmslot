@@ -32,14 +32,12 @@
     "CHANGELOG.md",
     "bin/farmslot-pi-extension.mjs",
     "dist/**/*.js",
-    "dist/**/*.mjs",
-    "dist/**/*.d.mts",
     "dist/**/*.d.ts",
     "dist/**/*.d.ts.map",
     "dist/**/*.js.map"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets",
+    "build": "rm -rf dist && tsc --project tsconfig.build.json",
     "typecheck": "tsc --noEmit --project test/tsconfig.json",
     "format": "prettier --write --ignore-path ../../.prettierignore .",
     "format:check": "prettier --check --ignore-path ../../.prettierignore .",

@@ -79,6 +79,8 @@ mock.module('../core/state.js', {
     ownsRunSlotCleanup: (row: { current_run_id: string }, id: string) => row.current_run_id === id,
   },
 });
+// Boundary inputs resolve farm paths as a remote node would.
+mock.module('../core/locality.js', { namedExports: { isLocal: () => false } });
 mock.module('../core/exec.js', {
   namedExports: {
     isLocal: () => false,
@@ -491,9 +493,10 @@ test('retained redispatch accepts candidate progress while rechecking Git isolat
   await assert.rejects(verifyBlindTrialForDispatch(run, true), /isolation changed/);
 });
 
-test('proof dispatch preserves the sibling restrictions installed during prepare', async (t) => {
-  await fixture(t);
-  const blind = run.engineState!.evalExperiment!.blind!;
+function withProof(
+  blind: NonNullable<NonNullable<Run['engineState']>['evalExperiment']>['blind'],
+): void {
+  if (!blind) throw new Error('Fixture blind trial is missing.');
   blind.proof = {
     version: 1,
     source: {
@@ -514,6 +517,40 @@ test('proof dispatch preserves the sibling restrictions installed during prepare
       sha256: 'e'.repeat(64),
     },
   };
+}
+
+test('proof dispatch rewrites the boundary under the worker launch environment', async (t) => {
+  await fixture(t);
+  withProof(run.engineState!.evalExperiment!.blind!);
+  run.taskFile = '/farm/tasks/qa/current/TASK.md';
+  projectJson = {
+    command_env: { domains: { eval: { set: { PI_CODING_AGENT_DIR: '/synthetic/domain-pi' } } } },
+  };
+  run.domain = 'eval';
+  vars.machineEnv = { PI_CODING_AGENT_DIR: '/synthetic/pool-pi' };
+  t.after(() => {
+    projectJson = {};
+    delete vars.machineEnv;
+  });
+  slotCommands.length = 0;
+  await prepareBlindTrialGit(run.id);
+  await verifyBlindTrialForDispatch(run);
+  const boundaries = slotCommands.filter((command) => command.includes('"action":"boundary"'));
+  assert.equal(boundaries.length, 2);
+  // The dispatch rewrite keeps the Pi home the worker launches with, as preparation did.
+  for (const boundary of boundaries)
+    assert.ok(
+      boundary.startsWith(
+        "export PI_CODING_AGENT_DIR='/synthetic/domain-pi' && export PI_CODING_AGENT_DIR='/synthetic/pool-pi'",
+      ),
+      boundary,
+    );
+});
+
+test('proof dispatch preserves the sibling restrictions installed during prepare', async (t) => {
+  await fixture(t);
+  const blind = run.engineState!.evalExperiment!.blind!;
+  withProof(blind);
   run.taskFile = '/farm/tasks/qa/current/TASK.md';
   slotCommands.length = 0;
   await prepareBlindTrialGit(run.id);
