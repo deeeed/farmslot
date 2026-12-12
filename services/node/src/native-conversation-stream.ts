@@ -13,11 +13,14 @@ interface ConversationSource {
   unsubscribe(): void;
 }
 
+/** Chats may fill half of the link's queue; the rest stays free for commands and their replies. */
+export const CONVERSATION_QUEUE_BYTES = NODE_LINK_LIMITS.queuedBytes / 2;
+
 /**
  * Streams one conversation to the gateway over the node's only link, which every other chat,
- * command and watch on this machine shares. Each first page may be almost 1 MiB, so the budget is
- * the link's queue, not one page, and going over it ends this stream only. Closing the link
- * instead would drop everything, and the same chats would fill it again on reconnect.
+ * command and watch on this machine shares. Each first page may be almost 1 MiB, so the budget
+ * holds several, and going over it ends this stream only. Closing the link instead would drop
+ * everything, and the same chats would fill it again on reconnect.
  */
 export async function streamNativeConversation(options: {
   id: string;
@@ -30,7 +33,7 @@ export async function streamNativeConversation(options: {
   const { id, socket, source } = options;
   const live = () => options.current() && socket.readyState === WebSocket.OPEN;
   const fits = (frame: string) =>
-    socket.bufferedAmount + Buffer.byteLength(frame) <= NODE_LINK_LIMITS.queuedBytes;
+    socket.bufferedAmount + Buffer.byteLength(frame) <= CONVERSATION_QUEUE_BYTES;
   const event = (update: NativeConversationUpdate) =>
     JSON.stringify({
       type: 'event',

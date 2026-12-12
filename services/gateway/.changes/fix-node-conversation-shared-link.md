@@ -1,1 +1,3 @@
 - A lost node connection is logged with its close code and reason.
+- A slow reply to closing a chat or a history view no longer drops the node's connection.
+- A chat refused because its node is busy or unavailable reports `NATIVE_SOURCE_UNAVAILABLE` instead of a generic error.

@@ -5,14 +5,18 @@ import test, { type TestContext } from 'node:test';
 
 import { WebSocket, WebSocketServer } from 'ws';
 
-import {
-  type NativeConversationCursor,
-  type NativeConversationInitial,
-  type NativeConversationUpdate,
-  NODE_LINK_LIMITS,
+import type {
+  NativeConversationCursor,
+  NativeConversationInitial,
+  NativeConversationUpdate,
+  NativeSessionEvent,
+  NativeSessionReadResult,
 } from '@farmslot/protocol';
 
-import { streamNativeConversation } from './native-conversation-stream.js';
+import {
+  CONVERSATION_QUEUE_BYTES,
+  streamNativeConversation,
+} from './native-conversation-stream.js';
 
 const cursor: NativeConversationCursor = {
   hostGeneration: 'host',
@@ -22,12 +26,55 @@ const cursor: NativeConversationCursor = {
   sequence: 1,
 };
 
-/** A terminal update padded to `bytes`: the stream forwards updates without reading them. */
-const page = (bytes: number): NativeConversationInitial => ({
-  kind: 'terminal',
-  reason: 'source-unavailable',
-  ...{ cursor, pad: 'x'.repeat(bytes) },
+/** One committed message of `bytes`, as the native host reports it. */
+function page(bytes: number): NativeSessionReadResult {
+  const event: NativeSessionEvent = {
+    sessionId: 'session',
+    generation: 'generation',
+    sequence: 1,
+    at: '2026-12-12T00:00:00Z',
+    type: 'text.delta',
+    text: 'x'.repeat(bytes),
+  };
+  return {
+    session: {
+      id: 'session',
+      generation: 'generation',
+      hostPid: 1,
+      runner: 'claude',
+      nativeSessionId: 'conversation',
+      ownerPrincipalId: 'owner',
+      executionNodeId: 'node',
+      accountContextId: 'ambient',
+      cwd: '/work',
+      executable: '/bin/claude',
+      version: '1',
+      mode: 'default',
+      accountMode: 'native',
+      state: 'running',
+      capabilities: {
+        modes: ['default'],
+        streaming: true,
+        tools: true,
+        approvals: true,
+        questions: true,
+        interrupt: true,
+        resume: true,
+      },
+    },
+    events: [event],
+    commands: [],
+    pendingRequests: [],
+    cursor: 1,
+    hasMore: false,
+  };
+}
+const reset = (bytes: number): NativeConversationInitial => ({
+  kind: 'reset',
+  cursor,
+  snapshot: { ...page(bytes), historyBefore: 0, truncated: false },
 });
+const delta: NativeConversationUpdate = { kind: 'delta', cursor, page: page(1024) };
 
 /**
  * The node's end of one real gateway link, and what the gateway receives on it. Corking `tcp`
@@ -63,57 +110,69 @@ function open(socket: WebSocket, id: string, initial: NativeConversationInitial)
       },
       unsubscribe: () => (state.stopped = true),
     },
-    respond: (value) => socket.send(JSON.stringify({ type: 'res', id, payload: value })),
+    respond: (value) => socket.send(JSON.stringify({ type: 'res', id, ok: true, payload: value })),
   });
   return { opened, state, deliver: (update: NativeConversationUpdate) => deliver(update) };
 }
 
-// macwork, 2026-12-12: two open chats of about 700 KB each closed the link as fast as it came up.
-test('opening several large chats at once keeps the shared node link up', async (t) => {
-  const { tcp, socket, gateway, closed } = await link(t);
+/** The first `count` frames the gateway reads, as `<chat> <what it got>`. */
+function frames(gateway: WebSocket, count: number): Promise<string[]> {
   const received: string[] = [];
-  const all = new Promise<void>((resolve) =>
+  return new Promise((resolve) =>
     gateway.on('message', (raw: Buffer) => {
-      const frame = JSON.parse(raw.toString()) as { id?: string; event?: string };
-      received.push(frame.id ?? frame.event ?? '');
-      if (received.length === 4) resolve();
+      const { id, payload } = JSON.parse(raw.toString()) as {
+        id?: string;
+        payload?: { subscriptionId?: string; kind: string; reason?: string };
+      };
+      if (!payload) return;
+      received.push([id ?? payload.subscriptionId, payload.reason ?? payload.kind].join(' '));
+      if (received.length === count) resolve(received);
     }),
   );
+}
+
+// A frame that never arrives fails the test at this bound, which also tears the sockets down.
+const bounded = { timeout: 4_000 };
+
+// macwork, 2026-12-12: two open chats of about 700 KB each closed the link as fast as it came up.
+test('opening several large chats at once keeps the shared node link up', bounded, async (t) => {
+  const { tcp, socket, gateway, closed } = await link(t);
+  const received = frames(gateway, 4);
   tcp.cork();
-  const chats = ['a', 'b', 'c'].map((id) => open(socket, id, page(900 * 1024)));
+  const chats = ['a', 'b', 'c'].map((id) => open(socket, id, reset(800 * 1024)));
   await Promise.all(chats.map((chat) => chat.opened));
   assert.ok(socket.bufferedAmount > 1024 * 1024, 'the pages are queued together');
-  chats[0].deliver(page(1024));
+  chats[0].deliver(delta);
   tcp.uncork();
-  await Promise.race([all, once(socket, 'close')]);
+  assert.deepEqual(await received, ['a reset', 'b reset', 'c reset', 'a delta']);
   assert.deepEqual(closed, []);
-  assert.deepEqual(received, ['a', 'b', 'c', 'node.native.conversation']);
   assert.ok(chats.every((chat) => chat.state.active && !chat.state.stopped));
 });
 
-test('a stream over the link budget ends alone', async (t) => {
+test('a chat over its share of the link ends alone', bounded, async (t) => {
   const { tcp, socket, gateway, closed } = await link(t);
-  const reasons: string[] = [];
-  gateway.on('message', (raw: Buffer) => {
-    const frame = JSON.parse(raw.toString()) as {
-      event?: string;
-      payload?: { subscriptionId: string; reason: string };
-    };
-    if (frame.event) reasons.push(`${frame.payload?.subscriptionId} ${frame.payload?.reason}`);
-  });
-  const chat = open(socket, 'chat', page(1024));
-  await chat.opened;
+  const received = frames(gateway, 4);
+  const [busy, sibling] = ['busy', 'sibling'].map((id) => open(socket, id, reset(1024)));
+  await Promise.all([busy.opened, sibling.opened]);
   tcp.cork();
-  socket.send('"' + 'x'.repeat(NODE_LINK_LIMITS.queuedBytes) + '"');
-  chat.deliver(page(1024));
-  assert.equal(chat.state.stopped, true);
-  const late = open(socket, 'late', page(1024));
+  const drained = new Promise<void>((resolve) =>
+    socket.send(JSON.stringify({ pad: 'x'.repeat(CONVERSATION_QUEUE_BYTES) }), () => resolve()),
+  );
+  busy.deliver(delta);
+  assert.equal(busy.state.stopped, true);
+  const late = open(socket, 'late', reset(1024));
   await assert.rejects(late.opened, { code: 'NATIVE_SOURCE_UNAVAILABLE' });
   assert.equal(late.state.active, false);
+  assert.equal(late.state.stopped, true);
   tcp.uncork();
-  const flushed = once(gateway, 'pong');
-  gateway.ping();
-  await flushed;
-  assert.deepEqual(reasons, ['chat resync-required']);
+  await drained;
+  sibling.deliver(delta);
+  assert.deepEqual(await received, [
+    'busy reset',
+    'sibling reset',
+    'busy resync-required',
+    'sibling delta',
+  ]);
+  assert.equal(sibling.state.stopped, false);
   assert.deepEqual(closed, []);
 });
