@@ -91,7 +91,10 @@ const cleanup = cleanupOnExit(async () => {
   await attempt(() => stopProcess(parts.gateway));
   // The proof's own tmux server under its private TMUX_TMPDIR; no other server is touched.
   spawnSync('tmux', ['kill-server'], { stdio: 'ignore', env: baseEnv });
-  await attempt(() => rm(fixture, { recursive: true, force: true }));
+  // A helper the gateway started can still write to the private home for a moment as it exits.
+  await attempt(() =>
+    rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }),
+  );
   await attempt(() => rm(tmuxDir, { recursive: true, force: true }));
   reaper.done();
 });
