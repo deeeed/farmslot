@@ -823,7 +823,18 @@ test('a package frozen at the shared paths before the worker copies still finali
   ];
   const finalized = await finalizeEvalResultPackageForRun(run);
   assert.ok(finalized);
-  assert.deepEqual(finalized.validationEvidence, legacyEvidence);
+  // The judge replaced the shared bytes, so the final package drops those entries instead of
+  // advertising digests no file serves; the frozen first-output package keeps them.
+  assert.deepEqual(
+    finalized.validationEvidence,
+    legacyEvidence.filter(
+      ({ path: file }) =>
+        !['artifacts/learnings.md', 'artifacts/provider-execution.json'].includes(file),
+    ),
+  );
+  assert.ok(finalized.missingData.includes('frozen-worker-evidence-unavailable'));
+  const kept = await readResultPackageManifest(frozenFile);
+  assert.deepEqual(kept.validationEvidence, legacyEvidence);
 });
 
 test('unavailable first-output measurements stay unknown instead of inheriting later run metrics', async (t) => {

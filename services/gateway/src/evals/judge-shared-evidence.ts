@@ -29,18 +29,28 @@ export async function pinJudgeSharedWorkerEvidence(
 }
 
 /**
- * Throws unless every frozen entry still names its bytes. A package frozen before the copies
- * existed names the shared files, whose worker bytes the judge may have replaced; those entries
- * keep their frozen digests unchecked.
+ * Throws unless every frozen entry still names its bytes, and returns the entries that do. A
+ * package frozen before the copies existed names the shared files, whose worker bytes the judge
+ * may have replaced; those entries are dropped and reported missing rather than advertised with
+ * digests nothing serves.
  */
 export function verifyFrozenEvidence(
-  frozen: FamilyObservabilityArtifact[],
+  frozen: { validationEvidence: FamilyObservabilityArtifact[]; missingData: string[] },
   actual: FamilyObservabilityArtifact[],
-): void {
-  for (const expected of frozen) {
-    if (JUDGE_SHARED.has(expected.path)) continue;
+): { validationEvidence: FamilyObservabilityArtifact[]; missingData: string[] } {
+  const validationEvidence = frozen.validationEvidence.filter((expected) => {
     const found = actual.find(({ path: file }) => file === expected.path);
-    if (!found || found.sha256 !== expected.sha256 || found.sizeBytes !== expected.sizeBytes)
+    const same =
+      !!found && found.sha256 === expected.sha256 && found.sizeBytes === expected.sizeBytes;
+    if (!same && !JUDGE_SHARED.has(expected.path))
       throw new Error(`Frozen eval worker evidence changed: ${expected.path}`);
-  }
+    return same;
+  });
+  const dropped = validationEvidence.length < frozen.validationEvidence.length;
+  return {
+    validationEvidence,
+    missingData: dropped
+      ? [...new Set([...frozen.missingData, 'frozen-worker-evidence-unavailable'])]
+      : frozen.missingData,
+  };
 }

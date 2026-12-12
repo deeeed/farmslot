@@ -139,7 +139,12 @@ test('refreshArtifactMirror preserves gateway-owned review artifacts while clear
         {
           name: 'review',
           status: 'done',
-          outputs: { attempts: [{ artifactPaths: [pipelineResult] }] },
+          outputs: {
+            // Naming the slot's copy routes it through the copy filter, not only the prune.
+            attempts: [
+              { artifactPaths: [pipelineResult, 'artifacts/eval-worker-evidence/learnings.md'] },
+            ],
+          },
         },
       ],
     }),

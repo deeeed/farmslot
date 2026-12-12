@@ -774,7 +774,7 @@ export async function finalizeEvalResultPackageForRun(
     let snapshot = frozen ?? (await captureEvalPackage(run, currentPackage));
     if (frozen) {
       const artifacts = await scanResultPackageArtifacts(path.dirname(run.taskFile), run);
-      verifyFrozenEvidence(frozen.validationEvidence, artifacts);
+      const verified = verifyFrozenEvidence(frozen, artifacts);
       const review = run.steps.find(({ name }) => name === 'review')?.outputs;
       const invalidSkipped =
         frozen.comparisonEligibility?.status === 'invalid' &&
@@ -807,6 +807,7 @@ export async function finalizeEvalResultPackageForRun(
       );
       snapshot = {
         ...frozen,
+        ...verified,
         reviewEvidence: artifacts.filter(({ path: file }) => paths.has(file)),
       };
     }
