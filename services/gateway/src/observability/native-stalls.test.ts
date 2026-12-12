@@ -343,6 +343,72 @@ test('sweeps over offline nodes share one assignment index until the credentials
   assert.ok(standaloneWaitTargets().has('offline-d'));
 });
 
+test('an idle sweep builds its targets once, however many hosts answer', async (t) => {
+  clock(t);
+  const priorOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  t.after(() => {
+    if (priorOwner !== undefined) process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = priorOwner;
+  });
+  for (const size of [10, 40]) {
+    let scans = 0;
+    const owner = {
+      id: 'owner',
+      subject: { type: 'service' as const, displayName: 'owner' },
+      roles: [],
+      // Building the targets checks each owner once.
+      get generation() {
+        scans += 1;
+        return 0;
+      },
+    };
+    const machines = Array.from({ length: size }, (_, index) => `node-${index}`);
+    const store: CredentialStore = {
+      ...emptyCredentialStore(),
+      principals: [
+        owner,
+        ...machines.map((machine) => ({
+          id: machine,
+          subject: {
+            type: 'node' as const,
+            machine,
+            displayName: machine,
+            nativeOwnerPrincipalId: 'owner',
+          },
+          roles: [],
+        })),
+      ],
+      credentials: machines.map((machine) => ({
+        id: `credential-${machine}`,
+        principalId: machine,
+        displayName: 'fixture',
+        secret: { scheme: 'scrypt-v1' as const, salt: '', hash: '' },
+        origin: 'issued' as const,
+        createdAt: ago(60),
+        revokedAt: null,
+      })),
+    };
+    const read: string[] = [];
+    const monitor = new NativeStallMonitor(
+      () => {},
+      () => standaloneWaitTargets(store),
+      async (_owner, node) => {
+        read.push(node);
+        return [];
+      },
+    );
+    await monitor.tick();
+    await monitor.tick();
+    assert.equal(read.length, 2 * size);
+    assert.equal(scans, 1);
+    // The local host's owner comes from the environment, not the snapshot.
+    process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'owner';
+    assert.equal(standaloneWaitTargets(store).get('local')?.owner, 'owner');
+    delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    assert.ok(!standaloneWaitTargets(store).has('local'));
+  }
+});
+
 test('issued assignments take one pass over the credentials, however many nodes there are', () => {
   let reads = 0;
   const store: CredentialStore = {

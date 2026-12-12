@@ -96,6 +96,8 @@ const SWEEP_MS = 60_000;
 export class NativeStallMonitor {
   private sweepTimer?: ReturnType<typeof setInterval>;
   private dueTimer?: ReturnType<typeof setTimeout>;
+  /** The limit `dueTimer` waits for, or Infinity. */
+  private nextDueAt = Infinity;
   private epoch = 0;
   private hosts = new Map<string, HostWaits>();
   private reads = new Map<string, { issuance: string; work: Promise<void> }>();
@@ -104,7 +106,10 @@ export class NativeStallMonitor {
 
   constructor(
     private readonly changed: () => void,
-    private readonly targets: () => Map<string, StandaloneWaitTarget> = standaloneWaitTargets,
+    private readonly targets: () => ReadonlyMap<
+      string,
+      StandaloneWaitTarget
+    > = standaloneWaitTargets,
     private readonly list: ListWaits = listWaits,
   ) {}
 
@@ -118,6 +123,7 @@ export class NativeStallMonitor {
   stop(): void {
     clearInterval(this.sweepTimer);
     clearTimeout(this.dueTimer);
+    this.nextDueAt = Infinity;
     this.sweepTimer = undefined;
     this.epoch += 1;
     this.reads.clear();
@@ -161,7 +167,8 @@ export class NativeStallMonitor {
     const due = [...this.hosts].filter(([, { dueAt }]) => dueAt <= now);
     // One read per limit: if it fails, the next sweep reads this host again.
     for (const [, host] of due) host.dueAt = Infinity;
-    this.armDue();
+    this.nextDueAt = Infinity;
+    this.armDue(Math.min(...[...this.hosts.values()].map(({ dueAt }) => dueAt)));
     if (!due.length) return;
     const targets = this.targets();
     await Promise.all(
@@ -172,13 +179,13 @@ export class NativeStallMonitor {
     );
   }
 
-  private armDue(): void {
+  /** Wake for this limit unless an earlier one is armed. A wake whose wait has ended only re-arms. */
+  private armDue(at: number): void {
+    if (!this.sweepTimer || at >= this.nextDueAt) return;
     clearTimeout(this.dueTimer);
-    if (!this.sweepTimer) return;
-    const next = Math.min(...[...this.hosts.values()].map(({ dueAt }) => dueAt));
-    if (next === Infinity) return;
+    this.nextDueAt = at;
     // A host clock far ahead can put a limit beyond what a timer holds, so wake within a sweep.
-    const wait = Math.max(0, Math.min(SWEEP_MS, next - Date.now()));
+    const wait = Math.max(0, Math.min(SWEEP_MS, at - Date.now()));
     this.dueTimer = setTimeout(() => this.poll(() => this.readDue()), wait);
     this.dueTimer.unref();
   }
@@ -214,7 +221,7 @@ export class NativeStallMonitor {
     // Judged when this host answered, not when the read was asked for.
     const { stalls, dueAt } = classifyWaits(page.value, Date.now());
     this.hosts.set(node, { issuance, stalls, dueAt });
-    this.armDue();
+    this.armDue(dueAt);
     if (JSON.stringify(stalls) !== JSON.stringify(before)) this.publish();
   }
 

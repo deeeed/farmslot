@@ -1,3 +1,4 @@
+import type { CredentialStore } from '@farmslot/credential-store';
 import type { Principal } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -46,12 +47,19 @@ export interface StandaloneWaitTarget {
   issuance: string;
 }
 
+type WaitTargets = ReadonlyMap<string, StandaloneWaitTarget>;
+
+/** The targets of each credential snapshot. Snapshots are immutable, so these never go stale. */
+const waitTargets = new WeakMap<CredentialStore, { local?: string; targets: WaitTargets }>();
+
 /**
  * Targets whose issued owner can be delegated to, including disconnected nodes. A node whose last
  * credential was revoked is none: the router refuses it, so nothing about it can be checked.
  */
-export function standaloneWaitTargets(): Map<string, StandaloneWaitTarget> {
-  const store = readCredentialStoreSnapshot();
+export function standaloneWaitTargets(store = readCredentialStoreSnapshot()): WaitTargets {
+  const local = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const known = waitTargets.get(store);
+  if (known && known.local === local) return known.targets;
   const owners = new Set(
     store.principals
       .filter((p) => p.subject.type !== 'node' && (p.generation ?? 0) === 0)
@@ -61,8 +69,8 @@ export function standaloneWaitTargets(): Map<string, StandaloneWaitTarget> {
   for (const [machine, { owner, principalId, credentialIds }] of issuedNodeAssignments(store))
     if (owners.has(owner))
       targets.set(machine, { owner, issuance: [owner, principalId, ...credentialIds].join(' ') });
-  const local = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
   if (local && owners.has(local)) targets.set('local', { owner: local, issuance: local });
+  waitTargets.set(store, { local, targets });
   return targets;
 }
 
