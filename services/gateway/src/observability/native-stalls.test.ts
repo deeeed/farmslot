@@ -91,17 +91,19 @@ test('a fast reply from the former owner cannot publish while a second host is s
     ['node-a', 'owner-a'],
     ['node-b', 'owner-b'],
   ]);
-  const slow = Promise.withResolvers<NativeSessionWait[]>();
+  let resolveSlow!: (rows: NativeSessionWait[]) => void;
+  const slow = new Promise<NativeSessionWait[]>((resolve) => {
+    resolveSlow = resolve;
+  });
   const monitor = new NativeStallMonitor(
     () => {},
     () => issuance,
-    async (_owner, node) =>
-      node === 'node-a' ? [row('a', { turnStartedAt: ago(45) })] : slow.promise,
+    async (_owner, node) => (node === 'node-a' ? [row('a', { turnStartedAt: ago(45) })] : slow),
   );
   const sweep = monitor.tick(now);
   await Promise.resolve();
   issuance.set('node-a', 'replacement');
-  slow.resolve([
+  resolveSlow([
     row('b', {
       executionNodeId: 'node-b',
       ownerPrincipalId: 'owner-b',
