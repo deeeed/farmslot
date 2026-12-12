@@ -953,7 +953,15 @@ test('an attempt recorded at a retry-count loop maps to its round by its exact l
   const shared: Run = { ...snapshot, agentContexts: [...snapshot.agentContexts!, fallback] };
   assert.equal(reviewAttemptPolicyRound(shared, review), 5);
   // Two distinct receipts at the same launch time stay ambiguous.
+  // Both receipts are admitted, so neither a first- nor a last-match resolver passes.
   const other = { ...fallback, reviewLoopNumber: 4 };
-  const distinct: Run = { ...snapshot, agentContexts: [...snapshot.agentContexts!, other] };
+  const distinct: Run = {
+    ...snapshot,
+    ...recordedRounds([
+      ...launches.map((at, i) => reviewRoundAdmissionId(lineage, i + 1, at)),
+      reviewRoundAdmissionId(lineage, 4, launches[4]!),
+    ]),
+    agentContexts: [...snapshot.agentContexts!, other],
+  };
   assert.equal(reviewAttemptPolicyRound(distinct, review), undefined);
 });
