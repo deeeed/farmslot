@@ -1,0 +1,2 @@
+- Stall alerts arrive when a wait reaches its limit (5 minutes for an approval or question) instead of at the next minute check after it.
+- Checking stalls with many offline nodes reads the node credentials once per credential change, not once per node.
