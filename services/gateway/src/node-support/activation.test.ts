@@ -25,6 +25,8 @@ import {
 } from './activation.js';
 
 const exec = promisify(execFile);
+// Nodes run newer Pythons than CI may: an invalid escape warns there today and fails later.
+process.env.PYTHONWARNINGS = 'error::SyntaxWarning';
 const hash = (letter: string) => letter.repeat(64);
 
 async function present(file: string): Promise<boolean> {
