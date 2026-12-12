@@ -44,7 +44,6 @@ import {
   type RunCreateParams,
   type RunDecision,
   type RunExtendReviewBudgetResult,
-  type RunForceCompleteResult,
   type RunGetGradeResult,
   type RunGradeResult,
   type RunListRow,
@@ -75,16 +74,8 @@ import { withProgress, withStreamProgress } from '../progress.js';
 import { collectRunCreatePlan } from '../wizard/run-create-wizard.js';
 
 import { dispatchBacklogItem, resolveItem } from './backlog.js';
+import { registerRunOperatorExitCommands } from './run-operator-exits.js';
 import { watchRunLifecycle } from './run-watch.js';
-
-export function parseOptionalPrNumber(raw: string | undefined): number | undefined {
-  if (raw == null || raw.trim() === '') return undefined;
-  const prNumber = Number(raw);
-  if (!Number.isInteger(prNumber) || prNumber <= 0) {
-    throw new Error('--pr must be a positive integer');
-  }
-  return prNumber;
-}
 
 export function assertRunGateActionAvailable(
   decision: NonNullable<Run['decisions']>[number],
@@ -1384,36 +1375,7 @@ export function registerRunCommand(program: Command): void {
       },
     );
 
-  run
-    .command('force-complete <runId>')
-    .description('Force-complete a run (operator escape hatch)')
-    .option('--pr <n>', 'PR number to attach when force-completing a failed run')
-    .action(async (runId: string, opts: { pr?: string }, cmd: Command) => {
-      const { client, output } = resolveContext(cmd);
-      const emit = createEmitter(output, cmd);
-      try {
-        const prNumber = parseOptionalPrNumber(opts.pr);
-        const result = await withProgress(
-          `Force-completing ${runId.slice(0, 8)}`,
-          () =>
-            client.call<RunForceCompleteResult>('run.forceComplete', {
-              runId,
-              ...(prNumber != null ? { prNumber } : {}),
-            }),
-          !emit.machine,
-        );
-        if (emit.machine) emit.ok(result);
-        else {
-          const prLabel = result.run.prNumber != null ? ` (#${result.run.prNumber})` : '';
-          output.write(`${green('Force-completed')} ${cyan(runId.slice(0, 8))}${prLabel}\n`);
-          for (const effect of failedRunCancelEffects(result.effects)) {
-            output.write(`  warning: ${effect.name} failed — ${effect.detail ?? 'no detail'}\n`);
-          }
-        }
-      } catch (err) {
-        emit.fail(err);
-      }
-    });
+  registerRunOperatorExitCommands(run);
 
   run
     .command('for-slot <slotId>')

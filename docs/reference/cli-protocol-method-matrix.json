@@ -1241,8 +1241,8 @@
       "note": "Appends an external grade line (ADR-039 Amendment 10) via farmslot rpc run.grade.external.record."
     },
     "run.interactiveDev.resolve": {
-      "surface": "rpc-only",
-      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+      "surface": "typed-command",
+      "command": "farmslot run resolve-interactive"
     },
     "run.interview.record": {
       "surface": "rpc-only",
