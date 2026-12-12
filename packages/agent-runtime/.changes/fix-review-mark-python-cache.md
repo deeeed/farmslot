@@ -1,0 +1,1 @@
+- On macOS, a review mark that ticks no row (`start`, `blocked` without `--mark-last`, or marking a recorded row again) no longer starts Python to identify its caller.

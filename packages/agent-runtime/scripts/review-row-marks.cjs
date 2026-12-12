@@ -250,7 +250,9 @@ function admitReviewMark(
     row = events.some((event) => event?.stepNumber === stepNumber) ? null : stepNumber;
   // `--mark-last` on a fully checked list ticks nothing.
   else if (markLast && !checklistFullyChecked(taskPath)) row = 'last';
-  const caller = markCaller();
+  // Only a row being ticked records its caller, so any other mark skips the lookup (on macOS it
+  // starts python).
+  const caller = row === null ? null : markCaller();
   const refusal = reviewRowMarkRefusal({ events, row, caller, complete, now: Date.now() });
   return { refusal, fields: caller ? { caller: caller.caller } : {} };
 }
