@@ -70,6 +70,8 @@ class ChatTurnIndex {
   private readonly unconsumed = new Map<string, NativeSessionEvent>();
   private readonly toolIndex = new WeakMap<ChatTurnSummary, Map<string, ChatToolCallSummary>>();
 
+  constructor(private readonly receipts: ReadonlyMap<string, NativeCommandReceipt>) {}
+
   private activeTurn() {
     const last = this.turns.at(-1);
     return last?.status === 'running' ? last : undefined;
@@ -143,13 +145,12 @@ class ChatTurnIndex {
    * Steers still waiting for the runner's confirmation, or left without one when its process or
    * host stopped. They belong to no turn, and resending one could run it twice.
    */
-  unconfirmed(
-    receipts: ReadonlyMap<string, NativeCommandReceipt>,
-    since = '',
-  ): ChatUnconfirmedMessage[] {
+  unconfirmed(since = ''): ChatUnconfirmedMessage[] {
     return [...this.unconsumed].flatMap(([commandId, { text = '', at }]) =>
       // A truncated read can hold the receipt's acceptance without its event.
-      receipts.get(commandId)?.accepted || at < since ? [] : [{ commandId, text, submittedAt: at }],
+      this.receipts.get(commandId)?.accepted || at < since
+        ? []
+        : [{ commandId, text, submittedAt: at }],
     );
   }
 
@@ -208,8 +209,8 @@ export function projectChatConversation(
   events: readonly NativeSessionEvent[],
   commands: readonly NativeCommandReceipt[],
 ) {
-  const index = new ChatTurnIndex();
   const receipts = new Map(commands.map((receipt) => [receipt.commandId, receipt]));
+  const index = new ChatTurnIndex(receipts);
   for (const event of events) {
     switch (event.type) {
       case 'command.submitted':
@@ -255,11 +256,10 @@ export function projectRecentChat(
   const index = projectChatConversation(events, commands);
   const turns = index.turns.slice(-last);
   const since = turns.length < index.turns.length ? turns[0]?.startedAt : undefined;
-  const receipts = new Map(commands.map((receipt) => [receipt.commandId, receipt]));
   return {
     turns,
     totalTurns: index.turns.length,
-    unconfirmedMessages: index.unconfirmed(receipts, since),
+    unconfirmedMessages: index.unconfirmed(since),
   };
 }
 

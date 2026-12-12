@@ -5,9 +5,10 @@ import {
 } from '@farmslot/agent-runtime/native/supervision';
 
 import { getNode } from '../fleet/machine-registry.js';
+import { isNodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import { publishPRAutomationResources } from '../resources/pr-automation-changes.js';
 import { routeNativeExecution } from '../runners/native/node.js';
-import { standaloneWaitTargets } from '../security/native-standalone.js';
+import { type StandaloneWaitTarget, standaloneWaitTargets } from '../security/native-standalone.js';
 
 export type NativeStallKind = 'approval' | 'queued' | 'turn';
 
@@ -70,7 +71,7 @@ const listWaits: ListWaits = (owner, executionNodeId) => {
 };
 
 interface HostStalls {
-  owner: string;
+  issuance: string;
   stalls: NativeStall[];
 }
 
@@ -80,12 +81,12 @@ export class NativeStallMonitor {
   private work?: Promise<void>;
   private epoch = 0;
   private hosts = new Map<string, HostStalls>();
-  /** Hosts whose last read failed, so each outage or unsupported host is logged once. */
-  private unread = new Set<string>();
+  /** The failure last logged for each host, so one is logged again only when it changes. */
+  private unread = new Map<string, string>();
 
   constructor(
     private readonly changed: () => void,
-    private readonly targets: () => Map<string, string> = standaloneWaitTargets,
+    private readonly targets: () => Map<string, StandaloneWaitTarget> = standaloneWaitTargets,
     private readonly list: ListWaits = listWaits,
   ) {}
 
@@ -112,7 +113,7 @@ export class NativeStallMonitor {
     if (!this.hosts.size) return [];
     const targets = this.targets();
     return [...this.hosts].flatMap(([node, host]) =>
-      targets.get(node) === host.owner ? host.stalls : [],
+      targets.get(node)?.issuance === host.issuance ? host.stalls : [],
     );
   }
 
@@ -123,38 +124,45 @@ export class NativeStallMonitor {
     return this.work;
   }
 
-  private recordRead(node: string, page: PromiseSettledResult<unknown>): void {
-    if (page.status === 'fulfilled') this.unread.delete(node);
-    else if (!this.unread.has(node)) {
-      this.unread.add(node);
+  /** Log a failed read unless this host last failed the same way; returns that failure. */
+  private recordFailure(node: string, issuance: string, reason: unknown): string {
+    const offline = isNodeTransportUnavailableError(reason);
+    const failure = `${offline ? 'offline' : 'refused'} ${issuance}`;
+    if (this.unread.get(node) !== failure)
       console.warn(
-        `Native stalls on ${node} cannot be read. If its host is running, update the node and restart its native host.`,
-        page.reason,
+        offline
+          ? `Native stalls on ${node} cannot be read while it is unreachable.`
+          : `${node} refused the native stall read. If it runs an older release, update it and restart its native host.`,
+        reason,
       );
-    }
+    return failure;
   }
 
   private async sweep(now: number, epoch: number): Promise<void> {
     const targets = [...this.targets()].sort(([a], [b]) => a.localeCompare(b));
     const pages = await Promise.allSettled(
-      targets.map(async ([node, owner]) =>
+      targets.map(async ([node, { owner }]) =>
         decodeNativeSessionWaits(await this.list(owner, node), owner, node),
       ),
     );
     if (epoch !== this.epoch) return;
     const current = this.targets();
     const hosts = new Map<string, HostStalls>();
+    const unread = new Map<string, string>();
     for (const [index, page] of pages.entries()) {
-      const [node, owner] = targets[index];
-      if (current.get(node) !== owner) continue;
+      const [node, { issuance }] = targets[index];
+      // A read that ran under a replaced credential says nothing about the node's new one.
+      if (current.get(node)?.issuance !== issuance) continue;
       // A failed read proves nothing about this owner's sessions.
       const previous = this.hosts.get(node);
-      this.recordRead(node, page);
+      if (page.status === 'rejected')
+        unread.set(node, this.recordFailure(node, issuance, page.reason));
       if (page.status === 'fulfilled') {
         const stalls = nativeStalls(page.value, now).sort((a, b) => a.id.localeCompare(b.id));
-        if (stalls.length) hosts.set(node, { owner, stalls });
-      } else if (previous?.owner === owner) hosts.set(node, previous);
+        if (stalls.length) hosts.set(node, { issuance, stalls });
+      } else if (previous?.issuance === issuance) hosts.set(node, previous);
     }
+    this.unread = unread;
     const before = JSON.stringify([...this.hosts]);
     this.hosts = hosts;
     if (JSON.stringify([...hosts]) !== before) {

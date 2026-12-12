@@ -13,7 +13,8 @@ import { NativeSessionManager } from './manager.js';
 // Claude stream-json fixture that queues input the way Claude Code 2.1.341 does (probed live on
 // 12 Dec 2026): a user message written during a turn is replayed and taken in at the next tool
 // boundary; one written when no boundary is left runs as the next turn, shortly after the
-// result. `start-background` ends its turn, then wakes itself as a background task does.
+// result. An interrupt keeps queued messages and runs them next (2.1.346); `drop-on-interrupt`
+// loses them instead. `start-background` ends its turn, then wakes itself as a background task does.
 const claudeQueueFixture = `#!${process.execPath}
 if (process.argv.includes('--version')) { console.log('2.1.341'); process.exit(0); }
 const fs = require('node:fs');
@@ -82,10 +83,11 @@ function turn(input, label) {
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
   if (m.type === 'control_request') {
-    send({ type: 'control_response', response: { request_id: m.request_id, subtype: 'success', response: {} } });
-    if (m.request.subtype === 'interrupt') {
+    const interrupt = m.request.subtype === 'interrupt';
+    if (interrupt && fs.existsSync('drop-on-interrupt')) queue.length = 0;
+    send({ type: 'control_response', response: { request_id: m.request_id, subtype: 'success', response: interrupt ? { still_queued: queue.map((q) => q.uuid) } : {} } });
+    if (interrupt) {
       log('control: interrupt');
-      queue.length = 0;
       boundary.close();
       release = undefined;
       end();
@@ -309,11 +311,35 @@ test('busy interactive compaction queues and settles on its boundary without rep
   );
 });
 
+test('a steered message runs as the next turn after its turn is interrupted', async (t) => {
+  const session = await claudeSession(t);
+  const { manager, id } = session;
+  await manager.send('owner', id, 'first', 'run-tool');
+  await until(() => session.toolRunning());
+  await manager.steer('owner', id, 'steered', 'steered');
+  await manager.send('owner', id, 'after', 'after');
+  await session.receive(1);
+  await manager.interrupt('owner', id);
+  await until(() => session.receipt('after')?.state === 'completed');
+  assert.deepEqual(session.fixtureLog(), [
+    'prompt: run-tool',
+    'control: interrupt',
+    'next-turn: steered',
+    'prompt: after',
+  ]);
+  assert.deepEqual(session.completions(), [
+    ['first', 'interrupted'],
+    ['steered', 'completed'],
+    ['after', 'completed'],
+  ]);
+});
+
 test('an interrupted turn with a dropped replay releases ordinary queued input', async (t) => {
   const session = await claudeSession(t);
   const { manager, id } = session;
   await manager.send('owner', id, 'first', 'run-tool');
   await until(() => session.toolRunning());
+  writeFileSync(join(session.cwd, 'drop-on-interrupt'), '');
   await manager.steer('owner', id, 'orphan', 'orphan');
   await manager.send('owner', id, 'after', 'after');
   await session.receive(1);

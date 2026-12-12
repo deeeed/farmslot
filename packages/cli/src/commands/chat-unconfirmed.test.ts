@@ -45,8 +45,15 @@ test('a steer the runner never replayed is still in chat read after its host cra
     rmSync(cwd, { recursive: true, force: true });
   });
   await live.send('owner', id, 'first', 'Run the suite');
-  while (!live.read('owner', id).events.some((event) => event.type === 'turn.started'))
+  // A hang guard, not a timing assertion.
+  const deadline = performance.now() + 30_000;
+  for (;;) {
+    const { events, session } = live.read('owner', id);
+    if (events.some((event) => event.type === 'turn.started')) break;
+    assert.ok(!['failed', 'closed'].includes(session.state), `Fixture ${session.state}`);
+    assert.ok(performance.now() < deadline, 'Fixture never started its turn');
     await yieldIO();
+  }
   await live.steer('owner', id, 'lane', 'Stop before the push');
 
   // What a crashed host leaves behind: the journals as they were, with no shutdown written.

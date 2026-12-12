@@ -384,8 +384,8 @@ active standalone waits once a minute. It raises a stall when an approval or que
 waited more than 5 minutes, queued input more than 10, or one turn has run more than 30.
 Person admins see `native-stall` in `prPush.list` and receive pushes on registered Companion
 devices. Opening the session from a push requires a Companion build that supports native session
-links. A stall clears when the wait ends. An unreachable host retains its last stalls while the
-same owner is assigned to it.
+links. A stall clears when the wait ends. An unreachable host retains its last stalls until its
+owner or node credentials change; after that only a new read can raise them.
 `read` accepts `after` and `limit`, returns a cursor and `hasMore`, and exposes the
 latest 100 receipts. Older IDs remain deduplicated across process generations;
 a missing receipt in a page does not mean the command was never submitted. Consume each page once and

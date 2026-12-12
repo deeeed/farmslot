@@ -2767,24 +2767,42 @@ test('pi-tui shows a steer the runner has not confirmed, then folds it into its 
       data: { directSteer: true },
     }),
   ];
-  const open = (shown: NativeSessionEvent[]) =>
-    startTrackedChatPiTui(t, {
-      connection: {
-        call: async <T>(): Promise<T> => makeSubscribeResult(session, shown) as T,
-        onEvent: () => () => {},
-        onClose: () => () => {},
-        close() {},
+  let emitEvent: ((frame: EventFrame) => void) | undefined;
+  const handle = startTrackedChatPiTui(t, {
+    connection: {
+      call: async <T>(): Promise<T> => makeSubscribeResult(session, events) as T,
+      onEvent(handler) {
+        emitEvent = handler;
+        return () => {};
       },
-      gatewayUrl: 'ws://test:1',
-      initialSession: session,
-      terminal: new VirtualTerminal(100, 32),
-    });
-  await waitForScreen(open(events), /You \(unconfirmed\): Stop before the push/u);
-  const accepted = event(4, { type: 'command.accepted', commandId: 'lane', turnId: 'turn-1' });
-  const joined = await waitForScreen(
-    open([...events, accepted]),
-    /\[steer\] Stop before the push/u,
-  );
+      onClose: () => () => {},
+      close() {},
+    },
+    gatewayUrl: 'ws://test:1',
+    initialSession: session,
+    terminal: new VirtualTerminal(100, 32),
+  });
+  await waitForScreen(handle, /You \(unconfirmed\): Stop before the push/u);
+  emitEvent?.({
+    type: 'event',
+    event: Events.NATIVE_SESSION_DELTA,
+    payload: {
+      subscriptionId: `sub-${session.id}`,
+      kind: 'delta',
+      cursor: {
+        executionNodeId: 'local',
+        hostGeneration: 'h1',
+        sessionId: session.id,
+        generation: session.generation,
+        sequence: 4,
+      },
+      page: {
+        cursor: 4,
+        events: [event(4, { type: 'command.accepted', commandId: 'lane', turnId: 'turn-1' })],
+      },
+    } satisfies NativeSessionDeltaPayload,
+  });
+  const joined = await waitForScreen(handle, /\[steer\] Stop before the push/u);
   assert.doesNotMatch(joined, /unconfirmed/u);
 });
 

@@ -5,8 +5,10 @@ import path from 'node:path';
 import test from 'node:test';
 
 import type { NativeSessionWait } from '@farmslot/agent-runtime/native/supervision';
+import { type CredentialStore, emptyCredentialStore } from '@farmslot/credential-store';
 
 import { resourceRevisions } from '../resources/revisions.js';
+import { issuedNodeAssignments } from '../runners/native/node.js';
 import { createGatewayAuthRuntime } from '../security/auth.js';
 import { standaloneWaitTargets } from '../security/native-standalone.js';
 
@@ -14,6 +16,7 @@ import { NativeStallMonitor, nativeStalls } from './native-stalls.js';
 
 const now = Date.parse('2026-12-12T10:00:00.000Z');
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+const target = (owner: string) => ({ owner, issuance: owner });
 const attention = { family: 'pr-automation', scope: 'farm' } as const;
 
 function row(id: string, fields: Partial<NativeSessionWait> = {}): NativeSessionWait {
@@ -57,7 +60,7 @@ test('Attention advances on stall transitions without devices or PR records', as
   const revision = resourceRevisions.revision(attention);
   const monitor = new NativeStallMonitor(
     () => {},
-    () => new Map([['node-a', 'owner-a']]),
+    () => new Map([['node-a', target('owner-a')]]),
     async () => rows,
   );
   await monitor.tick(now);
@@ -70,7 +73,7 @@ test('Attention advances on stall transitions without devices or PR records', as
 });
 
 test('an unreachable host keeps a stall only while its issued owner remains the same', async () => {
-  const issuance = new Map([['node-a', 'owner-a']]);
+  const issuance = new Map([['node-a', target('owner-a')]]);
   let offline = false;
   const monitor = new NativeStallMonitor(
     () => {},
@@ -84,17 +87,17 @@ test('an unreachable host keeps a stall only while its issued owner remains the 
   offline = true;
   await monitor.tick(now + 60_000);
   assert.equal(monitor.current().length, 1);
-  issuance.set('node-a', 'replacement');
+  issuance.set('node-a', target('replacement'));
   assert.deepEqual(monitor.current(), []);
   await monitor.tick(now + 120_000);
-  issuance.set('node-a', 'owner-a');
+  issuance.set('node-a', target('owner-a'));
   assert.deepEqual(monitor.current(), []);
 });
 
 test('a fast reply from the former owner cannot publish while a second host is still pending', async () => {
   const issuance = new Map([
-    ['node-a', 'owner-a'],
-    ['node-b', 'owner-b'],
+    ['node-a', target('owner-a')],
+    ['node-b', target('owner-b')],
   ]);
   let resolveSlow!: (rows: NativeSessionWait[]) => void;
   const slow = new Promise<NativeSessionWait[]>((resolve) => {
@@ -107,7 +110,7 @@ test('a fast reply from the former owner cannot publish while a second host is s
   );
   const sweep = monitor.tick(now);
   await Promise.resolve();
-  issuance.set('node-a', 'replacement');
+  issuance.set('node-a', target('replacement'));
   resolveSlow([
     row('b', {
       executionNodeId: 'node-b',
@@ -127,8 +130,8 @@ test('a malformed or mismatched wait row never creates an alert', async () => {
     () => {},
     () =>
       new Map([
-        ['node-a', 'owner-a'],
-        ['node-b', 'owner-b'],
+        ['node-a', target('owner-a')],
+        ['node-b', target('owner-b')],
       ]),
     async (_owner, node) =>
       node === 'node-a' ? { sessions: [] } : [row('a', { turnStartedAt: ago(45) })],
@@ -137,7 +140,7 @@ test('a malformed or mismatched wait row never creates an alert', async () => {
   assert.deepEqual(monitor.current(), []);
 });
 
-test("revoking a node's last credential drops its stall, even while another host is being read", async (t) => {
+test("replacing a node's credential hides its stall until a read under the new one", async (t) => {
   const home = mkdtempSync(path.join(tmpdir(), 'native-stalls-'));
   const priorHome = process.env.FARMSLOT_HOME;
   process.env.FARMSLOT_HOME = home;
@@ -160,7 +163,7 @@ test("revoking a node's last credential drops its stall, even while another host
   };
   const revoked = issue('revoked-host');
   issue('slow-host');
-  assert.equal(standaloneWaitTargets().get('revoked-host'), owner.id);
+  assert.equal(standaloneWaitTargets().get('revoked-host')?.owner, owner.id);
 
   let slow: Promise<unknown> = Promise.resolve([]);
   const monitor = new NativeStallMonitor(
@@ -182,11 +185,50 @@ test("revoking a node's last credential drops its stall, even while another host
   const sweep = monitor.tick(now + 60_000);
   writer.revokeCredential(revoked.credential.record.id);
   assert.deepEqual(monitor.current(), []);
+  // A replacement credential for the same owner confirms nothing the old one read.
+  writer.issueCredential(revoked.node.id, 'replacement');
+  assert.equal(standaloneWaitTargets().get('revoked-host')?.owner, owner.id);
+  assert.deepEqual(monitor.current(), []);
   finishSlow([]);
   await sweep;
   assert.deepEqual(monitor.current(), []);
-  // The sweep dropped it, so a new credential cannot bring the old alert back.
-  writer.issueCredential(revoked.node.id, 'replacement');
-  assert.equal(standaloneWaitTargets().get('revoked-host'), owner.id);
-  assert.deepEqual(monitor.current(), []);
+  await monitor.tick(now + 120_000);
+  assert.equal(monitor.current().length, 1);
+});
+
+test('issued assignments take one pass over the credentials, however many nodes there are', () => {
+  let reads = 0;
+  const store: CredentialStore = {
+    ...emptyCredentialStore(),
+    principals: [
+      { id: 'owner', subject: { type: 'service', displayName: 'owner' }, roles: [] },
+      ...['a', 'b', 'c', 'twice', 'twice'].map((machine, index) => ({
+        id: `node-${index}`,
+        subject: {
+          type: 'node' as const,
+          machine,
+          displayName: machine,
+          nativeOwnerPrincipalId: 'owner',
+        },
+        roles: [],
+      })),
+    ],
+    credentials: Array.from({ length: 40 }, (_, index) => ({
+      id: `credential-${index}`,
+      principalId: `node-${index % 5}`,
+      displayName: 'fixture',
+      secret: { scheme: 'scrypt-v1' as const, salt: '', hash: '' },
+      origin: 'issued' as const,
+      createdAt: ago(60),
+      get revokedAt() {
+        reads += 1;
+        return index < 5 ? null : ago(30);
+      },
+    })),
+  };
+  const assignments = issuedNodeAssignments(store);
+  assert.equal(reads, 40);
+  // Two principals for one machine assign it to neither.
+  assert.deepEqual([...assignments.keys()], ['a', 'b', 'c']);
+  assert.deepEqual(assignments.get('a')?.credentialIds, ['credential-0']);
 });
