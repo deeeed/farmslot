@@ -98,12 +98,11 @@ interface ShellWord {
 const ANSI_ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r' };
 
 /**
- * Splits text into words at unquoted whitespace and decodes single quotes, double quotes, `$'…'`
- * and backslash escapes the way a shell does; an unterminated quote runs to the end. Shell
- * operators do not end a word: callers also pass prose, where `&`, `;`, `(` and `)` are ordinary
- * characters of a URL password.
+ * Splits text into words at unquoted characters that match `boundary` and decodes single quotes,
+ * double quotes, `$'…'` and backslash escapes the way a shell does; an unterminated quote runs to
+ * the end.
  */
-function shellWords(source: string): ShellWord[] {
+function shellWords(source: string, boundary: RegExp): ShellWord[] {
   const words: ShellWord[] = [];
   let word: ShellWord = { text: '', start: [], end: [], quoting: [], expands: [] };
   const add = (char: string, start: number, end: number, quoting: Quoting, expands = false) => {
@@ -133,7 +132,7 @@ function shellWords(source: string): ShellWord[] {
   let i = 0;
   while (i < source.length) {
     const char = source[i];
-    if (/\s/.test(char)) {
+    if (boundary.test(char)) {
       if (word.text) words.push(word);
       word = { text: '', start: [], end: [], quoting: [], expands: [] };
       i += 1;
@@ -166,8 +165,19 @@ function wordEdit(source: string, word: ShellWord, from: number, to: number) {
   return { start, end, text };
 }
 
-/** Replaces credential values in text (shell lines, prose, embedded JSON). */
-export function redactCommandCredentials(command: string): { text: string; count: number } {
+/** Where an unquoted word ends. Prose has no operators: there `&`, `;`, `(` and `)` are ordinary
+ * characters of a URL password. */
+const PROSE_BOUNDARY = /\s/;
+const COMMAND_BOUNDARY = /[\s;&|()<>]/;
+
+/**
+ * Replaces credential values in text. With `shellCommand`, the text is one shell line, whose
+ * unquoted operators end a URL as they do in the shell; otherwise it may be prose or JSON.
+ */
+export function redactCommandCredentials(
+  command: string,
+  { shellCommand = false } = {},
+): { text: string; count: number } {
   let count = 0;
   const assigned = command.replace(
     ASSIGNMENT,
@@ -190,7 +200,8 @@ export function redactCommandCredentials(command: string): { text: string; count
   });
   const edits: Array<{ start: number; end: number; text: string }> = [];
   // Every stored command passes here when its run loads; without an `@` there is no user info.
-  for (const word of tokenless.includes('@') ? shellWords(tokenless) : [])
+  const boundary = shellCommand ? COMMAND_BOUNDARY : PROSE_BOUNDARY;
+  for (const word of tokenless.includes('@') ? shellWords(tokenless, boundary) : [])
     for (const match of word.text.matchAll(URL_PASSWORD)) {
       const password = match[1];
       const to = match.index + match[0].length - 1;
@@ -217,7 +228,7 @@ export function redactStepOutputCommands(outputs: Record<string, unknown> | unde
   for (const key of COMMAND_OUTPUT_KEYS) {
     const value = outputs?.[key];
     if (typeof value !== 'string') continue;
-    const redacted = redactCommandCredentials(value);
+    const redacted = redactCommandCredentials(value, { shellCommand: true });
     if (redacted.count) outputs![key] = redacted.text;
     count += redacted.count;
   }

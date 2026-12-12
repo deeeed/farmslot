@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  COMMAND_OUTPUT_KEYS,
   isCredentialName,
   isSecretValue,
   redactCommandCredentials,
@@ -31,9 +32,10 @@ function scrubValue(
   value: unknown,
   at: string,
   fields: Map<string, number>,
+  shellCommand = false,
 ): { value: unknown; count: number } {
   if (typeof value === 'string') {
-    const { text, count } = redactCommandCredentials(value);
+    const { text, count } = redactCommandCredentials(value, { shellCommand });
     if (count) fields.set(at, (fields.get(at) ?? 0) + count);
     return { value: text, count };
   }
@@ -54,7 +56,8 @@ function scrubValue(
       fields.set(childAt, (fields.get(childAt) ?? 0) + 1);
       count += 1;
     } else {
-      const scrubbed = scrubValue(child, childAt, fields);
+      const isCommand = COMMAND_OUTPUT_KEYS.some((name) => name === key);
+      const scrubbed = scrubValue(child, childAt, fields, isCommand);
       next = scrubbed.value;
       count += scrubbed.count;
     }
