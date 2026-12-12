@@ -720,3 +720,44 @@ for (const checkout of [
     assert.equal(await readSlotField(slotId, 'current_run_id'), null);
   });
 }
+
+/** A run that failed at find-slot, still named by the row beside the pending recovery it never ran. */
+async function seedNeverClaimed(t: test.TestContext, name: string) {
+  const run = blockedRun(t, name, [
+    { name: 'find-slot', status: 'failed', detail: 'slot remains occupied' },
+    { name: 'prepare', status: 'skipped' },
+  ]);
+  updateRun(run.id, { status: 'failed', completedAt: new Date().toISOString() });
+  await holdSlotFor(t, run.id, 'working');
+  const recovery = { id: `recovery-${name}` };
+  await updateSlotStatus(slotId, { cleanup_run_id: run.id, workspace_recovery: recovery });
+  return { run, recovery };
+}
+
+test('a run that failed at find-slot archives without its slot recovery, which keeps the row', async (t) => {
+  const { run, recovery } = await seedNeverClaimed(t, 'archive-never-claimed');
+  const { calls, slot } = recordingSlot();
+  slot.release = async () => assert.fail('the slot recovery, not archive, settles this checkout');
+  slot.returnToIdle = async () => assert.fail('archive must not return a checkout it never held');
+  await runArchive({ runId: run.id }, noopEmit, slot);
+  assert.equal(calls.preflight, 0);
+  assert.equal(getRun(run.id), undefined);
+  assert.ok((await getRunWithArchived(run.id))?.archivedAt);
+  assert.deepEqual(await readSlotField(slotId, 'workspace_recovery'), recovery);
+  t.after(() => rm(path.join(runsDirectory(), 'archive', `${run.id}.json`), { force: true }));
+});
+
+test('deleting a run that failed at find-slot keeps the record its slot recovery adopts', async (t) => {
+  const { run, recovery } = await seedNeverClaimed(t, 'delete-never-claimed');
+  const { calls, slot } = recordingSlot();
+  // The real release refuses while the recovery is pending; the row keeps naming the run.
+  slot.release = async (params) => {
+    calls.releases.push(params);
+    return { released: false, reason: 'workspace recovery pending' };
+  };
+  await assert.rejects(runDelete({ runId: run.id }, noopEmit, slot), /it is still held/);
+  assert.equal(calls.releases.length, 1, 'delete keeps the release guard');
+  assert.ok(getRun(run.id), 'the run record survives for `slot refresh --recover`');
+  assert.equal(await readSlotField(slotId, 'cleanup_run_id'), run.id);
+  assert.deepEqual(await readSlotField(slotId, 'workspace_recovery'), recovery);
+});

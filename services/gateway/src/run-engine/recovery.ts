@@ -43,7 +43,6 @@ import {
 import { onNodeConnected } from '../fleet/machine-registry.js';
 import { prepareIsPinned } from '../projects/pinned-prepare-policy.js';
 import { STEP_TO_STATUS } from '../run-lifecycle/step-status.js';
-import { withRunTransition } from '../run-lifecycle/transition-coordinator.js';
 import {
   runnerNeedsPostLaunchPrompt,
   runnerResolvesPreTaskLaunchBlockers,
@@ -55,6 +54,7 @@ import { withSourcePlanning } from '../sources/runtime.js';
 
 import { pendingDecisionForRun } from './decision-projection.js';
 import { pendingReviewContinuation } from './gate-policy.js';
+import { logOrphanReset, resetOrphanedSlot } from './orphan-slot-reset.js';
 import { pinnedDispatchRefusal } from './pinned-prepare.js';
 import {
   publicationFinalizationAction,
@@ -231,6 +231,19 @@ export interface RunRecoveryCollaborators {
     slotId: string,
     predicate: (slot: Readonly<Record<string, unknown>>) => boolean,
   ) => Promise<boolean>;
+  /**
+   * Restore Git a blind trial left isolated on `slotId` while `stillOwned` holds, before the
+   * orphan reset publishes it ready, finishing any restore `released` runs left unfinished.
+   * False keeps the slot as it is. The orphan pass runs it behind the slot's releasing fence
+   * and does not wait for it. Rejects when the node admitted the restore command but its outcome
+   * is unknown: the fence stays, and once it is stale the reconcile pass (or a restart) turns it
+   * into a hold with cleanup marked unconfirmed, never a ready slot.
+   */
+  restoreLeftoverBlindTrialGit?: (
+    slotId: string,
+    stillOwned: (slot: Readonly<Record<string, unknown>>) => boolean,
+    released: readonly unknown[],
+  ) => Promise<boolean>;
   /** Conditional field write, for stamping a releasing fence that carries no age. */
   updateSlotStatusIf: (
     slotId: string,
@@ -385,16 +398,16 @@ export function prepareSubstepsShowCompletion(prepareStep: RunStep | undefined):
 }
 
 /**
- * What startup recovery does with an active run. A held result decision waits
- * for a person: restart never resumes its engine or reconciles its runtime,
- * only re-presents it (ADR-065 Amendment 7). A retained refused completion is
- * never re-entered either; a failed one is re-projected when it delivered.
+ * What startup recovery does with an active run. A held result decision waits for a person:
+ * restart never resumes its engine or reconciles its runtime, only re-presents it (ADR-065
+ * Amendment 7). A retained refused completion is never re-entered either; a failed one is
+ * re-projected when it delivered. Any other failed run has ended (a rerun claimed its slot again).
  */
 export function restartDisposition(run: Run): 'recover' | 'present-decision' | 'retain' {
   if (isHeldForResultDecision(run)) return 'present-decision';
   if (isCompletionPrerequisiteFailure(run))
     return run.status === 'failed' ? 'present-decision' : 'retain';
-  return 'recover';
+  return run.status === 'failed' ? 'retain' : 'recover';
 }
 
 /**
@@ -1577,6 +1590,7 @@ type OrphanRecoveryCollaborators = Pick<
   | 'updateRun'
   | 'resetSlot'
   | 'resetSlotIf'
+  | 'restoreLeftoverBlindTrialGit'
   | 'updateSlotStatusIf'
   | 'broadcast'
   | 'retryOccupiedRunSlot'
@@ -1935,37 +1949,6 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
       console.log(`[run-engine] reconcile: ${slot.slot} awaits closed-run resource cleanup`);
       continue;
     }
-    const resetIfStillOrphaned = () =>
-      deps.resetSlotIf(slot.slot, (row) => {
-        // Fleet refresh may have awaited a slow or reconnecting node while a
-        // replay reclaimed this slot. Recheck at the serialized write, after
-        // that run's lifecycle transition has finished.
-        if (
-          row.current_run_id !== ownerId ||
-          row.lifecycle !== slot.lifecycle ||
-          (row.phase ?? null) !== (slot.phase ?? null) ||
-          row.phase === SLOT_PHASE_RELEASING ||
-          deps.isTerminalTeardownInFlight(slot.slot) ||
-          activeRunSlotIds(deps.listRuns({ active: true }).runs).has(slot.slot)
-        )
-          return false;
-        const currentOwner = typeof ownerId === 'string' ? deps.getRun(ownerId) : undefined;
-        return !(
-          currentOwner &&
-          (isCompletionPrerequisiteFailure(currentOwner) ||
-            isHeldForResultDecision(currentOwner) ||
-            (currentOwner.output?.closedAt &&
-              (currentOwner.output.cleanupPending || currentOwner.output.closeError)))
-        );
-      });
-    const reset =
-      typeof ownerId === 'string'
-        ? await withRunTransition(ownerId, resetIfStillOrphaned)
-        : await resetIfStillOrphaned();
-    console.log(
-      reset
-        ? `[run-engine] reconcile: orphaned ${slot.slot} (${slot.lifecycle}/${slot.phase}) → ready`
-        : `[run-engine] reconcile: ${slot.slot} ownership changed while refreshing; left alone`,
-    );
+    logOrphanReset(slot, await resetOrphanedSlot(deps, slot, ownerId));
   }
 }

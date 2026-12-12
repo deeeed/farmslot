@@ -943,7 +943,7 @@ test('locked resume awaits matching generation and step acknowledgement', async 
   assert.equal(result.run.engineState?.generation, 4);
 });
 
-test('resume rejects an operator-held interactive completion', async (t) => {
+test('resume and force-complete name the command that ends an operator-held interactive completion', async (t) => {
   const run = pausedMonitorRun(`PROJ-${Date.now()}-resume-operator-hold`);
   updateRun(run.id, {
     steps: getRun(run.id)!.steps.map((step) =>
@@ -978,7 +978,15 @@ test('resume rejects an operator-held interactive completion', async (t) => {
           },
         },
       ),
-    /waiting for an interactive completion action, not Resume/,
+    new RegExp(
+      `waiting for an interactive completion action, not Resume\\. Finish it with \`farmslot run resolve-interactive ${run.id} <action>\``,
+    ),
+  );
+  await assert.rejects(
+    () => runForceComplete({ runId: run.id }, () => {}),
+    new RegExp(
+      `cannot be force-completed in status: paused\\. Finish it with \`farmslot run resolve-interactive ${run.id} <action>\` \\(done-no-pr, `,
+    ),
   );
   assert.equal(getRun(run.id)?.status, 'paused');
   assert.equal(getRun(run.id)?.engineState?.generation, 3);

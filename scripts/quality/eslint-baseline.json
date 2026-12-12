@@ -1118,10 +1118,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/run-engine/orchestrator.ts:preserve-caught-error",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/run-engine/post-dispatch-steps.ts:preserve-caught-error",
       "count": 2
     },

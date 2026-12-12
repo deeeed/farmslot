@@ -6,7 +6,7 @@ import { Events, type Run, type WorkerSignal } from '@farmslot/protocol';
 
 import { upsertAgentContext } from '../../agents/contexts.js';
 import { claimSlotStatusIf, statusFile } from '../../core/state.js';
-import { cleanupSlotAfterRunFailure } from '../../run-engine/orchestrator.js';
+import { cleanupSlotAfterRunFailure } from '../../run-engine/failed-run-slot-cleanup.js';
 import { isWorkerSignalFreshForRun } from '../../run-engine/run-monitor.js';
 import {
   beginTerminalTeardown,

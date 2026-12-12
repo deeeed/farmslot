@@ -26,12 +26,13 @@ import {
   markSlotStatusIf,
   readSlotRow,
   resetSlotIf,
+  SLOT_CLEANUP_STOP_UNCONFIRMED,
   slotReleasingFenceFields,
   updateSlotStatusIf,
 } from '../../core/index.js';
 import { assertNoNativeWorkerRecovery } from '../../core/native-worker-exclusion.js';
 import { shellQuote } from '../../core/tmux.js';
-import { restoreLeftoverBlindTrialGit } from '../../evals/blind-trial-leftover.js';
+import * as blindLeftover from '../../evals/blind-trial-leftover.js';
 import { cleanupSlotOwnedPaths, excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import {
@@ -59,6 +60,13 @@ import {
   recoveryFromRow,
   workspaceProtectedReason,
 } from './workspace.js';
+import {
+  adoptableCleanupOwner,
+  recordWorkspaceRecoveryFailure,
+  recoverEntryRefusal,
+  resumedRecoveryPhases,
+  STOPPED_CLEANUP_FIELDS,
+} from './workspace-owners.js';
 
 const owner = (row: Readonly<Record<string, unknown>>, field: string): string | null =>
   typeof row[field] === 'string' && row[field] ? String(row[field]) : null;
@@ -127,7 +135,7 @@ export async function recoverSlotWorkspace(
       advanced: false,
       ...(parked.length ? { parked } : {}),
     });
-  if (!params.expectedWorkspace && !params.recover)
+  if (!params.expectedWorkspace && !params.recover && !options?.resetOnly)
     return refuse('identity-changed', 'Inspect the workspace before releasing');
   if (activePrepareSlots.has(params.slotId))
     return refuse('protected', 'Slot is preparing or refreshing');
@@ -144,15 +152,20 @@ export async function recoverSlotWorkspace(
     const project = await loadProjectVars(vars.projectName);
     const defaultBranch = getProjectField(project.projectJson, 'default_branch') || DEFAULT_BRANCH;
     const entryRow = await readSlotRow(params.slotId);
+    const expected = params.expectedWorkspace;
     const pendingRecovery = entryRow?.workspace_recovery;
-    if (params.recover) {
-      if (!entryRow || !pendingRecovery)
-        return refuse('protected', 'Slot has no pending workspace recovery');
-      if (owner(entryRow, 'cleanup_run_id') || owner(entryRow, 'handoff_run_id'))
-        return refuse('protected', 'Slot has a cleanup or handoff owner');
-      const protectedReason = await workspaceProtectedReason(params.slotId, entryRow);
-      if (protectedReason) return refuse('protected', protectedReason);
-    }
+    // A finished run's unfinished cleanup (possibly a stop that never confirmed) is taken over,
+    // not dropped: its owner stays on the row until this recovery's release has stopped it.
+    const adoptedCleanup = entryRow ? await adoptableCleanupOwner(entryRow) : null;
+    const entryRefusal = await recoverEntryRefusal(params, entryRow, adoptedCleanup);
+    if (entryRefusal) return refuse('protected', entryRefusal);
+    const replayed = await blindLeftover.replayInterruptedBlindRestore(params.slotId, (row) =>
+      expected ? identityOwnsRow(row, expected) : row.slot_epoch === entryRow?.slot_epoch,
+    );
+    if (params.recover && !pendingRecovery && !replayed)
+      return refuse('protected', 'Slot has no pending workspace recovery');
+    if (params.recover && !pendingRecovery && !expected && params.mode === 'force')
+      return refuse('identity-changed', 'Inspect the restored workspace before forcing recovery');
     let workspace = await inspectSlotWorkspace(params.slotId, {
       timeoutMs: RECOVERY_PROBE_TIMEOUT_MS,
     });
@@ -168,16 +181,13 @@ export async function recoverSlotWorkspace(
       };
     parked = workspace.recovery?.parked?.slice() ?? [];
     if (
-      params.expectedWorkspace &&
+      expected &&
       (['epoch', 'currentRunId', 'cleanupRunId', 'handoffRunId', 'recoveryId'] as const).some(
-        (key) => workspace[key] !== params.expectedWorkspace?.[key],
+        (key) => workspace[key] !== expected[key],
       )
     )
       return refuse('identity-changed', 'Slot ownership changed; inspect again', workspace.branch);
-    if (
-      options?.exactWorkspace &&
-      (!params.expectedWorkspace || !sameSlotWorkspace(params.expectedWorkspace, workspace))
-    )
+    if (options?.exactWorkspace && (!expected || !sameSlotWorkspace(expected, workspace)))
       return refuse('identity-changed', 'Checkout changed since inspection', workspace.branch);
     const { status, refusal } = await slotRecoveryAdmission(params.slotId, workspace);
     let keepWarm = status?.warm ?? false;
@@ -186,12 +196,7 @@ export async function recoverSlotWorkspace(
     recovery = {
       id: existing?.id ?? randomUUID(),
       identity: slotWorkspaceIdentity(workspace),
-      completed:
-        existing && sameSlotWorkspace(existing.identity, workspace)
-          ? existing.completed
-          : existing?.completed.includes('cleanup')
-            ? ['cleanup']
-            : [],
+      completed: resumedRecoveryPhases(existing, workspace, adoptedCleanup),
       phase: 'inspect',
       parked,
     };
@@ -215,7 +220,7 @@ export async function recoverSlotWorkspace(
           (row.agent === 'working' && !(pendingRecovery && workspace.terminalOwner)) ||
           (pendingRecovery &&
             (JSON.stringify(row.workspace_recovery) !== JSON.stringify(pendingRecovery) ||
-              owner(row, 'cleanup_run_id') ||
+              owner(row, 'cleanup_run_id') !== adoptedCleanup ||
               owner(row, 'handoff_run_id') ||
               (workspace.currentRunId && (!ownerRun || !isTerminalRunStatus(ownerRun.status)))))
         )
@@ -290,7 +295,7 @@ export async function recoverSlotWorkspace(
         current.epoch !== entryEpoch ||
         current.recoveryId !== marker.id ||
         current.currentRunId !== authorized.currentRunId ||
-        current.cleanupRunId ||
+        current.cleanupRunId !== authorized.cleanupRunId ||
         current.handoffRunId
       )
         throw new Error('Recovery ownership changed during phase');
@@ -307,7 +312,8 @@ export async function recoverSlotWorkspace(
     };
     await save('inspect');
     // An ended blind trial's leftover Git refuses the fetch below; restore it under this fence.
-    if (await restoreLeftoverBlindTrialGit(vars, assertFence)) await advanceIdentity();
+    if (await blindLeftover.restoreLeftoverBlindTrialGit(vars, assertFence))
+      await advanceIdentity();
     workspace = await inspectSlotWorkspace(params.slotId, {
       fetch: true,
       timeoutMs: RECOVERY_PROBE_TIMEOUT_MS,
@@ -363,10 +369,12 @@ export async function recoverSlotWorkspace(
         project,
         linked,
       );
+      // An adopted cleanup owner always takes the release; adoption already refused an unconfirmed stop.
       const baseline =
-        options?.resetOnly ||
-        (!authorized.currentRunId &&
-          isSlotIdleBranch(workspace.branch, tracking, defaultBranch, linked));
+        !authorized.cleanupRunId &&
+        (options?.resetOnly ||
+          (!authorized.currentRunId &&
+            isSlotIdleBranch(workspace.branch, tracking, defaultBranch, linked)));
       if (!baseline) {
         await verifyWork();
         const released = await slotRelease(
@@ -390,8 +398,14 @@ export async function recoverSlotWorkspace(
         if (!released.released) throw new Error(released.reason ?? 'Cleanup did not finish');
         keepWarm = false;
         // Completed teardown must stay cold even if cancellation arrived during release.
-        if (!(await updateSlotStatusIf(params.slotId, ownsFence, { warm: false })))
+        const stopped = { warm: false, ...STOPPED_CLEANUP_FIELDS };
+        const sameCleanup = (row: Readonly<Record<string, unknown>>) =>
+          ownsFence(row) &&
+          owner(row, 'cleanup_run_id') === authorized.cleanupRunId &&
+          row[SLOT_CLEANUP_STOP_UNCONFIRMED] !== true;
+        if (!(await updateSlotStatusIf(params.slotId, sameCleanup, stopped)))
           throw new Error('Recovery fence changed');
+        authorized = { ...authorized, cleanupRunId: null };
         if (signal?.aborted) throw new Error('Recovery cancelled; retry to finish verification');
         // The existing release clears its own ownership fields and resets Git.
         await advanceIdentity();
@@ -510,24 +524,8 @@ export async function recoverSlotWorkspace(
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    if (claimed && recovery) {
-      const failed = { ...recovery, error: detail };
-      await updateSlotStatusIf(
-        params.slotId,
-        (row) =>
-          (Number(row.slot_epoch) || 0) === failed.identity.epoch &&
-          recoveryFromRow(row)?.id === failed.id,
-        {
-          lifecycle: 'held',
-          phase: 'occupied',
-          held_reason: `Recovery ${failed.phase}: ${detail}`,
-          workspace: null,
-          workspace_error: detail,
-          workspace_recovery: failed,
-          releasing_since: null,
-        },
-      );
-    }
+    if (claimed && recovery)
+      await recordWorkspaceRecoveryFailure(params.slotId, recovery, error, detail);
     return refuse(
       'failed-phase',
       detail,
