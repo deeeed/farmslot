@@ -61,7 +61,7 @@ test('the daemon advertises conditional writes and answers a refused write with 
     }
     close() {
       this.readyState = 3;
-      this.emit('close');
+      this.emit('close', 1006, Buffer.alloc(0));
     }
   }
   t.after(async () => {

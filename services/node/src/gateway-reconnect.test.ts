@@ -51,9 +51,9 @@ test('daemon bounds transient reconnects, registers once and preserves auth refu
       this.readyState = Socket.OPEN;
       this.emit('open');
     }
-    close() {
+    close(code = 1006, reason = '') {
       this.readyState = 3;
-      this.emit('close');
+      this.emit('close', code, Buffer.from(reason));
     }
   }
   t.after(async () => {
@@ -136,7 +136,11 @@ test('daemon bounds transient reconnects, registers once and preserves auth refu
     ['auth.connect', 'node.connect'],
   );
   assert(logs.some((l) => l.startsWith('Registered with gateway')));
-  healthy.close();
+  healthy.close(1013, 'Conversation resync required');
+  assert(
+    logs.includes('Disconnected from gateway (code 1013: Conversation resync required)'),
+    'a dropped link names the close code and reason',
+  );
   t.mock.timers.tick(500);
   for (const code of [
     'AUTH_FORBIDDEN',
