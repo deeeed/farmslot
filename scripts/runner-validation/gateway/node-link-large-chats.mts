@@ -36,6 +36,8 @@ const machine = 'large-chats-node';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const evidence = path.resolve(process.argv[2] ?? path.join(tmpdir(), 'node-link-large-chats'));
 await mkdir(evidence, { recursive: true });
+// A killed run writes no verdict, so an earlier one must not stand in for it.
+await rm(path.join(evidence, 'result.json'), { force: true });
 const fixture = await realpath(await mkdtemp(path.join(tmpdir(), 'large-chats-')));
 const farm = path.join(fixture, 'farm');
 const work = path.join(fixture, 'work');
@@ -66,16 +68,27 @@ const env: NodeJS.ProcessEnv = {
   YARN_INJECT_ENVIRONMENT_FILES: path.join(fixture, 'no-yarn-env?'),
 };
 await mkdir(env.HOME!, { recursive: true });
+// Stops every process that names this fixture (supervisor, host and runner; all detached), and
+// removes the fixture only once none is left. Normal exit and the reaper run the same command. The
+// path is passed in the environment, so the command does not match itself.
+const teardown = {
+  argv: [
+    '/bin/sh',
+    '-c',
+    `pkill -TERM -f "$FIXTURE"
+i=0
+while pgrep -f "$FIXTURE" >/dev/null; do
+  i=$((i + 1))
+  [ $i -eq 20 ] && pkill -KILL -f "$FIXTURE"
+  [ $i -ge 32 ] && { echo "still running: $(pgrep -fl "$FIXTURE")" >&2; exit 1; }
+  sleep 0.25
+done
+rm -rf "$FIXTURE"`,
+  ],
+  env: { PATH: '/usr/bin:/bin', FIXTURE: fixture },
+};
 const reaper = startReaper();
-// The native host is detached from every group here, but its arguments name this fixture.
-reaper.command(['pkill', '-KILL', '-f', fixture], { PATH: '/usr/bin:/bin' });
-reaper.path(fixture);
-/** The native host and supervisor that belong to this proof's private home alone. */
-const hostPids = () =>
-  execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' })
-    .split('\n')
-    .filter((line) => line.includes(fixture) && /native\/(supervisor|host)/.test(line))
-    .map((line) => Number(line.trim().split(' ')[0]));
+reaper.command(teardown.argv, teardown.env);
 const parts: IsolatedStackParts = {};
 const sessions: string[] = [];
 const viewers: GatewayConnection[] = [];
@@ -88,21 +101,11 @@ const cleanup = cleanupOnExit(async () => {
   parts.connection?.close();
   await stopProcess(parts.node);
   await stopProcess(parts.gateway);
-  for (const pid of hostPids()) {
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch (error) {
-      // It may have exited with its supervisor between the listing and now.
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-    }
-  }
-  // Their home goes next. If one stays, this throws and the reaper kills it.
-  await poll('the native host to exit', async () => (hostPids().length ? undefined : true), 15_000);
-  await rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  execFileSync(teardown.argv[0], teardown.argv.slice(1), { env: teardown.env, stdio: 'pipe' });
   reaper.done();
 });
 
-let failure: unknown;
+const result: { failed: string[]; [detail: string]: unknown } = { failed: [] };
 try {
   const { connection, port, token } = await startIsolatedStack(
     { root, evidence, env, fixture: farm, reaper },
@@ -214,23 +217,26 @@ try {
     );
 
   // Both stay open while both answer, so live text shares the link with two large chats.
-  const live = chats.map((viewer) => {
-    const seen = { deltas: 0, ended: [] as string[] };
+  const live = chats.map(() => ({ subscriptionId: '', text: '', ended: [] as string[] }));
+  for (const [index, viewer] of chats.entries())
     viewer.onEvent(({ event, payload }) => {
-      if (event !== 'native.session.delta') return;
       const update = payload as NativeSessionDeltaPayload;
-      if (update.kind === 'terminal') seen.ended.push(update.reason);
-      else if (
-        update.kind === 'delta' &&
-        update.page.events.some((row) => row.type === 'text.delta')
-      )
-        seen.deltas += 1;
+      if (event !== 'native.session.delta' || update.subscriptionId !== live[index].subscriptionId)
+        return;
+      if (update.kind === 'terminal') live[index].ended.push(update.reason);
+      else if (update.kind === 'delta')
+        for (const row of update.page.events)
+          if (row.type === 'text.delta') live[index].text += row.text;
     });
-    return seen;
-  });
+  // A [short] answer is two lines; the second proves the stream outlived its first frame.
+  const answered = ({ text }: { text: string }) => /line 0 of/.test(text) && /line 1 of/.test(text);
   let liveError: string | undefined;
   try {
-    await Promise.all(chats.map((_, index) => open(index)));
+    await Promise.all(
+      live.map(async (seen, index) => {
+        seen.subscriptionId = await open(index);
+      }),
+    );
     await Promise.all(
       sessions.map((sessionId) =>
         connection.call('native.session.send', {
@@ -242,8 +248,8 @@ try {
       ),
     );
     await poll(
-      'live text in both chats',
-      async () => live.every((seen) => seen.deltas || seen.ended.length) || undefined,
+      'the whole live answer in both chats',
+      async () => live.every((seen) => answered(seen) || seen.ended.length) || undefined,
       15_000,
     );
   } catch (error) {
@@ -258,27 +264,29 @@ try {
     'the node link stayed up': drops === 0,
     'every chat opened': !refusals.length && pages.every((sizes) => sizes.length === ROUNDS + 1),
     'both chats were large on every open': smallestPages.every((size) => size > 600 * 1024),
-    'both open chats kept receiving live text':
-      !liveError && live.every((seen) => seen.deltas > 0 && !seen.ended.length),
+    'both open chats received their whole live answer':
+      !liveError && live.every((seen) => answered(seen) && !seen.ended.length),
   };
-  const failed = Object.entries(checks).flatMap(([name, ok]) => (ok ? [] : [name]));
-  const result = {
-    pass: failed.length === 0,
-    failed,
+  result.failed.push(...Object.entries(checks).flatMap(([name, ok]) => (ok ? [] : [name])));
+  Object.assign(result, {
     drops,
     opened: pages.map((sizes) => sizes.length),
     smallestPages,
-    live,
+    live: live.map(({ text, ended }) => ({ bytes: text.length, ended })),
     liveError,
     refusals: [...new Set(refusals)],
     nodeCloses: [...new Set(log.match(/Disconnected from gateway.*/g) ?? [])],
-  };
-  await writeJson(path.join(evidence, 'result.json'), result);
-  console.log(JSON.stringify(result));
-  assert.deepEqual(failed, []);
+  });
 } catch (error) {
-  failure = error;
-} finally {
-  await cleanup();
+  result.failed.push(`the proof stopped early: ${(error as Error).message}`);
 }
-if (failure) throw failure;
+try {
+  await cleanup();
+} catch (error) {
+  result.failed.push(`teardown: ${(error as Error).message}`);
+}
+// Written last, so a saved pass covers the teardown too.
+const verdict = { pass: result.failed.length === 0, ...result };
+await writeJson(path.join(evidence, 'result.json'), verdict);
+console.log(JSON.stringify(verdict));
+assert.deepEqual(result.failed, []);

@@ -92,7 +92,7 @@ test(
 );
 
 // The node's one connection carries every chat and command on that machine.
-test('a node that answers the watch stop late keeps its connection', async (t) => {
+test('a node that does not answer the watch stop in time keeps its connection', async (t) => {
   // ws exposes its accepted-server constructor at runtime but omits it from ClientOptions.
   const ws: WebSocket = Reflect.construct(WebSocket, [null, undefined, {}]);
   Object.defineProperty(ws, 'readyState', { value: WebSocket.OPEN });
