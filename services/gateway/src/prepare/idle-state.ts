@@ -46,7 +46,7 @@ export function idleStateCommand(defaultBranch: string): string {
     // Clean only when status and the index read succeed and show nothing: untracked files count
     // whatever status.showUntrackedFiles says, flags hide edits from status, and a pending
     // merge or rebase is not an idle checkout.
-    `if changes=$(git --no-optional-locks status --porcelain --untracked-files=all) && entries=$(git ls-files -v) && [ -z "$changes" ] && ! printf '%s\\n' "$entries" | grep -q '^[hsmrckS] ' && ! { ${pending}; }; then echo dirty=0; else echo dirty=1; fi`,
+    `if changes=$(git --no-optional-locks status --porcelain --untracked-files=normal) && [ -z "$changes" ] && entries=$(git ls-files -v) && ! printf '%s\\n' "$entries" | grep -q '^[hsmrckS] ' && ! { ${pending}; }; then echo dirty=0; else echo dirty=1; fi`,
   ].join('; ');
 }
 

@@ -75,10 +75,11 @@ test('a clean clone on origin/main reads as idle', (t) => {
 const NOT_IDLE: Array<[string, (repo: string) => void]> = [
   ['an untracked file', (repo) => writeFileSync(path.join(repo, 'scratch.txt'), 'x\n')],
   [
-    'an untracked file that status.showUntrackedFiles=no hides',
+    'an untracked directory that status.showUntrackedFiles=no hides',
     (repo) => {
       git(repo, 'config', 'status.showUntrackedFiles', 'no');
-      writeFileSync(path.join(repo, 'scratch.txt'), 'x\n');
+      mkdirSync(path.join(repo, 'scratch'));
+      writeFileSync(path.join(repo, 'scratch', 'file.txt'), 'x\n');
     },
   ],
   [
@@ -129,6 +130,19 @@ for (const [name, change] of NOT_IDLE) {
     assert.equal(alreadyIdle(inspect(repo), 'main', 'main'), false);
   });
 }
+
+test('the idle probe skips the index listing on a dirty checkout', (t) => {
+  const repo = idleClone(t);
+  writeFileSync(path.join(repo, 'README.md'), 'edited\n');
+  const result = spawnSync('/bin/sh', ['-c', idleStateCommand('main')], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_TRACE: '1' },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(parseIdleState(result.stdout)?.dirty, true);
+  assert.doesNotMatch(result.stderr, /built-in: git ls-files/);
+});
 
 test('a linked worktree reports linked', (t) => {
   const repo = idleClone(t);

@@ -241,6 +241,34 @@ export type IdleResetTimer = <T extends Pick<ExecResult, 'exitCode'>>(
   scope?: 'command' | 'guarded-mutation',
 ) => Promise<T>;
 
+async function readIdleState(
+  vars: SlotVars,
+  defaultBranch: string,
+  time: IdleResetTimer,
+  fetch: boolean,
+) {
+  // Keep the lock sweep on cached release as well, so a stale lock cannot block prepare's fetch.
+  const fetchCommand = fetch
+    ? `git fetch origin ${shellQuote(remoteBranchRefspec(defaultBranch))} && `
+    : '';
+  const result = await time(fetch ? 'idle-fetch' : 'idle-inspect', () =>
+    execSlotGitCommand(
+      vars,
+      withFarmGitConfig(
+        `cd ${shellQuote(vars.remoteRepo)} && { ${PRE_FETCH_CLEANUP_COMMAND}; } && ${fetchCommand}{ ${idleStateCommand(defaultBranch)}; }`,
+      ),
+    ),
+  );
+  for (const note of gitMaintenanceNotes(result.stdout.split(IDLE_STATE_MARKER)[0] ?? ''))
+    console.log(`[slot] ${vars.slotId}: git maintenance: ${note}`);
+  const state = parseIdleState(result.stdout);
+  if (result.exitCode !== 0 || !state) {
+    const stage = fetch ? `git fetch origin ${defaultBranch}` : 'idle-state inspection';
+    throw new Error(`${stage} failed on ${vars.slotId}: ${result.stderr || result.stdout}`);
+  }
+  return state;
+}
+
 export async function resetSlotRepoToIdle(
   vars: SlotVars,
   projectJson: RawProjectJson,
@@ -252,38 +280,9 @@ export async function resetSlotRepoToIdle(
   const repo = shellQuote(vars.remoteRepo);
   const time: IdleResetTimer = options?.time ?? ((_operation, execute) => execute());
   const baseRef = `origin/${defaultBranch}`;
-  // The fetch reports the post-fetch repo state in the same call: one node round trip.
-  const fetchAndInspect = () =>
-    time('idle-fetch', () =>
-      execSlotGitCommand(
-        vars,
-        withFarmGitConfig(
-          `cd ${repo} && { ${PRE_FETCH_CLEANUP_COMMAND}; } && git fetch origin ${shellQuote(remoteBranchRefspec(defaultBranch))} && { ${idleStateCommand(defaultBranch)}; }`,
-        ),
-      ),
-    );
-  let fetched =
-    options?.fetch === false
-      ? await time('idle-inspect', () =>
-          execSlotGitCommand(
-            vars,
-            // The same lock and maintenance repair as a fetch: a killed fetch's stale ref lock
-            // would otherwise block the next prepare's fetch.
-            withFarmGitConfig(
-              `cd ${repo} && { ${PRE_FETCH_CLEANUP_COMMAND}; } && { ${idleStateCommand(defaultBranch)}; }`,
-            ),
-          ),
-        )
-      : await fetchAndInspect();
-  if (options?.fetch === false && fetched.exitCode === 0 && !parseIdleState(fetched.stdout)?.base)
-    fetched = await fetchAndInspect();
-  for (const note of gitMaintenanceNotes(fetched.stdout.split(IDLE_STATE_MARKER)[0] ?? ''))
-    console.log(`[slot] ${vars.slotId}: git maintenance: ${note}`);
-  const state = parseIdleState(fetched.stdout);
-  if (fetched.exitCode !== 0 || !state)
-    throw new Error(
-      `git fetch origin ${defaultBranch} failed on ${vars.slotId}: ${fetched.stderr || fetched.stdout}`,
-    );
+  const fetch = options?.fetch !== false;
+  let state = await readIdleState(vars, defaultBranch, time, fetch);
+  if (!fetch && !state.base) state = await readIdleState(vars, defaultBranch, time, true);
   const linkedWorktree = options?.linkedWorktree ?? state.linked;
   const trackingBranch = resolveSlotTrackingBranchFromProject(
     projectJson,

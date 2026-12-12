@@ -1,79 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import type { SlotVars } from '../../core/config.js';
 import { claimSlotStatusIf } from '../../core/state.js';
-import { shellQuote } from '../../core/tmux.js';
 import { farmslotRoot } from '../../projects/repo-root.js';
 
 import { resetSlotRepoToIdle } from './slot-tracking.js';
-
-async function reset(...args: Parameters<typeof resetSlotRepoToIdle>) {
-  await claimSlotStatusIf(args[0].slotId, () => true, {
-    lifecycle: 'ready',
-    phase: 'idle',
-    agent: 'idle',
-  });
-  return resetSlotRepoToIdle(...args);
-}
-
-function git(cwd: string, ...args: string[]) {
-  const result = spawnSync('git', ['-c', 'core.hooksPath=.git/hooks', ...args], {
-    cwd,
-    encoding: 'utf8',
-  });
-  assert.equal(
-    result.status,
-    0,
-    `git ${args.join(' ')} failed\nstdout=${result.stdout}\nstderr=${result.stderr}`,
-  );
-  return result.stdout.trim();
-}
-
-function slotVars(remoteRepo: string, session: string): SlotVars {
-  return {
-    machine: 'macwork',
-    platform: 'macos',
-    host: 'localhost',
-    sshUser: 'deeeed',
-    osType: 'darwin',
-    claudePath: '',
-    codexPath: '',
-    opencodePath: '',
-    cursorPath: '',
-    grokPath: '',
-    dispatchCmd: '',
-    recycleCmd: '',
-    repo: remoteRepo,
-    remoteRepo,
-    slotMode: 'dispatch',
-    slotEnabled: true,
-    sshTarget: 'localhost',
-    projectName: 'farmslot-farm',
-    slotId: `macwork-${session}`,
-    session,
-    resourceVars: {},
-  };
-}
-
-function initPrimaryRepo(primary: string, bareRemote: string) {
-  mkdirSync(primary, { recursive: true });
-  mkdirSync(bareRemote, { recursive: true });
-  git(primary, 'init', '-q');
-  git(primary, 'config', 'user.email', 'test@example.com');
-  git(primary, 'config', 'user.name', 'Test');
-  writeFileSync(path.join(primary, 'README.md'), 'base\n');
-  git(primary, 'add', 'README.md');
-  git(primary, 'commit', '-qm', 'init');
-  git(primary, 'branch', '-M', 'main');
-  git(bareRemote, 'init', '--bare', '-q');
-  git(primary, 'remote', 'add', 'origin', bareRemote);
-  git(primary, 'push', '-u', 'origin', 'main');
-}
+import { git, initPrimaryRepo, reset, slotVars } from './slot-tracking-reset.test-support.js';
 
 test('resetSlotRepoToIdle returns linked worktree to tracking branch @ origin/main', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'farmslot-slot-tracking-'));
@@ -280,106 +216,18 @@ test('the idle reset that release, prepare, find-slot and recovery share never p
   );
 });
 
-function timedOperations() {
-  const operations: string[] = [];
-  const time: NonNullable<Parameters<typeof resetSlotRepoToIdle>[4]>['time'] = (
-    operation,
-    execute,
-  ) => {
-    operations.push(operation);
-    return execute();
-  };
-  return { operations, time };
-}
-
-function idleRepo(t: { after: (fn: () => void) => void }, prefix: string) {
-  const root = mkdtempSync(path.join(tmpdir(), prefix));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const repo = path.join(root, 'slot');
-  const origin = path.join(root, 'origin.git');
-  initPrimaryRepo(repo, origin);
-  git(repo, 'remote', 'set-head', 'origin', 'main');
-  const fetches = path.join(root, 'fetches');
-  const upload = path.join(root, 'upload.sh');
-  writeFileSync(
-    upload,
-    `#!/bin/sh\necho fetch >> ${shellQuote(fetches)}\nexec git-upload-pack "$@"\n`,
+test('cached idle reset reports the failed inspection and its stderr when the checkout disappears', async (t) => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'idle-reset-inspect-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  await assert.rejects(
+    resetSlotRepoToIdle(slotVars(repo, 'missing-checkout'), {}, undefined, 'main', {
+      fetch: false,
+      time: (operation, execute) => {
+        assert.equal(operation, 'idle-inspect');
+        rmSync(repo, { recursive: true });
+        return execute();
+      },
+    }),
+    /idle-state inspection failed on fixture-missing-checkout:.*(?:ENOENT|No such file)/s,
   );
-  git(repo, 'config', 'remote.origin.uploadpack', `sh ${shellQuote(upload)}`);
-  return { root, repo, origin, fetched: () => existsSync(fetches) };
-}
-
-test('an idle slot on origin/main skips the destructive reset', async (t) => {
-  const { repo, fetched } = idleRepo(t, 'idle-reset-unchanged-');
-  const head = git(repo, 'rev-parse', 'HEAD');
-  const { operations, time } = timedOperations();
-  const result = await reset(slotVars(repo, 'unchanged'), {}, undefined, 'main', { time });
-  assert.equal(result.unchanged, true);
-  assert.deepEqual(operations, ['idle-fetch']);
-  assert.equal(fetched(), true, 'prepare still fetches');
-  assert.equal(git(repo, 'rev-parse', 'HEAD'), head);
-});
-
-test('release reuses the fetched origin/main without reaching the remote', async (t) => {
-  const { repo, fetched } = idleRepo(t, 'idle-reset-no-fetch-');
-  const fetchedBase = git(repo, 'rev-parse', 'origin/main');
-  git(repo, '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'remote advanced');
-  git(repo, 'push', 'origin', 'main');
-  git(repo, 'update-ref', 'refs/remotes/origin/main', fetchedBase);
-  git(repo, 'checkout', '-qb', 'feat/done');
-  const { operations, time } = timedOperations();
-  const result = await reset(slotVars(repo, 'no-fetch'), {}, undefined, 'main', {
-    fetch: false,
-    time,
-  });
-  assert.equal(result.unchanged, false);
-  assert.deepEqual(operations, ['idle-inspect', 'idle-reset']);
-  assert.equal(fetched(), false, 'no fetch reached the remote');
-  assert.equal(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
-  assert.equal(git(repo, 'rev-parse', 'HEAD'), fetchedBase, 'idle on the last fetched origin/main');
-});
-
-test('release fetches when the slot never fetched origin/main', async (t) => {
-  const { repo, fetched } = idleRepo(t, 'idle-reset-never-fetched-');
-  git(repo, 'remote', 'set-head', 'origin', '-d');
-  git(repo, 'update-ref', '-d', 'refs/remotes/origin/main');
-  const { operations, time } = timedOperations();
-  await reset(slotVars(repo, 'never-fetched'), {}, undefined, 'main', { fetch: false, time });
-  assert.deepEqual(operations, ['idle-inspect', 'idle-fetch', 'idle-reset']);
-  assert.equal(fetched(), true);
-  assert.equal(git(repo, 'rev-parse', 'HEAD'), git(repo, 'rev-parse', 'origin/main'));
-});
-
-test('a slot on origin/main with an untracked file still resets, even when status hides it', async (t) => {
-  const { repo } = idleRepo(t, 'idle-reset-not-idle-');
-  git(repo, 'config', 'status.showUntrackedFiles', 'no');
-  writeFileSync(path.join(repo, 'scratch.txt'), 'x\n');
-  const { operations, time } = timedOperations();
-  const result = await reset(slotVars(repo, 'not-idle'), {}, undefined, 'main', { time });
-  assert.equal(result.unchanged, false);
-  assert.deepEqual(operations, ['idle-fetch', 'idle-reset']);
-  assert.equal(existsSync(path.join(repo, 'scratch.txt')), false);
-});
-
-test("release clears a killed fetch's stale ref lock, so the next fetch advances origin/main", async (t) => {
-  const { repo, fetched } = idleRepo(t, 'idle-reset-release-lock-');
-  const fetchedBase = git(repo, 'rev-parse', 'origin/main');
-  git(repo, '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'remote advanced');
-  git(repo, 'push', '-q', 'origin', 'main');
-  const advanced = git(repo, 'rev-parse', 'HEAD');
-  git(repo, 'reset', '-q', '--hard', fetchedBase);
-  git(repo, 'update-ref', 'refs/remotes/origin/main', fetchedBase);
-  const lock = path.join(
-    repo,
-    git(repo, 'rev-parse', '--git-path', 'refs/remotes/origin/main.lock'),
-  );
-  writeFileSync(lock, '');
-  const old = new Date(Date.now() - 60_000);
-  utimesSync(lock, old, old);
-  await reset(slotVars(repo, 'release-lock'), {}, undefined, 'main', { fetch: false });
-  assert.equal(fetched(), false, 'release still does not fetch');
-  assert.equal(existsSync(lock), false, 'the stale lock is gone');
-  // The next prepare's branch fetch, which runs no lock sweep of its own.
-  git(repo, 'fetch', '-q', 'origin', 'main:refs/remotes/origin/main');
-  assert.equal(git(repo, 'rev-parse', 'origin/main'), advanced);
 });
