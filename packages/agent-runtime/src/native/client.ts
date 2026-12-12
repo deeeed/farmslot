@@ -59,6 +59,7 @@ import {
   type RecordedProcess,
   recordedProcessAlive,
 } from './storage.js';
+import type { NativeSessionWait } from './supervision.js';
 import {
   NATIVE_WORKER_CANCEL,
   NATIVE_WORKER_CANCEL_COMMAND,
@@ -926,6 +927,13 @@ export class NativeSessionClient {
       requestId,
       response,
     });
+  }
+  listWaits(owner: string) {
+    if (!existsSync(join(this.root, 'host.json')) && !existsSync(join(this.root, 'sessions')))
+      return Promise.resolve([]);
+    return observeExistingNativeHost(() =>
+      this.call<NativeSessionWait[]>({ method: 'listWaits', owner }),
+    );
   }
   list(owner: string) {
     if (!existsSync(join(this.root, 'host.json')) && !existsSync(join(this.root, 'sessions')))

@@ -203,7 +203,7 @@ export type HostRequest =
       requestId: string;
       response: NativeSessionResponse;
     }
-  | { method: 'list'; owner: string }
+  | { method: 'list' | 'listWaits'; owner: string }
   | { method: 'archiveSessions'; owner: string; ids: string[] }
   | {
       method: 'commandStatus';
@@ -317,7 +317,7 @@ export function decodeRequest(value: unknown): HostRequest {
   const p = object(value);
   const owner = string(p, 'owner');
   const method = p.method;
-  if (method === 'list') return { method, owner };
+  if (method === 'list' || method === 'listWaits') return { method, owner };
   if (method === 'archiveSessions') {
     const ids = p.ids;
     if (

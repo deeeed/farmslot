@@ -18,6 +18,7 @@ function makeManagerState(root: string): ManagerState {
     root,
     executionNodeId: 'local',
     sessions: new Map(),
+    waitingSessions: new Set(),
     archived: new WeakSet(),
     dormant: new WeakMap(),
     persisted: new WeakMap(),
@@ -120,23 +121,52 @@ test('approval.requested and question.requested transition session state to wait
   assert.equal(record.info.state, 'idle');
 });
 
-test('NativeSessionManager reports waiting during a live approval prompt and returns to idle after respond', async () => {
+test('the native host projects an open standalone approval and drops it after progress', async (t) => {
   const fixture = setup();
   const manager = new NativeSessionManager(fixture.root);
   const session = await manager.create('owner', { runner: 'codex', cwd: fixture.cwd });
+  const idle = manager.listWaits('owner');
+  assert.deepEqual(idle, []);
+  const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+  let activeWaitBytes = 0;
   try {
     await manager.send('owner', session.id, 'approval', 'approval');
     await until(() => manager.read('owner', session.id).pendingRequests.length === 1);
     const waiting = manager.read('owner', session.id);
     assert.equal(waiting.session.state, 'waiting');
-    assert.equal(manager.inspect('owner', session.id).state, 'waiting');
+    const [full] = manager.list('owner');
+    assert.equal(full.pendingRequestSince, waiting.pendingRequests[0]!.at);
+    assert.equal(typeof full.turnStartedAt, 'string');
 
-    const requestId = waiting.pendingRequests[0]!.request!.id;
-    await manager.respond('owner', session.id, requestId, { decision: 'approve' });
+    const active = manager.listWaits('owner');
+    activeWaitBytes = bytes(active);
+    assert.deepEqual(JSON.parse(JSON.stringify(active)), [
+      {
+        id: session.id,
+        executionNodeId: 'local',
+        ownerPrincipalId: 'owner',
+        runner: 'codex',
+        pendingRequestSince: waiting.pendingRequests[0]!.at,
+      },
+    ]);
+
+    await manager.respond('owner', session.id, waiting.pendingRequests[0]!.request!.id, {
+      decision: 'approve',
+    });
     await until(() => manager.read('owner', session.id).session.state === 'idle');
-    assert.equal(manager.read('owner', session.id).pendingRequests.length, 0);
+    assert.deepEqual(manager.listWaits('owner'), []);
   } finally {
-    for (const item of manager.list('owner')) await manager.close('owner', item.id);
-    fixture.restore();
+    try {
+      await manager.close('owner', session.id);
+      const retained = manager.list('owner');
+      const settled = manager.listWaits('owner');
+      assert.equal(retained.length, 1);
+      assert.deepEqual(settled, []);
+      t.diagnostic(
+        `Host JSON payload bytes: idle ${bytes(idle)}, one active wait ${activeWaitBytes}, one retained session ${bytes(retained)} → ${bytes(settled)}`,
+      );
+    } finally {
+      fixture.restore();
+    }
   }
 });

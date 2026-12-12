@@ -44,6 +44,7 @@ import {
   setSessionApprovalMode,
   waitCommandStatus,
 } from './manager/session-control.js';
+import { listSessionWaits } from './manager/session-waits.js';
 import { createSession, ensureSession, resumeWorkerSession } from './manager/startup.js';
 import { steerSessionInput } from './manager/steer.js';
 import type { ManagerState, SessionRecord } from './manager/types.js';
@@ -80,6 +81,7 @@ export class NativeSessionManager {
       root,
       executionNodeId,
       sessions: this.sessions,
+      waitingSessions: new Set(),
       attachments: new NativeAttachmentStore(root),
       conversationGeneration: randomUUID(),
       processObservations: new Map(),
@@ -241,6 +243,10 @@ export class NativeSessionManager {
    */
   archiveSessions(owner: string, ids: readonly string[]): NativeSessionArchiveReceipt[] {
     return archiveSessions(this.state, owner, ids);
+  }
+
+  listWaits(owner: string) {
+    return listSessionWaits(this.state, owner);
   }
 
   list(owner: string): NativeSessionSummary[] {

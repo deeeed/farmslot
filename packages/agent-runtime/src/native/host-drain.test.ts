@@ -64,6 +64,7 @@ function managerStateFixture(record: SessionRecord): ManagerState {
     root: '/tmp/unused',
     executionNodeId: 'node-a',
     sessions: new Map([[record.info.id, record]]),
+    waitingSessions: new Set(),
     attachments: {} as ManagerState['attachments'],
     conversationGeneration: 'conv-1',
     processObservations: new Map(),

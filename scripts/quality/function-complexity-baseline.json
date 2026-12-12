@@ -1650,16 +1650,12 @@
       "complexity": 64
     },
     "packages/agent-runtime/src/native/claude.ts::start": {
-      "lines": 588,
+      "lines": 580,
       "complexity": 20
     },
     "packages/agent-runtime/src/native/claude.ts::start.onMessage": {
       "lines": 281,
       "complexity": 72
-    },
-    "packages/agent-runtime/src/native/client.ts::NativeSessionClient.missingCapability": {
-      "lines": 59,
-      "complexity": 40
     },
     "packages/agent-runtime/src/native/codex.ts::start": {
       "lines": 391,
@@ -1686,20 +1682,20 @@
       "complexity": 64
     },
     "packages/agent-runtime/src/native/host.ts::cb:createServer": {
-      "lines": 222,
+      "lines": 196,
       "complexity": 1
     },
     "packages/agent-runtime/src/native/host.ts::cb:createServer.cb:socket.on(end)": {
-      "lines": 203,
+      "lines": 181,
       "complexity": 1
     },
     "packages/agent-runtime/src/native/host.ts::cb:createServer.cb:socket.on(end).<anon:1>": {
-      "lines": 201,
-      "complexity": 52
+      "lines": 179,
+      "complexity": 39
     },
     "packages/agent-runtime/src/native/ipc.ts::decodeRequest": {
-      "lines": 287,
-      "complexity": 102
+      "lines": 282,
+      "complexity": 99
     },
     "packages/agent-runtime/src/native/msp-stream.ts::MspTextStream.accept": {
       "lines": 46,
@@ -1718,8 +1714,8 @@
       "complexity": 9
     },
     "packages/agent-runtime/src/native/service.ts::routeNativeSession": {
-      "lines": 271,
-      "complexity": 81
+      "lines": 239,
+      "complexity": 73
     },
     "packages/agent-runtime/src/native/worker-history.ts::NativeWorkerHistory.observe": {
       "lines": 74,
@@ -1806,27 +1802,23 @@
       "complexity": 1
     },
     "packages/cli/src/commands/chat-model.ts::evaluateChatWaitState": {
-      "lines": 141,
+      "lines": 136,
       "complexity": 40
     },
     "packages/cli/src/commands/chat-model.ts::formatInteractiveCardsPlainText.cb:segments.map": {
       "lines": 85,
       "complexity": 41
     },
-    "packages/cli/src/commands/chat-model.ts::projectChatTurns": {
-      "lines": 181,
-      "complexity": 62
-    },
     "packages/cli/src/commands/chat.ts::launchChatTui": {
       "lines": 148,
       "complexity": 37
     },
     "packages/cli/src/commands/chat.ts::registerChatCommand": {
-      "lines": 364,
+      "lines": 314,
       "complexity": 1
     },
     "packages/cli/src/commands/chat.ts::sendChatMessage": {
-      "lines": 134,
+      "lines": 128,
       "complexity": 22
     },
     "packages/cli/src/commands/chat.ts::waitForChatTurn": {

@@ -56,7 +56,8 @@ export interface PRPushListResult {
 /** Recipient-scoped attention. It conveys no monitor policy or execution authority. */
 export interface PRPushAttention {
   id: string;
-  kind: 'monitor' | 'rule';
+  /** `native-stall`: a native session waiting on an approval, queued input or one long turn. */
+  kind: 'monitor' | 'rule' | 'native-stall';
   teamId?: string;
   title: string;
   body: string;

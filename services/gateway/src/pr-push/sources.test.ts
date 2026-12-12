@@ -105,3 +105,47 @@ test('team incident audiences retain their own acknowledgement and lose access w
   assert.equal(read('owner').length, 0);
   assert.equal(read('recipient').length, 0);
 });
+
+test('admins get a stuck native session as attention that opens the session', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'pr-push-native-stall-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const authorized = (id: string) => id === 'admin';
+  const monitors = new PRMonitoringService(
+    await PRMonitorStore.load(join(directory, 'monitors.json')),
+    authorized,
+    () => {},
+    async () => observation,
+  );
+  const rules = new PRRuleService(
+    await PRRuleStore.load(join(directory, 'rules.json')),
+    authorized,
+    () => {},
+  );
+  const now = Date.parse('2026-12-12T10:00:00.000Z');
+  const stall = {
+    id: 'native-stall:node-a:s-1:approval:2026-12-12T09:53:00.000Z',
+    kind: 'approval' as const,
+    executionNodeId: 'node-a',
+    sessionId: 's-1',
+    name: 'lead',
+    runner: 'claude',
+    since: '2026-12-12T09:53:00.000Z',
+  };
+  const read = (id: string) => prPushSources(id, monitors, rules, authorized, now, [stall]);
+  assert.deepEqual(read('admin'), [
+    {
+      id: stall.id,
+      kind: 'native-stall',
+      title: 'lead on node-a',
+      body: 'An approval or question has waited more than 5 min.',
+      route: '/native?sessionId=s-1&executionNodeId=node-a',
+      createdAt: stall.since,
+      current: true,
+    },
+  ]);
+  assert.deepEqual(
+    prPushSources('admin', monitors, rules, authorized, now + 60_000, [stall]),
+    read('admin'),
+  );
+  assert.deepEqual(read('operator'), []);
+});

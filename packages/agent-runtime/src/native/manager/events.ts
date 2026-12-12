@@ -41,6 +41,17 @@ function applyErrorEvent(
   event: NativeEventInput,
   enriched: NativeSessionEvent,
 ): void {
+  if (
+    event.data?.steerReplayMissing === true &&
+    event.commandId &&
+    record.steering?.delete(event.commandId)
+  ) {
+    const command = record.commands.get(event.commandId);
+    if (command?.state === 'unknown') {
+      command.state = 'failed';
+      command.outcome = 'failed';
+    }
+  }
   if (event.status === 'failed') record.info.state = 'closing';
   const detail = classifyEventContextTooLargeDetail(event);
   if (!detail) return;
@@ -57,6 +68,7 @@ function applyTurnCompleted(
 ): void {
   if (record.info.state !== 'closing') record.info.state = 'idle';
   record.pendingRequests.clear();
+  delete record.info.turnStartedAt;
   const priorContextTooLarge = record.turnContextTooLarge;
   record.turnContextTooLarge = undefined;
   if (event.status === 'completed') {
@@ -84,12 +96,16 @@ function applyTurnCompleted(
     settle(command);
     command.structuredResult = structuredResult;
   }
-  // Messages added to this turn end with it, so they never hold up queued input.
+  // Messages added to this turn end with it, so they never hold up queued input. A runner that
+  // accepts on consumption has not taken an unaccepted one in yet: it runs as the next turn, so
+  // it stays open and holds queued input until then.
+  const awaitsConsumption = record.adapter?.steerAcceptance === 'consumption';
   for (const id of record.steering ?? []) {
     const steered = record.commands.get(id);
+    if (steered?.state === 'unknown' && awaitsConsumption) continue;
     if (steered && ['unknown', 'accepted'].includes(steered.state)) settle(steered);
+    record.steering!.delete(id);
   }
-  record.steering?.clear();
 }
 
 function applySessionClosed(
@@ -117,6 +133,7 @@ function applySessionClosed(
           ? 'process-missing'
           : 'process-exit';
   record.info.state = event.status === 'failed' ? 'failed' : 'closed';
+  delete record.info.turnStartedAt;
   if (event.status === 'failed') {
     const closedError = typeof event.data?.error === 'string' ? event.data.error : event.text;
     const contextTooLargeDetail =
@@ -164,6 +181,16 @@ function applyCommandAccepted(record: SessionRecord, event: NativeEventInput): v
   if (!command) return;
   command.accepted = true;
   if (!['completed', 'failed'].includes(command.state)) command.state = 'accepted';
+  if (
+    event.data?.startsOwnTurn === true &&
+    record.steering?.has(event.commandId) &&
+    !record.readOnlyCheckout
+  )
+    record.turnStart = {
+      commandId: event.commandId,
+      unavailable:
+        'The runner started this turn with a steered message before a checkpoint could be taken',
+    };
 }
 
 function applyEventTransition(
@@ -177,6 +204,7 @@ function applyEventTransition(
     applySessionStartedEvent(record.info, event, record.discoveredSkills);
   else if (event.type === 'turn.started' && record.info.state !== 'closing') {
     if (record.pendingRequests.size === 0) record.info.state = 'running';
+    record.info.turnStartedAt ??= enriched.at;
     record.turnContextTooLarge = undefined;
     delete record.info.error;
     delete record.info.errorCode;
@@ -255,6 +283,10 @@ export function appendSessionEvent(
       checkpointAfter(state, record, start, (target, next) =>
         appendSessionEvent(state, target, next),
       );
+    state.scheduleQueuedInput(record);
+  } else if (event.type === 'command.accepted' && event.data?.startsOwnTurn === true) {
+    record.turnEnd?.abandon('The next turn started before its predecessor could be checkpointed');
+  } else if (event.type === 'error' && event.data?.steerReplayMissing === true) {
     state.scheduleQueuedInput(record);
   }
 }

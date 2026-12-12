@@ -64,9 +64,9 @@ import {
   isActiveNativeSession,
   isCopilotRuntimeReady,
   matchesCopilotNativeSession,
-  projectChatTurns,
   sanitizeTerminalText,
 } from '../commands/chat-model.js';
+import { projectRecentChat } from '../commands/chat-turns.js';
 import type { GatewayConnection } from '../gateway-client.js';
 
 import {
@@ -105,6 +105,7 @@ import {
   ChatBannerBox,
   ChatPickerListComponent,
   createChatSlashAutocompleteProvider,
+  userMessageText,
 } from './chat-pi-tui-components.js';
 import { steerAllTuiQueuedFollowUps } from './chat-queued-followups.js';
 import {
@@ -1068,7 +1069,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       }
     }
 
-    const turns = projectChatTurns(events, commands);
+    const { turns, unconfirmedMessages } = projectRecentChat(events, commands, Infinity);
     lastProjectedTurns = turns;
     const isRunning = Boolean(live && (live.state === 'running' || live.state === 'starting'));
     const isWaiting = Boolean(live && live.state === 'waiting');
@@ -1167,12 +1168,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
         if (i > 0) transcriptContainer.addChild(new Spacer(1));
 
         if (turn.userText) {
-          const safeUser = sanitizeTerminalText(turn.userText).replace(/\r\n/g, '\n');
-          const userLines = safeUser
-            .split('\n')
-            .map((line, idx) => (idx === 0 ? `${ansi.boldCyan('You:')} ${line}` : `  ${line}`))
-            .join('\n');
-          transcriptContainer.addChild(new Text(userLines, 1, 0));
+          transcriptContainer.addChild(userMessageText(ansi.boldCyan('You:'), turn.userText));
         }
 
         if (turn.thinkingText?.trim()) {
@@ -1315,6 +1311,9 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
         }
       }
     }
+
+    for (const { text } of unconfirmedMessages)
+      transcriptContainer.addChild(userMessageText(ansi.boldYellow('You (unconfirmed):'), text));
 
     for (const key of markdownCache.keys()) {
       if (!usedCacheKeys.has(key)) markdownCache.delete(key);

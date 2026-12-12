@@ -21,15 +21,34 @@ export const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** How long an idle-runner upgrade fence holds without the stop that should follow it. */
 export const IDLE_RUNNER_FENCE_MS = Number(process.env.FARMSLOT_NATIVE_IDLE_FENCE_MS) || 60_000;
 
+export function isSettledState(info: NativeSessionInfo, pendingCount: number): boolean {
+  return (
+    ['closed', 'failed'].includes(info.state) && info.processStopped === true && pendingCount === 0
+  );
+}
+
 export interface StoredCommand extends NativeCommandReceipt {
   text: string;
   attachments?: NativeChatAttachmentInput[];
   leaseId?: string;
+  /** When the command entered the queue; absent on older journals. */
+  queuedAt?: string;
 }
 
 /** Keep idempotency for the full journal and bound the receipt window returned by reads. */
 export class NativeCommandReceipts extends Map<string, StoredCommand> {
   private readonly recent = new Map<string, StoredCommand>();
+  private readonly queued = new Map<string, StoredCommand>();
+
+  updateQueue(command: StoredCommand): void {
+    if (command.queued && !command.submitted && command.state === 'pending')
+      this.queued.set(command.commandId, command);
+    else this.queued.delete(command.commandId);
+  }
+
+  queuedValues(): IterableIterator<StoredCommand> {
+    return this.queued.values();
+  }
 
   override set(id: string, command: StoredCommand): this {
     // Updates keep their original insertion order, even after a receipt ages out.
@@ -40,6 +59,7 @@ export class NativeCommandReceipts extends Map<string, StoredCommand> {
         if (!oldest.done) this.recent.delete(oldest.value);
       }
     }
+    this.updateQueue(command);
     return super.set(id, command);
   }
 
@@ -109,6 +129,7 @@ export interface ManagerState {
   readonly root: string;
   readonly executionNodeId: string;
   readonly sessions: Map<string, SessionRecord>;
+  readonly waitingSessions: Set<SessionRecord>;
   readonly attachments: NativeAttachmentStore;
   readonly conversationGeneration: string;
   readonly processObservations: ProcessMetadataCache;
