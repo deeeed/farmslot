@@ -1064,18 +1064,16 @@ test('an unconfirmed cleanup stop refuses recovery, names it and keeps the hold'
   const run = await seedUnconfirmedCleanup(t);
   const observed = await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 });
   assert.equal(observed.terminalCleanupOwner, false, 'recovery cannot prove the earlier stop');
+  const named = `Run ${run.id.slice(0, 8)}'s cleanup stop on slot example-slot is unconfirmed; recovery cannot prove its resources stopped, so the slot needs manual intervention`;
   const result = await recover();
   assert.equal(result.refreshed, false);
-  assert.equal(
-    result.detail,
-    `Run ${run.id.slice(0, 8)}'s cleanup stop on slot example-slot is unconfirmed; inspect the slot's resources and retry \`farmslot slot release example-slot\``,
-  );
+  assert.equal(result.detail, named);
   const viaIdentity = await recover({
     recover: false,
     expectedWorkspace: slotWorkspaceIdentity(observed),
   });
   assert.equal(viaIdentity.refreshed, false);
-  assert.equal(viaIdentity.detail, 'Slot has a cleanup or handoff owner');
+  assert.equal(viaIdentity.detail, named, 'both request shapes get the same refusal');
   assert.deepEqual(calls, [], 'neither release nor reset ran');
   const row = await core.readSlotRow('example-slot');
   assert.equal(row?.cleanup_run_id, run.id);
@@ -1141,7 +1139,8 @@ test('a recovery refused before its fence leaves the cleanup owner in place', as
   const observed = await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 });
   const stale = { ...slotWorkspaceIdentity(observed), epoch: observed.epoch - 1 };
   const result = await recover({ recover: false, expectedWorkspace: stale });
-  assert.equal(result.reason, 'identity-changed');
+  assert.equal(result.reason, 'protected', 'the unconfirmed stop outranks a stale identity');
+  assert.match(result.detail ?? '', /needs manual intervention/);
   assert.deepEqual(calls, []);
   const row = await core.readSlotRow('example-slot');
   assert.equal(row?.cleanup_run_id, run.id);

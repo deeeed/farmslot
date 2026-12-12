@@ -49,21 +49,25 @@ export async function adoptableCleanupOwner(row: SlotRow): Promise<string | null
   return owner && row.workspace_recovery && (await isTerminalCleanupOwner(row)) ? owner : null;
 }
 
-/** Why a `--recover` entry may not start; an adoptable finished cleanup owner does not block. */
+/**
+ * Why a recovery entry may not start. A finished cleanup owner whose resource stop never
+ * confirmed holds the slot for manual intervention on both request shapes: recovery cannot prove
+ * that stop finished, and no command clears the hold yet. On `--recover`, an adoptable finished
+ * cleanup owner does not block.
+ */
 export async function recoverEntryRefusal(
-  slotId: string,
+  { slotId, recover }: { slotId: string; recover?: boolean },
   row: SlotRow | null,
   adoptedCleanup: string | null,
 ): Promise<string | undefined> {
+  const unconfirmed =
+    row?.[SLOT_CLEANUP_STOP_UNCONFIRMED] === true && (await finishedCleanupOwner(row));
+  if (unconfirmed)
+    return `Run ${unconfirmed.slice(0, 8)}'s cleanup stop on slot ${slotId} is unconfirmed; recovery cannot prove its resources stopped, so the slot needs manual intervention`;
+  if (!recover) return undefined;
   if (!row?.workspace_recovery) return 'Slot has no pending workspace recovery';
-  if (text(row.handoff_run_id)) return 'Slot has a cleanup or handoff owner';
-  if (text(row.cleanup_run_id) && !adoptedCleanup) {
-    const finished =
-      row[SLOT_CLEANUP_STOP_UNCONFIRMED] === true && (await finishedCleanupOwner(row));
-    return finished
-      ? `Run ${finished.slice(0, 8)}'s cleanup stop on slot ${slotId} is unconfirmed; inspect the slot's resources and retry \`farmslot slot release ${slotId}\``
-      : 'Slot has a cleanup or handoff owner';
-  }
+  if (text(row.handoff_run_id) || (text(row.cleanup_run_id) && !adoptedCleanup))
+    return 'Slot has a cleanup or handoff owner';
   return workspaceProtectedReason(slotId, row);
 }
 

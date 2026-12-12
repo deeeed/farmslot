@@ -156,8 +156,7 @@ export async function recoverSlotWorkspace(
     // A finished run's unfinished cleanup (possibly a stop that never confirmed) is taken over,
     // not dropped: its owner stays on the row until this recovery's release has stopped it.
     const adoptedCleanup = entryRow ? await adoptableCleanupOwner(entryRow) : null;
-    const entryRefusal =
-      params.recover && (await recoverEntryRefusal(params.slotId, entryRow, adoptedCleanup));
+    const entryRefusal = await recoverEntryRefusal(params, entryRow, adoptedCleanup);
     if (entryRefusal) return refuse('protected', entryRefusal);
     let workspace = await inspectSlotWorkspace(params.slotId, {
       timeoutMs: RECOVERY_PROBE_TIMEOUT_MS,
