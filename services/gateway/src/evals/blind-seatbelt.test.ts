@@ -303,6 +303,47 @@ test('blind profile denies outbound Unix sockets except the system DNS endpoint'
   assert.equal(profile.split('(allow network-outbound').length, 2);
 });
 
+test('blind profile admits only this user browser validation lock directory in shared temp', (t) => {
+  const { root, profile } = generatedProfile(t);
+  const shared = `/private/tmp/farmslot-browser-validation-${process.getuid!()}`;
+  for (const alias of [shared, shared.slice('/private'.length)]) {
+    const rule = `(allow file-read* file-write* (subpath ${JSON.stringify(alias)}))`;
+    assert.ok(profile.includes(rule), profile);
+    assert.ok(profile.indexOf(rule) > profile.indexOf('(deny file-write* (subpath "/tmp"))'));
+  }
+  const tempAllowances = profile
+    .split('\n')
+    .filter((line) => line.startsWith('(allow') && /"(\/private)?\/tmp\//u.test(line))
+    // Linux test roots live in /tmp; the checkout allowance is not shared temp.
+    .filter((line) => !line.includes(root));
+  assert.equal(tempAllowances.length, 2, tempAllowances.join('\n'));
+  if (process.platform !== 'darwin') return;
+  // Run the generated profile: the lock directory accepts a pending lock,
+  // while a sibling and a lookalike prefix stay denied.
+  mkdirSync(shared, { recursive: true, mode: 0o700 });
+  const name = `.seatbelt-probe.${process.pid}.${Date.now().toString(16)}`;
+  const write = (target: string) =>
+    spawnSync(
+      '/usr/bin/sandbox-exec',
+      ['-p', profile, '/bin/sh', '-c', 'printf x > "$1" && cat "$1"', 'probe', target],
+      { encoding: 'utf8', timeout: 2000 },
+    );
+  for (const target of [`${shared}/${name}`, `/tmp/${shared.slice(13)}/${name}.alias`]) {
+    t.after(() => rmSync(target, { force: true }));
+    const allowed = write(target);
+    assert.ifError(allowed.error);
+    assert.equal(allowed.status, 0, allowed.stderr);
+    assert.equal(allowed.stdout, 'x');
+  }
+  for (const target of [`/private/tmp/other${name}`, `${shared}-sibling${name}`]) {
+    t.after(() => rmSync(target, { force: true }));
+    const denied = write(target);
+    assert.ifError(denied.error);
+    assert.notEqual(denied.status, 0);
+    assert.match(denied.stderr, /Operation not permitted/u);
+  }
+});
+
 test('blind profile blocks SSH and remote shell TCP, SSH executables and credential paths', (t) => {
   const { root, home, profile } = generatedProfile(t);
   // Wildcard addresses also cover localhost DNS, IPv6 and other 127/8 aliases.

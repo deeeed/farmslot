@@ -661,6 +661,10 @@ def host_secret_rules(spec, repo, capsule, checkouts):
     return rules + rename_guard_rules(roots)
 
 
+def browser_validation_dir():
+    return '/private/tmp/farmslot-browser-validation-%d' % os.getuid()
+
+
 def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     # Deny reads of other slot checkouts, the original checkout a linked worktree
     # shares objects with, every blind capsule except this boundary, and the
@@ -683,6 +687,10 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     rules = ['(version 1)', '(allow default)',
                       *['(deny file-write* (subpath %s))' % quote(p)
                         for value in shared_temp for p in path_aliases(value)],
+                      # Browser validation quarantines ports machine-wide for this
+                      # user, so its lock directory is shared with the host.
+                      *['(allow file-read* file-write* (subpath %s))' % quote(p)
+                        for p in path_aliases(browser_validation_dir())],
                       *([] if spec.get('proofBoundary') else [
                           '(allow file-write* (subpath %s))' % quote(repo)]),
                       *worker_access_rules(repo),

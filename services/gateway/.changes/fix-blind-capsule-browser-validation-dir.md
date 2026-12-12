@@ -1,0 +1,1 @@
+- Let blind eval capsules write browser validation port-quarantine locks under `/private/tmp/farmslot-browser-validation-<uid>`, the current user's shared lock directory, while other shared temp paths stay read-only.
