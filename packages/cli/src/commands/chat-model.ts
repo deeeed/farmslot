@@ -5,7 +5,6 @@ import {
   type NativeCommandReceipt,
   type NativeSessionEvent,
   type NativeSessionInfo,
-  type NativeSessionTool,
   parseInteractiveCards,
   resolveCommandCenterCardTarget,
   VISUAL_CARD_DEFAULT_HEIGHT,
@@ -43,7 +42,7 @@ export interface ChatPendingRequestSummary {
   type: 'approval.requested' | 'question.requested';
   title: string;
   detail?: string;
-  tool?: NativeSessionTool;
+  tool?: NativeSessionEvent['tool'];
   questions?: NonNullable<NativeSessionEvent['request']>['questions'];
   at: string;
 }
