@@ -327,7 +327,7 @@ for (const scenario of [
     assert.equal(prepares, skipPrepare ? 0 : 1);
     assert.equal(preparation.outputs?.skipped === true, skipPrepare);
     await assert.rejects(
-      executeDispatchStep(run.id, {
+      executeDispatchStep(run.id, 0, {
         stepPartialIO: new Map(),
         blockedRunError: (message) => new Error(message),
       }),

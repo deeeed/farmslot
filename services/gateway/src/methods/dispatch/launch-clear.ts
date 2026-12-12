@@ -1,7 +1,7 @@
 // launch-clear.ts — the non-role-window launch sequence (prelude clears +
 // launch line) with lost-session self-healing, ownership-fenced.
 
-import { type RunStatus, TERMINAL_RUN_STATUSES } from '@farmslot/protocol';
+import { type Run, type RunStatus, TERMINAL_RUN_STATUSES } from '@farmslot/protocol';
 
 import { shellQuote } from '../../core/tmux.js';
 
@@ -70,6 +70,28 @@ export function recreationOwnershipViolation(opts: {
     return `slot lifecycle is ${opts.slotLifecycle ?? 'unknown'}; the claim on ${opts.slotId} is gone`;
   }
   return null;
+}
+
+/** Throws unless the dispatch may recreate the session, from a fresh read of the run and slot. */
+export async function assertRecreationOwned(opts: {
+  run: Pick<Run, 'id' | 'status' | 'slotId'> | null | undefined;
+  hasRunContext: boolean;
+  slotId: string;
+  session: string;
+  readSlotField: (slotId: string, field: string) => Promise<unknown>;
+}): Promise<void> {
+  const [slotLifecycle, slotPhase] = await Promise.all([
+    opts.readSlotField(opts.slotId, 'lifecycle'),
+    opts.readSlotField(opts.slotId, 'phase'),
+  ]);
+  const violation = recreationOwnershipViolation({
+    run: opts.run ?? null,
+    hasRunContext: opts.hasRunContext,
+    slotId: opts.slotId,
+    slotLifecycle: typeof slotLifecycle === 'string' ? slotLifecycle : null,
+    slotPhase: typeof slotPhase === 'string' ? slotPhase : null,
+  });
+  if (violation) throw new Error(`Not recreating session ${opts.session}: ${violation}`);
 }
 
 const defaultSleep = (ms: number): Promise<void> =>

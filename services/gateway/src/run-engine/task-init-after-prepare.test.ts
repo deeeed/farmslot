@@ -403,7 +403,7 @@ test(
     const before = initialized.length;
 
     await assert.rejects(
-      executeDispatchStep(run.id, {
+      executeDispatchStep(run.id, 0, {
         stepPartialIO: new Map(),
         blockedRunError: (message) => new Error(message),
       }),

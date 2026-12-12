@@ -21,7 +21,7 @@ test(
     // No gateway imports until the process is confined to the test runner's socket.
     assert.ok(isolated);
     const { buildRoleLaunchCommandWithDiagnosticHold } =
-      await import('../methods/dispatch/execute.js');
+      await import('../methods/dispatch/role-target.js');
     const { writeTmuxLaunchScript } = await import('./tmux-launch-script.js');
     const { shellQuote } = await import('./tmux.js');
     const { makeVars } = await import('../runners/test-fixtures.js');

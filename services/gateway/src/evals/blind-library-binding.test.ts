@@ -37,7 +37,6 @@ const { commitRunEvalLibraryBinding, createRun, getRun, inRunWriteTurn, updateRu
 const { enqueueRunWrite } = await import('../runs/store/persistence.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
 const { buildRunnerSessionReloadCommand } = await import('../runners/launch-command.js');
-const { runReplayStep } = await import('../methods/run/replay-step.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
 const { blindTrialWorkerBoundary, withBlindTrialBoundary } = await import('./blind-git.js');
 const { blindTrialDispatchBoundary } = await import('./blind-trial-library-binding.js');
@@ -216,7 +215,9 @@ const inputsUnchanged = async () => {};
 
 /** Build a trial launch and admit it, as dispatch does after its last check. */
 async function admittedLaunch(id: string, worker: WorkerShellContext) {
-  const dispatch = blindTrialDispatchBoundary(getRun(id), worker, inputsUnchanged);
+  const run = getRun(id);
+  const generation = run?.engineState?.generation ?? 0;
+  const dispatch = blindTrialDispatchBoundary(run, worker, inputsUnchanged, generation);
   assert.ok(dispatch);
   await dispatch.admit();
   return dispatch.boundary;
@@ -232,7 +233,7 @@ test('a launch saves its library binding only once admitted', async (t) => {
   };
   const pinned = 'arm-b=/pinned/arm-b';
   // Preflight refuses this launch: the project moved to another arm before respawn.
-  const refused = blindTrialDispatchBoundary(getRun(run.id), worker, inputsUnchanged);
+  const refused = blindTrialDispatchBoundary(getRun(run.id), worker, inputsUnchanged, 1);
   assert.ok(refused);
   assert.equal(refused.boundary.recipeLibraryPath, pinned);
   assert.equal(bindingOf(run.id), undefined);
@@ -293,7 +294,7 @@ async function holdRunQueue(id: string) {
 test('a launch superseded while its save is queued never reaches disk', async (t) => {
   const run = trialRun(t);
   const worker = { projectJson, vars: makeVars({}), runDomain: 'arm-b' };
-  const stale = blindTrialDispatchBoundary(getRun(run.id), worker, inputsUnchanged);
+  const stale = blindTrialDispatchBoundary(getRun(run.id), worker, inputsUnchanged, 1);
   assert.ok(stale);
   const release = await holdRunQueue(run.id);
   const saving = stale.admit();
@@ -356,6 +357,7 @@ test('a config edit made while the save is queued refuses the launch and saves n
       if (readFileSync(config, 'utf8') !== admittedConfig)
         throw new Error('Worker launch inputs changed during preflight');
     },
+    1,
   );
   assert.ok(launch);
   assert.equal(launch.boundary.recipeLibraryPath, armB);
@@ -451,48 +453,4 @@ test('a replay takes the run only after a binding save finishes its check and re
   await enqueueRunWrite(run.id, async () => {});
   assert.equal(getRun(run.id)?.engineState?.generation, 2);
   assert.deepEqual(savedBindingOf(run.id), { recipeLibraryPath: armB });
-});
-
-test('run.replay supersedes a run only in its write turn', async (t) => {
-  const run = createRun({ flowType: 'dev', project: 'fixture', ticketOrPr: 'PROJ-1' });
-  t.after(() => deleteTestRunIfPresent(run.id));
-  updateRun(run.id, {
-    status: 'human-gating',
-    steps: run.steps.map((step) => ({
-      ...step,
-      status: step.name === 'human-gate' ? 'running' : 'done',
-    })),
-  });
-  const generation = getRun(run.id)?.engineState?.generation ?? 0;
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  let atPlan = () => {};
-  const planned = new Promise<void>((resolve) => (atPlan = resolve));
-  const stop = new Error('Observed the superseded run');
-  let replay: Promise<unknown> | undefined;
-  try {
-    replay = runReplayStep({ runId: run.id, stepName: 'human-gate' }, () => {}, {
-      afterGenerationBump: async () => {
-        throw stop;
-      },
-      // The last await before replay takes the run: a save enters its write turn here.
-      afterSlotPlanning: async () => {
-        void enqueueRunWrite(run.id, () => held);
-        atPlan();
-      },
-    });
-    const settled = replay.then(
-      () => 'taken',
-      () => 'taken',
-    );
-    await Promise.race([planned, replay]);
-    const turn = new Promise((resolve) => setImmediate(() => resolve('waiting')));
-    assert.equal(await Promise.race([settled, turn]), 'waiting', 'replay waited for the save');
-    assert.equal(getRun(run.id)?.engineState?.generation ?? 0, generation);
-  } finally {
-    // Teardown waits for the run's writes, so a failure must not leave this one held.
-    release();
-  }
-  await assert.rejects(replay, (error) => error === stop);
-  assert.equal(getRun(run.id)?.engineState?.generation, generation + 1);
 });

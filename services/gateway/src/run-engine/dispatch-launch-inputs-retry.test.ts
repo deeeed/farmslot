@@ -30,7 +30,7 @@ let supersedeClaim = false;
 let warmSuccess = false;
 let parent: Run | undefined;
 let slotRow: Record<string, unknown> | undefined;
-const partialIO: Parameters<typeof executeDispatchStep>[1]['stepPartialIO'] = new Map();
+const partialIO: Parameters<typeof executeDispatchStep>[2]['stepPartialIO'] = new Map();
 const stop = new Error('Stop after the dispatch attempt');
 const vars: SlotVars = {
   slotId: 'fixture',
@@ -129,7 +129,7 @@ const dispatchOnce = () => {
     engineState: { flags: { skipPrepare: true } },
   });
   if (priorWorker) current.metrics.runnerSessionId = 'existing-worker';
-  return executeDispatchStep(current.id, {
+  return executeDispatchStep(current.id, 0, {
     stepPartialIO: partialIO,
     blockedRunError: (message) => new Error(message),
   });
@@ -273,7 +273,7 @@ for (const scenario of [
       idle_devservers: ['test-fixture'],
     };
     try {
-      const work = executeDispatchStep(current.id, {
+      const work = executeDispatchStep(current.id, 0, {
         stepPartialIO: partialIO,
         blockedRunError: (message, detail) => Object.assign(new Error(message), { detail }),
       });

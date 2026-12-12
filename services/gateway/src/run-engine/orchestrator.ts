@@ -1972,7 +1972,7 @@ async function executeSourcedStep(
         stepPartialIO,
       });
     case S.DISPATCH:
-      return executeDispatchStep(runId, {
+      return executeDispatchStep(runId, generation, {
         stepPartialIO,
         blockedRunError: (message, reason) => new BlockedRunError(message, reason),
       });

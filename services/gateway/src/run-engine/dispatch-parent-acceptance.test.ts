@@ -95,7 +95,7 @@ for (const mode of ['fresh', 'native', 'warm', 'nudge'] as const) {
     staged = 0;
     effects = 0;
     await assert.rejects(
-      executeDispatchStep(current.id, {
+      executeDispatchStep(current.id, 0, {
         stepPartialIO: new Map(),
         blockedRunError: (message) => new Error(message),
       }),

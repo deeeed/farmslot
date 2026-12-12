@@ -102,7 +102,7 @@ test(
     });
     // Gateway modules load only once the process is confined to its private tmux socket.
     const { buildRoleLaunchCommandWithDiagnosticHold } =
-      await import('../methods/dispatch/execute.js');
+      await import('../methods/dispatch/role-target.js');
     const { writeTmuxLaunchScript } = await import('../core/tmux-launch-script.js');
     const { respawnTmuxWindowWithCommand } = await import('../core/tmux.js');
     const { WORKER_ENV_PREFIX } = await import('../runners/registry.js');
@@ -355,7 +355,7 @@ test(
       process.env.PATH = previousPath;
     });
     const { buildRoleLaunchCommandWithDiagnosticHold } =
-      await import('../methods/dispatch/execute.js');
+      await import('../methods/dispatch/role-target.js');
     const { writeTmuxLaunchScript } = await import('../core/tmux-launch-script.js');
     const launch = await import('../runners/launch-command.js');
     const { makeVars } = await import('../runners/test-fixtures.js');
@@ -562,7 +562,7 @@ blind['prepare_boundary']({'repo': sys.argv[2], 'siblingRepos': [], 'launchDirs'
             break;
         }
         const output = `${text}\n${existsSync(log) ? readFileSync(log, 'utf8') : ''}`
-           
+
           .replaceAll(
             /\u001b(?:\[[0-9;?<>=]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[()][0-9A-B])/gu,
             '',

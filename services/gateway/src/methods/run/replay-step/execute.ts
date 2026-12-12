@@ -105,12 +105,13 @@ export async function executeReplayRunStep(
         })
       : undefined;
     if (hooks.afterSlotPlanning) await hooks.afterSlotPlanning();
-    const { cancelledEngine, ownedGeneration } = await takeRunForReplay(
+    const taking = takeRunForReplay(
       params.runId,
       plan,
       { slotId: priorRunSlotId, generation: selectionGeneration },
       hooks,
     );
+    const { cancelledEngine, ownedGeneration } = taking instanceof Promise ? await taking : taking;
     if (reviewFlight) reviewFlight.generation = ownedGeneration;
     nativeReplayGeneration = ownedGeneration;
     const assertNativeReplayCurrent = () => {

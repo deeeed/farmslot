@@ -158,12 +158,16 @@ import { copyPreparedTaskRootSidecars, copyTaskDirSubdirectories } from '../../t
 import { watchContext, watchSlot } from '../../tasks/watcher.js';
 import { killAgentInSession, slotPrepare } from '../slot.js';
 
-import { recreationOwnershipViolation, runLaunchPreludeAndSend } from './launch-clear.js';
+import { assertRecreationOwned, runLaunchPreludeAndSend } from './launch-clear.js';
 import {
   capturePressureAdmissionDecisionsLightweight,
   PressureAdmissionRejectedError,
 } from './pressure-admission.js';
-import { buildDispatchRoleShellCommand, parseCapturedAgentPaneTarget } from './role-target.js';
+import {
+  buildDispatchRoleShellCommand,
+  buildRoleLaunchCommandWithDiagnosticHold,
+  parseCapturedAgentPaneTarget,
+} from './role-target.js';
 import { resolveDispatchSafetyTier } from './safety-tier.js';
 import {
   buildSlotClaimStatus,
@@ -190,11 +194,11 @@ export {
   resolvePrRef,
   validateTicketRef,
 } from './ticket-ref.js';
-import { blindLaunchScript } from '../../evals/blind-git.js';
 import { blindTrialDispatchBoundary } from '../../evals/blind-trial-library-binding.js';
 import { usesEvalTrialCapsule } from '../../evals/trial-policy.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js';
+import { runGenerationOf } from '../../run-engine/run-generation.js';
 import { admitWorkerLaunch } from '../../run-engine/worker-launch-preflight.js';
 
 /**
@@ -220,7 +224,6 @@ const LAUNCH_PRELUDE_SETTLE_MS = 50;
  * pane; with dispatch's pane-died hook that removes the whole role window.
  */
 const ROLE_WINDOW_STARTUP_SETTLE_MS = 500;
-const ROLE_LAUNCH_FAILURE_DIAGNOSTIC_HOLD_SECONDS = 45;
 
 type EventEmitter = (event: string, payload: unknown) => void;
 
@@ -751,6 +754,7 @@ async function respawnRoleWindowWithCommand(
   target: string,
   command: string,
   beforeRespawn: () => Promise<void>,
+  atLaunch: () => void,
   blindEnvironment?: readonly string[],
 ): Promise<void> {
   const resolvedCommand = await resolveRemoteLaunchCommand(vars, command);
@@ -766,6 +770,7 @@ async function respawnRoleWindowWithCommand(
     { resolved: true },
   );
   await beforeRespawn();
+  atLaunch();
   const respawned = await execOnSlot(
     vars,
     tmuxShellSnippet(
@@ -788,30 +793,6 @@ async function respawnRoleWindowWithCommand(
     );
   }
   await applyRoleWindowOptions(vars, target);
-}
-
-export function buildRoleLaunchCommandWithDiagnosticHold(
-  command: string,
-  remoteRepo: string,
-  blind = false,
-): string {
-  // Keep the wrapper as the tmux pane process so launch failures can preserve
-  // stderr briefly for diagnostics. If dispatch cleanup kills the child runner,
-  // or a runner exits non-zero during launch/user quit, this outer shell can
-  // remain until the diagnostic hold elapses, but the runner process itself is
-  // already gone.
-  const after = [
-    '__farmslot_status=$?',
-    'echo "[farmslot] runner launch command exited $__farmslot_status" >&2',
-    'if [ "$__farmslot_status" -ne 0 ]; then',
-    '  echo "[farmslot] preserving pane for launch diagnostics" >&2',
-    `  sleep ${ROLE_LAUNCH_FAILURE_DIAGNOSTIC_HOLD_SECONDS}`,
-    'fi',
-    buildDispatchRoleShellCommand(remoteRepo),
-  ];
-  // A blind body runs in the launch script itself, never in a child's argv.
-  if (blind) return blindLaunchScript(command, after);
-  return `bash -c ${shellQuote([`bash -lc ${shellQuote(command)}`, ...after].join('\n'))}`;
 }
 
 async function tmuxSessionExists(
@@ -935,6 +916,26 @@ export function primaryReviewIdForDispatch(run: Run | null | undefined): string 
   return usesPreviousReviewDelta(run) ? run.repeatReviewContext?.session?.reviewId : randomUUID();
 }
 
+/** Recovery adopts a worker on this record. Failing to write it must not stop that worker. */
+async function recordPromptDeliveryVerified(runId: string | undefined): Promise<void> {
+  if (!runId) return;
+  try {
+    const { getRun, persistRunNow, updateRunStep } = await import('../../runs/store.js');
+    const dispatchStep = getRun(runId)?.steps.find((entry) => entry.name === 'dispatch');
+    if (!dispatchStep) return;
+    await persistRunNow(
+      updateRunStep(runId, dispatchStep.name, {
+        outputs: { ...dispatchStep.outputs, promptDeliveryVerifiedAt: new Date().toISOString() },
+      }),
+      'dispatch prompt verified',
+    );
+  } catch (err) {
+    console.warn(
+      `[dispatch] could not record verified delivery for ${runId.slice(0, 8)}: ${(err as Error).message}`,
+    );
+  }
+}
+
 export async function dispatchExecute(
   params: DispatchExecuteParams,
   emit: EventEmitter,
@@ -945,6 +946,8 @@ export async function dispatchExecute(
     preparationRan?: boolean;
     /** Slot activation keeps its run's existing evidence baseline after preparation. */
     preserveDispatchBaseline?: boolean;
+    /** The run generation the engine attempt owns. */
+    runGeneration?: number;
     /** Synchronous notification before a launch can reach a worker. */
     onLaunchAttempt?: () => void;
   } = {},
@@ -992,6 +995,7 @@ export async function dispatchExecute(
     updateRun: updateRunStore,
   } = await import('../../runs/store.js');
   const currentRun = params.runId ? getRun(params.runId) : null;
+  const { runGeneration = runGenerationOf(currentRun) } = options;
   const nativeDispatchBoundary = currentRun?.steps.find(
     (entry) => entry.name === 'dispatch',
   )?.startedAt;
@@ -1832,7 +1836,14 @@ export async function dispatchExecute(
     runDomain: currentRun?.domain,
     taskLibraries: pinnedTaskLibraries(taskDir),
   };
-  const blindTrial = blindTrialDispatchBoundary(currentRun, workerShell, assertPreflightCurrent);
+  const blindTrial = blindTrialDispatchBoundary(
+    currentRun,
+    workerShell,
+    assertPreflightCurrent,
+    runGeneration,
+  );
+  const assertOwned = () => blindTrial?.assertOwned();
+  const superseded = () => blindTrial?.superseded() ?? false;
   let agentLaunch = buildLaunchCommand(vars, runner, model, taskPrompt, {
     taskFile: `${workerTaskDir}/TASK.md`,
     taskDir: workerTaskDir,
@@ -1875,25 +1886,6 @@ export async function dispatchExecute(
   };
   const clearPromptDeliveryStarted = async () => {
     if (promptDeliveryMarked) await persistPromptDeliveryMarker(undefined);
-  };
-  // Recovery adopts a worker on this record. Failing to write it must not stop that worker.
-  const markPromptDeliveryVerified = async () => {
-    if (!params.runId || !currentRun) return;
-    try {
-      const { persistRunNow, updateRunStep } = await import('../../runs/store.js');
-      const dispatchStep = getRun(params.runId)?.steps.find((entry) => entry.name === 'dispatch');
-      if (!dispatchStep) return;
-      await persistRunNow(
-        updateRunStep(params.runId, dispatchStep.name, {
-          outputs: { ...dispatchStep.outputs, promptDeliveryVerifiedAt: new Date().toISOString() },
-        }),
-        'dispatch prompt verified',
-      );
-    } catch (err) {
-      console.warn(
-        `[dispatch] could not record verified delivery for ${params.runId.slice(0, 8)}: ${(err as Error).message}`,
-      );
-    }
   };
   const launchCarriesPrompt = !runnerNeedsPostLaunchPrompt(runner);
 
@@ -1988,13 +1980,16 @@ export async function dispatchExecute(
         await runPressureGate();
         await blindTrial?.admit();
         if (launchCarriesPrompt) await markPromptDeliveryStarted();
-        options.onLaunchAttempt?.();
       };
       await respawnRoleWindowWithCommand(
         vars,
         workerTarget,
         agentLaunch,
         beforeRoleRespawn,
+        () => {
+          assertOwned();
+          options.onLaunchAttempt?.();
+        },
         blindTrial ? blindLaunchEnvironment(vars, runner, model) : undefined,
       );
       await settleFreshRoleWindow();
@@ -2035,25 +2030,19 @@ export async function dispatchExecute(
           settleMs: LAUNCH_PRELUDE_SETTLE_MS,
           recreateSettleMs: ROLE_WINDOW_STARTUP_SETTLE_MS,
         },
-        exec: (tmuxCommand: string) => execOnSlot(vars, tmuxShellSnippet(tmuxCommand)),
+        exec: async (tmuxCommand: string) => {
+          assertOwned();
+          return execOnSlot(vars, tmuxShellSnippet(tmuxCommand));
+        },
         assertOwnership: async () => {
-          // Fresh reads: release marks the slot busy/releasing BEFORE killing
-          // tmux, so a teardown-caused session death is visible here.
-          const latest = currentRun ? getRun(currentRun.id) : null;
-          const [slotLifecycle, slotPhase] = await Promise.all([
-            readSlotField(params.slotId, 'lifecycle'),
-            readSlotField(params.slotId, 'phase'),
-          ]);
-          const violation = recreationOwnershipViolation({
-            run: latest ? { id: latest.id, status: latest.status, slotId: latest.slotId } : null,
+          assertOwned();
+          await assertRecreationOwned({
+            run: currentRun ? getRun(currentRun.id) : null,
             hasRunContext: Boolean(currentRun),
             slotId: params.slotId,
-            slotLifecycle: typeof slotLifecycle === 'string' ? slotLifecycle : null,
-            slotPhase: typeof slotPhase === 'string' ? slotPhase : null,
+            session,
+            readSlotField,
           });
-          if (violation) {
-            throw new Error(`Not recreating session ${session}: ${violation}`);
-          }
         },
         reensureTarget: () => ensureWorkerRoleTarget(vars, session, runner, workerRole),
       });
@@ -2124,7 +2113,10 @@ export async function dispatchExecute(
       );
       await runPressureGate();
       await withRunnerPromptMutationBoundary(
-        markPromptDeliveryStarted,
+        async () => {
+          await markPromptDeliveryStarted();
+          assertOwned();
+        },
         () =>
           sendRunnerPostLaunchPrompt(
             vars,
@@ -2163,7 +2155,7 @@ export async function dispatchExecute(
         timeoutMs: RUNNER_LAUNCH_READY_TIMEOUT_MS,
       });
     }
-    await markPromptDeliveryVerified();
+    await recordPromptDeliveryVerified(params.runId);
     if (!resumedReviewSession) {
       sessionMeta = await recaptureRunnerSessionMetadataIfMissing(
         vars,
@@ -2186,6 +2178,8 @@ export async function dispatchExecute(
       }
     }
   } catch (err) {
+    // The replay that took the run owns the pane, and the records below are its records.
+    if (superseded()) throw err;
     const promptDeliveryUncertain = err instanceof PromptDeliveryUncertainError;
     if (params.runId && currentRun) {
       await markAgentContextStatus(

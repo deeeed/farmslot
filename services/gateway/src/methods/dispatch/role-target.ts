@@ -2,9 +2,41 @@
 
 import type { AgentContextTarget } from '@farmslot/protocol';
 
-import { DEVSERVER_LOG_WINDOW_NAME, splitTmuxFields } from '../../core/tmux.js';
+import {
+  buildDispatchRoleShellCommand,
+  DEVSERVER_LOG_WINDOW_NAME,
+  shellQuote,
+  splitTmuxFields,
+} from '../../core/tmux.js';
+import { blindLaunchScript } from '../../evals/blind-git.js';
 
-export { buildDispatchRoleShellCommand } from '../../core/tmux.js';
+export { buildDispatchRoleShellCommand };
+
+const ROLE_LAUNCH_FAILURE_DIAGNOSTIC_HOLD_SECONDS = 45;
+
+export function buildRoleLaunchCommandWithDiagnosticHold(
+  command: string,
+  remoteRepo: string,
+  blind = false,
+): string {
+  // Keep the wrapper as the tmux pane process so launch failures can preserve
+  // stderr briefly for diagnostics. If dispatch cleanup kills the child runner,
+  // or a runner exits non-zero during launch/user quit, this outer shell can
+  // remain until the diagnostic hold elapses, but the runner process itself is
+  // already gone.
+  const after = [
+    '__farmslot_status=$?',
+    'echo "[farmslot] runner launch command exited $__farmslot_status" >&2',
+    'if [ "$__farmslot_status" -ne 0 ]; then',
+    '  echo "[farmslot] preserving pane for launch diagnostics" >&2',
+    `  sleep ${ROLE_LAUNCH_FAILURE_DIAGNOSTIC_HOLD_SECONDS}`,
+    'fi',
+    buildDispatchRoleShellCommand(remoteRepo),
+  ];
+  // A blind body runs in the launch script itself, never in a child's argv.
+  if (blind) return blindLaunchScript(command, after);
+  return `bash -c ${shellQuote([`bash -lc ${shellQuote(command)}`, ...after].join('\n'))}`;
+}
 
 export function parseCapturedAgentPaneTarget(session: string, raw: string): AgentContextTarget {
   const [rawTarget = session, windowName = null, paneId = null] = raw

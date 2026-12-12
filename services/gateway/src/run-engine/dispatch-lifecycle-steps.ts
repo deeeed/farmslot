@@ -833,8 +833,18 @@ export async function claimWarmFallbackSlot(run: Run, slotId: string): Promise<b
   });
 }
 
+/** The dispatch baseline a slot activation must keep, when this step carries one. */
+function activationBaselineToKeep(run: Run): string | undefined {
+  const baseline = run.steps.find((step) => step.name === 'dispatch')?.inputs
+    ?.activationDispatchBaseline;
+  return typeof baseline === 'string' && baseline === run.worktreeHeadAtDispatch
+    ? baseline
+    : undefined;
+}
+
 export async function executeDispatchStep(
   runId: string,
+  generation: number,
   context: DispatchStepContext,
 ): Promise<StepIO> {
   const { blockedRunError, stepPartialIO } = context;
@@ -857,10 +867,8 @@ export async function executeDispatchStep(
     : bound;
   if (!current.slotId) throw new Error('No slot assigned');
   if (!current.taskFile) throw new Error('No task file specified');
-  const activationBaseline = current.steps.find((step) => step.name === 'dispatch')?.inputs
-    ?.activationDispatchBaseline;
-  const preserveDispatchBaseline =
-    typeof activationBaseline === 'string' && activationBaseline === current.worktreeHeadAtDispatch;
+  const activationBaseline = activationBaselineToKeep(current);
+  const preserveDispatchBaseline = activationBaseline !== undefined;
   const inputs: Record<string, unknown> = {
     ...(preserveDispatchBaseline ? { activationDispatchBaseline: activationBaseline } : {}),
     slotId: current.slotId,
@@ -1146,6 +1154,7 @@ export async function executeDispatchStep(
         {
           preparationRan: current.engineState?.flags?.skipPrepare !== true,
           preserveDispatchBaseline,
+          runGeneration: generation,
           onLaunchAttempt,
         },
       );

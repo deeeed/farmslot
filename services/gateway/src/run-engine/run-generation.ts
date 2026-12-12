@@ -3,6 +3,11 @@
 
 import type { Run } from '@farmslot/protocol';
 
+/** The run's generation; a run that was never superseded has none recorded. */
+export function runGenerationOf(run: Pick<Run, 'engineState'> | null | undefined): number {
+  return run?.engineState?.generation ?? 0;
+}
+
 /**
  * Whether the engine attempt that started at `generation` no longer owns the
  * run: the run is gone, an operator cancelled or paused it, or a replay or
@@ -18,6 +23,6 @@ export function runSupersededSince(
     !run ||
     run.status === 'cancelled' ||
     run.status === 'paused' ||
-    (run.engineState?.generation ?? 0) !== generation
+    runGenerationOf(run) !== generation
   );
 }

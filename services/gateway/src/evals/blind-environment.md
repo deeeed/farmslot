@@ -174,9 +174,12 @@ file, the dispatch's launch-input check runs again, so a slot or project config
 edit made while the save waited or was being written refuses the launch. The
 ownership check (the dispatch still owns the run generation, and no other launch
 saved a different arm) follows immediately before the rename. A save refused by
-either check writes nothing. Replay supersedes a run in the same write turn, so
-it lands wholly before the check or wholly after the rename. The binding is
-visible in memory only after it is on disk. A launch refused before admission
+either check writes nothing. Replay supersedes a blind trial in the same write
+turn, so it lands wholly before the check or wholly after the rename. The
+dispatch then checks its generation again immediately before each command that
+starts the worker or sends its prompt. A replay that took the run meanwhile owns
+the pane and the run's records, so the old dispatch stops and touches neither.
+The binding is visible in memory only after it is on disk. A launch refused before admission
 saves nothing; its retry resolves the arm from the config it is built with.
 
 ## Node pool

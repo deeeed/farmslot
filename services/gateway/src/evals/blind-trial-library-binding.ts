@@ -1,8 +1,9 @@
 import type { EvalTrialIsolation, Run } from '@farmslot/protocol';
 
 import { resolveProjectCommandEnv } from '../core/project-env.js';
+import { runGenerationOf } from '../run-engine/run-generation.js';
 import { workerProjectEnvOptions, type WorkerShellContext } from '../runners/launch-command.js';
-import { commitRunEvalLibraryBinding } from '../runs/store.js';
+import { commitRunEvalLibraryBinding, getRun } from '../runs/store.js';
 
 import { type BlindTrialWorkerBoundary, blindTrialWorkerBoundary } from './blind-git.js';
 
@@ -33,7 +34,7 @@ function withBinding(run: Run, binding: LibraryBinding): Pick<Run, 'engineState'
  */
 async function commitLibraryBinding(
   id: string,
-  generation: number | undefined,
+  generation: number,
   binding: LibraryBinding,
   assertLaunchInputs: () => Promise<void>,
 ): Promise<void> {
@@ -41,7 +42,7 @@ async function commitLibraryBinding(
     id,
     (run) => withBinding(run, binding),
     (run) => {
-      if (run.engineState?.generation !== generation)
+      if (runGenerationOf(run) !== generation)
         throw new Error(`Run ${id} was superseded before its library binding was saved`);
       const saved = isolationOf(run)?.recipeLibraryBinding;
       if (saved && saved.recipeLibraryPath !== binding.recipeLibraryPath)
@@ -56,6 +57,10 @@ export interface BlindTrialDispatch {
   boundary: BlindTrialWorkerBoundary;
   /** Run after the launch's last admission check, immediately before the worker starts. */
   admit: () => Promise<void>;
+  /** Whether a replay took the run since this dispatch began: its pane and records are not ours. */
+  superseded: () => boolean;
+  /** Run synchronously before each command that starts the worker or hands it the task. */
+  assertOwned: () => void;
 }
 
 /**
@@ -63,22 +68,31 @@ export interface BlindTrialDispatch {
  * worker shell exports (RECIPE_LIBRARY_PATH, pinned libraries applied) and saves it on the
  * trial's isolation record once the launch is admitted, so every later launch keeps that arm.
  * Nothing else from the project environment is stored. Kept apart from blind-git.ts because it
- * needs launch-command.ts and the run store.
+ * needs launch-command.ts and the run store. `generation` is the one the dispatch began under:
+ * a replay queued behind the save takes the run before the save's result gets back here.
  */
 export function blindTrialDispatchBoundary(
   run: Run | null | undefined,
   worker: WorkerShellContext,
   assertLaunchInputs: () => Promise<void>,
+  generation: number,
 ): BlindTrialDispatch | undefined {
   const boundary = blindTrialWorkerBoundary(run);
   if (!run || !boundary) return undefined;
-  if (boundary.recipeLibraryPath !== undefined) return { boundary, admit: async () => {} };
+  const superseded = () => runGenerationOf(getRun(run.id)) !== generation;
+  const assertOwned = () => {
+    if (superseded())
+      throw new Error(`Run ${run.id} was superseded while its worker was being dispatched`);
+  };
+  if (boundary.recipeLibraryPath !== undefined)
+    return { boundary, admit: async () => {}, superseded, assertOwned };
   const resolved = resolveProjectCommandEnv(worker.projectJson, workerProjectEnvOptions(worker)).set
     .RECIPE_LIBRARY_PATH;
   const binding: LibraryBinding = { recipeLibraryPath: resolved ?? null };
-  const generation = run.engineState?.generation;
   return {
     boundary: { ...boundary, recipeLibraryPath: binding.recipeLibraryPath },
     admit: () => commitLibraryBinding(run.id, generation, binding, assertLaunchInputs),
+    superseded,
+    assertOwned,
   };
 }

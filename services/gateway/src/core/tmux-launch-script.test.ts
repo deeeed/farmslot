@@ -8,8 +8,8 @@ import { parse } from 'shell-quote';
 
 import '../runtime/mock-pty.test-support.js';
 
-import { buildRoleLaunchCommandWithDiagnosticHold } from '../methods/dispatch/execute.js';
 import { runLaunchPreludeAndSend } from '../methods/dispatch/launch-clear.js';
+import { buildRoleLaunchCommandWithDiagnosticHold } from '../methods/dispatch/role-target.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
 import { withSlotCommandExecutor } from './exec-scope.js';

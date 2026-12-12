@@ -37,6 +37,8 @@ import type { EvalCandidateTemplate } from '../tasks/eval-candidate-template.js'
 import type { SlotCapabilityCatalogs } from './slot-capability-requirements.js';
 
 export interface RunEngineDispatchExecuteOptions {
+  /** The run generation the engine attempt owns. */
+  runGeneration?: number;
   nativeRetainedFrom?: { runId: string; contextId: string };
   assertCurrent?: () => void;
   preparationRan?: boolean;

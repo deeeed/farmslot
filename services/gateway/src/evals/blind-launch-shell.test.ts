@@ -17,7 +17,7 @@ import {
   respawnTmuxWindowWithCommand,
   shellQuote,
 } from '../core/tmux.js';
-import { buildRoleLaunchCommandWithDiagnosticHold } from '../methods/dispatch/execute.js';
+import { buildRoleLaunchCommandWithDiagnosticHold } from '../methods/dispatch/role-target.js';
 import {
   blindLaunchEnvironment,
   buildLaunchCommand,

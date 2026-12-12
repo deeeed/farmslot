@@ -15,12 +15,12 @@ import { nodeModelCatalogs } from '../runners/model-catalog.js';
 import { runnerLaunchBlockerAutoActionKey } from '../runners/registry.js';
 
 import {
-  buildRoleLaunchCommandWithDiagnosticHold,
   cleanupLaunchedWorkerAfterDispatchFailure,
   resolveRunnerLaunchBlockers,
 } from './dispatch/execute.js';
 import {
   buildDispatchRoleShellCommand,
+  buildRoleLaunchCommandWithDiagnosticHold,
   canonicalAgentContextTarget,
   parseCapturedAgentPaneTarget,
 } from './dispatch/role-target.js';

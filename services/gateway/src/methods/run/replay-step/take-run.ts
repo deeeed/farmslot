@@ -1,5 +1,6 @@
 import { isCompletionPrerequisiteFailure } from '@farmslot/protocol';
 
+import { blindTrialWorkerBoundary } from '../../../evals/blind-git.js';
 import {
   bumpRunGeneration,
   cancelRunEngine,
@@ -14,18 +15,23 @@ import {
   type RunReplayStepHooks,
 } from './types.js';
 
+interface TakenRun {
+  cancelledEngine: boolean;
+  ownedGeneration: number;
+}
+
 /**
- * Supersede the run's engine, if the run is still as it was planned. This happens in the run's
- * write turn: a pending durable save (a blind trial's library binding) finishes its check and
- * rename first, and the checks here see its result.
+ * Supersede the run's engine, if the run is still as it was planned. A blind trial is taken in its
+ * write turn: a pending save of its library binding finishes its check and rename first, and the
+ * checks here see its result. Any other run is taken at once, without yielding.
  */
 export function takeRunForReplay(
   runId: string,
   plan: ReplayPlan,
   planned: { slotId: string | null; generation: number | undefined },
   hooks: RunReplayStepHooks,
-): Promise<{ cancelledEngine: boolean; ownedGeneration: number }> {
-  return inRunWriteTurn(runId, () => {
+): TakenRun | Promise<TakenRun> {
+  const take = (): TakenRun => {
     const current = getRun(runId);
     if (current) assertReplayOutsideTerminalCleanup(current);
     if (
@@ -44,5 +50,6 @@ export function takeRunForReplay(
     // Capture immediately: sampling generation after later awaits reads a
     // force-complete bump and makes the fence compare equal to itself.
     return { cancelledEngine, ownedGeneration: bumpRunGeneration(runId) };
-  });
+  };
+  return blindTrialWorkerBoundary(getRun(runId)) ? inRunWriteTurn(runId, take) : take();
 }
