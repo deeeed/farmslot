@@ -394,7 +394,7 @@ with (root/'.activation.lock').open('a') as lock:
   if (ended or deleted) and (newer or not saved.get('scope')):record.unlink()
   else:keep.update(saved['hashes'])
  for lease in readers.glob('*.json'):
-  if not re.fullmatch('[a-f0-9]{64}\\.json',lease.name):continue
+  if not re.fullmatch(r'[a-f0-9]{64}\\.json',lease.name):continue
   if json.loads(lease.read_text())['expiresAt']>time.time():keep.add(lease.stem)
   else:lease.unlink()
  paths=set(d['references']['selectionPaths']);paths.add(d['selectionPath'])
