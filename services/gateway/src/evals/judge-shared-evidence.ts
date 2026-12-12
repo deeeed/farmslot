@@ -29,9 +29,18 @@ export async function pinJudgeSharedWorkerEvidence(
 }
 
 /**
- * A package frozen before the copies existed names the shared file itself. The judge may have
- * replaced those bytes since, so that entry cannot be verified; finalizing keeps its frozen digest.
+ * Throws unless every frozen entry still names its bytes. A package frozen before the copies
+ * existed names the shared files, whose worker bytes the judge may have replaced; those entries
+ * keep their frozen digests unchecked.
  */
-export function isUnpinnedJudgeSharedEvidence(entry: FamilyObservabilityArtifact): boolean {
-  return JUDGE_SHARED.has(entry.path);
+export function verifyFrozenEvidence(
+  frozen: FamilyObservabilityArtifact[],
+  actual: FamilyObservabilityArtifact[],
+): void {
+  for (const expected of frozen) {
+    if (JUDGE_SHARED.has(expected.path)) continue;
+    const found = actual.find(({ path: file }) => file === expected.path);
+    if (!found || found.sha256 !== expected.sha256 || found.sizeBytes !== expected.sizeBytes)
+      throw new Error(`Frozen eval worker evidence changed: ${expected.path}`);
+  }
 }

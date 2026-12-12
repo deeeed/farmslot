@@ -32,10 +32,7 @@ import { inferArtifactPurpose } from '../core/index.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
 
 import { blindTrialEligibility } from './blind-inputs.js';
-import {
-  isUnpinnedJudgeSharedEvidence,
-  pinJudgeSharedWorkerEvidence,
-} from './judge-shared-evidence.js';
+import { pinJudgeSharedWorkerEvidence, verifyFrozenEvidence } from './judge-shared-evidence.js';
 
 export const EXPERIMENT_MANIFEST_FILENAME = 'experiment-manifest.json';
 export const RESULT_PACKAGE_DIR = 'packages';
@@ -777,12 +774,7 @@ export async function finalizeEvalResultPackageForRun(
     let snapshot = frozen ?? (await captureEvalPackage(run, currentPackage));
     if (frozen) {
       const artifacts = await scanResultPackageArtifacts(path.dirname(run.taskFile), run);
-      for (const expected of frozen.validationEvidence) {
-        if (isUnpinnedJudgeSharedEvidence(expected)) continue;
-        const actual = artifacts.find(({ path: file }) => file === expected.path);
-        if (!actual || actual.sha256 !== expected.sha256 || actual.sizeBytes !== expected.sizeBytes)
-          throw new Error(`Frozen eval worker evidence changed: ${expected.path}`);
-      }
+      verifyFrozenEvidence(frozen.validationEvidence, artifacts);
       const review = run.steps.find(({ name }) => name === 'review')?.outputs;
       const invalidSkipped =
         frozen.comparisonEligibility?.status === 'invalid' &&
