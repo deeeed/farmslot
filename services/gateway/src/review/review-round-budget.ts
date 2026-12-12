@@ -110,14 +110,15 @@ export function reviewAttemptPolicyRound(
     reviewRoundAdmissionId(lineage, attempt.loopNumber, attempt.startedAt),
   );
   if (direct !== undefined) return direct;
-  // Legacy attempt timestamps can reflect the mark start. Only an exact matching
-  // context can recover the immutable launch, including after a WARM session reuse.
+  // Only an exact context recovers the launch (also after WARM reuse): its launch time
+  // alone (old recovered re-reviews kept a retry-count loop), or a mark start at its loop.
   const contexts = (run.agentContexts ?? []).filter(
     (context) =>
       context.role === 'review' &&
       (context.reviewId ?? context.id) === lineage &&
-      (context.reviewLoopNumber ?? 1) === attempt.loopNumber &&
-      [context.startedAt, context.attemptStartedAt].includes(attempt.startedAt),
+      (context.startedAt === attempt.startedAt ||
+        ((context.reviewLoopNumber ?? 1) === attempt.loopNumber &&
+          context.attemptStartedAt === attempt.startedAt)),
   );
   return contexts.length === 1 ? reviewContextPolicyRound(run, contexts[0]) : undefined;
 }

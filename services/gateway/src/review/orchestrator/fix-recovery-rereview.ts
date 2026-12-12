@@ -257,6 +257,11 @@ async function runRecoveredReReviewAgentPass(
       start: opts.start,
     });
   }
+  const reviewResult = {
+    ...retryResult,
+    fixDelta: fixDelta.snapshot,
+    artifactPaths: [...(retryResult.artifactPaths ?? []), ...fixDelta.artifactPaths],
+  };
   return await runReviewRetryLoop({
     vars: opts.vars,
     taskDir: opts.taskDir,
@@ -269,11 +274,10 @@ async function runRecoveredReReviewAgentPass(
     effort: opts.effort,
     maxRetries: opts.maxRetries,
     reviewTimeoutMs: opts.reviewTimeoutMs,
-    reviewResult: {
-      ...retryResult,
-      fixDelta: fixDelta.snapshot,
-      artifactPaths: [...(retryResult.artifactPaths ?? []), ...fixDelta.artifactPaths],
-    },
+    reviewResult,
+    // The re-review ran and was admitted at recheckLoop. Without these attempts the
+    // loop would re-number it from the retry count, which no round admission names.
+    priorAttempts: [initialAttempt, reviewAttemptFromResult(reviewResult, recheckLoop)],
     retryCount: opts.recoveredRetryCount,
     validationDepth: opts.validationDepth,
     artifactScope: opts.artifactScope,

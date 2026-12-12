@@ -82,6 +82,7 @@ const { executeReview } = await import('./orchestrator.js');
 const { readReviewedInputs } = await import('./reviewed-inputs.js');
 const {
   admitReviewRound,
+  reviewAttemptPolicyRound,
   reviewLaunchStartedAt,
   reviewRoundAdmissionId,
   settleReviewRoundNoVerdict,
@@ -625,9 +626,10 @@ test('a fix recovered after a restart is re-reviewed WARM in the pipeline lineag
     await slotRow([]);
     await deleteTestRunIfPresent(run.id);
   });
+  const recheckStartedAt = '2026-12-11T23:16:53.808Z';
   nativeReviewer = async (input) => {
     inputs.push(input);
-    return { verdict: 'pass', issues: [] };
+    return { verdict: 'pass', issues: [], startedAt: recheckStartedAt };
   };
   await slotRow([{ slot: vars.slotId, current_run_id: run.id }]);
   const checklist = taskDirRelPath(taskDir, REVIEW_FIX_CHECKLIST_TARGET.checklist);
@@ -692,6 +694,22 @@ test('a fix recovered after a restart is re-reviewed WARM in the pipeline lineag
     lastReviewedHeadSha: 'reviewed-head',
     priorIssues: [{ file: 'a.ts', line: 1, description: 'fix the finding' }],
   });
+  // The re-review is recorded at the loop it was launched and admitted at, not at
+  // recoveredRetryCount + 1, so its policy round resolves from its admission.
+  assert.deepEqual(
+    result.attempts?.map((attempt) => [attempt.loopNumber, attempt.verdict]),
+    [
+      [3, 'issues'],
+      [4, 'pass'],
+    ],
+  );
+  const recheck = result.attempts!.at(-1)!;
+  await recordedReviewRound(
+    run.id,
+    reviewRoundAdmissionId(pipeline, inputs[0]!.loopNumber, recheckStartedAt),
+  );
+  const status = { id: pipeline, ...recheck, attempts: result.attempts };
+  assert.equal(reviewAttemptPolicyRound(getRun(run.id)!, status, recheck), 1);
 });
 
 test('a failed review through executeReview retires only its own lineage', async (t) => {

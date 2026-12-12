@@ -1,0 +1,1 @@
+- A re-review that follows a fix recovered after a restart is recorded at the loop it was launched and admitted at, so its policy round resolves and a minor finding no longer blocks publication. Attempts already recorded with the old loop number match their round by their exact launch time.
