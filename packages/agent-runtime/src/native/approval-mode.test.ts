@@ -212,6 +212,41 @@ test('resuming a saved ask session without an approval mode keeps ask', async (t
   assert.equal(resumed.approvalMode, 'ask');
 });
 
+test('resuming a journal written before approval modes keeps its implicit ask', async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'native-legacy-resume-'));
+  const oldPath = process.env.PATH;
+  writeFileSync(join(cwd, 'codex'), fixture);
+  chmodSync(join(cwd, 'codex'), 0o700);
+  process.env.PATH = cwd + delimiter + oldPath;
+  const state = join(cwd, 'state');
+  const writer = new NativeSessionManager(state);
+  let reader: NativeSessionManager | undefined;
+  let id: string | undefined;
+  t.after(async () => {
+    if (id) await reader?.close('owner', id);
+    if (oldPath === undefined) delete process.env.PATH;
+    else process.env.PATH = oldPath;
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  const saved = await writer.create('owner', { runner: 'codex', cwd, approvalMode: 'ask' });
+  await writer.close('owner', saved.id);
+  // Older hosts recorded no approval field; the protocol reads that journal as ask.
+  const journal = join(state, `${saved.id}.journal`);
+  const legacy = readFileSync(journal, 'utf8').replaceAll('"approvalMode":"ask",', '');
+  assert.doesNotMatch(legacy, /"approvalMode"/);
+  writeFileSync(journal, legacy);
+  reader = new NativeSessionManager(state);
+  assert.equal(reader.read('owner', saved.id).session.approvalMode, undefined);
+  const resumed = await reader.create('owner', {
+    runner: 'codex',
+    cwd,
+    resumeSessionId: saved.nativeSessionId,
+  });
+  id = resumed.id;
+  assert.equal(resumed.id, saved.id);
+  assert.equal(resumed.approvalMode, 'ask');
+});
+
 // Run 37e53d61: a sandboxed-tier run's Claude reviewer asked before every Bash and Write, the
 // gateway refuses reviewer approvals, and the review was recorded unavailable. A reviewer launch
 // (approvalPolicy 'never') runs its tools unasked, as ACP reviewers already do; a producing

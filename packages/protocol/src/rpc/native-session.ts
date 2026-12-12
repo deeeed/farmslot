@@ -71,6 +71,13 @@ export type NativeApprovalMode = 'ask' | 'bypass';
 /** Approval mode for a new standalone session that names none. Workers keep their launch policy. */
 export const DEFAULT_STANDALONE_APPROVAL_MODE: NativeApprovalMode = 'bypass';
 
+/** Policy a saved standalone session holds. Older journals omit it and mean ask. */
+export function recordedApprovalMode(
+  info: Pick<NativeSessionInfo, 'approvalMode'>,
+): NativeApprovalMode {
+  return info.approvalMode ?? 'ask';
+}
+
 /** Maintenance of an exact retained conversation, independent of task commands/verdicts. */
 export interface NativeContextCompactionRequest {
   operationId: string;

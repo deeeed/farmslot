@@ -8,6 +8,7 @@ import {
   type NativeSessionInfo,
   type NativeSessionRequester,
   normalizeNativeSessionInstructions,
+  recordedApprovalMode,
 } from '@farmslot/protocol';
 
 import { effectiveModelQuestions } from '../model-questions.js';
@@ -119,7 +120,8 @@ export function buildInitialSessionInfo(options: {
     ...(!workerLaunch
       ? {
           approvalMode:
-            params.approvalMode ?? previous?.info.approvalMode ?? DEFAULT_STANDALONE_APPROVAL_MODE,
+            params.approvalMode ??
+            (previous ? recordedApprovalMode(previous.info) : DEFAULT_STANDALONE_APPROVAL_MODE),
         }
       : {}),
     accountMode: 'native',

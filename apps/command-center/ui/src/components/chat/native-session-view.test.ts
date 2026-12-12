@@ -985,6 +985,31 @@ test('approval choice is independent of planning and hidden for managed workers'
   assert.equal(litText(Reflect.get(view, 'renderApprovalMode').call(view)), '');
 });
 
+test('a session saved before approval modes resumes and displays as ask', async () => {
+  const legacy = page(receipt(false)).session;
+  assert.equal(legacy.approvalMode, undefined);
+  const created: unknown[] = [];
+  const view = new NativeSessionView();
+  Object.assign(view, {
+    approvalMode: 'bypass',
+    connected: true,
+    caughtUp: true,
+    session: legacy,
+    fixture: { catalog: async () => ({ runners: [], contexts: [] }) },
+    api: {
+      async request(method: string, params: unknown) {
+        created.push(params);
+        throw new Error(`Stop after ${method}`);
+      },
+    },
+  });
+  const control = Reflect.get(view, 'renderApprovalMode').call(view, legacy);
+  // `.value=${live(selected)}`: the live directive carries the selected mode.
+  assert.deepEqual((litBinding(control, '.value=') as { values: unknown[] }).values, ['ask']);
+  await view.create(legacy);
+  assert.equal((created[0] as { approvalMode?: string }).approvalMode, 'ask');
+});
+
 test('an unconfirmed approval mode has an explicit retry for that same selection', async () => {
   const snapshot = page(receipt(false));
   snapshot.session.state = 'idle';

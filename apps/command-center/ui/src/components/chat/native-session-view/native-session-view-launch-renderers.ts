@@ -6,6 +6,7 @@ import {
   NATIVE_SESSION_NAME_MAX_LENGTH,
   type NativeApprovalMode,
   type NativeSessionInfo,
+  recordedApprovalMode,
   resolveQuickAsksForContext,
   type SlotStatus,
 } from '@farmslot/protocol';
@@ -60,7 +61,7 @@ export function renderApprovalModeControl(
   }
   if (host.worker) return nothing;
   const pending = session?.approvalModePending;
-  const selected = pending ?? session?.approvalMode ?? host.approvalMode;
+  const selected = pending ?? (session ? recordedApprovalMode(session) : host.approvalMode);
   return html`<label
       >Tool approvals<sleek-select
         compact

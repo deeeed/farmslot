@@ -6,12 +6,12 @@ import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import {
-  DEFAULT_STANDALONE_APPROVAL_MODE,
   type NativeProfileInfo,
   type NativeSessionCreateParams,
   type NativeSessionInfo,
   normalizeNativeSessionEnv,
   normalizeNativeSessionName,
+  recordedApprovalMode,
 } from '@farmslot/protocol';
 
 import { requireNativeProfile } from '../account-profiles.js';
@@ -60,16 +60,12 @@ function assertReservedLaunchFieldsMatch(
   workerLaunch?: NativeWorkerLaunch,
 ): void {
   for (const field of RESERVED_LAUNCH_FIELDS) {
-    const requested =
-      field === 'mode'
-        ? (params.mode ?? 'default')
-        : field === 'approvalMode' && !workerLaunch
-          ? (params.approvalMode ?? DEFAULT_STANDALONE_APPROVAL_MODE)
-          : params[field];
-    const recorded =
-      field === 'approvalMode' && !workerLaunch
-        ? (record.info[field] ?? DEFAULT_STANDALONE_APPROVAL_MODE)
-        : record.info[field];
+    // An omitted standalone policy replays the recorded one, so a reservation made under an
+    // older default (ask) stays idempotent. Only an explicit, different mode conflicts.
+    const standalonePolicy = field === 'approvalMode' && !workerLaunch;
+    if (standalonePolicy && params.approvalMode === undefined) continue;
+    const requested = field === 'mode' ? (params.mode ?? 'default') : params[field];
+    const recorded = standalonePolicy ? recordedApprovalMode(record.info) : record.info[field];
     if (recorded !== requested)
       throw new Error(`Reserved sessionId launch configuration differs: ${field}`);
   }
