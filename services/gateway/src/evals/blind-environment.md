@@ -363,6 +363,15 @@ from the generic adapter variables. Recipe slot hydration and explicit recipe
 CDP flags use that allocation. Application and Metro ports retain their existing
 selection rules. Non-blind recipes retain slot and explicit-flag precedence.
 
+Prepare starts the slot browser outside the sandbox on the slot's own CDP port,
+which the boundary denies. So before a capsule worker launches, dispatch probes
+the allocated port from inside the boundary. If nothing answers, it runs the
+slot's `browser` resource `boot` hook there with `cdp_port` set to the
+allocated port, then probes again. A boot that fails, or a port that still does
+not answer, fails the dispatch with the boot output; the worker never starts.
+Projects without a slot-configured `browser` resource that has a `boot` hook
+are not affected.
+
 | Entry                                         | Reason                                                                                            |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `FARMSLOT_BLIND_CDP_PORT`                     | Assigned by the launch boundary; preserves trial browser ownership across adapter slot hydration. |

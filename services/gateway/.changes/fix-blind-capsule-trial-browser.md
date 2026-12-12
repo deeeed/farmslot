@@ -1,0 +1,1 @@
+- Blind eval trials with a slot browser resource now start their own browser on the capsule CDP port, inside the worker sandbox, before the worker launches. A trial whose browser does not start or does not answer fails at launch with the boot output and port, instead of leaving the worker to find a dead port.
