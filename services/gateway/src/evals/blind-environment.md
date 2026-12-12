@@ -388,9 +388,11 @@ outside `broker`. Non-blind broker paths remain independent of `TMPDIR`.
 
 Seatbelt denies shared temporary writes, including `/tmp`, `/var/tmp` and
 `/var/folders`, then admits the trial directory and existing task write scope.
-It also admits `/private/tmp/farmslot-browser-validation-<uid>` for the
-current user only: browser validation keeps its port-quarantine locks there,
-shared across the machine, so trials and host runs never take the same port.
+Browser validation keeps machine-wide port-quarantine markers in
+`/private/tmp/farmslot-browser-validation-<uid>`. A trial may create that
+directory and publish or release only the marker files for its own allocated
+browser CDP port. Host and sibling-trial markers stay read-only, so a trial
+cannot clear a quarantine another launch still relies on.
 Outbound Unix connections admit the resolver and direct children of `broker`,
 using an anchored regex with escaped literal paths from the validated physical
 allocation and its `/tmp` alias. Logical capsule paths grant no connect access.

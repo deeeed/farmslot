@@ -18,6 +18,7 @@ import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { redactCommandCredentials } from '@farmslot/protocol';
+import { BROWSER_VALIDATION_QUARANTINE_PREFIX } from '@farmslot/protocol/node/farm-paths';
 
 import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
 
@@ -32,6 +33,7 @@ function generatedProfile(
   t: TestContext,
   slotResourcePorts: Record<string, number> = {},
   invalidProfiles?: string,
+  state: Record<string, unknown> = {},
 ) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'seatbelt-unit-')));
   t.after(() => rmSync(root, { recursive: true }));
@@ -113,7 +115,10 @@ function generatedProfile(
       }),
     );
   if (invalidProfiles !== undefined) writeFileSync(profileFiles[0], invalidProfiles);
-  writeFileSync(path.join(root, 'state.json'), '{"originalIsDirectory":true}');
+  writeFileSync(
+    path.join(root, 'state.json'),
+    JSON.stringify({ originalIsDirectory: true, ...state }),
+  );
   const result = spawnSync(
     'python3',
     [
@@ -303,45 +308,81 @@ test('blind profile denies outbound Unix sockets except the system DNS endpoint'
   assert.equal(profile.split('(allow network-outbound').length, 2);
 });
 
-test('blind profile admits only this user browser validation lock directory in shared temp', (t) => {
-  const { root, profile } = generatedProfile(t);
-  const shared = `/private/tmp/farmslot-browser-validation-${process.getuid!()}`;
-  for (const alias of [shared, shared.slice('/private'.length)]) {
-    const rule = `(allow file-read* file-write* (subpath ${JSON.stringify(alias)}))`;
-    assert.ok(profile.includes(rule), profile);
-    assert.ok(profile.indexOf(rule) > profile.indexOf('(deny file-write* (subpath "/tmp"))'));
-  }
-  const tempAllowances = profile
+test('blind profile lets a trial publish and release only its own browser validation port marker', (t) => {
+  // Random high ports keep concurrent runs apart; never touch a marker that already exists.
+  const ownPort = 40_000 + Math.floor(Math.random() * 10_000);
+  const hostPort = ownPort + 10_000;
+  const { root, profile } = generatedProfile(t, {}, undefined, { browserCdpPort: ownPort });
+  const shared = `/private/tmp/${BROWSER_VALIDATION_QUARANTINE_PREFIX}${process.getuid!()}`;
+  // Regex rules escape the path, so compare with backslashes removed.
+  const writes = profile
     .split('\n')
-    .filter((line) => line.startsWith('(allow') && /"(\/private)?\/tmp\//u.test(line))
-    // Linux test roots live in /tmp; the checkout allowance is not shared temp.
-    .filter((line) => !line.includes(root));
-  assert.equal(tempAllowances.length, 2, tempAllowances.join('\n'));
+    .filter((line) => line.replaceAll('\\', '').includes(BROWSER_VALIDATION_QUARANTINE_PREFIX));
+  assert.equal(writes.length, 4, writes.join('\n'));
+  for (const rule of writes) {
+    assert.ok(profile.indexOf(rule) > profile.indexOf('(deny file-write* (subpath "/tmp"))'));
+    assert.ok(
+      rule.startsWith('(allow file-write-create (literal ') || rule.includes(`port-${ownPort}`),
+      rule,
+    );
+  }
+  // A capsule without an allocated browser port gets no exception at all.
+  assert.ok(
+    !generatedProfile(t)
+      .profile.replaceAll('\\', '')
+      .includes(BROWSER_VALIDATION_QUARANTINE_PREFIX),
+  );
   if (process.platform !== 'darwin') return;
-  // Run the generated profile: the lock directory accepts a pending lock,
-  // while a sibling and a lookalike prefix stay denied.
-  mkdirSync(shared, { recursive: true, mode: 0o700 });
-  const name = `.seatbelt-probe.${process.pid}.${Date.now().toString(16)}`;
-  const write = (target: string) =>
+  // Drive the real marker writer: atomic publish, release, and a host marker that must survive.
+  const chromeArgs = fileURLToPath(
+    new URL('../../../../packages/adapter-web/src/chrome-args.cjs', import.meta.url),
+  );
+  const markerPath = (port: number) => `${shared}/port-${port}.json`;
+  for (const port of [ownPort, hostPort]) {
+    assert.equal(lstatSync(markerPath(port), { throwIfNoEntry: false }), undefined);
+    t.after(() => rmSync(markerPath(port), { force: true }));
+  }
+  const run = (sandboxed: boolean, action: string, port: number) =>
     spawnSync(
-      '/usr/bin/sandbox-exec',
-      ['-p', profile, '/bin/sh', '-c', 'printf x > "$1" && cat "$1"', 'probe', target],
+      sandboxed ? '/usr/bin/sandbox-exec' : process.execPath,
+      [
+        ...(sandboxed ? ['-p', profile, process.execPath] : []),
+        '-e',
+        'const c = require(process.argv[1]); const [action, port, profile] = process.argv.slice(2);' +
+          ' if (action === "mark") c.markValidationPortLaunchUnproven(Number(port), profile);' +
+          ' else if (action === "clear") c.clearValidationPortQuarantine(Number(port), profile);' +
+          ' else require("fs").unlinkSync(c.validationPortQuarantinePath(Number(port)));',
+        chromeArgs,
+        action,
+        String(port),
+        path.join(root, `profile-${port}`),
+      ],
       { encoding: 'utf8', timeout: 2000 },
     );
-  for (const target of [`${shared}/${name}`, `/tmp/${shared.slice(13)}/${name}.alias`]) {
-    t.after(() => rmSync(target, { force: true }));
-    const allowed = write(target);
-    assert.ifError(allowed.error);
-    assert.equal(allowed.status, 0, allowed.stderr);
-    assert.equal(allowed.stdout, 'x');
-  }
-  for (const target of [`/private/tmp/other${name}`, `${shared}-sibling${name}`]) {
-    t.after(() => rmSync(target, { force: true }));
-    const denied = write(target);
-    assert.ifError(denied.error);
-    assert.notEqual(denied.status, 0);
-    assert.match(denied.stderr, /Operation not permitted/u);
-  }
+  const ok = (result: ReturnType<typeof run>) => {
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const denied = (result: ReturnType<typeof run>) => {
+    assert.ifError(result.error);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /EPERM|operation not permitted/iu);
+  };
+  ok(run(false, 'mark', hostPort));
+  ok(run(true, 'mark', ownPort));
+  assert.ok(statSync(markerPath(ownPort)).isFile());
+  ok(run(true, 'clear', ownPort));
+  assert.equal(lstatSync(markerPath(ownPort), { throwIfNoEntry: false }), undefined);
+  // Another port's marker can be neither published, cleared nor unlinked from the trial.
+  denied(run(true, 'clear', hostPort));
+  denied(run(true, 'unlink', hostPort));
+  rmSync(markerPath(hostPort));
+  denied(run(true, 'mark', hostPort));
+  assert.equal(lstatSync(markerPath(hostPort), { throwIfNoEntry: false }), undefined);
+  assert.deepEqual(
+    readdirSync(shared).filter((name) => name.includes(`-${hostPort}.`)),
+    [],
+  );
 });
 
 test('blind profile blocks SSH and remote shell TCP, SSH executables and credential paths', (t) => {

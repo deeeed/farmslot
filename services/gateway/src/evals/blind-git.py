@@ -661,8 +661,20 @@ def host_secret_rules(spec, repo, capsule, checkouts):
     return rules + rename_guard_rules(roots)
 
 
-def browser_validation_dir():
-    return '/private/tmp/farmslot-browser-validation-%d' % os.getuid()
+def browser_validation_rules(port):
+    # Browser validation quarantines CDP ports machine-wide for this user under
+    # one shared directory (packages/adapter-web/src/chrome-args.cjs). A trial
+    # may create that directory and publish or release only its own port's
+    # marker; host and sibling-trial markers stay read-only.
+    if port is None:
+        return []
+    root = '/private/tmp/farmslot-browser-validation-%d' % os.getuid()
+    port = boundary_port(port)
+    names = r'(port-%d\.json|\.port-%d\.[0-9]+\.[0-9a-f]+\.pending)' % (port, port)
+    quote = lambda value: json.dumps(value, ensure_ascii=False)
+    return [rule for p in path_aliases(root) for rule in [
+        '(allow file-write-create (literal %s))' % quote(p),
+        '(allow file-write* (regex %s))' % quote('^' + re.escape(p) + '/' + names + '$')]]
 
 
 def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
@@ -687,10 +699,7 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     rules = ['(version 1)', '(allow default)',
                       *['(deny file-write* (subpath %s))' % quote(p)
                         for value in shared_temp for p in path_aliases(value)],
-                      # Browser validation quarantines ports machine-wide for this
-                      # user, so its lock directory is shared with the host.
-                      *['(allow file-read* file-write* (subpath %s))' % quote(p)
-                        for p in path_aliases(browser_validation_dir())],
+                      *browser_validation_rules(state.get('browserCdpPort')),
                       *([] if spec.get('proofBoundary') else [
                           '(allow file-write* (subpath %s))' % quote(repo)]),
                       *worker_access_rules(repo),
