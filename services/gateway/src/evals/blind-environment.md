@@ -283,6 +283,11 @@ preparation creates `<slot runtime>/.blind-pi/<capsule>` and links it as
 `boundary/pi-agent`; the launch wrapper exports it. The trial's Pi sessions,
 trust and lock files stay there across retained launches.
 
+The Pi home and capsule sit beside the checkout. Seatbelt also denies directory
+listings for the Pi home's `bin` and the capsule's `boundary/bin` and
+`boundary/libexec`. Pi can still find managed executables by name, and the
+shell can run the capsule's wrappers. Files at known paths remain readable.
+
 The Farmslot extension keeps static model definitions from `models.json` in Pi's
 home (`preservePiStaticModels`); router models such as `localsparks/*` exist only
 there. Boundary preparation reads the operator's `~/.pi/agent/models.json` outside

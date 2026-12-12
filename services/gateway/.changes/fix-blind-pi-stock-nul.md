@@ -1,0 +1,2 @@
+- All Pi profiles escape stray control bytes and replace binary tool output before it enters session history, so a tool cannot poison the next model request with NUL bytes.
+- Blind workers can still run named runtime tools, but cannot list the trial's Pi binary directory or capsule helper directories.

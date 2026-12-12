@@ -40,6 +40,10 @@
     "./scripts/execution-template-cli.mjs": "./scripts/execution-template-cli.mjs",
     "./scripts/task-init-cli.mjs": "./scripts/task-init-cli.mjs",
     "./scripts/native-worker-env.cjs": "./scripts/native-worker-env.cjs",
+    "./scripts/pi-tool-output-sanitize.mjs": {
+      "types": "./scripts/pi-tool-output-sanitize.d.mts",
+      "default": "./scripts/pi-tool-output-sanitize.mjs"
+    },
     "./native": {
       "types": "./dist/native/index.d.ts",
       "import": "./dist/native/index.js"
@@ -149,7 +153,8 @@
     "scripts/review-coverage.d.cts",
     "scripts/context-compaction.d.cts",
     "scripts/evidence-manifest.d.cts",
-    "scripts/farm-git.d.cts"
+    "scripts/farm-git.d.cts",
+    "scripts/pi-tool-output-sanitize.d.mts"
   ],
   "publishConfig": {
     "access": "public"

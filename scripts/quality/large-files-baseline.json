@@ -439,7 +439,7 @@
     "scripts/runner-validation/scenarios/native-worker-lifecycle.mjs": 1838,
     "scripts/runner-validation/scenarios/resource-posture-smoke.mjs": 1704,
     "scripts/runner-validation/scenarios/retained-safe-send-smoke.mjs": 545,
-    "scripts/runners/pi-farmslot-observability.ts": 566,
+    "scripts/runners/pi-farmslot-observability.ts": 562,
     "scripts/runners/pi-farmslot-providers.mjs": 1030,
     "scripts/sources-validation/fleet.mts": 1316,
     "scripts/validation/identity-credentials.mts": 636,

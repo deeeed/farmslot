@@ -45,6 +45,9 @@
     "test": "node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig test/tsconfig.json test",
     "quality": "prettier --check --ignore-path ../../.prettierignore . && eslint \"src/**/*.ts\" \"test/**/*.ts\" \"bin/**/*.mjs\" && yarn typecheck && yarn build && yarn test"
   },
+  "dependencies": {
+    "@farmslot/agent-runtime": "workspace:*"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"

@@ -5225,6 +5225,7 @@ __metadata:
   resolution: "@farmslot/pi-extension@workspace:packages/pi-extension"
   dependencies:
     "@earendil-works/pi-tui": "npm:^1.7.0"
+    "@farmslot/agent-runtime": "workspace:*"
     "@types/node": "npm:^22.0.0"
     eslint: "npm:^10.3.0"
     prettier: "npm:^3.8.3"

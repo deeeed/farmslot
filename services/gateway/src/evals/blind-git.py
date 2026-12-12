@@ -424,7 +424,7 @@ def operator_shell_secret_paths():
     return protected
 
 
-def worker_private_rules(capsule):
+def worker_private_rules(spec, capsule):
     quote = lambda value: json.dumps(str(value), ensure_ascii=False)
     rules = []
     # These denials come after every read exception, including the boundary and
@@ -446,6 +446,11 @@ def worker_private_rules(capsule):
     yarnrc = Path.home() / '.yarnrc.yml'
     rules += ['(deny file-write* file-link (subpath %s))' % quote(p) for p in path_aliases(yarnrc)]
     rules += rename_guard_rules([yarnrc])
+    # Hide directory listings while allowing Pi and the shell to look up tools by name.
+    _, pi = blind_pi_home(spec, capsule)
+    runtime_tools = [pi / 'bin', capsule / 'boundary/bin', capsule / 'boundary/libexec']
+    rules += ['(deny file-read-data (literal %s))' % quote(p)
+              for directory in runtime_tools for p in path_aliases(directory)]
     # Pi loads extensions inside this same seatbelt. File rules cannot distinguish
     # Pi's loader from its tool children; denying extension sources breaks startup.
     return rules
@@ -730,7 +735,7 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     rules += ['(deny %s (subpath %s))' % (operation, quote(p))
               for operation in ['file-read*', 'file-write*', 'file-link'] for p in path_aliases(repo / '.agent/.launch')]
     rules += slot_runtime_rules(spec, repo, checkouts)
-    rules += worker_private_rules(capsule)
+    rules += worker_private_rules(spec, capsule)
     # Last: no later allowance reopens a credential store.
     rules += host_secret_rules(spec, repo, capsule, checkouts)
     return '\n'.join(rules + [''])
