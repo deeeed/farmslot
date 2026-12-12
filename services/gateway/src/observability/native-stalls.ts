@@ -1,11 +1,13 @@
 import {
-  Methods,
-  type NativeSessionListResult,
-  type NativeSessionSummary,
-} from '@farmslot/protocol';
+  decodeNativeSessionWaits,
+  NATIVE_SESSION_LIST_WAITS,
+  type NativeSessionWait,
+} from '@farmslot/agent-runtime/native/supervision';
 
+import { getNode } from '../fleet/machine-registry.js';
+import { publishPRAutomationResources } from '../resources/pr-automation-changes.js';
 import { routeNativeExecution } from '../runners/native/node.js';
-import { nativeOwnerTargets } from '../security/native-standalone.js';
+import { standaloneWaitTargets } from '../security/native-standalone.js';
 
 export type NativeStallKind = 'approval' | 'queued' | 'turn';
 
@@ -21,111 +23,129 @@ export interface NativeStall {
   since: string;
 }
 
-export const NATIVE_STALL_AFTER_MS: Record<NativeStallKind, number> = {
-  approval: 5 * 60_000,
-  queued: 10 * 60_000,
-  turn: 30 * 60_000,
-};
+const thresholds = {
+  approval: {
+    field: 'pendingRequestSince',
+    minutes: 5,
+    message: 'An approval or question has waited',
+  },
+  queued: { field: 'queuedInputSince', minutes: 10, message: 'A queued message has waited' },
+  turn: { field: 'turnStartedAt', minutes: 30, message: 'One turn has been running for' },
+} as const;
 
-function sinceOf(session: NativeSessionSummary, kind: NativeStallKind): string | undefined {
-  if (kind === 'approval') return session.pendingRequestSince;
-  if (kind === 'queued') return session.queuedInputSince;
-  return session.state === 'running' ? session.turnStartedAt : undefined;
-}
-
-export function nativeStalls(
-  executionNodeId: string,
-  sessions: readonly NativeSessionSummary[],
-  now: number,
-): NativeStall[] {
+export function nativeStalls(sessions: readonly NativeSessionWait[], now: number): NativeStall[] {
   const stalls: NativeStall[] = [];
-  for (const session of sessions)
+  for (const session of sessions) {
+    const { executionNodeId, id, name, runner } = session;
     for (const kind of ['approval', 'queued', 'turn'] as const) {
-      const since = sinceOf(session, kind);
+      const { field, minutes } = thresholds[kind];
+      const since = session[field];
       const at = Date.parse(since ?? '');
-      if (!since || !Number.isFinite(at) || now - at <= NATIVE_STALL_AFTER_MS[kind]) continue;
+      if (!since || !Number.isFinite(at) || now - at <= minutes * 60_000) continue;
       stalls.push({
-        id: `native-stall:${executionNodeId}:${session.id}:${kind}:${since}`,
+        id: `native-stall:${executionNodeId}:${id}:${kind}:${since}`,
         kind,
         executionNodeId,
-        sessionId: session.id,
-        ...(session.name ? { name: session.name } : {}),
-        runner: session.runner,
+        sessionId: id,
+        name,
+        runner,
         since,
       });
     }
+  }
   return stalls;
 }
 
-export function nativeStallMessage(stall: NativeStall, now: number): string {
-  const minutes = Math.max(1, Math.floor((now - Date.parse(stall.since)) / 60_000));
-  if (stall.kind === 'approval') return `An approval or question has waited ${minutes} min.`;
-  if (stall.kind === 'queued') return `A queued message has waited ${minutes} min.`;
-  return `One turn has been running for ${minutes} min.`;
+export function nativeStallMessage(stall: NativeStall): string {
+  const { message, minutes } = thresholds[stall.kind];
+  return `${message} more than ${minutes} min.`;
 }
 
-type ListSessions = (owner: string, executionNodeId: string) => Promise<NativeSessionListResult>;
+type ListWaits = (owner: string, executionNodeId: string) => Promise<unknown>;
 
-const listSessions: ListSessions = async (owner, executionNodeId) =>
-  (await routeNativeExecution(owner, Methods.NATIVE_SESSION_LIST, {
-    executionNodeId,
-  })) as NativeSessionListResult;
+const listWaits: ListWaits = (owner, executionNodeId) => {
+  const node = executionNodeId === 'local' ? undefined : getNode(executionNodeId);
+  if (node && !node.nativeSessions?.supportsStandaloneDelegation) return Promise.resolve([]);
+  return routeNativeExecution(owner, NATIVE_SESSION_LIST_WAITS, { executionNodeId });
+};
 
-/**
- * Polls every native host once a minute and keeps the sessions that are stuck. Deterministic:
- * timestamps from the hosts' own session rows, no model in the loop.
- */
+interface HostStalls {
+  owner: string;
+  stalls: NativeStall[];
+}
+
+/** Reads only the hosts' active standalone waits, once a minute. */
 export class NativeStallMonitor {
   private timer?: ReturnType<typeof setInterval>;
   private work?: Promise<void>;
-  private stalls: NativeStall[] = [];
+  private epoch = 0;
+  private hosts = new Map<string, HostStalls>();
 
   constructor(
     private readonly changed: () => void,
-    private readonly targets: () => Map<string, string> = nativeOwnerTargets,
-    private readonly list: ListSessions = listSessions,
+    private readonly targets: () => Map<string, string> = standaloneWaitTargets,
+    private readonly list: ListWaits = listWaits,
   ) {}
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.tick(), 60_000);
+    const poll = () => {
+      void this.tick().catch((error: unknown) => {
+        // Credential reload and publication can fail. The next sweep retries.
+        console.warn('Native stall sweep failed', error);
+      });
+    };
+    this.timer = setInterval(poll, 60_000);
     this.timer.unref();
-    void this.tick();
+    poll();
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    this.epoch += 1;
   }
 
   current(): NativeStall[] {
-    return this.stalls;
+    if (!this.hosts.size) return [];
+    const targets = this.targets();
+    return [...this.hosts].flatMap(([node, host]) =>
+      targets.get(node) === host.owner ? host.stalls : [],
+    );
   }
 
   tick(now = Date.now()): Promise<void> {
-    this.work ??= this.sweep(now).finally(() => {
+    this.work ??= this.sweep(now, this.epoch).finally(() => {
       this.work = undefined;
     });
     return this.work;
   }
 
-  private async sweep(now: number): Promise<void> {
-    const targets = [...this.targets()];
+  private async sweep(now: number, epoch: number): Promise<void> {
+    const targets = [...this.targets()].sort(([a], [b]) => a.localeCompare(b));
     const pages = await Promise.allSettled(
-      targets.map(([executionNodeId, owner]) => this.list(owner, executionNodeId)),
+      targets.map(async ([node, owner]) =>
+        decodeNativeSessionWaits(await this.list(owner, node), owner, node),
+      ),
     );
-    const stalls: NativeStall[] = [];
+    if (epoch !== this.epoch) return;
+    const current = this.targets();
+    const hosts = new Map<string, HostStalls>();
     for (const [index, page] of pages.entries()) {
-      const executionNodeId = targets[index][0];
-      stalls.push(
-        ...(page.status === 'fulfilled'
-          ? nativeStalls(executionNodeId, page.value.sessions, now)
-          : // An unreachable host proves nothing about its sessions: keep what it last reported.
-            this.stalls.filter((stall) => stall.executionNodeId === executionNodeId)),
-      );
+      const [node, owner] = targets[index];
+      if (current.get(node) !== owner) continue;
+      // A failed read proves nothing about this owner's sessions.
+      const previous = this.hosts.get(node);
+      if (page.status === 'fulfilled') {
+        const stalls = nativeStalls(page.value, now).sort((a, b) => a.id.localeCompare(b.id));
+        if (stalls.length) hosts.set(node, { owner, stalls });
+      } else if (previous?.owner === owner) hosts.set(node, previous);
     }
-    const before = JSON.stringify(this.stalls);
-    this.stalls = stalls;
-    if (JSON.stringify(stalls) !== before) this.changed();
+    const before = JSON.stringify([...this.hosts]);
+    this.hosts = hosts;
+    if (JSON.stringify([...hosts]) !== before) {
+      publishPRAutomationResources();
+      this.changed();
+    }
   }
 }

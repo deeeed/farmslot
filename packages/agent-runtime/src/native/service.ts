@@ -17,6 +17,7 @@ import { preservedNativeHostCode } from './host-unavailable.js';
 import { decodeQueuedEditText, decodeSteerAllCommandIds } from './ipc-decoders.js';
 import { nativeParamString as string, NativeSessionMethodError } from './method-error.js';
 import { NATIVE_PROFILE_METHODS, routeNativeProfile } from './profile-service.js';
+import { NATIVE_SESSION_LIST_WAITS } from './supervision.js';
 import { nativeWorkspaceMethod } from './workspace-method.js';
 
 export { NativeSessionMethodError } from './method-error.js';
@@ -324,6 +325,8 @@ export async function routeNativeSession(
           session: await client.rename(principal, string(p, 'sessionId'), parsedName.name ?? null),
         };
       }
+      case NATIVE_SESSION_LIST_WAITS:
+        return client.listWaits(principal);
       case Methods.NATIVE_SESSION_LIST:
         // An older host still sends full rows; the RPC answers with summaries either way.
         return { sessions: (await client.list(principal)).map(nativeSessionSummary) };

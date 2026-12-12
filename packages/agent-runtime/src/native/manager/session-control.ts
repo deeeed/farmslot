@@ -19,9 +19,9 @@ import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
 import { toPassiveCommandReceipt, toPublicCommandReceipt } from './command-receipts.js';
 import { openConversation, snapshotSession } from './conversation-view.js';
 import { appendSessionEvent } from './events.js';
-import { isSettledState, persistRecord, sessionRecord } from './journal.js';
+import { persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
-import type { ManagerState, SessionRecord } from './types.js';
+import { isSettledState, type ManagerState, type SessionRecord } from './types.js';
 import { waitingSince } from './waiting-since.js';
 import { assertUnmanagedSession, assertWorkerLease } from './worker-lifecycle.js';
 

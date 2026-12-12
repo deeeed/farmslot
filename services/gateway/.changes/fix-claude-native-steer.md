@@ -1,1 +1,2 @@
 - The gateway alerts admins when a native session is stuck: an approval or question waiting more than 5 minutes, queued input more than 10, or one turn running more than 30. Each stall is `native-stall` attention in `prPush.list`, pushed to Companion devices.
+- Check active standalone waits without reading retained history, and refresh Attention when a stall opens or clears.

@@ -1,14 +1,11 @@
 // chat-model.ts — pure target resolution, turn projection, wait evaluation, and
 // interactive-card compact formatting for `farmslot chat` CLI and Ink TUI.
-
 import {
   type CopilotRuntimeSession,
   type NativeCommandReceipt,
   type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionTool,
-  type NativeTurnChanges,
-  type NativeTurnUsage,
   parseInteractiveCards,
   resolveCommandCenterCardTarget,
   VISUAL_CARD_DEFAULT_HEIGHT,
@@ -27,6 +24,7 @@ import {
   summarizeChatSnapshotSession,
   summarizeCopilotRuntime,
 } from './chat-summary.js';
+import { projectChatConversation } from './chat-turns.js';
 
 export {
   buildChatSessionList,
@@ -50,32 +48,7 @@ export interface ChatPendingRequestSummary {
   at: string;
 }
 
-export interface ChatToolCallSummary {
-  nativeId?: string;
-  name: string;
-  title?: string;
-  kind?: NativeSessionTool['kind'];
-  command?: string;
-  paths?: string[];
-  status: string;
-  outputPreview?: string;
-  startedAt?: string;
-  completedAt?: string;
-}
-
-export interface ChatTurnSummary {
-  commandId?: string;
-  userText?: string;
-  assistantText: string;
-  thinkingText?: string;
-  tools: ChatToolCallSummary[];
-  errors: string[];
-  status: 'running' | 'completed' | 'failed' | 'interrupted';
-  usage?: NativeTurnUsage;
-  changes?: NativeTurnChanges;
-  startedAt?: string;
-  completedAt?: string;
-}
+export { type ChatToolCallSummary, type ChatTurnSummary, projectChatTurns } from './chat-turns.js';
 
 export interface ChatWaitOutcome {
   outcome: 'settled' | 'blocked' | 'failed' | 'interrupted' | 'closed';
@@ -444,201 +417,6 @@ export function summarizePendingRequests(
   return out;
 }
 
-function previewOutput(output: unknown, maxChars = 240): string | undefined {
-  if (output === undefined || output === null) return undefined;
-  const raw = typeof output === 'string' ? output : JSON.stringify(output);
-  if (!raw) return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  return trimmed.length > maxChars ? `${trimmed.slice(0, maxChars - 1)}…` : trimmed;
-}
-
-/**
- * Group normalized native session events into structured per-turn summaries
- * suitable for both `farmslot chat read --json` and terminal rendering.
- */
-export function projectChatTurns(
-  events: readonly NativeSessionEvent[],
-  commands: readonly NativeCommandReceipt[] = [],
-): ChatTurnSummary[] {
-  const turns: ChatTurnSummary[] = [];
-  const byCommandId = new Map<string, ChatTurnSummary>();
-  const byTurnId = new Map<string, ChatTurnSummary>();
-  const toolIndexByTurn = new WeakMap<ChatTurnSummary, Map<string, ChatToolCallSummary>>();
-
-  const receiptByCommandId = new Map<string, NativeCommandReceipt>();
-  for (const receipt of commands) {
-    receiptByCommandId.set(receipt.commandId, receipt);
-  }
-
-  const ensureTurn = (event: NativeSessionEvent): ChatTurnSummary => {
-    const turnId = event.turnId;
-    if (turnId) {
-      const existingByTurn = byTurnId.get(turnId);
-      if (existingByTurn) {
-        if (event.commandId && !byCommandId.has(event.commandId)) {
-          byCommandId.set(event.commandId, existingByTurn);
-        }
-        return existingByTurn;
-      }
-    }
-    const key = event.commandId;
-    if (key) {
-      const existing = byCommandId.get(key);
-      if (existing) {
-        if (turnId && !byTurnId.has(turnId)) byTurnId.set(turnId, existing);
-        return existing;
-      }
-      // If a steered command joins the currently active turn, attach it there instead of
-      // splitting into a separate assistant-less turn.
-      const receipt = receiptByCommandId.get(key);
-      if (receipt?.steered && turns.length > 0 && turns[turns.length - 1]!.status === 'running') {
-        const activeTurn = turns[turns.length - 1]!;
-        byCommandId.set(key, activeTurn);
-        if (turnId && !byTurnId.has(turnId)) byTurnId.set(turnId, activeTurn);
-        return activeTurn;
-      }
-    } else if (turns.length > 0 && turns[turns.length - 1]!.status === 'running') {
-      return turns[turns.length - 1]!;
-    }
-    const created: ChatTurnSummary = {
-      ...(key ? { commandId: key } : {}),
-      assistantText: '',
-      tools: [],
-      errors: [],
-      status: 'running',
-      startedAt: event.at,
-    };
-    turns.push(created);
-    if (key) byCommandId.set(key, created);
-    if (turnId) byTurnId.set(turnId, created);
-    return created;
-  };
-
-  const getToolMap = (turn: ChatTurnSummary): Map<string, ChatToolCallSummary> => {
-    let map = toolIndexByTurn.get(turn);
-    if (!map) {
-      map = new Map();
-      toolIndexByTurn.set(turn, map);
-    }
-    return map;
-  };
-
-  for (const event of events) {
-    if (event.type === 'session.started' || event.type === 'session.closed') continue;
-    if (event.type === 'command.submitted') {
-      const turn = ensureTurn(event);
-      if (event.text !== undefined) {
-        turn.userText = turn.userText ? `${turn.userText}\n[steer] ${event.text}` : event.text;
-      }
-      if (!turn.startedAt) turn.startedAt = event.at;
-      continue;
-    }
-    if (event.type === 'command.accepted' || event.type === 'turn.started') {
-      const turn = ensureTurn(event);
-      if (!turn.startedAt) turn.startedAt = event.at;
-      continue;
-    }
-    if (event.type === 'text.delta') {
-      const turn = ensureTurn(event);
-      turn.assistantText += event.text ?? '';
-      continue;
-    }
-    if (event.type === 'thinking.delta') {
-      const turn = ensureTurn(event);
-      turn.thinkingText = (turn.thinkingText ?? '') + (event.text ?? '');
-      continue;
-    }
-    if (event.type === 'tool.started') {
-      const turn = ensureTurn(event);
-      const tool: ChatToolCallSummary = {
-        ...(event.nativeId ? { nativeId: event.nativeId } : {}),
-        name: event.tool?.name ?? 'tool',
-        ...(event.tool?.title ? { title: event.tool.title } : {}),
-        ...(event.tool?.kind ? { kind: event.tool.kind } : {}),
-        ...(event.tool?.command ? { command: event.tool.command } : {}),
-        ...(event.tool?.paths ? { paths: event.tool.paths } : {}),
-        status: event.tool?.status ?? 'running',
-        ...(event.tool?.output !== undefined
-          ? { outputPreview: previewOutput(event.tool.output) }
-          : {}),
-        startedAt: event.at,
-      };
-      turn.tools.push(tool);
-      if (event.nativeId) getToolMap(turn).set(event.nativeId, tool);
-      continue;
-    }
-    if (event.type === 'tool.output.delta') {
-      const turn = ensureTurn(event);
-      const existing = event.nativeId ? getToolMap(turn).get(event.nativeId) : turn.tools.at(-1);
-      if (existing && event.chunk) {
-        const merged = `${existing.outputPreview ?? ''}${event.chunk}`;
-        existing.outputPreview = previewOutput(merged);
-      }
-      continue;
-    }
-    if (event.type === 'tool.completed') {
-      const turn = ensureTurn(event);
-      const existing = event.nativeId ? getToolMap(turn).get(event.nativeId) : undefined;
-      if (existing) {
-        existing.status = event.tool?.status ?? 'completed';
-        existing.completedAt = event.at;
-        if (event.tool?.title && !existing.title) existing.title = event.tool.title;
-        const output = previewOutput(event.tool?.output);
-        if (output !== undefined) existing.outputPreview = output;
-      } else {
-        turn.tools.push({
-          ...(event.nativeId ? { nativeId: event.nativeId } : {}),
-          name: event.tool?.name ?? 'tool',
-          ...(event.tool?.title ? { title: event.tool.title } : {}),
-          ...(event.tool?.kind ? { kind: event.tool.kind } : {}),
-          ...(event.tool?.command ? { command: event.tool.command } : {}),
-          ...(event.tool?.paths ? { paths: event.tool.paths } : {}),
-          status: event.tool?.status ?? 'completed',
-          ...(event.tool?.output !== undefined
-            ? { outputPreview: previewOutput(event.tool.output) }
-            : {}),
-          completedAt: event.at,
-        });
-      }
-      continue;
-    }
-    if (event.type === 'turn.usage') {
-      const turn = ensureTurn(event);
-      if (event.usage) turn.usage = event.usage;
-      continue;
-    }
-    if (event.type === 'turn.changes') {
-      const turn = ensureTurn(event);
-      if (event.changes) turn.changes = event.changes;
-      continue;
-    }
-    if (event.type === 'turn.completed') {
-      const turn = ensureTurn(event);
-      turn.status = event.status ?? 'completed';
-      turn.completedAt = event.at;
-      if (event.usage) turn.usage = event.usage;
-      continue;
-    }
-    if (event.type === 'error') {
-      const turn = ensureTurn(event);
-      if (event.text) turn.errors.push(event.text);
-    }
-  }
-
-  for (const turn of turns) {
-    if (turn.status === 'running' && turn.commandId) {
-      const receipt = receiptByCommandId.get(turn.commandId);
-      if (receipt?.state === 'completed') turn.status = 'completed';
-      else if (receipt?.state === 'failed') {
-        turn.status = receipt.outcome === 'interrupted' ? 'interrupted' : 'failed';
-      }
-    }
-  }
-
-  return turns;
-}
-
 export type ChatWaitSnapshot = Pick<
   NativeConversationSnapshot,
   'session' | 'events' | 'commands' | 'pendingRequests' | 'cursor'
@@ -656,10 +434,8 @@ export function evaluateChatWaitState(
   copilot?: CopilotRuntimeSession,
 ): ChatWaitOutcome | null {
   const pendingRequests = summarizePendingRequests(snapshot.pendingRequests);
-  const turns = projectChatTurns(snapshot.events, snapshot.commands);
-  const targetTurn = commandId
-    ? [...turns].reverse().find((turn) => turn.commandId === commandId)
-    : turns.at(-1);
+  const { turns, byCommandId } = projectChatConversation(snapshot.events, snapshot.commands);
+  const targetTurn = commandId ? byCommandId.get(commandId) : turns.at(-1);
   const lastAssistantText = targetTurn?.assistantText?.trim() || undefined;
   const session = summarizeChatSnapshotSession(snapshot, slotByScope, copilot);
   const receipt = commandId

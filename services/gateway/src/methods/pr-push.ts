@@ -12,9 +12,11 @@ import { teamNotificationAudience } from '../pr-rules/notification-audience.js';
 import type { PRRuleService } from '../pr-rules/service.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
 import { ownerAdminAuthority } from '../security/authorization.js';
+import { isStandaloneAdmin } from '../security/native-standalone.js';
 import {
   assertNoClientOwnerFields,
   currentSessionOriginator,
+  principalOwnerGeneration,
 } from '../security/work-originator.js';
 
 let service: PRPushService | undefined;
@@ -34,7 +36,17 @@ export async function initPRPush(
   service = new PRPushService(
     await PRPushStore.load(resolve(farmslotRoot(), '.pr-push.json')),
     authorized,
-    (id) => prPushSources(id, monitors, rules, authorized, Date.now(), stallMonitor.current()),
+    (id) => {
+      const principal = auth.resolver.resolvePrincipalId(id, principalOwnerGeneration(id));
+      return prPushSources(
+        id,
+        monitors,
+        rules,
+        authorized,
+        Date.now(),
+        principal.ok && isStandaloneAdmin(principal.principal) ? stallMonitor.current() : [],
+      );
+    },
     undefined,
     (id, value) => publish(id, Events.PR_PUSH_UPDATED, value),
     () => [

@@ -32,9 +32,11 @@ export function standaloneOwners(principal: Principal): Map<string, string> {
 }
 
 /** Every native execution target and its configured owner, by machine (`local` included). */
-export function nativeOwnerTargets(): Map<string, string> {
+function nativeOwnerTargets(
+  principals = readCredentialStoreSnapshot().principals,
+): Map<string, string> {
   const owners = new Map<string, string>(
-    readCredentialStoreSnapshot().principals.flatMap((p) =>
+    principals.flatMap((p) =>
       p.subject.type === 'node' && p.subject.nativeOwnerPrincipalId
         ? [[p.subject.machine, p.subject.nativeOwnerPrincipalId] as const]
         : [],
@@ -43,6 +45,17 @@ export function nativeOwnerTargets(): Map<string, string> {
   const local = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
   if (local) owners.set('local', local);
   return owners;
+}
+
+/** Targets whose issued owner can be delegated to, including disconnected nodes. */
+export function standaloneWaitTargets(): Map<string, string> {
+  const principals = readCredentialStoreSnapshot().principals;
+  const owners = new Set(
+    principals
+      .filter((p) => p.subject.type !== 'node' && (p.generation ?? 0) === 0)
+      .map((p) => p.id),
+  );
+  return new Map([...nativeOwnerTargets(principals)].filter(([, owner]) => owners.has(owner)));
 }
 
 export function standaloneOwner(principal: Principal, executionNodeId: string): string {

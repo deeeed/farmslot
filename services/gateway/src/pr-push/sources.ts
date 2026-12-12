@@ -14,12 +14,11 @@ export function prPushSources(
   stalls: readonly NativeStall[] = [],
 ): PRPushAttention[] {
   if (!authorized(principalId)) return [];
-  // Every admin supervises the farm's native sessions.
   const result: PRPushAttention[] = stalls.map((stall) => ({
     id: stall.id,
     kind: 'native-stall',
     title: `${stall.name ?? stall.runner} on ${stall.executionNodeId}`,
-    body: nativeStallMessage(stall, now),
+    body: nativeStallMessage(stall),
     route: `/native?sessionId=${encodeURIComponent(stall.sessionId)}&executionNodeId=${encodeURIComponent(stall.executionNodeId)}`,
     createdAt: stall.since,
     current: true,

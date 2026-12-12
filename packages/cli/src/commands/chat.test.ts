@@ -1518,13 +1518,74 @@ test('a send to a busy session adds the message to its turn unless --queue holds
   };
   await sendChatMessage(client, busy.id, 'mid-turn');
   await sendChatMessage(client, busy.id, 'after the turn', { queue: true });
+  await sendChatMessage(client, busy.id, '/compact focus');
   await sendChatMessage(client, idle.id, 'next turn');
   // A runner that could only steer by interrupting keeps the ordinary wait.
   await sendChatMessage(client, interruptOnly.id, 'no interrupt');
   assert.deepEqual(deliveries, [
     [busy.id, 'steer'],
     [busy.id, undefined],
+    [busy.id, undefined],
     [idle.id, undefined],
     [interruptOnly.id, undefined],
   ]);
+});
+
+test('chat read and wait use the turn that consumed a steer', () => {
+  const session = makeSession();
+  const event = (
+    sequence: number,
+    fields: Pick<NativeSessionEvent, 'type'> & Partial<NativeSessionEvent>,
+  ): NativeSessionEvent => ({
+    sessionId: session.id,
+    generation: session.generation,
+    sequence,
+    at: new Date(sequence * 1000).toISOString(),
+    ...fields,
+  });
+  const events = [
+    event(1, { type: 'command.submitted', commandId: 'first', text: 'First' }),
+    event(2, { type: 'turn.started', commandId: 'first', turnId: 'turn-1' }),
+    event(3, {
+      type: 'command.submitted',
+      commandId: 'joined',
+      text: 'Joined',
+      data: { directSteer: true },
+    }),
+    event(4, {
+      type: 'command.submitted',
+      commandId: 'late',
+      text: 'Late',
+      data: { directSteer: true },
+    }),
+    event(5, { type: 'command.accepted', commandId: 'joined', turnId: 'turn-1' }),
+    event(6, { type: 'text.delta', commandId: 'first', turnId: 'turn-1', text: 'Joined answer' }),
+    event(7, { type: 'turn.completed', commandId: 'first', turnId: 'turn-1', status: 'completed' }),
+    event(8, { type: 'command.accepted', commandId: 'late' }),
+    event(9, { type: 'turn.started', commandId: 'late', turnId: 'turn-2' }),
+    event(10, { type: 'text.delta', commandId: 'late', turnId: 'turn-2', text: 'Late answer' }),
+    event(11, { type: 'turn.completed', commandId: 'late', turnId: 'turn-2', status: 'completed' }),
+  ];
+  const commands = ['joined', 'late'].map((commandId) => ({
+    generation: session.generation,
+    commandId,
+    state: 'completed' as const,
+    submitted: true,
+    accepted: true,
+    steered: true as const,
+  }));
+  assert.deepEqual(
+    projectChatTurns(events, commands).map((turn) => [
+      turn.commandId,
+      turn.userText,
+      turn.assistantText,
+    ]),
+    [
+      ['first', 'First\n[steer] Joined', 'Joined answer'],
+      ['late', 'Late', 'Late answer'],
+    ],
+  );
+  const snapshot = { session, events, commands, pendingRequests: [], cursor: events.length };
+  assert.equal(evaluateChatWaitState(snapshot, 'joined')?.lastAssistantText, 'Joined answer');
+  assert.equal(evaluateChatWaitState(snapshot, 'late')?.lastAssistantText, 'Late answer');
 });

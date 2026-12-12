@@ -27,6 +27,7 @@ function makeManagerState(root: string): ManagerState {
     root,
     executionNodeId: 'local',
     sessions: new Map(),
+    waitingSessions: new Set(),
     archived: new WeakSet(),
     dormant: new WeakMap(),
     persisted: new WeakMap(),

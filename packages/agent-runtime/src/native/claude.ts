@@ -160,6 +160,13 @@ export const claudeNativeAdapter: NativeAdapter = {
         compacting: Boolean(pendingCompaction),
         turnRunning: Boolean(commandId) || turnStarted,
       }),
+      (id) =>
+        publish({
+          type: 'error',
+          commandId: id,
+          text: 'The runner did not confirm taking this message. Delivery is unknown.',
+          data: { steerReplayMissing: true },
+        }),
     );
     const pendingRequests = new Map<string, JsonRecord>();
     let availableCommands: NativeSessionAdvertisedCommand[] = [];
@@ -192,6 +199,7 @@ export const claudeNativeAdapter: NativeAdapter = {
                 : 'completed',
         data,
       });
+      inputs.finishTurn(commandId);
       turnId = undefined;
       interruptedTurn = undefined;
       turnSequence += 1;
@@ -205,6 +213,7 @@ export const claudeNativeAdapter: NativeAdapter = {
     const startTurn = (nativeId?: string) => {
       if (turnStarted) return;
       turnStarted = true;
+      inputs.startTurn();
       turnId = nativeId;
       publish({ type: 'turn.started', nativeId });
     };
@@ -414,10 +423,14 @@ export const claudeNativeAdapter: NativeAdapter = {
 
       if (message.type === 'user') {
         const replayedText = textContent(record(message.message).content);
-        const replayed = inputs.replayed(replayedText);
-        if (replayed) {
-          if (replayed.ownsTurn) commandId = replayed.commandId;
-          publish({ type: 'command.accepted', commandId: replayed.commandId, text: replayedText });
+        for (const replay of inputs.replayed(replayedText, message)) {
+          if (replay.ownsTurn) commandId = replay.commandId;
+          publish({
+            type: 'command.accepted',
+            commandId: replay.commandId,
+            text: replay.text,
+            data: { startsOwnTurn: replay.late },
+          });
         }
         const results = toolResultBlocks(record(message.message).content);
         const outerToolUseResult =
@@ -550,6 +563,7 @@ export const claudeNativeAdapter: NativeAdapter = {
         if (!initialized)
           rejectInitialized?.(failure ?? new Error('Claude closed before initialization'));
         closed = true;
+        inputs.expireSteers();
         subagents.close();
         pendingCompaction?.reject(
           failure ?? protocolFailure ?? new Error('Runner closed during compaction'),

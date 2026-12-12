@@ -19,6 +19,7 @@ function makeState(root: string): ManagerState {
     root,
     executionNodeId: 'local',
     sessions: new Map(),
+    waitingSessions: new Set(),
     attachments: new NativeAttachmentStore(root),
     conversationGeneration: 'host-gen-1',
     processObservations: new Map(),

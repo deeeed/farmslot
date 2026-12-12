@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { NativeSessionResponse } from '@farmslot/protocol';
 
 import { buildClaudeUserContent } from './attachment-delivery.js';
@@ -17,38 +19,67 @@ export interface ClaudeSteerState {
   turnRunning: boolean;
 }
 
-/**
- * User messages written to Claude's stream-json stdin, keyed by the text Claude replays when it
- * takes one in. An ordinary send starts a turn. A steered message is written into the running
- * turn: Claude Code queues it and takes it in at the next tool boundary, or as the next turn
- * when the running one ends first.
- */
+const STEER_REPLAY_GRACE_MS = 10_000;
+
+interface SteeredInput {
+  uuid: string;
+  commandId: string;
+  text: string;
+}
+
+function mergedReplay(
+  waiting: readonly SteeredInput[],
+  text: string,
+  uuid: string | undefined,
+): SteeredInput[] | undefined {
+  // A merged replay can carry one input UUID and flatten several user messages.
+  for (const separator of ['\n\n', '\n', '']) {
+    let offset = 0;
+    for (const [index, input] of waiting.entries()) {
+      const part = (index ? separator : '') + input.text;
+      if (!text.startsWith(part, offset)) break;
+      offset += part.length;
+      if (offset !== text.length) continue;
+      const inputs = waiting.slice(0, index + 1);
+      if (inputs.length > 1 && (!uuid || inputs.some((input) => input.uuid === uuid)))
+        return inputs;
+      break;
+    }
+  }
+  return undefined;
+}
+
 export function createClaudeInputs(
   write: (message: JsonRecord) => void,
   steerState: () => ClaudeSteerState,
+  replayMissing: (id: string) => void,
 ) {
   const pending = new Map<string, string>();
-  const steered = new Map<string, string>();
-  const writeUser = (
-    commands: Map<string, string>,
-    text: string,
-    id: string,
-    attachments?: NativeAdapterAttachment[],
-  ) => {
-    const payload = buildClaudeUserContent(text, attachments);
-    commands.set(payload.correlationText, id);
-    try {
-      write({ type: 'user', message: { role: 'user', content: payload.content } });
-    } catch (error) {
-      commands.delete(payload.correlationText);
-      throw error;
-    }
+  const steered = new Map<string, SteeredInput>();
+  let replayGrace: ReturnType<typeof setTimeout> | undefined;
+  const clearReplayGrace = () => {
+    clearTimeout(replayGrace);
+    replayGrace = undefined;
+  };
+  const expireSteers = () => {
+    clearReplayGrace();
+    const expired = [...steered.values()];
+    steered.clear();
+    for (const input of expired) replayMissing(input.commandId);
   };
   return {
-    /** Ordinary sends awaiting their replay; compaction settles these too. */
+    /** Ordinary sends awaiting replay; interactive compaction settles at its boundary too. */
     pending,
-    send: (text: string, id: string, attachments?: NativeAdapterAttachment[]) =>
-      writeUser(pending, text, id, attachments),
+    send(text: string, id: string, attachments?: NativeAdapterAttachment[]) {
+      const payload = buildClaudeUserContent(text, attachments);
+      pending.set(payload.correlationText, id);
+      try {
+        write({ type: 'user', message: { role: 'user', content: payload.content } });
+      } catch (error) {
+        pending.delete(payload.correlationText);
+        throw error;
+      }
+    },
     /** Written to stdin without interrupting: the running tool call finishes first. */
     async steer(text: string, id: string, attachments?: NativeAdapterAttachment[]) {
       const state = steerState();
@@ -57,31 +88,59 @@ export function createClaudeInputs(
         throw new NativeRequestRefused('Compaction must finish before adding a message');
       if (!state.turnRunning)
         throw new NativeRequestRefused('Claude has no running turn to add the message to');
+      const uuid = randomUUID();
+      const payload = buildClaudeUserContent(text, attachments);
+      steered.set(uuid, { uuid, commandId: id, text: payload.correlationText });
       try {
-        writeUser(steered, text, id, attachments);
+        write({ type: 'user', uuid, message: { role: 'user', content: payload.content } });
       } catch (error) {
+        steered.delete(uuid);
         throw new NativeRequestRefused(
           error instanceof Error ? error.message : 'Claude did not take the message',
         );
       }
     },
-    /**
-     * The command a replayed user message belongs to, once, and whether the turn is now its own:
-     * always for an ordinary send; for a steered message only when it missed the turn it was
-     * written into and starts the next one.
-     */
-    replayed(text: string | undefined): { commandId: string; ownsTurn: boolean } | undefined {
-      if (!text) return undefined;
-      const steeredId = steered.get(text);
-      if (steeredId) {
-        steered.delete(text);
-        return { commandId: steeredId, ownsTurn: !steerState().turnRunning };
+    replayed(
+      text: string | undefined,
+      { uuid: replayUuid, isReplay }: JsonRecord,
+    ): { commandId: string; ownsTurn: boolean; text: string; late?: boolean }[] {
+      if (!text) return [];
+      const uuid = typeof replayUuid === 'string' ? replayUuid : undefined;
+      const exact = uuid ? steered.get(uuid) : undefined;
+      const ordinary = pending.get(text);
+      if (!exact && ordinary) {
+        pending.delete(text);
+        return [{ commandId: ordinary, ownsTurn: true, text }];
       }
-      const commandId = pending.get(text);
-      if (!commandId) return undefined;
-      pending.delete(text);
-      return { commandId, ownsTurn: true };
+      const matched = exact?.text === text ? [exact] : [];
+      if (!matched.length && steered.size && (exact || !uuid || isReplay === true)) {
+        const waiting = [...steered.values()];
+        const merged = mergedReplay(waiting, text, exact ? uuid : undefined);
+        const first = exact ?? (!uuid ? waiting.find((input) => input.text === text) : undefined);
+        if (merged) matched.push(...merged);
+        else if (first) matched.push(first);
+      }
+      for (const input of matched) steered.delete(input.uuid);
+      if (!steered.size) clearReplayGrace();
+      const ownsTurn = !steerState().turnRunning;
+      return matched.map((input, index) => ({
+        commandId: input.commandId,
+        ownsTurn: ownsTurn && index === 0,
+        text: input.text,
+        late: ownsTurn && index === 0,
+      }));
     },
+    finishTurn(commandId: string | undefined) {
+      for (const [text, id] of pending) if (id === commandId) pending.delete(text);
+      if (steered.size && !replayGrace) {
+        // Late delivery may replay after the result. A missing replay must eventually release
+        // the host queue, even if the provider never emits another frame.
+        replayGrace = setTimeout(expireSteers, STEER_REPLAY_GRACE_MS);
+        replayGrace.unref();
+      }
+    },
+    startTurn: clearReplayGrace,
+    expireSteers,
   };
 }
 

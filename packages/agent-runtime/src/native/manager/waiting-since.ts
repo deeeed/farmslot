@@ -13,15 +13,14 @@ function earliest(times: Iterable<string | undefined>): string | undefined {
  * supervisor can tell a stalled session from a busy one. Computed for list rows only.
  */
 export function waitingSince(
-  record: Pick<SessionRecord, 'pendingRequests' | 'commands'>,
+  record: Pick<SessionRecord, 'pendingRequests' | 'commands' | 'info'>,
 ): Pick<NativeSessionInfo, 'pendingRequestSince' | 'queuedInputSince'> {
   const pendingRequestSince = earliest(
     [...record.pendingRequests.values()].map((request) => request.at),
   );
-  // Queued input drains in order, so the oldest queued command is among the recent receipts.
   const queuedInputSince = earliest(
-    [...record.commands.recentValues()]
-      .filter((command) => command.queued && !command.submitted && command.state === 'pending')
+    [...record.commands.queuedValues()]
+      .filter((command) => command.generation === record.info.generation)
       .map((command) => command.queuedAt),
   );
   return {

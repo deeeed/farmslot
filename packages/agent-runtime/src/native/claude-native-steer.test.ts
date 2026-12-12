@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { setImmediate as yieldIO } from 'node:timers/promises';
 
-import { until } from './durability.test-support.js';
+import { NativeCommandReceipts } from './manager/types.js';
+import { sessionRecordOf } from './durability.test-support.js';
 import { NativeSessionManager } from './manager.js';
 
 // Claude stream-json fixture that queues input the way Claude Code 2.1.341 does (probed live on
@@ -22,52 +25,93 @@ const user = (content) => ({ type: 'user', message: { role: 'user', content } })
 const queue = [];
 let active = false;
 let turns = 0;
+let boundary;
+let release;
+function block(next) {
+  release = () => {
+    const path = 'release-' + turns;
+    if (!fs.existsSync(path)) return;
+    fs.unlinkSync(path);
+    boundary.close();
+    release = undefined;
+    next();
+  };
+  boundary = fs.watch('.', release);
+  release();
+}
 function runTool(next) {
   const id = 'tool-' + turns;
-  send({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'sleep 1' } }] } });
-  setTimeout(() => {
+  send({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'fixture tool' } }] } });
+  block(() => {
     log('tool finished');
     send({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'slept' }] } });
     // The tool boundary: queued messages join this turn.
-    while (queue.length) { const text = queue.shift(); log('joined: ' + text); send(user(text)); }
+    const waiting = queue.splice(0);
+    for (const m of waiting) log('joined: ' + m.message.content);
+    if (waiting.length && fs.existsSync('merge-replays')) {
+      send({ ...user(waiting.map(m => m.message.content).join('\\n\\n')), uuid: waiting[0].uuid, isReplay: true });
+    } else for (const m of waiting) send({ ...m, isReplay: true });
     next();
-  }, 600);
+  });
 }
 function end() {
   send({ type: 'result', subtype: 'success', is_error: false, result: 'done' });
   active = false;
-  setTimeout(() => {
-    if (queue.length) return turn(queue.shift(), 'next-turn: ');
-    if (background) { background = false; turn(null, ''); }
-  }, 30);
+  if (queue.length) return turn(queue.shift(), 'next-turn: ');
+  if (background) { background = false; turn(null, ''); }
 }
 let background = false;
-function turn(text, label) {
+function turn(input, label) {
   active = true;
   turns += 1;
-  if (text !== null) { log(label + text); send(user(text)); }
+  const text = input?.message.content ?? null;
+  if (text?.startsWith('/compact')) {
+    log(label + text);
+    send({ type: 'system', subtype: 'compact_boundary', uuid: 'boundary', compact_metadata: { trigger: 'manual', pre_tokens: 9000, post_tokens: 1800 } });
+    return end();
+  }
+  if (input) { log(label + text); send({ ...input, isReplay: true }); }
   else log('self-started');
   send({ type: 'stream_event', event: { type: 'message_start', message: { id: 'turn-' + turns } } });
   if (text === 'start-background') { background = true; return end(); }
-  if (text === 'slow-text') return setTimeout(end, 600);
+  if (text === 'slow-text') return block(end);
+  if (text === 'late') fs.writeFileSync('late-edit.txt', 'late turn edit');
   if (text === null || text === 'run-tool') return runTool(end);
   end();
 }
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
   if (m.type === 'control_request') {
-    if (m.request.subtype === 'interrupt') log('control: interrupt');
     send({ type: 'control_response', response: { request_id: m.request_id, subtype: 'success', response: {} } });
+    if (m.request.subtype === 'interrupt') {
+      log('control: interrupt');
+      queue.length = 0;
+      boundary.close();
+      release = undefined;
+      end();
+    }
     return;
   }
   if (m.type !== 'user') return;
-  if (active) queue.push(m.message.content);
-  else turn(m.message.content, 'prompt: ');
+  if (active) {
+    queue.push(m);
+    fs.writeFileSync('received', String(queue.length));
+  } else turn(m, 'prompt: ');
 });
 `;
 
-async function claudeSession(t: TestContext) {
+async function until(predicate: () => boolean) {
+  const deadline = performance.now() + 2_500;
+  while (!predicate()) {
+    assert.ok(performance.now() < deadline, 'Fixture did not reach the expected state');
+    await yieldIO();
+  }
+}
+
+async function claudeSession(t: TestContext, options: { git?: boolean; merge?: boolean } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'native-claude-steer-'));
+  if (options.git) execFileSync('git', ['init', '-q'], { cwd });
+  if (options.merge) writeFileSync(join(cwd, 'merge-replays'), '');
   const executable = join(cwd, 'claude');
   writeFileSync(executable, claudeQueueFixture, { mode: 0o700 });
   const manager = new NativeSessionManager(join(cwd, 'state'));
@@ -84,6 +128,12 @@ async function claudeSession(t: TestContext) {
   });
   const events = () => manager.read('owner', id, 0, 500).events;
   return {
+    cwd,
+    async receive(count: number) {
+      const file = join(cwd, 'received');
+      await until(() => existsSync(file) && Number(readFileSync(file, 'utf8')) === count);
+    },
+    release: (turn: number) => writeFileSync(join(cwd, `release-${turn}`), ''),
     manager,
     id,
     events,
@@ -114,6 +164,8 @@ test('a message steered into a running Claude tool call joins the turn at its ne
   const steered = await manager.steer('owner', id, 'c-steer', 'joining');
   assert.equal(steered.steered, true);
   assert.equal(steered.queued, undefined);
+  await session.receive(1);
+  session.release(1);
   await until(() => manager.inspect('owner', id).state === 'idle');
   // The tool call finished first, nothing interrupted it, and the message joined that turn.
   assert.deepEqual(session.fixtureLog(), ['prompt: run-tool', 'tool finished', 'joined: joining']);
@@ -123,13 +175,15 @@ test('a message steered into a running Claude tool call joins the turn at its ne
 });
 
 test('a steered message that misses the turn runs as the next turn and holds queued input until then', async (t) => {
-  const session = await claudeSession(t);
+  const session = await claudeSession(t, { git: true });
   const { manager, id } = session;
   await manager.send('owner', id, 'c-first', 'slow-text');
   await until(() => manager.inspect('owner', id).state === 'running');
   await manager.steer('owner', id, 'c-steer', 'late');
   const queued = await manager.send('owner', id, 'c-after', 'after');
   assert.equal(queued.queued, true);
+  await session.receive(1);
+  session.release(1);
   await until(() => session.receipt('c-after')?.state === 'completed');
   assert.deepEqual(session.fixtureLog(), ['prompt: slow-text', 'next-turn: late', 'prompt: after']);
   // Each turn is its own message's: the steered one is not settled by the turn it missed.
@@ -138,6 +192,11 @@ test('a steered message that misses the turn runs as the next turn and holds que
     ['c-steer', 'completed'],
     ['c-after', 'completed'],
   ]);
+  assert.equal(readFileSync(join(session.cwd, 'late-edit.txt'), 'utf8'), 'late turn edit');
+  const changes = session
+    .events()
+    .find((event) => event.type === 'turn.changes' && event.commandId === 'c-steer');
+  assert.match(changes?.changes?.unavailable ?? '', /before a checkpoint could be taken/);
 });
 
 test('a message steered into a self-started Claude turn is delivered without an interrupt', async (t) => {
@@ -151,6 +210,8 @@ test('a message steered into a self-started Claude turn is delivered without an 
   assert.equal(selfStarted?.commandId, undefined);
   const steered = await manager.steer('owner', id, 'c-steer', 'steer-now');
   assert.equal(steered.steered, true);
+  await session.receive(1);
+  session.release(2);
   await until(
     () =>
       manager.inspect('owner', id).state === 'idle' &&
@@ -168,18 +229,108 @@ test('a message steered into a self-started Claude turn is delivered without an 
   ]);
 });
 
-test('the session list shows when the running turn started and when queued input was queued', async (t) => {
+test('the oldest queued wait survives receipt eviction and clears after cancellation', async (t) => {
   const session = await claudeSession(t);
   const { manager, id, events } = session;
   await manager.send('owner', id, 'c-first', 'run-tool');
   await until(() => session.toolRunning());
-  await manager.send('owner', id, 'c-after', 'after');
-  const [busy] = manager.list('owner');
-  assert.equal(busy.state, 'running');
+  assert.equal((await manager.send('owner', id, 'oldest', 'oldest')).queued, true);
+  const oldest = manager.listWaits('owner')[0]?.queuedInputSince;
+  assert.ok(oldest);
+  const record = sessionRecordOf(manager, id);
+  assert.ok(record && typeof record === 'object');
+  const receipts: unknown = Reflect.get(record, 'commands');
+  assert.ok(receipts instanceof NativeCommandReceipts);
+  // Populate the read window without adding an fsync per unrelated settled command.
+  const generation = manager.inspect('owner', id).generation;
+  for (let i = 0; i < 100; i++) {
+    const key = `cancelled-${i}`;
+    receipts.set(key, {
+      text: key,
+      generation,
+      commandId: key,
+      state: 'failed',
+      outcome: 'cancelled',
+      submitted: false,
+      accepted: false,
+    });
+  }
+  assert.equal(session.receipt('oldest'), undefined);
+  const [busy] = manager.listWaits('owner');
   assert.equal(busy.turnStartedAt, events().find((event) => event.type === 'turn.started')?.at);
-  assert.ok(busy.queuedInputSince && busy.queuedInputSince >= busy.turnStartedAt!);
-  await until(() => session.receipt('c-after')?.state === 'completed');
-  const [idle] = manager.list('owner');
-  assert.equal(idle.turnStartedAt, undefined);
-  assert.equal(idle.queuedInputSince, undefined);
+  assert.equal(busy.queuedInputSince, oldest);
+  manager.cancelCommand('owner', id, 'oldest');
+  assert.equal(manager.listWaits('owner')[0]?.queuedInputSince, undefined);
+  session.release(1);
+  await until(() =>
+    session
+      .completions()
+      .some(([command, status]) => command === 'c-first' && status === 'completed'),
+  );
+  assert.deepEqual(manager.listWaits('owner'), []);
+});
+
+for (const merge of [false, true]) {
+  test(`identical steers settle before the queue drains (merged replay: ${merge})`, async (t) => {
+    const session = await claudeSession(t, { merge });
+    const { manager, id } = session;
+    await manager.send('owner', id, 'first', 'run-tool');
+    await until(() => session.toolRunning());
+    await manager.steer('owner', id, 'steer-1', 'same');
+    await manager.steer('owner', id, 'steer-2', 'same');
+    assert.equal((await manager.send('owner', id, 'after', 'after')).queued, true);
+    await session.receive(2);
+    session.release(1);
+    await until(() => session.receipt('after')?.state === 'completed');
+    assert.deepEqual(
+      session
+        .events()
+        .filter((e) => e.type === 'command.accepted')
+        .map((e) => e.commandId),
+      ['first', 'steer-1', 'steer-2', 'after'],
+    );
+    assert.equal(session.receipt('steer-1')?.state, 'completed');
+    assert.equal(session.receipt('steer-2')?.state, 'completed');
+  });
+}
+
+test('busy interactive compaction queues and settles on its boundary without replay', async (t) => {
+  const session = await claudeSession(t);
+  const { manager, id } = session;
+  await manager.send('owner', id, 'first', 'run-tool');
+  await until(() => session.toolRunning());
+  assert.equal((await manager.steer('owner', id, 'compact', '/compact focus')).queued, true);
+  session.release(1);
+  await until(() => session.receipt('compact')?.state === 'completed');
+  assert.equal(session.receipt('compact')?.accepted, true);
+  assert.ok(
+    session.events().some((e) => e.type === 'context.compacted' && e.commandId === 'compact'),
+  );
+});
+
+test('an interrupted turn with a dropped replay releases ordinary queued input', async (t) => {
+  const session = await claudeSession(t);
+  const { manager, id } = session;
+  await manager.send('owner', id, 'first', 'run-tool');
+  await until(() => session.toolRunning());
+  await manager.steer('owner', id, 'orphan', 'orphan');
+  await manager.send('owner', id, 'after', 'after');
+  await session.receive(1);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await manager.interrupt('owner', id);
+    await until(() => session.receipt('first')?.outcome === 'interrupted');
+    assert.equal(session.receipt('orphan')?.state, 'unknown');
+    t.mock.timers.tick(10_000);
+  } finally {
+    t.mock.timers.reset();
+  }
+  await until(() => session.receipt('after')?.state === 'completed');
+  assert.equal(session.receipt('orphan')?.state, 'failed');
+  assert.equal(session.receipt('orphan')?.accepted, false);
+  assert.ok(
+    session
+      .events()
+      .some((e) => e.commandId === 'orphan' && e.text?.includes('Delivery is unknown')),
+  );
 });

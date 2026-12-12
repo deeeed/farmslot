@@ -1,6 +1,7 @@
 import type { NativeChatAttachmentInput, NativeSessionSendResult } from '@farmslot/protocol';
 
 import { toPublicAttachmentRefs } from '../attachments.js';
+import { isInteractiveCompactCommand } from '../commands.js';
 import { NativeRequestRefused } from '../process.js';
 import type { NativeAdapterAttachment } from '../types.js';
 
@@ -85,7 +86,6 @@ async function steerDirectly(
     accepted: false,
     steered: true,
     leaseId: record.info.workerLeaseId,
-    queuedAt: new Date().toISOString(),
   };
   record.commands.set(commandId, command);
   (record.steering ??= new Set()).add(commandId);
@@ -95,6 +95,7 @@ async function steerDirectly(
     type: 'command.submitted',
     commandId,
     text,
+    data: { directSteer: true },
     ...(publicAttachments ? { attachments: publicAttachments } : {}),
   });
   try {
@@ -147,6 +148,7 @@ export async function steerSessionInput(
     !nativeSteer && Boolean(adapter?.interrupt && record.info.capabilities.interrupt);
   if (
     record.commands.has(commandId) ||
+    (record.info.runner === 'claude' && isInteractiveCompactCommand(text)) ||
     (!nativeSteer && !interruptSteer) ||
     record.info.state !== 'running' ||
     record.pendingRequests.size ||

@@ -1,55 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { NativeSessionListResult, NativeSessionSummary } from '@farmslot/protocol';
+import type { NativeSessionWait } from '@farmslot/agent-runtime/native/supervision';
+
+import { resourceRevisions } from '../resources/revisions.js';
 
 import { NativeStallMonitor, nativeStalls } from './native-stalls.js';
 
 const now = Date.parse('2026-12-12T10:00:00.000Z');
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+const attention = { family: 'pr-automation', scope: 'farm' } as const;
 
-function row(id: string, fields: Partial<NativeSessionSummary>): NativeSessionSummary {
+function row(id: string, fields: Partial<NativeSessionWait> = {}): NativeSessionWait {
   return {
     id,
-    generation: 'gen-1',
-    hostPid: 1,
     runner: 'claude',
-    nativeSessionId: `native-${id}`,
-    ownerPrincipalId: 'owner',
+    ownerPrincipalId: 'owner-a',
     executionNodeId: 'node-a',
-    accountContextId: 'account',
-    cwd: '/work',
-    executable: 'claude',
-    version: '2.1.341',
-    mode: 'default',
-    accountMode: 'native',
-    capabilities: {
-      modes: ['default'],
-      streaming: true,
-      tools: true,
-      approvals: true,
-      questions: true,
-      interrupt: true,
-      resume: true,
-    },
-    state: 'idle',
     ...fields,
   };
 }
 
 test('a stall is raised only past its threshold: approval 5 min, queued input 10 min, a turn 30 min', () => {
   const stalls = nativeStalls(
-    'node-a',
     [
       row('fresh', {
-        state: 'waiting',
         pendingRequestSince: ago(4),
         queuedInputSince: ago(9),
         turnStartedAt: ago(29),
       }),
-      row('approval', { state: 'waiting', pendingRequestSince: ago(6), turnStartedAt: ago(40) }),
-      row('queued', { state: 'idle', queuedInputSince: ago(11) }),
-      row('turn', { state: 'running', name: 'lead', turnStartedAt: ago(31) }),
+      row('approval', { pendingRequestSince: ago(6) }),
+      row('queued', { queuedInputSince: ago(11) }),
+      row('turn', { name: 'lead', turnStartedAt: ago(31) }),
     ],
     now,
   );
@@ -61,48 +43,89 @@ test('a stall is raised only past its threshold: approval 5 min, queued input 10
       ['turn', 'turn'],
     ],
   );
-  // The id names the stall, so a later stall of the same session alerts again.
   assert.equal(stalls[2].id, `native-stall:node-a:turn:turn:${ago(31)}`);
   assert.equal(stalls[2].name, 'lead');
 });
 
-test('the monitor covers every host, keeps an unreachable host’s last stalls and wakes only on change', async () => {
-  let pages: Record<string, NativeSessionListResult | Error> = {
-    'node-a': { sessions: [row('a', { state: 'running', turnStartedAt: ago(45) })] },
-    'node-b': { sessions: [row('b', { state: 'waiting', pendingRequestSince: ago(7) })] },
-  };
-  let changes = 0;
+test('Attention advances on stall transitions without devices or PR records', async () => {
+  let rows = [row('a', { turnStartedAt: ago(45) })];
+  const revision = resourceRevisions.revision(attention);
   const monitor = new NativeStallMonitor(
-    () => changes++,
+    () => {},
+    () => new Map([['node-a', 'owner-a']]),
+    async () => rows,
+  );
+  await monitor.tick(now);
+  assert.equal(resourceRevisions.revision(attention), revision + 1);
+  await monitor.tick(now + 60_000);
+  assert.equal(resourceRevisions.revision(attention), revision + 1);
+  rows = [];
+  await monitor.tick(now + 120_000);
+  assert.equal(resourceRevisions.revision(attention), revision + 2);
+});
+
+test('an unreachable host keeps a stall only while its issued owner remains the same', async () => {
+  const issuance = new Map([['node-a', 'owner-a']]);
+  let offline = false;
+  const monitor = new NativeStallMonitor(
+    () => {},
+    () => issuance,
+    async () => {
+      if (offline) throw new Error('host offline');
+      return [row('a', { turnStartedAt: ago(45) })];
+    },
+  );
+  await monitor.tick(now);
+  offline = true;
+  await monitor.tick(now + 60_000);
+  assert.equal(monitor.current().length, 1);
+  issuance.set('node-a', 'replacement');
+  assert.deepEqual(monitor.current(), []);
+  await monitor.tick(now + 120_000);
+  issuance.set('node-a', 'owner-a');
+  assert.deepEqual(monitor.current(), []);
+});
+
+test('a fast reply from the former owner cannot publish while a second host is still pending', async () => {
+  const issuance = new Map([
+    ['node-a', 'owner-a'],
+    ['node-b', 'owner-b'],
+  ]);
+  const slow = Promise.withResolvers<NativeSessionWait[]>();
+  const monitor = new NativeStallMonitor(
+    () => {},
+    () => issuance,
+    async (_owner, node) =>
+      node === 'node-a' ? [row('a', { turnStartedAt: ago(45) })] : slow.promise,
+  );
+  const sweep = monitor.tick(now);
+  await Promise.resolve();
+  issuance.set('node-a', 'replacement');
+  slow.resolve([
+    row('b', {
+      executionNodeId: 'node-b',
+      ownerPrincipalId: 'owner-b',
+      pendingRequestSince: ago(7),
+    }),
+  ]);
+  await sweep;
+  assert.deepEqual(
+    monitor.current().map((stall) => stall.sessionId),
+    ['b'],
+  );
+});
+
+test('a malformed or mismatched wait row never creates an alert', async () => {
+  const monitor = new NativeStallMonitor(
+    () => {},
     () =>
       new Map([
         ['node-a', 'owner-a'],
         ['node-b', 'owner-b'],
       ]),
-    async (owner, node) => {
-      assert.equal(owner, `owner-${node.slice(-1)}`);
-      const page = pages[node];
-      if (page instanceof Error) throw page;
-      return page;
-    },
+    async (_owner, node) =>
+      node === 'node-a' ? { sessions: [] } : [row('a', { turnStartedAt: ago(45) })],
   );
   await monitor.tick(now);
-  assert.deepEqual(
-    monitor.current().map((stall) => [stall.executionNodeId, stall.kind]),
-    [
-      ['node-a', 'turn'],
-      ['node-b', 'approval'],
-    ],
-  );
-  assert.equal(changes, 1);
-  await monitor.tick(now);
-  assert.equal(changes, 1);
-
-  pages = { 'node-a': new Error('host offline'), 'node-b': { sessions: [] } };
-  await monitor.tick(now);
-  assert.deepEqual(
-    monitor.current().map((stall) => [stall.executionNodeId, stall.kind]),
-    [['node-a', 'turn']],
-  );
-  assert.equal(changes, 2);
+  assert.deepEqual(monitor.current(), []);
 });

@@ -41,6 +41,17 @@ function applyErrorEvent(
   event: NativeEventInput,
   enriched: NativeSessionEvent,
 ): void {
+  if (
+    event.data?.steerReplayMissing === true &&
+    event.commandId &&
+    record.steering?.delete(event.commandId)
+  ) {
+    const command = record.commands.get(event.commandId);
+    if (command?.state === 'unknown') {
+      command.state = 'failed';
+      command.outcome = 'failed';
+    }
+  }
   if (event.status === 'failed') record.info.state = 'closing';
   const detail = classifyEventContextTooLargeDetail(event);
   if (!detail) return;
@@ -170,6 +181,16 @@ function applyCommandAccepted(record: SessionRecord, event: NativeEventInput): v
   if (!command) return;
   command.accepted = true;
   if (!['completed', 'failed'].includes(command.state)) command.state = 'accepted';
+  if (
+    event.data?.startsOwnTurn === true &&
+    record.steering?.has(event.commandId) &&
+    !record.readOnlyCheckout
+  )
+    record.turnStart = {
+      commandId: event.commandId,
+      unavailable:
+        'The runner started this turn with a steered message before a checkpoint could be taken',
+    };
 }
 
 function applyEventTransition(
@@ -262,6 +283,10 @@ export function appendSessionEvent(
       checkpointAfter(state, record, start, (target, next) =>
         appendSessionEvent(state, target, next),
       );
+    state.scheduleQueuedInput(record);
+  } else if (event.type === 'command.accepted' && event.data?.startsOwnTurn === true) {
+    record.turnEnd?.abandon('The next turn started before its predecessor could be checkpointed');
+  } else if (event.type === 'error' && event.data?.steerReplayMissing === true) {
     state.scheduleQueuedInput(record);
   }
 }

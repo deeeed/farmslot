@@ -377,16 +377,18 @@ joined. Codex steers with `turn/steer` (`expectedTurnId`, the command ID as
 at the next tool boundary without stopping the running tool, and acceptance is its replay of
 the message. A message that misses the turn runs as the next one and settles with it (adapter
 `steerAcceptance: 'consumption'`). ACP does not declare `steer`. `farmslot chat send` steers a
-running session that declares `steer` unless `--queue` is given. An older host refuses the method
-as unknown.
+running session that declares `steer` unless `--queue` is given. Interactive `/compact` waits
+for the current turn to finish. If replay never confirms a steered message after a turn, the
+receipt reports unconfirmed delivery and queued input can continue.
 A list row also says how long the session has waited: `turnStartedAt` while a turn runs,
 `pendingRequestSince` for the oldest open approval or question, and `queuedInputSince` for the
 oldest input still queued. Older hosts omit them. With orchestration enabled, the gateway reads
-every native host's list once a minute and raises a stall when an approval or question has
-waited more than 5 minutes, queued input more than 10, or one turn has run more than 30. Each
-stall is `prPush.list` attention of kind `native-stall` for every admin. It is pushed to their
-registered Companion devices, opens the session, and clears when the session moves on. A host
-that cannot be read keeps its last stalls.
+active standalone waits once a minute. It raises a stall when an approval or question has
+waited more than 5 minutes, queued input more than 10, or one turn has run more than 30.
+Person admins see `native-stall` in `prPush.list` and receive pushes on registered Companion
+devices. Opening the session from a push requires a Companion build that supports native session
+links. A stall clears when the wait ends. An unreachable host retains its last stalls while the
+same owner is assigned to it.
 `read` accepts `after` and `limit`, returns a cursor and `hasMore`, and exposes the
 latest 100 receipts. Older IDs remain deduplicated across process generations;
 a missing receipt in a page does not mean the command was never submitted. Consume each page once and

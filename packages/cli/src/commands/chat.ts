@@ -1,12 +1,12 @@
 // chat.ts — `farmslot chat` interactive TUI and structured native session driver (ADR-074).
 // All state lives in the gateway; exiting the terminal client never stops a runner session.
-
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 
 import type { Command } from 'commander';
 
+import { isInteractiveCompactCommand } from '@farmslot/agent-runtime/native/commands';
 import {
   type CopilotRuntimeSession,
   type CopilotStartResult,
@@ -709,8 +709,9 @@ export interface ChatSendOptions {
  * interrupting the running tool, instead of after the turn ends. The host falls back to an
  * ordinary send when the turn has ended or an approval is pending.
  */
-function chatSendDelivery(session: NativeSessionInfo, options: ChatSendOptions) {
+function chatSendDelivery(session: NativeSessionInfo, options: ChatSendOptions, text: string) {
   if (options.delivery || options.queue) return options.delivery;
+  if (session.runner === 'claude' && isInteractiveCompactCommand(text)) return undefined;
   return session.state === 'running' && session.capabilities.steer ? 'steer' : undefined;
 }
 
@@ -780,7 +781,7 @@ export async function sendChatMessage(
   }
   const commandId = randomUUID();
   const summary = summarizeChatSession(resolved, slotMap, activeCopilot);
-  const delivery = chatSendDelivery(resolved, options);
+  const delivery = chatSendDelivery(resolved, options, text);
   let receipt: NativeSessionSendResult;
   try {
     receipt = await client.call<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
