@@ -23,7 +23,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -56,7 +56,14 @@ const slotId = 'checkout-move-slot';
 const session = path.basename(fixture);
 const repo = path.join(fixture, 'repo');
 const agentDir = path.join(fixture, 'pi-agent');
-const baseEnv: NodeJS.ProcessEnv = { ...process.env, TMUX_TMPDIR: tmuxDir };
+// No model login is reachable, so the gateway's own model helpers (the run summary) stay off.
+const baseEnv: NodeJS.ProcessEnv = {
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !/_(API_KEY|TOKEN)$/.test(name)),
+  ),
+  HOME: path.join(fixture, 'user-home'),
+  TMUX_TMPDIR: tmuxDir,
+};
 delete baseEnv.TMUX;
 delete baseEnv.TMUX_PANE;
 // A cancelled recipe SIGKILLs this process within a second; the reaper then stops what it owned.
@@ -93,6 +100,10 @@ const tmux = (...args: string[]) =>
   execFileSync('tmux', args, { encoding: 'utf8', env: baseEnv }).trim();
 
 await linkCheckout(root, fixture, 'Isolated checkout move fixture');
+// The hosted task CLI is looked up in the home, and only an installed snapshot can pin a task.
+const cli = '.local/bin/farmslot';
+await mkdir(path.dirname(path.join(fixture, 'user-home', cli)), { recursive: true });
+await symlink(path.join(homedir(), cli), path.join(fixture, 'user-home', cli));
 await linkCheckout(root, repo, 'Isolated checkout move slot');
 await symlink(path.join(fixture, 'projects'), path.join(repo, 'projects'));
 const project = path.join(fixture, 'projects/checkout-move');
