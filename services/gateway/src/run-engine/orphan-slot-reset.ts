@@ -84,7 +84,7 @@ export async function resetOrphanedSlot(
     }),
   );
   if (!fenced) return 'changed';
-  // Later passes leave a slot alone while its teardown runs; a restart turns the fence into a hold.
+  // Later passes leave a live teardown alone. The stale-fence timeout can only turn it into a hold.
   beginTerminalTeardown(slot.slot);
   const ownsFence = (row: Row) =>
     row.cleanup_release_token === token &&

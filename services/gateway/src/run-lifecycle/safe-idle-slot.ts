@@ -149,6 +149,14 @@ export async function reuseSafeIdleSlot(
     // Keep the recovery graph lazy: replay also consumes the pure receipt reader.
     const { inspectSlotWorkspace } = await import('../methods/slot/workspace.js');
     const { loadFleetStatus } = await import('../fleet/state.js');
+    const { replayInterruptedBlindRestore } = await import('../evals/blind-trial-leftover.js');
+    await replayInterruptedBlindRestore(
+      slotId,
+      (row) =>
+        !expected ||
+        (Number(row.slot_epoch) === expected.epoch &&
+          (row.current_run_id ?? null) === expected.runId),
+    );
     let isolated = false;
     const workspace = await inspectSlotWorkspace(slotId, { fetch: true }).catch(
       async (error: unknown) => {
@@ -159,13 +167,7 @@ export async function reuseSafeIdleSlot(
         });
         if (!marked) throw error;
         isolated = true;
-        return inspectSlotWorkspace(slotId).catch(async (inspection: unknown) => {
-          // A restore stopped between its Git renames leaves no `.git` to inspect: replay it.
-          const { replayInterruptedBlindRestore } =
-            await import('../evals/blind-trial-leftover.js');
-          await replayInterruptedBlindRestore(slotId, inspection);
-          return inspectSlotWorkspace(slotId);
-        });
+        return inspectSlotWorkspace(slotId);
       },
     );
     if (

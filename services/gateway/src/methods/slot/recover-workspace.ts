@@ -62,6 +62,7 @@ import {
 } from './workspace.js';
 import {
   adoptableCleanupOwner,
+  recordWorkspaceRecoveryFailure,
   recoverEntryRefusal,
   resumedRecoveryPhases,
   STOPPED_CLEANUP_FIELDS,
@@ -134,7 +135,7 @@ export async function recoverSlotWorkspace(
       advanced: false,
       ...(parked.length ? { parked } : {}),
     });
-  if (!params.expectedWorkspace && !params.recover)
+  if (!params.expectedWorkspace && !params.recover && !options?.resetOnly)
     return refuse('identity-changed', 'Inspect the workspace before releasing');
   if (activePrepareSlots.has(params.slotId))
     return refuse('protected', 'Slot is preparing or refreshing');
@@ -158,9 +159,16 @@ export async function recoverSlotWorkspace(
     const adoptedCleanup = entryRow ? await adoptableCleanupOwner(entryRow) : null;
     const entryRefusal = await recoverEntryRefusal(params, entryRow, adoptedCleanup);
     if (entryRefusal) return refuse('protected', entryRefusal);
-    let workspace = await blindLeftover.inspectReplayingBlindRestore(params.slotId, () =>
-      inspectSlotWorkspace(params.slotId, { timeoutMs: RECOVERY_PROBE_TIMEOUT_MS }),
+    const replayed = await blindLeftover.replayInterruptedBlindRestore(params.slotId, (row) =>
+      expected ? identityOwnsRow(row, expected) : row.slot_epoch === entryRow?.slot_epoch,
     );
+    if (params.recover && !pendingRecovery && !replayed)
+      return refuse('protected', 'Slot has no pending workspace recovery');
+    if (params.recover && !pendingRecovery && !expected && params.mode === 'force')
+      return refuse('identity-changed', 'Inspect the restored workspace before forcing recovery');
+    let workspace = await inspectSlotWorkspace(params.slotId, {
+      timeoutMs: RECOVERY_PROBE_TIMEOUT_MS,
+    });
     let authorized = slotWorkspaceIdentity(workspace);
     const initialHeadSha = workspace.headSha;
     // Invalid persisted progress cannot authorize skipped phases. Re-inspect and start over.
@@ -516,24 +524,8 @@ export async function recoverSlotWorkspace(
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    if (claimed && recovery) {
-      const failed = { ...recovery, error: detail };
-      await updateSlotStatusIf(
-        params.slotId,
-        (row) =>
-          (Number(row.slot_epoch) || 0) === failed.identity.epoch &&
-          recoveryFromRow(row)?.id === failed.id,
-        {
-          lifecycle: 'held',
-          phase: 'occupied',
-          held_reason: `Recovery ${failed.phase}: ${detail}`,
-          workspace: null,
-          workspace_error: detail,
-          workspace_recovery: failed,
-          releasing_since: null,
-        },
-      );
-    }
+    if (claimed && recovery)
+      await recordWorkspaceRecoveryFailure(params.slotId, recovery, error, detail);
     return refuse(
       'failed-phase',
       detail,

@@ -16,7 +16,6 @@ import {
 } from '@farmslot/protocol/node/farm-paths';
 import { reportedFarmPaths } from '@farmslot/slot-config';
 
-import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import {
   getOrchestratorTaskRoot,
   getProjectFieldRaw,
@@ -44,7 +43,11 @@ import {
   FULL_COMMIT,
   stablePatchId,
 } from './blind-inputs.js';
-import { refreshRepoVerdict, rethrowRestoreFailure } from './blind-restore-state.js';
+import {
+  readBlindTrialMarker,
+  refreshRepoVerdict,
+  rethrowRestoreFailure,
+} from './blind-restore-state.js';
 import { recordBoundaryReceipt } from './isolation-probe.js';
 import { sha256Text } from './package-store.js';
 import { freezeProofOutput, readProofOutput } from './proof-output.js';
@@ -612,28 +615,6 @@ export async function restoreBlindTrialGit(
     throw new Error('Blind trial Git restoration was not confirmed.');
   await assertOwnership();
   await refreshRepoVerdict(vars);
-}
-
-/**
- * The trial whose isolated Git, or unfinished restore of it, the slot holds. Between the two Git
- * renames only the slot's marker beside the checkout names it. A marker file that is unreadable
- * or names no single run (an empty file, say) throws: a refusal, never a clean slot.
- */
-export async function readBlindTrialMarker(vars: SlotVars): Promise<string | null> {
-  const repo = shSingleQuote(vars.remoteRepo);
-  const result = await execOnSlot(
-    vars,
-    `m() { grep -qxE '[^[:space:]]+' "$1" || exit 2; exec cat "$1"; }; r=$(cd ${repo} 2>/dev/null && pwd -P) && f="\${r%/*}/.farmslot-blind-evals/"${shSingleQuote(vars.slotId)}/restore-marker && [ -e "$f" ] && m "$f"; git -C ${repo} config --get farmslot.blindRun; s=$?; [ $s -ne 1 ] && exit $s; d=$(git -C ${repo} rev-parse --absolute-git-dir 2>/dev/null) && [ -e "$d/farmslot-blind-restore" ] && m "$d/farmslot-blind-restore"; exit 1`,
-
-    { timeout: 30_000 },
-  );
-  if (result.exitCode === 1) return null;
-  const runId = result.stdout.trim();
-  if (result.exitCode !== 0 || /\s/.test(runId))
-    throw new Error(
-      `Cannot read the blind trial Git marker: ${result.stderr.trim() || runId || `exit ${result.exitCode}`}`,
-    );
-  return runId || null;
 }
 
 /**

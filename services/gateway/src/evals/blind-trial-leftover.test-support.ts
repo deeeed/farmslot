@@ -15,11 +15,21 @@ import { makeRun } from '../methods/run/test-fixtures.js';
 import type { BlindGitSpec } from './blind-git.js';
 
 const root = mkdtempSync(path.join(tmpdir(), 'blind-leftover-'));
+// The fixture-generated adapter includes tmux denial rules, but restore/isolate only run Git.
+const fixtureExecFileSync = execFileSync;
+const fixtureSpawnSync = spawnSync;
+process.env.NODE_TEST_CONTEXT = '1';
+process.env.FARMSLOT_HOME = root;
+process.env.FARMSLOT_POOL_DIR = path.join(root, 'pool');
+process.env.FARMSLOT_RUNS_DIR = path.join(root, 'runs');
+process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');
+await import('../runtime/mock-pty.test-support.js');
 after(() => rmSync(root, { recursive: true, force: true }));
 export const SLOT_ID = 'slot-1';
 export const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-const execSlot = async (_vars: SlotVars, command: string) => {
-  const result = spawnSync('bash', ['-c', command], {
+const execSlot = async (_vars: SlotVars, command: string, _options?: { signal?: AbortSignal }) => {
+  const spawn = command.includes('"action":"restore"') ? fixtureSpawnSync : spawnSync;
+  const result = spawn('bash', ['-c', command], {
     cwd: fx.repo,
     env: gitEnv,
     encoding: 'utf8',
@@ -77,7 +87,8 @@ mock.module('../core/exec.js', {
     ...realExec,
     isLocal: () => true,
     execLocal: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
-    execOnSlot: async (vars: SlotVars, command: string) => fx.slotExec(vars, command),
+    execOnSlot: async (vars: SlotVars, command: string, options?: { signal?: AbortSignal }) =>
+      fx.slotExec(vars, command, options),
   },
 });
 const realRuns = await import('../runs/store.js');
@@ -86,12 +97,14 @@ mock.module('../runs/store.js', {
     ...realRuns,
     getRun: (id: string) => fx.runs.get(id),
     getRunWithArchived: async (id: string) => fx.runs.get(id),
+    getAllRuns: () => [...fx.runs.values()],
     updateRun: (id: string, update: Partial<Run>) => ({ ...fx.runs.get(id)!, ...update }),
     persistRunNow: async () => {},
   },
 });
 mock.module('../methods/slot/recovery-admission.js', {
   namedExports: {
+    ...(await import('../methods/slot/recovery-admission.js')),
     probeSlotLiveAgent: async (_slotId: string, panes: readonly string[] = []) => {
       fx.probedPanes = panes;
       return { live: fx.liveAgent };
@@ -99,7 +112,11 @@ mock.module('../methods/slot/recovery-admission.js', {
   },
 });
 mock.module('../methods/slot/slot-tracking.js', {
-  namedExports: { reprobeSlotRepoBlocker: async () => ({ readable: true, blocker: null }) },
+  namedExports: {
+    ...(await import('../methods/slot/slot-tracking.js')),
+    assertSlotNotOperatorRoot: async () => {},
+    reprobeSlotRepoBlocker: async () => ({ readable: true, blocker: null }),
+  },
 });
 
 const { buildBlindGitCommand } = await import('./blind-git.js');
@@ -198,7 +215,7 @@ export function isolatedTrial(label: string, runId: string, status: RunStatus, w
     baseSha,
     referenceCommits: [reference],
   };
-  execFileSync('bash', ['-c', buildBlindGitCommand('isolate', spec)], { env: gitEnv });
+  fixtureExecFileSync('bash', ['-c', buildBlindGitCommand('isolate', spec)], { env: gitEnv });
   writeFileSync(path.join(fx.repo, 'value.txt'), 'candidate\n');
   const candidate = commit('candidate');
   assert.equal(config('farmslot.blindRun'), runId);

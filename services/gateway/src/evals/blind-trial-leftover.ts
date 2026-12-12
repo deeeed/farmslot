@@ -3,8 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { isTerminalRunStatus } from '@farmslot/protocol';
 
 import { loadSlotVars, type SlotVars } from '../core/config.js';
+import { assertNoNativeWorkerRecovery } from '../core/native-worker-exclusion.js';
 import {
   readSlotRow,
+  SLOT_CLEANUP_STOP_UNCONFIRMED,
   SLOT_PHASE_RELEASING,
   SLOT_RELEASE_GATEWAY_INSTANCE,
   SLOT_RELEASING_SINCE,
@@ -18,8 +20,8 @@ import {
 import { contextPaneId } from '../runners/session-record.js';
 import { getRunWithArchived } from '../runs/store.js';
 
-import { BlindRestoreOutcomeUnknownError } from './blind-restore-state.js';
-import { readBlindTrialMarker, restoreBlindTrialGit } from './blind-trial.js';
+import { BlindRestoreOutcomeUnknownError, readBlindTrialMarker } from './blind-restore-state.js';
+import { restoreBlindTrialGit } from './blind-trial.js';
 
 /**
  * Restore slot Git still marked by a blind trial that is no longer active. A cancel, crash or
@@ -124,38 +126,46 @@ export async function restoreLeftoverBlindTrialGitBeforeReset(
  * workspace inspection every recovery starts with fails before it could replay the journal.
  * Admit the replay on the slot row and the agent census instead: fence the row, replay the marked
  * restore (its run must have ended and no agent may hold the slot), then hand the row back so
- * inspection runs as usual. An unknown restore outcome keeps the fence. Rethrows
- * `inspectionError` when no marked restore could be replayed.
+ * inspection runs as usual. An unknown restore outcome keeps the fence.
  */
 export async function replayInterruptedBlindRestore(
   slotId: string,
-  inspectionError: unknown,
-): Promise<void> {
+  permitsReplay: (row: Readonly<Record<string, unknown>>) => boolean = () => true,
+): Promise<boolean> {
+  const vars = await loadSlotVars(slotId);
+  const marker = await readBlindTrialMarker(vars, 'swap');
+  if (marker === null) return false;
+  assertNoNativeWorkerRecovery(slotId);
+  const { assertSlotNotOperatorRoot } = await import('../methods/slot/slot-tracking.js');
+  await assertSlotNotOperatorRoot(vars, 'refresh');
   const refuse = (detail: string): never => {
-    throw new Error(`${(inspectionError as Error).message}; ${detail}`, {
-      cause: inspectionError,
-    });
+    throw new Error(`Interrupted blind trial ${marker} restore ${detail}`);
   };
-  const marker = await readSlotBlindTrialMarker(slotId).catch((read: unknown) =>
-    refuse((read as Error).message),
-  );
-  if (marker === null) throw inspectionError;
   const before = await readSlotRow(slotId);
+  if (!before) return refuse('has no slot row');
+  const { workspaceProtectedReason } = await import('../methods/slot/workspace-owners.js');
+  const protectedReason = await workspaceProtectedReason(slotId, before);
+  if (protectedReason) return refuse(`was not admitted: ${protectedReason}`);
   const token = `blind-restore:${randomUUID()}`;
-  const fenced =
-    !!before &&
-    (await updateSlotStatusIf(
-      slotId,
-      (row) =>
-        row.slot_epoch === before.slot_epoch &&
-        row.phase !== SLOT_PHASE_RELEASING &&
-        row.agent !== 'working' &&
-        !row.cleanup_release_token &&
-        !row.cleanup_run_id &&
-        !row.handoff_run_id,
-      { ...slotReleasingFenceFields(), cleanup_release_token: token },
-    ));
-  if (!before || !fenced) return refuse(`blind trial ${marker} restore was not admitted`);
+  const fenced = await updateSlotStatusIf(
+    slotId,
+    (row) =>
+      row.slot_epoch === before.slot_epoch &&
+      row.current_run_id === before.current_run_id &&
+      row.lifecycle === before.lifecycle &&
+      row.phase === before.phase &&
+      row.phase !== SLOT_PHASE_RELEASING &&
+      row.lifecycle !== 'manual' &&
+      row.lifecycle !== 'disabled' &&
+      row.agent !== 'working' &&
+      !row[SLOT_CLEANUP_STOP_UNCONFIRMED] &&
+      !row.cleanup_release_token &&
+      !row.cleanup_run_id &&
+      !row.handoff_run_id &&
+      permitsReplay(row),
+    { ...slotReleasingFenceFields(), cleanup_release_token: token },
+  );
+  if (!fenced) return refuse('was not admitted');
   const ownsFence = (row: Readonly<Record<string, unknown>>) =>
     row.cleanup_release_token === token && row.phase === SLOT_PHASE_RELEASING;
   beginTerminalTeardown(slotId);
@@ -163,26 +173,20 @@ export async function replayInterruptedBlindRestore(
     const replayed = await restoreLeftoverBlindTrialGitBeforeReset(slotId, ownsFence, [], {
       rethrowUnconfirmed: true,
     });
-    await updateSlotStatusIf(slotId, ownsFence, {
-      lifecycle: before.lifecycle,
-      phase: before.phase ?? null,
+    const retainHold = !replayed && before.lifecycle === 'ready';
+    const reopened = await updateSlotStatusIf(slotId, ownsFence, {
+      lifecycle: retainHold ? 'held' : before.lifecycle,
+      phase: retainHold ? 'occupied' : (before.phase ?? null),
+      ...(retainHold
+        ? { held_reason: `Interrupted blind trial ${marker} restore did not finish` }
+        : {}),
       cleanup_release_token: null,
       [SLOT_RELEASING_SINCE]: null,
       [SLOT_RELEASE_GATEWAY_INSTANCE]: null,
     });
-    if (!replayed) refuse(`blind trial ${marker} restore did not finish`);
+    if (!replayed || !reopened) refuse('did not finish');
+    return true;
   } finally {
     endTerminalTeardown(slotId);
   }
-}
-
-/** Run `inspect`; when it fails on a restore stopped between its Git renames, replay it first. */
-export async function inspectReplayingBlindRestore<T>(
-  slotId: string,
-  inspect: () => Promise<T>,
-): Promise<T> {
-  return inspect().catch(async (error: unknown) => {
-    await replayInterruptedBlindRestore(slotId, error);
-    return inspect();
-  });
 }

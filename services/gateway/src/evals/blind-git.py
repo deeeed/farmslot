@@ -1584,8 +1584,6 @@ def swap_in_original(repo, original, away, spec):
     # slot's metadata names the restore until the journal says restored.
     publish_marker(swap_marker(spec), spec['runId'])
     if (repo / '.git').exists():
-        if git(repo, 'config', '--get', 'farmslot.blindRun', check=False).stdout.decode().strip() != spec['runId']:
-            raise RuntimeError('Blind trial interrupted restoration lost Git ownership')
         (repo / '.git').rename(away)
     original.rename(repo / '.git')
 
@@ -1615,12 +1613,19 @@ def restore_locked(spec):
         remove_worker_temp(capsule)
         return {'status': 'restored', 'runId': spec['runId']}
     original = capsule / 'original.entry'
+    marker = swap_marker(spec)
+    if marker.exists() and marker.read_text() != spec['runId']:
+        raise RuntimeError('Blind trial interrupted restoration lost slot ownership')
+    if original.exists() and (repo / '.git').exists():
+        if git(repo, 'config', '--local', '--get', 'farmslot.blindRun', check=False).stdout.decode().strip() != spec['runId']:
+            raise RuntimeError('Blind trial interrupted restoration lost Git ownership')
     if state['phase'] == 'preparing':
         if original.exists():
             hold_restore(original if state['originalIsDirectory'] else Path(state['originalDirectory']),
                          spec['runId'])
             restore_submodule_entries(state)
             swap_in_original(repo, original, capsule / 'interrupted.git', spec)
+        if marker.exists():
             git(repo, 'reset', '--hard', state['originalHead'])
         elif git(repo, 'config', '--get', 'farmslot.blindRun', check=False).stdout.strip():
             raise RuntimeError('Blind trial interrupted preparation lost original Git metadata')
@@ -1635,8 +1640,8 @@ def restore_locked(spec):
     if state['phase'] != 'restoring':
         if not original.exists():
             raise RuntimeError('Blind trial original Git metadata is missing')
-        if git(repo, 'config', '--get', 'farmslot.blindRun').stdout.decode().strip() != spec['runId']:
-            raise RuntimeError('Blind trial restoration lost Git ownership')
+        if not (repo / '.git').exists():
+            raise RuntimeError('Blind trial restoration lost isolated Git metadata')
         source = original if state['originalIsDirectory'] else Path(state['originalDirectory'])
         head = git(repo, 'rev-parse', 'HEAD').stdout.decode().strip()
         if head != spec['baseSha']:
