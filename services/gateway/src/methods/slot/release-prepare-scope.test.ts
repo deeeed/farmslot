@@ -70,6 +70,7 @@ const applies = (
 
 const execForTest = async (_vars: unknown, cmd: string) => {
   slotCommands.push(cmd);
+  if (cmd.includes('config --local --get-all farmslot.blindRun')) return { ...ok(), exitCode: 1 };
   if (cmd.includes('FARMSLOT_OWNED_PATH_CLEANUP')) {
     events.push('owned-support');
     return ok(JSON.stringify({ removed: ['CLAUDE.local.md'] }));

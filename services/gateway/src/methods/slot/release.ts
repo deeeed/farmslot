@@ -53,7 +53,8 @@ import {
   tmuxSendTextCommand,
   tmuxShellSnippet,
 } from '../../core/tmux.js';
-import { readBlindTrialMarker, restoreBlindTrialGit } from '../../evals/blind-trial.js';
+import { readBlindTrialMarker } from '../../evals/blind-restore-state.js';
+import { restoreBlindTrialGit } from '../../evals/blind-trial.js';
 import {
   archiveSlotScaffolding,
   cleanupSlotOwnedPaths,

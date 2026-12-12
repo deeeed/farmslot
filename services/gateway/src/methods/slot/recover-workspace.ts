@@ -32,7 +32,7 @@ import {
 } from '../../core/index.js';
 import { assertNoNativeWorkerRecovery } from '../../core/native-worker-exclusion.js';
 import { shellQuote } from '../../core/tmux.js';
-import { restoreLeftoverBlindTrialGit } from '../../evals/blind-trial-leftover.js';
+import * as blindLeftover from '../../evals/blind-trial-leftover.js';
 import { cleanupSlotOwnedPaths, excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import {
@@ -62,6 +62,7 @@ import {
 } from './workspace.js';
 import {
   adoptableCleanupOwner,
+  recordWorkspaceRecoveryFailure,
   recoverEntryRefusal,
   resumedRecoveryPhases,
   STOPPED_CLEANUP_FIELDS,
@@ -134,7 +135,7 @@ export async function recoverSlotWorkspace(
       advanced: false,
       ...(parked.length ? { parked } : {}),
     });
-  if (!params.expectedWorkspace && !params.recover)
+  if (!params.expectedWorkspace && !params.recover && !options?.resetOnly)
     return refuse('identity-changed', 'Inspect the workspace before releasing');
   if (activePrepareSlots.has(params.slotId))
     return refuse('protected', 'Slot is preparing or refreshing');
@@ -158,6 +159,13 @@ export async function recoverSlotWorkspace(
     const adoptedCleanup = entryRow ? await adoptableCleanupOwner(entryRow) : null;
     const entryRefusal = await recoverEntryRefusal(params, entryRow, adoptedCleanup);
     if (entryRefusal) return refuse('protected', entryRefusal);
+    const replayed = await blindLeftover.replayInterruptedBlindRestore(params.slotId, (row) =>
+      expected ? identityOwnsRow(row, expected) : row.slot_epoch === entryRow?.slot_epoch,
+    );
+    if (params.recover && !pendingRecovery && !replayed)
+      return refuse('protected', 'Slot has no pending workspace recovery');
+    if (params.recover && !pendingRecovery && !expected && params.mode === 'force')
+      return refuse('identity-changed', 'Inspect the restored workspace before forcing recovery');
     let workspace = await inspectSlotWorkspace(params.slotId, {
       timeoutMs: RECOVERY_PROBE_TIMEOUT_MS,
     });
@@ -304,7 +312,8 @@ export async function recoverSlotWorkspace(
     };
     await save('inspect');
     // An ended blind trial's leftover Git refuses the fetch below; restore it under this fence.
-    if (await restoreLeftoverBlindTrialGit(vars, assertFence)) await advanceIdentity();
+    if (await blindLeftover.restoreLeftoverBlindTrialGit(vars, assertFence))
+      await advanceIdentity();
     workspace = await inspectSlotWorkspace(params.slotId, {
       fetch: true,
       timeoutMs: RECOVERY_PROBE_TIMEOUT_MS,
@@ -515,24 +524,8 @@ export async function recoverSlotWorkspace(
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    if (claimed && recovery) {
-      const failed = { ...recovery, error: detail };
-      await updateSlotStatusIf(
-        params.slotId,
-        (row) =>
-          (Number(row.slot_epoch) || 0) === failed.identity.epoch &&
-          recoveryFromRow(row)?.id === failed.id,
-        {
-          lifecycle: 'held',
-          phase: 'occupied',
-          held_reason: `Recovery ${failed.phase}: ${detail}`,
-          workspace: null,
-          workspace_error: detail,
-          workspace_recovery: failed,
-          releasing_since: null,
-        },
-      );
-    }
+    if (claimed && recovery)
+      await recordWorkspaceRecoveryFailure(params.slotId, recovery, error, detail);
     return refuse(
       'failed-phase',
       detail,

@@ -3806,7 +3806,7 @@
       "complexity": 44
     },
     "services/gateway/src/methods/slot/recover-workspace.ts::recoverSlotWorkspace": {
-      "lines": 457,
+      "lines": 440,
       "complexity": 78
     },
     "services/gateway/src/methods/slot/recover-workspace.ts::recoverSlotWorkspace.cb:markSlotStatusIf": {
@@ -4548,10 +4548,6 @@
     "services/gateway/src/run-lifecycle/parked-work-retention.ts::parkedWorkRetentionPass": {
       "lines": 82,
       "complexity": 27
-    },
-    "services/gateway/src/run-lifecycle/safe-idle-slot.ts::reuseSafeIdleSlot": {
-      "lines": 93,
-      "complexity": 29
     },
     "services/gateway/src/run-lifecycle/slot-teardown.ts::idleOwnedShellChildren": {
       "lines": 73,
