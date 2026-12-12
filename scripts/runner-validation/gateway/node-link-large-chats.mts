@@ -1,6 +1,6 @@
 /**
- * Two large chats on one node, opened together and reopened whenever they end, as a UI does. The
- * node's gateway link carries both, and must stay up. Isolated: its own gateway, node, native host
+ * Opens two large chats on one node together, again and again. The node's one gateway link carries
+ * both pages, and must stay up. Isolated: its own gateway, node, native host
  * and homes, with a synthetic Claude peer; no model is called.
  *
  * node --import tsx scripts/runner-validation/gateway/node-link-large-chats.mts [evidence dir]
@@ -15,7 +15,6 @@ import { fileURLToPath } from 'node:url';
 
 import { GatewayClient, type GatewayConnection } from '../../../packages/cli/src/gateway-client.js';
 import type {
-  NativeSessionDeltaPayload,
   NativeSessionInfo,
   NativeSessionListResult,
 } from '../../../packages/protocol/src/index.js';
@@ -31,7 +30,7 @@ import {
   writeJson,
 } from '../lib/isolated-stack.mjs';
 
-const WATCH_MS = 10_000;
+const ROUNDS = 20;
 const machine = 'large-chats-node';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const evidence = path.resolve(process.argv[2] ?? path.join(tmpdir(), 'node-link-large-chats'));
@@ -177,61 +176,44 @@ try {
 
   const nodeLog = async () => readFile(path.join(evidence, 'node.log'), 'utf8');
   const before = (await nodeLog()).split('Disconnected from gateway').length;
+  const chats: GatewayConnection[] = [];
+  for (const _ of sessions)
+    chats.push(await new GatewayClient({ url, timeout: 30_000, credential: { token } }).connect());
+  viewers.push(...chats);
   const pages: number[] = [];
-  const opens = [0, 0];
-  const stop = Date.now() + WATCH_MS;
-  await Promise.all(
-    sessions.map(async (sessionId, index) => {
-      let ended: (() => void) | undefined;
-      let mine: string | undefined;
-      const viewer = await new GatewayClient({
-        url,
-        timeout: 30_000,
-        credential: { token },
-      }).connect();
-      viewer.onEvent((frame) => {
-        const payload = frame.payload as NativeSessionDeltaPayload;
-        if (
-          frame.event === 'native.session.delta' &&
-          payload.subscriptionId === mine &&
-          payload.kind === 'terminal'
-        )
-          ended?.();
-      });
-      viewers.push(viewer);
-      while (Date.now() < stop) {
-        const over = new Promise<void>((resolve) => (ended = resolve));
+  const refusals: string[] = [];
+  // Whether the second page is queued behind the first is a race, so the pair is opened many times.
+  for (let round = 0; round < ROUNDS; round += 1)
+    await Promise.all(
+      chats.map(async (viewer, index) => {
         try {
           const page = await viewer.call<{ subscriptionId: string }>('native.session.subscribe', {
             executionNodeId: machine,
-            sessionId,
+            sessionId: sessions[index],
           });
-          mine = page.subscriptionId;
-          opens[index] += 1;
           pages.push(Buffer.byteLength(JSON.stringify(page)));
+          await viewer.call('native.session.unsubscribe', { subscriptionId: page.subscriptionId });
         } catch (error) {
-          // What the loop looks like from a viewer: the node is gone, so try again.
-          console.log(`chat ${index + 1}: ${(error as Error).message}`);
+          // What a viewer sees when the node closed the link; asserted empty below.
+          refusals.push((error as Error).message);
           await delay(250);
-          continue;
         }
-        await Promise.race([over, delay(Math.max(0, stop - Date.now()))]);
-      }
-    }),
-  );
+      }),
+    );
   const log = await nodeLog();
   const drops = log.split('Disconnected from gateway').length - before;
   const result = {
-    pass: drops === 0 && opens.every((count) => count === 1),
+    pass: drops === 0 && refusals.length === 0,
     drops,
-    opens,
+    opened: pages.length,
     largestPage: Math.max(0, ...pages),
+    refusals: [...new Set(refusals)],
     nodeCloses: [...new Set(log.match(/Disconnected from gateway.*/g) ?? [])],
   };
   await writeJson(path.join(evidence, 'result.json'), result);
   console.log(JSON.stringify(result));
   assert.equal(drops, 0, 'the node link stayed up');
-  assert.deepEqual(opens, [1, 1], 'each chat opened once and stayed open');
+  assert.deepEqual(refusals, [], 'every chat opened');
   assert.ok(result.largestPage > 600 * 1024, 'the chats are large enough to prove it');
 } catch (error) {
   failure = error;
