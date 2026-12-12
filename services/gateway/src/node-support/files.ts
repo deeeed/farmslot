@@ -22,12 +22,14 @@ export async function collectSupportFiles(
   relativeDest: string,
   /** Receives every directory walked, so a caller can tell when the tree changed. */
   directories?: string[],
+  /** Files the caller supplies itself, by destination path: never opened here. */
+  supplied?: ReadonlyMap<string, NodeSupportFile>,
 ): Promise<NodeSupportFile[]> {
   if ((await lstat(sourcePath)).isSymbolicLink()) {
     throw new Error(`Node support refuses symlinked path ${sourcePath}`);
   }
   const rootRealPath = await realpath(sourcePath);
-  return collectEntry(sourcePath, relativeDest, rootRealPath, [], directories);
+  return collectEntry(sourcePath, relativeDest, rootRealPath, [], directories, supplied);
 }
 
 async function collectEntry(
@@ -37,7 +39,9 @@ async function collectEntry(
   /** Real paths of the directories above sourcePath, outermost first. */
   ancestors: string[],
   directories?: string[],
+  supplied?: ReadonlyMap<string, NodeSupportFile>,
 ): Promise<NodeSupportFile[]> {
+  if (supplied?.has(relativeDest)) return [];
   let st = await lstat(sourcePath);
   let realPath = ancestors.length
     ? path.join(ancestors.at(-1)!, path.basename(sourcePath))
@@ -74,6 +78,7 @@ async function collectEntry(
           rootRealPath,
           [...ancestors, realPath],
           directories,
+          supplied,
         )),
       );
     }
