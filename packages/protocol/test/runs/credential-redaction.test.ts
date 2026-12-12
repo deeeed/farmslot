@@ -86,6 +86,17 @@ test('a URL password in prose is redacted with shell operators and quotes in it'
     }
 });
 
+test('a URL password pasted with a raw @ is redacted up to the last @', () => {
+  assert.equal(
+    redacted('DB is at postgres://app:Fixture@Pass@42@db.example/app for now'),
+    `DB is at postgres://app:${REDACTED_CREDENTIAL}@db.example/app for now`,
+  );
+  assert.equal(
+    redacted('redis://a:Fixture@1@one:6379,redis://b:Fixture@2@two:6379'),
+    `redis://a:${REDACTED_CREDENTIAL}@one:6379,redis://b:${REDACTED_CREDENTIAL}@two:6379`,
+  );
+});
+
 test('a failed hook command keeps no URL password', () => {
   const outputs: Record<string, unknown> = {
     failedCommand: `curl -fsS "https://probe:Fixture'Pass42@service.example/health" || exit 1`,
