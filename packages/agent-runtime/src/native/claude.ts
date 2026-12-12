@@ -15,7 +15,11 @@ import {
   PIPELINE_VISUAL_RESULT_SCHEMA,
 } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
-import { bypassApprovalEvent, claudeApprovalReply } from './bypass-approval.js';
+import {
+  bypassApprovalEvent,
+  claudeApprovalReply,
+  claudeDecisionReason,
+} from './bypass-approval.js';
 import {
   claudeHeadlessDisallowedTools,
   claudeHeadlessEnvironment,
@@ -337,6 +341,7 @@ export const claudeNativeAdapter: NativeAdapter = {
           const input = record(request.input);
           const toolUseId =
             typeof request.tool_use_id === 'string' ? request.tool_use_id : undefined;
+          const evidence = { toolName, input, toolUseId, ...claudeDecisionReason(request) };
           if (toolName === 'AskUserQuestion') {
             const questions = Array.isArray(input.questions)
               ? input.questions.map(record).flatMap((question) =>
@@ -382,16 +387,14 @@ export const claudeNativeAdapter: NativeAdapter = {
               // Bypass still receives some tool checks from the runner (for example commands
               // that leave the session cwd). Grant them here, but journal each grant first.
               pendingRequests.delete(requestId);
-              publish(
-                bypassApprovalEvent(requestId, approvalRequest, { toolName, input, toolUseId }),
-              );
+              publish(bypassApprovalEvent(requestId, approvalRequest, evidence));
               return void process.write(claudeApprovalReply(requestId, true, request.input));
             }
             publish({
               type: 'approval.requested',
               nativeId: requestId,
               request: approvalRequest,
-              data: { toolName, input, toolUseId },
+              data: evidence,
             });
           }
           return;

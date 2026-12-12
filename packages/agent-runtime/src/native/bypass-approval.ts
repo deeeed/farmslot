@@ -14,6 +14,21 @@ export function bypassApprovalEvent(
   };
 }
 
+/**
+ * Why Claude Code asked, as evidence on the request's events. Claude Code can ask even under
+ * bypass, for example `safetyCheck` when a shell script runs `rm` it could not check.
+ */
+export function claudeDecisionReason(request: Record<string, unknown>) {
+  return {
+    ...(typeof request.decision_reason === 'string'
+      ? { decisionReason: request.decision_reason }
+      : {}),
+    ...(typeof request.decision_reason_type === 'string'
+      ? { decisionReasonType: request.decision_reason_type }
+      : {}),
+  };
+}
+
 /** Claude's reply to a `can_use_tool` approval request. */
 export function claudeApprovalReply(requestId: string, approve: boolean, input: unknown) {
   return {

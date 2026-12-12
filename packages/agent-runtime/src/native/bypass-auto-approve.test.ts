@@ -24,7 +24,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
  if (m.type === 'control_request') return send({type:'control_response',response:{request_id:m.request_id,subtype:'success',response:{}}});
  if (m.type === 'user') {
   send({...m,session_id});
-  send({type:'control_request',request_id:'tool-1',request:{subtype:'can_use_tool',tool_name:'Bash',tool_use_id:'tu-1',input:{command:'cd /tmp && ls'}}});
+  send({type:'control_request',request_id:'tool-1',request:{subtype:'can_use_tool',tool_name:'Bash',tool_use_id:'tu-1',input:{command:'cd /tmp && ls'},decision_reason:'This shell -c script runs rm and could not be checked',decision_reason_type:'safetyCheck'}});
   send({type:'control_request',request_id:'q-1',request:{subtype:'can_use_tool',tool_name:'AskUserQuestion',tool_use_id:'tu-2',input:{questions:[{question:'Which?',options:[{label:'A'}]}]}}});
  }
 });
@@ -57,6 +57,8 @@ const runners: Array<{
   answers: Record<string, string[]>;
   // Replies the runner receives when its tool requests are granted, in request order.
   granted: Array<Record<string, unknown>>;
+  // Why the runner asked, journaled on the first tool request's events.
+  reason?: Record<string, string>;
 }> = [
   {
     name: 'Claude',
@@ -70,6 +72,10 @@ const runners: Array<{
         response: { behavior: 'allow', updatedInput: { command: 'cd /tmp && ls' } },
       },
     ],
+    reason: {
+      decisionReason: 'This shell -c script runs rm and could not be checked',
+      decisionReasonType: 'safetyCheck',
+    },
   },
   {
     name: 'Codex',
@@ -186,6 +192,8 @@ for (const runner of runners) {
         runner.granted.map(replyId),
       );
       assert.equal(resolved[0]?.request?.detail, 'cd /tmp && ls');
+      for (const [key, value] of Object.entries(runner.reason ?? {}))
+        assert.equal(resolved[0]?.data?.[key], value);
       for (const event of resolved) {
         assert.equal(event.data?.decision, 'approve');
         assert.equal(event.data?.automatic, true);
@@ -207,6 +215,8 @@ for (const runner of runners) {
         runner.granted.map(replyId),
       );
       assert.equal(requested[0]?.request?.detail, 'cd /tmp && ls');
+      for (const [key, value] of Object.entries(runner.reason ?? {}))
+        assert.equal(requested[0]?.data?.[key], value);
     });
   }
 }
