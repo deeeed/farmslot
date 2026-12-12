@@ -59,6 +59,7 @@ import {
 } from '../fleet/freshness.js';
 import { manualReservationRefreshFields } from '../fleet/manual-reservation.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
+import { runLoggedProbeBatch } from '../fleet/probe-failure-log.js';
 import { activeSlotPhaseForRun, slotOwnershipFieldsForRun } from '../fleet/slot-ownership.js';
 import {
   loadFleetStatus,
@@ -1310,20 +1311,11 @@ async function runSlotProbes(
   return runSlotProbeBatches(commands, {
     needsBundle: (command) => commandWaitsForNodeSupport(vars, command),
     timeoutSeconds: timeoutMs / 1000,
-    runBatch: async (script) => {
-      try {
-        // The in-script deadline decides each probe; this one only bounds the batch.
-        return (await execOnSlot(vars, script, { timeout: timeoutMs + 5_000 })).stdout;
-      } catch (error) {
-        // Transport failure is not evidence about any probe: each reads as unavailable, as when
-        // its own exec failed before probes were batched.
-        console.warn(
-          `[fleet.refresh] ${vars.slotId}: slot probes did not run`,
-          (error as Error).message ?? error,
-        );
-        return undefined;
-      }
-    },
+    // The in-script deadline decides each probe; this one only bounds the batch.
+    runBatch: (script, batch) =>
+      runLoggedProbeBatch(vars.slotId, batch, () =>
+        execOnSlot(vars, script, { timeout: timeoutMs + 5_000 }),
+      ),
   });
 }
 
