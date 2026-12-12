@@ -56,16 +56,17 @@ const slotId = 'checkout-move-slot';
 const session = path.basename(fixture);
 const repo = path.join(fixture, 'repo');
 const agentDir = path.join(fixture, 'pi-agent');
-// No model login is reachable, so the gateway's own model helpers (the run summary) stay off.
+const title = 'checkout move launch proof';
+// Only these are inherited: no key, profile or provider choice of the operator's reaches the
+// gateway. `codex-lb` without its key refuses every model helper and has no native CLI fallback.
+const inherited = ['PATH', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR'];
 const baseEnv: NodeJS.ProcessEnv = {
-  ...Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !/_(API_KEY|TOKEN)$/.test(name)),
-  ),
+  ...Object.fromEntries(inherited.map((name) => [name, process.env[name]])),
+  TSX_TSCONFIG_PATH: process.env.TSX_TSCONFIG_PATH,
   HOME: path.join(fixture, 'user-home'),
   TMUX_TMPDIR: tmuxDir,
+  COPILOT_PROVIDER: 'codex-lb',
 };
-delete baseEnv.TMUX;
-delete baseEnv.TMUX_PANE;
 // A cancelled recipe SIGKILLs this process within a second; the reaper then stops what it owned.
 const reaper = startReaper();
 reaper.path(fixture);
@@ -224,7 +225,7 @@ try {
       project: 'checkout-move',
       flowType: 'dev',
       mode: 'interactive',
-      ticketOrPr: 'checkout move launch proof',
+      ticketOrPr: title,
       initialContext: 'Checkout move validation run. Makes no changes.',
       slotId,
       runner: 'pi',
@@ -263,7 +264,16 @@ try {
     ),
   ) as { bundleHash: string };
   assert.equal(installed.bundleHash, atStart, 'the hooks are the ones the gateway started with');
-  result = { pass: true, evidence, runId, bundleHash: atStart, modelRequests: prompts.length };
+  assert.equal(run.summary, title, 'the run summary is the fallback, not a model answer');
+  const taskCli = await realpath(path.join(homedir(), cli));
+  result = {
+    pass: true,
+    taskCli,
+    evidence,
+    runId,
+    bundleHash: atStart,
+    modelRequests: prompts.length,
+  };
   await json(path.join(evidence, 'result.json'), result);
 } catch (error) {
   failure = error;

@@ -111,20 +111,23 @@ test('processes racing on a cold cache all end with a complete copy', async () =
       { stdio: ['pipe', 'pipe', 'inherit'] },
     ),
   );
+  // Rejects with the spawn error of a writer that never ran.
   const exits = writers.map((writer) => once(writer, 'exit'));
   // Covers a writer that hangs: killing it settles its exit, so every wait below ends.
   const killAll = () => writers.forEach((writer) => writer.kill('SIGKILL'));
   const hangGuard = setTimeout(killAll, 30_000);
   try {
     await Promise.all(
-      writers.map((writer, index) =>
-        Promise.race([
+      writers.map(async (writer, index) => {
+        // Without a pid there is no stdout to wait on.
+        if (writer.pid === undefined) return exits[index];
+        return Promise.race([
           once(writer.stdout, 'data'),
           exits[index].then(([code, signal]) => {
             throw new Error(`Writer ${index} exited before it was ready: ${code ?? signal}`);
           }),
-        ]),
-      ),
+        ]);
+      }),
     );
     for (const writer of writers) writer.stdin.end(input);
     assert.deepEqual(
@@ -142,7 +145,7 @@ test('processes racing on a cold cache all end with a complete copy', async () =
   } finally {
     clearTimeout(hangGuard);
     killAll();
-    await Promise.all(exits);
+    await Promise.allSettled(exits);
     rmSync(cache, { recursive: true, force: true });
   }
 });
