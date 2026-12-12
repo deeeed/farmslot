@@ -547,6 +547,37 @@ test('proof dispatch rewrites the boundary under the worker launch environment',
     );
 });
 
+test('proof dispatch protects the Pi home captured by dispatch, not a later pool edit', async (t) => {
+  await fixture(t);
+  withProof(run.engineState!.evalExperiment!.blind!);
+  run.taskFile = '/farm/tasks/qa/current/TASK.md';
+  const launch = {
+    vars: { ...vars, machineEnv: { PI_CODING_AGENT_DIR: '/synthetic/captured-pi' } },
+    project: {
+      projectName: 'fixture',
+      artifactDir: '.task',
+      projectConfig: '/farm/projects/fixture/project.json',
+      projectFixturesDir: '/farm/projects/fixture/fixtures',
+      projectTemplatesDir: '/farm/projects/fixture/templates',
+      runtimeDir: '.runtime',
+      projectJson: {},
+    },
+  };
+  // The hot-reloaded pool changes after dispatch captured its configuration.
+  vars.machineEnv = { PI_CODING_AGENT_DIR: '/synthetic/reloaded-pi' };
+  t.after(() => delete vars.machineEnv);
+  await prepareBlindTrialGit(run.id);
+  slotCommands.length = 0;
+  await verifyBlindTrialForDispatch(run, false, launch);
+  const [boundary] = slotCommands.filter((command) => command.includes('"action":"boundary"'));
+  assert.ok(boundary?.startsWith("export PI_CODING_AGENT_DIR='/synthetic/captured-pi'"), boundary);
+  assert.ok(!boundary.includes('/synthetic/reloaded-pi'), boundary);
+  await assert.rejects(
+    verifyBlindTrialForDispatch(run, false, { ...launch, project: undefined }),
+    /does not match its isolated slot/,
+  );
+});
+
 test('proof dispatch preserves the sibling restrictions installed during prepare', async (t) => {
   await fixture(t);
   const blind = run.engineState!.evalExperiment!.blind!;

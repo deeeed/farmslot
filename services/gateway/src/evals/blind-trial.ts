@@ -346,7 +346,12 @@ async function verifyBlindTrialGit(run: Run): Promise<string | undefined> {
   return typeof receipt.githubAttempt === 'string' ? receipt.githubAttempt : undefined;
 }
 
-export async function verifyBlindTrialForDispatch(run: Run, retained = false): Promise<void> {
+/** `launch` is the slot and project configuration dispatch captured and launches the worker with. */
+export async function verifyBlindTrialForDispatch(
+  run: Run,
+  retained = false,
+  launch?: { vars: SlotVars; project: ProjectVars | undefined },
+): Promise<void> {
   if (!run.engineState?.evalExperiment) return;
   const blind = blindFor(run);
   if (!usesEvalTrialCapsule(blind)) {
@@ -356,8 +361,12 @@ export async function verifyBlindTrialForDispatch(run: Run, retained = false): P
   }
   if (blind.proof) {
     if (!run.taskFile || !blind.isolation) throw new Error('Proof task isolation is missing.');
-    const vars = await loadSlotVars(blind.isolation.slotId);
-    const project = await loadProjectVars(run.project);
+    // The boundary must protect the same Pi home the worker launches with, so it uses
+    // dispatch's captured configuration rather than a fresh read of the hot-reloaded pool.
+    const vars = launch?.vars ?? (await loadSlotVars(blind.isolation.slotId));
+    const project = launch ? launch.project : await loadProjectVars(run.project);
+    if (vars.slotId !== blind.isolation.slotId || !project)
+      throw new Error('Proof dispatch configuration does not match its isolated slot.');
     const taskRoot = path.join(vars.remoteRepo, resolveProjectTaskDirName(project.projectJson));
     const currentTask = path.join(
       taskRoot,
