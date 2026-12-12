@@ -1,0 +1,21 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "A finished run's slot is freed when its worker left a server running",
+  "description": "Start an isolated gateway with its own pool, projects, runs, home and tmux server. A scripted worker starts a server with `&` in its checkout and ends, so the server moves to init and keeps using the checkout. The slot must be ready within two held-slot passes, with the server and its subshell stopped. No operator runs, slots or tmux sessions and no provider inference are used. Negative control: with main's slot-teardown.ts the slot stays held by the server.",
+  "workflow": {
+    "entry": "background-process-teardown",
+    "nodes": {
+      "background-process-teardown": {
+        "action": "command",
+        "cmd": "node --import tsx scripts/runner-validation/gateway/background-process-teardown.mts",
+        "timeout_ms": 600000,
+        "intent": "A background process the run's own pane started does not keep its slot held.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}

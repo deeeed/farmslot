@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -146,6 +147,47 @@ test('a member of the group that moved out of the checkout goes with it', { skip
   assert.equal(alive(left[0]!), false);
   assert.ok(!census().rows.some((row) => groups.has(row.group)), 'nothing of the group is left');
 });
+
+test(
+  "a server in the group of the pane's live shell is stopped, and the shell is not",
+  { skip },
+  async () => {
+    // A script's `&` without job control: the server keeps the group of the shell that ran it.
+    const shell = spawn(
+      '/bin/bash',
+      ['-c', `(${SERVER}); read -r`, 'pane', process.execPath, IDLE],
+      {
+        cwd: repo,
+        env: { ...process.env, TMUX_PANE: PANE },
+        detached: true,
+        stdio: ['pipe', 'pipe', 'ignore'],
+      },
+    );
+    assert.ok(shell.pid);
+    groups.add(shell.pid);
+    const [printed] = await once(shell.stdout, 'data');
+    const server = String(printed).trim();
+    const found = { ...census(), residents: new Set([String(shell.pid)]) };
+    found.occupants = found.occupants.filter((pid) => pid !== String(shell.pid));
+    assert.deepEqual(found.occupants, [server]);
+    assert.equal(await reapRunBackgroundProcesses(vars, run, found), true);
+    assert.deepEqual([server, String(shell.pid)].map(alive), [false, true]);
+  },
+);
+
+test(
+  'a detached process outside the checkout keeps the child it has inside',
+  { skip },
+  async () => {
+    const [, child] = await leftBehind(
+      `(cd "$3"; (cd "$OLDPWD" && exec "$1" -e "$2") </dev/null >/dev/null 2>&1 3>&- & echo $! >&3; exec 3>&-; wait) 3>&1 >/dev/null 2>&1 & echo $!`,
+    );
+    const found = census();
+    assert.equal(found.occupants.length, 1, 'only the child is in the checkout');
+    assert.equal(await reapRunBackgroundProcesses(vars, run, found), false);
+    assert.ok(alive(child!));
+  },
+);
 
 test('a process nothing ties to the run is left running', { skip }, async () => {
   for (const pane of ['', OTHER_PANE]) {

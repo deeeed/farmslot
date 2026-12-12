@@ -29,11 +29,13 @@ async function processesStartedInPanes(vars: SlotVars, panes: string[]): Promise
 }
 
 /**
- * Stop the detached process groups this run's worker panes started that still occupy the
- * checkout, with their descendants. A group goes only when all of it is detached, one member's
- * environment names a recorded pane of the run, and it holds no resident (tmux, a worker shell,
- * a declared resource, a leased provider) or daemon other slots share. Returns whether it
- * signalled anything; the caller then inspects the checkout again.
+ * Stop the detached processes this run's worker panes started that still occupy the checkout,
+ * with their descendants and the detached rest of their process group. The group's attached
+ * members stay: a script's `&` shares its group with the pane's own shell. A detached process
+ * outside the checkout, such as a node agent, is never stopped for a child it has inside. One
+ * member's environment must name a recorded pane of the run, and none may be a resident (tmux, a
+ * worker shell, a declared resource, a leased provider) or a daemon other slots share. Returns
+ * whether it signalled anything; the caller then inspects the checkout again.
  */
 export async function reapRunBackgroundProcesses(
   vars: SlotVars,
@@ -55,6 +57,7 @@ export async function reapRunBackgroundProcesses(
   });
   if (panes.length === 0) return false;
   const byPid = new Map(census.rows.map((row) => [row.pid, row]));
+  const occupants = new Set(census.occupants);
   const groups = new Set<number>();
   for (const pid of census.occupants) {
     const seen = new Set<string>();
@@ -63,17 +66,27 @@ export async function reapRunBackgroundProcesses(
       seen.add(row.pid);
       row = byPid.get(row.parent);
     }
-    if (row?.parent === '1') groups.add(row.group);
+    if (row?.parent === '1' && occupants.has(row.pid)) groups.add(row.group);
   }
   if (groups.size === 0) return false;
+  /** Whether the row's ancestors lead to init without leaving its process group. */
+  const detached = (member: ProcessCensusRow): boolean => {
+    const seen = new Set<string>();
+    let row: ProcessCensusRow | undefined = member;
+    while (row && row.group === member.group && !seen.has(row.pid)) {
+      if (row.parent === '1') return true;
+      seen.add(row.pid);
+      row = byPid.get(row.parent);
+    }
+    return false;
+  };
   const leased = new Set(
     census.leases.flatMap((lease) => (lease.providerProcesses ?? []).map((frame) => frame.group)),
   );
   const started = await processesStartedInPanes(vars, panes);
   const candidates = [...groups].flatMap((group) => {
-    const members = census.rows.filter((row) => row.group === group);
+    const members = census.rows.filter((row) => row.group === group && detached(row));
     const tree = new Map(members.map((row) => [row.pid, row]));
-    const detached = members.every((row) => row.parent === '1' || tree.has(row.parent));
     for (const row of tree.values())
       for (const child of census.rows) if (child.parent === row.pid) tree.set(child.pid, child);
     const kept = [...tree.values()].some(
@@ -81,7 +94,7 @@ export async function reapRunBackgroundProcesses(
         census.residents.has(row.pid) || leased.has(row.group) || SHARED_DAEMON.test(row.command),
     );
     const ownedByRun = members.some((row) => started.has(row.pid));
-    return detached && !kept && ownedByRun ? members : [];
+    return !kept && ownedByRun ? members : [];
   });
   const result = await reapIdentifiedSlotProcesses(vars, census.rows, candidates, {
     stillOwned: census.stillOwned,
