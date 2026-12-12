@@ -1849,7 +1849,6 @@ export async function dispatchExecute(
     modelQuestions: modelQuestionsForRun(currentRun),
     harnessProfileId: explicitPiHarnessProfileForRun(currentRun, runner),
   });
-
   agentLaunch = wrapWorkerShellCommand(agentLaunch, workerShell);
 
   let sessionMeta: Awaited<ReturnType<typeof captureRunnerSessionMetadata>> = {
