@@ -1,78 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import type { SlotVars } from '../../core/config.js';
 import { claimSlotStatusIf } from '../../core/state.js';
 import { farmslotRoot } from '../../projects/repo-root.js';
 
 import { resetSlotRepoToIdle } from './slot-tracking.js';
-
-async function reset(...args: Parameters<typeof resetSlotRepoToIdle>) {
-  await claimSlotStatusIf(args[0].slotId, () => true, {
-    lifecycle: 'ready',
-    phase: 'idle',
-    agent: 'idle',
-  });
-  return resetSlotRepoToIdle(...args);
-}
-
-function git(cwd: string, ...args: string[]) {
-  const result = spawnSync('git', ['-c', 'core.hooksPath=.git/hooks', ...args], {
-    cwd,
-    encoding: 'utf8',
-  });
-  assert.equal(
-    result.status,
-    0,
-    `git ${args.join(' ')} failed\nstdout=${result.stdout}\nstderr=${result.stderr}`,
-  );
-  return result.stdout.trim();
-}
-
-function slotVars(remoteRepo: string, session: string): SlotVars {
-  return {
-    machine: 'macwork',
-    platform: 'macos',
-    host: 'localhost',
-    sshUser: 'deeeed',
-    osType: 'darwin',
-    claudePath: '',
-    codexPath: '',
-    opencodePath: '',
-    cursorPath: '',
-    grokPath: '',
-    dispatchCmd: '',
-    recycleCmd: '',
-    repo: remoteRepo,
-    remoteRepo,
-    slotMode: 'dispatch',
-    slotEnabled: true,
-    sshTarget: 'localhost',
-    projectName: 'farmslot-farm',
-    slotId: `macwork-${session}`,
-    session,
-    resourceVars: {},
-  };
-}
-
-function initPrimaryRepo(primary: string, bareRemote: string) {
-  mkdirSync(primary, { recursive: true });
-  mkdirSync(bareRemote, { recursive: true });
-  git(primary, 'init', '-q');
-  git(primary, 'config', 'user.email', 'test@example.com');
-  git(primary, 'config', 'user.name', 'Test');
-  writeFileSync(path.join(primary, 'README.md'), 'base\n');
-  git(primary, 'add', 'README.md');
-  git(primary, 'commit', '-qm', 'init');
-  git(primary, 'branch', '-M', 'main');
-  git(bareRemote, 'init', '--bare', '-q');
-  git(primary, 'remote', 'add', 'origin', bareRemote);
-  git(primary, 'push', '-u', 'origin', 'main');
-}
+import { git, initPrimaryRepo, reset, slotVars } from './slot-tracking-reset.test-support.js';
 
 test('resetSlotRepoToIdle returns linked worktree to tracking branch @ origin/main', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'farmslot-slot-tracking-'));
@@ -276,5 +213,21 @@ test('the idle reset that release, prepare, find-slot and recovery share never p
   assert.equal(
     git(repo, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/feat/merged').length,
     40,
+  );
+});
+
+test('cached idle reset reports the failed inspection and its stderr when the checkout disappears', async (t) => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'idle-reset-inspect-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  await assert.rejects(
+    resetSlotRepoToIdle(slotVars(repo, 'missing-checkout'), {}, undefined, 'main', {
+      fetch: false,
+      time: (operation, execute) => {
+        assert.equal(operation, 'idle-inspect');
+        rmSync(repo, { recursive: true });
+        return execute();
+      },
+    }),
+    /idle-state inspection failed on fixture-missing-checkout:.*(?:ENOENT|No such file)/s,
   );
 });

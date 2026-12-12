@@ -6,13 +6,14 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { type BlindGitSpec, buildBlindGitCommand } from './blind-git.js';
 
 const root = mkdtempSync(path.join(tmpdir(), 'blind-git-restore-'));
 after(() => rmSync(root, { recursive: true, force: true }));
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-const script = new URL('./blind-git.py', import.meta.url).pathname;
+const script = fileURLToPath(new URL('./blind-git.py', import.meta.url));
 
 function git(repo: string, ...args: string[]): string {
   return execFileSync('git', ['-C', repo, ...args], { env, encoding: 'utf8' }).trim();
@@ -28,10 +29,18 @@ function run(action: 'isolate' | 'restore', spec: BlindGitSpec): void {
 const packs = (directory: string) =>
   readdirSync(path.join(directory, 'objects/pack')).filter((name) => name.endsWith('.pack'));
 
+const BULK_COUNT = 9_000;
+
 function fixture(
   label: string,
   withModule: boolean,
-  moduleAhead: false | 'other-file' | 'same-file' = false,
+  moduleAhead:
+    | false
+    | 'other-file'
+    | 'same-file'
+    | 'directory'
+    | 'deleted-directory'
+    | 'bulk' = false,
 ) {
   const dir = path.join(root, label);
   const repo = path.join(dir, 'repo');
@@ -44,6 +53,10 @@ function fixture(
     mkdirSync(upstream);
     git(upstream, 'init', '-q', '-b', 'main');
     writeFileSync(path.join(upstream, 'value.txt'), 'module\n');
+    if (moduleAhead === 'deleted-directory') {
+      mkdirSync(path.join(upstream, 'config'));
+      writeFileSync(path.join(upstream, 'config/defaults.json'), '{}\n');
+    }
     commit(upstream, 'module');
     git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', upstream, 'sdk');
   }
@@ -54,6 +67,18 @@ function fixture(
     writeFileSync(path.join(repo, 'sdk/answer.txt'), 'reference-only\n');
     if (moduleAhead === 'same-file')
       writeFileSync(path.join(repo, 'sdk/value.txt'), 'module\nreference line\n');
+    if (moduleAhead === 'directory') {
+      mkdirSync(path.join(repo, 'sdk/config'));
+      writeFileSync(path.join(repo, 'sdk/config/defaults.json'), '{}\n');
+    }
+    if (moduleAhead === 'bulk') {
+      // A generated update on the original side, disjoint from the worker's staged one.
+      mkdirSync(path.join(repo, 'sdk/reference-generated'));
+      for (let index = 0; index < BULK_COUNT; index++)
+        writeFileSync(path.join(repo, `sdk/reference-generated/file-${index}.txt`), `${index}\n`);
+    }
+    if (moduleAhead === 'deleted-directory')
+      rmSync(path.join(repo, 'sdk/config'), { recursive: true });
     moduleHead = commit(path.join(repo, 'sdk'), 'hidden module answer');
     commit(repo, 'hidden answer');
   }
@@ -125,6 +150,78 @@ test('a staged path the original head also changed holds the restore with the ca
     git(module, 'show', ':value.txt'),
     'module edited by worker',
     'the staged work is intact',
+  );
+});
+
+test('a staged file where the original head added a directory holds the restore', () => {
+  const { repo, spec, moduleHead } = fixture('ahead-directory', true, 'directory');
+  const module = path.join(repo, 'sdk');
+  // The worker stages a file named like the directory the hidden commit adds.
+  writeFileSync(path.join(module, 'config'), 'worker file\n');
+  git(module, 'add', 'config');
+  // Replacing the directory with this file would stage deletion of config/defaults.json.
+  assert.throws(() => run('restore', spec), /original commit of .* also changes staged paths/);
+  assert.equal(git(repo, 'config', 'farmslot.blindRun'), 'trial', 'the trial marker stays');
+  // The retained original store; its core.worktree is relative to where it used to live.
+  const original = [`--git-dir=${path.join(spec.capsule, 'original.entry/modules/sdk')}`];
+  original.push(`--work-tree=${module}`);
+  assert.equal(git(module, ...original, 'rev-parse', 'HEAD'), moduleHead);
+  assert.match(
+    git(module, ...original, 'ls-files', '--stage', 'config/defaults.json'),
+    /\tconfig\/defaults\.json$/,
+    'the original module index still holds the added file',
+  );
+});
+
+test('a staged file where the original head deleted the directory restores', () => {
+  const { repo, spec, moduleHead } = fixture('deleted-directory', true, 'deleted-directory');
+  const module = path.join(repo, 'sdk');
+  // The worker commits a file in place of config/, then stages an edit to it. The original
+  // head removed config/defaults.json, so installing the file evicts no original entry.
+  rmSync(path.join(module, 'config'), { recursive: true });
+  writeFileSync(path.join(module, 'config'), 'worker file\n');
+  commit(module, 'worker replaces config');
+  writeFileSync(path.join(module, 'config'), 'worker file\nstaged edit\n');
+  git(module, 'add', 'config');
+  run('restore', spec);
+  assert.equal(git(module, 'rev-parse', 'HEAD'), moduleHead, 'the original module head stays');
+  assert.equal(git(module, 'show', ':config'), 'worker file\nstaged edit');
+});
+
+test('a worker commit in a submodule followed by a staged edit of the same file restores', () => {
+  const { repo, spec } = fixture('worker-commit', true);
+  const module = path.join(repo, 'sdk');
+  const base = git(module, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(module, 'value.txt'), 'module\nworker commit\n');
+  commit(module, 'worker commit');
+  writeFileSync(path.join(module, 'value.txt'), 'module\nworker commit\nstaged follow-up\n');
+  git(module, 'add', 'value.txt');
+  // Only the worker moved value.txt; the original module still sits at the trial base.
+  run('restore', spec);
+  assert.equal(spawnSync('git', ['-C', repo, 'config', 'farmslot.blindRun'], { env }).status, 1);
+  assert.equal(git(module, 'rev-parse', 'HEAD'), base, 'the original module head stays');
+  assert.equal(git(module, 'show', ':value.txt'), 'module\nworker commit\nstaged follow-up');
+});
+
+test('a bulk staged change in a submodule ahead of the trial base restores', () => {
+  // Both sides carry thousands of disjoint paths: the overlap check must stay linear.
+  const { repo, spec } = fixture('bulk', true, 'bulk');
+  const module = path.join(repo, 'sdk');
+  // More path bytes than any argument list holds (Linux 2 MiB, macOS 1 MiB).
+  const directory = path.join(module, `generated-${'a'.repeat(240)}`);
+  mkdirSync(directory);
+  const count = BULK_COUNT;
+  for (let index = 0; index < count; index++)
+    writeFileSync(path.join(directory, `file-${index}.txt`), `${index}\n`);
+  git(module, 'add', '.');
+  const started = performance.now();
+  run('restore', spec);
+  console.log(`bulk restore: ${Math.round(performance.now() - started)} ms`);
+  assert.equal(spawnSync('git', ['-C', repo, 'config', 'farmslot.blindRun'], { env }).status, 1);
+  assert.match(
+    git(module, 'diff', '--cached', '--shortstat'),
+    new RegExp(`^${count} files changed`),
+    'every staged path carried over',
   );
 });
 

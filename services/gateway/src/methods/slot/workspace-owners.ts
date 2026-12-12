@@ -8,7 +8,9 @@ import {
   type SlotWorkspace,
 } from '@farmslot/protocol';
 
-import { SLOT_CLEANUP_STOP_UNCONFIRMED } from '../../core/index.js';
+import { SLOT_CLEANUP_STOP_UNCONFIRMED, updateSlotStatusIf } from '../../core/index.js';
+import { BlindRestoreOutcomeUnknownError } from '../../evals/blind-restore-state.js';
+import { recoveryFromRow } from '../../fleet/slot-recovery.js';
 import {
   findActiveGateHeldRunForSlot,
   findGateParkedRunForSlot,
@@ -19,6 +21,32 @@ import { isActiveSlotHolder, slotPinIsRequestOnly } from '../dispatch/slot-scori
 type SlotRow = Readonly<Record<string, unknown>>;
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+
+export async function recordWorkspaceRecoveryFailure(
+  slotId: string,
+  recovery: SlotRecovery,
+  error: unknown,
+  detail: string,
+): Promise<void> {
+  await updateSlotStatusIf(
+    slotId,
+    (row) =>
+      (Number(row.slot_epoch) || 0) === recovery.identity.epoch &&
+      recoveryFromRow(row)?.id === recovery.id,
+    {
+      lifecycle: 'held',
+      phase: 'occupied',
+      held_reason: `Recovery ${recovery.phase}: ${detail}`,
+      workspace: null,
+      workspace_error: detail,
+      workspace_recovery: { ...recovery, error: detail },
+      releasing_since: null,
+      ...(error instanceof BlindRestoreOutcomeUnknownError
+        ? { [SLOT_CLEANUP_STOP_UNCONFIRMED]: true }
+        : {}),
+    },
+  );
+}
 
 /** A done or failed cleanup owner with no result or completion gate; cancelled keeps its action. */
 async function finishedCleanupOwner(row: SlotRow): Promise<string | null> {
@@ -60,12 +88,15 @@ export async function recoverEntryRefusal(
   row: SlotRow | null,
   adoptedCleanup: string | null,
 ): Promise<string | undefined> {
-  const unconfirmed =
-    row?.[SLOT_CLEANUP_STOP_UNCONFIRMED] === true && (await finishedCleanupOwner(row));
-  if (unconfirmed)
-    return `Run ${unconfirmed.slice(0, 8)}'s cleanup stop on slot ${slotId} is unconfirmed; recovery cannot prove its resources stopped, so the slot needs manual intervention`;
+  if (row?.[SLOT_CLEANUP_STOP_UNCONFIRMED] === true) {
+    const unconfirmed = await finishedCleanupOwner(row);
+    if (unconfirmed)
+      return `Run ${unconfirmed.slice(0, 8)}'s cleanup stop on slot ${slotId} is unconfirmed; recovery cannot prove its resources stopped, so the slot needs manual intervention`;
+    if (row.workspace_recovery)
+      return `Slot ${slotId} has an unconfirmed Git restore and needs manual intervention`;
+  }
   if (!recover) return undefined;
-  if (!row?.workspace_recovery) return 'Slot has no pending workspace recovery';
+  if (!row?.workspace_recovery) return undefined;
   if (text(row.handoff_run_id) || (text(row.cleanup_run_id) && !adoptedCleanup))
     return 'Slot has a cleanup or handoff owner';
   return workspaceProtectedReason(slotId, row);

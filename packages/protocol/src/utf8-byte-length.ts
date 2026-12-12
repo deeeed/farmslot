@@ -1,19 +1,11 @@
+const encoder = new TextEncoder();
+
+/**
+ * Exact UTF-8 byte length of a JS string.
+ *
+ * Uses the platform encoder instead of a per-character loop, which is much slower on Hermes
+ * for long strings. The encoded copy is short-lived.
+ */
 export function utf8ByteLength(value: string): number {
-  let bytes = 0;
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code < 0x80) bytes++;
-    else if (code < 0x800) bytes += 2;
-    else if (
-      code >= 0xd800 &&
-      code <= 0xdbff &&
-      i + 1 < value.length &&
-      value.charCodeAt(i + 1) >= 0xdc00 &&
-      value.charCodeAt(i + 1) <= 0xdfff
-    ) {
-      bytes += 4;
-      i++;
-    } else bytes += 3;
-  }
-  return bytes;
+  return encoder.encode(value).byteLength;
 }
