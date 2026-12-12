@@ -34,15 +34,28 @@ const thresholds = {
   turn: { field: 'turnStartedAt', minutes: 30, message: 'One turn has been running for' },
 } as const;
 
+/** A wait becomes a stall once it has lasted this long; NaN when there is no wait. */
+const stallsAt = (session: NativeSessionWait, kind: NativeStallKind) =>
+  Date.parse(session[thresholds[kind].field] ?? '') + thresholds[kind].minutes * 60_000;
+
+/** When the next of these waits becomes a stall, or Infinity. */
+export function nextStallAt(sessions: readonly NativeSessionWait[], now: number): number {
+  let next = Infinity;
+  for (const session of sessions)
+    for (const kind of ['approval', 'queued', 'turn'] as const) {
+      const at = stallsAt(session, kind);
+      if (at > now && at < next) next = at;
+    }
+  return next;
+}
+
 export function nativeStalls(sessions: readonly NativeSessionWait[], now: number): NativeStall[] {
   const stalls: NativeStall[] = [];
   for (const session of sessions) {
     const { executionNodeId, id, name, runner } = session;
     for (const kind of ['approval', 'queued', 'turn'] as const) {
-      const { field, minutes } = thresholds[kind];
-      const since = session[field];
-      const at = Date.parse(since ?? '');
-      if (!since || !Number.isFinite(at) || now - at <= minutes * 60_000) continue;
+      const since = session[thresholds[kind].field];
+      if (!since || !(stallsAt(session, kind) <= now)) continue;
       stalls.push({
         id: `native-stall:${executionNodeId}:${id}:${kind}:${since}`,
         kind,
@@ -59,7 +72,7 @@ export function nativeStalls(sessions: readonly NativeSessionWait[], now: number
 
 export function nativeStallMessage(stall: NativeStall): string {
   const { message, minutes } = thresholds[stall.kind];
-  return `${message} more than ${minutes} min.`;
+  return `${message} at least ${minutes} min.`;
 }
 
 type ListWaits = (owner: string, executionNodeId: string) => Promise<unknown>;
@@ -75,9 +88,16 @@ interface HostStalls {
   stalls: NativeStall[];
 }
 
-/** Reads only the hosts' active standalone waits, once a minute. */
+const SWEEP_MS = 60_000;
+
+/**
+ * Reads only the hosts' active standalone waits: once a minute, and at the moment a wait seen by
+ * the last sweep reaches its threshold.
+ */
 export class NativeStallMonitor {
-  private timer?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setTimeout>;
+  private running = false;
+  private nextStallAt = Infinity;
   private work?: Promise<void>;
   private epoch = 0;
   private hosts = new Map<string, HostStalls>();
@@ -91,21 +111,29 @@ export class NativeStallMonitor {
   ) {}
 
   start(): void {
-    if (this.timer) return;
-    const poll = () => {
-      void this.tick().catch((error: unknown) => {
+    if (this.running) return;
+    this.running = true;
+    this.poll(this.epoch);
+  }
+
+  private poll(epoch: number): void {
+    void this.tick()
+      .catch((error: unknown) => {
         // Credential reload and publication can fail. The next sweep retries.
         console.warn('Native stall sweep failed', error);
+      })
+      .then(() => {
+        if (epoch !== this.epoch) return;
+        const wait = Math.max(0, Math.min(SWEEP_MS, this.nextStallAt - Date.now()));
+        this.timer = setTimeout(() => this.poll(epoch), wait);
+        this.timer.unref();
       });
-    };
-    this.timer = setInterval(poll, 60_000);
-    this.timer.unref();
-    poll();
   }
 
   stop(): void {
-    if (this.timer) clearInterval(this.timer);
+    clearTimeout(this.timer);
     this.timer = undefined;
+    this.running = false;
     this.epoch += 1;
   }
 
@@ -139,6 +167,7 @@ export class NativeStallMonitor {
   }
 
   private async sweep(now: number, epoch: number): Promise<void> {
+    this.nextStallAt = Infinity;
     const targets = [...this.targets()].sort(([a], [b]) => a.localeCompare(b));
     const pages = await Promise.allSettled(
       targets.map(async ([node, { owner }]) =>
@@ -158,6 +187,7 @@ export class NativeStallMonitor {
       if (page.status === 'rejected')
         unread.set(node, this.recordFailure(node, issuance, page.reason));
       if (page.status === 'fulfilled') {
+        this.nextStallAt = Math.min(this.nextStallAt, nextStallAt(page.value, now));
         const stalls = nativeStalls(page.value, now).sort((a, b) => a.id.localeCompare(b.id));
         if (stalls.length) hosts.set(node, { issuance, stalls });
       } else if (previous?.issuance === issuance) hosts.set(node, previous);

@@ -380,8 +380,9 @@ receipt reports unconfirmed delivery and queued input can continue.
 A list row also says how long the session has waited: `turnStartedAt` while a turn runs,
 `pendingRequestSince` for the oldest open approval or question, and `queuedInputSince` for the
 oldest input still queued. Older hosts omit them. With orchestration enabled, the gateway reads
-active standalone waits once a minute. It raises a stall when an approval or question has
-waited more than 5 minutes, queued input more than 10, or one turn has run more than 30.
+active standalone waits once a minute, and again when a wait it has seen reaches its limit. It
+raises a stall when an approval or question has waited 5 minutes, queued input 10, or one turn
+has run 30.
 Person admins see `native-stall` in `prPush.list` and receive pushes on registered Companion
 devices. Opening the session from a push requires a Companion build that supports native session
 links. A stall clears when the wait ends. An unreachable host retains its last stalls until its
