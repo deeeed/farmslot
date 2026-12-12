@@ -18,6 +18,7 @@ import {
 } from '@farmslot/protocol';
 
 import { farmslotRoot, type ProjectVars } from '../core/config.js';
+import { farmPathsForSlot } from '../fleet/farm-paths.js';
 import { registerNode, unregisterByWs } from '../fleet/machine-registry.js';
 import { handleNodeResponse } from '../fleet/node-rpc.js';
 import { makeRun } from '../run-engine/test-fixtures.js';
@@ -26,6 +27,7 @@ import type {
   ObservabilityReading,
   RunnerSessionDeliveryState,
 } from '../runners/observability-types.js';
+import { nodeSupportSelectionCommand } from '../runners/runner-observability.js';
 import { makeVars } from '../runners/test-fixtures.js';
 import { renderRoleTemplate } from '../tasks/agent-runtime-script.js';
 import { resolveWorkerTerminalContract } from '../tasks/worker-terminal-contract.js';
@@ -84,6 +86,7 @@ test('CI follow-up commands use the connected node root through nested pack vari
     vars,
     projectVars,
     { CI_ISSUES: comment },
+    'CI-fix template',
   );
   assert.equal(
     rendered,
@@ -95,6 +98,59 @@ test('CI follow-up commands use the connected node root through nested pack vari
   assert.ok(isRecord(params));
   assert.deepEqual(params.argv, ['node', '-p', 'process.cwd()']);
   assert.equal(params.cwd, undefined);
+});
+
+test('CI-fix NODE_SUPPORT_DIR reads the remote slot selection without reselecting it', async (t) => {
+  const machine = 'ci-support-selection-fixture';
+  const nodeRoot = '/fixture/active-node';
+  const selected = '/fixture/active-node/support/selected-hash';
+  const requests: RequestFrame[] = [];
+  const socket = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN,
+    send(raw: string, callback?: () => void) {
+      const frame: RequestFrame = JSON.parse(raw);
+      requests.push(frame);
+      callback?.();
+      const params = isRecord(frame.params) ? frame.params : {};
+      const stdout = Array.isArray(params.argv) ? nodeRoot : selected;
+      handleNodeResponse(
+        frame.id,
+        true,
+        { exitCode: 0, stdout: `${stdout}\n`, stderr: '' },
+        undefined,
+        undefined,
+        socket,
+      );
+    },
+  }) as WebSocket;
+  registerNode(machine, 1, socket);
+  t.after(() => unregisterByWs(socket));
+  const vars = makeVars({ machine, host: 'remote.invalid', remoteRepo: '/product' });
+  const projectVars: ProjectVars = {
+    projectName: 'fixture',
+    projectConfig: '/fixture/project.json',
+    projectFixturesDir: '/fixture/fixtures',
+    projectTemplatesDir: '/fixture/templates',
+    projectJson: { vars: { sandbox_cmd: '{{NODE_SUPPORT_DIR}}/setup/sandbox-dev.sh' } },
+    runtimeDir: '.agent',
+    artifactDir: 'artifacts',
+  };
+  const rendered = await renderRoleTemplate(
+    '{{NODE_SUPPORT_DIR}}\n{{SANDBOX_CMD}}',
+    vars,
+    projectVars,
+    {},
+    'CI-fix template',
+  );
+  assert.equal(rendered, `${selected}\n${selected}/setup/sandbox-dev.sh`);
+  // One installation lookup and one selection read: no publish, activation or prune.
+  assert.equal(requests.length, 2);
+  const read = requests[1]?.params;
+  assert.ok(isRecord(read));
+  assert.equal(
+    read.cmd,
+    nodeSupportSelectionCommand('/product', '.agent', farmPathsForSlot(vars).code.support),
+  );
 });
 
 test('unconfirmed CI fix send blocks automatic resends', () => {
