@@ -13,7 +13,10 @@ export interface SlotIdleState {
   /** origin/<default>, empty when the slot has never fetched it. */
   base: string;
   originHead: string;
-  /** Tracked or untracked changes, an index lock, flagged index entries, or a merge in progress. */
+  /**
+   * Tracked or untracked changes, an index lock, flagged index entries, a merge in progress, or
+   * a status or index read that failed.
+   */
   dirty: boolean;
 }
 
@@ -40,8 +43,10 @@ export function idleStateCommand(defaultBranch: string): string {
     `echo "head=$(git rev-parse --verify --quiet HEAD)"`,
     `echo "base=$(git rev-parse --verify --quiet ${baseRef})"`,
     `echo "originHead=$(git symbolic-ref --quiet refs/remotes/origin/HEAD)"`,
-    // Flags hide edits from status; a pending merge or rebase is not an idle checkout.
-    `if [ -n "$(git --no-optional-locks status --porcelain)" ] || git ls-files -v | grep -q '^[hsmrckS] ' || ${pending}; then echo dirty=1; else echo dirty=0; fi`,
+    // Clean only when status and the index read succeed and show nothing: untracked files count
+    // whatever status.showUntrackedFiles says, flags hide edits from status, and a pending
+    // merge or rebase is not an idle checkout.
+    `if changes=$(git --no-optional-locks status --porcelain --untracked-files=all) && entries=$(git ls-files -v) && [ -z "$changes" ] && ! printf '%s\\n' "$entries" | grep -q '^[hsmrckS] ' && ! { ${pending}; }; then echo dirty=0; else echo dirty=1; fi`,
   ].join('; ');
 }
 

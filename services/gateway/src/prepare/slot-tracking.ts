@@ -267,7 +267,11 @@ export async function resetSlotRepoToIdle(
       ? await time('idle-inspect', () =>
           execSlotGitCommand(
             vars,
-            withFarmGitConfig(`cd ${repo} && { ${idleStateCommand(defaultBranch)}; }`),
+            // The same lock and maintenance repair as a fetch: a killed fetch's stale ref lock
+            // would otherwise block the next prepare's fetch.
+            withFarmGitConfig(
+              `cd ${repo} && { ${PRE_FETCH_CLEANUP_COMMAND}; } && { ${idleStateCommand(defaultBranch)}; }`,
+            ),
           ),
         )
       : await fetchAndInspect();

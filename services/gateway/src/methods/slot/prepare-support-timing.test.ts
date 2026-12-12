@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { timedDeliveryProgress } from './delivery-timing.js';
+import { timedDeliveryProgress } from './prepare-support-timing.js';
 
 test('each delivery phase is timed until the next starts, the last until the summary', () => {
   let clock = 0;

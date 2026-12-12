@@ -52,7 +52,6 @@ import {
   skillsOverrideEnv,
   verifyResolvedSkillsSourceOverride,
 } from '../../host-services/skills-source-override.js';
-import { timedDeliveryProgress } from '../../node-support/delivery-timing.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import {
   assertNoOperatorCollision,
@@ -153,6 +152,7 @@ import {
   startPrepareSentinelHeartbeat,
 } from './prepare-sentinel.js';
 import { createPrepareStream, type PrepareStream } from './prepare-stream.js';
+import { timedDeliveryProgress } from './prepare-support-timing.js';
 import {
   buildChangedPathsCommand,
   buildDirtyPathsCommand,

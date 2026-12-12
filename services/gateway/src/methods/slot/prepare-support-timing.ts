@@ -1,7 +1,7 @@
-import type { NodeSupportDeliveryProgress } from './ensure.js';
+import type { NodeSupportDeliveryProgress } from '../../node-support/ensure.js';
 
 /**
- * A delivery progress record that also times each phase the delivery enters,
+ * Prepare's node support delivery progress, also timing each phase the delivery enters,
  * so a prepare can say where its support-bundle step spent the time.
  */
 export function timedDeliveryProgress(now: () => number = Date.now): {

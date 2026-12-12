@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import type { SlotVars } from '../../core/config.js';
 import { claimSlotStatusIf } from '../../core/state.js';
+import { shellQuote } from '../../core/tmux.js';
 import { farmslotRoot } from '../../projects/repo-root.js';
 
 import { resetSlotRepoToIdle } from './slot-tracking.js';
@@ -300,8 +301,11 @@ function idleRepo(t: { after: (fn: () => void) => void }, prefix: string) {
   git(repo, 'remote', 'set-head', 'origin', 'main');
   const fetches = path.join(root, 'fetches');
   const upload = path.join(root, 'upload.sh');
-  writeFileSync(upload, `#!/bin/sh\necho fetch >> '${fetches}'\nexec git-upload-pack "$@"\n`);
-  git(repo, 'config', 'remote.origin.uploadpack', `sh ${upload}`);
+  writeFileSync(
+    upload,
+    `#!/bin/sh\necho fetch >> ${shellQuote(fetches)}\nexec git-upload-pack "$@"\n`,
+  );
+  git(repo, 'config', 'remote.origin.uploadpack', `sh ${shellQuote(upload)}`);
   return { root, repo, origin, fetched: () => existsSync(fetches) };
 }
 
@@ -346,12 +350,36 @@ test('release fetches when the slot never fetched origin/main', async (t) => {
   assert.equal(git(repo, 'rev-parse', 'HEAD'), git(repo, 'rev-parse', 'origin/main'));
 });
 
-test('a slot on origin/main with an untracked file still resets', async (t) => {
+test('a slot on origin/main with an untracked file still resets, even when status hides it', async (t) => {
   const { repo } = idleRepo(t, 'idle-reset-not-idle-');
+  git(repo, 'config', 'status.showUntrackedFiles', 'no');
   writeFileSync(path.join(repo, 'scratch.txt'), 'x\n');
   const { operations, time } = timedOperations();
   const result = await reset(slotVars(repo, 'not-idle'), {}, undefined, 'main', { time });
   assert.equal(result.unchanged, false);
   assert.deepEqual(operations, ['idle-fetch', 'idle-reset']);
   assert.equal(existsSync(path.join(repo, 'scratch.txt')), false);
+});
+
+test("release clears a killed fetch's stale ref lock, so the next fetch advances origin/main", async (t) => {
+  const { repo, fetched } = idleRepo(t, 'idle-reset-release-lock-');
+  const fetchedBase = git(repo, 'rev-parse', 'origin/main');
+  git(repo, '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'remote advanced');
+  git(repo, 'push', '-q', 'origin', 'main');
+  const advanced = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'reset', '-q', '--hard', fetchedBase);
+  git(repo, 'update-ref', 'refs/remotes/origin/main', fetchedBase);
+  const lock = path.join(
+    repo,
+    git(repo, 'rev-parse', '--git-path', 'refs/remotes/origin/main.lock'),
+  );
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(lock, old, old);
+  await reset(slotVars(repo, 'release-lock'), {}, undefined, 'main', { fetch: false });
+  assert.equal(fetched(), false, 'release still does not fetch');
+  assert.equal(existsSync(lock), false, 'the stale lock is gone');
+  // The next prepare's branch fetch, which runs no lock sweep of its own.
+  git(repo, 'fetch', '-q', 'origin', 'main:refs/remotes/origin/main');
+  assert.equal(git(repo, 'rev-parse', 'origin/main'), advanced);
 });

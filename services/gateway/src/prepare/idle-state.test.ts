@@ -74,6 +74,18 @@ test('a clean clone on origin/main reads as idle', (t) => {
 
 const NOT_IDLE: Array<[string, (repo: string) => void]> = [
   ['an untracked file', (repo) => writeFileSync(path.join(repo, 'scratch.txt'), 'x\n')],
+  [
+    'an untracked file that status.showUntrackedFiles=no hides',
+    (repo) => {
+      git(repo, 'config', 'status.showUntrackedFiles', 'no');
+      writeFileSync(path.join(repo, 'scratch.txt'), 'x\n');
+    },
+  ],
+  [
+    'an unreadable index',
+    (repo) =>
+      writeFileSync(path.join(repo, git(repo, 'rev-parse', '--git-path', 'index')), 'garbage'),
+  ],
   ['an edited tracked file', (repo) => writeFileSync(path.join(repo, 'README.md'), 'edited\n')],
   [
     'an assume-unchanged entry',
