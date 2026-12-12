@@ -190,7 +190,8 @@ export {
   resolvePrRef,
   validateTicketRef,
 } from './ticket-ref.js';
-import { blindLaunchScript, blindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { blindLaunchScript } from '../../evals/blind-git.js';
+import { blindTrialDispatchBoundary } from '../../evals/blind-trial-library-binding.js';
 import { usesEvalTrialCapsule } from '../../evals/trial-policy.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js';
@@ -1824,7 +1825,14 @@ export async function dispatchExecute(
     );
   }
 
-  const blindTrialBoundary = blindTrialWorkerBoundary(currentRun);
+  const workerShell = {
+    projectJson,
+    vars,
+    projectVars,
+    runDomain: currentRun?.domain,
+    taskLibraries: pinnedTaskLibraries(taskDir),
+  };
+  const blindTrial = blindTrialDispatchBoundary(currentRun, workerShell, assertPreflightCurrent);
   let agentLaunch = buildLaunchCommand(vars, runner, model, taskPrompt, {
     taskFile: `${workerTaskDir}/TASK.md`,
     taskDir: workerTaskDir,
@@ -1837,18 +1845,12 @@ export async function dispatchExecute(
     runtimeDir: projectVars?.runtimeDir,
     // Label only — installer expands credential path on the slot host.
     codexAccountLabel: accountBind?.bind.launchAccountLabel ?? null,
-    blindTrialBoundary,
+    blindTrialBoundary: blindTrial?.boundary,
     modelQuestions: modelQuestionsForRun(currentRun),
     harnessProfileId: explicitPiHarnessProfileForRun(currentRun, runner),
   });
 
-  agentLaunch = wrapWorkerShellCommand(agentLaunch, {
-    projectJson,
-    vars,
-    projectVars,
-    runDomain: currentRun?.domain,
-    taskLibraries: pinnedTaskLibraries(taskDir),
-  });
+  agentLaunch = wrapWorkerShellCommand(agentLaunch, workerShell);
 
   let sessionMeta: Awaited<ReturnType<typeof captureRunnerSessionMetadata>> = {
     runnerSessionPath: null,
@@ -1985,6 +1987,7 @@ export async function dispatchExecute(
       // Runs after the launch script is published, immediately before respawn.
       const beforeRoleRespawn = async () => {
         await runPressureGate();
+        await blindTrial?.admit();
         if (launchCarriesPrompt) await markPromptDeliveryStarted();
         options.onLaunchAttempt?.();
       };
@@ -1993,7 +1996,7 @@ export async function dispatchExecute(
         workerTarget,
         agentLaunch,
         beforeRoleRespawn,
-        blindTrialBoundary ? blindLaunchEnvironment(vars, runner, model) : undefined,
+        blindTrial ? blindLaunchEnvironment(vars, runner, model) : undefined,
       );
       await settleFreshRoleWindow();
     } else if (!resumedReviewSession) {
@@ -2021,6 +2024,7 @@ export async function dispatchExecute(
       const launchCommand = await writeTmuxLaunchScript(vars, workerTarget, agentLaunch);
       if (launchCarriesPrompt) await markPromptDeliveryStarted();
       await runPressureGate();
+      await blindTrial?.admit();
       options.onLaunchAttempt?.();
       const launched = await runLaunchPreludeAndSend({
         runner,

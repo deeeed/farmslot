@@ -15,10 +15,25 @@ import { removeLiveRun, runs } from './state.js';
 /** Per-run write chain so background and awaitable persists cannot reorder renames. */
 const runPersistChains = new Map<string, Promise<void>>();
 
+async function discardTemp(tmpPath: string): Promise<void> {
+  try {
+    await unlink(tmpPath);
+  } catch (err) {
+    console.warn(
+      `[run-store] failed to remove stale temp file ${tmpPath}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+/**
+ * `beforeRename` runs synchronously immediately before the rename, so a caller's ownership
+ * check and the commit have no await between them; when it throws, nothing is written.
+ */
 export async function persistBody(
   run: Run,
   snapshot: Run = run,
   requireDurable = false,
+  beforeRename?: () => void,
 ): Promise<void> {
   if (isProductionRunsDir() && (isLeakedGatewayTestRun(run) || isSyntheticLeak(run))) {
     if (requireDurable) throw new Error('Claim override requires a durable run record.');
@@ -52,14 +67,14 @@ export async function persistBody(
     }
   }
   if (runs.get(run.id) !== run) {
-    try {
-      await unlink(tmpPath);
-    } catch (err) {
-      console.warn(
-        `[run-store] failed to remove stale temp file ${tmpPath}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    await discardTemp(tmpPath);
     return;
+  }
+  try {
+    beforeRename?.();
+  } catch (error) {
+    await discardTemp(tmpPath);
+    throw error;
   }
   await rename(tmpPath, filePath);
   if (run.transport === 'native' || requireDurable) {
