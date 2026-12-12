@@ -11,6 +11,7 @@ export const PI_EXTENSION_COPY_PATHS = [
   'packages/pi-extension/src/mark.ts',
   'packages/pi-extension/src/observability-ui.ts',
   'packages/pi-extension/src/pi-types.ts',
+  'packages/pi-extension/src/pi-tool-output-sanitize.mjs',
   'packages/pi-extension/src/profile.ts',
   'packages/pi-extension/src/task-workspace.ts',
   'packages/pi-extension/src/telemetry.ts',

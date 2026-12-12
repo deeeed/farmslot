@@ -447,8 +447,12 @@ def worker_private_rules(spec, capsule):
     rules += ['(deny file-write* file-link (subpath %s))' % quote(p) for p in path_aliases(yarnrc)]
     rules += rename_guard_rules([yarnrc])
     # Hide directory listings while allowing Pi and the shell to look up tools by name.
-    _, pi = blind_pi_home(spec, capsule)
-    runtime_tools = [pi / 'bin', capsule / 'boundary/bin', capsule / 'boundary/libexec']
+    # The launch keeps a configured PI_CODING_AGENT_DIR, so cover the home Pi actually uses.
+    pi_homes = [blind_pi_home(spec, capsule)[1]]
+    if os.environ.get('PI_CODING_AGENT_DIR'):
+        pi_homes.append(Path(os.path.expanduser(os.environ['PI_CODING_AGENT_DIR'])))
+    runtime_tools = [home / 'bin' for home in pi_homes]
+    runtime_tools += [capsule / 'boundary/bin', capsule / 'boundary/libexec']
     rules += ['(deny file-read-data (literal %s))' % quote(p)
               for directory in runtime_tools for p in path_aliases(directory)]
     # Pi loads extensions inside this same seatbelt. File rules cannot distinguish

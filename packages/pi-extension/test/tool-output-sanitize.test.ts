@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
@@ -90,5 +91,17 @@ describe('tool output sanitization', () => {
     event.content.push({ type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' });
     assert.equal(await handler(event, ctx), undefined);
     assert.equal(sanitizeToolOutputText(''), '');
+  });
+});
+
+describe('sanitizer copy', () => {
+  it('matches the canonical @farmslot/agent-runtime source byte for byte', () => {
+    for (const name of ['pi-tool-output-sanitize.mjs', 'pi-tool-output-sanitize.d.mts']) {
+      assert.equal(
+        readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8'),
+        readFileSync(new URL(`../../agent-runtime/scripts/${name}`, import.meta.url), 'utf8'),
+        `copy packages/agent-runtime/scripts/${name} into packages/pi-extension/src/`,
+      );
+    }
   });
 });

@@ -116,6 +116,7 @@ resolvePiExtensionProfile({ FARMSLOT_PI_SUBAGENT: '1' }).variant;
 - `src/explore-guard.ts` — In-process `pi` guard extension loaded into `farmslot_explore` children to enforce tool/path confinement before filesystem access and turn caps before the next model request.
 - `src/profile.ts` — `PI_EXTENSION_PROFILE` metadata (version read from `package.json`) and `FARMSLOT_PI_SUBAGENT` capability resolution.
 - `src/pi-types.ts` — Dependency-free structural types matching `@earendil-works/pi-coding-agent` v1.7.0 `ExtensionAPI`.
+- `src/pi-tool-output-sanitize.mjs` — Byte-identical copy of `@farmslot/agent-runtime`'s tool-output sanitizer, kept in sync by `test/tool-output-sanitize.test.ts` so the package needs no runtime dependency.
 - `src/cli.ts` & `bin/farmslot-pi-extension.mjs` — Thin CLI helper (`path`, `print-args`, `profile`, `install`).
 - `test/*.test.ts` — Unit tests covering all hooks, tools, guardrails, real `farmslot-agent` execution, and credential-free offline `pi` RPC load verification.
 
