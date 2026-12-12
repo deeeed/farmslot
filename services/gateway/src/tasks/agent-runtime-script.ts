@@ -6,10 +6,15 @@ import { reportedFarmPaths } from '@farmslot/slot-config';
 import { type ProjectVars, type SlotVars } from '../core/config.js';
 import { execOnSlot, isLocal } from '../core/exec.js';
 import { farmNodeCommand } from '../core/farm-node.js';
-import { expandTemplateWithReservedLast } from '../core/hooks.js';
+import {
+  assertNoUnknownPlaceholders,
+  expandTemplateWithReservedLast,
+  knownTemplatePlaceholders,
+} from '../core/hooks.js';
 import { shellQuote } from '../core/tmux.js';
 import { farmslotDirForSlot } from '../fleet/farm-paths.js';
 import { nodeExecArgv } from '../fleet/node-rpc.js';
+import { ensureNodeSupportBundle, selectedNodeSupportDir } from '../node-support/ensure.js';
 
 /** Resolve remote helpers from the connected node, which may be a dev deployment. */
 export async function agentRuntimeScriptForSlot(
@@ -70,16 +75,80 @@ export async function farmslotDirectoryForSlot(
   return legacyRemoteFarmPaths({}, installed).code.node;
 }
 
+export type SupportDirTemplateVars = Record<
+  'farmslot_dir' | 'FARMSLOT_DIR' | 'node_support_dir' | 'NODE_SUPPORT_DIR',
+  string
+>;
+
+const NODE_SUPPORT_TOKEN_RE = /\{\{(?:node_support_dir|NODE_SUPPORT_DIR)\}\}/;
+
+/**
+ * The installation and node-support roots every worker, review, review-fix and
+ * CI-fix template renders. One builder, so a template variable one path
+ * supplies cannot be missing from another. Pack scripts run from the slot's
+ * selected node-support bundle (ADR-035), the root its hooks and fixtures use.
+ *
+ * The worker (no `template`) prepares the slot, so it selects the current
+ * bundle. A role renderer passes its `template` and runs on a slot its worker
+ * already launched: it reads that slot's selection without publishing,
+ * reselecting or pruning. When neither the template nor a project var names a
+ * node-support token, the read is skipped and both node-support names carry
+ * the installation root, which nothing in that render reads.
+ */
+export async function supportDirTemplateVars(
+  vars: SlotVars,
+  projectVars: ProjectVars | null | undefined,
+  template?: string,
+): Promise<SupportDirTemplateVars> {
+  const farmslotDir = await farmslotDirectoryForSlot(vars);
+  const runtimeDir = projectVars?.runtimeDir || '.agent';
+  let nodeSupportDir = farmslotDir;
+  if (template === undefined) {
+    const support = await ensureNodeSupportBundle(vars, runtimeDir, {
+      projectVars: projectVars ?? undefined,
+    });
+    nodeSupportDir = support?.supportDir ?? farmslotDir;
+  } else if (
+    [template, ...Object.values(projectVars?.projectJson.vars ?? {})].some((text) =>
+      NODE_SUPPORT_TOKEN_RE.test(String(text)),
+    )
+  ) {
+    const selected = await selectedNodeSupportDir(vars, runtimeDir, projectVars ?? undefined);
+    if (!selected)
+      throw new Error(
+        `Slot ${vars.slotId} has no selected node-support bundle for {{NODE_SUPPORT_DIR}}. ` +
+          'Prepare or relaunch the slot so its worker selects one.',
+      );
+    nodeSupportDir = selected;
+  }
+  return {
+    farmslot_dir: farmslotDir,
+    FARMSLOT_DIR: farmslotDir,
+    node_support_dir: nodeSupportDir,
+    NODE_SUPPORT_DIR: nodeSupportDir,
+  };
+}
+
+/**
+ * Renders a review-fix or CI-fix template: support roots from the shared
+ * builder, explicit `replacements` last, and any placeholder neither supplies
+ * refused under `source`.
+ */
 export async function renderRoleTemplate(
   template: string,
   vars: SlotVars,
   projectVars: ProjectVars | undefined,
   replacements: Record<string, string>,
+  source: string,
 ): Promise<string> {
-  const farmslotDir = await farmslotDirectoryForSlot(vars);
-  return expandTemplateWithReservedLast(template, vars, projectVars, replacements, {
-    farmslot_dir: farmslotDir,
-  });
+  const support = await supportDirTemplateVars(vars, projectVars, template);
+  const reserved = { ...support, ...replacements };
+  assertNoUnknownPlaceholders(
+    template,
+    [...Object.keys(reserved), ...knownTemplatePlaceholders(vars, projectVars, support)],
+    source,
+  );
+  return expandTemplateWithReservedLast(template, vars, projectVars, reserved, support);
 }
 
 export async function assertAcceptanceContractVersion1(vars: SlotVars): Promise<void> {

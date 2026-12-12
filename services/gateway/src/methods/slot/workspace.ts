@@ -1,9 +1,6 @@
 import {
   DEFAULT_BRANCH,
   type FleetStatus,
-  isCompletionPrerequisiteFailure,
-  isHeldForResultDecision,
-  isTerminalRunStatus,
   type SlotStatus,
   type SlotWorkspace,
 } from '@farmslot/protocol';
@@ -24,12 +21,6 @@ import { setWorkspaceOverlay } from '../../fleet/state.js';
 import { readSlotCommand } from '../../host-services/read-command.js';
 import { GitHubHttpError } from '../../integrations/github-errors.js';
 import { slotResourceChanges } from '../../resources/slot-run-bindings.js';
-import {
-  findActiveGateHeldRunForSlot,
-  findGateParkedRunForSlot,
-} from '../../run-engine/gate-held-lifecycle.js';
-import { getAllRuns, getRunWithArchived } from '../../runs/store.js';
-import { isActiveSlotHolder, slotPinIsRequestOnly } from '../dispatch/slot-scoring.js';
 
 import { gitMaintenanceNotes, PRE_FETCH_CLEANUP_COMMAND } from './git-cleanup-commands.js';
 import { readMergedPreparePullRequests, refIncludedInMergedPullRequest } from './unmerged-work.js';
@@ -39,34 +30,13 @@ import {
 } from './workspace-ancestry.js';
 import { passiveWorkspaceVersions } from './workspace-metadata.js';
 import type { WorkspaceMetadataVersion } from './workspace-metadata-policy.js';
+import { readWorkspaceOwners, workspaceProtectedReason } from './workspace-owners.js';
 import { probeWorkspace } from './workspace-probe.js';
 import { readWorkspaceRemoteRef } from './workspace-remote-ref.js';
 
-export { recoveryFromRow };
+export { recoveryFromRow, workspaceProtectedReason };
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
-
-export async function workspaceProtectedReason(
-  slotId: string,
-  row: Readonly<Record<string, unknown>>,
-): Promise<string | undefined> {
-  if (findActiveGateHeldRunForSlot(slotId)) return 'Resolve the publication gate before releasing';
-  const owner = text(row.current_run_id);
-  const active = getAllRuns().find(
-    (run) => run.slotId === slotId && isActiveSlotHolder(run) && !slotPinIsRequestOnly(run, row),
-  );
-  if (active) return `Run ${active.id.slice(0, 8)} still needs this checkout`;
-  const parked = findGateParkedRunForSlot(slotId);
-  if (parked && (!owner || owner === parked.id)) return 'Slot retains a parked workspace';
-  if (!owner) return undefined;
-  const run = await getRunWithArchived(owner);
-  if (!run) return 'The owning run record is missing';
-  if (run.status === 'cancelled') return 'Use the owner-bound cancelled-run release action';
-  if (isHeldForResultDecision(run) || isCompletionPrerequisiteFailure(run))
-    return 'Resolve the owning run result or completion gate';
-  if (!isTerminalRunStatus(run.status)) return `Run ${run.id.slice(0, 8)} is still active`;
-  return undefined;
-}
 
 export async function inspectSlotWorkspace(
   slotId: string,
@@ -137,8 +107,7 @@ export async function inspectSlotWorkspace(
     unpublishedCount: 0,
     ...(recovery ? { recovery } : {}),
   };
-  work.protectedReason = await workspaceProtectedReason(slotId, row);
-  work.terminalOwner = !!work.currentRunId && !work.protectedReason;
+  await readWorkspaceOwners(slotId, row, work);
   const protectedWorkspace =
     work.protectedReason ||
     work.cleanupRunId ||

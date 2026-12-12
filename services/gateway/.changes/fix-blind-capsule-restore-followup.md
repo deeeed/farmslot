@@ -1,0 +1,3 @@
+- Recover leftover blind-trial Git before resetting a slot. Store the swap marker atomically beside the checkout so refresh and idle return can finish the journal before inspecting Git. Refuse to publish ready when the marker cannot be read or the node has yet to confirm restore closeout. Orphan reconciliation handles each slot independently.
+- Capsule restore no longer holds a submodule when the worker committed there and then staged a follow-up edit. Only a staged path the original commit also changed, or a file staged where it added or changed a directory (or the reverse), holds it.
+- Capsule restore no longer fails with "Argument list too long" when a submodule has many staged paths, and stays fast when the original commit also changes thousands of paths.

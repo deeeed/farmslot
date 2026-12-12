@@ -281,6 +281,9 @@ async function withTerminalRunSlotReleased(
   }
 }
 
+const failedAtFindSlot = (run: Run): boolean =>
+  run.steps.some((step) => step.name === 'find-slot' && step.status === 'failed');
+
 /** Existing release guards protect foreign owners; keep finished workers' checkouts. */
 async function releaseKeptSlot(
   run: Run,
@@ -288,7 +291,9 @@ async function releaseKeptSlot(
   slot: ArchiveSlotRelease,
   archive: boolean,
 ): Promise<void> {
-  if (!run.slotId) return;
+  // A find-slot failure never held the checkout; `slot refresh --recover` adopts its cleanup from the
+  // archived record. Delete keeps the release guard, as recovery cannot adopt a missing record.
+  if (!run.slotId || (archive && failedAtFindSlot(run))) return;
   const slotId = run.slotId;
   // Another active run owns the slot now; it keeps it.
   const before = await readSlotRow(slotId);

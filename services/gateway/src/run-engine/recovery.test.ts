@@ -458,13 +458,20 @@ function minimalActiveRun(overrides: Partial<Run> = {}): Run {
   };
 }
 
-test('startup leaves failed completion ownership untouched with or without a fleet slot', async () => {
-  for (const slotId of ['retained-slot', null]) {
-    const run = minimalActiveRun({
-      status: 'failed',
-      slotId,
-      steps: [{ name: 'complete', status: 'failed', outputs: { gatePrerequisiteRefusal: {} } }],
-    });
+// Run 5a3ebae1 failed at find-slot; each gateway restart reran that step, which claimed the
+// slot it had been refused and left it with an owner nothing could release.
+test('startup never restarts a failed run, with or without a fleet slot', async () => {
+  const failures: RunStep[][] = [
+    [{ name: 'complete', status: 'failed', outputs: { gatePrerequisiteRefusal: {} } }],
+    [
+      { name: 'find-slot', status: 'failed' },
+      { name: 'write-task', status: 'skipped' },
+    ],
+  ];
+  for (const [slotId, steps] of failures.flatMap((steps) =>
+    ['retained-slot', null].map((slotId) => [slotId, steps] as const),
+  )) {
+    const run = minimalActiveRun({ status: 'failed', slotId, steps });
     const before = structuredClone(run);
     const calls: string[] = [];
     const unexpected = async () => {

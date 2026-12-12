@@ -11,6 +11,7 @@ import { setup, until } from './durability.test-support.js';
 import { type HostIdentity, socketDirectory } from './ipc.js';
 import { routeNativeSession } from './service.js';
 import { alive, readJson } from './storage.js';
+import { NATIVE_SESSION_LIST_WAITS } from './supervision.js';
 import { NATIVE_WORKER_CANCEL_COMMAND, type NativeWorkerLaunch } from './worker-launch.js';
 import { routeNativeWorkerSession } from './worker-service.js';
 
@@ -79,6 +80,7 @@ test('worker host rejects public input and accepts only leased commands and perm
       },
     );
     await until(async () => (await client.read('owner', session.id)).pendingRequests.length === 1);
+    assert.deepEqual(await routeNativeSession(client, 'owner', NATIVE_SESSION_LIST_WAITS, {}), []);
     const pending = (await client.read('owner', session.id)).pendingRequests[0]!.request!.id;
     await assert.rejects(
       client.respond('owner', session.id, pending, { decision: 'approve' }),

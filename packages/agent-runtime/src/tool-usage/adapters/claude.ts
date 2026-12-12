@@ -1,7 +1,7 @@
 // Claude Code session JSONL: assistant `tool_use` blocks, completed by user `tool_result` blocks.
 // One API message spans several records, so usage counts once per message id. `compact_boundary`
 // system records mark context compactions. Cost is priced from the static table by model.
-import { CLAUDE_PRICING } from '../prices.js';
+import { CLAUDE_PRICING, claudeCostUsd, claudeLongCacheWrites } from '../prices.js';
 import {
   type CompactionEvent,
   dropStreamBefore,
@@ -19,13 +19,13 @@ function claudeCost(model: string | undefined, usage: Record<string, unknown>): 
     ? Object.entries(CLAUDE_PRICING).find(([key]) => model.includes(key))?.[1]
     : undefined;
   if (!prices) return null;
-  return (
-    (count(usage.input_tokens) * prices.input +
-      count(usage.output_tokens) * prices.output +
-      count(usage.cache_creation_input_tokens) * prices.cache_write +
-      count(usage.cache_read_input_tokens) * prices.cache_read) /
-    1_000_000
-  );
+  return claudeCostUsd(prices, {
+    input: count(usage.input_tokens),
+    output: count(usage.output_tokens),
+    cacheRead: count(usage.cache_read_input_tokens),
+    cacheWrite: count(usage.cache_creation_input_tokens),
+    cacheWrite1h: claudeLongCacheWrites(usage),
+  });
 }
 
 function claudeParser(): StreamParser {

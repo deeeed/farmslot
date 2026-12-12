@@ -1,0 +1,2 @@
+- Slot recovery eligibility lets a pending recovery take over the cleanup of a done or failed run instead of refusing the slot.
+- Export the interactive dev completion actions as `DEV_INTERACTIVE_COMPLETION_ACTIONS`.

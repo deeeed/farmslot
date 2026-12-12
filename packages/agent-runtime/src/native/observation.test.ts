@@ -20,6 +20,16 @@ import {
 } from './observation.js';
 import { alive, appendDurable, durableWrite, readJson } from './storage.js';
 
+/** Sees each receipt; `sampled` resolves on the first account sample's `profiles` publication. */
+function firstSample() {
+  let resolve!: () => void;
+  const sampled = new Promise<void>((done) => (resolve = done));
+  const see = (receipt: NativeSourceReceipt) => {
+    if (receipt.revision > 0 && receipt.changed?.includes('profiles')) resolve();
+  };
+  return { sampled, see };
+}
+
 function setup() {
   const home = mkdtempSync(join(tmpdir(), 'native-source-'));
   const root = join(home, 'host');
@@ -29,10 +39,14 @@ function setup() {
     durableWrite(join(root, 'sessions', 'metadata.json'), { revision: String(++revision) });
   commitMetadata();
   const notices: unknown[] = [];
+  const { sampled, see } = firstSample();
   const source = new NativeHostObservation(
     new NativeSessionClient(root),
     'A',
-    (notice) => notices.push(notice),
+    (notice) => {
+      notices.push(notice);
+      see(notice);
+    },
     home,
     async () => [],
   );
@@ -41,6 +55,7 @@ function setup() {
     home,
     root,
     notices,
+    sampled,
     commitMetadata,
     close() {
       source.stop();
@@ -176,6 +191,7 @@ test('healthy journal append supersedes a held read without revoking source admi
   t.mock.method(console, 'info', (...args: unknown[]) => notices.push(args));
   try {
     await fixture.source.start();
+    await fixture.sampled;
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -220,6 +236,7 @@ test('uncommitted journal bytes do not invalidate metadata; a corrupt receipt re
   t.mock.method(console, 'warn', (...args: unknown[]) => logs.push(args));
   try {
     await fixture.source.start();
+    await fixture.sampled;
     const old = fixture.source.current();
     const journal = join(fixture.root, 'sessions', 's.journal');
     writeFileSync(journal, '{', { mode: 0o600 });
@@ -244,6 +261,7 @@ test('a failed profile sample keeps sessions observable; profile reads recover o
   t.mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args));
   const fixture = setup();
   const receipts: NativeSourceReceipt[] = [];
+  const first = firstSample();
   let samplePublished: (() => void) | undefined;
   let fail = true;
   const status: NativeProfileStatusResult = {
@@ -269,6 +287,7 @@ test('a failed profile sample keeps sessions observable; profile reads recover o
     'A',
     (receipt) => {
       receipts.push(receipt);
+      first.see(receipt);
       samplePublished?.();
     },
     fixture.home,
@@ -279,6 +298,7 @@ test('a failed profile sample keeps sessions observable; profile reads recover o
   );
   try {
     await source.start();
+    await first.sampled;
     assert.equal((await source.fence()).ready, true);
     await assert.rejects(() => source.profileStatus('profile'), {
       code: 'NATIVE_PROFILES_UNAVAILABLE',
@@ -380,10 +400,11 @@ test('marked profile readers reuse one real capability sample and preserve its o
     },
     loginCommand: 'login',
   };
+  const first = firstSample();
   const source = new NativeHostObservation(
     new NativeSessionClient(fixture.root),
     'A',
-    () => undefined,
+    first.see,
     fixture.home,
     async () => {
       probes++;
@@ -392,6 +413,7 @@ test('marked profile readers reuse one real capability sample and preserve its o
   );
   try {
     await source.start();
+    await first.sampled;
     assert.equal(
       (await source.profileStatus('profile')).account.observedAt,
       status.account.observedAt,
@@ -426,6 +448,7 @@ test('metadata fences never read journal bodies, including rewritten token files
   syncBuiltinESMExports();
   try {
     await f.source.start();
+    await f.sampled; // Its `profiles` publication would advance the revision below.
     const before = await f.source.fence();
     const warmed = reads;
     await f.source.fence();
@@ -470,6 +493,7 @@ test('a fresh fence queues behind an older active scan rather than inheriting it
   syncBuiltinESMExports();
   try {
     await f.source.start();
+    await f.sampled;
     armed = true;
     const before = f.source.fence();
     assert.ok(before instanceof Promise);

@@ -278,6 +278,9 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
             case 'archiveSessions':
               value = manager.archiveSessions(p.owner, p.ids);
               break;
+            case 'listWaits':
+              value = manager.listWaits(p.owner);
+              break;
             case 'list':
               value = manager.list(p.owner);
               break;

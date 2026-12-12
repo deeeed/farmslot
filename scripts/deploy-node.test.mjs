@@ -2909,7 +2909,7 @@ async function readWhile(t, root, file, rebuild) {
     await new Promise((r) => setTimeout(r, 5));
   }
   try {
-    rebuild();
+    await rebuild();
   } finally {
     fs.writeFileSync(stop, '');
   }
@@ -2920,8 +2920,8 @@ async function readWhile(t, root, file, rebuild) {
 test('a reader never finds dist/ missing while it is rebuilt atomically', async (t) => {
   const f = atomicFixture(t);
   const file = path.join(f.dir, 'dist/BUILT');
-  const atomic = await readWhile(t, f.root, file, () => {
-    for (let i = 0; i < 10; i++) f.build('@fixture/a');
+  const atomic = await readWhile(t, f.root, file, async () => {
+    for (let i = 0; i < 10; i++) await f.rebuild('@fixture/a');
   });
   assert.ok(atomic.reads > 0);
   assert.equal(atomic.misses, 0);

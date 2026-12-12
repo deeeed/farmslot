@@ -303,7 +303,7 @@ test('native resumed receipts count only first-seen messages in each run window'
     rows[1].output,
     /input_tokens=25\noutput_tokens=37\ncache_creation=50\ncache_read=250\n/,
   );
-  assert.match(rows[1].output, /cost_usd=0.0011900000/);
+  assert.match(rows[1].output, /cost_usd=0.0011400000/);
   assert('output' in rows[2] && typeof rows[2].output === 'string');
   assert.match(rows[2].output, /input_tokens=3\noutput_tokens=4\n/);
 });

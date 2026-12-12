@@ -11,6 +11,7 @@ import {
   getKeybindings,
   type MarkdownTheme,
   type SelectListTheme,
+  Text,
   type TuiMouseEvent,
   type TuiMouseEventResult,
   visibleWidth,
@@ -47,6 +48,15 @@ export const ansi = {
   boldRed: (t: string) => sgr('1;31', t),
   boldMagenta: (t: string) => sgr('1;35', t),
 };
+
+/** A user message under its styled label, continuation lines indented. */
+export function userMessageText(label: string, text: string): Text {
+  const lines = sanitizeTerminalText(text)
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line, idx) => (idx === 0 ? `${label} ${line}` : `  ${line}`));
+  return new Text(lines.join('\n'), 1, 0);
+}
 
 export const CHAT_SELECT_LIST_THEME: SelectListTheme = {
   selectedPrefix: (t) => ansi.boldCyan(t),

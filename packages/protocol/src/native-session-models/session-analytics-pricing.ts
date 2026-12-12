@@ -21,8 +21,8 @@ export interface NativeSessionModelRates {
 
 const CLAUDE_REFERENCE_RATES: Readonly<Record<string, NativeSessionModelRates>> = {
   // Specific 5.5 families must precede 5 so `claude-opus-5-5-*` never falls through to `claude-opus-5`.
-  'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 },
-  'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+  'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
   // Published standard-tier list rates (USD per 1M tokens, checked 2026-12-08).
   'claude-opus-5': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },

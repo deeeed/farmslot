@@ -387,7 +387,23 @@ test('sandbox-dev never signals a root recorded without a start time', async (t)
 /** A copy of the launcher in a temp tree whose scripts/dev.sh is <devSh>. */
 async function freshFixture(t, devSh) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'dev-start-mode-fresh-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const runtime = path.join(root, 'runtime');
+  // Process groups of detached launchers; each holds the stack, curls and
+  // subshells that launcher started. Killed with the recorded stack pid before
+  // the tree goes, whichever way the test ended.
+  const groups = new Set();
+  t.after(() => {
+    const pidFile = path.join(runtime, 'sandbox-dev.pid');
+    const recorded = existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8').trim()) : 0;
+    for (const pid of [...[...groups].map((g) => -g), recorded].filter(Boolean)) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Expected: the group or pid is already gone.
+      }
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
   const setup = path.join(root, 'tree/projects/farmslot-farm/setup');
   mkdirSync(setup, { recursive: true });
   mkdirSync(path.join(root, 'tree/scripts'));
@@ -397,7 +413,6 @@ async function freshFixture(t, devSh) {
   }
   writeFileSync(path.join(root, 'tree/scripts/dev.sh'), devSh);
   const checkout = path.join(root, 'slot');
-  const runtime = path.join(root, 'runtime');
   mkdirSync(checkout);
   mkdirSync(path.join(runtime, 'home'), { recursive: true });
   const [gatewayPort, vitePort] = await Promise.all([freePort(), freePort()]);
@@ -410,7 +425,7 @@ async function freshFixture(t, devSh) {
     FARMSLOT_RUNTIME_DIR: runtime,
   };
   const sandbox = (action) => runSandboxDev(script, action, gatewayPort, env);
-  return { checkout, runtime, gatewayPort, vitePort, script, env, sandbox };
+  return { checkout, runtime, gatewayPort, vitePort, script, env, sandbox, groups };
 }
 
 const listen = (port) =>
@@ -493,39 +508,57 @@ setInterval(() => {
   assert.equal(stopped.status, 0, stopped.out);
 });
 
-test('a launcher killed during a stalled readiness probe does not keep the lock', async (t) => {
-  // The gateway accepts connections and never answers, so the probe stalls.
-  const { runtime, gatewayPort, script, env, sandbox } = await freshFixture(
-    t,
-    `exec "${process.execPath}" -e "require('node:net').createServer(()=>{}).listen($GATEWAY_PORT,'127.0.0.1')"\n`,
-  );
-  const launcher = spawn('bash', [script, 'start', '--gateway-port', gatewayPort], {
+/** Pids the stalling gateway appended to <checkout>/accepted, one per accepted connection. */
+const acceptedBy = (checkout) => {
+  const file = path.join(checkout, 'accepted');
+  return existsSync(file) ? readFileSync(file, 'utf8').split(' ').filter(Boolean) : [];
+};
+
+/**
+ * Runs <action> in its own process group, SIGKILLs the launcher once the
+ * gateway accepts a new probe it will never answer, and waits for it to exit.
+ */
+async function killDuringProbe(t, { script, env, gatewayPort, checkout, groups }, action) {
+  const before = acceptedBy(checkout).length;
+  const launcher = spawn('bash', [script, action, '--gateway-port', gatewayPort], {
     env,
     stdio: 'ignore',
+    detached: true,
   });
+  groups.add(launcher.pid);
   const exited = new Promise((resolve) => launcher.once('exit', resolve));
   t.after(async () => {
     if (launcher.exitCode === null && launcher.signalCode === null) launcher.kill('SIGKILL');
     await exited;
   });
-  const probe = `127.0.0.1:${gatewayPort}/health`;
   const deadline = Date.now() + 15_000;
-  while (
-    !(await execFileAsync('pgrep', ['-f', probe]).then(
-      () => true,
-      () => false,
-    ))
-  ) {
-    assert.ok(Date.now() < deadline, 'readiness probe never started');
+  while (acceptedBy(checkout).length <= before) {
+    assert.ok(Date.now() < deadline, `${action} readiness probe never reached the gateway`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   launcher.kill('SIGKILL');
-  await within15s(exited, 'launcher did not exit');
-  reapRecorded(t, path.join(runtime, 'sandbox-dev.pid'));
+  await within15s(exited, `${action} launcher did not exit`);
+}
 
-  const stopped = await sandbox('stop');
-  assert.equal(stopped.status, 0, stopped.out);
-  assert.doesNotMatch(stopped.out, /another start\/restart\/stop holds/);
+test('a launcher killed during a stalled readiness probe does not keep the lock', async (t) => {
+  // The gateway accepts connections, records each one, and never answers, so
+  // the probe stalls; the test kills the launcher only once that happened.
+  // Fixture teardown kills both launchers' groups, stacks included.
+  const fixture = await freshFixture(
+    t,
+    `exec "${process.execPath}" -e "require('node:net').createServer(()=>require('node:fs').appendFileSync('accepted',process.pid+' ')).listen($GATEWAY_PORT,'127.0.0.1')"\n`,
+  );
+  await killDuringProbe(t, fixture, 'start');
+  // restart probes the still-running stalled stack before stopping it.
+  await killDuringProbe(t, fixture, 'restart');
+
+  // Nothing the killed launchers left behind (stalled curls, subshells) holds the lock.
+  await execFileAsync('python3', [
+    '-I',
+    '-c',
+    'import fcntl,sys\nfcntl.flock(open(sys.argv[1],"a"),fcntl.LOCK_EX|fcntl.LOCK_NB)',
+    path.join(fixture.runtime, 'lifecycle.lock'),
+  ]);
 });
 
 test('the observed mode comes from the argv of the launched processes', async (t) => {

@@ -1,0 +1,2 @@
+- The account menu and its load-error buttons stay on screen when the window is narrower than the saved sidebar width.
+- Long device names in the account menu and its sign-out dialog wrap instead of running off screen.

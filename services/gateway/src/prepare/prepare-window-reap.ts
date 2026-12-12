@@ -125,8 +125,11 @@ function buildOnNodeTmuxOwnershipValidation(
   ];
 }
 
-function isConfirmedMissingTmuxSession(stderr: string): boolean {
-  return /can't find session|no server running|no current client|error connecting/i.test(stderr);
+/** `list-panes -s -t <session>` names a missing session as "can't find window". */
+export function isConfirmedMissingTmuxSession(stderr: string): boolean {
+  return /can't find (session|window)|no server running|no current client|error connecting/i.test(
+    stderr,
+  );
 }
 
 /**

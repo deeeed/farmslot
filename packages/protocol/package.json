@@ -623,6 +623,14 @@
     "./scripts/check-task-layout-docs.mjs": {
       "types": "./scripts/check-task-layout-docs.d.mts",
       "default": "./scripts/check-task-layout-docs.mjs"
+    },
+    "./scripts/python.mjs": {
+      "types": "./scripts/python.d.mts",
+      "default": "./scripts/python.mjs"
+    },
+    "./scripts/native-proc-args.mjs": {
+      "types": "./scripts/native-proc-args.d.mts",
+      "default": "./scripts/native-proc-args.mjs"
     }
   },
   "scripts": {
@@ -684,7 +692,11 @@
     "scripts/recipe-library-identity.mjs",
     "scripts/recipe-library-identity.d.mts",
     "scripts/check-task-layout-docs.mjs",
-    "scripts/check-task-layout-docs.d.mts"
+    "scripts/check-task-layout-docs.d.mts",
+    "scripts/python.mjs",
+    "scripts/python.d.mts",
+    "scripts/native-proc-args.mjs",
+    "scripts/native-proc-args.d.mts"
   ],
   "publishConfig": {
     "access": "public"

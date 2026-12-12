@@ -1,0 +1,1 @@
+- When `GW_URL` or `FARMSLOT_URL` matches no stored gateway profile, the error names the URL and any profile on the same port under another host, so a node and its worker profile that reach one gateway by different names show the mismatch instead of a generic refusal. Credentials are still never sent to an unmatched URL.

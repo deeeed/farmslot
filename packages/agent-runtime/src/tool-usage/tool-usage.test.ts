@@ -96,6 +96,36 @@ test('claude: a Haiku 5.5 session is priced from its rate card', () => {
   assert.equal(live.summary([])!.costUsd?.toFixed(3), '0.735');
 });
 
+// Claude Code stores its prompt cache for an hour; those writes bill at twice the input rate.
+test('claude: an Opus 5.5 message bills hour-long cache writes at twice input', () => {
+  const live = createLiveToolUsage('claude')!;
+  live.append(
+    Buffer.from(
+      `${JSON.stringify({
+        type: 'assistant',
+        timestamp: t(1),
+        message: {
+          id: 'm1',
+          model: 'claude-opus-5-5',
+          content: [{ type: 'tool_use', id: 'u1', name: 'Bash' }],
+          usage: {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            cache_creation_input_tokens: 3_000_000,
+            cache_read_input_tokens: 1_000_000,
+            cache_creation: {
+              ephemeral_5m_input_tokens: 1_000_000,
+              ephemeral_1h_input_tokens: 2_000_000,
+            },
+          },
+        },
+      })}\n`,
+    ),
+  );
+  // $4 input + $20 output + 1M x $5 (5-minute) + 2M x $8 (hour) + $0.20 cache read.
+  assert.equal(live.summary([])!.costUsd?.toFixed(2), '45.20');
+});
+
 test('codex: executed items win over the code-mode exec wrapper', async () => {
   const file = await jsonl('codex.jsonl', [
     {

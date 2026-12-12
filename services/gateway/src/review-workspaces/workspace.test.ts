@@ -303,7 +303,8 @@ if (matches) {
   }
   // A surviving helper must be stopped together with the gated Git process.
   const helper=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
-  fs.writeFileSync(checkpoint,JSON.stringify({pid:process.pid,helper:helper.pid}));
+  fs.writeFileSync(checkpoint+'.tmp',JSON.stringify({pid:process.pid,helper:helper.pid}));
+  fs.renameSync(checkpoint+'.tmp',checkpoint);
   setInterval(()=>{},1000);
 } else {
  const result=spawnSync(${JSON.stringify(realGit)},args,{stdio:'inherit'});

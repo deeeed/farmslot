@@ -27,3 +27,17 @@ test('an explicit Pi bash timeout, longer or shorter, is kept', () => {
 test('other Pi tools are left alone', () => {
   assert.deepEqual(toolCall('grep', { pattern: 'x' }), { pattern: 'x' });
 });
+
+test('the native stock Pi extension sanitizes tool results before persistence', () => {
+  const handlers = new Map();
+  piBashTimeout({ on: (type, handler) => handlers.set(type, handler) });
+  const structuredContent = { output: 'path\0' };
+  const result = handlers.get('tool_result')({
+    content: [{ type: 'text', text: 'Tool output with one NUL\0 and a newline\n' }],
+    structuredContent,
+  });
+  assert.deepEqual(result, {
+    content: [{ type: 'text', text: 'Tool output with one NUL\\x00 and a newline\n' }],
+    structuredContent,
+  });
+});

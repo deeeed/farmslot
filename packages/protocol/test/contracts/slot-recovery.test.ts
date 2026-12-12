@@ -76,3 +76,29 @@ test('an ownerless slot mid-return reads as returning to idle', () => {
   };
   assert.equal(slotRecoveryEligibility(returning, NOW).detail, 'Slot is returning to idle');
 });
+
+test('a pending recovery takes over cleanup only from a finished run', () => {
+  const recovery = {
+    id: 'rec-1',
+    identity: busySlot({}).workspace!,
+    completed: ['inspect' as const],
+    phase: 'cleanup' as const,
+  };
+  const slot = (workspace: Partial<SlotWorkspace>): SlotStatus => ({
+    ...busySlot({ cleanupRunId: 'run-1', terminalOwner: true, ...workspace }),
+    cleanupRunId: 'run-1',
+  });
+  assert.equal(
+    slotRecoveryEligibility(slot({ recovery, terminalCleanupOwner: true }), NOW).allowed,
+    true,
+  );
+  for (const blockedSlot of [
+    slot({ terminalCleanupOwner: true }),
+    slot({ recovery, terminalCleanupOwner: false }),
+  ]) {
+    assert.equal(
+      slotRecoveryEligibility(blockedSlot, NOW).detail,
+      'Slot has a cleanup or handoff owner',
+    );
+  }
+});

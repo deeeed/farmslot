@@ -77,7 +77,7 @@ export function PRPushRegistration() {
         typeof content.notificationId !== 'string' ||
         typeof content.profileId !== 'string' ||
         typeof content.route !== 'string' ||
-        !content.route.startsWith('/pr-automation?')
+        !/^\/(?:pr-automation|native)\?/.test(content.route)
       )
         return;
       const id = response.notification.request.identifier;

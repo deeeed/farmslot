@@ -25,6 +25,7 @@ import {
   type GatewayProfilesFile,
   loadProfiles,
   loadProfilesOrExit,
+  otherHostProfilesNote,
   profileForUrl,
   resolveEnvGatewayUrl,
   saveProfiles,
@@ -92,7 +93,7 @@ export function resolveLoginProfileName(
     const matched = profileForUrl(envUrl.url, profiles, { exactOnly: true });
     if (!matched) {
       throw new Error(
-        `No stored gateway profile matches ${envUrl.name} (${envUrl.url}). Add one with \`farmslot gateway add <name> <ws-url>\`, or pass a profile name explicitly.`,
+        `No stored gateway profile matches ${envUrl.name} (${envUrl.url}). Add one with \`farmslot gateway add <name> <ws-url>\`, or pass a profile name explicitly.${otherHostProfilesNote(envUrl.url, profiles)}`,
       );
     }
     return matched.name;

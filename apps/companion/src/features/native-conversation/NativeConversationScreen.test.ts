@@ -47,6 +47,12 @@ mock.module('expo-file-system/legacy', {
 
 mock.module('react-native', {
   namedExports: {
+    AccessibilityInfo: {
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => false,
+    },
+    Animated: { Value: class {}, View: primitive('div'), loop: () => ({ start() {}, stop() {} }) },
+    Easing: { inOut: (fn: (t: number) => number) => fn, ease: (t: number) => t },
     ActivityIndicator: () => React.createElement('span', { 'data-testid': 'activity-indicator' }),
     KeyboardAvoidingView: primitive('main'),
     Linking: { openSettings: async () => undefined },

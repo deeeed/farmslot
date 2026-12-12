@@ -1,0 +1,1 @@
+- `@farmslot/protocol/scripts/native-proc-args.mjs` and `scripts/python.mjs` share the macOS exact-argv reader (KERN_PROCARGS2) and the stub-safe `python3` lookup, so other packages no longer copy them. Probes now run Python with `-I -S`, so the caller's `PYTHON*` variables and site packages cannot replace the stdlib modules they import.

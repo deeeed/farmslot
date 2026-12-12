@@ -602,7 +602,16 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     },
   });
 
-  await service.startObservation(() => {});
+  // Arming publishes sessions first; its first account sample publishes `profiles` after it.
+  const startSampled = async (executables?: Record<string, string>) => {
+    let sampled!: () => void;
+    const firstSample = new Promise<void>((resolve) => (sampled = resolve));
+    await service.startObservation((receipt) => {
+      if (receipt.revision > 0 && receipt.changed?.includes('profiles')) sampled();
+    }, executables);
+    await firstSample;
+  };
+  await startSampled();
   const initialReceipt = service.observationReceipt();
   assert.equal(initialReceipt?.ready, true);
 
@@ -678,7 +687,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   );
 
   // Reconnecting preserves the node's last digest until the gateway explicitly configures {} (removed override).
-  await service.startObservation(() => {});
+  await startSampled();
   const clearedReceipt = await service.configureObservation({
     owner: 'owner',
     executables: {},
@@ -692,7 +701,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   assert.equal(afterClear.value.account.installed, false);
 
   // The registration map is applied before the newly armed observation samples the profile.
-  await service.startObservation(() => {}, { antigravity: fakeAgyV1 });
+  await startSampled({ antigravity: fakeAgyV1 });
   assert.equal(service.observationReceipt()?.ready, true);
   const afterRegistration = (await service.routeObserved({
     owner: 'owner',

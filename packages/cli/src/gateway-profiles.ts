@@ -263,6 +263,39 @@ export function profileForUrl(
   return name ? { name, profile: profiles.gateways[name] } : undefined;
 }
 
+/** A gateway URL without credentials or query, safe to name in an error. */
+function shownGatewayUrl(raw: string): string {
+  if (!URL.canParse(raw)) return 'an invalid URL';
+  const url = new URL(raw);
+  return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/u, '')}`;
+}
+
+/**
+ * Names stored profiles on the same scheme, port and path under another host: often the same
+ * gateway reached by another name, which a worker's exact GW_URL never matches. Their
+ * credentials are never sent to the unmatched URL; the operator picks one address instead.
+ */
+export function otherHostProfilesNote(url: string, profiles: GatewayProfilesFile): string {
+  if (!URL.canParse(url)) return '';
+  const target = new URL(url);
+  const place = (u: URL) =>
+    `${u.protocol}${u.port || (u.protocol === 'wss:' ? '443' : '80')}${u.pathname.replace(/\/+$/u, '')}`;
+  const names = Object.keys(profiles.gateways).filter((name) => {
+    const raw = profiles.gateways[name].url;
+    if (!URL.canParse(raw)) return false;
+    const other = new URL(raw);
+    return other.hostname !== target.hostname && place(other) === place(target);
+  });
+  if (!names.length) return '';
+  const listed = names
+    .map((name) => {
+      const active = name === profiles.active ? ' (active)' : '';
+      return `${name}${active} at ${shownGatewayUrl(profiles.gateways[name].url)}`;
+    })
+    .join(', ');
+  return ` Profile ${listed} uses the same port on another host; if it is the same gateway, use one address for both: point the node's gateway URL at that host, or add a profile for ${shownGatewayUrl(url)}.`;
+}
+
 function targetForMatchedUrl(
   url: string,
   source: GatewayTarget['source'],
@@ -353,18 +386,17 @@ export function resolveGatewayTarget(
 
   const envUrl = resolveEnvGatewayUrl(env);
   if (envUrl) {
-    const target = targetForMatchedUrl(envUrl.url, 'env', getProfiles(), credentialFor);
+    const profiles = getProfiles();
+    const target = targetForMatchedUrl(envUrl.url, 'env', profiles, credentialFor);
     if (target) return target;
+    const unmatched = `No stored gateway profile matches ${envUrl.name} ${shownGatewayUrl(envUrl.url)}; add and log in to a profile for the gateway URL in ${envUrl.name} with farmslot gateway add and farmslot login.${otherHostProfilesNote(envUrl.url, profiles)}`;
     if (envUrl.name === 'FARMSLOT_URL') {
       if (URL.canParse(envUrl.url) && isLoopbackHost(new URL(envUrl.url).hostname)) {
         return { url: envUrl.url, source: 'env' };
       }
-      throw Object.assign(
-        new Error(
-          'No stored gateway profile matches FARMSLOT_URL; add and log in to a profile for the gateway URL in FARMSLOT_URL with farmslot gateway add and farmslot login',
-        ),
-        { userAction: 'farmslot gateway add <name> <ws-url> && farmslot login <name>' },
-      );
+      throw Object.assign(new Error(unmatched), {
+        userAction: 'farmslot gateway add <name> <ws-url> && farmslot login <name>',
+      });
     }
     // Locally derived sandbox URLs may intentionally name an unauthenticated
     // development gateway. An inherited worker URL never gets this fallback.
@@ -375,12 +407,9 @@ export function resolveGatewayTarget(
         );
       if (isLoopbackHost(new URL(envUrl.url).hostname)) return { url: envUrl.url, source: 'env' };
     }
-    throw Object.assign(
-      new Error(
-        'No stored gateway profile matches GW_URL; add and log in to a profile for the gateway URL in GW_URL with farmslot gateway add and farmslot login',
-      ),
-      { userAction: 'farmslot gateway add <name> <ws-url> && farmslot login <name>' },
-    );
+    throw Object.assign(new Error(unmatched), {
+      userAction: 'farmslot gateway add <name> <ws-url> && farmslot login <name>',
+    });
   }
 
   // Fail hard on a corrupt store here: silently falling back to localhost

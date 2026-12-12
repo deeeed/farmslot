@@ -356,6 +356,7 @@ const GATEWAY_SERIAL_INVENTORY = [
   'src/methods/slot/release.test.ts', //              rewrites the root .farm-status.json
   'src/methods/terminal-attachment-target.test.ts', // writes fixtures into the repo pool/
   'src/resources/fleet-writer-publication.test.ts', // isolation pragma reviewed with its fixture
+  'src/resources/native-observations-arming.test.ts', // swaps FARMSLOT_POOL_DIR per test
   'src/resources/workspace-writer-publication.test.ts', // isolation pragma reviewed with its fixture
   'src/roadmap/store.test.ts', //                     real dirs under repo projects/
   'src/run-completion/artifact-mirror.test.ts', //    real JSON under repo pool/

@@ -13,6 +13,8 @@ if (process.argv.includes('auth')) {
 }
 const deltas = Number(process.env.NATIVE_LATENCY_DELTAS ?? 200);
 const intervalMs = Number(process.env.NATIVE_LATENCY_INTERVAL_MS ?? 20);
+// Extra text per delta, for a proof that needs a large conversation.
+const pad = 'x'.repeat(Number(process.env.NATIVE_LATENCY_PAD_BYTES ?? 0));
 const argument = (name) => process.argv[process.argv.indexOf(name) + 1];
 const conversation = process.argv.includes('--resume')
   ? argument('--resume')
@@ -40,7 +42,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   let index = 0;
   let text = '';
   const timer = setInterval(() => {
-    const chunk = `[t=${Date.now()}] line ${index} of a synthetic streamed answer.\n`;
+    const chunk = `[t=${Date.now()}] line ${index} of a synthetic streamed answer.${pad}\n`;
     text += chunk;
     send({
       type: 'stream_event',

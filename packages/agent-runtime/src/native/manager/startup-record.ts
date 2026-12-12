@@ -192,6 +192,7 @@ export function reserveSessionRecord(
     discoveredSkills,
     sending: false,
   };
+  if (previous) state.waitingSessions.delete(previous);
   state.sessions.set(info.id, record);
   for (const command of record.commands.values()) {
     if (!command.queued) continue;

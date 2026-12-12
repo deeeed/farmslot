@@ -1125,7 +1125,7 @@ test('isolation moves ignored leftovers inside submodules and keeps nested cache
     assert.equal(readFileSync(path.join(repo, name), 'utf8'), text, `${name} restored`);
 });
 
-test('a restore interrupted before the ignored files return finishes on retry without a marker', (t) => {
+test('a restore interrupted before the ignored files return keeps its marker for the retry', (t) => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-ignored-restore-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const { repo, spec, files } = ignoredFixture(root);
@@ -1149,11 +1149,9 @@ module['restore'](json.loads(sys.argv[2]))
   );
   assert.notEqual(interrupted.status, 0);
   assert.match(interrupted.stderr, /fixture interrupted restore/);
-  // The original Git is back, so the slot shows no blind marker, but the journal is unfinished.
-  assert.notEqual(
-    spawnSync('git', ['-C', repo, 'config', '--get', 'farmslot.blindRun'], { env }).status,
-    0,
-  );
+  // The isolated Git stays until the files are back, so its marker still names the owed retry.
+  const marker = spawnSync('git', ['-C', repo, 'config', '--get', 'farmslot.blindRun'], { env });
+  assert.equal(String(marker.stdout).trim(), spec.runId);
   assert.notEqual(
     JSON.parse(readFileSync(path.join(spec.capsule, 'state.json'), 'utf8')).phase,
     'restored',

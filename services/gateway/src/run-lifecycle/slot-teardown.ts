@@ -690,19 +690,19 @@ export async function reclaimRunlessHold(
     }
     const same = (row: Readonly<Record<string, unknown>>, key: string) =>
       (row[key] ?? null) === (observed[key] ?? null);
-    return await resetSlotIf(
-      slotId,
-      (row) =>
-        row.lifecycle === 'held' &&
-        row.phase === 'occupied' &&
-        (Number(row.slot_epoch) || 0) === (Number(observed.slot_epoch) || 0) &&
-        same(row, 'current_run_id') &&
-        same(row, 'cleanup_run_id') &&
-        same(row, 'held_reason') &&
-        !row.handoff_run_id &&
-        row[SLOT_CLEANUP_STOP_UNCONFIRMED] !== true &&
-        !getRun(runId),
-    );
+    const stillHeld = (row: Readonly<Record<string, unknown>>) =>
+      row.lifecycle === 'held' &&
+      row.phase === 'occupied' &&
+      (Number(row.slot_epoch) || 0) === (Number(observed.slot_epoch) || 0) &&
+      same(row, 'current_run_id') &&
+      same(row, 'cleanup_run_id') &&
+      same(row, 'held_reason') &&
+      !row.handoff_run_id &&
+      row[SLOT_CLEANUP_STOP_UNCONFIRMED] !== true &&
+      !getRun(runId);
+    const { restoreLeftoverBlindTrialGitBeforeReset: restore } =
+      await import('../evals/blind-trial-leftover.js');
+    return (await restore(slotId, stillHeld, [runId])) && (await resetSlotIf(slotId, stillHeld));
   } finally {
     endTerminalTeardown(slotId);
   }

@@ -12,6 +12,7 @@ import {
   formatInteractiveCardsPlainText,
   sanitizeTerminalText,
 } from './chat-model.js';
+import type { ChatUnconfirmedMessage } from './chat-turns.js';
 
 function colorSessionStatus(status: NativeSessionInfo['state']): string {
   if (status === 'idle') return green(status);
@@ -94,13 +95,19 @@ export function renderSessionTable(sessions: ChatSessionSummary[]): string {
   return table.render();
 }
 
-export function renderReadTranscript(result: {
+/** What `farmslot chat read` returns. */
+export interface ChatReadResult {
   session: ChatSessionSummary;
   turns: ChatTurnSummary[];
   totalTurns: number;
+  /** Sent into a running turn and never confirmed by the runner; they may or may not have run. */
+  unconfirmedMessages: ChatUnconfirmedMessage[];
   pendingRequests: ChatPendingRequestSummary[];
+  cursor: number;
   incomplete?: boolean;
-}): string {
+}
+
+export function renderReadTranscript(result: Omit<ChatReadResult, 'cursor'>): string {
   const s = result.session;
   const titleLabel = s.isCopilot
     ? s.name && s.name.toLowerCase() !== 'copilot'
@@ -145,6 +152,10 @@ export function renderReadTranscript(result: {
       lines.push('');
     }
   }
+  for (const { text, submittedAt } of result.unconfirmedMessages)
+    lines.push(
+      `${yellow(`You (delivery unconfirmed, sent ${submittedAt}):`)} ${sanitizeTerminalText(text)}`,
+    );
   if (result.pendingRequests.length > 0) {
     lines.push(yellow(`Pending requests (${result.pendingRequests.length}):`));
     for (const req of result.pendingRequests) {

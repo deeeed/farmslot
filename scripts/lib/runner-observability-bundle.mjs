@@ -27,8 +27,10 @@ export const RUNNER_OBSERVABILITY_COPY_PATHS = [
   'packages/agent-runtime/scripts/pi-media-frames.mjs',
   'packages/agent-runtime/scripts/pi-media-cap.mjs',
   'packages/agent-runtime/scripts/pi-rate-limit-retry.mjs',
+  'packages/agent-runtime/scripts/pi-tool-output-sanitize.mjs',
   'scripts/runners/pi-farmslot-task.mjs',
   'scripts/runners/pi-image-cap.mjs',
+  'scripts/runners/pi-tool-guards.mjs',
   ...PI_EXTENSION_COPY_PATHS,
 ];
 export const RUNNER_OBSERVABILITY_SUPPORT_PATHS = [

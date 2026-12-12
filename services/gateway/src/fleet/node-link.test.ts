@@ -2649,7 +2649,8 @@ test('pre-dispatch socket close after authorize preserves admitted: false and no
   const fenceMachine = 'node-link-snapshot-fence';
   const fenceNode = await linkedNode(t, root, fenceMachine);
   const fenceCmdId = createNodeLinkCommandId(60_000);
-  const fenceExpiresAt = Date.now() + 60_000;
+  const fenceExpiresAt = nodeLinkCommandDeadline(fenceCmdId);
+  assert.ok(fenceExpiresAt);
   const fenceTarget = { nodeId: fenceMachine, resourceId: 'slot-fence' };
   const fenceAuthority = {
     requester: { principalId: 'operator', generation: 1 } as const,
@@ -2837,7 +2838,8 @@ test('writeSnapshotFileThroughNodeLink persists durable node-link fences for sma
   const { recordSnapshotWriteFence } = await import('../review/snapshot-write-fence.js');
   const { createHash } = await import('node:crypto');
   const unsentCmdId = createNodeLinkCommandId(60_000);
-  const unsentExpiresAt = Date.now() + 60_000;
+  const unsentExpiresAt = nodeLinkCommandDeadline(unsentCmdId);
+  assert.ok(unsentExpiresAt);
   const unsentTarget = { nodeId: machine, resourceId: 'slot-nl-snap' };
   const unsentAuthority = {
     requester: { principalId: 'operator', generation: 1 } as const,
@@ -2891,7 +2893,8 @@ test('writeSnapshotFileThroughNodeLink persists durable node-link fences for sma
   //     records failed/OUTCOME_UNKNOWN with closeoutConfirmed: false): once the restarted node
   //     accepts node.link.release (revoking the grant), snapshot fence reconciliation clears.
   const interruptedCmdId = createNodeLinkCommandId(60_000);
-  const interruptedExpiresAt = Date.now() + 60_000;
+  const interruptedExpiresAt = nodeLinkCommandDeadline(interruptedCmdId);
+  assert.ok(interruptedExpiresAt);
   const interruptedAuthority = {
     requester: { principalId: 'operator', generation: 1 } as const,
     executor: writerNode.principal,

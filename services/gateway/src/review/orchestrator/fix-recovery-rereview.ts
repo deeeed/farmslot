@@ -191,13 +191,40 @@ function buildRecoveredPartialBlockResult(opts: {
   };
 }
 
+/** The owning review's recorded attempts keep their results and timestamps; the
+ *  reconstructed issues attempt only fills in a reviewed verdict the history lacks.
+ *  A legacy attempt can carry another loop number than its launch, so it also matches
+ *  the reviewed context by launch time. */
+function recordedAttemptsWithReviewed(
+  recorded: readonly ReviewAttempt[] | undefined,
+  initialAttempt: ReviewAttempt,
+  reviewedLaunchTimes: readonly string[],
+): ReviewAttempt[] {
+  const owned = recorded ?? [];
+  return owned.some(
+    (attempt) =>
+      attempt.loopNumber === initialAttempt.loopNumber ||
+      (!!attempt.startedAt && reviewedLaunchTimes.includes(attempt.startedAt)),
+  )
+    ? [...owned]
+    : [...owned, initialAttempt];
+}
+
 async function runRecoveredReReviewAgentPass(
   opts: ReReviewRecoveredFixOpts,
   initialAttempt: ReviewAttempt,
   fixDelta: FixDeltaCapture,
   workerBlockReason: string | null,
 ): Promise<ReviewResult> {
-  const { issues, fixBaseSha, ownerReview, lineage, recheckLoop, priorResult } = opts.state;
+  const {
+    issues,
+    fixBaseSha,
+    ownerReview,
+    lineage,
+    recheckLoop,
+    priorResult,
+    reviewedLaunchTimes,
+  } = opts.state;
   opts.setProgressDetail(
     opts.runId,
     `${workerBlockReason ? 'Worker made partial fixes before blocking' : 'Worker fix complete'}; running ${opts.reviewRunner} re-review (${recheckLoop})...`,
@@ -257,6 +284,11 @@ async function runRecoveredReReviewAgentPass(
       start: opts.start,
     });
   }
+  const reviewResult = {
+    ...retryResult,
+    fixDelta: fixDelta.snapshot,
+    artifactPaths: [...(retryResult.artifactPaths ?? []), ...fixDelta.artifactPaths],
+  };
   return await runReviewRetryLoop({
     vars: opts.vars,
     taskDir: opts.taskDir,
@@ -269,11 +301,13 @@ async function runRecoveredReReviewAgentPass(
     effort: opts.effort,
     maxRetries: opts.maxRetries,
     reviewTimeoutMs: opts.reviewTimeoutMs,
-    reviewResult: {
-      ...retryResult,
-      fixDelta: fixDelta.snapshot,
-      artifactPaths: [...(retryResult.artifactPaths ?? []), ...fixDelta.artifactPaths],
-    },
+    reviewResult,
+    // The re-review ran and was admitted at recheckLoop. Without these attempts the
+    // loop would re-number it from the retry count, which no round admission names.
+    priorAttempts: [
+      ...recordedAttemptsWithReviewed(ownerReview?.attempts, initialAttempt, reviewedLaunchTimes),
+      reviewAttemptFromResult(reviewResult, recheckLoop),
+    ],
     retryCount: opts.recoveredRetryCount,
     validationDepth: opts.validationDepth,
     artifactScope: opts.artifactScope,

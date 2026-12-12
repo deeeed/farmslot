@@ -596,7 +596,7 @@ test('resolves verified Cursor, Claude 5, Codex 5.3, Composer 2.5, and Grok 4.x 
   assert.deepEqual(resolveNativeSessionModelRates('claude-opus-5-5-high'), {
     input: 4,
     output: 20,
-    cacheRead: 0.4,
+    cacheRead: 0.2,
     cacheWrite: 5,
   });
   assert.deepEqual(resolveNativeSessionModelRates('claude-opus-5-thinking-high'), {
@@ -608,7 +608,7 @@ test('resolves verified Cursor, Claude 5, Codex 5.3, Composer 2.5, and Grok 4.x 
   assert.deepEqual(resolveNativeSessionModelRates('claude-sonnet-5-5-high'), {
     input: 2,
     output: 10,
-    cacheRead: 0.2,
+    cacheRead: 0.1,
     cacheWrite: 2.5,
   });
   assert.deepEqual(resolveNativeSessionModelRates('claude-sonnet-5-thinking-high'), {

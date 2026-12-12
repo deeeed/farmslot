@@ -11,6 +11,7 @@ import {
   DEFAULT_GATEWAY_URL,
   type GatewayProfilesFile,
   loadProfiles,
+  otherHostProfilesNote,
   profileCredential,
   profileForUrl,
   profilesPath,
@@ -428,4 +429,31 @@ test('resolveGatewayTarget honors FARMSLOT_URL ahead of GW_URL, reuses matching 
     url: 'wss://remote.example:7777',
   });
   assert.equal(resolveEnvGatewayUrl({}), undefined);
+});
+
+test('a worker GW_URL naming another host on the same port names that profile, never its secret', () => {
+  const profiles: GatewayProfilesFile = {
+    active: 'dev',
+    gateways: {
+      dev: { url: 'ws://gw.tailnet.example:7801', authMode: 'token', secret: 'dev-secret' },
+      other: { url: 'ws://gw.tailnet.example:7777', authMode: 'token', secret: 'other-secret' },
+    },
+  };
+  assert.throws(
+    () => resolveGatewayTarget({}, { GW_URL: 'ws://gw.local:7801' }, profiles),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(
+        error.message,
+        /^No stored gateway profile matches GW_URL ws:\/\/gw\.local:7801;/,
+      );
+      assert.match(
+        error.message,
+        /Profile dev \(active\) at ws:\/\/gw\.tailnet\.example:7801 uses the same port on another host/,
+      );
+      assert.doesNotMatch(error.message, /secret|other at/);
+      return true;
+    },
+  );
+  assert.equal(otherHostProfilesNote('ws://gw.local:9999', profiles), '');
 });
