@@ -41,13 +41,11 @@ import { createEmitter } from '../envelope.js';
 import type { GatewayClient, GatewayConnection } from '../gateway-client.js';
 import type { OutputContext } from '../output.js';
 
-import { renderReadTranscript, renderSessionTable } from './chat-format.js';
+import { type ChatReadResult, renderReadTranscript, renderSessionTable } from './chat-format.js';
 import {
   buildChatSessionList,
-  type ChatPendingRequestSummary,
   chatSessionScopeKey,
   type ChatSessionSummary,
-  type ChatTurnSummary,
   type ChatWaitOutcome,
   copilotExecutionNodeId,
   copilotStatusUnavailableError,
@@ -62,12 +60,12 @@ import {
   isCopilotTargetAlias,
   isObservationChangedError,
   matchesCopilotNativeSession,
-  projectChatTurns,
   resolveChatTarget,
   sanitizeTerminalText,
   summarizeChatSession,
   summarizePendingRequests,
 } from './chat-model.js';
+import { projectRecentChat } from './chat-turns.js';
 
 const DEFAULT_WAIT_TIMEOUT_SEC = 300;
 const DEFAULT_READ_LAST_TURNS = 10;
@@ -442,14 +440,7 @@ export async function readChatSession(
   client: Pick<GatewayClient, 'call'>,
   target: string,
   options: { last?: number; node?: string } = {},
-): Promise<{
-  session: ChatSessionSummary;
-  turns: ChatTurnSummary[];
-  totalTurns: number;
-  pendingRequests: ChatPendingRequestSummary[];
-  cursor: number;
-  incomplete?: boolean;
-}> {
+): Promise<ChatReadResult> {
   const [inventory, slotMap, copilot] = await Promise.all([
     fetchSessions(client, options.node),
     loadSlotScopeMap(client),
@@ -506,18 +497,15 @@ export async function readChatSession(
   if (!latestPage) {
     throw new Error(`Unable to read session ${targetRef.sessionId}`);
   }
-  const allTurns = projectChatTurns(allEvents, latestPage.commands);
   const analytics = deriveNativeSessionAnalytics({
     session: latestPage.session,
     events: allEvents,
     cumulative: latestPage.analytics,
   });
   const last = options.last ?? DEFAULT_READ_LAST_TURNS;
-  const turns = allTurns.slice(-last);
   return {
     session: summarizeChatSession(latestPage.session, slotMap, copilot, analytics),
-    turns,
-    totalTurns: allTurns.length,
+    ...projectRecentChat(allEvents, latestPage.commands, last),
     pendingRequests: summarizePendingRequests(latestPage.pendingRequests),
     cursor: latestPage.cursor,
     ...(latestPage.hasMore ? { incomplete: true } : {}),

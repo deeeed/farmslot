@@ -33,6 +33,13 @@ export interface ChatTurnSummary {
   completedAt?: string;
 }
 
+/** A message written into a running turn that the runner never confirmed taking in. */
+export interface ChatUnconfirmedMessage {
+  commandId: string;
+  text: string;
+  submittedAt: string;
+}
+
 function previewOutput(output: unknown, maxChars = 240): string | undefined {
   if (output === undefined || output === null) return undefined;
   const raw = typeof output === 'string' ? output : JSON.stringify(output);
@@ -132,6 +139,20 @@ class ChatTurnIndex {
     if (event.text) turn.errors.push(event.text);
   }
 
+  /**
+   * Steers still waiting for the runner's confirmation, or left without one when its process or
+   * host stopped. They belong to no turn, and resending one could run it twice.
+   */
+  unconfirmed(
+    receipts: ReadonlyMap<string, NativeCommandReceipt>,
+    since = '',
+  ): ChatUnconfirmedMessage[] {
+    return [...this.unconsumed].flatMap(([commandId, { text = '', at }]) =>
+      // A truncated read can hold the receipt's acceptance without its event.
+      receipts.get(commandId)?.accepted || at < since ? [] : [{ commandId, text, submittedAt: at }],
+    );
+  }
+
   private addPrompt(turn: ChatTurnSummary, text: string | undefined): void {
     if (text !== undefined)
       turn.userText = turn.userText ? `${turn.userText}\n[steer] ${text}` : text;
@@ -223,6 +244,23 @@ export function projectChatConversation(
       turn.status = receipt.outcome === 'interrupted' ? 'interrupted' : 'failed';
   }
   return index;
+}
+
+/** The last turns, and the unconfirmed messages sent since the first of them began. */
+export function projectRecentChat(
+  events: readonly NativeSessionEvent[],
+  commands: readonly NativeCommandReceipt[],
+  last: number,
+) {
+  const index = projectChatConversation(events, commands);
+  const turns = index.turns.slice(-last);
+  const since = turns.length < index.turns.length ? turns[0]?.startedAt : undefined;
+  const receipts = new Map(commands.map((receipt) => [receipt.commandId, receipt]));
+  return {
+    turns,
+    totalTurns: index.turns.length,
+    unconfirmedMessages: index.unconfirmed(receipts, since),
+  };
 }
 
 export function projectChatTurns(

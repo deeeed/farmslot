@@ -1,7 +1,7 @@
 import type { Principal } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
-import { resolveNativeExecutionNode } from '../runners/native/node.js';
+import { offlineAssignedNativeOwner, resolveNativeExecutionNode } from '../runners/native/node.js';
 
 import { readCredentialStoreSnapshot, VIRTUAL_PRINCIPAL_IDS } from './credential-store.js';
 import { requireGenerationZeroOwner } from './native-node.js';
@@ -47,7 +47,10 @@ function nativeOwnerTargets(
   return owners;
 }
 
-/** Targets whose issued owner can be delegated to, including disconnected nodes. */
+/**
+ * Targets whose issued owner can be delegated to, including disconnected nodes. A node whose last
+ * credential was revoked is none: the router refuses it, so nothing about it can be checked.
+ */
 export function standaloneWaitTargets(): Map<string, string> {
   const principals = readCredentialStoreSnapshot().principals;
   const owners = new Set(
@@ -55,7 +58,12 @@ export function standaloneWaitTargets(): Map<string, string> {
       .filter((p) => p.subject.type !== 'node' && (p.generation ?? 0) === 0)
       .map((p) => p.id),
   );
-  return new Map([...nativeOwnerTargets(principals)].filter(([, owner]) => owners.has(owner)));
+  return new Map(
+    [...nativeOwnerTargets(principals)].filter(
+      ([machine, owner]) =>
+        owners.has(owner) && (machine === 'local' || offlineAssignedNativeOwner(machine) === owner),
+    ),
+  );
 }
 
 export function standaloneOwner(principal: Principal, executionNodeId: string): string {

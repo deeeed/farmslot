@@ -80,6 +80,8 @@ export class NativeStallMonitor {
   private work?: Promise<void>;
   private epoch = 0;
   private hosts = new Map<string, HostStalls>();
+  /** Hosts whose last read failed, so each outage or unsupported host is logged once. */
+  private unread = new Set<string>();
 
   constructor(
     private readonly changed: () => void,
@@ -121,6 +123,17 @@ export class NativeStallMonitor {
     return this.work;
   }
 
+  private recordRead(node: string, page: PromiseSettledResult<unknown>): void {
+    if (page.status === 'fulfilled') this.unread.delete(node);
+    else if (!this.unread.has(node)) {
+      this.unread.add(node);
+      console.warn(
+        `Native stalls on ${node} cannot be read. If its host is running, update the node and restart its native host.`,
+        page.reason,
+      );
+    }
+  }
+
   private async sweep(now: number, epoch: number): Promise<void> {
     const targets = [...this.targets()].sort(([a], [b]) => a.localeCompare(b));
     const pages = await Promise.allSettled(
@@ -136,6 +149,7 @@ export class NativeStallMonitor {
       if (current.get(node) !== owner) continue;
       // A failed read proves nothing about this owner's sessions.
       const previous = this.hosts.get(node);
+      this.recordRead(node, page);
       if (page.status === 'fulfilled') {
         const stalls = nativeStalls(page.value, now).sort((a, b) => a.id.localeCompare(b.id));
         if (stalls.length) hosts.set(node, { owner, stalls });

@@ -41,6 +41,7 @@ import {
   resolveChatTarget,
   sanitizeTerminalText,
 } from './chat-model.js';
+import { projectRecentChat } from './chat-turns.js';
 
 function makeSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionInfo {
   return {
@@ -1588,4 +1589,10 @@ test('chat read and wait use the turn that consumed a steer', () => {
   const snapshot = { session, events, commands, pendingRequests: [], cursor: events.length };
   assert.equal(evaluateChatWaitState(snapshot, 'joined')?.lastAssistantText, 'Joined answer');
   assert.equal(evaluateChatWaitState(snapshot, 'late')?.lastAssistantText, 'Late answer');
+  // Before the runner confirms them, both are shown on their own instead of being left out.
+  const unconfirmed = (count: number, last: number) =>
+    projectRecentChat(events.slice(0, count), [], last).unconfirmedMessages.map(({ text }) => text);
+  assert.deepEqual(unconfirmed(4, 5), ['Joined', 'Late']);
+  assert.deepEqual(unconfirmed(7, 5), ['Late']);
+  assert.deepEqual(unconfirmed(11, 1), []);
 });

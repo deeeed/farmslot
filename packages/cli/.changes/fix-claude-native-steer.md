@@ -1,2 +1,3 @@
 - `farmslot chat send` to a running session that declares steer (Claude, Codex, Pi) adds the message to the running turn at its next tool boundary instead of waiting for the turn to end. `--queue` keeps the old wait.
 - Queue interactive compaction and show a steered message under the turn that consumed it in chat read and send --wait.
+- `farmslot chat read` and the chat TUI show a steered message the runner never confirmed, including after its host crashed, instead of leaving it out.

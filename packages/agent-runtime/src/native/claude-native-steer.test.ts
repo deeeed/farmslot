@@ -101,7 +101,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 `;
 
 async function until(predicate: () => boolean) {
-  const deadline = performance.now() + 2_500;
+  // A hang guard, not a timing assertion: a loaded host only makes the wait longer.
+  const deadline = performance.now() + 30_000;
   while (!predicate()) {
     assert.ok(performance.now() < deadline, 'Fixture did not reach the expected state');
     await yieldIO();
