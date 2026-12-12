@@ -510,13 +510,12 @@ export function selectCommandCenterTarget(targets, uiUrl, preferredHash) {
 
 async function connectPage(cdpPort, preferredHash, uiUrl) {
   const targets = await listCdpTargets('127.0.0.1', cdpPort);
-  const page = await CdpWebPage.connectToTarget(
-    selectCommandCenterTarget(targets, uiUrl, preferredHash),
-  );
+  const target = selectCommandCenterTarget(targets, uiUrl, preferredHash);
+  const page = await CdpWebPage.connectToTarget(target);
   // Background targets can accept CDP calls while dropping native control interactions.
   try {
     await page.session.call('Page.bringToFront');
-    return page;
+    return { page, tabId: target.id };
   } catch (error) {
     page.close();
     throw error;
@@ -783,23 +782,23 @@ async function main() {
   const filteredActions = Object.keys(filteredManifest.actions);
 
   const gateway = await resolveRecipeGateway();
-  let signedIn = false;
+  const signedInTabs = new Set();
   let preferredHash = '';
   const cdpTransport = createCdpWebUiTransport({
     async getPage(input) {
       if (input.action === 'ui.navigate') {
         preferredHash = hashFromNavigateTarget(String(input.node.url ?? input.node.target ?? ''));
       }
-      const page = await connectPage(options.cdpPort, preferredHash, uiUrl);
-      // Once per run: a recipe that signs out keeps the page it made.
-      if (!signedIn) {
+      const { page, tabId } = await connectPage(options.cdpPort, preferredHash, uiUrl);
+      // Once per tab: a recipe that signs out keeps the page it made.
+      if (!signedInTabs.has(tabId)) {
         try {
-          await signInRecipePage(page, gateway, uiUrl);
+          await signInRecipePage(page, gateway);
         } catch (error) {
           page.close();
           throw error;
         }
-        signedIn = true;
+        signedInTabs.add(tabId);
       }
       return page;
     },

@@ -1,0 +1,1 @@
+- `/health` returns `instance`, a random id of the gateway process. A client that reaches a gateway by two addresses, such as a UI server's proxy and the gateway's own port, can check that both lead to the same process before it sends a credential.

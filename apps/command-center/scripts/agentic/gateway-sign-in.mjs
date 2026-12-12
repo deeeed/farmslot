@@ -6,48 +6,72 @@ export async function resolveRecipeGateway() {
   return automationGatewayTarget();
 }
 
-const isLoopback = (hostname) => ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
-
-// The addresses a tab of `uiUrl` uses for `gatewayUrl`: its own /ws, which the UI server
-// proxies there, or the gateway itself, named by the page's loopback host in a dev server.
-export function recipeGatewayEndpoints(gatewayUrl, uiUrl) {
-  const ui = new URL(uiUrl);
-  const direct = new URL(gatewayUrl);
-  if (direct.pathname === '/') direct.pathname = '/ws';
-  const endpoints = [direct.href, `${ui.protocol === 'https:' ? 'wss:' : 'ws:'}//${ui.host}/ws`];
-  if (isLoopback(direct.hostname) && isLoopback(ui.hostname)) {
-    direct.hostname = ui.hostname;
-    endpoints.push(direct.href);
-  }
-  return endpoints;
+// A gateway answers /health with an id of its process, without credentials. The UI server
+// proxies /health where it proxies /ws and /api, so this names the gateway behind it.
+async function gatewayInstance(address, timeoutMs) {
+  const url = new URL('/health', address.replace(/^ws/u, 'http'));
+  const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  const { instance } = await response.json();
+  if (!instance) throw new Error('it does not name its process; update and restart it');
+  return instance;
 }
 
-// The functions below run in the page. They use the localStorage keys of ui/src/gateway-url.ts.
-const inPage = (fn, input) => `(${fn})(${JSON.stringify(input)})`;
-
-// A tab picks its gateway and its credential independently, so a token stored next to another
-// saved gateway would be sent there. Nothing awaits between the check and the writes.
-// Returns false when the tab is already signed in with this token.
-async function storeToken({ token, endpoints, timeoutMs }) {
-  const deadline = Date.now() + timeoutMs;
-  let app = document.querySelector('farm-app');
-  while (!app?.gatewayUrl && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    app = document.querySelector('farm-app');
+// Refuse before the token is stored: a tab sends it to every one of `addresses`.
+async function assertSameGateway(gatewayUrl, addresses, timeoutMs) {
+  const expected = await gatewayInstance(gatewayUrl, timeoutMs);
+  for (const address of addresses) {
+    const actual = await gatewayInstance(address, timeoutMs).catch((error) => error.message);
+    if (actual !== expected)
+      throw new Error(
+        `This tab uses ${address}, which is not the gateway at ${gatewayUrl} (${actual}); not storing the token`,
+      );
   }
-  if (!app?.gatewayUrl) throw new Error('Command Center did not mount in the recipe browser');
+}
+
+// The functions below run in the page. They use the localStorage keys of ui/src/gateway-url.ts
+// and ui/src/person-session-storage.ts.
+const inPage = (fn, input) => `(() => {
+  ${tabAddresses}
+  return (${fn})(${JSON.stringify(input)});
+})()`;
+
+// Where this tab sends its credential: the page's own origin, which serves /api and by default
+// /ws, the gateway it uses now and the saved ones it may use next.
+function tabAddresses() {
+  const { gatewayUrl } = document.querySelector('farm-app');
   const saved = JSON.parse(localStorage.getItem('farmslot.gateway.candidates') ?? '[]');
-  const used = [app.gatewayUrl, localStorage.getItem('farmslot.gateway.url'), ...saved];
-  const other = used.find((url) => url && !endpoints.includes(new URL(url).href));
-  if (other)
-    throw new Error(
-      `This tab is set to gateway ${other}, not ${endpoints[0]}; not storing the token`,
-    );
+  const used = [gatewayUrl, localStorage.getItem('farmslot.gateway.url'), ...saved];
+  return [...new Set([location.origin, ...used.filter(Boolean)])];
+}
+
+async function mountedTabAddresses({ timeoutMs }) {
+  const deadline = Date.now() + timeoutMs;
+  while (!document.querySelector('farm-app')?.gatewayUrl) {
+    if (Date.now() >= deadline)
+      throw new Error('Command Center did not mount in the recipe browser');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return tabAddresses();
+}
+
+// Returns false when the tab is already signed in with this token.
+function storeToken({ token, addresses }) {
+  if (tabAddresses().some((address) => !addresses.includes(address)))
+    throw new Error('This tab changed its gateway during sign-in; not storing the token');
+  const app = document.querySelector('farm-app');
+  // A saved device sign-in, or the marker an ended one leaves, wins over any token.
+  const personKeys = Object.keys(localStorage).filter((key) => {
+    const [, urls] = key.split('farmslot.gateway.person-session:');
+    return urls && JSON.parse(urls).every((url) => addresses.includes(url));
+  });
   const signedIn =
     localStorage.getItem('farmslot.gateway.token') === token &&
     localStorage.getItem('farmslot.gateway.signed-out') === null &&
+    personKeys.length === 0 &&
+    app.personSessionId === null &&
     app.connection === 'connected';
   if (signedIn) return false;
+  for (const key of personKeys) localStorage.removeItem(key);
   localStorage.setItem('farmslot.gateway.token', token);
   localStorage.setItem('farmslot.recipe.gatewayToken', token);
   localStorage.removeItem('farmslot.gateway.password');
@@ -60,8 +84,12 @@ async function waitForSignIn({ timeoutMs }) {
   const deadline = Date.now() + timeoutMs;
   let connection;
   while (Date.now() < deadline) {
-    connection = document.querySelector('farm-app')?.connection;
-    if (connection === 'connected') return;
+    const app = document.querySelector('farm-app');
+    connection = app?.connection;
+    if (connection === 'connected') {
+      if (app.personSessionId === null) return;
+      throw new Error('The recipe browser signed in with a device session, not the token');
+    }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error(`The recipe browser did not sign in to its gateway (${connection})`);
@@ -105,22 +133,20 @@ async function reloadPage(page, timeoutMs) {
 }
 
 /**
- * Sign the recipe browser in to the profile's gateway, or out of an earlier run's sign-in, so no
- * worker handles a token. A page reads its credential once, on load, and moving to another #hash
+ * Sign the recipe browser in as the profile's principal, or out of an earlier run's sign-in, so
+ * no worker handles a token. A page reads its credential once, on load, and moving to another #hash
  * keeps the document, so a change needs one reload.
  */
-export async function signInRecipePage(page, gateway, uiUrl, timeoutMs = SIGN_IN_TIMEOUT_MS) {
+export async function signInRecipePage(page, gateway, timeoutMs = SIGN_IN_TIMEOUT_MS) {
   if (!gateway) {
     if (await page.evaluate(inPage(removeRecipeToken))) await reloadPage(page, timeoutMs);
     return;
   }
   const waiting = { timeoutMs: timeoutMs + 5_000 };
-  const input = {
-    token: gateway.credential.token,
-    endpoints: recipeGatewayEndpoints(gateway.url, uiUrl),
-    timeoutMs,
-  };
-  if (!(await page.evaluate(inPage(storeToken, input), waiting))) return;
+  const token = gateway.credential.token;
+  const addresses = await page.evaluate(inPage(mountedTabAddresses, { timeoutMs }), waiting);
+  await assertSameGateway(gateway.url, addresses, timeoutMs);
+  if (!(await page.evaluate(inPage(storeToken, { token, addresses })))) return;
   await reloadPage(page, timeoutMs);
   await page.evaluate(inPage(waitForSignIn, { timeoutMs }), waiting);
 }

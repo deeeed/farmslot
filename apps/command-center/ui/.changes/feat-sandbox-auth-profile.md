@@ -1,0 +1,1 @@
+- The UI dev and preview servers proxy `/health` to the gateway behind `/ws` and `/api`.

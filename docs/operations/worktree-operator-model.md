@@ -121,7 +121,8 @@ on the `sandbox-auth` prepare profile (`sandbox-dev.sh start --auth`). It serves
 activated gateway from its own home, `<runtime>/home-auth`, with one
 `test-automation` admin that also owns native sessions. `validate-recipe.sh` points
 the recipe runner at that home, which signs the browser in; nobody copies a token. The
-runner refuses a tab that is set to another gateway. This sandbox keeps its runs in
+runner refuses a tab whose gateway or UI server leads to another gateway, and clears
+a saved device sign-in to this one, so a recipe always runs as `test-automation`. This sandbox keeps its runs in
 `<runtime>/home-auth/runs` and ignores inherited or checkout paths to other farm
 stores, so its admin cannot change the operator's runs.
 `--solo` returns the slot to the default sandbox without sign-in, and a command
