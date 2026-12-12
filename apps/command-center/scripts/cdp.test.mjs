@@ -9,6 +9,7 @@ import {
   assertPasswordSignInCompleted,
   assertPostOnboardingSignInState,
   assertTabGatewayUrlMatches,
+  drivablePages,
   parseLoginArgs,
   resolveLoginCredential,
   resolveLoginGatewayUrl,
@@ -1105,4 +1106,16 @@ test('automationGatewayUrl and automationGatewayTarget bind credentials to the f
     url: 'ws://127.0.0.1:7915/ws',
     credential: { token: 'fs_proof_token' },
   });
+});
+
+test('cdp commands of a signed-in recipe run see only its own tab', () => {
+  const tabs = [
+    { id: 'slot', type: 'page' },
+    { id: 'recipe', type: 'page' },
+    { id: 'worker', type: 'service_worker' },
+  ];
+  const ids = (targetId) => drivablePages(tabs, targetId).map(({ id }) => id);
+  assert.deepEqual(ids('recipe'), ['recipe']);
+  assert.deepEqual(ids('closed'), []);
+  assert.deepEqual(ids(undefined), ['slot', 'recipe']);
 });

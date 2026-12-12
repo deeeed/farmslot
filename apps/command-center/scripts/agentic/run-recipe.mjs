@@ -46,7 +46,7 @@ import {
   listCdpTargets,
 } from '@farmslot/recipe-runner/runtime/cdp';
 
-import { resolveRecipeGateway, signInRecipePage } from './gateway-sign-in.mjs';
+import { openRecipeTab, resolveRecipeGateway, signInRecipePage } from './gateway-sign-in.mjs';
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -508,18 +508,34 @@ export function selectCommandCenterTarget(targets, uiUrl, preferredHash) {
   return selected;
 }
 
-async function connectPage(cdpPort, preferredHash, uiUrl) {
+async function connectPage(cdpPort, preferredHash, uiUrl, tabId) {
   const targets = await listCdpTargets('127.0.0.1', cdpPort);
-  const target = selectCommandCenterTarget(targets, uiUrl, preferredHash);
+  const target = tabId
+    ? targets.find(({ id }) => id === tabId)
+    : selectCommandCenterTarget(targets, uiUrl, preferredHash);
+  if (!target) throw new Error('The signed-in tab of this recipe run is gone.');
   const page = await CdpWebPage.connectToTarget(target);
   // Background targets can accept CDP calls while dropping native control interactions.
   try {
     await page.session.call('Page.bringToFront');
-    return { page, tabId: target.id };
+    return page;
   } catch (error) {
     page.close();
     throw error;
   }
+}
+
+// A tab that only this run uses. It closes with `browser`.
+async function openSignedInTab(cdpPort, uiUrl, gateway) {
+  const browser = await connectBrowserCdp(cdpPort, { timeoutMs: 5000 });
+  const tabId = await openRecipeTab(browser);
+  const page = await connectPage(cdpPort, '', uiUrl, tabId);
+  try {
+    await signInRecipePage(page, uiUrl, gateway);
+  } finally {
+    page.close();
+  }
+  return { browser, tabId };
 }
 
 // The recipe Chrome's pid on its CDP port. lsof runs synchronously, so its wait is
@@ -539,7 +555,9 @@ export async function pidListeningOnPort(port, listenerPids = cdpListenerPids) {
   }
 }
 
-async function resolveWebVideoRecorder(cdpPort, captureHelperPath) {
+async function resolveWebVideoRecorder(cdpPort, captureHelperPath, tabId) {
+  // capture-helper records the browser's largest window, which can be the slot's own tab.
+  if (tabId) return createCdpVideoRecorder({ cdpPort });
   // A busy host capture slot falls back to CDP at once instead of waiting for it.
   const captureRecorder = createCaptureHelperVideoRecorder({
     captureHelperPath,
@@ -606,6 +624,8 @@ export async function resolveRecordingTarget(options, deps = {}) {
 // The run needs a recording target for any recorder, but only capture-helper uses it:
 // the CDP recorder captures by port, so it gets the descriptor without the lsof lookup.
 export async function resolveRunRecordingTarget(recorderName, options, deps = {}) {
+  if (options.tabId)
+    return { kind: 'cdp-page', host: '127.0.0.1', port: options.cdpPort, targetId: options.tabId };
   if (recorderName === 'capture-helper') return resolveRecordingTarget(options, deps);
   return resolveRecordingTarget(options, { ...deps, pidListeningOnPort: async () => undefined });
 }
@@ -782,25 +802,25 @@ async function main() {
   const filteredActions = Object.keys(filteredManifest.actions);
 
   const gateway = await resolveRecipeGateway();
-  const signedInTabs = new Set();
+  const trust = resolveCommandCenterRecipeTrust();
+  const invocationTrust = trust.source?.trust ?? COMMAND_CENTER_RECIPE_SOURCE.trust;
+  const librarySources = applyTaskLocalInvocationTrust(
+    await resolveRecipeLibrarySources({ recipePath }),
+    invocationTrust,
+  );
+  const usesPage =
+    options.recordVideo ||
+    (await recipeGraphUsesAnyAction(recipeRaw, new Set(uiActions), librarySources));
+
+  const { browser, tabId } =
+    gateway && usesPage ? await openSignedInTab(options.cdpPort, uiUrl, gateway) : {};
   let preferredHash = '';
   const cdpTransport = createCdpWebUiTransport({
     async getPage(input) {
       if (input.action === 'ui.navigate') {
         preferredHash = hashFromNavigateTarget(String(input.node.url ?? input.node.target ?? ''));
       }
-      const { page, tabId } = await connectPage(options.cdpPort, preferredHash, uiUrl);
-      // Once per tab: a recipe that signs out keeps the page it made.
-      if (!signedInTabs.has(tabId)) {
-        try {
-          await signInRecipePage(page, gateway);
-        } catch (error) {
-          page.close();
-          throw error;
-        }
-        signedInTabs.add(tabId);
-      }
-      return page;
+      return connectPage(options.cdpPort, preferredHash, uiUrl, tabId);
     },
   });
 
@@ -810,10 +830,10 @@ async function main() {
   );
 
   const webVideoRecorder = options.recordVideo
-    ? await resolveWebVideoRecorder(options.cdpPort, captureHelperBin())
+    ? await resolveWebVideoRecorder(options.cdpPort, captureHelperBin(), tabId)
     : undefined;
   const recordingTarget = options.recordVideo
-    ? await resolveRunRecordingTarget(webVideoRecorder?.name, options)
+    ? await resolveRunRecordingTarget(webVideoRecorder?.name, { ...options, tabId })
     : undefined;
   const videoRecorder =
     webVideoRecorder?.name === 'capture-helper'
@@ -824,16 +844,7 @@ async function main() {
         )
       : webVideoRecorder;
 
-  const trust = resolveCommandCenterRecipeTrust();
-  const invocationTrust = trust.source?.trust ?? COMMAND_CENTER_RECIPE_SOURCE.trust;
-  const librarySources = applyTaskLocalInvocationTrust(
-    await resolveRecipeLibrarySources({ recipePath }),
-    invocationTrust,
-  );
-  const hudEnabled =
-    filteredActions.includes('app.hud') &&
-    (options.recordVideo ||
-      (await recipeGraphUsesAnyAction(recipeRaw, new Set(uiActions), librarySources)));
+  const hudEnabled = filteredActions.includes('app.hud') && usesPage;
   const activeActions = hudEnabled
     ? filteredActions
     : filteredActions.filter((action) => action !== 'app.hud');
@@ -903,6 +914,7 @@ async function main() {
         : false,
       env: {
         FARMSLOT_CDP_PORT: String(options.cdpPort),
+        ...(tabId ? { FARMSLOT_CDP_TARGET: tabId } : {}),
         FARMSLOT_UI_URL: uiUrl,
         GATEWAY_PORT: String(options.gatewayPort ?? ''),
         FARMSLOT_SLOT_ID: options.slotId,
@@ -910,6 +922,7 @@ async function main() {
     },
     process.env.RECIPE_TASK_DIR || process.env.FARMSLOT_TASK_DIR,
   );
+  browser?.close();
 
   if (options.json) {
     console.log(JSON.stringify(result, null, 2));

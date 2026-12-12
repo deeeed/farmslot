@@ -82,10 +82,6 @@ export default defineConfig({
       '/api': {
         target: gatewayTarget,
       },
-      // Names the gateway behind /ws and /api, so a client can check it before signing in.
-      '/health': {
-        target: gatewayTarget,
-      },
       '/drops': {
         target: gatewayTarget,
       },

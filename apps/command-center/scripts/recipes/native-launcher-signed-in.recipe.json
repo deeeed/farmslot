@@ -1,7 +1,7 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "The native session launcher opens signed in on an authenticated sandbox",
-  "description": "Run through projects/farmslot-farm/setup/validate-recipe.sh on a slot prepared with the sandbox-auth profile. The runner signs the browser in from the sandbox's own home. The launcher then mounts for the sandbox's own admin. Fails on the default sandbox profile, whose gateway has no principal for native sessions. Starts no session. A browser that is already signed in passes it too; native-launcher-after-sign-out.recipe.json proves the sign-in itself.",
+  "description": "Run through projects/farmslot-farm/setup/validate-recipe.sh on a slot prepared with the sandbox-auth profile. The runner signs the browser in from the sandbox's own home. The launcher then mounts for the sandbox's own admin. Fails on the default sandbox profile, whose gateway has no principal for native sessions. Starts no session. Passes whatever sign-in the slot's own tab holds, because the runner opens a tab of its own.",
   "workflow": {
     "entry": "openLauncher",
     "nodes": {

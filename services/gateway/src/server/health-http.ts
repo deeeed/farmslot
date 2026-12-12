@@ -8,7 +8,7 @@ import type { BackgroundHostStatus } from '../host-services/background/client.js
 // gateway's own port, check that both lead here before it sends a credential.
 const INSTANCE = randomUUID();
 
-/** `/health`. Unauthenticated: the process state only; gateway.doctor carries the failure detail. */
+/** `/health` and `/api/health`. Unauthenticated: the process state only; gateway.doctor carries the failure detail. */
 export function serveHealth(
   res: ServerResponse,
   { state, since, restarts }: BackgroundHostStatus,

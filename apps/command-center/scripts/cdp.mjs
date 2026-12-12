@@ -27,6 +27,7 @@
 //
 // Env:
 //   FARMSLOT_CDP_PORT       CDP port (default 9323).
+//   FARMSLOT_CDP_TARGET     Id of the only tab to act on. A signed-in recipe run sets it for its commands.
 //   FARMSLOT_CDP_HOST       CDP address (default 127.0.0.1); must match debug-chrome.sh.
 //   FARMSLOT_UI_URL         Command Center URL used by `goto` for hash targets (default from .env.ports VITE_PORT, else 5174).
 //   FARMSLOT_DESKTOP_ORIGIN Explicit trusted Electron desktop UI origin (required when driving Farmslot Desktop).
@@ -255,9 +256,13 @@ function matchesNavigatedRoute(actualUrl, expectedUrl) {
   return actual.hash === expected.hash || actual.hash.startsWith(`${expected.hash}?`);
 }
 
+// A signed-in recipe run has a tab of its own next to the slot's tab, on the same routes.
+export function drivablePages(tabs, targetId = process.env.FARMSLOT_CDP_TARGET) {
+  return tabs.filter((tab) => tab.type === 'page' && (!targetId || tab.id === targetId));
+}
+
 async function findTab(hash) {
-  const tabs = await listTabs();
-  const pages = tabs.filter((t) => t.type === 'page');
+  const pages = drivablePages(await listTabs());
   if (!hash || hash === '-') return pages[0];
   if (hash.startsWith('@')) return pages.find((tab) => tab.id === hash.slice(1)) ?? null;
   if (hash.startsWith('id:')) return pages.find((page) => page.id === hash.slice(3)) ?? null;
@@ -278,7 +283,7 @@ async function createTab(url) {
 
 async function findReusableTab(url) {
   const target = new URL(url);
-  const pages = (await listTabs()).filter((t) => t.type === 'page');
+  const pages = drivablePages(await listTabs());
   const parseUrl = (value) => {
     try {
       return new URL(value);
@@ -398,6 +403,8 @@ async function navigateTab(target, forceNew = false) {
   if (tab) {
     reused = true;
   } else {
+    if (process.env.FARMSLOT_CDP_TARGET)
+      die('this recipe run drives one signed-in tab, and a new tab would not be signed in', 2);
     tab = await createTab(url);
   }
   await withCdpConnection(connect, tab.webSocketDebuggerUrl, async ({ call }) => {

@@ -13,7 +13,7 @@ import { validateRecipeActionManifestDocument } from '@farmslot/protocol';
 import { createRecipeRunner } from '@farmslot/recipe-runner';
 import { createStandardCoreAdapters } from '@farmslot/recipe-runner/adapters/core';
 
-import { signInRecipePage } from './gateway-sign-in.mjs';
+import { openRecipeTab, signInRecipePage } from './gateway-sign-in.mjs';
 import {
   COMMAND_CENTER_RECIPE_SOURCE,
   commandCenterActionManifest,
@@ -21,6 +21,7 @@ import {
   commandCenterRecipeParams,
   recipeGraphUsesAnyAction,
   recipeUsesAnyAction,
+  resolveRunRecordingTarget,
   runCommandCenterTaskRecipe,
   selectCommandCenterTarget,
 } from './run-recipe.mjs';
@@ -450,62 +451,45 @@ test('Command Center HUD uses SDK ancestry and leaves unknown totals open', () =
   assert.equal(completion.display, undefined);
 });
 
-// A tab as ui/src/gateway-client.ts behaves: it reads its credential on load only, ignores it
-// while the signed-out flag is set, prefers a saved device session, and connects when the
-// gateway accepts it. `upstreams` maps each origin to the process that answers there.
+// A new tab as ui/src/gateway-client.ts behaves: it reads its credential on load only.
+// `upstreams` maps each origin to the process that answers there.
 const PROFILE = { url: 'ws://127.0.0.1:8801', credential: { token: 'tok"\\1' } };
 const UI = 'http://localhost:5801';
-const KEYS = {
-  token: 'farmslot.gateway.token',
-  recipe: 'farmslot.recipe.gatewayToken',
-  signedOut: 'farmslot.gateway.signed-out',
-  candidates: 'farmslot.gateway.candidates',
-};
-const personKey = (url) => `farmslot.gateway.person-session:${JSON.stringify([url])}`;
-function recipeTab(t, options = {}) {
-  const { stored = {}, gatewayUrl = 'ws://localhost:5801/ws', reloads = true } = options;
-  const upstreams = {
+const TOKEN_KEY = 'farmslot.gateway.token';
+function recipeTab(t, { gatewayUrl = 'ws://localhost:5801/ws', reloads = true, upstreams } = {}) {
+  const instances = {
     'http://127.0.0.1:8801': 'sandbox',
     'http://localhost:8801': 'sandbox',
+    'http://127.0.0.1:7777': 'operator',
     [UI]: 'sandbox',
-    ...options.upstreams,
+    ...upstreams,
   };
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   t.mock.method(globalThis, 'fetch', async ({ origin, pathname }) => {
-    assert.equal(pathname, '/health');
-    if (!upstreams[origin]) throw new Error('fetch failed');
-    return Response.json({ instance: upstreams[origin] });
+    assert.equal(pathname, '/api/health');
+    if (!(origin in instances)) return new Response('', { status: 404 });
+    return Response.json({ instance: instances[origin] });
   });
-  // Object.keys(localStorage) lists the stored keys, as in a browser.
-  const storage = Object.create({
-    getItem: (key) => storage[key] ?? null,
-    setItem: (key, value) => void (storage[key] = value),
-    removeItem: (key) => void delete storage[key],
-  });
-  Object.assign(storage, stored);
-  const tab = { storage, loads: 0, app: undefined, sent: 0 };
+  const stored = new Map();
+  const tab = { stored, loads: 0, app: undefined };
   const load = () => {
     tab.loads += 1;
-    const person = storage.getItem(personKey(gatewayUrl));
-    const token = storage.getItem(KEYS.signedOut) ? null : storage.getItem(KEYS.token);
-    if (token && !person) tab.sent += 1;
-    const accepted = person ? person !== 'null' : token === PROFILE.credential.token;
-    tab.app = {
-      gatewayUrl,
-      connection: accepted ? 'connected' : 'auth_required',
-      personSessionId: person && accepted ? 'device' : null,
-    };
+    const accepted = stored.get(TOKEN_KEY) === PROFILE.credential.token;
+    tab.app = { gatewayUrl, connection: accepted ? 'connected' : 'auth_required' };
   };
-  load();
   const context = vm.createContext({
     Date,
     setTimeout,
     location: { origin: UI },
     document: { querySelector: () => tab.app },
-    localStorage: storage,
+    localStorage: { setItem: (key, value) => stored.set(key, value) },
   });
   let loaded;
   const page = {
+    navigate: async (url) => {
+      assert.equal(url, `${UI}/#fleet`);
+      load();
+    },
     evaluate: async (expression) => vm.runInContext(expression, context),
     session: {
       on: (_event, listener) => {
@@ -522,7 +506,7 @@ function recipeTab(t, options = {}) {
   // Moves the clock only while the sign-in waits, so no case takes real time.
   tab.signIn = async (gateway = PROFILE) => {
     let settled = false;
-    const result = signInRecipePage(page, gateway).finally(() => (settled = true));
+    const result = signInRecipePage(page, UI, gateway).finally(() => (settled = true));
     result.catch(() => {});
     while (!settled) {
       await new Promise((resolve) => setImmediate(resolve));
@@ -533,45 +517,22 @@ function recipeTab(t, options = {}) {
   return tab;
 }
 
-const SIGN_IN_STARTS = {
-  'a fresh tab': {},
-  'a stale token': { [KEYS.token]: 'stale' },
-  'an earlier sign-out': { [KEYS.signedOut]: 'true', [KEYS.token]: PROFILE.credential.token },
-  'a saved device session': { [personKey('ws://localhost:5801/ws')]: '{"refresh":"r"}' },
-  'an ended device session': { [personKey('ws://localhost:5801/ws')]: 'null' },
-};
-for (const [start, stored] of Object.entries(SIGN_IN_STARTS))
-  test(`the recipe browser signs in with the token from ${start}`, async (t) => {
-    const other = personKey('wss://elsewhere.example/ws');
-    const tab = recipeTab(t, { stored: { ...stored, [other]: '{"refresh":"keep"}' } });
-    await tab.signIn();
-    assert.deepEqual([tab.app.connection, tab.app.personSessionId], ['connected', null]);
-    assert.equal(tab.loads, 2);
-    assert.ok(tab.storage.getItem(other), 'a sign-in to another gateway stays');
-    await tab.signIn();
-    assert.equal(tab.loads, 2, 'a signed-in tab is not reloaded');
-  });
-
 for (const gatewayUrl of [
   'ws://127.0.0.1:8801/ws',
   'ws://localhost:8801/ws',
   'ws://localhost:5801/ws',
 ])
-  test(`a token goes to the profile's gateway through ${gatewayUrl}`, async (t) => {
+  test(`the recipe tab signs in to the profile's gateway through ${gatewayUrl}`, async (t) => {
     const tab = recipeTab(t, { gatewayUrl });
     await tab.signIn();
-    assert.equal(tab.sent, 1);
+    assert.deepEqual([tab.app.connection, tab.loads], ['connected', 2]);
   });
 
-const ELSEWHERE = 'ws://127.0.0.1:7777/ws';
 const REFUSED_TABS = {
-  'connected to another gateway': { gatewayUrl: ELSEWHERE },
-  'with another saved gateway': {
-    stored: { [KEYS.candidates]: JSON.stringify(['ws://127.0.0.1:8801/ws', ELSEWHERE]) },
-  },
+  'that connects to another gateway': { gatewayUrl: 'ws://127.0.0.1:7777/ws' },
   'whose UI server proxies to another gateway': { upstreams: { [UI]: 'operator' } },
   // The socket goes to the right gateway, but HTTP requests still go through the UI server.
-  'connected directly, whose UI server proxies to another gateway': {
+  'that connects directly, whose UI server proxies to another gateway': {
     gatewayUrl: 'ws://127.0.0.1:8801/ws',
     upstreams: { [UI]: 'operator' },
   },
@@ -579,13 +540,17 @@ const REFUSED_TABS = {
 };
 for (const [name, options] of Object.entries(REFUSED_TABS))
   test(`no token is stored in a tab ${name}`, async (t) => {
-    const tab = recipeTab(t, {
-      ...options,
-      upstreams: { 'http://127.0.0.1:7777': 'operator', ...options.upstreams },
-    });
+    const tab = recipeTab(t, options);
     await assert.rejects(tab.signIn(), /which is not the gateway at ws:\/\/127\.0\.0\.1:8801/u);
-    assert.deepEqual([tab.storage.getItem(KEYS.token), tab.loads, tab.sent], [null, 1, 0]);
+    assert.deepEqual([tab.stored.size, tab.loads], [0, 1]);
   });
+
+test('no token is stored when no gateway names its process', async (t) => {
+  const nameless = { 'http://127.0.0.1:8801': undefined, [UI]: undefined };
+  const tab = recipeTab(t, { upstreams: nameless });
+  await assert.rejects(tab.signIn(), /127\.0\.0\.1:8801\/api\/health does not name its process/u);
+  assert.equal(tab.stored.size, 0);
+});
 
 test('a tab that does not reload fails the sign-in', async (t) => {
   await assert.rejects(recipeTab(t, { reloads: false }).signIn(), /did not reload/u);
@@ -598,21 +563,22 @@ test('a refused token fails the sign-in', async (t) => {
   );
 });
 
-test('a run without a token undoes only the sign-in an earlier run made', async (t) => {
-  const tab = recipeTab(t);
-  await tab.signIn();
-  await tab.signIn(null);
-  assert.deepEqual([Object.keys(tab.storage), tab.loads], [[], 3]);
-  await tab.signIn(null);
-  assert.equal(tab.loads, 3);
+test('a signed-in recipe gets a browser context that ends with its run', async () => {
+  const sent = [];
+  const send = async (method, params) => {
+    sent.push([method, params]);
+    return { browserContextId: 'own', targetId: 'tab' };
+  };
+  assert.equal(await openRecipeTab({ send }), 'tab');
+  assert.deepEqual(sent[0], ['Target.createBrowserContext', { disposeOnDetach: true }]);
+  assert.equal(sent[1][1].browserContextId, 'own');
+});
 
-  tab.storage.setItem(KEYS.recipe, PROFILE.credential.token);
-  tab.storage.setItem(KEYS.signedOut, 'true');
-  await tab.signIn(null);
-  assert.deepEqual(Object.keys(tab.storage), []);
-
-  tab.storage.setItem(KEYS.recipe, 'old');
-  tab.storage.setItem(KEYS.token, 'own');
-  await tab.signIn(null);
-  assert.deepEqual([tab.storage.getItem(KEYS.token), tab.loads], ['own', 4]);
+test('a signed-in recipe records its own tab', async () => {
+  assert.deepEqual(await resolveRunRecordingTarget('cdp', { cdpPort: 9361, tabId: 'tab' }), {
+    kind: 'cdp-page',
+    host: '127.0.0.1',
+    port: 9361,
+    targetId: 'tab',
+  });
 });

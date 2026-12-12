@@ -1,7 +1,7 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
-  "title": "A recipe signs the browser in again after a sign-out",
-  "description": "Run through projects/farmslot-farm/setup/validate-recipe.sh on a slot prepared with the sandbox-auth profile. Signs out through the account menu, so the slot's browser starts the next recipe signed out, then runs native-launcher-signed-in.recipe.json as a new recipe run. Fails when the runner does not sign in, does not reload the tab, or leaves the earlier sign-out in place. Starts no session.",
+  "title": "A sign-out in one recipe run does not reach the next",
+  "description": "Run through projects/farmslot-farm/setup/validate-recipe.sh on a slot prepared with the sandbox-auth profile. Signs out through the account menu, then runs native-launcher-signed-in.recipe.json as a new recipe run. Fails when a sign-out in one run reaches the next one, or when the release notes open over a recipe. Starts no session.",
   "paramsSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -35,13 +35,6 @@
         "test_id": "account-menu",
         "timeout_ms": 20000,
         "intent": "The signed-in shell is ready.",
-        "next": "closeReleaseNotes"
-      },
-      "closeReleaseNotes": {
-        "action": "command",
-        "cmd": "node apps/command-center/scripts/cdp.mjs key fleet Escape",
-        "timeout_ms": 30000,
-        "intent": "Close the release notes a fresh browser profile opens over the shell.",
         "next": "openAccount"
       },
       "openAccount": {

@@ -804,7 +804,8 @@ async function main(): Promise<void> {
       res.end();
       return;
     }
-    if (req.url === '/health') {
+    // UI servers forward only /api, so a client checks through them which gateway they lead to.
+    if (req.url === '/health' || req.url === '/api/health') {
       recordGatewayHttpRoute('http.health');
       serveHealth(res, backgroundHost.status());
       return;
