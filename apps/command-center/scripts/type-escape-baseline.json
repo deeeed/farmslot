@@ -706,10 +706,6 @@
       "count": 8
     },
     {
-      "key": "services/gateway/src/node-support/ensure.test.ts:as-unknown-as:as unknown as",
-      "count": 2
-    },
-    {
       "key": "services/gateway/src/node-support/paths.test.ts:as-unknown-as:as unknown as",
       "count": 1
     },

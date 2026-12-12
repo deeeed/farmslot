@@ -1,0 +1,21 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "A checkout move under the running gateway does not stop a launch",
+  "description": "Start an isolated gateway, then change one runner support file in its checkout and remove another. A dev run on a local slot must still pass the Pi auth check, the launch preflight and the hook install, and the installed pi CLI must reach a synthetic model server. No operator runs, slots or tmux sessions and no provider inference are used.",
+  "workflow": {
+    "entry": "checkout-move-launch",
+    "nodes": {
+      "checkout-move-launch": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=$PWD/services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/checkout-move-launch.mts",
+        "timeout_ms": 300000,
+        "intent": "The launch runs on the runner support the gateway read at start, not on its moved checkout.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}

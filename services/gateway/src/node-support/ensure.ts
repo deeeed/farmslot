@@ -20,10 +20,6 @@ import {
 } from '@farmslot/protocol/node/pack-portability';
 import { currentProjectSources, poolDirectory, projectsDirectory } from '@farmslot/slot-config';
 
-import {
-  RUNNER_OBSERVABILITY_SOURCE_FILES,
-  verifySupportBundle,
-} from '../../../../scripts/lib/runner-observability-bundle.mjs';
 import { execOnSlot, type ExecOnSlotOptions, type ExecResult } from '../core/exec.js';
 import {
   farmslotRoot,
@@ -41,9 +37,12 @@ import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { farmPathsForSlot, farmslotDirForSlot } from '../fleet/farm-paths.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { validateProjectPackPortability } from '../host-services/pack-portability.js';
+import { pinnedSupportFilesUnder } from '../runners/pinned-runner-observability.js';
 import {
   nodeSupportHashPath,
   nodeSupportSelectionCommand,
+  PINNED_RUNNER_OBSERVABILITY_FILES,
+  pinnedRunnerObservabilityRoot,
   RUNNER_OBSERVABILITY_BUNDLE_HASH,
   RUNNER_OBSERVABILITY_SUPPORT_PATHS,
 } from '../runners/runner-observability.js';
@@ -229,19 +228,23 @@ export async function collectNodeSupportBundle(projectName: string, supportPaths
   if (portabilityErrors.length)
     throw new Error(`Project pack is not portable:\n${portabilityErrors.join('\n')}`);
   const farmslotRootRealPath = await realpath(farmslotRoot());
+  // Never read from the checkout, which may have moved under the running gateway.
+  const pinned = pinnedSupportFilesUnder(supportPaths, PINNED_RUNNER_OBSERVABILITY_FILES);
   const files: NodeSupportFile[] = (
     await Promise.all(
       supportPaths.map(async (supportPath) => {
+        if (pinned.has(supportPath)) return [];
         const sourcePath = path.join(farmslotRoot(), supportPath);
         const sourceRealPath = await realpath(sourcePath);
         if (!pathWithin(farmslotRootRealPath, sourceRealPath)) {
           throw new Error(`Node support path escapes Farmslot root: ${supportPath}`);
         }
-        return collectSupportFiles(sourcePath, supportPath, inputs.followed);
+        return collectSupportFiles(sourcePath, supportPath, inputs.followed, pinned);
       }),
     )
   ).flat();
   for (const file of files) inputs.followed.push(path.join(farmslotRoot(), file.relativePath));
+  files.push(...pinned.values());
   const { collectExternalTemplateCatalog } = await import('./template-catalog.js');
   for (const name of projects) {
     const project = await loadProjectVarsIfAny(name);
@@ -307,11 +310,8 @@ export async function ensureNodeSupportBundle(
   } = {},
 ): Promise<NodeSupportBundleState | null> {
   if (currentProjectSources() ?? options.projectVars?.sourceContext) {
-    await verifySupportBundle(
-      farmslotRoot(),
-      RUNNER_OBSERVABILITY_BUNDLE_HASH,
-      RUNNER_OBSERVABILITY_SOURCE_FILES,
-    );
+    // Local runners install from the bytes this gateway started with, not its live checkout.
+    pinnedRunnerObservabilityRoot();
     // No copied pack bundle is admitted. The service deployment still owns framework scripts.
     return {
       supportDir: farmslotDirForSlot(vars),
@@ -329,11 +329,8 @@ export async function ensureNodeSupportBundle(
   if (!projectVars) return null;
   const supportPaths = nodeSupportBundlePaths(vars.projectName, projectVars.projectJson);
   if (isLocal(vars.host, vars.machine) && !usesNodeLink(vars.machine)) {
-    await verifySupportBundle(
-      farmslotRoot(),
-      RUNNER_OBSERVABILITY_BUNDLE_HASH,
-      RUNNER_OBSERVABILITY_SOURCE_FILES,
-    );
+    // Local runners install from the bytes this gateway started with, not its live checkout.
+    pinnedRunnerObservabilityRoot();
     step('support', 'Using local node support source');
     return { supportDir: farmslotRoot(), hash: null, published: false, paths: supportPaths };
   }
@@ -342,12 +339,13 @@ export async function ensureNodeSupportBundle(
     options.collected && options.collected.manifest.paths.join('\0') === supportPaths.join('\0')
       ? options.collected
       : await collectNodeSupportBundle(vars.projectName, supportPaths);
+  // Collection ships the pinned runner support; a bundle handed in from elsewhere must too.
   const runnerHash = supportHash(
     files.filter((file) => RUNNER_OBSERVABILITY_SUPPORT_PATHS.includes(file.relativePath)),
   );
   if (runnerHash !== RUNNER_OBSERVABILITY_BUNDLE_HASH)
     throw new Error(
-      'RUNNER_OBSERVABILITY_BUNDLE_MISMATCH: gateway source changed. Restart the gateway before preparing or launching a worker.',
+      'RUNNER_OBSERVABILITY_BUNDLE_MISMATCH: the bundle does not carry the runner support this gateway started with. Restart the gateway before preparing or launching a worker.',
     );
   progress.totalBytes = nodeSupportBundleBytes(files);
   progress.phase = 'resolving the support directory';
