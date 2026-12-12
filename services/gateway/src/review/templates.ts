@@ -464,7 +464,10 @@ Use the task's mark wrapper for this reviewer checklist. Preserve the parent wor
 
   assertNoUnknownPlaceholders(
     template,
-    [...Object.keys(replacements), ...knownTemplatePlaceholders(vars, pv ?? undefined)],
+    [
+      ...Object.keys(replacements),
+      ...knownTemplatePlaceholders(vars, pv ?? undefined, supportVars),
+    ],
     `Review template for ${project} (${validationDepth})`,
   );
   // Explicit values first so the existence-checked MOBILE_REPO wins over the
