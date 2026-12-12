@@ -110,8 +110,7 @@ export function reviewAttemptPolicyRound(
     reviewRoundAdmissionId(lineage, attempt.loopNumber, attempt.startedAt),
   );
   if (direct !== undefined) return direct;
-  // Only an exact context recovers the launch (also after WARM reuse): its launch time
-  // alone (old recovered re-reviews kept a retry-count loop), or a mark start at its loop.
+  // One receipt (a WARM resume and its COLD fallback share it): launch time, or mark start+loop.
   const contexts = (run.agentContexts ?? []).filter(
     (context) =>
       context.role === 'review' &&
@@ -120,7 +119,8 @@ export function reviewAttemptPolicyRound(
         ((context.reviewLoopNumber ?? 1) === attempt.loopNumber &&
           context.attemptStartedAt === attempt.startedAt)),
   );
-  return contexts.length === 1 ? reviewContextPolicyRound(run, contexts[0]) : undefined;
+  const receipts = [...new Set(contexts.map(reviewContextRoundId))];
+  return receipts.length === 1 ? reviewPolicyRound(run, receipts[0]) : undefined;
 }
 
 function scopedRuns(run: Run, stored: readonly Run[]): Run[] {

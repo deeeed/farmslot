@@ -1,1 +1,2 @@
 - A re-review that follows a fix recovered after a restart is recorded at the loop it was launched and admitted at, so its policy round resolves and a minor finding no longer blocks publication. Attempts already recorded with the old loop number match their round by their exact launch time.
+- A recovered re-review keeps the original review round's recorded results and launch time in the review history, and a legacy attempt whose WARM resume fell back to COLD still resolves its policy round.

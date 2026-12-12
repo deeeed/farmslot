@@ -948,4 +948,12 @@ test('an attempt recorded at a retry-count loop maps to its round by its exact l
     reviewAttemptPolicyRound(snapshot, { ...review, attempts: [{ ...marked, loopNumber: 5 }] }),
     5,
   );
+  // A failed WARM resume and its COLD fallback keep two contexts under one receipt.
+  const fallback = { ...snapshot.agentContexts![4]!, id: 'reviewer-5-cold' };
+  const shared: Run = { ...snapshot, agentContexts: [...snapshot.agentContexts!, fallback] };
+  assert.equal(reviewAttemptPolicyRound(shared, review), 5);
+  // Two distinct receipts at the same launch time stay ambiguous.
+  const other = { ...fallback, reviewLoopNumber: 4 };
+  const distinct: Run = { ...snapshot, agentContexts: [...snapshot.agentContexts!, other] };
+  assert.equal(reviewAttemptPolicyRound(distinct, review), undefined);
 });

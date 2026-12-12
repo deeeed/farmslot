@@ -191,6 +191,18 @@ function buildRecoveredPartialBlockResult(opts: {
   };
 }
 
+/** The owning review's recorded attempts keep their results and timestamps; the
+ *  reconstructed issues attempt only fills in a reviewed loop the history lacks. */
+function recordedAttemptsThrough(
+  recorded: readonly ReviewAttempt[] | undefined,
+  initialAttempt: ReviewAttempt,
+): ReviewAttempt[] {
+  const owned = recorded ?? [];
+  return owned.some((attempt) => attempt.loopNumber === initialAttempt.loopNumber)
+    ? [...owned]
+    : [...owned, initialAttempt];
+}
+
 async function runRecoveredReReviewAgentPass(
   opts: ReReviewRecoveredFixOpts,
   initialAttempt: ReviewAttempt,
@@ -277,7 +289,10 @@ async function runRecoveredReReviewAgentPass(
     reviewResult,
     // The re-review ran and was admitted at recheckLoop. Without these attempts the
     // loop would re-number it from the retry count, which no round admission names.
-    priorAttempts: [initialAttempt, reviewAttemptFromResult(reviewResult, recheckLoop)],
+    priorAttempts: [
+      ...recordedAttemptsThrough(ownerReview?.attempts, initialAttempt),
+      reviewAttemptFromResult(reviewResult, recheckLoop),
+    ],
     retryCount: opts.recoveredRetryCount,
     validationDepth: opts.validationDepth,
     artifactScope: opts.artifactScope,

@@ -411,8 +411,17 @@ test('a recovered completed 50-line fix without retained severities gets a real 
     artifactPaths: ['artifacts/fix-delta.diff'],
     sourceLinesChanged: 50,
   };
-  const { launches } = await recoveredFixAtCap(t, { status: 'complete' }, false);
+  const { result, launches } = await recoveredFixAtCap(t, { status: 'complete' }, false);
   assert.equal(launches, 1);
+  // The owning review's recorded round keeps its result links; it is not rebuilt.
+  assert.deepEqual(result.attempts?.[0]?.artifactPaths, ['artifacts/original-review.json']);
+  assert.deepEqual(
+    result.attempts?.map((attempt) => [attempt.loopNumber, attempt.verdict]),
+    [
+      [1, 'issues'],
+      [2, 'pass'],
+    ],
+  );
 });
 
 for (const artifact of [
