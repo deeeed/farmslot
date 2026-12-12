@@ -58,6 +58,34 @@ test('a URL password is read from the shell word, whatever its quoting', () => {
   for (const [line, expected] of cases) assert.equal(redacted(line), expected, line);
 });
 
+// User info allows ! $ & ' ( ) * + , ; = unencoded, and tickets and memory notes are prose.
+test('a URL password in prose is redacted with shell operators and quotes in it', () => {
+  const contexts: Array<[string, string]> = [
+    ['DB is at ', ' for now'],
+    ["it's ", ", don't share it"],
+    ['say "', '"'],
+    ['{"url":"', '"}'],
+    ['(', ')'],
+    ['', '; then restart'],
+  ];
+  const passwords = [
+    'Fixture&Pass42',
+    'Fixture;Pass42',
+    'Fixture(Pass)42',
+    "Fixture'Pass42",
+    'a|b<c>d',
+  ];
+  for (const [before, after] of contexts)
+    for (const password of passwords) {
+      const text = `${before}postgres://app:${password}@db.example/app${after}`;
+      const result = redactCommandCredentials(text);
+      assert.equal(result.count, 1, text);
+      assert.ok(!result.text.includes(password), text);
+      assert.ok(result.text.startsWith(`${before}postgres://app:${REDACTED_CREDENTIAL}`), text);
+      assert.ok(result.text.endsWith(`@db.example/app${after}`), text);
+    }
+});
+
 test('a failed hook command keeps no URL password', () => {
   const outputs: Record<string, unknown> = {
     failedCommand: `curl -fsS "https://probe:Fixture'Pass42@service.example/health" || exit 1`,

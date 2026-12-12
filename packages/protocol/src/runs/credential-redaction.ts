@@ -97,9 +97,10 @@ interface ShellWord {
 const ANSI_ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r' };
 
 /**
- * Splits text into shell words: unquoted whitespace and operators end a word; single quotes,
- * double quotes, `$'…'` and backslash escapes are decoded. Text that is not shell (prose, JSON)
- * still splits into words; an unterminated quote runs to the end.
+ * Splits text into words at unquoted whitespace and decodes single quotes, double quotes, `$'…'`
+ * and backslash escapes the way a shell does; an unterminated quote runs to the end. Shell
+ * operators do not end a word: callers also pass prose, where `&`, `;`, `(` and `)` are ordinary
+ * characters of a URL password.
  */
 function shellWords(source: string): ShellWord[] {
   const words: ShellWord[] = [];
@@ -131,7 +132,7 @@ function shellWords(source: string): ShellWord[] {
   let i = 0;
   while (i < source.length) {
     const char = source[i];
-    if (/\s/.test(char) || ';|&()<>'.includes(char)) {
+    if (/\s/.test(char)) {
       if (word.text) words.push(word);
       word = { text: '', start: [], end: [], quoting: [], expands: [] };
       i += 1;
