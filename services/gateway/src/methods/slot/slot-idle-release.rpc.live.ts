@@ -28,8 +28,17 @@ test(
       'This live test requires lsof',
     );
     const root = mkdtempSync(path.join(tmpdir(), 'slot-idle-release-'));
+    const tmuxSocket = path.join(root, 'tmux', `tmux-${userInfo().uid}`, 'default');
     let fixtureStarted = false;
+    // Registered before the fixture, so it runs first: stop the tmux server prepare
+    // starts on this proof's private socket before the fixture removes the socket dir.
     t.after(() => {
+      if (existsSync(tmuxSocket)) {
+        const stop = spawnSync('tmux', ['-S', tmuxSocket, 'kill-server'], { encoding: 'utf8' });
+        // A server that already exited leaves its socket behind; anything else fails cleanup.
+        if (stop.status !== 0 && !/no server running|error connecting to/u.test(stop.stderr))
+          throw new Error(`tmux kill-server failed: ${stop.stderr || stop.error}`);
+      }
       if (!fixtureStarted) rmSync(root, { recursive: true, force: true });
     });
     // Keep the gateway, tmux, and Git config private to this proof.
@@ -136,6 +145,11 @@ test(
     assert.equal(existsSync(fetches), true, 'prepare reaches origin');
     assert.equal(git(repo, 'rev-parse', 'origin/main'), advanced);
     assert.equal(git(repo, 'rev-parse', 'HEAD'), advanced);
+    assert.equal(
+      spawnSync('tmux', ['-S', tmuxSocket, 'has-session', '-t', slotId]).status,
+      0,
+      'prepare starts the slot session on the private tmux socket',
+    );
     console.log(
       JSON.stringify({ release: release.released, cached, prepare: prepare.prepared, advanced }),
     );
