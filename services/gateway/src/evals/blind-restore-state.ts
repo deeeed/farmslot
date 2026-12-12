@@ -2,7 +2,6 @@
 import { NodeLinkFailure } from '@farmslot/protocol';
 
 import type { SlotVars } from '../core/config.js';
-import { NodeTransportUnavailableError } from '../fleet/node-rpc.js';
 
 /** The node admitted the restore command but never confirmed how it ended: Git may still move. */
 export class BlindRestoreOutcomeUnknownError extends Error {
@@ -12,15 +11,18 @@ export class BlindRestoreOutcomeUnknownError extends Error {
   }
 }
 
-/** Every transport or NodeLink failure past admission leaves the command's closeout unknown. */
-function restoreOutcomeUnknown(error: unknown): error is Error {
-  if (error instanceof NodeLinkFailure) return error.details?.admitted !== false;
-  return error instanceof NodeTransportUnavailableError && error.admitted !== false;
-}
-
-/** Rethrow a restore command's failure, as an unknown outcome when the node admitted it. */
-export function rethrowRestoreFailure(error: unknown): never {
-  throw restoreOutcomeUnknown(error) ? new BlindRestoreOutcomeUnknownError(error) : error;
+/**
+ * Rethrow a restore command's failure, as an unknown outcome when the node admitted it: every
+ * transport or NodeLink failure past admission leaves the command's closeout unknown.
+ */
+export async function rethrowRestoreFailure(error: unknown): Promise<never> {
+  // Lazy: the transport graph loads only when a restore command actually failed.
+  const { NodeTransportUnavailableError } = await import('../fleet/node-rpc.js');
+  if (error instanceof NodeLinkFailure && error.details?.admitted !== false)
+    throw new BlindRestoreOutcomeUnknownError(error);
+  if (error instanceof NodeTransportUnavailableError && error.admitted !== false)
+    throw new BlindRestoreOutcomeUnknownError(error);
+  throw error;
 }
 
 /** Selection reads the saved repo verdict, which may still name this trial's isolated Git. */
