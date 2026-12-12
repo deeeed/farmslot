@@ -6,8 +6,7 @@
 //
 // Run: yarn tsx scripts/runner-validation/gateway/native-host-respawn.mts [evidence-dir]
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,16 +14,20 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import {
-  alive,
   cleanupOnExit,
   type IsolatedStackParts,
   linkCheckout,
-  poll,
   startIsolatedStack,
   startReaper,
   stopProcess,
   writeJson as json,
 } from '../lib/isolated-stack.mjs';
+import {
+  nativeHostBack,
+  type NativeHostProcesses,
+  nativeHostStopped,
+  runningNativeHost,
+} from '../lib/native-host-process.mjs';
 import { NativeSessionClient } from '../../../packages/agent-runtime/src/native/client.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -47,44 +50,9 @@ const gatewayEnv = {
   FARMSLOT_DISABLE_ORCHESTRATION: '0',
 };
 
-interface Host {
-  supervisor: number;
-  host: number;
-}
-const pidIn = (file: string) =>
-  (JSON.parse(readFileSync(path.join(native, file), 'utf8')) as { pid: number }).pid;
-/** The fixture's ready host, checked to be ours before anything signals it. */
-function runningHost(): Host | undefined {
-  if (!existsSync(path.join(native, 'host.json')) || !existsSync(path.join(native, 'ready.json')))
-    return undefined;
-  const found = { supervisor: pidIn('host.json'), host: pidIn('ready.json') };
-  if (!alive(found.supervisor) || !alive(found.host)) return undefined;
-  for (const pid of Object.values(found)) {
-    const command = execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
-    // How ps names a process that was killed and is still exiting.
-    if (/^\(.*\)$/.test(command.trim())) return undefined;
-    assert(command.includes(native), `process ${pid} is not the fixture's: ${command}`);
-  }
-  return found;
-}
-const stopped = (host: Host) =>
-  poll(
-    'the host to stop',
-    async () => (!alive(host.supervisor) && !alive(host.host) ? true : undefined),
-    20_000,
-  );
-/** Waits for another host than `previous`; returns it and how long that took. */
-async function back(previous: Host, from: number) {
-  const host = await poll(
-    'the gateway to bring the host back',
-    async () => {
-      const found = runningHost();
-      return found && found.supervisor !== previous.supervisor ? found : undefined;
-    },
-    90_000,
-  );
-  return { ...host, seconds: Math.round((Date.now() - from) / 1000) };
-}
+const runningHost = () => runningNativeHost(native);
+const back = (previous: NativeHostProcesses, from: number) =>
+  nativeHostBack(native, previous, from);
 
 const reaper = startReaper();
 // Removing the home also stops a host left in it.
@@ -106,7 +74,7 @@ const cleanup = cleanupOnExit(async () => {
     const host = runningHost();
     if (!host) return;
     process.kill(host.supervisor, 'SIGTERM');
-    await stopped(host);
+    await nativeHostStopped(host);
   });
   await attempt(() =>
     rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }),
@@ -140,7 +108,7 @@ try {
 
   let from = Date.now();
   process.kill(first.supervisor, 'SIGTERM');
-  await stopped(first);
+  await nativeHostStopped(first);
   result.readableWhileGone = await readable();
   const second = await back(first, from);
   result.afterCleanStop = second;
@@ -174,7 +142,7 @@ try {
   parts.connection?.close();
   await stopProcess(parts.gateway);
   process.kill(third.supervisor, 'SIGTERM');
-  await stopped(third);
+  await nativeHostStopped(third);
   await restart('validation-stack', '1');
   await delay(20_000);
   result.validationStack = existsSync(path.join(native, 'host.json')) ? 'started' : 'none';
