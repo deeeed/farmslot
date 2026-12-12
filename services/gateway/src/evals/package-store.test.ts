@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -719,7 +720,9 @@ test('a judge recipe run that rewrites the harness execution record still finali
   await writeFile(record, '{"recordedAt":"worker"}\n');
   const first = await freezeEvalFirstOutputPackage(run, {});
   assert.ok(
-    first.validationEvidence.some(({ path: file }) => file === 'artifacts/provider-execution.json'),
+    first.validationEvidence.some(
+      ({ path: file }) => file === 'artifacts/eval-first-output/worker/provider-execution.json',
+    ),
   );
   await writeFile(record, '{"recordedAt":"judge recipe run"}\n');
   const judgePath = 'artifacts/eval-first-output/review-loop-1/review-result.json';
@@ -750,9 +753,10 @@ test('a judge that appends to the shared learnings still finalizes with the work
   await writeFile(learnings, '- workflow: worker lesson\n');
   const first = await freezeEvalFirstOutputPackage(run, {});
   const workerLearnings = first.validationEvidence.find(
-    ({ path: file }) => file === 'artifacts/learnings.md',
+    ({ path: file }) => file === 'artifacts/eval-first-output/worker/learnings.md',
   );
   assert.ok(workerLearnings?.sha256);
+  assert.ok(!first.validationEvidence.some(({ path: file }) => file === 'artifacts/learnings.md'));
   await writeFile(learnings, '- workflow: worker lesson\n- workflow: judge lesson\n');
   const judgePath = 'artifacts/eval-first-output/review-loop-1/review-result.json';
   await mkdir(path.join(root, 'task/artifacts/eval-first-output/review-loop-1'), {
@@ -772,10 +776,11 @@ test('a judge that appends to the shared learnings still finalizes with the work
   const finalized = await finalizeEvalResultPackageForRun(run);
   assert.ok(finalized);
   assert.deepEqual(finalized.validationEvidence, first.validationEvidence);
-  assert.deepEqual(
-    finalized.validationEvidence.find(({ path: file }) => file === 'artifacts/learnings.md'),
-    workerLearnings,
-  );
+  // The entry's path resolves to the worker's bytes, so a digest-checked read accepts it.
+  const bytes = await readFile(path.join(root, 'task', workerLearnings.path));
+  assert.equal(bytes.toString(), '- workflow: worker lesson\n');
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), workerLearnings.sha256);
+  assert.equal(bytes.length, workerLearnings.sizeBytes);
 });
 
 test('unavailable first-output measurements stay unknown instead of inheriting later run metrics', async (t) => {

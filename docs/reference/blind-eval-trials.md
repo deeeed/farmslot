@@ -117,7 +117,7 @@ This section applies to capsule trials. Normal-slot trials retain the frozen CI 
 - Freeze worker evidence and native worker usage before the judge starts. Worker elapsed time ends at the first terminal output; reviewer time and usage remain separate. Missing measurements stay unknown.
 - Preserve the judge's verdict and findings by severity. Passing and issues verdicts both finalize the artifact-only package automatically. No worker fix, send-back decision or second review follows an eval judge.
 - A replay reuses the completed judge for the same frozen output. An in-flight review keeps its existing recovery identity. Changed worker evidence cannot replace the frozen facts.
-- The judge may write the shared `artifacts/learnings.md` and the recipe execution record after the freeze. Finalization keeps the worker's frozen bytes for both and does not treat the judge's writes as changed worker evidence.
+- The judge may write the shared `artifacts/learnings.md` and `artifacts/provider-execution.json` after the freeze. The freeze copies the worker's versions to `artifacts/eval-first-output/worker/` and the package refers to those copies, so each entry's path and hash name the worker's bytes. Finalization verifies every frozen entry, the copies included.
 - Infrastructure failures remain separate from model quality. Existing final packages and historical trials are not rewritten or rerun.
 
 ## Public surface

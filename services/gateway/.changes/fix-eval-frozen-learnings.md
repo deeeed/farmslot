@@ -1,1 +1,1 @@
-- Finish blind eval trials whose judge appends to the shared `artifacts/learnings.md`; the result package keeps the worker's frozen learnings instead of failing with "Frozen eval worker evidence changed".
+- Finish blind eval trials whose judge appends to the shared `artifacts/learnings.md`. The freeze keeps a copy of the worker's learnings and recipe execution record under `artifacts/eval-first-output/worker/`, and the result package refers to it, so its hashes still match readable bytes after the judge writes.
