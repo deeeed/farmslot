@@ -315,8 +315,11 @@ export function buildNodeSupportActivationCommand(params: NodeSupportActivationP
     supportRoot: path.posix.dirname(params.supportDir),
     legacySupportSuffix: legacyRemoteFarmPaths().code.support.slice(1),
   };
-  const script = `import fcntl,hashlib,json,os,re,shutil,subprocess,sys,time
+  const script = `import fcntl,hashlib,json,os,re,shutil,subprocess,sys,time,traceback
 from pathlib import Path
+# Logs show stderr's first line: lead with the exception, then its traceback.
+def report(kind,error,trace):sys.stderr.write(kind.__name__+': '+str(error)+'\\n');traceback.print_exception(kind,error,trace)
+sys.excepthook=report
 d=json.load(sys.stdin);root=Path(d['supportRoot']);root.mkdir(parents=True,exist_ok=True)
 assert not root.is_symlink()
 with (root/'.activation.lock').open('a') as lock:
@@ -340,7 +343,11 @@ with (root/'.activation.lock').open('a') as lock:
   temporary.write_text(json.dumps({'expiresAt':max(previous,time.time()+d['readerTtlMs']/1000)}));os.replace(temporary,lease)
   print(json.dumps({'reader':d['supportHash']}));sys.exit(0)
  def select():
-  selection=Path(d['selectionPath']).expanduser();selection.parent.mkdir(parents=True,exist_ok=True)
+  selection=Path(d['selectionPath']).expanduser()
+  # An unmounted volume is not a directory to create: name it rather than fail inside mkdir.
+  present=next(p for p in selection.parents if p.exists())
+  if present==Path('/Volumes'):sys.exit('repo volume not mounted: /Volumes/'+selection.relative_to('/Volumes').parts[0])
+  selection.parent.mkdir(parents=True,exist_ok=True)
   temporary=selection.with_name(selection.name+'.'+str(os.getpid())+'.tmp')
   try:
    temporary.write_text(d['supportHash']+'\\n');os.chmod(temporary,0o644);os.replace(temporary,selection)

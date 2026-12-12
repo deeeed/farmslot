@@ -197,6 +197,56 @@ test('an unreadable selection or failed verification prevents activation and pru
   assert.ok((await readdir(f.root)).includes(hash('a')));
 });
 
+test('a failed activation leads its stderr with the exception, then the traceback', async (t) => {
+  const f = await fixture(t);
+  await f.bundle(hash('b'));
+  const mine = await f.pointer('mine', hash('b'));
+  const unknown = await f.pointer('other-slot', 'not-a-bundle-hash');
+  const failure = await exec('/bin/sh', [
+    '-c',
+    buildNodeSupportActivationCommand({
+      supportDir: path.join(f.root, hash('b')),
+      supportHash: hash('b'),
+      selectionPath: mine,
+      references: { selectionPaths: [mine, unknown], runHashes: [] },
+      verifyCommand: 'true',
+    }),
+  ]).then(
+    () => assert.fail('activation succeeded'),
+    (error: { stderr: string }) => error.stderr,
+  );
+  const [first, second] = failure.split('\n');
+  assert.equal(first, `ValueError: Invalid node support selection: ${unknown}`);
+  assert.equal(second, 'Traceback (most recent call last):');
+});
+
+test(
+  'a slot repo on an unmounted volume is named, with nothing created or pruned',
+  { skip: process.platform !== 'darwin' && 'macOS mounts volumes under /Volumes' },
+  async (t) => {
+    const f = await fixture(t);
+    for (const id of ['a', 'b'].map(hash)) await f.bundle(id);
+    const volume = `/Volumes/farmslot-absent-${process.pid}`;
+    assert.equal(await present(volume), false);
+    const failure = await exec('/bin/sh', [
+      '-c',
+      buildNodeSupportActivationCommand({
+        supportDir: path.join(f.root, hash('b')),
+        supportHash: hash('b'),
+        selectionPath: `${volume}/dev/repo/.agent/.observability/node-support-hash`,
+        references: { selectionPaths: [], runHashes: [] },
+        verifyCommand: 'true',
+      }),
+    ]).then(
+      () => assert.fail('activation succeeded'),
+      (error: { stderr: string }) => error.stderr,
+    );
+    assert.equal(failure, `repo volume not mounted: ${volume}\n`);
+    assert.equal(await present(volume), false);
+    assert.ok((await readdir(f.root)).includes(hash('a')), 'nothing is pruned');
+  },
+);
+
 test('unknown run inventory selects verified support without pruning bundles or retention journals', async (t) => {
   const f = await fixture(t);
   for (const id of ['a', 'b', 'c'].map(hash)) await f.bundle(id);
