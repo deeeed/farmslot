@@ -32,11 +32,12 @@ Object.assign(process.env, {
 after(() => rmSync(home, { recursive: true, force: true }));
 const { runsDirectory } = await import('../runs/store/paths.js');
 assert.equal(runsDirectory(), runsDir);
-const { commitRunEvalLibraryBinding, createRun, getRun, updateRun } =
+const { commitRunEvalLibraryBinding, createRun, getRun, inRunWriteTurn, updateRun } =
   await import('../runs/store.js');
 const { enqueueRunWrite } = await import('../runs/store/persistence.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
 const { buildRunnerSessionReloadCommand } = await import('../runners/launch-command.js');
+const { runReplayStep } = await import('../methods/run/replay-step.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
 const { blindTrialWorkerBoundary, withBlindTrialBoundary } = await import('./blind-git.js');
 const { blindTrialDispatchBoundary } = await import('./blind-trial-library-binding.js');
@@ -371,4 +372,127 @@ test('a config edit made while the save is queued refuses the launch and saves n
   await assert.rejects(saving, /inputs changed/);
   assert.equal(bindingOf(run.id), undefined);
   assert.equal(savedBindingOf(run.id), undefined);
+});
+
+test('a config edit made while the binding is being written refuses the launch and saves nothing', async (t) => {
+  const run = trialRun(t);
+  const config = path.join(home, `${run.id}-project.json`);
+  writeFileSync(config, JSON.stringify(projectJson));
+  const admittedConfig = readFileSync(config, 'utf8');
+  const bound = trialState('/synthetic', { recipeLibraryPath: armB });
+  await assert.rejects(
+    commitRunEvalLibraryBinding(
+      run.id,
+      () => {
+        // The operator moves the project to another library after the save has started.
+        writeFileSync(
+          config,
+          JSON.stringify({ command_env: { set: { RECIPE_LIBRARY_PATH: pool } } }),
+        );
+        return { engineState: bound };
+      },
+      () => {},
+      async () => {
+        if (readFileSync(config, 'utf8') !== admittedConfig)
+          throw new Error('Worker launch inputs changed during preflight');
+      },
+    ),
+    /inputs changed/,
+  );
+  assert.equal(bindingOf(run.id), undefined);
+  assert.equal(savedBindingOf(run.id), undefined);
+  assert.deepEqual(
+    readdirSync(runsDir).filter((name) => name.includes('.tmp.')),
+    [],
+  );
+});
+
+test('a replay takes the run only after a binding save finishes its check and rename', async (t) => {
+  const run = trialRun(t);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let checking = () => {};
+  const inCheck = new Promise<void>((resolve) => (checking = resolve));
+  const bound = trialState('/synthetic', { recipeLibraryPath: armB });
+  const saving = commitRunEvalLibraryBinding(
+    run.id,
+    () => ({ engineState: bound }),
+    (live) => {
+      if (live.engineState?.generation !== 1) throw new Error('superseded');
+    },
+    async () => {
+      // The save sits between its synced write and its rename.
+      checking();
+      await gate;
+    },
+  );
+  await inCheck;
+  const replay = inRunWriteTurn(run.id, () => {
+    const current = getRun(run.id)!;
+    const generation = (current.engineState?.generation ?? 0) + 1;
+    updateRun(run.id, { engineState: { ...current.engineState, generation } });
+    return generation;
+  });
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(getRun(run.id)?.engineState?.generation, 1, 'the replay waited for the save');
+  } finally {
+    // Teardown waits for the run's writes, so a failure must not leave this one held.
+    release();
+  }
+  await saving;
+  // The save's first visible record: the binding, under the generation it was admitted at.
+  const first = JSON.parse(readFileSync(path.join(runsDir, `${run.id}.json`), 'utf8')) as Run;
+  assert.equal(first.engineState?.generation, 1);
+  assert.deepEqual(first.engineState?.evalExperiment?.blind?.isolation?.recipeLibraryBinding, {
+    recipeLibraryPath: armB,
+  });
+  assert.equal(await replay, 2);
+  await enqueueRunWrite(run.id, async () => {});
+  assert.equal(getRun(run.id)?.engineState?.generation, 2);
+  assert.deepEqual(savedBindingOf(run.id), { recipeLibraryPath: armB });
+});
+
+test('run.replay supersedes a run only in its write turn', async (t) => {
+  const run = createRun({ flowType: 'dev', project: 'fixture', ticketOrPr: 'PROJ-1' });
+  t.after(() => deleteTestRunIfPresent(run.id));
+  updateRun(run.id, {
+    status: 'human-gating',
+    steps: run.steps.map((step) => ({
+      ...step,
+      status: step.name === 'human-gate' ? 'running' : 'done',
+    })),
+  });
+  const generation = getRun(run.id)?.engineState?.generation ?? 0;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let atPlan = () => {};
+  const planned = new Promise<void>((resolve) => (atPlan = resolve));
+  const stop = new Error('Observed the superseded run');
+  let replay: Promise<unknown> | undefined;
+  try {
+    replay = runReplayStep({ runId: run.id, stepName: 'human-gate' }, () => {}, {
+      afterGenerationBump: async () => {
+        throw stop;
+      },
+      // The last await before replay takes the run: a save enters its write turn here.
+      afterSlotPlanning: async () => {
+        void enqueueRunWrite(run.id, () => held);
+        atPlan();
+      },
+    });
+    const settled = replay.then(
+      () => 'taken',
+      () => 'taken',
+    );
+    await Promise.race([planned, replay]);
+    const turn = new Promise((resolve) => setImmediate(() => resolve('waiting')));
+    assert.equal(await Promise.race([settled, turn]), 'waiting', 'replay waited for the save');
+    assert.equal(getRun(run.id)?.engineState?.generation ?? 0, generation);
+  } finally {
+    // Teardown waits for the run's writes, so a failure must not leave this one held.
+    release();
+  }
+  await assert.rejects(replay, (error) => error === stop);
+  assert.equal(getRun(run.id)?.engineState?.generation, generation + 1);
 });

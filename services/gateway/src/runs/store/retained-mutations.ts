@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { open, readFile, rename, writeFile } from 'node:fs/promises';
+import { open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -32,6 +32,7 @@ async function commitLiveRetainedSnapshot(
   baseline: Run,
   previousResources: ReturnType<typeof captureRunResources>,
   assertCurrent: (run: Run) => void,
+  inputsCurrent?: () => Promise<void>,
 ): Promise<Run> {
   const assertUnchanged = () => {
     assertCurrent(live);
@@ -39,7 +40,7 @@ async function commitLiveRetainedSnapshot(
       throw new RetainedRunWriteConflict('Run changed during publication persistence');
   };
   // Checked before the rename, so a raced snapshot never reaches disk, and again after it.
-  await persistBody(live, snapshot, true, assertUnchanged);
+  await persistBody(live, snapshot, true, assertUnchanged, inputsCurrent);
   try {
     assertUnchanged();
   } catch (error) {
@@ -61,6 +62,7 @@ async function commitArchivedRetainedSnapshot(
   snapshot: Run,
   previousResources: ReturnType<typeof captureRunResources>,
   assertCurrent: (run: Run) => void,
+  inputsCurrent?: () => Promise<void>,
 ): Promise<Run> {
   const temporary = `${file}.tmp.${randomUUID()}`;
   const raw = JSON.stringify(snapshot, null, 2);
@@ -70,6 +72,12 @@ async function commitArchivedRetainedSnapshot(
     await handle.sync();
   } finally {
     await handle.close();
+  }
+  try {
+    await inputsCurrent?.();
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
   }
   assertCurrent(authority);
   if (getRun(id)) throw new Error('Archived publication run was restored during persistence');
@@ -91,12 +99,10 @@ async function commitRetainedRunMutation(
   build: (run: Run) => Run,
   assertCurrent: (run: Run) => void,
   validateActivation = true,
-  beforeWrite?: () => Promise<void>,
+  inputsCurrent?: () => Promise<void>,
 ): Promise<Run> {
   let committed!: Run;
   await enqueueRunWrite(id, async () => {
-    // Async checks run first; the live path then builds its snapshot without yielding.
-    await beforeWrite?.();
     const live = getRun(id);
     const file = path.join(archivedRunsDirectory(), `${id}.json`);
     // Read the raw archive so load-time migrations do not rewrite historical execution.
@@ -128,6 +134,7 @@ async function commitRetainedRunMutation(
           baseline,
           previousResources,
           assertCurrent,
+          inputsCurrent,
         )
       : await commitArchivedRetainedSnapshot(
           id,
@@ -136,6 +143,7 @@ async function commitRetainedRunMutation(
           snapshot,
           previousResources,
           assertCurrent,
+          inputsCurrent,
         );
   });
   return committed;
@@ -366,7 +374,7 @@ async function commitLiveRunFields(
   id: string,
   build: (run: Run) => Partial<Run>,
   assertCurrent: (run: Run) => void,
-  beforeWrite?: () => Promise<void>,
+  inputsCurrent?: () => Promise<void>,
 ): Promise<Run> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -375,7 +383,7 @@ async function commitLiveRunFields(
         (run) => ({ ...run, ...build(run) }),
         assertCurrent,
         false,
-        beforeWrite,
+        inputsCurrent,
       );
     } catch (error) {
       if (!(error instanceof RetainedRunWriteConflict) || attempt === 4) throw error;
@@ -384,10 +392,11 @@ async function commitLiveRunFields(
 }
 
 /**
- * Save a blind trial's recipe library selection before its worker launches. In the run's write
- * turn, `assertLaunchInputs` rechecks the launch's inputs, then `assertCurrent` runs against the
- * live record immediately before the rename and again after it, so a superseded or refused
- * choice never reaches disk.
+ * Save a blind trial's recipe library selection before its worker launches. Once the record is
+ * written and synced, `assertLaunchInputs` rechecks the launch's inputs, then `assertCurrent`
+ * runs against the live record immediately before the rename and again after it, so a choice
+ * refused or superseded before the rename never reaches disk. Replay supersedes in the run's
+ * write turn (`inRunWriteTurn`), so it cannot land between that check and the rename.
  */
 export function commitRunEvalLibraryBinding(
   id: string,

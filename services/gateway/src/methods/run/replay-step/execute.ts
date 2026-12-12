@@ -1,22 +1,10 @@
-import {
-  Events,
-  isCompletionPrerequisiteFailure,
-  type RunReplayStepParams,
-  type RunReplayStepResult,
-} from '@farmslot/protocol';
+import { Events, type RunReplayStepParams, type RunReplayStepResult } from '@farmslot/protocol';
 
-import {
-  bumpRunGeneration,
-  cancelRunEngine,
-  isRunEngineDriven,
-  setRunFlags,
-  startRun,
-} from '../../../run-engine/orchestrator.js';
+import { setRunFlags, startRun } from '../../../run-engine/orchestrator.js';
 import { replaySlotCapabilityRequirements } from '../../../run-engine/slot-capability-requirements.js';
 import { getRun, persistRunNow, updateRun } from '../../../runs/store.js';
 import { runWithSystemOriginator } from '../../../security/work-originator.js';
 import { withRunSources } from '../../../sources/runtime.js';
-import { assertReleaseRunGuards } from '../../slot/release.js';
 
 import {
   archiveSessionAndClearWorkerSignals,
@@ -40,8 +28,8 @@ import {
   rollBackReclaimedReplaySlot,
   settleReplaySlotPlacement,
 } from './slot-claim.js';
+import { takeRunForReplay } from './take-run.js';
 import {
-  assertReplayOutsideTerminalCleanup,
   assertReplayOwnsRun,
   type Emit,
   type GateReentry,
@@ -117,24 +105,12 @@ export async function executeReplayRunStep(
         })
       : undefined;
     if (hooks.afterSlotPlanning) await hooks.afterSlotPlanning();
-    const planned = getRun(params.runId);
-    if (planned) assertReplayOutsideTerminalCleanup(planned);
-    if (
-      planned?.slotId !== priorRunSlotId ||
-      planned?.engineState?.generation !== selectionGeneration ||
-      // The engine still runs here and may have failed COMPLETE/FINALIZE.
-      (planned && isCompletionPrerequisiteFailure(planned) !== plan.retainsCompletionSlot)
-    )
-      throw new Error('Run changed while reading replay device requirements');
-    // The engine ran on through planning and may have reached a publication gate.
-    if (plan.priorRelease) assertReleaseRunGuards(plan.priorRelease, params.runId);
-
-    // Invalidate any in-flight engine loop so it bails instead of overwriting our state.
-    const cancelledEngine = (hooks.engineDriven ?? isRunEngineDriven)(params.runId);
-    cancelRunEngine(params.runId);
-    // Capture immediately: sampling generation after later awaits reads a
-    // force-complete bump and makes the fence compare equal to itself.
-    const ownedGeneration = bumpRunGeneration(params.runId);
+    const { cancelledEngine, ownedGeneration } = await takeRunForReplay(
+      params.runId,
+      plan,
+      { slotId: priorRunSlotId, generation: selectionGeneration },
+      hooks,
+    );
     if (reviewFlight) reviewFlight.generation = ownedGeneration;
     nativeReplayGeneration = ownedGeneration;
     const assertNativeReplayCurrent = () => {

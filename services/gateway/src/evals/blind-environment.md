@@ -169,13 +169,15 @@ else from the project environment is stored.
   next dispatch saves one.
 
 The binding is saved through the run store's durable transaction, in the
-run's write turn. That turn first reruns the dispatch's launch-input check, so a
-slot or project config edit made while the save waited refuses the launch. The
+run's write turn. Once the new record is written and synced to a temporary
+file, the dispatch's launch-input check runs again, so a slot or project config
+edit made while the save waited or was being written refuses the launch. The
 ownership check (the dispatch still owns the run generation, and no other launch
-saved a different arm) runs immediately before the rename, so a refused or
-superseded save writes nothing; the binding is visible in memory only after it
-is on disk. A launch refused before admission saves nothing; its retry resolves
-the arm from the config it is built with.
+saved a different arm) follows immediately before the rename. A save refused by
+either check writes nothing. Replay supersedes a run in the same write turn, so
+it lands wholly before the check or wholly after the rename. The binding is
+visible in memory only after it is on disk. A launch refused before admission
+saves nothing; its retry resolves the arm from the config it is built with.
 
 ## Node pool
 

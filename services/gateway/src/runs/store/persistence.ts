@@ -26,14 +26,16 @@ async function discardTemp(tmpPath: string): Promise<void> {
 }
 
 /**
- * `beforeRename` runs synchronously immediately before the rename, so a caller's ownership
- * check and the commit have no await between them; when it throws, nothing is written.
+ * `inputsCurrent` runs once the body is written and synced, then `beforeRename` runs
+ * synchronously immediately before the rename, so a caller's ownership check and the commit have
+ * no await between them. When either throws, nothing is written.
  */
 export async function persistBody(
   run: Run,
   snapshot: Run = run,
   requireDurable = false,
   beforeRename?: () => void,
+  inputsCurrent?: () => Promise<void>,
 ): Promise<void> {
   if (isProductionRunsDir() && (isLeakedGatewayTestRun(run) || isSyntheticLeak(run))) {
     if (requireDurable) throw new Error('Claim override requires a durable run record.');
@@ -71,6 +73,7 @@ export async function persistBody(
     return;
   }
   try {
+    await inputsCurrent?.();
     beforeRename?.();
   } catch (error) {
     await discardTemp(tmpPath);
@@ -85,6 +88,18 @@ export async function persistBody(
       await directory.close();
     }
   }
+}
+
+/**
+ * Run `change` in the run's write turn, after every queued durable write has finished, so a
+ * write's check and rename never straddle it (a replay superseding a launch's binding save).
+ */
+export async function inRunWriteTurn<T>(id: string, change: () => T): Promise<T> {
+  let result!: T;
+  await enqueueRunWrite(id, async () => {
+    result = change();
+  });
+  return result;
 }
 
 export async function enqueueRunWrite(id: string, write: () => Promise<void>): Promise<void> {
