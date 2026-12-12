@@ -1490,3 +1490,41 @@ test('createChatSession and `chat new --env` forward repeatable env overrides wi
   );
   assert.deepEqual(capturedEnv, [['A=1', 'B=two=three', 'PATH=/tmp/cand']]);
 });
+
+test('a send to a busy session adds the message to its turn unless --queue holds it', async () => {
+  const busy = makeSession({ id: 'dddddddd-0000-4000-8000-000000000001', state: 'running' });
+  const idle = makeSession({ id: 'dddddddd-0000-4000-8000-000000000002', state: 'idle' });
+  const interruptOnly = makeSession({
+    id: 'dddddddd-0000-4000-8000-000000000003',
+    state: 'running',
+    capabilities: { ...busy.capabilities, steer: false },
+  });
+  const deliveries: Array<[string, string | undefined]> = [];
+  const client: Pick<GatewayClient, 'call' | 'connect'> = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      if (method === Methods.NATIVE_SESSION_LIST)
+        return { sessions: [busy, idle, interruptOnly] } as T;
+      if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
+      if (method === Methods.NATIVE_SESSION_SEND) {
+        const p = params as { sessionId: string; commandId: string; delivery?: 'steer' };
+        deliveries.push([p.sessionId, p.delivery]);
+        return { commandId: p.commandId, submitted: true, accepted: true, state: 'accepted' } as T;
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    connect: async () => {
+      throw new Error('unused');
+    },
+  };
+  await sendChatMessage(client, busy.id, 'mid-turn');
+  await sendChatMessage(client, busy.id, 'after the turn', { queue: true });
+  await sendChatMessage(client, idle.id, 'next turn');
+  // A runner that could only steer by interrupting keeps the ordinary wait.
+  await sendChatMessage(client, interruptOnly.id, 'no interrupt');
+  assert.deepEqual(deliveries, [
+    [busy.id, 'steer'],
+    [busy.id, undefined],
+    [idle.id, undefined],
+    [interruptOnly.id, undefined],
+  ]);
+});

@@ -84,12 +84,16 @@ function applyTurnCompleted(
     settle(command);
     command.structuredResult = structuredResult;
   }
-  // Messages added to this turn end with it, so they never hold up queued input.
+  // Messages added to this turn end with it, so they never hold up queued input. A runner that
+  // accepts on consumption has not taken an unaccepted one in yet: it runs as the next turn, so
+  // it stays open and holds queued input until then.
+  const awaitsConsumption = record.adapter?.steerAcceptance === 'consumption';
   for (const id of record.steering ?? []) {
     const steered = record.commands.get(id);
+    if (steered?.state === 'unknown' && awaitsConsumption) continue;
     if (steered && ['unknown', 'accepted'].includes(steered.state)) settle(steered);
+    record.steering!.delete(id);
   }
-  record.steering?.clear();
 }
 
 function applySessionClosed(

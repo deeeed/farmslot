@@ -373,7 +373,11 @@ flight; otherwise it is an ordinary send. The intent is journaled before the run
 runner's reply is acceptance, an error reply fails the command without a resend, and a lost reply
 (the runner stopped, or the request timed out) stays unknown. The receipt carries `steered: true` and settles with the turn it
 joined. Codex steers with `turn/steer` (`expectedTurnId`, the command ID as
-`clientUserMessageId`); Claude and ACP do not declare `steer`. An older host refuses the method
+`clientUserMessageId`). Claude steers by writing the message to stdin: Claude Code takes it in
+at the next tool boundary without stopping the running tool, and acceptance is its replay of
+the message. A message that misses the turn runs as the next one and settles with it (adapter
+`steerAcceptance: 'consumption'`). ACP does not declare `steer`. `farmslot chat send` steers a
+running session that declares `steer` unless `--queue` is given. An older host refuses the method
 as unknown.
 `read` accepts `after` and `limit`, returns a cursor and `hasMore`, and exposes the
 latest 100 receipts. Older IDs remain deduplicated across process generations;

@@ -15,7 +15,6 @@ import {
   PIPELINE_VISUAL_RESULT_SCHEMA,
 } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
-import { buildClaudeUserContent } from './attachment-delivery.js';
 import { bypassApprovalEvent, claudeApprovalReply } from './bypass-approval.js';
 import {
   claudeHeadlessDisallowedTools,
@@ -23,6 +22,7 @@ import {
   claudeToolKind,
   extractClaudeResultError,
 } from './claude-headless.js';
+import { claudeRequestReply, createClaudeInputs } from './claude-input.js';
 import { createClaudeInterruptControl } from './claude-interrupt.js';
 import { createClaudeSubagentTracker } from './claude-subagents.js';
 import { ClaudeTurnUsageTracker } from './claude-usage.js';
@@ -114,6 +114,7 @@ export const claudeNativeAdapter: NativeAdapter = {
     approvals: true,
     questions: true,
     interrupt: true,
+    steer: true,
     resume: true,
     contextCompaction: true,
     structuredResultSchemas: [PIPELINE_VISUAL_RESULT_SCHEMA, PIPELINE_REPAIR_VISUAL_RESULT_SCHEMA],
@@ -148,7 +149,14 @@ export const claudeNativeAdapter: NativeAdapter = {
     let approvalMode = options.approvalMode;
     let resolveInitialized: (() => void) | undefined;
     let rejectInitialized: ((error: Error) => void) | undefined;
-    const pendingCommands = new Map<string, string>();
+    const inputs = createClaudeInputs(
+      (message) => process.write(message),
+      () => ({
+        closed,
+        compacting: Boolean(pendingCompaction),
+        turnRunning: Boolean(commandId) || turnStarted,
+      }),
+    );
     const pendingRequests = new Map<string, JsonRecord>();
     let availableCommands: NativeSessionAdvertisedCommand[] = [];
     const recordCommands = (incoming: NativeSessionAdvertisedCommand[]) => {
@@ -278,7 +286,7 @@ export const claudeNativeAdapter: NativeAdapter = {
             nativeSessionId,
             commandId,
             activeCommandText,
-            pendingCommands,
+            pendingCommands: inputs.pending,
             claudeCompactionBoundary,
             startTurn,
             publish,
@@ -403,13 +411,10 @@ export const claudeNativeAdapter: NativeAdapter = {
 
       if (message.type === 'user') {
         const replayedText = textContent(record(message.message).content);
-        if (replayedText) {
-          const acceptedCommandId = pendingCommands.get(replayedText);
-          if (acceptedCommandId) {
-            pendingCommands.delete(replayedText);
-            commandId = acceptedCommandId;
-            publish({ type: 'command.accepted', commandId: acceptedCommandId, text: replayedText });
-          }
+        const replayed = inputs.replayed(replayedText);
+        if (replayed) {
+          if (replayed.ownsTurn) commandId = replayed.commandId;
+          publish({ type: 'command.accepted', commandId: replayed.commandId, text: replayedText });
         }
         const results = toolResultBlocks(record(message.message).content);
         const outerToolUseResult =
@@ -657,49 +662,24 @@ export const claudeNativeAdapter: NativeAdapter = {
       async send(text, id, attachments) {
         if (pendingCompaction) throw new Error('Compaction must finish before task delivery');
         if (!text && !attachments?.length) throw new Error('Claude prompt must not be empty');
-        const payload = buildClaudeUserContent(text, attachments);
         // Correlation is assigned before writing. Native replay may arrive after
         // tool requests and streamed output, so send must not wait for that replay.
         commandId = id;
         activeCommandText = text;
-        pendingCommands.set(payload.correlationText, id);
         try {
-          process.write({ type: 'user', message: { role: 'user', content: payload.content } });
+          inputs.send(text, id, attachments);
         } catch (error) {
-          pendingCommands.delete(payload.correlationText);
           commandId = undefined;
           activeCommandText = undefined;
           throw error;
         }
       },
+      steer: inputs.steer,
+      steerAcceptance: 'consumption',
       async respond(requestId: string, response: NativeSessionResponse) {
         const request = pendingRequests.get(requestId);
         if (!request) throw new Error('Native request is stale or belongs to another session');
-        const toolName = typeof request.tool_name === 'string' ? request.tool_name : undefined;
-        if (toolName === 'AskUserQuestion') {
-          if (!response.answers) throw new Error('Question response requires answers');
-          const input = record(request.input);
-          const answers: Record<string, string | string[]> = {};
-          for (const rawQuestion of Array.isArray(input.questions) ? input.questions : []) {
-            const question = record(rawQuestion);
-            if (typeof question.question !== 'string') continue;
-            const selected = response.answers[question.question];
-            if (!selected || selected.length === 0) continue;
-            answers[question.question] = question.multiSelect === true ? selected : selected[0]!;
-          }
-          process.write({
-            type: 'control_response',
-            response: {
-              subtype: 'success',
-              request_id: requestId,
-              response: { behavior: 'allow', updatedInput: { ...input, answers } },
-            },
-          });
-        } else {
-          if (!response.decision) throw new Error('Approval response requires a decision');
-          const approve = response.decision === 'approve';
-          process.write(claudeApprovalReply(requestId, approve, request.input));
-        }
+        process.write(claudeRequestReply(requestId, request, response));
         pendingRequests.delete(requestId);
         publish({
           type: 'approval.resolved',

@@ -693,18 +693,32 @@ export async function waitForChatTurn(
   });
 }
 
+export interface ChatSendOptions {
+  delivery?: 'steer';
+  /** Hold the message until a busy session's turn ends, instead of adding it to that turn. */
+  queue?: boolean;
+  wait?: boolean;
+  timeoutSec?: number;
+  node?: string;
+  start?: boolean;
+  signal?: AbortSignal;
+}
+
+/**
+ * A busy session that takes messages mid-turn gets this one at its next tool boundary, without
+ * interrupting the running tool, instead of after the turn ends. The host falls back to an
+ * ordinary send when the turn has ended or an approval is pending.
+ */
+function chatSendDelivery(session: NativeSessionInfo, options: ChatSendOptions) {
+  if (options.delivery || options.queue) return options.delivery;
+  return session.state === 'running' && session.capabilities.steer ? 'steer' : undefined;
+}
+
 export async function sendChatMessage(
   client: Pick<GatewayClient, 'call' | 'connect'>,
   target: string,
   text: string,
-  options: {
-    delivery?: 'steer';
-    wait?: boolean;
-    timeoutSec?: number;
-    node?: string;
-    start?: boolean;
-    signal?: AbortSignal;
-  } = {},
+  options: ChatSendOptions = {},
 ): Promise<{
   session: ChatSessionSummary;
   commandId: string;
@@ -766,6 +780,7 @@ export async function sendChatMessage(
   }
   const commandId = randomUUID();
   const summary = summarizeChatSession(resolved, slotMap, activeCopilot);
+  const delivery = chatSendDelivery(resolved, options);
   let receipt: NativeSessionSendResult;
   try {
     receipt = await client.call<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
@@ -773,7 +788,7 @@ export async function sendChatMessage(
       executionNodeId: resolved.executionNodeId,
       commandId,
       text,
-      ...(options.delivery ? { delivery: options.delivery } : {}),
+      ...(delivery ? { delivery } : {}),
     });
   } catch (err) {
     // Preserve the generated commandId when send acknowledgement is lost or uncertain so
@@ -1180,6 +1195,10 @@ export function registerChatCommand(program: Command): void {
       '--wait-timeout <sec>',
       `Turn wait deadline in seconds (default: ${DEFAULT_WAIT_TIMEOUT_SEC}; distinct from root --timeout ms)`,
     )
+    .option(
+      '--queue',
+      'On a busy session, wait for its turn to end instead of adding the message at its next tool boundary',
+    )
     .action(
       async (
         target: string,
@@ -1188,6 +1207,7 @@ export function registerChatCommand(program: Command): void {
           messageFile?: string;
           wait?: boolean;
           waitTimeout?: string;
+          queue?: boolean;
         },
         cmd: Command,
       ) => {
@@ -1205,6 +1225,7 @@ export function registerChatCommand(program: Command): void {
             DEFAULT_WAIT_TIMEOUT_SEC,
           );
           const result = await sendChatMessage(ctx.client, target, text, {
+            queue: opts.queue,
             wait: opts.wait,
             timeoutSec,
             node: selectedNodeOption(cmd),
