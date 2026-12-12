@@ -110,16 +110,17 @@ export function reviewAttemptPolicyRound(
     reviewRoundAdmissionId(lineage, attempt.loopNumber, attempt.startedAt),
   );
   if (direct !== undefined) return direct;
-  // Legacy attempt timestamps can reflect the mark start. Only an exact matching
-  // context can recover the immutable launch, including after a WARM session reuse.
+  // One receipt (a WARM resume and its COLD fallback share it): launch time, or mark start+loop.
   const contexts = (run.agentContexts ?? []).filter(
     (context) =>
       context.role === 'review' &&
       (context.reviewId ?? context.id) === lineage &&
-      (context.reviewLoopNumber ?? 1) === attempt.loopNumber &&
-      [context.startedAt, context.attemptStartedAt].includes(attempt.startedAt),
+      (context.startedAt === attempt.startedAt ||
+        ((context.reviewLoopNumber ?? 1) === attempt.loopNumber &&
+          context.attemptStartedAt === attempt.startedAt)),
   );
-  return contexts.length === 1 ? reviewContextPolicyRound(run, contexts[0]) : undefined;
+  const receipts = [...new Set(contexts.map(reviewContextRoundId))];
+  return receipts.length === 1 ? reviewPolicyRound(run, receipts[0]) : undefined;
 }
 
 function scopedRuns(run: Run, stored: readonly Run[]): Run[] {

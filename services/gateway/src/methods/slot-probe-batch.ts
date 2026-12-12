@@ -3,6 +3,9 @@ import type { ExecResult } from '@farmslot/protocol';
 /** A probe that did not finish within its deadline, or a batch that could not run. */
 export type SlotProbeOutcome = ExecResult | undefined;
 
+/** `support` probes call farm scripts and wait for the node support bundle; `plain` ones do not. */
+export type SlotProbeBatch = 'plain' | 'support';
+
 const RECORD = '\u001e';
 const FIELD = '\u001f';
 
@@ -70,26 +73,31 @@ export async function runSlotProbeBatches(
   options: {
     needsBundle: (command: string) => boolean;
     timeoutSeconds: number;
-    runBatch: (script: string) => Promise<string | undefined>;
+    runBatch: (script: string, batch: SlotProbeBatch) => Promise<string | undefined>;
   },
 ): Promise<SlotProbeOutcome[]> {
   const present = commands.flatMap((command, index) => (command ? [{ command, index }] : []));
   const results: SlotProbeOutcome[] = commands.map(() => undefined);
-  const groups = [
-    present.filter((entry) => !options.needsBundle(entry.command)),
-    present.filter((entry) => options.needsBundle(entry.command)),
-  ].filter((group) => group.length > 0);
+  const groups = (['plain', 'support'] as const)
+    .map((batch) => ({
+      batch,
+      entries: present.filter(
+        (entry) => options.needsBundle(entry.command) === (batch === 'support'),
+      ),
+    }))
+    .filter(({ entries }) => entries.length > 0);
   await Promise.all(
-    groups.map(async (group) => {
+    groups.map(async ({ batch, entries }) => {
       const stdout = await options.runBatch(
         slotProbeScript(
-          group.map((entry) => entry.command),
+          entries.map((entry) => entry.command),
           options.timeoutSeconds,
         ),
+        batch,
       );
       if (stdout === undefined) return;
-      parseSlotProbeOutput(stdout, group.length).forEach((result, position) => {
-        results[group[position].index] = result;
+      parseSlotProbeOutput(stdout, entries.length).forEach((result, position) => {
+        results[entries[position].index] = result;
       });
     }),
   );

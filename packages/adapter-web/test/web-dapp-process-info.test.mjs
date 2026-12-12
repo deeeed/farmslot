@@ -7,8 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { readNativeProcArgs } from '@farmslot/protocol/scripts/native-proc-args.mjs';
+import { resolvePython } from '@farmslot/protocol/scripts/python.mjs';
+
 import { blindBrowserOptions } from '../src/web-dapp/lib/blind-browser.mjs';
-import { readNativeProcArgs } from '../src/web-dapp/lib/native-proc-args.mjs';
 import { processInfo } from '../src/web-dapp/lib/process-info.mjs';
 import {
   ownedProcessIdentity,
@@ -19,7 +21,6 @@ import {
   stopWebDappBrowser,
   terminate,
 } from '../src/web-dapp/lib/processes.mjs';
-import { resolvePython } from '../src/web-dapp/lib/python.mjs';
 
 test('process inspection preserves argv, group, state and start identity without setuid ps', async (t) => {
   const runtime = '/synthetic/slot';
@@ -99,7 +100,7 @@ test(
       mode: 0o755,
     });
     const probe = `
-      import { usablePython } from ${JSON.stringify(new URL('../src/web-dapp/lib/python.mjs', import.meta.url).href)};
+      import { usablePython } from ${JSON.stringify(import.meta.resolve('@farmslot/protocol/scripts/python.mjs'))};
       import { processInfo } from ${JSON.stringify(new URL('../src/web-dapp/lib/process-info.mjs', import.meta.url).href)};
       const python = usablePython();
       const pids = [processInfo(process.pid).pgid, processInfo(process.pid).pgid];
@@ -158,7 +159,7 @@ test(
       { mode: 0o755 },
     );
     const probe = `
-      import { usablePython } from ${JSON.stringify(new URL('../src/web-dapp/lib/python.mjs', import.meta.url).href)};
+      import { usablePython } from ${JSON.stringify(import.meta.resolve('@farmslot/protocol/scripts/python.mjs'))};
       console.log(JSON.stringify([usablePython(), usablePython()]));`;
     const run = spawnSync(process.execPath, ['--input-type=module', '-e', probe], {
       encoding: 'utf8',

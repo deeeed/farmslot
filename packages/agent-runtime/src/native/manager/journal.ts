@@ -33,7 +33,9 @@ import {
   hydrateReplayedConversation,
   updateConversation,
 } from './conversation-view.js';
+import { indexSessionWait } from './session-waits.js';
 import {
+  isSettledState,
   type JournalEntry,
   type ManagerState,
   NativeCommandReceipts,
@@ -55,12 +57,6 @@ export function archiveDirectory(state: Pick<ManagerState, 'root'>): string {
 
 export function summaryPath(state: Pick<ManagerState, 'root'>, journal: string): string {
   return join(state.root, 'summaries', `${basename(journal, '.journal')}.json`);
-}
-
-export function isSettledState(info: NativeSessionInfo, pendingCount: number): boolean {
-  return (
-    ['closed', 'failed'].includes(info.state) && info.processStopped === true && pendingCount === 0
-  );
 }
 
 function createDormantSessionRecord(
@@ -303,7 +299,11 @@ export function persistRecord(
     closeSync(fd);
   }
   fsyncDirectory(state.root);
-  for (const command of commands) previous.commands.set(command.commandId, JSON.stringify(command));
+  for (const command of commands) {
+    previous.commands.set(command.commandId, JSON.stringify(command));
+    record.commands.updateQueue(command);
+  }
+  indexSessionWait(state, record);
   state.persisted.set(record, { info, context, pending, processes, commands: previous.commands });
   record.workerHistory.observe(entry);
   if (entry.info || entry.commands || entry.pending)
@@ -474,6 +474,7 @@ export function archiveSessions(
     for (const directory of [state.root, archive]) fsyncDirectory(directory);
     state.archived.add(record);
     state.sessions.delete(sessionId);
+    state.waitingSessions.delete(record);
     state.dormant.delete(record);
     state.persisted.delete(record);
     rmSync(summaryPath(state, journal), { force: true });

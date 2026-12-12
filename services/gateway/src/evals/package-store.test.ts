@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -719,7 +720,9 @@ test('a judge recipe run that rewrites the harness execution record still finali
   await writeFile(record, '{"recordedAt":"worker"}\n');
   const first = await freezeEvalFirstOutputPackage(run, {});
   assert.ok(
-    first.validationEvidence.some(({ path: file }) => file === 'artifacts/provider-execution.json'),
+    first.validationEvidence.some(
+      ({ path: file }) => file === 'artifacts/eval-worker-evidence/provider-execution.json',
+    ),
   );
   await writeFile(record, '{"recordedAt":"judge recipe run"}\n');
   const judgePath = 'artifacts/eval-first-output/review-loop-1/review-result.json';
@@ -740,6 +743,98 @@ test('a judge recipe run that rewrites the harness execution record still finali
   const finalized = await finalizeEvalResultPackageForRun(run);
   assert.ok(finalized);
   assert.deepEqual(finalized.validationEvidence, first.validationEvidence);
+});
+
+test('a judge that appends to the shared learnings still finalizes with the worker learnings', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-judge-learnings-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = await firstOutputFixture(root, makeRun(root));
+  const learnings = path.join(root, 'task/artifacts/learnings.md');
+  await writeFile(learnings, '- workflow: worker lesson\n');
+  const first = await freezeEvalFirstOutputPackage(run, {});
+  const workerLearnings = first.validationEvidence.find(
+    ({ path: file }) => file === 'artifacts/eval-worker-evidence/learnings.md',
+  );
+  assert.ok(workerLearnings?.sha256);
+  assert.ok(!first.validationEvidence.some(({ path: file }) => file === 'artifacts/learnings.md'));
+  await writeFile(learnings, '- workflow: worker lesson\n- workflow: judge lesson\n');
+  const judgePath = 'artifacts/eval-first-output/review-loop-1/review-result.json';
+  await mkdir(path.join(root, 'task/artifacts/eval-first-output/review-loop-1'), {
+    recursive: true,
+  });
+  await writeFile(
+    path.join(root, 'task', judgePath),
+    JSON.stringify({ verdict: 'pass', issues: [] }),
+  );
+  run.steps = [
+    {
+      name: 'review',
+      status: 'done',
+      outputs: { verdict: 'pass', retryCount: 0, attempts: [{ artifactPaths: [judgePath] }] },
+    },
+  ];
+  const finalized = await finalizeEvalResultPackageForRun(run);
+  assert.ok(finalized);
+  assert.deepEqual(finalized.validationEvidence, first.validationEvidence);
+  // The entry's path resolves to the worker's bytes, so a digest-checked read accepts it.
+  const bytes = await readFile(path.join(root, 'task', workerLearnings.path));
+  assert.equal(bytes.toString(), '- workflow: worker lesson\n');
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), workerLearnings.sha256);
+  assert.equal(bytes.length, workerLearnings.sizeBytes);
+});
+
+test('a package frozen at the shared paths before the worker copies still finalizes', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-legacy-shared-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = await firstOutputFixture(root, makeRun(root));
+  const record = path.join(root, 'task/artifacts/provider-execution.json');
+  const learnings = path.join(root, 'task/artifacts/learnings.md');
+  await writeFile(record, '{"recordedAt":"worker"}\n');
+  await writeFile(learnings, '- workflow: worker lesson\n');
+  const pinned = await freezeEvalFirstOutputPackage(run, {});
+  // Rewrite the frozen package as an earlier gateway wrote it: entries name the shared files.
+  const legacyEvidence = pinned.validationEvidence.map((entry) => ({
+    ...entry,
+    path: entry.path.replace('artifacts/eval-worker-evidence/', 'artifacts/'),
+  }));
+  assert.ok(legacyEvidence.some(({ path: file }) => file === 'artifacts/learnings.md'));
+  await rm(path.join(root, 'task/artifacts/eval-worker-evidence'), { recursive: true });
+  const frozenFile = path.join(
+    path.dirname(run.engineState!.evalExperiment!.packagePath),
+    'first-output.result-package.json',
+  );
+  await writeResultPackageManifest(frozenFile, { ...pinned, validationEvidence: legacyEvidence });
+  await writeFile(record, '{"recordedAt":"judge recipe run"}\n');
+  await writeFile(learnings, '- workflow: worker lesson\n- workflow: judge lesson\n');
+  const judgePath = 'artifacts/eval-first-output/review-loop-1/review-result.json';
+  await mkdir(path.join(root, 'task/artifacts/eval-first-output/review-loop-1'), {
+    recursive: true,
+  });
+  await writeFile(
+    path.join(root, 'task', judgePath),
+    JSON.stringify({ verdict: 'pass', issues: [] }),
+  );
+  run.steps = [
+    {
+      name: 'review',
+      status: 'done',
+      outputs: { verdict: 'pass', retryCount: 0, attempts: [{ artifactPaths: [judgePath] }] },
+    },
+  ];
+  const finalized = await finalizeEvalResultPackageForRun(run);
+  assert.ok(finalized);
+  // The judge replaced the shared bytes, so the final package drops those entries instead of
+  // advertising digests no file serves; the frozen first-output package keeps them.
+  assert.deepEqual(
+    finalized.validationEvidence,
+    legacyEvidence.filter(
+      ({ path: file }) =>
+        !['artifacts/learnings.md', 'artifacts/provider-execution.json'].includes(file),
+    ),
+  );
+  assert.ok(finalized.missingData.includes('frozen-worker-evidence-unavailable'));
+  const kept = await readResultPackageManifest(frozenFile);
+  assert.deepEqual(kept.validationEvidence, legacyEvidence);
 });
 
 test('unavailable first-output measurements stay unknown instead of inheriting later run metrics', async (t) => {

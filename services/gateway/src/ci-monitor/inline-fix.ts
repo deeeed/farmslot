@@ -33,11 +33,7 @@ import {
 } from '../core/config.js';
 import { execOnSlot } from '../core/exec.js';
 import { gitPushTimeoutMs } from '../core/git-push-budget.js';
-import {
-  assertNoUnknownPlaceholders,
-  expandSourceBindings,
-  knownTemplatePlaceholders,
-} from '../core/hooks.js';
+import { expandSourceBindings } from '../core/hooks.js';
 import { resolveExactTmuxWindowPane, shellQuote, tmuxShellSnippet } from '../core/tmux.js';
 import { projectWorkerTemplatePath } from '../core/worker-templates.js';
 import { github } from '../integrations/github-client.js';
@@ -562,21 +558,19 @@ async function writeCIFixTask(
   };
 
   template = expandSourceBindings(template, pv.sourceContext);
-  assertNoUnknownPlaceholders(
-    template,
-    [...Object.keys(ciReplacements), ...knownTemplatePlaceholders(vars, pv)],
-    `CI-fix template for ${run.project}`,
-  );
   // Explicit values land last so CI_ISSUES comment text (which may quote
   // {{...}} tokens verbatim) is never re-expanded and a colliding var cannot
   // consume the placeholder.
   // Inline fixes reuse TASK.md, which may predate stack binding or retargeting.
   // Append current branch instructions and scope even when a project omits their tokens.
   const expanded = [
-    await renderRoleTemplate(template, vars, pv, {
-      ...ciReplacements,
-      BRANCH_UPDATE_INSTRUCTIONS: '',
-    }),
+    await renderRoleTemplate(
+      template,
+      vars,
+      pv,
+      { ...ciReplacements, BRANCH_UPDATE_INSTRUCTIONS: '' },
+      `CI-fix template for ${run.project}`,
+    ),
     '',
     '## CI fix scope',
     '',

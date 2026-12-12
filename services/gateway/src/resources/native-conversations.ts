@@ -17,6 +17,7 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { type ConnectedNode, getNode } from '../fleet/machine-registry.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
+import { releaseNodeStream } from '../fleet/node-stream-release.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
 import { resolveNativeExecutionNode } from '../runners/native/node.js';
 import {
@@ -497,16 +498,16 @@ export class NativeConversations {
       queue = [];
       this.remotes.delete(id);
       if (getNode(node.machine) !== node || node.ws.readyState !== 1) return;
-      void this.requestNode(
-        node,
-        'native.conversation.unsubscribe',
-        { subscriptionId: id },
-        { requireSameConnection: true },
-      ).catch(() => {
-        // An unacknowledged unsubscribe must not leave an orphan source tap. Closing
-        // this exact socket invokes the node's stream cleanup, without stopping its host.
-        node.ws.close(1011, 'native conversation unsubscribe failed');
-      });
+      releaseNodeStream(
+        node.ws,
+        this.requestNode(
+          node,
+          'native.conversation.unsubscribe',
+          { subscriptionId: id },
+          { requireSameConnection: true },
+        ),
+        'native conversation unsubscribe failed',
+      );
     };
     try {
       const initial = (await this.requestNode(
@@ -542,6 +543,9 @@ export class NativeConversations {
       };
     } catch (error) {
       stop();
+      // The node's refusal is a plain error here; viewers act on its code.
+      if (error instanceof Error && 'code' in error && error.code === 'NATIVE_SOURCE_UNAVAILABLE')
+        throw new GatewayMethodError('NATIVE_SOURCE_UNAVAILABLE', error.message);
       throw error;
     }
   }

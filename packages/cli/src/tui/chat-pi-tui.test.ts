@@ -2745,6 +2745,67 @@ test('pi-tui /steer-queued reports the confirmed outcome, surfaces failures with
   await handle.done;
 });
 
+test('pi-tui shows a steer the runner has not confirmed, then folds it into its turn', async (t) => {
+  const session = makeSession({ state: 'running' });
+  const event = (
+    sequence: number,
+    fields: Pick<NativeSessionEvent, 'type'> & Partial<NativeSessionEvent>,
+  ): NativeSessionEvent => ({
+    sessionId: session.id,
+    generation: session.generation,
+    sequence,
+    at: new Date(sequence * 1000).toISOString(),
+    ...fields,
+  });
+  const events = [
+    event(1, { type: 'command.submitted', commandId: 'first', text: 'Run the suite' }),
+    event(2, { type: 'turn.started', commandId: 'first', turnId: 'turn-1' }),
+    event(3, {
+      type: 'command.submitted',
+      commandId: 'lane',
+      text: 'Stop before the push',
+      data: { directSteer: true },
+    }),
+  ];
+  let emitEvent: ((frame: EventFrame) => void) | undefined;
+  const handle = startTrackedChatPiTui(t, {
+    connection: {
+      call: async <T>(): Promise<T> => makeSubscribeResult(session, events) as T,
+      onEvent(handler) {
+        emitEvent = handler;
+        return () => {};
+      },
+      onClose: () => () => {},
+      close() {},
+    },
+    gatewayUrl: 'ws://test:1',
+    initialSession: session,
+    terminal: new VirtualTerminal(100, 32),
+  });
+  await waitForScreen(handle, /You \(unconfirmed\): Stop before the push/u);
+  emitEvent?.({
+    type: 'event',
+    event: Events.NATIVE_SESSION_DELTA,
+    payload: {
+      subscriptionId: `sub-${session.id}`,
+      kind: 'delta',
+      cursor: {
+        executionNodeId: 'local',
+        hostGeneration: 'h1',
+        sessionId: session.id,
+        generation: session.generation,
+        sequence: 4,
+      },
+      page: {
+        cursor: 4,
+        events: [event(4, { type: 'command.accepted', commandId: 'lane', turnId: 'turn-1' })],
+      },
+    } satisfies NativeSessionDeltaPayload,
+  });
+  const joined = await waitForScreen(handle, /\[steer\] Stop before the push/u);
+  assert.doesNotMatch(joined, /unconfirmed/u);
+});
+
 test('pi-tui queued tray reflows on resize while the runner waits for approval', async (t) => {
   // `waiting` keeps the telemetry tick off, so only the resize itself can resize the tray.
   const session = makeSession({ state: 'waiting' });

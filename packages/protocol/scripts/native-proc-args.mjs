@@ -39,8 +39,9 @@ export function runNativeProcessProbe(source, pid, { python = usablePython } = {
       'macOS process inspection requires a usable python3; install Python or Command Line Tools',
     );
   // Absent/denied identities are JSON null. Interpreter failures must propagate.
+  // -I -S: the caller's PYTHON* variables and site packages cannot replace the stdlib modules.
   return JSON.parse(
-    execFileSync(interpreter, ['-c', source, String(pid)], {
+    execFileSync(interpreter, ['-I', '-S', '-c', source, String(pid)], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: PYTHON_TIMEOUT_MS,
@@ -48,7 +49,7 @@ export function runNativeProcessProbe(source, pid, { python = usablePython } = {
   );
 }
 
-export function readNativeProcArgs(pid, { includeEnvironment = false } = {}) {
+export function readNativeProcArgs(pid, { includeEnvironment = false, python } = {}) {
   if (process.platform !== 'darwin') return null;
   if (!Number.isSafeInteger(pid) || pid <= 0) return null;
   return runNativeProcessProbe(
@@ -59,5 +60,6 @@ except (OSError, ValueError):
     print('null')
 `,
     pid,
+    python ? { python } : undefined,
   );
 }

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 
-import { PYTHON_TIMEOUT_MS, usablePython } from './python.mjs';
+import { PYTHON_TIMEOUT_MS, usablePython } from '@farmslot/protocol/scripts/python.mjs';
 
 // This opt-in is supplied by the blind worker boundary, never a general Chrome
 // flag. LaunchServices would delegate to an unsandboxed service, so spawn directly.

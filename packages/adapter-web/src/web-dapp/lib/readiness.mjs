@@ -8,7 +8,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { readNativeProcArgs } from './native-proc-args.mjs';
+import { readNativeProcArgs } from '@farmslot/protocol/scripts/native-proc-args.mjs';
+
 import { ownsProcess, pidAlive, portFree } from './processes.mjs';
 import {
   canonicalPath,
@@ -86,7 +87,7 @@ export const systemProbe = Object.freeze({
   procArgs: (pid) => readNativeProcArgs(pid, { includeEnvironment: true }),
 });
 
-export { pythonFor } from './python.mjs';
+export { pythonFor } from '@farmslot/protocol/scripts/python.mjs';
 
 export function environmentValue(env, name) {
   const entry = env.find((item) => item.startsWith(`${name}=`));

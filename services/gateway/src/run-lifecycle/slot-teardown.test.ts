@@ -2086,7 +2086,7 @@ test('the engine failure path stops the runtime before dropping its slot ownersh
   const { makeRun } = await import('../run-engine/test-fixtures.js');
   Object.assign(run, makeRun({ id: RUN_ID, slotId: SLOT_ID, status: 'failed' }));
   configuredResources = slotRuntimeResources();
-  const { cleanupSlotAfterRunFailure } = await import('../run-engine/orchestrator.js');
+  const { cleanupSlotAfterRunFailure } = await import('../run-engine/failed-run-slot-cleanup.js');
   await cleanupSlotAfterRunFailure(SLOT_ID, RUN_ID, 'review failure');
   assert.deepEqual(stoppedResources, ['ios-sim', 'browser', 'dev-server']);
   assert.equal(slotRow?.lifecycle, 'ready');

@@ -95,7 +95,6 @@ import {
   ticketSlug as computeTicketSlug,
 } from '../intelligence/engine.js';
 import { getPRRawData, parseJsonLines } from '../methods/pr/raw-cache.js';
-import { ensureNodeSupportBundle } from '../node-support/ensure.js';
 import { harnessRoot } from '../projects/harness-root.js';
 import { extractRecipeFromPRBody, materializeExtractedRecipe } from '../quality/pr-body-recipe.js';
 import { usesPreviousReviewDelta } from '../review/session-mode.js';
@@ -116,7 +115,7 @@ import {
 } from './acceptance-registration.js';
 import {
   assertAcceptanceContractVersion1,
-  farmslotDirectoryForSlot,
+  supportDirTemplateVars,
 } from './agent-runtime-script.js';
 import { fetchPRCompletionIntake, originalPRCompletionCriteria } from './completion-intake.js';
 import {
@@ -1132,8 +1131,8 @@ export async function writeTaskFile(
     ? { PUBLICATION_BASE: publicationBase }
     : {};
 
-  const farmslotDirForSlot = await farmslotDirectoryForSlot(slotVars);
-  const runtimeBindings = { farmslot_dir: farmslotDirForSlot };
+  const supportVars = await supportDirTemplateVars(slotVars, projectVars);
+  const runtimeBindings = { farmslot_dir: supportVars.farmslot_dir };
 
   // Run and slot values set above stay reserved: a slot var never replaces them.
   const reservedTaskVars = new Set(Object.keys(vars));
@@ -1187,15 +1186,7 @@ export async function writeTaskFile(
   Object.assign(vars, branchReplacements);
 
   // Use the same connected installation for task paths and configured commands.
-  vars.farmslot_dir = farmslotDirForSlot;
-  vars.FARMSLOT_DIR = farmslotDirForSlot;
-  // Pack scripts run from the slot's selected node-support bundle (ADR-035),
-  // the same root its hooks and fixtures use.
-  const support = await ensureNodeSupportBundle(slotVars, projectVars.runtimeDir || '.agent', {
-    projectVars,
-  });
-  vars.node_support_dir = support?.supportDir ?? farmslotDirForSlot;
-  vars.NODE_SUPPORT_DIR = vars.node_support_dir;
+  Object.assign(vars, supportVars);
 
   // ─── Linked tickets (plural, pre-rendered markdown) ───
   // A PR can reference multiple tickets ("Fixes PROJ-123, PROJ-456"). Templates

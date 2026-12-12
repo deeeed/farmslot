@@ -1,7 +1,7 @@
 import type { Principal } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
-import { resolveNativeExecutionNode } from '../runners/native/node.js';
+import { issuedNodeAssignments, resolveNativeExecutionNode } from '../runners/native/node.js';
 
 import { readCredentialStoreSnapshot, VIRTUAL_PRINCIPAL_IDS } from './credential-store.js';
 import { requireGenerationZeroOwner } from './native-node.js';
@@ -38,6 +38,32 @@ export function standaloneOwners(principal: Principal): Map<string, string> {
   const local = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
   if (local) owners.set('local', local);
   return owners;
+}
+
+export interface StandaloneWaitTarget {
+  owner: string;
+  /** The issued authority a read ran under. A result holds only while this is unchanged. */
+  issuance: string;
+}
+
+/**
+ * Targets whose issued owner can be delegated to, including disconnected nodes. A node whose last
+ * credential was revoked is none: the router refuses it, so nothing about it can be checked.
+ */
+export function standaloneWaitTargets(): Map<string, StandaloneWaitTarget> {
+  const store = readCredentialStoreSnapshot();
+  const owners = new Set(
+    store.principals
+      .filter((p) => p.subject.type !== 'node' && (p.generation ?? 0) === 0)
+      .map((p) => p.id),
+  );
+  const targets = new Map<string, StandaloneWaitTarget>();
+  for (const [machine, { owner, principalId, credentialIds }] of issuedNodeAssignments(store))
+    if (owners.has(owner))
+      targets.set(machine, { owner, issuance: [owner, principalId, ...credentialIds].join(' ') });
+  const local = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  if (local && owners.has(local)) targets.set('local', { owner: local, issuance: local });
+  return targets;
 }
 
 export function standaloneOwner(principal: Principal, executionNodeId: string): string {

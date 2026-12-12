@@ -14,6 +14,7 @@ import {
 } from '@farmslot/protocol';
 
 import { TMUX_FIELD_SEPARATOR } from '../../core/tmux-fields.js';
+import { IDLE_STATE_MARKER } from '../../prepare/idle-state.js';
 
 const runRoot = mkdtempSync(path.join(tmpdir(), 'release-owner-runs-'));
 process.env.FARMSLOT_RUNS_DIR = runRoot;
@@ -70,6 +71,7 @@ const applies = (
 
 const execForTest = async (_vars: unknown, cmd: string) => {
   slotCommands.push(cmd);
+  if (cmd.includes('config --local --get-all farmslot.blindRun')) return { ...ok(), exitCode: 1 };
   if (cmd.includes('FARMSLOT_OWNED_PATH_CLEANUP')) {
     events.push('owned-support');
     return ok(JSON.stringify({ removed: ['CLAUDE.local.md'] }));
@@ -99,6 +101,9 @@ const execForTest = async (_vars: unknown, cmd: string) => {
       ].join('\n'),
     );
   }
+  // A slot on a work branch: the idle reset reads it as not idle and resets.
+  if (cmd.includes(IDLE_STATE_MARKER))
+    return ok(`${IDLE_STATE_MARKER}\nlinked=0\nbranch=feat/work\nhead=a1\nbase=b2\ndirty=0\n`);
   if (cmd.startsWith(': farmslot-owned-process-reap')) {
     events.push('browser-session-reap');
     for (const [pid, survives] of browserSession) if (!survives) browserSession.delete(pid);

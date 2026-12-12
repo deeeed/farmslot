@@ -32,6 +32,7 @@ import { inferArtifactPurpose } from '../core/index.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
 
 import { blindTrialEligibility } from './blind-inputs.js';
+import { pinJudgeSharedWorkerEvidence, verifyFrozenEvidence } from './judge-shared-evidence.js';
 
 export const EXPERIMENT_MANIFEST_FILENAME = 'experiment-manifest.json';
 export const RESULT_PACKAGE_DIR = 'packages';
@@ -39,9 +40,6 @@ export const REFERENCE_PACKAGE_FILENAME = 'reference.result-package.json';
 export const CANDIDATE_PACKAGE_FILENAME = 'candidate.result-package.json';
 export const MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES = 2000;
 export const MAX_RESULT_PACKAGE_ARTIFACT_SCAN_DEPTH = 8;
-
-/** The recipe harness rewrites its execution record on every run, a judge's included. */
-const RECIPE_EXECUTION_RECORD = 'artifacts/provider-execution.json';
 
 const GATEWAY_OWNED_ARTIFACTS = new Set([
   `artifacts/${EXPERIMENT_MANIFEST_FILENAME}`,
@@ -740,8 +738,11 @@ export async function freezeEvalFirstOutputPackage(
     baseline: { source: 'local-git', baseSha: link.blind.baseSha, capturedAt: first.capturedAt },
     head: { source: 'local-git', headSha: first.headSha, capturedAt: first.capturedAt },
     // Contribution provenance is already frozen in diff; these are engine-owned outputs.
-    validationEvidence: snapshot.validationEvidence.filter(
-      ({ path: file }) => !['artifacts/diff.txt', 'artifacts/diff-stat.json'].includes(file),
+    validationEvidence: await pinJudgeSharedWorkerEvidence(
+      path.dirname(run.taskFile!),
+      snapshot.validationEvidence.filter(
+        ({ path: file }) => !['artifacts/diff.txt', 'artifacts/diff-stat.json'].includes(file),
+      ),
     ),
   });
 }
@@ -773,12 +774,7 @@ export async function finalizeEvalResultPackageForRun(
     let snapshot = frozen ?? (await captureEvalPackage(run, currentPackage));
     if (frozen) {
       const artifacts = await scanResultPackageArtifacts(path.dirname(run.taskFile), run);
-      for (const expected of frozen.validationEvidence) {
-        if (expected.path === RECIPE_EXECUTION_RECORD) continue;
-        const actual = artifacts.find(({ path: file }) => file === expected.path);
-        if (!actual || actual.sha256 !== expected.sha256 || actual.sizeBytes !== expected.sizeBytes)
-          throw new Error(`Frozen eval worker evidence changed: ${expected.path}`);
-      }
+      const verified = verifyFrozenEvidence(frozen, artifacts);
       const review = run.steps.find(({ name }) => name === 'review')?.outputs;
       const invalidSkipped =
         frozen.comparisonEligibility?.status === 'invalid' &&
@@ -811,6 +807,7 @@ export async function finalizeEvalResultPackageForRun(
       );
       snapshot = {
         ...frozen,
+        ...verified,
         reviewEvidence: artifacts.filter(({ path: file }) => paths.has(file)),
       };
     }

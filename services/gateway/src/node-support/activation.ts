@@ -301,6 +301,8 @@ export interface NodeSupportActivationParams {
   supportDir: string;
   supportHash: string;
   selectionPath?: string;
+  /** Where the node mounts external volumes; defaults to /Volumes on macOS, none elsewhere. */
+  volumesRoot?: string;
   readerTtlMs?: number;
   /** Unknown inventory permits selection, but cannot authorize any pruning. */
   references: NodeSupportRetentionReferences | null;
@@ -315,8 +317,11 @@ export function buildNodeSupportActivationCommand(params: NodeSupportActivationP
     supportRoot: path.posix.dirname(params.supportDir),
     legacySupportSuffix: legacyRemoteFarmPaths().code.support.slice(1),
   };
-  const script = `import fcntl,hashlib,json,os,re,shutil,subprocess,sys,time
+  const script = `import fcntl,hashlib,json,os,re,shutil,subprocess,sys,time,traceback
 from pathlib import Path
+# Logs show stderr's first line: lead with the exception, then its traceback.
+def report(kind,error,trace):sys.stderr.write(kind.__name__+': '+str(error)+'\\n');traceback.print_exception(kind,error,trace)
+sys.excepthook=report
 d=json.load(sys.stdin);root=Path(d['supportRoot']);root.mkdir(parents=True,exist_ok=True)
 assert not root.is_symlink()
 with (root/'.activation.lock').open('a') as lock:
@@ -340,7 +345,16 @@ with (root/'.activation.lock').open('a') as lock:
   temporary.write_text(json.dumps({'expiresAt':max(previous,time.time()+d['readerTtlMs']/1000)}));os.replace(temporary,lease)
   print(json.dumps({'reader':d['supportHash']}));sys.exit(0)
  def select():
-  selection=Path(d['selectionPath']).expanduser();selection.parent.mkdir(parents=True,exist_ok=True)
+  selection=Path(d['selectionPath']).expanduser()
+  # An absent volume, or the directory one left behind, is not a place to write: name it instead.
+  mounts=d.get('volumesRoot') or ('/Volumes' if sys.platform=='darwin' else None)
+  if mounts and os.path.isdir(mounts):
+   parent=Path(os.path.realpath(selection.parent))
+   # Compare directories, not spellings: /volumes is /Volumes on a case-insensitive disk.
+   for volume in (parent,*parent.parents):
+    if volume!=volume.parent and volume.parent.exists() and os.path.samefile(volume.parent,mounts) and not os.path.ismount(volume):
+     sys.exit('repo volume not mounted: '+str(Path(mounts)/volume.name))
+  selection.parent.mkdir(parents=True,exist_ok=True)
   temporary=selection.with_name(selection.name+'.'+str(os.getpid())+'.tmp')
   try:
    temporary.write_text(d['supportHash']+'\\n');os.chmod(temporary,0o644);os.replace(temporary,selection)

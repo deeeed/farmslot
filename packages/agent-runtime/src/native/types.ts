@@ -71,6 +71,12 @@ export interface NativeAdapterSession {
   setApprovalMode?(mode: NativeApprovalMode): Promise<void>;
   /** Adds input to the running turn (`capabilities.steer`); rejects when the runner refuses it. */
   steer?(text: string, commandId: string, attachments?: NativeAdapterAttachment[]): Promise<void>;
+  /**
+   * When a steered message's `command.accepted` arrives. `reply` (default): when the runner
+   * answers the steer request. `consumption`: when the runner takes the message in, which can be
+   * after the turn it was sent to has ended, as the next turn.
+   */
+  steerAcceptance?: 'reply' | 'consumption';
   respond(requestId: string, response: NativeSessionResponse): Promise<void>;
   interrupt(): Promise<void>;
   close(): Promise<void>;

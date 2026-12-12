@@ -11,6 +11,7 @@ import type {
 
 import { type ConnectedNode, getNode } from '../fleet/machine-registry.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
+import { releaseNodeStream } from '../fleet/node-stream-release.js';
 import { getRunnerSessionHistoryProvider } from '../runners/worker-session-history.js';
 
 interface Listener {
@@ -280,12 +281,16 @@ export class LegacySessionAppends {
         getNode(source.node.machine) === source.node &&
         source.node.ws.readyState === 1
       )
-        void sendNodeRequest(
-          source.node,
-          'fs.watch.stop',
-          { requestId: source.requestId },
-          { requireSameConnection: true },
-        ).catch(() => source.node?.ws.close(1011, 'legacy history unsubscribe failed'));
+        releaseNodeStream(
+          source.node.ws,
+          sendNodeRequest(
+            source.node,
+            'fs.watch.stop',
+            { requestId: source.requestId },
+            { requireSameConnection: true },
+          ),
+          'legacy history unsubscribe failed',
+        );
     }
   }
 }

@@ -1,0 +1,2 @@
+- Opening several large chats on one node no longer closes its gateway connection. When chats fill their share of the connection, a running chat ends alone and resyncs, and a new one is refused as busy.
+- The node logs the close code and reason when its gateway connection ends.

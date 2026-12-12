@@ -36,6 +36,8 @@ mock.module('../core/config.js', {
     },
   },
 });
+// A legacy recovered re-review launched at loop 5 but recorded its verdict as loop 2.
+let legacyLaunchAt: string | undefined;
 // Every reviewer launch reaches the native reviewer; none may happen at the cap.
 let reviewerLaunches = 0;
 type NativeReviewInput = Parameters<typeof runNativeReviewAgent>[0];
@@ -82,6 +84,7 @@ const { executeReview } = await import('./orchestrator.js');
 const { readReviewedInputs } = await import('./reviewed-inputs.js');
 const {
   admitReviewRound,
+  reviewAttemptPolicyRound,
   reviewLaunchStartedAt,
   reviewRoundAdmissionId,
   settleReviewRoundNoVerdict,
@@ -151,6 +154,7 @@ async function recoveredFixAtCap(
     }));
   t.after(async () => {
     capturedFixOverride = undefined;
+    legacyLaunchAt = undefined;
     resetWarmReviewerSessionsForTest();
     nativeReviewer = async () => ({ verdict: 'pass', issues: [] });
     await slotRow([]);
@@ -203,7 +207,8 @@ async function recoveredFixAtCap(
                   attempts: [
                     {
                       mode: 'cold' as const,
-                      loopNumber: 1,
+                      loopNumber: legacyLaunchAt ? 2 : 1,
+                      ...(legacyLaunchAt ? { startedAt: legacyLaunchAt } : {}),
                       verdict: 'issues' as const,
                       unresolvedCount: 1,
                       issues: [{ file: 'a.ts', line: 1, description: 'fix the finding' }],
@@ -229,6 +234,23 @@ async function recoveredFixAtCap(
         }
       : {}),
     agentContexts: [
+      ...(legacyLaunchAt
+        ? [
+            {
+              id: 'legacy-reviewer',
+              role: 'review' as const,
+              label: 'Reviewer',
+              status: 'complete' as const,
+              runId: run.id,
+              slotId: vars.slotId,
+              runner: 'claude',
+              reviewId: 'refusal-lineage',
+              reviewLoopNumber: 5,
+              startedAt: legacyLaunchAt,
+              updatedAt: legacyLaunchAt,
+            },
+          ]
+        : []),
       {
         id: 'review-fix',
         role: 'review-fix',
@@ -410,8 +432,43 @@ test('a recovered completed 50-line fix without retained severities gets a real 
     artifactPaths: ['artifacts/fix-delta.diff'],
     sourceLinesChanged: 50,
   };
-  const { launches } = await recoveredFixAtCap(t, { status: 'complete' }, false);
+  const { result, launches } = await recoveredFixAtCap(t, { status: 'complete' }, false);
   assert.equal(launches, 1);
+  // The owning review's recorded round keeps its result links; it is not rebuilt.
+  assert.deepEqual(result.attempts?.[0]?.artifactPaths, ['artifacts/original-review.json']);
+  assert.deepEqual(
+    result.attempts?.map((attempt) => [attempt.loopNumber, attempt.verdict]),
+    [
+      [1, 'issues'],
+      [2, 'pass'],
+    ],
+  );
+});
+
+test('a recovered fix keeps a misnumbered legacy verdict once, matched by its launch', async (t) => {
+  capturedFixOverride = {
+    snapshot: {
+      source: 'local-git',
+      capturedAt: new Date().toISOString(),
+      fixBaseSha: 'a'.repeat(40),
+      fixHeadSha: 'b'.repeat(40),
+      diffStat: { files: 1, additions: 50, deletions: 0 },
+    },
+    artifactPaths: ['artifacts/fix-delta.diff'],
+    sourceLinesChanged: 50,
+  };
+  legacyLaunchAt = new Date(Date.now() - 120_000).toISOString();
+  const { result, launches } = await recoveredFixAtCap(t, { status: 'complete' }, false);
+  assert.equal(launches, 1);
+  // The loop-2 record is the loop-5 launch's verdict: no synthetic loop-5 copy is added.
+  assert.deepEqual(
+    result.attempts?.map((attempt) => [attempt.loopNumber, attempt.verdict]),
+    [
+      [2, 'issues'],
+      [6, 'pass'],
+    ],
+  );
+  assert.deepEqual(result.attempts?.[0]?.artifactPaths, ['artifacts/original-review.json']);
 });
 
 for (const artifact of [
@@ -625,9 +682,10 @@ test('a fix recovered after a restart is re-reviewed WARM in the pipeline lineag
     await slotRow([]);
     await deleteTestRunIfPresent(run.id);
   });
+  const recheckStartedAt = '2026-12-11T23:16:53.808Z';
   nativeReviewer = async (input) => {
     inputs.push(input);
-    return { verdict: 'pass', issues: [] };
+    return { verdict: 'pass', issues: [], startedAt: recheckStartedAt };
   };
   await slotRow([{ slot: vars.slotId, current_run_id: run.id }]);
   const checklist = taskDirRelPath(taskDir, REVIEW_FIX_CHECKLIST_TARGET.checklist);
@@ -692,6 +750,22 @@ test('a fix recovered after a restart is re-reviewed WARM in the pipeline lineag
     lastReviewedHeadSha: 'reviewed-head',
     priorIssues: [{ file: 'a.ts', line: 1, description: 'fix the finding' }],
   });
+  // The re-review is recorded at the loop it was launched and admitted at, not at
+  // recoveredRetryCount + 1, so its policy round resolves from its admission.
+  assert.deepEqual(
+    result.attempts?.map((attempt) => [attempt.loopNumber, attempt.verdict]),
+    [
+      [3, 'issues'],
+      [4, 'pass'],
+    ],
+  );
+  const recheck = result.attempts!.at(-1)!;
+  await recordedReviewRound(
+    run.id,
+    reviewRoundAdmissionId(pipeline, inputs[0]!.loopNumber, recheckStartedAt),
+  );
+  const status = { id: pipeline, ...recheck, attempts: result.attempts };
+  assert.equal(reviewAttemptPolicyRound(getRun(run.id)!, status, recheck), 1);
 });
 
 test('a failed review through executeReview retires only its own lineage', async (t) => {

@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -196,6 +197,67 @@ test('an unreadable selection or failed verification prevents activation and pru
   assert.equal((await readFile(mine, 'utf8')).trim(), hash('a'));
   assert.ok((await readdir(f.root)).includes(hash('a')));
 });
+
+test('a failed activation leads its stderr with the exception, then the traceback', async (t) => {
+  const f = await fixture(t);
+  await f.bundle(hash('b'));
+  const mine = await f.pointer('mine', hash('b'));
+  const unknown = await f.pointer('other-slot', 'not-a-bundle-hash');
+  const failure = await exec('/bin/sh', [
+    '-c',
+    buildNodeSupportActivationCommand({
+      supportDir: path.join(f.root, hash('b')),
+      supportHash: hash('b'),
+      selectionPath: mine,
+      references: { selectionPaths: [mine, unknown], runHashes: [] },
+      verifyCommand: 'true',
+    }),
+  ]).then(
+    () => assert.fail('activation succeeded'),
+    (error: { stderr: string }) => error.stderr,
+  );
+  const [first, second] = failure.split('\n');
+  assert.equal(first, `ValueError: Invalid node support selection: ${unknown}`);
+  assert.equal(second, 'Traceback (most recent call last):');
+});
+
+for (const { state, leftover, otherCase } of [
+  { state: 'with no directory', leftover: false, otherCase: false },
+  { state: 'that left its directory behind', leftover: true, otherCase: false },
+  { state: 'spelled in another case', leftover: true, otherCase: true },
+]) {
+  test(`a slot repo on an unmounted volume ${state} is named, with nothing created or pruned`, async (t) => {
+    const f = await fixture(t);
+    for (const id of ['a', 'b'].map(hash)) await f.bundle(id);
+    const volumesRoot = await realpath(await mkdtemp(path.join(os.tmpdir(), 'support-volumes-')));
+    t.after(() => rm(volumesRoot, { recursive: true, force: true }));
+    const volume = path.join(volumesRoot, 'external');
+    if (leftover) await mkdir(volume);
+    const spelled = otherCase
+      ? path.join(path.dirname(volumesRoot), path.basename(volumesRoot).toUpperCase(), 'external')
+      : volume;
+    if (otherCase && !(await present(spelled)))
+      return t.skip('this disk is case-sensitive: another case is another directory');
+    const failure = await exec('/bin/sh', [
+      '-c',
+      buildNodeSupportActivationCommand({
+        supportDir: path.join(f.root, hash('b')),
+        supportHash: hash('b'),
+        selectionPath: path.join(spelled, 'repo/.agent/node-support-hash'),
+        volumesRoot,
+        references: { selectionPaths: [], runHashes: [] },
+        verifyCommand: 'true',
+      }),
+    ]).then(
+      () => assert.fail('activation succeeded'),
+      (error: { stderr: string }) => error.stderr,
+    );
+    assert.equal(failure, `repo volume not mounted: ${volume}\n`);
+    assert.deepEqual(await readdir(volumesRoot), leftover ? ['external'] : []);
+    if (leftover) assert.deepEqual(await readdir(volume), []);
+    assert.ok((await readdir(f.root)).includes(hash('a')), 'nothing is pruned');
+  });
+}
 
 test('unknown run inventory selects verified support without pruning bundles or retention journals', async (t) => {
   const f = await fixture(t);

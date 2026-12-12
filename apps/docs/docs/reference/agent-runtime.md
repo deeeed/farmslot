@@ -373,8 +373,22 @@ flight; otherwise it is an ordinary send. The intent is journaled before the run
 runner's reply is acceptance, an error reply fails the command without a resend, and a lost reply
 (the runner stopped, or the request timed out) stays unknown. The receipt carries `steered: true` and settles with the turn it
 joined. Codex steers with `turn/steer` (`expectedTurnId`, the command ID as
-`clientUserMessageId`); Claude and ACP do not declare `steer`. An older host refuses the method
-as unknown.
+`clientUserMessageId`). Claude steers by writing the message to stdin: Claude Code takes it in
+at the next tool boundary without stopping the running tool, and acceptance is its replay of
+the message. A message that misses the turn runs as the next one and settles with it (adapter
+`steerAcceptance: 'consumption'`). ACP does not declare `steer`. `farmslot chat send` steers a
+running session that declares `steer` unless `--queue` is given. Interactive `/compact` waits
+for the current turn to finish. If replay never confirms a steered message after a turn, the
+receipt reports unconfirmed delivery and queued input can continue.
+A list row also says how long the session has waited: `turnStartedAt` while a turn runs,
+`pendingRequestSince` for the oldest open approval or question, and `queuedInputSince` for the
+oldest input still queued. Older hosts omit them. With orchestration enabled, the gateway reads
+active standalone waits once a minute. It raises a stall when an approval or question has
+waited more than 5 minutes, queued input more than 10, or one turn has run more than 30.
+Person admins see `native-stall` in `prPush.list` and receive pushes on registered Companion
+devices. Opening the session from a push requires a Companion build that supports native session
+links. A stall clears when the wait ends. An unreachable host retains its last stalls until its
+owner or node credentials change; after that only a new read can raise them.
 `read` accepts `after` and `limit`, returns a cursor and `hasMore`, and exposes the
 latest 100 receipts. Older IDs remain deduplicated across process generations;
 a missing receipt in a page does not mean the command was never submitted. Consume each page once and

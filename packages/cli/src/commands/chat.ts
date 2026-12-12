@@ -1,12 +1,12 @@
 // chat.ts — `farmslot chat` interactive TUI and structured native session driver (ADR-074).
 // All state lives in the gateway; exiting the terminal client never stops a runner session.
-
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 
 import type { Command } from 'commander';
 
+import { isInteractiveCompactCommand } from '@farmslot/agent-runtime/native/commands';
 import {
   type CopilotRuntimeSession,
   type CopilotStartResult,
@@ -41,13 +41,11 @@ import { createEmitter } from '../envelope.js';
 import type { GatewayClient, GatewayConnection } from '../gateway-client.js';
 import type { OutputContext } from '../output.js';
 
-import { renderReadTranscript, renderSessionTable } from './chat-format.js';
+import { type ChatReadResult, renderReadTranscript, renderSessionTable } from './chat-format.js';
 import {
   buildChatSessionList,
-  type ChatPendingRequestSummary,
   chatSessionScopeKey,
   type ChatSessionSummary,
-  type ChatTurnSummary,
   type ChatWaitOutcome,
   copilotExecutionNodeId,
   copilotStatusUnavailableError,
@@ -62,12 +60,12 @@ import {
   isCopilotTargetAlias,
   isObservationChangedError,
   matchesCopilotNativeSession,
-  projectChatTurns,
   resolveChatTarget,
   sanitizeTerminalText,
   summarizeChatSession,
   summarizePendingRequests,
 } from './chat-model.js';
+import { projectRecentChat } from './chat-turns.js';
 
 const DEFAULT_WAIT_TIMEOUT_SEC = 300;
 const DEFAULT_READ_LAST_TURNS = 10;
@@ -442,14 +440,7 @@ export async function readChatSession(
   client: Pick<GatewayClient, 'call'>,
   target: string,
   options: { last?: number; node?: string } = {},
-): Promise<{
-  session: ChatSessionSummary;
-  turns: ChatTurnSummary[];
-  totalTurns: number;
-  pendingRequests: ChatPendingRequestSummary[];
-  cursor: number;
-  incomplete?: boolean;
-}> {
+): Promise<ChatReadResult> {
   const [inventory, slotMap, copilot] = await Promise.all([
     fetchSessions(client, options.node),
     loadSlotScopeMap(client),
@@ -506,18 +497,15 @@ export async function readChatSession(
   if (!latestPage) {
     throw new Error(`Unable to read session ${targetRef.sessionId}`);
   }
-  const allTurns = projectChatTurns(allEvents, latestPage.commands);
   const analytics = deriveNativeSessionAnalytics({
     session: latestPage.session,
     events: allEvents,
     cumulative: latestPage.analytics,
   });
   const last = options.last ?? DEFAULT_READ_LAST_TURNS;
-  const turns = allTurns.slice(-last);
   return {
     session: summarizeChatSession(latestPage.session, slotMap, copilot, analytics),
-    turns,
-    totalTurns: allTurns.length,
+    ...projectRecentChat(allEvents, latestPage.commands, last),
     pendingRequests: summarizePendingRequests(latestPage.pendingRequests),
     cursor: latestPage.cursor,
     ...(latestPage.hasMore ? { incomplete: true } : {}),
@@ -693,18 +681,33 @@ export async function waitForChatTurn(
   });
 }
 
+export interface ChatSendOptions {
+  delivery?: 'steer';
+  /** Hold the message until a busy session's turn ends, instead of adding it to that turn. */
+  queue?: boolean;
+  wait?: boolean;
+  timeoutSec?: number;
+  node?: string;
+  start?: boolean;
+  signal?: AbortSignal;
+}
+
+/**
+ * A busy session that takes messages mid-turn gets this one at its next tool boundary, without
+ * interrupting the running tool, instead of after the turn ends. The host falls back to an
+ * ordinary send when the turn has ended or an approval is pending.
+ */
+function chatSendDelivery(session: NativeSessionInfo, options: ChatSendOptions, text: string) {
+  if (options.delivery || options.queue) return options.delivery;
+  if (session.runner === 'claude' && isInteractiveCompactCommand(text)) return undefined;
+  return session.state === 'running' && session.capabilities.steer ? 'steer' : undefined;
+}
+
 export async function sendChatMessage(
   client: Pick<GatewayClient, 'call' | 'connect'>,
   target: string,
   text: string,
-  options: {
-    delivery?: 'steer';
-    wait?: boolean;
-    timeoutSec?: number;
-    node?: string;
-    start?: boolean;
-    signal?: AbortSignal;
-  } = {},
+  options: ChatSendOptions = {},
 ): Promise<{
   session: ChatSessionSummary;
   commandId: string;
@@ -766,6 +769,7 @@ export async function sendChatMessage(
   }
   const commandId = randomUUID();
   const summary = summarizeChatSession(resolved, slotMap, activeCopilot);
+  const delivery = chatSendDelivery(resolved, options, text);
   let receipt: NativeSessionSendResult;
   try {
     receipt = await client.call<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
@@ -773,7 +777,7 @@ export async function sendChatMessage(
       executionNodeId: resolved.executionNodeId,
       commandId,
       text,
-      ...(options.delivery ? { delivery: options.delivery } : {}),
+      ...(delivery ? { delivery } : {}),
     });
   } catch (err) {
     // Preserve the generated commandId when send acknowledgement is lost or uncertain so
@@ -1180,6 +1184,10 @@ export function registerChatCommand(program: Command): void {
       '--wait-timeout <sec>',
       `Turn wait deadline in seconds (default: ${DEFAULT_WAIT_TIMEOUT_SEC}; distinct from root --timeout ms)`,
     )
+    .option(
+      '--queue',
+      'On a busy session, wait for its turn to end instead of adding the message at its next tool boundary',
+    )
     .action(
       async (
         target: string,
@@ -1188,6 +1196,7 @@ export function registerChatCommand(program: Command): void {
           messageFile?: string;
           wait?: boolean;
           waitTimeout?: string;
+          queue?: boolean;
         },
         cmd: Command,
       ) => {
@@ -1205,6 +1214,7 @@ export function registerChatCommand(program: Command): void {
             DEFAULT_WAIT_TIMEOUT_SEC,
           );
           const result = await sendChatMessage(ctx.client, target, text, {
+            queue: opts.queue,
             wait: opts.wait,
             timeoutSec,
             node: selectedNodeOption(cmd),

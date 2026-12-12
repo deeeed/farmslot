@@ -83,6 +83,17 @@ let slotRow: Record<string, unknown> | null = null;
 mock.module('../core/state.js', {
   namedExports: { ...state, readSlotRow: async () => slotRow },
 });
+const leftover = await import('../evals/blind-trial-leftover.js');
+/** The trial whose isolated Git the checkout still holds, if any. */
+let marker: string | null = null;
+let replayRestore = async (): Promise<boolean> => false;
+mock.module('../evals/blind-trial-leftover.js', {
+  namedExports: {
+    ...leftover,
+    readSlotBlindTrialMarker: async () => marker,
+    replayInterruptedBlindRestore: () => replayRestore(),
+  },
+});
 let parkRunIds: (string | undefined)[];
 let parkHeads: (string | undefined)[];
 let exactFlags: (boolean | undefined)[] = [];
@@ -132,8 +143,10 @@ beforeEach(() => {
   parkHeads = [];
   exactFlags = [];
   slotRow = null;
+  marker = null;
   inspectGate = undefined;
   inspectOptions.length = 0;
+  replayRestore = async () => false;
 });
 
 test('only an unowned default checkout at the remote default reads as clean, without recovery', async () => {
@@ -369,6 +382,61 @@ test('a node disconnect at the first inspection refuses before any mark; the ret
   });
   assert.deepEqual(parkRunIds, ['validation']);
   assert.deepEqual(parkHeads, ['a'.repeat(40)]);
+});
+
+// A done blind trial whose terminal restore never ran left the checkout on its isolated Git:
+// no origin, protocol.allow=never. The idle return's fetch fails until the Git is restored, and
+// only the fenced recovery may restore it, after the ownership and admission checks.
+test("an ended blind trial's leftover Git goes to the fenced recovery, never restored before it", async () => {
+  workspace.publication = 'baseline';
+  Object.assign(workspace, { branch: 'main', headSha: 'c'.repeat(40) });
+  marker = 'trial-done';
+  inspectFailure = new Error('Cannot fetch the default branch (exit 128)');
+  assert.deepEqual(await reuseSafeIdleSlot('proof', () => {}, { epoch: 7, runId: null }), {
+    kind: 'ready',
+  });
+  assert.deepEqual(inspectOptions, [{ fetch: true }, undefined], 'inspected again without a fetch');
+  assert.equal(recovered.length, 1, 'isolated Git at the default head still takes the recovery');
+});
+
+test('a restore stopped between its Git renames is replayed before the idle return inspects', async () => {
+  workspace.publication = 'unpushed';
+  Object.assign(workspace, { branch: 'trial', headSha: 'c'.repeat(40) });
+  inspectFailure = new Error('not a git repository');
+  replayRestore = async () => {
+    assert.deepEqual(inspectOptions, []);
+    inspectFailure = undefined;
+    return true;
+  };
+  assert.deepEqual(await reuseSafeIdleSlot('proof', () => {}, { epoch: 7, runId: null }), {
+    kind: 'ready',
+  });
+  assert.deepEqual(inspectOptions, [{ fetch: true }]);
+  assert.equal(recovered.length, 1, 'the fenced recovery still runs after the replay');
+});
+
+test('a successor claim seen on the leftover inspection refuses before any restore', async () => {
+  marker = 'trial-done';
+  inspectFailure = new Error('Cannot fetch the default branch (exit 128)');
+  workspace.epoch = 8;
+  workspace.currentRunId = 'next';
+  const result = await reuseSafeIdleSlot('proof', () => {}, { epoch: 7, runId: null });
+  assert.deepEqual(result, {
+    kind: 'unavailable',
+    reason: 'Slot ownership changed before idle return',
+  });
+  assert.deepEqual(recovered, [], 'the recovery that restores Git never started');
+});
+
+test('a fetch failure with no leftover trial Git keeps its own reason', async () => {
+  inspectFailure = new Error('Cannot fetch the default branch (exit 128)');
+  const result = await reuseSafeIdleSlot('proof', () => {}, { epoch: 7, runId: null });
+  assert.deepEqual(result, {
+    kind: 'unavailable',
+    reason: 'Cannot fetch the default branch (exit 128)',
+  });
+  assert.deepEqual(inspectOptions, [{ fetch: true }]);
+  assert.deepEqual(recovered, []);
 });
 
 test('unknown remote publication preserves local work before reset', async () => {

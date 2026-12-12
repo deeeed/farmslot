@@ -18,6 +18,12 @@
     "count": 1
   },
   {
+    "file": "services/gateway/src/evals/blind-restore-state.ts",
+    "literal": " && pwd -P) || exit 2\n    meta=\"${r%/*}/.farmslot-blind-evals\"\n    slot=\"$meta/\"",
+    "reason": "Blind Git capsule leaf beside the explicitly supplied slot checkout, matching blind-git.py swap_marker, not an instance root.",
+    "count": 1
+  },
+  {
     "file": "services/gateway/src/evals/blind-git.py",
     "literal": ".farmslot-blind-evals",
     "reason": "Blind Git capsule leaf inside the explicitly supplied product checkout, not an instance root.",

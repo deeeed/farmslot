@@ -86,10 +86,13 @@ const calls: string[] = [];
 // Blind-trial leftover restores and fetches, in the order recovery ran them.
 const gitOrder: string[] = [];
 let restoreLeftover = async (_assertOwnership: () => Promise<void>): Promise<string | null> => null;
+// A restore stopped between its Git renames: no marked restore by default.
+let replayInterrupted = async (): Promise<boolean> => false;
 mock.module('../../evals/blind-trial-leftover.js', {
   namedExports: {
     restoreLeftoverBlindTrialGit: (_vars: SlotVars, assertOwnership: () => Promise<void>) =>
       restoreLeftover(assertOwnership),
+    replayInterruptedBlindRestore: () => replayInterrupted(),
   },
 });
 // Whether the prepare guard was still held at each moment the slot was published ready.
@@ -400,6 +403,7 @@ beforeEach(async () => {
   calls.length = 0;
   gitOrder.length = 0;
   restoreLeftover = async () => null;
+  replayInterrupted = async () => false;
   onFixtures = async () => {};
   onRelease = async () => {};
   releaseRefusal = undefined;
@@ -1150,4 +1154,31 @@ test('a recovery refused before its fence leaves the cleanup owner in place', as
     completed: ['inspect', 'cleanup'],
     phase: 'reset',
   });
+});
+
+test('a restore stopped between its Git renames replays before inspection', async () => {
+  await seed({ lifecycle: 'ready', phase: null, held_reason: null, workspace_recovery: null });
+  probeError = 'not a git repository';
+  replayInterrupted = async () => {
+    gitOrder.push('replay');
+    probeError = undefined;
+    return true;
+  };
+  const result = await recover();
+  assert.equal(result.refreshed, true, result.detail);
+  assert.deepEqual(gitOrder.slice(0, 2), ['replay', 'fetch']);
+});
+
+test('workspace recovery keeps its hold when a later restore loses closeout', async () => {
+  const { BlindRestoreOutcomeUnknownError } = await import('../../evals/blind-restore-state.js');
+  restoreLeftover = async (assertOwnership) => {
+    await assertOwnership();
+    throw new BlindRestoreOutcomeUnknownError(new Error('node disconnected'));
+  };
+  assert.match((await recover()).detail ?? '', /outcome is unknown/);
+  const row = await core.readSlotRow('example-slot');
+  assert.equal(row?.lifecycle, 'held');
+  assert.equal(row?.cleanup_stop_unconfirmed, true);
+  assert.match((await recover()).detail ?? '', /unconfirmed Git restore/);
+  assert.deepEqual(gitOrder, []);
 });

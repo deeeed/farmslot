@@ -117,6 +117,15 @@ async function readCleanIdleSlot(slotId: string): Promise<boolean> {
   }
 }
 
+/**
+ * Whether a blind trial's isolated Git (no origin, fetch refused) explains a failed fetch. Only
+ * the fenced recovery restores it, after the ownership and admission checks every return passes.
+ */
+async function blindTrialGitIsolated(slotId: string): Promise<boolean> {
+  const { readSlotBlindTrialMarker } = await import('../evals/blind-trial-leftover.js');
+  return (await readSlotBlindTrialMarker(slotId)) !== null;
+}
+
 /** Automatic callers use the same positive evidence and fenced recovery as fleet release. */
 export async function reuseSafeIdleSlot(
   slotId: string,
@@ -140,7 +149,27 @@ export async function reuseSafeIdleSlot(
     // Keep the recovery graph lazy: replay also consumes the pure receipt reader.
     const { inspectSlotWorkspace } = await import('../methods/slot/workspace.js');
     const { loadFleetStatus } = await import('../fleet/state.js');
-    const workspace = await inspectSlotWorkspace(slotId, { fetch: true });
+    const { replayInterruptedBlindRestore } = await import('../evals/blind-trial-leftover.js');
+    await replayInterruptedBlindRestore(
+      slotId,
+      (row) =>
+        !expected ||
+        (Number(row.slot_epoch) === expected.epoch &&
+          (row.current_run_id ?? null) === expected.runId),
+    );
+    let isolated = false;
+    const workspace = await inspectSlotWorkspace(slotId, { fetch: true }).catch(
+      async (error: unknown) => {
+        // Isolated Git a blind trial left behind refuses the fetch. Inspect it without one;
+        // the fenced recovery below restores it, then fetches.
+        const marked = await blindTrialGitIsolated(slotId).catch((read: unknown) => {
+          throw new Error(`${(error as Error).message}; ${(read as Error).message}`);
+        });
+        if (!marked) throw error;
+        isolated = true;
+        return inspectSlotWorkspace(slotId);
+      },
+    );
     if (
       expected &&
       (workspace.epoch !== expected.epoch ||
@@ -162,7 +191,7 @@ export async function reuseSafeIdleSlot(
       parkRunId = resolveIdleReturnParkRunId(owner, workspace, recordedHead);
       if (parkRunId) parkHeadSha = workspace.headSha;
     }
-    if (atVerifiedDefault(workspace)) return { kind: 'ready' };
+    if (!isolated && atVerifiedDefault(workspace)) return { kind: 'ready' };
     if (
       expected?.exactHead &&
       (!parkRunId || workspace.dirtyCount || workspace.headSha !== expected.parkHeadSha)

@@ -4,6 +4,7 @@
 //    video-frame caps (`inputLimits.images`, `FARMSLOT_PI_*_MAX_IMAGES`, `FARMSLOT_PI_*_MODEL_LIMITS`)
 //    and encoded payload byte caps (`FARMSLOT_PI_MAX_IMAGE_BYTES`, `inputLimits.imageBytes`).
 // 3. Transient HTTP 429 concurrency backoff on model POST requests with `Retry-After` support.
+// 4. Tool result sanitization before persistence and the next provider request.
 import {
   assertMediaCapSettings,
   capContextImages,
@@ -16,6 +17,7 @@ import {
   RATE_LIMIT_FETCH_MARKER,
   retryTransientRateLimitFetch,
 } from './pi-rate-limit-retry.mjs';
+import { sanitizeToolResultEvent } from './pi-tool-output-sanitize.mjs';
 
 export const PI_BASH_TIMEOUT_SECONDS = 600;
 
@@ -38,6 +40,7 @@ export default function piBashTimeout(pi) {
     if (event.toolName === 'bash' && event.input.timeout === undefined)
       event.input.timeout = PI_BASH_TIMEOUT_SECONDS;
   });
+  pi.on('tool_result', sanitizeToolResultEvent);
 
   let reportedDrop = '';
   pi.on('context_with_system', (event, ctx) => {

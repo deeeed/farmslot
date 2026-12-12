@@ -1,0 +1,286 @@
+// Real stock Pi and Seatbelt, with a local provider that rejects NUL in tool messages.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { shSingleQuote as q } from '../../../../scripts/lib/shell-quote.mjs';
+import { buildPiLaunch } from '../runners/launch-command.js';
+
+import { withBlindTrialBoundary } from './blind-git.js';
+
+// Pi replaces only the inner sandbox shell, so a timeout must reap the whole process group.
+const groups = new Set<number>();
+function reap(pid: number) {
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch (error) {
+    // ESRCH: the group already exited.
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+  }
+  groups.delete(pid);
+}
+
+async function runGroup(command: string, options: { cwd: string; env: NodeJS.ProcessEnv }) {
+  const child = spawn('/bin/sh', ['-c', command], { ...options, detached: true });
+  const pid = child.pid!;
+  groups.add(pid);
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => (stdout += chunk));
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  const timer = setTimeout(() => reap(pid), 15_000);
+  try {
+    const [code, signal] = await once(child, 'close');
+    assert.equal(code, 0, `exit ${code} ${signal}: ${stderr}`);
+    return { stdout, stderr };
+  } finally {
+    clearTimeout(timer);
+    reap(pid);
+  }
+}
+
+test(
+  'blind stock Pi runs with unlistable runtime tools and provider-safe tool output',
+  {
+    skip: process.platform !== 'darwin',
+    timeout: 30_000,
+  },
+  async (t) => {
+    const pi = execFileSync('/usr/bin/which', ['pi'], { encoding: 'utf8' }).trim();
+    const home = realpathSync(mkdtempSync(path.join(os.homedir(), '.blind-pi-runtime-')));
+    const env = { PATH: process.env.PATH, HOME: home };
+    const repo = path.join(home, 'repo');
+    const capsule = path.join(home, '.farmslot-blind-evals/fixture/run');
+    const boundary = path.join(capsule, 'boundary');
+    const temporary = path.join(boundary, 'tmp');
+    t.after(() => {
+      // Cancellation skips runGroup's finally; reap Pi before deleting its fixture.
+      for (const pid of groups) reap(pid);
+      if (existsSync(temporary)) rmSync(realpathSync(temporary), { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    });
+    const operator = path.join(home, '.pi/agent');
+    mkdirSync(repo);
+    mkdirSync(capsule, { recursive: true });
+    mkdirSync(path.join(operator, 'bin'), { recursive: true });
+    writeFileSync(path.join(operator, 'bin/fd'), '#!/bin/sh\necho "fd 10.2.0"\n', { mode: 0o755 });
+    writeFileSync(path.join(capsule, 'state.json'), '{"originalIsDirectory":true}');
+
+    const replies: string[] = [];
+    const requestTools: string[] = [];
+    const toolCommand =
+      "printf 'tool output before a NUL byte: \\000 followed by readable text\\n'";
+    const server = createServer(async (request, response) => {
+      if (request.url?.endsWith('/models')) {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ data: [] }));
+        return;
+      }
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      const { messages, tools } = JSON.parse(body);
+      for (const tool of tools ?? []) requestTools.push(tool.function?.name);
+      const toolMessage = messages.find((message: { role: string }) => message.role === 'tool');
+      if (toolMessage) {
+        replies.push(toolMessage.content);
+        if (toolMessage.content.includes('\0')) {
+          response.writeHead(400, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ error: { message: 'Null characters are not allowed' } }));
+          return;
+        }
+      }
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      const delta = toolMessage
+        ? { content: 'fixture-turn-complete' }
+        : {
+            role: 'assistant',
+            tool_calls: [
+              {
+                index: 0,
+                id: 'fixture-bash',
+                type: 'function',
+                function: { name: 'bash', arguments: JSON.stringify({ command: toolCommand }) },
+              },
+            ],
+          };
+      for (const choice of [
+        { index: 0, delta, finish_reason: null },
+        { index: 0, delta: {}, finish_reason: toolMessage ? 'stop' : 'tool_calls' },
+      ]) {
+        const chunk = {
+          id: 'fixture',
+          object: 'chat.completion.chunk',
+          created: 0,
+          model: 'fixture',
+          choices: [choice],
+        };
+        response.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      }
+      response.end('data: [DONE]\n\n');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => {
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+    writeFileSync(
+      path.join(operator, 'models.json'),
+      JSON.stringify({
+        providers: {
+          router: {
+            baseUrl,
+            api: 'openai-completions',
+            models: [{ id: 'fixture', name: 'Fixture' }],
+          },
+        },
+      }),
+    );
+    const prepare = (target: string, prepareEnv: NodeJS.ProcessEnv) =>
+      execFileSync(
+        'python3',
+        [
+          '-I',
+          '-c',
+          `import pathlib, runpy, sys
+blind = runpy.run_path(sys.argv[1], run_name='fixture')
+blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
+          fileURLToPath(new URL('./blind-git.py', import.meta.url)),
+          repo,
+          target,
+        ],
+        { env: prepareEnv, timeout: 10_000 },
+      );
+    prepare(capsule, env);
+    const worker = (command: string, names: string[] = []) =>
+      withBlindTrialBoundary(command, { capsule, baseSha: 'a'.repeat(40) }, names);
+    const piHome = realpathSync(path.join(boundary, 'pi-agent'));
+
+    await t.test('capsule tool directories deny listing while named tools run', () => {
+      assert.ok(path.relative(repo, piHome).startsWith('../'));
+      assert.ok(path.relative(repo, boundary).startsWith('../'));
+      for (const directory of [
+        path.join(piHome, 'bin'),
+        path.join(boundary, 'bin'),
+        path.join(boundary, 'libexec'),
+      ]) {
+        assert.ok(readdirSync(directory).length > 0, 'directory exists and contains tools');
+        const result = spawnSync('/bin/sh', ['-c', worker(`/bin/ls ${q(directory)}`)], {
+          cwd: repo,
+          env,
+          encoding: 'utf8',
+          timeout: 5_000,
+        });
+        assert.equal(result.status, 1, directory);
+        assert.match(result.stderr, /Operation not permitted/u);
+      }
+      const output = execFileSync(
+        '/bin/sh',
+        ['-c', worker('"$PI_CODING_AGENT_DIR/bin/fd" --version && ps -o pid= -p $$')],
+        { cwd: repo, env, encoding: 'utf8', timeout: 5_000 },
+      );
+      assert.match(output, /^fd 10\.2\.0\n\s*\d+\s*$/u);
+    });
+
+    await t.test('a configured Pi home denies listing while named tools run', (st) => {
+      const other = path.join(home, '.farmslot-blind-evals/fixture/configured');
+      const otherTemporary = path.join(other, 'boundary/tmp');
+      st.after(() => {
+        if (existsSync(otherTemporary)) rmSync(realpathSync(otherTemporary), { recursive: true });
+      });
+      const configured = path.join(home, 'pool-pi-home');
+      mkdirSync(path.join(configured, 'bin'), { recursive: true });
+      writeFileSync(path.join(configured, 'bin/fd'), '#!/bin/sh\necho "fd configured"\n', {
+        mode: 0o755,
+      });
+      mkdirSync(other, { recursive: true });
+      writeFileSync(path.join(other, 'state.json'), '{"originalIsDirectory":true}');
+      const configuredEnv = { ...env, PI_CODING_AGENT_DIR: configured };
+      prepare(other, configuredEnv);
+      const inside = (command: string) =>
+        spawnSync(
+          '/bin/sh',
+          ['-c', withBlindTrialBoundary(command, { capsule: other, baseSha: 'a'.repeat(40) })],
+          { cwd: repo, env: configuredEnv, encoding: 'utf8', timeout: 5_000 },
+        );
+      const listing = inside(`/bin/ls ${q(path.join(configured, 'bin'))}`);
+      assert.equal(listing.status, 1, listing.stdout);
+      assert.match(listing.stderr, /Operation not permitted/u);
+      const named = inside('"$PI_CODING_AGENT_DIR/bin/fd"');
+      assert.equal(named.stdout, 'fd configured\n', named.stderr);
+    });
+
+    const installer = fileURLToPath(
+      new URL('../../../../scripts/install-runner-observability.mjs', import.meta.url),
+    );
+    execFileSync(process.execPath, [installer, '--runner', 'pi', '--repo', repo], {
+      env,
+      timeout: 5_000,
+    });
+    for (const profile of ['pi-stock', 'pi-farmslot-v1']) {
+      await t.test(
+        `${profile} sanitizes the persisted result and the next provider request`,
+        async () => {
+          replies.length = 0;
+          requestTools.length = 0;
+          const session = path.join(piHome, `${profile}.jsonl`);
+          const launch = buildPiLaunch({
+            binary: `exec ${q(pi)}`,
+            model: 'router/fixture',
+            repo,
+            harnessProfileId: profile,
+          });
+          const providerEnv = {
+            FARMSLOT_PI_OLLAMA: '0',
+            FARMSLOT_PI_ROUTER_URL: baseUrl,
+            FARMSLOT_PI_ROUTER_KEY: 'fixture-only',
+          };
+          const { stdout, stderr } = await runGroup(
+            worker(
+              `${launch} --session ${q(session)} --offline --print 'Run the fixture tool.' </dev/null`,
+              Object.keys(providerEnv),
+            ),
+            { cwd: repo, env: { ...env, ...providerEnv } },
+          );
+          const expected = 'tool output before a NUL byte: \\x00 followed by readable text';
+          assert.match(stdout, /fixture-turn-complete/u, stderr);
+          assert.equal(replies.length, 1);
+          assert.ok(replies[0]?.includes(expected), JSON.stringify(replies));
+          assert.doesNotMatch(replies[0]!, /\0/u);
+          const results = readFileSync(session, 'utf8')
+            .trim()
+            .split('\n')
+            .map((line) => JSON.parse(line))
+            .filter((entry) => entry.message?.role === 'toolResult');
+          assert.equal(results.length, 1);
+          assert.ok(results[0].message.content[0].text.includes(expected));
+          assert.doesNotMatch(results[0].message.content[0].text, /\0/u);
+          // Only the installed enhanced extension registers this tool; a broken import drops it.
+          assert.equal(
+            requestTools.includes('farmslot_task_status'),
+            profile === 'pi-farmslot-v1',
+            JSON.stringify(requestTools),
+          );
+        },
+      );
+    }
+  },
+);

@@ -16,6 +16,7 @@ export function toPassiveCommandReceipt(command: StoredCommand): NativeCommandRe
     textTruncated: _textTruncated,
     attachmentCount: _attachmentCount,
     leaseId: _leaseId,
+    queuedAt: _queuedAt,
     attachments: _attachments,
     ...receipt
   } = command;

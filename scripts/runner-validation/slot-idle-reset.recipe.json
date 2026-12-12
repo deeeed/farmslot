@@ -1,0 +1,32 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Slot idle reset and release-to-prepare handoff",
+  "description": "Use disposable Git repositories and a loopback gateway. The live handoff requires lsof to verify stale lock ownership before release removes the lock.",
+  "workflow": {
+    "entry": "probe",
+    "nodes": {
+      "probe": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json nice -n 10 node --import tsx --test --test-name-pattern='cached idle reset reports|skips the index listing' services/gateway/src/methods/slot/slot-tracking-reset.test.ts services/gateway/src/prepare/idle-state.test.ts",
+        "timeout_ms": 30000,
+        "intent": "Keep the original inspection error and skip the index listing on dirty slots.",
+        "next": "reset"
+      },
+      "reset": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json nice -n 10 node --import tsx --test services/gateway/src/methods/slot/slot-tracking-reset.live.ts",
+        "timeout_ms": 120000,
+        "intent": "Check the fast path, fetch fallback, and cleanup of hidden untracked files.",
+        "next": "handoff"
+      },
+      "handoff": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json nice -n 10 node --import tsx --test services/gateway/src/methods/slot/slot-idle-release.rpc.live.ts",
+        "timeout_ms": 120000,
+        "intent": "Release clears the lock without fetching. Prepare advances to the remote tip.",
+        "next": "done"
+      },
+      "done": { "action": "end", "status": "pass" }
+    }
+  }
+}

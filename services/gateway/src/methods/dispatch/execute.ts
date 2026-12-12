@@ -1653,6 +1653,7 @@ export async function dispatchExecute(
     await verifyBlindTrialForDispatch(
       currentRun,
       options.nativeRetainedFrom?.runId === currentRun.id,
+      { vars, project: projectVars },
     );
   }
 

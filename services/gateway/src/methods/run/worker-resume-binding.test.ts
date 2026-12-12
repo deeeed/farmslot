@@ -19,7 +19,6 @@ const unexpected = () => {
 };
 mock.module('../../run-engine/orchestrator.js', {
   namedExports: {
-    cleanupSlotAfterRunFailure: unexpected,
     setRunFlags: unexpected,
     terminalSlotCleanup: unexpected,
     initRunEngine: unexpected,

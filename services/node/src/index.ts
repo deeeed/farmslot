@@ -98,6 +98,7 @@ import {
   isDeterministicHandshakeRejection,
   registerNode,
 } from './gateway-handshake.js';
+import { streamNativeConversation } from './native-conversation-stream.js';
 
 // Cap the install's service log (scripts/deploy-node.sh) before registration is logged.
 await startServiceLogCap(fileURLToPath(new URL('../node.log', import.meta.url)));
@@ -173,7 +174,7 @@ function connect(): void {
     }
   });
 
-  socket.on('close', () => {
+  socket.on('close', (code, reason) => {
     const link = nodeLinks.get(socket);
     if (link)
       nodeLinkCloseouts.set(
@@ -183,15 +184,16 @@ function connect(): void {
           (error: unknown) => ({ ok: false, error }) as const,
         ),
       );
+    const closeDetail = `(code ${code}${reason.length ? `: ${reason}` : ''})`;
     nodeLinks.delete(socket);
     void requests.close().then(() => execConnections.delete(socket));
     if (ws !== socket) {
       // A superseded socket closing late must not tear down the subscriptions
       // the current socket owns, nor schedule a second reconnect chain.
-      console.log('Superseded gateway socket closed');
+      console.log(`Superseded gateway socket closed ${closeDetail}`);
       return;
     }
-    console.log('Disconnected from gateway');
+    console.log(`Disconnected from gateway ${closeDetail}`);
     nativeSessions.stopObservation();
     fsWatchStopAll();
     stopAllWorkspaceWatches();
@@ -492,53 +494,25 @@ async function handleRequest(
       }
       case 'native.conversation.subscribe': {
         const id = requireString(params, 'subscriptionId');
-        const stream = await nativeSessions.subscribe(
+        await streamNativeConversation({
           id,
-          requireString(params, 'owner'),
-          requireString(params, 'sessionId'),
-          params.after as import('@farmslot/protocol').NativeConversationCursor | undefined,
-          (update) => {
-            if (ws !== socket || socket.readyState !== WebSocket.OPEN) {
-              nativeSessions.unsubscribe(id);
-              return;
-            }
-            const frame = JSON.stringify({
-              type: 'event',
-              event: 'node.native.conversation',
-              payload: { ...update, subscriptionId: id },
-            });
-            if (socket.bufferedAmount + Buffer.byteLength(frame) > 1024 * 1024) {
-              nativeSessions.unsubscribe(id);
-              const terminal = JSON.stringify({
-                type: 'event',
-                event: 'node.native.conversation',
-                payload: { subscriptionId: id, kind: 'terminal', reason: 'resync-required' },
-              });
-              if (socket.bufferedAmount + Buffer.byteLength(terminal) > 1024 * 1024)
-                socket.close(1013, 'Conversation resync required');
-              else socket.send(terminal);
-              return;
-            }
-            socket.send(frame);
+          socket,
+          current: () => ws === socket,
+          source: {
+            subscribe: (deliver) =>
+              nativeSessions.subscribe(
+                id,
+                requireString(params, 'owner'),
+                requireString(params, 'sessionId'),
+                params.after as import('@farmslot/protocol').NativeConversationCursor | undefined,
+                deliver,
+                typeof params.leaseId === 'string' ? params.leaseId : undefined,
+                typeof params.generation === 'string' ? params.generation : undefined,
+              ),
+            unsubscribe: () => nativeSessions.unsubscribe(id),
           },
-          typeof params.leaseId === 'string' ? params.leaseId : undefined,
-          typeof params.generation === 'string' ? params.generation : undefined,
-        );
-        if (ws !== socket || socket.readyState !== WebSocket.OPEN) {
-          nativeSessions.unsubscribe(id);
-          return;
-        }
-        const initialBytes =
-          Buffer.byteLength(
-            JSON.stringify({ type: 'res', id: frame.id, ok: true, payload: stream.initial }),
-          ) + 64;
-        if (socket.bufferedAmount + initialBytes > 1024 * 1024) {
-          nativeSessions.unsubscribe(id);
-          socket.close(1013, 'Conversation resync required');
-          return;
-        }
-        sendResponse(frame.id, true, stream.initial, undefined, undefined, socket);
-        stream.activate();
+          respond: (initial) => sendResponse(frame.id, true, initial, undefined, undefined, socket),
+        });
         break;
       }
       case 'native.conversation.unsubscribe':

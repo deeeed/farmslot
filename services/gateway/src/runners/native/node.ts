@@ -103,34 +103,53 @@ type AuthorizedNativeNode = ConnectedNode & {
   nativeAuthority: NonNullable<ConnectedNode['nativeAuthority']>;
 };
 
-/** A machine's single node principal and its owner, while that assignment stays issued. */
-function issuedOfflineNode(machine: string): { owner: string; principalId: string } | undefined {
-  const store = readCredentialStoreSnapshot();
-  const nodes = store.principals.filter(
-    (principal) => principal.subject.type === 'node' && principal.subject.machine === machine,
+export interface IssuedNodeAssignment {
+  owner: string;
+  principalId: string;
+  /** The node's unrevoked credentials. Any revocation or issue changes it. */
+  credentialIds: string[];
+}
+
+/** Each machine's single node principal and its owner, while that assignment stays issued. */
+export function issuedNodeAssignments(
+  store = readCredentialStoreSnapshot(),
+): Map<string, IssuedNodeAssignment> {
+  const credentialIds = new Map<string, string[]>();
+  for (const { id, principalId, revokedAt } of store.credentials) {
+    if (revokedAt) continue;
+    const ids = credentialIds.get(principalId);
+    if (ids) ids.push(id);
+    else credentialIds.set(principalId, [id]);
+  }
+  const owners = new Set(
+    store.principals.filter((p) => p.subject.type !== 'node').map((p) => p.id),
   );
-  const node = nodes.length === 1 ? nodes[0] : undefined;
-  const owner = node?.subject.type === 'node' ? node.subject.nativeOwnerPrincipalId : undefined;
-  return node &&
-    owner &&
-    store.principals.some(
-      (principal) => principal.id === owner && principal.subject.type !== 'node',
-    ) &&
-    store.credentials.some(
-      (credential) => credential.principalId === node.id && !credential.revokedAt,
-    )
-    ? { owner, principalId: node.id }
-    : undefined;
+  const machines = new Set<string>();
+  const assignments = new Map<string, IssuedNodeAssignment>();
+  for (const { id, subject } of store.principals) {
+    if (subject.type !== 'node') continue;
+    // Two principals for one machine leave its assignment ambiguous.
+    if (machines.has(subject.machine)) {
+      assignments.delete(subject.machine);
+      continue;
+    }
+    machines.add(subject.machine);
+    const owner = subject.nativeOwnerPrincipalId;
+    const ids = credentialIds.get(id);
+    if (owner && owners.has(owner) && ids)
+      assignments.set(subject.machine, { owner, principalId: id, credentialIds: ids });
+  }
+  return assignments;
 }
 
 function hasIssuedOfflineAssignment(owner: string, machine: string, principalId?: string): boolean {
-  const issued = issuedOfflineNode(machine);
+  const issued = issuedNodeAssignments().get(machine);
   return issued?.owner === owner && (!principalId || issued.principalId === principalId);
 }
 
 /** The owner a machine's node keeps while it is offline, only while that assignment stays issued. */
 export function offlineAssignedNativeOwner(machine: string): string | undefined {
-  return issuedOfflineNode(machine)?.owner;
+  return issuedNodeAssignments().get(machine)?.owner;
 }
 
 /** An offline assignment permits waiting only; it never authorizes a request without a live node. */

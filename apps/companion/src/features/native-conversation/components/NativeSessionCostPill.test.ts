@@ -32,6 +32,12 @@ mock.module('@expo/vector-icons', {
 
 mock.module('react-native', {
   namedExports: {
+    AccessibilityInfo: {
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => false,
+    },
+    Animated: { Value: class {}, View: primitive('div'), loop: () => ({ start() {}, stop() {} }) },
+    Easing: { inOut: (fn: (t: number) => number) => fn, ease: (t: number) => t },
     AppState: { currentState: 'active', addEventListener: () => ({ remove: () => {} }) },
     Modal: () => null,
     Pressable: primitive('button'),

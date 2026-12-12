@@ -1094,6 +1094,35 @@ with patch.dict(os.environ, env, clear=True):
     assert.equal(check(allowed).status, 0, String(allowed));
 });
 
+test('blind listing denial covers the Pi home the launch actually uses', (t) => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'seatbelt-pi-bin-')));
+  t.after(() => rmSync(root, { recursive: true }));
+  const configured = path.join(root, 'pool-pi-home');
+  const result = spawnSync(
+    'python3',
+    [
+      '-c',
+      `import json, os, pathlib, runpy, sys
+from unittest.mock import patch
+blind = runpy.run_path(sys.argv[1], run_name='fixture')
+with patch.dict(os.environ, {'HOME': sys.argv[2], 'PI_CODING_AGENT_DIR': sys.argv[4]}, clear=True):
+    print(json.dumps(blind['worker_private_rules']({'repo': sys.argv[3]}, pathlib.Path(sys.argv[3]) / 'capsule')))`,
+      fileURLToPath(new URL('./blind-git.py', import.meta.url)),
+      path.join(root, 'home'),
+      path.join(root, 'repo'),
+      configured,
+    ],
+    { encoding: 'utf8', timeout: 4500 },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const rules = JSON.parse(result.stdout) as string[];
+  for (const directory of [`${configured}/bin`, `${root}/repo/capsule/boundary/bin`])
+    assert.ok(
+      rules.includes(`(deny file-read-data (literal ${JSON.stringify(directory)}))`),
+      directory,
+    );
+});
+
 test('a non-blind pi launch keeps the pool launcher and operator Pi home, with no blind boundary', async () => {
   const { buildLaunchCommand, buildRunnerSessionReloadCommand } =
     await import('../runners/launch-command.js');
