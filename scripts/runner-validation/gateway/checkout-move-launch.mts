@@ -66,6 +66,8 @@ const baseEnv: NodeJS.ProcessEnv = {
   HOME: path.join(fixture, 'user-home'),
   TMUX_TMPDIR: tmuxDir,
   COPILOT_PROVIDER: 'codex-lb',
+  // `yarn workspace` loads the checkout's `.env.yarn` over these values; `?` allows an absent file.
+  YARN_INJECT_ENVIRONMENT_FILES: path.join(fixture, 'no-yarn-env?'),
 };
 // A cancelled recipe SIGKILLs this process within a second; the reaper then stops what it owned.
 const reaper = startReaper();
@@ -265,10 +267,8 @@ try {
   ) as { bundleHash: string };
   assert.equal(installed.bundleHash, atStart, 'the hooks are the ones the gateway started with');
   assert.equal(run.summary, title, 'the run summary is the fallback, not a model answer');
-  const taskCli = await realpath(path.join(homedir(), cli));
   result = {
     pass: true,
-    taskCli,
     evidence,
     runId,
     bundleHash: atStart,
