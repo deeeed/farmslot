@@ -38,24 +38,20 @@ const thresholds = {
 const stallsAt = (session: NativeSessionWait, kind: NativeStallKind) =>
   Date.parse(session[thresholds[kind].field] ?? '') + thresholds[kind].minutes * 60_000;
 
-/** When the next of these waits becomes a stall, or Infinity. */
-export function nextStallAt(sessions: readonly NativeSessionWait[], now: number): number {
-  let next = Infinity;
-  for (const session of sessions)
-    for (const kind of ['approval', 'queued', 'turn'] as const) {
-      const at = stallsAt(session, kind);
-      if (at > now && at < next) next = at;
-    }
-  return next;
-}
-
-export function nativeStalls(sessions: readonly NativeSessionWait[], now: number): NativeStall[] {
+/** The waits that are stalls now, and when the next of the others becomes one (or Infinity). */
+export function classifyWaits(
+  sessions: readonly NativeSessionWait[],
+  now: number,
+): { stalls: NativeStall[]; dueAt: number } {
   const stalls: NativeStall[] = [];
+  let dueAt = Infinity;
   for (const session of sessions) {
     const { executionNodeId, id, name, runner } = session;
     for (const kind of ['approval', 'queued', 'turn'] as const) {
       const since = session[thresholds[kind].field];
-      if (!since || !(stallsAt(session, kind) <= now)) continue;
+      const at = stallsAt(session, kind);
+      if (at > now) dueAt = Math.min(dueAt, at);
+      if (!since || !(at <= now)) continue;
       stalls.push({
         id: `native-stall:${executionNodeId}:${id}:${kind}:${since}`,
         kind,
@@ -67,7 +63,7 @@ export function nativeStalls(sessions: readonly NativeSessionWait[], now: number
       });
     }
   }
-  return stalls;
+  return { stalls: stalls.sort((a, b) => a.id.localeCompare(b.id)), dueAt };
 }
 
 export function nativeStallMessage(stall: NativeStall): string {
@@ -83,24 +79,26 @@ const listWaits: ListWaits = (owner, executionNodeId) => {
   return routeNativeExecution(owner, NATIVE_SESSION_LIST_WAITS, { executionNodeId });
 };
 
-interface HostStalls {
+interface HostWaits {
   issuance: string;
   stalls: NativeStall[];
+  /** When the next wait this host reported becomes a stall, or Infinity. */
+  dueAt: number;
 }
 
 const SWEEP_MS = 60_000;
 
 /**
- * Reads only the hosts' active standalone waits: once a minute, and at the moment a wait seen by
- * the last sweep reaches its threshold.
+ * Reads only the hosts' active standalone waits: every host once a minute, and one host again when
+ * a wait it reported reaches its limit. Each host is published as soon as it answers, so a slow
+ * host delays only its own stalls.
  */
 export class NativeStallMonitor {
-  private timer?: ReturnType<typeof setTimeout>;
-  private running = false;
-  private nextStallAt = Infinity;
-  private work?: Promise<void>;
+  private sweepTimer?: ReturnType<typeof setInterval>;
+  private dueTimer?: ReturnType<typeof setTimeout>;
   private epoch = 0;
-  private hosts = new Map<string, HostStalls>();
+  private hosts = new Map<string, HostWaits>();
+  private reads = new Map<string, { issuance: string; work: Promise<void> }>();
   /** The failure last logged for each host, so one is logged again only when it changes. */
   private unread = new Map<string, string>();
 
@@ -111,93 +109,131 @@ export class NativeStallMonitor {
   ) {}
 
   start(): void {
-    if (this.running) return;
-    this.running = true;
-    this.poll(this.epoch);
-  }
-
-  private poll(epoch: number): void {
-    void this.tick()
-      .catch((error: unknown) => {
-        // Credential reload and publication can fail. The next sweep retries.
-        console.warn('Native stall sweep failed', error);
-      })
-      .then(() => {
-        if (epoch !== this.epoch) return;
-        const wait = Math.max(0, Math.min(SWEEP_MS, this.nextStallAt - Date.now()));
-        this.timer = setTimeout(() => this.poll(epoch), wait);
-        this.timer.unref();
-      });
+    if (this.sweepTimer) return;
+    this.sweepTimer = setInterval(() => this.poll(() => this.tick()), SWEEP_MS);
+    this.sweepTimer.unref();
+    this.poll(() => this.tick());
   }
 
   stop(): void {
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    this.running = false;
+    clearInterval(this.sweepTimer);
+    clearTimeout(this.dueTimer);
+    this.sweepTimer = undefined;
     this.epoch += 1;
+    this.reads.clear();
   }
 
   current(): NativeStall[] {
-    if (!this.hosts.size) return [];
+    const hosts = [...this.hosts].filter(([, { stalls }]) => stalls.length);
+    if (!hosts.length) return [];
     const targets = this.targets();
-    return [...this.hosts].flatMap(([node, host]) =>
-      targets.get(node)?.issuance === host.issuance ? host.stalls : [],
+    return hosts
+      .sort(([a], [b]) => a.localeCompare(b))
+      .flatMap(([node, host]) =>
+        targets.get(node)?.issuance === host.issuance ? host.stalls : [],
+      );
+  }
+
+  /** Read every issued host; settles once each has answered or failed. */
+  async tick(): Promise<void> {
+    const targets = this.targets();
+    let dropped = false;
+    for (const [node, { issuance, stalls }] of this.hosts) {
+      if (targets.get(node)?.issuance === issuance) continue;
+      this.hosts.delete(node);
+      dropped ||= stalls.length > 0;
+    }
+    for (const node of this.unread.keys()) if (!targets.has(node)) this.unread.delete(node);
+    if (dropped) this.publish();
+    await Promise.all([...targets].map(([node, target]) => this.read(node, target)));
+  }
+
+  private poll(work: () => Promise<void>): void {
+    work().catch((error: unknown) => {
+      // Credential reload and publication can fail. The next sweep retries.
+      console.warn('Native stall sweep failed', error);
+    });
+  }
+
+  /** Read only the hosts with a wait that has reached its limit. */
+  private async readDue(): Promise<void> {
+    const now = Date.now();
+    const due = [...this.hosts].filter(([, { dueAt }]) => dueAt <= now);
+    // One read per limit: if it fails, the next sweep reads this host again.
+    for (const [, host] of due) host.dueAt = Infinity;
+    this.armDue();
+    if (!due.length) return;
+    const targets = this.targets();
+    await Promise.all(
+      due.map(([node, { issuance }]) => {
+        const target = targets.get(node);
+        return target?.issuance === issuance ? this.read(node, target) : undefined;
+      }),
     );
   }
 
-  tick(now = Date.now()): Promise<void> {
-    this.work ??= this.sweep(now, this.epoch).finally(() => {
-      this.work = undefined;
-    });
-    return this.work;
+  private armDue(): void {
+    clearTimeout(this.dueTimer);
+    if (!this.sweepTimer) return;
+    const next = Math.min(...[...this.hosts.values()].map(({ dueAt }) => dueAt));
+    if (next === Infinity) return;
+    // A host clock far ahead can put a limit beyond what a timer holds, so wake within a sweep.
+    const wait = Math.max(0, Math.min(SWEEP_MS, next - Date.now()));
+    this.dueTimer = setTimeout(() => this.poll(() => this.readDue()), wait);
+    this.dueTimer.unref();
   }
 
-  /** Log a failed read unless this host last failed the same way; returns that failure. */
-  private recordFailure(node: string, issuance: string, reason: unknown): string {
+  /** A host is asked once at a time; a replaced credential starts its own read. */
+  private read(node: string, target: StandaloneWaitTarget): Promise<void> {
+    const pending = this.reads.get(node);
+    if (pending?.issuance === target.issuance) return pending.work;
+    const work = this.readHost(node, target, this.epoch).finally(() => {
+      if (this.reads.get(node)?.work === work) this.reads.delete(node);
+    });
+    this.reads.set(node, { issuance: target.issuance, work });
+    return work;
+  }
+
+  private async readHost(
+    node: string,
+    { owner, issuance }: StandaloneWaitTarget,
+    epoch: number,
+  ): Promise<void> {
+    const [page] = await Promise.allSettled([
+      (async () => decodeNativeSessionWaits(await this.list(owner, node), owner, node))(),
+    ]);
+    // A read that ran under a replaced credential says nothing about the node's new one.
+    if (epoch !== this.epoch || this.targets().get(node)?.issuance !== issuance) return;
+    if (page.status === 'rejected') {
+      // A failed read proves nothing about this owner's sessions.
+      this.recordFailure(node, issuance, page.reason);
+      return;
+    }
+    this.unread.delete(node);
+    const before = this.hosts.get(node)?.stalls ?? [];
+    // Judged when this host answered, not when the read was asked for.
+    const { stalls, dueAt } = classifyWaits(page.value, Date.now());
+    this.hosts.set(node, { issuance, stalls, dueAt });
+    this.armDue();
+    if (JSON.stringify(stalls) !== JSON.stringify(before)) this.publish();
+  }
+
+  private publish(): void {
+    publishPRAutomationResources();
+    this.changed();
+  }
+
+  /** Log a failed read unless this host last failed the same way. */
+  private recordFailure(node: string, issuance: string, reason: unknown): void {
     const offline = isNodeTransportUnavailableError(reason);
     const failure = `${offline ? 'offline' : 'refused'} ${issuance}`;
-    if (this.unread.get(node) !== failure)
-      console.warn(
-        offline
-          ? `Native stalls on ${node} cannot be read while it is unreachable.`
-          : `${node} refused the native stall read. If it runs an older release, update it and restart its native host.`,
-        reason,
-      );
-    return failure;
-  }
-
-  private async sweep(now: number, epoch: number): Promise<void> {
-    this.nextStallAt = Infinity;
-    const targets = [...this.targets()].sort(([a], [b]) => a.localeCompare(b));
-    const pages = await Promise.allSettled(
-      targets.map(async ([node, { owner }]) =>
-        decodeNativeSessionWaits(await this.list(owner, node), owner, node),
-      ),
+    if (this.unread.get(node) === failure) return;
+    this.unread.set(node, failure);
+    console.warn(
+      offline
+        ? `Native stalls on ${node} cannot be read while it is unreachable.`
+        : `${node} refused the native stall read. If it runs an older release, update it and restart its native host.`,
+      reason,
     );
-    if (epoch !== this.epoch) return;
-    const current = this.targets();
-    const hosts = new Map<string, HostStalls>();
-    const unread = new Map<string, string>();
-    for (const [index, page] of pages.entries()) {
-      const [node, { issuance }] = targets[index];
-      // A read that ran under a replaced credential says nothing about the node's new one.
-      if (current.get(node)?.issuance !== issuance) continue;
-      // A failed read proves nothing about this owner's sessions.
-      const previous = this.hosts.get(node);
-      if (page.status === 'rejected')
-        unread.set(node, this.recordFailure(node, issuance, page.reason));
-      if (page.status === 'fulfilled') {
-        this.nextStallAt = Math.min(this.nextStallAt, nextStallAt(page.value, now));
-        const stalls = nativeStalls(page.value, now).sort((a, b) => a.id.localeCompare(b.id));
-        if (stalls.length) hosts.set(node, { issuance, stalls });
-      } else if (previous?.issuance === issuance) hosts.set(node, previous);
-    }
-    this.unread = unread;
-    const before = JSON.stringify([...this.hosts]);
-    this.hosts = hosts;
-    if (JSON.stringify([...hosts]) !== before) {
-      publishPRAutomationResources();
-      this.changed();
-    }
   }
 }

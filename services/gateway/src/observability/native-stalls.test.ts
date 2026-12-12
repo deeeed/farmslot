@@ -1,28 +1,34 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, utimesSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import test, { type TestContext } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import type { NativeSessionWait } from '@farmslot/agent-runtime/native/supervision';
-import {
-  type CredentialStore,
-  emptyCredentialStore,
-  readCredentialStoreSnapshot,
-} from '@farmslot/credential-store';
+import { type CredentialStore, emptyCredentialStore } from '@farmslot/credential-store';
+
+// The router loads this on its first call. Loaded here, that cost is not a test's.
+import '../resources/native-observations.js';
 
 import { resourceRevisions } from '../resources/revisions.js';
 import { issuedNodeAssignments } from '../runners/native/node.js';
 import { createGatewayAuthRuntime } from '../security/auth.js';
 import { standaloneWaitTargets } from '../security/native-standalone.js';
 
-import { nativeStallMessage, NativeStallMonitor, nativeStalls } from './native-stalls.js';
+import { classifyWaits, nativeStallMessage, NativeStallMonitor } from './native-stalls.js';
 
 const now = Date.parse('2026-12-12T10:00:00.000Z');
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 const target = (owner: string) => ({ owner, issuance: owner });
 const attention = { family: 'pr-automation', scope: 'farm' } as const;
+
+/** Hold the clock at `now`; the result moves it to a number of minutes after. */
+function clock(t: TestContext) {
+  t.mock.timers.enable({ apis: ['Date'], now });
+  return (minutes: number) => t.mock.timers.setTime(now + minutes * 60_000);
+}
+const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 function row(id: string, fields: Partial<NativeSessionWait> = {}): NativeSessionWait {
   return {
@@ -35,7 +41,7 @@ function row(id: string, fields: Partial<NativeSessionWait> = {}): NativeSession
 }
 
 test('a stall is raised once it reaches its threshold: approval 5 min, queued input 10 min, a turn 30 min', () => {
-  const stalls = nativeStalls(
+  const { stalls, dueAt } = classifyWaits(
     [
       row('fresh', {
         pendingRequestSince: ago(4),
@@ -56,44 +62,107 @@ test('a stall is raised once it reaches its threshold: approval 5 min, queued in
       ['turn', 'turn'],
     ],
   );
+  assert.equal(dueAt, now + 60_000, "the fresh session's waits are each a minute short");
   assert.equal(stalls[2].id, `native-stall:node-a:turn:turn:${ago(30)}`);
   assert.equal(nativeStallMessage(stalls[0]), 'An approval or question has waited at least 5 min.');
   assert.equal(stalls[2].name, 'lead');
 });
 
-test('an approval is raised 5 minutes after it was asked, not at the next minute sweep', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
-  const asked = now + 30_000;
-  const raisedAt: number[] = [];
-  let reads = 0;
+/** A started monitor on a mocked clock. `hosts` answers each read from the time it is asked. */
+function startedMonitor(t: TestContext, hosts: Record<string, () => Promise<NativeSessionWait[]>>) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now });
+  const reads = Object.fromEntries(
+    Object.keys(hosts).map((node): [string, number[]] => [node, []]),
+  );
+  /** Seconds after the start at which each session was first listed as stalled. */
+  const raised: Record<string, number> = {};
+  const seconds = () => (Date.now() - now) / 1_000;
   const monitor = new NativeStallMonitor(
-    () => raisedAt.push(Date.now()),
-    () => new Map([['node-a', target('owner-a')]]),
-    async () => {
-      reads += 1;
-      return Date.now() < asked
-        ? []
-        : [row('a', { pendingRequestSince: new Date(asked).toISOString() })];
+    () => {
+      for (const { sessionId } of monitor.current()) raised[sessionId] ??= seconds();
+    },
+    () => new Map(Object.keys(hosts).map((node) => [node, target('owner-a')])),
+    (_owner, node) => {
+      reads[node].push(seconds());
+      return hosts[node]();
     },
   );
   t.after(() => monitor.stop());
-  const settled = () => new Promise((resolve) => setImmediate(resolve));
   monitor.start();
-  await settled();
-  for (let second = 0; second < 8 * 60; second += 1) {
-    t.mock.timers.tick(1_000);
+  const run = async (duration: number) => {
     await settled();
-  }
-  assert.deepEqual(raisedAt, [asked + 5 * 60_000]);
-  // At 0-5 minutes, at the threshold (5:30), then a minute apart.
-  assert.equal(reads, 9);
+    for (let second = 0; second < duration; second += 1) {
+      t.mock.timers.tick(1_000);
+      await settled();
+    }
+  };
+  return { monitor, raised, reads, run };
+}
+const asked = (node: string, second: number) =>
+  row(node, {
+    executionNodeId: node,
+    pendingRequestSince: new Date(now + second * 1_000).toISOString(),
+  });
+
+test('an approval is raised 5 minutes after it was asked, and a stopped monitor reads nothing', async (t) => {
+  const { monitor, raised, reads, run } = startedMonitor(t, {
+    'node-a': async () => (Date.now() < now + 30_000 ? [] : [asked('node-a', 30)]),
+  });
+  await run(8 * 60);
+  assert.deepEqual(raised, { 'node-a': 330 });
+  // The limit adds one read. The sweeps stay on the minute.
+  assert.deepEqual(reads['node-a'], [0, 60, 120, 180, 240, 300, 330, 360, 420, 480]);
   monitor.stop();
-  t.mock.timers.tick(5 * 60_000);
-  await settled();
-  assert.equal(reads, 9, 'a stopped monitor reads nothing');
+  await run(5 * 60);
+  assert.equal(reads['node-a'].length, 10);
 });
 
-test('Attention advances on stall transitions without devices or PR records', async () => {
+test('a limit reached on one host reads that host only', async (t) => {
+  const nodes = Array.from({ length: 10 }, (_, index) => `node-${index}`);
+  const { raised, reads, run } = startedMonitor(
+    t,
+    Object.fromEntries(
+      nodes.map((node, index) => [
+        node,
+        async () => (Date.now() < now + 30_000 ? [] : [asked(node, 10 + 3 * index)]),
+      ]),
+    ),
+  );
+  await run(359);
+  for (const [index, node] of nodes.entries()) {
+    const limit = 310 + 3 * index;
+    assert.equal(raised[node], limit);
+    assert.deepEqual(reads[node], [0, 60, 120, 180, 240, 300, limit]);
+  }
+});
+
+test('a host that does not answer delays no other host', async (t) => {
+  const { raised, reads, run } = startedMonitor(t, {
+    'node-a': async () => [asked('node-a', 10)],
+    // Every read takes the full request timeout, then fails.
+    'node-slow': () =>
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 60_000)),
+  });
+  t.mock.method(console, 'warn', () => {});
+  await run(8 * 60);
+  assert.deepEqual(raised, { 'node-a': 310 });
+  assert.deepEqual(reads['node-a'], [0, 60, 120, 180, 240, 300, 310, 360, 420, 480]);
+  assert.ok(reads['node-slow'].length <= 9, 'one read at a time');
+});
+
+test('a wait that reaches its limit while its host answers is raised with the answer', async (t) => {
+  const { raised, reads, run } = startedMonitor(t, {
+    // Asked at 0:05, so its limit falls inside the read that starts at 5:00 and takes 20 s.
+    'node-a': () =>
+      new Promise((resolve) => setTimeout(() => resolve([asked('node-a', 5)]), 20_000)),
+  });
+  await run(359);
+  assert.deepEqual(raised, { 'node-a': 320 });
+  assert.deepEqual(reads['node-a'], [0, 60, 120, 180, 240, 300]);
+});
+
+test('Attention advances on stall transitions without devices or PR records', async (t) => {
+  const at = clock(t);
   let rows = [row('a', { turnStartedAt: ago(45) })];
   const revision = resourceRevisions.revision(attention);
   const monitor = new NativeStallMonitor(
@@ -101,16 +170,19 @@ test('Attention advances on stall transitions without devices or PR records', as
     () => new Map([['node-a', target('owner-a')]]),
     async () => rows,
   );
-  await monitor.tick(now);
+  await monitor.tick();
   assert.equal(resourceRevisions.revision(attention), revision + 1);
-  await monitor.tick(now + 60_000);
+  at(1);
+  await monitor.tick();
   assert.equal(resourceRevisions.revision(attention), revision + 1);
   rows = [];
-  await monitor.tick(now + 120_000);
+  at(2);
+  await monitor.tick();
   assert.equal(resourceRevisions.revision(attention), revision + 2);
 });
 
-test('an unreachable host keeps a stall only while its issued owner remains the same', async () => {
+test('an unreachable host keeps a stall only while its issued owner remains the same', async (t) => {
+  const at = clock(t);
   const issuance = new Map([['node-a', target('owner-a')]]);
   let offline = false;
   const monitor = new NativeStallMonitor(
@@ -121,49 +193,56 @@ test('an unreachable host keeps a stall only while its issued owner remains the 
       return [row('a', { turnStartedAt: ago(45) })];
     },
   );
-  await monitor.tick(now);
+  await monitor.tick();
   offline = true;
-  await monitor.tick(now + 60_000);
+  at(1);
+  await monitor.tick();
   assert.equal(monitor.current().length, 1);
   issuance.set('node-a', target('replacement'));
   assert.deepEqual(monitor.current(), []);
-  await monitor.tick(now + 120_000);
+  at(2);
+  await monitor.tick();
   issuance.set('node-a', target('owner-a'));
   assert.deepEqual(monitor.current(), []);
 });
 
-test('a fast reply from the former owner cannot publish while a second host is still pending', async () => {
+test("a former owner's reply is not published, and no other host waits for it", async (t) => {
+  clock(t);
   const issuance = new Map([
     ['node-a', target('owner-a')],
     ['node-b', target('owner-b')],
   ]);
-  let resolveSlow!: (rows: NativeSessionWait[]) => void;
-  const slow = new Promise<NativeSessionWait[]>((resolve) => {
-    resolveSlow = resolve;
-  });
+  let answer!: (rows: NativeSessionWait[]) => void;
+  const former = new Promise<NativeSessionWait[]>((resolve) => (answer = resolve));
+  let published = 0;
   const monitor = new NativeStallMonitor(
-    () => {},
+    () => (published += 1),
     () => issuance,
-    async (_owner, node) => (node === 'node-a' ? [row('a', { turnStartedAt: ago(45) })] : slow),
+    async (owner, node) =>
+      node === 'node-a'
+        ? former
+        : [
+            row('b', {
+              executionNodeId: node,
+              ownerPrincipalId: owner,
+              pendingRequestSince: ago(7),
+            }),
+          ],
   );
-  const sweep = monitor.tick(now);
-  await Promise.resolve();
+  const sweep = monitor.tick();
+  await settled();
+  const stalled = () => monitor.current().map((stall) => stall.sessionId);
+  assert.deepEqual(stalled(), ['b']);
   issuance.set('node-a', target('replacement'));
-  resolveSlow([
-    row('b', {
-      executionNodeId: 'node-b',
-      ownerPrincipalId: 'owner-b',
-      pendingRequestSince: ago(7),
-    }),
-  ]);
+  answer([row('a', { turnStartedAt: ago(45) })]);
   await sweep;
-  assert.deepEqual(
-    monitor.current().map((stall) => stall.sessionId),
-    ['b'],
-  );
+  issuance.set('node-a', target('owner-a'));
+  assert.deepEqual(stalled(), ['b']);
+  assert.equal(published, 1);
 });
 
-test('a malformed or mismatched wait row never creates an alert', async () => {
+test('a malformed or mismatched wait row never creates an alert', async (t) => {
+  clock(t);
   const monitor = new NativeStallMonitor(
     () => {},
     () =>
@@ -174,7 +253,7 @@ test('a malformed or mismatched wait row never creates an alert', async () => {
     async (_owner, node) =>
       node === 'node-a' ? { sessions: [] } : [row('a', { turnStartedAt: ago(45) })],
   );
-  await monitor.tick(now);
+  await monitor.tick();
   assert.deepEqual(monitor.current(), []);
 });
 
@@ -204,6 +283,7 @@ function issuedNodes(t: TestContext) {
 }
 
 test("replacing a node's credential hides its stall until a read under the new one", async (t) => {
+  const at = clock(t);
   const { writer, owner, issue } = issuedNodes(t);
   const revoked = issue('revoked-host');
   issue('slow-host');
@@ -219,14 +299,15 @@ test("replacing a node's credential hides its stall until a read under the new o
       return [row('a', { ownerPrincipalId, executionNodeId, turnStartedAt: ago(45) })];
     },
   );
-  await monitor.tick(now);
+  await monitor.tick();
   assert.equal(monitor.current().length, 1);
 
   let finishSlow!: (rows: unknown) => void;
   slow = new Promise((resolve) => {
     finishSlow = resolve;
   });
-  const sweep = monitor.tick(now + 60_000);
+  at(1);
+  const sweep = monitor.tick();
   writer.revokeCredential(revoked.credential.record.id);
   assert.deepEqual(monitor.current(), []);
   // A replacement credential for the same owner confirms nothing the old one read.
@@ -236,36 +317,29 @@ test("replacing a node's credential hides its stall until a read under the new o
   finishSlow([]);
   await sweep;
   assert.deepEqual(monitor.current(), []);
-  await monitor.tick(now + 120_000);
+  at(2);
+  await monitor.tick();
   assert.equal(monitor.current().length, 1);
 });
 
-test('a sweep over offline nodes scans the credentials once per snapshot', async (t) => {
-  const { home, issue } = issuedNodes(t);
+test('sweeps over offline nodes share one assignment index until the credentials change', async (t) => {
+  clock(t);
+  // The store rechecks its file every 100 ms of this clock.
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => elapsed);
+  const { issue } = issuedNodes(t);
   for (const machine of ['offline-a', 'offline-b', 'offline-c']) issue(machine);
-  t.mock.method(console, 'warn', () => {});
-  // A file written moments ago is read again at each 100 ms recheck; an older one keeps its
-  // snapshot from the next recheck on.
-  const old = new Date(Date.now() - 60_000);
-  utimesSync(path.join(home, 'credentials.json'), old, old);
-  await delay(120);
-  const { credentials } = readCredentialStoreSnapshot();
-  const iterate = Array.prototype[Symbol.iterator];
-  let scans = 0;
-  t.after(() => {
-    Array.prototype[Symbol.iterator] = iterate;
-  });
-  Array.prototype[Symbol.iterator] = function (this: unknown[]) {
-    if (this === credentials) scans += 1;
-    return iterate.call(this);
-  };
+  const warned = t.mock.method(console, 'warn', () => {});
+  const index = issuedNodeAssignments();
   // The production router: every node is issued and none is connected.
   const monitor = new NativeStallMonitor(() => {});
-  await monitor.tick(now);
-  await monitor.tick(now + 60_000);
-  assert.equal(scans, 1);
-  // A change is a new snapshot, so it is never answered from the old index.
+  await monitor.tick();
+  await monitor.tick();
+  assert.equal(warned.mock.callCount(), 3, 'each offline node is reported once');
+  assert.equal(issuedNodeAssignments(), index);
   issue('offline-d');
+  elapsed += 100;
+  assert.notEqual(issuedNodeAssignments(), index);
   assert.ok(standaloneWaitTargets().has('offline-d'));
 });
 
@@ -300,6 +374,7 @@ test('issued assignments take one pass over the credentials, however many nodes 
     })),
   };
   const assignments = issuedNodeAssignments(store);
+  assert.equal(issuedNodeAssignments(store), assignments);
   assert.equal(reads, 40);
   // Two principals for one machine assign it to neither.
   assert.deepEqual([...assignments.keys()], ['a', 'b', 'c']);
