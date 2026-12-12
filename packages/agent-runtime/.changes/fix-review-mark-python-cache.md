@@ -1,0 +1,1 @@
+- Review marks on macOS start Python only to read a shell's arguments: a mark run directly by the agent, `start` and `blocked` now take about 90 ms instead of 165 ms.

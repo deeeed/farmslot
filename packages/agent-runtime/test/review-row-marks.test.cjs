@@ -309,21 +309,15 @@ const FIXED_PYTHONS = [
 
 /**
  * A pyenv-only Mac: the fixed interpreters are hidden by a sandbox and python3 is a PATH shim
- * running `shimBody`. Marks rows 1 and 2 from one command, 10 s of review apart.
+ * running `shimBody`. Runs `script` in a review task, by default marking rows 1 and 2 from one
+ * command, 10 s of review apart. The sandbox also blocks setuid ps, as an agent's may, unless `ps`.
  */
-function marksWithPathPython(t, shimBody) {
-  // The shim runs a real interpreter by its own path, which the sandbox leaves visible.
-  const candidate = usablePython() ?? FIXED_PYTHONS.find((file) => existsSync(file));
-  const backing = candidate && realpathSync(candidate);
-  if (!backing || FIXED_PYTHONS.includes(backing)) {
-    t.skip('no python3 outside the hidden fixed paths');
-    return null;
-  }
+function marksWithPathPython(t, shimBody, { script, ps = false } = {}) {
   const { dir, signal } = reviewTask(t);
   const bin = mkdtempSync(path.join(tmpdir(), 'pyenv-shims-'));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
   const used = path.join(bin, 'used');
-  writeFileSync(path.join(bin, 'python3'), `#!/bin/bash\ntouch '${used}'\n${shimBody(backing)}\n`, {
+  writeFileSync(path.join(bin, 'python3'), `#!/bin/bash\ntouch '${used}'\n${shimBody}\n`, {
     mode: 0o755,
   });
   const rewind = path.join(bin, 'rewind.cjs');
@@ -338,14 +332,24 @@ fs.writeFileSync(file, JSON.stringify(ledger, null, 2) + '\\n');
 `,
   );
   const hidden = FIXED_PYTHONS.map((file) => `(literal ${JSON.stringify(file)})`).join(' ');
+  const allowPs = ps ? '(allow process-exec (with no-sandbox) (literal "/bin/ps"))' : '';
+  const profile = `(version 1)(allow default)(deny file-read* ${hidden})${allowPs}`;
   // Mark 2 runs only when mark 1 and the rewind both succeeded.
-  const script = `./mark 1 && ${JSON.stringify(process.execPath)} ${JSON.stringify(rewind)} && ./mark 2`;
-  const run = spawnSync(
-    '/usr/bin/sandbox-exec',
-    ['-p', `(version 1)(allow default)(deny file-read* ${hidden})`, 'bash', '-c', script],
-    { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` } },
-  );
-  return { run, rows: markedRows(signal()), used: existsSync(used) };
+  const paced = `./mark 1 && ${JSON.stringify(process.execPath)} ${JSON.stringify(rewind)} && ./mark 2`;
+  const run = spawnSync('/usr/bin/sandbox-exec', ['-p', profile, 'bash', '-c', script ?? paced], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` },
+  });
+  return { run, signal: signal(), rows: markedRows(signal()), used: existsSync(used) };
+}
+
+/** A real interpreter the sandbox leaves visible, or null: a fixed path may be a link to it. */
+function visiblePython() {
+  const hidden = FIXED_PYTHONS.filter((file) => existsSync(file)).map((file) => realpathSync(file));
+  const found = usablePython();
+  const backing = found && realpathSync(found);
+  return backing && !hidden.includes(backing) ? backing : null;
 }
 
 const macOnly = { skip: process.platform !== 'darwin' && 'KERN_PROCARGS2 is macOS only' };
@@ -354,8 +358,9 @@ test(
   'two paced marks from one command are refused with a python3 found only on PATH',
   macOnly,
   (t) => {
-    const result = marksWithPathPython(t, (backing) => `exec '${backing}' "$@"`);
-    if (!result) return;
+    const backing = visiblePython();
+    if (!backing) return t.skip('no python3 outside the hidden fixed paths');
+    const result = marksWithPathPython(t, `exec '${backing}' "$@"`);
     assert.match(result.run.stderr, /step 2 comes from the same command that marked step 1/);
     assert.deepEqual(result.rows, [1]);
     assert.ok(result.used, 'the PATH python3 was not used');
@@ -363,12 +368,25 @@ test(
 );
 
 test('a PATH python3 that fails its lookup leaves marks to the pace rule', macOnly, (t) => {
-  // A stalled or broken shim: discovery fails, so the caller is unclassified, not a crash.
-  const result = marksWithPathPython(t, () => 'exit 3');
-  if (!result) return;
+  // A stalled or broken shim: discovery fails, so the caller is unclassified, not a crash. The
+  // shim is the only python3 this case meets, so it also runs on a Mac whose python is broken.
+  const result = marksWithPathPython(t, 'exit 3');
   assert.equal(result.run.status, 0, result.run.stderr);
   assert.deepEqual(result.rows, [1, 2]);
+  // A shim that stalls instead (ETIMEDOUT) takes the same branch; it needs the full 15 s budget,
+  // so no test waits for it.
   assert.ok(result.used, 'the PATH python3 was not asked');
+});
+
+// Starting python is most of a mark's cost on macOS, so only a shell's arguments are worth it: a
+// runner that execs the mark leaves the agent itself as the parent, and `start` ticks no row.
+test('a mark run by a program, or that ticks no row, starts no python', macOnly, (t) => {
+  const agent = "require('node:child_process').spawnSync('./mark', ['1'], { stdio: 'inherit' })";
+  const script = `./mark start && ${JSON.stringify(process.execPath)} -e ${JSON.stringify(agent)}`;
+  const result = marksWithPathPython(t, 'exit 3', { script, ps: true });
+  assert.deepEqual(result.rows, [1], result.run.stderr);
+  assert.ok(result.signal.checklistTiming.events[0].caller > 1, 'the caller is recorded');
+  assert.equal(result.used, false, 'a python3 was started');
 });
 
 test('shell arguments: a path option value is one argument', () => {
