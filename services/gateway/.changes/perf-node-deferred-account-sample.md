@@ -1,0 +1,2 @@
+- The local native source commits its executable configuration after its first account sample under it, so the first `profiles` notice after start or re-arm is readable. A pool edit made while the source is arming keeps precedence over the configuration it started with.
+- Native session lists and reads, local or remote, no longer fail with a history-changed error when only account profiles changed during the read.

@@ -398,16 +398,16 @@ export function prepareSubstepsShowCompletion(prepareStep: RunStep | undefined):
 }
 
 /**
- * What startup recovery does with an active run. A held result decision waits
- * for a person: restart never resumes its engine or reconciles its runtime,
- * only re-presents it (ADR-065 Amendment 7). A retained refused completion is
- * never re-entered either; a failed one is re-projected when it delivered.
+ * What startup recovery does with an active run. A held result decision waits for a person:
+ * restart never resumes its engine or reconciles its runtime, only re-presents it (ADR-065
+ * Amendment 7). A retained refused completion is never re-entered either; a failed one is
+ * re-projected when it delivered. Any other failed run has ended (a rerun claimed its slot again).
  */
 export function restartDisposition(run: Run): 'recover' | 'present-decision' | 'retain' {
   if (isHeldForResultDecision(run)) return 'present-decision';
   if (isCompletionPrerequisiteFailure(run))
     return run.status === 'failed' ? 'present-decision' : 'retain';
-  return 'recover';
+  return run.status === 'failed' ? 'retain' : 'recover';
 }
 
 /**

@@ -24,6 +24,9 @@ import {
   antigravityToolUsageStream,
   type ChecklistMark,
   CLAUDE_PRICING,
+  claudeCostUsd,
+  claudeLongCacheWrites,
+  type ClaudeTokens,
   countToolUsage,
   measureToolUsage,
   type NativeJournal,
@@ -467,12 +470,7 @@ async function summarizeClaude(
     // sub-agent, an Opus fallback) is not billed entirely at its first model's rate. A message
     // without a model is priced at the most recent model named.
     if (state !== before) {
-      const tokens: ClaudeTokens = {
-        input: state.inputTokens - before.inputTokens,
-        output: state.outputTokens - before.outputTokens,
-        cacheWrite: state.cacheCreation - before.cacheCreation,
-        cacheRead: state.cacheRead - before.cacheRead,
-      };
+      const tokens = claudeMessageTokens(before, state, message);
       const model = messageModel ?? lastModel;
       if (model) cost = addClaudeCost(cost, model, tokens);
       else pending = addClaudeTokens(pending, tokens);
@@ -495,11 +493,19 @@ async function summarizeClaude(
   return totals;
 }
 
-interface ClaudeTokens {
-  input: number;
-  output: number;
-  cacheWrite: number;
-  cacheRead: number;
+/** The tokens one counted message added, with its hour-long cache writes. */
+function claudeMessageTokens(
+  before: IncrementalSessionUsageState,
+  after: IncrementalSessionUsageState,
+  message: unknown,
+): ClaudeTokens {
+  return {
+    input: after.inputTokens - before.inputTokens,
+    output: after.outputTokens - before.outputTokens,
+    cacheWrite: after.cacheCreation - before.cacheCreation,
+    cacheWrite1h: claudeLongCacheWrites(object(message) ? message.usage : null),
+    cacheRead: after.cacheRead - before.cacheRead,
+  };
 }
 
 function claudeTokenCount(tokens: ClaudeTokens): number {
@@ -512,6 +518,7 @@ function addClaudeTokens(sum: ClaudeTokens | null, tokens: ClaudeTokens): Claude
         input: sum.input + tokens.input,
         output: sum.output + tokens.output,
         cacheWrite: sum.cacheWrite + tokens.cacheWrite,
+        cacheWrite1h: sum.cacheWrite1h + tokens.cacheWrite1h,
         cacheRead: sum.cacheRead + tokens.cacheRead,
       }
     : tokens;
@@ -522,14 +529,7 @@ function addClaudeCost(cost: number | null, model: string, tokens: ClaudeTokens)
   if (cost === null || claudeTokenCount(tokens) === 0) return cost;
   const prices = Object.entries(CLAUDE_PRICING).find(([k]) => model.includes(k))?.[1];
   if (!prices) return null;
-  return (
-    cost +
-    (tokens.input * prices.input +
-      tokens.output * prices.output +
-      tokens.cacheWrite * prices.cache_write +
-      tokens.cacheRead * prices.cache_read) /
-      1_000_000
-  );
+  return cost + claudeCostUsd(prices, tokens);
 }
 
 // ─── Codex summarizer ─────────────────────────────────────────────────────────

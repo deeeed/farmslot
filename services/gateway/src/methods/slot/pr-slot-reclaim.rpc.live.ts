@@ -13,7 +13,7 @@ import type { Run } from '@farmslot/protocol';
 import { createNativeProofFixture } from '../../runtime/native-proof-fixture.live-support.js';
 
 const source = fileURLToPath(new URL('../../../../../', import.meta.url));
-const SLOTS = ['pr-clean', 'pr-unpushed', 'pr-held'] as const;
+const SLOTS = ['pr-clean', 'pr-unpushed', 'pr-held', 'pr-owned'] as const;
 
 test('a finished PR run slot is reclaimed, parked and recoverable without a loop', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'pr-slot-reclaim-'));
@@ -194,6 +194,7 @@ test('a finished PR run slot is reclaimed, parked and recoverable without a loop
             error: 'holds work that is not run old-run own branch commits',
           },
         }),
+        row('pr-owned', {}),
       ],
     }),
   );
@@ -281,6 +282,60 @@ test('a finished PR run slot is reclaimed, parked and recoverable without a loop
     await assertIdle('pr-held');
     assert.match(parkedRefs(prs['pr-held']!.repo), new RegExp(prs['pr-held']!.head));
     console.log('PROOF held-slot-recovered-without-loop');
+  });
+
+  // A failed run claimed the slot again on a gateway restart and its teardown was skipped, so it
+  // stayed both current and cleanup owner of a slot whose recovery was pending.
+  await t.test('recovery takes over a failed run cleanup and the run archives', async () => {
+    const failed = store.createRun({
+      project: 'proof',
+      flowType: 'pr-complete',
+      ticketOrPr: `example-org/proof#${prs['pr-owned']!.branch.slice(3)}`,
+      slotId: 'pr-owned',
+    });
+    store.updateRun(failed.id, { status: 'failed', completedAt: new Date().toISOString() });
+    await core.updateSlotStatus('pr-owned', {
+      agent: 'working',
+      lifecycle: 'busy',
+      phase: 'working',
+      current_run_id: failed.id,
+      cleanup_run_id: failed.id,
+      workspace_recovery: {
+        id: 'owned-recovery',
+        identity: {
+          epoch: 3,
+          currentRunId: null,
+          cleanupRunId: null,
+          handoffRunId: null,
+          branch: prs['pr-owned']!.branch,
+          headSha: prs['pr-owned']!.head,
+          dirtyFingerprint: 'f'.repeat(64),
+          recoveryId: 'owned-recovery',
+        },
+        completed: ['inspect'],
+        phase: 'cleanup',
+        error: 'holds work that is not run old-run own branch commits',
+      },
+    });
+    await assert.rejects(
+      call('slot.release', { slotId: 'pr-owned' }),
+      /`farmslot slot refresh pr-owned --recover`/,
+    );
+    const recovered = await call<{ refreshed: boolean; detail?: string }>('slot.refresh', {
+      slotId: 'pr-owned',
+      release: true,
+      recover: true,
+      mode: 'safe',
+    });
+    assert.equal(recovered.refreshed, true, recovered.detail);
+    await assertIdle('pr-owned');
+    const owners = await core.readSlotRow('pr-owned');
+    assert.equal(owners?.current_run_id ?? null, null);
+    assert.equal(owners?.cleanup_run_id ?? null, null);
+    assert.match(parkedRefs(prs['pr-owned']!.repo), new RegExp(prs['pr-owned']!.head));
+    await call('run.archive', { runId: failed.id });
+    assert.ok((await store.getRunWithArchived(failed.id))?.archivedAt);
+    console.log('PROOF failed-owner-slot-recovered run-archived');
   });
 
   const status = JSON.parse(await readFile(path.join(root, 'status.json'), 'utf8'));

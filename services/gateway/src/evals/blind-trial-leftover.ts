@@ -175,3 +175,14 @@ export async function replayInterruptedBlindRestore(
     endTerminalTeardown(slotId);
   }
 }
+
+/** Run `inspect`; when it fails on a restore stopped between its Git renames, replay it first. */
+export async function inspectReplayingBlindRestore<T>(
+  slotId: string,
+  inspect: () => Promise<T>,
+): Promise<T> {
+  return inspect().catch(async (error: unknown) => {
+    await replayInterruptedBlindRestore(slotId, error);
+    return inspect();
+  });
+}

@@ -81,15 +81,17 @@ export type DevInteractiveProfile = 'lightweight' | 'reviewed';
 
 export const DEFAULT_DEV_INTERACTIVE_PROFILE: DevInteractiveProfile = 'lightweight';
 
-export type DevInteractiveCompletionAction =
-  | 'done-no-pr'
-  | 'detect-pr-and-ci-watch'
-  | 'link-pr-and-ci-watch'
-  | 'link-pr-and-pr-complete'
-  | 'run-review'
-  | 'blocked'
-  | 'failed'
-  | 'abort';
+export const DEV_INTERACTIVE_COMPLETION_ACTIONS = [
+  'done-no-pr',
+  'detect-pr-and-ci-watch',
+  'link-pr-and-ci-watch',
+  'link-pr-and-pr-complete',
+  'run-review',
+  'blocked',
+  'failed',
+  'abort',
+] as const;
+export type DevInteractiveCompletionAction = (typeof DEV_INTERACTIVE_COMPLETION_ACTIONS)[number];
 
 export interface DevInteractiveActionRecord {
   action: DevInteractiveCompletionAction;

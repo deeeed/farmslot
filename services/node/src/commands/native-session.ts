@@ -19,6 +19,7 @@ import {
   EMPTY_TRUSTED_EXECUTABLES_DIGEST,
   NativeHostObservation,
   type NativeSourceReceipt,
+  readsNativeSessions,
 } from '@farmslot/agent-runtime/native/observation';
 import { validateNativeProfileParams } from '@farmslot/agent-runtime/native/profile-service';
 import {
@@ -297,22 +298,27 @@ export class NativeNodeSessions {
         code: 'NATIVE_SOURCE_UNAVAILABLE',
       });
     if (!this.observation.current().ready) await this.observation.retry();
-    return this.observation.read(() => {
-      if (value.method === 'native.profile.status') {
-        const params = value.params as { profileId?: unknown };
-        if (
-          !params ||
-          typeof params !== 'object' ||
-          Array.isArray(params) ||
-          typeof params.profileId !== 'string' ||
-          !params.profileId.trim()
-        )
-          throw Object.assign(new Error('Native profile ID required'), { code: 'INVALID_PARAMS' });
-        validateNativeProfileParams(params);
-        return this.observation!.profileStatus(params.profileId);
-      }
-      return this.route(value);
-    });
+    return this.observation.read(
+      () => {
+        if (value.method === 'native.profile.status') {
+          const params = value.params as { profileId?: unknown };
+          if (
+            !params ||
+            typeof params !== 'object' ||
+            Array.isArray(params) ||
+            typeof params.profileId !== 'string' ||
+            !params.profileId.trim()
+          )
+            throw Object.assign(new Error('Native profile ID required'), {
+              code: 'INVALID_PARAMS',
+            });
+          validateNativeProfileParams(params);
+          return this.observation!.profileStatus(params.profileId);
+        }
+        return this.route(value);
+      },
+      readsNativeSessions(String(value.method)),
+    );
   }
 
   /** Run retention's archive request; it never starts or refreshes the host. */

@@ -414,7 +414,7 @@ export async function routeNativeExecution(
     throw error;
   }
   assertNativeConnection(owner, executionNodeId, node);
-  if (observe) result = nativeObservations.unwrapRemote(node.ws, executionNodeId, result);
+  if (observe) result = nativeObservations.unwrapRemote(node.ws, executionNodeId, result, method);
   if (method === NATIVE_WORKER_STATE) {
     if (
       !result ||

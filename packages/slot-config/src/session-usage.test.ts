@@ -153,8 +153,9 @@ test('Claude multi-block messages count once across serialized incremental windo
   });
   assert.match(out, /turns=2/);
   assert.match(out, /total_tokens=112772/);
-  // Company LiteLLM Opus: 4/20/5/0.4 USD per million input/output/write/read tokens.
-  assert.match(out, /cost_usd=0\.2053/);
+  // Opus 5.5 at $4/$20 input/output and $0.20 cache reads; these writes are stored for an hour,
+  // at $8 (twice input), as Claude Code bills them.
+  assert.match(out, /cost_usd=0\.2889828/);
 });
 
 test('a Claude session that switches models is priced per message', async (t) => {
@@ -224,8 +225,9 @@ test('a windowed Claude session prices output and cache per message, once per id
     forcedRunner: 'claude',
     usageWindow: { startedAt: '2026-11-19T14:00:00Z' },
   });
-  // Haiku 0.10 + 0.50 + 0.125 + 0.01; Opus output 20 + write 5 + read 0.4; model-less Opus output 20.
-  assert.match(out, /cost_usd=46\.1350/);
+  // Haiku 0.10 + 0.50 + 0.125 + 0.01; Opus output 20 + write 5 + read 0.2; model-less Opus output 20.
+  // Writes without a TTL split bill at the 5-minute rate.
+  assert.match(out, /cost_usd=45\.9350/);
 });
 
 test('a Claude message recorded before any model is named is priced at the first model named', async (t) => {
@@ -860,10 +862,10 @@ test('runSessionUsage prices Cursor JSON and stream-json transcripts per model w
       forcedRunner: 'cursor',
     }),
   );
-  // 1M * $4 + 0.1M * $20 + 0.5M * $0.40 + 0.2M * $5 = $7.20
+  // 1M * $4 + 0.1M * $20 + 0.5M * $0.20 + 0.2M * $5 = $7.10
   assert.match(opusOut, /model=claude-opus-5-5-high\n/);
   assert.match(opusOut, /reasoning_output_tokens=40000\n/);
-  assert.match(opusOut, /cost_usd=7\.2000000000\n/);
+  assert.match(opusOut, /cost_usd=7\.1000000000\n/);
   const opusModelLine = opusOut.split('\n').find((line) => line.startsWith('model_usage='));
   assert.ok(opusModelLine, opusOut);
   assert.deepEqual(JSON.parse(opusModelLine.slice('model_usage='.length)), {
@@ -875,7 +877,7 @@ test('runSessionUsage prices Cursor JSON and stream-json transcripts per model w
       reasoningOutputTokens: 40_000,
       totalTokens: 1_100_000,
       modelCalls: 1,
-      costUsd: 7.2,
+      costUsd: 7.1,
     },
   });
 
