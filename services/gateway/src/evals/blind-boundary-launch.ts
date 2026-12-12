@@ -1,11 +1,23 @@
+import path from 'node:path';
+
 import type { Run } from '@farmslot/protocol';
 import { currentFarmPaths, legacyRemoteFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { reportedFarmPaths, resolveEffectiveDomain } from '@farmslot/slot-config';
 
-import { loadMachineSlots, loadSlotVars, type ProjectVars, type SlotVars } from '../core/config.js';
+import {
+  getOrchestratorTaskRoot,
+  loadMachineSlots,
+  loadSlotVars,
+  type ProjectVars,
+  resolveProjectRuntimeDir,
+  resolveProjectTaskDirName,
+  type SlotVars,
+} from '../core/config.js';
 import { isLocal } from '../core/locality.js';
 import { withProjectMachineEnv } from '../core/project-env.js';
 import { farmslotDirectoryForSlot } from '../tasks/agent-runtime-script.js';
+
+import { blindHostRoots } from './blind-git.js';
 
 /** The slot's configured resource ports, which the worker boundary leaves reachable. */
 export function slotResourcePorts(vars: SlotVars): Record<string, number> {
@@ -47,4 +59,35 @@ export async function blindFarmPaths(vars: SlotVars) {
     : isLocal(vars.host, vars.machine)
       ? currentFarmPaths('gateway')
       : legacyRemoteFarmPaths(vars.machineEnv, await farmslotDirectoryForSlot(vars));
+}
+
+/** Boundary fields a proof dispatch adds: sibling checkouts, farm roots, and the proof task layout. */
+export async function proofBoundarySpec(
+  run: Run,
+  taskFile: string,
+  vars: SlotVars,
+  project: ProjectVars,
+) {
+  const taskRoot = path.join(vars.remoteRepo, resolveProjectTaskDirName(project.projectJson));
+  const currentTask = path.join(
+    taskRoot,
+    path.basename(path.dirname(path.dirname(taskFile))),
+    path.basename(path.dirname(taskFile)),
+  );
+  const paths = await blindFarmPaths(vars);
+  return {
+    siblingRepos: await resolvedSiblingRepos(vars),
+    farmConfigRoots: [paths.pool, paths.state.runs, paths.projects],
+    ...blindHostRoots(paths),
+    proofBoundary: {
+      taskRoot,
+      currentTask,
+      runtimeRoots: [path.join(vars.remoteRepo, await resolveProjectRuntimeDir(run.project))],
+      deniedRoots: [
+        getOrchestratorTaskRoot(run.project, project.projectJson),
+        path.join(paths.projects, run.project, 'tasks'),
+        paths.state.runs,
+      ],
+    },
+  };
 }

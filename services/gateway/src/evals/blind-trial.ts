@@ -12,12 +12,10 @@ import {
 import { EVAL_PRIOR_WORK_DIRECTORY } from '@farmslot/protocol/node/farm-paths';
 
 import {
-  getOrchestratorTaskRoot,
   getProjectFieldRaw,
   loadProjectVars,
   loadSlotVars,
   type ProjectVars,
-  resolveProjectRuntimeDir,
   resolveProjectTaskDirName,
   type SlotVars,
 } from '../core/config.js';
@@ -31,6 +29,7 @@ import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 import {
   blindFarmPaths,
   inWorkerLaunchEnvironment,
+  proofBoundarySpec,
   resolvedSiblingRepos,
   slotResourcePorts,
 } from './blind-boundary-launch.js';
@@ -367,28 +366,9 @@ export async function verifyBlindTrialForDispatch(
     const project = launch ? launch.project : await loadProjectVars(run.project);
     if (vars.slotId !== blind.isolation.slotId || !project)
       throw new Error('Proof dispatch configuration does not match its isolated slot.');
-    const taskRoot = path.join(vars.remoteRepo, resolveProjectTaskDirName(project.projectJson));
-    const currentTask = path.join(
-      taskRoot,
-      path.basename(path.dirname(path.dirname(run.taskFile))),
-      path.basename(path.dirname(run.taskFile)),
-    );
-    const paths = await blindFarmPaths(vars);
     const proofSpec = {
       ...gitSpec(run, vars, blind, blind.isolation.slotEpoch, blind.isolation.capsulePath),
-      siblingRepos: await resolvedSiblingRepos(vars),
-      farmConfigRoots: [paths.pool, paths.state.runs, paths.projects],
-      ...blindHostRoots(paths),
-      proofBoundary: {
-        taskRoot,
-        currentTask,
-        runtimeRoots: [path.join(vars.remoteRepo, await resolveProjectRuntimeDir(run.project))],
-        deniedRoots: [
-          getOrchestratorTaskRoot(run.project, project.projectJson),
-          path.join(paths.projects, run.project, 'tasks'),
-          paths.state.runs,
-        ],
-      },
+      ...(await proofBoundarySpec(run, run.taskFile, vars, project)),
     };
     const launchEnv = inWorkerLaunchEnvironment(run, vars, project);
     await executeGit('boundary', vars, proofSpec, undefined, launchEnv);
