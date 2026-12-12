@@ -443,7 +443,7 @@ export function createWebSocketServer(
       });
     });
 
-    ws.on('close', () => {
+    ws.on('close', (code, reason) => {
       nativeConversations.disconnect(state);
       nativeConversations.disconnectNode(ws);
       legacySessionAppends.disconnect(ws);
@@ -464,7 +464,9 @@ export function createWebSocketServer(
             `[server] clearMachineResourceStatus failed for ${disconnectedMachine}: ${(err as Error).message}`,
           );
         });
-        console.log(`Node disconnected: ${disconnectedMachine}`);
+        console.log(
+          `Node disconnected: ${disconnectedMachine} (code ${code}${reason.length ? `: ${reason}` : ''})`,
+        );
         broadcast({
           type: 'event',
           event: Events.NODE_DISCONNECTED,

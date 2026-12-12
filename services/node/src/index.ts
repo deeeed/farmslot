@@ -174,7 +174,7 @@ function connect(): void {
     }
   });
 
-  socket.on('close', () => {
+  socket.on('close', (code, reason) => {
     const link = nodeLinks.get(socket);
     if (link)
       nodeLinkCloseouts.set(
@@ -192,7 +192,7 @@ function connect(): void {
       console.log('Superseded gateway socket closed');
       return;
     }
-    console.log('Disconnected from gateway');
+    console.log(`Disconnected from gateway (code ${code}${reason.length ? `: ${reason}` : ''})`);
     nativeSessions.stopObservation();
     fsWatchStopAll();
     stopAllWorkspaceWatches();
