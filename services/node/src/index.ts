@@ -184,15 +184,16 @@ function connect(): void {
           (error: unknown) => ({ ok: false, error }) as const,
         ),
       );
+    const closeDetail = `(code ${code}${reason.length ? `: ${reason}` : ''})`;
     nodeLinks.delete(socket);
     void requests.close().then(() => execConnections.delete(socket));
     if (ws !== socket) {
       // A superseded socket closing late must not tear down the subscriptions
       // the current socket owns, nor schedule a second reconnect chain.
-      console.log('Superseded gateway socket closed');
+      console.log(`Superseded gateway socket closed ${closeDetail}`);
       return;
     }
-    console.log(`Disconnected from gateway (code ${code}${reason.length ? `: ${reason}` : ''})`);
+    console.log(`Disconnected from gateway ${closeDetail}`);
     nativeSessions.stopObservation();
     fsWatchStopAll();
     stopAllWorkspaceWatches();
