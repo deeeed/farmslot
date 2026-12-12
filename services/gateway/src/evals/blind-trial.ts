@@ -9,33 +9,30 @@ import {
   isTerminalRunStatus,
   type Run,
 } from '@farmslot/protocol';
-import {
-  currentFarmPaths,
-  EVAL_PRIOR_WORK_DIRECTORY,
-  legacyRemoteFarmPaths,
-} from '@farmslot/protocol/node/farm-paths';
-import { reportedFarmPaths } from '@farmslot/slot-config';
+import { EVAL_PRIOR_WORK_DIRECTORY } from '@farmslot/protocol/node/farm-paths';
 
 import {
-  getOrchestratorTaskRoot,
   getProjectFieldRaw,
-  loadMachineSlots,
   loadProjectVars,
   loadSlotVars,
   type ProjectVars,
-  resolveProjectRuntimeDir,
   resolveProjectTaskDirName,
   type SlotVars,
 } from '../core/config.js';
-import { execLocal, execOnSlot, isLocal } from '../core/exec.js';
-import { withMachineEnv } from '../core/project-env.js';
+import { execLocal, execOnSlot } from '../core/exec.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../core/state.js';
 import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
 import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
-import { farmslotDirectoryForSlot } from '../tasks/agent-runtime-script.js';
 
+import {
+  blindFarmPaths,
+  inWorkerLaunchEnvironment,
+  proofBoundarySpec,
+  resolvedSiblingRepos,
+  slotResourcePorts,
+} from './blind-boundary-launch.js';
 import { type BlindGitSpec, blindHostRoots, buildBlindGitCommand } from './blind-git.js';
 import {
   assertBlindProblem,
@@ -105,31 +102,16 @@ async function executeGit(
   vars: SlotVars,
   spec: BlindGitSpec,
   signal?: AbortSignal,
+  shell: (command: string) => string = (command) => command,
 ): Promise<Record<string, unknown>> {
   const command = buildBlindGitCommand(
     action,
-    action === 'boundary'
-      ? {
-          ...spec,
-          slotResourcePorts: Object.fromEntries(
-            Object.entries(vars.resourceVars)
-              .filter(
-                ([name, value]) => (name === 'port' || name.endsWith('_port')) && value.trim(),
-              )
-              .map(([name, value]) => [name, Number(value)]),
-          ),
-        }
-      : spec,
+    action === 'boundary' ? { ...spec, slotResourcePorts: slotResourcePorts(vars) } : spec,
   );
-  // Resolve credential denials under the same pool-selected home as the worker.
-  const result = await execOnSlot(
-    vars,
-    action === 'boundary' ? withMachineEnv(command, vars) : command,
-    {
-      timeout: 15 * 60_000,
-      signal,
-    },
-  );
+  const result = await execOnSlot(vars, shell(command), {
+    timeout: 15 * 60_000,
+    signal,
+  });
   if (result.exitCode !== 0)
     throw new Error(
       `Blind trial Git ${action} failed: ${result.stderr.trim() || result.stdout.trim()}`,
@@ -153,14 +135,6 @@ function updateBlind(runId: string, blind: EvalBlindTrial): Run {
   return updateRun(runId, {
     engineState: { ...run.engineState, evalExperiment: { ...link, blind } },
   });
-}
-
-async function resolvedSiblingRepos(vars: SlotVars): Promise<string[]> {
-  return Promise.all(
-    (await loadMachineSlots(vars.machine))
-      .filter((slot) => slot.id !== vars.slotId)
-      .map(async (slot) => (await loadSlotVars(slot.id)).remoteRepo),
-  );
 }
 
 /** Ignored caches a blind trial keeps in place when isolation moves earlier runs' leftovers aside. */
@@ -292,9 +266,10 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
     throw new Error(
       'Blind trial trusted repository identity is missing. Restore this trial and create a new blind run.',
     );
+  const project = await loadProjectVars(run.project);
   const spec = {
     ...gitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath),
-    keepIgnored: await keptIgnoredPaths(run, vars),
+    keepIgnored: await keptIgnoredPaths(run, vars, project),
   };
   try {
     await executeGit('isolate', vars, spec, signal);
@@ -318,6 +293,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
       ...(blind.proof || isolation.verifiedAt ? {} : { probe: true }),
     },
     signal,
+    inWorkerLaunchEnvironment(run, vars, project),
   );
   const receipt = await recordBoundaryReceipt(run, blind, boundary);
   await ownedEpoch(run, epoch);
@@ -369,7 +345,12 @@ async function verifyBlindTrialGit(run: Run): Promise<string | undefined> {
   return typeof receipt.githubAttempt === 'string' ? receipt.githubAttempt : undefined;
 }
 
-export async function verifyBlindTrialForDispatch(run: Run, retained = false): Promise<void> {
+/** `launch` is the slot and project configuration dispatch captured and launches the worker with. */
+export async function verifyBlindTrialForDispatch(
+  run: Run,
+  retained = false,
+  launch?: { vars: SlotVars; project: ProjectVars | undefined },
+): Promise<void> {
   if (!run.engineState?.evalExperiment) return;
   const blind = blindFor(run);
   if (!usesEvalTrialCapsule(blind)) {
@@ -379,31 +360,18 @@ export async function verifyBlindTrialForDispatch(run: Run, retained = false): P
   }
   if (blind.proof) {
     if (!run.taskFile || !blind.isolation) throw new Error('Proof task isolation is missing.');
-    const vars = await loadSlotVars(blind.isolation.slotId);
-    const project = await loadProjectVars(run.project);
-    const taskRoot = path.join(vars.remoteRepo, resolveProjectTaskDirName(project.projectJson));
-    const currentTask = path.join(
-      taskRoot,
-      path.basename(path.dirname(path.dirname(run.taskFile))),
-      path.basename(path.dirname(run.taskFile)),
-    );
-    const paths = await blindFarmPaths(vars);
-    await executeGit('boundary', vars, {
+    // The boundary must protect the same Pi home the worker launches with, so it uses
+    // dispatch's captured configuration rather than a fresh read of the hot-reloaded pool.
+    const vars = launch?.vars ?? (await loadSlotVars(blind.isolation.slotId));
+    const project = launch ? launch.project : await loadProjectVars(run.project);
+    if (vars.slotId !== blind.isolation.slotId || !project)
+      throw new Error('Proof dispatch configuration does not match its isolated slot.');
+    const proofSpec = {
       ...gitSpec(run, vars, blind, blind.isolation.slotEpoch, blind.isolation.capsulePath),
-      siblingRepos: await resolvedSiblingRepos(vars),
-      farmConfigRoots: [paths.pool, paths.state.runs, paths.projects],
-      ...blindHostRoots(paths),
-      proofBoundary: {
-        taskRoot,
-        currentTask,
-        runtimeRoots: [path.join(vars.remoteRepo, await resolveProjectRuntimeDir(run.project))],
-        deniedRoots: [
-          getOrchestratorTaskRoot(run.project, project.projectJson),
-          path.join(paths.projects, run.project, 'tasks'),
-          paths.state.runs,
-        ],
-      },
-    });
+      ...(await proofBoundarySpec(run, run.taskFile, vars, project)),
+    };
+    const launchEnv = inWorkerLaunchEnvironment(run, vars, project);
+    await executeGit('boundary', vars, proofSpec, undefined, launchEnv);
   }
   if (usesEvalTrialCapsule(blind)) await verifyBlindTrialGit(run);
   // New normal-slot workers verify the base once; same-run retries keep their work.
@@ -645,13 +613,4 @@ export async function restoreFinishedBlindTrialGit(run: Run): Promise<string | n
   } catch (error) {
     return `Blind trial Git was not restored: ${(error as Error).message}`;
   }
-}
-
-async function blindFarmPaths(vars: SlotVars) {
-  const report = reportedFarmPaths(vars.machine);
-  return report?.layout === 2
-    ? report
-    : isLocal(vars.host, vars.machine)
-      ? currentFarmPaths('gateway')
-      : legacyRemoteFarmPaths(vars.machineEnv, await farmslotDirectoryForSlot(vars));
 }

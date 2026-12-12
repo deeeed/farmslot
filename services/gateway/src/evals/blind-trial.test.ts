@@ -52,6 +52,7 @@ let boundaryWarning = '';
 let marker: { exitCode: number; stdout: string; stderr: string } | undefined;
 let onRestore = () => {};
 const slotCommands: string[] = [];
+let projectJson: Record<string, unknown> = {};
 // Boundary generation needs worker routing only; no live node/resource graph.
 mock.module('../fleet/machine-registry.js', {
   namedExports: { getNode: () => undefined },
@@ -61,7 +62,7 @@ mock.module('../core/config.js', {
     // A localhost pool may name a sibling checkout relative to the farm root.
     loadSlotVars: async (slotId: string) =>
       slotId === 'sibling' ? { ...vars, slotId, remoteRepo: '/farm/slots/sibling' } : vars,
-    loadProjectVars: async () => ({ projectJson: {} }),
+    loadProjectVars: async () => ({ projectJson }),
     resolveProjectRuntimeDir: async () => '.runtime',
     resolveProjectTaskDirName: () => 'tasks',
     getProjectFieldRaw: () => undefined,
@@ -78,6 +79,8 @@ mock.module('../core/state.js', {
     ownsRunSlotCleanup: (row: { current_run_id: string }, id: string) => row.current_run_id === id,
   },
 });
+// Boundary inputs resolve farm paths as a remote node would.
+mock.module('../core/locality.js', { namedExports: { isLocal: () => false } });
 mock.module('../core/exec.js', {
   namedExports: {
     isLocal: () => false,
@@ -345,6 +348,26 @@ test('a failed identity persistence never swaps Git', async (t) => {
   assert.equal(slotCommands.filter((command) => command.includes('"action":"isolate"')).length, 0);
 });
 
+test('the worker boundary resolves the Pi home from the project domain command_env the launch applies', async (t) => {
+  await fixture(t);
+  projectJson = {
+    command_env: { domains: { eval: { set: { PI_CODING_AGENT_DIR: '/synthetic/domain-pi' } } } },
+  };
+  run.domain = 'eval';
+  vars.machineEnv = { FARMSLOT_HOME: '/synthetic/selected-profile' };
+  t.after(() => {
+    projectJson = {};
+    delete vars.machineEnv;
+  });
+  slotCommands.length = 0;
+  await prepareBlindTrialGit(run.id);
+  const boundary = slotCommands.find((command) => command.includes('"action":"boundary"'));
+  assert.ok(boundary);
+  // Project/domain values first, then the pool's, as at launch (wrapWorkerShellCommand).
+  assert.ok(boundary.startsWith("export PI_CODING_AGENT_DIR='/synthetic/domain-pi' && "), boundary);
+  assert.ok(boundary.includes("export FARMSLOT_HOME='/synthetic/selected-profile'"), boundary);
+});
+
 test('the worker boundary uses the pool-selected credential home and resolved sibling checkouts', async (t) => {
   await fixture(t);
   vars.machineEnv = { FARMSLOT_HOME: '/synthetic/selected-profile' };
@@ -470,9 +493,10 @@ test('retained redispatch accepts candidate progress while rechecking Git isolat
   await assert.rejects(verifyBlindTrialForDispatch(run, true), /isolation changed/);
 });
 
-test('proof dispatch preserves the sibling restrictions installed during prepare', async (t) => {
-  await fixture(t);
-  const blind = run.engineState!.evalExperiment!.blind!;
+function withProof(
+  blind: NonNullable<NonNullable<Run['engineState']>['evalExperiment']>['blind'],
+): void {
+  if (!blind) throw new Error('Fixture blind trial is missing.');
   blind.proof = {
     version: 1,
     source: {
@@ -493,6 +517,71 @@ test('proof dispatch preserves the sibling restrictions installed during prepare
       sha256: 'e'.repeat(64),
     },
   };
+}
+
+test('proof dispatch rewrites the boundary under the worker launch environment', async (t) => {
+  await fixture(t);
+  withProof(run.engineState!.evalExperiment!.blind!);
+  run.taskFile = '/farm/tasks/qa/current/TASK.md';
+  projectJson = {
+    command_env: { domains: { eval: { set: { PI_CODING_AGENT_DIR: '/synthetic/domain-pi' } } } },
+  };
+  run.domain = 'eval';
+  vars.machineEnv = { PI_CODING_AGENT_DIR: '/synthetic/pool-pi' };
+  t.after(() => {
+    projectJson = {};
+    delete vars.machineEnv;
+  });
+  slotCommands.length = 0;
+  await prepareBlindTrialGit(run.id);
+  await verifyBlindTrialForDispatch(run);
+  const boundaries = slotCommands.filter((command) => command.includes('"action":"boundary"'));
+  assert.equal(boundaries.length, 2);
+  // The dispatch rewrite keeps the Pi home the worker launches with, as preparation did.
+  for (const boundary of boundaries)
+    assert.ok(
+      boundary.startsWith(
+        "export PI_CODING_AGENT_DIR='/synthetic/domain-pi' && export PI_CODING_AGENT_DIR='/synthetic/pool-pi'",
+      ),
+      boundary,
+    );
+});
+
+test('proof dispatch protects the Pi home captured by dispatch, not a later pool edit', async (t) => {
+  await fixture(t);
+  withProof(run.engineState!.evalExperiment!.blind!);
+  run.taskFile = '/farm/tasks/qa/current/TASK.md';
+  const launch = {
+    vars: { ...vars, machineEnv: { PI_CODING_AGENT_DIR: '/synthetic/captured-pi' } },
+    project: {
+      projectName: 'fixture',
+      artifactDir: '.task',
+      projectConfig: '/farm/projects/fixture/project.json',
+      projectFixturesDir: '/farm/projects/fixture/fixtures',
+      projectTemplatesDir: '/farm/projects/fixture/templates',
+      runtimeDir: '.runtime',
+      projectJson: {},
+    },
+  };
+  // The hot-reloaded pool changes after dispatch captured its configuration.
+  vars.machineEnv = { PI_CODING_AGENT_DIR: '/synthetic/reloaded-pi' };
+  t.after(() => delete vars.machineEnv);
+  await prepareBlindTrialGit(run.id);
+  slotCommands.length = 0;
+  await verifyBlindTrialForDispatch(run, false, launch);
+  const [boundary] = slotCommands.filter((command) => command.includes('"action":"boundary"'));
+  assert.ok(boundary?.startsWith("export PI_CODING_AGENT_DIR='/synthetic/captured-pi'"), boundary);
+  assert.ok(!boundary.includes('/synthetic/reloaded-pi'), boundary);
+  await assert.rejects(
+    verifyBlindTrialForDispatch(run, false, { ...launch, project: undefined }),
+    /does not match its isolated slot/,
+  );
+});
+
+test('proof dispatch preserves the sibling restrictions installed during prepare', async (t) => {
+  await fixture(t);
+  const blind = run.engineState!.evalExperiment!.blind!;
+  withProof(blind);
   run.taskFile = '/farm/tasks/qa/current/TASK.md';
   slotCommands.length = 0;
   await prepareBlindTrialGit(run.id);
