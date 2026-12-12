@@ -34,6 +34,15 @@ The nightly canary checks this on an isolated stack (the `node-host-refresh` cas
 
 A launch that refreshes a host takes longer than usual: up to a minute plus 15 s per idle runner. Command Center (15 s) and Companion resume (30 s) can time out first and show an error for a session that was in fact created; refresh the view before retrying.
 
+## A host that went away
+
+The gateway checks its local host every 15 s and at its own start. When the host is gone, whatever stopped it, the gateway starts another and logs `[native] the native host was gone; started it again`. If the start fails, or the new host dies too, it waits 30 s before the next attempt and twice as long each time after, up to 10 minutes.
+
+- The new host reports the sessions of the old one as stopped. It doesn't continue a turn that was running: resume the session, or send the worker a message.
+- A home that never had a host gets its first one from a launch.
+- A validation stack (`FARMSLOT_DISABLE_ORCHESTRATION=1`) never starts one this way, since it may share the operator's home.
+- A node doesn't do this yet: a lost node host comes back at the next launch or node start.
+
 ## Manual refresh
 
 Use this when a host must be refreshed before its busy sessions end on their own, or to inspect one. Run it from a checkout of the deployed revision, on the host's machine, as the same user:
@@ -47,6 +56,6 @@ It prints the host's runtime and each live session, with its state, runner, owne
 
 1. For each live session, find its run with `farmslot run list` and `farmslot run get <runId>`. Read its journal at `<root>/sessions/<id>.journal` if the owner is unclear: the first prompt names a Co-Pilot or a reviewer. Finish, close or cancel what must not stop. A dev worker or a static review workspace of an active run needs an operator afterwards.
 2. `--refresh` retires the host only if every runner has stopped; otherwise it says live runners remain. `--refresh --stop-idle` also stops idle runners, keeping their journals. A busy session still blocks it, and the output names it. On a host older than this version, `--stop-idle` can't fence the gateway: a message the gateway sends at that moment would be lost. Run it while the gateway is stopped, or when nothing is using the host.
-3. The script never starts a host. The next native launch from the gateway or node starts one on the current runtime, from its own process and environment. Check the new `host.json`: a new `pid`, and `runtimeVersion` equal to the deployed version.
+3. The script never starts a host. For the gateway's local host, a running gateway starts the next one within about 15 s; on a node, the next native launch does. Either starts it on the current runtime, from its own process and environment. Check the new `host.json`: a new `pid`, and `runtimeVersion` equal to the deployed version.
 
 Do not kill the supervisor or host processes by hand, and do not edit `host.json` or journals. The supervisor's own shutdown stops each runner and records the cleanup the next host relies on.
