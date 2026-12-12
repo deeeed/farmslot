@@ -188,7 +188,8 @@ export function redactCommandCredentials(command: string): { text: string; count
     return REDACTED_CREDENTIAL;
   });
   const edits: Array<{ start: number; end: number; text: string }> = [];
-  for (const word of shellWords(tokenless))
+  // Every stored command passes here when its run loads; without an `@` there is no user info.
+  for (const word of tokenless.includes('@') ? shellWords(tokenless) : [])
     for (const match of word.text.matchAll(URL_PASSWORD)) {
       const password = match[1];
       const to = match.index + match[0].length - 1;
