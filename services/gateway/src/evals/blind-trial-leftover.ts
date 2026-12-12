@@ -1,11 +1,24 @@
+import { randomUUID } from 'node:crypto';
+
 import { isTerminalRunStatus } from '@farmslot/protocol';
 
 import { loadSlotVars, type SlotVars } from '../core/config.js';
-import { readSlotRow } from '../core/state.js';
-import { NodeExecUnconfirmedError } from '../fleet/node-rpc.js';
+import {
+  readSlotRow,
+  SLOT_PHASE_RELEASING,
+  SLOT_RELEASE_GATEWAY_INSTANCE,
+  SLOT_RELEASING_SINCE,
+  slotReleasingFenceFields,
+  updateSlotStatusIf,
+} from '../core/state.js';
+import {
+  beginTerminalTeardown,
+  endTerminalTeardown,
+} from '../run-engine/terminal-teardown-registry.js';
 import { contextPaneId } from '../runners/session-record.js';
 import { getRunWithArchived } from '../runs/store.js';
 
+import { BlindRestoreOutcomeUnknownError } from './blind-restore-state.js';
 import { readBlindTrialMarker, restoreBlindTrialGit } from './blind-trial.js';
 
 /**
@@ -95,12 +108,70 @@ export async function restoreLeftoverBlindTrialGitBeforeReset(
     );
     return true;
   } catch (error) {
-    // The node accepted the restore but its outcome is unknown: it may still be moving Git.
+    // The node admitted the restore command but its outcome is unknown: it may still be moving
+    // Git. Read-only probes are not covered: nothing mutated, so a refusal reopens safely.
     // Only a caller that leaves the slot fenced either way may treat that as a refusal.
-    if (options.rethrowUnconfirmed && error instanceof NodeExecUnconfirmedError) throw error;
+    if (options.rethrowUnconfirmed && error instanceof BlindRestoreOutcomeUnknownError) throw error;
     // Not a swallowed failure: the caller keeps the slot out of dispatch and a later
     // release or refresh retries the restore.
     console.warn(`[blind-trial] ${slotId}: not reset; ${(error as Error).message}`);
     return false;
+  }
+}
+
+/**
+ * A restore stopped between its two Git renames leaves the checkout with no `.git`, so the
+ * workspace inspection every recovery starts with fails before it could replay the journal.
+ * Admit the replay on the slot row and the agent census instead: fence the row, replay the marked
+ * restore (its run must have ended and no agent may hold the slot), then hand the row back so
+ * inspection runs as usual. An unknown restore outcome keeps the fence. Rethrows
+ * `inspectionError` when no marked restore could be replayed.
+ */
+export async function replayInterruptedBlindRestore(
+  slotId: string,
+  inspectionError: unknown,
+): Promise<void> {
+  const refuse = (detail: string): never => {
+    throw new Error(`${(inspectionError as Error).message}; ${detail}`, {
+      cause: inspectionError,
+    });
+  };
+  const marker = await readSlotBlindTrialMarker(slotId).catch((read: unknown) =>
+    refuse((read as Error).message),
+  );
+  if (marker === null) throw inspectionError;
+  const before = await readSlotRow(slotId);
+  const token = `blind-restore:${randomUUID()}`;
+  const fenced =
+    !!before &&
+    (await updateSlotStatusIf(
+      slotId,
+      (row) =>
+        row.slot_epoch === before.slot_epoch &&
+        row.phase !== SLOT_PHASE_RELEASING &&
+        row.agent !== 'working' &&
+        !row.cleanup_release_token &&
+        !row.cleanup_run_id &&
+        !row.handoff_run_id,
+      { ...slotReleasingFenceFields(), cleanup_release_token: token },
+    ));
+  if (!before || !fenced) return refuse(`blind trial ${marker} restore was not admitted`);
+  const ownsFence = (row: Readonly<Record<string, unknown>>) =>
+    row.cleanup_release_token === token && row.phase === SLOT_PHASE_RELEASING;
+  beginTerminalTeardown(slotId);
+  try {
+    const replayed = await restoreLeftoverBlindTrialGitBeforeReset(slotId, ownsFence, [], {
+      rethrowUnconfirmed: true,
+    });
+    await updateSlotStatusIf(slotId, ownsFence, {
+      lifecycle: before.lifecycle,
+      phase: before.phase ?? null,
+      cleanup_release_token: null,
+      [SLOT_RELEASING_SINCE]: null,
+      [SLOT_RELEASE_GATEWAY_INSTANCE]: null,
+    });
+    if (!replayed) refuse(`blind trial ${marker} restore did not finish`);
+  } finally {
+    endTerminalTeardown(slotId);
   }
 }

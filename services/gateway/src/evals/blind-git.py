@@ -1552,27 +1552,39 @@ def preserve_staged_blobs(repo, capsule, destination, git_dir=None):
 # links, the staged index and the journal still follow. It sits in that Git directory, so the
 # slot reads as isolated until the restore completes and the next replay can finish it.
 RESTORE_MARKER = 'farmslot-blind-restore'
-# Names the restore in the checkout while neither Git directory is in place.
-RESTORE_SWAP_MARKER = '.farmslot-blind-restore'
+
+
+def swap_marker(spec):
+    # Slot-owned, outside the checkout: it names the restore while neither Git directory is
+    # in place, and never reads as checkout dirt. Readers derive the same path from the slot.
+    return Path(spec['repo']).resolve().parent / '.farmslot-blind-evals' / spec['slotId'] / 'restore-marker'
+
+
+def publish_marker(path, run_id):
+    # Write then rename: an interrupted write never leaves a partial marker in place.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.pending')
+    temporary.write_text(run_id)
+    temporary.replace(path)
 
 
 def hold_restore(git_dir, run_id):
-    (git_dir / RESTORE_MARKER).write_text(run_id)
+    publish_marker(git_dir / RESTORE_MARKER, run_id)
 
 
-def clear_restore(repo, run_id):
+def clear_restore(repo, spec):
     for marker in [Path(git(repo, 'rev-parse', '--absolute-git-dir').stdout.decode().strip()) / RESTORE_MARKER,
-                   repo / RESTORE_SWAP_MARKER]:
-        if marker.exists() and marker.read_text() == run_id:
+                   swap_marker(spec)]:
+        if marker.exists() and marker.read_text() == spec['runId']:
             marker.unlink()
 
 
-def swap_in_original(repo, original, away, run_id):
+def swap_in_original(repo, original, away, spec):
     # Between the two renames the checkout has no Git directory to hold a marker, so the
-    # checkout itself names the restore until the journal says restored.
-    (repo / RESTORE_SWAP_MARKER).write_text(run_id)
+    # slot's metadata names the restore until the journal says restored.
+    publish_marker(swap_marker(spec), spec['runId'])
     if (repo / '.git').exists():
-        if git(repo, 'config', '--get', 'farmslot.blindRun', check=False).stdout.decode().strip() != run_id:
+        if git(repo, 'config', '--get', 'farmslot.blindRun', check=False).stdout.decode().strip() != spec['runId']:
             raise RuntimeError('Blind trial interrupted restoration lost Git ownership')
         (repo / '.git').rename(away)
     original.rename(repo / '.git')
@@ -1599,7 +1611,7 @@ def restore_locked(spec):
     if any(state.get(key) != spec.get(key) for key in ['runId', 'repo', 'baseSha', 'branch', 'slotId', 'slotEpoch', 'referenceCommits', 'proof']):
         raise RuntimeError('Blind trial restoration owner does not match')
     if state['phase'] == 'restored':
-        clear_restore(repo, spec['runId'])
+        clear_restore(repo, spec)
         remove_worker_temp(capsule)
         return {'status': 'restored', 'runId': spec['runId']}
     original = capsule / 'original.entry'
@@ -1608,7 +1620,7 @@ def restore_locked(spec):
             hold_restore(original if state['originalIsDirectory'] else Path(state['originalDirectory']),
                          spec['runId'])
             restore_submodule_entries(state)
-            swap_in_original(repo, original, capsule / 'interrupted.git', spec['runId'])
+            swap_in_original(repo, original, capsule / 'interrupted.git', spec)
             git(repo, 'reset', '--hard', state['originalHead'])
         elif git(repo, 'config', '--get', 'farmslot.blindRun', check=False).stdout.strip():
             raise RuntimeError('Blind trial interrupted preparation lost original Git metadata')
@@ -1616,7 +1628,7 @@ def restore_locked(spec):
         restore_ignored(repo, capsule, state)
         state['phase'] = 'restored'
         save(journal, state)
-        clear_restore(repo, spec['runId'])
+        clear_restore(repo, spec)
         remove_worker_temp(capsule)
         return {'status': 'restored', 'runId': spec['runId']}
     retained = capsule / 'candidate.git'
@@ -1669,7 +1681,7 @@ def restore_locked(spec):
         # Relink submodules first: once the original Git is back, workspace inspection
         # (git status) must work before any replay finishes the journal.
         restore_submodule_entries(state)
-        swap_in_original(repo, original, retained, spec['runId'])
+        swap_in_original(repo, original, retained, spec)
     git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/' + spec['branch'])
     if git(repo, 'rev-parse', 'HEAD').stdout.decode().strip() != head:
         raise RuntimeError('Restored candidate branch does not match its retained head')
@@ -1680,7 +1692,7 @@ def restore_locked(spec):
         shutil.rmtree(retained)
     state['phase'] = 'restored'
     save(journal, state)
-    clear_restore(repo, spec['runId'])
+    clear_restore(repo, spec)
     for name in ['base.objects', 'candidate.objects', 'staged.objects']:
         (capsule / name).unlink(missing_ok=True)
     remove_worker_temp(capsule)

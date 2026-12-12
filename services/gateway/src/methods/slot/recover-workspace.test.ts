@@ -80,10 +80,15 @@ const calls: string[] = [];
 // Blind-trial leftover restores and fetches, in the order recovery ran them.
 const gitOrder: string[] = [];
 let restoreLeftover = async (_assertOwnership: () => Promise<void>): Promise<string | null> => null;
+// A restore stopped between its Git renames: no marked restore by default.
+let replayInterrupted = async (error: unknown): Promise<void> => {
+  throw error;
+};
 mock.module('../../evals/blind-trial-leftover.js', {
   namedExports: {
     restoreLeftoverBlindTrialGit: (_vars: SlotVars, assertOwnership: () => Promise<void>) =>
       restoreLeftover(assertOwnership),
+    replayInterruptedBlindRestore: (_slotId: string, error: unknown) => replayInterrupted(error),
   },
 });
 // Whether the prepare guard was still held at each moment the slot was published ready.
@@ -390,6 +395,9 @@ beforeEach(async () => {
   calls.length = 0;
   gitOrder.length = 0;
   restoreLeftover = async () => null;
+  replayInterrupted = async (error) => {
+    throw error;
+  };
   onFixtures = async () => {};
   beforeMark = async () => {};
   await seed();
@@ -973,4 +981,16 @@ test('a leftover restore that loses the recovery fence leaves the slot held with
   assert.equal(result.refreshed, false);
   assert.match(result.detail ?? '', /Recovery ownership changed/);
   assert.deepEqual(gitOrder, []);
+});
+
+test('an inspection that fails on a restore stopped between its Git renames replays it first', async () => {
+  probeError = 'not a git repository';
+  replayInterrupted = async (error) => {
+    assert.match((error as Error).message, /not a git repository/);
+    gitOrder.push('replay');
+    probeError = undefined;
+  };
+  const result = await recover();
+  assert.equal(result.refreshed, true, result.detail);
+  assert.deepEqual(gitOrder.slice(0, 2), ['replay', 'fetch']);
 });

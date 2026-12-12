@@ -44,6 +44,7 @@ import {
   FULL_COMMIT,
   stablePatchId,
 } from './blind-inputs.js';
+import { refreshRepoVerdict, rethrowRestoreFailure } from './blind-restore-state.js';
 import { recordBoundaryReceipt } from './isolation-probe.js';
 import { sha256Text } from './package-store.js';
 import { freezeProofOutput, readProofOutput } from './proof-output.js';
@@ -596,12 +597,14 @@ export async function restoreBlindTrialGit(
   await assertOwnership();
   if (Number((await readSlotRow(vars.slotId))?.slot_epoch) !== epoch)
     throw new Error('Blind trial restoration lost its entry epoch.');
-  // A failed trial is usually detached from its slot; its isolation names the slot.
+  // A failed trial is usually detached from its slot; its isolation names the slot. The
+  // request-scoped signal keeps a lost reply an unconfirmed closeout, never a plain timeout.
   const receipt = await executeGit(
     'restore',
     vars,
     gitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath, isolation.slotId),
-  );
+    new AbortController().signal,
+  ).catch(rethrowRestoreFailure);
   if (
     (receipt.status !== 'restored' && receipt.status !== 'absent') ||
     (receipt.status === 'absent' && isolation.verifiedAt)
@@ -611,32 +614,26 @@ export async function restoreBlindTrialGit(
   await refreshRepoVerdict(vars);
 }
 
-/** Selection reads the saved repo verdict, which may still name this trial's isolated Git. */
-async function refreshRepoVerdict(vars: SlotVars): Promise<void> {
-  const { reprobeSlotRepoBlocker } = await import('../methods/slot/slot-tracking.js');
-  const probe = await reprobeSlotRepoBlocker(vars).catch((error: unknown) => ({
-    readable: false as const,
-    error: (error as Error).message,
-  }));
-  if (!probe.readable)
-    console.warn(
-      `[blind-trial] ${vars.slotId}: repo verdict not refreshed after restore: ${probe.error}`,
-    );
-}
-
-/** The blind trial whose isolated Git, or unfinished restore of it (a checkout file between its Git renames), the slot holds. */
+/**
+ * The trial whose isolated Git, or unfinished restore of it, the slot holds. Between the two Git
+ * renames only the slot's marker beside the checkout names it. A marker file that is unreadable
+ * or names no single run (an empty file, say) throws: a refusal, never a clean slot.
+ */
 export async function readBlindTrialMarker(vars: SlotVars): Promise<string | null> {
+  const repo = shSingleQuote(vars.remoteRepo);
   const result = await execOnSlot(
     vars,
-    `f=${shSingleQuote(`${vars.remoteRepo}/.farmslot-blind-restore`)}; [ -f "$f" ] && exec cat "$f"; git -C ${shSingleQuote(vars.remoteRepo)} config --get farmslot.blindRun; s=$?; [ $s -ne 1 ] && exit $s; d=$(git -C ${shSingleQuote(vars.remoteRepo)} rev-parse --absolute-git-dir 2>/dev/null) && [ -f "$d/farmslot-blind-restore" ] && exec cat "$d/farmslot-blind-restore"; exit 1`,
+    `m() { grep -qxE '[^[:space:]]+' "$1" || exit 2; exec cat "$1"; }; r=$(cd ${repo} 2>/dev/null && pwd -P) && f="\${r%/*}/.farmslot-blind-evals/"${shSingleQuote(vars.slotId)}/restore-marker && [ -e "$f" ] && m "$f"; git -C ${repo} config --get farmslot.blindRun; s=$?; [ $s -ne 1 ] && exit $s; d=$(git -C ${repo} rev-parse --absolute-git-dir 2>/dev/null) && [ -e "$d/farmslot-blind-restore" ] && m "$d/farmslot-blind-restore"; exit 1`,
+
     { timeout: 30_000 },
   );
   if (result.exitCode === 1) return null;
-  if (result.exitCode !== 0)
+  const runId = result.stdout.trim();
+  if (result.exitCode !== 0 || /\s/.test(runId))
     throw new Error(
-      `Cannot read the blind trial Git marker: ${result.stderr.trim() || result.stdout.trim()}`,
+      `Cannot read the blind trial Git marker: ${result.stderr.trim() || runId || `exit ${result.exitCode}`}`,
     );
-  return result.stdout.trim() || null;
+  return runId || null;
 }
 
 /**

@@ -31,7 +31,10 @@ import {
 } from '../../core/index.js';
 import { assertNoNativeWorkerRecovery } from '../../core/native-worker-exclusion.js';
 import { shellQuote } from '../../core/tmux.js';
-import { restoreLeftoverBlindTrialGit } from '../../evals/blind-trial-leftover.js';
+import {
+  replayInterruptedBlindRestore,
+  restoreLeftoverBlindTrialGit,
+} from '../../evals/blind-trial-leftover.js';
 import { cleanupSlotOwnedPaths, excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import {
@@ -155,6 +158,9 @@ export async function recoverSlotWorkspace(
     }
     let workspace = await inspectSlotWorkspace(params.slotId, {
       timeoutMs: RECOVERY_PROBE_TIMEOUT_MS,
+    }).catch(async (error: unknown) => {
+      await replayInterruptedBlindRestore(params.slotId, error);
+      return inspectSlotWorkspace(params.slotId, { timeoutMs: RECOVERY_PROBE_TIMEOUT_MS });
     });
     let authorized = slotWorkspaceIdentity(workspace);
     const initialHeadSha = workspace.headSha;

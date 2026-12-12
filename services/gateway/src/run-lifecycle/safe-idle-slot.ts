@@ -159,7 +159,13 @@ export async function reuseSafeIdleSlot(
         });
         if (!marked) throw error;
         isolated = true;
-        return inspectSlotWorkspace(slotId);
+        return inspectSlotWorkspace(slotId).catch(async (inspection: unknown) => {
+          // A restore stopped between its Git renames leaves no `.git` to inspect: replay it.
+          const { replayInterruptedBlindRestore } =
+            await import('../evals/blind-trial-leftover.js');
+          await replayInterruptedBlindRestore(slotId, inspection);
+          return inspectSlotWorkspace(slotId);
+        });
       },
     );
     if (
