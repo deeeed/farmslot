@@ -13,6 +13,8 @@ export const GATEWAY_OWNED_DIFF_ARTIFACT_PATHS: ReadonlySet<string> = new Set(
 export const GATEWAY_OWNED_RUN_ARTIFACTS = ['session-metrics.json'] as const;
 export const PUBLICATION_SELECTION_DIR = 'pr-package-evidence';
 export const BASELINE_MARKER_DIR = 'baseline-marker-verification';
+/** The frozen eval worker's copies of the files its judge rewrites; only the freeze writes it. */
+export const EVAL_WORKER_EVIDENCE_DIR = 'eval-worker-evidence';
 export const GATEWAY_OWNED_EVAL_ARTIFACTS = [
   'experiment-manifest.json',
   'packages/reference.result-package.json',
@@ -113,7 +115,8 @@ export function isGatewayOwnedArtifactMirrorEntry(name: string): boolean {
     name === 'workflow.mmd' ||
     name === 'publication-packages' ||
     name === PUBLICATION_SELECTION_DIR ||
-    name === BASELINE_MARKER_DIR
+    name === BASELINE_MARKER_DIR ||
+    name === EVAL_WORKER_EVIDENCE_DIR
   );
 }
 
@@ -126,6 +129,7 @@ export function isGatewayOwnedArtifactPath(artifactPath: string): boolean {
     return (
       topLevel === PUBLICATION_SELECTION_DIR ||
       topLevel === BASELINE_MARKER_DIR ||
+      topLevel === EVAL_WORKER_EVIDENCE_DIR ||
       topLevel === 'publication-packages' ||
       isGatewayOwnedReviewDirName(topLevel)
     );

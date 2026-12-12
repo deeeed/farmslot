@@ -100,6 +100,14 @@ test('refreshArtifactMirror preserves gateway-owned review artifacts while clear
   await writeFile(path.join(taskDir, 'artifacts/review-2/review-loop-1/review.diff'), 'diff\n');
   await writeFile(path.join(taskDir, 'artifacts/publication-gate-hold-abc.md'), '# Hold\n');
   await writeFile(path.join(taskDir, 'artifacts/stale-worker-owned.png'), 'stale\n');
+  // The frozen eval worker's copy survives the prune, and a slot copy never replaces it.
+  await mkdir(path.join(taskDir, 'artifacts/eval-worker-evidence'), { recursive: true });
+  await writeFile(path.join(taskDir, 'artifacts/eval-worker-evidence/learnings.md'), 'worker\n');
+  await mkdir(path.join(workerTaskDir, 'artifacts/eval-worker-evidence'), { recursive: true });
+  await writeFile(
+    path.join(workerTaskDir, 'artifacts/eval-worker-evidence/learnings.md'),
+    'judge\n',
+  );
   await writeFile(
     poolFile,
     JSON.stringify(
@@ -153,6 +161,10 @@ test('refreshArtifactMirror preserves gateway-owned review artifacts while clear
     'worker action\n',
   );
   assert.equal(existsSync(path.join(taskDir, 'artifacts/review-2.json')), true);
+  assert.equal(
+    await readFile(path.join(taskDir, 'artifacts/eval-worker-evidence/learnings.md'), 'utf8'),
+    'worker\n',
+  );
   assert.equal(existsSync(path.join(taskDir, 'artifacts/review-2.md')), true);
   assert.equal(
     existsSync(path.join(taskDir, 'artifacts/recipe-runs/cached-run/summary.json')),
