@@ -38,7 +38,7 @@ A launch that refreshes a host takes longer than usual: up to a minute plus 15 s
 
 The gateway checks its local host every 15 s and at its own start. When the host is gone, whatever stopped it, the gateway starts another and logs `[native] the native host was gone; started it again`. If the start fails, or the new host dies too, it waits 30 s before the next attempt and twice as long each time after, up to 10 minutes.
 
-- The new host reports the sessions of the old one as stopped. It doesn't continue a turn that was running: resume the session, or send the worker a message.
+- The new host lists the old one's sessions but doesn't continue a turn that was running. A session that was idle at a clean stop is `closed`, any other is `failed`, and each says to resume it.
 - A home that never had a host gets its first one from a launch.
 - A validation stack (`FARMSLOT_DISABLE_ORCHESTRATION=1`) never starts one this way, since it may share the operator's home.
 - A node doesn't do this yet: a lost node host comes back at the next launch or node start.
