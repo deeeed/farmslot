@@ -1841,6 +1841,8 @@ export async function dispatchExecute(
     harnessProfileId: explicitPiHarnessProfileForRun(currentRun, runner),
   });
 
+  // Dispatch output keeps the runner launch; project values stay in the executed shell only.
+  const recordedLaunch = agentLaunch;
   agentLaunch = wrapWorkerShellCommand(agentLaunch, {
     projectJson,
     vars,
@@ -2268,7 +2270,7 @@ export async function dispatchExecute(
   });
   return {
     dispatched: true,
-    ...(resumedReviewSession ? {} : { launchCommand: agentLaunch }),
+    ...(resumedReviewSession ? {} : { launchCommand: recordedLaunch }),
   };
 }
 

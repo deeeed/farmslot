@@ -304,6 +304,13 @@ test('prefetchReviewTicketContext fails open on HTTP errors and timeouts and pre
   assert.match(warnings.at(-1) ?? '', /timed out/i);
 });
 
+test('sanitizeTicketText removes a pasted URL password with shell operators in it', () => {
+  assert.equal(
+    sanitizeTicketText('Repro on postgres://app:Fixture&Pass;(42)@db.example/app, then retry.'),
+    'Repro on postgres://app:[REDACTED]@db.example/app, then retry.',
+  );
+});
+
 test('sanitizeTicketText strips auth headers and control characters', () => {
   const cleaned = sanitizeTicketText(
     'Header Authorization: Bearer secret-bearer-123456\r\nLine\u0007two',

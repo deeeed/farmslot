@@ -1,0 +1,1 @@
+- Command credential redaction (`redactCommandCredentials`, `redactStepOutputCommands`, `isSecretValue`) moves to `@farmslot/protocol`. `sanitizeRunForBundleExport` now applies it to the launch, CLI and failed-command outputs of each step, including those of older and archived run records.

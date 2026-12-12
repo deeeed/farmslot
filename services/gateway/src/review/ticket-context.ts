@@ -3,11 +3,12 @@ import path from 'node:path';
 
 import {
   normalizeAcceptanceCriteria,
+  redactCommandCredentials,
+  REDACTED_CREDENTIAL,
   type ReviewWorkspaceSubject,
   type Run,
 } from '@farmslot/protocol';
 
-import { redactCommandCredentials, REDACTED_CREDENTIAL } from '../core/credential-redaction.js';
 import {
   describeScopeTicketSelection,
   dispatchTicketRefs,

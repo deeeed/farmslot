@@ -43,6 +43,7 @@ export * from './roadmap/delivery-view.js';
 export * from './roadmap/promotion-drafts.js';
 export * from './rpc/index.js';
 export * from './runs/ci-decision-context.js';
+export * from './runs/credential-redaction.js';
 export * from './runs/decision-resolution.js';
 export * from './runs/decision-type-label.js';
 export * from './runs/eval-runs.js';

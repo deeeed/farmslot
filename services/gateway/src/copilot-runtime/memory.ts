@@ -9,9 +9,8 @@ import {
   type CopilotMemorySetParams,
   type CopilotMemorySetResult,
   MAX_COPILOT_MEMORY_BYTES,
+  redactCommandCredentials,
 } from '@farmslot/protocol';
-
-import { redactCommandCredentials } from '../core/credential-redaction.js';
 
 import { type CopilotRuntimeStore, redactCopilotValue } from './session-store.js';
 
