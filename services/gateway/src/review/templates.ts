@@ -462,14 +462,9 @@ Use the task's mark wrapper for this reviewer checklist. Preserve the parent wor
     ...supportVars,
   };
 
-  assertNoUnknownPlaceholders(
-    template,
-    [
-      ...Object.keys(replacements),
-      ...knownTemplatePlaceholders(vars, pv ?? undefined, supportVars),
-    ],
-    `Review template for ${project} (${validationDepth})`,
-  );
+  const known = knownTemplatePlaceholders(vars, pv ?? undefined, supportVars);
+  const source = `Review template for ${project} (${validationDepth})`;
+  assertNoUnknownPlaceholders(template, [...Object.keys(replacements), ...known], source);
   // Explicit values first so the existence-checked MOBILE_REPO wins over the
   // hooks pass's unchecked reference-repo path; all values here are paths/
   // ports/ids, so re-expanding them in the second pass is a non-issue.
