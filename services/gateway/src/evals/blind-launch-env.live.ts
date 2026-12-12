@@ -359,7 +359,7 @@ test(
     const { writeTmuxLaunchScript } = await import('../core/tmux-launch-script.js');
     const launch = await import('../runners/launch-command.js');
     const { makeVars } = await import('../runners/test-fixtures.js');
-    const { redactCommandCredentials } = await import('../core/credential-redaction.js');
+    const { redactCommandCredentials } = await import('@farmslot/protocol');
 
     const home = realpathSync(mkdtempSync(path.join(os.homedir(), '.blind-pi-home-')));
     t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -562,7 +562,7 @@ blind['prepare_boundary']({'repo': sys.argv[2], 'siblingRepos': [], 'launchDirs'
             break;
         }
         const output = `${text}\n${existsSync(log) ? readFileSync(log, 'utf8') : ''}`
-           
+
           .replaceAll(
             /\u001b(?:\[[0-9;?<>=]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[()][0-9A-B])/gu,
             '',

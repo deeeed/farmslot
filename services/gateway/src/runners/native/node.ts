@@ -52,7 +52,10 @@ import {
   sendNodeRequest,
 } from '../../fleet/node-rpc.js';
 import { withMeasuredNativeProcessCensus } from '../../host-services/native-process.js';
-import { readCredentialStoreSnapshot } from '../../security/credential-store.js';
+import {
+  type CredentialStore,
+  readCredentialStoreSnapshot,
+} from '../../security/credential-store.js';
 import {
   nativeOwnerAssignedMachines,
   requireGenerationZeroOwner,
@@ -110,10 +113,25 @@ export interface IssuedNodeAssignment {
   credentialIds: string[];
 }
 
+/** Snapshots are immutable and replaced on every change, so each needs one index. */
+const assignmentsBySnapshot = new WeakMap<
+  CredentialStore,
+  ReadonlyMap<string, IssuedNodeAssignment>
+>();
+
 /** Each machine's single node principal and its owner, while that assignment stays issued. */
 export function issuedNodeAssignments(
   store = readCredentialStoreSnapshot(),
-): Map<string, IssuedNodeAssignment> {
+): ReadonlyMap<string, IssuedNodeAssignment> {
+  let assignments = assignmentsBySnapshot.get(store);
+  if (!assignments) {
+    assignments = indexNodeAssignments(store);
+    assignmentsBySnapshot.set(store, assignments);
+  }
+  return assignments;
+}
+
+function indexNodeAssignments(store: CredentialStore): Map<string, IssuedNodeAssignment> {
   const credentialIds = new Map<string, string[]>();
   for (const { id, principalId, revokedAt } of store.credentials) {
     if (revokedAt) continue;

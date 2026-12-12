@@ -20,6 +20,13 @@ import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { shellQuote } from '../core/tmux.js';
 import { currentFarmPaths, farmPathsForSlot, farmslotDirForSlot } from '../fleet/farm-paths.js';
 
+import {
+  isGatewayCheckout,
+  type PinnedSupportFile,
+  pinSupportFiles,
+  slotIsGatewayLocal,
+} from './pinned-runner-observability.js';
+
 const gatewaySource = fileURLToPath(new URL('../../../../', import.meta.url));
 
 export const INSTALLER_RELATIVE_PATH = 'scripts/install-runner-observability.mjs';
@@ -31,6 +38,24 @@ const gatewayBundle = await verifySupportBundle(
   RUNNER_OBSERVABILITY_SOURCE_FILES,
 );
 export const RUNNER_OBSERVABILITY_BUNDLE_HASH = gatewayBundle.hash;
+/** The runner support files as this gateway read them at start. */
+export const PINNED_RUNNER_OBSERVABILITY_FILES: readonly PinnedSupportFile[] = gatewayBundle.files;
+type SlotLocation = { host?: string; machine: string };
+/**
+ * Where local runners install from: the start-time bytes, outside the live checkout. Checked on
+ * every use, so a copy that lost or changed a file (a partial cache cleanup) is repaired here.
+ */
+export function pinnedRunnerObservabilityRoot(): string {
+  return pinSupportFiles(gatewayBundle.hash, gatewayBundle.files);
+}
+/** A local slot reading the gateway's own checkout reads the pinned copy instead. */
+export function runnerObservabilitySource(vars: SlotLocation, dir: string): string;
+export function runnerObservabilitySource(vars: SlotLocation, dir?: string): string | undefined;
+export function runnerObservabilitySource(vars: SlotLocation, dir?: string): string | undefined {
+  return dir && slotIsGatewayLocal(vars) && isGatewayCheckout(dir, gatewaySource)
+    ? pinnedRunnerObservabilityRoot()
+    : dir;
+}
 /** Freeze the gateway-owned extension beside a slotless task, never in PR source. */
 export function runnerObservabilitySnapshotFiles(prefix: string) {
   return [
@@ -107,10 +132,10 @@ function verifiedInstallerCommand(
   );
 }
 
-/** Local trusted refinement uses the same verified source installer as farm workers. */
+/** Local trusted refinement installs from the pinned copy, like local farm workers. */
 export function gatewayRunnerObservabilityInstallCommand(runner: string, repo: string): string {
   return verifiedInstallerCommand(
-    shellQuote(gatewaySource),
+    shellQuote(pinnedRunnerObservabilityRoot()),
     `--runner ${shellQuote(runner)} --repo ${shellExpressionForRemotePath(repo)} --runtime-dir '.agent'`,
   );
 }
@@ -189,7 +214,7 @@ export function buildRunnerObservabilityInstallCommand(
   }
   if (options.supportDir) {
     return verifiedInstallerCommand(
-      shellExpressionForRemotePath(options.supportDir),
+      shellExpressionForRemotePath(runnerObservabilitySource(vars, options.supportDir)),
       parts.join(' '),
       vars,
     );
@@ -200,7 +225,7 @@ export function buildRunnerObservabilityInstallCommand(
       reportedFarmPaths(vars.machine)?.layout !== 2)
   ) {
     return verifiedInstallerCommand(
-      shellExpressionForRemotePath(farmslotDir),
+      shellExpressionForRemotePath(runnerObservabilitySource(vars, farmslotDir)),
       parts.join(' '),
       vars,
     );
@@ -222,7 +247,7 @@ export function buildRunnerObservabilityInstallCommand(
   ).join(' && ');
   return [
     `support_dir="$(${selected})" || support_dir=''`,
-    `if [ -z "$support_dir" ] || ! { ${supportReady}; }; then support_dir=${shellExpressionForRemotePath(farmslotDir)}; fi`,
+    `if [ -z "$support_dir" ] || ! { ${supportReady}; }; then support_dir=${shellExpressionForRemotePath(runnerObservabilitySource(vars, farmslotDir))}; fi`,
     verifiedInstallerCommand('"$support_dir"', parts.join(' '), vars),
   ].join('; ');
 }
@@ -243,6 +268,7 @@ export function buildPiAuthCheckCommand(
 ): string {
   return buildPiProviderCommand(
     vars,
+    piProviderHelper(piProviderSource(vars)),
     `${shellExpressionForRemotePath(binary)} ${shellQuote(model)}`,
   );
 }
@@ -252,10 +278,12 @@ export function buildPiModelCatalogCommand(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   binary: string,
 ): string {
-  const helper = piProviderHelper(vars);
-  const extension = piProviderHelper(vars, 'pi-farmslot-observability.ts');
+  const source = piProviderSource(vars);
+  const helper = piProviderHelper(source);
+  const extension = piProviderHelper(source, 'pi-farmslot-observability.ts');
   const listing = buildPiProviderCommand(
     vars,
+    helper,
     `--list-models ${shellExpressionForRemotePath(binary)} -e ${extension}`,
   );
   // The helper and extension travel through the same immutable bundle resolver.
@@ -266,16 +294,19 @@ export function buildPiModelCatalogCommand(
 
 function buildPiProviderCommand(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  helper: string,
   args: string,
 ): string {
-  return `cd ${shellExpressionForRemotePath(vars.remoteRepo)} && node ${piProviderHelper(vars)} ${args}`;
+  return `cd ${shellExpressionForRemotePath(vars.remoteRepo)} && node ${helper} ${args}`;
 }
 
-function piProviderHelper(
-  vars: Awaited<ReturnType<typeof loadSlotVars>>,
-  filename = 'pi-farmslot-providers.mjs',
-): string {
-  const helper = path.posix.join(farmslotDirForSlot(vars), 'scripts/runners', filename);
+/** A local slot's checks run the pinned helper, like its installer and launch preflight. */
+function piProviderSource(vars: Awaited<ReturnType<typeof loadSlotVars>>): string {
+  return runnerObservabilitySource(vars, farmslotDirForSlot(vars));
+}
+
+function piProviderHelper(source: string, filename = 'pi-farmslot-providers.mjs'): string {
+  const helper = path.posix.join(source, 'scripts/runners', filename);
   // Preserve the literal remote-root prefix consumed by execOnSlot's immutable
   // support-bundle resolver. Expanding it to HOME here would bypass that owner.
   return helper.startsWith(`${legacyRemoteFarmPaths().code.node}/`)

@@ -1,0 +1,1 @@
+- `.farmrun` exports redact credential values, including URL passwords, from launch, CLI and failed-command records of archived runs saved before command redaction.

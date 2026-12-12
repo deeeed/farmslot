@@ -94,6 +94,7 @@ test('secret guard rejects credentials in set and append without echoing secret 
     'Bearer supersecretvalue123456',
     'glpat-1234567890abcdefghij',
     'DB_PASSWORD=mysecretpassphrase',
+    'postgres://app:Fixture&Pass42@db.example/app',
   ];
 
   for (const sample of secretSamples) {
