@@ -1,0 +1,1 @@
+- A lost node connection is logged with its close code and reason.
