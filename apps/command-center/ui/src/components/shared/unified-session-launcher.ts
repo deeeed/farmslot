@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   type ConfigTemplateOptionsResult,
+  DEFAULT_STANDALONE_APPROVAL_MODE,
   type FlowType,
   Methods,
   type NativeApprovalMode,
@@ -64,7 +65,7 @@ export class UnifiedSessionLauncher extends LitElement {
   @state() private prompt = '';
   @state() private sessionName = '';
   @state() private note = '';
-  @state() private approvalMode: NativeApprovalMode = 'ask';
+  @state() private approvalMode: NativeApprovalMode = DEFAULT_STANDALONE_APPROVAL_MODE;
   @state() private flows: UnifiedLauncherFlowOption[] = [];
   @state() private flowsLoading = false;
   @state() private flowsError = '';
@@ -129,7 +130,7 @@ export class UnifiedSessionLauncher extends LitElement {
       this.internalPicker = createLauncherExecutionPicker(this.target);
     }
     this.note = '';
-    this.approvalMode = 'ask';
+    this.approvalMode = DEFAULT_STANDALONE_APPROVAL_MODE;
     if (this.target?.kind === 'slot') {
       this.sessionName = this.target.slot.slot;
       if (this.flowsLoadedProject !== this.target.slot.project) {

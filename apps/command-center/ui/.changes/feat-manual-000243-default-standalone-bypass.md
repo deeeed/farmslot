@@ -1,0 +1,1 @@
+- The native session launcher now defaults tool approvals to Bypass. The URL carries `approvalMode=ask` only when Ask is selected.

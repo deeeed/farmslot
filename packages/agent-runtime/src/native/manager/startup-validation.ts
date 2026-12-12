@@ -6,6 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import {
+  DEFAULT_STANDALONE_APPROVAL_MODE,
   type NativeProfileInfo,
   type NativeSessionCreateParams,
   type NativeSessionInfo,
@@ -63,11 +64,11 @@ function assertReservedLaunchFieldsMatch(
       field === 'mode'
         ? (params.mode ?? 'default')
         : field === 'approvalMode' && !workerLaunch
-          ? (params.approvalMode ?? 'ask')
+          ? (params.approvalMode ?? DEFAULT_STANDALONE_APPROVAL_MODE)
           : params[field];
     const recorded =
       field === 'approvalMode' && !workerLaunch
-        ? (record.info[field] ?? 'ask')
+        ? (record.info[field] ?? DEFAULT_STANDALONE_APPROVAL_MODE)
         : record.info[field];
     if (recorded !== requested)
       throw new Error(`Reserved sessionId launch configuration differs: ${field}`);

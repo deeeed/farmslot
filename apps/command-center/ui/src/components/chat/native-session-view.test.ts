@@ -228,7 +228,7 @@ for (const [executionNodeId, homeDirectory] of [
       model: 'gpt-6.1-sol',
       effort: undefined,
       mode: 'default',
-      approvalMode: 'ask',
+      approvalMode: 'bypass',
     });
   });
 }
@@ -729,6 +729,66 @@ test('launcher URL restores a permitted custom model', () => {
   } finally {
     if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation);
     else Reflect.deleteProperty(globalThis, 'location');
+  }
+});
+
+test('launcher URL omits the default bypass and round-trips an explicit ask', () => {
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const previousHistory = Object.getOwnPropertyDescriptor(globalThis, 'history');
+  const location = { hash: '#native' };
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: location });
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: {
+      replaceState(_state: unknown, _unused: string, url: string) {
+        location.hash = url;
+      },
+    },
+  });
+  const catalog: NativeSessionCatalogResult = {
+    runners: [{ runner: 'codex', models: ['listed'], defaultModel: 'listed', modes: ['default'] }],
+    contexts: [],
+  };
+  const launcher = () => {
+    const view = new NativeSessionView();
+    Object.assign(view, {
+      catalog,
+      cwd: '/workspace',
+      requestUpdate: () => undefined,
+      schedule: () => undefined,
+      executionPicker: new ReviewDispatchViewModel({
+        context: { allowedActions: ['chat'] },
+        catalog: catalogForNativeRunners(catalog.runners),
+      }),
+    });
+    return view;
+  };
+  const approvalParam = () => new URLSearchParams(location.hash.split('?')[1]).get('approvalMode');
+  try {
+    const view = launcher();
+    assert.equal(Reflect.get(view, 'approvalMode'), 'bypass');
+    Reflect.get(view, 'syncLaunchUrl').call(view);
+    assert.equal(approvalParam(), null);
+    Reflect.set(view, 'approvalMode', 'ask');
+    Reflect.get(view, 'syncLaunchUrl').call(view);
+    assert.equal(approvalParam(), 'ask');
+
+    const restored = launcher();
+    Reflect.get(restored, 'updated').call(restored, new Map());
+    assert.equal(Reflect.get(restored, 'approvalMode'), 'ask');
+
+    location.hash = '#native?approvalMode=bypass';
+    const legacy = launcher();
+    Reflect.set(legacy, 'approvalMode', 'ask');
+    Reflect.get(legacy, 'updated').call(legacy, new Map());
+    assert.equal(Reflect.get(legacy, 'approvalMode'), 'bypass');
+    Reflect.get(legacy, 'syncLaunchUrl').call(legacy);
+    assert.equal(approvalParam(), null);
+  } finally {
+    if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation);
+    else Reflect.deleteProperty(globalThis, 'location');
+    if (previousHistory) Object.defineProperty(globalThis, 'history', previousHistory);
+    else Reflect.deleteProperty(globalThis, 'history');
   }
 });
 
@@ -2391,14 +2451,14 @@ test('NativeSessionView renders mid-turn Queue/Steer/Stop parity, queued strip, 
   assert.equal(sentRequests[0]?.method, Methods.NATIVE_SESSION_SEND);
   assert.match(String(sentRequests[0]?.params.text), /Summarize our conversation/);
 
-  // New session here switches to launch form prefilled with cwd + runner + model and resets approvalMode to ask.
+  // New session here switches to launch form prefilled with cwd + runner + model and resets approvalMode to bypass.
   Reflect.get(view, 'startNewSessionHere').call(view, session);
   assert.equal(Reflect.get(view, 'creating'), true);
   assert.equal(Reflect.get(view, 'cwd'), '/dev/farmslot');
   assert.equal(Reflect.get(view, 'executionNodeId'), 'local');
   assert.equal(Reflect.get(view, 'runner'), 'claude');
   assert.equal(Reflect.get(view, 'model'), 'sonnet');
-  assert.equal(Reflect.get(view, 'approvalMode'), 'ask');
+  assert.equal(Reflect.get(view, 'approvalMode'), 'bypass');
 });
 
 test('Cmd+Shift+D toggles split drawer only on active visible non-compact NativeSessionView and stops propagation', () => {

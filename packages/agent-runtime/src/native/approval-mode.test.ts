@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
 
+import { DEFAULT_STANDALONE_APPROVAL_MODE } from '@farmslot/protocol';
+
 import { decodeRequest } from './ipc.js';
 import { NativeSessionManager } from './manager.js';
 
@@ -126,7 +128,7 @@ test('IPC refuses invalid policy names and never accepts a worker approval overr
   );
 });
 
-test('new Claude ask explicitly resets the native policy before any input can be sent', async (t) => {
+test('explicit Claude ask resets the native policy before any input can be sent', async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'native-ask-default-'));
   const oldPath = process.env.PATH;
   writeFileSync(join(cwd, 'claude'), fixture);
@@ -140,7 +142,7 @@ test('new Claude ask explicitly resets the native policy before any input can be
     else process.env.PATH = oldPath;
     rmSync(cwd, { recursive: true, force: true });
   });
-  const session = await manager.create('owner', { runner: 'claude', cwd });
+  const session = await manager.create('owner', { runner: 'claude', cwd, approvalMode: 'ask' });
   id = session.id;
   assert.equal(session.approvalMode, 'ask');
   const wire = readFileSync(join(cwd, 'wire'), 'utf8')
@@ -159,6 +161,55 @@ test('new Claude ask explicitly resets the native policy before any input can be
     JSON.parse(readFileSync(join(cwd, 'argv'), 'utf8')).includes('--dangerously-skip-permissions'),
     false,
   );
+});
+
+test('a standalone Claude session that names no approval mode starts in bypass', async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'native-bypass-default-'));
+  const oldPath = process.env.PATH;
+  writeFileSync(join(cwd, 'claude'), fixture);
+  chmodSync(join(cwd, 'claude'), 0o700);
+  process.env.PATH = cwd + delimiter + oldPath;
+  const manager = new NativeSessionManager(join(cwd, 'state'));
+  let id: string | undefined;
+  t.after(async () => {
+    if (id) await manager.close('owner', id);
+    if (oldPath === undefined) delete process.env.PATH;
+    else process.env.PATH = oldPath;
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  const session = await manager.create('owner', { runner: 'claude', cwd });
+  id = session.id;
+  assert.equal(DEFAULT_STANDALONE_APPROVAL_MODE, 'bypass');
+  assert.equal(session.approvalMode, 'bypass');
+  assert.ok(
+    JSON.parse(readFileSync(join(cwd, 'argv'), 'utf8')).includes('--dangerously-skip-permissions'),
+  );
+});
+
+test('resuming a saved ask session without an approval mode keeps ask', async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'native-ask-resume-'));
+  const oldPath = process.env.PATH;
+  writeFileSync(join(cwd, 'codex'), fixture);
+  chmodSync(join(cwd, 'codex'), 0o700);
+  process.env.PATH = cwd + delimiter + oldPath;
+  const manager = new NativeSessionManager(join(cwd, 'state'));
+  let id: string | undefined;
+  t.after(async () => {
+    if (id) await manager.close('owner', id);
+    if (oldPath === undefined) delete process.env.PATH;
+    else process.env.PATH = oldPath;
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  const saved = await manager.create('owner', { runner: 'codex', cwd, approvalMode: 'ask' });
+  await manager.close('owner', saved.id);
+  const resumed = await manager.create('owner', {
+    runner: 'codex',
+    cwd,
+    resumeSessionId: saved.nativeSessionId,
+  });
+  id = resumed.id;
+  assert.equal(resumed.id, saved.id);
+  assert.equal(resumed.approvalMode, 'ask');
 });
 
 // Run 37e53d61: a sandboxed-tier run's Claude reviewer asked before every Bash and Write, the
@@ -188,6 +239,7 @@ for (const reviewer of [true, false]) {
       },
     );
     id = session.id;
+    assert.equal(session.approvalMode, undefined);
     const argv = JSON.parse(readFileSync(join(cwd, 'argv'), 'utf8')) as string[];
     assert.equal(argv.includes('--dangerously-skip-permissions'), reviewer);
   });

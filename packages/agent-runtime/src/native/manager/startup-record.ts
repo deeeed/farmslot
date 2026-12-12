@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  DEFAULT_STANDALONE_APPROVAL_MODE,
   type NativeProfileInfo,
   type NativeSessionAdvertisedCommand,
   type NativeSessionCreateParams,
@@ -116,7 +117,10 @@ export function buildInitialSessionInfo(options: {
     model: params.model ?? previous?.info.model,
     mode,
     ...(!workerLaunch
-      ? { approvalMode: params.approvalMode ?? previous?.info.approvalMode ?? 'ask' }
+      ? {
+          approvalMode:
+            params.approvalMode ?? previous?.info.approvalMode ?? DEFAULT_STANDALONE_APPROVAL_MODE,
+        }
       : {}),
     accountMode: 'native',
     resultSchema: params.resultSchema ?? previous?.info.resultSchema,

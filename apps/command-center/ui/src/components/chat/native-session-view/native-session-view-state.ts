@@ -30,6 +30,7 @@ import type {
   TaskProgressResult,
   TaskProgressStructured,
 } from '@farmslot/protocol';
+import { DEFAULT_STANDALONE_APPROVAL_MODE } from '@farmslot/protocol';
 import {
   NATIVE_FOLLOW_LATEST,
   type NativeContextFillMetrics,
@@ -127,7 +128,7 @@ export abstract class NativeSessionViewState extends LitElement {
   profileNodeId = 'local';
   executionPicker = new ReviewDispatchViewModel({ context: { allowedActions: ['chat'] } });
   @state() mode: 'default' | 'plan' = 'default';
-  @state() approvalMode: NativeApprovalMode = 'ask';
+  @state() approvalMode: NativeApprovalMode = DEFAULT_STANDALONE_APPROVAL_MODE;
   @state() cwd = '';
   @state() customCwd = false;
   @state() sessionName = '';

@@ -1,0 +1,1 @@
+- New standalone native sessions that omit `approvalMode` start in `bypass`. Explicit `ask`, resumed sessions and worker launches keep their approval policy.

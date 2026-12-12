@@ -1,4 +1,5 @@
 import {
+  DEFAULT_STANDALONE_APPROVAL_MODE,
   Methods,
   type NativeChatAttachmentRef,
   type NativeSessionCreateParams,
@@ -81,7 +82,7 @@ function buildCreateSessionParams(
       runner: resume.runner,
       model: resume.model,
       mode: resume.mode,
-      approvalMode: resume.approvalMode ?? 'ask',
+      approvalMode: resume.approvalMode ?? DEFAULT_STANDALONE_APPROVAL_MODE,
       cwd: resume.cwd,
       resumeSessionId: resume.nativeSessionId,
       ...(resume.profileId

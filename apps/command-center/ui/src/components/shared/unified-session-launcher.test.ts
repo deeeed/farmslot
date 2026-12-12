@@ -128,7 +128,7 @@ test('slot mode defaults to Freeform Chat and dispatches SLOT_CLAIM_MANUAL with 
     effort: undefined,
     name: 'runner-a-1',
     note: 'Manual investigation',
-    approvalMode: 'ask',
+    approvalMode: 'bypass',
   });
   assert.equal(requests[1]?.method, Methods.NATIVE_SESSION_SEND);
   assert.equal(
