@@ -1,1 +1,1 @@
-- Review marks on macOS start Python only to read a shell's arguments: a mark run directly by the agent, `start` and `blocked` now take about 90 ms instead of 165 ms.
+- On macOS, a review mark that ticks no row (`start`, `blocked` without `--mark-last`, or marking a recorded row again) no longer starts Python to identify its caller.

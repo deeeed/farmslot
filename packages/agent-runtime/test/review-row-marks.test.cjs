@@ -310,9 +310,9 @@ const FIXED_PYTHONS = [
 /**
  * A pyenv-only Mac: the fixed interpreters are hidden by a sandbox and python3 is a PATH shim
  * running `shimBody`. Runs `script` in a review task, by default marking rows 1 and 2 from one
- * command, 10 s of review apart. The sandbox also blocks setuid ps, as an agent's may, unless `ps`.
+ * command, 10 s of review apart.
  */
-function marksWithPathPython(t, shimBody, { script, ps = false } = {}) {
+function marksWithPathPython(t, shimBody, { script } = {}) {
   const { dir, signal } = reviewTask(t);
   const bin = mkdtempSync(path.join(tmpdir(), 'pyenv-shims-'));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
@@ -332,8 +332,7 @@ fs.writeFileSync(file, JSON.stringify(ledger, null, 2) + '\\n');
 `,
   );
   const hidden = FIXED_PYTHONS.map((file) => `(literal ${JSON.stringify(file)})`).join(' ');
-  const allowPs = ps ? '(allow process-exec (with no-sandbox) (literal "/bin/ps"))' : '';
-  const profile = `(version 1)(allow default)(deny file-read* ${hidden})${allowPs}`;
+  const profile = `(version 1)(allow default)(deny file-read* ${hidden})`;
   // Mark 2 runs only when mark 1 and the rewind both succeeded.
   const paced = `./mark 1 && ${JSON.stringify(process.execPath)} ${JSON.stringify(rewind)} && ./mark 2`;
   const run = spawnSync('/usr/bin/sandbox-exec', ['-p', profile, 'bash', '-c', script ?? paced], {
@@ -378,15 +377,15 @@ test('a PATH python3 that fails its lookup leaves marks to the pace rule', macOn
   assert.ok(result.used, 'the PATH python3 was not asked');
 });
 
-// Starting python is most of a mark's cost on macOS, so only a shell's arguments are worth it: a
-// runner that execs the mark leaves the agent itself as the parent, and `start` ticks no row.
-test('a mark run by a program, or that ticks no row, starts no python', macOnly, (t) => {
-  const agent = "require('node:child_process').spawnSync('./mark', ['1'], { stdio: 'inherit' })";
-  const script = `./mark start && ${JSON.stringify(process.execPath)} -e ${JSON.stringify(agent)}`;
-  const result = marksWithPathPython(t, 'exit 3', { script, ps: true });
-  assert.deepEqual(result.rows, [1], result.run.stderr);
-  assert.ok(result.signal.checklistTiming.events[0].caller > 1, 'the caller is recorded');
-  assert.equal(result.used, false, 'a python3 was started');
+// Starting python is most of a mark's cost on macOS, and only a ticked row records its caller.
+test('a mark that ticks no row starts no python', macOnly, (t) => {
+  const marksNoRow = ['start', 'blocked --reason "no access"'];
+  for (const mark of marksNoRow) {
+    const result = marksWithPathPython(t, 'exit 3', { script: `./mark ${mark}` });
+    assert.equal(result.run.status, 0, result.run.stderr);
+    assert.deepEqual(result.rows, []);
+    assert.equal(result.used, false, `${mark} started a python3`);
+  }
 });
 
 test('shell arguments: a path option value is one argument', () => {

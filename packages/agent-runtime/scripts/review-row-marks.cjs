@@ -26,7 +26,6 @@
 // (task-lock.cjs) until the mark exits, so parallel marks cannot both pass these rules or drop
 // each other's receipt.
 
-const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -125,21 +124,8 @@ function shellRunsOneCommand(args) {
   return false;
 }
 
-/**
- * Whether macOS names another program than a shell for the pid. The kernel's name of the running
- * image (not argv[0], which a caller sets) costs 2 ms to read, the exact arguments 70 ms. Without
- * an answer (the pid is gone, or a sandbox blocks ps) the exact arguments decide.
- */
-function runsAnotherProgram(pid) {
-  if (process.platform !== 'darwin') return false;
-  const ps = spawnSync('/bin/ps', ['-o', 'ucomm=', '-p', String(pid)], { encoding: 'utf8' });
-  const name = ps.status === 0 ? ps.stdout.trim() : '';
-  return name !== '' && !SHELLS.has(name);
-}
-
 /** Whether the pid is a shell running one command, or null when its arguments are hidden. */
 function isCommandShell(pid) {
-  if (runsAnotherProgram(pid)) return false;
   const args = processArgs(pid);
   return args && shellRunsOneCommand(args);
 }
@@ -264,7 +250,8 @@ function admitReviewMark(
     row = events.some((event) => event?.stepNumber === stepNumber) ? null : stepNumber;
   // `--mark-last` on a fully checked list ticks nothing.
   else if (markLast && !checklistFullyChecked(taskPath)) row = 'last';
-  // Only a row being ticked records its caller; start, blocked and re-marks skip the lookup.
+  // Only a row being ticked records its caller, so any other mark skips the lookup (on macOS it
+  // starts python).
   const caller = row === null ? null : markCaller();
   const refusal = reviewRowMarkRefusal({ events, row, caller, complete, now: Date.now() });
   return { refusal, fields: caller ? { caller: caller.caller } : {} };
