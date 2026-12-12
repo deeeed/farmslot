@@ -14,7 +14,7 @@ import {
   EVAL_PRIOR_WORK_DIRECTORY,
   legacyRemoteFarmPaths,
 } from '@farmslot/protocol/node/farm-paths';
-import { reportedFarmPaths } from '@farmslot/slot-config';
+import { reportedFarmPaths, resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import {
@@ -29,7 +29,7 @@ import {
   type SlotVars,
 } from '../core/config.js';
 import { execLocal, execOnSlot, isLocal } from '../core/exec.js';
-import { withMachineEnv } from '../core/project-env.js';
+import { withProjectMachineEnv } from '../core/project-env.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../core/state.js';
 import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
@@ -101,6 +101,7 @@ async function executeGit(
   vars: SlotVars,
   spec: BlindGitSpec,
   signal?: AbortSignal,
+  launchEnv?: { project: ProjectVars; domain?: string },
 ): Promise<Record<string, unknown>> {
   const command = buildBlindGitCommand(
     action,
@@ -117,10 +118,19 @@ async function executeGit(
         }
       : spec,
   );
-  // Resolve credential denials under the same pool-selected home as the worker.
+  // Resolve credential and Pi-home denials under the environment the worker launches with:
+  // project/domain command_env first, then the pool's.
   const result = await execOnSlot(
     vars,
-    action === 'boundary' ? withMachineEnv(command, vars) : command,
+    action === 'boundary' && launchEnv
+      ? withProjectMachineEnv(
+          command,
+          vars,
+          launchEnv.project.projectJson,
+          launchEnv.project,
+          launchEnv.domain,
+        )
+      : command,
     {
       timeout: 15 * 60_000,
       signal,
@@ -314,6 +324,10 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
       ...(blind.proof || isolation.verifiedAt ? {} : { probe: true }),
     },
     signal,
+    {
+      project: await loadProjectVars(run.project),
+      domain: resolveEffectiveDomain(run.domain, vars.domain),
+    },
   );
   const receipt = await recordBoundaryReceipt(run, blind, boundary);
   await ownedEpoch(run, epoch);

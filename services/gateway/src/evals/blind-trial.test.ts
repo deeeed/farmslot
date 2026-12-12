@@ -52,6 +52,7 @@ let boundaryWarning = '';
 let marker: { exitCode: number; stdout: string; stderr: string } | undefined;
 let onRestore = () => {};
 const slotCommands: string[] = [];
+let projectJson: Record<string, unknown> = {};
 // Boundary generation needs worker routing only; no live node/resource graph.
 mock.module('../fleet/machine-registry.js', {
   namedExports: { getNode: () => undefined },
@@ -61,7 +62,7 @@ mock.module('../core/config.js', {
     // A localhost pool may name a sibling checkout relative to the farm root.
     loadSlotVars: async (slotId: string) =>
       slotId === 'sibling' ? { ...vars, slotId, remoteRepo: '/farm/slots/sibling' } : vars,
-    loadProjectVars: async () => ({ projectJson: {} }),
+    loadProjectVars: async () => ({ projectJson }),
     resolveProjectRuntimeDir: async () => '.runtime',
     resolveProjectTaskDirName: () => 'tasks',
     getProjectFieldRaw: () => undefined,
@@ -342,6 +343,26 @@ test('a failed identity persistence never swaps Git', async (t) => {
   slotCommands.length = 0;
   await assert.rejects(prepareBlindTrialGit(run.id), /simulated restart/);
   assert.equal(slotCommands.filter((command) => command.includes('"action":"isolate"')).length, 0);
+});
+
+test('the worker boundary resolves the Pi home from the project domain command_env the launch applies', async (t) => {
+  await fixture(t);
+  projectJson = {
+    command_env: { domains: { eval: { set: { PI_CODING_AGENT_DIR: '/synthetic/domain-pi' } } } },
+  };
+  run.domain = 'eval';
+  vars.machineEnv = { FARMSLOT_HOME: '/synthetic/selected-profile' };
+  t.after(() => {
+    projectJson = {};
+    delete vars.machineEnv;
+  });
+  slotCommands.length = 0;
+  await prepareBlindTrialGit(run.id);
+  const boundary = slotCommands.find((command) => command.includes('"action":"boundary"'));
+  assert.ok(boundary);
+  // Project/domain values first, then the pool's, as at launch (wrapWorkerShellCommand).
+  assert.ok(boundary.startsWith("export PI_CODING_AGENT_DIR='/synthetic/domain-pi' && "), boundary);
+  assert.ok(boundary.includes("export FARMSLOT_HOME='/synthetic/selected-profile'"), boundary);
 });
 
 test('the worker boundary uses the pool-selected credential home and resolved sibling checkouts', async (t) => {

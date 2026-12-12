@@ -285,7 +285,8 @@ trust and lock files stay there across retained launches.
 
 The Pi home and capsule sit beside the checkout. Seatbelt also denies directory
 listings for the Pi home's `bin` (the trial's own, and a configured
-`PI_CODING_AGENT_DIR`'s) and the capsule's `boundary/bin` and
+`PI_CODING_AGENT_DIR`'s, read from the same project, domain and pool
+environment the launch applies) and the capsule's `boundary/bin` and
 `boundary/libexec`. Pi can still find managed executables by name, and the
 shell can run the capsule's wrappers. Files at known paths remain readable.
 

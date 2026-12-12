@@ -39,7 +39,7 @@
     "dist/**/*.js.map"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc --project tsconfig.build.json && cp src/pi-tool-output-sanitize.mjs src/pi-tool-output-sanitize.d.mts dist/",
+    "build": "rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets",
     "typecheck": "tsc --noEmit --project test/tsconfig.json",
     "format": "prettier --write --ignore-path ../../.prettierignore .",
     "format:check": "prettier --check --ignore-path ../../.prettierignore .",

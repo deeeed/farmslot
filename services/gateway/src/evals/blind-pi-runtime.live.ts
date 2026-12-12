@@ -82,6 +82,7 @@ test(
     writeFileSync(path.join(capsule, 'state.json'), '{"originalIsDirectory":true}');
 
     const replies: string[] = [];
+    const requestTools: string[] = [];
     const toolCommand =
       "printf 'tool output before a NUL byte: \\000 followed by readable text\\n'";
     const server = createServer(async (request, response) => {
@@ -92,7 +93,8 @@ test(
       }
       let body = '';
       for await (const chunk of request) body += chunk;
-      const { messages } = JSON.parse(body);
+      const { messages, tools } = JSON.parse(body);
+      for (const tool of tools ?? []) requestTools.push(tool.function?.name);
       const toolMessage = messages.find((message: { role: string }) => message.role === 'tool');
       if (toolMessage) {
         replies.push(toolMessage.content);
@@ -198,13 +200,17 @@ blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
       assert.match(output, /^fd 10\.2\.0\n\s*\d+\s*$/u);
     });
 
-    await t.test('a configured Pi home denies listing while named tools run', () => {
+    await t.test('a configured Pi home denies listing while named tools run', (st) => {
+      const other = path.join(home, '.farmslot-blind-evals/fixture/configured');
+      const otherTemporary = path.join(other, 'boundary/tmp');
+      st.after(() => {
+        if (existsSync(otherTemporary)) rmSync(realpathSync(otherTemporary), { recursive: true });
+      });
       const configured = path.join(home, 'pool-pi-home');
       mkdirSync(path.join(configured, 'bin'), { recursive: true });
       writeFileSync(path.join(configured, 'bin/fd'), '#!/bin/sh\necho "fd configured"\n', {
         mode: 0o755,
       });
-      const other = path.join(home, '.farmslot-blind-evals/fixture/configured');
       mkdirSync(other, { recursive: true });
       writeFileSync(path.join(other, 'state.json'), '{"originalIsDirectory":true}');
       const configuredEnv = { ...env, PI_CODING_AGENT_DIR: configured };
@@ -220,8 +226,6 @@ blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
       assert.match(listing.stderr, /Operation not permitted/u);
       const named = inside('"$PI_CODING_AGENT_DIR/bin/fd"');
       assert.equal(named.stdout, 'fd configured\n', named.stderr);
-      const otherTemporary = path.join(other, 'boundary/tmp');
-      if (existsSync(otherTemporary)) rmSync(realpathSync(otherTemporary), { recursive: true });
     });
 
     const installer = fileURLToPath(
@@ -236,6 +240,7 @@ blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
         `${profile} sanitizes the persisted result and the next provider request`,
         async () => {
           replies.length = 0;
+          requestTools.length = 0;
           const session = path.join(piHome, `${profile}.jsonl`);
           const launch = buildPiLaunch({
             binary: `exec ${q(pi)}`,
@@ -268,6 +273,12 @@ blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
           assert.equal(results.length, 1);
           assert.ok(results[0].message.content[0].text.includes(expected));
           assert.doesNotMatch(results[0].message.content[0].text, /\0/u);
+          // Only the installed enhanced extension registers this tool; a broken import drops it.
+          assert.equal(
+            requestTools.includes('farmslot_task_status'),
+            profile === 'pi-farmslot-v1',
+            JSON.stringify(requestTools),
+          );
         },
       );
     }
