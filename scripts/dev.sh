@@ -86,10 +86,12 @@ if [ -n "$_sandbox_home_override" ]; then
   export FARMSLOT_SANDBOX_HOME_GUARD="$_sandbox_guard_override"
 fi
 pin_sandbox_home
-# An authenticated sandbox owns its native sessions; checkout files name the solo owner.
+# An authenticated sandbox owns its native sessions and state; checkout files name the solo
+# owner and can name the operator's stores.
 if [ -n "$_sandbox_owner_override" ]; then
   export FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID="$_sandbox_owner_override"
   unset FARMSLOT_NODE_NATIVE_OWNER_PRINCIPAL_ID
+  isolate_sandbox_state
 fi
 # Retired gateway env credentials must not reach co-launched clients even when
 # an old checkout file still contains them. Gateway identity is store-owned.

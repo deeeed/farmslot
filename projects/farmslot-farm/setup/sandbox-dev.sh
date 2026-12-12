@@ -162,6 +162,7 @@ if [[ -z "$AUTH_MODE" ]] && sandbox_auth_recorded "$RUNTIME_DIR"; then AUTH_MODE
 if [[ "$PRIMARY_CHECKOUT" != 1 ]]; then
   if [[ "$AUTH_MODE" == auth ]]; then
     isolate_sandbox_home "$RUNTIME_DIR" "$SANDBOX_AUTH_HOME_NAME"
+    isolate_sandbox_state
   else
     isolate_sandbox_home "$RUNTIME_DIR"
   fi
@@ -184,7 +185,8 @@ export VITE_PORT
 
 # Worktree sandboxes boot an isolated gateway, but operators still expect the
 # canonical run history from the primary checkout. Share read/write .runs only
-# when this checkout is not the primary_repo (explicit FARMSLOT_RUNS_DIR wins).
+# when this checkout is not the primary_repo (explicit FARMSLOT_RUNS_DIR wins). An
+# authenticated sandbox already has its own (isolate_sandbox_state).
 resolve_primary_runs_dir() {
   if [[ "$PRIMARY_CHECKOUT" == 1 || -n "${FARMSLOT_RUNS_DIR:-}" ]]; then
     return 0
@@ -312,8 +314,10 @@ stop_sandbox_dev() {
   clear_shared_runs_marker
 }
 
-# Runs from the slot checkout, which has the installed packages a support bundle
-# lacks, and only while the stack is stopped: it writes the credential store offline.
+# Prints the native-session owner. Runs from the slot checkout, which has the installed
+# packages a support bundle lacks, and only while the stack is stopped: it writes the
+# credential store offline. It needs current dist/ packages, so it refreshes them here
+# and the launch skips its own refresh.
 provision_auth_identity() {
   local script="$REPO_ROOT/scripts/lib/sandbox-identity.mjs"
   if [[ ! -f "$script" ]]; then
@@ -323,7 +327,8 @@ provision_auth_identity() {
   (
     exec 9>&-
     cd "$REPO_ROOT"
-    node scripts/refresh-dev-dist.mjs "$REPO_ROOT" >>"$LOG_FILE" 2>&1 \
+    { [[ "${FARMSLOT_SKIP_DIST_BUILD:-0}" == 1 ]] \
+      || node scripts/refresh-dev-dist.mjs "$REPO_ROOT" >>"$LOG_FILE" 2>&1; } \
       && node "$script" "$FARMSLOT_HOME" "ws://127.0.0.1:${GATEWAY_PORT}" "$MACHINE_NAME"
   ) || {
     echo "[sandbox-dev] could not provision the authenticated sandbox identity; see above and ${LOG_FILE}" >&2
@@ -436,8 +441,8 @@ case "$ACTION" in
 
     stop_sandbox_dev "$listeners" || exit 1
     if [[ "$AUTH_MODE" == auth ]]; then
-      provision_auth_identity || exit 1
-      export FARMSLOT_SANDBOX_NATIVE_OWNER=test-automation
+      FARMSLOT_SANDBOX_NATIVE_OWNER="$(provision_auth_identity)" || exit 1
+      export FARMSLOT_SANDBOX_NATIVE_OWNER FARMSLOT_SKIP_DIST_BUILD=1
     fi
 
     echo "[sandbox-dev] starting gateway :${GATEWAY_PORT} ui :${VITE_PORT} (${DEV_MODE})"
@@ -447,8 +452,8 @@ case "$ACTION" in
       cd "$REPO_ROOT"
       export GATEWAY_PORT="$GATEWAY_PORT"
       export VITE_PORT="$VITE_PORT"
-      # This is a per-worktree validation/recipe stack, not the control plane. It
-      # shares the operator's run history (FARMSLOT_RUNS_DIR) for read-only display,
+      # This is a per-worktree validation/recipe stack, not the control plane. Without
+      # --auth it shares the operator's run history (FARMSLOT_RUNS_DIR) for display,
       # so it must NOT orchestrate: run recovery here would re-drive the operator's
       # in-flight prepare and kill the operator's live prepare-* tmux window.
       export FARMSLOT_DISABLE_ORCHESTRATION=1

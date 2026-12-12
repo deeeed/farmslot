@@ -46,7 +46,7 @@ import {
   listCdpTargets,
 } from '@farmslot/recipe-runner/runtime/cdp';
 
-import { resolveGatewayToken, signInRecipePage } from './gateway-sign-in.mjs';
+import { resolveRecipeGateway, signInRecipePage } from './gateway-sign-in.mjs';
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -782,7 +782,8 @@ async function main() {
   const filteredManifest = commandCenterActionManifest(manifest, implementedActions);
   const filteredActions = Object.keys(filteredManifest.actions);
 
-  const gatewayToken = await resolveGatewayToken();
+  const gateway = await resolveRecipeGateway();
+  let signedIn = false;
   let preferredHash = '';
   const cdpTransport = createCdpWebUiTransport({
     async getPage(input) {
@@ -790,14 +791,15 @@ async function main() {
         preferredHash = hashFromNavigateTarget(String(input.node.url ?? input.node.target ?? ''));
       }
       const page = await connectPage(options.cdpPort, preferredHash, uiUrl);
-      try {
-        await signInRecipePage(page, gatewayToken);
-      } catch (error) {
-        console.warn(
-          `[run-recipe] failed to update the recipe browser's gateway sign-in: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
+      // Once per run: a recipe that signs out keeps the page it made.
+      if (!signedIn) {
+        try {
+          await signInRecipePage(page, gateway, uiUrl);
+        } catch (error) {
+          page.close();
+          throw error;
+        }
+        signedIn = true;
       }
       return page;
     },

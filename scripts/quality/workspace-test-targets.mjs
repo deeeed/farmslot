@@ -164,7 +164,6 @@ export function workspaceSuiteFiles(workspaces, repoRoot) {
   for (const file of [
     'apps/command-center/scripts/agentic/run-recipe.test.mjs',
     'apps/command-center/scripts/agentic/recording-target.test.mjs',
-    'apps/command-center/scripts/agentic/gateway-sign-in.test.mjs',
     'apps/command-center/scripts/cdp.test.mjs',
   ])
     files.add(file);

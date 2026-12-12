@@ -14,7 +14,6 @@ const SLOT_CONFIG_GATE_TESTS = ['src/hooks.test.ts'];
 const RECIPE_RUNNER_TESTS = [
   'scripts/agentic/run-recipe.test.mjs',
   'scripts/agentic/recording-target.test.mjs',
-  'scripts/agentic/gateway-sign-in.test.mjs',
   'scripts/cdp.test.mjs',
 ];
 

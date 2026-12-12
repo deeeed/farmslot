@@ -120,7 +120,10 @@ A proof that needs a signed-in principal, such as the native session launcher, r
 on the `sandbox-auth` prepare profile (`sandbox-dev.sh start --auth`). It serves an
 activated gateway from its own home, `<runtime>/home-auth`, with one
 `test-automation` admin that also owns native sessions. `validate-recipe.sh` points
-the recipe runner at that home, which signs the browser in; nobody copies a token.
+the recipe runner at that home, which signs the browser in; nobody copies a token. The
+runner refuses a tab that is set to another gateway. This sandbox keeps its runs in
+`<runtime>/home-auth/runs` and ignores inherited or checkout paths to other farm
+stores, so its admin cannot change the operator's runs.
 `--solo` returns the slot to the default sandbox without sign-in, and a command
 without either flag keeps the mode of the last stack that became ready.
 

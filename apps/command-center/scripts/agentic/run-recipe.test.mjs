@@ -7,11 +7,13 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import vm from 'node:vm';
 
 import { validateRecipeActionManifestDocument } from '@farmslot/protocol';
 import { createRecipeRunner } from '@farmslot/recipe-runner';
 import { createStandardCoreAdapters } from '@farmslot/recipe-runner/adapters/core';
 
+import { signInRecipePage } from './gateway-sign-in.mjs';
 import {
   COMMAND_CENTER_RECIPE_SOURCE,
   commandCenterActionManifest,
@@ -446,4 +448,122 @@ test('Command Center HUD uses SDK ancestry and leaves unknown totals open', () =
   assert.equal(completion.progress.total, 11);
   assert.equal(completion.detail, legacy.detail);
   assert.equal(completion.display, undefined);
+});
+
+// A tab as ui/src/gateway-client.ts behaves: it reads its credential on load only, ignores it
+// while the signed-out flag is set, and connects when the gateway accepts it.
+const PROFILE = { url: 'ws://127.0.0.1:8801', credential: { token: 'tok"\\1' } };
+const KEYS = {
+  token: 'farmslot.gateway.token',
+  recipe: 'farmslot.recipe.gatewayToken',
+  signedOut: 'farmslot.gateway.signed-out',
+  candidates: 'farmslot.gateway.candidates',
+};
+function recipeTab({ stored = {}, gatewayUrl = 'ws://localhost:5801/ws', reloads = true } = {}) {
+  const storage = new Map(Object.entries(stored));
+  const tab = { storage, loads: 0, app: undefined, sentTo: [] };
+  const load = () => {
+    tab.loads += 1;
+    const token = storage.has(KEYS.signedOut) ? undefined : storage.get(KEYS.token);
+    if (token) tab.sentTo.push(gatewayUrl);
+    tab.app = {
+      gatewayUrl,
+      connection: token === PROFILE.credential.token ? 'connected' : 'auth_required',
+    };
+  };
+  load();
+  const context = vm.createContext({
+    URL,
+    setTimeout,
+    document: { querySelector: () => tab.app },
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key),
+    },
+  });
+  let loaded;
+  tab.page = {
+    evaluate: async (expression) => vm.runInContext(expression, context),
+    session: {
+      on: (_event, listener) => {
+        loaded = listener;
+        return () => {};
+      },
+      call: async () => {
+        if (!reloads) return;
+        load();
+        loaded();
+      },
+    },
+  };
+  tab.signIn = (gateway = PROFILE) =>
+    signInRecipePage(tab.page, gateway, 'http://localhost:5801', 200);
+  return tab;
+}
+
+test('the recipe browser signs in from a fresh tab, a stale token and an earlier sign-out', async () => {
+  for (const stored of [
+    {},
+    { [KEYS.token]: 'stale' },
+    { [KEYS.signedOut]: 'true' },
+    { [KEYS.signedOut]: 'true', [KEYS.token]: PROFILE.credential.token },
+  ]) {
+    const tab = recipeTab({ stored });
+    await tab.signIn();
+    assert.equal(tab.app.connection, 'connected', JSON.stringify(stored));
+    assert.equal(tab.loads, 2);
+    await tab.signIn();
+    assert.equal(tab.loads, 2, 'a signed-in tab is not reloaded');
+  }
+});
+
+test('a token goes only to the gateway its profile names', async () => {
+  for (const gatewayUrl of [
+    'ws://127.0.0.1:8801/ws',
+    'ws://localhost:8801/ws',
+    'ws://localhost:5801/ws',
+  ]) {
+    const tab = recipeTab({ gatewayUrl });
+    await tab.signIn();
+    assert.deepEqual(tab.sentTo, [gatewayUrl]);
+  }
+  const other = 'wss://elsewhere.example/ws';
+  for (const options of [
+    { gatewayUrl: other },
+    { stored: { [KEYS.candidates]: JSON.stringify(['ws://127.0.0.1:8801/ws', other]) } },
+  ]) {
+    const tab = recipeTab(options);
+    await assert.rejects(tab.signIn(), /set to gateway wss:\/\/elsewhere\.example\/ws/u);
+    assert.equal(tab.storage.has(KEYS.token), false);
+    assert.equal(tab.loads, 1);
+    assert.deepEqual(tab.sentTo, []);
+  }
+});
+
+test('a sign-in that does not complete fails instead of leaving a stale page', async () => {
+  await assert.rejects(recipeTab({ reloads: false }).signIn(), /did not reload/u);
+  await assert.rejects(
+    recipeTab().signIn({ ...PROFILE, credential: { token: 'refused' } }),
+    /did not sign in to its gateway \(auth_required\)/u,
+  );
+});
+
+test('a run without a token undoes only the sign-in an earlier run made', async () => {
+  const tab = recipeTab();
+  await tab.signIn();
+  await tab.signIn(null);
+  assert.deepEqual([tab.storage.size, tab.loads], [0, 3]);
+  await tab.signIn(null);
+  assert.equal(tab.loads, 3);
+
+  const signedOut = recipeTab({
+    stored: { [KEYS.recipe]: PROFILE.credential.token, [KEYS.signedOut]: 'true' },
+  });
+  await signedOut.signIn(null);
+  assert.equal(signedOut.storage.size, 0);
+
+  const own = recipeTab({ stored: { [KEYS.recipe]: 'old', [KEYS.token]: 'own' } });
+  await own.signIn(null);
+  assert.deepEqual([own.storage.get(KEYS.token), own.loads], ['own', 1]);
 });
