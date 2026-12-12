@@ -59,12 +59,12 @@ const projectVars = {
   runtimeDir: '.agent',
 } as unknown as ProjectVars;
 
-function remoteVars(slotId = 'macpro-x-1'): SlotVars {
+function remoteVars(slotId = 'farmnode-x-1'): SlotVars {
   return {
     slotId,
-    host: 'macpro.local',
-    machine: 'macpro',
-    sshTarget: 'deeeed@macpro.local',
+    host: 'farmnode.local',
+    machine: 'farmnode',
+    sshTarget: 'user@farmnode.local',
     projectName: 'ensure-test',
     remoteRepo: '/Users/deeeed/dev/x',
   } as unknown as SlotVars;

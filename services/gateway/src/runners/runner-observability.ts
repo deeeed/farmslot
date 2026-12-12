@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +21,13 @@ import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { shellQuote } from '../core/tmux.js';
 import { currentFarmPaths, farmPathsForSlot, farmslotDirForSlot } from '../fleet/farm-paths.js';
 
+import {
+  isGatewayCheckout,
+  type PinnedSupportFile,
+  pinSupportFiles,
+  slotIsGatewayLocal,
+} from './pinned-runner-observability.js';
+
 const gatewaySource = fileURLToPath(new URL('../../../../', import.meta.url));
 
 export const INSTALLER_RELATIVE_PATH = 'scripts/install-runner-observability.mjs';
@@ -31,6 +39,25 @@ const gatewayBundle = await verifySupportBundle(
   RUNNER_OBSERVABILITY_SOURCE_FILES,
 );
 export const RUNNER_OBSERVABILITY_BUNDLE_HASH = gatewayBundle.hash;
+/** The runner support files as this gateway read them at start. */
+export const PINNED_RUNNER_OBSERVABILITY_FILES: readonly PinnedSupportFile[] = gatewayBundle.files;
+type SlotLocation = { host?: string; machine: string };
+let pinnedRoot: string | undefined;
+/** Where local runners install from: the start-time bytes, outside the live checkout. */
+export function pinnedRunnerObservabilityRoot(): string {
+  // Rewritten if removed (a `git clean -x` of the checkout's ignored cache).
+  if (!pinnedRoot || !existsSync(pinnedRoot))
+    pinnedRoot = pinSupportFiles(gatewayBundle.hash, gatewayBundle.files);
+  return pinnedRoot;
+}
+/** A local slot reading the gateway's own checkout reads the pinned copy instead. */
+export function runnerObservabilitySource(vars: SlotLocation, dir: string): string;
+export function runnerObservabilitySource(vars: SlotLocation, dir?: string): string | undefined;
+export function runnerObservabilitySource(vars: SlotLocation, dir?: string): string | undefined {
+  return dir && slotIsGatewayLocal(vars) && isGatewayCheckout(dir, gatewaySource)
+    ? pinnedRunnerObservabilityRoot()
+    : dir;
+}
 /** Freeze the gateway-owned extension beside a slotless task, never in PR source. */
 export function runnerObservabilitySnapshotFiles(prefix: string) {
   return [
@@ -107,10 +134,10 @@ function verifiedInstallerCommand(
   );
 }
 
-/** Local trusted refinement uses the same verified source installer as farm workers. */
+/** Local trusted refinement installs from the pinned copy, like local farm workers. */
 export function gatewayRunnerObservabilityInstallCommand(runner: string, repo: string): string {
   return verifiedInstallerCommand(
-    shellQuote(gatewaySource),
+    shellQuote(pinnedRunnerObservabilityRoot()),
     `--runner ${shellQuote(runner)} --repo ${shellExpressionForRemotePath(repo)} --runtime-dir '.agent'`,
   );
 }
@@ -189,7 +216,7 @@ export function buildRunnerObservabilityInstallCommand(
   }
   if (options.supportDir) {
     return verifiedInstallerCommand(
-      shellExpressionForRemotePath(options.supportDir),
+      shellExpressionForRemotePath(runnerObservabilitySource(vars, options.supportDir)),
       parts.join(' '),
       vars,
     );
@@ -200,7 +227,7 @@ export function buildRunnerObservabilityInstallCommand(
       reportedFarmPaths(vars.machine)?.layout !== 2)
   ) {
     return verifiedInstallerCommand(
-      shellExpressionForRemotePath(farmslotDir),
+      shellExpressionForRemotePath(runnerObservabilitySource(vars, farmslotDir)),
       parts.join(' '),
       vars,
     );
@@ -222,7 +249,7 @@ export function buildRunnerObservabilityInstallCommand(
   ).join(' && ');
   return [
     `support_dir="$(${selected})" || support_dir=''`,
-    `if [ -z "$support_dir" ] || ! { ${supportReady}; }; then support_dir=${shellExpressionForRemotePath(farmslotDir)}; fi`,
+    `if [ -z "$support_dir" ] || ! { ${supportReady}; }; then support_dir=${shellExpressionForRemotePath(runnerObservabilitySource(vars, farmslotDir))}; fi`,
     verifiedInstallerCommand('"$support_dir"', parts.join(' '), vars),
   ].join('; ');
 }
