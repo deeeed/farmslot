@@ -23,7 +23,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -69,11 +69,14 @@ const baseEnv: NodeJS.ProcessEnv = {
   // `yarn workspace` loads the checkout's `.env.yarn` over these values; `?` allows an absent file.
   YARN_INJECT_ENVIRONMENT_FILES: path.join(fixture, 'no-yarn-env?'),
 };
+// Named by socket: once its directory is gone, TMUX_TMPDIR falls back to the operator's server.
+const privateSocket = path.join(tmuxDir, `tmux-${userInfo().uid}`, 'default');
+const killTmux = ['-S', privateSocket, 'kill-server'];
 // A cancelled recipe SIGKILLs this process within a second; the reaper then stops what it owned.
 const reaper = startReaper();
 reaper.path(fixture);
 reaper.path(tmuxDir);
-reaper.command(['tmux', 'kill-server'], baseEnv);
+reaper.command(['tmux', ...killTmux], baseEnv);
 const parts: IsolatedStackParts = {};
 let run: Run | undefined;
 const cleanupErrors: unknown[] = [];
@@ -93,7 +96,7 @@ const cleanup = cleanupOnExit(async () => {
   model.close();
   await attempt(() => stopProcess(parts.gateway));
   // The proof's own tmux server under its private TMUX_TMPDIR; no other server is touched.
-  spawnSync('tmux', ['kill-server'], { stdio: 'ignore', env: baseEnv });
+  spawnSync('tmux', killTmux, { stdio: 'ignore', env: baseEnv });
   // A helper the gateway started can still write to the private home for a moment as it exits.
   await attempt(() =>
     rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }),
