@@ -267,13 +267,7 @@ async function idleOwnedShellChildren(
     current.identity !== leaf.identity
   )
     return null;
-  const [shell, ...flags] = current.command.trim().split(/\s+/);
-  if (
-    !shell ||
-    !isShellProcessCommand(shell) ||
-    flags.some((flag) => !/^-[il]+$/.test(flag) && flag !== '--login' && flag !== '--interactive')
-  )
-    return null;
+  if (!isIdleInteractiveShellArgs(current.command)) return null;
   // The longer observation must not turn an earlier absence into permission to stop a new worker.
   if ((await probeRunnerDescendantPid(vars, root.pid)).state !== 'absent') return null;
   return chain.slice(1).map((row) => row.pid);
