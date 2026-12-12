@@ -1,0 +1,1 @@
+- Finish blind eval trials whose judge appends to the shared `artifacts/learnings.md`; the result package keeps the worker's frozen learnings instead of failing with "Frozen eval worker evidence changed".

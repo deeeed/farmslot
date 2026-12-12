@@ -742,6 +742,42 @@ test('a judge recipe run that rewrites the harness execution record still finali
   assert.deepEqual(finalized.validationEvidence, first.validationEvidence);
 });
 
+test('a judge that appends to the shared learnings still finalizes with the worker learnings', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-judge-learnings-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = await firstOutputFixture(root, makeRun(root));
+  const learnings = path.join(root, 'task/artifacts/learnings.md');
+  await writeFile(learnings, '- workflow: worker lesson\n');
+  const first = await freezeEvalFirstOutputPackage(run, {});
+  const workerLearnings = first.validationEvidence.find(
+    ({ path: file }) => file === 'artifacts/learnings.md',
+  );
+  assert.ok(workerLearnings?.sha256);
+  await writeFile(learnings, '- workflow: worker lesson\n- workflow: judge lesson\n');
+  const judgePath = 'artifacts/eval-first-output/review-loop-1/review-result.json';
+  await mkdir(path.join(root, 'task/artifacts/eval-first-output/review-loop-1'), {
+    recursive: true,
+  });
+  await writeFile(
+    path.join(root, 'task', judgePath),
+    JSON.stringify({ verdict: 'pass', issues: [] }),
+  );
+  run.steps = [
+    {
+      name: 'review',
+      status: 'done',
+      outputs: { verdict: 'pass', retryCount: 0, attempts: [{ artifactPaths: [judgePath] }] },
+    },
+  ];
+  const finalized = await finalizeEvalResultPackageForRun(run);
+  assert.ok(finalized);
+  assert.deepEqual(finalized.validationEvidence, first.validationEvidence);
+  assert.deepEqual(
+    finalized.validationEvidence.find(({ path: file }) => file === 'artifacts/learnings.md'),
+    workerLearnings,
+  );
+});
+
 test('unavailable first-output measurements stay unknown instead of inheriting later run metrics', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'eval-worker-unknown-'));
   t.after(() => rm(root, { recursive: true, force: true }));

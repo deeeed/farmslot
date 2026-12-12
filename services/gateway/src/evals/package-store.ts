@@ -40,8 +40,15 @@ export const CANDIDATE_PACKAGE_FILENAME = 'candidate.result-package.json';
 export const MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES = 2000;
 export const MAX_RESULT_PACKAGE_ARTIFACT_SCAN_DEPTH = 8;
 
-/** The recipe harness rewrites its execution record on every run, a judge's included. */
-const RECIPE_EXECUTION_RECORD = 'artifacts/provider-execution.json';
+/**
+ * Task artifacts the judge legitimately writes after the freeze. The recipe harness rewrites
+ * its execution record on every run, a judge's included, and the review checklist appends the
+ * judge's lessons to the shared learnings file. The frozen package keeps the worker's bytes.
+ */
+const JUDGE_SHARED_ARTIFACTS = new Set([
+  'artifacts/provider-execution.json',
+  'artifacts/learnings.md',
+]);
 
 const GATEWAY_OWNED_ARTIFACTS = new Set([
   `artifacts/${EXPERIMENT_MANIFEST_FILENAME}`,
@@ -774,7 +781,7 @@ export async function finalizeEvalResultPackageForRun(
     if (frozen) {
       const artifacts = await scanResultPackageArtifacts(path.dirname(run.taskFile), run);
       for (const expected of frozen.validationEvidence) {
-        if (expected.path === RECIPE_EXECUTION_RECORD) continue;
+        if (JUDGE_SHARED_ARTIFACTS.has(expected.path)) continue;
         const actual = artifacts.find(({ path: file }) => file === expected.path);
         if (!actual || actual.sha256 !== expected.sha256 || actual.sizeBytes !== expected.sizeBytes)
           throw new Error(`Frozen eval worker evidence changed: ${expected.path}`);
