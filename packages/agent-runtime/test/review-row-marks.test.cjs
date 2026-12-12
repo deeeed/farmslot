@@ -7,6 +7,7 @@ const {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } = require('node:fs');
@@ -14,7 +15,13 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const { batchMarkedRows, reviewRowMarkRefusal } = require('../scripts/review-row-marks.cjs');
+const { usablePython } = require('@farmslot/protocol/scripts/python.mjs');
+const {
+  batchMarkedRows,
+  reviewRowMarkRefusal,
+  processArgs,
+  shellRunsOneCommand,
+} = require('../scripts/review-row-marks.cjs');
 const {
   CHECKLIST_TARGET_MANIFEST,
   terminalContractInputForChecklist,
@@ -233,33 +240,147 @@ test('a child command refused by the lock changes nothing', async (t) => {
   assert.equal(signal().status, 'running');
 });
 
+/** Marks rows 1 and 2 from one shell reading commands from its input, with a review between. */
+function typedMarks(t, options) {
+  const { dir, signal } = reviewTask(t);
+  writeFileSync(
+    path.join(dir, 'review.js'),
+    `const shift = ${shiftReceipts.toString()};\n` +
+      "const { readFileSync, writeFileSync } = require('node:fs');\n" +
+      "shift('REVIEW-SIGNAL.json', -10000);\n",
+  );
+  const review = `${JSON.stringify(process.execPath)} review.js`;
+  const typed = spawnSync('bash', options, {
+    cwd: dir,
+    encoding: 'utf8',
+    input: `./mark 1\n${review}\n./mark 2\n`,
+  });
+  assert.deepEqual(markedRows(signal()), [1, 2], `bash ${options.join(' ')}: ${typed.stderr}`);
+  return { dir, review };
+}
+
 // A shell that reads commands from its input (an interactive one, or a runner's persistent
 // shell) outlives many commands, so it does not make its marks one command, whatever options it
 // started with. `-c` with options still runs one command.
 test('marks typed into one persistent shell are separate commands', (t) => {
-  const review = `${JSON.stringify(process.execPath)} review.js`;
-  for (const options of [[], ['-o', 'pipefail'], ['--norc', '-i', '-o', 'pipefail']]) {
-    const { dir, signal } = reviewTask(t);
-    writeFileSync(
-      path.join(dir, 'review.js'),
-      `const shift = ${shiftReceipts.toString()};\n` +
-        "const { readFileSync, writeFileSync } = require('node:fs');\n" +
-        "shift('REVIEW-SIGNAL.json', -10000);\n",
-    );
-    const typed = spawnSync('bash', options, {
-      cwd: dir,
-      encoding: 'utf8',
-      input: `./mark 1\n${review}\n./mark 2\n`,
-    });
-    assert.deepEqual(markedRows(signal()), [1, 2], `bash ${options.join(' ')}: ${typed.stderr}`);
-    if (options.length) continue;
-    spawnSync('bash', ['-c', review], { cwd: dir });
-    const chain = spawnSync('bash', ['-o', 'pipefail', '-c', './mark 3; ./mark 4'], {
-      cwd: dir,
-      encoding: 'utf8',
-    });
-    assert.match(chain.stderr, /step 4 comes from the same command that marked step 3/);
+  for (const options of [
+    ['-o', 'pipefail'],
+    ['--norc', '-i', '-o', 'pipefail'],
+  ]) {
+    typedMarks(t, options);
   }
+  const { dir, review } = typedMarks(t, []);
+  spawnSync('bash', ['-c', review], { cwd: dir });
+  const chain = spawnSync('bash', ['-o', 'pipefail', '-c', './mark 3; ./mark 4'], {
+    cwd: dir,
+    encoding: 'utf8',
+  });
+  assert.match(chain.stderr, /step 4 comes from the same command that marked step 3/);
+});
+
+// A shell's init file under a path with spaces must not read as a script the shell runs, even
+// when a shorter path made of its first words also exists (`~/.bashrc` and `~/.bashrc local`).
+test('a persistent shell with an init file under a path with a space is many commands', (t) => {
+  const rcDir = mkdtempSync(path.join(tmpdir(), 'farmslot shell rc - backup '));
+  t.after(() => rmSync(rcDir, { recursive: true, force: true }));
+  const rc = path.join(rcDir, '.bashrc');
+  writeFileSync(rc, '');
+  writeFileSync(`${rc} local`, '');
+  typedMarks(t, ['--init-file', rc]);
+  typedMarks(t, ['--rcfile', rc, '-i']);
+  typedMarks(t, ['--rcfile', `${rc} local`, '-i']);
+});
+
+test('process arguments are read exactly, spaces and all', (t) => {
+  const args = ['-c', 'read _', 'sh', '--rcfile', '/tmp/.bashrc local', '-i'];
+  const child = spawn('/bin/sh', args, { stdio: ['pipe', 'ignore', 'ignore'] });
+  t.after(() => child.kill());
+  assert.deepEqual(processArgs(child.pid), ['/bin/sh', ...args]);
+  // An exited process has nothing exact to read, so only the pace rule applies to it.
+  assert.equal(processArgs(spawnSync('/usr/bin/true').pid), null);
+});
+
+const FIXED_PYTHONS = [
+  '/Library/Developer/CommandLineTools/usr/bin/python3',
+  '/Applications/Xcode.app/Contents/Developer/usr/bin/python3',
+  '/opt/homebrew/bin/python3',
+  '/usr/local/bin/python3',
+];
+
+/**
+ * A pyenv-only Mac: the fixed interpreters are hidden by a sandbox and python3 is a PATH shim
+ * running `shimBody`. Marks rows 1 and 2 from one command, 10 s of review apart.
+ */
+function marksWithPathPython(t, shimBody) {
+  // The shim runs a real interpreter by its own path, which the sandbox leaves visible.
+  const candidate = usablePython() ?? FIXED_PYTHONS.find((file) => existsSync(file));
+  const backing = candidate && realpathSync(candidate);
+  if (!backing || FIXED_PYTHONS.includes(backing)) {
+    t.skip('no python3 outside the hidden fixed paths');
+    return null;
+  }
+  const { dir, signal } = reviewTask(t);
+  const bin = mkdtempSync(path.join(tmpdir(), 'pyenv-shims-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const used = path.join(bin, 'used');
+  writeFileSync(path.join(bin, 'python3'), `#!/bin/bash\ntouch '${used}'\n${shimBody(backing)}\n`, {
+    mode: 0o755,
+  });
+  const rewind = path.join(bin, 'rewind.cjs');
+  writeFileSync(
+    rewind,
+    `const fs = require('node:fs');
+const file = 'REVIEW-SIGNAL.json';
+const ledger = JSON.parse(fs.readFileSync(file, 'utf8'));
+for (const e of ledger.checklistTiming.events)
+  e.checkedAt = new Date(Date.parse(e.checkedAt) - 10000).toISOString();
+fs.writeFileSync(file, JSON.stringify(ledger, null, 2) + '\\n');
+`,
+  );
+  const hidden = FIXED_PYTHONS.map((file) => `(literal ${JSON.stringify(file)})`).join(' ');
+  // Mark 2 runs only when mark 1 and the rewind both succeeded.
+  const script = `./mark 1 && ${JSON.stringify(process.execPath)} ${JSON.stringify(rewind)} && ./mark 2`;
+  const run = spawnSync(
+    '/usr/bin/sandbox-exec',
+    ['-p', `(version 1)(allow default)(deny file-read* ${hidden})`, 'bash', '-c', script],
+    { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` } },
+  );
+  return { run, rows: markedRows(signal()), used: existsSync(used) };
+}
+
+const macOnly = { skip: process.platform !== 'darwin' && 'KERN_PROCARGS2 is macOS only' };
+
+test(
+  'two paced marks from one command are refused with a python3 found only on PATH',
+  macOnly,
+  (t) => {
+    const result = marksWithPathPython(t, (backing) => `exec '${backing}' "$@"`);
+    if (!result) return;
+    assert.match(result.run.stderr, /step 2 comes from the same command that marked step 1/);
+    assert.deepEqual(result.rows, [1]);
+    assert.ok(result.used, 'the PATH python3 was not used');
+  },
+);
+
+test('a PATH python3 that fails its lookup leaves marks to the pace rule', macOnly, (t) => {
+  // A stalled or broken shim: discovery fails, so the caller is unclassified, not a crash.
+  const result = marksWithPathPython(t, () => 'exit 3');
+  if (!result) return;
+  assert.equal(result.run.status, 0, result.run.stderr);
+  assert.deepEqual(result.rows, [1, 2]);
+  assert.ok(result.used, 'the PATH python3 was not asked');
+});
+
+test('shell arguments: a path option value is one argument', () => {
+  const rc = '/home/dev/.bashrc local';
+  assert.equal(shellRunsOneCommand(['bash', '--rcfile', rc, '-i']), false);
+  assert.equal(shellRunsOneCommand(['bash', '--rcfile', rc]), false);
+  assert.equal(shellRunsOneCommand(['bash', '--rcfile', rc, '-c', './mark 1']), true);
+  assert.equal(shellRunsOneCommand(['bash', '--rcfile', rc, 'review.sh']), true);
+  assert.equal(shellRunsOneCommand(['bash', '--init-file', '/Volumes/Work - Backup/rc']), false);
+  assert.equal(shellRunsOneCommand(['bash', '-o', 'pipefail']), false);
+  assert.equal(shellRunsOneCommand(['bash', '-o', 'pipefail', '-c', './mark 1']), true);
+  assert.equal(shellRunsOneCommand(['bash', '/tmp/my review.sh']), true);
 });
 
 test('review rows marked one at a time complete, and --mark-last after the last row is fine', (t) => {

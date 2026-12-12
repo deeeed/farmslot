@@ -3,7 +3,10 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 
-import { NATIVE_PROC_ARGS, runNativeProcessProbe } from './native-proc-args.mjs';
+import {
+  NATIVE_PROC_ARGS,
+  runNativeProcessProbe,
+} from '@farmslot/protocol/scripts/native-proc-args.mjs';
 
 const MAC_PROCESS_INFO = String.raw`${NATIVE_PROC_ARGS}
 import os
