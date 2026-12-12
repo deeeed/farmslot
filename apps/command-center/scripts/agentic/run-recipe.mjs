@@ -46,6 +46,8 @@ import {
   listCdpTargets,
 } from '@farmslot/recipe-runner/runtime/cdp';
 
+import { resolveGatewayToken, signInRecipePage } from './gateway-sign-in.mjs';
+
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
 const {
@@ -521,18 +523,6 @@ async function connectPage(cdpPort, preferredHash, uiUrl) {
   }
 }
 
-// Seed the same localStorage keys the UI reads (ui/src/gateway-url.ts) so the slot UI
-// authenticates to the slot gateway on load — without the worker having to log the recipe
-// browser in (which wastes setup tokens and surfaces as "token missing").
-export function gatewayTokenSeedScript(token) {
-  return `try { localStorage.setItem('farmslot.gateway.authMode', 'token'); localStorage.setItem('farmslot.gateway.token', ${JSON.stringify(token)}); } catch (e) {}`;
-}
-
-async function resolveGatewayToken() {
-  const { automationGatewayTarget } = await import('../../../../scripts/lib/gateway-profile.mjs');
-  return (await automationGatewayTarget())?.credential.token ?? '';
-}
-
 // The recipe Chrome's pid on its CDP port. lsof runs synchronously, so its wait is
 // bounded. A timeout fails the recording: falling back to the shared window title
 // could record the operator's own Command Center window instead.
@@ -792,7 +782,7 @@ async function main() {
   const filteredManifest = commandCenterActionManifest(manifest, implementedActions);
   const filteredActions = Object.keys(filteredManifest.actions);
 
-  const gatewayToken = await resolveGatewayToken(options.projectRoot);
+  const gatewayToken = await resolveGatewayToken();
   let preferredHash = '';
   const cdpTransport = createCdpWebUiTransport({
     async getPage(input) {
@@ -800,16 +790,14 @@ async function main() {
         preferredHash = hashFromNavigateTarget(String(input.node.url ?? input.node.target ?? ''));
       }
       const page = await connectPage(options.cdpPort, preferredHash, uiUrl);
-      if (gatewayToken) {
-        try {
-          await page.evaluate(gatewayTokenSeedScript(gatewayToken));
-        } catch (error) {
-          console.warn(
-            `[run-recipe] failed to seed gateway token into recipe browser: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-        }
+      try {
+        await signInRecipePage(page, gatewayToken);
+      } catch (error) {
+        console.warn(
+          `[run-recipe] failed to update the recipe browser's gateway sign-in: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
       }
       return page;
     },

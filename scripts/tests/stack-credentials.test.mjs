@@ -309,6 +309,45 @@ test('sandbox home stays private through checkout config and Node child reloads'
   assert.equal(existsSync(path.join(child.FARMSLOT_HOME, 'credentials.json')), false);
 });
 
+test('an activated sandbox stays on loopback and owns its native sessions', (t) => {
+  const f = fixture(t);
+  const home = path.join(f.root, 'runtime/home-auth');
+  mkdirSync(home, { recursive: true });
+  writeFileSync(
+    path.join(home, 'credentials.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      activatedAt: '2026-10-10T00:00:00.000Z',
+      principals: [],
+      credentials: [],
+    }),
+  );
+  writeFileSync(
+    path.join(f.root, '.env.ports'),
+    'GATEWAY_PORT=0\nVITE_PORT=0\nFARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=local-admin\n',
+  );
+  const start = (env = {}) => {
+    execFileSync(
+      'bash',
+      [
+        '-c',
+        'source "$1"; isolate_sandbox_home "$2" home-auth; bash "$3"',
+        'fixture',
+        path.join(f.root, 'scripts/lib/stack-credentials.sh'),
+        f.env.FARMSLOT_RUNTIME_DIR,
+        path.join(f.root, 'scripts/dev.sh'),
+      ],
+      { env: { ...f.env, ...env }, stdio: 'pipe' },
+    );
+    return JSON.parse(readFileSync(f.capture, 'utf8'));
+  };
+  const child = start({ FARMSLOT_SANDBOX_NATIVE_OWNER: 'test-automation' });
+  assert.equal(child.FARMSLOT_HOME, realpathSync(home));
+  assert.equal(child.GATEWAY_HOST, '127.0.0.1');
+  assert.equal(child.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID, 'test-automation');
+  assert.equal(start().FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID, 'local-admin');
+});
+
 test('stack-local ports restore their bind host without retired auth policy', (t) => {
   const f = fixture(t, 'FARMSLOT_GATEWAY_PASSWORD=stack-password\n');
   writeFileSync(

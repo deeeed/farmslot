@@ -26,6 +26,7 @@ export function commandCenterPrTasks(command, affected, touches) {
         '--test',
         'apps/command-center/scripts/agentic/run-recipe.test.mjs',
         'apps/command-center/scripts/agentic/recording-target.test.mjs',
+        'apps/command-center/scripts/agentic/gateway-sign-in.test.mjs',
       ]),
     );
   }

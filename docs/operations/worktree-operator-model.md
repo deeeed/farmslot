@@ -116,6 +116,14 @@ Keep private provider settings in `FARMSLOT_HOME/providers.env`, mode 0600.
 Only `TYPESAFE_API_KEY` and `FARMSLOT_ASSESSMENT_*` keys are accepted; this file
 cannot set gateway or node authentication. Shell expressions are read literally.
 
+A proof that needs a signed-in principal, such as the native session launcher, runs
+on the `sandbox-auth` prepare profile (`sandbox-dev.sh start --auth`). It serves an
+activated gateway from its own home, `<runtime>/home-auth`, with one
+`test-automation` admin that also owns native sessions. `validate-recipe.sh` points
+the recipe runner at that home, which signs the browser in; nobody copies a token.
+`--solo` returns the slot to the default sandbox without sign-in, and a command
+without either flag keeps the mode of the last stack that became ready.
+
 Slot-local credential provisioning remains a rollout prerequisite for
 physical-device LAN mode. Start a new sandbox on loopback first, then provision
 its own admin credential through that loopback gateway or the supported offline
@@ -123,8 +131,7 @@ commands with the sandbox's isolated `FARMSLOT_HOME` at `<runtime>/home`. See
 [Identity and credentials](../reference/identity-and-credentials.md) for issuance
 and offline recovery. Stop the sandbox before offline writes.
 
-Only after the store is activated, restart the sandbox and pair Companion.
-With `GATEWAY_HOST` unset, `dev.sh` binds an activated store to `0.0.0.0`, otherwise
-to loopback. Setting `GATEWAY_HOST=0.0.0.0` before activation makes the gateway
-refuse to start. Put `GATEWAY_HOST=127.0.0.1` in `.env.ports` when LAN access is
-unwanted. Health checks on loopback do not prove LAN connectivity.
+Only after the store is activated, put `GATEWAY_HOST=0.0.0.0` in the sandbox's
+`.env.ports`, restart it and pair Companion. With `GATEWAY_HOST` unset, a sandbox
+always binds to loopback; other `dev.sh` stacks bind an activated store to `0.0.0.0`.
+Setting `GATEWAY_HOST=0.0.0.0` before activation makes the gateway refuse to start. Health checks on loopback do not prove LAN connectivity.

@@ -21,9 +21,11 @@ pin_sandbox_home() {
 }
 
 # Sandbox services and their clients must never open the operator credential store.
+# isolate_sandbox_home <runtime dir> [home name]
 isolate_sandbox_home() {
-  mkdir -p "$1/home"
-  export FARMSLOT_SANDBOX_HOME="$(cd "$1/home" && pwd -P)"
+  local home_name="${2:-home}"
+  mkdir -p "$1/$home_name"
+  export FARMSLOT_SANDBOX_HOME="$(cd "$1/$home_name" && pwd -P)"
   local home_guard guard_tmp
   home_guard="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sandbox-home.cjs"
   export FARMSLOT_SANDBOX_HOME_GUARD="$(cd "$1" && pwd -P)/sandbox-home.cjs"
