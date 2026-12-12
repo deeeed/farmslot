@@ -17,8 +17,9 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { redactCommandCredentials } from '@farmslot/protocol';
+
 import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
-import { redactCommandCredentials } from '../core/credential-redaction.js';
 
 import { buildBlindGitCommand, withBlindTrialBoundary } from './blind-git.js';
 

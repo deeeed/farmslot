@@ -2,11 +2,10 @@ import {
   isTerminalRunStatus,
   normalizeCiActionId,
   normalizeFlowType,
+  redactStepOutputCommands,
   type Run,
   type RunDecision,
 } from '@farmslot/protocol';
-
-import { redactStepOutputCommands } from '../../core/credential-redaction.js';
 
 import {
   backfillLegacySafetyTier,
