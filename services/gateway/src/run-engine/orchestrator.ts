@@ -182,6 +182,7 @@ import {
   isTerminalTeardownInFlight,
 } from './terminal-teardown-registry.js';
 import { runManagedStepWithTransientRetry } from './transient-step-retry.js';
+import { trialEvidenceRetained } from './trial-completion-refusal.js';
 import { agentsWithoutExitEvidence } from './worker-exit-evidence.js';
 import { holdRunOnWorkerLeftRunningCard } from './worker-left-running.js';
 type BroadcastFn = (event: string, payload: unknown) => void;
@@ -339,26 +340,30 @@ async function runDeferredSlotRelease(release: SlotReleaseParams): Promise<void>
   await releaseCompletedRunSlot(run);
 }
 
-/** Refused completion retains its workers and slot until supported recovery. */
+/**
+ * Refused completion retains its workers and slot until supported recovery. A blind trial has
+ * no one to recover it: once its evidence is kept it fails and frees the slot.
+ */
 async function retainCompletionPrerequisiteFailure(
   runId: string,
   generation: number,
   stepName: typeof S.COMPLETE | typeof S.FINALIZE,
   error: GatewayMethodError | PublishPackageRefusedError | DeterministicGateBlockedError,
 ): Promise<void> {
+  const frees = await trialEvidenceRetained(runId);
   const current = getRun(runId);
   if (runSupersededSince(current, generation)) return;
+  const refusal =
+    error instanceof GatewayMethodError
+      ? (error.details ?? {})
+      : error instanceof DeterministicGateBlockedError
+        ? { readiness: { reasons: error.reasons } }
+        : {};
   updateRunStep(runId, stepName, {
     status: 'failed',
     detail: error.message,
-    outputs: {
-      gatePrerequisiteRefusal:
-        error instanceof GatewayMethodError
-          ? (error.details ?? {})
-          : error instanceof DeterministicGateBlockedError
-            ? { readiness: { reasons: error.reasons } }
-            : {},
-    },
+    // Every hold keys on `gatePrerequisiteRefusal`, so a freed trial is an ordinary failure.
+    outputs: frees ? { trialCompletionRefusal: refusal } : { gatePrerequisiteRefusal: refusal },
   });
   const steps = pipelineStepsForRun(current!);
   for (const next of steps.slice(steps.indexOf(stepName) + 1)) {
@@ -366,7 +371,7 @@ async function retainCompletionPrerequisiteFailure(
   }
   // A delivered result waits for a person instead of failing (ADR-065
   // Amendment 7); without one the refusal stays Amendment 6's `failed`.
-  if (runDeliveredResult(getRun(runId)!)) {
+  if (!frees && runDeliveredResult(getRun(runId)!)) {
     // Only a refusal the engine sends back at once holds without a card first.
     const sendBackDue = stepName === S.COMPLETE && staleReceiptSendBackDue(getRun(runId)!);
     let held: Run | null | undefined;
@@ -397,7 +402,19 @@ async function retainCompletionPrerequisiteFailure(
       return;
     }
   }
-  const collaborators = terminalCollaborators(Events.RUN_UPDATED, null);
+  const collaborators = frees
+    ? terminalCollaborators(
+        Events.RUN_UPDATED,
+        terminalSlotCleanup(
+          takePendingTerminalSlotRelease(runId, generation),
+          failedRunSlotCleanupEffect('refused trial completion'),
+        ),
+      )
+    : {
+        ...terminalCollaborators(Events.RUN_UPDATED, null),
+        cleanupEvalHarness: null,
+        cleanupWorkspace: null,
+      };
   await routeAndRecordTerminalTransition({
     runId,
     kind: 'fail',
@@ -411,7 +428,7 @@ async function retainCompletionPrerequisiteFailure(
         outcome: error instanceof PublishPackageRefusedError ? 'failure' : 'partial',
       },
     },
-    collaborators: { ...collaborators, cleanupEvalHarness: null, cleanupWorkspace: null },
+    collaborators,
   });
 }
 

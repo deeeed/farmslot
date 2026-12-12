@@ -1,0 +1,1 @@
+- A blind trial whose completion check fails now frees its slot once its artifacts and first output are saved. Other runs still keep their slot for a retry.

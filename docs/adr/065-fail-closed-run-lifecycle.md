@@ -986,3 +986,13 @@ on its own, when every prerequisite COMPLETE refused is a stale deterministic
 receipt: the worker gets the steps and their `mark` commands, and the receipt names
 the system, not a person. `engineState.staleReceiptSendBack` records it because a
 completion replay drops resolved decisions. Any later refusal waits for a person.
+
+## Amendment 15: a blind trial's refused completion frees its slot, 2026-12-13
+
+**Status:** Accepted (lead, 2026-12-13). It changes Amendments 6, 7 and 14 for blind trials only, whose held slots nobody replays.
+
+When COMPLETE or FINALIZE refuses a blind trial, the gateway copies the worker's artifacts
+out of the slot again and freezes the first output. If both succeed, the trial ends `failed`,
+delivered or not, with ordinary failed-run cleanup, no result decision and no send-back. If
+either fails, the slot holds the only copy and stays held. The step records
+`trialCompletionRefusal` instead of the `gatePrerequisiteRefusal` that every hold reads.

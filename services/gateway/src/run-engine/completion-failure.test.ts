@@ -56,6 +56,11 @@ mock.module('./post-dispatch-steps.js', {
     },
   },
 });
+// What ./trial-completion-refusal.test.ts covers: whether a trial's evidence was kept.
+let evidenceKept = false;
+mock.module('./trial-completion-refusal.js', {
+  namedExports: { trialEvidenceRetained: async () => evidenceKept },
+});
 const store = await import('../runs/store.js');
 mock.module('../runs/store.js', {
   namedExports: {
@@ -70,6 +75,7 @@ mock.module('../runs/store.js', {
   },
 });
 const { startRun } = await import('./orchestrator.js');
+const { runDeliveredResult } = await import('../run-completion/result-decision.js');
 
 for (const observed of ['making-progress', 'idle', 'unproven'] as const) {
   test(`completion prerequisite refusal settles the stopped pipeline with ${observed} worker`, async () => {
@@ -165,5 +171,48 @@ for (const historicalDoneFlags of [false, true]) {
     const retained = structuredClone(run);
     await startRun(run.id);
     assert.deepEqual(run, retained, 're-entry cannot turn a refused finalize into DONE or release');
+  });
+}
+
+for (const kept of [true, false]) {
+  test(`refused completion of a delivered trial ${kept ? 'fails without holding its slot' : 'keeps the hold when its evidence was not kept'}`, async (t) => {
+    evidenceKept = kept;
+    t.after(() => {
+      evidenceKept = false;
+    });
+    const steps = FLOW_STEPS.dev;
+    run = makeRun({
+      id: `refused-trial-${kept}`,
+      flowType: 'dev',
+      mode: 'autonomous',
+      status: 'monitoring',
+      slotId: null,
+      completionPolicy: 'artifact-only',
+      engineState: { generation: 0 },
+      steps: steps.map((name, index) => ({
+        name,
+        status: index < steps.indexOf(S.COMPLETE) ? 'done' : 'pending',
+        ...(name === S.MONITOR
+          ? {
+              outputs: {
+                workerSignal: { status: 'complete' },
+                pushVerification: { verified: true },
+              },
+            }
+          : {}),
+      })),
+    });
+    Object.assign(run, { output: { manifestDigest: 'fixture', artifactManifest: [] } });
+    assert.equal(runDeliveredResult(run), true, 'this result would otherwise wait for a person');
+    kind = 'idle';
+    await startRun(run.id);
+    const refused = run.steps.find((step) => step.name === S.COMPLETE);
+    assert.equal(refused?.status, 'failed');
+    assert.equal(run.status, kept ? 'failed' : 'needs-decision');
+    assert.equal(isCompletionPrerequisiteFailure(run), !kept);
+    assert.deepEqual(Object.keys(refused?.outputs ?? {}), [
+      kept ? 'trialCompletionRefusal' : 'gatePrerequisiteRefusal',
+    ]);
+    assert.equal(run.decisions.length, kept ? 0 : 1);
   });
 }
