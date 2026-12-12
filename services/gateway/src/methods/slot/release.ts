@@ -1249,6 +1249,7 @@ async function slotReleaseImpl(
     await assertReleaseClaim();
     if (options?.workspaceRecovery) await options.workspaceRecovery.verifyWork();
     const idleReset = await resetSlotRepoToIdle(vars, projectJson, projectVars, defaultBranch, {
+      fetch: false,
       discardLocalWork: options?.workspaceRecovery?.discardLocalWork,
       expect: options?.workspaceRecovery?.expect,
       verifyWork: options?.workspaceRecovery?.verifyWork,
