@@ -7,7 +7,10 @@ import { test, type TestContext } from 'node:test';
 
 import { TMUX_FIELD_SEPARATOR } from '../core/tmux-fields.js';
 
-import { buildPrepareWindowGroupReapCommand } from './prepare-window-reap.js';
+import {
+  buildPrepareWindowGroupReapCommand,
+  isConfirmedMissingTmuxSession,
+} from './prepare-window-reap.js';
 
 /** True when at least one non-zombie member of `pgid` is still running. */
 function hasLiveGroupMember(pgid: number): boolean {
@@ -180,4 +183,35 @@ test('refuses to signal an unrelated process group', (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), '');
   assert.equal(hasLiveGroupMember(pgid), true, 'unrelated process group must not be signalled');
+});
+
+const tmuxSandbox = process.env.FARMSLOT_TMUX_SANDBOX;
+const isolated =
+  !process.env.TMUX &&
+  Boolean(process.env.TMUX_TMPDIR) &&
+  tmuxSandbox === `${process.env.TMUX_TMPDIR}/tmux-${process.getuid?.() ?? 0}/default`;
+
+test(
+  'a missing tmux session under a live server counts as nothing to reap',
+  { skip: !isolated },
+  (t) => {
+    const tmux = (...args: string[]) =>
+      spawnSync('tmux', ['-S', tmuxSandbox!, '-f', '/dev/null', ...args], {
+        encoding: 'utf-8',
+        timeout: 3_000,
+      });
+    const other = `reap-other-${process.pid}`;
+    t.after(() => tmux('kill-session', '-t', `=${other}`));
+    const started = tmux('new-session', '-d', '-s', other, 'sleep 30');
+    assert.equal(started.status, 0, started.stderr || String(started.error));
+    // A live server names a missing `list-panes -s` target "can't find window: core-1".
+    const listed = tmux('list-panes', '-s', '-t', `reap-missing-${process.pid}`);
+    assert.notEqual(listed.status, 0);
+    assert.ok(isConfirmedMissingTmuxSession(listed.stderr), listed.stderr);
+  },
+);
+
+test('an unexplained inventory failure still blocks teardown', () => {
+  for (const stderr of ['tmux not found', 'Permission denied', 'exit 255', ''])
+    assert.equal(isConfirmedMissingTmuxSession(stderr), false, stderr);
 });

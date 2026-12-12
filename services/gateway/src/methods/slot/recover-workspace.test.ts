@@ -4,7 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, mock, test } from 'node:test';
 
-import { type SlotRefreshParams, slotWorkspaceIdentity } from '@farmslot/protocol';
+import {
+  type AgentContext,
+  type SlotRefreshParams,
+  slotWorkspaceIdentity,
+} from '@farmslot/protocol';
 
 import type { RawProjectJson, SlotVars } from '../../core/index.js';
 
@@ -63,6 +67,8 @@ let fetchExitCode = 0;
 let ownedSupport = false;
 let ownedCleanupFailure = false;
 let onFixtures = async () => {};
+let onRelease = async () => {};
+let releaseRefusal: string | undefined;
 let beforeMark = async () => {};
 let moves = 0;
 let remoteReads = 0;
@@ -80,10 +86,13 @@ const calls: string[] = [];
 // Blind-trial leftover restores and fetches, in the order recovery ran them.
 const gitOrder: string[] = [];
 let restoreLeftover = async (_assertOwnership: () => Promise<void>): Promise<string | null> => null;
+// A restore stopped between its Git renames: no marked restore by default.
+let replayInterrupted = async (): Promise<boolean> => false;
 mock.module('../../evals/blind-trial-leftover.js', {
   namedExports: {
     restoreLeftoverBlindTrialGit: (_vars: SlotVars, assertOwnership: () => Promise<void>) =>
       restoreLeftover(assertOwnership),
+    replayInterruptedBlindRestore: () => replayInterrupted(),
   },
 });
 // Whether the prepare guard was still held at each moment the slot was published ready.
@@ -276,8 +285,10 @@ const scaffolding = await import('../../fleet/slot-scaffolding.js');
 mock.module('../../fleet/slot-scaffolding.js', {
   namedExports: { ...scaffolding, excludeSlotScaffolding: async () => {} },
 });
+const realFixtures = await import('./fixtures.js');
 mock.module('./fixtures.js', {
   namedExports: {
+    ...realFixtures,
     slotFixtureRefresh: async () => {
       await onFixtures();
       if (moves > 0) {
@@ -292,6 +303,8 @@ mock.module('./release.js', {
     assertReleaseRunGuards: () => {},
     slotRelease: async () => {
       calls.push('release');
+      await onRelease();
+      if (releaseRefusal) return { released: false, reason: releaseRefusal };
       head = remote;
       branch = 'main';
       return { released: true };
@@ -390,7 +403,10 @@ beforeEach(async () => {
   calls.length = 0;
   gitOrder.length = 0;
   restoreLeftover = async () => null;
+  replayInterrupted = async () => false;
   onFixtures = async () => {};
+  onRelease = async () => {};
+  releaseRefusal = undefined;
   beforeMark = async () => {};
   await seed();
 });
@@ -972,5 +988,197 @@ test('a leftover restore that loses the recovery fence leaves the slot held with
   const result = await recover();
   assert.equal(result.refreshed, false);
   assert.match(result.detail ?? '', /Recovery ownership changed/);
+  assert.deepEqual(gitOrder, []);
+});
+/** A claimant that failed at find-slot, left as owner and cleanup owner of a pending journal. */
+async function seedEndedCleanupOwner(
+  t: { after: (fn: () => unknown) => void },
+  status: 'failed' | 'monitoring',
+) {
+  const run = store.createRun({
+    project: 'example',
+    flowType: 'dev',
+    ticketOrPr: `EXAMPLE-CLEANUP-OWNER-${status}`,
+    slotId: 'example-slot',
+  });
+  store.updateRun(run.id, { status });
+  t.after(() => {
+    store.updateRun(run.id, { status: 'failed' });
+    return store.deleteRun(run.id);
+  });
+  await seed({
+    current_run_id: run.id,
+    cleanup_run_id: run.id,
+    lifecycle: 'busy',
+    phase: 'working',
+    agent: 'working',
+    held_reason: 'Recovery cleanup: parked checkout retained',
+    workspace_recovery: { ...recovery, completed: ['inspect'], phase: 'cleanup' },
+  });
+  return run;
+}
+
+test("an ended run's cleanup owner no longer blocks resuming the slot recovery", async (t) => {
+  await seedEndedCleanupOwner(t, 'failed');
+  // The CLI's `--recover` sends the identity it observed, owner fields included.
+  const observed = await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 });
+  assert.equal(observed.terminalCleanupOwner, true);
+  const result = await recover({
+    recover: false,
+    expectedWorkspace: slotWorkspaceIdentity(observed),
+  });
+  assert.equal(result.refreshed, true, result.detail);
+  const ready = await core.readSlotRow('example-slot');
+  assert.equal(ready?.lifecycle, 'ready');
+  assert.equal(ready?.cleanup_run_id, null);
+  assert.equal(ready?.workspace_recovery, null);
+});
+
+test('a live cleanup owner still refuses the slot recovery and keeps its row', async (t) => {
+  const run = await seedEndedCleanupOwner(t, 'monitoring');
+  const observed = await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 });
+  assert.equal(observed.terminalCleanupOwner, false);
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.equal(result.detail, 'Slot has a cleanup or handoff owner');
+  assert.deepEqual(calls, []);
+  assert.equal((await core.readSlotRow('example-slot'))?.cleanup_run_id, run.id);
+});
+
+/** A failed run whose shutdown hook timed out: no current owner, its cleanup and stop unconfirmed. */
+async function seedUnconfirmedCleanup(t: { after: (fn: () => unknown) => void }) {
+  const run = store.createRun({
+    project: 'example',
+    flowType: 'dev',
+    ticketOrPr: 'EXAMPLE-STOP-UNCONFIRMED',
+    slotId: 'example-slot',
+  });
+  store.updateRun(run.id, { status: 'failed' });
+  t.after(() => store.deleteRun(run.id));
+  await seed({
+    cleanup_run_id: run.id,
+    cleanup_stop_unconfirmed: true,
+    held_reason: 'Shutdown hook timed out',
+    workspace_recovery: { ...recovery, completed: ['inspect', 'cleanup'], phase: 'reset' },
+  });
+  return run;
+}
+
+test('an unconfirmed cleanup stop refuses recovery, names it and keeps the hold', async (t) => {
+  const run = await seedUnconfirmedCleanup(t);
+  const observed = await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 });
+  assert.equal(observed.terminalCleanupOwner, false, 'recovery cannot prove the earlier stop');
+  const named = `Run ${run.id.slice(0, 8)}'s cleanup stop on slot example-slot is unconfirmed; recovery cannot prove its resources stopped, so the slot needs manual intervention`;
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.equal(result.detail, named);
+  const viaIdentity = await recover({
+    recover: false,
+    expectedWorkspace: slotWorkspaceIdentity(observed),
+  });
+  assert.equal(viaIdentity.refreshed, false);
+  assert.equal(viaIdentity.detail, named, 'both request shapes get the same refusal');
+  assert.deepEqual(calls, [], 'neither release nor reset ran');
+  const row = await core.readSlotRow('example-slot');
+  assert.equal(row?.cleanup_run_id, run.id);
+  assert.equal(row?.cleanup_stop_unconfirmed, true);
+  assert.deepEqual(row?.workspace_recovery, {
+    ...recovery,
+    completed: ['inspect', 'cleanup'],
+    phase: 'reset',
+  });
+});
+
+test("a failed release keeps an adopted owner's hold", async (t) => {
+  const run = await seedEndedCleanupOwner(t, 'failed');
+  releaseRefusal = 'Slot example-slot stays held: runner still running';
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.equal(result.reason, 'failed-phase');
+  assert.deepEqual(calls, ['release']);
+  assert.equal((await core.readSlotRow('example-slot'))?.cleanup_run_id, run.id);
+});
+
+for (const [probe, setup] of [
+  ['live', () => (paneRunner = 'present')],
+  ['unreadable', () => (paneListExit = 255)],
+] as const)
+  test(`an agent process that is ${probe} refuses an adopted cleanup owner's recovery`, async (t) => {
+    const run = await seedEndedCleanupOwner(t, 'failed');
+    setup();
+    const result = await recover();
+    assert.equal(result.refreshed, false);
+    assert.match(result.detail ?? '', /farmslot slot refresh example-slot --recover/);
+    assert.deepEqual(calls, []);
+    const row = await core.readSlotRow('example-slot');
+    assert.equal(row?.agent, 'working');
+    assert.equal(row?.cleanup_run_id, run.id);
+  });
+
+test("an adopted owner's worker is probed on an idle row and in its recorded pane", async (t) => {
+  const run = await seedEndedCleanupOwner(t, 'failed');
+  // Teardown marked the row idle; the worker still runs in a session renamed off the slot name.
+  await seed({ ...(await core.readSlotRow('example-slot')), agent: 'idle' });
+  const worker: AgentContext = {
+    id: 'worker',
+    role: 'dev',
+    label: 'Worker',
+    status: 'complete',
+    slotId: 'example-slot',
+    runId: run.id,
+    target: { session: 'renamed', window: 'dev', paneId: '%7', target: 'renamed:dev' },
+  };
+  store.updateRun(run.id, { agentContexts: [worker] });
+  paneSession = 'renamed-by-operator';
+  paneRunner = 'present';
+  const result = await recover();
+  assert.equal(result.refreshed, false);
+  assert.match(result.detail ?? '', /An agent process still runs/);
+  assert.deepEqual(calls, []);
+  assert.equal((await core.readSlotRow('example-slot'))?.cleanup_run_id, run.id);
+});
+
+test('a recovery refused before its fence leaves the cleanup owner in place', async (t) => {
+  const run = await seedUnconfirmedCleanup(t);
+  const observed = await inspectSlotWorkspace('example-slot', { timeoutMs: 120_000 });
+  const stale = { ...slotWorkspaceIdentity(observed), epoch: observed.epoch - 1 };
+  const result = await recover({ recover: false, expectedWorkspace: stale });
+  assert.equal(result.reason, 'protected', 'the unconfirmed stop outranks a stale identity');
+  assert.match(result.detail ?? '', /needs manual intervention/);
+  assert.deepEqual(calls, []);
+  const row = await core.readSlotRow('example-slot');
+  assert.equal(row?.cleanup_run_id, run.id);
+  assert.equal(row?.cleanup_stop_unconfirmed, true);
+  assert.deepEqual(row?.workspace_recovery, {
+    ...recovery,
+    completed: ['inspect', 'cleanup'],
+    phase: 'reset',
+  });
+});
+
+test('a restore stopped between its Git renames replays before inspection', async () => {
+  await seed({ lifecycle: 'ready', phase: null, held_reason: null, workspace_recovery: null });
+  probeError = 'not a git repository';
+  replayInterrupted = async () => {
+    gitOrder.push('replay');
+    probeError = undefined;
+    return true;
+  };
+  const result = await recover();
+  assert.equal(result.refreshed, true, result.detail);
+  assert.deepEqual(gitOrder.slice(0, 2), ['replay', 'fetch']);
+});
+
+test('workspace recovery keeps its hold when a later restore loses closeout', async () => {
+  const { BlindRestoreOutcomeUnknownError } = await import('../../evals/blind-restore-state.js');
+  restoreLeftover = async (assertOwnership) => {
+    await assertOwnership();
+    throw new BlindRestoreOutcomeUnknownError(new Error('node disconnected'));
+  };
+  assert.match((await recover()).detail ?? '', /outcome is unknown/);
+  const row = await core.readSlotRow('example-slot');
+  assert.equal(row?.lifecycle, 'held');
+  assert.equal(row?.cleanup_stop_unconfirmed, true);
+  assert.match((await recover()).detail ?? '', /unconfirmed Git restore/);
   assert.deepEqual(gitOrder, []);
 });

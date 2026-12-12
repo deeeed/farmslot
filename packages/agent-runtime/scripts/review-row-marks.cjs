@@ -14,7 +14,8 @@
 //    identifies none either. Without a command shell as parent, the command is the mark's own
 //    first process. A process that runs the engine for a mark (a host CLI, `farmslot-agent`,
 //    the completion-row shortcut) passes its own parent in FARMSLOT_MARK_CALLER_PID
-//    (markCallerEnv). Where a sandbox hides process names, only rule 2 applies.
+//    (markCallerEnv). Where a process's exact arguments cannot be read (no procfs, no Python on
+//    macOS, a sandbox), only rule 2 applies.
 // 2. Pace: a row checked less than MIN_ROW_GAP_MS after the previous reviewed row had no model
 //    turn between them. This covers what rule 1 cannot see: parallel tool calls, a helper script
 //    that is not a shell, and loops typed into an interactive shell. Honest production rounds put
@@ -25,9 +26,11 @@
 // (task-lock.cjs) until the mark exits, so parallel marks cannot both pass these rules or drop
 // each other's receipt.
 
-const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+
+const { readNativeProcArgs } = require('@farmslot/protocol/scripts/native-proc-args.mjs');
+const { usablePython } = require('@farmslot/protocol/scripts/python.mjs');
 
 const { REVIEW_CHECKLIST, readFrozenTerminalContract } = require('./checklist-target.cjs');
 const { checklistFullyChecked, readJson } = require('./mark-io.cjs');
@@ -47,16 +50,48 @@ function isReviewChecklist(taskPath) {
   return REVIEW_FLOWS.has(readFrozenTerminalContract(path.dirname(taskPath), checklist)?.flowType);
 }
 
-/** The pid's arguments, or null when this process may not see them. */
+// The fixed interpreters are checked first, so a mark skips the PATH lookup's extra spawns; a
+// python3 found only on PATH (pyenv, asdf) goes through the shared stub-safe resolver.
+// /usr/bin/python3 is not listed: it is a stub that opens an install dialog until Command Line
+// Tools exist.
+const MACOS_PYTHONS = [
+  '/Library/Developer/CommandLineTools/usr/bin/python3',
+  '/Applications/Xcode.app/Contents/Developer/usr/bin/python3',
+  '/opt/homebrew/bin/python3',
+  '/usr/local/bin/python3',
+];
+
+function macPython() {
+  return MACOS_PYTHONS.find((file) => fs.existsSync(file)) ?? usablePython();
+}
+
+/**
+ * The pid's exact arguments, or null when they cannot be read exactly. ps only shows them joined
+ * by spaces, which cannot tell a path with a space from two arguments; macOS keeps the vector in
+ * KERN_PROCARGS2, read through the shared native reader.
+ */
 function processArgs(pid) {
+  if (process.platform === 'darwin') {
+    try {
+      // One lookup, inside the probe's error boundary: a stalled shim is the same as no python.
+      const python = macPython();
+      if (!python) return null;
+      return readNativeProcArgs(pid, { python: () => python })?.argv ?? null;
+    } catch (error) {
+      // A python lookup or probe that exits non-zero, times out or loses its binary leaves the
+      // caller unclassified: only the pace rule applies, as when no python exists. Anything else
+      // is a bug and propagates.
+      if (typeof error.status === 'number' || ['ETIMEDOUT', 'ENOENT'].includes(error.code))
+        return null;
+      throw error;
+    }
+  }
   try {
-    return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+    return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').slice(0, -1);
   } catch (error) {
-    // No procfs (macOS): ask ps. Any other read error is unexpected.
-    if (error.code !== 'ENOENT') throw error;
-    const ps = spawnSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' });
-    if (ps.status !== 0 || !ps.stdout.trim()) return null;
-    return ps.stdout.trim().split(/\s+/);
+    // No procfs, or the process is gone or hidden: nothing exact to read.
+    if (['ENOENT', 'EACCES', 'ESRCH'].includes(error.code)) return null;
+    throw error;
   }
 }
 
@@ -64,12 +99,10 @@ function processArgs(pid) {
 const SHELL_OPTION_VALUES = new Set(['--rcfile', '--init-file']);
 
 /**
- * Whether the pid is a shell running one command (`-c`, or a script), or null when hidden. An
+ * Whether these process arguments are a shell running one command (`-c`, or a script). An
  * interactive (`-i`) or stdin-fed (`-s`, or no script) shell runs many commands.
  */
-function isCommandShell(pid) {
-  const args = processArgs(pid);
-  if (args === null) return null;
+function shellRunsOneCommand(args) {
   const [name = '', ...rest] = args;
   if (!SHELLS.has(path.basename(name).replace(/^-/, ''))) return false;
   let i = 0;
@@ -89,6 +122,12 @@ function isCommandShell(pid) {
     else return true;
   }
   return false;
+}
+
+/** Whether the pid is a shell running one command, or null when its arguments are hidden. */
+function isCommandShell(pid) {
+  const args = processArgs(pid);
+  return args && shellRunsOneCommand(args);
 }
 
 /** The command that ran this mark: `caller` is recorded, `matches` are pids an earlier row of it carries. */
@@ -227,5 +266,7 @@ module.exports = {
   batchMarkedRows,
   lockReviewSignal,
   markCallerEnv,
+  processArgs,
   reviewRowMarkRefusal,
+  shellRunsOneCommand,
 };

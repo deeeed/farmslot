@@ -51,7 +51,7 @@ test('a failed escalated worker kill leaves the fence up AND reports the failure
 
   const { stdout } = await runAgainstStatusFile(
     statusPath,
-    `const { cleanupSlotAfterRunFailure } = await import('./src/run-engine/orchestrator.js');
+    `const { cleanupSlotAfterRunFailure } = await import('./src/run-engine/failed-run-slot-cleanup.js');
      let threw = '';
      try {
        await cleanupSlotAfterRunFailure(
@@ -87,7 +87,7 @@ test('a retained-session handoff hold clears its reservation and never kills the
 
   const { stdout } = await runAgainstStatusFile(
     statusPath,
-    `const { cleanupSlotAfterRunFailure } = await import('./src/run-engine/orchestrator.js');
+    `const { cleanupSlotAfterRunFailure } = await import('./src/run-engine/failed-run-slot-cleanup.js');
      let killed = false;
      await cleanupSlotAfterRunFailure(
        'held-slot',
@@ -127,7 +127,7 @@ for (const [label, row] of [
     const { stdout } = await runAgainstStatusFile(
       statusPath,
       `const store = await import('./src/runs/store.js');
-       const { cleanupSlotAfterRunFailure } = await import('./src/run-engine/orchestrator.js');
+       const { cleanupSlotAfterRunFailure } = await import('./src/run-engine/failed-run-slot-cleanup.js');
        const run = store.createRun({ project: 'fixture', flowType: 'dev', ticketOrPr: 'F306 abort' });
        store.updateRun(run.id, { status: 'failed', slotId: 'pinned-slot' });
        const touched = [];

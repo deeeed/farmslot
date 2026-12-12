@@ -909,3 +909,59 @@ test('policy round binds the retained attempt to the spent admission prefix, not
   };
   assert.equal(reviewPolicyRound(snapshot, ninth), 7, 'a reservation is not a spent round');
 });
+
+test('an attempt recorded at a retry-count loop maps to its round by its exact launch', (t) => {
+  // A recovered re-review launched and admitted at loop 5 was recorded as loop 2
+  // (retry count + 1), so its admission id named no round and its policy was lost.
+  const run = fixture(t);
+  const lineage = 'pipeline-review';
+  const launches = [1, 2, 3, 4, 5].map((loop) => `2026-12-11T1${loop}:00:00.000Z`);
+  const snapshot: Run = {
+    ...run,
+    ...recordedRounds(launches.map((at, i) => reviewRoundAdmissionId(lineage, i + 1, at))),
+    agentContexts: launches.map((at, i) => ({
+      id: `reviewer-${i + 1}`,
+      role: 'review' as const,
+      label: 'Reviewer',
+      status: 'complete' as const,
+      runId: run.id,
+      slotId: 'slot',
+      reviewId: lineage,
+      reviewLoopNumber: i + 1,
+      startedAt: at,
+      attemptStartedAt: `${at.slice(0, 17)}30.000Z`,
+    })),
+  };
+  const attempt = {
+    mode: 'warm' as const,
+    loopNumber: 2,
+    verdict: 'pass' as const,
+    unresolvedCount: 0,
+    startedAt: launches[4],
+  };
+  const review: ReviewStatus = { id: lineage, ...attempt, loopNumber: 1, attempts: [attempt] };
+  assert.equal(reviewAttemptPolicyRound(snapshot, review), 5);
+  // A mark-start time still needs the matching loop: it is not a launch identity.
+  const marked = { ...attempt, startedAt: snapshot.agentContexts![4]!.attemptStartedAt };
+  assert.equal(reviewAttemptPolicyRound(snapshot, { ...review, attempts: [marked] }), undefined);
+  assert.equal(
+    reviewAttemptPolicyRound(snapshot, { ...review, attempts: [{ ...marked, loopNumber: 5 }] }),
+    5,
+  );
+  // A failed WARM resume and its COLD fallback keep two contexts under one receipt.
+  const fallback = { ...snapshot.agentContexts![4]!, id: 'reviewer-5-cold' };
+  const shared: Run = { ...snapshot, agentContexts: [...snapshot.agentContexts!, fallback] };
+  assert.equal(reviewAttemptPolicyRound(shared, review), 5);
+  // Two distinct receipts at the same launch time stay ambiguous.
+  // Both receipts are admitted, so neither a first- nor a last-match resolver passes.
+  const other = { ...fallback, reviewLoopNumber: 4 };
+  const distinct: Run = {
+    ...snapshot,
+    ...recordedRounds([
+      ...launches.map((at, i) => reviewRoundAdmissionId(lineage, i + 1, at)),
+      reviewRoundAdmissionId(lineage, 4, launches[4]!),
+    ]),
+    agentContexts: [...snapshot.agentContexts!, other],
+  };
+  assert.equal(reviewAttemptPolicyRound(distinct, review), undefined);
+});

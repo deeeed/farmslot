@@ -81,6 +81,7 @@ mock.module('../core/state.js', {
 mock.module('../core/exec.js', {
   namedExports: {
     isLocal: () => false,
+    slotFilesReadInProcess: () => false,
     execOnSlot: async (_vars: SlotVars, command: string) => {
       slotCommands.push(command);
       if (command.includes('"action":"park-ignored"'))
@@ -89,7 +90,7 @@ mock.module('../core/exec.js', {
           stdout: JSON.stringify({ status: 'parked-ignored', runId: run.id }),
           stderr: '',
         };
-      if (command.includes('config --get farmslot.blindRun'))
+      if (command.includes('config --local --get-all farmslot.blindRun'))
         return marker ?? { exitCode: 0, stdout: `${run.id}\n`, stderr: '' };
       if (command.includes('"action":"restore"')) {
         onRestore();
