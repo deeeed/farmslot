@@ -1285,18 +1285,23 @@ test('blind profile lets Yarn read but never write the operator ~/.yarnrc.yml', 
   assert.ok(profile.indexOf(write) > profile.lastIndexOf('(allow file-write*'));
 });
 
-test('blind workers receive the core project Node location and no unlisted pool entry', async () => {
+test('blind workers receive the core Node location and harness pin, and no unlisted pool entry', async () => {
   const { buildLaunchCommand } = await import('../runners/launch-command.js');
   const { makeVars } = await import('../runners/test-fixtures.js');
   const vars = makeVars({
     remoteRepo: '/work/product',
-    machineEnv: { CORE_NODE_BIN: '/synthetic/node/bin', UNLISTED_POOL_SETTING: 'synthetic' },
+    machineEnv: {
+      CORE_NODE_BIN: '/synthetic/node/bin',
+      MM_HARNESS_BIN: '/synthetic/harness/bin/mm-harness',
+      UNLISTED_POOL_SETTING: 'synthetic',
+    },
   });
   const command = buildLaunchCommand(vars, 'pi', 'litellm/fixture', 'Task', {
     taskDir: '/work/product/task',
     blindTrialBoundary: { capsule: '/work/capsule', baseSha: 'a'.repeat(40) },
   });
   assert.match(command, /CORE_NODE_BIN=/u);
+  assert.match(command, /MM_HARNESS_BIN=/u);
   assert.doesNotMatch(command, /UNLISTED_POOL_SETTING/u);
 });
 

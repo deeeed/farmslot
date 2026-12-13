@@ -1,0 +1,1 @@
+- Blind trial workers now receive `MM_HARNESS_BIN`, so a node's harness version pin applies inside the capsule too.
