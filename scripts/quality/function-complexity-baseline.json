@@ -4114,7 +4114,7 @@
       "complexity": 46
     },
     "services/gateway/src/review/feedback.ts::parseStructuredReviewFeedback": {
-      "lines": 170,
+      "lines": 155,
       "complexity": 34
     },
     "services/gateway/src/review/interdiff.ts::parseInterdiffReceipt": {
