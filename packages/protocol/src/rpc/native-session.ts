@@ -148,7 +148,7 @@ export interface NativeSessionCreateParams {
   model?: string;
   effort?: string;
   mode?: 'default' | 'plan';
-  /** Standalone sessions only. Omitted means ask, or the saved mode when resuming. */
+  /** Standalone sessions only. Omitted means bypass, or the saved mode when resuming. */
   approvalMode?: NativeApprovalMode;
   /** Pipeline reviewers bind this schema before their first command. */
   resultSchema?: NativeResultSchema;

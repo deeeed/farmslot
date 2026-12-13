@@ -16,7 +16,11 @@ test('a resolved request records the response this host delivered, and none for 
   const fixture = setup();
   const manager = new NativeSessionManager(fixture.root);
   try {
-    const session = await manager.create('owner', { runner: 'codex', cwd: fixture.cwd });
+    const session = await manager.create('owner', {
+      runner: 'codex',
+      cwd: fixture.cwd,
+      approvalMode: 'ask',
+    });
     await manager.send('owner', session.id, 'delivered', 'approval');
     await until(() => manager.read('owner', session.id).pendingRequests.length === 1);
     const delivered = manager.read('owner', session.id).pendingRequests[0]!.request!.id;

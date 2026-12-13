@@ -635,7 +635,8 @@ Capture from the exact execution node/account through existing runner accounting
 **Status:** Accepted, Arthur, native-interface scope at 23:05 and 23:07 HKT.
 
 Tool approval is separate from interaction mode. Standalone sessions launch with
-`approvalMode: ask` by default, or an explicit `bypass`. An idle session can change
+`approvalMode: bypass` by default (`DEFAULT_STANDALONE_APPROVAL_MODE`), or an explicit
+`ask`. Co-Pilot's sandboxed tier still launches with an explicit `ask`. An idle session can change
 it through `native.session.setApprovalMode`. The journal records the choice before
 new input is admitted. A native setter with an uncertain acknowledgement blocks
 input until an explicit setter confirms the policy. Questions remain interactive.

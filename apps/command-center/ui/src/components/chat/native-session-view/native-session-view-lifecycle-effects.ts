@@ -1,6 +1,6 @@
 import type { PropertyValues } from 'lit';
 
-import type { NativeSessionEvent } from '@farmslot/protocol';
+import { DEFAULT_STANDALONE_APPROVAL_MODE, type NativeSessionEvent } from '@farmslot/protocol';
 import { SUPERSEDED_READ_GRACE_MS } from '@farmslot/protocol/client-cache';
 import {
   catalogForNativeRunners,
@@ -107,7 +107,8 @@ function restoreLaunchUrlFromHash(host: NativeSessionViewState): void {
   const runner = host.executionPicker.catalog.runners.find((entry) => entry.id === host.runner);
   if (requestedModel) host.model = nativeLaunchModel(runner, requestedModel);
   host.mode = params.get('mode') === 'plan' ? 'plan' : 'default';
-  host.approvalMode = params.get('approvalMode') === 'bypass' ? 'bypass' : 'ask';
+  host.approvalMode =
+    params.get('approvalMode') === 'ask' ? 'ask' : DEFAULT_STANDALONE_APPROVAL_MODE;
   const effort = params.get('effort');
   const row = host.executionPicker.rows[0];
   if (effort && row && runner?.efforts.includes(effort)) {

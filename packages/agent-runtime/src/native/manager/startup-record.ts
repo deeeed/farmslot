@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  DEFAULT_STANDALONE_APPROVAL_MODE,
   type NativeProfileInfo,
   type NativeSessionAdvertisedCommand,
   type NativeSessionCreateParams,
   type NativeSessionInfo,
   type NativeSessionRequester,
   normalizeNativeSessionInstructions,
+  recordedApprovalMode,
 } from '@farmslot/protocol';
 
 import { effectiveModelQuestions } from '../model-questions.js';
@@ -116,7 +118,11 @@ export function buildInitialSessionInfo(options: {
     model: params.model ?? previous?.info.model,
     mode,
     ...(!workerLaunch
-      ? { approvalMode: params.approvalMode ?? previous?.info.approvalMode ?? 'ask' }
+      ? {
+          approvalMode:
+            params.approvalMode ??
+            (previous ? recordedApprovalMode(previous.info) : DEFAULT_STANDALONE_APPROVAL_MODE),
+        }
       : {}),
     accountMode: 'native',
     resultSchema: params.resultSchema ?? previous?.info.resultSchema,
