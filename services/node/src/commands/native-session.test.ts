@@ -158,6 +158,29 @@ test('a node start still fails on a native error that is not a host-readiness on
   await assert.rejects(service.prepareRuntime(), /another execution node/);
 });
 
+test('a started node keeps its native host running until it is disposed', async (t) => {
+  const { NativeHostKeeper, NativeSessionClient } = await import('@farmslot/agent-runtime/native');
+  t.mock.method(NativeSessionClient.prototype, 'warm', async () => {});
+  const start = t.mock.method(NativeHostKeeper.prototype, 'start', () => {});
+  const stop = t.mock.method(NativeHostKeeper.prototype, 'stop', () => {});
+  const counts = () => [start.mock.callCount(), stop.mock.callCount()];
+
+  await new NativeNodeSessions('node-a', '', '/unused-native-test').prepareRuntime();
+  assert.deepEqual(counts(), [0, 0], 'a node without native execution has no host to keep');
+
+  const service = new NativeNodeSessions('node-a', 'owner', '/unused-native-test');
+  await service.prepareRuntime();
+  assert.deepEqual(counts(), [1, 0]);
+  service.dispose();
+  assert.deepEqual(counts(), [1, 1]);
+
+  const stopping = new NativeNodeSessions('node-a', 'owner', '/unused-native-test');
+  const preparing = stopping.prepareRuntime();
+  stopping.dispose();
+  await preparing;
+  assert.deepEqual(counts(), [1, 2], 'a node stopped while it starts does not keep a host');
+});
+
 test('prepareRuntime arms the drain-on-idle monitor on version skew and dispose disarms it cleanly', async (t) => {
   const { NativeSessionClient } = await import('@farmslot/agent-runtime/native');
   const { NATIVE_HOST_VERSION_SKEW } =

@@ -26,6 +26,7 @@ export {
   refreshAndRehydrateStaleHost,
   standaloneResumeKeepReason,
 } from './host-drain.js';
+export { NativeHostKeeper } from './host-keeper.js';
 export {
   DEFAULT_JOURNAL_TAIL_CHUNK_BYTES,
   forEachJournalLineReverse,
