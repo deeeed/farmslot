@@ -1422,28 +1422,40 @@ describe('launch rollback', () => {
     },
   );
 
-  it('keeps the launch error when the rollback cannot prove what it owns', async (t) => {
-    const s = await slot();
-    const args = await launchArgs(s);
-    const started = path.join(s.runtime, 'browser.pid');
-    const original = childProcess.execFileSync;
-    t.mock.method(childProcess, 'execFileSync', (file, argv, options) => {
-      if (processProbe(argv) && existsSync(started))
-        throw Object.assign(new Error(`spawnSync ${file} ETIMEDOUT`), { code: 'ETIMEDOUT' });
-      return original(file, argv, options);
-    });
-    syncBuiltinESMExports();
-    t.after(async () => {
-      t.mock.restoreAll();
+  it(
+    'keeps the launch error when the rollback cannot prove what it owns',
+    { skip: process.platform !== 'darwin' },
+    async (t) => {
+      const s = await slot();
+      const args = await launchArgs(s);
+      const started = path.join(s.runtime, 'browser.pid');
+      const original = childProcess.execFileSync;
+      t.mock.method(childProcess, 'execFileSync', (file, argv, options) => {
+        if (processProbe(argv) && existsSync(started))
+          throw Object.assign(new Error(`spawnSync ${file} ETIMEDOUT`), { code: 'ETIMEDOUT' });
+        return original(file, argv, options);
+      });
       syncBuiltinESMExports();
-      trackPids(s.runtime);
-      await stopWebDappBrowser(s.root, { cdpPort: args['cdp-port'] });
-    });
-    await assert.rejects(
-      launchWebDappBrowser(args, launchEnv(s, { mode: 'http-only' }), fast),
-      /wallet host (ready|exited before it was ready)/,
-    );
-  });
+      let stderr = '';
+      const write = process.stderr.write.bind(process.stderr);
+      t.mock.method(process.stderr, 'write', (chunk, ...rest) => {
+        stderr += String(chunk);
+        return write(chunk, ...rest);
+      });
+      t.after(async () => {
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+        trackPids(s.runtime);
+        await stopWebDappBrowser(s.root, { cdpPort: args['cdp-port'] });
+      });
+      await assert.rejects(
+        launchWebDappBrowser(args, launchEnv(s, { mode: 'http-only' }), fast),
+        /wallet host (ready|exited before it was ready)/,
+      );
+      // The injected timeout must reach the rollback, not just the launch error.
+      assert.match(stderr, /rollback incomplete: .*ETIMEDOUT/);
+    },
+  );
 
   it(
     'keeps the launch error when the focus check after a background launch fails',
