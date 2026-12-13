@@ -57,14 +57,31 @@ try {
   assert.equal(fired(), 1);
   assert.equal(state(), 'idle');
   assert.equal(own('approval.requested').length, 0);
+  assert.ok(own('approval.resolved').length > 0);
   assert.ok(own('approval.resolved').every((event) => event.data?.automatic === true));
 
   await until('the next firing started a turn', () => own('turn.started').length === 2);
-  await manager.send(owner, sessionId, 'during', 'Reply with OK only.');
+  const receipt = await manager.send(owner, sessionId, 'during', 'Reply with OK only.');
+  assert.equal(receipt.queued, true);
   await until('a message sent during it was answered', () =>
     events().some((event) => event.type === 'turn.completed' && event.commandId === 'during'),
   );
   assert.equal(fired(), 2);
+  const ended = events().filter((event) => event.type === 'turn.completed');
+  assert.deepEqual(
+    ended.map((event) => [event.commandId, event.status]),
+    [
+      ['schedule', 'completed'],
+      [undefined, 'completed'],
+      [undefined, 'completed'],
+      ['during', 'completed'],
+    ],
+  );
+  const reply = events()
+    .filter((event) => event.type === 'text.delta' && event.commandId === 'during')
+    .map((event) => event.text)
+    .join('');
+  assert.match(reply, /^\s*OK\b/);
   const order = events()
     .filter((event) => event.type === 'turn.started' || event.type === 'turn.completed')
     .map(

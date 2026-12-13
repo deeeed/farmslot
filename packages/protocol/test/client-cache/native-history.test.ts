@@ -1434,3 +1434,29 @@ test('nativeTimeline splits assistant text on in-place parent tool.completed and
     ['first still-first', 'second'],
   );
 });
+
+test('turns a runner starts itself each keep their own checklist, also in cached history', () => {
+  const plan = (sequence: number, turnId: string, text: string): NativeSessionEvent => {
+    const { commandId: _none, text: _text, ...base } = event(sequence, '');
+    return {
+      ...base,
+      type: 'plan.updated',
+      turnId,
+      plan: { kind: 'checklist', steps: [{ text, status: 'pending' }] },
+    };
+  };
+  const firings = [plan(1, 'one', 'a'), plan(2, 'one', 'b'), plan(3, 'two', 'c')];
+  const steps = (events: NativeSessionEvent[]) =>
+    nativeTimeline(events)
+      .filter((entry) => entry.kind === 'plan')
+      .map((entry) => [
+        entry.key,
+        entry.event.plan?.kind === 'checklist' && entry.event.plan.steps[0]?.text,
+      ]);
+  const expected = [
+    [1, 'b'],
+    [3, 'c'],
+  ];
+  assert.deepEqual(steps(firings), expected);
+  assert.deepEqual(steps(retainNativeMessages(firings)), expected);
+});

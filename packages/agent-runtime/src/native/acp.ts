@@ -30,7 +30,7 @@ import {
   selectAcpAuthMethod,
   setAcpConfigOption,
 } from './acp-rpc.js';
-import { createAcpSelfTurn } from './acp-self-turn.js';
+import { acpSelfTurnCompleted, createAcpSelfTurn } from './acp-self-turn.js';
 import {
   type AcpToolEventScope,
   createAcpSubagentTracker,
@@ -208,15 +208,9 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
               };
               publish({ type: 'turn.started' });
             },
-            end(status) {
+            end(outcome) {
               if (closed || closing) return;
-              const usage = command?.usage;
-              publish({
-                type: 'turn.completed',
-                status,
-                ...(usage && Object.keys(usage).length ? { usage } : {}),
-                data: { selfStarted: true },
-              });
+              publish(acpSelfTurnCompleted(outcome, command?.usage));
               endTurn();
             },
           })
@@ -356,7 +350,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         },
         (error, processStopped, evidence) => {
           closed = true;
-          selfTurn?.finish();
+          selfTurn?.stop();
           requests.clear();
           void subagents.close();
           publish({
@@ -517,85 +511,86 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         },
         async send(text, id, attachments) {
           if (closed || closing) throw new Error('ACP session is closed');
-          // The runner takes a prompt during its own turn, and goes on with that.
-          if (selfTurn?.active()) {
-            cancelRequests();
-            selfTurn.finish();
-          }
-          if (command) throw new Error('ACP turn is still active');
+          if (command && !selfTurn?.active()) throw new Error('ACP turn is still active');
           if (!text && !attachments?.length) throw new Error('ACP prompt must not be empty');
           const promptBlocks = buildAcpPromptBlocks(text, attachments, promptCapabilities);
-          command = {
-            id,
-            turnId: randomUUID(),
-            text,
-            accepted: false,
-            started: false,
-            usage: {},
-          };
-          // ACP has no separate prompt acknowledgement. Only native activity or its final
-          // response proves acceptance; writing stdin does not. Keep send non-blocking.
-          void rpc
-            .request('session/prompt', { sessionId: nativeSessionId, prompt: promptBlocks }, null)
-            .then(
-              (result) => {
-                if (closed || closing) return;
-                const response = acpObject(result);
-                const stopReason = acpString(response.stopReason);
-                const tokens = acpTurnTokens(response);
-                const usage = { ...command?.usage, ...(tokens ? { tokens } : {}) };
-                accept();
-                publish({
-                  type: 'turn.completed',
-                  status:
-                    stopReason === 'cancelled'
-                      ? 'interrupted'
-                      : stopReason === 'end_turn'
-                        ? 'completed'
-                        : 'failed',
-                  ...(Object.keys(usage).length ? { usage } : {}),
-                  data: { stopReason },
-                });
-                endTurn();
-              },
-              (error) => {
-                if (closed || closing) return;
-                const errorText = error instanceof Error ? error.message : String(error);
-                const errorData = acpPromptErrorData(error);
+          const deliver = () => {
+            if (closed || closing) return;
+            command = {
+              id,
+              turnId: randomUUID(),
+              text,
+              accepted: false,
+              started: false,
+              usage: {},
+            };
+            // ACP has no separate prompt acknowledgement. Only native activity or its final
+            // response proves acceptance; writing stdin does not. Keep send non-blocking.
+            void rpc
+              .request('session/prompt', { sessionId: nativeSessionId, prompt: promptBlocks }, null)
+              .then(
+                (result) => {
+                  if (closed || closing) return;
+                  const response = acpObject(result);
+                  const stopReason = acpString(response.stopReason);
+                  const tokens = acpTurnTokens(response);
+                  const usage = { ...command?.usage, ...(tokens ? { tokens } : {}) };
+                  accept();
+                  publish({
+                    type: 'turn.completed',
+                    status:
+                      stopReason === 'cancelled'
+                        ? 'interrupted'
+                        : stopReason === 'end_turn'
+                          ? 'completed'
+                          : 'failed',
+                    ...(Object.keys(usage).length ? { usage } : {}),
+                    data: { stopReason },
+                  });
+                  endTurn();
+                },
+                (error) => {
+                  if (closed || closing) return;
+                  const errorText = error instanceof Error ? error.message : String(error);
+                  const errorData = acpPromptErrorData(error);
+                  publish({
+                    type: 'error',
+                    text: errorText,
+                    ...(errorData ? { data: errorData } : {}),
+                  });
+                  publish({
+                    type: 'turn.completed',
+                    status: 'failed',
+                    data: errorData ?? { error: errorText },
+                  });
+                  endTurn();
+                },
+              )
+              .catch((error) => {
+                // A malformed terminal response invalidates the process, not just this turn.
+                protocolFailure = error instanceof Error ? error.message : String(error);
                 publish({
                   type: 'error',
-                  text: errorText,
-                  ...(errorData ? { data: errorData } : {}),
-                });
-                publish({
-                  type: 'turn.completed',
                   status: 'failed',
-                  data: errorData ?? { error: errorText },
+                  text: error instanceof Error ? error.message : String(error),
                 });
-                endTurn();
-              },
-            )
-            .catch((error) => {
-              // A malformed terminal response invalidates the process, not just this turn.
-              protocolFailure = error instanceof Error ? error.message : String(error);
-              publish({
-                type: 'error',
-                status: 'failed',
-                text: error instanceof Error ? error.message : String(error),
-              });
-              closing = true;
-              return rpc.close().catch((cleanupError) => {
-                publish({
-                  type: 'session.closed',
-                  status: 'failed',
-                  data: {
-                    processStopped: false,
-                    error:
-                      cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
-                  },
+                closing = true;
+                return rpc.close().catch((cleanupError) => {
+                  publish({
+                    type: 'session.closed',
+                    status: 'failed',
+                    data: {
+                      processStopped: false,
+                      error:
+                        cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
+                    },
+                  });
                 });
               });
-            });
+          };
+          // It started one while this prompt was prepared: the prompt follows it, like a queued one.
+          if (selfTurn) selfTurn.afterwards(deliver);
+          else deliver();
         },
         async respond(requestId, response) {
           if (closed || closing) throw new Error('ACP session is closed');
