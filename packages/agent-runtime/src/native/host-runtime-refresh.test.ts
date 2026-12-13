@@ -245,7 +245,8 @@ test('an older host without the idle-runner fence is still stopped once its sess
     assert.deepEqual(await client.refreshStaleHost(), { refreshed: true, busy: [] });
     await client.warm();
     assert.notEqual(readJson<HostIdentity>(join(fixture.root, 'host.json')).pid, before.pid);
-    assert.equal((await client.inspect('owner', session.id)).state, 'closed');
+    // The new host resumes the idle session by itself.
+    await until(async () => (await client.inspect('owner', session.id)).state === 'idle');
   } finally {
     await stopNativeStack(fixture);
   }
