@@ -1,2 +1,3 @@
 - A blind trial whose completion check fails now frees its slot once its artifacts and first output are saved in full. A stale receipt still goes back to the worker once first; if the worker may have it but monitoring can't resume, the slot stays held for a person. Other runs still keep their slot for a retry.
 - A gateway restart now finishes an automatic stale-receipt send-back it interrupted, without sending the feedback twice.
+- While the engine is still sending a stale receipt back, its hold no longer appears in `decision.list`, `run.get` or `run.list`, and resolving it is refused until it is handed to a person. A trial's slot is freed only if the output its evidence was verified on is still current and fully retained, and only after its failure is written to disk.

@@ -59,6 +59,8 @@ const refusalReasons = [
   },
 ];
 let failHoldPersist = false;
+/** Fails the durable write of a refused trial's failure, before its teardown. */
+let failTrialPersist = false;
 /** What REVIEW throws; the 8cff6e80 hold unless a test sets another. */
 let reviewError: (() => Promise<Error>) | null = null;
 /** What COMPLETE throws; the gate refusal of 3e2f400a unless a test sets another. */
@@ -68,12 +70,21 @@ let completeError: (() => Promise<Error>) | null = null;
 let trialKept = false;
 let evidenceCopies = 0;
 let duringEvidenceCopy: (() => void) | null = null;
+const trialRefusal = await import('./trial-completion-refusal.js');
 mock.module('./trial-completion-refusal.js', {
   namedExports: {
+    ...trialRefusal,
     trialEvidenceRetained: async () => {
       evidenceCopies++;
       duringEvidenceCopy?.();
-      return trialKept;
+      const bundle = run.output?.artifactBundle;
+      return trialKept && bundle
+        ? {
+            capturedAt: run.output!.capturedAt,
+            manifestDigest: run.output!.manifestDigest,
+            bundleDigest: bundle.bundleDigest,
+          }
+        : undefined;
     },
   },
 });
@@ -142,17 +153,26 @@ mock.module('../runs/store.js', {
       Object.assign(run.steps.find((step) => step.name === name)!, patch),
     persistRunNow: async (_run: Run, reason: string) => {
       if (failHoldPersist && reason === 'held for a result decision') throw new Error('disk full');
+      if (failTrialPersist && reason === 'refused trial completion failed')
+        throw new Error('disk full');
     },
   },
 });
 /** Events the engine broadcast; a quiet hold sends no decision card. */
 const broadcasts: string[] = [];
+let terminalAfterEffects = 0;
 mock.module('../server.js', {
   namedExports: { broadcastEvent: (event: string) => broadcasts.push(event) },
 });
 const backlog = await import('../backlog/store.js');
 mock.module('../backlog/store.js', {
-  namedExports: { ...backlog, markBacklogRunObserved: async () => undefined },
+  namedExports: {
+    ...backlog,
+    // A terminal transition's first after-effect: it ran only if teardown was let start.
+    markBacklogRunObserved: async () => {
+      terminalAfterEffects++;
+    },
+  },
 });
 /** Runs while a recorded hold waits for resource reconciliation, before any send-back. */
 let afterHoldPersisted: (() => Promise<void>) | null = null;
@@ -639,7 +659,13 @@ test('a failed automatic send-back re-holds with exactly one decision card', asy
 });
 
 /** A delivered publishing run whose COMPLETE is about to be refused. */
-const deliveredRun = () => tat4146v2(v2Output);
+const trialBundle = {
+  storeId: 'store',
+  bundleDigest: 'bundle',
+  taskKey: 'task',
+  manifestDigest: v2Output.manifestDigest,
+};
+const deliveredRun = () => tat4146v2({ ...v2Output, artifactBundle: trialBundle });
 const settledTrial = () => {
   assert.equal(run.status, 'failed');
   assert.equal(isCompletionPrerequisiteFailure(run), false, 'nothing holds its slot');
@@ -717,6 +743,53 @@ test('a blind trial whose worker may have the feedback stays held for a person',
   assert.ok(pendingResultDecision(run));
   assert.equal(decisionCards(), 1);
   assert.equal(restartDisposition(run), 'present-decision', 'a restart asks again, never resends');
+});
+
+test('a trial whose kept evidence a refresh replaced during its quiet hold stays held', async (t) => {
+  trialKept = true;
+  sendBackError = new Error('worker pane is gone');
+  // run.refreshMirror committed a new capture that left the recording on the slot (quota).
+  afterHoldPersisted = async () => {
+    run.output = {
+      ...run.output!,
+      artifactBundle: { ...trialBundle, bundleDigest: 'refreshed' },
+      retentionMissingData: ['media-capacity:artifacts/recording.mp4'],
+    };
+  };
+  t.after(() => {
+    trialKept = false;
+    sendBackError = null;
+    afterHoldPersisted = null;
+  });
+  run = deliveredRun();
+  sendBacks.length = 0;
+  broadcasts.length = 0;
+  await completeRefused([staleReason]);
+  assert.equal(sendBacks.length, 1, 'the send-back was not delivered');
+  assert.equal(run.status, 'needs-decision');
+  assert.equal(isCompletionPrerequisiteFailure(run), true, 'the worker and slot stay held');
+  assert.equal(run.engineState?.staleReceiptHold, undefined, 'handed to a person');
+  assert.ok(pendingResultDecision(run));
+  assert.equal(decisionCards(), 1);
+});
+
+test('a trial whose failure cannot be written keeps its worker', async (t) => {
+  trialKept = true;
+  failTrialPersist = true;
+  t.after(() => {
+    trialKept = false;
+    failTrialPersist = false;
+  });
+  run = deliveredRun();
+  terminalAfterEffects = 0;
+  await assert.rejects(completeRefused([failedReason]), /disk full/);
+  assert.equal(terminalAfterEffects, 0, 'no teardown before the failure is on disk');
+
+  failTrialPersist = false;
+  run = deliveredRun();
+  await completeRefused([failedReason]);
+  settledTrial();
+  assert.equal(terminalAfterEffects, 1, 'teardown follows a written failure');
 });
 
 test('a trial cancelled while its evidence is copied stays cancelled', async (t) => {

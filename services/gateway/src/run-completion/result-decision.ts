@@ -459,6 +459,19 @@ function adoptedAcceptState(
     : { id: 'accept-result', available: true, requiresReason: true };
 }
 
+/** Whether the engine's own send-back (`automatic`) or a person may settle `decision` now. */
+function assertResolvable(run: Run, decision: RunDecision, automatic: boolean): void {
+  if (
+    decision.resolvedAt ||
+    !isHeldForResultDecision(run) ||
+    pendingResultDecision(run) !== decision
+  )
+    throw new Error('This result decision is no longer pending. Refresh the run.');
+  // Not a person's until the engine's own send-back hands the hold over (operatorRunView).
+  if (!automatic && isStaleReceiptSendBackHold(run))
+    throw new Error('The engine is sending this result back to its worker. Refresh the run.');
+}
+
 /** Settle a held run through one result-decision action (ADR-065 Amendment 7). */
 export async function resolveResultDecision(
   params: ResolveResultDecisionParams,
@@ -485,12 +498,7 @@ export async function resolveResultDecision(
       const decision = run.decisions.find((entry) => entry.id === params.decisionId);
       if (!decision || decision.payload?.kind !== 'result-decision')
         throw new Error(`Result decision not found: ${params.decisionId}`);
-      if (
-        decision.resolvedAt ||
-        !isHeldForResultDecision(run) ||
-        pendingResultDecision(run) !== decision
-      )
-        throw new Error('This result decision is no longer pending. Refresh the run.');
+      assertResolvable(run, decision, options.staleReceiptSendBack === true);
       const payload = decision.payload;
       stoppedAt = payload.stoppedAt;
       reasonOfHold = payload.reason;

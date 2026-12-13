@@ -149,6 +149,19 @@ export function isStaleReceiptSendBackHold(
   );
 }
 
+/**
+ * The run as a person may act on it. The decision behind the engine's own send-back is not
+ * theirs until the engine hands the hold over, so every read leaves it out until then.
+ */
+export function operatorRunView<
+  T extends Pick<Run, 'status' | 'steps' | 'decisions' | 'engineState'>,
+>(run: T): T {
+  const automatic = isStaleReceiptSendBackHold(run) ? pendingResultDecision(run) : undefined;
+  return automatic
+    ? { ...run, decisions: run.decisions.filter((decision) => decision !== automatic) }
+    : run;
+}
+
 /** A failed deterministic gate keeps its resources until an operator settles or replays it. */
 export function isCompletionPrerequisiteFailure(
   run: Pick<Run, 'status'> & Partial<Pick<Run, 'steps'>>,

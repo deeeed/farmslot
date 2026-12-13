@@ -51,6 +51,16 @@ export interface PostPrCreateHookState {
   adoptedHeadSha?: string;
 }
 
+/**
+ * The retained output a blind trial's evidence was verified on: that one capture and its bundle.
+ * Any later capture replaces it, even of the same files.
+ */
+export interface RetainedTrialEvidence {
+  capturedAt: string;
+  manifestDigest: string;
+  bundleDigest: string;
+}
+
 /** Persisted run-engine state — see ADR-027. */
 export interface RunEngineState {
   slotCapabilityRequirements?: RunSlotCapabilityRequirements;
@@ -62,10 +72,11 @@ export interface RunEngineState {
   /**
    * COMPLETE's hold belongs to that automatic send-back, not yet to a person. Written with
    * the hold, so a restart finishes the send-back (`isStaleReceiptSendBackHold`). Any hold a
-   * person decides clears it. `evidenceKept`: a blind trial whose evidence is safe outside
-   * its slot, so it fails instead of waiting when its worker never got the send-back.
+   * person decides clears it. `evidence`: the retained output a blind trial's evidence was
+   * verified on. The trial fails instead of waiting when its worker never got the send-back,
+   * but only while that output is still the current one and keeps every byte.
    */
-  staleReceiptHold?: { evidenceKept: boolean };
+  staleReceiptHold?: { evidence?: RetainedTrialEvidence };
   /**
    * The findings the last review verdict left open when any is a blocker or major
    * (961d55d3). A replay clears REVIEW's outputs; a refused review launch reads these

@@ -114,6 +114,7 @@ export async function askForResultDecision(runId: string): Promise<void> {
   const asked = updateRun(runId, {
     engineState: { ...run.engineState, staleReceiptHold: undefined },
   });
-  await publishDecision(asked, decision);
+  // Written first: the card is a person's only once disk agrees it is no longer the engine's.
   await persistRunNow(asked, 'stale receipt send-back left to a person');
+  await publishDecision(asked, decision);
 }

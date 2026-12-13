@@ -1044,6 +1044,8 @@ test('restart holds again a run a cut-short completion send-back left without a 
   assert.equal(pending().payload.stoppedAt, 'complete');
 });
 
+const trialEvidence = { capturedAt: 'now', manifestDigest: 'manifest', bundleDigest: 'bundle' };
+
 /** The QA hold refused only for a stale receipt, held for the engine's own send-back. */
 async function heldForStaleReceipt(): Promise<void> {
   await heldQa();
@@ -1060,7 +1062,7 @@ async function heldForStaleReceipt(): Promise<void> {
     },
   };
   await holdRunForResultDecision(run.id, 'complete', 'COMPLETE was refused', {
-    staleReceiptHold: { evidenceKept: true },
+    staleReceiptHold: { evidence: trialEvidence },
   });
 }
 
@@ -1112,7 +1114,7 @@ for (const { name, arrange, outcome } of outcomes)
     assert.equal(feedback.length, 1);
     if (outcome !== 'sent') {
       assert.ok(pending(), 'held again');
-      assert.deepEqual(run.engineState?.staleReceiptHold, { evidenceKept: true });
+      assert.deepEqual(run.engineState?.staleReceiptHold, { evidence: trialEvidence });
     }
   });
 

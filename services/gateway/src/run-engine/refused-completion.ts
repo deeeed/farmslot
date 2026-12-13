@@ -24,11 +24,11 @@ import type {
   TerminalTransitionCollaborators,
   TerminalTransitionRequest,
 } from '../run-lifecycle/terminal-transition.js';
-import { getRun, updateRunStep } from '../runs/store.js';
+import { getRun, persistRunNow, updateRunStep } from '../runs/store.js';
 import { DeterministicGateBlockedError } from '../tasks/worker-terminal-contract.js';
 
 import { runSupersededSince } from './run-generation.js';
-import { trialEvidenceRetained } from './trial-completion-refusal.js';
+import { trialEvidenceRetained, trialEvidenceStillRetained } from './trial-completion-refusal.js';
 
 type RefusedStep = typeof S.COMPLETE | typeof S.FINALIZE;
 type CompletionRefusal =
@@ -41,7 +41,10 @@ interface RefusedCompletionPorts {
   transition(request: TerminalTransitionRequest): Promise<void>;
   /** The slot release an earlier step of this generation deferred. */
   takeRelease(runId: string, generation: number): SlotReleaseParams | undefined;
-  /** Ordinary failed-run teardown. */
+  /**
+   * Ordinary failed-run teardown. Its release retains the final result once more: the worker
+   * can still write between the refusal's capture and its stop.
+   */
   freeSlot(release: SlotReleaseParams | undefined): TerminalTransitionCollaborators;
   /** No teardown: the worker and slot wait for recovery. */
   keepSlot(): TerminalTransitionCollaborators;
@@ -61,7 +64,7 @@ async function retain(
   error: CompletionRefusal,
 ): Promise<void> {
   if (runSupersededSince(getRun(runId), generation)) return;
-  const evidenceKept = await trialEvidenceRetained(runId);
+  const evidence = await trialEvidenceRetained(runId);
   // Copying a trial's evidence takes time, so a cancel can land meanwhile.
   const current = getRun(runId);
   if (runSupersededSince(current, generation)) return;
@@ -85,7 +88,7 @@ async function retain(
   // Amendment 7); without one the refusal stays Amendment 6's `failed`.
   // Only a refusal the engine sends back at once holds without a card first.
   const sendBackDue = stepName === S.COMPLETE && staleReceiptSendBackDue(getRun(runId)!);
-  if ((!evidenceKept || sendBackDue) && runDeliveredResult(getRun(runId)!)) {
+  if ((!evidence || sendBackDue) && runDeliveredResult(getRun(runId)!)) {
     let held: Run | null | undefined;
     try {
       held = await holdRunForResultDecision(
@@ -94,7 +97,7 @@ async function retain(
         error.message,
         {
           patch: { metrics: { ...current!.metrics, outcome: 'partial' } },
-          ...(sendBackDue ? { staleReceiptHold: { evidenceKept } } : {}),
+          ...(sendBackDue ? { staleReceiptHold: evidence ? { evidence } : {} } : {}),
         },
       );
     } catch (holdError) {
@@ -111,8 +114,8 @@ async function retain(
   await failRefusedCompletion(ports, runId, stepName, {
     error: error.message,
     outcome: error instanceof PublishPackageRefusedError ? 'failure' : 'partial',
-    evidenceKept,
-    release: evidenceKept ? ports.takeRelease(runId, generation) : undefined,
+    evidenceKept: evidence !== undefined,
+    release: evidence ? ports.takeRelease(runId, generation) : undefined,
   });
 }
 
@@ -155,6 +158,11 @@ async function failRefusedCompletion(
           }
         : {}),
     }),
+    // Teardown stops the worker: only once disk says failed too, so a restart never recovers
+    // a hold or a completion whose worker is already gone.
+    ...(refused.evidenceKept
+      ? { persist: (next: Run) => persistRunNow(next, 'refused trial completion failed') }
+      : {}),
     collaborators: refused.evidenceKept ? ports.freeSlot(refused.release) : ports.keepSlot(),
   });
 }
@@ -168,10 +176,13 @@ async function settleStaleReceiptHold(ports: RefusedCompletionPorts, runId: stri
   const outcome = await sendBackStaleReceiptOnce(runId);
   const run = getRun(runId);
   if (outcome === 'sent' || !run || !isStaleReceiptSendBackHold(run)) return;
-  // No pending decision: someone else is answering this hold.
+  // No pending decision: someone else is answering this hold. A capture since the hold may
+  // have replaced the evidence with output that left media on the slot: a person decides then.
+  const evidence = run.engineState?.staleReceiptHold?.evidence;
   if (
     outcome === 'unsent' &&
-    run.engineState?.staleReceiptHold?.evidenceKept &&
+    evidence &&
+    trialEvidenceStillRetained(run, evidence) &&
     pendingResultDecision(run)
   ) {
     const refused = run.steps.find((step) => step.name === S.COMPLETE);

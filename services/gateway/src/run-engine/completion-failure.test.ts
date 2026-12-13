@@ -58,8 +58,15 @@ mock.module('./post-dispatch-steps.js', {
 });
 // What ./trial-completion-refusal.test.ts covers: whether a trial's evidence was kept.
 let evidenceKept = false;
+const trialRefusal = await import('./trial-completion-refusal.js');
 mock.module('./trial-completion-refusal.js', {
-  namedExports: { trialEvidenceRetained: async () => evidenceKept },
+  namedExports: {
+    ...trialRefusal,
+    trialEvidenceRetained: async () =>
+      evidenceKept
+        ? { capturedAt: 'now', manifestDigest: 'manifest', bundleDigest: 'bundle' }
+        : undefined,
+  },
 });
 const store = await import('../runs/store.js');
 mock.module('../runs/store.js', {

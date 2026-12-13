@@ -124,7 +124,7 @@ test('restart hands a hold the engine was sending back to its continuation, unto
     slotId: 'slot-1',
     engineState: {
       generation: 1,
-      staleReceiptHold: { evidenceKept: true },
+      staleReceiptHold: { evidence: { capturedAt: 'now', manifestDigest: 'm', bundleDigest: 'b' } },
       staleReceiptSendBack: { decisionId: 'sent', sentAt: '2026-01-01T00:00:00.000Z' },
     },
     steps: FLOW_STEPS['fix-bug'].map((name) => ({

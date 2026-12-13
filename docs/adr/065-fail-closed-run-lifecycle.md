@@ -996,5 +996,5 @@ the slot again and freezes the first output. If either fails or any bytes were n
 stays held. Otherwise the trial ends `failed` with ordinary failed-run cleanup, no result decision, and
 `trialCompletionRefusal` on the step instead of the `gatePrerequisiteRefusal` every hold reads. Amendment
 14's send-back comes first; a worker that may have it but is no longer monitored keeps its slot for a person.
-For every run, `engineState.staleReceiptHold` is saved with the hold behind that send-back: it shows no
-card, and a restart finishes the send-back from its saved instruction. A card appears when a person must decide.
+For every run, `engineState.staleReceiptHold` is saved with the hold behind that send-back: no read shows its
+decision and nobody can resolve it until a person must decide, and a restart finishes the saved send-back.
