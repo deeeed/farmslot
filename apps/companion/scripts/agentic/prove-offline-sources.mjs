@@ -175,6 +175,8 @@ if (action === 'stale-age') {
   }
   const { stoppedPid, evidence } = await withOwnedGatewayOffline(async () => {
     const stale = await until((value) => value.freshness === 'stale');
+    // A drop shorter than five seconds is not mentioned.
+    await delay(6_000);
     const firstAge = await renderedAge();
     let nextAge = firstAge;
     const deadline = Date.now() + 70000;

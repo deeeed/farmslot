@@ -279,7 +279,7 @@ test('retained native-only scope cannot admit worker authority route params', as
   }
 });
 
-test('offline reconnect attempts preserve the selected conversation identity', async () => {
+test('a dropped connection and its reconnect keep the same conversation mounted', async () => {
   const render = await load();
   access = 'none';
   remembered = 'native';
@@ -303,14 +303,6 @@ test('offline reconnect attempts preserve the selected conversation identity', a
   access = 'native';
   status = 'connected';
   render();
-  const currentKey = renderedConversationKey;
-  assert.notEqual(currentKey, offlineKey);
-  connectionGeneration++;
-  render();
-  assert.notEqual(
-    renderedConversationKey,
-    currentKey,
-    'A new current connection still resets controls',
-  );
+  assert.equal(renderedConversationKey, offlineKey, 'A reconnect keeps the keyboard and scroll');
   hasClient = false;
 });

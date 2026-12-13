@@ -32,17 +32,25 @@ export function nativeConversationWritable(input: {
   /** The worker's run, for a run-linked view. */
   run?: ResourceQueryState<unknown>;
   workerControl: boolean;
+  /** The snapshot was live when the connection dropped, and nothing replaced it since. */
+  liveUntilDrop?: boolean;
   now?: number;
 }): boolean {
   const session = input.snapshot?.session;
   const now = input.now ?? Date.now();
+  // Typing goes on through a short reconnect. Sending still waits: it checks the live connection.
+  const reconnecting =
+    !!input.liveUntilDrop &&
+    input.connected &&
+    input.history.status === 'stale' &&
+    !input.history.error;
   return (
     !!session &&
     input.allowed &&
     input.ready &&
     !input.snapshot?.scope?.released &&
     (!input.run || canActOn(input.run, input.connected, now)) &&
-    nativeHistoryCanAct(input.history, input.snapshot, input.connected, now) &&
+    (reconnecting || nativeHistoryCanAct(input.history, input.snapshot, input.connected, now)) &&
     !['closed', 'failed', 'closing', 'starting'].includes(session.state) &&
     (session.workerManaged ? input.workerControl : !input.run)
   );

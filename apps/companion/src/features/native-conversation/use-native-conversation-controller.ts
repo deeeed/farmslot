@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { nativeConversationWritable } from '../../lib/native-conversation';
 import { nativeConversationStorageKey } from '../../lib/native-conversation-storage';
@@ -117,6 +117,12 @@ function useConversationOrchestration(
     refs,
     setError,
   });
+  // An action the old connection refused says nothing about the new one.
+  useEffect(() => {
+    if (conn.connection === 'connected') setError('');
+  }, [conn.connection, conn.generation]);
+  const liveSnapshot = useRef<typeof streaming.snapshot>(undefined);
+  if (streaming.historyObservation.conversation) liveSnapshot.current = streaming.snapshot;
   const writable = nativeConversationWritable({
     allowed: streaming.allowed,
     ready: drafts.ready,
@@ -125,6 +131,7 @@ function useConversationOrchestration(
     snapshot: streaming.snapshot,
     run: params.runId ? streaming.runObservation : undefined,
     workerControl: !!streaming.workerControl,
+    liveUntilDrop: !!streaming.snapshot && liveSnapshot.current === streaming.snapshot,
   });
   const attachments = useNativeConversationAttachments({
     params,

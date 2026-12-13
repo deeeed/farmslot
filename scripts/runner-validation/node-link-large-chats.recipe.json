@@ -1,7 +1,7 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
-  "title": "Large chats keep the node link up",
-  "description": "Isolated: a synthetic Claude peer writes two chats of about 700 KB on a real node and native host, and two viewers open them together 20 times through a real gateway, then keep both open while both answer. Fails when the node's gateway link closes, a chat is refused or small, or live text stops. No model is called. Evidence is written under FARMSLOT_LARGE_CHATS_OUTPUT.",
+  "title": "Large chats keep the node link and a slow viewer up",
+  "description": "Isolated: a synthetic Claude peer writes two chats of about 700 KB on a real node and native host, and two viewers open them together 20 times through a real gateway, then keep both open while both answer. Last, a viewer on a stalled link opens a chat behind megabytes of other replies. Fails when the node's gateway link closes, a chat is refused or small, live text stops, or the slow viewer is disconnected. No model is called. Evidence is written under FARMSLOT_LARGE_CHATS_OUTPUT.",
   "workflow": {
     "entry": "open",
     "nodes": {

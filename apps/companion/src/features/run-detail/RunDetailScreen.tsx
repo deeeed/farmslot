@@ -78,7 +78,7 @@ import {
   workspaceRouteContextParams,
 } from '../../lib/workspace-navigation';
 import { useConnectionStore } from '../../store/connection';
-import { heldConnectionCurrent } from '../../store/held-connection';
+import { heldConnectionCurrent, useHeldConnection } from '../../store/held-connection';
 import { useWatchlistStore } from '../../store/watchlist';
 import { isRunInWatchlist } from '../../store/watchlist-model';
 import DecisionDetailScreen from '../decision-workspace/DecisionWorkspaceScreen';
@@ -153,6 +153,7 @@ export default function RunDetailScreen() {
   const router = useRouter();
   const client = useConnectionStore((s) => s.client);
   const connectionStatus = useConnectionStore((s) => s.status);
+  const heldConnected = useHeldConnection();
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
   const artifactAuthHeaders = useConnectionStore((s) => s.activeProfileHttpAuthHeaders);
   const watchlistItems = useWatchlistStore((s) => s.items);
@@ -586,9 +587,7 @@ export default function RunDetailScreen() {
             onToggleWatch={handleToggleRunWatch}
           />
           <RunDetailSkeleton
-            error={
-              error ?? (connectionStatus !== 'connected' ? 'Connect to the gateway' : undefined)
-            }
+            error={error ?? (heldConnected ? undefined : 'Connect to the gateway')}
             retry={() => void retryRun()}
           />
         </Animated.ScrollView>
@@ -600,7 +599,7 @@ export default function RunDetailScreen() {
     return (
       <View style={[baseStyles.container, { paddingBottom: insets.bottom }]}>
         <RunDetailSkeleton
-          error={error ?? (connectionStatus !== 'connected' ? 'Connect to the gateway' : undefined)}
+          error={error ?? (heldConnected ? undefined : 'Connect to the gateway')}
           retry={() => void retryRun()}
         />
         <Pressable style={styles.backFallbackButton} onPress={goBackOrRuns}>

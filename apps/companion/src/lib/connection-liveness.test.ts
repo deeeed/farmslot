@@ -6,6 +6,7 @@ import {
   connectionHealthLabel,
   connectionProbeTeachingError,
   formatLastGatewayResponse,
+  healthToShow,
   INITIAL_CONNECTION_LIVENESS,
   livenessAfterFailure,
   livenessAfterSuccess,
@@ -36,6 +37,19 @@ test('a failed probe removes healthy state without erasing the last success', ()
   const disconnected = livenessForTransportState(degraded, 'disconnected');
   assert.equal(disconnected.status, 'disconnected');
   assert.equal(disconnected.lastSuccessAt, 2_000);
+});
+
+test('a short drop keeps the proven health until it is mentioned or a check fails', () => {
+  const brief = { brief: true, shown: false };
+  const over = { brief: false, shown: false };
+  for (const current of ['disconnected', 'connecting', 'socket-up-not-proven'] as const)
+    assert.equal(healthToShow(current, true, brief), 'healthy');
+  assert.equal(healthToShow('socket-up-not-proven', true, over), 'healthy', 'check in flight');
+
+  assert.equal(healthToShow('disconnected', true, { brief: false, shown: true }), 'disconnected');
+  assert.equal(healthToShow('degraded', true, over), 'degraded', 'the check failed');
+  assert.equal(healthToShow('disconnected', true, over), 'disconnected', 'recovery stopped');
+  assert.equal(healthToShow('connecting', false, brief), 'connecting', 'never proven');
 });
 
 test('probe errors teach auth, timeout, and host recovery', () => {

@@ -23,6 +23,7 @@ import {
   useGatewayProfileController,
 } from './use-gateway-profile-controller';
 import { useGatewaySignInController } from './use-gateway-sign-in-controller';
+import { useShownGatewayHealth } from './use-shown-gateway-health';
 
 export interface UseSettingsGatewayControllerInput {
   activeSheet: SettingsSheetKind;
@@ -40,7 +41,7 @@ export function useSettingsGatewayController({
   const profiles = useConnectionStore((s) => s.profiles);
   const activeProfileId = useConnectionStore((s) => s.activeProfileId);
   const deleteProfile = useConnectionStore((s) => s.deleteProfile);
-  const healthStatus = useConnectionStore((s) => s.healthStatus);
+  const healthStatus = useShownGatewayHealth();
   const lastSuccessfulProbeAt = useConnectionStore((s) => s.lastSuccessfulProbeAt);
   const lastProbeLatencyMs = useConnectionStore((s) => s.lastProbeLatencyMs);
   const gatewayCompatibilityHint = useConnectionStore((s) => s.gatewayCompatibilityHint);

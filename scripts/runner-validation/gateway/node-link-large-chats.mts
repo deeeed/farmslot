@@ -1,13 +1,16 @@
 /**
  * Opens two large chats on one node together, again and again. The node's one gateway link carries
- * both pages, and must stay up. Then both chats answer while both are open. Isolated: its own gateway, node, native host
- * and homes, with a synthetic Claude peer; no model is called.
+ * both pages, and must stay up. Then both chats answer while both are open. Last, a viewer on a
+ * stalled link opens a chat behind megabytes of other replies, and must keep its connection.
+ * Isolated: its own gateway, node, native host and homes, with a synthetic Claude peer; no model
+ * is called.
  *
  * node --import tsx scripts/runner-validation/gateway/node-link-large-chats.mts [evidence dir]
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises';
+import net, { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -113,6 +116,33 @@ const cleanup = cleanupOnExit(async () => {
   execFileSync(teardown.argv[0], teardown.argv.slice(1), { env: teardown.env, stdio: 'pipe' });
   reaper.done();
 });
+
+/** Relays to the gateway; `hold` stops its replies from leaving, as a phone's slow link does. */
+async function holdableLink(port: number) {
+  const gatewaySides = new Set<net.Socket>();
+  const server = net.createServer((viewer) => {
+    const gateway = net.connect(port, '127.0.0.1');
+    gatewaySides.add(gateway);
+    for (const [from, to] of [
+      [viewer, gateway],
+      [gateway, viewer],
+    ]) {
+      from.pipe(to);
+      from.on('error', () => to.destroy());
+      from.on('close', () => to.destroy());
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    hold: () => gatewaySides.forEach((side) => side.pause()),
+    release: () => gatewaySides.forEach((side) => side.resume()),
+    close: () => {
+      gatewaySides.forEach((side) => side.destroy());
+      server.close();
+    },
+  };
+}
 
 const result: { failed: string[]; [detail: string]: unknown } = { failed: [] };
 try {
@@ -266,6 +296,52 @@ try {
     liveError = (error as Error).message;
   }
 
+  // A phone rereads its lists while it reopens a chat, so that chat waits behind them.
+  const link = await holdableLink(port);
+  const slow = { bytes: 0, text: '', ended: [] as string[], error: '' };
+  try {
+    const viewer = await new GatewayClient({
+      url: link.url,
+      timeout: 20_000,
+      credential: { token },
+    }).connect();
+    viewers.push(viewer);
+    viewer.onEvent(({ event, payload }) => {
+      const update = payload as NativeSessionDeltaPayload;
+      if (event !== 'native.session.delta') return;
+      if (update.kind === 'terminal') slow.ended.push(update.reason);
+      else if (update.kind === 'delta')
+        for (const row of update.page.events) if (row.type === 'text.delta') slow.text += row.text;
+    });
+    const params = { executionNodeId: machine, sessionId: sessions[0] };
+    link.hold();
+    const others = Promise.all(
+      Array.from({ length: 8 }, () => viewer.call('native.session.read', params)),
+    );
+    await delay(1_500);
+    const chat = viewer.call('native.session.subscribe', params);
+    // Both settle below; a closed connection rejects them while the link is still held.
+    const settled = Promise.allSettled([others, chat]);
+    await delay(1_500);
+    link.release();
+    await settled;
+    slow.bytes = Buffer.byteLength(JSON.stringify([await others, await chat]));
+    await connection.call('native.session.send', {
+      ...params,
+      commandId: crypto.randomUUID(),
+      text: 'One more [short] answer.',
+    });
+    await poll(
+      'the live answer behind the slow link',
+      async () => answered(slow) || slow.ended.length > 0 || undefined,
+      15_000,
+    );
+  } catch (error) {
+    slow.error = (error as Error).message;
+  } finally {
+    link.close();
+  }
+
   const log = await nodeLog();
   const drops = log.split('Disconnected from gateway').length - before;
   const smallestPages = pages.map((sizes) => Math.min(...sizes));
@@ -275,6 +351,8 @@ try {
     'both chats were large on every open': smallestPages.every((size) => size > 600 * 1024),
     'both open chats received their whole live answer':
       !liveError && live.every((seen) => answered(seen) && !seen.ended.length),
+    'a viewer on a slow link kept its connection and its chat':
+      !slow.error && slow.bytes > 4 * 1024 * 1024 && answered(slow) && !slow.ended.length,
   };
   result.failed.push(...Object.entries(checks).flatMap(([name, ok]) => (ok ? [] : [name])));
   Object.assign(result, {
@@ -283,6 +361,7 @@ try {
     smallestPages,
     live: live.map(({ text, ended }) => ({ bytes: text.length, ended })),
     liveError,
+    slow: { ...slow, text: slow.text.length },
     refusals: [...new Set(refusals)],
     nodeCloses: [...new Set(log.match(/Disconnected from gateway.*/g) ?? [])],
   });

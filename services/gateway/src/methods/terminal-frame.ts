@@ -2,11 +2,9 @@ import type { WebSocket } from 'ws';
 
 import { Events } from '@farmslot/protocol';
 
-import { SerializedPayload } from '../server/event-frame.js';
+import { type EventEmitter, SerializedPayload } from '../server/event-frame.js';
 
-type EventEmitter = (event: string, payload: unknown) => void;
-
-/** Bytes a terminal viewer's socket may hold unsent before it is dropped to a resync. */
+/** Characters of its own output a terminal viewer may leave unsent before it is dropped to a resync. */
 export const TERMINAL_BUFFER_LIMIT = 1024 * 1024;
 export const TERMINAL_RESYNC_CLOSE = { code: 1013, reason: 'Terminal resync required' } as const;
 
@@ -32,16 +30,30 @@ export function terminalDataPayload(
 }
 
 /**
- * Terminal output is never dropped. A viewer whose socket already holds more than the limit is
- * closed instead; the client reconnects, subscribes again and gets a full redraw.
+ * Terminal output is never dropped. A viewer that has more than the limit of it still unsent is
+ * closed instead; the client reconnects, subscribes again and gets a full redraw. Other replies
+ * queued on the socket do not count: a client that rereads its lists after a reconnect would
+ * otherwise be closed again and again.
  */
 export function withTerminalBackpressure(ws: WebSocket, emit: EventEmitter): EventEmitter {
+  let unsent = 0;
   return (event, payload) => {
-    if (event === Events.TERMINAL_DATA && ws.bufferedAmount > TERMINAL_BUFFER_LIMIT) {
+    if (event !== Events.TERMINAL_DATA) {
+      emit(event, payload);
+      return;
+    }
+    if (unsent > TERMINAL_BUFFER_LIMIT) {
       if (ws.readyState === ws.OPEN)
         ws.close(TERMINAL_RESYNC_CLOSE.code, TERMINAL_RESYNC_CLOSE.reason);
       return;
     }
-    emit(event, payload);
+    const frame =
+      payload instanceof SerializedPayload
+        ? payload
+        : new SerializedPayload(JSON.stringify(payload));
+    unsent += frame.json.length;
+    emit(event, frame, () => {
+      unsent -= frame.json.length;
+    });
   };
 }

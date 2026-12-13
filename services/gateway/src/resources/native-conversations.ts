@@ -27,7 +27,7 @@ import {
 import { getRun } from '../runs/store.js';
 import { observeNativeWorkerConversationLiveUsage } from '../runtime/live-session-usage.js';
 import type { ClientState } from '../server/client-state.js';
-import { SerializedPayload } from '../server/event-frame.js';
+import { type EventEmitter, SerializedPayload } from '../server/event-frame.js';
 
 import {
   serializedUpdate as serialized,
@@ -42,6 +42,7 @@ import {
 } from './native-observations.js';
 import { resourceRevisions } from './revisions.js';
 
+/** Updates one viewer of a conversation may have waiting, and again as many on its socket. */
 const MAX_BYTES = 1024 * 1024;
 type TerminalReason = Extract<NativeConversationUpdate, { kind: 'terminal' }>['reason'];
 interface Source {
@@ -76,7 +77,9 @@ interface Viewer {
   draining: boolean;
   queue: NativeConversationUpdate[];
   bytes: number;
-  emit(event: string, payload: unknown): void;
+  /** Bytes of this conversation still on the client's socket. Its other replies do not count. */
+  unsent: number;
+  emit: EventEmitter;
 }
 interface Remote {
   node: ConnectedNode;
@@ -225,6 +228,7 @@ export class NativeConversations {
         draining: false,
         queue: [],
         bytes: 0,
+        unsent: 0,
         emit,
       };
       const subscriptions = this.clients.get(client) ?? new Map<string, Viewer>();
@@ -611,12 +615,15 @@ export class NativeConversations {
             ? JSON.stringify({ ...this.pin(update, viewer), subscriptionId: viewer.id })
             : viewerPayload(json, viewer.id);
           const frameBytes = (viewer.worker ? Buffer.byteLength(payload) : bytes) + overhead;
-          if (viewer.client.ws.bufferedAmount + frameBytes > MAX_BYTES) {
+          if (viewer.unsent + frameBytes > MAX_BYTES) {
             this.terminate(viewer, 'resync-required');
             return;
           }
           check();
-          viewer.emit(Events.NATIVE_SESSION_DELTA, new SerializedPayload(payload));
+          viewer.unsent += frameBytes;
+          viewer.emit(Events.NATIVE_SESSION_DELTA, new SerializedPayload(payload), () => {
+            viewer.unsent -= frameBytes;
+          });
           if (update.kind === 'terminal') this.unsubscribe(viewer.client, viewer.id);
         }
       }
@@ -651,13 +658,11 @@ export class NativeConversations {
     viewer.bytes = 0;
     // Wait for initial-response delivery even when the source fails during subscribe.
     if (viewer.active) {
-      const terminal = { subscriptionId: viewer.id, kind: 'terminal', reason };
-      if (
-        viewer.client.ws.bufferedAmount + Buffer.byteLength(JSON.stringify(terminal)) + 256 >
-        MAX_BYTES
-      )
-        viewer.client.ws.close(1013, 'Conversation resync required');
-      else viewer.emit(Events.NATIVE_SESSION_DELTA, terminal);
+      viewer.emit(Events.NATIVE_SESSION_DELTA, {
+        subscriptionId: viewer.id,
+        kind: 'terminal',
+        reason,
+      });
       this.unsubscribe(viewer.client, viewer.id);
     }
   }

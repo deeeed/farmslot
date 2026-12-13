@@ -419,9 +419,10 @@ export class GatewayClient {
       this.advanceGatewayCandidate();
     },
     canProbe: () => this.lastAuthentication?.capabilities.gatewayPing === true,
-    ping: () => this.rawRequest(Methods.GATEWAY_PING, {}, 5000),
+    ping: () => this.rawRequest(Methods.GATEWAY_PING, {}, 120_000),
   });
   private stopRecoveryEvents?: () => void;
+  readonly outage = this.recovery.outage;
   get recoveryEnabled(): boolean {
     return (
       !this.disposed &&
@@ -936,7 +937,6 @@ export class GatewayClient {
         }
         this.setState('disconnected');
         this.advanceGatewayCandidate();
-        this.scheduleReconnect();
       },
       listenerOptions,
     );
@@ -947,6 +947,7 @@ export class GatewayClient {
     ws.addEventListener(
       'message',
       (ev) => {
+        this.recovery.heard();
         // Binary frames (stream feed)
         if (ev.data instanceof ArrayBuffer) {
           for (const cb of this.binarySubs) {
@@ -1161,7 +1162,6 @@ export class GatewayClient {
       this.authBlocked ? 'auth_required' : 'disconnected',
       this.authBlocked ? 'session-ended' : 'network',
     );
-    if (!this.authBlocked) this.scheduleReconnect();
   }
 
   private acceptAuthentication(result: GatewayAuthConnectResult): void {
@@ -1187,7 +1187,7 @@ export class GatewayClient {
 
   reconnect(): void {
     if (this.disposed || this.authBlocked) return;
-    this.recovery.reset();
+    this.recovery.retry();
     this.rejectAllPending('Gateway reconnecting');
     this.teardownSocket();
     this.setState('disconnected');
@@ -1477,10 +1477,6 @@ export class GatewayClient {
     localStorage.setItem(GATEWAY_URL_STORAGE_KEY, this.url);
     localStorage.setItem(GATEWAY_CANDIDATES_STORAGE_KEY, JSON.stringify(this.urls));
     localStorage.setItem(GATEWAY_SOURCE_STORAGE_KEY, 'stored');
-  }
-
-  private scheduleReconnect(): void {
-    this.recovery.update('disconnected');
   }
 
   private rejectAllPending(reason: string): void {

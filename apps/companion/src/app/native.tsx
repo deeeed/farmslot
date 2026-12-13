@@ -14,8 +14,6 @@ export function NativeConversationRoute() {
   const access = useWorkspaceRenderAccess();
   const principalId = useConnectionStore((state) => state.principalId);
   const authorityEpoch = useConnectionStore((state) => state.authorityEpoch);
-  const connection = useConnectionStore((state) => state.status);
-  const client = useConnectionStore((state) => state.client);
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
   const params: NativeConversationParams = {
     sessionId: routeParamString(route.sessionId),
@@ -29,9 +27,6 @@ export function NativeConversationRoute() {
     prefillRunner: routeParamString(route.prefillRunner),
     prefillModel: routeParamString(route.prefillModel),
   };
-  const selectedConversation = Boolean(
-    params.sessionId || params.runId || params.contextId || params.leaseId || params.generation,
-  );
   if (
     !canOpenNativeConversation(
       access,
@@ -40,20 +35,9 @@ export function NativeConversationRoute() {
   )
     return <Redirect href={workspaceHome(access)} />;
   return (
+    // A reconnect is not a new conversation: remounting would drop the keyboard and the scroll place.
     <NativeConversation
-      key={JSON.stringify([
-        profile,
-        gatewayUrl,
-        principalId,
-        authorityEpoch,
-        ...(selectedConversation
-          ? [
-              connection === 'connected',
-              connection === 'connected' ? client?.connectionGeneration : undefined,
-            ]
-          : []),
-        params,
-      ])}
+      key={JSON.stringify([profile, gatewayUrl, principalId, authorityEpoch, params])}
       params={params}
     />
   );

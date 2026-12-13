@@ -335,7 +335,10 @@ test('two views share one logical subscription, initial-before-live, pause and r
   assert.deepEqual(stopped, []);
   connected = { ...connected, connected: false };
   controller.connectionChanged(false);
+  await settle();
+  assert.deepEqual(stopped, [], 'a dropped connection took its subscription with it');
   assert.equal(controller.api.read(target).status, 'stale');
+  assert.equal(controller.api.read(target).error, undefined);
   assert.equal(controller.api.read(target).data?.cursor, 1);
   connected = { ...connected, id: 2, connected: true };
   controller.connectionChanged(false);
@@ -344,7 +347,7 @@ test('two views share one logical subscription, initial-before-live, pause and r
   assert.equal(subscriptions[1].after?.sequence, 1);
   second();
   await settle();
-  assert.equal(stopped.length, 2);
+  assert.equal(stopped.length, 1);
   assert.ok(saved.length);
   controller.dispose(false);
 });

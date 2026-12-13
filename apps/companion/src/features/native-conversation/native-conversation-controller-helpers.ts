@@ -259,11 +259,13 @@ export function assertCurrentConversationControls(
   history: 'exact' | 'current' = 'exact',
 ): void {
   const { conn, live, observation, alive, runId, streaming } = input;
+  if (conn.client && alive && live.client === conn.client && live.status !== 'connected') {
+    throw new Error('Reconnecting to the gateway. Nothing was sent; try again in a moment.');
+  }
   const connectionChanged =
     !conn.client ||
     !alive ||
     live.client !== conn.client ||
-    live.status !== 'connected' ||
     conn.client.connectionState !== 'connected' ||
     conn.client.connectionGeneration !== conn.generation ||
     live.activeProfileId !== conn.profile ||

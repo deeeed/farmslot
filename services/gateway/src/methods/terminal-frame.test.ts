@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { WebSocket } from 'ws';
 
-import { eventFrameText } from '../server/event-frame.js';
+import { type EventEmitter, eventFrameText } from '../server/event-frame.js';
 
 import {
   TERMINAL_BUFFER_LIMIT,
@@ -52,24 +52,35 @@ test('terminal data frames match per-viewer serialization and escape each chunk 
   );
 });
 
-test('a terminal viewer over the buffer limit is closed for a resync instead of losing output', (t) => {
+test('a terminal viewer with too much output unsent is closed for a resync instead of losing output', (t) => {
   const emitted: string[] = [];
-  const emit = (event: string) => emitted.push(event);
-  const full = socket(TERMINAL_BUFFER_LIMIT + 1);
-  const close = t.mock.method(full, 'close', () => undefined);
-  const guarded = withTerminalBackpressure(full, emit);
-  guarded('terminal.data', {});
-  guarded('terminal.data', {});
-  assert.deepEqual(emitted, [], 'no data frame is queued behind a full buffer');
+  const delivered: Array<() => void> = [];
+  const emit: EventEmitter = (event, _payload, sent) => {
+    emitted.push(event);
+    if (sent) delivered.push(sent);
+  };
+  const ws = socket(0);
+  const close = t.mock.method(ws, 'close', () => undefined);
+  const guarded = withTerminalBackpressure(ws, emit);
+  const output = { data: 'x'.repeat(TERMINAL_BUFFER_LIMIT) };
+  guarded('terminal.data', output);
+  delivered.pop()?.();
+  guarded('terminal.data', output);
+  assert.equal(close.mock.callCount(), 0, 'delivered output frees its share');
+  guarded('terminal.data', { data: 'lost?' });
+  assert.deepEqual(emitted, ['terminal.data', 'terminal.data'], 'nothing queues past the limit');
   assert.deepEqual(close.mock.calls[0]?.arguments, [
     TERMINAL_RESYNC_CLOSE.code,
     TERMINAL_RESYNC_CLOSE.reason,
   ]);
   guarded('terminal.mode', {});
-  assert.deepEqual(emitted, ['terminal.mode'], 'only output is held back');
+  assert.equal(emitted.at(-1), 'terminal.mode', 'only output is held back');
+});
 
-  const healthy = socket(TERMINAL_BUFFER_LIMIT);
-  t.mock.method(healthy, 'close', () => assert.fail('a viewer at the limit keeps its socket'));
-  withTerminalBackpressure(healthy, emit)('terminal.data', {});
-  assert.deepEqual(emitted, ['terminal.mode', 'terminal.data']);
+test('other replies queued on the socket do not close a terminal', (t) => {
+  const emitted: string[] = [];
+  const busy = socket(TERMINAL_BUFFER_LIMIT * 4);
+  t.mock.method(busy, 'close', () => assert.fail('the terminal itself has nothing unsent'));
+  withTerminalBackpressure(busy, (event) => emitted.push(event))('terminal.data', { data: 'ok' });
+  assert.deepEqual(emitted, ['terminal.data']);
 });

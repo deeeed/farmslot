@@ -14,6 +14,8 @@ import {
 import { useViewToggle } from '../../components/view-state';
 import { useSharedClock } from '../../hooks/useSharedClock';
 import { baseStyles } from '../../lib/theme';
+import { useConnectionStore } from '../../store/connection';
+import { useGatewayOutage } from '../../store/gateway-outage';
 
 import { sourceStyles as styles } from './styles/source-status.styles';
 import { useSourceStatusController } from './use-source-status-controller';
@@ -121,6 +123,8 @@ export function SourceStatusSection(props: SourceStatusSectionProps) {
     `source-details:${props.context.target?.scope ?? 'farm'}:${props.context.target?.targetId ?? ''}`,
   );
   const [open, setOpen] = useState(false);
+  const connected = useConnectionStore((state) => state.status === 'connected');
+  const outage = useGatewayOutage();
   const view = snapshot.view;
   useEffect(() => {
     setOpen(false);
@@ -128,7 +132,9 @@ export function SourceStatusSection(props: SourceStatusSectionProps) {
   useEffect(() => {
     if (!visible || snapshot.hidden) setOpen(false);
   }, [visible, snapshot.hidden]);
-  const saved = visible && Boolean(view) && snapshot.freshness !== 'ready';
+  // A reread in flight or a drop too short to mention says nothing about the held sources.
+  const quiet = !snapshot.error && (connected || outage.brief);
+  const saved = visible && Boolean(view) && snapshot.freshness !== 'ready' && !quiet;
   const now = useSharedClock(1_000, saved);
   if (!visible) return <View style={styles.disclosureSlot} />;
   return (

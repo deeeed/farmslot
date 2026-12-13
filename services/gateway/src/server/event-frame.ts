@@ -5,6 +5,12 @@ export class SerializedPayload {
   constructor(readonly json: string) {}
 }
 
+/**
+ * Sends one event to a client. `sent` runs once the frame has left the socket's queue, so a stream
+ * can bound its own backlog. `ws.bufferedAmount` cannot: it also counts every other reply.
+ */
+export type EventEmitter = (event: string, payload: unknown, sent?: () => void) => void;
+
 /** The text of an event frame; a serialized payload is written into it unchanged. */
 export function eventFrameText(event: string, payload: unknown, seq: number): string {
   if (payload instanceof SerializedPayload)

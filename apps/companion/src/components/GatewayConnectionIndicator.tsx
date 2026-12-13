@@ -3,21 +3,21 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FullWindowOverlay } from 'react-native-screens';
 
-import { gatewayOfflineLabel } from '@farmslot/protocol';
+import { GATEWAY_OFFLINE_LABEL } from '@farmslot/protocol';
 
 import { useQuickActionsField } from '../features/quick-actions/quick-actions-context';
 import { colors, fonts } from '../lib/theme';
 import { useConnectionStore } from '../store/connection';
+import { useGatewayOutage } from '../store/gateway-outage';
 
 /** Root overlay covers nested workspaces without moving any held content. */
 export function GatewayConnectionIndicator({ inModal = false }: { inModal?: boolean } = {}) {
   const insets = useSafeAreaInsets();
   const modalOutlet = useQuickActionsField('activeOutlet');
-  const state = useConnectionStore((s) => s.status);
   const signedOut = useConnectionStore((s) => s.signedOut);
-  const client = useConnectionStore((s) => s.client);
-  const label = gatewayOfflineLabel(state, !signedOut && (client?.recoveryEnabled ?? false));
-  if (!label || (Platform.OS === 'android' && !inModal && modalOutlet)) return null;
+  const outage = useGatewayOutage();
+  if (!outage.shown || signedOut || (Platform.OS === 'android' && !inModal && modalOutlet))
+    return null;
   const badge = (
     <View
       testID="gateway-offline-indicator"
@@ -25,7 +25,7 @@ export function GatewayConnectionIndicator({ inModal = false }: { inModal?: bool
       style={[styles.badge, { top: insets.top + 8 }]}
     >
       <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={styles.text}>
-        {label}
+        {GATEWAY_OFFLINE_LABEL}
       </Text>
     </View>
   );

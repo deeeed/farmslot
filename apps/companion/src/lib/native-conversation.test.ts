@@ -115,6 +115,14 @@ test("the message field stays open while a streaming worker's history only waits
     false,
     'storage waits for a live read',
   );
+  const dropped = { ...input, history: restored, liveUntilDrop: true };
+  assert.equal(nativeConversationWritable(dropped), true, 'typing goes on through a short drop');
+  assert.equal(nativeConversationWritable({ ...dropped, connected: false }), false);
+  assert.equal(
+    nativeConversationWritable({ ...dropped, history: { ...restored, error: failed } }),
+    false,
+    'a failed reread ends it',
+  );
   const worker = { ...snapshot, session: { ...snapshot.session, workerManaged: true } };
   const run = { status: 'stale' as const, data: {}, observedAt: now };
   const workerInput = {

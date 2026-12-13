@@ -153,7 +153,7 @@ export class GatewayClient {
       this.setState('disconnected');
     },
     canProbe: () => this.pingSupported === true,
-    ping: () => this.requestRaw(Methods.GATEWAY_PING, {}, 5000),
+    ping: () => this.requestRaw(Methods.GATEWAY_PING, {}, null),
     onResponse: (latencyMs, completedAt) => {
       for (const callback of this.heartbeatSubs) {
         try {
@@ -164,6 +164,7 @@ export class GatewayClient {
       }
     },
   });
+  readonly outage = this.recovery.outage;
   get recoveryEnabled(): boolean {
     return (
       !this.disposed &&
@@ -306,7 +307,7 @@ export class GatewayClient {
     this.pingSupported = null;
     this.inputSequence = null;
     this.clearAuthority();
-    this.cancelReconnect();
+    this.recovery.reset();
     this.rejectAllPending('Gateway profile changed');
     this.closeCurrentSocket();
     this.setState('disconnected', true, resourceReason);
@@ -388,6 +389,7 @@ export class GatewayClient {
 
     socket.onmessage = (ev: MessageEvent) => {
       if (this.ws !== socket) return;
+      this.recovery.heard();
       try {
         const frame: Frame = JSON.parse(ev.data as string);
         if (frame.type === 'res' || frame.type === 'event')
@@ -412,7 +414,7 @@ export class GatewayClient {
   reconnect(): void {
     if (this.disposed || this.pausedForBackground) return;
     this.invalidateTransportCapability();
-    this.cancelReconnect();
+    this.recovery.retry();
     this.rejectAllPending('Gateway reconnect requested');
     this.closeCurrentSocket();
     this.setState('disconnected');
@@ -492,7 +494,7 @@ export class GatewayClient {
     this.recovery.dispose();
     this.heartbeatSubs.clear();
     this.personSession?.stopRefresh();
-    this.cancelReconnect();
+    this.recovery.reset();
     this.pausedForBackground = false;
     this.clearAuthority();
     this.generation += 1;
@@ -798,10 +800,6 @@ export class GatewayClient {
     this.pending.clear();
   }
 
-  private cancelReconnect(): void {
-    this.recovery.reset();
-  }
-
   private closeCurrentSocket(): void {
     this.resourceCoalescer.clear();
     const socket = this.ws;
@@ -842,7 +840,7 @@ export class GatewayClient {
       this.wasConnectedBeforeBackground = this.state !== 'disconnected';
       this.pausedForBackground = true;
       this.invalidateTransportCapability();
-      this.cancelReconnect();
+      this.recovery.reset();
       this.rejectAllPending('Gateway paused while app is in the background');
       this.closeCurrentSocket();
       this.setState('disconnected');
