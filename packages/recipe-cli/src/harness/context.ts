@@ -72,6 +72,7 @@ import {
 } from './paths.js';
 import { parseProjectInvocation, type ProjectCommandInvocation } from './project-command.js';
 import { providerEnvironmentRoot, resolveProviderModule } from './provider-root.js';
+import { checkRevision } from './revision-floor.js';
 import type { RecipeEngine } from './run-engine.js';
 
 export interface ResolveHarnessContextOptions {
@@ -982,14 +983,10 @@ export async function resolveProjectContext(
   };
   const providerRoot = recipe.provider.root ? sourceRoot(recipe.provider.root, true) : undefined;
   const providerCommit = providerRoot ? attestedCommits.get(providerRoot) : undefined;
-  const provider = resolveProvider(
-    recipe.provider,
-    root,
-    configured,
-    providerRoot,
-    excludedRoots,
-    providerCommit,
-  );
+  const provider = resolveProvider(recipe.provider, root, configured, providerRoot, excludedRoots, {
+    attestedCommit: providerCommit,
+    env: environment,
+  });
   const overrides = await resolveRecipeLibrarySources({
     cliEntries: optionValues(options.tokens, '--library'),
     ...(options.load?.env ? { env: options.load.env } : {}),
@@ -1069,7 +1066,7 @@ export async function resolveProjectContext(
         'pin the library revision in project.json',
       );
     }
-    checkRevision(entry.revision, identity.head, `library ${entry.name}`);
+    checkRevision(entry, identity.head, libraryRoot, `library ${entry.name}`, environment);
     libraries.push({
       name: entry.name,
       root: libraryRoot,
@@ -1601,7 +1598,7 @@ function resolveProvider(
   configured: boolean,
   declaredRoot?: string,
   excludedRoots: string[] = [],
-  attestedCommit?: string,
+  { attestedCommit, env }: { attestedCommit?: string; env?: NodeJS.ProcessEnv } = {},
 ): ResolvedProjectBinding['provider'] {
   const file = resolveProviderModule(declaration, declaredRoot ?? root);
   const packageRoot = declaration.package
@@ -1623,7 +1620,7 @@ function resolveProvider(
   const identity = providerSourceSnapshot(packageRoot, file, excludedRoots);
   if (attestedCommit)
     Object.assign(identity, { head: attestedCommit, status: '', dirtyDigest: null });
-  checkRevision(declaration.revision, identity.head, 'provider');
+  checkRevision(declaration, identity.head, packageRoot, 'provider', env);
   return {
     ref: declaration.module,
     module: fs.realpathSync(file),
@@ -1639,14 +1636,4 @@ function resolveProvider(
         ? 'installed'
         : 'discovered',
   };
-}
-
-function checkRevision(expected: string | undefined, actual: string | null, label: string): void {
-  if (expected && expected !== actual) {
-    throw new ProjectBindingError(
-      'SOURCE_REVISION_MISMATCH',
-      `Configured ${label} revision ${expected} differs from ${actual ?? 'an unversioned source'}.`,
-      'use the pinned source revision or update the operator configuration',
-    );
-  }
 }

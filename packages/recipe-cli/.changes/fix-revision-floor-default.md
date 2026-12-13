@@ -1,0 +1,1 @@
+- A configured provider or library `revision` is now a minimum commit: descendant checkouts pass, behind or diverged ones still fail. Set `exactRevision: true` or `RECIPE_EXACT_REVISION=1` to require the exact commit.

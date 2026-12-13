@@ -52,6 +52,26 @@ test('recording capability is an explicit runtime capability identifier', () => 
     );
 });
 
+test('exactRevision is an optional boolean on the provider and each library', () => {
+  const library = { name: 'team', source: 'team', owner: 'team', revision: 'abc' };
+  validateProjectRecipeConfig({
+    provider: { module: './provider.mjs', revision: 'abc', exactRevision: true },
+    libraries: [{ ...library, exactRevision: false }],
+  });
+  assert.throws(
+    () => validateProjectRecipeConfig({ provider: { module: './p.mjs', exactRevision: 'yes' } }),
+    /provider.exactRevision/,
+  );
+  assert.throws(
+    () =>
+      validateProjectRecipeConfig({
+        provider: { module: './provider.mjs' },
+        libraries: [{ ...library, exactRevision: 1 }],
+      }),
+    /libraries\[0\].exactRevision/,
+  );
+});
+
 test('the run evidence viewer config accepts its link switch and a template module', () => {
   const provider = { module: './provider.mjs' };
   validateProjectRecipeConfig({ provider, viewer: { link: false, template: './viewer.mjs' } });
