@@ -38,3 +38,14 @@ export function selectReusableTab(tabs, url) {
     null
   );
 }
+
+// A grant without a context id goes to the browser's default one, not to a recipe's own tab.
+// Chrome drops a context's grants when the connection that made them closes.
+export async function grantClipboard(call, targetId, origin) {
+  const { targetInfo } = await call('Target.getTargetInfo', { targetId });
+  await call('Browser.grantPermissions', {
+    origin,
+    browserContextId: targetInfo.browserContextId,
+    permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+  });
+}

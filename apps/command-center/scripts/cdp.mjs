@@ -48,7 +48,7 @@ import {
   automationGatewayUrl,
 } from '../../../scripts/lib/gateway-profile.mjs';
 
-import { selectReusableTab, selectTab } from './cdp-tabs.mjs';
+import { grantClipboard, selectReusableTab, selectTab } from './cdp-tabs.mjs';
 import {
   measureOfflineClientStore,
   observeIdleGatewayReads,
@@ -419,15 +419,15 @@ async function focusTab(hash) {
   // `about:blank` and similar yield the literal string "null", which would make
   // the permission grant a silent no-op.
   if (origin === 'null') die(`tab ${tab.url} has no origin to grant clipboard access to`, 2);
-  const versionRes = await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/version`);
-  if (!versionRes.ok) die(`CDP not reachable on :${CDP_PORT}`, 2);
-  const { webSocketDebuggerUrl } = await versionRes.json();
-  await withCdpConnection(connect, webSocketDebuggerUrl, async (browser) => {
-    await browser.call('Browser.grantPermissions', {
-      origin,
-      permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
-    });
-  });
+  // The run that opened this tab holds its grant, and granting it here again would end that one.
+  if (!process.env.FARMSLOT_CDP_TARGET) {
+    const versionRes = await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/version`);
+    if (!versionRes.ok) die(`CDP not reachable on :${CDP_PORT}`, 2);
+    const { webSocketDebuggerUrl } = await versionRes.json();
+    await withCdpConnection(connect, webSocketDebuggerUrl, (browser) =>
+      grantClipboard(browser.call, tab.id, origin),
+    );
+  }
   return {
     id: tab.id,
     url: tab.url,

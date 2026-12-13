@@ -1,6 +1,8 @@
 import { connectBrowserCdp } from '@farmslot/adapter-web/browser-cdp';
 import { CdpWebPage, listCdpTargets } from '@farmslot/recipe-runner/runtime/cdp';
 
+import { grantClipboard } from '../cdp-tabs.mjs';
+
 const SIGN_IN_TIMEOUT_MS = 15_000;
 // The window debug-chrome.sh opens, so a recipe sees the same layout in both.
 const WINDOW = { width: 1200, height: 800 };
@@ -17,7 +19,7 @@ export async function resolveRecipeGateway() {
  * reach other Command Centers, and a sign-in there could win over it. The context ends with the
  * `browser` connection, however the run ends.
  */
-export async function openRecipeTab(browser) {
+export async function openRecipeTab(browser, uiUrl) {
   const { browserContextId } = await browser.send('Target.createBrowserContext', {
     disposeOnDetach: true,
   });
@@ -27,6 +29,8 @@ export async function openRecipeTab(browser) {
     newWindow: true,
     ...WINDOW,
   });
+  // For copy buttons. Held here because the grant lasts only as long as its connection.
+  await grantClipboard(browser.send, targetId, new URL(uiUrl).origin);
   return targetId;
 }
 
@@ -105,8 +109,9 @@ async function reloadPage(page, timeoutMs) {
 }
 
 /**
- * Open Command Center in a tab from openRecipeTab, signed in as the profile's principal, so no worker handles a token. Its
- * context holds no other credential. A page reads its credential once, on load, so this reloads it.
+ * Open Command Center in a tab from openRecipeTab, signed in as the profile's principal, so no
+ * worker handles a token. Its context holds no other credential. A page reads its credential once,
+ * on load, so this reloads it.
  */
 export async function signInRecipePage(page, uiUrl, gateway, timeoutMs = SIGN_IN_TIMEOUT_MS) {
   const waiting = { timeoutMs: timeoutMs + 5_000 };
@@ -118,12 +123,52 @@ export async function signInRecipePage(page, uiUrl, gateway, timeoutMs = SIGN_IN
   await page.evaluate(inPage(waitForSignIn, { timeoutMs }), waiting);
 }
 
+// Actions the runner carries out in a Command Center tab.
+export const UI_ACTIONS = [
+  'ui.navigate',
+  'ui.press',
+  'ui.key_press',
+  'ui.set_input',
+  'ui.scroll',
+  'ui.scroll_to',
+  'ui.swipe',
+  'ui.pan',
+  'ui.drag',
+  'ui.long_press',
+  'ui.wait_for',
+  'ui.screenshot',
+  'ui.capture_surface',
+  'app.status',
+  'app.lifecycle',
+  'app.hud',
+  'app.trace',
+];
+
+/**
+ * Whether a run opens a signed-in tab. `drivesPage` says the recipe uses one of UI_ACTIONS. A recipe whose commands drive the browser picks its own tab and recording
+ * target.
+ */
+export function opensSignedInTab(
+  gateway,
+  drivesPage,
+  { recordVideo, recordPid, recordWindowName },
+) {
+  if (!gateway || !drivesPage) return false;
+  if (recordVideo && (recordPid > 0 || recordWindowName))
+    throw new Error(
+      'A signed-in recipe records the tab it opens. Remove --record-pid, --record-window-name and FARMSLOT_RECORD_WINDOW_NAME.',
+    );
+  return true;
+}
+
 /** A signed-in tab that only this run uses. It closes with `browser`. */
 export async function openSignedInTab(cdpPort, uiUrl, gateway) {
   const browser = await connectBrowserCdp(cdpPort, { timeoutMs: 5000 });
-  const tabId = await openRecipeTab(browser);
+  const tabId = await openRecipeTab(browser, uiUrl);
   const targets = await listCdpTargets('127.0.0.1', cdpPort);
-  const page = await CdpWebPage.connectToTarget(targets.find(({ id }) => id === tabId));
+  const target = targets.find(({ id }) => id === tabId);
+  if (!target) throw new Error(`Chrome on CDP port ${cdpPort} does not list the tab it opened.`);
+  const page = await CdpWebPage.connectToTarget(target);
   try {
     await signInRecipePage(page, uiUrl, gateway);
   } finally {

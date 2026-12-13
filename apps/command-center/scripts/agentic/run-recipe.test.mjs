@@ -13,7 +13,12 @@ import { validateRecipeActionManifestDocument } from '@farmslot/protocol';
 import { createRecipeRunner } from '@farmslot/recipe-runner';
 import { createStandardCoreAdapters } from '@farmslot/recipe-runner/adapters/core';
 
-import { openRecipeTab, signInRecipePage } from './gateway-sign-in.mjs';
+import {
+  openRecipeTab,
+  opensSignedInTab,
+  signInRecipePage,
+  UI_ACTIONS,
+} from './gateway-sign-in.mjs';
 import {
   COMMAND_CENTER_RECIPE_SOURCE,
   commandCenterActionManifest,
@@ -567,11 +572,17 @@ test('a signed-in recipe gets a browser context that ends with its run', async (
   const sent = [];
   const send = async (method, params) => {
     sent.push([method, params]);
+    if (method === 'Target.getTargetInfo') return { targetInfo: { browserContextId: 'own' } };
     return { browserContextId: 'own', targetId: 'tab' };
   };
-  assert.equal(await openRecipeTab({ send }), 'tab');
+  assert.equal(await openRecipeTab({ send }, `${UI}/`), 'tab');
   assert.deepEqual(sent[0], ['Target.createBrowserContext', { disposeOnDetach: true }]);
   assert.equal(sent[1][1].browserContextId, 'own');
+  const [method, grant] = sent.at(-1);
+  assert.deepEqual(
+    [method, grant.origin, grant.browserContextId],
+    ['Browser.grantPermissions', UI, 'own'],
+  );
 });
 
 test('a signed-in recipe records its own tab', async () => {
@@ -581,4 +592,24 @@ test('a signed-in recipe records its own tab', async () => {
     port: 9361,
     targetId: 'tab',
   });
+});
+
+test('only a recipe with browser actions for the runner opens a signed-in tab', async () => {
+  const opens = async (name, options = {}, gateway = PROFILE) => {
+    const file = path.join(repoRoot, `apps/command-center/scripts/recipes/${name}.recipe.json`);
+    const recipe = JSON.parse(await readFile(file, 'utf8'));
+    const drivesPage = await recipeGraphUsesAnyAction(recipe, new Set(UI_ACTIONS));
+    return opensSignedInTab(gateway, drivesPage, options);
+  };
+  const recorded = { recordVideo: true };
+  assert.equal(await opens('native-launcher-signed-in', recorded), true);
+  assert.equal(await opens('native-launcher-signed-in', recorded, null), false);
+  // Its command drives the tab that FARMSLOT_SLOT_LAYOUT_TAB names.
+  assert.equal(await opens('slot-stable-layout', recorded), false);
+  assert.equal(await opens('slot-stable-layout', { ...recorded, recordPid: 42 }), false);
+  for (const target of [{ recordPid: 42 }, { recordWindowName: 'Fleet' }])
+    await assert.rejects(
+      opens('native-launcher-signed-in', { ...recorded, ...target }),
+      /records the tab it opens/u,
+    );
 });

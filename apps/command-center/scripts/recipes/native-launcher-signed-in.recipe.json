@@ -31,6 +31,28 @@
         "stream": "stdout",
         "match": "^principal=test-automation\\s*$",
         "intent": "The page is signed in as the sandbox's own admin.",
+        "next": "focusTab"
+      },
+      "focusTab": {
+        "action": "command",
+        "cmd": "node apps/command-center/scripts/cdp.mjs focus native",
+        "timeout_ms": 30000,
+        "intent": "Focus the recipe's tab, as a copy-button proof does.",
+        "next": "clipboard"
+      },
+      "clipboard": {
+        "action": "command",
+        "cmd": "node apps/command-center/scripts/cdp.mjs eval native \"return 'clipboard=' + (await navigator.permissions.query({ name: 'clipboard-read' })).state\"",
+        "timeout_ms": 30000,
+        "intent": "Read whether the tab may use the clipboard.",
+        "next": "clipboardGranted"
+      },
+      "clipboardGranted": {
+        "action": "assert_output",
+        "source": "clipboard",
+        "stream": "stdout",
+        "match": "^clipboard=granted\\s*$",
+        "intent": "The recipe's own tab may use the clipboard.",
         "next": "done"
       },
       "done": {

@@ -46,7 +46,12 @@ import {
   listCdpTargets,
 } from '@farmslot/recipe-runner/runtime/cdp';
 
-import { openSignedInTab, resolveRecipeGateway } from './gateway-sign-in.mjs';
+import {
+  openSignedInTab,
+  opensSignedInTab,
+  resolveRecipeGateway,
+  UI_ACTIONS,
+} from './gateway-sign-in.mjs';
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -765,26 +770,7 @@ async function main() {
     'manual',
     'call',
   ];
-  const uiActions = [
-    'ui.navigate',
-    'ui.press',
-    'ui.key_press',
-    'ui.set_input',
-    'ui.scroll',
-    'ui.scroll_to',
-    'ui.swipe',
-    'ui.pan',
-    'ui.drag',
-    'ui.long_press',
-    'ui.wait_for',
-    'ui.screenshot',
-    'ui.capture_surface',
-    'app.status',
-    'app.lifecycle',
-    'app.hud',
-    'app.trace',
-  ];
-  const implementedActions = new Set([...coreActions, ...uiActions]);
+  const implementedActions = new Set([...coreActions, ...UI_ACTIONS]);
   const filteredManifest = commandCenterActionManifest(manifest, implementedActions);
   const filteredActions = Object.keys(filteredManifest.actions);
 
@@ -795,12 +781,11 @@ async function main() {
     await resolveRecipeLibrarySources({ recipePath }),
     invocationTrust,
   );
-  const usesPage =
-    options.recordVideo ||
-    (await recipeGraphUsesAnyAction(recipeRaw, new Set(uiActions), librarySources));
+  const drivesPage = await recipeGraphUsesAnyAction(recipeRaw, new Set(UI_ACTIONS), librarySources);
 
-  const { browser, tabId } =
-    gateway && usesPage ? await openSignedInTab(options.cdpPort, uiUrl, gateway) : {};
+  const { browser, tabId } = opensSignedInTab(gateway, drivesPage, options)
+    ? await openSignedInTab(options.cdpPort, uiUrl, gateway)
+    : {};
   let preferredHash = '';
   const cdpTransport = createCdpWebUiTransport({
     async getPage(input) {
@@ -831,7 +816,7 @@ async function main() {
         )
       : webVideoRecorder;
 
-  const hudEnabled = filteredActions.includes('app.hud') && usesPage;
+  const hudEnabled = filteredActions.includes('app.hud') && (options.recordVideo || drivesPage);
   const activeActions = hudEnabled
     ? filteredActions
     : filteredActions.filter((action) => action !== 'app.hud');
