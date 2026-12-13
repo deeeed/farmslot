@@ -227,19 +227,9 @@ function usePendingReconciliationEffect(input: {
   ]);
 }
 
-export interface UseNativeConversationDraftsInput {
-  params: NativeConversationParams;
-  storageKey: string;
-  authorityEpoch: number;
-  caughtUp: boolean;
-  snapshot: ConversationSnapshot | undefined;
-  refs: ConversationSharedRefs;
-  setError: (value: string) => void;
-}
-
-export function useNativeConversationDrafts(input: UseNativeConversationDraftsInput) {
-  const { params, storageKey, authorityEpoch, caughtUp, snapshot, refs, setError } = input;
-  const [draft, setDraft] = useState(params.draft ?? '');
+/** The conversation's draft, sent messages and answers, with refs that read their latest value. */
+function useDraftState(initialDraft: string, setError: (value: string) => void) {
+  const [draft, setDraft] = useState(initialDraft);
   const [pending, setPending] = useState<PendingCommand>();
   const [queued, setQueued] = useState<PendingCommand[]>([]);
   const [responses, setResponses] = useState<string[]>([]);
@@ -270,6 +260,28 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
     setError,
   }).current;
 
+  return { draft, pending, queued, responses, ready, draftRefs, setters };
+}
+
+export interface UseNativeConversationDraftsInput {
+  params: NativeConversationParams;
+  storageKey: string;
+  authorityEpoch: number;
+  caughtUp: boolean;
+  snapshot: ConversationSnapshot | undefined;
+  refs: ConversationSharedRefs;
+  setError: (value: string) => void;
+}
+
+export function useNativeConversationDrafts(input: UseNativeConversationDraftsInput) {
+  const { params, storageKey, authorityEpoch, caughtUp, snapshot, refs, setError } = input;
+  const { draft, pending, queued, responses, ready, draftRefs, setters } = useDraftState(
+    params.draft ?? '',
+    setError,
+  );
+  const { draftRef, pendingRef, queuedRef, responsesRef } = draftRefs;
+  const { setDraft, setPending, setQueued, setResponses } = setters;
+
   const persist = useCallback<PersistControlsFn>(
     async (text, command, answered, debounced = false) => {
       const content = JSON.stringify({
@@ -282,7 +294,7 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
         ? conversationStorage.writeDebounced(storageKey, content)
         : conversationStorage.write(storageKey, content));
     },
-    [storageKey],
+    [storageKey, queuedRef],
   );
 
   useDraftRestorationEffect({
