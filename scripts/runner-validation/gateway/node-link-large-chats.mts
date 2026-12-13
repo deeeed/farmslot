@@ -14,7 +14,7 @@ import net, { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { GatewayClient, type GatewayConnection } from '../../../packages/cli/src/gateway-client.js';
 import type {
@@ -35,6 +35,9 @@ import {
 } from '../lib/isolated-stack.mjs';
 
 const ROUNDS = 20;
+/** A gateway that hung up on slow viewers did so past this many waiting bytes. */
+const OLD_SOCKET_LIMIT = 1024 * 1024;
+const SLOW_READS = 8;
 const machine = 'large-chats-node';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const output = path.resolve(process.argv[2] ?? path.join(tmpdir(), 'node-link-large-chats'));
@@ -144,10 +147,48 @@ async function holdableLink(port: number) {
   };
 }
 
+const backlogFile = path.join(evidence, 'gateway-backlog.jsonl');
+const LARGE_REPLY = 500 * 1024;
+interface BacklogEntry {
+  socket: number;
+  /** Bytes the gateway still held for this socket. */
+  waiting: number;
+  bytes?: number;
+  response?: boolean;
+  closed?: number | null;
+}
+/** What the gateway queued on the socket that has `replies` large replies and is not drained. */
+async function stalledSocket(replies: number) {
+  const text = await readFile(backlogFile, 'utf8');
+  const entries = text
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as BacklogEntry);
+  for (const socket of new Set(entries.map((entry) => entry.socket))) {
+    const own = entries.filter((entry) => entry.socket === socket);
+    const last = own.at(-1)!;
+    const large = own.filter((entry) => entry.response && (entry.bytes ?? 0) > LARGE_REPLY).length;
+    const closed = own.find((entry) => entry.closed !== undefined)?.closed;
+    if (last.waiting > OLD_SOCKET_LIMIT && (large >= replies || closed !== undefined))
+      return { waiting: last.waiting, closed };
+  }
+  return undefined;
+}
+
 const result: { failed: string[]; [detail: string]: unknown } = { failed: [] };
 try {
   const { connection, port, token } = await startIsolatedStack(
-    { root, evidence, env, fixture: farm, reaper },
+    {
+      root,
+      evidence,
+      env,
+      fixture: farm,
+      reaper,
+      gatewayEnv: {
+        FARMSLOT_WS_BACKLOG_PROBE: backlogFile,
+        NODE_OPTIONS: `--import ${pathToFileURL(path.join(root, 'scripts/runner-validation/fixtures/ws-backlog-probe.mjs'))}`,
+      },
+    },
     parts,
   );
   const url = `ws://127.0.0.1:${port}`;
@@ -298,7 +339,14 @@ try {
 
   // A phone rereads its lists while it reopens a chat, so that chat waits behind them.
   const link = await holdableLink(port);
-  const slow = { bytes: 0, text: '', ended: [] as string[], error: '' };
+  const slow = {
+    bytes: 0,
+    text: '',
+    ended: [] as string[],
+    error: '',
+    waitingAtOpen: 0,
+    closedWith: undefined as number | null | undefined,
+  };
   try {
     const viewer = await new GatewayClient({
       url: link.url,
@@ -314,17 +362,29 @@ try {
         for (const row of update.page.events) if (row.type === 'text.delta') slow.text += row.text;
     });
     const params = { executionNodeId: machine, sessionId: sessions[0] };
+    // Reads on earlier sockets are drained, so only this viewer can be stalled.
     link.hold();
     const others = Promise.all(
-      Array.from({ length: 8 }, () => viewer.call('native.session.read', params)),
+      Array.from({ length: SLOW_READS }, () => viewer.call('native.session.read', params)),
     );
-    await delay(1_500);
+    const settling = [Promise.allSettled([others])];
+    const queued = await poll(
+      'the gateway to hold every read for the stalled viewer',
+      () => stalledSocket(SLOW_READS),
+      15_000,
+    );
+    slow.waitingAtOpen = queued.waiting;
     const chat = viewer.call('native.session.subscribe', params);
     // Both settle below; a closed connection rejects them while the link is still held.
-    const settled = Promise.allSettled([others, chat]);
-    await delay(1_500);
+    settling.push(Promise.allSettled([chat]));
+    const answeredOpen = await poll(
+      'the gateway to answer the open, or hang up',
+      () => stalledSocket(SLOW_READS + 1),
+      15_000,
+    );
+    slow.closedWith = answeredOpen.closed;
     link.release();
-    await settled;
+    await Promise.all(settling);
     slow.bytes = Buffer.byteLength(JSON.stringify([await others, await chat]));
     await connection.call('native.session.send', {
       ...params,
@@ -351,6 +411,8 @@ try {
     'both chats were large on every open': smallestPages.every((size) => size > 600 * 1024),
     'both open chats received their whole live answer':
       !liveError && live.every((seen) => answered(seen) && !seen.ended.length),
+    'the stalled viewer opened its chat behind more than the old limit':
+      slow.waitingAtOpen > OLD_SOCKET_LIMIT,
     'a viewer on a slow link kept its connection and its chat':
       !slow.error && slow.bytes > 4 * 1024 * 1024 && answered(slow) && !slow.ended.length,
   };

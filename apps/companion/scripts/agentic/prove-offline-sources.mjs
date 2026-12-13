@@ -150,6 +150,7 @@ const before = await until(
 if (action === 'stale-age') {
   const session = process.env.FARMSLOT_NATIVE_SESSION;
   assert(session, 'Select the existing owned native UI session');
+  /** The age on screen, or undefined while the panel does not call itself stale. */
   async function renderedAge() {
     const { stdout } = await execute(
       'yarn',
@@ -168,16 +169,33 @@ if (action === 'stale-age') {
     );
     const reply = JSON.parse(stdout);
     assert(reply.success, 'The native accessibility snapshot failed');
-    const label = reply.data.nodes.find((node) => node.identifier === 'sources-stale');
-    const age = label?.label ?? label?.text ?? label?.value;
-    assert(typeof age === 'string' && age.includes('old'), 'Read the actual rendered stale age');
+    const rendered = (id) => {
+      const node = reply.data.nodes.find((entry) => entry.identifier === id);
+      return node?.label ?? node?.text ?? node?.value;
+    };
+    // Android folds the nested age into its parent line; iOS keeps it as a node of its own.
+    const line = rendered('sources-line');
+    const age = rendered('sources-stale') ?? line?.match(/Saved .+ old$/)?.[0];
+    assert(age ?? line, 'The Sources line must be on screen');
+    if (age) assert(age.includes('old'), 'Read the actual rendered stale age');
     return age;
   }
+  // The first read of a session is slow; take it before the outage.
+  assert.equal(await renderedAge(), undefined, 'A connected panel must not call itself stale');
   const { stoppedPid, evidence } = await withOwnedGatewayOffline(async () => {
+    const offlineAt = Date.now();
     const stale = await until((value) => value.freshness === 'stale');
-    // A drop shorter than five seconds is not mentioned.
-    await delay(6_000);
-    const firstAge = await renderedAge();
+    // A drop shorter than five seconds is not mentioned. Only a read that ends inside them can show
+    // that, and a loaded emulator takes longer, so the result says whether this run did.
+    let firstAge = await renderedAge();
+    const quietWindowRead = Date.now() - offlineAt < 4_000;
+    if (quietWindowRead) assert.equal(firstAge, undefined, 'A short drop must not be mentioned');
+    const labelDeadline = Date.now() + 20_000;
+    while (!firstAge && Date.now() < labelDeadline) {
+      await delay(50);
+      firstAge = await renderedAge();
+    }
+    assert(firstAge, 'A lasting outage must show the stale age');
     let nextAge = firstAge;
     const deadline = Date.now() + 70000;
     while (nextAge === firstAge && Date.now() < deadline) {
@@ -209,7 +227,7 @@ if (action === 'stale-age') {
         ],
         { timeout: 30000, maxBuffer: 1024 * 1024 },
       );
-    return { firstAge, nextAge, observedAt: aged.observedAt };
+    return { quietWindowRead, firstAge, nextAge, observedAt: aged.observedAt };
   });
   const recovered = await until((value) => value.freshness === 'ready');
   assert.notEqual(recovered.epoch, before.epoch);
