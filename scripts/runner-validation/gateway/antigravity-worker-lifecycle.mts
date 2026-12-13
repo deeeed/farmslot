@@ -12,7 +12,6 @@ import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import {
   copyFile,
-  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -39,6 +38,7 @@ import {
   createAttemptOutputDir,
   ensureFrozenProofExecution,
 } from '../lib/frozen-proof-checkout.mts';
+import { installCheckoutCli } from '../lib/isolated-stack.mts';
 
 const execFileAsync = promisify(execFile);
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
@@ -65,51 +65,8 @@ await symlink(path.join(repo, 'scripts'), path.join(root, 'scripts'));
 await symlink(path.join(repo, 'packages'), path.join(root, 'packages'));
 await symlink(path.join(repo, 'node_modules'), path.join(root, 'node_modules'));
 
-// Build a minimal isolated CLI distribution (matching task-runtime.test-support.ts) so
-// hosted task-init pins our checkout-local CLI in <1s without invoking global ~/.local/bin/farmslot.
-const cliDistribution = path.join(root, 'installation');
-const distCli = path.join(cliDistribution, 'packages/cli');
-await mkdir(distCli, { recursive: true });
-await writeFile(path.join(cliDistribution, 'yarn.lock'), '');
-await writeFile(path.join(cliDistribution, 'DEPLOYED-REVISION.json'), '{}');
-await mkdir(path.join(cliDistribution, 'packages/agent-runtime'), { recursive: true });
-await copyFile(
-  path.join(repo, 'packages/agent-runtime/package.json'),
-  path.join(cliDistribution, 'packages/agent-runtime/package.json'),
-);
-for (const subdir of ['src', 'scripts', 'bin']) {
-  await cp(
-    path.join(repo, 'packages/agent-runtime', subdir),
-    path.join(cliDistribution, 'packages/agent-runtime', subdir),
-    { recursive: true, filter: (file) => !file.endsWith('.test.ts') },
-  );
-}
-await cp(path.join(repo, 'packages/cli/src'), path.join(distCli, 'src'), {
-  recursive: true,
-  filter: (file) => !file.endsWith('.test.ts'),
-});
-await cp(path.join(repo, 'packages/cli/bin'), path.join(distCli, 'bin'), { recursive: true });
-await writeFile(
-  path.join(distCli, 'package.json'),
-  JSON.stringify({ name: '@farmslot/cli', version: '1.0.0', type: 'module' }),
-);
-const distCliTsconfig = JSON.parse(
-  await readFile(path.join(repo, 'packages/cli/tsconfig.json'), 'utf8'),
-) as { extends?: string; compilerOptions: { paths: Record<string, string[]> } };
-distCliTsconfig.extends = path.join(repo, 'apps/command-center/tsconfig.base.json');
-for (const key of Object.keys(distCliTsconfig.compilerOptions.paths)) {
-  distCliTsconfig.compilerOptions.paths[key] = distCliTsconfig.compilerOptions.paths[key].map(
-    (entry) => path.resolve(repo, 'packages/cli', entry),
-  );
-}
-distCliTsconfig.compilerOptions.paths['@farmslot/agent-runtime'] = [
-  path.join(cliDistribution, 'packages/agent-runtime/src/index.ts'),
-];
-distCliTsconfig.compilerOptions.paths['@farmslot/agent-runtime/*'] = [
-  path.join(cliDistribution, 'packages/agent-runtime/src/*'),
-];
-await writeFile(path.join(distCli, 'tsconfig.json'), JSON.stringify(distCliTsconfig));
-const isolatedFarmslotCli = path.join(distCli, 'bin/farmslot.mjs');
+// Hosted task-init pins this checkout's CLI without invoking global ~/.local/bin/farmslot.
+const isolatedFarmslotCli = await installCheckoutCli(repo, root);
 const workRepo = path.join(root, 'repo');
 const git = (...args: string[]) =>
   execFileSync('git', ['-C', workRepo, ...args], { encoding: 'utf8' }).trim();

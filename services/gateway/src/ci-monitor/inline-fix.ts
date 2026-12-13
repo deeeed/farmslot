@@ -227,6 +227,7 @@ export async function sendCiFixNudge(input: {
       : input.replacementOwner;
   const delivery = await deliverPromptToLiveRunner({
     vars: input.vars,
+    runId: input.run?.id,
     target: input.target,
     runnerId: input.runner,
     sessionId: retainedSession.binding?.runnerSessionId,

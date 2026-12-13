@@ -279,10 +279,13 @@ test('warm handoffs and branch nudges keep the claim as their record', async () 
     const { restart, deps } = restartAt(dispatchingRun('claude', undefined, { flags }), {
       slotAgent: 'working',
     });
+    // Recorded before the claim, so the record the restart read has it.
+    restart.run.agentContexts![0]!.workerLaunchRunIds = ['run-parent'];
 
     await recoverActiveRuns(deps);
 
     assertAdopted(restart, JSON.stringify(flags));
+    assert.deepEqual(restart.run.agentContexts?.[0]?.workerLaunchRunIds, ['run-parent']);
   }
 });
 

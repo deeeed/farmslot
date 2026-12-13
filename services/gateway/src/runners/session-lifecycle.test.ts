@@ -251,7 +251,7 @@ test('parking accepts a proven stopped moved pane without sending or reloading i
     assert.equal(stopped.ok, true);
     assert.equal(stopped.status, 'already-stopped');
     const reload = await reloadRunnerForPark(
-      { vars, recoveryHandle: handle, initialPrompt: 'Continue' },
+      { vars, runId: 'run-1', recoveryHandle: handle, initialPrompt: 'Continue' },
       deps,
     );
     assert.equal(reload.ok, false, 'restore must rehost into the owned slot first');
@@ -808,6 +808,7 @@ test('reloadRunnerForPark respawns only the exact pane when its window may have 
   const result = await reloadRunnerForPark(
     {
       vars,
+      runId: 'run-1',
       recoveryHandle: handle,
       initialPrompt: 'Continue the parked run',
       beforeRespawn: () => {
@@ -872,7 +873,7 @@ test('reloadRunnerForPark respawns only the exact pane when its window may have 
 test('reloadRunnerForPark fails closed when the persisted session path is gone', async () => {
   let respawned = false;
   const result = await reloadRunnerForPark(
-    { vars, recoveryHandle: handle, initialPrompt: 'Continue the parked run' },
+    { vars, runId: 'run-1', recoveryHandle: handle, initialPrompt: 'Continue the parked run' },
     {
       exec: async () => ({ exitCode: 1, stdout: '', stderr: '' }),
       findRunnerPid: async () => '',
@@ -891,7 +892,7 @@ test('reloadRunnerForPark fails closed when the persisted session path is gone',
 test('reloadRunnerForPark rejects an empty continuation prompt before respawn', async () => {
   let respawned = false;
   const result = await reloadRunnerForPark(
-    { vars, recoveryHandle: handle, initialPrompt: '   ' },
+    { vars, runId: 'run-1', recoveryHandle: handle, initialPrompt: '   ' },
     {
       exec: async (_vars, command) =>
         command.includes('display-message')
@@ -912,7 +913,13 @@ test('reloadRunnerForPark rejects an empty continuation prompt before respawn', 
 
 test('reloadRunnerForPark times out without treating process liveness as prompt acceptance', async () => {
   const result = await reloadRunnerForPark(
-    { vars, recoveryHandle: handle, initialPrompt: 'Continue exactly', timeoutMs: 1 },
+    {
+      vars,
+      runId: 'run-1',
+      recoveryHandle: handle,
+      initialPrompt: 'Continue exactly',
+      timeoutMs: 1,
+    },
     {
       exec: async (_vars, command) =>
         command.includes('display-message')

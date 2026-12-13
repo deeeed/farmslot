@@ -8,11 +8,13 @@ import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { closeSync, existsSync, openSync } from 'node:fs';
 import {
+  copyFile,
   cp,
   link,
   lstat,
   mkdir,
   readdir,
+  readFile,
   rename,
   rm,
   symlink,
@@ -216,6 +218,45 @@ export async function linkCheckout(
       if (existsSync(path.join(root, entry)))
         await symlink(path.join(root, entry), path.join(dir, entry));
   await writeFile(path.join(dir, 'CLAUDE.md'), `# ${note}\n`);
+}
+
+/**
+ * A minimal CLI distribution of `root`'s own sources under the fixture. Task initialization pins
+ * it, so the proof neither needs an installed farmslot nor runs another revision of it. Returns the
+ * executable for FARMSLOT_CLI.
+ */
+export async function installCheckoutCli(root: string, fixture: string): Promise<string> {
+  const distribution = path.join(fixture, 'installation');
+  const cli = path.join(distribution, 'packages/cli');
+  const runtime = path.join(distribution, 'packages/agent-runtime');
+  await mkdir(cli, { recursive: true });
+  await mkdir(runtime, { recursive: true });
+  await writeFile(path.join(distribution, 'yarn.lock'), '');
+  await writeFile(path.join(distribution, 'DEPLOYED-REVISION.json'), '{}');
+  const copy = (from: string, to: string) =>
+    cp(from, to, { recursive: true, filter: (file) => !file.endsWith('.test.ts') });
+  const runtimeSource = path.join(root, 'packages/agent-runtime');
+  await copyFile(path.join(runtimeSource, 'package.json'), path.join(runtime, 'package.json'));
+  for (const dir of ['src', 'scripts', 'bin'])
+    await copy(path.join(runtimeSource, dir), path.join(runtime, dir));
+  for (const dir of ['src', 'bin'])
+    await copy(path.join(root, 'packages/cli', dir), path.join(cli, dir));
+  await writeJson(path.join(cli, 'package.json'), {
+    name: '@farmslot/cli',
+    version: '1.0.0',
+    type: 'module',
+  });
+  const config = JSON.parse(
+    await readFile(path.join(root, 'packages/cli/tsconfig.json'), 'utf8'),
+  ) as { extends?: string; compilerOptions: { paths: Record<string, string[]> } };
+  config.extends = path.join(root, 'apps/command-center/tsconfig.base.json');
+  const { paths } = config.compilerOptions;
+  for (const [name, entries] of Object.entries(paths))
+    paths[name] = entries.map((entry) => path.resolve(root, 'packages/cli', entry));
+  paths['@farmslot/agent-runtime'] = [path.join(runtime, 'src/index.ts')];
+  paths['@farmslot/agent-runtime/*'] = [path.join(runtime, 'src/*')];
+  await writeJson(path.join(cli, 'tsconfig.json'), config);
+  return path.join(cli, 'bin/farmslot.mjs');
 }
 
 /** Replace the fixture's symlinked path with a real copy, splitting symlinked parents into real dirs. */

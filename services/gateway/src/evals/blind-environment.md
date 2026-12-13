@@ -41,6 +41,7 @@ inherited Git configuration cannot cross the boundary.
 | `FARMSLOT_SLOT_ID`                | Locates task tools, task state or slot identity; Seatbelt still denies gateway credentials and RPC. |
 | `FARMSLOT_MACHINE`                | Locates task tools, task state or slot identity; Seatbelt still denies gateway credentials and RPC. |
 | `FARMSLOT_RUN_ID`                 | Locates task tools, task state or slot identity; Seatbelt still denies gateway credentials and RPC. |
+| `FARMSLOT_WORKER_RUN_ID`          | Lets slot cleanup identify the processes this worker started.                                       |
 | `FARMSLOT_NODE22_BIN`             | Locates task tools, task state or slot identity; Seatbelt still denies gateway credentials and RPC. |
 | `CORE_NODE_BIN`                   | Selects installed toolchains or project build mode.                                                 |
 | `FARMSLOT_POOL_DIR`               | Locates task tools, task state or slot identity; Seatbelt still denies gateway credentials and RPC. |

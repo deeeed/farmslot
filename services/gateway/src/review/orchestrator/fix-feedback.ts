@@ -90,6 +90,7 @@ function createTmuxFixPromptDeliverer(opts: {
     const deliveryGeneration = latestRun?.engineState?.generation ?? 0;
     const retained = await deliverPromptToLiveRunner({
       vars,
+      runId,
       target,
       runnerId: runner,
       sessionId: latestPrimaryContext?.runnerSessionId,

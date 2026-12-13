@@ -216,6 +216,7 @@ async function deliverRecoveredTmuxFixPrompt(opts: {
   // The worker's own mark-start rewrites attemptStartedAt; the delivery boundary is the sent text.
   const result = await deps.deliver({
     vars,
+    runId,
     target,
     runnerId: runner,
     sessionId: primaryContext?.runnerSessionId,

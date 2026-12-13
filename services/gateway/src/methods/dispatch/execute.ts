@@ -92,11 +92,10 @@ import {
   blindLaunchEnvironment,
   buildLaunchCommand,
   effectiveModelQuestionsForRun,
-  explicitPiHarnessProfileForRun,
-  modelQuestionsForRun,
   resolvePiModel,
   resolveRunnerEffort,
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
+  workerRunOptions,
   wrapWorkerShellCommand,
 } from '../../runners/launch-command.js';
 import { nodeModelCatalogs } from '../../runners/model-catalog.js';
@@ -1839,8 +1838,7 @@ export async function dispatchExecute(
     // Label only — installer expands credential path on the slot host.
     codexAccountLabel: accountBind?.bind.launchAccountLabel ?? null,
     blindTrialBoundary,
-    modelQuestions: modelQuestionsForRun(currentRun),
-    harnessProfileId: explicitPiHarnessProfileForRun(currentRun, runner),
+    ...workerRunOptions(currentRun, runner),
   });
 
   // Dispatch output keeps the runner launch; project values stay in the executed shell only.
@@ -1851,6 +1849,7 @@ export async function dispatchExecute(
     projectVars,
     runDomain: currentRun?.domain,
     taskLibraries: pinnedTaskLibraries(taskDir),
+    runId: params.runId,
   });
 
   let sessionMeta: Awaited<ReturnType<typeof captureRunnerSessionMetadata>> = {
@@ -1925,13 +1924,12 @@ export async function dispatchExecute(
           : (effort ?? null);
       const attempt = await attemptRepeatReviewResume(repeatReviewResumePlan, runner, {
         vars,
+        ...workerRunOptions(currentRun, runner),
         target: workerTarget,
         model,
         prompt: taskPrompt,
         effort: resumeEffort,
         safetyTier,
-        modelQuestions: modelQuestionsForRun(currentRun),
-        harnessProfileId: explicitPiHarnessProfileForRun(currentRun, runner),
         runtimeDir: projectVars?.runtimeDir,
         taskDir: workerTaskDir,
         launchAckSignalPath: `${workerTaskDir}/SIGNAL.json`,

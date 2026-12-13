@@ -15,7 +15,7 @@ import { blindTrialWorkerBoundary } from '../evals/blind-git.js';
 import { readMachinePressure } from '../fleet/pressure-read.js';
 import { pollSlotResources, resolveSlotResources } from '../fleet/resource-manager.js';
 import { isGateHeldPublicationRun } from '../run-engine/gate-held-lifecycle.js';
-import { explicitPiHarnessProfileForRun, modelQuestionsForRun } from '../runners/launch-command.js';
+import { workerRunOptions } from '../runners/launch-command.js';
 import {
   inspectNativeParkHandle,
   reloadNativeWorkerForPark,
@@ -167,8 +167,7 @@ export async function defaultReloadRunner(
     initialPrompt: continuationPrompt,
     beforeRespawn: assertSessionCurrent,
     blindTrialBoundary: blindTrialWorkerBoundary(run, retainedRole),
-    modelQuestions: modelQuestionsForRun(run),
-    harnessProfileId: explicitPiHarnessProfileForRun(run, handle.runnerId),
+    ...workerRunOptions(run, handle.runnerId),
   });
   if (!result.ok) throw new Error(result.error);
   if (!result.live || result.acknowledgement.kind !== 'structured') {

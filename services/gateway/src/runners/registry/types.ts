@@ -41,6 +41,9 @@ export const WORKER_ENV_PREFIX = readFileSync(
   'utf8',
 ).trim();
 
+/** Names the run whose launch started a worker. Only that launch's own shell exports it. */
+export const WORKER_RUN_ENV = 'FARMSLOT_WORKER_RUN_ID';
+
 /** Operator Co-Pilot policy default; launch mechanics still come from RunnerDefinition. */
 export const DEFAULT_COPILOT_RUNNER = 'codex';
 

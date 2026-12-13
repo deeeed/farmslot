@@ -72,6 +72,8 @@ interface SlotProcess {
   args: string;
   cwd: string;
   onCdpPort?: boolean;
+  /** The run whose worker launch its environment names, when the kernel shows its environment. */
+  launchedBy?: string;
   /** Ignores SIGKILL, so the reap must name it. */
   survives?: boolean;
   alive: boolean;
@@ -211,6 +213,24 @@ mock.module('../core/index.js', {
         return { stdout: browserSessionCensus(), stderr: '', exitCode: 0 };
       if (cmd.startsWith(': farmslot-owned-process-reap'))
         return { stdout: reapBrowserSession(cmd), stderr: '', exitCode: 0 };
+      if (cmd.startsWith(': farmslot-worker-process-census')) {
+        const marks = /-v marks='([^']*)'/.exec(cmd)?.[1].split(' ') ?? [];
+        const asked = / -p ([\d,]+) /.exec(cmd)?.[1].split(',') ?? [];
+        return {
+          stdout: slotProcesses
+            .filter(
+              (proc) =>
+                proc.alive &&
+                asked.includes(String(proc.pid)) &&
+                proc.launchedBy &&
+                marks.includes(`FARMSLOT_WORKER_RUN_ID=${proc.launchedBy}`),
+            )
+            .map((proc) => `${proc.pid}\n`)
+            .join(''),
+          stderr: '',
+          exitCode: 0,
+        };
+      }
       if (cmd.includes('list-panes -a')) return { stdout: tmuxInventory, stderr: '', exitCode: 0 };
       if (cmd.startsWith('lsof -a -p '))
         return { stdout: shellChildFiles, stderr: '', exitCode: shellChildProbeExit };
@@ -1541,6 +1561,51 @@ test('a dev server the gateway does not watch still holds the slot', async () =>
     await slotTeardownBlocker(run),
     'Process 40000 still uses the slot repository; slot teardown was skipped',
   );
+});
+
+/** Detached background tree: the worker's shell is gone, its `&` subshell and server are not. */
+function leftBackgroundServer(): SlotProcess[] {
+  const shared = { pgid: 31327, cwd: '/slot', alive: true };
+  return [
+    { ...shared, pid: 31328, ppid: 1, args: 'bash' },
+    { ...shared, pid: 31331, ppid: 31328, args: 'python -m http.server 9399', launchedBy: RUN_ID },
+  ];
+}
+
+test('a closed run stops the background server its worker left in the checkout', async () => {
+  run.status = 'done';
+  slotProcesses = leftBackgroundServer();
+
+  assert.equal(await slotTeardownBlocker(run), null);
+  assert.deepEqual(alivePids(), []);
+});
+
+test('a background process that survives its stop is named and keeps the slot held', async () => {
+  run.status = 'done';
+  slotProcesses = leftBackgroundServer();
+  slotProcesses[1].survives = true;
+
+  assert.equal(
+    await slotTeardownBlocker(run),
+    'Process 31331 still uses the slot repository; slot teardown was skipped',
+  );
+  const reaps = commands.filter((cmd) => cmd.startsWith(': farmslot-owned-process-reap'));
+  assert.equal(reaps.length, 1, 'one inspection signals once');
+});
+
+test('an open run or a fenced inspection names the background server and stops nothing', async () => {
+  for (const [status, options] of [
+    ['monitoring', {}],
+    ['done', { inspectReleaseFence: true }],
+  ] as const) {
+    run.status = status;
+    slotProcesses = leftBackgroundServer();
+    assert.equal(
+      await slotTeardownBlocker(run, options),
+      'Process 31328 still uses the slot repository; slot teardown was skipped',
+    );
+    assert.deepEqual(alivePids(), [31328, 31331]);
+  }
 });
 
 test('a browser session process that survives SIGKILL is named and keeps the slot held', async () => {

@@ -176,6 +176,11 @@ export interface AgentContext {
   /** Adapter-owned request decision, captured on this attempt's saved conversation. */
   reasoningReceipt?: RunnerReasoningReceipt;
   target?: AgentContextTarget | null;
+  /**
+   * Earlier runs whose launch may have started this tmux worker, when this run took it over live.
+   * What the worker started carries the id of the run that launched it.
+   */
+  workerLaunchRunIds?: string[];
   /** Native sessions have no tmux target. */
   nativeSession?: NativeWorkerSessionBinding;
   /** Subtask sharing a same-run worker. Session and lease prevent adoption after task replay. */
