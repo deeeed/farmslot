@@ -242,7 +242,7 @@ change. `review-failed` is nonterminal and retains recoverable review context.
 | Complete prerequisites, worker idle and operator decision pending                                               | `human-gating`, readiness `ready`                               |
 | Structured state confirms all operations idle/stopped and a prerequisite/resource failure prevents continuation | `blocked`, with reason                                          |
 | Prompt delivery, owned operation or runner activity is uncertain                                                | `reconciling`, advancing actions disabled, worker/slot retained |
-| A delivered result: review findings remain and no fix can run, or COMPLETE/FINALIZE was refused (Amendment 15)  | `needs-decision`, one result decision, worker/slot retained     |
+| A delivered result: review findings remain and no fix can run, or COMPLETE/FINALIZE was refused                 | `needs-decision`, one result decision, worker/slot retained     |
 
 The gateway MUST derive these transitions from structured runner receipts,
 operation identities, step events and validated result artifacts. A process
@@ -355,7 +355,8 @@ waiting for an operator, then resume that same execution without a replacement.
 ## Recovery invariants and six CI scenarios
 
 Restart MUST NOT resume the engine or reconcile the runtime of a `needs-decision`
-run; it re-presents the run's result decision (ADR-065 Amendment 7).
+run; it re-presents the run's result decision (ADR-065 Amendment 7), or finishes the engine's
+own stale-receipt send-back when the restart cut that short (Amendment 15).
 
 Slot re-selection MUST retain the device capabilities of the requested or previously
 selected slot. Before `run.replayStep` clears that binding, the gateway records
@@ -557,11 +558,11 @@ Pipeline entry and restart recovery MUST use the same step-to-status projection.
 A refused COMPLETE or FINALIZE prerequisite ends the pipeline as `needs-decision`
 when the run delivered a result, otherwise as `failed`; it MUST NOT leave the run
 labelled `completing` after the step stops. A blind trial is the exception: once its
-artifacts are copied out of the slot and its first output is frozen, it MUST end
+artifacts are retained in full outside the slot and its first output is frozen, it MUST end
 `failed` and release its slot like any failed run, after the one send-back a stale
-receipt gets (Amendment 14); if either step fails it keeps the hold below
-(Amendment 15). For every other run this failure alone
-MUST NOT release a worker, slot or runtime whose shutdown is unconfirmed.
+receipt gets (Amendment 14); if either step fails, or the worker may be acting on
+that send-back without a monitor, it keeps the hold below (Amendment 15).
+For every other run this failure alone MUST NOT release a worker, slot or runtime whose shutdown is unconfirmed.
 Dispatch occupancy, orphan cleanup and automatic recovery MUST retain this failed
 gate for explicit operator recovery.
 Retention follows the slot's current ownership; it MUST NOT make an explicitly

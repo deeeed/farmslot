@@ -1,0 +1,1 @@
+- `RunEngineState.staleReceiptHold` marks a refused completion the engine is still sending back to its worker, and `isStaleReceiptSendBackHold` reads it.

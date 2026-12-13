@@ -1,5 +1,6 @@
 // Opt-in isolated proof: what a refused COMPLETE does to the slot of a blind trial, of a trial
-// whose evidence cannot be copied, and of an ordinary run. Real engine, store, RPC, Git and
+// whose evidence cannot be copied, of an ordinary run, and of a trial whose recording does not
+// fit the local spool while its archive volume is unmounted. Real engine, store, RPC, Git and
 // tmux panes (its own server) on a disposable root; no model.
 //
 // Run from services/gateway:
@@ -14,14 +15,23 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { FLOW_STEPS, isCompletionPrerequisiteFailure, Methods, type Run } from '@farmslot/protocol';
+import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { createNativeProofFixture } from '../runtime/native-proof-fixture.live-support.js';
 
 const PROJECT = 'trial-refusal-proof';
-const CASES = ['trial', 'trial-without-evidence', 'ordinary'] as const;
+// The last case moves the store to the capped spool, so it stays last.
+const CASES = ['trial', 'trial-without-evidence', 'ordinary', 'trial-over-quota'] as const;
+const NOTES = 'What the worker found.\n';
+const WORKER_START_MS = 15_000;
 
 test('a refused completion frees only the slot of a trial whose evidence is kept', async (t) => {
   const root = await realpath(await mkdtemp('/tmp/trial-refusal-'));
+  // Never the operator's own gateway home: its settings name the live artifact store.
+  for (const key of Object.keys(process.env))
+    if (/^(FARMSLOT_|GATEWAY_|GIT_CONFIG)/.test(key)) delete process.env[key];
+  const home = path.join(root, 'home');
+  process.env.FARMSLOT_HOME = home;
   for (const dir of ['pool', 'scripts', 'services/gateway', `projects/${PROJECT}`, 'bin'])
     await mkdir(path.join(root, dir), { recursive: true });
   await writeFile(path.join(root, 'CLAUDE.md'), '# Disposable trial proof\n');
@@ -124,6 +134,7 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
   const { readSlotRow, updateSlotStatus } = await import('../core/index.js');
   const { getOrchestratorTaskRoot } = await import('../core/config.js');
   const { initRunEngine, startRun } = await import('./orchestrator.js');
+  const { readOptionalRetainedRunText } = await import('../run-completion/retained-artifacts.js');
   const { writeResultPackageManifest } = await import('../evals/package-store.js');
   const { makeEvalResultPackage } = await import('./test-fixtures.js');
   initRunEngine(() => {});
@@ -210,7 +221,14 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
     ).split(' ');
     tmux('send-keys', '-t', paneId, path.join(root, 'bin/codex'), 'Enter');
     const pidFile = path.join(repo, '.agent/worker.pid');
-    while (!existsSync(pidFile)) await delay(50, undefined, { signal: t.signal });
+    const deadline = Date.now() + WORKER_START_MS;
+    while (!existsSync(pidFile)) {
+      if (Date.now() > deadline)
+        throw new Error(
+          `${slotId} worker did not start in ${WORKER_START_MS} ms: ${tmux('capture-pane', '-p', '-t', paneId)}`,
+        );
+      await delay(50, undefined, { signal: t.signal });
+    }
     const workerPid = Number(await readFile(pidFile, 'utf8'));
     updateRun(run.id, {
       agentContexts: [
@@ -229,7 +247,25 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
     if (slotId !== 'trial-without-evidence') {
       const source = path.join(repo, '.task', 'dev', run.id, 'artifacts');
       await mkdir(source, { recursive: true });
-      await writeFile(path.join(source, 'worker-notes.md'), 'What the worker found.\n');
+      await writeFile(path.join(source, 'worker-notes.md'), NOTES);
+      if (slotId === 'trial-over-quota') {
+        await writeFile(path.join(source, 'recording.mp4'), Buffer.alloc(1024 * 1024, 1));
+        const settings = path.join(
+          resolveFarmPaths({ home, role: 'node' }).config,
+          'run-bundle-retention.json',
+        );
+        await mkdir(path.dirname(settings), { recursive: true });
+        await writeFile(
+          settings,
+          JSON.stringify({
+            runBundleRetention: {
+              storeRoot: `/Volumes/${path.basename(root)}/store`,
+              maxSpoolBytes: 1024 * 1024,
+              metadataReserveBytes: 4096,
+            },
+          }),
+        );
+      }
     }
     await startRun(run.id);
     const { run: refused } = await fixture.client.call<{ run: Run }>(Methods.RUN_GET, {
@@ -251,6 +287,10 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
       skipped: refused.slotTeardownSkipped ?? null,
       branch: git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'),
       artifacts: refused.output?.artifactManifest.map(({ path: file }) => file) ?? null,
+      missing: refused.output?.retentionMissingData ?? null,
+      notes: refused.artifactBundle
+        ? ((await readOptionalRetainedRunText(refused, 'artifacts/worker-notes.md')) ?? null)
+        : null,
       firstOutput: first ? await readFile(first.diffPath, 'utf8') : null,
     };
   }
@@ -259,10 +299,17 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
   assert.equal(trial.status, 'failed');
   assert.equal(trial.holdsSlot, false);
   assert.deepEqual(trial.artifacts, ['artifacts/worker-notes.md']);
+  assert.equal(trial.notes, NOTES, 'the retained copy holds the bytes, not only an index entry');
   assert.match(String(trial.firstOutput), /\+export const answer = 2;/);
   assert.equal(trial.workerRunning, false);
   assert.deepEqual([trial.owner, trial.lifecycle, trial.branch], [null, 'ready', 'main']);
-  for (const slotId of ['trial-without-evidence', 'ordinary'] as const) {
+  assert.deepEqual(rows['trial-over-quota'].missing, ['media-capacity:artifacts/recording.mp4']);
+  assert.equal(
+    rows['trial-over-quota'].notes,
+    NOTES,
+    'the report was copied; the recording was not',
+  );
+  for (const slotId of ['trial-without-evidence', 'ordinary', 'trial-over-quota'] as const) {
     const held = rows[slotId];
     assert.equal(held.holdsSlot, true, slotId);
     assert.equal(held.owner, held.runId, slotId);

@@ -134,6 +134,21 @@ export function refusedCompletionStep(
   );
 }
 
+/**
+ * A refused COMPLETE the engine is still sending back to its worker by itself. With neither
+ * its decision nor the send-back's marker, someone else answered it and a person decides.
+ */
+export function isStaleReceiptSendBackHold(
+  run: Pick<Run, 'status' | 'steps' | 'decisions' | 'engineState'>,
+): boolean {
+  return (
+    isHeldForResultDecision(run) &&
+    run.engineState?.staleReceiptHold !== undefined &&
+    refusedCompletionStep(run)?.name === PipelineSteps.COMPLETE &&
+    (pendingResultDecision(run) !== undefined || run.engineState.staleReceiptSendBack !== undefined)
+  );
+}
+
 /** A failed deterministic gate keeps its resources until an operator settles or replays it. */
 export function isCompletionPrerequisiteFailure(
   run: Pick<Run, 'status'> & Partial<Pick<Run, 'steps'>>,

@@ -1,1 +1,2 @@
-- A blind trial whose completion check fails now frees its slot once its artifacts and first output are saved. A stale receipt still goes back to the worker once first. Other runs still keep their slot for a retry.
+- A blind trial whose completion check fails now frees its slot once its artifacts and first output are saved in full. A stale receipt still goes back to the worker once first; if the worker may have it but monitoring can't resume, the slot stays held for a person. Other runs still keep their slot for a retry.
+- A gateway restart now finishes an automatic stale-receipt send-back it interrupted, without sending the feedback twice.

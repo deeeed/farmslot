@@ -77,6 +77,31 @@ function savedDelivery(run: Run): CompletionDelivery | undefined {
   return value === undefined ? undefined : parseDelivery(value);
 }
 
+/**
+ * The feedback the worker has not answered. A retry or restart keeps its exact instruction
+ * and signal floor until a completed monitor consumes a newer signal, confirmed or not: the
+ * worker has moved on by then, and a later refusal could neither retry nor re-word it. A
+ * command the native host still holds is the exception, since the running turn's signal does
+ * not answer it and the next refusal would queue a second correction beside it.
+ */
+function outstandingDelivery(run: Run): CompletionDelivery | undefined {
+  const delivery = savedDelivery(run);
+  const outputs = (name: string) => run.steps.find((step) => step.name === name)?.outputs;
+  const recorded = normalizeWorkerSignal(outputs(PipelineSteps.DISPATCH)?.completionSendBackSignal);
+  const consumed = normalizeWorkerSignal(outputs(PipelineSteps.MONITOR)?.workerSignal);
+  const answered =
+    run.steps.some((step) => step.name === PipelineSteps.MONITOR && step.status === 'done') &&
+    recorded.ok &&
+    consumed.ok &&
+    signalNewerThanRecorded(recorded.signal, consumed.signal);
+  return answered && !delivery?.queued ? undefined : delivery;
+}
+
+/** Whether the worker has, or may have, feedback it has not answered. */
+export function completionFeedbackMayBeOutstanding(run: Run): boolean {
+  return outstandingDelivery(run)?.startedAt !== undefined;
+}
+
 function savedReplacement(
   outputs: Run['steps'][number]['outputs'],
 ): { delivery: CompletionDelivery; signal: WorkerSignal } | undefined {
@@ -150,33 +175,7 @@ export async function sendBackCompletion(
   const dispatch = initial.steps.find((step) => step.name === PipelineSteps.DISPATCH)!;
   const recorded = normalizeWorkerSignal(dispatch.outputs?.completionSendBackSignal);
   const replacement = savedReplacement(dispatch.outputs);
-  const monitor = initial.steps.find((step) => step.name === PipelineSteps.MONITOR)!;
-  const consumed = normalizeWorkerSignal(monitor.outputs?.workerSignal);
-  let delivery = savedDelivery(initial);
-  // A later completed monitor ends this feedback operation. A retry or restart
-  // before that point keeps its exact instruction and original signal floor.
-  //
-  // Consumption, not confirmation, is what ends it. This used to require
-  // `delivery.confirmed`, so an instruction whose delivery was never confirmed
-  // stayed retained even after the worker had answered it and the engine had
-  // consumed that answer: a later refusal then found an unconfirmed intent it
-  // could neither retry (its card is gone) nor re-word (the note and native
-  // withdrawal guards), which is the dead end the whole of this change is about.
-  // A newer terminal signal that a completed monitor consumed is evidence the
-  // worker moved on, whatever the delivery bookkeeping says.
-  //
-  // A native queued instruction is the exception: the host is still holding it,
-  // so a signal the running turn wrote is not an answer to it. Retiring it would
-  // let the next refusal queue a second correction beside the first.
-  if (
-    delivery &&
-    !delivery.queued &&
-    recorded.ok &&
-    monitor.status === 'done' &&
-    consumed.ok &&
-    signalNewerThanRecorded(recorded.signal, consumed.signal)
-  )
-    delivery = undefined;
+  let delivery = outstandingDelivery(initial);
   if (delivery && (delivery.slotId !== slotId || delivery.contextId !== context.id || !recorded.ok))
     throw new Error('The retained completion feedback belongs to another worker');
   // A changed note used to be refused for any retained delivery, which left run

@@ -11,6 +11,7 @@ import {
   isHeldForResultDecision,
   isSettledBlockedRun,
   isSettledCompletionFailure,
+  isStaleReceiptSendBackHold,
   pendingResultDecision,
   PipelineSteps,
   pipelineStepsForRun,
@@ -279,6 +280,8 @@ export interface RunRecoveryCollaborators {
   waitForExecutionNode?: (machine: string) => Promise<void>;
   /** Clear a run error that only settled native workers carry, from recorded state. */
   clearSettledWorkerError?: (runId: string) => void;
+  /** Finish the engine's own stale-receipt send-back; reports its own failures. */
+  resumeStaleReceiptHold: (run: Run) => Promise<void>;
   rearmHandoffAutoRecovery: (run: Run) => (() => void) | undefined;
   rearmPublicationReviewRecovery: (
     run: Run,
@@ -400,10 +403,14 @@ export function prepareSubstepsShowCompletion(prepareStep: RunStep | undefined):
 /**
  * What startup recovery does with an active run. A held result decision waits for a person:
  * restart never resumes its engine or reconciles its runtime, only re-presents it (ADR-065
- * Amendment 7). A retained refused completion is never re-entered either; a failed one is
+ * Amendment 7). The hold behind the engine's own send-back continues that send-back instead.
+ * A retained refused completion is never re-entered either; a failed one is
  * re-projected when it delivered. Any other failed run has ended (a rerun claimed its slot again).
  */
-export function restartDisposition(run: Run): 'recover' | 'present-decision' | 'retain' {
+export function restartDisposition(
+  run: Run,
+): 'recover' | 'present-decision' | 'resume-send-back' | 'retain' {
+  if (isStaleReceiptSendBackHold(run)) return 'resume-send-back';
   if (isHeldForResultDecision(run)) return 'present-decision';
   if (isCompletionPrerequisiteFailure(run))
     return run.status === 'failed' ? 'present-decision' : 'retain';
@@ -582,6 +589,14 @@ async function* runsInRecoveryOrder(
   }
 }
 
+/** A held run waits for a person, unless the engine was still sending it back by itself. */
+async function recoverHeldRuns(deps: RunRecoveryCollaborators, active: Run[]): Promise<void> {
+  const held = active.filter((run) => restartDisposition(run) === 'present-decision');
+  for (const run of active)
+    if (restartDisposition(run) === 'resume-send-back') void deps.resumeStaleReceiptHold(run);
+  if (held.length) await representResultDecisions(held);
+}
+
 export async function recoverActiveRuns(deps: RunRecoveryCollaborators): Promise<void> {
   const { runs: active } = deps.listRuns({ active: true });
   if (active.length === 0) {
@@ -590,11 +605,8 @@ export async function recoverActiveRuns(deps: RunRecoveryCollaborators): Promise
   }
 
   const recoverable: Run[] = [];
-  const awaitingDecision: Run[] = [];
   for (const run of active) {
-    const restart = restartDisposition(run);
-    if (restart === 'present-decision') awaitingDecision.push(run);
-    if (restart !== 'recover') continue;
+    if (restartDisposition(run) !== 'recover') continue;
     if (isLeakedGatewayTestRun(run)) {
       console.warn(
         `[run-engine] skipping recovery for leaked gateway test run ${run.id.slice(0, 8)}`,
@@ -604,7 +616,7 @@ export async function recoverActiveRuns(deps: RunRecoveryCollaborators): Promise
       recoverable.push(run);
     }
   }
-  if (awaitingDecision.length) await representResultDecisions(awaitingDecision);
+  await recoverHeldRuns(deps, active);
   if (recoverable.length === 0) {
     await reconcileOrphanedSlots(deps);
     return;

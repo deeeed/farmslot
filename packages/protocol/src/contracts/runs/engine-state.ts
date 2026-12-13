@@ -60,6 +60,13 @@ export interface RunEngineState {
    */
   staleReceiptSendBack?: { decisionId: string; sentAt: string };
   /**
+   * COMPLETE's hold belongs to that automatic send-back, not yet to a person. Written with
+   * the hold, so a restart finishes the send-back (`isStaleReceiptSendBackHold`). Any hold a
+   * person decides clears it. `evidenceKept`: a blind trial whose evidence is safe outside
+   * its slot, so it fails instead of waiting when its worker never got the send-back.
+   */
+  staleReceiptHold?: { evidenceKept: boolean };
+  /**
    * The findings the last review verdict left open when any is a blocker or major
    * (961d55d3). A replay clears REVIEW's outputs; a refused review launch reads these
    * so open blockers never reach COMPLETE. The next review verdict replaces them.

@@ -8,6 +8,7 @@ import {
   humanGateEnabled,
   isCompletionPrerequisiteFailure,
   isGateParkInFlightOrFreed,
+  isStaleReceiptSendBackHold,
   isTerminalRunStatus,
   pendingResultDecision,
   PipelineSteps,
@@ -63,17 +64,19 @@ import {
 } from '../review-workspaces/pipeline.js';
 import { PublishPackageRefusedError } from '../run-completion/publish-package-refused.js';
 import {
-  announcePendingResultDecision,
   holdRunForResultDecision,
   ResultDecisionHoldError,
   runDeliveredResult,
-  sendBackStaleReceiptOnce,
-  staleReceiptSendBackDue,
 } from '../run-completion/result-decision.js';
 import {
   reserveRunArtifactMetadata,
   retainedRunArtifactManifest,
 } from '../run-completion/retained-artifacts.js';
+import {
+  askForResultDecision,
+  sendBackStaleReceiptOnce,
+  staleReceiptSendBackDue,
+} from '../run-completion/stale-receipt-send-back.js';
 import { retainFailedStepLogs } from '../run-lifecycle/failed-step-log.js';
 import { STEP_TO_STATUS } from '../run-lifecycle/step-status.js';
 import {
@@ -353,19 +356,22 @@ async function retainCompletionPrerequisiteFailure(
   stepName: typeof S.COMPLETE | typeof S.FINALIZE,
   error: GatewayMethodError | PublishPackageRefusedError | DeterministicGateBlockedError,
 ): Promise<void> {
+  if (runSupersededSince(getRun(runId), generation)) return;
   const evidenceKept = await trialEvidenceRetained(runId);
+  // Copying a trial's evidence takes time, so a cancel can land meanwhile.
   const current = getRun(runId);
   if (runSupersededSince(current, generation)) return;
-  const refusal =
-    error instanceof GatewayMethodError
-      ? (error.details ?? {})
-      : error instanceof DeterministicGateBlockedError
-        ? { readiness: { reasons: error.reasons } }
-        : {};
   updateRunStep(runId, stepName, {
     status: 'failed',
     detail: error.message,
-    outputs: { gatePrerequisiteRefusal: refusal },
+    outputs: {
+      gatePrerequisiteRefusal:
+        error instanceof GatewayMethodError
+          ? (error.details ?? {})
+          : error instanceof DeterministicGateBlockedError
+            ? { readiness: { reasons: error.reasons } }
+            : {},
+    },
   });
   const steps = pipelineStepsForRun(current!);
   for (const next of steps.slice(steps.indexOf(stepName) + 1)) {
@@ -375,7 +381,6 @@ async function retainCompletionPrerequisiteFailure(
   // Amendment 7); without one the refusal stays Amendment 6's `failed`.
   // Only a refusal the engine sends back at once holds without a card first.
   const sendBackDue = stepName === S.COMPLETE && staleReceiptSendBackDue(getRun(runId)!);
-  let heldTrial = false;
   if ((!evidenceKept || sendBackDue) && runDeliveredResult(getRun(runId)!)) {
     let held: Run | null | undefined;
     try {
@@ -385,7 +390,7 @@ async function retainCompletionPrerequisiteFailure(
         error.message,
         {
           patch: { metrics: { ...current!.metrics, outcome: 'partial' } },
-          announce: !sendBackDue,
+          ...(sendBackDue ? { staleReceiptHold: { evidenceKept } } : {}),
         },
       );
     } catch (holdError) {
@@ -395,30 +400,35 @@ async function retainCompletionPrerequisiteFailure(
       );
     }
     if (held !== undefined) {
-      const unsent = held && sendBackDue && !(await sendBackStaleReceiptOnce(held));
-      // Nobody decides a trial's hold, so one its worker did not get back fails too.
-      const undecided = held && evidenceKept && pendingResultDecision(getRun(runId) ?? held);
-      if (!undecided || !(await trialEvidenceRetained(runId))) {
-        // The run is held: a failed announcement never fails it.
-        if (unsent)
-          await announcePendingResultDecision(runId).catch((announceError: unknown) =>
-            console.warn(
-              `[run-engine] run ${runId.slice(0, 8)} held, but its decision was not announced: ${(announceError as Error).message}`,
-            ),
-          );
-        return;
-      }
-      heldTrial = true;
+      if (held && sendBackDue) await settleStaleReceiptHold(runId);
+      return;
     }
   }
-  // Every hold keys on `gatePrerequisiteRefusal`, so a freed trial is an ordinary failure.
-  if (evidenceKept)
-    updateRunStep(runId, stepName, { outputs: { trialCompletionRefusal: refusal } });
-  const collaborators = evidenceKept
+  await failRefusedCompletion(runId, stepName, {
+    error: error.message,
+    outcome: error instanceof PublishPackageRefusedError ? 'failure' : 'partial',
+    evidenceKept,
+    release: evidenceKept ? takePendingTerminalSlotRelease(runId, generation) : undefined,
+  });
+}
+
+/** Fail a refused completion. Only a trial whose evidence is kept gives its slot back. */
+async function failRefusedCompletion(
+  runId: string,
+  stepName: typeof S.COMPLETE | typeof S.FINALIZE,
+  refused: {
+    error: string;
+    outcome: 'partial' | 'failure';
+    evidenceKept: boolean;
+    release?: SlotReleaseParams;
+    settlingStatus?: RunStatus;
+  },
+): Promise<void> {
+  const collaborators = refused.evidenceKept
     ? terminalCollaborators(
         Events.RUN_UPDATED,
         terminalSlotCleanup(
-          takePendingTerminalSlotRelease(runId, generation),
+          refused.release,
           failedRunSlotCleanupEffect('refused trial completion'),
         ),
       )
@@ -431,19 +441,62 @@ async function retainCompletionPrerequisiteFailure(
     runId,
     kind: 'fail',
     actor: 'engine',
-    ...(heldTrial ? { settlingStatus: 'needs-decision' as const } : {}),
+    ...(refused.settlingStatus ? { settlingStatus: refused.settlingStatus } : {}),
     patch: (latest) => ({
       status: 'failed',
       completedAt: new Date().toISOString(),
-      error: error.message,
+      error: refused.error,
       decisions: supersedePendingResultDecisions(latest.decisions, new Date().toISOString()),
-      metrics: {
-        ...current!.metrics,
-        outcome: error instanceof PublishPackageRefusedError ? 'failure' : 'partial',
-      },
+      metrics: { ...latest.metrics, outcome: refused.outcome },
+      // Every hold keys on `gatePrerequisiteRefusal`, so a freed trial is an ordinary failure.
+      // Written with the status: a restart sees the hold or the failure, never half of each.
+      ...(refused.evidenceKept
+        ? {
+            steps: latest.steps.map((step) =>
+              step.name === stepName
+                ? {
+                    ...step,
+                    outputs: { trialCompletionRefusal: step.outputs?.gatePrerequisiteRefusal },
+                  }
+                : step,
+            ),
+          }
+        : {}),
     }),
     collaborators,
   });
+}
+
+/**
+ * Finish the engine's send-back of a stale receipt, right after the hold or after a restart cut
+ * it short. A trial its worker never heard about fails, since nobody decides its hold. Feedback
+ * the worker may be acting on keeps the worker and slot for a person.
+ */
+async function settleStaleReceiptHold(runId: string): Promise<void> {
+  const outcome = await sendBackStaleReceiptOnce(runId);
+  const run = getRun(runId);
+  if (outcome === 'sent' || !run || !isStaleReceiptSendBackHold(run)) return;
+  // No pending decision: someone else is answering this hold.
+  if (
+    outcome === 'unsent' &&
+    run.engineState?.staleReceiptHold?.evidenceKept &&
+    pendingResultDecision(run)
+  ) {
+    const refused = run.steps.find((step) => step.name === S.COMPLETE);
+    await failRefusedCompletion(runId, S.COMPLETE, {
+      error: refused?.detail ?? run.error ?? 'A completion prerequisite was refused.',
+      outcome: 'partial',
+      evidenceKept: true,
+      settlingStatus: 'needs-decision',
+    });
+    return;
+  }
+  // The run is held: a failed announcement never fails it.
+  await askForResultDecision(runId).catch((error: unknown) =>
+    console.warn(
+      `[run-engine] run ${runId.slice(0, 8)} held, but its decision was not announced: ${(error as Error).message}`,
+    ),
+  );
 }
 
 /**
@@ -1746,6 +1799,39 @@ export function suspendPublicationReviewRecoveryForRun(runId: string): boolean {
   return watcher !== undefined;
 }
 
+async function absentExecutionNode(slotId: string): Promise<string | null> {
+  // An unloadable slot has no node to wait for: reconciliation hits the same error, then the card.
+  const vars = await loadSlotVars(slotId).catch(() => null);
+  return vars && !isLocal(vars.host, vars.machine) && !isNodeConnected(vars.machine)
+    ? vars.machine
+    : null;
+}
+
+async function waitForExecutionNode(machine: string): Promise<void> {
+  await waitForNode(machine, 120_000);
+}
+
+/** After a restart, in the background: an absent node or slow delivery holds up no other run. */
+export async function resumeStaleReceiptHold(run: Run): Promise<void> {
+  try {
+    const machine = run.slotId ? await absentExecutionNode(run.slotId) : null;
+    if (machine) await waitForExecutionNode(machine);
+  } catch (error) {
+    // Settling without the node still ends the hold: its worker cannot be reached.
+    console.warn(
+      `[run-engine] node for ${run.id.slice(0, 8)} did not return before its send-back: ${(error as Error).message}`,
+    );
+  }
+  try {
+    await settleStaleReceiptHold(run.id);
+  } catch (error) {
+    // The continuation is still on the run, so the next restart tries again.
+    console.error(
+      `[run-engine] stale receipt send-back for ${run.id.slice(0, 8)} not resumed: ${(error as Error).message}`,
+    );
+  }
+}
+
 function buildRecoveryDeps(): RunRecoveryCollaborators {
   return {
     observeRunProgress: readRunProgress,
@@ -1834,17 +1920,10 @@ function buildRecoveryDeps(): RunRecoveryCollaborators {
       await reconcileRunAgentRuntime(run);
     },
     dispatchPromptAccepted: dispatchPromptHandoffProven,
-    absentExecutionNode: async (slotId) => {
-      // An unloadable slot has no node to wait for: reconciliation hits the same error, then the card.
-      const vars = await loadSlotVars(slotId).catch(() => null);
-      return vars && !isLocal(vars.host, vars.machine) && !isNodeConnected(vars.machine)
-        ? vars.machine
-        : null;
-    },
-    waitForExecutionNode: async (machine) => {
-      await waitForNode(machine, 120_000);
-    },
+    absentExecutionNode,
+    waitForExecutionNode,
     clearSettledWorkerError,
+    resumeStaleReceiptHold,
     rearmHandoffAutoRecovery: (run) =>
       rearmInteractiveHandoffAutoRecovery(run, async (runId, decisionId, actionId) => {
         await runResolveDecision({ runId, decisionId, actionId }, (event, payload) =>

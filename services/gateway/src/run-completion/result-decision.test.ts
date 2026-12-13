@@ -101,6 +101,7 @@ mock.module('../core/state.js', {
   },
 });
 const instructions = await import('../runners/operator-instruction.js');
+const { OperatorInstructionNotAttemptedError } = instructions;
 mock.module('../runners/operator-instruction.js', {
   namedExports: {
     ...instructions,
@@ -211,6 +212,7 @@ const {
   emitAnalyticsForTerminalRun,
   readAllAnalyticsRecords,
 } = await import('../runs/analytics.js');
+const { sendBackStaleReceiptOnce } = await import('./stale-receipt-send-back.js');
 const { restartDisposition, representResultDecisions } = await import('../run-engine/recovery.js');
 const { runCancelTransitionLocked } = await import('../methods/run/lifecycle-control.js');
 
@@ -1041,6 +1043,103 @@ test('restart holds again a run a cut-short completion send-back left without a 
   assert.equal(run.status, 'needs-decision');
   assert.equal(pending().payload.stoppedAt, 'complete');
 });
+
+/** The QA hold refused only for a stale receipt, held for the engine's own send-back. */
+async function heldForStaleReceipt(): Promise<void> {
+  await heldQa();
+  run.steps.find((step) => step.name === S.COMPLETE)!.outputs = {
+    gatePrerequisiteRefusal: {
+      reasons: [
+        {
+          code: 'deterministic-stale',
+          prerequisite: 'deterministic',
+          message: 'Step 4 is stale.',
+          actionId: 'hold',
+        },
+      ],
+    },
+  };
+  await holdRunForResultDecision(run.id, 'complete', 'COMPLETE was refused', {
+    staleReceiptHold: { evidenceKept: true },
+  });
+}
+
+const outcomes: Array<{
+  name: string;
+  arrange: () => void;
+  outcome: 'sent' | 'unsent' | 'uncertain';
+}> = [
+  { name: 'confirmed and monitoring resumed', arrange: () => {}, outcome: 'sent' },
+  {
+    name: 'unacknowledged and monitoring resumed',
+    arrange: () => (delivery = 'unconfirmed'),
+    outcome: 'sent',
+  },
+  {
+    name: 'refused because the pane is gone',
+    arrange: () => (deliveryError = new OperatorInstructionNotAttemptedError('pane is gone')),
+    outcome: 'unsent',
+  },
+  {
+    name: 'left untyped by a held composer',
+    arrange: () => (delivery = 'not-attempted'),
+    outcome: 'unsent',
+  },
+  {
+    name: 'unacknowledged and monitoring did not resume',
+    arrange: () => {
+      delivery = 'unconfirmed';
+      replayError = new Error('monitor unavailable');
+    },
+    outcome: 'uncertain',
+  },
+  {
+    name: 'confirmed and monitoring did not resume',
+    arrange: () => (replayError = new Error('monitor unavailable')),
+    outcome: 'uncertain',
+  },
+  {
+    name: 'queued by the worker host',
+    arrange: () => (delivery = 'queued'),
+    outcome: 'uncertain',
+  },
+];
+for (const { name, arrange, outcome } of outcomes)
+  test(`an automatic send-back ${name} is ${outcome}`, async () => {
+    await heldForStaleReceipt();
+    arrange();
+    assert.equal(await sendBackStaleReceiptOnce(run.id), outcome);
+    assert.equal(feedback.length, 1);
+    if (outcome !== 'sent') {
+      assert.ok(pending(), 'held again');
+      assert.deepEqual(run.engineState?.staleReceiptHold, { evidenceKept: true });
+    }
+  });
+
+for (const acknowledged of [true, false])
+  test(`a restart after ${acknowledged ? 'acknowledged' : 'unsent'} feedback ${acknowledged ? 'only resumes monitoring' : 'sends it once'}`, async () => {
+    await heldForStaleReceipt();
+    if (acknowledged) replayError = new Error('gateway stopped');
+    else deliveryError = new OperatorInstructionNotAttemptedError('gateway stopped');
+    // The re-hold is what the stopped gateway never wrote.
+    failPersist = 'held for a result decision';
+    await sendBackStaleReceiptOnce(run.id);
+    failPersist = null;
+    replayError = null;
+    deliveryError = undefined;
+    run = JSON.parse(JSON.stringify(run));
+    assert.equal(pending(), undefined);
+    assert.equal(restartDisposition(run), 'resume-send-back');
+    const typed = feedback.length;
+    replays = [];
+
+    assert.equal(await sendBackStaleReceiptOnce(run.id), 'sent');
+
+    assert.equal(feedback.length - typed, acknowledged ? 0 : 1);
+    assert.equal(feedback.at(-1)!.key, feedback[0].key, 'the same instruction');
+    assert.match(feedback.at(-1)!.text, /Step 4 is stale\./);
+    assert.deepEqual(replays, [{ runId: run.id, stepName: 'monitor', triggeredBy: 'operator' }]);
+  });
 
 test('a send-back whose replay and re-hold both fail reports both', async () => {
   await heldQa();
