@@ -1,0 +1,1 @@
+- The recipe concepts page explains that a configured `revision` is a minimum commit and how `exactRevision` or `RECIPE_EXACT_REVISION=1` requires the exact one.
