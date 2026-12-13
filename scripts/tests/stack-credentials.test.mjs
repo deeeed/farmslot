@@ -62,7 +62,7 @@ function fixture(t, auth = '') {
   const capture = path.join(root, 'capture.json');
   writeFileSync(
     path.join(bin, 'yarn'),
-    '#!/usr/bin/env node\nconst fs=require("node:fs");fs.writeFileSync(process.env.STACK_CREDENTIAL_CAPTURE,JSON.stringify(Object.fromEntries(["FARMSLOT_NODE_TOKEN","FARMSLOT_GATEWAY_TOKEN","FARMSLOT_GATEWAY_PASSWORD","GATEWAY_URL","GATEWAY_HOST","FARMSLOT_GATEWAY_AUTH_MODE","FARMSLOT_UI_HOST","FARMSLOT_UI_ALLOWED_HOSTS","FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS","FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS","FARMSLOT_DEV_UI_ORIGINS","NODE_ENV","FARMSLOT_HOME","NODE_OPTIONS","TYPESAFE_API_KEY","FARMSLOT_ASSESSMENT_MODEL","FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID"].map(k=>[k,process.env[k]??null]))));if(process.env.STACK_KEEP_CAPTURE_RUNNING==="1")setInterval(()=>{},20);\n',
+    '#!/usr/bin/env node\nconst fs=require("node:fs");fs.writeFileSync(process.env.STACK_CREDENTIAL_CAPTURE,JSON.stringify(Object.fromEntries(["FARMSLOT_NODE_TOKEN","FARMSLOT_GATEWAY_TOKEN","FARMSLOT_GATEWAY_PASSWORD","GATEWAY_URL","GATEWAY_HOST","FARMSLOT_GATEWAY_AUTH_MODE","FARMSLOT_UI_HOST","FARMSLOT_UI_ALLOWED_HOSTS","FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS","FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS","FARMSLOT_DEV_UI_ORIGINS","NODE_ENV","FARMSLOT_HOME","NODE_OPTIONS","TYPESAFE_API_KEY","FARMSLOT_ASSESSMENT_MODEL","FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID","FARMSLOT_RUNS_DIR"].map(k=>[k,process.env[k]??null]))));if(process.env.STACK_KEEP_CAPTURE_RUNNING==="1")setInterval(()=>{},20);\n',
     { mode: 0o755 },
   );
   const env = {
@@ -307,6 +307,46 @@ test('sandbox home stays private through checkout config and Node child reloads'
   );
   assert.equal(readFileSync(path.join(hostHome, 'credentials.json'), 'utf8'), activated);
   assert.equal(existsSync(path.join(child.FARMSLOT_HOME, 'credentials.json')), false);
+});
+
+test('an activated sandbox stays on loopback and owns its native sessions', (t) => {
+  const f = fixture(t);
+  const home = path.join(f.root, 'runtime/home-auth');
+  mkdirSync(home, { recursive: true });
+  writeFileSync(
+    path.join(home, 'credentials.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      activatedAt: '2026-10-10T00:00:00.000Z',
+      principals: [],
+      credentials: [],
+    }),
+  );
+  writeFileSync(
+    path.join(f.root, '.env.ports'),
+    'GATEWAY_PORT=0\nVITE_PORT=0\nFARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=local-admin\nFARMSLOT_RUNS_DIR=/operator/.runs\n',
+  );
+  const start = (env = {}) => {
+    execFileSync(
+      'bash',
+      [
+        '-c',
+        'source "$1"; isolate_sandbox_home "$2" home-auth; bash "$3"',
+        'fixture',
+        path.join(f.root, 'scripts/lib/stack-credentials.sh'),
+        f.env.FARMSLOT_RUNTIME_DIR,
+        path.join(f.root, 'scripts/dev.sh'),
+      ],
+      { env: { ...f.env, ...env }, stdio: 'pipe' },
+    );
+    return JSON.parse(readFileSync(f.capture, 'utf8'));
+  };
+  const child = start({ FARMSLOT_SANDBOX_NATIVE_OWNER: 'test-automation' });
+  assert.equal(child.FARMSLOT_HOME, realpathSync(home));
+  assert.equal(child.GATEWAY_HOST, '127.0.0.1');
+  assert.equal(child.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID, 'test-automation');
+  assert.equal(child.FARMSLOT_RUNS_DIR, path.join(realpathSync(home), 'runs'));
+  assert.equal(start().FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID, 'local-admin');
 });
 
 test('stack-local ports restore their bind host without retired auth policy', (t) => {

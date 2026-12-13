@@ -46,6 +46,13 @@ import {
   listCdpTargets,
 } from '@farmslot/recipe-runner/runtime/cdp';
 
+import {
+  openSignedInTab,
+  opensSignedInTab,
+  resolveRecipeGateway,
+  UI_ACTIONS,
+} from './gateway-sign-in.mjs';
+
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
 const {
@@ -506,11 +513,13 @@ export function selectCommandCenterTarget(targets, uiUrl, preferredHash) {
   return selected;
 }
 
-async function connectPage(cdpPort, preferredHash, uiUrl) {
+async function connectPage(cdpPort, preferredHash, uiUrl, tabId) {
   const targets = await listCdpTargets('127.0.0.1', cdpPort);
-  const page = await CdpWebPage.connectToTarget(
-    selectCommandCenterTarget(targets, uiUrl, preferredHash),
-  );
+  const target = tabId
+    ? targets.find(({ id }) => id === tabId)
+    : selectCommandCenterTarget(targets, uiUrl, preferredHash);
+  if (!target) throw new Error('The signed-in tab of this recipe run is gone.');
+  const page = await CdpWebPage.connectToTarget(target);
   // Background targets can accept CDP calls while dropping native control interactions.
   try {
     await page.session.call('Page.bringToFront');
@@ -519,18 +528,6 @@ async function connectPage(cdpPort, preferredHash, uiUrl) {
     page.close();
     throw error;
   }
-}
-
-// Seed the same localStorage keys the UI reads (ui/src/gateway-url.ts) so the slot UI
-// authenticates to the slot gateway on load — without the worker having to log the recipe
-// browser in (which wastes setup tokens and surfaces as "token missing").
-export function gatewayTokenSeedScript(token) {
-  return `try { localStorage.setItem('farmslot.gateway.authMode', 'token'); localStorage.setItem('farmslot.gateway.token', ${JSON.stringify(token)}); } catch (e) {}`;
-}
-
-async function resolveGatewayToken() {
-  const { automationGatewayTarget } = await import('../../../../scripts/lib/gateway-profile.mjs');
-  return (await automationGatewayTarget())?.credential.token ?? '';
 }
 
 // The recipe Chrome's pid on its CDP port. lsof runs synchronously, so its wait is
@@ -550,7 +547,9 @@ export async function pidListeningOnPort(port, listenerPids = cdpListenerPids) {
   }
 }
 
-async function resolveWebVideoRecorder(cdpPort, captureHelperPath) {
+async function resolveWebVideoRecorder(cdpPort, captureHelperPath, tabId) {
+  // capture-helper records the browser's largest window, which can be the slot's own tab.
+  if (tabId) return createCdpVideoRecorder({ cdpPort });
   // A busy host capture slot falls back to CDP at once instead of waiting for it.
   const captureRecorder = createCaptureHelperVideoRecorder({
     captureHelperPath,
@@ -617,6 +616,8 @@ export async function resolveRecordingTarget(options, deps = {}) {
 // The run needs a recording target for any recorder, but only capture-helper uses it:
 // the CDP recorder captures by port, so it gets the descriptor without the lsof lookup.
 export async function resolveRunRecordingTarget(recorderName, options, deps = {}) {
+  if (options.tabId)
+    return { kind: 'cdp-page', host: '127.0.0.1', port: options.cdpPort, targetId: options.tabId };
   if (recorderName === 'capture-helper') return resolveRecordingTarget(options, deps);
   return resolveRecordingTarget(options, { ...deps, pidListeningOnPort: async () => undefined });
 }
@@ -769,49 +770,29 @@ async function main() {
     'manual',
     'call',
   ];
-  const uiActions = [
-    'ui.navigate',
-    'ui.press',
-    'ui.key_press',
-    'ui.set_input',
-    'ui.scroll',
-    'ui.scroll_to',
-    'ui.swipe',
-    'ui.pan',
-    'ui.drag',
-    'ui.long_press',
-    'ui.wait_for',
-    'ui.screenshot',
-    'ui.capture_surface',
-    'app.status',
-    'app.lifecycle',
-    'app.hud',
-    'app.trace',
-  ];
-  const implementedActions = new Set([...coreActions, ...uiActions]);
+  const implementedActions = new Set([...coreActions, ...UI_ACTIONS]);
   const filteredManifest = commandCenterActionManifest(manifest, implementedActions);
   const filteredActions = Object.keys(filteredManifest.actions);
 
-  const gatewayToken = await resolveGatewayToken(options.projectRoot);
+  const gateway = await resolveRecipeGateway();
+  const trust = resolveCommandCenterRecipeTrust();
+  const invocationTrust = trust.source?.trust ?? COMMAND_CENTER_RECIPE_SOURCE.trust;
+  const librarySources = applyTaskLocalInvocationTrust(
+    await resolveRecipeLibrarySources({ recipePath }),
+    invocationTrust,
+  );
+  const drivesPage = await recipeGraphUsesAnyAction(recipeRaw, new Set(UI_ACTIONS), librarySources);
+
+  const { browser, tabId } = opensSignedInTab(gateway, drivesPage, options)
+    ? await openSignedInTab(options.cdpPort, uiUrl, gateway)
+    : {};
   let preferredHash = '';
   const cdpTransport = createCdpWebUiTransport({
     async getPage(input) {
       if (input.action === 'ui.navigate') {
         preferredHash = hashFromNavigateTarget(String(input.node.url ?? input.node.target ?? ''));
       }
-      const page = await connectPage(options.cdpPort, preferredHash, uiUrl);
-      if (gatewayToken) {
-        try {
-          await page.evaluate(gatewayTokenSeedScript(gatewayToken));
-        } catch (error) {
-          console.warn(
-            `[run-recipe] failed to seed gateway token into recipe browser: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-        }
-      }
-      return page;
+      return connectPage(options.cdpPort, preferredHash, uiUrl, tabId);
     },
   });
 
@@ -821,10 +802,10 @@ async function main() {
   );
 
   const webVideoRecorder = options.recordVideo
-    ? await resolveWebVideoRecorder(options.cdpPort, captureHelperBin())
+    ? await resolveWebVideoRecorder(options.cdpPort, captureHelperBin(), tabId)
     : undefined;
   const recordingTarget = options.recordVideo
-    ? await resolveRunRecordingTarget(webVideoRecorder?.name, options)
+    ? await resolveRunRecordingTarget(webVideoRecorder?.name, { ...options, tabId })
     : undefined;
   const videoRecorder =
     webVideoRecorder?.name === 'capture-helper'
@@ -835,16 +816,7 @@ async function main() {
         )
       : webVideoRecorder;
 
-  const trust = resolveCommandCenterRecipeTrust();
-  const invocationTrust = trust.source?.trust ?? COMMAND_CENTER_RECIPE_SOURCE.trust;
-  const librarySources = applyTaskLocalInvocationTrust(
-    await resolveRecipeLibrarySources({ recipePath }),
-    invocationTrust,
-  );
-  const hudEnabled =
-    filteredActions.includes('app.hud') &&
-    (options.recordVideo ||
-      (await recipeGraphUsesAnyAction(recipeRaw, new Set(uiActions), librarySources)));
+  const hudEnabled = filteredActions.includes('app.hud') && (options.recordVideo || drivesPage);
   const activeActions = hudEnabled
     ? filteredActions
     : filteredActions.filter((action) => action !== 'app.hud');
@@ -914,6 +886,7 @@ async function main() {
         : false,
       env: {
         FARMSLOT_CDP_PORT: String(options.cdpPort),
+        ...(tabId ? { FARMSLOT_CDP_TARGET: tabId } : {}),
         FARMSLOT_UI_URL: uiUrl,
         GATEWAY_PORT: String(options.gatewayPort ?? ''),
         FARMSLOT_SLOT_ID: options.slotId,
@@ -921,6 +894,7 @@ async function main() {
     },
     process.env.RECIPE_TASK_DIR || process.env.FARMSLOT_TASK_DIR,
   );
+  browser?.close();
 
   if (options.json) {
     console.log(JSON.stringify(result, null, 2));

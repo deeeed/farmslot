@@ -27,6 +27,7 @@
 //
 // Env:
 //   FARMSLOT_CDP_PORT       CDP port (default 9323).
+//   FARMSLOT_CDP_TARGET     Id of the only tab to act on. A signed-in recipe run sets it for its commands.
 //   FARMSLOT_CDP_HOST       CDP address (default 127.0.0.1); must match debug-chrome.sh.
 //   FARMSLOT_UI_URL         Command Center URL used by `goto` for hash targets (default from .env.ports VITE_PORT, else 5174).
 //   FARMSLOT_DESKTOP_ORIGIN Explicit trusted Electron desktop UI origin (required when driving Farmslot Desktop).
@@ -47,6 +48,7 @@ import {
   automationGatewayUrl,
 } from '../../../scripts/lib/gateway-profile.mjs';
 
+import { grantClipboard, selectReusableTab, selectTab } from './cdp-tabs.mjs';
 import {
   measureOfflineClientStore,
   observeIdleGatewayReads,
@@ -256,16 +258,7 @@ function matchesNavigatedRoute(actualUrl, expectedUrl) {
 }
 
 async function findTab(hash) {
-  const tabs = await listTabs();
-  const pages = tabs.filter((t) => t.type === 'page');
-  if (!hash || hash === '-') return pages[0];
-  if (hash.startsWith('@')) return pages.find((tab) => tab.id === hash.slice(1)) ?? null;
-  if (hash.startsWith('id:')) return pages.find((page) => page.id === hash.slice(3)) ?? null;
-  const needle = hash.startsWith('#') ? hash : `#${hash}`;
-  // Intentionally no fallback to pages[0] when a hash is specified: silently
-  // retargeting to another tab lets validation scripts "pass" against an
-  // unrelated page or mutate the wrong one. Caller handles null → die.
-  return pages.find((t) => t.url?.includes(needle)) ?? null;
+  return selectTab(await listTabs(), hash);
 }
 
 async function createTab(url) {
@@ -274,27 +267,6 @@ async function createTab(url) {
   });
   if (!res.ok) die(`failed to create CDP tab on :${CDP_PORT} (status ${res.status})`, 2);
   return res.json();
-}
-
-async function findReusableTab(url) {
-  const target = new URL(url);
-  const pages = (await listTabs()).filter((t) => t.type === 'page');
-  const parseUrl = (value) => {
-    try {
-      return new URL(value);
-    } catch {
-      return null;
-    }
-  };
-  const sameOrigin = pages.filter((tab) => parseUrl(tab.url)?.origin === target.origin);
-  return (
-    sameOrigin.find((tab) => {
-      const current = parseUrl(tab.url);
-      return current?.pathname === target.pathname && current.hash === target.hash;
-    }) ??
-    sameOrigin[0] ??
-    null
-  );
 }
 
 function connect(wsUrl, onEvent) {
@@ -394,10 +366,12 @@ async function waitForNavigatedRoute(call, url) {
 async function navigateTab(target, forceNew = false) {
   const url = commandCenterUrl(target);
   let reused = false;
-  let tab = forceNew ? null : await findReusableTab(url);
+  let tab = forceNew ? null : selectReusableTab(await listTabs(), url);
   if (tab) {
     reused = true;
   } else {
+    if (process.env.FARMSLOT_CDP_TARGET)
+      die('this recipe run drives one signed-in tab, and a new tab would not be signed in', 2);
     tab = await createTab(url);
   }
   await withCdpConnection(connect, tab.webSocketDebuggerUrl, async ({ call }) => {
@@ -445,15 +419,15 @@ async function focusTab(hash) {
   // `about:blank` and similar yield the literal string "null", which would make
   // the permission grant a silent no-op.
   if (origin === 'null') die(`tab ${tab.url} has no origin to grant clipboard access to`, 2);
-  const versionRes = await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/version`);
-  if (!versionRes.ok) die(`CDP not reachable on :${CDP_PORT}`, 2);
-  const { webSocketDebuggerUrl } = await versionRes.json();
-  await withCdpConnection(connect, webSocketDebuggerUrl, async (browser) => {
-    await browser.call('Browser.grantPermissions', {
-      origin,
-      permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
-    });
-  });
+  // The run that opened this tab holds its grant, and granting it here again would end that one.
+  if (!process.env.FARMSLOT_CDP_TARGET) {
+    const versionRes = await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/version`);
+    if (!versionRes.ok) die(`CDP not reachable on :${CDP_PORT}`, 2);
+    const { webSocketDebuggerUrl } = await versionRes.json();
+    await withCdpConnection(connect, webSocketDebuggerUrl, (browser) =>
+      grantClipboard(browser.call, tab.id, origin),
+    );
+  }
   return {
     id: tab.id,
     url: tab.url,

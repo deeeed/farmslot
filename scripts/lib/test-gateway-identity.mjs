@@ -15,4 +15,4 @@ try {
   await loader.unregister();
 }
 
-export const { testGatewayIdentity, testGatewayProfile } = identity;
+export const { sandboxGatewayIdentity, testGatewayIdentity, testGatewayProfile } = identity;

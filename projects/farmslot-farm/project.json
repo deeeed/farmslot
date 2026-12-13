@@ -69,7 +69,16 @@
         "description": "Git sync, deps, then boot this checkout's gateway and Vite UI on the slot port. Use for ff-* worktree sandboxes. Typecheck is not run here — use profile typecheck when you need it before dispatch.",
         "phases": ["git", "fixtures", "deps", "preflight", "health"],
         "hooks": {
-          "preflight": "FARMSLOT_SLOT_REPO={{repo}} bash {{farmslot_dir}}/projects/farmslot-farm/setup/sandbox-dev.sh start --gateway-port {{port}}"
+          "preflight": "FARMSLOT_SLOT_REPO={{repo}} bash {{farmslot_dir}}/projects/farmslot-farm/setup/sandbox-dev.sh start --solo --gateway-port {{port}}"
+        }
+      },
+      "sandbox-auth": {
+        "label": "Authenticated worktree sandbox \u2014 sync + start gateway with sign-in",
+        "description": "The sandbox profile with an activated credential store in its own home, on loopback. Recipes sign the browser in as the sandbox's test-automation admin. Use when a proof needs a signed-in principal, such as the native session launcher.",
+        "phases": ["git", "fixtures", "deps", "preflight", "health"],
+        "hooks": {
+          "preflight": "FARMSLOT_SLOT_REPO={{repo}} bash {{farmslot_dir}}/projects/farmslot-farm/setup/sandbox-dev.sh start --auth --gateway-port {{port}}",
+          "health_check": "FARMSLOT_SLOT_REPO={{repo}} bash {{farmslot_dir}}/projects/farmslot-farm/setup/sandbox-dev.sh health --auth --gateway-port {{port}}"
         }
       },
       "attach": {
