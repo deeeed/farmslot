@@ -9,6 +9,7 @@ import {
   isCompletionPrerequisiteFailure,
   isGateParkInFlightOrFreed,
   isTerminalRunStatus,
+  pendingResultDecision,
   PipelineSteps,
   pipelineStepsForRun,
   type Run,
@@ -17,6 +18,7 @@ import {
   type RunStatus,
   type RunStep,
   type SlotReleaseParams,
+  supersedePendingResultDecisions,
 } from '@farmslot/protocol';
 
 import {
@@ -342,7 +344,8 @@ async function runDeferredSlotRelease(release: SlotReleaseParams): Promise<void>
 
 /**
  * Refused completion retains its workers and slot until supported recovery. A blind trial has
- * no one to recover it: once its evidence is kept it fails and frees the slot.
+ * no one to recover it: once its evidence is kept it fails and frees the slot, unless the
+ * engine can send a stale receipt back to its worker first.
  */
 async function retainCompletionPrerequisiteFailure(
   runId: string,
@@ -350,7 +353,7 @@ async function retainCompletionPrerequisiteFailure(
   stepName: typeof S.COMPLETE | typeof S.FINALIZE,
   error: GatewayMethodError | PublishPackageRefusedError | DeterministicGateBlockedError,
 ): Promise<void> {
-  const frees = await trialEvidenceRetained(runId);
+  const evidenceKept = await trialEvidenceRetained(runId);
   const current = getRun(runId);
   if (runSupersededSince(current, generation)) return;
   const refusal =
@@ -362,8 +365,7 @@ async function retainCompletionPrerequisiteFailure(
   updateRunStep(runId, stepName, {
     status: 'failed',
     detail: error.message,
-    // Every hold keys on `gatePrerequisiteRefusal`, so a freed trial is an ordinary failure.
-    outputs: frees ? { trialCompletionRefusal: refusal } : { gatePrerequisiteRefusal: refusal },
+    outputs: { gatePrerequisiteRefusal: refusal },
   });
   const steps = pipelineStepsForRun(current!);
   for (const next of steps.slice(steps.indexOf(stepName) + 1)) {
@@ -371,9 +373,10 @@ async function retainCompletionPrerequisiteFailure(
   }
   // A delivered result waits for a person instead of failing (ADR-065
   // Amendment 7); without one the refusal stays Amendment 6's `failed`.
-  if (!frees && runDeliveredResult(getRun(runId)!)) {
-    // Only a refusal the engine sends back at once holds without a card first.
-    const sendBackDue = stepName === S.COMPLETE && staleReceiptSendBackDue(getRun(runId)!);
+  // Only a refusal the engine sends back at once holds without a card first.
+  const sendBackDue = stepName === S.COMPLETE && staleReceiptSendBackDue(getRun(runId)!);
+  let heldTrial = false;
+  if ((!evidenceKept || sendBackDue) && runDeliveredResult(getRun(runId)!)) {
     let held: Run | null | undefined;
     try {
       held = await holdRunForResultDecision(
@@ -392,17 +395,26 @@ async function retainCompletionPrerequisiteFailure(
       );
     }
     if (held !== undefined) {
-      // The run is held: a failed announcement never fails it.
-      if (held && sendBackDue && !(await sendBackStaleReceiptOnce(held)))
-        await announcePendingResultDecision(runId).catch((announceError: unknown) =>
-          console.warn(
-            `[run-engine] run ${runId.slice(0, 8)} held, but its decision was not announced: ${(announceError as Error).message}`,
-          ),
-        );
-      return;
+      const unsent = held && sendBackDue && !(await sendBackStaleReceiptOnce(held));
+      // Nobody decides a trial's hold, so one its worker did not get back fails too.
+      const undecided = held && evidenceKept && pendingResultDecision(getRun(runId) ?? held);
+      if (!undecided || !(await trialEvidenceRetained(runId))) {
+        // The run is held: a failed announcement never fails it.
+        if (unsent)
+          await announcePendingResultDecision(runId).catch((announceError: unknown) =>
+            console.warn(
+              `[run-engine] run ${runId.slice(0, 8)} held, but its decision was not announced: ${(announceError as Error).message}`,
+            ),
+          );
+        return;
+      }
+      heldTrial = true;
     }
   }
-  const collaborators = frees
+  // Every hold keys on `gatePrerequisiteRefusal`, so a freed trial is an ordinary failure.
+  if (evidenceKept)
+    updateRunStep(runId, stepName, { outputs: { trialCompletionRefusal: refusal } });
+  const collaborators = evidenceKept
     ? terminalCollaborators(
         Events.RUN_UPDATED,
         terminalSlotCleanup(
@@ -419,15 +431,17 @@ async function retainCompletionPrerequisiteFailure(
     runId,
     kind: 'fail',
     actor: 'engine',
-    patch: {
+    ...(heldTrial ? { settlingStatus: 'needs-decision' as const } : {}),
+    patch: (latest) => ({
       status: 'failed',
       completedAt: new Date().toISOString(),
       error: error.message,
+      decisions: supersedePendingResultDecisions(latest.decisions, new Date().toISOString()),
       metrics: {
         ...current!.metrics,
         outcome: error instanceof PublishPackageRefusedError ? 'failure' : 'partial',
       },
-    },
+    }),
     collaborators,
   });
 }

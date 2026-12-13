@@ -64,6 +64,11 @@ let reviewError: (() => Promise<Error>) | null = null;
 /** What COMPLETE throws; the gate refusal of 3e2f400a unless a test sets another. */
 let completeError: (() => Promise<Error>) | null = null;
 
+/** Whether the run is a blind trial whose evidence is safe outside its slot. */
+let trialKept = false;
+mock.module('./trial-completion-refusal.js', {
+  namedExports: { trialEvidenceRetained: async () => trialKept },
+});
 mock.module('./post-dispatch-steps.js', {
   namedExports: {
     executeReviewStep: async () => {
@@ -599,6 +604,57 @@ test('a failed automatic send-back re-holds with exactly one decision card', asy
   assert.equal(sendBacks.length, 1);
   assert.ok(pendingResultDecision(run), 'held again for a person');
   assert.equal(decisionCards(), 1);
+});
+
+const settledTrial = () => {
+  assert.equal(run.status, 'failed');
+  assert.equal(isCompletionPrerequisiteFailure(run), false, 'nothing holds its slot');
+  assert.equal(pendingResultDecision(run), undefined, 'nobody is asked');
+};
+
+test('a blind trial gets a stale receipt back once, then fails without a hold', async (t) => {
+  trialKept = true;
+  t.after(() => {
+    trialKept = false;
+  });
+  run = tat4146v2(v2Output);
+  sendBacks.length = 0;
+  broadcasts.length = 0;
+  await completeRefused([staleReason]);
+  assert.equal(sendBacks.length, 1);
+  assert.notEqual(run.status, 'failed');
+  backAtComplete();
+
+  await completeRefused([staleReason]);
+  assert.equal(sendBacks.length, 1, 'still one send-back');
+  assert.equal(decisionCards(), 0);
+  settledTrial();
+});
+
+test('a blind trial fails at once on a check that is not stale', async (t) => {
+  trialKept = true;
+  t.after(() => {
+    trialKept = false;
+  });
+  run = tat4146v2(v2Output);
+  sendBacks.length = 0;
+  await completeRefused([failedReason]);
+  assert.equal(sendBacks.length, 0);
+  settledTrial();
+});
+
+test('a blind trial whose worker cannot be reached fails instead of waiting for a person', async (t) => {
+  trialKept = true;
+  sendBackError = new Error('worker pane is gone');
+  t.after(() => {
+    trialKept = false;
+    sendBackError = null;
+  });
+  run = tat4146v2(v2Output);
+  sendBacks.length = 0;
+  await completeRefused([staleReason]);
+  assert.equal(sendBacks.length, 1);
+  settledTrial();
 });
 
 test('the hold lists only the reasons that gated COMPLETE, so one excluded reason does not block the send-back', async () => {

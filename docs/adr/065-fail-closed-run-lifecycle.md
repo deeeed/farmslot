@@ -989,10 +989,16 @@ completion replay drops resolved decisions. Any later refusal waits for a person
 
 ## Amendment 15: a blind trial's refused completion frees its slot, 2026-12-13
 
-**Status:** Accepted (lead, 2026-12-13). It changes Amendments 6, 7 and 14 for blind trials only, whose held slots nobody replays.
+**Status:** Accepted (lead, 2026-12-13). It changes Amendments 6 and 7 for blind trials only, whose held slots nobody replays.
 
 When COMPLETE or FINALIZE refuses a blind trial, the gateway copies the worker's artifacts
 out of the slot again and freezes the first output. If both succeed, the trial ends `failed`,
-delivered or not, with ordinary failed-run cleanup, no result decision and no send-back. If
-either fails, the slot holds the only copy and stays held. The step records
-`trialCompletionRefusal` instead of the `gatePrerequisiteRefusal` that every hold reads.
+delivered or not, with ordinary failed-run cleanup and no result decision. If either fails,
+the slot holds the only copy and stays held.
+
+Amendment 14's one send-back still comes first: a delivered trial refused only for stale
+receipts goes back to its worker once. It ends as above when the worker cannot be reached or
+the next completion is refused too. The frozen first output never changes after that.
+
+The step records `trialCompletionRefusal` instead of the `gatePrerequisiteRefusal` that every
+hold reads.

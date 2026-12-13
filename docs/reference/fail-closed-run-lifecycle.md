@@ -558,8 +558,9 @@ A refused COMPLETE or FINALIZE prerequisite ends the pipeline as `needs-decision
 when the run delivered a result, otherwise as `failed`; it MUST NOT leave the run
 labelled `completing` after the step stops. A blind trial is the exception: once its
 artifacts are copied out of the slot and its first output is frozen, it MUST end
-`failed` and release its slot like any failed run; if either step fails it keeps the
-hold below (Amendment 15). For every other run this failure alone
+`failed` and release its slot like any failed run, after the one send-back a stale
+receipt gets (Amendment 14); if either step fails it keeps the hold below
+(Amendment 15). For every other run this failure alone
 MUST NOT release a worker, slot or runtime whose shutdown is unconfirmed.
 Dispatch occupancy, orphan cleanup and automatic recovery MUST retain this failed
 gate for explicit operator recovery.
