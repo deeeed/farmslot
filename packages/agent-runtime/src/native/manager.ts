@@ -134,9 +134,9 @@ export class NativeSessionManager {
     requester?: NativeSessionRequester,
     trustedExecutable?: string,
   ): Promise<NativeSessionInfo> {
-    const resumed = workerLaunch ? undefined : this.hostStopped.join(owner, params);
-    if (resumed) return resumed;
-    return createSession(this.state, owner, params, workerLaunch, requester, trustedExecutable);
+    const create = () =>
+      createSession(this.state, owner, params, workerLaunch, requester, trustedExecutable);
+    return (workerLaunch ? undefined : this.hostStopped.join(owner, params, create)) ?? create();
   }
 
   ensure(

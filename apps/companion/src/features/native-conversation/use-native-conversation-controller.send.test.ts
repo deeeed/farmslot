@@ -205,6 +205,7 @@ mock.module('../../lib/native-conversation', {
     resolveRestoredConversationControls: () => ({
       draft: '',
       pending: undefined,
+      queued: [],
       responses: [],
       appliedSeq: undefined,
       shouldPersist: false,

@@ -15,7 +15,10 @@ function readIfPresent<T>(file: string): T | undefined {
   }
 }
 
-/** Processes found to be the recorded ones, so that repeated checks of one start no `ps`. */
+/**
+ * Processes found to be the recorded ones, so that repeated checks of one start no `ps`. Its PID
+ * may have another process by the next check; a lost connection clears this (`connectionLost`).
+ */
 export type ConfirmedProcesses = Set<string>;
 
 function confirmedAlive(recorded: RecordedProcess, confirmed: ConfirmedProcesses): boolean {
@@ -60,6 +63,12 @@ const LOST_CONNECTION = new Set<unknown>([
   'ENOENT',
   'EPIPE',
 ]);
+/** Whether `error` is a lost connection, not an answer; its host then has to be confirmed again. */
+export function connectionLost(error: unknown, confirmed: ConfirmedProcesses): boolean {
+  const lost = error instanceof Error && 'code' in error && LOST_CONNECTION.has(error.code);
+  if (lost) confirmed.clear();
+  return lost;
+}
 /** How long a host that was killed can still look alive. */
 const DYING_MS = 1_000;
 
@@ -69,13 +78,14 @@ const DYING_MS = 1_000;
  */
 export async function lostWithHost(
   error: unknown,
-  root: string,
+  { root, confirmed }: { root: string; confirmed: ConfirmedProcesses },
   host: HostIdentity | undefined,
-  confirmed: ConfirmedProcesses,
 ): Promise<boolean> {
-  if (!(error instanceof Error && 'code' in error && LOST_CONNECTION.has(error.code))) return false;
+  if (!connectionLost(error, confirmed)) return false;
   const deadline = Date.now() + DYING_MS;
-  while (host && hostRuns(root, confirmed, host)) {
+  // Its own confirmation: the shared one must not keep a supervisor that may be ending.
+  const dying: ConfirmedProcesses = new Set();
+  while (host && hostRuns(root, dying, host)) {
     if (Date.now() >= deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }

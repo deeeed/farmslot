@@ -327,7 +327,7 @@ export interface NativeSessionInfo
   errorCode?: string;
   errorUserAction?: string;
   recovery?: string;
-  /** Set by the host on an ended session that its host's stop cut off: the next message resumes it. */
+  /** Its host's stop cut it off and it has not run since: once ended, the next message resumes it. */
   resumesOnInput?: true;
   runner: string;
   nativeSessionId: string;

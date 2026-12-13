@@ -75,6 +75,7 @@ inherited Git configuration cannot cross the boundary.
 | `RECIPE_WEB_DAPP_POLICY`          | Locates project recipe inputs, browser binary or application development server.                    |
 | `RECIPE_HARNESS_CHROME_BIN`       | Locates project recipe inputs, browser binary or application development server.                    |
 | `RECIPE_HARNESS_BROWSER`          | Locates project recipe inputs, browser binary or application development server.                    |
+| `MM_HARNESS_BIN`                  | Selects the recipe harness version the node pins, instead of the one on `PATH`.                     |
 | `TERMINAL_CHROME_BIN`             | Locates project recipe inputs, browser binary or application development server.                    |
 | `WATCHER_PORT`                    | Locates project recipe inputs, browser binary or application development server.                    |
 | `METRO_PORT`                      | Locates project recipe inputs, browser binary or application development server.                    |

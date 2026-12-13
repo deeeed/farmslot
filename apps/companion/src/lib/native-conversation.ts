@@ -190,6 +190,7 @@ export function nativeFollowAction(input: {
 export interface SavedConversationControls<TPending = unknown> {
   draft?: string;
   pending?: TPending;
+  queued?: TPending[];
   responses?: string[];
 }
 
@@ -223,6 +224,7 @@ export function mergeIncomingConversationDraft(
 export interface RestoredConversationControls<TPending = unknown> {
   draft: string;
   pending: TPending | undefined;
+  queued: TPending[];
   responses: string[];
   appliedSeq?: number;
   shouldPersist: boolean;
@@ -259,6 +261,7 @@ export function resolveRestoredConversationControls<TPending>(input: {
   lastAppliedSeq?: number;
 }): RestoredConversationControls<TPending> {
   const pending = input.saved?.pending;
+  const queued = input.saved?.queued ?? [];
   const responses = input.saved?.responses ?? [];
   const request = input.pendingRequest;
   if (request && request.seq !== input.lastAppliedSeq) {
@@ -269,6 +272,7 @@ export function resolveRestoredConversationControls<TPending>(input: {
         request.preserveExisting,
       ),
       pending,
+      queued,
       responses,
       appliedSeq: request.seq,
       shouldPersist: true,
@@ -282,6 +286,7 @@ export function resolveRestoredConversationControls<TPending>(input: {
     return {
       draft: mergeIncomingConversationDraft(input.saved?.draft, queuedText, preserveExisting),
       pending,
+      queued,
       responses,
       appliedSeq: input.lastAppliedSeq,
       shouldPersist: true,
@@ -290,6 +295,7 @@ export function resolveRestoredConversationControls<TPending>(input: {
   return {
     draft: input.saved?.draft ?? input.routeDraft ?? '',
     pending,
+    queued,
     responses,
     appliedSeq: input.lastAppliedSeq,
     shouldPersist: false,

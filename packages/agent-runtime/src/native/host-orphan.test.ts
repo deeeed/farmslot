@@ -62,6 +62,21 @@ test(
   },
 );
 
+test(
+  'a process that only the failed stop of the last supervisor recorded is stopped',
+  { timeout: 5_000 },
+  async (t) => {
+    const { root, host, server } = await orphanedHome(t);
+    rmSync(join(root, 'sessions', 'one.journal'));
+    const ended = once(server.child, 'exit');
+    const { pid, identity } = server;
+    const observedProcesses = [{ pid, parent: 1, group: pid, identity }];
+    write(join(root, 'cleanup.json'), { hostPid: host.pid, state: 'unknown', observedProcesses });
+    await stopOrphanedHost(root, () => {});
+    assert.deepEqual(await ended, [null, 'SIGKILL']);
+  },
+);
+
 test('a reused PID, and the host of a running supervisor, are left alone', async (t) => {
   const { root, host, server, journal } = await orphanedHome(t);
   const recorded = { pid: process.pid, identity: processStartIdentity(process.pid) };

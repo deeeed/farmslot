@@ -1,0 +1,2 @@
+- You can send more messages while the agent runs a command. A steered or queued message no longer locks the composer until the command or the turn ends.
+- Your own queued messages are listed above the composer with the others, each with its Edit, Steer and Cancel actions. Text the host gives back goes in front of what you are typing instead of replacing it.

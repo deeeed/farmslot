@@ -16,12 +16,15 @@ interface PrimitiveProps {
   disabled?: boolean;
   value?: string;
   onPress?: () => void;
+  style?: unknown;
 }
 
 const pressHandlers = new Map<string, () => void>();
+const stylesById = new Map<string, unknown>();
 
 function primitive(tag: string) {
-  return ({ children, testID, disabled, value, onPress }: PrimitiveProps) => {
+  return ({ children, testID, disabled, value, onPress, style }: PrimitiveProps) => {
+    if (testID) stylesById.set(testID, style);
     if (testID && onPress) pressHandlers.set(testID, onPress);
     return React.createElement(tag, { 'data-testid': testID, disabled, value }, children);
   };
@@ -29,10 +32,13 @@ function primitive(tag: string) {
 
 mock.module('react-native', {
   namedExports: {
+    Image: primitive('img'),
     Pressable: primitive('button'),
+    ScrollView: primitive('section'),
     StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.5 },
     Text: primitive('span'),
     TextInput: primitive('textarea'),
+    useWindowDimensions: () => ({ height: 1000, width: 400 }),
     View: primitive('div'),
   },
 });
@@ -116,7 +122,6 @@ test('NativeQueuedFollowUpsStrip renders remote queued preview, Other client chi
     React.createElement(NativeQueuedFollowUpsStrip, {
       items,
       disabled: false,
-      hideLocalPending: true,
       onSteer: (item) => steered.push(item.commandId),
       onCancel: (item) => cancelled.push(item.commandId),
     }),
@@ -131,8 +136,8 @@ test('NativeQueuedFollowUpsStrip renders remote queued preview, Other client chi
   assert.match(markup, /2 attachments/);
   assert.match(markup, /companion-native-queued-strip-steer/);
   assert.match(markup, /companion-native-queued-strip-cancel/);
-  // Local pending item is hidden when already shown in NativePendingMessageCard.
-  assert.doesNotMatch(markup, /Local pending message/);
+  // This client's own queued message is listed with the others.
+  assert.match(markup, /Local pending message/);
   // Legacy remote receipt renders graceful fallback + hint without toggle.
   assert.match(markup, /Queued follow-up from another client/);
   assert.match(
@@ -145,12 +150,10 @@ test('NativeQueuedFollowUpsStrip renders remote queued preview, Other client chi
   // Steer button targets the first queued remote command cleanly.
   pressHandlers.get('companion-native-queued-strip-steer')?.();
   assert.deepEqual(steered, ['cmd-remote']);
-  // Empty or local-only with hideLocalPending renders null cleanly.
   const emptyMarkup = renderToStaticMarkup(
     React.createElement(NativeQueuedFollowUpsStrip, {
-      items: [makeItem({ commandId: 'cmd-local', isLocal: true })],
+      items: [],
       disabled: false,
-      hideLocalPending: true,
       onCancel: () => {},
     }) as ReactElement,
   );
@@ -294,4 +297,34 @@ test('NativeQueuedFollowUpsStrip renders Steer all (N) for >= 2 items, inline ed
   pressHandlers.get('companion-native-queued-edit-cancel')?.();
   assert.equal(saved, 1);
   assert.equal(cancelledEdit, 1);
+});
+
+test('queued image messages show their files, in an area that cannot push the input away', async () => {
+  const { NativeQueuedFollowUpsStrip } = await import('./NativeQueuedFollowUpsStrip');
+  const image = (attachmentId: string, filename: string) => ({
+    attachmentId,
+    filename,
+    kind: 'image' as const,
+    mimeType: 'image/png' as const,
+    byteLength: 2048,
+  });
+  const own = { text: undefined, attachmentCount: 1, isLocal: true };
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeQueuedFollowUpsStrip, {
+      items: [
+        makeItem({ ...own, commandId: 'q-1' }),
+        makeItem({ ...own, commandId: 'q-2' }),
+        makeItem({ commandId: 'q-3', attachmentCount: 1 }),
+      ],
+      attachments: { 'q-1': [image('a-1', 'before.png')], 'q-2': [image('a-2', 'after.png')] },
+      attachmentPreviewUris: { 'a-1': 'file:///before.png' },
+      disabled: false,
+      onCancel: () => {},
+    }),
+  );
+  assert.match(markup, /before\.png/);
+  assert.match(markup, /after\.png/);
+  assert.equal(markup.match(/<img/g)?.length, 1, 'a thumbnail where this device still has one');
+  assert.equal(markup.match(/companion-native-queued-attachments/g)?.length, 1, 'others: a count');
+  assert.deepEqual(stylesById.get('companion-native-queued-rows'), { maxHeight: 220 });
 });

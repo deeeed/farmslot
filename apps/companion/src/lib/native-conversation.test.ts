@@ -243,10 +243,12 @@ test('an Ask draft arriving before AsyncStorage restore completes never wipes sa
   // Once AsyncStorage resolves with a pending delivery command and answered requests,
   // merging keeps pending and responses intact while applying the Ask draft text.
   const savedPending = { commandId: 'cmd-99', generation: 'gen-1', text: 'In-flight command' };
+  const savedQueued = { commandId: 'cmd-98', generation: 'gen-1', text: 'Queued command' };
   const resolved = resolveRestoredConversationControls({
     saved: {
       draft: 'stale draft',
       pending: savedPending,
+      queued: [savedQueued],
       responses: ['req-1', 'req-2'],
     },
     pendingRequest: incoming,
@@ -255,6 +257,7 @@ test('an Ask draft arriving before AsyncStorage restore completes never wipes sa
   assert.deepEqual(resolved, {
     draft: 'Inspect blocked run-42',
     pending: savedPending,
+    queued: [savedQueued],
     responses: ['req-1', 'req-2'],
     appliedSeq: 1,
     shouldPersist: true,
@@ -287,6 +290,7 @@ test('a queued one-shot Ask draft overrides an existing empty saved draft while 
   assert.deepEqual(resolved, {
     draft: 'Diagnose failed run-501',
     pending: savedPending,
+    queued: [],
     responses: ['req-a'],
     appliedSeq: undefined,
     shouldPersist: true,
@@ -299,6 +303,7 @@ test('a queued one-shot Ask draft overrides an existing empty saved draft while 
   assert.deepEqual(normal, {
     draft: 'Existing unsent note',
     pending: savedPending,
+    queued: [],
     responses: ['req-a'],
     appliedSeq: undefined,
     shouldPersist: false,

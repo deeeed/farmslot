@@ -12,7 +12,7 @@ import { nativeHistoryParams } from '@farmslot/protocol/client-cache';
 import type { CompanionDraftAttachment } from '../../lib/native-attachments';
 import type { NativeWorkerViewTarget } from '../../lib/native-worker-target';
 
-import type { ConversationSnapshot } from './native-conversation-controller.types';
+import type { ConversationSnapshot, PendingCommand } from './native-conversation-controller.types';
 import {
   buildHistoryQuery,
   buildSetupPrefill,
@@ -24,6 +24,7 @@ import {
   createPendingCommand,
   formatWorkerLabel,
   reconcileScopedQueuedReceipts,
+  reconcileSentCommands,
   resolveConversationNode,
 } from './native-conversation-controller-helpers';
 import { deriveComposerStatus } from './native-conversation-view-model';
@@ -350,4 +351,156 @@ test('deriveComposerStatus blocks sending while uploading and hides pendingText 
   });
   assert.equal(pendingHidden.pendingText, undefined);
   assert.equal(pendingHidden.canSendInput, false);
+});
+
+const sent = (text: string, origin?: 'card') =>
+  createPendingCommand(
+    { sessionId: 'sess-1', executionNodeId: 'local' },
+    'gen-1',
+    text,
+    undefined,
+    origin,
+  );
+const receiptFor = (
+  commandId: string,
+  change: Partial<NativeCommandReceipt> = {},
+): NativeCommandReceipt => ({
+  commandId,
+  generation: 'gen-1',
+  state: 'pending',
+  submitted: false,
+  accepted: false,
+  ...change,
+});
+const snapshotWith = (commands: NativeCommandReceipt[], events: NativeSessionEvent[] = []) => ({
+  session: { ...baseSession, state: 'running' as const },
+  commands,
+  events,
+});
+
+test('a message steered into a running command frees the composer before the command ends', () => {
+  const pending = sent('Also check the logs');
+  // Claude takes a steer only when its tool call ends: submitted and shown, not accepted yet.
+  const receipt = receiptFor(pending.commandId, {
+    state: 'unknown',
+    submitted: true,
+    steered: true,
+  });
+  const shown: NativeSessionEvent = {
+    sequence: 1,
+    type: 'command.submitted',
+    commandId: pending.commandId,
+    generation: 'gen-1',
+    sessionId: 'sess-1',
+    at: '2026-12-13T00:00:00Z',
+    text: pending.text,
+  };
+  assert.equal(
+    reconcileSentCommands({ pending, queued: [], snapshot: snapshotWith([receipt]) }),
+    undefined,
+  );
+  assert.deepEqual(
+    reconcileSentCommands({ pending, queued: [], snapshot: snapshotWith([receipt], [shown]) }),
+    { pending: undefined, queued: [], returned: [] },
+  );
+});
+
+test('queued messages free the composer and keep their text until the host settles them', () => {
+  const first = sent('First follow-up');
+  const second = sent('Second follow-up');
+  const queued = (commandId: string) => receiptFor(commandId, { queued: true });
+  const afterFirst = reconcileSentCommands({
+    pending: first,
+    queued: [],
+    snapshot: snapshotWith([queued(first.commandId)]),
+  });
+  assert.deepEqual(afterFirst, { pending: undefined, queued: [first], returned: [] });
+  // The next message is unconfirmed: it alone locks the composer.
+  assert.equal(
+    reconcileSentCommands({
+      pending: second,
+      queued: [first],
+      snapshot: snapshotWith([queued(first.commandId)]),
+    }),
+    undefined,
+  );
+  const both = snapshotWith([queued(first.commandId), queued(second.commandId)]);
+  assert.deepEqual(reconcileSentCommands({ pending: second, queued: [first], snapshot: both }), {
+    pending: undefined,
+    queued: [first, second],
+    returned: [],
+  });
+  assert.equal(
+    reconcileSentCommands({ pending: undefined, queued: [first, second], snapshot: both }),
+    undefined,
+  );
+});
+
+test('a queued message the host drops unseen returns its text, except a card reply', () => {
+  const typed = sent('Typed follow-up');
+  const card = sent('Approve option A', 'card');
+  const dropped = (commandId: string) => receiptFor(commandId, { state: 'failed' });
+  assert.deepEqual(
+    reconcileSentCommands({
+      pending: undefined,
+      queued: [typed, card],
+      snapshot: snapshotWith([dropped(typed.commandId), dropped(card.commandId)]),
+    }),
+    { pending: undefined, queued: [], returned: ['Typed follow-up'] },
+  );
+  // Submitted before it failed: the conversation shows it, so nothing goes back.
+  assert.deepEqual(
+    reconcileSentCommands({
+      pending: undefined,
+      queued: [typed],
+      snapshot: snapshotWith([receiptFor(typed.commandId, { state: 'failed', submitted: true })]),
+    }),
+    { pending: undefined, queued: [], returned: [] },
+  );
+});
+
+test('an edit made by another client is what comes back when the message is cancelled', () => {
+  const original = sent('Check the Android build');
+  const queued = (text: string, textTruncated?: true) =>
+    snapshotWith([receiptFor(original.commandId, { queued: true, text, textTruncated })]);
+  const cancelled = snapshotWith([
+    receiptFor(original.commandId, { state: 'failed', outcome: 'cancelled' }),
+  ]);
+  const step = (tracked: PendingCommand[], snapshot: typeof cancelled) =>
+    reconcileSentCommands({ pending: undefined, queued: tracked, snapshot });
+
+  const edited = step([original], queued('Check the iOS build'));
+  assert.ok(edited);
+  assert.equal(step(edited.queued, queued('Check the iOS build')), undefined, 'kept once');
+  assert.deepEqual(step(edited.queued, cancelled)?.returned, ['Check the iOS build']);
+
+  const restored = step(edited.queued, queued(original.text));
+  assert.deepEqual(restored?.queued, [original], 'changed back');
+
+  // The host shows only the start of a long text. Ours is whole while it still matches.
+  assert.equal(step([original], queued('Check the', true)), undefined);
+  const longEdit = step([original], queued('Rewrite the', true));
+  assert.match(step(longEdit?.queued ?? [], cancelled)?.returned[0] ?? '', /^Rewrite the\n\n\[/);
+});
+
+test('text returned during another send waits until that send has replaced the draft', () => {
+  const first = sent('First follow-up');
+  const input = {
+    pending: undefined,
+    queued: [first],
+    snapshot: snapshotWith([receiptFor(first.commandId, { state: 'failed' })]),
+  };
+  assert.equal(reconcileSentCommands({ ...input, sending: true }), undefined);
+  assert.deepEqual(reconcileSentCommands({ ...input, sending: false })?.returned, [first.text]);
+  // Without returned text a send does not hold anything back.
+  const second = sent('Second follow-up');
+  assert.deepEqual(
+    reconcileSentCommands({
+      pending: second,
+      queued: [],
+      snapshot: snapshotWith([receiptFor(second.commandId, { queued: true })]),
+      sending: true,
+    })?.queued,
+    [second],
+  );
 });

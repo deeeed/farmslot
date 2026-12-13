@@ -2,12 +2,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import type { NativeSessionInfo } from '@farmslot/protocol';
+
 import { NativeSessionClient } from './client.js';
-import { setup, stopNativeStack, until } from './durability.test-support.js';
+import { delay, setup, stopNativeStack, until } from './durability.test-support.js';
 import { NativeHostKeeper } from './host-keeper.js';
 import { nativeHostPresence } from './host-presence.js';
 import type { HostIdentity } from './ipc.js';
@@ -184,38 +186,137 @@ test('a session lost to one killed host is still resumed by its next message aft
   }
 });
 
-test('closing a session while it is being resumed leaves it closed, also for the next host', async () => {
+/** A message whose turn ends at once. */
+const QUICK = 'self-resolved';
+
+/** A home whose host was killed with one session open, and managers for the hosts after it. */
+async function killedHome(t: test.TestContext) {
   const fixture = setup();
   const { cwd, root } = fixture;
-  const before = new NativeSessionManager(root);
-  try {
-    const session = await before.create('owner', { runner: 'codex', cwd });
-    await before.send('owner', session.id, 'first', 'first');
-    await until(() => before.inspect('owner', session.id).state === 'idle');
-    const { processPid } = before.inspect('owner', session.id);
-    // The home as a killed host leaves it: the session live in its journal, its runner gone.
-    const killed = join(cwd, 'killed');
-    execFileSync('cp', ['-Rp', root, killed]);
-    await before.close('owner', session.id);
-    await until(() => !alive(processPid!));
+  const opened: NativeSessionManager[] = [];
+  t.after(async () => {
+    await Promise.allSettled(
+      opened.flatMap((manager) =>
+        manager.list('owner').map(({ id }) => manager.close('owner', id)),
+      ),
+    );
+    // Every runner has the fixture's directory in its argv: one that is still there is killed.
+    await stopNativeStack({ ...fixture, root: cwd });
+  });
+  const open = (home: string) => {
+    const manager = new NativeSessionManager(home);
+    opened.push(manager);
+    return manager;
+  };
+  const before = open(root);
+  const session = await before.create('owner', { runner: 'codex', cwd });
+  await before.send('owner', session.id, 'first', QUICK);
+  await until(() => before.inspect('owner', session.id).state === 'idle');
+  const { processPid } = before.inspect('owner', session.id);
+  // The home as a killed host leaves it: the session live in its journal, its runner gone.
+  const killed = join(cwd, 'killed');
+  execFileSync('cp', ['-Rp', root, killed]);
+  await before.close('owner', session.id);
+  await until(() => !alive(processPid!));
+  const runner = join(cwd, 'codex');
+  const working = readFileSync(runner, 'utf8');
+  return {
+    cwd,
+    session,
+    nextHost: () => open(killed),
+    /** Puts `line` first in the runner, or takes it out again. */
+    patchRunner: (line = '') => writeFileSync(runner, working.replace('\n', `\n${line}\n`)),
+    /** What the journal says of the session after each write. */
+    journal: () =>
+      readFileSync(join(killed, `${session.id}.journal`), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .flatMap((line) => (JSON.parse(line) as { info?: NativeSessionInfo }).info ?? []),
+  };
+}
 
-    const next = new NativeSessionManager(killed);
-    const lost = next.inspect('owner', session.id);
-    assert.deepEqual([lost.state, lost.resumesOnInput], ['failed', true]);
-    const sent = next.send('owner', session.id, 'second', 'second');
-    const refused = assert.rejects(sent, /closed before it was resumed/);
-    await next.close('owner', session.id);
-    await refused;
-    for (const manager of [next, new NativeSessionManager(killed)]) {
-      const closed = manager.inspect('owner', session.id);
-      assert.deepEqual([closed.state, closed.resumesOnInput], ['failed', undefined]);
-      assert.equal(closed.generation, session.generation, 'no runner was started');
-      await assert.rejects(
-        manager.send('owner', session.id, 'third', 'third'),
-        /cannot accept input in its current state/,
-      );
-    }
-  } finally {
-    fixture.restore();
+test('closing a session while it is being resumed leaves it closed, also for the next host', async (t) => {
+  const { session, nextHost } = await killedHome(t);
+  const next = nextHost();
+  const lost = next.inspect('owner', session.id);
+  assert.deepEqual([lost.state, lost.resumesOnInput], ['failed', true]);
+  const sent = next.send('owner', session.id, 'second', 'second');
+  const refused = assert.rejects(sent, /closed before it was resumed/);
+  await next.close('owner', session.id);
+  await refused;
+  for (const manager of [next, nextHost()]) {
+    const closed = manager.inspect('owner', session.id);
+    assert.deepEqual([closed.state, closed.resumesOnInput], ['failed', undefined]);
+    assert.equal(closed.generation, session.generation, 'no runner was started');
+    await assert.rejects(
+      manager.send('owner', session.id, 'third', 'third'),
+      /cannot accept input in its current state/,
+    );
   }
+});
+
+test('a resume that fails can be tried again whenever its host is killed', async (t) => {
+  const { session, nextHost, patchRunner, journal } = await killedHome(t);
+  patchRunner("if (!process.argv.includes('--version')) process.exit(7);");
+  const next = nextHost();
+  await assert.rejects(next.send('owner', session.id, 'second', 'second'), /code=7/);
+  // Each write is what a kill right after it leaves for the next host.
+  const resume = journal().filter((info) => info.generation !== session.generation);
+  assert.ok(resume.some((info) => info.state === 'failed'));
+  assert.ok(resume.every((info) => info.resumesOnInput));
+
+  patchRunner();
+  const last = nextHost();
+  assert.equal((await last.send('owner', session.id, 'third', 'third')).state, 'accepted');
+  assert.equal(last.inspect('owner', session.id).resumesOnInput, undefined);
+});
+
+test('a message sent while a changed resume is failing is taken by the one after it', async (t) => {
+  const { cwd, session, nextHost, patchRunner, journal } = await killedHome(t);
+  // The runner exits at its start. The account check after it waits for `checked`, and then says
+  // that nobody is signed in: the failure is recorded once more, with that reason.
+  patchRunner(`if (!process.argv.includes('--version')) {
+    const fs = require('node:fs');
+    if (!fs.existsSync('exited')) {
+      fs.writeFileSync('exited', '');
+      process.exit(7);
+    }
+    fs.writeFileSync('checking', '');
+    while (!fs.existsSync('checked')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id } = JSON.parse(line);
+      const result = { account: null, requiresOpenaiAuth: true };
+      if (id !== undefined) console.log(JSON.stringify({ id, result }));
+    });
+    return;
+  }`);
+  const next = nextHost();
+  const resume = { runner: 'codex' as const, cwd, resumeSessionId: session.nativeSessionId };
+  const changed = next.create('owner', { ...resume, effort: 'low' });
+  const failed = assert.rejects(changed, /not signed in/);
+  await until(() => existsSync(join(cwd, 'checking')));
+  assert.equal(
+    next.inspect('owner', session.id).state,
+    'failed',
+    'its failure is not recorded yet',
+  );
+  patchRunner();
+  const sent = next.send('owner', session.id, 'second', QUICK);
+  // A second runner would take the message within this time.
+  await Promise.race([sent, delay(500)]);
+  writeFileSync(join(cwd, 'checked'), '');
+  await failed;
+  assert.equal((await sent).accepted, true);
+
+  const { generation } = next.inspect('owner', session.id);
+  const order = [...new Set(journal().map((info) => info.generation))];
+  assert.deepEqual([order.length, order.at(-1)], [3, generation]);
+  assert.equal(journal().at(-1)?.generation, generation, 'nothing older is recorded after it');
+  await until(() => next.inspect('owner', session.id).state === 'idle');
+  await next.close('owner', session.id);
+  const replayed = nextHost();
+  assert.equal(replayed.inspect('owner', session.id).generation, generation);
+  const receipt = await replayed.send('owner', session.id, 'second', QUICK);
+  assert.equal(receipt.accepted, true, 'the message is known and not sent again');
+  assert.equal(readFileSync(join(cwd, 'inputs'), 'utf8'), `${QUICK}\n${QUICK}\n`);
 });
