@@ -57,7 +57,7 @@ function hadNoInputInFlight(record: SessionRecord): boolean {
 
 /**
  * Record that a session's runner ended with the previous host. `resumes` is saved with it, so that
- * a later host still resumes it: the flag goes with the next generation, or when it is closed.
+ * a later host still resumes it: the flag goes once a resume has started, or when it is closed.
  */
 function settle(
   state: ManagerState,
@@ -112,9 +112,10 @@ export class HostStoppedSessions {
   }
 
   private waiting(id: string): boolean {
+    const info = this.state.sessions.get(id)?.info;
     return (
       this.recoveries.get(id)?.unsettled === true ||
-      this.state.sessions.get(id)?.info.resumesOnInput === true
+      (info?.resumesOnInput === true && isEndedState(info.state))
     );
   }
 
@@ -160,7 +161,7 @@ export class HostStoppedSessions {
    */
   cancel(owner: string, id: string, options?: { ifIdle?: boolean }): void {
     const recovery = this.recoveries.get(id);
-    if (!recovery && !this.waiting(id)) return;
+    if (!recovery && !this.state.sessions.get(id)?.info.resumesOnInput) return;
     const record = sessionRecord(this.state, owner, id);
     // A guarded close refuses a session that is starting, so its resume goes on.
     if (options?.ifIdle && !recovery?.unsettled && !isEndedState(record.info.state)) return;
@@ -209,19 +210,10 @@ export class HostStoppedSessions {
       },
       (error: unknown) => {
         recovery.resuming = undefined;
-        if (!recovery.cancelled) this.keepWaiting(id);
         throw error;
       },
     );
     return recovery.resuming;
-  }
-
-  /** A resume that failed after it took the session over is tried again on the next input. */
-  private keepWaiting(id: string): void {
-    const record = this.state.sessions.get(id);
-    if (!record || !isEndedState(record.info.state) || record.info.resumesOnInput) return;
-    record.info.resumesOnInput = true;
-    persistRecord(this.state, record);
   }
 
   private async start(id: string, recovery: Recovery): Promise<NativeSessionInfo> {

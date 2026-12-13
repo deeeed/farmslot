@@ -2,9 +2,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+
+import type { NativeSessionInfo } from '@farmslot/protocol';
 
 import { NativeSessionClient } from './client.js';
 import { setup, stopNativeStack, until } from './durability.test-support.js';
@@ -215,6 +217,46 @@ test('closing a session while it is being resumed leaves it closed, also for the
         /cannot accept input in its current state/,
       );
     }
+  } finally {
+    fixture.restore();
+  }
+});
+
+test('a resume that fails can be tried again whenever its host is killed', async () => {
+  const fixture = setup();
+  const { cwd, root } = fixture;
+  const before = new NativeSessionManager(root);
+  try {
+    const session = await before.create('owner', { runner: 'codex', cwd });
+    await before.send('owner', session.id, 'first', 'first');
+    await until(() => before.inspect('owner', session.id).state === 'idle');
+    const { processPid } = before.inspect('owner', session.id);
+    const killed = join(cwd, 'killed');
+    execFileSync('cp', ['-Rp', root, killed]);
+    await before.close('owner', session.id);
+    await until(() => !alive(processPid!));
+
+    const runner = join(cwd, 'codex');
+    const working = readFileSync(runner, 'utf8');
+    const broken = "if (!process.argv.includes('--version')) process.exit(7);";
+    writeFileSync(runner, working.replace('\n', `\n${broken}\n`));
+    const next = new NativeSessionManager(killed);
+    await assert.rejects(next.send('owner', session.id, 'second', 'second'), /code=7/);
+    // Each line is what a kill right after it leaves for the next host.
+    const resume = readFileSync(join(killed, `${session.id}.journal`), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => (JSON.parse(line) as { info?: NativeSessionInfo }).info)
+      .filter((info) => info && info.generation !== session.generation);
+    assert.ok(resume.some((info) => info?.state === 'failed'));
+    assert.ok(resume.every((info) => info?.resumesOnInput));
+
+    writeFileSync(runner, working);
+    const last = new NativeSessionManager(killed);
+    assert.equal((await last.send('owner', session.id, 'third', 'third')).state, 'accepted');
+    assert.equal(last.inspect('owner', session.id).resumesOnInput, undefined);
+    await until(() => last.inspect('owner', session.id).state === 'idle');
+    await last.close('owner', session.id);
   } finally {
     fixture.restore();
   }

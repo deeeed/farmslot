@@ -129,6 +129,8 @@ export function buildInitialSessionInfo(options: {
         }
       : {}),
     state: 'starting',
+    // Until it has started: a resume that fails is tried again, also by a later host.
+    ...(previous?.info.resumesOnInput ? { resumesOnInput: true as const } : {}),
     ...(discoveredSkills.length ? { availableCommands: discoveredSkills } : {}),
     ...(instructions ? { instructions } : {}),
     capabilities: {

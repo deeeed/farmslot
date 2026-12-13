@@ -53,11 +53,17 @@ export async function stopOrphanedHost(root: string, log: (message: string) => v
   if (!files.every((file) => existsSync(file))) return;
   const [ownerFile, hostFile, cleanupFile] = files as [string, string, string];
   const host = readJson<RecordedProcess>(hostFile);
-  const cleanup = readJson<{ hostPid?: number; state: string }>(cleanupFile);
+  const cleanup = readJson<{
+    hostPid?: number;
+    state: string;
+    observedProcesses?: RecordedProcess[];
+  }>(cleanupFile);
   if (recordedProcessAlive(readJson<RecordedProcess>(ownerFile))) return;
   if (!host.identity || cleanup.hostPid !== host.pid || cleanup.state === 'complete') return;
   if (recordedProcessAlive(host)) log(`stopping host ${host.pid}, which outlived its supervisor`);
   // The host first: it must not record its runners' end as their own.
   await stopRecorded(host);
-  for (const runner of recordedRunners(root, host.pid)) await stopRecorded(runner);
+  // A stop that failed recorded what it saw, also processes that no journal names.
+  const left = [...(cleanup.observedProcesses ?? []), ...recordedRunners(root, host.pid)];
+  for (const recorded of left) await stopRecorded(recorded);
 }

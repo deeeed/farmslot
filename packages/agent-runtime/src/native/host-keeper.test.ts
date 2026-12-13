@@ -61,6 +61,7 @@ test('the keeper starts a lost host once, and leaves a running one alone', async
   let starts = 0;
   const client = {
     root,
+    confirmed: new Set<string>(),
     warm: async () => {
       starts += 1;
       host(process.pid);
@@ -81,6 +82,7 @@ test('a host that fails or dies at each start is retried less and less often', a
   let fail = true;
   const client = {
     root,
+    confirmed: new Set<string>(),
     warm: async () => {
       starts.push(now / 1000);
       if (fail) throw new Error('no host');
@@ -120,7 +122,7 @@ test('a stopped keeper checks no more', async (t) => {
   const { root, host } = home(t);
   let starts = 0;
   const keeper = new NativeHostKeeper(
-    { root, warm: async () => void (starts += 1) },
+    { root, confirmed: new Set(), warm: async () => void (starts += 1) },
     { checkMs: 5, onLog: () => {} },
   );
   host(process.pid);
@@ -138,6 +140,7 @@ test('a read stops waiting for a slow start after 12 s; the start goes on', asyn
   let warming = 0;
   const client: KeptNativeHostClient = {
     root,
+    confirmed: new Set<string>(),
     warm: () => {
       warming += 1;
       return new Promise(() => {});

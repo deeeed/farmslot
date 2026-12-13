@@ -229,6 +229,7 @@ export async function launchAdapter(options: {
         resumeAcrossWorkspaces: info.capabilities.resumeAcrossWorkspaces,
       };
     if (info.state === 'starting') info.state = 'idle';
+    delete info.resumesOnInput;
     delete info.error;
     delete info.errorCode;
     delete info.errorUserAction;
