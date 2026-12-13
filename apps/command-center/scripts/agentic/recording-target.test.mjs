@@ -374,14 +374,16 @@ it('a recorded run points its commands at the tab it records', async (t) => {
       workflow,
     }),
   );
+  // Only OS basics: a managed worker shell also exports recipe trust, approval and task settings.
+  const { PATH, HOME, TMPDIR } = process.env;
   const env = {
-    ...process.env,
+    PATH,
+    HOME,
+    ...(TMPDIR && { TMPDIR }),
     CAPTURE_HELPER_PATH: path.join(root, 'no-capture-helper'),
     FFMPEG_PATH: ffmpeg,
     FFPROBE_PATH: path.join(root, 'no-ffprobe'),
   };
-  for (const name of ['FARMSLOT_CDP_TARGET', 'FARMSLOT_CDP_HOST', 'FARMSLOT_RECORD_WINDOW_NAME'])
-    delete env[name];
   await promisify(execFile)(
     process.execPath,
     [
