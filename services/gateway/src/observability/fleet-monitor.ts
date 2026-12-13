@@ -181,7 +181,6 @@ export function startMonitor(eventHandler: MonitorEventHandler): void {
   persistTimer.unref();
 }
 
-/** Settles once the final state is on disk, so a caller can then remove the farm root. */
 export function stopMonitor(): Promise<void> {
   if (fleetTimer) {
     clearInterval(fleetTimer);
