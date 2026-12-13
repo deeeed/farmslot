@@ -1,0 +1,1 @@
+- Keep `resumesOnInput` on a native session until its resume has started.

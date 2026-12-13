@@ -20,6 +20,8 @@ export interface NativeHostKeeperOptions {
 
 export interface KeptNativeHostClient {
   readonly root: string;
+  /** Shared, so that a read that lost its host also makes the keeper look again. */
+  readonly confirmed: ConfirmedProcesses;
   warm(): Promise<void>;
   whenRestored?: () => Promise<void>;
 }
@@ -40,7 +42,6 @@ export class NativeHostKeeper {
   private timer?: ReturnType<typeof setInterval>;
   private watcher?: FSWatcher;
   private checking?: Promise<void>;
-  private readonly confirmed: ConfirmedProcesses = new Set();
   private attempts = 0;
   /** When the host was first seen running, and first seen gone after that. */
   private upSince?: number;
@@ -85,7 +86,7 @@ export class NativeHostKeeper {
         this.check(),
         new Promise((resolve) => setTimeout(resolve, left).unref()),
       ]);
-      const presence = nativeHostPresence(this.client.root, this.confirmed);
+      const presence = nativeHostPresence(this.client.root, this.client.confirmed);
       if (presence === 'running' || presence === 'none') return;
       if (presence === 'gone' && this.nextAttemptAt > deadline) return;
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -116,7 +117,7 @@ export class NativeHostKeeper {
     let started = false;
     try {
       this.watchHome();
-      const presence = nativeHostPresence(this.client.root, this.confirmed);
+      const presence = nativeHostPresence(this.client.root, this.client.confirmed);
       const now = this.now();
       if (presence === 'running') {
         // Something else, such as a launch, brought a lost host back.

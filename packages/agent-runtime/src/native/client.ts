@@ -38,7 +38,7 @@ import {
   annotateSkewedReadOrList,
   findRefreshBusyReasons,
 } from './host-drain.js';
-import { type ConfirmedProcesses, lostWithHost, supervisorAlive } from './host-presence.js';
+import { connectionLost, lostWithHost, supervisorAlive } from './host-presence.js';
 import {
   checkNativeHostCompatibility,
   formatNativeHostDriftWarning,
@@ -299,7 +299,7 @@ export class NativeSessionClient {
       });
     return requestHost(host, { method: 'archiveSessions', owner, ids });
   }
-  private readonly confirmed: ConfirmedProcesses = new Set();
+  readonly confirmed = new Set<string>();
   /** Set by the service that keeps this host running; without it a read never waits for one. */
   whenRestored?: () => Promise<void>;
   /** Runs a read on the host, or on the next one when there is none or it goes away meanwhile. */
@@ -309,9 +309,7 @@ export class NativeSessionClient {
       host = this.existingHost();
       return await read(host);
     } catch (error) {
-      const lost =
-        this.whenRestored && (await lostWithHost(error, this.root, host, this.confirmed));
-      if (!this.whenRestored || !lost) throw error;
+      if (!this.whenRestored || !(await lostWithHost(error, this, host))) throw error;
       await this.whenRestored();
       return read(this.existingHost());
     }
@@ -719,7 +717,6 @@ export class NativeSessionClient {
     this.inFlight += 1;
     return waited;
   }
-
   private async dispatch<T>(
     request: HostRequest,
     host: HostIdentity,
@@ -732,7 +729,10 @@ export class NativeSessionClient {
       console.warn(formatNativeHostDriftWarning(compat, busy));
     }
     if (missing) throw new Error(missing);
-    const result = await requestHost<T>(host, request);
+    const result = await requestHost<T>(host, request).catch((error: unknown) => {
+      connectionLost(error, this.confirmed);
+      throw error;
+    });
     if ('params' in request && request.params.profileId) {
       const session = result as NativeSessionInfo;
       if (
