@@ -329,7 +329,7 @@ async function workingParent(t: { after: (fn: () => Promise<void>) => void }) {
     flowType: 'dev',
     project: 'proof',
     ticketOrPr: 'example/repo#1',
-    runner: parent.metrics.runner,
+    runner: parent.metrics.runner ?? undefined,
   });
   const [worker] = store.getRun(parent.id)!.agentContexts!;
   store.updateRun(owner.id, {
