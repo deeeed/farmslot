@@ -1,8 +1,11 @@
 #!/usr/bin/env tsx
-// Live proof that a finished run's slot is freed when its worker left a server running with `&`.
-// A scripted worker in a real tmux pane starts the server in its checkout and ends. The server
-// moves to init and still uses the checkout, which used to hold the slot. The engine runs for
-// real on an isolated gateway (own pool, projects, runs, home and private tmux server).
+// Live proof that a finished run's slot is freed when its worker left a server running with `&`,
+// and that a server an operator started in the same pane afterwards is left alone.
+// A scripted worker in a real tmux pane starts its server in its checkout and ends. The server
+// moves to init and still uses the checkout, which used to hold the slot. The pane's shell then
+// runs what the operator typed: a second detached server, which must hold the slot and be named
+// until the operator stops it. The engine runs for real on an isolated gateway (own pool,
+// projects, runs, home and private tmux server).
 //
 // Run: yarn tsx scripts/runner-validation/gateway/background-process-teardown.mts [evidence-dir]
 // With --cancelled it starts that proof, kills it once the worker's server is up, as a cancelled
@@ -50,14 +53,16 @@ const slotId = 'background-teardown-slot';
 const session = path.basename(fixture);
 const repo = path.join(fixture, 'repo');
 const pidFile = path.join(fixture, 'left-behind');
+const operatorPidFile = `${pidFile}-operator`;
 // No key, profile or provider choice of the operator's reaches the gateway, so it calls no model.
-const inherited = ['PATH', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR'];
+const inherited = ['PATH', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR'];
 const env: NodeJS.ProcessEnv = {
   ...Object.fromEntries(inherited.map((name) => [name, process.env[name]])),
   HOME: path.join(fixture, 'user-home'),
+  // The pane's shell after the worker: zsh would ask a new home to configure itself first.
+  SHELL: '/bin/bash',
   FARMSLOT_CLI: path.join(fixture, 'installation/packages/cli/bin/farmslot.mjs'),
   TMUX_TMPDIR: tmuxDir,
-  COPILOT_PROVIDER: 'codex-lb',
   YARN_INJECT_ENVIRONMENT_FILES: path.join(fixture, 'no-yarn-env?'),
 };
 // Named by socket: once its directory is gone, TMUX_TMPDIR falls back to the operator's server.
@@ -125,9 +130,10 @@ try {
     '# Worker: dev\n\n- [ ] Run the configured command.\n',
   );
   const server = `'${process.execPath}' -e 'setInterval(() => {}, 1e6)' '${pidFile}'`;
+  const typed = path.join(fixture, 'operator-typed');
   const work = [
     `(${server} & echo $! > '${pidFile}'; wait) </dev/null >/dev/null 2>&1 &`,
-    `until [ -s '${pidFile}' ]; do sleep 0.1; done`,
+    `until [ -s '${pidFile}' ] && [ -e '${typed}' ]; do sleep 0.1; done`,
     'printf "# Background teardown proof\\n" > "$FARMSLOT_TASK_DIR/artifacts/pr-description.md"',
     'printf "# Learnings\\n\\n- Scripted proof worker.\\n" > "$FARMSLOT_TASK_DIR/artifacts/learnings.md"',
   ].join('\n');
@@ -202,23 +208,33 @@ try {
     completionPolicy: 'artifact-only',
     pipelineReview: 'none',
   });
-  const serverPid = await poll(
-    'the worker to leave its server',
-    async () => {
-      const text = await readFile(pidFile, 'utf8').catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return '';
-        throw error;
-      });
-      return Number(text.trim()) || undefined;
-    },
-    180_000,
-  );
+  const readPid = async (file: string) => {
+    const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
+    return Number(text.trim()) || undefined;
+  };
+  const serverPid = await poll('the worker to leave its server', () => readPid(pidFile), 180_000);
   const processes = listProcesses();
   const parent = processes.find(({ pid }) => pid === serverPid)?.ppid;
   left = [serverPid, ...(parent && parent !== 1 ? [parent] : [])];
   for (const { pid, command } of processes)
     if (left.includes(pid)) assert.ok(command.includes(pidFile), `cleanup can identify ${pid}`);
   await writeAtomic(path.join(evidence, 'left.json'), JSON.stringify({ fixture, tmuxDir, left }));
+  // Typed while the worker still runs, so its pane's shell reads the line once the worker is gone.
+  const { run: working } = await gw.call<{ run: Run }>('run.get', { runId: created.id });
+  const pane = working.agentContexts?.[0]?.target?.target;
+  assert.ok(pane, 'the worker pane is recorded on the run');
+  const operatorServer = `(nohup ${server.replace(pidFile, operatorPidFile)} </dev/null >/dev/null 2>&1 & echo $! > '${operatorPidFile}')`;
+  execFileSync('tmux', [...tmux, 'send-keys', '-t', pane, '-l', operatorServer], { env });
+  execFileSync('tmux', [...tmux, 'send-keys', '-t', pane, 'Enter'], { env });
+  await writeFile(typed, '');
+  const operatorPid = await poll(
+    "the operator's server to start in the worker's pane",
+    () => readPid(operatorPidFile),
+    60_000,
+  );
   const run = await poll(
     'the run to end',
     async () => {
@@ -232,16 +248,24 @@ try {
     (JSON.parse(await readFile(statusFile, 'utf8')) as { slots: Array<Record<string, unknown>> })
       .slots[0]!;
   // COMPLETE releases the slot before the run is terminal, when nothing may be stopped yet, so it
-  // is held first. Two passes are enough to see whether a retry frees it.
+  // is held first. Two passes are enough to see whether a retry stops what the worker left.
   const endedAt = Date.now();
   let slot = await readSlot();
   const heldFirst = slot.held_reason ?? null;
-  while (slot.lifecycle !== 'ready' && Date.now() - endedAt < 150_000) {
-    await delay(500);
-    slot = await readSlot();
-  }
-  const freedAfterSeconds =
-    slot.lifecycle === 'ready' ? Math.round((Date.now() - endedAt) / 1000) : null;
+  const until = async (settled: () => boolean) => {
+    for (const deadline = Date.now() + 150_000; !settled() && Date.now() < deadline; ) {
+      await delay(500);
+      slot = await readSlot();
+    }
+    return settled() ? Math.round((Date.now() - endedAt) / 1000) : null;
+  };
+  const namesOperator = () => String(slot.held_reason).includes(`Process ${operatorPid} `);
+  const heldByOperatorAfterSeconds = await until(() => !left.some(alive) && namesOperator());
+  const heldReason = slot.held_reason ?? null;
+  const leftAlive = left.filter(alive);
+  const operatorParent = listProcesses().find(({ pid }) => pid === operatorPid)?.ppid ?? null;
+  if (operatorParent !== null) process.kill(operatorPid, 'SIGKILL');
+  const freedAfterSeconds = await until(() => slot.lifecycle === 'ready');
   await json(path.join(evidence, 'slot.json'), slot);
   const { run: settled } = await gw.call<{ run: Run }>('run.get', { runId: created.id });
   result = {
@@ -249,16 +273,20 @@ try {
     evidence,
     status: run.status,
     left,
-    leftAlive: left.filter(alive),
+    leftAlive,
+    operator: { pid: operatorPid, parent: operatorParent },
     lifecycle: slot.lifecycle,
     heldFirst,
+    heldByOperatorAfterSeconds,
+    heldReason,
     freedAfterSeconds,
-    heldReason: slot.held_reason ?? null,
     teardownSkipped: settled.slotTeardownSkipped ?? null,
   };
   assert.equal(run.status, 'done', run.error);
   assert.equal(left.length, 2, 'the server and its subshell outlived the worker');
-  assert.deepEqual(result.leftAlive, [], 'the leftovers are stopped');
+  assert.deepEqual(leftAlive, [], "the worker's leftovers are stopped");
+  assert.equal(operatorParent, 1, "the operator's server is still running, detached");
+  assert.notEqual(heldByOperatorAfterSeconds, null, "the operator's server is named");
   assert.equal(result.teardownSkipped, null);
   assert.equal(slot.lifecycle, 'ready', 'the slot is free');
   assert.equal(slot.current_run_id ?? null, null);

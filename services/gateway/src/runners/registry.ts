@@ -139,6 +139,7 @@ export {
   type SessionReloadCapability,
   UnsafeRunnerArgumentError,
   WORKER_ENV_PREFIX,
+  WORKER_RUN_ENV,
 } from './registry/types.js';
 export {
   runnerPaneContainsInstruction,

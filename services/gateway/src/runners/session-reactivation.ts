@@ -16,10 +16,10 @@ import { ensureNodeSupportBundle } from '../node-support/ensure.js';
 
 import { ensureWorkerContinuationReady } from './continuation-ready.js';
 import {
-  agentBrowserSessionExport,
   buildLaunchCommand,
   buildRunnerSessionReloadCommand,
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
+  workerShellPrefix,
 } from './launch-command.js';
 import { writeRunnerPromptSentinel } from './observability-sentinel.js';
 import {
@@ -45,7 +45,6 @@ import {
   sendRunnerInstructionSafely,
   sendRunnerPostLaunchPrompt,
   withRunnerPromptMutationBoundary,
-  WORKER_ENV_PREFIX,
 } from './registry.js';
 import { buildRunnerObservabilityInstallCommand } from './runner-observability.js';
 import {
@@ -61,6 +60,7 @@ const RUNNER_TURN_TOKEN_GRACE_MS = 2_000;
 
 export interface RunnerSessionReactivationOptions {
   vars: SlotVars;
+  runId?: string;
   target: string;
   runnerId: string;
   sessionId?: string | null;
@@ -291,7 +291,7 @@ async function relaunchRunnerWithArgvPrompt(
     await respawnTmuxWindowWithCommand(
       options.vars,
       owningWindowId,
-      `${WORKER_ENV_PREFIX} && ${agentBrowserSessionExport(options.vars.slotId)} && ${launchCommand}`,
+      `${workerShellPrefix(options.vars.slotId, options.runId)}${launchCommand}`,
       { preserveWindowAfterExit: true, beforeRespawn: options.onPromptMutationStart },
     );
   } catch (error) {
@@ -468,7 +468,7 @@ async function reactivateRunnerSessionWithPrompt(
       };
     }
     await ensureNodeSupportBundle(options.vars, runtimeDir);
-    const command = `${WORKER_ENV_PREFIX} && ${agentBrowserSessionExport(options.vars.slotId)} && ${buildRunnerSessionReloadCommand(
+    const command = `${workerShellPrefix(options.vars.slotId, options.runId)}${buildRunnerSessionReloadCommand(
       options.vars,
       runner,
       options.model,

@@ -72,6 +72,7 @@ import {
   runnerSupportsInteractivePrompt,
   runnerSupportsSessionContinuation,
   WORKER_ENV_PREFIX,
+  WORKER_RUN_ENV,
 } from './registry.js';
 import {
   buildClaudeObservabilityFallbackCommand,
@@ -1099,17 +1100,29 @@ export function resolveClaudeBinary(preferred?: string | null): string {
 }
 
 /**
- * agent-browser names its daemon after the session: a slot session lets terminal cleanup tell
- * this slot's daemon from the 'default' one workers on other slots share. Every tmux worker
- * shell (dispatch, parked reload, retained reactivation and runtime recovery) starts with it.
+ * How every tmux worker shell (dispatch, parked reload, retained reactivation and runtime
+ * recovery) starts: WORKER_ENV_PREFIX, then what lets terminal cleanup tell the worker's processes
+ * from others. agent-browser names its daemon after the session: a slot session is not the
+ * 'default' one workers on other slots share. Everything the worker starts inherits the run, and
+ * the shell its pane falls back to does not. Only a probe has no run.
  */
-export function agentBrowserSessionExport(slotId: string): string {
-  return `export AGENT_BROWSER_SESSION=${shellQuote(slotId)}`;
+export function workerShellPrefix(slotId: string, runId: string | undefined): string {
+  const run = runId ? ` ${WORKER_RUN_ENV}=${shellQuote(runId)}` : '';
+  return `${WORKER_ENV_PREFIX} && export AGENT_BROWSER_SESSION=${shellQuote(slotId)}${run} && `;
+}
+
+/** What a worker launch, or a delivery that may relaunch the worker, takes from its run. */
+export function workerRunOptions(run: Run | null | undefined, runner: string) {
+  return {
+    runId: run?.id,
+    modelQuestions: modelQuestionsForRun(run),
+    harnessProfileId: explicitPiHarnessProfileForRun(run, runner),
+  };
 }
 
 /**
  * The env every worker shell starts with: project `command_env` (with the
- * run's or slot's domain overlay) around WORKER_ENV_PREFIX. Dispatch wraps its
+ * run's or slot's domain overlay) around workerShellPrefix. Dispatch wraps its
  * runner launch here and `slot check` its runner probes, so a probe resolves
  * node and the runner exactly as the launch does.
  */
@@ -1122,12 +1135,14 @@ export function wrapWorkerShellCommand(
     runDomain?: string | null;
     /** A bound run's pinned recipe libraries (pinnedTaskLibraries). */
     taskLibraries?: ReadonlyMap<string, string>;
+    /** The run this launches a worker for. Absent for a probe. */
+    runId?: string;
   },
 ): string {
   const domain = resolveEffectiveDomain(context.runDomain, context.vars.domain);
   return applyProjectCommandEnv(
     context.projectJson,
-    `${WORKER_ENV_PREFIX} && ${agentBrowserSessionExport(context.vars.slotId)} && ${command}`,
+    `${workerShellPrefix(context.vars.slotId, context.runId)}${command}`,
     {
       ...(domain ? { domain } : {}),
       ...(context.taskLibraries ? { taskLibraries: context.taskLibraries } : {}),

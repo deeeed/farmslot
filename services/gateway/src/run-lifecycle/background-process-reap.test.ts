@@ -1,18 +1,35 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { after, afterEach, test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import { after, afterEach, mock, test } from 'node:test';
 
-import type { Run } from '@farmslot/protocol';
+import type { MachineParkRecord } from '@farmslot/protocol';
 
-import type { SlotVars } from '../core/config.js';
+import { withSlotCommandExecutor } from '../core/exec-scope.js';
+import { shellQuote } from '../core/tmux.js';
+import { makeRun } from '../run-engine/test-fixtures.js';
+import { makeVars } from '../runners/test-fixtures.js';
 
 import { reapRunBackgroundProcesses } from './background-process-reap.js';
 import { parseLsofNames, parseProcessCensus } from './process-census.js';
+
+// The cold continuation's launch is real; delivering the node support bundle is not under test.
+const support = await import('../node-support/ensure.js');
+mock.module('../node-support/ensure.js', {
+  namedExports: { ...support, ensureNodeSupportBundle: async () => null },
+});
+const { launchColdContinuationWorker } = await import('../machine-parking/cold-continuation.js');
 
 // Real processes and the real census commands: only the slot's values are fixtures.
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'background-reap-')));
@@ -22,67 +39,19 @@ for (const dir of [repo, elsewhere]) mkdirSync(dir);
 const adb = path.join(root, 'adb');
 symlinkSync(process.execPath, adb);
 
-// Real tmux only on the test runner's private server (scripts/quality/run-tsx-tests.mjs), which is
-// also the one the code under test resolves.
-const sandbox = process.env.FARMSLOT_TMUX_SANDBOX;
-const isolated =
-  !process.env.TMUX &&
-  sandbox === `${process.env.TMUX_TMPDIR}/tmux-${process.getuid?.() ?? 0}/default` &&
-  spawnSync('tmux', ['-V']).status === 0;
-const tmux = (socket: string, ...args: string[]) =>
-  execFileSync('tmux', ['-S', socket, '-f', '/dev/null', ...args], { encoding: 'utf8' }).trim();
-/** Start a server on the socket; returns the `TMUX` value its panes get. */
-function startServer(socket: string): string {
-  tmux(socket, 'new-session', '-d', '-s', 'fixture', '-c', root, '/bin/cat');
-  return tmux(socket, 'display-message', '-p', '#{socket_path},#{pid},0');
-}
-const TMUX = isolated && sandbox ? startServer(sandbox) : '';
-after(() => {
-  if (TMUX && sandbox) tmux(sandbox, 'kill-server');
-  rmSync(root, { recursive: true, force: true });
-});
+after(() => rmSync(root, { recursive: true, force: true }));
 
-const vars: SlotVars = {
+const vars = makeVars({
   slotId: 'background-reap',
   machine: 'local',
   platform: 'cli',
   host: 'localhost',
-  sshUser: 'fixture',
-  osType: 'macos',
-  claudePath: '',
-  codexPath: '',
-  opencodePath: '',
-  cursorPath: '',
-  grokPath: '',
-  dispatchCmd: '',
-  recycleCmd: '',
   repo,
   remoteRepo: repo,
   session: 'background-reap',
-  slotMode: 'dispatch',
-  slotEnabled: true,
-  sshTarget: 'localhost',
-  projectName: 'fixture',
-  resourceVars: {},
-};
-// Pane ids no tmux server on this host has reached, unique to this test process.
-const PANE = `%9${process.pid}1`;
-const OTHER_PANE = `%9${process.pid}2`;
-const run: Pick<Run, 'slotId' | 'agentContexts' | 'createdAt'> = {
-  slotId: vars.slotId,
-  createdAt: new Date().toISOString(),
-  agentContexts: [
-    {
-      id: 'worker',
-      runId: 'run-fixture',
-      slotId: vars.slotId,
-      role: 'dev',
-      label: 'Worker',
-      status: 'complete',
-      target: { session: 'background-reap', target: 'background-reap:worker', paneId: PANE },
-    },
-  ],
-};
+});
+// Unique to this test process: the census reads every process on the host.
+const run = makeRun({ id: `background-reap-${process.pid}`, slotId: vars.slotId });
 
 const groups = new Set<number>();
 afterEach(() => {
@@ -95,14 +64,11 @@ const alive = (pid: string) => spawnSync('kill', ['-0', pid]).status === 0;
 /** Run a worker's shell command in its own process group; it prints the pids it left behind. */
 async function leftBehind(
   script: string,
-  { pane = PANE, server = TMUX, cwd = repo, bin = process.execPath } = {},
+  { launchedBy = run.id, bin = process.execPath } = {},
 ): Promise<string[]> {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.TMUX_PANE;
-  if (pane) Object.assign(env, { TMUX: server, TMUX_PANE: pane });
   const shell = spawn('/bin/bash', ['-c', script, 'worker', bin, IDLE, elsewhere], {
-    cwd,
-    env,
+    cwd: repo,
+    env: { ...process.env, FARMSLOT_WORKER_RUN_ID: launchedBy },
     detached: true,
     stdio: ['ignore', 'pipe', 'ignore'],
   });
@@ -143,9 +109,7 @@ const [probe] = await leftBehind(SERVER);
 const detachedToInit =
   spawnSync('ps', ['-o', 'ppid=', '-p', probe!], { encoding: 'utf8' }).stdout.trim() === '1';
 spawnSync('kill', ['-KILL', probe!]);
-const skip =
-  (!detachedToInit && 'orphans reparent to a subreaper on this host') ||
-  (!isolated && 'needs the private tmux server of the test runner');
+const skip = !detachedToInit && 'orphans reparent to a subreaper on this host';
 
 test(
   'a server a worker left behind its exited shell is stopped with its subshell',
@@ -181,7 +145,7 @@ test(
       ['-c', `(${SERVER}); read -r`, 'pane', process.execPath, IDLE],
       {
         cwd: repo,
-        env: { ...process.env, TMUX, TMUX_PANE: PANE },
+        env: { ...process.env, FARMSLOT_WORKER_RUN_ID: run.id },
         detached: true,
         stdio: ['pipe', 'pipe', 'ignore'],
       },
@@ -212,71 +176,149 @@ test(
   },
 );
 
-test('a process nothing ties to the run is left running', { skip }, async () => {
-  for (const pane of ['', OTHER_PANE]) {
-    const [pid] = await leftBehind(SERVER, { pane });
-    assert.equal(await reapRunBackgroundProcesses(vars, run, census()), false);
+test('only a worker this run launched or took over ties a process to it', { skip }, async () => {
+  for (const launchedBy of ['', 'another-run', `${run.id}0`]) {
+    const [pid] = await leftBehind(SERVER, { launchedBy });
+    assert.equal(await reapRunBackgroundProcesses(vars, run, census()), false, launchedBy);
     assert.ok(alive(pid!));
+    spawnSync('kill', ['-KILL', pid!]);
   }
-  const [pid] = await leftBehind(SERVER);
-  const otherSlot = { ...run, slotId: 'another-slot' };
-  otherSlot.agentContexts = run.agentContexts?.map((context) => ({
-    ...context,
-    slotId: vars.slotId,
-  }));
-  assert.equal(await reapRunBackgroundProcesses(vars, otherSlot, census()), false);
-  assert.ok(alive(pid!), 'a pane recorded on another host proves nothing here');
-  for (const createdAt of [new Date(0).toISOString(), new Date(Date.now() + 60_000).toISOString()])
-    assert.equal(
-      await reapRunBackgroundProcesses(vars, { ...run, createdAt }, census()),
-      false,
-      'a server younger than the run, or a process older than it, proves nothing',
-    );
-  assert.ok(alive(pid!));
-});
-
-test('the same pane number on another tmux server is not the run', { skip }, async (t) => {
-  // Beside the sandbox's own socket: a path under the test's root is too long for one.
-  const otherSocket = path.join(path.dirname(sandbox!), 'other');
-  t.after(() => spawnSync('tmux', ['-S', otherSocket, 'kill-server']));
-  startServer(otherSocket);
-  /** A job a real pane of the server leaves when its shell exits. */
-  const leftInPane = async (socket: string) => {
-    const file = path.join(root, `${path.basename(socket)}.pid`);
-    // Job control gives the job its own group, so the closing pane does not hang it up.
-    const job = `set -m; "${process.execPath}" -e "${IDLE}" </dev/null >/dev/null 2>&1 & echo $! >"${file}"`;
-    const command = `exec /bin/bash -c '${job}'`;
-    const pane = tmux(socket, 'new-window', '-dP', '-F', '#{pane_id}', '-c', repo, command);
-    const parent = (pid: string) =>
-      spawnSync('ps', ['-o', 'ppid=', '-p', pid], { encoding: 'utf8' }).stdout.trim();
-    for (const end = Date.now() + 4_000; Date.now() < end; await delay(20)) {
-      const pid = spawnSync('cat', [file], { encoding: 'utf8' }).stdout.trim();
-      if (pid) groups.add(Number(pid));
-      if (pid && parent(pid) === '1') return { pane, pid };
-    }
-    throw new Error(`the pane on ${socket} left no job`);
+  const [pid] = await leftBehind(SERVER, { launchedBy: `${run.id}-parent` });
+  const takenOver = {
+    id: run.id,
+    agentContexts: [
+      {
+        id: 'dev',
+        runId: run.id,
+        slotId: vars.slotId,
+        role: 'dev' as const,
+        label: 'Worker',
+        status: 'complete' as const,
+        workerLaunchRunIds: [`${run.id}-parent`],
+      },
+    ],
   };
-  const own = await leftInPane(sandbox!);
-  const foreign = await leftInPane(otherSocket);
-  assert.equal(own.pane, foreign.pane, 'both servers number the pane alike');
-  const [context] = run.agentContexts!;
-  const target = { ...context!.target!, paneId: own.pane };
-  const recorded = { ...run, agentContexts: [{ ...context!, target }] };
-  const found = census();
-  assert.deepEqual([...found.occupants].sort(), [own.pid, foreign.pid].sort());
-
-  assert.equal(
-    await reapRunBackgroundProcesses(vars, recorded, { ...found, occupants: [foreign.pid] }),
-    false,
-  );
-  assert.equal(await reapRunBackgroundProcesses(vars, recorded, found), true);
-  assert.deepEqual([own.pid, foreign.pid].map(alive), [false, true]);
+  assert.equal(await reapRunBackgroundProcesses(vars, takenOver, census()), true);
+  assert.equal(alive(pid!), false);
 });
+
+test(
+  "a cold continuation's leftover is stopped, a daemon started later in its pane is not",
+  { skip },
+  async () => {
+    /** A job in its own group, as a pane's interactive shell starts one. */
+    const job = (file: string) =>
+      `set -m; "${process.execPath}" -e "${IDLE}" </dev/null >/dev/null 2>&1 & echo $! >"${file}"\n`;
+    const workerPid = path.join(root, 'worker.pid');
+    const operatorPid = path.join(root, 'operator.pid');
+    const runner = path.join(root, 'runner.sh');
+    writeFileSync(runner, job(workerPid));
+
+    // The host rebooted since the run was created and its pane recorded: the continuation's pane
+    // is another one, on a server younger than the run.
+    const parked = makeRun({
+      ...run,
+      createdAt: new Date(0).toISOString(),
+      agentContexts: [
+        {
+          id: 'dev',
+          runId: run.id,
+          slotId: vars.slotId,
+          role: 'dev',
+          label: 'Worker',
+          status: 'working',
+          target: { session: vars.session, target: `${vars.session}:dev`, paneId: '%7' },
+        },
+      ],
+    });
+    const target = { session: vars.session, target: `${vars.session}:dev`, paneId: '%1' };
+    const handle = {
+      version: 1 as const,
+      runnerId: 'pi',
+      contextId: 'dev',
+      sessionId: 'lost',
+      sessionPath: '/sessions/lost.jsonl',
+      target,
+      model: 'fixture',
+      capturedAt: new Date(0).toISOString(),
+    };
+    const parkRecord: MachineParkRecord = {
+      version: 1,
+      operationId: 'operation',
+      previewId: 'preview',
+      runId: run.id,
+      generation: 0,
+      machine: vars.machine,
+      slotId: vars.slotId,
+      mode: 'release',
+      phase: 'runner-reloading',
+      prePauseStatus: 'monitoring',
+      prePauseCurrentStep: null,
+      resourceManifest: { capturedAt: handle.capturedAt, capabilityLeases: [], resources: [] },
+      recoveryHandle: handle,
+      errors: [],
+      residuals: { runner: 'stopped', resources: [] },
+      createdAt: handle.capturedAt,
+      updatedAt: handle.capturedAt,
+    };
+    const commands: string[] = [];
+    await withSlotCommandExecutor(
+      async (_vars, command) => {
+        commands.push(command);
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+      () =>
+        launchColdContinuationWorker({
+          run: parked,
+          record: parkRecord,
+          handle,
+          continuationPrompt: 'Continue',
+          vars: { ...vars, piPath: `/bin/bash ${shellQuote(runner)}` },
+        }),
+    );
+    const script = /(\/[^']+\.sh)/.exec(
+      commands.find((c) => c.includes('respawn-pane')) ?? '',
+    )?.[1];
+    assert.ok(script, 'the continuation published its launch script');
+
+    // What tmux runs in the pane; its input is what the operator types once the worker is gone.
+    const pane = spawn('/bin/bash', [script], {
+      cwd: repo,
+      env: {
+        PATH: process.env.PATH,
+        HOME: root,
+        SHELL: '/bin/bash',
+        TMUX: '/tmp/fixture/default,1,0',
+        TMUX_PANE: target.paneId,
+      },
+      detached: true,
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    assert.ok(pane.pid);
+    groups.add(pane.pid);
+    pane.stdin.end(job(operatorPid));
+    await once(pane, 'close');
+    const [worker, operator] = [workerPid, operatorPid].map((file) => {
+      const pid = readFileSync(file, 'utf8').trim();
+      groups.add(Number(pid));
+      return pid;
+    });
+    const found = census();
+    assert.deepEqual([...found.occupants].sort(), [worker!, operator!].sort());
+
+    assert.equal(
+      await reapRunBackgroundProcesses(vars, parked, { ...found, occupants: [operator!] }),
+      false,
+    );
+    assert.equal(await reapRunBackgroundProcesses(vars, parked, found), true);
+    assert.deepEqual([worker!, operator!].map(alive), [false, true]);
+  },
+);
 
 test('a process still attached to its parent is left running', async () => {
   const child = spawn(process.execPath, ['-e', IDLE], {
     cwd: repo,
-    env: { ...process.env, TMUX, TMUX_PANE: PANE },
+    env: { ...process.env, FARMSLOT_WORKER_RUN_ID: run.id },
     detached: true,
     stdio: 'ignore',
   });

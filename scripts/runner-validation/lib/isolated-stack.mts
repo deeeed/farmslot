@@ -218,9 +218,9 @@ export async function linkCheckout(
 }
 
 /**
- * A minimal CLI distribution of `root`'s own sources under the fixture, as in
- * gateway/antigravity-worker-lifecycle.mts. Task initialization pins it, so the proof neither needs
- * an installed farmslot nor runs another revision of it. Returns the executable for FARMSLOT_CLI.
+ * A minimal CLI distribution of `root`'s own sources under the fixture. Task initialization pins
+ * it, so the proof neither needs an installed farmslot nor runs another revision of it. Returns the
+ * executable for FARMSLOT_CLI.
  */
 export async function installCheckoutCli(root: string, fixture: string): Promise<string> {
   const distribution = path.join(fixture, 'installation');

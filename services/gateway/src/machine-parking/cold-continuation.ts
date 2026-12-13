@@ -41,17 +41,16 @@ import { blindTrialWorkerBoundary } from '../evals/blind-git.js';
 import { ensureNodeSupportBundle } from '../node-support/ensure.js';
 import { ensureWorkerContinuationReady } from '../runners/continuation-ready.js';
 import {
-  agentBrowserSessionExport,
   blindLaunchEnvironment,
   buildLaunchCommand,
   explicitPiHarnessProfileForRun,
   modelQuestionsForRun,
+  workerShellPrefix,
 } from '../runners/launch-command.js';
 import {
   isKnownRunner,
   normalizeRunner,
   runnerIdsSafeForUnattributedTermination,
-  WORKER_ENV_PREFIX,
 } from '../runners/registry.js';
 import type { RunnerParkHostPlan } from '../runners/session-lifecycle.js';
 import { probeRunnerDescendantPid } from '../runners/session-process.js';
@@ -431,7 +430,7 @@ export async function launchColdContinuationWorker(options: {
     throw new Error(`Runner '${runnerId}' produced no launch command for cold continuation`);
   }
 
-  const command = `${WORKER_ENV_PREFIX} && ${agentBrowserSessionExport(vars.slotId)} && ${launchCmd}`;
+  const command = `${workerShellPrefix(vars.slotId, run.id)}${launchCmd}`;
   const assertSessionCurrent = async () => {
     const session = await resolveTmuxSession(vars.slotId, vars, { strict: true });
     if (session !== handle.target.session) {

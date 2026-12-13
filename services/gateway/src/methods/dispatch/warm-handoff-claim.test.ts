@@ -291,6 +291,11 @@ test("the child restores the idle dev server on its parent's hold, sends, then c
   assert.equal(row.current_run_id, child.id);
   assert.equal(row.lifecycle, 'busy');
   assert.equal(row.agent, 'working');
+  // What the live worker started names the run that launched it, not the child.
+  assert.deepEqual(
+    store.getRun(child.id)?.agentContexts?.flatMap((context) => context.workerLaunchRunIds ?? []),
+    [parent.id],
+  );
   assert.equal(row.held_reason, null);
   assert.equal(row.cleanup_run_id, null);
 });

@@ -46,6 +46,7 @@ export async function relaunchTmuxWorkerSession(
       projectVars,
       projectJson: projectVars.projectJson,
       runDomain: run.domain,
+      runId,
     });
   const runner = normalizeRunner(run.metrics.runner);
   const model = run.metrics.model ?? 'unknown';

@@ -115,6 +115,7 @@ const BLIND_ENVIRONMENT = [
   'FARMSLOT_SLOT_ID',
   'FARMSLOT_MACHINE',
   'FARMSLOT_RUN_ID',
+  'FARMSLOT_WORKER_RUN_ID',
   'FARMSLOT_NODE22_BIN',
   'CORE_NODE_BIN',
   // Task-bound tools resolve the retained project pack when no live registry is inherited.

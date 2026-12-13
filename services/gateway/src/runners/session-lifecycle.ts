@@ -18,10 +18,10 @@ import { ensureNodeSupportBundle } from '../node-support/ensure.js';
 
 import { ensureWorkerContinuationReady } from './continuation-ready.js';
 import {
-  agentBrowserSessionExport,
   blindLaunchEnvironment,
   buildRunnerSessionReloadCommand,
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
+  workerShellPrefix,
 } from './launch-command.js';
 import { writeRunnerPromptSentinel } from './observability-sentinel.js';
 import {
@@ -34,7 +34,6 @@ import {
   runnerIdsSafeForUnattributedTermination,
   runnerSessionReloadCapability,
   type SessionReloadCapability,
-  WORKER_ENV_PREFIX,
 } from './registry.js';
 import {
   findRunnerDescendantPid,
@@ -748,6 +747,7 @@ export type ReloadRunnerForParkResult =
 
 export interface ReloadRunnerForParkOptions {
   vars: SlotVars;
+  runId: string | undefined;
   recoveryHandle: MachinePauseRecoveryHandle;
   initialPrompt: string;
   beforeRespawn?: () => void | Promise<void>;
@@ -826,7 +826,7 @@ export async function reloadRunnerForPark(
     }
     promptAcceptanceBaselineMs = baseline;
     await ensureNodeSupportBundle(options.vars, handle.runtimeDir ?? '.agent');
-    command = `${WORKER_ENV_PREFIX} && ${agentBrowserSessionExport(options.vars.slotId)} && ${buildRunnerSessionReloadCommand(
+    command = `${workerShellPrefix(options.vars.slotId, options.runId)}${buildRunnerSessionReloadCommand(
       options.vars,
       runnerId,
       handle.model,

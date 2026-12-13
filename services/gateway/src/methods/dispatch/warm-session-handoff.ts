@@ -11,7 +11,7 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
-import { selectAgentContext, upsertAgentContext } from '../../agents/contexts.js';
+import { selectAgentContext, takeOverWorker, upsertAgentContext } from '../../agents/contexts.js';
 import {
   claimSlotStatusIf,
   farmslotRoot,
@@ -466,6 +466,7 @@ export async function warmSessionHandoffDispatch(
   const recoveringDispatch = isWarmHandoffDispatchRecovery(requestingRun);
   const deliveryOptions = {
     vars,
+    runId: params.runId,
     target: workerTarget,
     runnerId: runner,
     sessionId: retainedSessionId,
@@ -521,8 +522,7 @@ export async function warmSessionHandoffDispatch(
   }
   primaryTarget.pane = await resolveTmuxPaneId(vars, workerTarget);
 
-  const priorOwnerContext = binding.context;
-  const priorNudgeCount = priorOwnerContext?.nudgeCount ?? 0;
+  const takenOver = takeOverWorker(parentRun, binding.context);
 
   const prior = await terminalizePriorRunOnSlot(params.slotId, params.runId, 'warm-handoff');
   const handoffFields: Record<string, unknown> = {
@@ -569,7 +569,7 @@ export async function warmSessionHandoffDispatch(
     signalFile: `${workerTaskDir}/SIGNAL.json`,
     runner,
     target: primaryTarget,
-    nudgeCount: priorNudgeCount + 1,
+    ...takenOver,
     ...(runnerSessionContextPatch(
       { runnerSessionId: retainedSessionId, runnerSessionPath: retainedSessionPath },
       'retained warm handoff',
@@ -577,7 +577,7 @@ export async function warmSessionHandoffDispatch(
   });
   step(
     'handoff',
-    `Warm session handed off on ${workerTarget} (role=${workerRole}, nudgeCount=${priorNudgeCount + 1})`,
+    `Warm session handed off on ${workerTarget} (role=${workerRole}, nudgeCount=${takenOver.nudgeCount})`,
   );
 
   if (workingContext) {

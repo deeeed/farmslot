@@ -12,7 +12,7 @@ import {
   primaryRoleForFlow,
 } from '@farmslot/protocol';
 
-import { selectAgentContext, upsertAgentContext } from '../../agents/contexts.js';
+import { selectAgentContext, takeOverWorker, upsertAgentContext } from '../../agents/contexts.js';
 import {
   claimSlotStatusIf,
   execOnSlot,
@@ -510,7 +510,7 @@ export async function nudgeDispatch(
   const priorOwnerContext =
     deliveryOwnerRun?.agentContexts?.find((c) => c.role === workerRole) ??
     deliveryOwnerRun?.agentContexts?.[0];
-  const priorNudgeCount = priorOwnerContext?.nudgeCount ?? 0;
+  const takenOver = takeOverWorker(deliveryOwnerRun, priorOwnerContext);
 
   const prior = await terminalizePriorRunOnSlot(params.slotId, params.runId, 'nudge');
   // Atomic claim: write every current_* field the contamination check (line
@@ -564,7 +564,7 @@ export async function nudgeDispatch(
     signalFile: `${workerTaskDir}/SIGNAL.json`,
     runner,
     target: primaryTarget,
-    nudgeCount: priorNudgeCount + 1,
+    ...takenOver,
     // The nudged worker keeps the session it was already running, so the new
     // run inherits that identity. Without this the run reads back as
     // `session-not-captured` and the operator cannot reopen a live worker.
@@ -578,7 +578,7 @@ export async function nudgeDispatch(
   });
   step(
     'nudge',
-    `Worker nudged on ${workerTarget} (role=${workerRole}, nudgeCount=${priorNudgeCount + 1})`,
+    `Worker nudged on ${workerTarget} (role=${workerRole}, nudgeCount=${takenOver.nudgeCount})`,
   );
 
   // STEP E: wire signal-file watching for the new task path. Without this, monitorRun falls

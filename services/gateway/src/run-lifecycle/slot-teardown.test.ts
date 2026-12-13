@@ -72,8 +72,8 @@ interface SlotProcess {
   args: string;
   cwd: string;
   onCdpPort?: boolean;
-  /** The tmux pane its environment names, when the kernel shows its environment. */
-  pane?: string;
+  /** The run whose worker launch its environment names, when the kernel shows its environment. */
+  launchedBy?: string;
   /** Ignores SIGKILL, so the reap must name it. */
   survives?: boolean;
   alive: boolean;
@@ -213,11 +213,16 @@ mock.module('../core/index.js', {
         return { stdout: browserSessionCensus(), stderr: '', exitCode: 0 };
       if (cmd.startsWith(': farmslot-owned-process-reap'))
         return { stdout: reapBrowserSession(cmd), stderr: '', exitCode: 0 };
-      if (cmd.startsWith(': farmslot-pane-process-census')) {
-        const panes = /-v panes='([^']*)'/.exec(cmd)?.[1].split(' ') ?? [];
+      if (cmd.startsWith(': farmslot-worker-process-census')) {
+        const marks = /-v marks='([^']*)'/.exec(cmd)?.[1].split(' ') ?? [];
         return {
           stdout: slotProcesses
-            .filter((proc) => proc.alive && proc.pane && panes.includes(proc.pane))
+            .filter(
+              (proc) =>
+                proc.alive &&
+                proc.launchedBy &&
+                marks.includes(`FARMSLOT_WORKER_RUN_ID=${proc.launchedBy}`),
+            )
             .map((proc) => `${proc.pid}\n`)
             .join(''),
           stderr: '',
@@ -1558,21 +1563,10 @@ test('a dev server the gateway does not watch still holds the slot', async () =>
 
 /** Detached background tree: the worker's shell is gone, its `&` subshell and server are not. */
 function leftBackgroundServer(): SlotProcess[] {
-  run.agentContexts = [
-    {
-      id: 'fix-bug',
-      role: 'fix-bug',
-      label: 'Bugfix',
-      status: 'complete',
-      slotId: SLOT_ID,
-      runId: RUN_ID,
-      target: { session: 'mmt-1', target: 'mmt-1:bugfix', paneId: '%242' },
-    },
-  ];
   const shared = { pgid: 31327, cwd: '/slot', alive: true };
   return [
     { ...shared, pid: 31328, ppid: 1, args: 'bash' },
-    { ...shared, pid: 31331, ppid: 31328, args: 'python -m http.server 9399', pane: '%242' },
+    { ...shared, pid: 31331, ppid: 31328, args: 'python -m http.server 9399', launchedBy: RUN_ID },
   ];
 }
 
