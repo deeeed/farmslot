@@ -348,7 +348,9 @@ export function nativeTimeline(
     } else if (event.type === 'plan.updated' && event.plan) {
       // Each update is the whole plan of its kind in that turn: it replaces the entry in place,
       // keeping its sequence, so cached history keeps only the latest plan under the same key.
-      const identity = eventScopedKey(event.generation, event.commandId, event.plan.kind);
+      // A turn the runner started itself has no command, so its own ID tells it apart.
+      const turn = event.commandId ?? event.turnId;
+      const identity = eventScopedKey(event.generation, turn, event.plan.kind);
       const previous = plans.get(identity);
       if (previous) {
         previous.event = { ...event, sequence: previous.key };
