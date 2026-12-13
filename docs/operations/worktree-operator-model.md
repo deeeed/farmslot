@@ -129,8 +129,8 @@ each for its process id at `/api/health`, so a gateway from before that route fa
 recipe until it is updated. Commands in such a recipe that run `cdp.mjs` act on its tab
 only. A recipe with only commands gets no signed-in tab: its commands choose and sign in
 the tab they drive. When `capture-helper` is unavailable, a recording of such a recipe needs
-that tab to be the only Command Center tab, or `FARMSLOT_CDP_TARGET` set to its id. This
-sandbox keeps its runs in
+that tab to be the only Command Center tab, or `FARMSLOT_CDP_TARGET` set to its id, and
+its `cdp.mjs` commands then act on that tab only. This sandbox keeps its runs in
 `<runtime>/home-auth/runs` and ignores inherited or checkout paths to other farm
 stores, so its admin cannot change the operator's runs.
 `--solo` returns the slot to the default sandbox without sign-in, and a command

@@ -28,7 +28,7 @@
 //
 // Env:
 //   FARMSLOT_CDP_PORT       CDP port (default 9323).
-//   FARMSLOT_CDP_TARGET     Id of the only tab to act on. A signed-in recipe run sets it for its commands.
+//   FARMSLOT_CDP_TARGET     Id of the only tab to act on. A recipe run that signs in or records a tab sets it for its commands.
 //                           Set it for a recipe whose commands drive the browser, and its video records that tab.
 //   FARMSLOT_CDP_HOST       CDP address (default 127.0.0.1); must match debug-chrome.sh.
 //   FARMSLOT_UI_URL         Command Center URL used by `goto` for hash targets (default from .env.ports VITE_PORT, else 5174).
@@ -373,7 +373,7 @@ async function navigateTab(target, forceNew = false) {
     reused = true;
   } else {
     if (process.env.FARMSLOT_CDP_TARGET)
-      die('this recipe run drives one signed-in tab, and a new tab would not be signed in', 2);
+      die('this recipe run drives one tab, and a new tab would not be signed in or recorded', 2);
     tab = await createTab(url);
   }
   await withCdpConnection(connect, tab.webSocketDebuggerUrl, async ({ call }) => {

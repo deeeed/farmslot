@@ -763,7 +763,7 @@ async function main() {
         : false,
       env: {
         FARMSLOT_CDP_PORT: String(options.cdpPort),
-        ...(tabId ? { FARMSLOT_CDP_TARGET: tabId } : {}),
+        FARMSLOT_CDP_TARGET: tabId ?? recordingTarget?.targetId ?? process.env.FARMSLOT_CDP_TARGET,
         FARMSLOT_UI_URL: uiUrl,
         GATEWAY_PORT: String(options.gatewayPort ?? ''),
         FARMSLOT_SLOT_ID: options.slotId,

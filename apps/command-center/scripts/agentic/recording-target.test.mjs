@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+import { WebSocketServer } from 'ws';
 
 import {
   pidListeningOnPort,
@@ -9,6 +17,7 @@ import {
 } from './recording-target.mjs';
 import {
   COMMAND_CENTER_RECIPE_SOURCE,
+  commandCenterActionManifest,
   resolveCommandCenterRecipeTrust,
   withCapturableRecordingTarget,
 } from './run-recipe.mjs';
@@ -282,4 +291,115 @@ describe('the tab recorded for a recipe whose commands drive the browser', () =>
         /cannot record the process or window you named/u,
       );
     });
+});
+
+// A Chrome that lists `tabs`, and logs which of them each CDP call reached.
+async function fakeChrome(t, tabs) {
+  const calls = [];
+  const results = {
+    'Page.captureScreenshot': { data: Buffer.alloc(64).toString('base64') },
+    'Page.getFrameTree': { frameTree: { frame: { id: 'main' } } },
+    'Page.createIsolatedWorld': { executionContextId: 1 },
+  };
+  const server = createServer((_request, response) => {
+    const origin = `ws://127.0.0.1:${server.address().port}`;
+    const listed = tabs.map((tab) => ({ ...tab, webSocketDebuggerUrl: `${origin}/${tab.id}` }));
+    response.end(JSON.stringify(listed));
+  });
+  const sockets = new WebSocketServer({ server });
+  sockets.on('connection', (socket, request) => {
+    socket.on('message', (message) => {
+      const { id, method, params } = JSON.parse(message);
+      calls.push({ tab: request.url.slice(1), method, expression: params?.expression });
+      const value = { result: { type: 'number', value: Date.now() } };
+      const result = method === 'Runtime.evaluate' ? value : (results[method] ?? {});
+      socket.send(JSON.stringify({ id, result }));
+      if (method !== 'Page.startScreencast') return;
+      const frame = { data: 'AA==', sessionId: 1, metadata: { timestamp: Date.now() / 1000 } };
+      socket.send(JSON.stringify({ method: 'Page.screencastFrame', params: frame }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const socket of sockets.clients) socket.terminate();
+    sockets.close();
+    server.close();
+  });
+  return { port: server.address().port, calls };
+}
+
+it('a recorded run points its commands at the tab it records', async (t) => {
+  const scripts = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'farmslot-recorded-tab-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const uiUrl = 'http://localhost:5961';
+  // Another instance is listed first, on the route that the command asks for.
+  const { port, calls } = await fakeChrome(t, [
+    { id: 'other', type: 'page', url: 'http://localhost:5174/#fleet' },
+    { id: 'slot', type: 'page', url: `${uiUrl}/#fleet` },
+  ]);
+  const ffmpeg = path.join(root, 'ffmpeg');
+  await writeFile(ffmpeg, '#!/bin/sh\nfor output; do :; done\necho video > "$output"\n', {
+    mode: 0o755,
+  });
+  const manifest = path.join(root, 'action-manifest.json');
+  const actions = JSON.parse(
+    await readFile(
+      path.join(scripts, '../../../docs/examples/recipes/farmslot-v1.action-manifest.json'),
+      'utf8',
+    ),
+  );
+  await writeFile(
+    manifest,
+    JSON.stringify(commandCenterActionManifest(actions, new Set(['command', 'end']))),
+  );
+  const recipe = path.join(root, 'recipe.json');
+  const workflow = {
+    entry: 'probe',
+    nodes: {
+      probe: {
+        action: 'command',
+        intent: 'Read the Fleet tab.',
+        cmd: `"${process.execPath}" "${path.join(scripts, 'cdp.mjs')}" eval fleet "'probe'"`,
+        next: 'done',
+      },
+      done: { action: 'end', status: 'pass' },
+    },
+  };
+  await writeFile(
+    recipe,
+    JSON.stringify({
+      $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+      description: 'A command drives the browser.',
+      workflow,
+    }),
+  );
+  const env = {
+    ...process.env,
+    CAPTURE_HELPER_PATH: path.join(root, 'no-capture-helper'),
+    FFMPEG_PATH: ffmpeg,
+    FFPROBE_PATH: path.join(root, 'no-ffprobe'),
+  };
+  for (const name of ['FARMSLOT_CDP_TARGET', 'FARMSLOT_CDP_HOST', 'FARMSLOT_RECORD_WINDOW_NAME'])
+    delete env[name];
+  await promisify(execFile)(
+    process.execPath,
+    [
+      path.join(scripts, 'agentic/run-recipe.mjs'),
+      recipe,
+      ...['--project-root', root, '--artifacts-dir', path.join(root, 'run')],
+      ...['--action-manifest', manifest],
+      ...['--ui-url', uiUrl, '--cdp-port', String(port), '--record-video'],
+    ],
+    { env, timeout: 20_000 },
+  );
+  const tabsOf = (matches) => calls.filter(matches).map(({ tab }) => tab);
+  assert.deepEqual(
+    tabsOf(({ method }) => method === 'Page.startScreencast'),
+    ['slot'],
+  );
+  assert.deepEqual(
+    tabsOf(({ expression }) => expression?.includes("'probe'")),
+    ['slot'],
+  );
 });
