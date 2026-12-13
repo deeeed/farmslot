@@ -117,6 +117,16 @@ export function acpRunsToolsUnasked(options: NativeAdapterOptions): boolean {
   );
 }
 
+interface AcpTurn {
+  /** None for a turn the runner started itself. */
+  id?: string;
+  turnId: string;
+  text: string;
+  accepted: boolean;
+  started: boolean;
+  usage: NativeTurnUsage;
+}
+
 /** Common ACP v1 flow, confirmed against the installed Cursor and Grok servers. */
 export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
   const capabilities: NativeSessionCapabilities = {
@@ -137,17 +147,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         throw new Error('Unsupported ACP mode');
       let approvalMode = options.approvalMode ?? 'ask';
       let nativeSessionId = '';
-      let command:
-        | {
-            /** None for a turn the runner started itself. */
-            id?: string;
-            turnId: string;
-            text: string;
-            accepted: boolean;
-            started: boolean;
-            usage: NativeTurnUsage;
-          }
-        | undefined;
+      let command: AcpTurn | undefined;
       let closed = false;
       let closing = false;
       let initialized = false;
