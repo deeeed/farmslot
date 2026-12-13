@@ -68,6 +68,10 @@ function fixture(t: TestContext, status: RunStatus) {
 }
 
 const settled = () => new Promise((resolve) => setImmediate(resolve));
+/** Reactions load modules on demand, which takes any number of turns. */
+async function until(reached: () => boolean): Promise<void> {
+  for (const deadline = Date.now() + 2_000; !reached() && Date.now() < deadline; ) await settled();
+}
 
 test('a run using the checkout fails with the volume as its reason', async (t) => {
   const { run, react, stopped, failures } = fixture(t, 'monitoring');
@@ -213,18 +217,16 @@ test('a slow cleanup on one slot delays neither the loss nor the return of anoth
   away('disk-a');
   await settled();
   away('disk-a', 'disk-b');
-  await settled();
+  await until(() => failed.length === 2);
   assert.deepEqual(failed, ['disk-a', 'disk-b']);
 
   away();
-  await settled();
-  await settled();
+  await until(() => probes() === 1);
   assert.deepEqual(cleaned, ['disk-b'], 'disk-a still waits for its own worker to stop');
   assert.equal(probes(), 1, 'disk-b is probed without waiting for disk-a');
 
   unstick();
-  await settled();
-  await settled();
+  await until(() => probes() === 2);
   assert.deepEqual(cleaned, ['disk-b', 'disk-a']);
   assert.equal(probes(), 2);
 });
@@ -280,6 +282,6 @@ test("a node's reconnect stops a native run as its recorded owner", async (t) =>
   };
   // node.connect asks for the volumes inside the node's own authenticated request.
   await runWithSessionOriginator(node, () => watchNodeStorage('far'));
-  await settled();
+  await until(() => stops.length > 0);
   assert.deepEqual(stops, ['allowed']);
 });
