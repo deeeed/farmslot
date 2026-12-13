@@ -586,7 +586,8 @@ async function start() {
   }
   Object.assign(process.env, {
     PATH: `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}`,
-    CLAUDE_CONFIG_DIR: path.join(root, 'claude'),
+    // A real Claude needs the operator's own sign-in.
+    ...(realRunner ? {} : { CLAUDE_CONFIG_DIR: path.join(root, 'claude') }),
     NATIVE_LATENCY_DELTAS: process.env.NATIVE_LATENCY_DELTAS ?? '200',
     NATIVE_LATENCY_INTERVAL_MS: process.env.NATIVE_LATENCY_INTERVAL_MS ?? '50',
     FARMSLOT_ROOT: root,

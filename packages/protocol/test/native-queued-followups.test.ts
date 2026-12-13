@@ -292,3 +292,33 @@ test('coalesceNativeQueuedTexts, inlineEditable, cross-client edit sync, and can
   assert.equal(crossClientLargeEdit[0]?.textTruncated, true);
   assert.equal(crossClientLargeEdit[0]?.inlineEditable, false);
 });
+
+test('resolveNativeQueuedFollowUps marks every message this client still tracks as its own', () => {
+  const queued = (commandId: string): NativeCommandReceipt => ({
+    commandId,
+    generation: 'gen-1',
+    state: 'pending',
+    submitted: false,
+    accepted: false,
+    queued: true,
+  });
+  const items = resolveNativeQueuedFollowUps({
+    session: makeSession({ workerManaged: true }),
+    localCommand: [
+      { commandId: 'one', generation: 'gen-1', text: 'First' },
+      { commandId: 'two', generation: 'gen-1', text: 'Second' },
+      { commandId: 'old', generation: 'gen-0', text: 'Replaced generation' },
+    ],
+    receipts: ['one', 'two', 'old', 'remote'].map(queued),
+    events: [],
+  });
+  assert.deepEqual(
+    items.map(({ commandId, text, isLocal, cancelable }) => [commandId, text, isLocal, cancelable]),
+    [
+      ['one', 'First', true, true],
+      ['two', 'Second', true, true],
+      ['old', undefined, false, false],
+      ['remote', undefined, false, false],
+    ],
+  );
+});

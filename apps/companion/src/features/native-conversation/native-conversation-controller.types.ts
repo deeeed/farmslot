@@ -47,6 +47,8 @@ export type PendingCommand = NativeSessionSendParams & {
   generation: string;
   attachmentRefs?: NativeChatAttachmentRef[];
   origin?: 'composer' | 'card';
+  /** What another client changed the queued text to. Settled receipts no longer carry it. */
+  editedText?: string;
 };
 
 /** The last timeline built for a conversation, so the next one can reuse its unchanged parts. */
