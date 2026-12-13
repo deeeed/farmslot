@@ -26,7 +26,6 @@ import {
   commandCenterRecipeParams,
   recipeGraphUsesAnyAction,
   recipeUsesAnyAction,
-  resolveRunRecordingTarget,
   runCommandCenterTaskRecipe,
   selectCommandCenterTarget,
 } from './run-recipe.mjs';
@@ -568,30 +567,19 @@ test('a refused token fails the sign-in', async (t) => {
   );
 });
 
-test('a signed-in recipe gets a browser context that ends with its run', async () => {
+test('a signed-in recipe gets a browser context that ends with its run, and no permissions', async () => {
   const sent = [];
   const send = async (method, params) => {
     sent.push([method, params]);
-    if (method === 'Target.getTargetInfo') return { targetInfo: { browserContextId: 'own' } };
     return { browserContextId: 'own', targetId: 'tab' };
   };
-  assert.equal(await openRecipeTab({ send }, `${UI}/`), 'tab');
-  assert.deepEqual(sent[0], ['Target.createBrowserContext', { disposeOnDetach: true }]);
-  assert.equal(sent[1][1].browserContextId, 'own');
-  const [method, grant] = sent.at(-1);
+  assert.equal(await openRecipeTab({ send }), 'tab');
   assert.deepEqual(
-    [method, grant.origin, grant.browserContextId],
-    ['Browser.grantPermissions', UI, 'own'],
+    sent.map(([method]) => method),
+    ['Target.createBrowserContext', 'Target.createTarget'],
   );
-});
-
-test('a signed-in recipe records its own tab', async () => {
-  assert.deepEqual(await resolveRunRecordingTarget('cdp', { cdpPort: 9361, tabId: 'tab' }), {
-    kind: 'cdp-page',
-    host: '127.0.0.1',
-    port: 9361,
-    targetId: 'tab',
-  });
+  assert.deepEqual(sent[0][1], { disposeOnDetach: true });
+  assert.equal(sent[1][1].browserContextId, 'own');
 });
 
 test('only a recipe with browser actions for the runner opens a signed-in tab', async () => {

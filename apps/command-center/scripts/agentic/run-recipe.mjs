@@ -18,20 +18,17 @@
  *     [--stop-after-node <node-id>] \
  *     [--json]
  */
-import { execFile } from 'node:child_process';
 import { readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
-import { cdpListenerPids, connectBrowserCdp, placeWindow } from '@farmslot/adapter-web/browser-cdp';
+import { connectBrowserCdp, placeWindow } from '@farmslot/adapter-web/browser-cdp';
 import { selectPageTarget } from '@farmslot/adapter-web/page-target';
 import { isRecipeFlowUpdate } from '@farmslot/protocol/recipe';
 import {
   applyTaskLocalInvocationTrust,
   createCaptureHelperVideoRecorder,
-  createCdpVideoRecorder,
   createRecipeRunner,
   loadRecipeLibraries,
   resolveRecipeLibrarySources,
@@ -52,8 +49,13 @@ import {
   resolveRecipeGateway,
   UI_ACTIONS,
 } from './gateway-sign-in.mjs';
+import {
+  captureHelperBin,
+  resolveCaptureHelperTarget,
+  resolveRunRecordingTarget,
+  resolveWebVideoRecorder,
+} from './recording-target.mjs';
 
-const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
 const {
   requireHandoffAcceptanceCriteria,
@@ -518,7 +520,7 @@ async function connectPage(cdpPort, preferredHash, uiUrl, tabId) {
   const target = tabId
     ? targets.find(({ id }) => id === tabId)
     : selectCommandCenterTarget(targets, uiUrl, preferredHash);
-  if (!target) throw new Error('The signed-in tab of this recipe run is gone.');
+  if (!target) throw new Error('The tab of this recipe run is gone.');
   const page = await CdpWebPage.connectToTarget(target);
   // Background targets can accept CDP calls while dropping native control interactions.
   try {
@@ -528,139 +530,6 @@ async function connectPage(cdpPort, preferredHash, uiUrl, tabId) {
     page.close();
     throw error;
   }
-}
-
-// The recipe Chrome's pid on its CDP port. lsof runs synchronously, so its wait is
-// bounded. A timeout fails the recording: falling back to the shared window title
-// could record the operator's own Command Center window instead.
-export async function pidListeningOnPort(port, listenerPids = cdpListenerPids) {
-  try {
-    return listenerPids(port, undefined, { deadline: Date.now() + 5000 })[0];
-  } catch (error) {
-    if (error?.code === 'CDP_TIMEOUT') {
-      throw new Error(
-        `Could not prove which process holds CDP port ${port} (lsof timed out), so the recording window is unknown. Next: rerun, or pass --record-pid <pid> or --record-window-name <name>.`,
-      );
-    }
-    // No listener proof (lsof missing or nothing listening): record by window instead.
-    return undefined;
-  }
-}
-
-async function resolveWebVideoRecorder(cdpPort, captureHelperPath, tabId) {
-  // capture-helper records the browser's largest window, which can be the slot's own tab.
-  if (tabId) return createCdpVideoRecorder({ cdpPort });
-  // A busy host capture slot falls back to CDP at once instead of waiting for it.
-  const captureRecorder = createCaptureHelperVideoRecorder({
-    captureHelperPath,
-    captureSlotWaitMs: 0,
-  });
-  const captureDoctor = await captureRecorder.doctor?.();
-  if (captureDoctor?.ok) return captureRecorder;
-  const cdpRecorder = createCdpVideoRecorder({ cdpPort, urlIncludes: '#fleet' });
-  const cdpDoctor = await cdpRecorder.doctor();
-  if (cdpDoctor.ok) {
-    // Be precise: doctor failure is not "not installed". Common causes: PATH in the
-    // recipe child, stale CAPTURE_HELPER_PATH, off-screen window at record time.
-    console.warn(
-      `[run-recipe] capture-helper video doctor not ok (code=${captureDoctor?.code ?? 'unknown'}; ${captureDoctor?.message ?? 'no message'}). Falling back to ${cdpRecorder.name}. This does NOT mean capture-helper is uninstalled — verify with: command -v capture-helper && capture-helper doctor --json`,
-    );
-    return cdpRecorder;
-  }
-  throw new Error(
-    `No web video recorder available. capture-helper doctor: code=${captureDoctor?.code ?? 'unknown'} message=${captureDoctor?.message ?? 'unknown'}. CDP: ${cdpDoctor.message}. Verify capture-helper with: command -v capture-helper && capture-helper doctor --json`,
-  );
-}
-
-export async function resolveRecordingTarget(options, deps = {}) {
-  const pidOnPort = deps.pidListeningOnPort ?? pidListeningOnPort;
-  const captureTarget = deps.resolveCaptureHelperTarget ?? resolveCaptureHelperTarget;
-  if (options.recordPid > 0) {
-    return { kind: 'pid', pid: options.recordPid };
-  }
-  // Only an EXPLICITLY configured window name may pick a window by title. The old
-  // default 'Farmslot Command Center' is shared by every slot's UI and the operator's
-  // own browser tabs, so matching it implicitly recorded the wrong window (e.g. ff-2's
-  // recipe video captured mme-5). Without an explicit name we anchor on the recipe's
-  // own CDP Chrome (cdpPort) — deterministic and slot-specific.
-  const explicitWindowName =
-    options.recordWindowName || process.env.FARMSLOT_RECORD_WINDOW_NAME || '';
-  const appName = options.recordAppName;
-  if (explicitWindowName) {
-    try {
-      const parsed = await captureTarget([
-        '--app-name',
-        appName,
-        '--window-name',
-        explicitWindowName,
-      ]);
-      if (parsed.selected?.id != null) {
-        return { kind: 'window-id', windowId: String(parsed.selected.id) };
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn(
-        `[run-recipe] capture-helper window resolve failed (${explicitWindowName}): ${message}`,
-      );
-    }
-  }
-  const cdpPid = await pidOnPort(options.cdpPort);
-  if (cdpPid) return { kind: 'pid', pid: cdpPid };
-  return {
-    kind: 'app-window',
-    appName,
-    windowName: explicitWindowName || 'Farmslot Command Center',
-  };
-}
-
-// The run needs a recording target for any recorder, but only capture-helper uses it:
-// the CDP recorder captures by port, so it gets the descriptor without the lsof lookup.
-export async function resolveRunRecordingTarget(recorderName, options, deps = {}) {
-  if (options.tabId)
-    return { kind: 'cdp-page', host: '127.0.0.1', port: options.cdpPort, targetId: options.tabId };
-  if (recorderName === 'capture-helper') return resolveRecordingTarget(options, deps);
-  return resolveRecordingTarget(options, { ...deps, pidListeningOnPort: async () => undefined });
-}
-
-function parseCaptureHelperJson(stdout, stderr = '') {
-  const combined = `${stdout}\n${stderr}`.trim();
-  if (!combined) return null;
-  const lines = combined.split('\n').map((line) => line.trim());
-  const singleLine = lines.find((line) => line.startsWith('{') && line.endsWith('}'));
-  if (singleLine) {
-    try {
-      return JSON.parse(singleLine);
-    } catch {
-      // fall through
-    }
-  }
-  const start = combined.indexOf('{');
-  const end = combined.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try {
-    return JSON.parse(combined.slice(start, end + 1));
-  } catch {
-    return null;
-  }
-}
-
-function captureHelperBin() {
-  return (
-    process.env.CAPTURE_HELPER_PATH ?? process.env.SITEED_CAPTURE_HELPER_BIN ?? 'capture-helper'
-  );
-}
-
-async function resolveCaptureHelperTarget(selectorArgs) {
-  const { stdout, stderr } = await execFileAsync(captureHelperBin(), [
-    'resolve',
-    ...selectorArgs,
-    '--json',
-  ]);
-  const parsed = parseCaptureHelperJson(stdout, stderr);
-  if (!parsed) {
-    throw new Error(`${stdout}\n${stderr}`.trim() || 'capture-helper resolve returned no JSON');
-  }
-  return parsed;
 }
 
 const RECORDING_WINDOW_BOUNDS = { left: 200, top: 150, width: 1200, height: 800 };
@@ -792,7 +661,7 @@ async function main() {
       if (input.action === 'ui.navigate') {
         preferredHash = hashFromNavigateTarget(String(input.node.url ?? input.node.target ?? ''));
       }
-      return connectPage(options.cdpPort, preferredHash, uiUrl, tabId);
+      return connectPage(options.cdpPort, preferredHash, uiUrl, tabId ?? recordingTarget?.targetId);
     },
   });
 
@@ -802,11 +671,19 @@ async function main() {
   );
 
   const webVideoRecorder = options.recordVideo
-    ? await resolveWebVideoRecorder(options.cdpPort, captureHelperBin(), tabId)
+    ? await resolveWebVideoRecorder(options.cdpPort, captureHelperBin(), tabId, drivesPage)
     : undefined;
   const recordingTarget = options.recordVideo
-    ? await resolveRunRecordingTarget(webVideoRecorder?.name, { ...options, tabId })
+    ? await resolveRunRecordingTarget(webVideoRecorder?.name, {
+        ...options,
+        tabId,
+        uiUrl,
+        drivesPage,
+      })
     : undefined;
+  // Chrome sends no frames for a tab behind another one, so the recording would not start.
+  if (!tabId && recordingTarget?.kind === 'cdp-page')
+    (await connectPage(options.cdpPort, '', uiUrl, recordingTarget.targetId)).close();
   const videoRecorder =
     webVideoRecorder?.name === 'capture-helper'
       ? withCapturableRecordingTarget(webVideoRecorder, (target) =>

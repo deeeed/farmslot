@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { describe, it } from 'node:test';
 
 import {
-  COMMAND_CENTER_RECIPE_SOURCE,
   pidListeningOnPort,
-  resolveCommandCenterRecipeTrust,
   resolveRecordingTarget,
   resolveRunRecordingTarget,
+} from './recording-target.mjs';
+import {
+  COMMAND_CENTER_RECIPE_SOURCE,
+  resolveCommandCenterRecipeTrust,
   withCapturableRecordingTarget,
 } from './run-recipe.mjs';
 
@@ -197,13 +200,86 @@ describe('resolveRunRecordingTarget', () => {
   });
 
   it('never runs the lsof lookup for the CDP recorder, which captures by port', async () => {
-    const target = await resolveRunRecordingTarget('cdp-screencast', options, {
-      pidListeningOnPort: timedOut,
-    });
+    const target = await resolveRunRecordingTarget(
+      'cdp-screencast',
+      { ...options, drivesPage: true },
+      { pidListeningOnPort: timedOut },
+    );
     assert.deepEqual(target, {
       kind: 'app-window',
       appName: 'Google Chrome',
       windowName: 'Farmslot Command Center',
     });
   });
+
+  it('records the tab that a signed-in run opened', async () => {
+    assert.deepEqual(
+      await resolveRunRecordingTarget('cdp-screencast', {
+        ...options,
+        tabId: 'own',
+        drivesPage: true,
+      }),
+      { kind: 'cdp-page', host: '127.0.0.1', port: 9324, targetId: 'own' },
+    );
+  });
+});
+
+describe('the tab recorded for a recipe whose commands drive the browser', () => {
+  const uiUrl = 'http://localhost:5961';
+  const tab = (id, url) => ({ id, type: 'page', url });
+  const slot = tab('slot', `${uiUrl}/#fleet`);
+  const proof = tab('proof', `${uiUrl}/#run/42`);
+
+  // Asks for the recording target as a run does, against a Chrome that lists `tabs`.
+  async function recordedTab(t, tabs, { named, ...options } = {}) {
+    const chrome = createServer((_request, response) => response.end(JSON.stringify(tabs)));
+    await new Promise((resolve) => chrome.listen(0, '127.0.0.1', resolve));
+    const inherited = process.env.FARMSLOT_CDP_TARGET;
+    t.after(() => {
+      if (inherited === undefined) delete process.env.FARMSLOT_CDP_TARGET;
+      else process.env.FARMSLOT_CDP_TARGET = inherited;
+      chrome.closeAllConnections();
+      chrome.close();
+    });
+    if (named) process.env.FARMSLOT_CDP_TARGET = named;
+    else delete process.env.FARMSLOT_CDP_TARGET;
+    const cdpPort = chrome.address().port;
+    const target = await resolveRunRecordingTarget('cdp-screencast', {
+      cdpPort,
+      uiUrl,
+      drivesPage: false,
+      ...options,
+    });
+    assert.deepEqual([target.kind, target.port], ['cdp-page', cdpPort]);
+    return target.targetId;
+  }
+
+  it('is the only Command Center tab, on any route', async (t) => {
+    const other = tab('docs', 'https://example.com/#fleet');
+    assert.equal(await recordedTab(t, [other, proof]), 'proof');
+  });
+
+  it('is the tab FARMSLOT_CDP_TARGET names among several', async (t) => {
+    assert.equal(await recordedTab(t, [slot, proof], { named: 'proof' }), 'proof');
+  });
+
+  it('is refused when several match, and lists them', async (t) => {
+    await assert.rejects(recordedTab(t, [slot, proof]), (error) => {
+      assert.match(error.message, /2 tabs match.*FARMSLOT_CDP_TARGET/u);
+      assert.match(error.message, /slot .*#fleet\n {2}proof .*#run\/42/u);
+      return true;
+    });
+  });
+
+  it('is refused when the named tab is gone', async (t) => {
+    await assert.rejects(recordedTab(t, [slot], { named: 'proof' }), /0 tabs match/u);
+  });
+
+  for (const target of [{ recordPid: 42 }, { recordWindowName: 'Fleet' }])
+    it(`is refused when the run names ${Object.keys(target)} instead`, async (t) => {
+      await assert.rejects(
+        recordedTab(t, [slot], target),
+        /cannot record the process or window you named/u,
+      );
+    });
 });

@@ -5,7 +5,8 @@
 //   node scripts/cdp.mjs eval <hash|-|<route#hash>> <expr>  Evaluate JS in a page tab (- = first tab).
 //   node scripts/cdp.mjs eval <hash> --file <path>    Evaluate the file contents in page context.
 //   node scripts/cdp.mjs eval <hash> --file <p> --out <f>  Also write the result JSON to a file (evidence).
-//   node scripts/cdp.mjs focus <hash>                 Front the tab + grant clipboard (probes that click copy buttons).
+//   node scripts/cdp.mjs eval <hash> --clipboard-read <expr>  Let the page read the clipboard during this eval; focus it first.
+//   node scripts/cdp.mjs focus <hash>                 Front the tab, so a probe can click its copy buttons.
 //   node scripts/cdp.mjs goto <hash|url> [--new]      Navigate a reused Command Center tab.
 //   node scripts/cdp.mjs login <hash> [--username <u>] [--password-stdin | --password-file <path>] Fill the auth form from an explicit token profile or password input.
 //   node scripts/cdp.mjs screenshot <hash> <path> [--appearance dark|light] [--width N --height N]
@@ -28,6 +29,7 @@
 // Env:
 //   FARMSLOT_CDP_PORT       CDP port (default 9323).
 //   FARMSLOT_CDP_TARGET     Id of the only tab to act on. A signed-in recipe run sets it for its commands.
+//                           Set it for a recipe whose commands drive the browser, and its video records that tab.
 //   FARMSLOT_CDP_HOST       CDP address (default 127.0.0.1); must match debug-chrome.sh.
 //   FARMSLOT_UI_URL         Command Center URL used by `goto` for hash targets (default from .env.ports VITE_PORT, else 5174).
 //   FARMSLOT_DESKTOP_ORIGIN Explicit trusted Electron desktop UI origin (required when driving Farmslot Desktop).
@@ -48,7 +50,7 @@ import {
   automationGatewayUrl,
 } from '../../../scripts/lib/gateway-profile.mjs';
 
-import { grantClipboard, selectReusableTab, selectTab } from './cdp-tabs.mjs';
+import { grantClipboardRead, selectReusableTab, selectTab } from './cdp-tabs.mjs';
 import {
   measureOfflineClientStore,
   observeIdleGatewayReads,
@@ -384,13 +386,8 @@ async function navigateTab(target, forceNew = false) {
 }
 
 /**
- * Make a tab the active, focused one and grant it clipboard access.
- *
- * A probe's `element.click()` carries no user activation, so a copy button's
- * `navigator.clipboard.writeText` rejects with "Document is not focused" in a
- * background tab and "Write permission denied" without the granted permission.
- * Both are browser gates on the automation, not app behaviour — the probe still
- * drives the real button and the real RPC.
+ * Make a tab the active, focused one. A copy button's `navigator.clipboard.writeText` rejects
+ * with "Document is not focused" in a background tab, and needs no permission in a focused one.
  */
 async function focusTab(hash) {
   const tab = await findTab(hash);
@@ -415,32 +412,27 @@ async function focusTab(hash) {
     },
   );
   if (visibility.result?.value !== 'visible') die('The selected tab did not become visible', 2);
-  const origin = new URL(tab.url).origin;
-  // `about:blank` and similar yield the literal string "null", which would make
-  // the permission grant a silent no-op.
-  if (origin === 'null') die(`tab ${tab.url} has no origin to grant clipboard access to`, 2);
-  // The run that opened this tab holds its grant, and granting it here again would end that one.
-  if (!process.env.FARMSLOT_CDP_TARGET) {
-    const versionRes = await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/version`);
-    if (!versionRes.ok) die(`CDP not reachable on :${CDP_PORT}`, 2);
-    const { webSocketDebuggerUrl } = await versionRes.json();
-    await withCdpConnection(connect, webSocketDebuggerUrl, (browser) =>
-      grantClipboard(browser.call, tab.id, origin),
-    );
-  }
-  return {
-    id: tab.id,
-    url: tab.url,
-    origin,
-    clipboardGranted: true,
-    visibility: visibility.result?.value,
-  };
+  return { id: tab.id, url: tab.url, visibility: visibility.result?.value };
 }
 
-async function evalInTab(hash, expr) {
+// Run `work` while the tab may read the clipboard.
+async function withClipboardRead(tab, work) {
+  const { origin } = new URL(tab.url);
+  // `about:blank` and similar yield the literal string "null", which cannot hold a permission.
+  if (origin === 'null') die(`tab ${tab.url} has no origin to grant clipboard access to`, 2);
+  const versionRes = await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/version`);
+  if (!versionRes.ok) die(`CDP not reachable on :${CDP_PORT}`, 2);
+  const { webSocketDebuggerUrl } = await versionRes.json();
+  return withCdpConnection(connect, webSocketDebuggerUrl, async (browser) => {
+    await grantClipboardRead(browser.call, tab.id, origin);
+    return work();
+  });
+}
+
+async function evalInTab(hash, expr, { clipboardRead = false } = {}) {
   const tab = await findTab(hash);
   if (!tab) die(`no CDP tab matching hash=${hash || '(any)'}`, 2);
-  const r = await withCdpConnection(connect, tab.webSocketDebuggerUrl, async ({ call }) => {
+  const evaluate = async ({ call }) => {
     await call('Runtime.enable');
     // Always try the implicit-return expression form first so bare snippets
     // like `document.title` return their value. Fall back to the body form
@@ -470,7 +462,9 @@ async function evalInTab(hash, expr) {
       });
     }
     return evaluated;
-  });
+  };
+  const run = () => withCdpConnection(connect, tab.webSocketDebuggerUrl, evaluate);
+  const r = await (clipboardRead ? withClipboardRead(tab, run) : run());
   if (r.exceptionDetails)
     die(
       `eval threw: ${r.exceptionDetails.text}\n${r.exceptionDetails.exception?.description ?? ''}`,
@@ -1563,8 +1557,13 @@ if (isMain) {
       const result = await navigateTab(target, flag === '--new');
       console.log(JSON.stringify(result, null, 2));
     } else if (cmd === 'eval') {
+      const clipboardRead = rest[1] === '--clipboard-read';
+      if (clipboardRead) rest.splice(1, 1);
       const [hash, flag, ...tail] = rest;
-      if (!hash) die('usage: cdp.mjs eval <hash|-|<route#hash>> <expr | --file path> [--out file]');
+      if (!hash)
+        die(
+          'usage: cdp.mjs eval <hash|-|<route#hash>> [--clipboard-read] <expr | --file path> [--out file]',
+        );
       let expr;
       let outPath;
       const outAt = tail.indexOf('--out');
@@ -1576,7 +1575,7 @@ if (isMain) {
       if (flag === '--file') expr = readFileSync(tail[0], 'utf8');
       else expr = [flag, ...tail].join(' ');
       if (!expr) die('missing expression');
-      const value = await evalInTab(hash, expr);
+      const value = await evalInTab(hash, expr, { clipboardRead });
       const rendered = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
       console.log(rendered);
       // `--out` persists a probe result as committed evidence alongside the
