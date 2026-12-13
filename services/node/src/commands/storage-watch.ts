@@ -36,7 +36,7 @@ export function startStorageWatch(
 ): NodeStorageReport {
   stopStorageWatch();
   let last = readStorage(paths);
-  watch = watchStorageVolumes(resolvable(paths), () => {
+  watch = watchStorageVolumes(volumeRoots(paths), () => {
     const next = readStorage(paths);
     if (JSON.stringify(next) === JSON.stringify(last)) return;
     last = next;
@@ -45,9 +45,16 @@ export function startStorageWatch(
   return last;
 }
 
-/** A path that cannot be resolved (a symlink loop, no permission) has no volume to watch. */
-function resolvable(paths: readonly string[]): string[] {
-  return paths.filter((path) => volumeOf(path) !== path);
+/** The volumes to watch. A checkout can be the root of its volume. */
+function volumeRoots(paths: readonly string[]): string[] {
+  return paths.flatMap((path) => {
+    try {
+      return storageVolumeRoot(path) ?? [];
+    } catch {
+      // A path that cannot be resolved (a symlink loop, no permission) is reported, not watched.
+      return [];
+    }
+  });
 }
 
 export function stopStorageWatch(): void {

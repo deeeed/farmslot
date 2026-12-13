@@ -1,6 +1,7 @@
 // slot-storage-loss.ts — what the engine does when the volume under a slot goes away or comes back.
 import type { FleetStatus, Run, RunStatus } from '@farmslot/protocol';
 
+import { withoutCleanupSignal } from '../core/cleanup-scope.js';
 import {
   onSlotStorageChange,
   readSlotStorageError,
@@ -8,6 +9,9 @@ import {
   slotStorageError,
 } from '../fleet/slot-storage.js';
 import { getRun, listRuns, updateRunStep } from '../runs/store.js';
+import { runWithSystemOriginator } from '../security/work-originator.js';
+
+import { runSupersededSince } from './run-generation.js';
 
 /**
  * Work that reads or writes the checkout right now. A run that waits for a person or for CI loses
@@ -56,52 +60,111 @@ export async function failRunIfStorageLost(
   return true;
 }
 
-async function settleLostSlots(
-  slotIds: readonly string[],
-  engine: StorageLossEngine,
-): Promise<void> {
-  const lost = new Set(slotIds);
-  for (const run of listRuns({ active: true }).runs) {
-    if (!run.slotId || !lost.has(run.slotId) || !USES_CHECKOUT.has(run.status)) continue;
-    const reason = slotStorageError(run.slotId);
-    if (reason) await failRun(run, reason, engine);
-  }
+/** A run the loss caught, as it was then. */
+interface LostRun {
+  runId: string;
+  generation: number;
+  reason: string;
 }
 
-/** The disk is back: finish the cleanups it interrupted, then probe the slots again. */
-async function restoreSlots(slotIds: readonly string[], reprobe: FleetReprobe): Promise<void> {
+/** Which runs use each lost slot now. The disk can be back before their turn comes. */
+function findLostRuns(slotIds: readonly string[]): Map<string, LostRun[]> {
+  const lost = new Map<string, LostRun[]>(slotIds.map((slotId) => [slotId, []]));
+  if (!slotIds.length) return lost;
+  for (const run of listRuns({ active: true }).runs) {
+    const caught = run.slotId ? lost.get(run.slotId) : undefined;
+    if (!run.slotId || !caught || !USES_CHECKOUT.has(run.status)) continue;
+    const reason = slotStorageError(run.slotId);
+    if (!reason) continue;
+    caught.push({ runId: run.id, generation: run.engineState?.generation ?? 0, reason });
+  }
+  return lost;
+}
+
+async function failLostRun(
+  { runId, generation, reason }: LostRun,
+  engine: StorageLossEngine,
+): Promise<void> {
+  const run = getRun(runId);
+  // An operator replayed, paused or cancelled it, or its own step failed it, in the meantime.
+  if (!run || runSupersededSince(run, generation) || !USES_CHECKOUT.has(run.status)) return;
+  await failRun(run, reason, engine);
+}
+
+async function finishInterruptedCleanup(slotId: string): Promise<void> {
   const { reconcileOccupiedHold } = await import('../run-lifecycle/stale-hold-reclaim.js');
-  for (const slotId of slotIds)
-    await reconcileOccupiedHold(slotId).catch((error: unknown) =>
-      // The held-slot pass retries every minute; one slot must not keep the others waiting.
-      console.warn(
-        `[storage] ${slotId}: interrupted cleanup did not finish: ${(error as Error).message}`,
-      ),
-    );
+  await reconcileOccupiedHold(slotId);
+}
+
+async function reprobeSlots(slotIds: ReadonlySet<string>, reprobe: FleetReprobe): Promise<void> {
   const { fleet } = await reprobe();
   const { sendWatchInstructions } = await import('../fleet/resource-manager.js');
-  const restored = new Set(slotIds);
   const machines = new Set(
-    fleet.slots.filter((slot) => restored.has(slot.slot)).map((slot) => slot.machine),
+    fleet.slots.filter((slot) => slotIds.has(slot.slot)).map((slot) => slot.machine),
   );
   // Watches are not started for an unavailable slot, and one from before holds a dead path.
   for (const machine of machines) await sendWatchInstructions(machine);
 }
 
-/** Changes are handled one at a time: a disk can drop again while its slots are being restored. */
+/**
+ * Each slot's changes are handled in order: a disk can drop again while its slot is being
+ * restored. Slots do not wait for each other, so one slow cleanup holds up only its own slot.
+ */
 export function startSlotStorageReactions(
   engine: StorageLossEngine,
   reprobe: FleetReprobe,
 ): () => void {
-  let last: Promise<void> = Promise.resolve();
-  return onSlotStorageChange(({ lost, restored }: SlotStorageChange) => {
-    last = last
-      .then(async () => {
-        if (lost.length) await settleLostSlots(lost, engine);
-        if (restored.length) await restoreSlots(restored, reprobe);
-      })
-      .catch((error: unknown) =>
-        console.error(`[storage] slot volume change not settled: ${(error as Error).message}`),
-      );
-  });
+  const queues = new Map<string, Promise<void>>();
+  const enqueue = (slotId: string, work: () => Promise<void>): void => {
+    const next = (queues.get(slotId) ?? Promise.resolve()).then(work).catch((error: unknown) =>
+      // The held-slot pass retries an unfinished cleanup every minute.
+      console.error(`[storage] ${slotId}: volume change not settled: ${(error as Error).message}`),
+    );
+    queues.set(slotId, next);
+    void next.then(() => {
+      if (queues.get(slotId) === next) queues.delete(slotId);
+    });
+  };
+
+  // One probe covers the whole fleet, so slots that come back during one share the next.
+  const restored = new Set<string>();
+  let probing = false;
+  const probeRestored = async (): Promise<void> => {
+    if (probing) return;
+    probing = true;
+    try {
+      while (restored.size) {
+        const slotIds = new Set(restored);
+        restored.clear();
+        await reprobeSlots(slotIds, reprobe).catch((error: unknown) =>
+          console.error(
+            `[storage] ${[...slotIds].join(', ')}: not probed after its volume returned: ${(error as Error).message}`,
+          ),
+        );
+      }
+    } finally {
+      probing = false;
+    }
+  };
+
+  const react = (change: SlotStorageChange): void => {
+    for (const [slotId, runs] of findLostRuns(change.lost))
+      enqueue(slotId, async () => {
+        for (const run of runs) await failLostRun(run, engine);
+      });
+    for (const slotId of change.restored)
+      enqueue(slotId, async () => {
+        try {
+          await finishInterruptedCleanup(slotId);
+        } finally {
+          restored.add(slotId);
+          void probeRestored();
+        }
+      });
+  };
+  // A change surfaces in whatever was running: a node's request, another run's cleanup. The
+  // reaction is the gateway's own, so it stops workers as their recorded owner, not as that caller.
+  return onSlotStorageChange((change) =>
+    runWithSystemOriginator(() => withoutCleanupSignal(() => react(change))),
+  );
 }

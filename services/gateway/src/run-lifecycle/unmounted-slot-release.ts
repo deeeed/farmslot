@@ -40,7 +40,8 @@ export async function releaseSlotOrAwaitVolume<T extends { released: boolean }>(
 /**
  * Stops what runs outside the checkout (the worker, its windows and leases) and takes the run off
  * the slot. Everything that needs the checkout waits: the slot keeps this run's cleanup hold, and
- * the ordinary cleanup runs from it once the volume is mounted again.
+ * the ordinary cleanup runs from it once the volume is mounted again. Not being able to stop
+ * something here never confirms a stop that an earlier cleanup left unconfirmed.
  */
 async function releaseUnmountedSlot(
   run: Run,
@@ -67,17 +68,22 @@ async function releaseUnmountedSlot(
   await attempt('worker stop', () => stopRunOwnedTmuxAndWatches(run));
   await attempt('lease release', () => releaseRunOwnedCapabilities(run));
   await recordSlotTeardownSkipped(run, reason);
-  await releaseRunSlotOwnership(run, { before: await readSlotRow(slotId) }, reason, {
+  const before = await readSlotRow(slotId);
+  await releaseRunSlotOwnership(run, { before }, heldReason(before, reason), {
     collectRecipes: false,
   });
-  // A stop that could not be confirmed without the disk is repeated by that cleanup.
-  await updateSlotStatusIf(
-    slotId,
-    (slot) => slot.cleanup_run_id === run.id && slot[SLOT_CLEANUP_STOP_UNCONFIRMED] === true,
-    { [SLOT_CLEANUP_STOP_UNCONFIRMED]: null },
-  );
   const { broadcastEvent } = await import('../server.js');
   const { loadFleetStatus } = await import('../fleet/state.js');
   broadcastEvent(Events.FLEET_UPDATED, { fleet: await loadFleetStatus() });
   return { released: false, skipped: `Workspace cleanup deferred: ${reason}` };
+}
+
+/**
+ * An earlier stop that was never confirmed outlives the outage: its marker stays on the row, and
+ * the hold still names it, so the slot waits for an operator after its disk is back.
+ */
+function heldReason(row: Awaited<ReturnType<typeof readSlotRow>>, reason: string): string {
+  const held = row?.[SLOT_CLEANUP_STOP_UNCONFIRMED] === true && row.held_reason;
+  if (!held || held.includes(reason)) return held || reason;
+  return `${held}; ${reason}`;
 }

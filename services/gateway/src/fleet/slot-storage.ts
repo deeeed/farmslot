@@ -175,7 +175,17 @@ export function acceptNodeStorageEvent(ws: WebSocket, payload: unknown): void {
  */
 export async function watchNodeStorage(machine: string): Promise<void> {
   const node = getNode(machine);
-  if (node?.observationCapabilities?.storage !== 1) return;
+  // The last report stands while the node is away.
+  if (!node) return;
+  if (node.observationCapabilities?.storage !== 1) {
+    // An older node took its place and will never report the volume back: its slots are used as
+    // they were before nodes reported volumes.
+    if (nodeLosses.delete(machine)) {
+      console.warn(`[storage] ${machine}: its node does not report volumes; last report dropped`);
+      publishSlotStorage();
+    }
+    return;
+  }
   const paths = [...checkouts.values()].flatMap((checkout) =>
     !checkout.local && checkout.machine === machine ? [checkout.repo] : [],
   );

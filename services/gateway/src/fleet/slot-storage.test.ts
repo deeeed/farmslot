@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
+import { WebSocket } from 'ws';
+
 import type { PoolConfig } from '@farmslot/protocol';
 
+import { registerNode, unregisterByWs } from './machine-registry.js';
 import {
   acceptNodeStorage,
   bindSlotCheckouts,
@@ -10,6 +13,7 @@ import {
   publishSlotStorage,
   type SlotStorageChange,
   slotStorageError,
+  watchNodeStorage,
 } from './slot-storage.js';
 
 const pool = (machine: string, repos: Record<string, string>): PoolConfig =>
@@ -87,4 +91,29 @@ test('a slot moved off the lost volume is usable at once', (t) => {
   assert.ok(slotStorageError('far-1'));
   bindSlotCheckouts([pool('far', { 'far-1': '/srv/a' })]);
   assert.equal(slotStorageError('far-1'), undefined);
+});
+
+test('a node that cannot report volumes ends the loss its predecessor reported', async (t) => {
+  const warn = mock.method(console, 'warn', () => {});
+  const changes: SlotStorageChange[] = [];
+  const older: WebSocket = Object.create(WebSocket.prototype);
+  t.after(() => {
+    warn.mock.restore();
+    unregisterByWs(older);
+    bindSlotCheckouts([]);
+  });
+  bindSlotCheckouts(pools);
+  t.after(onSlotStorageChange((change) => changes.push(change)));
+  acceptNodeStorage('far', { unavailable: [loss(A)] });
+
+  await watchNodeStorage('far');
+  assert.ok(slotStorageError('far-1'), 'The last report stands while no node is connected');
+
+  registerNode('far', 1, older);
+  await watchNodeStorage('far');
+  assert.equal(slotStorageError('far-1'), undefined);
+  assert.deepEqual(changes, [
+    { lost: ['far-1'], restored: [] },
+    { lost: [], restored: ['far-1'] },
+  ]);
 });

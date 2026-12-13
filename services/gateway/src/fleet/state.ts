@@ -578,6 +578,11 @@ export function statusRowLifecycle(raw: {
   return mapLifecycleAndPhase(lifecycle, typeof raw.mode === 'string' ? raw.mode : undefined);
 }
 
+/** The refresh does not probe a slot its pool disables, so a saved blocker there is stale. */
+function savedRepoBlocker(raw: RawSlot): Pick<SlotStatus, 'repoBlocker'> {
+  return raw.repo_blocker && raw.mode !== 'disabled' ? { repoBlocker: raw.repo_blocker } : {};
+}
+
 function transformSlot(raw: RawSlot): SlotStatus {
   // Claim-created rows may carry only ownership fields until the next fleet refresh hydrates them.
   const health: SlotHealth = {
@@ -605,7 +610,7 @@ function transformSlot(raw: RawSlot): SlotStatus {
     agent: (raw.agent as SlotStatus['agent']) ?? 'idle',
     enabled: raw.enabled ?? true,
     dispatchable: raw.dispatchable ?? false,
-    ...(raw.repo_blocker ? { repoBlocker: raw.repo_blocker } : {}),
+    ...savedRepoBlocker(raw),
     ...(raw.config_error ? { configError: raw.config_error } : {}),
     lifecycle,
     phase,
@@ -712,7 +717,8 @@ function overlaySlot(
     slot.branch = branchOverride;
   }
   const storageError = slotStorageError(slot.slot);
-  if (storageError) {
+  // A slot its pool disables stays disabled when the volume is back, so that is its reason.
+  if (storageError && slot.lifecycle !== 'disabled') {
     slot.enabled = false;
     slot.dispatchable = false;
     slot.lifecycle = 'disabled';
