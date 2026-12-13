@@ -5,7 +5,8 @@
 //      stale host retires on its own once the turn ends;
 //   2. SIGTERM while the session is idle, with a message sent straight after it;
 //   3. SIGTERM in the middle of a turn;
-//   4. a kill: the session waits, and the next message brings it back.
+//   4. a kill of the supervisor alone, whose host and runner live on, and then of supervisor and
+//      host: nobody reads the session in between, and the next message brings it back.
 // Real gateway, node, supervisor and host processes on an isolated fixture; no provider is called.
 //
 // Run: node --import tsx scripts/runner-validation/gateway/native-session-outlives-host.mts [evidence-dir]
@@ -20,7 +21,7 @@ import type {
   NativeSessionSendResult,
 } from '../../../packages/protocol/src/index.js';
 import { PIPE_PROJECT, projectPacks, SEED, slotCli } from '../canary/fixtures.mjs';
-import { cleanupOnExit, poll, startReaper } from '../lib/isolated-stack.mjs';
+import { alive, cleanupOnExit, poll, startReaper } from '../lib/isolated-stack.mjs';
 import {
   nativeHostBack,
   type NativeHostProcesses,
@@ -63,6 +64,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
   record({ text });
   send({ type: 'user', message: m.message });
+  send({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'heard ' + text } } });
   send({ type: 'assistant', message: { id: 'answer-' + Date.now(), role: 'assistant', content: [{ type: 'text', text: 'heard ' + text }] } });
   const done = () => {
     if (text.startsWith('hold') && !fs.existsSync(file('release'))) return setTimeout(done, 100);
@@ -119,11 +121,15 @@ try {
     { executionNodeId: machine, runner: 'claude', cwd: stack.slotRepo(slotId) },
   );
   const target = { executionNodeId: machine, sessionId: created.id };
-  const read = async () => {
-    const page = await stack.call<NativeSessionReadResult>('native.session.read', target);
+  const readPage = async () => {
+    const page = await stack.call<NativeSessionReadResult>('native.session.read', {
+      ...target,
+      limit: 500,
+    });
     await writeFile(path.join(evidence, 'session-latest.json'), JSON.stringify(page, null, 2));
-    return page.session;
+    return page;
   };
+  const read = async () => (await readPage()).session;
   const untilState = (state: NativeSessionInfo['state'], budgetMs = 30_000) =>
     poll(
       `the session to be ${state}`,
@@ -149,6 +155,14 @@ try {
   };
   /** The same conversation, on another host and a new runner, answered `text`. */
   const answered = async (step: string, previous: NativeHostProcesses, text: string) => {
+    await poll(
+      `the reply to "${text}"`,
+      async () => {
+        const { events } = await readPage();
+        return events.some((event) => event.text === `heard ${text}`) || undefined;
+      },
+      30_000,
+    );
     const session = await untilState('idle');
     assert.equal(session.nativeSessionId, created.nativeSessionId, 'the same conversation');
     assert.notEqual(host().supervisor, previous.supervisor, 'another host');
@@ -229,16 +243,21 @@ try {
     'the cut-off message is not sent twice',
   );
 
-  // 4. A kill: nothing resumes by itself, the next message does it.
+  // 4. Kills: nothing resumes by itself, the next message does it, also after a second one.
   const fourth = host();
   process.kill(fourth.supervisor, 'SIGKILL');
-  process.kill(fourth.host, 'SIGKILL');
-  await nativeHostStopped(fourth);
-  await nativeHostBack(native, fourth, Date.now());
+  const fifth = await nativeHostBack(native, fourth, Date.now());
+  assert.ok(!alive(fourth.host), 'the orphaned host was stopped');
+  await log('back after its supervisor alone was killed', { ...fifth });
+  result.afterSupervisorKill = fifth;
+  process.kill(fifth.supervisor, 'SIGKILL');
+  process.kill(fifth.host, 'SIGKILL');
+  await nativeHostStopped(fifth);
+  await nativeHostBack(native, fifth, Date.now());
   const killed = await read();
   assert.equal(killed.state, 'failed', 'a crash leaves the session for its next message');
-  await log('sent after the kill', await send('after the kill'));
-  await answered('after a kill', fourth, 'after the kill');
+  await log('sent after both kills', await send('after the kills'));
+  await answered('after two kills', fifth, 'after the kills');
 
   assert.equal(peer().filter((row) => row.launch === 'new').length, 1, 'one new conversation');
   result.launches = peer().filter((row) => row.launch).length;

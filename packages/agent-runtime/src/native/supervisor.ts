@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { RUNTIME_VERSION } from '../version.js';
 
 import { recoverStoppedNativeHost } from './host-cleanup-recovery.js';
+import { stopOrphanedHost } from './host-orphan.js';
 import {
   NATIVE_HOST_MIN_SUPPORTED_PROTOCOL_VERSION,
   NATIVE_HOST_PROTOCOL_VERSION,
@@ -33,17 +34,19 @@ const root = process.argv[2]!;
 process.umask(0o077);
 privateRootDirectory(root);
 const lock = join(root, 'lock');
-/** A supervisor that does not start says why; host.log is all an operator has. */
-function log(reason: string): void {
-  process.stderr.write(`${new Date().toISOString()} Native supervisor not started: ${reason}\n`);
+/** host.log is all an operator has. */
+function log(message: string): void {
+  process.stderr.write(`${new Date().toISOString()} Native supervisor ${message}\n`);
 }
+// Before the claim: this takes seconds, and a start killed while it holds the claim blocks the next.
+await stopOrphanedHost(root, log);
 // Serializes stale-lock reclamation as well as first start. A torn claim fails closed.
 const claim = join(root, 'claim');
 try {
   mkdirSync(claim, { mode: 0o700 });
 } catch (error) {
   if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-    log('another start holds the claim');
+    log('not started: another start holds the claim');
     process.exit(0);
   }
   throw error;
@@ -56,7 +59,7 @@ try {
     // A recorded PID outlives its process: after a reboot or PID wrap another process can
     // hold it. The recorded start identity tells the two apart.
     occupied = recordedProcessAlive(previous);
-    if (occupied) log(`supervisor ${previous.pid} owns the host`);
+    if (occupied) log(`not started: supervisor ${previous.pid} owns the host`);
     if (!occupied) {
       const previousHost = existsSync(join(root, 'worker.json'))
         ? readJson<RecordedProcess>(join(root, 'worker.json'))

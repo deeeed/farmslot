@@ -1,8 +1,8 @@
 #!/usr/bin/env tsx
 // Live proof that a gateway brings its own native host back after it went away: after a clean
 // stop, after a kill, and when the gateway itself starts without one. A home that never had a
-// host gets none, and a validation stack starts none. Real gateway, supervisor and host processes on an isolated home; no session is
-// started, so no provider is called.
+// host gets none, and a validation stack starts none. Real gateway, supervisor and host processes
+// on an isolated home; no session is started, so no provider is called.
 //
 // Run: yarn tsx scripts/runner-validation/gateway/native-host-respawn.mts [evidence-dir]
 import assert from 'node:assert/strict';
@@ -109,7 +109,7 @@ try {
   let from = Date.now();
   process.kill(first.supervisor, 'SIGTERM');
   await nativeHostStopped(first);
-  result.readableWhileGone = await readable();
+  // The new process first: a read would make the gateway look for a lost host.
   const second = await back(first, from);
   result.afterCleanStop = second;
   result.readableAfter = await readable();
@@ -117,6 +117,7 @@ try {
   from = Date.now();
   process.kill(second.supervisor, 'SIGKILL');
   process.kill(second.host, 'SIGKILL');
+  result.readableWhileGone = await readable();
   const third = await back(second, from);
   result.afterKill = third;
   result.readableAfterKill = await readable();

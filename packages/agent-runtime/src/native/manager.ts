@@ -400,7 +400,7 @@ export class NativeSessionManager {
   }
 
   close(owner: string, id: string, options?: { ifIdle?: boolean }): Promise<void> {
-    this.hostStopped.release(owner, id);
+    this.hostStopped.cancel(owner, id, options);
     return closeSession(this.state, owner, id, options);
   }
 }

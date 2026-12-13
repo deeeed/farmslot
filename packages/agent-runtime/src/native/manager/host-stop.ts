@@ -11,7 +11,8 @@ import type { NativeEventInput } from '../types.js';
 
 import { admit } from './admission.js';
 import { appendSessionEvent } from './events.js';
-import { ownedRecord } from './process-liveness.js';
+import { persistRecord, sessionRecord } from './journal.js';
+import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import { createSession } from './startup.js';
 import { isEndedState, type ManagerState, type SessionRecord } from './types.js';
 
@@ -54,15 +55,35 @@ function hadNoInputInFlight(record: SessionRecord): boolean {
   );
 }
 
-/** Record that a session's runner ended with the previous host, so the session can be resumed. */
-function settle(state: ManagerState, record: SessionRecord, idle: boolean): void {
+/**
+ * Record that a session's runner ended with the previous host. `resumes` is saved with it, so that
+ * a later host still resumes it: the flag goes with the next generation, or when it is closed.
+ */
+function settle(
+  state: ManagerState,
+  record: SessionRecord,
+  { idle, resumes }: { idle: boolean; resumes: boolean },
+): void {
   if (!idle)
     for (const command of record.commands.values())
       if (command.state === 'pending' && !command.queued) command.state = 'unknown';
   record.info.state = idle ? 'closed' : 'failed';
   record.info.recovery = idle ? IDLE_RECOVERY : STOPPED_RECOVERY;
+  if (resumes) record.info.resumesOnInput = true;
   const event: NativeEventInput = { type: 'session.closed', text: record.info.recovery };
   appendSessionEvent(state, record, idle ? event : { ...event, status: 'failed' });
+  // After a kill nobody confirmed the runner's stop, and the next supervisor needs that recorded.
+  reconcileMissingProcess(state, record);
+}
+
+interface Recovery {
+  idle: boolean;
+  /** Still live in its journal: if this host dies before its resume starts, the next one finds it. */
+  unsettled: boolean;
+  resuming?: Promise<NativeSessionInfo>;
+  cancelled?: boolean;
+  /** The generation this host resumed it as. */
+  generation?: string;
 }
 
 /**
@@ -72,10 +93,7 @@ function settle(state: ManagerState, record: SessionRecord, idle: boolean): void
  * can't keep bringing its host down. A worker's session belongs to its run, which resumes it.
  */
 export class HostStoppedSessions {
-  private readonly entries = new Map<
-    string,
-    { clean: boolean; idle: boolean; resuming?: Promise<NativeSessionInfo>; generation?: string }
-  >();
+  private readonly recoveries = new Map<string, Recovery>();
 
   constructor(private readonly state: ManagerState) {}
 
@@ -83,73 +101,89 @@ export class HostStoppedSessions {
   add(record: SessionRecord, retiredHostPid: number | undefined): void {
     const clean = stoppedCleanly(record, retiredHostPid);
     const idle = clean && hadNoInputInFlight(record);
-    const resumable =
+    const resumes =
       !record.info.workerManaged &&
       record.info.state !== 'closing' &&
       !standaloneResumeKeepReason(record.info) &&
       // Only the digest of its environment was kept; whoever set the values must resume it.
       !record.context.sessionEnvDigest;
-    if (resumable) this.entries.set(record.info.id, { clean, idle });
-    // One that is about to be resumed stays live in its journal until then: if this host stops
-    // first, the next one still finds it.
-    if (!resumable || !clean) settle(this.state, record, idle);
+    if (resumes && clean) this.recoveries.set(record.info.id, { idle, unsettled: true });
+    else settle(this.state, record, { idle, resumes });
+  }
+
+  private waiting(id: string): boolean {
+    return (
+      this.recoveries.get(id)?.unsettled === true ||
+      this.state.sessions.get(id)?.info.resumesOnInput === true
+    );
   }
 
   /** Resolves once the session has a runner again; undefined when this host didn't lose it. */
   ready(owner: string, id: string): Promise<unknown> | undefined {
-    const entry = this.entries.get(id);
-    if (!entry || entry.generation || this.state.sessions.get(id)?.info.ownerPrincipalId !== owner)
-      return undefined;
-    return this.resume(id);
+    if (this.state.sessions.get(id)?.info.ownerPrincipalId !== owner) return undefined;
+    return this.recoveries.get(id)?.resuming ?? (this.waiting(id) ? this.resume(id) : undefined);
   }
 
   /** The resumed session for a caller that asks to resume it too, instead of a second runner. */
   join(owner: string, params: NativeSessionCreateParams): Promise<NativeSessionInfo> | undefined {
     if (!params.resumeSessionId) return undefined;
-    for (const [id, entry] of this.entries) {
-      const info = this.state.sessions.get(id)?.info;
+    for (const [id, { info }] of this.state.sessions) {
+      const recovery = this.recoveries.get(id);
       if (
-        info?.ownerPrincipalId !== owner ||
+        (!recovery && !this.waiting(id)) ||
+        info.ownerPrincipalId !== owner ||
         info.runner !== params.runner ||
         info.cwd !== params.cwd ||
-        (info.nativeSessionId && info.nativeSessionId !== params.resumeSessionId)
+        info.nativeSessionId !== params.resumeSessionId
       )
         continue;
       const changes = (['model', 'mode', 'effort', 'approvalMode', 'profileId', 'name'] as const)
         .filter((key) => params[key] !== undefined)
         .some((key) => params[key] !== info[key]);
-      if (entry.generation)
-        return !changes && info.generation === entry.generation && !isEndedState(info.state)
-          ? Promise.resolve(info)
-          : undefined;
-      if (!info.nativeSessionId && !entry.resuming) continue;
-      if (!changes) return this.resume(id);
-      if (entry.resuming) return undefined;
-      this.release(owner, id);
-      return undefined;
+      if (changes) {
+        // The caller's own resume takes it from here; if that fails, the next message resumes it.
+        if (recovery?.unsettled) this.settle(id, recovery);
+        return undefined;
+      }
+      if (recovery?.resuming || this.waiting(id)) return this.resume(id);
+      return info.generation === recovery?.generation && !isEndedState(info.state)
+        ? Promise.resolve(info)
+        : undefined;
     }
     return undefined;
   }
 
-  /** Leave the session to its caller, who closes it or resumes it with other settings. */
-  release(owner: string, id: string): void {
-    const entry = this.entries.get(id);
-    const record = this.state.sessions.get(id);
-    if (!entry || record?.info.ownerPrincipalId !== owner) return;
-    this.entries.delete(id);
-    if (!entry.resuming && !isEndedState(record.info.state)) settle(this.state, record, entry.idle);
+  /**
+   * The session is being closed: it isn't resumed any more, now or by a later host. A resume
+   * still being checked can't start its runner after this; one that started it is closed like
+   * any other starting session.
+   */
+  cancel(owner: string, id: string, options?: { ifIdle?: boolean }): void {
+    const recovery = this.recoveries.get(id);
+    if (!recovery && !this.waiting(id)) return;
+    const record = sessionRecord(this.state, owner, id);
+    // A guarded close refuses a session that is starting, so its resume goes on.
+    if (options?.ifIdle && !recovery?.unsettled && !isEndedState(record.info.state)) return;
+    if (recovery) recovery.cancelled = true;
+    this.recoveries.delete(id);
+    if (recovery?.unsettled) settle(this.state, record, { idle: recovery.idle, resumes: false });
+    else if (record.info.resumesOnInput) {
+      delete record.info.resumesOnInput;
+      persistRecord(this.state, record);
+    }
   }
 
   /** Resume every session that a clean stop ended, one after another. */
   async resumeAll(log: (message: string) => void): Promise<void> {
-    const ids = [...this.entries].filter(([, entry]) => entry.clean).map(([id]) => id);
+    const ids = [...this.recoveries.keys()];
     if (!ids.length) return;
     // Held open for the whole list: a refresh between two of them would fence the rest out.
     await admit(this.state, async () => {
       for (const id of ids) {
-        if (!this.entries.has(id)) continue;
+        const resumed = this.recoveries.get(id)?.resuming ?? (this.waiting(id) && this.resume(id));
+        if (!resumed) continue;
         try {
-          await this.resume(id);
+          await resumed;
           log(`Resumed session ${id} after its host stopped`);
         } catch (error) {
           // The session says how to resume it, and its next input tries again.
@@ -159,26 +193,42 @@ export class HostStoppedSessions {
     });
   }
 
+  private settle(id: string, recovery: Recovery): void {
+    recovery.unsettled = false;
+    settle(this.state, this.state.sessions.get(id)!, { idle: recovery.idle, resumes: true });
+  }
+
   private resume(id: string): Promise<NativeSessionInfo> {
-    const entry = this.entries.get(id)!;
-    entry.resuming ??= this.start(id, entry.idle).then(
+    const recovery = this.recoveries.get(id) ?? { idle: false, unsettled: false };
+    this.recoveries.set(id, recovery);
+    recovery.resuming ??= this.start(id, recovery).then(
       (info) => {
-        entry.generation = info.generation;
+        recovery.resuming = undefined;
+        recovery.generation = info.generation;
         return info;
       },
       (error: unknown) => {
-        entry.resuming = undefined;
+        recovery.resuming = undefined;
+        if (!recovery.cancelled) this.keepWaiting(id);
         throw error;
       },
     );
-    return entry.resuming;
+    return recovery.resuming;
   }
 
-  private async start(id: string, idle: boolean): Promise<NativeSessionInfo> {
+  /** A resume that failed after it took the session over is tried again on the next input. */
+  private keepWaiting(id: string): void {
+    const record = this.state.sessions.get(id);
+    if (!record || !isEndedState(record.info.state) || record.info.resumesOnInput) return;
+    record.info.resumesOnInput = true;
+    persistRecord(this.state, record);
+  }
+
+  private async start(id: string, recovery: Recovery): Promise<NativeSessionInfo> {
+    if (recovery.unsettled) this.settle(id, recovery);
     const owner = this.state.sessions.get(id)!.info.ownerPrincipalId;
     const record = ownedRecord(this.state, owner, id);
     const { params, requester, executable } = buildDrainRehydrateLaunch(record.info);
-    if (!isEndedState(record.info.state)) settle(this.state, record, idle);
     return createSession(
       this.state,
       owner,
@@ -187,6 +237,9 @@ export class HostStoppedSessions {
       requester,
       // A runner that updated itself since may have removed the version this session started on.
       executable && existsSync(executable) ? executable : undefined,
+      () => {
+        if (recovery.cancelled) throw new Error('Native session was closed before it was resumed');
+      },
     );
   }
 }

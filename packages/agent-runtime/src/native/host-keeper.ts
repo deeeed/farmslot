@@ -1,43 +1,16 @@
 import { existsSync, type FSWatcher, watch } from 'node:fs';
-import { join } from 'node:path';
 
 import { defaultDrainLog } from './host-drain-rehydrate.js';
-import type { HostIdentity } from './ipc.js';
-import { alive, readJson, type RecordedProcess, recordedProcessAlive } from './storage.js';
+import { type ConfirmedProcesses, nativeHostPresence } from './host-presence.js';
 
 const CHECK_MS = 15_000;
-/** How long a read waits for a host that is coming back; its caller's own timeout is longer. */
-const READ_WAIT_MS = 20_000;
+/** How long a read waits for a host that is coming back. Viewers give up after 15 s. */
+const READ_WAIT_MS = 12_000;
 /** Shorter than READ_WAIT_MS, so a read outlasts the first waits. */
 const FIRST_RETRY_MS = 10_000;
 const LONGEST_RETRY_MS = 10 * 60_000;
 /** A host that ran this long after its start isn't dying at each one: the waits start over. */
 const SETTLED_MS = 60_000;
-
-function readIfPresent<T>(file: string): T | undefined {
-  try {
-    return readJson<T>(file);
-  } catch (error) {
-    // A stopping or starting supervisor removes and writes these files: absence is a state here.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
-  }
-}
-
-/**
- * What a home's files say about its host. `none` for a home that never had one; `changing` while
- * a supervisor that still owns the home starts its host, or stops it; `gone` once no supervisor
- * does, whatever stopped it.
- */
-export function nativeHostPresence(root: string): 'none' | 'running' | 'changing' | 'gone' {
-  // The first supervisor start creates the log, and nothing removes it.
-  if (!existsSync(join(root, 'host.log'))) return 'none';
-  const host = readIfPresent<HostIdentity>(join(root, 'host.json'));
-  if (host && alive(host.pid) && existsSync(join(root, 'ready.json')) && existsSync(host.socket))
-    return 'running';
-  const owner = readIfPresent<RecordedProcess>(join(root, 'lock', 'owner.json'));
-  return owner && recordedProcessAlive(owner) ? 'changing' : 'gone';
-}
 
 export interface NativeHostKeeperOptions {
   checkMs?: number;
@@ -67,6 +40,7 @@ export class NativeHostKeeper {
   private timer?: ReturnType<typeof setInterval>;
   private watcher?: FSWatcher;
   private checking?: Promise<void>;
+  private readonly confirmed: ConfirmedProcesses = new Set();
   private attempts = 0;
   /** When the host was first seen running, and first seen gone after that. */
   private upSince?: number;
@@ -98,14 +72,22 @@ export class NativeHostKeeper {
     this.client.whenRestored = undefined;
   }
 
-  /** Resolves when the host runs, or when there is none to wait for: the caller then looks. */
+  /**
+   * Resolves when the host runs, when there is none to wait for, or after the read wait: the
+   * caller then looks. A start that takes longer goes on without it.
+   */
   private async restored(): Promise<void> {
-    const deadline = Date.now() + READ_WAIT_MS;
-    while (this.timer && Date.now() < deadline) {
-      await this.check();
-      const presence = nativeHostPresence(this.client.root);
+    const deadline = this.now() + READ_WAIT_MS;
+    for (;;) {
+      const left = deadline - this.now();
+      if (!this.timer || left <= 0) return;
+      await Promise.race([
+        this.check(),
+        new Promise((resolve) => setTimeout(resolve, left).unref()),
+      ]);
+      const presence = nativeHostPresence(this.client.root, this.confirmed);
       if (presence === 'running' || presence === 'none') return;
-      if (presence === 'gone' && this.nextAttemptAt - this.now() > deadline - Date.now()) return;
+      if (presence === 'gone' && this.nextAttemptAt > deadline) return;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
@@ -134,7 +116,7 @@ export class NativeHostKeeper {
     let started = false;
     try {
       this.watchHome();
-      const presence = nativeHostPresence(this.client.root);
+      const presence = nativeHostPresence(this.client.root, this.confirmed);
       const now = this.now();
       if (presence === 'running') {
         // Something else, such as a launch, brought a lost host back.

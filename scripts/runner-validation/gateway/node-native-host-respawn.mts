@@ -88,8 +88,7 @@ try {
   let from = Date.now();
   process.kill(first.supervisor, 'SIGTERM');
   await nativeHostStopped(first);
-  result.readableWhileGone = await readable();
-  assert.equal(result.readableWhileGone, true, 'a read waits for the next host');
+  // The new process first: a read would make the node look for a lost host.
   const second = await back(first, from);
   result.afterCleanStop = second;
   await log('back after a clean stop', { ...second });
@@ -97,6 +96,8 @@ try {
   from = Date.now();
   process.kill(second.supervisor, 'SIGKILL');
   process.kill(second.host, 'SIGKILL');
+  result.readableWhileGone = await readable();
+  assert.equal(result.readableWhileGone, true, 'a read waits for the next host');
   const third = await back(second, from);
   result.afterKill = third;
   await log('back after a kill', { ...third });

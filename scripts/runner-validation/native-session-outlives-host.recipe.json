@@ -1,7 +1,7 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "A chat session outlives its native host",
-  "description": "Start an isolated gateway and node, open a Claude session on a stand-in peer, and take its native host away four ways: a version skew that retires the stale host once its turn ends, SIGTERM while idle with a message and a viewer straight after it, SIGTERM in the middle of a turn, and a kill. Each time the same session must take and answer a new message on the new host, each message must reach the runner once, and no read may fail while the stale host is replaced. No provider is called. Negative control: with no session resumable in packages/agent-runtime/src/native/manager/host-stop.ts the message after the skew is refused.",
+  "description": "Start an isolated gateway and node, open a Claude session on a stand-in peer, and take its native host away five ways: a version skew that retires the stale host once its turn ends, SIGTERM while idle with a message and a viewer straight after it, SIGTERM in the middle of a turn, a kill of the supervisor alone, and a kill of supervisor and host before anybody read the session. Each time the same session must take and answer a new message on the new host, each message must reach the runner once, and no read may fail while the stale host is replaced. No provider is called. Negative control: with no session resumable in packages/agent-runtime/src/native/manager/host-stop.ts the message after the skew is refused.",
   "workflow": {
     "entry": "native-session-outlives-host",
     "nodes": {

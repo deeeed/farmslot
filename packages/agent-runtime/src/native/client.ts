@@ -38,6 +38,7 @@ import {
   annotateSkewedReadOrList,
   findRefreshBusyReasons,
 } from './host-drain.js';
+import { type ConfirmedProcesses, lostWithHost, supervisorAlive } from './host-presence.js';
 import {
   checkNativeHostCompatibility,
   formatNativeHostDriftWarning,
@@ -48,17 +49,15 @@ import {
   retireIdleNativeHost,
   stopIdleSessionsNativeHost,
 } from './host-runtime.js';
-import { isNativeHostNotReadyError, nativeHostUnavailableError } from './host-unavailable.js';
+import { nativeHostUnavailableError } from './host-unavailable.js';
 import { type HostIdentity, type HostRequest, requestHost } from './ipc.js';
 import { readJournalOwner } from './journal-owner.js';
 import { currentRuntimeBuild, runtimeBuildIdentity } from './runtime-build.js';
 import {
-  alive,
   privateDirectory,
   privateRootDirectory,
   readJson,
   type RecordedProcess,
-  recordedProcessAlive,
 } from './storage.js';
 import type { NativeSessionWait } from './supervision.js';
 import {
@@ -212,7 +211,7 @@ export class NativeSessionClient {
       try {
         const host = readJson<HostIdentity>(file);
         this.assertHostNode(host);
-        if (alive(host.pid) && existsSync(host.socket)) {
+        if (existsSync(host.socket) && supervisorAlive(this.root, host.pid, this.confirmed)) {
           supportsStandaloneDelegation = host.supportsStandaloneDelegation === true;
           supportsWorkerCompaction = host.supportsWorkerCompaction === true;
           hostUpdatePending = !nativeHostRunsCurrentRuntime(host);
@@ -249,24 +248,26 @@ export class NativeSessionClient {
     leaseId?: string,
     generation?: string,
   ) {
-    const host = await this.readableHost();
-    if (host.conversationStreaming !== 1)
-      throw Object.assign(new Error('Native host upgrade required for conversation streaming'), {
-        code: 'NATIVE_SOURCE_UNAVAILABLE',
-      });
-    const skewed = !nativeHostRunsCurrentRuntime(host);
-    return subscribeHost(
-      host,
-      { method: 'subscribe', owner, id, after, leaseId, generation },
-      skewed ? (update) => deliver(annotateSkewedConversationUpdate(update, true)) : deliver,
-    );
+    return this.reading((host) => {
+      if (host.conversationStreaming !== 1)
+        throw Object.assign(new Error('Native host upgrade required for conversation streaming'), {
+          code: 'NATIVE_SOURCE_UNAVAILABLE',
+        });
+      const skewed = !nativeHostRunsCurrentRuntime(host);
+      return subscribeHost(
+        host,
+        { method: 'subscribe', owner, id, after, leaseId, generation },
+        skewed ? (update) => deliver(annotateSkewedConversationUpdate(update, true)) : deliver,
+      );
+    });
   }
   async inspect(owner: string, id: string): Promise<NativeSessionInfo> {
-    const host = await this.readableHost();
-    if (host.conversationStreaming !== 1)
-      throw new Error('Native host upgrade required for passive session metadata');
-    const result = await requestHost<NativeSessionInfo>(host, { method: 'inspect', owner, id });
-    return annotateSkewedReadOrList('inspect', result, !nativeHostRunsCurrentRuntime(host));
+    return this.reading(async (host) => {
+      if (host.conversationStreaming !== 1)
+        throw new Error('Native host upgrade required for passive session metadata');
+      const result = await requestHost<NativeSessionInfo>(host, { method: 'inspect', owner, id });
+      return annotateSkewedReadOrList('inspect', result, !nativeHostRunsCurrentRuntime(host));
+    });
   }
   async commandStatus(
     owner: string,
@@ -274,10 +275,17 @@ export class NativeSessionClient {
     commandId: string,
     waitForAcceptance = false,
   ): Promise<NativeCommandObservation> {
-    const host = await this.readableHost();
-    if (host.conversationStreaming !== 1)
-      throw new Error('Native host upgrade required for passive command receipts');
-    return requestHost(host, { method: 'commandStatus', owner, id, commandId, waitForAcceptance });
+    return this.reading((host) => {
+      if (host.conversationStreaming !== 1)
+        throw new Error('Native host upgrade required for passive command receipts');
+      return requestHost(host, {
+        method: 'commandStatus',
+        owner,
+        id,
+        commandId,
+        waitForAcceptance,
+      });
+    });
   }
   /**
    * Run retention: move settled sessions' journals out of startup replay. Never starts or
@@ -291,15 +299,21 @@ export class NativeSessionClient {
       });
     return requestHost(host, { method: 'archiveSessions', owner, ids });
   }
+  private readonly confirmed: ConfirmedProcesses = new Set();
   /** Set by the service that keeps this host running; without it a read never waits for one. */
   whenRestored?: () => Promise<void>;
-  private async readableHost(): Promise<HostIdentity> {
+  /** Runs a read on the host, or on the next one when there is none or it goes away meanwhile. */
+  private async reading<T>(read: (host: HostIdentity) => Promise<T>): Promise<T> {
+    let host: HostIdentity | undefined;
     try {
-      return this.existingHost();
+      host = this.existingHost();
+      return await read(host);
     } catch (error) {
-      if (!this.whenRestored || !isNativeHostNotReadyError(error)) throw error;
+      const lost =
+        this.whenRestored && (await lostWithHost(error, this.root, host, this.confirmed));
+      if (!this.whenRestored || !lost) throw error;
       await this.whenRestored();
-      return this.existingHost();
+      return read(this.existingHost());
     }
   }
   private existingHost(): HostIdentity {
@@ -309,8 +323,8 @@ export class NativeSessionClient {
     if (
       host &&
       existsSync(join(this.root, 'ready.json')) &&
-      alive(host.pid) &&
-      existsSync(host.socket)
+      existsSync(host.socket) &&
+      supervisorAlive(this.root, host.pid, this.confirmed)
     )
       return host;
     throw Object.assign(new Error('Native host unavailable; refresh it from the login context'), {
@@ -343,29 +357,20 @@ export class NativeSessionClient {
    * The host.json host while its PID runs: `ready` once it accepts requests, else `starting`
    * while the supervisor that wrote it still runs with its recorded start identity and has not
    * failed a stop. A bare PID can belong to another process after a reboot or a kill.
-   * `confirmed` caches identities checked within one wait, so polling skips `ps`.
    */
-  private recordedHost(
-    confirmed?: Set<string>,
-  ): { host: HostIdentity; ready: boolean; starting: boolean } | undefined {
+  private recordedHost(): { host: HostIdentity; ready: boolean; starting: boolean } | undefined {
     const path = join(this.root, 'host.json');
     if (!existsSync(path)) return undefined;
     const host = readJson<HostIdentity>(path);
     this.assertHostNode(host);
-    if (!alive(host.pid)) return undefined;
+    if (!supervisorAlive(this.root, host.pid, this.confirmed)) return undefined;
     const ready = existsSync(join(this.root, 'ready.json')) && existsSync(host.socket);
-    return { host, ready, starting: !ready && this.supervisorStarting(host.pid, confirmed) };
+    return { host, ready, starting: !ready && this.supervisorStarting(host.pid) };
   }
-  private supervisorStarting(pid: number, confirmed?: Set<string>): boolean {
+  private supervisorStarting(pid: number): boolean {
     const ownerFile = join(this.root, 'lock', 'owner.json');
     if (!existsSync(ownerFile)) return false;
-    const owner = readJson<RecordedProcess>(ownerFile);
-    if (owner.pid !== pid || this.stopFailed()) return false;
-    const key = `${owner.pid}:${owner.identity ?? ''}`;
-    if (confirmed?.has(key)) return true;
-    if (!recordedProcessAlive(owner)) return false;
-    confirmed?.add(key);
-    return true;
+    return readJson<RecordedProcess>(ownerFile).pid === pid && !this.stopFailed();
   }
   /** A failed stop keeps its supervisor alive with readiness withdrawn; it never becomes ready. */
   private stopFailed(): boolean {
@@ -439,11 +444,10 @@ export class NativeSessionClient {
   ): Promise<HostIdentity> {
     const { noProgressMs, progressMs } = this.hostStartLimits;
     const started = Date.now();
-    const confirmed = new Set<string>();
     let nextProgress = started + progressMs;
     while (Date.now() < deadline) {
       if (own?.failed()) break;
-      const current = this.recordedHost(confirmed);
+      const current = this.recordedHost();
       if (current?.ready) return current.host;
       const starting = current?.starting === true;
       if (!starting && (!own || Date.now() - started >= noProgressMs)) break;
@@ -662,7 +666,7 @@ export class NativeSessionClient {
 
   private async call<T>(request: HostRequest): Promise<T> {
     const passive = request.method === 'list' || passiveHostReads.getStore() === true;
-    if (passive) return this.dispatch<T>(request, await this.readableHost(), []);
+    if (passive) return this.reading((host) => this.dispatch<T>(request, host, []));
     if (!NATIVE_WORK_METHODS.includes(request.method))
       return this.dispatch<T>(request, await this.host(), []);
     let host: HostIdentity | undefined;

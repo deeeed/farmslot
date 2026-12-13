@@ -41,11 +41,14 @@ The gateway keeps its local host running, and each node its own. When the host i
 Standalone sessions (Command Center and Companion chats, the Co-Pilot, the farm lead) continue on the new host under the same ID:
 
 - After a clean stop (a refresh or a signal to the supervisor) the new host resumes them one after another. A message sent before a session's turn comes resumes it first.
-- After a crash or a kill a session shows `failed` and its next message resumes it. This way one session can't bring its host down again and again.
+- After a crash or a kill a session shows `failed` and its next message resumes it, also when more hosts were lost in between. In the chat apps, resume it there; Command Center can resume and send in one step. This way one session can't bring its host down again and again.
+- Closing a session ends this, also while it is being resumed.
 - A turn that was running ends there. Its message isn't sent again, and the session waits for the next one.
-- Reads, lists and open conversations wait up to 20 s for a host that is coming back.
+- Reads, lists and open conversations wait up to 12 s for a host that is coming back, and so does one that was being answered when the host died. A command isn't sent again.
 - A chat that never got a message has nothing to continue and is closed.
 - A worker's session is left to its run. One started with its own environment variables must be resumed by hand, because their values aren't saved. `host.log` says which sessions were resumed and why one wasn't.
+
+A supervisor that is killed alone leaves its host and runners running, out of reach. The next supervisor stops them first, with any process their sessions left behind, and `host.log` says so. It only signals a process whose PID and start time were recorded, and doesn't start while any of them survives.
 
 The stopped supervisor doesn't start its own successor: it only knows the runtime and login environment it was started with, and those are what a refresh replaces. So nothing comes back while the gateway or node itself is down; its start does it.
 

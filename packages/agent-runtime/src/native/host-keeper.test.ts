@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { NativeHostKeeper, nativeHostPresence } from './host-keeper.js';
+import { type KeptNativeHostClient, NativeHostKeeper } from './host-keeper.js';
+import { nativeHostPresence } from './host-presence.js';
 import { processStartIdentity } from './storage.js';
 
 const write = (file: string, value: unknown) =>
@@ -51,8 +52,7 @@ test('a host is gone after a clean stop and after a kill, not while its supervis
   host(endedPid(), identity);
   assert.equal(nativeHostPresence(root), 'gone', 'killed: its files are unchanged');
   host(process.pid, 'Thu Jan  1 00:00:00 1970');
-  remove('ready.json');
-  assert.equal(nativeHostPresence(root), 'gone', 'its PID now belongs to another process');
+  assert.equal(nativeHostPresence(root), 'gone', 'killed, and its PID is another process now');
 });
 
 test('the keeper starts a lost host once, and leaves a running one alone', async (t) => {
@@ -129,4 +129,35 @@ test('a stopped keeper checks no more', async (t) => {
   host(endedPid());
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(starts, 0);
+});
+
+test('a read stops waiting for a slow start after 12 s; the start goes on', async (t) => {
+  const { root, host } = home(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  let warming = 0;
+  const client: KeptNativeHostClient = {
+    root,
+    warm: () => {
+      warming += 1;
+      return new Promise(() => {});
+    },
+  };
+  const keeper = new NativeHostKeeper(client, { now: () => now, onLog: () => {} });
+  t.after(() => keeper.stop());
+  host(endedPid());
+  keeper.start();
+  let done = false;
+  const read = client.whenRestored!().then(() => {
+    done = true;
+  });
+  t.mock.timers.tick(11_999);
+  await new Promise(setImmediate);
+  assert.equal(done, false);
+  now = 12_000;
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(100);
+  await read;
+  assert.equal(warming, 1);
 });

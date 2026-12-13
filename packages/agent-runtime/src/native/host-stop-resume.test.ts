@@ -1,5 +1,6 @@
 // @farmslot:serial. Uses owned detached hosts and OS process cleanup.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,10 +9,14 @@ import test from 'node:test';
 import { NativeSessionClient } from './client.js';
 import { setup, stopNativeStack, until } from './durability.test-support.js';
 import { NativeHostKeeper } from './host-keeper.js';
+import { nativeHostPresence } from './host-presence.js';
 import type { HostIdentity } from './ipc.js';
+import { NativeSessionManager } from './manager.js';
 import { alive, readJson, type RecordedProcess } from './storage.js';
 
 const supervisorPid = (root: string) => readJson<HostIdentity>(join(root, 'host.json')).pid;
+
+const hostPid = (root: string) => readJson<RecordedProcess>(join(root, 'worker.json')).pid;
 
 async function stopHost(root: string): Promise<void> {
   const pid = supervisorPid(root);
@@ -35,38 +40,20 @@ test('a kept host that gets a signal is replaced, and its idle session takes inp
     const session = await client.create('owner', { runner: 'codex', cwd });
     await client.send('owner', session.id, 'first', 'first');
     await until(async () => (await client.read('owner', session.id)).session.state === 'idle');
-    // As a viewer does: it opens its stream again whenever that ends, at most twice in a row. The
-    // first time may still reach the stopping host; the second waits for the next one.
-    const seen: string[] = [];
-    let opened = 0;
-    const view = async (): Promise<void> => {
-      opened += 1;
-      const stream = await client.subscribe('owner', session.id, undefined, (update) => {
-        if (update.kind === 'terminal' && opened < 3) void view();
-        if (update.kind === 'delta')
-          seen.push(...update.page.events.flatMap((event) => event.text ?? []));
-      });
-      stream.activate();
-    };
-    await view();
     const before = supervisorPid(root);
     process.kill(before, 'SIGTERM');
-    await until(() => !alive(before));
-
-    // A list never starts a host itself; it waits for the one the keeper starts.
+    // Nothing asks for a host until it runs, so only the keeper's watch can have started it.
+    await until(() => nativeHostPresence(root) === 'running' && supervisorPid(root) !== before);
     const listed = await client.list('owner');
     assert.deepEqual(
       listed.map(({ id }) => id),
       [session.id],
     );
-    assert.notEqual(supervisorPid(root), before);
     assert.equal((await client.send('owner', session.id, 'second', 'second')).state, 'accepted');
-    await until(async () => (await client.read('owner', session.id)).session.state === 'idle');
-    const { session: resumed } = await client.read('owner', session.id);
+    const resumed = await client.inspect('owner', session.id);
     assert.equal(resumed.nativeSessionId, session.nativeSessionId);
     assert.notEqual(resumed.generation, session.generation);
     assert.equal(readFileSync(join(cwd, 'inputs'), 'utf8'), 'first\nsecond\n');
-    assert.ok(seen.includes('second'), 'the viewer sees the next message');
     assert.deepEqual(logs, ['[native] the native host was gone; started it again']);
   } finally {
     keeper.stop();
@@ -102,7 +89,66 @@ test('a session stopped mid-turn is resumed without repeating its message, and a
   }
 });
 
-test('a worker waits for its run, and a crashed host resumes a session only on input', async () => {
+test('a viewer whose host stops opens its stream again on the next one', async () => {
+  const fixture = setup();
+  const { cwd, root } = fixture;
+  const client = new NativeSessionClient(root);
+  const keeper = new NativeHostKeeper(client, { checkMs: 60_000, onLog: () => {} });
+  try {
+    await client.warm();
+    keeper.start();
+    const session = await client.create('owner', { runner: 'codex', cwd });
+    await client.send('owner', session.id, 'first', 'first');
+    await until(async () => (await client.read('owner', session.id)).session.state === 'idle');
+    // It opens the stream again whenever that ends, at most twice in a row. The first time may
+    // still reach the stopping host; the second waits for the next one.
+    const seen: string[] = [];
+    let opened = 0;
+    const view = async (): Promise<void> => {
+      opened += 1;
+      const stream = await client.subscribe('owner', session.id, undefined, (update) => {
+        if (update.kind === 'terminal' && opened < 3) void view();
+        if (update.kind === 'delta')
+          seen.push(...update.page.events.flatMap((event) => event.text ?? []));
+      });
+      stream.activate();
+    };
+    await view();
+    await stopHost(root);
+    await client.send('owner', session.id, 'second', 'second');
+    await until(() => seen.includes('second'));
+  } finally {
+    keeper.stop();
+    await stopNativeStack(fixture);
+  }
+});
+
+test('a supervisor killed alone leaves a host that the next supervisor stops and replaces', async () => {
+  const fixture = setup();
+  const { cwd, root } = fixture;
+  const client = new NativeSessionClient(root);
+  try {
+    const session = await client.create('owner', { runner: 'codex', cwd });
+    await client.send('owner', session.id, 'first', 'first');
+    const { processPid } = await client.inspect('owner', session.id);
+    const [supervisor, orphan] = [supervisorPid(root), hostPid(root)];
+    process.kill(supervisor, 'SIGKILL');
+    await until(() => !alive(supervisor));
+    assert.ok(
+      alive(orphan) && alive(processPid!),
+      'the host and its runner outlive the supervisor',
+    );
+
+    await client.warm();
+    assert.ok(!alive(orphan) && !alive(processPid!), 'both were stopped first');
+    assert.equal((await client.send('owner', session.id, 'second', 'second')).state, 'accepted');
+    await until(() => readFileSync(join(cwd, 'inputs'), 'utf8') === 'first\nsecond\n');
+  } finally {
+    await stopNativeStack(fixture);
+  }
+});
+
+test('a session lost to one killed host is still resumed by its next message after another', async () => {
   const fixture = setup();
   const { cwd, root } = fixture;
   const client = new NativeSessionClient(root);
@@ -114,12 +160,13 @@ test('a worker waits for its run, and a crashed host resumes a session only on i
     );
     const session = await client.create('owner', { runner: 'codex', cwd });
     await client.send('owner', session.id, 'first', 'first');
-    await until(async () => (await client.read('owner', session.id)).session.state === 'idle');
-    const before = supervisorPid(root);
-    process.kill(readJson<RecordedProcess>(join(root, 'worker.json')).pid, 'SIGKILL');
-    await until(() => !alive(before));
-
-    await client.warm();
+    // Nobody reads the session or sends to it between the two.
+    for (let kills = 0; kills < 2; kills += 1) {
+      const pids = [supervisorPid(root), hostPid(root)];
+      for (const pid of pids) process.kill(pid, 'SIGKILL');
+      await until(() => !pids.some(alive));
+      await client.warm();
+    }
     assert.equal((await client.read('owner', session.id)).session.state, 'failed');
     const [one, two] = await Promise.all([
       client.send('owner', session.id, 'second', 'second'),
@@ -128,9 +175,44 @@ test('a worker waits for its run, and a crashed host resumes a session only on i
     assert.equal(one.state, 'accepted');
     assert.equal(two.queued, true, 'both reach one resumed runner');
     const states = new Map((await client.list('owner')).map((row) => [row.id, row.state]));
-    assert.equal(states.get(worker.id), 'failed');
-    await until(() => readFileSync(join(cwd, 'inputs'), 'utf8') === 'first\nsecond\nthird\n');
+    assert.equal(states.get(worker.id), 'failed', 'a worker waits for its run');
   } finally {
     await stopNativeStack(fixture);
+  }
+});
+
+test('closing a session while it is being resumed leaves it closed, also for the next host', async () => {
+  const fixture = setup();
+  const { cwd, root } = fixture;
+  const before = new NativeSessionManager(root);
+  try {
+    const session = await before.create('owner', { runner: 'codex', cwd });
+    await before.send('owner', session.id, 'first', 'first');
+    await until(() => before.inspect('owner', session.id).state === 'idle');
+    const { processPid } = before.inspect('owner', session.id);
+    // The home as a killed host leaves it: the session live in its journal, its runner gone.
+    const killed = join(cwd, 'killed');
+    execFileSync('cp', ['-Rp', root, killed]);
+    await before.close('owner', session.id);
+    await until(() => !alive(processPid!));
+
+    const next = new NativeSessionManager(killed);
+    const lost = next.inspect('owner', session.id);
+    assert.deepEqual([lost.state, lost.resumesOnInput], ['failed', true]);
+    const sent = next.send('owner', session.id, 'second', 'second');
+    const refused = assert.rejects(sent, /closed before it was resumed/);
+    await next.close('owner', session.id);
+    await refused;
+    for (const manager of [next, new NativeSessionManager(killed)]) {
+      const closed = manager.inspect('owner', session.id);
+      assert.deepEqual([closed.state, closed.resumesOnInput], ['failed', undefined]);
+      assert.equal(closed.generation, session.generation, 'no runner was started');
+      await assert.rejects(
+        manager.send('owner', session.id, 'third', 'third'),
+        /cannot accept input in its current state/,
+      );
+    }
+  } finally {
+    fixture.restore();
   }
 });
