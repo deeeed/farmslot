@@ -31,6 +31,14 @@ Read this before authoring `{{TASK_DIR}}/artifacts/recipe.json`.
 > assigned browser with the doctor. If it is missing or unhealthy, mark the task blocked; do not
 > call lifecycle RPCs or launch Chrome directly.
 
+> **Recording a recipe that has only `command` nodes:** without `capture-helper` the runner records
+> one browser tab. With several Command Center tabs open it stops and lists them; set
+> `FARMSLOT_CDP_TARGET` to the id of the tab your commands drive.
+
+> **Clipboard:** copy buttons need a focused tab (`cdp.mjs focus <hash>`) and no permission. To read
+> the clipboard back, use `cdp.mjs eval <hash> --clipboard-read "<expr>"`; the permission ends with
+> that command.
+
 
 - Fast validation run (no video):
   ```bash

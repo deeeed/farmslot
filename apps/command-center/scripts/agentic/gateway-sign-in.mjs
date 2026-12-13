@@ -1,8 +1,6 @@
 import { connectBrowserCdp } from '@farmslot/adapter-web/browser-cdp';
 import { CdpWebPage, listCdpTargets } from '@farmslot/recipe-runner/runtime/cdp';
 
-import { grantClipboard } from '../cdp-tabs.mjs';
-
 const SIGN_IN_TIMEOUT_MS = 15_000;
 // The window debug-chrome.sh opens, so a recipe sees the same layout in both.
 const WINDOW = { width: 1200, height: 800 };
@@ -19,7 +17,7 @@ export async function resolveRecipeGateway() {
  * reach other Command Centers, and a sign-in there could win over it. The context ends with the
  * `browser` connection, however the run ends.
  */
-export async function openRecipeTab(browser, uiUrl) {
+export async function openRecipeTab(browser) {
   const { browserContextId } = await browser.send('Target.createBrowserContext', {
     disposeOnDetach: true,
   });
@@ -29,8 +27,6 @@ export async function openRecipeTab(browser, uiUrl) {
     newWindow: true,
     ...WINDOW,
   });
-  // For copy buttons. Held here because the grant lasts only as long as its connection.
-  await grantClipboard(browser.send, targetId, new URL(uiUrl).origin);
   return targetId;
 }
 
@@ -145,8 +141,8 @@ export const UI_ACTIONS = [
 ];
 
 /**
- * Whether a run opens a signed-in tab. `drivesPage` says the recipe uses one of UI_ACTIONS. A recipe whose commands drive the browser picks its own tab and recording
- * target.
+ * Whether a run opens a signed-in tab. `drivesPage` says the recipe uses one of UI_ACTIONS. A
+ * recipe whose commands drive the browser picks its own tab; commandRecordingTab finds it.
  */
 export function opensSignedInTab(
   gateway,
@@ -164,7 +160,7 @@ export function opensSignedInTab(
 /** A signed-in tab that only this run uses. It closes with `browser`. */
 export async function openSignedInTab(cdpPort, uiUrl, gateway) {
   const browser = await connectBrowserCdp(cdpPort, { timeoutMs: 5000 });
-  const tabId = await openRecipeTab(browser, uiUrl);
+  const tabId = await openRecipeTab(browser);
   const targets = await listCdpTargets('127.0.0.1', cdpPort);
   const target = targets.find(({ id }) => id === tabId);
   if (!target) throw new Error(`Chrome on CDP port ${cdpPort} does not list the tab it opened.`);

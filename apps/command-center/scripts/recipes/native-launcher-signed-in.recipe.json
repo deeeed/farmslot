@@ -38,21 +38,36 @@
         "cmd": "node apps/command-center/scripts/cdp.mjs focus native",
         "timeout_ms": 30000,
         "intent": "Focus the recipe's tab, as a copy-button proof does.",
-        "next": "clipboard"
+        "next": "clipboardRead"
       },
-      "clipboard": {
+      "clipboardRead": {
         "action": "command",
-        "cmd": "node apps/command-center/scripts/cdp.mjs eval native \"return 'clipboard=' + (await navigator.permissions.query({ name: 'clipboard-read' })).state\"",
+        "cmd": "node apps/command-center/scripts/cdp.mjs eval native --clipboard-read \"const state = async (name) => name + '=' + (await navigator.permissions.query({ name })).state; return [await state('clipboard-read'), await state('notifications')].join(' ')\"",
         "timeout_ms": 30000,
-        "intent": "Read whether the tab may use the clipboard.",
-        "next": "clipboardGranted"
+        "intent": "Read the tab's permissions during an eval that may read the clipboard.",
+        "next": "onlyClipboardReadGranted"
       },
-      "clipboardGranted": {
+      "onlyClipboardReadGranted": {
         "action": "assert_output",
-        "source": "clipboard",
+        "source": "clipboardRead",
         "stream": "stdout",
-        "match": "^clipboard=granted\\s*$",
-        "intent": "The recipe's own tab may use the clipboard.",
+        "match": "^clipboard-read=granted notifications=prompt\\s*$",
+        "intent": "That eval may read the clipboard, and notifications stay as in a normal tab.",
+        "next": "permissionsAfter"
+      },
+      "permissionsAfter": {
+        "action": "command",
+        "cmd": "node apps/command-center/scripts/cdp.mjs eval native \"const state = async (name) => name + '=' + (await navigator.permissions.query({ name })).state; return [await state('clipboard-read'), await state('notifications')].join(' ')\"",
+        "timeout_ms": 30000,
+        "intent": "Read the tab's permissions in an ordinary eval.",
+        "next": "nothingGranted"
+      },
+      "nothingGranted": {
+        "action": "assert_output",
+        "source": "permissionsAfter",
+        "stream": "stdout",
+        "match": "^clipboard-read=prompt notifications=prompt\\s*$",
+        "intent": "The run grants the tab nothing beyond that eval.",
         "next": "done"
       },
       "done": {
