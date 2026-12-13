@@ -116,7 +116,6 @@ test('NativeQueuedFollowUpsStrip renders remote queued preview, Other client chi
     React.createElement(NativeQueuedFollowUpsStrip, {
       items,
       disabled: false,
-      hideLocalPending: true,
       onSteer: (item) => steered.push(item.commandId),
       onCancel: (item) => cancelled.push(item.commandId),
     }),
@@ -131,8 +130,8 @@ test('NativeQueuedFollowUpsStrip renders remote queued preview, Other client chi
   assert.match(markup, /2 attachments/);
   assert.match(markup, /companion-native-queued-strip-steer/);
   assert.match(markup, /companion-native-queued-strip-cancel/);
-  // Local pending item is hidden when already shown in NativePendingMessageCard.
-  assert.doesNotMatch(markup, /Local pending message/);
+  // This client's own queued message is listed with the others.
+  assert.match(markup, /Local pending message/);
   // Legacy remote receipt renders graceful fallback + hint without toggle.
   assert.match(markup, /Queued follow-up from another client/);
   assert.match(
@@ -145,12 +144,10 @@ test('NativeQueuedFollowUpsStrip renders remote queued preview, Other client chi
   // Steer button targets the first queued remote command cleanly.
   pressHandlers.get('companion-native-queued-strip-steer')?.();
   assert.deepEqual(steered, ['cmd-remote']);
-  // Empty or local-only with hideLocalPending renders null cleanly.
   const emptyMarkup = renderToStaticMarkup(
     React.createElement(NativeQueuedFollowUpsStrip, {
-      items: [makeItem({ commandId: 'cmd-local', isLocal: true })],
+      items: [],
       disabled: false,
-      hideLocalPending: true,
       onCancel: () => {},
     }) as ReactElement,
   );

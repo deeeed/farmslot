@@ -1,0 +1,2 @@
+- `nativeCommandLockSettled` releases a steered message once the host has handed it to the runner and the conversation shows it, instead of waiting until the running tool call ends.
+- `resolveNativeQueuedFollowUps` accepts a list of messages as `localCommand`, so a client can track several of its own queued messages.

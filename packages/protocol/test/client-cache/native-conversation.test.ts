@@ -225,6 +225,14 @@ test('a message the runner accepted and the conversation shows frees the compose
     ),
     false,
   );
+  // A steer the runner has waits for its running tool call to be accepted: freed once shown.
+  const steered = { ...accepted, state: 'unknown' as const, accepted: false, steered: true };
+  assert.equal(nativeCommandLockSettled(command, 'generation', steered, shown), true);
+  assert.equal(nativeCommandLockSettled(command, 'generation', steered, []), false);
+  assert.equal(
+    nativeCommandLockSettled(command, 'generation', { ...steered, submitted: false }, shown),
+    false,
+  );
 });
 
 test('an error without display text never renders as successful completion', () => {

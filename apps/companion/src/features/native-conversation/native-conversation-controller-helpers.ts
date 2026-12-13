@@ -9,11 +9,14 @@ import {
   reconcileQueuedCardReceipt,
 } from '@farmslot/protocol';
 import {
+  nativeCommandLockSettled,
   type NativeConversationState,
   nativeHistoryCanAct,
   nativeHistoryCanSend,
   nativeHistoryQuery,
+  nativeMessageDropped,
 } from '@farmslot/protocol/client-cache';
+import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import type { CompanionDraftAttachment } from '../../lib/native-attachments';
 import type { NativeSessionPrefill } from '../../lib/native-session-prefill';
@@ -29,6 +32,7 @@ import { type WorkspaceAccess, workspaceAllowsMethod } from '../../lib/workspace
 import type {
   ConnectionState,
   ConversationConnectionContext,
+  ConversationSnapshot,
   NativeConversationParams,
   PendingCommand,
 } from './native-conversation-controller.types';
@@ -292,4 +296,41 @@ export function assertCurrentConversationControls(
   ) {
     throw new Error('Wait for the current worker conversation before acting.');
   }
+}
+
+/**
+ * Reconciles what this client sent with the host's receipts. `pending` locks the composer until
+ * the host holds the message; one in the host's queue moves to `queued`, which keeps its text
+ * without a lock. `returned`: texts the host dropped unseen, which go back to the composer (a
+ * card's reply does not). Undefined when nothing changed.
+ */
+export function reconcileSentCommands(input: {
+  pending: PendingCommand | undefined;
+  queued: PendingCommand[];
+  snapshot: Pick<ConversationSnapshot, 'session' | 'commands' | 'events'>;
+}):
+  | { pending: PendingCommand | undefined; queued: PendingCommand[]; returned: string[] }
+  | undefined {
+  const { pending, queued, snapshot } = input;
+  const returned: string[] = [];
+  let nextPending: PendingCommand | undefined;
+  let changed = false;
+  const nextQueued = (pending ? [...queued, pending] : queued).filter((command) => {
+    const receipt = snapshot.commands.find(
+      (item) => item.commandId === command.commandId && item.generation === command.generation,
+    );
+    if (nativeCommandLockSettled(command, snapshot.session.generation, receipt, snapshot.events)) {
+      changed = true;
+      if (nativeMessageDropped(receipt) && command.origin !== 'card') returned.push(command.text);
+      return false;
+    }
+    if (command !== pending) return true;
+    if (isNativeReceiptActivelyQueued(receipt)) {
+      changed = true;
+      return true;
+    }
+    nextPending = command;
+    return false;
+  });
+  return changed ? { pending: nextPending, queued: nextQueued, returned } : undefined;
 }

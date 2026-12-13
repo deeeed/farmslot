@@ -101,7 +101,6 @@ function ComposerStatusBanners({
       <NativeQueuedFollowUpsStrip
         items={vm.queuedFollowUps ?? []}
         disabled={!vm.writable || vm.busy}
-        hideLocalPending={vm.pendingText !== undefined}
         onSteer={vm.canStop ? composerState.handleStop : undefined}
         onCancel={composerState.handleCancelQueued}
         onEdit={composerState.handleEditQueued}

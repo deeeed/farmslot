@@ -6,16 +6,17 @@ import type {
 import {
   nativeConversationOmissionNotice,
   nativeImplementableKey,
-  nativeMessageCancelable,
   nativeMessageShown,
   nativeSendLabel,
   nativeSessionSupportsSteer,
   nativeSteerAvailable,
 } from '@farmslot/protocol/client-cache';
-import { resolveNativeQueuedFollowUps } from '@farmslot/protocol/native-session-models/queued-followups';
+import {
+  isNativeReceiptActivelyQueued,
+  resolveNativeQueuedFollowUps,
+} from '@farmslot/protocol/native-session-models/queued-followups';
 
 import type { CompanionDraftAttachment } from '../../lib/native-attachments';
-import { nativeQueuedSteerAvailable } from '../../lib/native-composer';
 import { nativeRetryAvailable } from '../../lib/native-conversation';
 
 import {
@@ -42,7 +43,7 @@ export interface BuildViewModelInput {
   streaming: ReturnType<typeof useNativeConversationStreaming>;
   drafts: Pick<
     ReturnType<typeof useNativeConversationDrafts>,
-    'draft' | 'pending' | 'responses' | 'ready'
+    'draft' | 'pending' | 'queued' | 'responses' | 'ready'
   >;
   attachments: Pick<
     ReturnType<typeof useNativeConversationAttachments>,
@@ -79,21 +80,16 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     writable,
     composerStatus,
   } = input;
-  const { draft, pending, responses, ready } = drafts;
+  const { draft, pending, queued, responses, ready } = drafts;
   const { sendLabel, receipt, pendingText, canSendInput, canSend } = composerStatus;
   const { session, snapshot, entries, rows, transcript, work } = streaming;
   const implementReady = session && (implementing || (resume.viewModel.implementReady && writable));
   const commands = snapshot?.commands ?? NO_COMMANDS;
   const queuedFollowUps = resolveNativeQueuedFollowUps({
     session,
-    localCommand: pending
-      ? {
-          commandId: pending.commandId,
-          generation: pending.generation,
-          text: pending.text,
-          attachments: pending.attachmentRefs,
-        }
-      : undefined,
+    localCommand: (pending ? [...queued, pending] : queued).map(
+      ({ attachmentRefs, ...command }) => ({ ...command, attachments: attachmentRefs }),
+    ),
     receipts: commands,
     events: transcript.events,
   });
@@ -123,14 +119,6 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     pendingAttachments: pending?.attachmentRefs,
     receipt,
     canRetry: nativeRetryAvailable(receipt),
-    canEdit: nativeMessageCancelable(session, receipt),
-    canSteerQueued: nativeQueuedSteerAvailable(
-      session,
-      receipt,
-      writable,
-      busy,
-      snapshot?.commands,
-    ),
     error: nativeConversationError(
       {
         action: error,
@@ -151,7 +139,12 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     canSteer: canSend && nativeSteerAvailable(session, snapshot?.pendingRequests),
     /** The proposal Implement is offered on, while a new session can start. */
     implementKey: implementReady
-      ? nativeImplementableKey(session, rows, snapshot?.pendingRequests, Boolean(pending))
+      ? nativeImplementableKey(
+          session,
+          rows,
+          snapshot?.pendingRequests,
+          Boolean(pending) || queued.length > 0,
+        )
       : undefined,
     implementing,
     steerable: nativeSessionSupportsSteer(session),
@@ -183,9 +176,11 @@ export function deriveComposerStatus(input: {
   const receipt = input.snapshot?.commands.find(
     (item) => item.commandId === input.pending?.commandId,
   );
-  /** The pending message, until the conversation shows it. */
+  /** The pending message, until the conversation or the queued follow-ups show it. */
   const pendingText =
-    input.pending && !nativeMessageShown(input.events, input.pending.commandId)
+    input.pending &&
+    !isNativeReceiptActivelyQueued(receipt) &&
+    !nativeMessageShown(input.events, input.pending.commandId)
       ? input.pending.text
       : undefined;
   const uploadingAttachments = input.attachments.some((item) => item.status === 'uploading');

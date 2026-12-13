@@ -1,7 +1,5 @@
 import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 'react';
 
-import { nativeCommandLockSettled, nativeMessageDropped } from '@farmslot/protocol/client-cache';
-
 import { takeCompanionCopilotDraftEntry } from '../../lib/copilot-ops-dock';
 import {
   type ConversationDraftRequest,
@@ -20,10 +18,12 @@ import {
   type PendingCommand,
   type PersistControlsFn,
 } from './native-conversation-controller.types';
+import { reconcileSentCommands } from './native-conversation-controller-helpers';
 
 interface DraftRefs {
   draftRef: MutableRefObject<string>;
   pendingRef: MutableRefObject<PendingCommand | undefined>;
+  queuedRef: MutableRefObject<PendingCommand[]>;
   responsesRef: MutableRefObject<string[]>;
   restoredStorageKeyRef: MutableRefObject<string | undefined>;
   deferredDraftRequestRef: MutableRefObject<ConversationDraftRequest | undefined>;
@@ -33,6 +33,7 @@ interface DraftRefs {
 interface DraftSetters {
   setDraft: (value: string) => void;
   setPending: (value: PendingCommand | undefined) => void;
+  setQueued: (value: PendingCommand[]) => void;
   setResponses: (value: string[]) => void;
   setReady: (value: boolean) => void;
   setError: (value: string) => void;
@@ -57,6 +58,8 @@ function useDraftRestorationEffect(input: {
     setters.setReady(false);
     setters.setPending(undefined);
     draftRefs.pendingRef.current = undefined;
+    setters.setQueued([]);
+    draftRefs.queuedRef.current = [];
     setters.setResponses([]);
     draftRefs.responsesRef.current = [];
     setters.setDraft(routeDraft ?? '');
@@ -85,6 +88,8 @@ function useDraftRestorationEffect(input: {
         setters.setDraft(resolved.draft);
         draftRefs.pendingRef.current = resolved.pending;
         setters.setPending(resolved.pending);
+        draftRefs.queuedRef.current = resolved.queued;
+        setters.setQueued(resolved.queued);
         draftRefs.responsesRef.current = resolved.responses;
         setters.setResponses(resolved.responses);
         draftRefs.restoredStorageKeyRef.current = storageKey;
@@ -163,6 +168,7 @@ function usePendingReconciliationEffect(input: {
   draftRefs: DraftRefs;
   setDraft: (value: string) => void;
   setPending: (value: PendingCommand | undefined) => void;
+  setQueued: (value: PendingCommand[]) => void;
   setError: (value: string) => void;
 }) {
   const {
@@ -175,35 +181,37 @@ function usePendingReconciliationEffect(input: {
     draftRefs,
     setDraft,
     setPending,
+    setQueued,
     setError,
   } = input;
   // Reconcile a journal from accepted observations only. Reconnect never dispatches it.
   useEffect(() => {
     if (!caughtUp || !snapshot || !ready) return;
-    const command = draftRefs.pendingRef.current;
-    const receipt = snapshot.commands.find(
-      (item) => item.commandId === command?.commandId && item.generation === command?.generation,
-    );
-    if (
-      command &&
-      nativeCommandLockSettled(command, snapshot.session.generation, receipt, snapshot.events)
-    ) {
-      draftRefs.pendingRef.current = undefined;
-      setPending(undefined);
-      // The host failed it unseen (the session closed while it was queued): back to the composer,
-      // unless the command originated from an interactive card (never clobber the active draft).
-      if (nativeMessageDropped(receipt) && command.origin !== 'card') {
-        draftRefs.draftRef.current = command.text;
-        setDraft(command.text);
-      }
-      void persist(draftRefs.draftRef.current, undefined, draftRefs.responsesRef.current).catch(
-        (cause) => {
-          if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
-            setError(errorMessage(cause));
-          }
-        },
-      );
+    const next = reconcileSentCommands({
+      pending: draftRefs.pendingRef.current,
+      queued: draftRefs.queuedRef.current,
+      snapshot,
+    });
+    if (!next) return;
+    draftRefs.pendingRef.current = next.pending;
+    setPending(next.pending);
+    draftRefs.queuedRef.current = next.queued;
+    setQueued(next.queued);
+    if (next.returned.length) {
+      // The reader may be writing the next message already: keep it, after the returned text.
+      const draft = [...next.returned, draftRefs.draftRef.current.trim()]
+        .filter(Boolean)
+        .join('\n\n');
+      draftRefs.draftRef.current = draft;
+      setDraft(draft);
     }
+    void persist(draftRefs.draftRef.current, next.pending, draftRefs.responsesRef.current).catch(
+      (cause) => {
+        if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
+          setError(errorMessage(cause));
+        }
+      },
+    );
   }, [
     caughtUp,
     snapshot,
@@ -214,6 +222,7 @@ function usePendingReconciliationEffect(input: {
     draftRefs,
     setDraft,
     setPending,
+    setQueued,
     setError,
   ]);
 }
@@ -232,11 +241,13 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
   const { params, storageKey, authorityEpoch, caughtUp, snapshot, refs, setError } = input;
   const [draft, setDraft] = useState(params.draft ?? '');
   const [pending, setPending] = useState<PendingCommand>();
+  const [queued, setQueued] = useState<PendingCommand[]>([]);
   const [responses, setResponses] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
 
   const draftRef = useRef(draft);
   const pendingRef = useRef(pending);
+  const queuedRef = useRef(queued);
   const responsesRef = useRef(responses);
   const restoredStorageKeyRef = useRef<string | undefined>(undefined);
   const deferredDraftRequestRef = useRef<ConversationDraftRequest | undefined>(undefined);
@@ -244,6 +255,7 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
   const draftRefs = useRef<DraftRefs>({
     draftRef,
     pendingRef,
+    queuedRef,
     responsesRef,
     restoredStorageKeyRef,
     deferredDraftRequestRef,
@@ -252,6 +264,7 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
   const setters = useRef<DraftSetters>({
     setDraft,
     setPending,
+    setQueued,
     setResponses,
     setReady,
     setError,
@@ -259,7 +272,12 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
 
   const persist = useCallback<PersistControlsFn>(
     async (text, command, answered, debounced = false) => {
-      const content = JSON.stringify({ draft: text, pending: command, responses: answered });
+      const content = JSON.stringify({
+        draft: text,
+        pending: command,
+        queued: queuedRef.current,
+        responses: answered,
+      });
       await (debounced
         ? conversationStorage.writeDebounced(storageKey, content)
         : conversationStorage.write(storageKey, content));
@@ -296,6 +314,7 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
     draftRefs,
     setDraft,
     setPending,
+    setQueued,
     setError,
   });
 
@@ -335,6 +354,9 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
     pending,
     setPending,
     pendingRef,
+    queued,
+    setQueued,
+    queuedRef,
     responses,
     setResponses,
     responsesRef,

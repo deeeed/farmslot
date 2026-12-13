@@ -76,8 +76,6 @@ export interface NativeConversationTranscriptModel {
     summary: string,
   ) => ReturnType<Controller['actions']['submitCard']>;
   dismissCard: (cardKey: string) => void;
-  stopPending: () => void;
-  editPending: () => void;
   respondToRequest: (id: string, response: Parameters<Controller['actions']['respond']>[1]) => void;
   handleJumpToLatest: () => void;
   scrollToArtifactEntry: (item: ConversationArtifactItem) => boolean;
@@ -148,12 +146,6 @@ function useTranscriptCellActions(params: {
     },
     [latestRef],
   );
-  const stopPending = useCallback(() => {
-    void latestRef.current.actions.stop();
-  }, [latestRef]);
-  const editPending = useCallback(() => {
-    void latestRef.current.actions.edit();
-  }, [latestRef]);
   const respondToRequest = useCallback(
     (id: string, response: Parameters<Controller['actions']['respond']>[1]) => {
       void latestRef.current.actions.respond(id, response);
@@ -169,8 +161,6 @@ function useTranscriptCellActions(params: {
       implementPlan,
       submitCard,
       dismissCard,
-      stopPending,
-      editPending,
       respondToRequest,
     }),
     [
@@ -180,8 +170,6 @@ function useTranscriptCellActions(params: {
       implementPlan,
       submitCard,
       dismissCard,
-      stopPending,
-      editPending,
       respondToRequest,
     ],
   );

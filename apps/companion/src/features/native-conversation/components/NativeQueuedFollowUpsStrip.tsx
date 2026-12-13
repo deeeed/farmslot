@@ -25,8 +25,6 @@ export interface QueuedEditState {
 export interface NativeQueuedFollowUpsStripProps {
   items: readonly NativeQueuedFollowUp[];
   disabled: boolean;
-  /** Hide local items already rendered by `NativePendingMessageCard` in the transcript. */
-  hideLocalPending?: boolean;
   onSteer?: (item: NativeQueuedFollowUp) => void;
   onCancel: (item: NativeQueuedFollowUp) => void;
   onEdit?: (item: NativeQueuedFollowUp, text: string) => Promise<QueuedEditResult>;
@@ -336,7 +334,6 @@ export function QueuedFollowUpRow({
 export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStrip({
   items,
   disabled,
-  hideLocalPending = false,
   onSteer,
   onCancel,
   onEdit,
@@ -393,12 +390,10 @@ export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStr
     }
   }, [editState, items, onEdit]);
 
-  const visibleItems = hideLocalPending ? items.filter((item) => !item.isLocal) : items;
-  const showQueueHeader = items.length >= 2 && Boolean(onSteerAll);
-  if (!visibleItems.length && !showQueueHeader) return null;
+  if (!items.length) return null;
 
   const activeEdit =
-    editState && visibleItems.some((item) => item.commandId === editState.commandId)
+    editState && items.some((item) => item.commandId === editState.commandId)
       ? editState
       : undefined;
 
@@ -427,7 +422,7 @@ export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStr
           </Pressable>
         </View>
       ) : null}
-      {visibleItems.map((item) => (
+      {items.map((item) => (
         <QueuedFollowUpRow
           key={item.commandId}
           item={item}

@@ -197,7 +197,6 @@ function useStableControllerActions(inputs: {
       retryAttachment: (...args: Parameters<typeof inputs.attachments.retryAttachment>) =>
         ref.current.attachments.retryAttachment(...args),
       retry: () => ref.current.actions.retry(),
-      edit: () => ref.current.actions.edit(),
       cancelQueued: (...args: Parameters<typeof inputs.actions.cancelQueued>) =>
         ref.current.actions.cancelQueued(...args),
       editQueued: (...args: Parameters<typeof inputs.actions.editQueued>) =>
