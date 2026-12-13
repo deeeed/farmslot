@@ -323,7 +323,7 @@ async function cleanup(): Promise<void> {
   for (const { path, info } of records)
     appendDurable(path, {
       info: { ...info, processStopped: true },
-      ...(gracefulStop && info.state === 'idle' ? { gracefulHostStop: true } : {}),
+      ...(gracefulStop ? { gracefulHostStop: true } : {}),
     });
   durableWrite(join(root, 'cleanup.json'), {
     hostPid: child.pid,

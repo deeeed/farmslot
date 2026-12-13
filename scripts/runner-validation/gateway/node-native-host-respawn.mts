@@ -59,7 +59,7 @@ try {
     log,
   });
   const native = path.join(stack.fixture, 'node-home/native-sessions/nodes', machine);
-  /** The gateway's read of the node's sessions; a read never starts a host. */
+  /** The gateway's read of the node's sessions; it waits for a host that is coming back. */
   const readable = () =>
     stack.call('native.session.list', { executionNodeId: machine }).then(
       () => true as const,
@@ -89,7 +89,7 @@ try {
   process.kill(first.supervisor, 'SIGTERM');
   await nativeHostStopped(first);
   result.readableWhileGone = await readable();
-  assert.notEqual(result.readableWhileGone, true, 'the host was really gone');
+  assert.equal(result.readableWhileGone, true, 'a read waits for the next host');
   const second = await back(first, from);
   result.afterCleanStop = second;
   await log('back after a clean stop', { ...second });

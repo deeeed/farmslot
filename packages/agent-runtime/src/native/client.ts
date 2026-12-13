@@ -41,13 +41,14 @@ import {
 import {
   checkNativeHostCompatibility,
   formatNativeHostDriftWarning,
-  NATIVE_HOST_START_TIMEOUT_MS,
+  NATIVE_HOST_START_LIMITS,
   nativeHostRunsCurrentRuntime,
+  type NativeHostStartLimits,
   nativeHostVersionSkew,
   retireIdleNativeHost,
   stopIdleSessionsNativeHost,
 } from './host-runtime.js';
-import { nativeHostUnavailableError } from './host-unavailable.js';
+import { isNativeHostNotReadyError, nativeHostUnavailableError } from './host-unavailable.js';
 import { type HostIdentity, type HostRequest, requestHost } from './ipc.js';
 import { readJournalOwner } from './journal-owner.js';
 import { currentRuntimeBuild, runtimeBuildIdentity } from './runtime-build.js';
@@ -139,23 +140,6 @@ export function releasedSessionsPolicy(
 export interface NativeIdleStopLimits {
   maxRunners: number;
 }
-
-/**
- * How long a host start may take. A new supervisor writes host.json at once, but its host is
- * ready only after it replays every session journal, which takes many seconds on a node with
- * hundreds of them. So a start waits up to `timeoutMs` while that supervisor is alive, and
- * gives up after `noProgressMs` only when no live supervisor has claimed the host.
- */
-export interface NativeHostStartLimits {
-  timeoutMs: number;
-  noProgressMs: number;
-  progressMs: number;
-}
-export const NATIVE_HOST_START_LIMITS: NativeHostStartLimits = {
-  timeoutMs: NATIVE_HOST_START_TIMEOUT_MS,
-  noProgressMs: 10_000,
-  progressMs: 15_000,
-};
 
 /** The policy a refresh runs under, and whether it is one launch's own. */
 interface RefreshScope {
@@ -257,7 +241,7 @@ export class NativeSessionClient {
       privateDirectory(directory);
     return state;
   }
-  subscribe(
+  async subscribe(
     owner: string,
     id: string,
     after: NativeConversationCursor | undefined,
@@ -265,7 +249,7 @@ export class NativeSessionClient {
     leaseId?: string,
     generation?: string,
   ) {
-    const host = this.existingHost();
+    const host = await this.readableHost();
     if (host.conversationStreaming !== 1)
       throw Object.assign(new Error('Native host upgrade required for conversation streaming'), {
         code: 'NATIVE_SOURCE_UNAVAILABLE',
@@ -278,7 +262,7 @@ export class NativeSessionClient {
     );
   }
   async inspect(owner: string, id: string): Promise<NativeSessionInfo> {
-    const host = this.existingHost();
+    const host = await this.readableHost();
     if (host.conversationStreaming !== 1)
       throw new Error('Native host upgrade required for passive session metadata');
     const result = await requestHost<NativeSessionInfo>(host, { method: 'inspect', owner, id });
@@ -290,7 +274,7 @@ export class NativeSessionClient {
     commandId: string,
     waitForAcceptance = false,
   ): Promise<NativeCommandObservation> {
-    const host = this.existingHost();
+    const host = await this.readableHost();
     if (host.conversationStreaming !== 1)
       throw new Error('Native host upgrade required for passive command receipts');
     return requestHost(host, { method: 'commandStatus', owner, id, commandId, waitForAcceptance });
@@ -307,19 +291,31 @@ export class NativeSessionClient {
       });
     return requestHost(host, { method: 'archiveSessions', owner, ids });
   }
+  /** Set by the service that keeps this host running; without it a read never waits for one. */
+  whenRestored?: () => Promise<void>;
+  private async readableHost(): Promise<HostIdentity> {
+    try {
+      return this.existingHost();
+    } catch (error) {
+      if (!this.whenRestored || !isNativeHostNotReadyError(error)) throw error;
+      await this.whenRestored();
+      return this.existingHost();
+    }
+  }
   private existingHost(): HostIdentity {
     const file = join(this.root, 'host.json');
-    if (!existsSync(file))
-      throw Object.assign(new Error('Native host unavailable; refresh it from the login context'), {
-        code: 'NATIVE_SOURCE_UNAVAILABLE',
-      });
-    const host = readJson<HostIdentity>(file);
-    this.assertHostNode(host);
-    if (!existsSync(join(this.root, 'ready.json')) || !alive(host.pid) || !existsSync(host.socket))
-      throw Object.assign(new Error('Native host unavailable; refresh it from the login context'), {
-        code: 'NATIVE_SOURCE_UNAVAILABLE',
-      });
-    return host;
+    const host = existsSync(file) ? readJson<HostIdentity>(file) : undefined;
+    if (host) this.assertHostNode(host);
+    if (
+      host &&
+      existsSync(join(this.root, 'ready.json')) &&
+      alive(host.pid) &&
+      existsSync(host.socket)
+    )
+      return host;
+    throw Object.assign(new Error('Native host unavailable; refresh it from the login context'), {
+      code: 'NATIVE_SOURCE_UNAVAILABLE',
+    });
   }
 
   private async host(): Promise<HostIdentity> {
@@ -666,7 +662,7 @@ export class NativeSessionClient {
 
   private async call<T>(request: HostRequest): Promise<T> {
     const passive = request.method === 'list' || passiveHostReads.getStore() === true;
-    if (passive) return this.dispatch<T>(request, this.existingHost(), []);
+    if (passive) return this.dispatch<T>(request, await this.readableHost(), []);
     if (!NATIVE_WORK_METHODS.includes(request.method))
       return this.dispatch<T>(request, await this.host(), []);
     let host: HostIdentity | undefined;

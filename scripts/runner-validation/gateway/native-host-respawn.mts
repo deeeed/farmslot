@@ -89,7 +89,7 @@ try {
   await mkdir(env.HOME!, { recursive: true });
   const stack = { root, evidence, env, fixture, reaper, gatewayEnv };
   const { connection: gw } = await startIsolatedStack(stack, parts);
-  /** Whether the gateway can read its own sessions; a read never starts a host. */
+  /** Whether the gateway can read its own sessions; it waits for a host that is coming back. */
   const readable = () =>
     gw.call('native.session.list', { executionNodeId: 'local' }).then(
       () => true,
@@ -150,7 +150,7 @@ try {
   result.afterGatewayStart = await back(third, await restart('restarted', '0'));
 
   assert.equal(result.readableBefore, true);
-  assert.notEqual(result.readableWhileGone, true, 'the host was really gone');
+  assert.equal(result.readableWhileGone, true, 'a read waits for the next host');
   assert.equal(result.readableAfter, true);
   assert.equal(result.readableAfterKill, true);
   result.pass = true;

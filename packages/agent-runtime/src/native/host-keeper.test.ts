@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { nativeHostGone, NativeHostKeeper } from './host-keeper.js';
+import { NativeHostKeeper, nativeHostPresence } from './host-keeper.js';
 import { processStartIdentity } from './storage.js';
 
 const write = (file: string, value: unknown) =>
@@ -36,23 +36,23 @@ function home(t: test.TestContext) {
 
 test('a host is gone after a clean stop and after a kill, not while its supervisor runs', (t) => {
   const { root, host, remove } = home(t);
-  assert.equal(nativeHostGone(root), false, 'a home that never had a host');
+  assert.equal(nativeHostPresence(root), 'none', 'a home that never had a host');
 
   const identity = processStartIdentity(process.pid);
   host(process.pid, identity);
-  assert.equal(nativeHostGone(root), false, 'running');
+  assert.equal(nativeHostPresence(root), 'running');
   remove('ready.json');
-  assert.equal(nativeHostGone(root), false, 'starting, or stopping its runners');
+  assert.equal(nativeHostPresence(root), 'changing', 'starting, or stopping its runners');
   remove('host.json');
-  assert.equal(nativeHostGone(root), false, 'stopped, with the lock still held');
+  assert.equal(nativeHostPresence(root), 'changing', 'stopped, with the lock still held');
   remove('lock');
-  assert.equal(nativeHostGone(root), true, 'stopped cleanly');
+  assert.equal(nativeHostPresence(root), 'gone', 'stopped cleanly');
 
   host(endedPid(), identity);
-  assert.equal(nativeHostGone(root), true, 'killed: its files are unchanged');
+  assert.equal(nativeHostPresence(root), 'gone', 'killed: its files are unchanged');
   host(process.pid, 'Thu Jan  1 00:00:00 1970');
   remove('ready.json');
-  assert.equal(nativeHostGone(root), true, 'its PID now belongs to another process');
+  assert.equal(nativeHostPresence(root), 'gone', 'its PID now belongs to another process');
 });
 
 test('the keeper starts a lost host once, and leaves a running one alone', async (t) => {
@@ -99,17 +99,21 @@ test('a host that fails or dies at each start is retried less and less often', a
   await until(100);
   fail = false;
   await until(2_000);
-  assert.deepEqual(starts, [0, 30, 90, 210, 450, 930, 1530]);
+  assert.deepEqual(starts, [0, 15, 45, 90, 180, 270, 435, 765, 1365, 1965]);
   assert.deepEqual(
     warnings,
-    Array(3).fill('[native] could not bring the native host back: no host'),
+    Array(4).fill('[native] could not bring the native host back: no host'),
   );
 
-  // One that then ran for an hour is back at once, and its next loss waits the shortest time.
+  // One that then ran for a while is back at once, and so is the next; only then do waits start.
+  host(process.pid);
+  now = 5_900_000;
+  await keeper.check();
+  host(endedPid());
   now = 6_000_000;
   starts.length = 0;
   await until(6_040);
-  assert.deepEqual(starts, [6_000, 6_030]);
+  assert.deepEqual(starts, [6_000, 6_015, 6_030]);
 });
 
 test('a stopped keeper checks no more', async (t) => {

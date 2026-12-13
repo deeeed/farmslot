@@ -1,1 +1,0 @@
-- A node starts its native host again when it goes away, so its sessions stay readable without waiting for a launch.

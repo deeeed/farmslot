@@ -1,1 +1,0 @@
-- Add `NativeHostKeeper`, which starts a native host again after it went away, waiting longer between attempts when a host keeps failing.

@@ -1,1 +1,0 @@
-- Start the gateway's own native host again when it goes away, instead of leaving its sessions unreadable until the next launch.
