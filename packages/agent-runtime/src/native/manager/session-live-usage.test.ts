@@ -117,7 +117,7 @@ test('listSessions, readSession, and settled dormant summaries expose standardiz
     });
 
     const reloaded = makeState(root);
-    loadPersistedSessions(reloaded, (target, event) => appendSessionEvent(reloaded, target, event));
+    loadPersistedSessions(reloaded, () => assert.fail('a closed session was not running'));
     const reloadedList = listSessions(reloaded, 'owner-1');
     assert.equal(reloadedList.length, 1);
     assert.equal(reloadedList[0]!.liveUsage?.costUsd, 0.42);

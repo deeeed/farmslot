@@ -1,6 +1,10 @@
 import path from 'node:path';
 
-import { NATIVE_WORKER_METHODS, NativeSessionClient } from '@farmslot/agent-runtime/native';
+import {
+  NATIVE_WORKER_METHODS,
+  NativeHostKeeper,
+  NativeSessionClient,
+} from '@farmslot/agent-runtime/native';
 import {
   releasedSessionsPolicy,
   withNativeHostRefreshPolicy,
@@ -49,6 +53,8 @@ export class NativeNodeSessions {
   private readonly root: string;
   private readonly client: NativeSessionClient;
   private readonly drainMonitor: NativeHostDrainMonitor;
+  private readonly keeper: NativeHostKeeper;
+  private disposed = false;
 
   constructor(
     machine: string,
@@ -91,6 +97,7 @@ export class NativeNodeSessions {
       pollIntervalMs: options.drainPollIntervalMs ?? DEFAULT_NATIVE_HOST_DRAIN_POLL_MS,
       warmAfterRetire: options.warmAfterDrain ?? true,
     });
+    this.keeper = new NativeHostKeeper(this.client);
   }
 
   get drainMonitorArmed(): boolean {
@@ -102,8 +109,10 @@ export class NativeNodeSessions {
     this.drainMonitor.disarm();
   }
 
-  /** Full daemon shutdown cleanup: stops observations, streams, and the idle-drain monitor. */
+  /** Full daemon shutdown cleanup: stops observations, streams, the keeper and the drain monitor. */
   dispose(): void {
+    this.disposed = true;
+    this.keeper.stop();
     this.drainMonitor.dispose();
     this.stopObservation();
   }
@@ -121,9 +130,17 @@ export class NativeNodeSessions {
     }
   }
 
-  /** Before registration, refresh only a fully stopped host; a busy host keeps its sessions. */
+  /**
+   * Before registration, refresh only a fully stopped host; a busy host keeps its sessions.
+   * From then on, bring the host back whenever it goes away.
+   */
   async prepareRuntime(): Promise<void> {
     if (!this.declaration) return;
+    await this.warmAtStart();
+    if (!this.disposed) this.keeper.start();
+  }
+
+  private async warmAtStart(): Promise<void> {
     try {
       await this.client.warm();
       this.syncDrainMonitorWithHostState();
