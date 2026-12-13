@@ -104,6 +104,12 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     events: transcript.events,
     commands,
     queuedFollowUps,
+    queuedAttachments: Object.fromEntries(
+      [...queued, ...(pending ? [pending] : [])].map((command) => [
+        command.commandId,
+        command.attachmentRefs ?? [],
+      ]),
+    ),
     work,
     workspace: streaming.workspace,
     turnDiffs: streaming.turnDiffs,

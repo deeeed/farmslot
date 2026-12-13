@@ -16,7 +16,10 @@ import {
   nativeHistoryQuery,
   nativeMessageDropped,
 } from '@farmslot/protocol/client-cache';
-import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
+import {
+  formatNativeQueuedTruncatedNotice,
+  isNativeReceiptActivelyQueued,
+} from '@farmslot/protocol/native-session-models/queued-followups';
 
 import type { CompanionDraftAttachment } from '../../lib/native-attachments';
 import type { NativeSessionPrefill } from '../../lib/native-session-prefill';
@@ -298,16 +301,34 @@ export function assertCurrentConversationControls(
   }
 }
 
+/** A queued message with another client's latest edit, or the same object when nothing changed. */
+function withRemoteEdit(command: PendingCommand, receipt: NativeCommandReceipt): PendingCommand {
+  if (receipt.text === undefined) return command;
+  const unchanged = receipt.textTruncated
+    ? command.text.startsWith(receipt.text)
+    : receipt.text === command.text;
+  const editedText = unchanged
+    ? undefined
+    : receipt.textTruncated
+      ? `${receipt.text}\n\n[${formatNativeQueuedTruncatedNotice()}]`
+      : receipt.text;
+  if (editedText === command.editedText) return command;
+  const { editedText: _previous, ...original } = command;
+  return editedText === undefined ? original : { ...original, editedText };
+}
+
 /**
  * Reconciles what this client sent with the host's receipts. `pending` locks the composer until
  * the host holds the message; one in the host's queue moves to `queued`, which keeps its text
  * without a lock. `returned`: texts the host dropped unseen, which go back to the composer (a
- * card's reply does not). Undefined when nothing changed.
+ * card's reply does not). Undefined when nothing changed. While `sending`, a returned text waits in
+ * the saved queue: the send replaces the draft when its uploads end.
  */
 export function reconcileSentCommands(input: {
   pending: PendingCommand | undefined;
   queued: PendingCommand[];
   snapshot: Pick<ConversationSnapshot, 'session' | 'commands' | 'events'>;
+  sending?: boolean;
 }):
   | { pending: PendingCommand | undefined; queued: PendingCommand[]; returned: string[] }
   | undefined {
@@ -315,22 +336,30 @@ export function reconcileSentCommands(input: {
   const returned: string[] = [];
   let nextPending: PendingCommand | undefined;
   let changed = false;
-  const nextQueued = (pending ? [...queued, pending] : queued).filter((command) => {
+  const nextQueued = (pending ? [...queued, pending] : queued).flatMap((command) => {
     const receipt = snapshot.commands.find(
       (item) => item.commandId === command.commandId && item.generation === command.generation,
     );
+    // Still waiting in the host's queue: nothing in the transcript can settle it yet.
+    if (
+      receipt &&
+      isNativeReceiptActivelyQueued(receipt) &&
+      command.generation === snapshot.session.generation
+    ) {
+      const current = withRemoteEdit(command, receipt);
+      if (command === pending || current !== command) changed = true;
+      return [current];
+    }
     if (nativeCommandLockSettled(command, snapshot.session.generation, receipt, snapshot.events)) {
       changed = true;
-      if (nativeMessageDropped(receipt) && command.origin !== 'card') returned.push(command.text);
-      return false;
+      if (nativeMessageDropped(receipt) && command.origin !== 'card')
+        returned.push(command.editedText ?? command.text);
+      return [];
     }
-    if (command !== pending) return true;
-    if (isNativeReceiptActivelyQueued(receipt)) {
-      changed = true;
-      return true;
-    }
+    if (command !== pending) return [command];
     nextPending = command;
-    return false;
+    return [];
   });
+  if (input.sending && returned.length) return;
   return changed ? { pending: nextPending, queued: nextQueued, returned } : undefined;
 }

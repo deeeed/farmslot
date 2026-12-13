@@ -114,6 +114,7 @@ function useConversationOrchestration(
     authorityEpoch: conn.authorityEpoch,
     caughtUp: streaming.caughtUp,
     snapshot: streaming.snapshot,
+    busy,
     refs,
     setError,
   });

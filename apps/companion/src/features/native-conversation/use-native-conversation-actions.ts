@@ -264,7 +264,10 @@ export interface UseNativeConversationActionsInput {
 function runCancelQueued(ctx: ActionExecutionContext, commandId: string) {
   return ctx.mutate(async () => {
     const queued = ctx.streaming.snapshot?.commands.find((item) => item.commandId === commandId);
-    const isLocal = ctx.drafts.queuedRef.current.some((item) => item.commandId === commandId);
+    const { pendingRef, queuedRef } = ctx.drafts;
+    const isLocal = [...queuedRef.current, pendingRef.current].some(
+      (item) => item?.commandId === commandId,
+    );
     if (
       (!ctx.streaming.session?.workerManaged || isLocal) &&
       nativeMessageCancelable(ctx.streaming.session, queued)
@@ -302,7 +305,7 @@ async function runEditQueued(
       );
       if (drafts.queuedRef.current.some((item) => item.commandId === commandId)) {
         const updated = drafts.queuedRef.current.map((item) =>
-          item.commandId === commandId ? { ...item, text } : item,
+          item.commandId === commandId ? { ...item, text, editedText: undefined } : item,
         );
         drafts.queuedRef.current = updated;
         if (refs.alive.current) drafts.setQueued(updated);

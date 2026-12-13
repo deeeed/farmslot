@@ -1052,8 +1052,9 @@ export function nativeMessageCancelable(
  * Whether a client may release the one message it holds. It settles when its turn ends, and
  * earlier once the conversation shows it and the runner accepted it, or has it as a steer: nothing
  * is left to hold it for, so the reader can queue or steer the next message while that turn runs.
- * A runner may accept a steer only when its running tool call ends, so a steer never waits for
- * that. A confirmed replacement generation must not inherit the old browser input lock.
+ * A runner may accept a steer only when its running tool call ends, so a steer settles on the host's
+ * own record of submitting it. That record precedes the runner's answer, which may still be unknown;
+ * the host never submits the message twice. A confirmed replacement generation must not inherit the old browser input lock.
  */
 export function nativeCommandLockSettled(
   command: { commandId: string; generation: string },

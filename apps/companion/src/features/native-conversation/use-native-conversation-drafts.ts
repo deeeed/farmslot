@@ -162,6 +162,7 @@ function usePendingReconciliationEffect(input: {
   caughtUp: boolean;
   snapshot: ConversationSnapshot | undefined;
   ready: boolean;
+  busy: boolean;
   storageKey: string;
   persist: PersistControlsFn;
   refs: ConversationSharedRefs;
@@ -175,6 +176,7 @@ function usePendingReconciliationEffect(input: {
     caughtUp,
     snapshot,
     ready,
+    busy,
     storageKey,
     persist,
     refs,
@@ -191,6 +193,8 @@ function usePendingReconciliationEffect(input: {
       pending: draftRefs.pendingRef.current,
       queued: draftRefs.queuedRef.current,
       snapshot,
+      // `busy` runs this again once the send is over.
+      sending: refs.mutation.current,
     });
     if (!next) return;
     draftRefs.pendingRef.current = next.pending;
@@ -199,9 +203,8 @@ function usePendingReconciliationEffect(input: {
     setQueued(next.queued);
     if (next.returned.length) {
       // The reader may be writing the next message already: keep it, after the returned text.
-      const draft = [...next.returned, draftRefs.draftRef.current.trim()]
-        .filter(Boolean)
-        .join('\n\n');
+      const typed = draftRefs.draftRef.current;
+      const draft = [...next.returned, typed.trim() && typed].filter(Boolean).join('\n\n');
       draftRefs.draftRef.current = draft;
       setDraft(draft);
     }
@@ -216,6 +219,7 @@ function usePendingReconciliationEffect(input: {
     caughtUp,
     snapshot,
     ready,
+    busy,
     persist,
     storageKey,
     refs,
@@ -269,12 +273,13 @@ export interface UseNativeConversationDraftsInput {
   authorityEpoch: number;
   caughtUp: boolean;
   snapshot: ConversationSnapshot | undefined;
+  busy: boolean;
   refs: ConversationSharedRefs;
   setError: (value: string) => void;
 }
 
 export function useNativeConversationDrafts(input: UseNativeConversationDraftsInput) {
-  const { params, storageKey, authorityEpoch, caughtUp, snapshot, refs, setError } = input;
+  const { params, storageKey, authorityEpoch, caughtUp, snapshot, busy, refs, setError } = input;
   const { draft, pending, queued, responses, ready, draftRefs, setters } = useDraftState(
     params.draft ?? '',
     setError,
@@ -320,6 +325,7 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
     caughtUp,
     snapshot,
     ready,
+    busy,
     storageKey,
     persist,
     refs,

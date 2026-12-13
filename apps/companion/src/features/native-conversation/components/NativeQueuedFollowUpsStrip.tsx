@@ -1,6 +1,7 @@
-import { memo, useCallback, useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { memo, type ReactNode, useCallback, useState } from 'react';
+import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
+import type { NativeChatAttachmentRef } from '@farmslot/protocol';
 import {
   formatNativeQueuedAttachmentCount,
   formatNativeQueuedTruncatedNotice,
@@ -11,6 +12,7 @@ import {
 
 import { colors } from '../../../lib/theme';
 
+import { NativeMessageAttachments } from './NativeMessageAttachments';
 import { queuedStripStyles as styles } from './NativeQueuedFollowUpsStrip.styles';
 
 export type QueuedEditResult = { ok: true } | { ok: false; error: string };
@@ -22,8 +24,14 @@ export interface QueuedEditState {
   error: string;
 }
 
+/** The rows scroll past this share of the window, so the input below stays above the keyboard. */
+const QUEUE_HEIGHT_SHARE = 0.22;
+
 export interface NativeQueuedFollowUpsStripProps {
   items: readonly NativeQueuedFollowUp[];
+  /** Files of the messages this client sent, by command. The host only reports a count. */
+  attachments?: Readonly<Record<string, readonly NativeChatAttachmentRef[]>>;
+  attachmentPreviewUris?: Readonly<Record<string, string>>;
   disabled: boolean;
   onSteer?: (item: NativeQueuedFollowUp) => void;
   onCancel: (item: NativeQueuedFollowUp) => void;
@@ -244,6 +252,8 @@ function QueuedFollowUpActions({
 
 export function QueuedFollowUpRow({
   item,
+  attachments,
+  attachmentPreviewUris,
   expanded,
   disabled,
   editState,
@@ -256,6 +266,8 @@ export function QueuedFollowUpRow({
   onEditCancel,
 }: {
   item: NativeQueuedFollowUp;
+  attachments?: readonly NativeChatAttachmentRef[];
+  attachmentPreviewUris?: Readonly<Record<string, string>>;
   expanded: boolean;
   disabled: boolean;
   editState?: QueuedEditState;
@@ -280,7 +292,9 @@ export function QueuedFollowUpRow({
   }
 
   const preview = summarizeNativeQueuedFollowUp(item);
-  const attachmentPill = formatNativeQueuedAttachmentCount(item.attachmentCount);
+  const attachmentPill = attachments?.length
+    ? undefined
+    : formatNativeQueuedAttachmentCount(item.attachmentCount);
   const hasFullText = Boolean(item.text?.trim());
   const isLegacyFallback = !hasFullText && !item.isLocal && item.attachmentCount === 0;
   const showInlineEdit = item.inlineEditable && Boolean(onEditStart);
@@ -295,6 +309,7 @@ export function QueuedFollowUpRow({
         expanded={expanded}
         onToggle={onToggle}
       />
+      <NativeMessageAttachments attachments={attachments} previewUris={attachmentPreviewUris} />
       {hasFullText && expanded ? (
         <View testID="companion-native-queued-full-text" style={styles.body}>
           <Text selectable style={styles.fullText}>
@@ -327,12 +342,29 @@ export function QueuedFollowUpRow({
   );
 }
 
+function QueuedRows({ children }: { children: ReactNode }) {
+  const { height } = useWindowDimensions();
+  return (
+    <ScrollView
+      testID="companion-native-queued-rows"
+      style={{ maxHeight: Math.round(height * QUEUE_HEIGHT_SHARE) }}
+      contentContainerStyle={styles.strip}
+      keyboardShouldPersistTaps="handled"
+      nestedScrollEnabled
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
 /**
  * Compact composer strip listing host-confirmed queued follow-up messages (including prompts
  * queued from other clients) with tap-to-expand preview, inline editing, and `Steer all (N)`.
  */
 export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStrip({
   items,
+  attachments,
+  attachmentPreviewUris,
   disabled,
   onSteer,
   onCancel,
@@ -422,24 +454,28 @@ export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStr
           </Pressable>
         </View>
       ) : null}
-      {items.map((item) => (
-        <QueuedFollowUpRow
-          key={item.commandId}
-          item={item}
-          expanded={Boolean(expandedById[item.commandId])}
-          disabled={disabled || Boolean(activeEdit?.saving)}
-          editState={activeEdit}
-          onToggle={handleToggle}
-          onSteer={onSteer}
-          onCancel={onCancel}
-          onEditStart={onEdit ? handleEditStart : undefined}
-          onEditDraftChange={handleEditDraftChange}
-          onEditSave={() => {
-            void handleEditSave();
-          }}
-          onEditCancel={handleEditCancel}
-        />
-      ))}
+      <QueuedRows>
+        {items.map((item) => (
+          <QueuedFollowUpRow
+            key={item.commandId}
+            item={item}
+            attachments={attachments?.[item.commandId]}
+            attachmentPreviewUris={attachmentPreviewUris}
+            expanded={Boolean(expandedById[item.commandId])}
+            disabled={disabled || Boolean(activeEdit?.saving)}
+            editState={activeEdit}
+            onToggle={handleToggle}
+            onSteer={onSteer}
+            onCancel={onCancel}
+            onEditStart={onEdit ? handleEditStart : undefined}
+            onEditDraftChange={handleEditDraftChange}
+            onEditSave={() => {
+              void handleEditSave();
+            }}
+            onEditCancel={handleEditCancel}
+          />
+        ))}
+      </QueuedRows>
     </View>
   );
 });

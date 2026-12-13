@@ -100,6 +100,8 @@ function ComposerStatusBanners({
       ) : null}
       <NativeQueuedFollowUpsStrip
         items={vm.queuedFollowUps ?? []}
+        attachments={vm.queuedAttachments}
+        attachmentPreviewUris={vm.sentAttachmentPreviews}
         disabled={!vm.writable || vm.busy}
         onSteer={vm.canStop ? composerState.handleStop : undefined}
         onCancel={composerState.handleCancelQueued}
