@@ -39,7 +39,9 @@ case "$1" in
       stat)
         file="$dir/device/$(basename "$4")"
         [ -f "$file" ] || exit 1
-        wc -c < "$file" | tr -d ' ' ;;
+        size="$(wc -c < "$file" | tr -d ' ')"
+        [ "$size" -eq 0 ] || echo "first-frame $4" >> "$dir/calls"
+        echo "$size" ;;
       rm) shift 2; for file in "$@"; do rm -f "$dir/device/$(basename "$file")"; done ;;
       screenrecord)
         [ "$2" = --help ] && exit 0
@@ -290,7 +292,10 @@ test('mid-run failure retains the completed prefix and reports interruption', as
   const recording = await d.recorder.start(d.request);
   const first = d.running()[0];
   d.set(`end-${first}`);
-  await waitFor(() => assert.ok(d.running().some((pid) => pid !== first)));
+  // The PID is visible before the recorder's synchronous probe sees frame bytes.
+  await waitFor(() =>
+    assert.ok(d.calls().some((call) => call.startsWith('first-frame ') && call.endsWith('-1.mp4'))),
+  );
   d.set('crash');
   await waitFor(() => assert.deepEqual(d.running(), []));
   const result = await recording.stop();
