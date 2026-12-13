@@ -58,7 +58,7 @@ A project declares its executable provider and ordered library sources in `proje
 }
 ```
 
-Set `CATALOG_LIBRARY_ROOT` in the selected pool environment to a separate library checkout and replace the example revision with that checkout's full commit SHA. String library paths resolve from the project directory. Repository sources need an exact `revision`; a local `--library name=path` override records the source it replaces. Registered project configuration authorizes its provider. Discovered checkout metadata requires `--authorize-provider <module>` unless it names an installed provider package. Authorizing a provider does not bypass recipe-plan or domain authorization.
+Set `CATALOG_LIBRARY_ROOT` in the selected pool environment to a separate library checkout and replace the example revision with that checkout's full commit SHA. String library paths resolve from the project directory. Repository sources need a `revision`, which acts as a minimum commit: descendants pass, behind or diverged heads fail. Set `exactRevision: true` (or `RECIPE_EXACT_REVISION=1`) to require that exact commit; a local `--library name=path` override records the source it replaces. Registered project configuration authorizes its provider. Discovered checkout metadata requires `--authorize-provider <module>` unless it names an installed provider package. Authorizing a provider does not bypass recipe-plan or domain authorization.
 
 Executable library sources need registered project configuration, `--library name=path`, `RECIPE_LIBRARY_PATH`, or the operator's configured personal library. Authorizing a discovered provider alone does not authorize libraries found in checkout metadata. Engine trust checks still apply to every source.
 
