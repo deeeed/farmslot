@@ -1,0 +1,1 @@
+- You can steer again while the agent still runs a command. One steered message no longer disables Steer and Queue until that command ends.
