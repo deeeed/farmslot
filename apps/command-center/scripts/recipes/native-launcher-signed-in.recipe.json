@@ -1,0 +1,64 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "The native session launcher opens signed in on an authenticated sandbox",
+  "description": "Run through projects/farmslot-farm/setup/validate-recipe.sh on a slot prepared with the sandbox-auth profile. The runner signs the browser in from the sandbox's own home. The launcher then mounts for the sandbox's own admin. Fails on the default sandbox profile, whose gateway has no principal for native sessions. Starts no session. Passes whatever sign-in the slot's own tab holds, because the runner opens a tab of its own.",
+  "workflow": {
+    "entry": "openLauncher",
+    "nodes": {
+      "openLauncher": {
+        "action": "ui.navigate",
+        "target": "#native",
+        "intent": "Open the native session launcher.",
+        "next": "launcherMounted"
+      },
+      "launcherMounted": {
+        "action": "ui.wait_for",
+        "test_id": "native-approval-mode",
+        "timeout_ms": 20000,
+        "intent": "The launcher mounts, which needs a signed-in principal.",
+        "next": "principal"
+      },
+      "principal": {
+        "action": "command",
+        "cmd": "node apps/command-center/scripts/cdp.mjs eval native \"return 'principal=' + document.querySelector('native-session-view').api.authenticatedPrincipalId\"",
+        "timeout_ms": 30000,
+        "intent": "Read who the page is signed in as.",
+        "next": "principalIsSandboxAdmin"
+      },
+      "principalIsSandboxAdmin": {
+        "action": "assert_output",
+        "source": "principal",
+        "stream": "stdout",
+        "match": "^principal=test-automation\\s*$",
+        "intent": "The page is signed in as the sandbox's own admin.",
+        "next": "focusTab"
+      },
+      "focusTab": {
+        "action": "command",
+        "cmd": "node apps/command-center/scripts/cdp.mjs focus native",
+        "timeout_ms": 30000,
+        "intent": "Focus the recipe's tab, as a copy-button proof does.",
+        "next": "clipboard"
+      },
+      "clipboard": {
+        "action": "command",
+        "cmd": "node apps/command-center/scripts/cdp.mjs eval native \"return 'clipboard=' + (await navigator.permissions.query({ name: 'clipboard-read' })).state\"",
+        "timeout_ms": 30000,
+        "intent": "Read whether the tab may use the clipboard.",
+        "next": "clipboardGranted"
+      },
+      "clipboardGranted": {
+        "action": "assert_output",
+        "source": "clipboard",
+        "stream": "stdout",
+        "match": "^clipboard=granted\\s*$",
+        "intent": "The recipe's own tab may use the clipboard.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}

@@ -67,7 +67,8 @@ import {
   type ExecutePressureOutcome,
   resolveExecutePressureOutcome,
 } from '../../dispatch/execute-pressure.js';
-import { auditBlindTrialTask, verifyBlindTrialForDispatch } from '../../evals/blind-trial.js';
+import { auditBlindTrialTask } from '../../evals/blind-trial.js';
+import { verifyBlindTrialWorkerForDispatch } from '../../evals/blind-trial-browser.js';
 import { usesNodeLink } from '../../fleet/node-link-policy.js';
 import { ensureRunRuntimeReady } from '../../fleet/runtime-ready.js';
 import {
@@ -1650,7 +1651,7 @@ export async function dispatchExecute(
         `Blind eval trials run the worker inside a macOS sandbox, and ${runner} applies its own sandbox in the ${tier} tier, which cannot nest. Choose a tier or runner without its own sandbox.`,
       );
     await auditBlindTrialTask(currentRun, workerTaskAbs, vars);
-    await verifyBlindTrialForDispatch(
+    await verifyBlindTrialWorkerForDispatch(
       currentRun,
       options.nativeRetainedFrom?.runId === currentRun.id,
       { vars, project: projectVars },

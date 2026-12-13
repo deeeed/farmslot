@@ -7,11 +7,18 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import vm from 'node:vm';
 
 import { validateRecipeActionManifestDocument } from '@farmslot/protocol';
 import { createRecipeRunner } from '@farmslot/recipe-runner';
 import { createStandardCoreAdapters } from '@farmslot/recipe-runner/adapters/core';
 
+import {
+  openRecipeTab,
+  opensSignedInTab,
+  signInRecipePage,
+  UI_ACTIONS,
+} from './gateway-sign-in.mjs';
 import {
   COMMAND_CENTER_RECIPE_SOURCE,
   commandCenterActionManifest,
@@ -19,6 +26,7 @@ import {
   commandCenterRecipeParams,
   recipeGraphUsesAnyAction,
   recipeUsesAnyAction,
+  resolveRunRecordingTarget,
   runCommandCenterTaskRecipe,
   selectCommandCenterTarget,
 } from './run-recipe.mjs';
@@ -446,4 +454,162 @@ test('Command Center HUD uses SDK ancestry and leaves unknown totals open', () =
   assert.equal(completion.progress.total, 11);
   assert.equal(completion.detail, legacy.detail);
   assert.equal(completion.display, undefined);
+});
+
+// A new tab as ui/src/gateway-client.ts behaves: it reads its credential on load only.
+// `upstreams` maps each origin to the process that answers there.
+const PROFILE = { url: 'ws://127.0.0.1:8801', credential: { token: 'tok"\\1' } };
+const UI = 'http://localhost:5801';
+const TOKEN_KEY = 'farmslot.gateway.token';
+function recipeTab(t, { gatewayUrl = 'ws://localhost:5801/ws', reloads = true, upstreams } = {}) {
+  const instances = {
+    'http://127.0.0.1:8801': 'sandbox',
+    'http://localhost:8801': 'sandbox',
+    'http://127.0.0.1:7777': 'operator',
+    [UI]: 'sandbox',
+    ...upstreams,
+  };
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  t.mock.method(globalThis, 'fetch', async ({ origin, pathname }) => {
+    assert.equal(pathname, '/api/health');
+    if (!(origin in instances)) return new Response('', { status: 404 });
+    return Response.json({ instance: instances[origin] });
+  });
+  const stored = new Map();
+  const tab = { stored, loads: 0, app: undefined };
+  const load = () => {
+    tab.loads += 1;
+    const accepted = stored.get(TOKEN_KEY) === PROFILE.credential.token;
+    tab.app = { gatewayUrl, connection: accepted ? 'connected' : 'auth_required' };
+  };
+  const context = vm.createContext({
+    Date,
+    setTimeout,
+    location: { origin: UI },
+    document: { querySelector: () => tab.app },
+    localStorage: { setItem: (key, value) => stored.set(key, value) },
+  });
+  let loaded;
+  const page = {
+    navigate: async (url) => {
+      assert.equal(url, `${UI}/#fleet`);
+      load();
+    },
+    evaluate: async (expression) => vm.runInContext(expression, context),
+    session: {
+      on: (_event, listener) => {
+        loaded = listener;
+        return () => {};
+      },
+      call: async () => {
+        if (!reloads) return;
+        load();
+        loaded();
+      },
+    },
+  };
+  // Moves the clock only while the sign-in waits, so no case takes real time.
+  tab.signIn = async (gateway = PROFILE) => {
+    let settled = false;
+    const result = signInRecipePage(page, UI, gateway).finally(() => (settled = true));
+    result.catch(() => {});
+    while (!settled) {
+      await new Promise((resolve) => setImmediate(resolve));
+      t.mock.timers.tick(1_000);
+    }
+    return result;
+  };
+  return tab;
+}
+
+for (const gatewayUrl of [
+  'ws://127.0.0.1:8801/ws',
+  'ws://localhost:8801/ws',
+  'ws://localhost:5801/ws',
+])
+  test(`the recipe tab signs in to the profile's gateway through ${gatewayUrl}`, async (t) => {
+    const tab = recipeTab(t, { gatewayUrl });
+    await tab.signIn();
+    assert.deepEqual([tab.app.connection, tab.loads], ['connected', 2]);
+  });
+
+const REFUSED_TABS = {
+  'that connects to another gateway': { gatewayUrl: 'ws://127.0.0.1:7777/ws' },
+  'whose UI server proxies to another gateway': { upstreams: { [UI]: 'operator' } },
+  // The socket goes to the right gateway, but HTTP requests still go through the UI server.
+  'that connects directly, whose UI server proxies to another gateway': {
+    gatewayUrl: 'ws://127.0.0.1:8801/ws',
+    upstreams: { [UI]: 'operator' },
+  },
+  'whose UI server does not name its gateway': { upstreams: { [UI]: undefined } },
+};
+for (const [name, options] of Object.entries(REFUSED_TABS))
+  test(`no token is stored in a tab ${name}`, async (t) => {
+    const tab = recipeTab(t, options);
+    await assert.rejects(tab.signIn(), /which is not the gateway at ws:\/\/127\.0\.0\.1:8801/u);
+    assert.deepEqual([tab.stored.size, tab.loads], [0, 1]);
+  });
+
+test('no token is stored when no gateway names its process', async (t) => {
+  const nameless = { 'http://127.0.0.1:8801': undefined, [UI]: undefined };
+  const tab = recipeTab(t, { upstreams: nameless });
+  await assert.rejects(tab.signIn(), /127\.0\.0\.1:8801\/api\/health does not name its process/u);
+  assert.equal(tab.stored.size, 0);
+});
+
+test('a tab that does not reload fails the sign-in', async (t) => {
+  await assert.rejects(recipeTab(t, { reloads: false }).signIn(), /did not reload/u);
+});
+
+test('a refused token fails the sign-in', async (t) => {
+  await assert.rejects(
+    recipeTab(t).signIn({ ...PROFILE, credential: { token: 'refused' } }),
+    /did not sign in to its gateway \(auth_required\)/u,
+  );
+});
+
+test('a signed-in recipe gets a browser context that ends with its run', async () => {
+  const sent = [];
+  const send = async (method, params) => {
+    sent.push([method, params]);
+    if (method === 'Target.getTargetInfo') return { targetInfo: { browserContextId: 'own' } };
+    return { browserContextId: 'own', targetId: 'tab' };
+  };
+  assert.equal(await openRecipeTab({ send }, `${UI}/`), 'tab');
+  assert.deepEqual(sent[0], ['Target.createBrowserContext', { disposeOnDetach: true }]);
+  assert.equal(sent[1][1].browserContextId, 'own');
+  const [method, grant] = sent.at(-1);
+  assert.deepEqual(
+    [method, grant.origin, grant.browserContextId],
+    ['Browser.grantPermissions', UI, 'own'],
+  );
+});
+
+test('a signed-in recipe records its own tab', async () => {
+  assert.deepEqual(await resolveRunRecordingTarget('cdp', { cdpPort: 9361, tabId: 'tab' }), {
+    kind: 'cdp-page',
+    host: '127.0.0.1',
+    port: 9361,
+    targetId: 'tab',
+  });
+});
+
+test('only a recipe with browser actions for the runner opens a signed-in tab', async () => {
+  const opens = async (name, options = {}, gateway = PROFILE) => {
+    const file = path.join(repoRoot, `apps/command-center/scripts/recipes/${name}.recipe.json`);
+    const recipe = JSON.parse(await readFile(file, 'utf8'));
+    const drivesPage = await recipeGraphUsesAnyAction(recipe, new Set(UI_ACTIONS));
+    return opensSignedInTab(gateway, drivesPage, options);
+  };
+  const recorded = { recordVideo: true };
+  assert.equal(await opens('native-launcher-signed-in', recorded), true);
+  assert.equal(await opens('native-launcher-signed-in', recorded, null), false);
+  // Its command drives the tab that FARMSLOT_SLOT_LAYOUT_TAB names.
+  assert.equal(await opens('slot-stable-layout', recorded), false);
+  assert.equal(await opens('slot-stable-layout', { ...recorded, recordPid: 42 }), false);
+  for (const target of [{ recordPid: 42 }, { recordWindowName: 'Fleet' }])
+    await assert.rejects(
+      opens('native-launcher-signed-in', { ...recorded, ...target }),
+      /records the tab it opens/u,
+    );
 });

@@ -17,6 +17,7 @@ import {
   waitAcrossNavigation,
   withCdpConnection,
 } from './cdp.mjs';
+import { drivablePages, grantClipboard } from './cdp-tabs.mjs';
 
 test('cdp login verifies the Command Center origin before reading or submitting credentials', () => {
   // Configured UI origin is allowed.
@@ -1105,4 +1106,33 @@ test('automationGatewayUrl and automationGatewayTarget bind credentials to the f
     url: 'ws://127.0.0.1:7915/ws',
     credential: { token: 'fs_proof_token' },
   });
+});
+
+test('cdp commands of a signed-in recipe run see only its own tab', () => {
+  const tabs = [
+    { id: 'slot', type: 'page' },
+    { id: 'recipe', type: 'page' },
+    { id: 'worker', type: 'service_worker' },
+  ];
+  const ids = (targetId) => drivablePages(tabs, targetId).map(({ id }) => id);
+  assert.deepEqual(ids('recipe'), ['recipe']);
+  assert.deepEqual(ids('closed'), []);
+  assert.deepEqual(ids(undefined), ['slot', 'recipe']);
+});
+
+test('cdp focus grants clipboard access in the context of the selected tab', async () => {
+  const contexts = { slot: 'default', recipe: 'own' };
+  const granted = [];
+  const call = async (method, params) => {
+    if (method === 'Target.getTargetInfo')
+      return { targetInfo: { browserContextId: contexts[params.targetId] } };
+    granted.push([method, params.browserContextId, params.origin]);
+    return {};
+  };
+  await grantClipboard(call, 'recipe', 'http://localhost:5961');
+  await grantClipboard(call, 'slot', 'http://localhost:5961');
+  assert.deepEqual(granted, [
+    ['Browser.grantPermissions', 'own', 'http://localhost:5961'],
+    ['Browser.grantPermissions', 'default', 'http://localhost:5961'],
+  ]);
 });

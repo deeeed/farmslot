@@ -2120,6 +2120,10 @@
               "type": "boolean",
               "description": "Whether this resource supports boot/shutdown/relaunch controls."
             },
+            "blindTrialBrowser": {
+              "const": false,
+              "description": "Browser resources only. Set false when the project's own provider launches and adopts this browser: a blind capsule trial on this slot then gets no gateway-started browser on its capsule CDP port."
+            },
             "watch": {
               "type": "object",
               "description": "How the gateway monitors this resource's liveness.",
@@ -2162,18 +2166,10 @@
               "type": "object",
               "description": "Lifecycle hooks for the resource. Use {{var}} placeholders.",
               "properties": {
-                "boot": {
-                  "type": "string"
-                },
-                "shutdown": {
-                  "type": "string"
-                },
-                "relaunch": {
-                  "type": "string"
-                },
-                "health": {
-                  "type": "string"
-                }
+                "boot": { "type": "string" },
+                "shutdown": { "type": "string" },
+                "relaunch": { "type": "string" },
+                "health": { "type": "string" }
               },
               "additionalProperties": false
             },

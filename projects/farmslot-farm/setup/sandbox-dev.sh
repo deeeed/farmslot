@@ -12,14 +12,19 @@
 #   bash projects/farmslot-farm/setup/sandbox-dev.sh restart --gateway-port 8808
 #   bash projects/farmslot-farm/setup/sandbox-dev.sh health --gateway-port 8808
 #   bash projects/farmslot-farm/setup/sandbox-dev.sh stop --gateway-port 8808
+#
+# --auth serves an authenticated gateway from its own home, with a test-automation
+# admin that recipes sign in as; --solo serves the default one without sign-in.
+# Without either flag a command keeps the mode of the last stack that became ready.
 set -euo pipefail
 
 ACTION="${1:-}"
 GATEWAY_PORT=""
 VITE_PORT=""
+AUTH_MODE=""
 
 usage() {
-  echo "usage: $0 <start|restart|health|stop|test-marker> --gateway-port <port>" >&2
+  echo "usage: $0 <start|restart|health|stop|test-marker> --gateway-port <port> [--auth|--solo]" >&2
   exit 1
 }
 
@@ -31,6 +36,10 @@ while [[ $# -gt 0 ]]; do
     --gateway-port)
       GATEWAY_PORT="${2:-}"
       shift 2
+      ;;
+    --auth|--solo)
+      AUTH_MODE="${1#--}"
+      shift
       ;;
     *)
       echo "unknown argument: $1" >&2
@@ -149,7 +158,23 @@ if [[ "$ACTION" == restart && -z "${FARMSLOT_DEV_WATCH+x}" && -f "$MODE_RECORD" 
   read -r recorded_mode _ <"$MODE_RECORD" || true
   if [[ "${recorded_mode:-}" == watch || "${recorded_mode:-}" == no-watch ]]; then DEV_MODE="$recorded_mode"; fi
 fi
-if [[ "$PRIMARY_CHECKOUT" != 1 ]]; then isolate_sandbox_home "$RUNTIME_DIR"; fi
+if [[ -z "$AUTH_MODE" ]] && sandbox_auth_recorded "$RUNTIME_DIR"; then AUTH_MODE=auth; fi
+if [[ "$PRIMARY_CHECKOUT" != 1 ]]; then
+  if [[ "$AUTH_MODE" == auth ]]; then
+    isolate_sandbox_home "$RUNTIME_DIR" "$SANDBOX_AUTH_HOME_NAME"
+    isolate_sandbox_state
+  else
+    isolate_sandbox_home "$RUNTIME_DIR"
+  fi
+elif [[ "$AUTH_MODE" == auth ]]; then
+  echo "[sandbox-dev] --auth needs a worktree sandbox; the primary checkout serves the operator gateway" >&2
+  exit 1
+fi
+# The isolated self-integration pool is keyed by farmslot-demo. Register this
+# stack's co-launched node under the same identity so node-backed exec,
+# attachments, file watches, and metrics exercise the sandbox instead of
+# silently falling back to the physical host node.
+export MACHINE_NAME="${MACHINE_NAME:-farmslot-demo}"
 
 # This records the running stack's private home, not scripts or launch freshness.
 sandbox_home_matches() {
@@ -160,7 +185,8 @@ export VITE_PORT
 
 # Worktree sandboxes boot an isolated gateway, but operators still expect the
 # canonical run history from the primary checkout. Share read/write .runs only
-# when this checkout is not the primary_repo (explicit FARMSLOT_RUNS_DIR wins).
+# when this checkout is not the primary_repo (explicit FARMSLOT_RUNS_DIR wins). An
+# authenticated sandbox already has its own (isolate_sandbox_state).
 resolve_primary_runs_dir() {
   if [[ "$PRIMARY_CHECKOUT" == 1 || -n "${FARMSLOT_RUNS_DIR:-}" ]]; then
     return 0
@@ -288,6 +314,28 @@ stop_sandbox_dev() {
   clear_shared_runs_marker
 }
 
+# Prints the native-session owner. Runs from the slot checkout, which has the installed
+# packages a support bundle lacks, and only while the stack is stopped: it writes the
+# credential store offline. It needs current dist/ packages, so it refreshes them here
+# and the launch skips its own refresh.
+provision_auth_identity() {
+  local script="$REPO_ROOT/scripts/lib/sandbox-identity.mjs"
+  if [[ ! -f "$script" ]]; then
+    echo "[sandbox-dev] this checkout predates authenticated sandboxes (no scripts/lib/sandbox-identity.mjs); merge origin/main into it, then retry." >&2
+    return 1
+  fi
+  (
+    exec 9>&-
+    cd "$REPO_ROOT"
+    { [[ "${FARMSLOT_SKIP_DIST_BUILD:-0}" == 1 ]] \
+      || node scripts/refresh-dev-dist.mjs "$REPO_ROOT" >>"$LOG_FILE" 2>&1; } \
+      && node "$script" "$FARMSLOT_HOME" "ws://127.0.0.1:${GATEWAY_PORT}" "$MACHINE_NAME"
+  ) || {
+    echo "[sandbox-dev] could not provision the authenticated sandbox identity; see above and ${LOG_FILE}" >&2
+    return 1
+  }
+}
+
 # wait_for_owned <port> <health>: ready once <port> answers through listeners
 # that all descend from the launch just recorded. Another process answering
 # there is not this launch's readiness: refuse instead of recording it.
@@ -392,6 +440,10 @@ case "$ACTION" in
     fi
 
     stop_sandbox_dev "$listeners" || exit 1
+    if [[ "$AUTH_MODE" == auth ]]; then
+      FARMSLOT_SANDBOX_NATIVE_OWNER="$(provision_auth_identity)" || exit 1
+      export FARMSLOT_SANDBOX_NATIVE_OWNER FARMSLOT_SKIP_DIST_BUILD=1
+    fi
 
     echo "[sandbox-dev] starting gateway :${GATEWAY_PORT} ui :${VITE_PORT} (${DEV_MODE})"
     : >"$LOG_FILE"
@@ -400,13 +452,8 @@ case "$ACTION" in
       cd "$REPO_ROOT"
       export GATEWAY_PORT="$GATEWAY_PORT"
       export VITE_PORT="$VITE_PORT"
-      # The isolated self-integration pool is keyed by farmslot-demo. Register
-      # this stack's co-launched node under the same identity so node-backed
-      # exec, attachments, file watches, and metrics exercise the sandbox
-      # instead of silently falling back to the physical host node.
-      export MACHINE_NAME="${MACHINE_NAME:-farmslot-demo}"
-      # This is a per-worktree validation/recipe stack, not the control plane. It
-      # shares the operator's run history (FARMSLOT_RUNS_DIR) for read-only display,
+      # This is a per-worktree validation/recipe stack, not the control plane. Without
+      # --auth it shares the operator's run history (FARMSLOT_RUNS_DIR) for display,
       # so it must NOT orchestrate: run recovery here would re-drive the operator's
       # in-flight prepare and kill the operator's live prepare-* tmux window.
       export FARMSLOT_DISABLE_ORCHESTRATION=1

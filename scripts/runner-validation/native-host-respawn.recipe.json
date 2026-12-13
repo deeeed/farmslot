@@ -1,0 +1,21 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "A gateway brings its own native host back after it went away",
+  "description": "Start an isolated gateway with its own home and native state directory, where no host ever ran, and check that none is started. Then start a host and make it go away three ways: a clean stop, a kill of the supervisor and host, and a stop while the gateway is down. Each time the gateway must start another one by itself, and its session list must be readable again. A validation stack on that home must start none. No session is started and no provider is called. Negative control: without the keeper in services/gateway/src/server/local-native-host.ts the host stays away after the clean stop.",
+  "workflow": {
+    "entry": "native-host-respawn",
+    "nodes": {
+      "native-host-respawn": {
+        "action": "command",
+        "cmd": "node --import tsx scripts/runner-validation/gateway/native-host-respawn.mts",
+        "timeout_ms": 600000,
+        "intent": "A lost native host does not stay away until the next launch.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}

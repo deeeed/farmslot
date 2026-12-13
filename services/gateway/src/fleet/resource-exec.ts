@@ -60,11 +60,13 @@ export async function execResourceCommand(
         }
       }
       try {
-        return (await sendNodeRequest(node, 'exec', {
-          cmd: remoteCmd,
-          cwd,
-          timeout,
-        })) as ResourceCommandResult;
+        // The node enforces `timeout`; the request outlives it so its reply arrives.
+        return (await sendNodeRequest(
+          node,
+          'exec',
+          { cmd: remoteCmd, cwd, timeout },
+          { timeout: timeout + 10_000, requireSameConnection: true },
+        )) as ResourceCommandResult;
       } catch (err) {
         throw new ResourceCommandUnavailableError(
           `Resource command unavailable on ${machine}: ${err instanceof Error ? err.message : String(err)}`,

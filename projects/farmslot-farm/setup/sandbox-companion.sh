@@ -73,7 +73,7 @@ if ! sandbox_is_primary_checkout "$REPO_ROOT"; then
 fi
 
 echo "[sandbox-companion] gateway :${GATEWAY_PORT} metro :${METRO_PORT}"
-bash "${SCRIPT_DIR}/sandbox-dev.sh" start --gateway-port "${GATEWAY_PORT}"
+bash "${SCRIPT_DIR}/sandbox-dev.sh" start --solo --gateway-port "${GATEWAY_PORT}"
 
 cd "${REPO_ROOT}/apps/companion"
 METRO_PORT="${METRO_PORT}" \

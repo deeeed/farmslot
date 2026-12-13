@@ -291,6 +291,8 @@ export function createSession(
   workerLaunch?: NativeWorkerLaunch,
   requester?: NativeSessionRequester,
   trustedExecutable?: string,
+  /** Throws once the caller gave up; the last check is in the same tick as the reservation. */
+  assertResumeCurrent?: () => void,
 ): Promise<NativeSessionInfo> {
   return admit(state, () =>
     startSession({
@@ -300,6 +302,7 @@ export function createSession(
       workerLaunch,
       requester,
       trustedExecutable,
+      assertResumeCurrent,
     }),
   );
 }
