@@ -8,13 +8,23 @@ export interface GatewayRecoveryOptions {
   connect(): void;
   retire(): void;
   canProbe(): boolean;
+  /** Must not give up first: the recovery decides when a silent gateway is gone. */
   ping(): Promise<unknown>;
   onResponse?(latencyMs: number, completedAt: number): void;
 }
 
 export const GATEWAY_HEARTBEAT_MS = 30_000;
 export const GATEWAY_CONNECT_DEADLINE_MS = 20_000;
-export const GATEWAY_PING_DEADLINE_MS = 5_000;
+/** How long a probe waits while nothing at all arrives. Any frame restarts the wait. */
+export const GATEWAY_PING_DEADLINE_MS = 10_000;
+/** The first retry. With doubling, a drop of about three seconds ends before it is mentioned. */
+const FIRST_RETRY_MS = 500;
+/** The longest wait between failed attempts while the drop is still too short to mention. */
+const BRIEF_RETRY_MS = 2_000;
+/** A connection that drops sooner than this keeps the retry delay growing. */
+export const GATEWAY_STABLE_MS = 10_000;
+/** A shorter drop is never mentioned: saved data stays on screen and the client reconnects. */
+export const GATEWAY_OUTAGE_NOTICE_MS = 5_000;
 
 /** Network, timeout, and temporary rate-limit errors never revoke a saved login or stop recovery. */
 export function gatewayAuthenticationRefused(error: unknown): boolean {
@@ -45,18 +55,62 @@ export function gatewaySignInSubmissionRefused(error: unknown): boolean {
 
 export const GATEWAY_OFFLINE_LABEL = 'Gateway offline · Reconnecting…';
 
-export function gatewayOfflineLabel(state: string, enabled: boolean): string | undefined {
-  return enabled && state !== 'connected' ? GATEWAY_OFFLINE_LABEL : undefined;
+/**
+ * Whether an outage has lasted long enough to mention. Its clock runs from the drop through every
+ * retry, so a notice neither flashes per attempt nor disappears while the next one is made.
+ */
+export class GatewayOutage {
+  private timer?: ReturnType<typeof setTimeout>;
+  private readonly listeners = new Set<() => void>();
+  private shown = false;
+
+  readonly isShown = (): boolean => this.shown;
+  /** Dropped, retrying, and not yet worth mentioning. */
+  readonly isBrief = (): boolean => this.timer !== undefined;
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  /** Disconnected, or trying to connect. Repeated calls keep the first one's clock. */
+  begin(): void {
+    if (this.shown || this.timer !== undefined) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.show(true);
+    }, GATEWAY_OUTAGE_NOTICE_MS);
+    unrefTimer(this.timer);
+  }
+
+  end(): void {
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.timer = undefined;
+    this.show(false);
+  }
+
+  private show(shown: boolean): void {
+    if (this.shown === shown) return;
+    this.shown = shown;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+// Passive recovery must not keep a non-browser host alive by itself.
+function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
+  if (typeof timer === 'object' && 'unref' in timer) timer.unref();
 }
 
 export class GatewayRecovery {
+  readonly outage = new GatewayOutage();
   private state?: GatewayRecoveryState;
   private timer?: ReturnType<typeof setTimeout>;
-  private delay = 1000;
+  private delay = FIRST_RETRY_MS;
   private generation = 0;
   private probing = false;
   private disposed = false;
   private lastWake = -Infinity;
+  private lastHeard = -Infinity;
+  private connectedAt?: number;
 
   constructor(private readonly options: GatewayRecoveryOptions) {}
 
@@ -65,17 +119,26 @@ export class GatewayRecovery {
       this.reset();
       return;
     }
+    if (state === 'connected') this.outage.end();
+    else this.outage.begin();
     if (state === this.state) return;
     this.cancel();
     this.state = state;
     if (state === 'connected') {
-      this.delay = 1000;
+      this.connectedAt = Date.now();
       this.schedule(() => this.probe(), GATEWAY_HEARTBEAT_MS);
     } else if (state === 'connecting') {
       this.schedule(() => this.fail(), GATEWAY_CONNECT_DEADLINE_MS);
     } else {
-      const delay = this.delay;
-      this.delay = Math.min(delay * 2, 30_000);
+      // Signing in alone proves little: a gateway can accept a client and drop it again at once.
+      if (this.connectedAt !== undefined && Date.now() - this.connectedAt >= GATEWAY_STABLE_MS)
+        this.delay = FIRST_RETRY_MS;
+      // The wait after a drop is never cut short, so a gateway that keeps dropping us gets its rest.
+      const attemptFailed = this.connectedAt === undefined;
+      this.connectedAt = undefined;
+      const delay =
+        attemptFailed && this.outage.isBrief() ? Math.min(this.delay, BRIEF_RETRY_MS) : this.delay;
+      this.delay = Math.min(this.delay * 2, 30_000);
       this.schedule(() => this.options.connect(), delay);
     }
   }
@@ -93,11 +156,24 @@ export class GatewayRecovery {
     }
   }
 
-  reset(): void {
+  /** A frame arrived. A large reply can hold a probe's answer back on a slow link. */
+  heard(): void {
+    this.lastHeard = Date.now();
+  }
+
+  /** Start over at once on request. An outage that is already shown stays shown. */
+  retry(): void {
     this.cancel();
     this.state = undefined;
-    this.delay = 1000;
+    this.connectedAt = undefined;
+    this.delay = FIRST_RETRY_MS;
     this.lastWake = -Infinity;
+  }
+
+  /** Stop: signed out, paused in the background, or moved to another gateway. */
+  reset(): void {
+    this.retry();
+    this.outage.end();
   }
 
   dispose(): void {
@@ -120,7 +196,13 @@ export class GatewayRecovery {
     const startedAt = Date.now();
     this.lastWake = startedAt;
     const generation = this.generation;
-    this.schedule(() => this.fail(), GATEWAY_PING_DEADLINE_MS);
+    const silentUntil = () => Math.max(startedAt, this.lastHeard) + GATEWAY_PING_DEADLINE_MS;
+    const giveUp = () =>
+      this.schedule(() => {
+        if (Date.now() < silentUntil()) giveUp();
+        else this.fail();
+      }, silentUntil() - Date.now());
+    giveUp();
     void this.options.ping().then(
       (reply) => {
         if (generation !== this.generation || !this.enabled()) return;
@@ -152,8 +234,7 @@ export class GatewayRecovery {
       this.timer = undefined;
       if (generation === this.generation && this.enabled()) callback();
     }, delay);
-    // Passive recovery must not keep a non-browser host alive by itself.
-    if (typeof this.timer === 'object' && 'unref' in this.timer) this.timer.unref();
+    unrefTimer(this.timer);
   }
 
   private cancel(): void {

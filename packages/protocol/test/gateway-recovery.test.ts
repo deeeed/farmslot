@@ -4,9 +4,10 @@ import test, { type TestContext } from 'node:test';
 import {
   GATEWAY_CONNECT_DEADLINE_MS,
   GATEWAY_HEARTBEAT_MS,
+  GATEWAY_OUTAGE_NOTICE_MS,
   GATEWAY_PING_DEADLINE_MS,
+  GATEWAY_STABLE_MS,
   gatewayAuthenticationRefused,
-  gatewayOfflineLabel,
   GatewayRecovery,
   gatewaySignInSubmissionRefused,
 } from '../src/transport/gateway-recovery.js';
@@ -49,9 +50,10 @@ function fixture(t: TestContext) {
   };
 }
 
-test('failed sockets back off to 30 seconds and successful authentication resets the delay', (t) => {
+test('failed sockets back off to 30 seconds and a connection that lasts resets the delay', (t) => {
   const { state, recovery } = fixture(t);
-  for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+  // The fourth attempt is still inside the unmentioned five seconds, so it does not wait longer.
+  for (const delay of [500, 1000, 2000, 2000, 8000, 16000, 30000, 30000]) {
     recovery.update('disconnected');
     const before = state.connects;
     t.mock.timers.tick(delay - 1);
@@ -60,9 +62,108 @@ test('failed sockets back off to 30 seconds and successful authentication resets
     assert.equal(state.connects, before + 1);
   }
   recovery.update('connected');
+  t.mock.timers.tick(GATEWAY_STABLE_MS);
   recovery.update('disconnected');
   t.mock.timers.tick(1000);
-  assert.equal(state.connects, 8);
+  assert.equal(state.connects, 9);
+});
+
+test('a gateway that signs the client in and drops it again keeps the delay growing', (t) => {
+  const { state, recovery } = fixture(t);
+  for (const delay of [500, 1000, 2000, 4000]) {
+    recovery.update('connected');
+    t.mock.timers.tick(GATEWAY_STABLE_MS - 1);
+    const before = state.connects;
+    recovery.update('disconnected');
+    t.mock.timers.tick(delay - 1);
+    assert.equal(state.connects, before);
+    t.mock.timers.tick(1);
+    assert.equal(state.connects, before + 1);
+  }
+});
+
+test('a three-second drop right after another one ends before it is mentioned', (t) => {
+  const { recovery, state } = fixture(t);
+  const changes: boolean[] = [];
+  recovery.outage.subscribe(() => changes.push(recovery.outage.isShown()));
+  // A one-second drop: the first attempt fails, the second gets through.
+  recovery.update('connected');
+  recovery.update('disconnected');
+  t.mock.timers.tick(500);
+  recovery.update('disconnected');
+  t.mock.timers.tick(1000);
+  recovery.update('connected');
+
+  t.mock.timers.tick(GATEWAY_STABLE_MS - 1);
+  recovery.update('disconnected');
+  t.mock.timers.tick(2000);
+  recovery.update('disconnected');
+  const before = state.connects;
+  t.mock.timers.tick(2000);
+  assert.equal(state.connects, before + 1, 'retried while the drop is still unmentioned');
+  recovery.update('connected');
+  assert.deepEqual(changes, []);
+});
+
+test('an outage is mentioned once, after five seconds, and stays through every retry', (t) => {
+  const { recovery } = fixture(t);
+  const changes: boolean[] = [];
+  recovery.outage.subscribe(() => changes.push(recovery.outage.isShown()));
+  recovery.update('connected');
+  recovery.update('disconnected');
+  t.mock.timers.tick(GATEWAY_OUTAGE_NOTICE_MS - 1);
+  assert.equal(recovery.outage.isBrief(), true);
+  recovery.update('connected');
+  assert.equal(recovery.outage.isBrief(), false);
+  t.mock.timers.tick(GATEWAY_OUTAGE_NOTICE_MS);
+  assert.deepEqual(changes, [], 'a short drop is never mentioned');
+
+  recovery.update('disconnected');
+  for (const failAfter of [500, 1000, 2000, 4000, 8000]) {
+    t.mock.timers.tick(failAfter);
+    recovery.update('disconnected');
+  }
+  assert.equal(recovery.outage.isBrief(), false, 'a mentioned outage is no longer brief');
+  assert.deepEqual(changes, [true], 'attempts do not restart the clock or hide the notice');
+  recovery.retry();
+  recovery.update('disconnected');
+  assert.deepEqual(changes, [true], 'a retry on request does not hide it either');
+  recovery.update('connected');
+  assert.deepEqual(changes, [true, false]);
+
+  recovery.update('disconnected');
+  recovery.reset();
+  t.mock.timers.tick(GATEWAY_OUTAGE_NOTICE_MS);
+  assert.deepEqual(changes, [true, false], 'stopping recovery is not an outage');
+});
+
+test('a probe waits while the link is still delivering a large reply', async (t) => {
+  const { state, recovery, settle } = fixture(t);
+  state.answer = () => new Promise(() => {});
+  recovery.update('connected');
+  t.mock.timers.tick(GATEWAY_HEARTBEAT_MS);
+  for (let i = 0; i < 3; i++) {
+    t.mock.timers.tick(GATEWAY_PING_DEADLINE_MS - 1);
+    recovery.heard();
+  }
+  await settle();
+  assert.equal(state.retires, 0);
+  t.mock.timers.tick(GATEWAY_PING_DEADLINE_MS);
+  assert.equal(state.retires, 1, 'silence still ends the connection');
+});
+
+test('a link that goes silent mid-probe is retired a full deadline after its last frame', async (t) => {
+  const { state, recovery, settle } = fixture(t);
+  state.answer = () => new Promise(() => {});
+  recovery.update('connected');
+  t.mock.timers.tick(GATEWAY_HEARTBEAT_MS);
+  t.mock.timers.tick(1_000);
+  recovery.heard();
+  t.mock.timers.tick(GATEWAY_PING_DEADLINE_MS - 1);
+  await settle();
+  assert.equal(state.retires, 0);
+  t.mock.timers.tick(1);
+  assert.equal(state.retires, 1);
 });
 
 test('an uncompleted socket/auth handshake is retired and retried', (t) => {
@@ -164,7 +265,7 @@ test('older gateways without the ping capability do not enter a reconnect loop',
   assert.equal(state.retires, 0);
 });
 
-test('only an explicit authentication refusal blocks automatic recovery and offline UI', () => {
+test('only an explicit authentication refusal blocks automatic recovery', () => {
   assert.equal(
     gatewayAuthenticationRefused(Object.assign(new Error('late'), { code: 'TIMEOUT' })),
     false,
@@ -198,8 +299,4 @@ test('only an explicit authentication refusal blocks automatic recovery and offl
     false,
   );
   assert.equal(gatewaySignInSubmissionRefused(new Error('Connection closed')), false);
-  assert.equal(gatewayOfflineLabel('disconnected', true), 'Gateway offline · Reconnecting…');
-  assert.equal(gatewayOfflineLabel('connecting', true), 'Gateway offline · Reconnecting…');
-  assert.equal(gatewayOfflineLabel('connected', true), undefined);
-  assert.equal(gatewayOfflineLabel('auth_required', false), undefined);
 });

@@ -29,6 +29,7 @@ import { useConnectionStore } from '../../store/connection';
 import { useFeatureFlagsStore } from '../../store/feature-flags';
 import { type GlobalFilters, useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
+import { useHeldConnection } from '../../store/held-connection';
 import { useRunStore } from '../../store/runs';
 import { useWatchlistStore } from '../../store/watchlist';
 import { resolveWatchlistItems } from '../../store/watchlist-model';
@@ -171,6 +172,7 @@ export function useWorkersListData(params: WorkersListDataParams) {
   } = params;
 
   const status = useConnectionStore((s) => s.status);
+  const heldConnected = useHeldConnection();
   const filters = useFilterStore((s) => s.filters);
   const localGatewayMachine = useFleetStore((s) => resolveLocalGatewayMachine(s.fleet?.slots));
   const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
@@ -230,7 +232,7 @@ export function useWorkersListData(params: WorkersListDataParams) {
     transportFilter,
   ]);
   const emptyText = sessionsEmptyText({
-    connected: status === 'connected',
+    connected: heldConnected,
     transportFilter,
     workerFilter,
     totalNodeCount: nodes.length,

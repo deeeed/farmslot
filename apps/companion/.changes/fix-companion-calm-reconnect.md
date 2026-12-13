@@ -1,0 +1,2 @@
+- Reconnect to the gateway quietly: saved data, the open chat, its draft and the keyboard stay as they were, and one "Gateway offline · Reconnecting…" notice appears only after five seconds.
+- Keep Settings, Sessions and the empty states of the other tabs unchanged during a short drop.

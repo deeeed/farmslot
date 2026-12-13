@@ -614,3 +614,56 @@ test('a reader change seen mid-batch stops the rest of that batch', async () => 
     f.close();
   }
 });
+
+test('a viewer far behind on one conversation loses that stream, not its connection', async () => {
+  const f = fixture();
+  const c = client();
+  Object.defineProperty(c.ws, 'close', { value: () => assert.fail('the connection stays up') });
+  // Lists and run details queued for the same client are not this conversation's backlog.
+  Object.defineProperty(c.ws, 'bufferedAmount', { value: 8 * 1024 * 1024 });
+  const kinds: string[] = [];
+  const delivered: Array<() => void> = [];
+  const taps: string[] = [];
+  const broker = new NativeConversations(async (_node, method, value) => {
+    if (method.endsWith('unsubscribe')) return { ok: true };
+    taps.push((value as { subscriptionId: string }).subscriptionId);
+    return initial;
+  });
+  const send = async (sequence: number) => {
+    broker.accept(f.ws, {
+      ...delta,
+      cursor: { ...delta.cursor, sequence },
+      page: {
+        ...delta.page,
+        cursor: sequence,
+        events: [{ ...delta.page.events[0], sequence, text: 'x'.repeat(400 * 1024) }],
+      },
+      subscriptionId: taps[0],
+    });
+    await settle();
+  };
+  try {
+    const { subscriptionId } = await broker.subscribe(
+      c,
+      target,
+      () => f.reader,
+      (_event, payload, sent) => {
+        const update = decoded(payload) as NativeConversationUpdate;
+        kinds.push(update.kind === 'terminal' ? update.reason : update.kind);
+        if (sent) delivered.push(sent);
+      },
+    );
+    broker.activate(c, subscriptionId);
+    await send(1);
+    await send(2);
+    for (const sent of delivered.splice(0)) sent();
+    await send(3);
+    await send(4);
+    assert.deepEqual(kinds, ['delta', 'delta', 'delta', 'delta'], 'delivered updates do not count');
+    await send(5);
+    assert.deepEqual(kinds.slice(4), ['resync-required']);
+  } finally {
+    broker.disconnect(c);
+    f.close();
+  }
+});

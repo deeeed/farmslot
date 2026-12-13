@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 import ts from 'typescript';
 
-import { gatewayOfflineLabel } from '@farmslot/protocol';
+import { GATEWAY_OFFLINE_LABEL } from '@farmslot/protocol';
 
 interface Element {
   type: unknown;
@@ -20,7 +20,8 @@ function element(value: unknown): Element {
 }
 function renderer(platform: 'ios' | 'android', modal = false) {
   const owner = Symbol('active modal');
-  const state = { status: 'disconnected', signedOut: false, client: { recoveryEnabled: true } };
+  let shown = true;
+  const state = { signedOut: false };
   const createElement = (type: unknown, props: object | null, ...children: unknown[]): Element => ({
     type,
     props: {
@@ -45,11 +46,12 @@ function renderer(platform: 'ios' | 'android', modal = false) {
     'react-native-gesture-handler': { GestureHandlerRootView: 'GestureHandlerRootView' },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 20 }) },
     'react-native-screens': { FullWindowOverlay: 'FullWindowOverlay' },
-    '@farmslot/protocol': { gatewayOfflineLabel },
+    '@farmslot/protocol': { GATEWAY_OFFLINE_LABEL },
     '../lib/theme': { colors: { bgCard: '#111', statusWarn: '#ff0' }, fonts: { sizeXs: 11 } },
     '../store/connection': {
       useConnectionStore: (select: (value: typeof state) => unknown) => select(state),
     },
+    '../store/gateway-outage': { useGatewayOutage: () => ({ brief: !shown, shown }) },
     '../features/quick-actions/quick-actions-context': {
       useQuickActionsField: () => (modal ? owner : null),
     },
@@ -86,7 +88,7 @@ function renderer(platform: 'ios' | 'android', modal = false) {
     if (typeof render !== 'function') throw new Error('Missing component');
     return render;
   }
-  return { state, load };
+  return { state, load, show: (value: boolean) => (shown = value) };
 }
 
 test('iOS offline overlay leaves cached content accessible and passes touches through', () => {
@@ -106,16 +108,14 @@ test('Android hands the one visible indicator to the active modal window', () =>
   assert.equal(badge.props.pointerEvents, 'none');
 });
 
-test('connection recovery and explicit sign-out hide the indicator in either window', () => {
+test('a drop too short to mention and explicit sign-out hide the indicator in either window', () => {
   const f = renderer('android');
   const render = f.load('./GatewayConnectionIndicator.tsx', 'GatewayConnectionIndicator');
-  f.state.status = 'connected';
+  f.show(false);
   assert.equal(render(), null);
-  f.state.status = 'disconnected';
+  f.show(true);
+  assert.notEqual(render(), null);
   f.state.signedOut = true;
-  assert.equal(render(), null);
-  f.state.signedOut = false;
-  f.state.client.recoveryEnabled = false;
   assert.equal(render(), null);
 });
 

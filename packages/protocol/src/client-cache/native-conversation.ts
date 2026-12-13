@@ -412,6 +412,8 @@ export function createNativeConversationCache(
     }
     if (id) {
       byId.delete(id);
+      // A dropped connection took its subscriptions with it; asking would only fail the held chat.
+      if (!connection().connected) return;
       void transport?.unsubscribe(id).catch((error) => {
         if (!disposed && epoch === detachedEpoch && entry.ticket === detachedTicket)
           failure(entry, error);

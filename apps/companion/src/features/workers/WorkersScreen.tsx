@@ -201,7 +201,7 @@ export function WorkersScreen() {
 
   const headerRetrySlot = useMemo(
     () =>
-      controller.observationStatus !== 'ready' && controller.status === 'connected' ? (
+      controller.needsRetry && controller.status === 'connected' ? (
         <Pressable
           style={styles.refreshButton}
           onPress={controller.handleRefresh}
@@ -210,12 +210,7 @@ export function WorkersScreen() {
           <Text style={styles.refreshText}>{controller.refreshing ? 'Reading…' : 'Retry'}</Text>
         </Pressable>
       ) : null,
-    [
-      controller.handleRefresh,
-      controller.observationStatus,
-      controller.refreshing,
-      controller.status,
-    ],
+    [controller.handleRefresh, controller.needsRetry, controller.refreshing, controller.status],
   );
 
   return (

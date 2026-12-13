@@ -13,11 +13,12 @@ import {
 } from '../../security/evidence-attestation.js';
 import { currentSessionOriginator } from '../../security/work-originator.js';
 import type { ClientState } from '../client-state.js';
+import type { EventEmitter } from '../event-frame.js';
 import type { RouteRunMethodContext } from '../run-route.js';
 
 export interface RouteMethodContext {
   state: ClientState;
-  emit: (event: string, payload: unknown) => void;
+  emit: EventEmitter;
   authRuntime: GatewayAuthRuntime;
   isActiveClient: (state: ClientState) => boolean;
   broadcast: (frame: EventFrame) => void;

@@ -260,17 +260,23 @@ export interface AssertConversationControlsInput {
   >;
 }
 
+/** An action refused because the link was down. It stops being true once the link is back. */
+export const RECONNECTING_NOTICE =
+  'Reconnecting to the gateway. Nothing was sent; try again in a moment.';
+
 /** `history`: "exact" for actions on the snapshot on screen; "current" for a new message. */
 export function assertCurrentConversationControls(
   input: AssertConversationControlsInput,
   history: 'exact' | 'current' = 'exact',
 ): void {
   const { conn, live, observation, alive, runId, streaming } = input;
+  if (conn.client && alive && live.client === conn.client && live.status !== 'connected') {
+    throw new Error(RECONNECTING_NOTICE);
+  }
   const connectionChanged =
     !conn.client ||
     !alive ||
     live.client !== conn.client ||
-    live.status !== 'connected' ||
     conn.client.connectionState !== 'connected' ||
     conn.client.connectionGeneration !== conn.generation ||
     live.activeProfileId !== conn.profile ||

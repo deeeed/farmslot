@@ -14,6 +14,8 @@ import {
 import { useViewToggle } from '../../components/view-state';
 import { useSharedClock } from '../../hooks/useSharedClock';
 import { baseStyles } from '../../lib/theme';
+import { useConnectionStore } from '../../store/connection';
+import { useGatewayOutage } from '../../store/gateway-outage';
 
 import { sourceStyles as styles } from './styles/source-status.styles';
 import { useSourceStatusController } from './use-source-status-controller';
@@ -105,6 +107,17 @@ function SourceRow({
   );
 }
 
+/** How old the sources on screen are, once that is worth mentioning. */
+function useSavedAge(snapshot: SourceStatusSnapshot, visible: boolean): string | undefined {
+  const connected = useConnectionStore((state) => state.status === 'connected');
+  const outage = useGatewayOutage();
+  // A reread in flight or a drop too short to mention says nothing about the held sources.
+  const quiet = !snapshot.error && (connected || outage.brief);
+  const saved = visible && Boolean(snapshot.view) && snapshot.freshness !== 'ready' && !quiet;
+  const now = useSharedClock(1_000, saved);
+  return saved ? sourceObservationAge(snapshot.observedAt, now) : undefined;
+}
+
 /** Platform wiring only; one protocol controller owns facts, selection validation and mutations. */
 export function SourceStatusSection(props: SourceStatusSectionProps) {
   const {
@@ -128,8 +141,7 @@ export function SourceStatusSection(props: SourceStatusSectionProps) {
   useEffect(() => {
     if (!visible || snapshot.hidden) setOpen(false);
   }, [visible, snapshot.hidden]);
-  const saved = visible && Boolean(view) && snapshot.freshness !== 'ready';
-  const now = useSharedClock(1_000, saved);
+  const savedAge = useSavedAge(snapshot, visible);
   if (!visible) return <View style={styles.disclosureSlot} />;
   return (
     <View style={styles.disclosureSlot}>
@@ -155,11 +167,8 @@ export function SourceStatusSection(props: SourceStatusSectionProps) {
               : snapshot.hidden
                 ? ''
                 : view?.line}
-          {saved ? (
-            <Text testID={open ? undefined : 'sources-stale'}>
-              {' '}
-              · Saved {sourceObservationAge(snapshot.observedAt, now)}
-            </Text>
+          {savedAge ? (
+            <Text testID={open ? undefined : 'sources-stale'}> · Saved {savedAge}</Text>
           ) : null}
         </Text>
       </Pressable>
@@ -189,9 +198,9 @@ export function SourceStatusSection(props: SourceStatusSectionProps) {
                     </Text>
                   )}
                 </View>
-                {view && snapshot.freshness !== 'ready' && (
+                {savedAge && (
                   <Text style={baseStyles.textSecondary} testID="sources-stale">
-                    Stale · {sourceObservationAge(snapshot.observedAt, now)}
+                    Stale · {savedAge}
                   </Text>
                 )}
                 {snapshot.unsupported && (

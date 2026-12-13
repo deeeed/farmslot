@@ -144,7 +144,12 @@ import { isGatewayOriginAllowed } from './security/origin.js';
 import { personSessionMethods, routePersonSessionMethod } from './security/person-sessions.js';
 import { principalOwnerGeneration } from './security/work-originator.js';
 import type { ClientState } from './server/client-state.js';
-import { eventFrameText, wirePayload, withoutHeldList } from './server/event-frame.js';
+import {
+  type EventEmitter,
+  eventFrameText,
+  wirePayload,
+  withoutHeldList,
+} from './server/event-frame.js';
 import { startLocalNativeHost, stopLocalNativeHostKeeper } from './server/local-native-host.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { currentSourceResourceChanges, noteRunEvent } from './sources/change-signal.js';
@@ -928,8 +933,9 @@ async function dispatchMessage(
       };
     }
   };
-  const emit = (event: string, payload: unknown) => {
-    if (!nativeResponseRefusal()) sendEvent(state.ws, event, payload);
+  const emit: EventEmitter = (event, payload, sent) => {
+    if (nativeResponseRefusal()) sent?.();
+    else sendEvent(state.ws, event, payload, sent);
   };
 
   try {
@@ -1074,15 +1080,6 @@ async function dispatchMessage(
       typeof result.payload.subscriptionId === 'string'
     ) {
       nativeConversations.assertCurrent(state, result.payload.subscriptionId);
-      const initialBytes =
-        Buffer.byteLength(
-          JSON.stringify({ type: 'res', id: frame.id, ok: true, payload: result.payload }),
-        ) + 64;
-      if (state.ws.bufferedAmount + initialBytes > 1024 * 1024) {
-        nativeConversations.unsubscribe(state, result.payload.subscriptionId);
-        state.ws.close(1013, 'Conversation resync required');
-        return;
-      }
     }
     const refusal = nativeResponseRefusal();
     if (!refusal && nativeWorkspaceIdentity && query)
@@ -1176,9 +1173,9 @@ function sendResponse(
   ws.send(serialized);
 }
 
-function sendEvent(ws: WebSocket, event: string, payload: unknown): void {
+function sendEvent(ws: WebSocket, event: string, payload: unknown, sent?: () => void): void {
   if (ws.readyState !== WebSocket.OPEN) return;
-  ws.send(eventFrameText(event, wirePayload(event, payload), ++eventSeq));
+  ws.send(eventFrameText(event, wirePayload(event, payload), ++eventSeq), sent && (() => sent()));
 }
 
 let resourcePublicationTail: Promise<void> = Promise.resolve();
