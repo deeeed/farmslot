@@ -1,4 +1,4 @@
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import { DEFAULT_STANDALONE_APPROVAL_MODE, type NativeSessionInfo } from '@farmslot/protocol';
 import { catalogForNativeRunners, nativeLaunchContextKey } from '@farmslot/review-dispatch';
 
 import { resolvePathLinkTarget, splitFilePathPosition } from '../../../utils/t3/fileLinks.js';
@@ -70,8 +70,8 @@ export function syncLaunchUrl(host: NativeSessionViewState): void {
   params.set('runner', host.runner);
   params.set('model', host.model);
   params.set('mode', host.mode);
-  if (host.approvalMode === 'bypass') params.set('approvalMode', 'bypass');
-  else params.delete('approvalMode');
+  if (host.approvalMode === DEFAULT_STANDALONE_APPROVAL_MODE) params.delete('approvalMode');
+  else params.set('approvalMode', host.approvalMode);
   const effort = host.executionPicker.toSelection().effort;
   if (effort) params.set('effort', effort);
   else params.delete('effort');
@@ -133,8 +133,8 @@ export function startNewSessionHere(
     host.preservedLaunchModel = undefined;
   }
   host.mode = targetMode;
-  // Per ADR-057, standalone launches always default to Ask; bypass requires a fresh opt-in.
-  host.approvalMode = 'ask';
+  // Per ADR-057, a new standalone launch starts from the default; Ask requires a fresh choice.
+  host.approvalMode = DEFAULT_STANDALONE_APPROVAL_MODE;
   host.syncLaunchUrl();
 }
 

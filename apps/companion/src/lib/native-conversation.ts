@@ -32,17 +32,25 @@ export function nativeConversationWritable(input: {
   /** The worker's run, for a run-linked view. */
   run?: ResourceQueryState<unknown>;
   workerControl: boolean;
+  /** The snapshot was live when the connection dropped, and nothing replaced it since. */
+  liveUntilDrop?: boolean;
   now?: number;
 }): boolean {
   const session = input.snapshot?.session;
   const now = input.now ?? Date.now();
+  // Typing goes on through a short reconnect. Sending still waits: it checks the live connection.
+  const reconnecting =
+    !!input.liveUntilDrop &&
+    input.connected &&
+    input.history.status === 'stale' &&
+    !input.history.error;
   return (
     !!session &&
     input.allowed &&
     input.ready &&
     !input.snapshot?.scope?.released &&
     (!input.run || canActOn(input.run, input.connected, now)) &&
-    nativeHistoryCanAct(input.history, input.snapshot, input.connected, now) &&
+    (reconnecting || nativeHistoryCanAct(input.history, input.snapshot, input.connected, now)) &&
     !['closed', 'failed', 'closing', 'starting'].includes(session.state) &&
     (session.workerManaged ? input.workerControl : !input.run)
   );
@@ -182,6 +190,7 @@ export function nativeFollowAction(input: {
 export interface SavedConversationControls<TPending = unknown> {
   draft?: string;
   pending?: TPending;
+  queued?: TPending[];
   responses?: string[];
 }
 
@@ -215,6 +224,7 @@ export function mergeIncomingConversationDraft(
 export interface RestoredConversationControls<TPending = unknown> {
   draft: string;
   pending: TPending | undefined;
+  queued: TPending[];
   responses: string[];
   appliedSeq?: number;
   shouldPersist: boolean;
@@ -251,6 +261,7 @@ export function resolveRestoredConversationControls<TPending>(input: {
   lastAppliedSeq?: number;
 }): RestoredConversationControls<TPending> {
   const pending = input.saved?.pending;
+  const queued = input.saved?.queued ?? [];
   const responses = input.saved?.responses ?? [];
   const request = input.pendingRequest;
   if (request && request.seq !== input.lastAppliedSeq) {
@@ -261,6 +272,7 @@ export function resolveRestoredConversationControls<TPending>(input: {
         request.preserveExisting,
       ),
       pending,
+      queued,
       responses,
       appliedSeq: request.seq,
       shouldPersist: true,
@@ -274,6 +286,7 @@ export function resolveRestoredConversationControls<TPending>(input: {
     return {
       draft: mergeIncomingConversationDraft(input.saved?.draft, queuedText, preserveExisting),
       pending,
+      queued,
       responses,
       appliedSeq: input.lastAppliedSeq,
       shouldPersist: true,
@@ -282,6 +295,7 @@ export function resolveRestoredConversationControls<TPending>(input: {
   return {
     draft: input.saved?.draft ?? input.routeDraft ?? '',
     pending,
+    queued,
     responses,
     appliedSeq: input.lastAppliedSeq,
     shouldPersist: false,

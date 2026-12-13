@@ -13,7 +13,7 @@ test('linear journal, durable uncertain receipt, exact recovery and stale genera
   const { cwd, root } = fixture;
   let manager = new NativeSessionManager(root);
   try {
-    const session = await manager.create('owner', { runner: 'codex', cwd });
+    const session = await manager.create('owner', { runner: 'codex', cwd, approvalMode: 'ask' });
     await manager.send('owner', session.id, 'long', 'long-prompt-marker');
     await fixture.completeTurn();
     await until(() => manager.read('owner', session.id).session.state === 'idle');

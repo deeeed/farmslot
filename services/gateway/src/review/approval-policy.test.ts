@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import type { ReviewIssue } from '@farmslot/protocol';
+import { renderReviewResultInstructions } from '@farmslot/protocol/review-approval-policy.cjs';
 import { invalidateProjectVarsCache } from '@farmslot/slot-config';
 
 import { farmslotRoot } from '../core/config.js';
@@ -174,4 +175,43 @@ test('only admitted round-3+ advisories relax verdicts; malformed and serious fi
     );
     assert.equal(result.incomplete, true);
   }
+});
+
+test('a body-only finding without a file keeps the review valid', () => {
+  const bodyOnly = { description: 'The before evidence names the wrong base.', severity: 'nit' };
+  const parse = (finding: object, verdict = 'pass', recommendation = 'APPROVE') =>
+    parseStructuredReviewFeedback(
+      JSON.stringify({
+        schemaVersion: 1,
+        verdict,
+        recommendation,
+        issues: [{ ...issue, severity: 'nit' }, finding],
+      }),
+      'review-result.json',
+    );
+  for (const finding of [bodyOnly, { ...bodyOnly, file: null, line: null }])
+    assert.deepEqual(parse(finding), {
+      verdict: 'pass',
+      recommendation: 'APPROVE',
+      issues: [
+        { ...issue, severity: 'nit' },
+        { file: 'General finding', ...bodyOnly },
+      ],
+    });
+  // It still counts toward the policy.
+  assert.equal(
+    parse({ ...bodyOnly, severity: 'major' }, 'issues', 'REQUEST_CHANGES').recommendation,
+    'REQUEST_CHANGES',
+  );
+  // A line needs its file, and a present file must name something.
+  for (const finding of [
+    { ...bodyOnly, line: 3 },
+    { ...bodyOnly, file: ' ' },
+    { ...bodyOnly, file: 7 },
+  ])
+    assert.equal(parse(finding).incomplete, true);
+  assert.match(
+    renderReviewResultInstructions('review-result.json'),
+    /omit file too when no single file applies/,
+  );
 });

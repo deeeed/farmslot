@@ -791,6 +791,20 @@ export function blindLaunchEnvironment(
   return blindEnvironmentNames(blindModelEnvironment(vars, normalizeRunner(runnerId), model));
 }
 
+/** Keeps only the named pool entries: what a blind worker may receive. */
+export function withAllowedMachineEnv<T extends { machineEnv?: Record<string, string> }>(
+  vars: T,
+  names: Iterable<string>,
+): T {
+  const allowed = new Set(names);
+  return {
+    ...vars,
+    machineEnv: Object.fromEntries(
+      Object.entries(vars.machineEnv ?? {}).filter(([name]) => allowed.has(name)),
+    ),
+  };
+}
+
 /** A blind launch inlines only the pool entries its worker may receive. */
 function blindMachineVars(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
@@ -799,13 +813,7 @@ function blindMachineVars(
   boundary: BlindTrialWorkerBoundary | undefined,
 ): Awaited<ReturnType<typeof loadSlotVars>> {
   if (!boundary) return vars;
-  const names = new Set(blindLaunchEnvironment(vars, runner, model));
-  return {
-    ...vars,
-    machineEnv: Object.fromEntries(
-      Object.entries(vars.machineEnv ?? {}).filter(([name]) => names.has(name)),
-    ),
-  };
+  return withAllowedMachineEnv(vars, blindLaunchEnvironment(vars, runner, model));
 }
 
 // Claude runs the user's own settings hooks in every worker. iTerm's agent hook

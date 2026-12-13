@@ -57,11 +57,7 @@ import { loadGatewayEnvFiles } from './core/env-loader.js';
 import { beginGatewayShutdown, isGatewayShuttingDown } from './core/gateway-shutdown.js';
 import { extractCertSanEntries, loadGatewayTlsMaterial } from './core/gateway-tls.js';
 import { isGatewayTestProcess } from './core/isolated-test-path.js';
-import {
-  getGatewayListenSnapshot,
-  setGatewayListenAddress,
-  setGatewayTlsListenPort,
-} from './core/listen-address.js';
+import { setGatewayListenAddress, setGatewayTlsListenPort } from './core/listen-address.js';
 import { loadEvalSuiteCaps } from './evals/suite-cap-store.js';
 import {
   getMachineHealth,
@@ -157,6 +153,7 @@ import {
   recoverActiveRuns,
   startOrphanReconciler,
   suspendPublicationReviewRecoveryForRun,
+  watchSlotStorageForRuns,
 } from './run-engine/orchestrator.js';
 import { backfillMissingRunLinks } from './run-engine/run-links.js';
 import { initRunMonitor } from './run-engine/run-monitor.js';
@@ -182,6 +179,7 @@ import { requireNativeProfileOwner } from './security/native-worker-owner.js';
 import { applyGatewayCors } from './security/origin.js';
 import { runWithSessionOriginator, runWithWorkOriginator } from './security/work-originator.js';
 import { isDropHttpRoute, serveDropHttpRequest } from './server/clip-http.js';
+import { serveHealth } from './server/health-http.js';
 import { acquireGatewaySingletonLock } from './server/singleton-lock.js';
 import { initializeSources, stopSourceReconciliation } from './sources/runtime.js';
 import { onTaskProgress, onWorkerSignal, startWatchingActiveSlots } from './tasks/watcher.js';
@@ -807,21 +805,10 @@ async function main(): Promise<void> {
       res.end();
       return;
     }
-    if (req.url === '/health') {
+    // UI servers forward only /api, so a client checks through them which gateway they lead to.
+    if (req.url === '/health' || req.url === '/api/health') {
       recordGatewayHttpRoute('http.health');
-      const listen = getGatewayListenSnapshot();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          status: 'ok',
-          uptime: process.uptime(),
-          // Unauthenticated: the process state only; gateway.doctor carries the failure detail.
-          background: (({ state, since, restarts }) => ({ state, since, restarts }))(
-            backgroundHost.status(),
-          ),
-          ...(listen ? { listen } : {}),
-        }),
-      );
+      serveHealth(res, backgroundHost.status());
       return;
     }
     if (req.method === 'GET' && req.url === '/metrics') {
@@ -1124,7 +1111,12 @@ async function main(): Promise<void> {
         // record remains available for status/repair instead of blocking every unrelated run.
         console.error(`[machine-pause] startup reconcile error: ${(err as Error).message}`);
       }
-      await recoverActiveRuns();
+      try {
+        await recoverActiveRuns();
+      } finally {
+        // After recovery: a volume already missing fails the runs that recovery resumed on it.
+        watchSlotStorageForRuns(fleetHealthRefresh);
+      }
     })()
       .then(() => scanFailedRunsForAutoRecovery())
       .catch((err) => {

@@ -40,7 +40,6 @@ import {
 import { tryDispatchNext } from './backlog/dispatch-queue.js';
 import { autoDispatchBacklogReady, listBacklogItems } from './backlog/store.js';
 import { ChatActionRejectError } from './chat/chat-actions.js';
-import { getCopilotRuntime } from './copilot-runtime/controller.js';
 import { GatewayInternalError, GatewayMethodError } from './core/method-error.js';
 import { setSlotUpdateHook } from './core/state.js';
 import { noteNodeFrame, unregisterByWs } from './fleet/machine-registry.js';
@@ -55,6 +54,7 @@ import {
   startResourcePolling,
 } from './fleet/resource-manager.js';
 import { stopSlotEntityExpiries } from './fleet/slot-entities.js';
+import { acceptNodeStorageEvent } from './fleet/slot-storage.js';
 import { loadFleetStatus, onStateChange } from './fleet/state.js';
 import { forgetGitHubAccountsClientInterest } from './integrations/github-accounts.js';
 import {
@@ -113,8 +113,6 @@ import {
 } from './resources/workspace-read.js';
 import { handleReviewFsChanged } from './review/orchestrator.js';
 import { invalidateReviewProgressForMachine } from './review/progress.js';
-import { refreshGatewayLocalNativeHost } from './runners/native/host-refresh.js';
-import { nativeSessionManager } from './runners/native/manager.js';
 import { resolveNativeExecutionNode } from './runners/native/node.js';
 import { onPtyExit, unsubscribeAllPty } from './runtime/pty-stream.js';
 import {
@@ -147,7 +145,13 @@ import { isGatewayOriginAllowed } from './security/origin.js';
 import { personSessionMethods, routePersonSessionMethod } from './security/person-sessions.js';
 import { principalOwnerGeneration } from './security/work-originator.js';
 import type { ClientState } from './server/client-state.js';
-import { eventFrameText, wirePayload, withoutHeldList } from './server/event-frame.js';
+import {
+  type EventEmitter,
+  eventFrameText,
+  wirePayload,
+  withoutHeldList,
+} from './server/event-frame.js';
+import { startLocalNativeHost, stopLocalNativeHostKeeper } from './server/local-native-host.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { currentSourceResourceChanges, noteRunEvent } from './sources/change-signal.js';
 import { handleAgentFsChanged, invalidateTaskProgressForMachine } from './tasks/watcher.js';
@@ -163,6 +167,15 @@ const ENABLE_RESOURCE_POLL_ALL =
 
 let clientSeq = 0;
 const clients = new Map<WebSocket, ClientState>();
+const nodePushEvents = new Map<string, (ws: WebSocket, payload: unknown) => void>([
+  [
+    'node.resource.changed',
+    (_ws, payload) =>
+      handleNodeResourceChanged(payload as Parameters<typeof handleNodeResourceChanged>[0]),
+  ],
+  ['node.tmux.workers.changed', acceptWorkerObservation],
+  ['node.storage.changed', acceptNodeStorageEvent],
+]);
 let activeAuthRuntime: GatewayAuthRuntime | null = null;
 const invalidationInstalled = new WeakSet<GatewayAuthRuntime>();
 
@@ -390,28 +403,18 @@ export function createWebSocketServer(
           });
           return;
         }
-        // Route node resource.changed events to resource manager
-        if (peek.type === 'event' && peek.event === 'node.resource.changed') {
+        // State the node owns and pushes: it samples, so the gateway never polls for these.
+        const acceptPush = peek.type === 'event' ? nodePushEvents.get(peek.event) : undefined;
+        if (acceptPush) {
           if (!isNodeSubjectSession(authRuntime, state)) {
             console.warn(`[auth] rejected pre-auth node event from ${state.id}`);
             ws.close(1008, 'node authentication required');
             return;
           }
-          handleNodeResourceChanged(peek.payload);
+          acceptPush(ws, peek.payload);
           return;
         }
 
-        // Route node-pushed tmux worker inventory/status updates. The node owns
-        // sampling so the gateway can broadcast changes without polling every pane.
-        if (peek.type === 'event' && peek.event === 'node.tmux.workers.changed') {
-          if (!isNodeSubjectSession(authRuntime, state)) {
-            console.warn(`[auth] rejected pre-auth node event from ${state.id}`);
-            ws.close(1008, 'node authentication required');
-            return;
-          }
-          acceptWorkerObservation(ws, peek.payload);
-          return;
-        }
         // Route node metrics events to node health
         if (peek.type === 'event' && peek.event === 'node.metrics') {
           if (!isNodeSubjectSession(authRuntime, state)) {
@@ -606,27 +609,7 @@ export function initServerGlobals(): void {
   // reconnects.
   startScreenRelaunchWatcher();
 
-  // A deploy can leave the gateway-local native host on the previous runtime: refresh it,
-  // start the current one when that stopped it, and immediately re-hydrate any gracefully
-  // retired idle standalone/Co-Pilot sessions before observing it. A busy host keeps running
-  // and refreshes at a later launch. Tests never touch the operator's host: every test runner
-  // context counts, as for the backlog store (node --test sets 'child-v8').
-  const nativeRefresh = process.env.NODE_TEST_CONTEXT
-    ? Promise.resolve()
-    : refreshGatewayLocalNativeHost(nativeSessionManager, {
-        onRehydrated: (session) => getCopilotRuntime().onNativeSessionRehydrated(session),
-      })
-        // Startup goes on without it: launches retry the refresh, and observation reports
-        // an unavailable host rather than blocking the gateway.
-        .catch((error: unknown) => console.error('[native] local host refresh failed:', error));
-  const nativeOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
-  if (nativeOwner)
-    void nativeRefresh.then(() =>
-      nativeObservations.startLocal(nativeOwner).catch((error) => {
-        if (!(error instanceof NativeSourceUnavailable)) throw error;
-        // Source failure is published and marked reads expose error/Retry; no host launches.
-      }),
-    );
+  startLocalNativeHost();
   // Init thumbnail cache (demand-driven — only polls when clients subscribe)
   initThumbnailCache(broadcastEvent);
   resourceRevisions.setPublisher((payload) => {
@@ -672,6 +655,7 @@ export function initServerGlobals(): void {
 }
 
 export function disposeServerResourceObservations(): void {
+  stopLocalNativeHostKeeper();
   nativeObservations.dispose();
   workspaceObservations.dispose();
   stopServedWorkspaceObservations();
@@ -949,8 +933,9 @@ async function dispatchMessage(
       };
     }
   };
-  const emit = (event: string, payload: unknown) => {
-    if (!nativeResponseRefusal()) sendEvent(state.ws, event, payload);
+  const emit: EventEmitter = (event, payload, sent) => {
+    if (nativeResponseRefusal()) sent?.();
+    else sendEvent(state.ws, event, payload, sent);
   };
 
   try {
@@ -1095,15 +1080,6 @@ async function dispatchMessage(
       typeof result.payload.subscriptionId === 'string'
     ) {
       nativeConversations.assertCurrent(state, result.payload.subscriptionId);
-      const initialBytes =
-        Buffer.byteLength(
-          JSON.stringify({ type: 'res', id: frame.id, ok: true, payload: result.payload }),
-        ) + 64;
-      if (state.ws.bufferedAmount + initialBytes > 1024 * 1024) {
-        nativeConversations.unsubscribe(state, result.payload.subscriptionId);
-        state.ws.close(1013, 'Conversation resync required');
-        return;
-      }
     }
     const refusal = nativeResponseRefusal();
     if (!refusal && nativeWorkspaceIdentity && query)
@@ -1197,9 +1173,9 @@ function sendResponse(
   ws.send(serialized);
 }
 
-function sendEvent(ws: WebSocket, event: string, payload: unknown): void {
+function sendEvent(ws: WebSocket, event: string, payload: unknown, sent?: () => void): void {
   if (ws.readyState !== WebSocket.OPEN) return;
-  ws.send(eventFrameText(event, wirePayload(event, payload), ++eventSeq));
+  ws.send(eventFrameText(event, wirePayload(event, payload), ++eventSeq), sent && (() => sent()));
 }
 
 let resourcePublicationTail: Promise<void> = Promise.resolve();

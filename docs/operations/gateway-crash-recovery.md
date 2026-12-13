@@ -6,6 +6,10 @@ On macOS, file watchers use parent-directory FSEvents. F401 reproduced libuv's n
 
 A missing local volume disables its slots in the fleet projection and prevents preparation, store creation and writes. The persisted run owner and task paths stay intact. One metadata watcher per configured volume checks its directory once a second. This catches reattachment events FSEvents omits, without rescanning slot trees. Changes publish slot invalidations and log the affected paths. Doctor's Workspace checks name unavailable slot and store volumes. Reconnect the drive; do not recreate its directories on the internal disk. Reattachment restores the existing slot state and data.
 
+Slots on other machines behave the same. Each node watches the volumes of its own slots and reports a change to the gateway, so a detached drive takes its slots out of service everywhere: `repoBlocker` names the volume, dispatch and prepare refuse the slot, refreshes do not probe it, and the gateway logs one line per volume. The pool is not edited. A run that is using the checkout (writing its task, preparing, dispatching, monitoring or reviewing) fails with that reason, its worker stops, and the slot keeps the run's cleanup hold. Runs waiting for a person or for CI are left alone. When the volume is mounted again the cleanup finishes and the slot is probed and ready without an operator, unless an earlier stop on that slot was never confirmed: that hold stays until an operator clears it. A node that has not been updated reports nothing, and its slots keep the old behaviour, also when it replaces a node that had reported a loss.
+
+`scripts/runner-validation/slot-volume-loss.recipe.json` proves this with a scripted worker on a temporary APFS image.
+
 Run the isolated process proof on macOS:
 
 ```sh

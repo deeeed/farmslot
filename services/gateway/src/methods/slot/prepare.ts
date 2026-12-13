@@ -38,10 +38,10 @@ import {
 } from '../../core/index.js';
 import { assertNoNativeWorkerRecovery } from '../../core/native-worker-exclusion.js';
 import { slotReadFileIfExists } from '../../core/slot-io.js';
-import { assertStorageVolumePresent } from '../../core/storage-volume.js';
 import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
 import { farmCommandRootsForSlot } from '../../fleet/farm-paths.js';
 import { excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
+import { assertSlotMounted } from '../../fleet/slot-storage.js';
 import { waitForSlotGitIndex } from '../../host-services/parked-work.js';
 import {
   assertSkillsOverrideDisjointFromSlotRepo,
@@ -300,7 +300,7 @@ async function slotPrepareWithSources(
       const named = id ? getRun(id) : undefined;
       if (named) assertRunMatchesSlotProject(named, params.slotId, vars.projectName);
     }
-    if (isLocal(vars.host, vars.machine)) assertStorageVolumePresent(vars.remoteRepo);
+    assertSlotMounted(vars);
     // Prepare runs `git reset --hard origin/<branch>` + `git clean -fd` on the
     // slot repo — never against the gateway's own operator root.
     await assertSlotNotOperatorRoot(vars, SLOT_DESTRUCTIVE_OPS.prepare);

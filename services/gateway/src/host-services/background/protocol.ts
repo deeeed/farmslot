@@ -5,7 +5,7 @@ import type { ExecResult } from '@farmslot/protocol';
 import type { ExecTally } from '../../observability/performance.js';
 export type { ExecTally } from '../../observability/performance.js';
 
-import type { HostCheck, PoolSlotEntry, SlotCheckResult } from '../../methods/fleet.js';
+import type { HostCheck, PoolSlotEntry, SlotCheckResult } from '../../methods/fleet-slot-check.js';
 import type { FileDecision } from '../../observability/fleet-monitor.js';
 
 /** Stable operation names; metrics and the status snapshot attribute work to these. */

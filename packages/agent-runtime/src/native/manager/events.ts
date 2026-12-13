@@ -224,6 +224,19 @@ function applyEventTransition(
   else if (event.type === 'command.accepted') applyCommandAccepted(record, event);
 }
 
+/**
+ * The checkpoint the ended turn started from. A turn the runner started itself can end after the
+ * next message's checkpoint was taken and before the runner has that message: it stays for the
+ * message's own turn.
+ */
+function takeTurnStart(record: SessionRecord, ended: NativeEventInput): SessionRecord['turnStart'] {
+  const start = record.turnStart;
+  if (start && !ended.commandId && !record.commands.get(start.commandId)?.accepted)
+    return undefined;
+  record.turnStart = undefined;
+  return start;
+}
+
 export function appendSessionEvent(
   state: ManagerState,
   record: SessionRecord,
@@ -276,8 +289,7 @@ export function appendSessionEvent(
   applyEventTransition(state, record, event, enriched, structuredResult);
   persistRecord(state, record, enriched);
   if (event.type === 'turn.completed') {
-    const start = record.turnStart;
-    record.turnStart = undefined;
+    const start = takeTurnStart(record, event);
     // Only once turn.completed is durable: its changes follow it in the journal.
     if (start)
       checkpointAfter(state, record, start, (target, next) =>

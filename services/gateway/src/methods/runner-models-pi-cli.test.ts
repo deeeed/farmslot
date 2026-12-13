@@ -68,7 +68,7 @@ for (const scenario of [
   'static-overrides',
   'http-500',
   'timeout',
-  'legacy',
+  'moved-checkout',
   'worker-static',
   'renamed-router',
   'renamed-router-empty-native',
@@ -86,6 +86,7 @@ for (const scenario of [
       const healthy =
         scenario === 'healthy' ||
         scenario === 'support-only' ||
+        scenario === 'moved-checkout' ||
         scenario === 'static-overrides' ||
         scenario === 'renamed-router' ||
         emptyNative;
@@ -180,7 +181,7 @@ for (const scenario of [
         path.join(project, 'project.json'),
         JSON.stringify({ paths: { runtime_dir: runtimeDir } }),
       );
-      if (scenario !== 'legacy' && scenario !== 'support-only')
+      if (scenario !== 'moved-checkout' && scenario !== 'support-only')
         await run(
           process.execPath,
           [
@@ -277,7 +278,7 @@ for (const scenario of [
       assert.equal(nodes.length, 1);
       const [node] = nodes;
       assert.ok(node);
-      if (scenario !== 'legacy' && !healthy) {
+      if (!healthy) {
         // Static rows survive discovery failure, but cannot certify the node catalog.
         await assert.rejects(node.list(source), /exit code/);
         const { stdout } = await run(
@@ -296,7 +297,8 @@ for (const scenario of [
         assert.throws(() => parsePiModelCatalog(stdout), ModelCatalogFormatError);
         return;
       }
-      if (scenario === 'legacy') {
+      if (scenario === 'moved-checkout') {
+        // The gateway runs the helper it read at start, not the one its checkout lost.
         const helper = path.join(root, 'scripts/runners/pi-farmslot-providers.mjs');
         rmSync(helper);
         t.after(() =>
@@ -313,12 +315,6 @@ for (const scenario of [
         assert.deepEqual(listing.aliases, {
           'router/discovered-fixture': 'localsparks/discovered-fixture',
         });
-        return;
-      }
-      if (scenario === 'legacy') {
-        assert.equal(requests, 0);
-        assert.deepEqual(listing.ids, ['baseline/control', 'litellm/static-only']);
-        assert.deepEqual(listing.configuredProviders, []);
         return;
       }
       assert.ok(listing.nativeIds?.includes('baseline/control'));

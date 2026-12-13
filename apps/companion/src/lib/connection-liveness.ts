@@ -40,6 +40,19 @@ export function livenessForTransportState(
   return { ...current, status: 'disconnected' };
 }
 
+/**
+ * Health to show. A proven connection keeps its state through a drop too short to mention and the
+ * check that follows it. A failed check, a mentioned outage or a stopped recovery shows as it is.
+ */
+export function healthToShow(
+  current: ConnectionHealthState,
+  proven: boolean,
+  outage: { brief: boolean; shown: boolean },
+): ConnectionHealthState {
+  if (!proven || outage.shown) return current;
+  return outage.brief || current === 'socket-up-not-proven' ? 'healthy' : current;
+}
+
 export function livenessAfterSuccess(
   current: ConnectionLiveness,
   completedAt: number,

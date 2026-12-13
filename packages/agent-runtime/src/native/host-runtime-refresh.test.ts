@@ -35,7 +35,7 @@ function skew(fixture: ReturnType<typeof setup>): HostIdentity {
 
 const keepNone = async () => new Map<string, string>();
 
-test('a host on an older runtime whose live sessions are idle refreshes; they wait for resume', async () => {
+test('a host on an older runtime whose live sessions are idle refreshes; they continue on the next one', async () => {
   const fixture = setup({ manualTurns: true });
   const client = new NativeSessionClient(fixture.root);
   client.setRefreshPolicy(keepNone);
@@ -60,19 +60,15 @@ test('a host on an older runtime whose live sessions are idle refreshes; they wa
     const after = readJson<HostIdentity>(join(fixture.root, 'host.json'));
     assert.notEqual(after.pid, before.pid);
     assert.equal(after.runtimeVersion, RUNTIME_VERSION);
-    const restored = await client.inspect('owner', session.id);
-    assert.equal(restored.state, 'closed');
-    assert.equal(restored.error, undefined);
-    assert.match(restored.recovery ?? '', /Native host refreshed while idle/);
-    assert.equal(restored.nativeSessionId, saved.nativeSessionId);
-    assert.ok(readFileSync(journal).length > 0, 'the stopped session keeps its journal');
-    // Its next use resumes the saved identity on the new host.
+    // Asking to resume it joins the new host's own resume: one runner, the same session.
     const resumed = await client.create('owner', {
       runner: 'codex',
       cwd: fixture.cwd,
       resumeSessionId: saved.nativeSessionId,
     });
+    assert.equal(resumed.id, session.id);
     assert.equal(resumed.nativeSessionId, saved.nativeSessionId);
+    assert.ok(readFileSync(journal).length > 0, 'the stopped session keeps its journal');
     await client.close('owner', resumed.id);
     await client.close('owner', next.id);
   } finally {
@@ -249,7 +245,8 @@ test('an older host without the idle-runner fence is still stopped once its sess
     assert.deepEqual(await client.refreshStaleHost(), { refreshed: true, busy: [] });
     await client.warm();
     assert.notEqual(readJson<HostIdentity>(join(fixture.root, 'host.json')).pid, before.pid);
-    assert.equal((await client.inspect('owner', session.id)).state, 'closed');
+    // The new host resumes the idle session by itself.
+    await until(async () => (await client.inspect('owner', session.id)).state === 'idle');
   } finally {
     await stopNativeStack(fixture);
   }
@@ -414,7 +411,7 @@ test('a legacy host without any upgrade fence is still stopped once its sessions
     assert.deepEqual(await client.refreshStaleHost(), { refreshed: true, busy: [] });
     await client.warm();
     assert.notEqual(readJson<HostIdentity>(hostFile).pid, before.pid);
-    assert.equal((await client.inspect('owner', session.id)).state, 'closed');
+    await until(async () => (await client.inspect('owner', session.id)).state === 'idle');
     assert.ok(readFileSync(journal).length > 0, 'the stopped session keeps its journal');
   } finally {
     await stopNativeStack(fixture);
@@ -499,7 +496,9 @@ test('a node launch refreshes an older-runtime host whose idle sessions the gate
     const after = readJson<HostIdentity>(join(fixture.root, 'host.json'));
     assert.notEqual(after.pid, before.pid);
     assert.equal(after.runtimeVersion, RUNTIME_VERSION);
-    assert.equal((await client.inspect('owner', session.id)).state, 'closed');
+    // The new host continues the released session under its own id.
+    await until(async () => (await client.inspect('owner', session.id)).state === 'idle');
+    assert.notEqual((await client.inspect('owner', session.id)).generation, session.generation);
     await client.close('owner', launched.id);
   } finally {
     await stopNativeStack(fixture);

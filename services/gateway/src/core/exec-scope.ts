@@ -19,6 +19,18 @@ export function withSlotCommandExecutor<T>(
   return execution.run(executor, operation);
 }
 
+const unmounted = new AsyncLocalStorage<true>();
+
+/** Runs a slot's commands from `/`: its checkout is on a volume that is not mounted. */
+export function withUnmountedCheckout<T>(operation: () => Promise<T>): Promise<T> {
+  return unmounted.run(true, operation);
+}
+
+/** Where a slot command runs: its checkout unless the caller named another directory. */
+export function slotCommandCwd(vars: SlotVars, cwd = vars.remoteRepo): string {
+  return unmounted.getStore() && cwd === vars.remoteRepo ? '/' : cwd;
+}
+
 export function currentSlotCommandExecutor(): SlotCommandExecutor | undefined {
   return execution.getStore();
 }

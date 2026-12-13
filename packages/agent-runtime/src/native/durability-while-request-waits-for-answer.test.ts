@@ -10,7 +10,11 @@ import { alive } from './storage.js';
 test('while a request waits for an answer, a steered message is queued instead', async () => {
   const fixture = setup();
   const manager = new NativeSessionManager(fixture.root);
-  const session = await manager.create('owner', { runner: 'codex', cwd: fixture.cwd });
+  const session = await manager.create('owner', {
+    runner: 'codex',
+    cwd: fixture.cwd,
+    approvalMode: 'ask',
+  });
   try {
     await manager.send('owner', session.id, 'approval', 'approval');
     await until(() => manager.read('owner', session.id).pendingRequests.length > 0);

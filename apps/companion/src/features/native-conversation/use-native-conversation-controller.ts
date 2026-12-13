@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { nativeConversationWritable } from '../../lib/native-conversation';
 import { nativeConversationStorageKey } from '../../lib/native-conversation-storage';
@@ -16,6 +16,7 @@ import {
 import {
   assertCurrentConversationControls,
   buildSetupPrefill,
+  RECONNECTING_NOTICE,
   resolveConversationNode,
 } from './native-conversation-controller-helpers';
 import { buildConversationViewModel, deriveComposerStatus } from './native-conversation-view-model';
@@ -114,9 +115,16 @@ function useConversationOrchestration(
     authorityEpoch: conn.authorityEpoch,
     caughtUp: streaming.caughtUp,
     snapshot: streaming.snapshot,
+    busy,
     refs,
     setError,
   });
+  useEffect(() => {
+    if (conn.connection === 'connected')
+      setError((shown) => (shown === RECONNECTING_NOTICE ? '' : shown));
+  }, [conn.connection, conn.generation]);
+  const liveSnapshot = useRef<typeof streaming.snapshot>(undefined);
+  if (streaming.historyObservation.conversation) liveSnapshot.current = streaming.snapshot;
   const writable = nativeConversationWritable({
     allowed: streaming.allowed,
     ready: drafts.ready,
@@ -125,6 +133,7 @@ function useConversationOrchestration(
     snapshot: streaming.snapshot,
     run: params.runId ? streaming.runObservation : undefined,
     workerControl: !!streaming.workerControl,
+    liveUntilDrop: !!streaming.snapshot && liveSnapshot.current === streaming.snapshot,
   });
   const attachments = useNativeConversationAttachments({
     params,
@@ -197,7 +206,6 @@ function useStableControllerActions(inputs: {
       retryAttachment: (...args: Parameters<typeof inputs.attachments.retryAttachment>) =>
         ref.current.attachments.retryAttachment(...args),
       retry: () => ref.current.actions.retry(),
-      edit: () => ref.current.actions.edit(),
       cancelQueued: (...args: Parameters<typeof inputs.actions.cancelQueued>) =>
         ref.current.actions.cancelQueued(...args),
       editQueued: (...args: Parameters<typeof inputs.actions.editQueued>) =>

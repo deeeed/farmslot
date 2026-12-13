@@ -28,6 +28,7 @@ import {
   sendWatchInstructions,
   shouldAutoStartResourceWatches,
 } from '../../fleet/resource-manager.js';
+import { watchNodeStorage } from '../../fleet/slot-storage.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import { refreshBranches } from '../../methods/dispatch.js';
 import { retryRuntimeCapabilityCleanupOnNode } from '../../methods/runtime-capabilities.js';
@@ -131,6 +132,7 @@ export function normalizeObservationCapabilities(
     ...(caps?.textReads === 1 ? { textReads: 1 as const } : {}),
     ...(caps?.batchReads === 1 ? { batchReads: 1 as const } : {}),
     ...(caps?.runnerAccounts === 1 ? { runnerAccounts: 1 as const } : {}),
+    ...(caps?.storage === 1 ? { storage: 1 as const } : {}),
   };
 }
 
@@ -205,10 +207,6 @@ export function schedulePostConnectSubscriptions(
   broadcast: (frame: EventFrame) => void,
   nextEventSeq: () => number,
 ): void {
-  // Refresh this machine's slot branches now that node exec is available.
-  refreshConnectedNodeBranches(machine, broadcast, nextEventSeq).catch((err) => {
-    console.warn(`[server] branch refresh on node connect failed: ${(err as Error).message}`);
-  });
   if (state.ws.readyState === WebSocket.OPEN) {
     state.ws.send(
       JSON.stringify({
@@ -227,6 +225,21 @@ export function schedulePostConnectSubscriptions(
       }),
     );
   }
+  // Which checkouts are mounted comes first: everything below reads only the available ones.
+  void watchNodeStorage(machine).then(() =>
+    startMachineSlotObservations(machine, broadcast, nextEventSeq),
+  );
+}
+
+function startMachineSlotObservations(
+  machine: string,
+  broadcast: (frame: EventFrame) => void,
+  nextEventSeq: () => number,
+): void {
+  // Refresh this machine's slot branches now that node exec is available.
+  refreshConnectedNodeBranches(machine, broadcast, nextEventSeq).catch((err) => {
+    console.warn(`[server] branch refresh on node connect failed: ${(err as Error).message}`);
+  });
   if (shouldAutoStartResourceWatches()) {
     sendWatchInstructions(machine).catch((err) => {
       console.log(

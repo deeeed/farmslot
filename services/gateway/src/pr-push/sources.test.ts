@@ -137,7 +137,7 @@ test('admins get a stuck native session as attention that opens the session', as
       id: stall.id,
       kind: 'native-stall',
       title: 'lead on node-a',
-      body: 'An approval or question has waited more than 5 min.',
+      body: 'An approval or question has waited at least 5 min.',
       route: '/native?sessionId=s-1&executionNodeId=node-a',
       createdAt: stall.since,
       current: true,

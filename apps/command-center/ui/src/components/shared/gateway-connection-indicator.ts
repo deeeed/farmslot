@@ -1,7 +1,7 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement } from 'lit/decorators.js';
 
-import { gatewayOfflineLabel } from '@farmslot/protocol';
+import { GATEWAY_OFFLINE_LABEL } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 import { colors } from '../../styles/theme-tokens.js';
@@ -11,7 +11,7 @@ export class GatewayConnectionIndicator extends LitElement {
   private stop?: () => void;
   connectedCallback() {
     super.connectedCallback();
-    this.stop = gateway.onConnectionChange(() => this.requestUpdate());
+    this.stop = gateway.outage.subscribe(() => this.requestUpdate());
   }
   disconnectedCallback() {
     this.stop?.();
@@ -37,13 +37,12 @@ export class GatewayConnectionIndicator extends LitElement {
     }
   `;
   render() {
-    const label = gatewayOfflineLabel(gateway.connectionState, gateway.recoveryEnabled);
-    return label
+    return gateway.outage.isShown()
       ? html`<span
           role="status"
           aria-live="polite"
           title="Showing saved data. The gateway will reconnect automatically."
-          >${label}</span
+          >${GATEWAY_OFFLINE_LABEL}</span
         >`
       : nothing;
   }

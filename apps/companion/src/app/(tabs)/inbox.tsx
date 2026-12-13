@@ -36,6 +36,7 @@ import { useConnectionStore } from '../../store/connection';
 import { useDecisionStore } from '../../store/decisions';
 import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
+import { useHeldConnection } from '../../store/held-connection';
 
 const AnimatedInboxList = createAnimatedFlashList<PendingDecision>();
 
@@ -154,12 +155,18 @@ const DecisionCard = React.memo(function DecisionCard({ decision }: { decision: 
   );
 });
 
+/** Nothing is said before the first read answers. */
+function noDecisionsText(connected: boolean, loaded: boolean): string | null {
+  if (!connected) return 'Connect to gateway to see decisions';
+  return loaded ? 'No pending decisions' : null;
+}
+
 function InboxScreen() {
   const insets = useSafeAreaInsets();
   const focused = useSafeIsFocused();
   const decisions = useDecisionStore((s) => s.decisions);
   const observation = useDecisionStore((s) => s.observation);
-  const status = useConnectionStore((s) => s.status);
+  const connected = useHeldConnection();
   const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const filters = useFilterStore((s) => s.filters);
   const clearFilters = useFilterStore((s) => s.clearAll);
@@ -265,7 +272,7 @@ function InboxScreen() {
               onClear={() => setSearchQuery('')}
               style={{ flex: 1, paddingBottom: insets.bottom }}
             />
-          ) : status === 'connected' && hasFilters ? (
+          ) : connected && hasFilters ? (
             <FilterEmptyState
               message="No pending decisions match the active filters."
               onClear={clearFilters}
@@ -274,9 +281,7 @@ function InboxScreen() {
           ) : (
             <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
               <Text style={baseStyles.textSecondary}>
-                {status === 'connected'
-                  ? 'No pending decisions'
-                  : 'Connect to gateway to see decisions'}
+                {noDecisionsText(connected, observation.data !== undefined)}
               </Text>
             </View>
           )

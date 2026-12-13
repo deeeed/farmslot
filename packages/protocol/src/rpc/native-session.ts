@@ -148,7 +148,7 @@ export interface NativeSessionCreateParams {
   model?: string;
   effort?: string;
   mode?: 'default' | 'plan';
-  /** Standalone sessions only. Omitted means ask, or the saved mode when resuming. */
+  /** Standalone sessions only. Omitted means bypass, or the saved mode when resuming. */
   approvalMode?: NativeApprovalMode;
   /** Pipeline reviewers bind this schema before their first command. */
   resultSchema?: NativeResultSchema;
@@ -327,6 +327,8 @@ export interface NativeSessionInfo
   errorCode?: string;
   errorUserAction?: string;
   recovery?: string;
+  /** Its host's stop cut it off and it has not run since: once ended, the next message resumes it. */
+  resumesOnInput?: true;
   runner: string;
   nativeSessionId: string;
   /** Runner-reported saved transcript, when its transport exposes one. */

@@ -55,6 +55,7 @@ _gateway_override="${GATEWAY_PORT:-}"
 _vite_override="${VITE_PORT:-}"
 _sandbox_home_override="${FARMSLOT_SANDBOX_HOME:-}"
 _sandbox_guard_override="${FARMSLOT_SANDBOX_HOME_GUARD:-}"
+_sandbox_owner_override="${FARMSLOT_SANDBOX_NATIVE_OWNER:-}"
 # Stack ports select an independent auth and bind scope. Clear inherited
 # credentials, auth mode and bind host before this checkout loads its files.
 source "$DEV_FRAMEWORK_ROOT/scripts/lib/stack-credentials.sh"
@@ -85,6 +86,13 @@ if [ -n "$_sandbox_home_override" ]; then
   export FARMSLOT_SANDBOX_HOME_GUARD="$_sandbox_guard_override"
 fi
 pin_sandbox_home
+# An authenticated sandbox owns its native sessions and state; checkout files name the solo
+# owner and can name the operator's stores.
+if [ -n "$_sandbox_owner_override" ]; then
+  export FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID="$_sandbox_owner_override"
+  unset FARMSLOT_NODE_NATIVE_OWNER_PRINCIPAL_ID
+  isolate_sandbox_state
+fi
 # Retired gateway env credentials must not reach co-launched clients even when
 # an old checkout file still contains them. Gateway identity is store-owned.
 unset FARMSLOT_NODE_TOKEN FARMSLOT_GATEWAY_TOKEN FARMSLOT_GATEWAY_PASSWORD FARMSLOT_GATEWAY_AUTH_MODE
@@ -167,7 +175,10 @@ if [ "${FARMSLOT_SKIP_DIST_BUILD:-0}" != "1" ]; then
     node "$dev_dist_helper" "$FARMSLOT_ROOT"
   fi
 fi
-if [ -z "${GATEWAY_HOST:-}" ]; then
+# A sandbox runs unreviewed code: activating its store must not put it on the LAN.
+if [ -z "${GATEWAY_HOST:-}" ] && [ -n "${FARMSLOT_SANDBOX_HOME:-}" ]; then
+  export GATEWAY_HOST=127.0.0.1
+elif [ -z "${GATEWAY_HOST:-}" ]; then
   dev_cred_entry="@farmslot/credential-store"
   if [ -f "$FARMSLOT_ROOT/packages/credential-store/src/index.ts" ] && [ ! -f "$FARMSLOT_ROOT/packages/credential-store/dist/index.js" ]; then
     dev_cred_entry="./packages/credential-store/src/index.ts"

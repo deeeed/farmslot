@@ -5,7 +5,6 @@ import {
   isNativeTurnActive,
   NATIVE_COMPOSER_MAX_HEIGHT,
   NATIVE_COMPOSER_MIN_HEIGHT,
-  nativeQueuedSteerAvailable,
   resolveNativeComposerState,
 } from './native-composer';
 
@@ -195,72 +194,4 @@ test('composer height bounds support auto-growing multiline input with scroll ca
   assert.ok(NATIVE_COMPOSER_MIN_HEIGHT >= 36 && NATIVE_COMPOSER_MIN_HEIGHT <= 44);
   assert.ok(NATIVE_COMPOSER_MAX_HEIGHT >= 100 && NATIVE_COMPOSER_MAX_HEIGHT <= 160);
   assert.ok(NATIVE_COMPOSER_MAX_HEIGHT > NATIVE_COMPOSER_MIN_HEIGHT);
-});
-
-test('nativeQueuedSteerAvailable offers 1-tap Steer only for unsubmitted queued messages while running', () => {
-  const runningInterruptible = {
-    state: 'running' as const,
-    capabilities: {
-      modes: ['default' as const],
-      streaming: true,
-      tools: true,
-      approvals: true,
-      questions: false,
-      interrupt: true,
-      resume: true,
-    },
-  };
-  const queued = {
-    commandId: 'c1',
-    generation: 'g1',
-    state: 'pending' as const,
-    queued: true,
-    submitted: false,
-    accepted: false,
-  };
-  assert.equal(nativeQueuedSteerAvailable(runningInterruptible, queued, true, false), true);
-  assert.equal(
-    nativeQueuedSteerAvailable(runningInterruptible, { ...queued, steered: true }, true, false),
-    false,
-  );
-  assert.equal(
-    nativeQueuedSteerAvailable({ ...runningInterruptible, state: 'idle' }, queued, true, false),
-    false,
-  );
-  assert.equal(
-    nativeQueuedSteerAvailable(
-      {
-        ...runningInterruptible,
-        capabilities: { ...runningInterruptible.capabilities, interrupt: false },
-      },
-      queued,
-      true,
-      false,
-    ),
-    false,
-  );
-  assert.equal(nativeQueuedSteerAvailable(runningInterruptible, queued, false, false), false);
-  assert.equal(nativeQueuedSteerAvailable(runningInterruptible, queued, true, true), false);
-  // Only the first queued command in the generation is steerable when multiple messages are queued.
-  assert.equal(
-    nativeQueuedSteerAvailable(runningInterruptible, queued, true, false, [
-      { ...queued, commandId: 'c0' },
-      queued,
-    ]),
-    false,
-  );
-  assert.equal(
-    nativeQueuedSteerAvailable(runningInterruptible, queued, true, false, [
-      queued,
-      { ...queued, commandId: 'c2' },
-    ]),
-    true,
-  );
-  assert.equal(
-    nativeQueuedSteerAvailable(runningInterruptible, queued, true, false, [
-      queued,
-      { ...queued, commandId: 'c-steer', steered: true },
-    ]),
-    false,
-  );
 });

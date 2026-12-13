@@ -488,18 +488,12 @@ export function NativePendingMessageCard({
   attachmentPreviewUris,
   delivery,
   onDisclosure,
-  steer,
-  edit,
 }: {
   text: string;
   attachments?: readonly NativeChatAttachmentRef[];
   attachmentPreviewUris?: Readonly<Record<string, string>>;
   delivery: string;
   onDisclosure: () => void;
-  /** Interrupt the active turn so this already-queued message sends next. */
-  steer?: { disabled: boolean; onPress: () => void };
-  /** A queued message the host can still remove: Edit takes it back into the composer. */
-  edit?: { disabled: boolean; onPress: () => void };
 }) {
   return (
     <NativeCopyableCard
@@ -508,38 +502,6 @@ export function NativePendingMessageCard({
       roleLabel={`You · ${delivery}`}
       testID="companion-native-pending-message"
       isUser
-      footer={
-        steer || edit ? (
-          <View style={styles.pendingActionRow}>
-            {steer ? (
-              <Pressable
-                testID="companion-native-queued-steer"
-                accessibilityRole="button"
-                accessibilityLabel="Steer"
-                accessibilityHint="Interrupts the current turn and sends this message"
-                accessibilityState={{ disabled: steer.disabled }}
-                disabled={steer.disabled}
-                style={[styles.inlineAction, steer.disabled && styles.disabled]}
-                onPress={steer.onPress}
-              >
-                <Text style={styles.inlineActionText}>Steer</Text>
-              </Pressable>
-            ) : null}
-            {edit ? (
-              <Pressable
-                testID="companion-native-edit"
-                accessibilityRole="button"
-                accessibilityState={{ disabled: edit.disabled }}
-                disabled={edit.disabled}
-                style={[styles.inlineAction, edit.disabled && styles.disabled]}
-                onPress={edit.onPress}
-              >
-                <Text style={styles.inlineActionText}>Edit</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : undefined
-      }
     >
       <NativeMessageAttachments attachments={attachments} previewUris={attachmentPreviewUris} />
       {text ? (

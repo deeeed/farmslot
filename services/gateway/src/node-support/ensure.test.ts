@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { FILE_TRANSFER_CHUNK_MAX_BYTES, NODE_LINK_LIMITS } from '@farmslot/protocol';
+
+import '../core/private-cache.test-support.js';
 
 import {
   farmslotRoot,
@@ -16,8 +18,10 @@ import {
 } from '../core/index.js';
 import {
   nodeSupportHashPath,
+  RUNNER_OBSERVABILITY_BUNDLE_HASH,
   RUNNER_OBSERVABILITY_SUPPORT_PATHS,
 } from '../runners/runner-observability.js';
+import { makeVars } from '../runners/test-fixtures.js';
 
 import { persistedNodeSupportRuns } from './activation.js';
 import {
@@ -29,6 +33,7 @@ import {
   type NodeSupportIo,
   selectedNodeSupportDir,
 } from './ensure.js';
+import { supportHash } from './files.js';
 import { remapRemoteFarmRefs } from './remote-command.js';
 import { fakeSupportHomeResult, isSupportHomeCommand } from './support-test-fixtures.js';
 
@@ -53,21 +58,26 @@ test.before(() => {
 });
 test.after(() => rmSync(projectRoot, { recursive: true, force: true }));
 
-const projectVars = {
-  projectName: 'ensure-test',
+const projectVars: ProjectVars = {
+  projectConfig: path.join(projectRoot, 'project.json'),
   projectJson: {},
+  projectName: 'ensure-test',
+  projectFixturesDir: path.join(projectRoot, 'fixtures'),
+  projectTemplatesDir: path.join(projectRoot, 'templates'),
   runtimeDir: '.agent',
-} as unknown as ProjectVars;
+  artifactDir: 'artifacts',
+};
 
-function remoteVars(slotId = 'macpro-x-1'): SlotVars {
-  return {
+/** A slot on another machine: its support is collected and shipped, never read locally. */
+function remoteVars(slotId = 'farmnode-x-1'): SlotVars {
+  return makeVars({
     slotId,
-    host: 'macpro.local',
-    machine: 'macpro',
-    sshTarget: 'deeeed@macpro.local',
+    host: 'farmnode.local',
+    machine: 'farmnode',
+    sshTarget: 'user@farmnode.local',
     projectName: 'ensure-test',
     remoteRepo: '/Users/deeeed/dev/x',
-  } as unknown as SlotVars;
+  });
 }
 
 interface Recorded {
@@ -462,6 +472,54 @@ test('a fixture check whose node drops renders without a selection instead of fa
     },
   };
   assert.equal(await fixtureCheckVars(remoteVars(), projectVars, 5_000, dropped), undefined);
+});
+
+test('a checkout that moved under the running gateway still ships the runner support read at start', async (t) => {
+  const moved = mkdtempSync(path.join(os.tmpdir(), 'moved-checkout-'));
+  const previousRoot = process.env.FARMSLOT_ROOT;
+  const changed = 'scripts/runners/hook-progress.mjs';
+  const removed = 'packages/pi-extension/src/tool-output-sanitize.ts';
+  for (const [file, content] of [
+    ['CLAUDE.md', '# Moved checkout'],
+    ['scripts/dev.sh', ''],
+    ['services/gateway/package.json', '{}'],
+    ['scripts/write-runtime-context.sh', '#!/bin/sh'],
+    ['scripts/lib/resolve-farmslot-cli.sh', '#!/bin/sh'],
+    ['projects/ensure-test/project.json', readFileSync(projectVars.projectConfig, 'utf8')],
+    ...RUNNER_OBSERVABILITY_SUPPORT_PATHS.filter((file) => file !== removed).map((file) => [
+      file,
+      readFileSync(path.join(farmslotRoot(), file), 'utf8') + (file === changed ? '// pulled' : ''),
+    ]),
+  ]) {
+    mkdirSync(path.dirname(path.join(moved, file)), { recursive: true });
+    writeFileSync(path.join(moved, file), content);
+  }
+  process.env.FARMSLOT_ROOT = moved;
+  t.after(() => {
+    if (previousRoot === undefined) delete process.env.FARMSLOT_ROOT;
+    else process.env.FARMSLOT_ROOT = previousRoot;
+    rmSync(moved, { recursive: true, force: true });
+  });
+  assert.equal(farmslotRoot(), moved);
+
+  // Named one by one, and inside walked directories.
+  for (const paths of [
+    nodeSupportBundlePaths('ensure-test', {}),
+    ['packages/pi-extension', 'packages/agent-runtime', 'packages/slot-config', 'scripts'],
+  ]) {
+    const { files, inputs } = await collectNodeSupportBundle('ensure-test', paths);
+    const runnerFiles = files.filter((file) =>
+      RUNNER_OBSERVABILITY_SUPPORT_PATHS.includes(file.relativePath),
+    );
+    assert.equal(supportHash(runnerFiles), RUNNER_OBSERVABILITY_BUNDLE_HASH);
+    assert.equal(new Set(files.map((file) => file.relativePath)).size, files.length);
+    // The held bundle is not collected again for bytes it does not ship.
+    assert.ok(!inputs.followed.includes(path.join(moved, changed)));
+  }
+
+  const { io } = fakeIo({ remoteManifestHash: null });
+  const state = await ensureNodeSupportBundle(remoteVars(), '.agent', { projectVars, io });
+  assert.equal(state?.published, true);
 });
 
 test('gateway source drift refuses a collected bundle before selection or publication', async () => {

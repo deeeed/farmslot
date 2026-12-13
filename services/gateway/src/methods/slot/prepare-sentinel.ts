@@ -7,6 +7,7 @@ import { execOnSlot, isLocal, loadSlotVars, type SlotVars } from '../../core/ind
 import { shellQuote } from '../../core/tmux.js';
 import { currentFarmPaths } from '../../fleet/farm-paths.js';
 import { withoutNodeReconnectWait } from '../../fleet/node-rpc.js';
+import { slotStorageError } from '../../fleet/slot-storage.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 
 import { resolvePrepareRuntimeDir } from './prepare-command.js';
@@ -294,6 +295,8 @@ export async function reconcileStalePrepareLocks(): Promise<void> {
         );
       }
     } catch (error) {
+      // No checkout, no lock to clear; the fleet already says why the slot is unavailable.
+      if (slotStorageError(slotId)) return;
       console.warn(
         `[slot.prepare] startup reconcile skipped for ${slotId}: ${error instanceof Error ? error.message : String(error)}`,
       );

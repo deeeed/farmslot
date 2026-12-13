@@ -27,6 +27,25 @@ sandbox_runtime_dir() {
   printf '%s\n' "${FARMSLOT_RUNTIME_DIR:-$1/.sandbox/farmslot-farm/agent}"
 }
 
+# An authenticated sandbox keeps its own home: credential store activation never
+# unlatches, so sharing one would leave the slot's solo sandbox requiring sign-in.
+SANDBOX_AUTH_HOME_NAME=home-auth
+
+# True when the last stack that became ready in <runtime dir> was authenticated.
+sandbox_auth_recorded() {
+  [[ -f "$1/isolated-home" && "$(cat "$1/isolated-home")" == */"$SANDBOX_AUTH_HOME_NAME" ]]
+}
+
+# sandbox_select_auth_profile <runtime dir> <gateway port>: point the recipe runner
+# and the commands it starts at an authenticated sandbox's automation profile.
+# They read the credential from that home; no caller handles it.
+sandbox_select_auth_profile() {
+  sandbox_auth_recorded "$1" || return 0
+  export FARMSLOT_HOME="$(cat "$1/isolated-home")"
+  export FARMSLOT_GATEWAY_PROFILE=proof
+  export FARMSLOT_GATEWAY="ws://127.0.0.1:$2" GW_URL="ws://127.0.0.1:$2"
+}
+
 # Agent sandboxes run without file watchers; FARMSLOT_DEV_WATCH=1 opts into hot reload.
 sandbox_dev_watch_mode() {
   if [[ "${FARMSLOT_DEV_WATCH:-0}" == 1 ]]; then echo watch; else echo no-watch; fi

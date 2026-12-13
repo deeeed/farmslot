@@ -14,6 +14,7 @@ import { openNativeRunHistory } from '../../lib/run-collections';
 import { useConnectionStore } from '../../store/connection';
 import { type GlobalFilters, useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
+import { useHeldConnection } from '../../store/held-connection';
 import { type RunFilters, useRunFilterStore } from '../../store/run-filters';
 import { useRunStore } from '../../store/runs';
 import { useWatchlistStore } from '../../store/watchlist';
@@ -42,6 +43,7 @@ function useRunsStoreBindings() {
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
   const artifactAuthHeaders = useConnectionStore((s) => s.activeProfileHttpAuthHeaders);
   const connected = status === 'connected';
+  const heldConnected = useHeldConnection();
   const runsCanAct = useRunStore((s) => canActOn(s.observation, connected));
   const filters = useFilterStore((s) => s.filters);
   const clearFilters = useFilterStore((s) => s.clearAll);
@@ -62,6 +64,7 @@ function useRunsStoreBindings() {
     historyLoading,
     client,
     connected,
+    heldConnected,
     runsActionable: runsCanAct && Boolean(client),
     authorityEpoch,
     lastSyncError,
@@ -231,7 +234,7 @@ export function useRunsScreenController() {
     deferredSearchQuery: scope.deferredSearchQuery,
   });
   const archive = useRunsArchive(store.client);
-  const showScopeBar = store.connected || store.hasRunData;
+  const showScopeBar = store.heldConnected || store.hasRunData;
   const scrollControls = useRunsScrollControls({
     showScopeBar,
     runRowsLength: listData.runRows.length,
@@ -246,7 +249,7 @@ export function useRunsScreenController() {
   );
   const runsSyncMessage = deriveRunsSyncMessage(store.historyLoading, store.activeLoading);
   const emptyState = deriveRunsEmptyState({
-    connected: store.connected,
+    connected: store.heldConnected,
     runsSyncMessage,
     hasSearchQuery: listData.hasSearchQuery,
     hasFilters,

@@ -12,6 +12,7 @@ import {
   type FleetStatus,
   type FleetStatusParams,
   type FleetStatusResult,
+  hasUnsettledRunExecution,
   isSlotFreedByPark,
   readDefaultBranchProbe,
   type ReadinessRecord,
@@ -61,6 +62,7 @@ import { manualReservationRefreshFields } from '../fleet/manual-reservation.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { runLoggedProbeBatch } from '../fleet/probe-failure-log.js';
 import { activeSlotPhaseForRun, slotOwnershipFieldsForRun } from '../fleet/slot-ownership.js';
+import { slotStorageError } from '../fleet/slot-storage.js';
 import {
   loadFleetStatus,
   loadPoolConfigs,
@@ -88,6 +90,12 @@ import {
   markFailedWorkspacesUnverified,
   observedFleetWorkspaces,
 } from './slot/workspace.js';
+import {
+  type HostCheck,
+  type PoolSlotEntry,
+  type SlotCheckResult,
+  unmountedSlotCheck,
+} from './fleet-slot-check.js';
 import { runSlotProbeBatches, type SlotProbeOutcome } from './slot-probe-batch.js';
 
 const loadExec = lazyImport(() => import('../core/exec.js'));
@@ -332,34 +340,6 @@ export async function fleetMonitorStatus(
 }
 
 // ─── fleetRefresh — native TS port of farm-status.sh collect mode ───
-
-export interface SlotCheckResult {
-  slot: string;
-  machine: string;
-  platform: string;
-  project: string;
-  ssh: string;
-  dev: string;
-  devserver: string;
-  device: string;
-  cdp: string;
-  fixtures: string;
-  branch: string;
-  headSha?: string;
-  session?: string;
-  repo?: string;
-  linkedWorktree?: boolean;
-  agent: string;
-  enabled: boolean;
-  mode: string;
-  dispatchable: boolean;
-  repoBlocker?: string;
-  /** When the repo probe behind `repoBlocker` started; an older observation never replaces a newer verdict. */
-  repoObservedAt?: string;
-  /** Why the slot's config could not be loaded; the row keeps its pool resources but is not probed or dispatchable. */
-  configError?: string;
-  resources?: Record<string, Record<string, string | number | boolean>>;
-}
 
 interface PreviousSlotStatus {
   agent?: string;
@@ -650,10 +630,12 @@ async function runFleetHealthRefresh(): Promise<FleetStatusResult> {
 export function buildFleetRefreshSnapshot(
   currentRows: ReadonlyArray<Readonly<FarmStatusSlotRow>>,
   results: SlotCheckResult[],
-  activeRuns: Run[],
+  listedRuns: Run[],
   checkedAt: string,
   unread: UnreadPools = { errors: [], slots: new Set() },
 ) {
+  // An active list keeps failed runs on show; only a run that still executes occupies its slot.
+  const activeRuns = listedRuns.filter(hasUnsettledRunExecution);
   const lostLeases = missingRunningStepLeases(currentRows, activeRuns);
   const prevSlots: Record<string, PreviousSlotStatus> = {};
   for (const row of currentRows) {
@@ -969,16 +951,13 @@ export async function loadAllPools(
 
 // ─── Check SSH per unique machine ───
 
-/** A host's reachability; `unloadable` when no slot on it has a config that loads. */
-export type HostCheck = 'local' | 'ok' | 'fail' | 'skip' | 'unloadable';
-
 export async function checkSSHPerMachine(
   pools: RawPoolJson[],
   load: (slotId: string) => Promise<SlotVars> = loadSlotVars,
   exec: (
     vars: SlotVars,
     cmd: string,
-    opts: { timeout: number },
+    opts: { timeout: number; cwd: string },
   ) => Promise<ExecResult> = execOnSlot,
 ): Promise<Map<string, HostCheck>> {
   const status = new Map<string, HostCheck>();
@@ -1017,7 +996,11 @@ export async function checkSSHPerMachine(
             return;
           }
           try {
-            const result = await exec(vars, 'echo ok', { timeout: SLOT_CHECK_TIMEOUT_MS });
+            // From `/`: this asks for the host, and the slot's own volume may not be mounted.
+            const result = await exec(vars, 'echo ok', {
+              timeout: SLOT_CHECK_TIMEOUT_MS,
+              cwd: '/',
+            });
             status.set(key, result.exitCode === 0 ? 'ok' : 'fail');
           } catch {
             status.set(key, 'fail');
@@ -1039,13 +1022,19 @@ async function checkAllSlots(
 ): Promise<SlotCheckResult[]> {
   // Group by machine for parallel execution
   const byMachine = new Map<string, Array<{ pool: RawPoolJson; slotIdx: number }>>();
+  const allResults: SlotCheckResult[] = [];
   for (const entry of entries) {
+    // Every probe reads the checkout, so with its volume away there is nothing to probe. The
+    // reason comes from the live overlay, not from this saved row.
+    const slot = entry.pool.slots[entry.slotIdx];
+    if (effectiveSlotMode(slot) !== 'disabled' && slotStorageError(slot.id)) {
+      allResults.push(unmountedSlotCheck(entry, sshStatus.get(entry.pool.host)));
+      continue;
+    }
     const key = entry.pool.machine;
     if (!byMachine.has(key)) byMachine.set(key, []);
     byMachine.get(key)!.push(entry);
   }
-
-  const allResults: SlotCheckResult[] = [];
 
   // Run all machines in parallel
   const machinePromises = Array.from(byMachine.entries()).map(
@@ -1103,12 +1092,6 @@ function machineAgents(
       return new Map();
     },
   );
-}
-
-/** One pool slot, addressed by its pool and index. */
-export interface PoolSlotEntry {
-  pool: RawPoolJson;
-  slotIdx: number;
 }
 
 /** One host's slots, a few at a time; also the local background `fleet.probeMachine` body. */

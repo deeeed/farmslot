@@ -11,11 +11,14 @@ import {
   copyFile,
   cp,
   link,
+  lstat,
   mkdir,
+  readdir,
   readFile,
   rename,
   rm,
   symlink,
+  unlink,
   writeFile,
 } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
@@ -254,6 +257,32 @@ export async function installCheckoutCli(root: string, fixture: string): Promise
   paths['@farmslot/agent-runtime/*'] = [path.join(runtime, 'src/*')];
   await writeJson(path.join(cli, 'tsconfig.json'), config);
   return path.join(cli, 'bin/farmslot.mjs');
+}
+
+/** Replace the fixture's symlinked path with a real copy, splitting symlinked parents into real dirs. */
+export async function materialize(root: string, fixture: string, relative: string) {
+  const parts = relative.split('/');
+  if (!existsSync(path.join(root, relative))) return;
+  let current = fixture;
+  for (let index = 0; index < parts.length; index++) {
+    const next = path.join(current, parts[index]!);
+    const source = path.join(root, ...parts.slice(0, index + 1));
+    const stat = await lstat(next).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (index === parts.length - 1) {
+      if (stat?.isSymbolicLink()) await unlink(next);
+      if (!stat || stat.isSymbolicLink())
+        await cp(source, next, { recursive: true, dereference: true });
+    } else if (stat?.isSymbolicLink()) {
+      await unlink(next);
+      await mkdir(next);
+      for (const entry of await readdir(source))
+        await symlink(path.join(source, entry), path.join(next, entry));
+    }
+    current = next;
+  }
 }
 
 export async function writeJson(file: string, value: unknown): Promise<void> {

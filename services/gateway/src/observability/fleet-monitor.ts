@@ -181,7 +181,7 @@ export function startMonitor(eventHandler: MonitorEventHandler): void {
   persistTimer.unref();
 }
 
-export function stopMonitor(): void {
+export function stopMonitor(): Promise<void> {
   if (fleetTimer) {
     clearInterval(fleetTimer);
     fleetTimer = null;
@@ -194,7 +194,7 @@ export function stopMonitor(): void {
     clearInterval(persistTimer);
     persistTimer = null;
   }
-  saveMonitorState();
+  return saveMonitorState();
 }
 
 // ─── Decision scanning ───

@@ -48,8 +48,6 @@ export interface TranscriptRenderState {
   pendingText: string | undefined;
   pendingAttachments: Controller['viewModel']['pendingAttachments'];
   delivery: string;
-  canSteerQueued: boolean;
-  canEdit: boolean;
   writable: boolean;
   busy: boolean;
   responses: Controller['viewModel']['responses'];
@@ -197,8 +195,6 @@ function buildTranscriptRenderState(params: {
     pendingText: vm.pendingText,
     pendingAttachments: vm.pendingAttachments,
     delivery: params.delivery,
-    canSteerQueued: vm.canSteerQueued,
-    canEdit: vm.canEdit,
     writable: vm.writable,
     busy: vm.busy,
     responses: vm.responses,
@@ -251,8 +247,6 @@ function useTranscriptListExtraData(params: {
       pendingText: vm.pendingText,
       pendingAttachments: vm.pendingAttachments,
       delivery,
-      canSteerQueued: vm.canSteerQueued,
-      canEdit: vm.canEdit,
       writable: vm.writable,
       busy: vm.busy,
       responses: vm.responses,
@@ -286,8 +280,6 @@ function useTranscriptListExtraData(params: {
       vm.pendingText,
       vm.pendingAttachments,
       delivery,
-      vm.canSteerQueued,
-      vm.canEdit,
       vm.writable,
       vm.busy,
       vm.responses,

@@ -23,6 +23,7 @@ import { prepareIdleRunnerUpgrade, prepareUpgrade } from './manager/admission.js
 import { closeSession } from './manager/close.js';
 import { openConversation } from './manager/conversation-view.js';
 import { appendSessionEvent } from './manager/events.js';
+import { HostStoppedSessions, readGracefulRetireHostPid } from './manager/host-stop.js';
 import {
   cancelSessionCommand,
   interruptSession,
@@ -74,6 +75,7 @@ export { resolveNativeExecutable } from './manager/environment.js';
 export class NativeSessionManager {
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly state: ManagerState;
+  private readonly hostStopped: HostStoppedSessions;
 
   constructor(root: string, executionNodeId = 'local') {
     privateRootDirectory(root);
@@ -94,7 +96,20 @@ export class NativeSessionManager {
       scheduleQueuedInput: (record) => scheduleQueuedInput(state, record),
     };
     this.state = state;
-    loadPersistedSessions(state, (record, event) => this.append(record, event));
+    this.hostStopped = new HostStoppedSessions(state);
+    const retiredHostPid = readGracefulRetireHostPid(state);
+    loadPersistedSessions(state, (record) => this.hostStopped.add(record, retiredHostPid));
+  }
+
+  /** The new host's first work: the sessions its predecessor's clean stop ended. */
+  resumeHostStopped(log: (message: string) => void): Promise<void> {
+    return this.hostStopped.resumeAll(log);
+  }
+
+  /** Runs `input` now, or once the session lost with the previous host has a runner again. */
+  private whenReady<T>(owner: string, id: string, input: () => T): T | Promise<T> {
+    const ready = this.hostStopped.ready(owner, id);
+    return ready ? ready.then(input) : input();
   }
 
   /** Atomically fence new admissions only when no live or pre-reservation work exists. */
@@ -119,7 +134,9 @@ export class NativeSessionManager {
     requester?: NativeSessionRequester,
     trustedExecutable?: string,
   ): Promise<NativeSessionInfo> {
-    return createSession(this.state, owner, params, workerLaunch, requester, trustedExecutable);
+    const create = () =>
+      createSession(this.state, owner, params, workerLaunch, requester, trustedExecutable);
+    return (workerLaunch ? undefined : this.hostStopped.join(owner, params, create)) ?? create();
   }
 
   ensure(
@@ -273,7 +290,9 @@ export class NativeSessionManager {
   }
 
   setApprovalMode(owner: string, id: string, mode: NativeApprovalMode): Promise<NativeSessionInfo> {
-    return setSessionApprovalMode(this.state, owner, id, mode);
+    return Promise.resolve(
+      this.whenReady(owner, id, () => setSessionApprovalMode(this.state, owner, id, mode)),
+    );
   }
 
   compactWorker(
@@ -300,8 +319,8 @@ export class NativeSessionManager {
     owner: string,
     id: string,
     payload: NativeAttachmentChunkPayload,
-  ): NativeSessionAttachmentUploadResult {
-    return uploadSessionAttachment(this.state, owner, id, payload);
+  ): NativeSessionAttachmentUploadResult | Promise<NativeSessionAttachmentUploadResult> {
+    return this.whenReady(owner, id, () => uploadSessionAttachment(this.state, owner, id, payload));
   }
 
   send(
@@ -311,7 +330,11 @@ export class NativeSessionManager {
     text: string,
     attachments?: NativeChatAttachmentInput[],
   ): Promise<NativeSessionSendResult> {
-    return sendSessionInput(this.state, owner, id, commandId, text, attachments);
+    return Promise.resolve(
+      this.whenReady(owner, id, () =>
+        sendSessionInput(this.state, owner, id, commandId, text, attachments),
+      ),
+    );
   }
 
   /**
@@ -329,7 +352,11 @@ export class NativeSessionManager {
     text: string,
     attachments?: NativeChatAttachmentInput[],
   ): Promise<NativeSessionSendResult> {
-    return steerSessionInput(this.state, owner, id, commandId, text, attachments);
+    return Promise.resolve(
+      this.whenReady(owner, id, () =>
+        steerSessionInput(this.state, owner, id, commandId, text, attachments),
+      ),
+    );
   }
 
   /**
@@ -373,6 +400,7 @@ export class NativeSessionManager {
   }
 
   close(owner: string, id: string, options?: { ifIdle?: boolean }): Promise<void> {
+    this.hostStopped.cancel(owner, id, options);
     return closeSession(this.state, owner, id, options);
   }
 }

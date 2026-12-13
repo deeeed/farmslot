@@ -29,7 +29,10 @@ import { getNode } from '../fleet/machine-registry.js';
 import { wrapWorkerShellCommand } from '../runners/launch-command.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 import { getRunnerDefinition } from '../runners/registry.js';
-import { RUNNER_OBSERVABILITY_BUNDLE_HASH } from '../runners/runner-observability.js';
+import {
+  RUNNER_OBSERVABILITY_BUNDLE_HASH,
+  runnerObservabilitySource,
+} from '../runners/runner-observability.js';
 import { getRun, updateRunStep } from '../runs/store.js';
 import { runtimeCapabilityStatus } from '../runtime-capabilities/registry-handle.js';
 import { verifyExecutionSources } from '../sources/runtime.js';
@@ -274,7 +277,7 @@ export async function admitWorkerLaunch(
           let runnerObservability: WorkerSourceExpectation['runnerObservability'];
           if (requiresBundle) {
             runnerObservability = {
-              sourceDir: input.supportDir ?? null,
+              sourceDir: runnerObservabilitySource(input.vars, input.supportDir) ?? null,
               hash: RUNNER_OBSERVABILITY_BUNDLE_HASH,
             };
           }

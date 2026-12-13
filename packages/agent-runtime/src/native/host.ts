@@ -255,7 +255,7 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
               break;
             case NATIVE_WORKER_UPLOAD_ATTACHMENT:
               manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
-              value = manager.uploadAttachment(p.owner, p.id, p.attachment);
+              value = await manager.uploadAttachment(p.owner, p.id, p.attachment);
               break;
             case NATIVE_WORKER_CANCEL_COMMAND:
               manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
@@ -297,7 +297,7 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
               break;
             case 'uploadAttachment':
               manager.assertUnmanagedSession(p.owner, p.id);
-              value = manager.uploadAttachment(p.owner, p.id, p.attachment);
+              value = await manager.uploadAttachment(p.owner, p.id, p.attachment);
               break;
           }
         if (!socket.destroyed) socket.end(JSON.stringify({ value: value ?? null }));
@@ -316,4 +316,7 @@ try {
 server.listen(identity.socket, () => {
   chmodSync(identity.socket, 0o600);
   process.send?.('ready');
+  void manager.resumeHostStopped((message) =>
+    process.stderr.write(`${new Date().toISOString()} ${message}\n`),
+  );
 });

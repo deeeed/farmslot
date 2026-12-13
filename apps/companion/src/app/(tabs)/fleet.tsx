@@ -69,6 +69,7 @@ import {
 import { useConnectionStore } from '../../store/connection';
 import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
+import { useHeldConnection } from '../../store/held-connection';
 import { useRunStore } from '../../store/runs';
 
 const FleetLiveFocusContext = createContext(true);
@@ -263,7 +264,7 @@ function FleetScreen() {
   const rawFleet = useFleetStore((s) => s.fleet);
   const observation = useFleetStore((s) => s.observation);
   const runs = useRunStore((s) => s.runs);
-  const status = useConnectionStore((s) => s.status);
+  const connected = useHeldConnection();
   const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const filters = useFilterStore((s) => s.filters);
   const clearFilters = useFilterStore((s) => s.clearAll);
@@ -311,10 +312,17 @@ function FleetScreen() {
 
   const summaryText = useMemo(() => {
     // Offline, the connection banner says so; the summary stays empty.
-    if (!fleet) return status === 'connected' ? 'Loading fleet…' : '';
+    if (!fleet) return connected ? 'Loading fleet…' : '';
     const suffix = latchedGlobalFilters ? ` (filtered from ${fleet.slots.length})` : '';
     return `${fleetCounts.busy} working · ${fleetCounts.ready} ready · ${fleetCounts.total} active${suffix}`;
-  }, [fleet, fleetCounts.busy, fleetCounts.ready, fleetCounts.total, latchedGlobalFilters, status]);
+  }, [
+    fleet,
+    fleetCounts.busy,
+    fleetCounts.ready,
+    fleetCounts.total,
+    latchedGlobalFilters,
+    connected,
+  ]);
 
   const listRef = useRef<FlashListRef<FleetListItem>>(null);
   const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(112);

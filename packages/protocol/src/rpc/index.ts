@@ -18,6 +18,7 @@ export * from './gateway.js';
 export * from './git.js';
 export * from './intelligence.js';
 export * from './machine-pause.js';
+export * from './native-approval-mode.js';
 export * from './native-attachment.js';
 export * from './native-node-dir.js';
 export * from './native-profile.js';

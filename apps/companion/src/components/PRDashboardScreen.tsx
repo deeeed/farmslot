@@ -41,6 +41,7 @@ import {
 } from '../lib/workspace-navigation';
 import { useConnectionStore } from '../store/connection';
 import { useFilterStore } from '../store/filters';
+import { useHeldConnection } from '../store/held-connection';
 import { usePRStore } from '../store/prs';
 
 import { createAnimatedFlashList, useCollapsibleHeaderScroll } from './CollapsibleHeader';
@@ -126,6 +127,7 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
   const focused = useSafeIsFocused();
   const client = useConnectionStore((s) => s.client);
   const status = useConnectionStore((s) => s.status);
+  const heldConnected = useHeldConnection();
   const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const globalFilters = useFilterStore((s) => s.filters);
   const clearGlobalFilters = useFilterStore((s) => s.clearAll);
@@ -527,7 +529,7 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
         <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
           {header}
           <Text style={baseStyles.textSecondary}>
-            {status !== 'connected'
+            {!heldConnected
               ? 'Connect to gateway.'
               : observation.error
                 ? 'Retry the failed PR read, or check GitHub explicitly.'

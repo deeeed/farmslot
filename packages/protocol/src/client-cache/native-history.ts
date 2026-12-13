@@ -348,7 +348,9 @@ export function nativeTimeline(
     } else if (event.type === 'plan.updated' && event.plan) {
       // Each update is the whole plan of its kind in that turn: it replaces the entry in place,
       // keeping its sequence, so cached history keeps only the latest plan under the same key.
-      const identity = eventScopedKey(event.generation, event.commandId, event.plan.kind);
+      // A turn the runner started itself has no command, so its own ID tells it apart.
+      const turn = event.commandId ?? event.turnId;
+      const identity = eventScopedKey(event.generation, turn, event.plan.kind);
       const previous = plans.get(identity);
       if (previous) {
         previous.event = { ...event, sequence: previous.key };
@@ -1050,9 +1052,11 @@ export function nativeMessageCancelable(
 
 /**
  * Whether a client may release the one message it holds. It settles when its turn ends, and
- * earlier once the runner accepted it and the conversation shows it: nothing is left to hold it
- * for, so the reader can queue or steer the next message while that turn runs. A confirmed
- * replacement generation must not inherit the old browser input lock.
+ * earlier once the conversation shows it and the runner accepted it, or has it as a steer: nothing
+ * is left to hold it for, so the reader can queue or steer the next message while that turn runs.
+ * A runner may accept a steer only when its running tool call ends, so a steer settles on the host's
+ * own record of submitting it. That record precedes the runner's answer, which may still be unknown;
+ * the host never submits the message twice. A confirmed replacement generation must not inherit the old browser input lock.
  */
 export function nativeCommandLockSettled(
   command: { commandId: string; generation: string },
@@ -1068,7 +1072,8 @@ export function nativeCommandLockSettled(
     command.generation !== currentGeneration ||
     (own &&
       (['completed', 'failed'].includes(receipt.state) ||
-        (receipt.accepted && nativeMessageShown(events, command.commandId)))) ||
+        ((receipt.accepted || (receipt.steered && receipt.submitted)) &&
+          nativeMessageShown(events, command.commandId)))) ||
     events.some(
       (event) =>
         event.type === 'turn.completed' &&

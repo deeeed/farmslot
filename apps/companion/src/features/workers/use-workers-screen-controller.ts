@@ -7,6 +7,7 @@ import type { NativeSessionInfo, TmuxWorkerRef, TmuxWorkerSummary } from '@farms
 
 import { useCollapsibleHeaderScroll } from '../../components/CollapsibleHeader';
 import { triggerSelectionHaptic } from '../../lib/haptics';
+import { heldDataUsable } from '../../lib/resource-read-status';
 import {
   nativeSessionRouteParams,
   nativeSessionTitle,
@@ -193,7 +194,10 @@ export function useWorkersScreenController() {
     error: watchlist.error,
     handleRefresh,
     listExtraData,
-    observationStatus: observations.observation.status,
+    // Rows on screen stay usable while a reread is in flight or is quietly retried.
+    needsRetry:
+      observations.observation.status !== 'ready' &&
+      !heldDataUsable(observations.observation, true),
     refreshing: observations.refreshing,
     removeWatchedEntry: watchlist.removeWatchedEntry,
     removeWatchedOrchestratorItem,

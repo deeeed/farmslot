@@ -82,6 +82,16 @@ export function buildBlindGitCommand(
   );
 }
 
+/**
+ * Runs a node-side command holding the capsule's trial browser lock, which
+ * restore takes too (blind-git.py `start_trial_browser`). It runs only while
+ * the capsule's temp allocation is intact, with the lock on fd 9.
+ */
+export function withTrialBrowserLock(command: string, capsule: string): string {
+  const request = JSON.stringify({ action: 'trial-browser-start', capsule, command });
+  return `python3 - ${shSingleQuote(request)} <<'FARMSLOT_BLIND_GIT_PY'\n${script}\nFARMSLOT_BLIND_GIT_PY`;
+}
+
 export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'> & {
   browserCdpPort?: number;
 };
@@ -153,6 +163,7 @@ const BLIND_ENVIRONMENT = [
   'RECIPE_WEB_DAPP_POLICY',
   'RECIPE_HARNESS_CHROME_BIN',
   'RECIPE_HARNESS_BROWSER',
+  'MM_HARNESS_BIN',
   'TERMINAL_CHROME_BIN',
   'WATCHER_PORT',
   'METRO_PORT',

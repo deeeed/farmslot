@@ -21,10 +21,12 @@ export const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** How long an idle-runner upgrade fence holds without the stop that should follow it. */
 export const IDLE_RUNNER_FENCE_MS = Number(process.env.FARMSLOT_NATIVE_IDLE_FENCE_MS) || 60_000;
 
+export function isEndedState(state: NativeSessionInfo['state']): boolean {
+  return state === 'closed' || state === 'failed';
+}
+
 export function isSettledState(info: NativeSessionInfo, pendingCount: number): boolean {
-  return (
-    ['closed', 'failed'].includes(info.state) && info.processStopped === true && pendingCount === 0
-  );
+  return isEndedState(info.state) && info.processStopped === true && pendingCount === 0;
 }
 
 export interface StoredCommand extends NativeCommandReceipt {
@@ -76,7 +78,7 @@ export interface JournalEntry {
   commands?: StoredCommand[];
   pending?: NativeSessionEvent[];
   event?: NativeSessionEvent;
-  /** Set by the supervisor when an idle runner was stopped cleanly for a host refresh. */
+  /** Set by the supervisor when it stopped the runner cleanly with its host. */
   gracefulHostStop?: boolean;
 }
 
@@ -90,7 +92,7 @@ export interface SessionRecord {
   adapter?: NativeAdapterSession;
   startup?: Promise<NativeAdapterSession>;
   startupAbort?: AbortController;
-  /** True when the last persisted record was stopped cleanly while idle for a host refresh. */
+  /** True when the last persisted record was stopped cleanly with its host. */
   gracefulHostStop?: boolean;
   /** An uncertain initial journal write cannot become a successful retry in this host. */
   reservationError?: Error;

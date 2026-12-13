@@ -30,6 +30,7 @@ import {
   selectAcpAuthMethod,
   setAcpConfigOption,
 } from './acp-rpc.js';
+import { acpSelfTurnCompleted, createAcpSelfTurn } from './acp-self-turn.js';
 import {
   type AcpToolEventScope,
   createAcpSubagentTracker,
@@ -71,6 +72,8 @@ export interface AcpAdapterConfig {
   /** Runner settings that have no CLI flag, added to the session's environment. */
   environment?: (options: NativeAdapterOptions) => Record<string, string>;
   modes: Array<'default' | 'plan'>;
+  /** The agent works without a prompt at times, and ends each model step with a usage update. */
+  startsOwnTurns?: boolean;
   extensionRequest?: (method: string, params: AcpObject) => AcpPendingRequest | undefined;
   extensionNotification?: AcpExtensionNotificationHandler;
   /** Optional override for background subagent transcript poll interval in ms. */
@@ -114,6 +117,16 @@ export function acpRunsToolsUnasked(options: NativeAdapterOptions): boolean {
   );
 }
 
+interface AcpTurn {
+  /** None for a turn the runner started itself. */
+  id?: string;
+  turnId: string;
+  text: string;
+  accepted: boolean;
+  started: boolean;
+  usage: NativeTurnUsage;
+}
+
 /** Common ACP v1 flow, confirmed against the installed Cursor and Grok servers. */
 export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
   const capabilities: NativeSessionCapabilities = {
@@ -134,16 +147,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         throw new Error('Unsupported ACP mode');
       let approvalMode = options.approvalMode ?? 'ask';
       let nativeSessionId = '';
-      let command:
-        | {
-            id: string;
-            turnId: string;
-            text: string;
-            accepted: boolean;
-            started: boolean;
-            usage: NativeTurnUsage;
-          }
-        | undefined;
+      let command: AcpTurn | undefined;
       let closed = false;
       let closing = false;
       let initialized = false;
@@ -178,6 +182,39 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           publish({ type: 'turn.started' });
         }
       };
+      const endTurn = () => {
+        command = undefined;
+        requests.clear();
+        clearAcpParentTools(tools, toolPartialState, toolScopes, nativeSessionId);
+        void subagents.pollNow();
+      };
+      /** Nobody can answer these once their turn is over, and the runner waits for them. */
+      const cancelRequests = () => {
+        for (const { id } of requests.values())
+          rpc.write({ id, result: { outcome: { outcome: 'cancelled' } } });
+        requests.clear();
+      };
+      const selfTurn = config.startsOwnTurns
+        ? createAcpSelfTurn({
+            free: () => initialized && !command && !closed && !closing,
+            waiting: () => requests.size > 0,
+            begin() {
+              command = {
+                turnId: randomUUID(),
+                text: '',
+                accepted: true,
+                started: true,
+                usage: {},
+              };
+              publish({ type: 'turn.started' });
+            },
+            end(outcome) {
+              if (closed || closing) return;
+              publish(acpSelfTurnCompleted(outcome, command?.usage));
+              endTurn();
+            },
+          })
+        : undefined;
       const rpc = new AcpRpc(
         rpcOptions,
         config.args(options),
@@ -205,6 +242,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                     provenance.toolCallId ? tools.get(provenance.toolCallId) : undefined,
                   )
                 : config.extensionRequest?.(method, params);
+            if (request) selfTurn?.asked(!!provenance.subagentId);
             if (!request || !initialized || !command) {
               rpc.write({
                 id: message.id,
@@ -253,6 +291,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             return;
           }
           if (params.sessionId !== nativeSessionId) return;
+          selfTurn?.update(update, nativeSessionId);
           if (kind === 'tool_call' || kind === 'tool_call_update') {
             const id = acpString(update.toolCallId);
             const subagentId = nativeSubagentIdFromToolCallId(id, nativeSessionId);
@@ -311,6 +350,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         },
         (error, processStopped, evidence) => {
           closed = true;
+          selfTurn?.stop();
           requests.clear();
           void subagents.close();
           publish({
@@ -471,86 +511,86 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         },
         async send(text, id, attachments) {
           if (closed || closing) throw new Error('ACP session is closed');
-          if (command) throw new Error('ACP turn is still active');
+          if (command && !selfTurn?.active()) throw new Error('ACP turn is still active');
           if (!text && !attachments?.length) throw new Error('ACP prompt must not be empty');
           const promptBlocks = buildAcpPromptBlocks(text, attachments, promptCapabilities);
-          command = {
-            id,
-            turnId: randomUUID(),
-            text,
-            accepted: false,
-            started: false,
-            usage: {},
-          };
-          // ACP has no separate prompt acknowledgement. Only native activity or its final
-          // response proves acceptance; writing stdin does not. Keep send non-blocking.
-          void rpc
-            .request('session/prompt', { sessionId: nativeSessionId, prompt: promptBlocks }, null)
-            .then(
-              (result) => {
-                if (closed || closing) return;
-                const response = acpObject(result);
-                const stopReason = acpString(response.stopReason);
-                const tokens = acpTurnTokens(response);
-                const usage = { ...command?.usage, ...(tokens ? { tokens } : {}) };
-                accept();
-                publish({
-                  type: 'turn.completed',
-                  status:
-                    stopReason === 'cancelled'
-                      ? 'interrupted'
-                      : stopReason === 'end_turn'
-                        ? 'completed'
-                        : 'failed',
-                  ...(Object.keys(usage).length ? { usage } : {}),
-                  data: { stopReason },
-                });
-                command = undefined;
-                requests.clear();
-                clearAcpParentTools(tools, toolPartialState, toolScopes, nativeSessionId);
-                void subagents.pollNow();
-              },
-              (error) => {
-                if (closed || closing) return;
-                const errorText = error instanceof Error ? error.message : String(error);
-                const errorData = acpPromptErrorData(error);
+          const deliver = () => {
+            if (closed || closing) return;
+            command = {
+              id,
+              turnId: randomUUID(),
+              text,
+              accepted: false,
+              started: false,
+              usage: {},
+            };
+            // ACP has no separate prompt acknowledgement. Only native activity or its final
+            // response proves acceptance; writing stdin does not. Keep send non-blocking.
+            void rpc
+              .request('session/prompt', { sessionId: nativeSessionId, prompt: promptBlocks }, null)
+              .then(
+                (result) => {
+                  if (closed || closing) return;
+                  const response = acpObject(result);
+                  const stopReason = acpString(response.stopReason);
+                  const tokens = acpTurnTokens(response);
+                  const usage = { ...command?.usage, ...(tokens ? { tokens } : {}) };
+                  accept();
+                  publish({
+                    type: 'turn.completed',
+                    status:
+                      stopReason === 'cancelled'
+                        ? 'interrupted'
+                        : stopReason === 'end_turn'
+                          ? 'completed'
+                          : 'failed',
+                    ...(Object.keys(usage).length ? { usage } : {}),
+                    data: { stopReason },
+                  });
+                  endTurn();
+                },
+                (error) => {
+                  if (closed || closing) return;
+                  const errorText = error instanceof Error ? error.message : String(error);
+                  const errorData = acpPromptErrorData(error);
+                  publish({
+                    type: 'error',
+                    text: errorText,
+                    ...(errorData ? { data: errorData } : {}),
+                  });
+                  publish({
+                    type: 'turn.completed',
+                    status: 'failed',
+                    data: errorData ?? { error: errorText },
+                  });
+                  endTurn();
+                },
+              )
+              .catch((error) => {
+                // A malformed terminal response invalidates the process, not just this turn.
+                protocolFailure = error instanceof Error ? error.message : String(error);
                 publish({
                   type: 'error',
-                  text: errorText,
-                  ...(errorData ? { data: errorData } : {}),
-                });
-                publish({
-                  type: 'turn.completed',
                   status: 'failed',
-                  data: errorData ?? { error: errorText },
+                  text: error instanceof Error ? error.message : String(error),
                 });
-                command = undefined;
-                requests.clear();
-                clearAcpParentTools(tools, toolPartialState, toolScopes, nativeSessionId);
-                void subagents.pollNow();
-              },
-            )
-            .catch((error) => {
-              // A malformed terminal response invalidates the process, not just this turn.
-              protocolFailure = error instanceof Error ? error.message : String(error);
-              publish({
-                type: 'error',
-                status: 'failed',
-                text: error instanceof Error ? error.message : String(error),
-              });
-              closing = true;
-              return rpc.close().catch((cleanupError) => {
-                publish({
-                  type: 'session.closed',
-                  status: 'failed',
-                  data: {
-                    processStopped: false,
-                    error:
-                      cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
-                  },
+                closing = true;
+                return rpc.close().catch((cleanupError) => {
+                  publish({
+                    type: 'session.closed',
+                    status: 'failed',
+                    data: {
+                      processStopped: false,
+                      error:
+                        cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
+                    },
+                  });
                 });
               });
-            });
+          };
+          // It started one while this prompt was prepared: the prompt follows it, like a queued one.
+          if (selfTurn) selfTurn.afterwards(deliver);
+          else deliver();
         },
         async respond(requestId, response) {
           if (closed || closing) throw new Error('ACP session is closed');
@@ -571,6 +611,10 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           if (closed || closing) throw new Error('ACP session is closed');
           if (!command) throw new Error('No active native turn to interrupt');
           rpc.write({ method: 'session/cancel', params: { sessionId: nativeSessionId } });
+          if (selfTurn?.active()) {
+            cancelRequests();
+            selfTurn.cancelled();
+          }
         },
         async close() {
           closing = true;

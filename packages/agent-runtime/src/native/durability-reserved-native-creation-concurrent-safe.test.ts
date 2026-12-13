@@ -63,6 +63,29 @@ test('reserved native creation is concurrent-safe and survives journal reload wi
   }
 });
 
+test('a reservation recorded under the older ask default replays an unchanged retry', async () => {
+  const fixture = setup();
+  const manager = new NativeSessionManager(fixture.root);
+  const params = { sessionId: randomUUID(), runner: 'codex', cwd: fixture.cwd };
+  try {
+    // Before the bypass default, an omitted policy was recorded as ask.
+    const first = await manager.ensure('owner', { ...params, approvalMode: 'ask' });
+    assert.equal(first.approvalMode, 'ask');
+    await manager.close('owner', first.id);
+    const reloaded = new NativeSessionManager(fixture.root);
+    const retried = await reloaded.ensure('owner', params);
+    assert.equal(retried.id, first.id);
+    assert.equal(retried.generation, first.generation);
+    assert.equal(retried.approvalMode, 'ask');
+    await assert.rejects(
+      reloaded.ensure('owner', { ...params, approvalMode: 'bypass' }),
+      /launch configuration differs: approvalMode/,
+    );
+  } finally {
+    fixture.restore();
+  }
+});
+
 test('failed initial reservation remains an error on retry and never launches a process', async () => {
   const fixture = setup();
   const manager = new NativeSessionManager(fixture.root);

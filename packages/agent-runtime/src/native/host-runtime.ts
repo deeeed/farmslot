@@ -282,6 +282,23 @@ export function nativeIdleStopCleanupMs(runners: number): number {
  * gets this plus a margin from the gateway, so the node never outwaits its caller.
  */
 export const NATIVE_HOST_START_TIMEOUT_MS = 50_000;
+/**
+ * How long a host start may take. A new supervisor writes host.json at once, but its host is
+ * ready only after it replays every session journal, which takes many seconds on a node with
+ * hundreds of them. So a start waits up to `timeoutMs` while that supervisor is alive, and
+ * gives up after `noProgressMs` only when no live supervisor has claimed the host.
+ */
+export interface NativeHostStartLimits {
+  timeoutMs: number;
+  noProgressMs: number;
+  progressMs: number;
+}
+export const NATIVE_HOST_START_LIMITS: NativeHostStartLimits = {
+  timeoutMs: NATIVE_HOST_START_TIMEOUT_MS,
+  noProgressMs: 10_000,
+  progressMs: 15_000,
+};
+
 /** The gateway's wait for a node request beyond the host start it may include. */
 export const NATIVE_NODE_REQUEST_MARGIN_MS = 10_000;
 /** The most idle runners an execution node stops when a launch refreshes its host. */

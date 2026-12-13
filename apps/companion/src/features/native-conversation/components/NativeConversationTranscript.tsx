@@ -48,8 +48,6 @@ type CellActions = Pick<
   | 'implementPlan'
   | 'submitCard'
   | 'dismissCard'
-  | 'stopPending'
-  | 'editPending'
   | 'respondToRequest'
 >;
 
@@ -110,16 +108,6 @@ function renderPendingCell(
       attachmentPreviewUris={current.sentAttachmentPreviews}
       delivery={current.delivery}
       onDisclosure={cellActions.disclose}
-      steer={
-        current.canSteerQueued
-          ? { disabled: !current.writable || current.busy, onPress: cellActions.stopPending }
-          : undefined
-      }
-      edit={
-        current.canEdit
-          ? { disabled: !current.writable || current.busy, onPress: cellActions.editPending }
-          : undefined
-      }
     />
   );
 }
@@ -157,8 +145,6 @@ function useTranscriptItemRenderer(transcript: NativeConversationTranscriptModel
     implementPlan,
     submitCard,
     dismissCard,
-    stopPending,
-    editPending,
     respondToRequest,
   } = transcript;
 
@@ -172,8 +158,6 @@ function useTranscriptItemRenderer(transcript: NativeConversationTranscriptModel
         implementPlan,
         submitCard,
         dismissCard,
-        stopPending,
-        editPending,
         respondToRequest,
       };
       switch (item.kind) {
@@ -207,11 +191,9 @@ function useTranscriptItemRenderer(transcript: NativeConversationTranscriptModel
     [
       dismissCard,
       disclose,
-      editPending,
       implementPlan,
       renderStateRef,
       respondToRequest,
-      stopPending,
       submitCard,
       toggleFold,
       toggleQuietTurn,

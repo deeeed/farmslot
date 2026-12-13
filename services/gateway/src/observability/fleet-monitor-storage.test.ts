@@ -23,17 +23,14 @@ const warning = 'Storage unavailable: /Volumes/fixture-bundles is not mounted.';
 mock.module('../core/storage-volume.js', {
   namedExports: { ...storage, gatewayStorageVolumeErrors: () => (unavailable ? [warning] : []) },
 });
-const observer = await import('../chat/copilot-observer.js');
 const alerts: Array<{ type: string; summary: string; severity: string }> = [];
 mock.module('../chat/copilot-observer.js', {
   namedExports: {
-    ...observer,
     reportGatewayWarning(type: string, summary: string, severity: string) {
       alerts.push({ type, summary, severity });
     },
   },
 });
-const fleet = await import('../methods/fleet.js');
 const emptyFleet: FleetStatus = {
   checkedAt: new Date().toISOString(),
   slots: [],
@@ -50,7 +47,7 @@ const emptyFleet: FleetStatus = {
 };
 let readFleet = async (): Promise<{ fleet: FleetStatus }> => ({ fleet: emptyFleet });
 mock.module('../methods/fleet.js', {
-  namedExports: { ...fleet, fleetMonitorStatus: () => readFleet() },
+  namedExports: { fleetMonitorStatus: () => readFleet() },
 });
 const background = await import('../host-services/background/client.js');
 mock.method(background.backgroundHost, 'request', async (operation: string) => {
@@ -62,9 +59,9 @@ const { startMonitor, stopMonitor } = await import('./fleet-monitor.js');
 test('fleet storage alerts survive a stalled fleet read, dedupe, and rearm after remount', async (t) => {
   const timer = setInterval(() => {}, 60_000);
   timer.unref();
-  t.after(() => {
-    stopMonitor();
+  t.after(async () => {
     clearInterval(timer);
+    await stopMonitor();
   });
   let tick: (() => Promise<void>) | undefined;
   t.mock.method(globalThis, 'setInterval', (callback: () => unknown) => {

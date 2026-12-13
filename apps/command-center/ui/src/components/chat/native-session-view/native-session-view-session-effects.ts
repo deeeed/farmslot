@@ -4,6 +4,7 @@ import {
   type NativeSessionCreateParams,
   type NativeSessionInfo,
   normalizeNativeSessionName,
+  recordedApprovalMode,
 } from '@farmslot/protocol';
 import { nativeImplementPrompt, nativeImplementSession } from '@farmslot/protocol/client-cache';
 
@@ -81,7 +82,7 @@ function buildCreateSessionParams(
       runner: resume.runner,
       model: resume.model,
       mode: resume.mode,
-      approvalMode: resume.approvalMode ?? 'ask',
+      approvalMode: recordedApprovalMode(resume),
       cwd: resume.cwd,
       resumeSessionId: resume.nativeSessionId,
       ...(resume.profileId

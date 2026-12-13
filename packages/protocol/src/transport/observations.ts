@@ -12,6 +12,22 @@ export interface NodeObservationCapabilities {
   batchReads?: 1;
   /** The node handles native.account.observe through the shared runner registry. */
   runnerAccounts?: 1;
+  /** The node answers `storage.watch.start` and reports volumes that go away or come back. */
+  storage?: 1;
+}
+
+/** A watched path whose external volume is not mounted on the node. */
+export interface NodeStorageLoss {
+  /** The path as the gateway asked for it. */
+  path: string;
+  /** The volume's mount point, or `path` when it could not be resolved. */
+  volume: string;
+  error: string;
+}
+
+/** Every watched path that is unavailable now: the answer to `storage.watch.start`, and the `node.storage.changed` event. */
+export interface NodeStorageReport {
+  unavailable: NodeStorageLoss[];
 }
 
 export type NodeTmuxWorkerObservation =

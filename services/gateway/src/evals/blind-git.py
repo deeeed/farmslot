@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -735,6 +736,9 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
               '(require-not (require-any ' + ' '.join('(subpath %s)' % quote(p)
                   for p in path_aliases(temporary)) + '))))']
     rules += ['(deny file-write* (subpath %s))' % quote((capsule / 'boundary/bin').resolve())]
+    # A worker holding the trial browser lock would stall restore.
+    rules += ['(deny file-read* file-write* (literal %s))' % quote(p)
+              for p in path_aliases(capsule / 'boundary/trial-browser.lock')]
     # Tmux launch scripts inline the node's pool environment, credentials included.
     rules += ['(deny %s (subpath %s))' % (operation, quote(p))
               for operation in ['file-read*', 'file-write*', 'file-link'] for p in path_aliases(repo / '.agent/.launch')]
@@ -755,11 +759,95 @@ def worker_temp(capsule):
     return directory
 
 
+def trial_browser_pids(profile):
+    listing = subprocess.run(['/bin/ps', '-axww', '-o', 'pid=,command='], capture_output=True)
+    if listing.returncode != 0:
+        # Without a process listing a live browser cannot be ruled out; keep the hold.
+        raise RuntimeError('Cannot list processes to stop the blind trial browser')
+    pids = []
+    for line in listing.stdout.decode(errors='replace').splitlines():
+        pid, _, command = line.strip().partition(' ')
+        if profile in command.split(' '):
+            pids.append(int(pid))
+    return pids
+
+
+TRIAL_BROWSER_LOCK_WAIT_S = 180
+
+
+def trial_browser_lock(capsule):
+    # One advisory lock per capsule serializes the trial browser start
+    # (blind-trial-browser.ts) with restore. It lives in the capsule boundary,
+    # which the worker can neither write nor read, and the kernel releases it
+    # when its holder exits, so an interrupted start leaves nothing to take over.
+    fd = os.open(capsule / 'boundary/trial-browser.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    deadline = time.monotonic() + TRIAL_BROWSER_LOCK_WAIT_S
+    waiting = False
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:
+            pass  # Another start or restore holds it; wait within the bound.
+        if time.monotonic() > deadline:
+            os.close(fd)
+            raise RuntimeError('A blind trial browser start or restore still holds the capsule')
+        if not waiting:
+            waiting = True
+            print('waiting for the blind trial browser lock', file=sys.stderr, flush=True)
+        time.sleep(0.2)
+
+
+def start_trial_browser(request):
+    # Runs the sandboxed start holding the capsule lock on fd 9 for its whole
+    # life. The temp allocation is checked under the lock: after restore removed
+    # it, no start runs. The start closes fd 9 for the browser it spawns.
+    capsule = Path(request['capsule'])
+    lock = trial_browser_lock(capsule)
+    if not (capsule / 'boundary/tmp').exists():
+        raise RuntimeError('The trial temp directory is gone')
+    worker_temp(capsule)
+    os.dup2(lock, 9)
+    os.execv('/bin/sh', ['/bin/sh', '-c', request['command']])
+
+
+def stop_trial_browser(directory):
+    # The gateway starts the trial browser from the worker temp directory
+    # (blind-trial-browser.ts). Stop the browser, and every helper or
+    # replacement running with its profile, before that directory goes. The
+    # worker can rewrite its pid record, so the profile in each process's
+    # arguments is the ownership evidence; a process without it is never
+    # signalled.
+    profile = '--user-data-dir=' + str(directory / 'farmslot-trial-browser/profile')
+    for sig in [signal.SIGTERM, signal.SIGKILL]:
+        pids = trial_browser_pids(profile)
+        if not pids:
+            return
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass  # It exited between the listing and the signal.
+        for _ in range(50):
+            time.sleep(0.1)
+            if not trial_browser_pids(profile):
+                return
+    raise RuntimeError('Blind trial browser %s did not stop' % trial_browser_pids(profile))
+
+
 def remove_worker_temp(capsule):
     link = capsule / 'boundary/tmp'
-    if link.exists():
-        shutil.rmtree(worker_temp(capsule))
-        link.unlink()
+    if not link.exists():
+        return
+    # Held through teardown: a start in flight finishes first, and none follows.
+    lock = trial_browser_lock(capsule)
+    try:
+        if link.exists():
+            stop_trial_browser(worker_temp(capsule))
+            shutil.rmtree(worker_temp(capsule))
+            link.unlink()
+    finally:
+        os.close(lock)
 
 
 def inside(path, root):
@@ -1724,5 +1812,6 @@ if __name__ == '__main__':
         repo_key = hashlib.sha256(os.path.abspath(repo / common).encode()).hexdigest()
         result = {'status': 'planned', 'capsule': str(capsule), 'repoKey': repo_key}
     else:
-        result = {'isolate': isolate, 'boundary': boundary, 'verify': verify, 'probe': probe, 'restore': restore, 'park-ignored': park_ignored}[action](request)
+        result = {'isolate': isolate, 'boundary': boundary, 'verify': verify, 'probe': probe, 'restore': restore, 'park-ignored': park_ignored,
+                  'trial-browser-start': start_trial_browser}[action](request)
     print(json.dumps(result))

@@ -200,6 +200,9 @@ case "${PLATFORM_VALUE}" in
       --cdp-port "${CDP_PORT_VALUE}"
     )
     if [[ -n "${GATEWAY_PORT_VALUE}" ]]; then
+      # shellcheck source=sandbox-common.sh
+      source "${SCRIPT_DIR}/sandbox-common.sh"
+      sandbox_select_auth_profile "$(sandbox_runtime_dir "${REPO_ROOT}")" "${GATEWAY_PORT_VALUE}"
       ARGS+=(--gateway-port "${GATEWAY_PORT_VALUE}")
     fi
     if [[ -n "${SLOT_ID_VALUE}" ]]; then

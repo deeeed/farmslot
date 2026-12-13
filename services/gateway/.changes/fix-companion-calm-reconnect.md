@@ -1,0 +1,1 @@
+- Stop disconnecting a client on a slow link when it opens a large chat or terminal while other replies are still queued; only a stream that falls behind on its own data is ended.

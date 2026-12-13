@@ -40,15 +40,19 @@ export interface NativeQueuedFollowUp {
   isLocal: boolean;
 }
 
+/** A message this client sent and still keeps the full text of. */
+export interface NativeLocalCommand {
+  commandId: string;
+  generation: string;
+  text: string;
+  attachments?: readonly unknown[];
+  origin?: 'composer' | 'card';
+}
+
 export interface ResolveNativeQueuedFollowUpsInput {
   session?: Pick<NativeSessionInfo, 'state' | 'generation' | 'capabilities' | 'workerManaged'>;
-  localCommand?: {
-    commandId: string;
-    generation: string;
-    text: string;
-    attachments?: readonly unknown[];
-    origin?: 'composer' | 'card';
-  };
+  /** What this client sent: one message, or every one it still tracks. */
+  localCommand?: NativeLocalCommand | readonly NativeLocalCommand[];
   receipts: readonly NativeCommandReceipt[];
   events: NativeSessionEvent[];
 }
@@ -143,10 +147,9 @@ export function canSteerAllQueuedFollowUps(
 
 function resolveQueuedItemText(
   receipt: NativeCommandReceipt,
-  matchingLocal: ResolveNativeQueuedFollowUpsInput['localCommand'] | undefined,
-  isLocal: boolean,
+  local: NativeLocalCommand | undefined,
 ): { text?: string; textTruncated: boolean; attachmentCount: number } {
-  const localText = isLocal && matchingLocal ? matchingLocal.text : undefined;
+  const localText = local?.text;
   // Non-truncated host receipt text is authoritative so cross-client edits appear immediately.
   // For truncated (>4 KiB) receipts, keep the untruncated local text only while it still matches
   // the host prefix so a stale local copy can never overwrite another client's >4 KiB edit.
@@ -163,31 +166,24 @@ function resolveQueuedItemText(
     text = receipt.text;
     textTruncated = Boolean(receipt.textTruncated);
   }
-  const attachmentCount =
-    (isLocal && matchingLocal ? (matchingLocal.attachments?.length ?? 0) : undefined) ??
-    receipt.attachmentCount ??
-    0;
+  const attachmentCount = local ? (local.attachments?.length ?? 0) : (receipt.attachmentCount ?? 0);
   return { text, textTruncated, attachmentCount };
 }
 
 function buildNativeQueuedFollowUp(
   session: NonNullable<ResolveNativeQueuedFollowUpsInput['session']>,
   receipt: NativeCommandReceipt,
-  matchingLocal: ResolveNativeQueuedFollowUpsInput['localCommand'] | undefined,
+  local: NativeLocalCommand | undefined,
   hasSteeredQueued: boolean,
   isFirst: boolean,
 ): NativeQueuedFollowUp {
-  const isLocal = matchingLocal?.commandId === receipt.commandId;
-  const { text, textTruncated, attachmentCount } = resolveQueuedItemText(
-    receipt,
-    matchingLocal,
-    isLocal,
-  );
+  const isLocal = local !== undefined;
+  const { text, textTruncated, attachmentCount } = resolveQueuedItemText(receipt, local);
   // Worker-managed sessions can contain gateway-issued instructions that reject cancellation,
   // so only expose cancel for non-local queued receipts on standalone sessions.
   const cancelable =
     (isLocal || !session.workerManaged) && nativeMessageCancelable(session, receipt);
-  const editable = isLocal && matchingLocal?.origin !== 'card';
+  const editable = isLocal && local.origin !== 'card';
   const inlineEditable = Boolean(
     session.capabilities.editQueued &&
     !session.workerManaged &&
@@ -229,8 +225,11 @@ export function resolveNativeQueuedFollowUps(
   if (!session) return [];
   const items: NativeQueuedFollowUp[] = [];
   const seen = new Set<string>();
-  const matchingLocal =
-    localCommand && localCommand.generation === session.generation ? localCommand : undefined;
+  const localById = new Map(
+    (localCommand ? [localCommand].flat() : [])
+      .filter((command) => command.generation === session.generation)
+      .map((command) => [command.commandId, command]),
+  );
 
   const queuedReceipts = receipts.filter(
     (receipt) =>
@@ -247,7 +246,7 @@ export function resolveNativeQueuedFollowUps(
       buildNativeQueuedFollowUp(
         session,
         receipt,
-        matchingLocal,
+        localById.get(receipt.commandId),
         hasSteeredQueued,
         items.length === 0,
       ),
