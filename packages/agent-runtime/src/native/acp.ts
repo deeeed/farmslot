@@ -30,6 +30,7 @@ import {
   selectAcpAuthMethod,
   setAcpConfigOption,
 } from './acp-rpc.js';
+import { createAcpSelfTurn } from './acp-self-turn.js';
 import {
   type AcpToolEventScope,
   createAcpSubagentTracker,
@@ -71,6 +72,8 @@ export interface AcpAdapterConfig {
   /** Runner settings that have no CLI flag, added to the session's environment. */
   environment?: (options: NativeAdapterOptions) => Record<string, string>;
   modes: Array<'default' | 'plan'>;
+  /** The agent works without a prompt at times, and ends each model step with a usage update. */
+  startsOwnTurns?: boolean;
   extensionRequest?: (method: string, params: AcpObject) => AcpPendingRequest | undefined;
   extensionNotification?: AcpExtensionNotificationHandler;
   /** Optional override for background subagent transcript poll interval in ms. */
@@ -136,7 +139,8 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       let nativeSessionId = '';
       let command:
         | {
-            id: string;
+            /** None for a turn the runner started itself. */
+            id?: string;
             turnId: string;
             text: string;
             accepted: boolean;
@@ -178,6 +182,45 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           publish({ type: 'turn.started' });
         }
       };
+      const endTurn = () => {
+        command = undefined;
+        requests.clear();
+        clearAcpParentTools(tools, toolPartialState, toolScopes, nativeSessionId);
+        void subagents.pollNow();
+      };
+      /** Nobody can answer these once their turn is over, and the runner waits for them. */
+      const cancelRequests = () => {
+        for (const { id } of requests.values())
+          rpc.write({ id, result: { outcome: { outcome: 'cancelled' } } });
+        requests.clear();
+      };
+      const selfTurn = config.startsOwnTurns
+        ? createAcpSelfTurn({
+            free: () => initialized && !command && !closed && !closing,
+            waiting: () => requests.size > 0,
+            begin() {
+              command = {
+                turnId: randomUUID(),
+                text: '',
+                accepted: true,
+                started: true,
+                usage: {},
+              };
+              publish({ type: 'turn.started' });
+            },
+            end(status) {
+              if (closed || closing) return;
+              const usage = command?.usage;
+              publish({
+                type: 'turn.completed',
+                status,
+                ...(usage && Object.keys(usage).length ? { usage } : {}),
+                data: { selfStarted: true },
+              });
+              endTurn();
+            },
+          })
+        : undefined;
       const rpc = new AcpRpc(
         rpcOptions,
         config.args(options),
@@ -205,6 +248,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                     provenance.toolCallId ? tools.get(provenance.toolCallId) : undefined,
                   )
                 : config.extensionRequest?.(method, params);
+            if (request) selfTurn?.asked(!!provenance.subagentId);
             if (!request || !initialized || !command) {
               rpc.write({
                 id: message.id,
@@ -253,6 +297,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             return;
           }
           if (params.sessionId !== nativeSessionId) return;
+          selfTurn?.update(update, nativeSessionId);
           if (kind === 'tool_call' || kind === 'tool_call_update') {
             const id = acpString(update.toolCallId);
             const subagentId = nativeSubagentIdFromToolCallId(id, nativeSessionId);
@@ -311,6 +356,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         },
         (error, processStopped, evidence) => {
           closed = true;
+          selfTurn?.finish();
           requests.clear();
           void subagents.close();
           publish({
@@ -471,6 +517,11 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         },
         async send(text, id, attachments) {
           if (closed || closing) throw new Error('ACP session is closed');
+          // The runner takes a prompt during its own turn, and goes on with that.
+          if (selfTurn?.active()) {
+            cancelRequests();
+            selfTurn.finish();
+          }
           if (command) throw new Error('ACP turn is still active');
           if (!text && !attachments?.length) throw new Error('ACP prompt must not be empty');
           const promptBlocks = buildAcpPromptBlocks(text, attachments, promptCapabilities);
@@ -505,10 +556,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                   ...(Object.keys(usage).length ? { usage } : {}),
                   data: { stopReason },
                 });
-                command = undefined;
-                requests.clear();
-                clearAcpParentTools(tools, toolPartialState, toolScopes, nativeSessionId);
-                void subagents.pollNow();
+                endTurn();
               },
               (error) => {
                 if (closed || closing) return;
@@ -524,10 +572,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                   status: 'failed',
                   data: errorData ?? { error: errorText },
                 });
-                command = undefined;
-                requests.clear();
-                clearAcpParentTools(tools, toolPartialState, toolScopes, nativeSessionId);
-                void subagents.pollNow();
+                endTurn();
               },
             )
             .catch((error) => {
@@ -571,6 +616,10 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           if (closed || closing) throw new Error('ACP session is closed');
           if (!command) throw new Error('No active native turn to interrupt');
           rpc.write({ method: 'session/cancel', params: { sessionId: nativeSessionId } });
+          if (selfTurn?.active()) {
+            cancelRequests();
+            selfTurn.cancelled();
+          }
         },
         async close() {
           closing = true;
