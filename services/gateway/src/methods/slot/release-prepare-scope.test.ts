@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, afterEach, beforeEach, mock, test } from 'node:test';
@@ -436,6 +438,57 @@ async function heldResultForDiscard() {
   slotRow.task_file = '.task/dev/proof/TASK.md';
   return run;
 }
+
+test('a plain release leaves a slot whose owner is failing until the failure is written', async () => {
+  const run = realRuns.getRun('incoming')!;
+  run.slotId = SLOT_ID;
+  slotRow.current_run_id = run.id;
+  slotRow.lifecycle = 'busy';
+  slotRow.phase = 'working';
+  // The owner's failure is applied in memory while its one durable write stalls.
+  let writing = () => {};
+  const stalled = new Promise<void>((resolve) => (writing = resolve));
+  let finish = () => {};
+  const resume = new Promise<void>((resolve) => (finish = resolve));
+  const realWriteFile = fsPromises.writeFile;
+  fsPromises.writeFile = (async (...args: Parameters<typeof realWriteFile>) => {
+    const [file, body] = args;
+    if (
+      typeof file === 'string' &&
+      file.startsWith(path.join(runRoot, `${run.id}.json.tmp.`)) &&
+      typeof body === 'string' &&
+      (JSON.parse(body) as Run).status === 'failed'
+    ) {
+      writing();
+      await resume;
+    }
+    return realWriteFile(...args);
+  }) as typeof realWriteFile;
+  syncBuiltinESMExports();
+  try {
+    const failure = realRuns.updateRunDurably(run.id, { status: 'failed' }, 'owner failed');
+    await stalled;
+    assert.equal(run.status, 'failed', 'memory already shows the failure');
+    // Refused at once: a release let through would instead stop the worker.
+    let bound: NodeJS.Timeout | undefined;
+    await assert.rejects(
+      Promise.race([
+        slotRelease({ slotId: SLOT_ID }, emit),
+        new Promise((_, reject) => {
+          bound = setTimeout(() => reject(new Error('the release went ahead')), 2_000);
+        }),
+      ]).finally(() => clearTimeout(bound)),
+      /non-terminal run/,
+    );
+    assert.deepEqual(events, [], 'its worker and checkout were left alone');
+    finish();
+    await failure;
+  } finally {
+    fsPromises.writeFile = realWriteFile;
+    syncBuiltinESMExports();
+  }
+  assert.equal((await slotRelease({ slotId: SLOT_ID }, emit)).released, true, 'then it may go');
+});
 
 test('named discard retains a held result before removing its task and performs Close', async () => {
   const run = await heldResultForDiscard();

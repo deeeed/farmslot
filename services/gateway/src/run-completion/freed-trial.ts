@@ -7,3 +7,11 @@ import type { Run } from '@farmslot/protocol';
 export function trialSlotFreed(run: Pick<Run, 'steps'>): boolean {
   return run.steps.some((step) => step.outputs?.trialCompletionRefusal !== undefined);
 }
+
+/** A capture refused because it would replace a freed trial's evidence; nothing was changed. */
+export class FreedTrialOutputRefusedError extends Error {
+  constructor() {
+    super('A freed trial keeps the output its evidence was verified on');
+    this.name = 'FreedTrialOutputRefusedError';
+  }
+}

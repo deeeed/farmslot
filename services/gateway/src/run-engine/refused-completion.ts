@@ -14,6 +14,7 @@ import {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { ownsRunSlotCleanup, readSlotRow } from '../core/state.js';
 import { trialSlotFreed } from '../run-completion/freed-trial.js';
 import { PublishPackageRefusedError } from '../run-completion/publish-package-refused.js';
 import { holdRunForResultDecision, runDeliveredResult } from '../run-completion/result-decision.js';
@@ -26,10 +27,11 @@ import type {
   TerminalTransitionCollaborators,
   TerminalTransitionRequest,
 } from '../run-lifecycle/terminal-transition.js';
-import { getRun, updateRunStep } from '../runs/store.js';
+import { getRun, persistRunNow, updateRun, updateRunStep } from '../runs/store.js';
 import { DeterministicGateBlockedError } from '../tasks/worker-terminal-contract.js';
 
 import { runSupersededSince } from './run-generation.js';
+import { isTerminalTeardownInFlight, withTerminalTeardown } from './terminal-teardown-registry.js';
 import { trialEvidenceRetained, trialEvidenceStillRetained } from './trial-completion-refusal.js';
 
 type RefusedStep = typeof S.COMPLETE | typeof S.FINALIZE;
@@ -136,9 +138,51 @@ export function whenTrialFreed(
   return {
     ...free,
     cleanupEvalHarness: gate('cleanupEvalHarness'),
-    cleanupSlot: gate('cleanupSlot'),
+    cleanupSlot: async (run) =>
+      trialSlotFreed(run)
+        ? finishRefusedTrialCleanup(run, free.cleanupSlot)
+        : keep.cleanupSlot?.(run),
     cleanupWorkspace: gate('cleanupWorkspace'),
   };
+}
+
+/**
+ * Run a freed trial's owed slot teardown, at its failure or after a restart cut that short, and
+ * drop the persisted obligation only once the slot is no longer the run's: a stop the release
+ * could not confirm leaves the slot held for the run, and the obligation with it.
+ */
+export async function finishRefusedTrialCleanup(
+  run: Run,
+  cleanupSlot: ((run: Run) => Promise<void>) | null,
+): Promise<void> {
+  await cleanupSlot?.(run);
+  const owed = getRun(run.id)?.engineState?.refusedTrialCleanup;
+  if (!owed || ownsRunSlotCleanup(await readSlotRow(owed.slotId), run.id)) return;
+  const latest = getRun(run.id)!;
+  const done = updateRun(run.id, {
+    engineState: { ...latest.engineState, refusedTrialCleanup: undefined },
+  });
+  await persistRunNow(done, 'refused trial cleanup finished');
+}
+
+/**
+ * After a restart cut a freed trial's teardown short: finish it in the background, fenced like
+ * any terminal teardown so later reconcile passes leave the slot alone meanwhile.
+ */
+export function resumeRefusedTrialCleanup(
+  run: Run,
+  cleanupSlot: (run: Run) => Promise<void>,
+): void {
+  const slotId = run.engineState?.refusedTrialCleanup?.slotId;
+  if (!slotId || isTerminalTeardownInFlight(slotId)) return;
+  void withTerminalTeardown(slotId, () => finishRefusedTrialCleanup(run, cleanupSlot)).catch(
+    (error: unknown) =>
+      // Expected while the node or worker is unreachable. The obligation stays on the run and
+      // its slot stays held, so the next reconcile pass tries again.
+      console.warn(
+        `[run-engine] refused trial ${run.id.slice(0, 8)} cleanup not finished; retrying on the next pass: ${(error as Error).message}`,
+      ),
+  );
 }
 
 /**
@@ -173,8 +217,17 @@ async function failRefusedCompletion(
         metrics: { ...latest.metrics, outcome: refused.outcome },
         // Every hold keys on `gatePrerequisiteRefusal`, so a freed trial is an ordinary failure.
         // Written with the status: a restart sees the hold or the failure, never half of each.
+        // The worker stop and slot cleanup owed from here on survive a restart with it.
         ...(evidence && trialEvidenceStillRetained(latest, evidence)
           ? {
+              ...(latest.slotId
+                ? {
+                    engineState: {
+                      ...latest.engineState,
+                      refusedTrialCleanup: { slotId: latest.slotId },
+                    },
+                  }
+                : {}),
               steps: latest.steps.map((step) =>
                 step.name === stepName
                   ? {

@@ -78,6 +78,12 @@ export interface RunEngineState {
    */
   staleReceiptHold?: { evidence?: RetainedTrialEvidence };
   /**
+   * A refused blind trial failed to free `slotId`, and its worker stop and slot cleanup are
+   * still owed. Written with the failure; cleared once the slot is no longer the run's.
+   * Restart recovery finishes that teardown instead of resetting the slot.
+   */
+  refusedTrialCleanup?: { slotId: string };
+  /**
    * The findings the last review verdict left open when any is a blocker or major
    * (961d55d3). A replay clears REVIEW's outputs; a refused review launch reads these
    * so open blockers never reach COMPLETE. The next review verdict replaces them.

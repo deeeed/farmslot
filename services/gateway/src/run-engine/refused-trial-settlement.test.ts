@@ -21,6 +21,23 @@ const root = await mkdtemp(path.join(os.tmpdir(), 'refused-trial-settlement-'));
 process.env.FARMSLOT_RUNS_DIR = path.join(root, 'runs');
 process.env.FARMSLOT_HOME = path.join(root, 'home');
 await mkdir(process.env.FARMSLOT_HOME, { recursive: true });
+// The slots the trials hold, in this file's own fleet status store.
+process.env.NODE_TEST_CONTEXT = '1';
+process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');
+await writeFile(
+  process.env.FARMSLOT_TEST_STATUS_FILE,
+  JSON.stringify({
+    slots: Array.from({ length: 12 }, (_, index) => ({
+      slot: `trial-slot-${index + 1}`,
+      machine: os.hostname(),
+      project: 'trial-proj',
+      platform: 'cli',
+      lifecycle: 'busy',
+      phase: 'working',
+      slot_epoch: 1,
+    })),
+  }),
+);
 after(() => rm(root, { recursive: true, force: true }));
 
 await import('../runtime/mock-pty.test-support.js');
@@ -32,6 +49,20 @@ const keptEvidence = (run: Run | undefined): RetainedTrialEvidence | undefined =
     manifestDigest: run.output.manifestDigest,
     bundleDigest: run.output.artifactBundle.bundleDigest,
   };
+// Sync artifacts copies the slot into the gateway task, which these tasks already are.
+const mirror = await import('../run-completion/artifact-mirror.js');
+mock.module('../run-completion/artifact-mirror.js', {
+  namedExports: { ...mirror, refreshArtifactMirror: async () => 0 },
+});
+// The slot's files are read where the gateway task is: no pool configuration names these slots.
+const retained = await import('../run-completion/retained-artifacts.js');
+mock.module('../run-completion/retained-artifacts.js', {
+  namedExports: {
+    ...retained,
+    createRunArtifactAcquisition: (run: Run) =>
+      retained.createRunArtifactAcquisition({ ...run, slotId: null }),
+  },
+});
 const store = await import('../runs/store.js');
 /** Runs once the evidence copy verified its output, before the failure is decided. */
 let afterEvidenceCopy: () => Promise<void> = async () => {};
@@ -47,13 +78,17 @@ mock.module('./trial-completion-refusal.js', {
   },
 });
 const { captureRunOutput } = await import('../run-completion/output.js');
+const { runRefreshMirror } = await import('../methods/run/engine-ops.js');
+const { readSlotRow, updateSlotStatus } = await import('../core/index.js');
 const { routeRunTransition } = await import('../run-lifecycle/transition-router.js');
 const { terminalTransitionDeps } = await import('../run-lifecycle/terminal-transition.js');
 const { DeterministicGateBlockedError } = await import('../tasks/worker-terminal-contract.js');
-const { createRefusedCompletion } = await import('./refused-completion.js');
+const { createRefusedCompletion, finishRefusedTrialCleanup } =
+  await import('./refused-completion.js');
 const { reconcileOrphanedSlots } = await import('./recovery.js');
 
-const SLOT = 'trial-slot';
+/** Each trial gets its own slot, so another test's run never holds it. */
+let slots = 0;
 /** The status on disk each time the worker or slot was stopped. */
 let stoppedWithDisk: string[] = [];
 const runFile = (id: string) => path.join(process.env.FARMSLOT_RUNS_DIR!, `${id}.json`);
@@ -62,7 +97,13 @@ const diskStatus = async (id: string) =>
 const stop = async (run: Run) => {
   stoppedWithDisk.push(await diskStatus(run.id));
 };
-const shared = { settleBacklog: async () => {}, tickWorkGraph: async () => {}, emit: () => {} };
+/** The first after-effect of the failure, before any teardown: a gateway can stop here. */
+let settleBacklog: () => Promise<void> = async () => {};
+const shared = {
+  settleBacklog: () => settleBacklog(),
+  tickWorkGraph: async () => {},
+  emit: () => {},
+};
 const refused = createRefusedCompletion({
   transition: async (request) => {
     await routeRunTransition(
@@ -113,6 +154,7 @@ beforeEach(() => {
   afterEvidenceCopy = async () => {};
   fillAfterFailure = false;
   diskFull = false;
+  settleBacklog = async () => {};
 });
 
 /** A trial at COMPLETE with its output retained, a recording among it, on disk as it is. */
@@ -124,7 +166,7 @@ async function trialAtComplete(): Promise<Run> {
   const created = store.createRun({ flowType: 'dev', project: 'trial-proj', ticketOrPr: 'T-1' });
   store.updateRun(created.id, {
     status: 'completing',
-    slotId: SLOT,
+    slotId: `trial-slot-${++slots}`,
     taskFile: path.join(dir, 'TASK.md'),
     engineState: { generation: 1 },
     steps: FLOW_STEPS.dev.map((name, index) => ({
@@ -158,6 +200,33 @@ const refuse = (run: Run) =>
       },
     ]),
   );
+
+/** One orphan-reconcile pass over the trial's busy slot, as a restarted gateway runs it. */
+async function reconcileTrialSlot(run: Run) {
+  const resets: string[] = [];
+  const resumed: string[] = [];
+  await reconcileOrphanedSlots({
+    listRuns: (params) => store.listRuns(params),
+    loadFleetStatus: async () => ({
+      slots: [{ slot: run.slotId!, lifecycle: 'busy', phase: 'working', currentRunId: run.id }],
+    }),
+    isTerminalTeardownInFlight: () => false,
+    readSlotField: async (_slot, field) => (field === 'current_run_id' ? run.id : null),
+    getRun: (id) => store.getRun(id),
+    updateRun: () => assert.fail('no run update expected'),
+    resetSlot: async () => assert.fail('only conditional resets expected'),
+    resetSlotIf: async (slot) => {
+      resets.push(slot);
+      return true;
+    },
+    updateSlotStatusIf: async () => false,
+    broadcast: () => {},
+    retryOccupiedRunSlot: async () => false,
+    resumeInterruptedRecovery: () => {},
+    finishRefusedTrialCleanup: (owner) => resumed.push(owner.id),
+  });
+  return { resets, resumed };
+}
 
 test('a store that fills right after the failure lands never shows it with the worker running', async () => {
   const run = await trialAtComplete();
@@ -193,26 +262,7 @@ test('a failure that cannot be written keeps the trial, on disk and after a rest
   onFailedWrite = async () => {};
   await store.loadAllRuns();
   assert.equal(store.getRun(run.id)!.status, 'completing');
-  const resets: string[] = [];
-  await reconcileOrphanedSlots({
-    listRuns: (params) => store.listRuns(params),
-    loadFleetStatus: async () => ({
-      slots: [{ slot: SLOT, lifecycle: 'busy', phase: 'working', currentRunId: run.id }],
-    }),
-    isTerminalTeardownInFlight: () => false,
-    readSlotField: async (_slot, field) => (field === 'current_run_id' ? run.id : null),
-    getRun: (id) => store.getRun(id),
-    updateRun: () => assert.fail('no run update expected'),
-    resetSlot: async () => assert.fail('only conditional resets expected'),
-    resetSlotIf: async (slot) => {
-      resets.push(slot);
-      return true;
-    },
-    updateSlotStatusIf: async () => false,
-    broadcast: () => {},
-    retryOccupiedRunSlot: async () => false,
-    resumeInterruptedRecovery: () => {},
-  });
+  const { resets } = await reconcileTrialSlot(run);
   assert.deepEqual(resets, [], 'its live worker keeps the slot');
 });
 
@@ -260,4 +310,80 @@ test('a snapshot that commits after the evidence copy, before the failure, keeps
   assert.equal(current.status, 'failed');
   assert.equal(isCompletionPrerequisiteFailure(current), true, 'the worker and slot stay held');
   assert.deepEqual(stoppedWithDisk, []);
+});
+
+test('a restart after the failure is written, before the worker stops, finishes the teardown', async () => {
+  const run = await trialAtComplete();
+  let landed = () => {};
+  const failureLanded = new Promise<void>((resolve) => (landed = resolve));
+  // The gateway stops during the failure's first after-effect, before any teardown.
+  settleBacklog = () => {
+    landed();
+    return new Promise(() => {});
+  };
+  void refuse(run);
+  await failureLanded;
+  assert.deepEqual(stoppedWithDisk, []);
+
+  await store.loadAllRuns();
+  const restarted = store.getRun(run.id)!;
+  assert.equal(restarted.status, 'failed');
+  assert.deepEqual(restarted.engineState?.refusedTrialCleanup, { slotId: run.slotId });
+  const { resets, resumed } = await reconcileTrialSlot(restarted);
+  assert.deepEqual(resets, [], 'the slot is not reset while its worker may run');
+  assert.deepEqual(resumed, [run.id], 'the owed teardown runs instead');
+});
+
+test("the owed teardown is cleared only once the slot is no longer the run's", async () => {
+  const run = await trialAtComplete();
+  const SLOT = run.slotId!;
+  await refuse(run);
+  // A release whose stop was unconfirmed leaves the slot held for the run.
+  store.updateRun(run.id, {
+    engineState: { ...store.getRun(run.id)!.engineState, refusedTrialCleanup: { slotId: SLOT } },
+  });
+  await updateSlotStatus(SLOT, { current_run_id: run.id, lifecycle: 'held', phase: 'occupied' });
+  await finishRefusedTrialCleanup(store.getRun(run.id)!, async () => {});
+  assert.deepEqual(store.getRun(run.id)!.engineState?.refusedTrialCleanup, { slotId: SLOT });
+
+  await updateSlotStatus(SLOT, { current_run_id: null, lifecycle: 'ready', phase: null });
+  assert.equal((await readSlotRow(SLOT))?.current_run_id ?? null, null);
+  await finishRefusedTrialCleanup(store.getRun(run.id)!, async () => {});
+  assert.equal(store.getRun(run.id)!.engineState?.refusedTrialCleanup, undefined);
+  assert.equal(
+    (JSON.parse(await readFile(runFile(run.id), 'utf8')) as Run).engineState?.refusedTrialCleanup,
+    undefined,
+    'cleared on disk too',
+  );
+});
+
+test('Sync artifacts during the failure write leaves output and decisions untouched', async () => {
+  const run = await trialAtComplete();
+  let writeFailure = () => {};
+  const failureWriting = new Promise<void>((resolve) => (writeFailure = resolve));
+  let finishWrite = () => {};
+  const writeHeld = new Promise<void>((resolve) => (finishWrite = resolve));
+  onFailedWrite = async () => {
+    writeFailure();
+    await writeHeld;
+  };
+  const settled = refuse(run);
+  await failureWriting;
+  await writeFile(path.join(path.dirname(run.taskFile!), 'artifacts/later.png'), 'later bytes');
+  const before = structuredClone({
+    output: store.getRun(run.id)!.output,
+    decisions: store.getRun(run.id)!.decisions,
+  });
+  const events: string[] = [];
+  const result = await runRefreshMirror({ runId: run.id }, (event) => events.push(event));
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    { output: store.getRun(run.id)!.output, decisions: store.getRun(run.id)!.decisions },
+    before,
+    'no capture error, timestamp or retired decision',
+  );
+  assert.deepEqual(events, [], 'nothing changed to announce');
+  finishWrite();
+  await settled;
+  assert.deepEqual(store.getRun(run.id)!.output, before.output);
 });

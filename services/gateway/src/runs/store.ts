@@ -48,7 +48,12 @@ export {
   SESSION_ARCHIVES_DIRNAME,
   shouldUseIsolatedRunsDir,
 } from './store/paths.js';
-export { discardUndurableRun, persistRunNow, quarantineLeakedRun } from './store/persistence.js';
+export {
+  discardUndurableRun,
+  persistRunNow,
+  quarantineLeakedRun,
+  runAsRecorded,
+} from './store/persistence.js';
 export { listRuns, listRunsForSlotHistory, listRunTags } from './store/queries.js';
 export {
   commitRunBeforeAttemptAttestation,

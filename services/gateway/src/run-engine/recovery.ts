@@ -55,6 +55,7 @@ import { withSourcePlanning } from '../sources/runtime.js';
 
 import { pendingDecisionForRun } from './decision-projection.js';
 import { pendingReviewContinuation } from './gate-policy.js';
+import { orphanOwnerHold, REFUSED_TRIAL_CLEANUP_OWED } from './orphan-owner-hold.js';
 import { logOrphanReset, resetOrphanedSlot } from './orphan-slot-reset.js';
 import { pinnedDispatchRefusal } from './pinned-prepare.js';
 import {
@@ -212,6 +213,8 @@ export interface RunRecoveryCollaborators {
   setRunFlags: (runId: string, flags: { warmRecovery?: true }) => void;
   resetSlot: (slotId: string) => Promise<void>;
   retryOccupiedRunSlot: (slotId: string) => Promise<boolean>;
+  /** Start a refused trial's owed slot teardown again; it reports its own failure. */
+  finishRefusedTrialCleanup?: (run: Run) => void;
   /**
    * The reconciler's pass over an occupied hold: reclaim it when its run is terminal or
    * gone, else retry its cleanup. Absent, the pass only retries the cleanup.
@@ -1606,6 +1609,7 @@ type OrphanRecoveryCollaborators = Pick<
   | 'updateSlotStatusIf'
   | 'broadcast'
   | 'retryOccupiedRunSlot'
+  | 'finishRefusedTrialCleanup'
   | 'reconcileOccupiedHold'
   | 'resumeInterruptedRecovery'
   | 'absentExecutionNode'
@@ -1953,12 +1957,10 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
     // Releasing fences above still use their existing bounded recovery path.
     const ownerId = await deps.readSlotField(slot.slot, 'current_run_id');
     const owner = typeof ownerId === 'string' ? deps.getRun(ownerId) : undefined;
-    if (owner && (isCompletionPrerequisiteFailure(owner) || isHeldForResultDecision(owner))) {
-      console.log(`[run-engine] reconcile: ${slot.slot} awaits completion gate recovery`);
-      continue;
-    }
-    if (owner?.output?.closedAt && (owner.output.cleanupPending || owner.output.closeError)) {
-      console.log(`[run-engine] reconcile: ${slot.slot} awaits closed-run resource cleanup`);
+    const hold = owner ? orphanOwnerHold(owner, slot.slot) : null;
+    if (owner && hold) {
+      console.log(`[run-engine] reconcile: ${slot.slot} ${hold}`);
+      if (hold === REFUSED_TRIAL_CLEANUP_OWED) deps.finishRefusedTrialCleanup?.(owner);
       continue;
     }
     logOrphanReset(slot, await resetOrphanedSlot(deps, slot, ownerId));

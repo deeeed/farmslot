@@ -8,7 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import { isRunArchiving } from '../../run-lifecycle/archive-fence.js';
-import { getRun } from '../../runs/store.js';
+import { runAsRecorded } from '../../runs/store.js';
 
 import type { SlotReleaseOptions } from './release.js';
 
@@ -18,6 +18,7 @@ const runId = (value: unknown) => (typeof value === 'string' && value ? value : 
 
 /**
  * Why the run holding `slot` keeps it from this release, or null when the release may proceed.
+ * Reads the run as recorded: a failure still being written does not yet free its slot.
  * A failed release whose stop was unconfirmed leaves its run only as `cleanup_run_id`.
  */
 export function releaseOwnerRefusal(
@@ -30,11 +31,11 @@ export function releaseOwnerRefusal(
   // Refused before anything is stopped: the engine's own send-back still owns this hold, and its
   // Close is refused until the engine hands it to a person (ADR-065 Amendment 15).
   const named = owner ?? runId(slot?.cleanup_run_id);
-  const namedRun = named && params.forceReset === true ? getRun(named) : undefined;
+  const namedRun = named && params.forceReset === true ? runAsRecorded(named) : undefined;
   if (namedRun && params.expectedRunId === named && isStaleReceiptSendBackHold(namedRun))
     return `Slot ${params.slotId} is retained by run ${named}, whose result the engine is still sending back to its worker; discard it once it asks for a decision, or cancel the run`;
   if (!owner || (params.forceReset === true && params.expectedRunId === owner)) return null;
-  const live = getRun(owner);
+  const live = runAsRecorded(owner);
   // A refused COMPLETE/FINALIZE prerequisite is terminal but keeps its checkout
   // for a completion replay. An epoch-pinned release frees only a replay's own
   // fresh claim, never the retained one, so only that rollback may pass. A

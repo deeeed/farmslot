@@ -165,7 +165,7 @@ import {
   type RunRecoveryCollaborators,
   startOrphanReconciler as startOrphanReconcilerImpl,
 } from './recovery.js';
-import { createRefusedCompletion } from './refused-completion.js';
+import { createRefusedCompletion, resumeRefusedTrialCleanup } from './refused-completion.js';
 import { copyWorkerArtifacts, readReviewArtifacts } from './review-artifacts.js';
 import { executeReviewGate, setReviewGateBroadcast } from './review-gate.js';
 import { runSupersededSince } from './run-generation.js';
@@ -1712,6 +1712,8 @@ function buildRecoveryDeps(): RunRecoveryCollaborators {
       const { retryOccupiedRunSlot } = await import('../run-lifecycle/slot-teardown.js');
       return retryOccupiedRunSlot(slotId);
     },
+    finishRefusedTrialCleanup: (run) =>
+      resumeRefusedTrialCleanup(run, failedRunSlotCleanupEffect('refused trial completion')),
     reconcileOccupiedHold: async (slotId) => {
       const { reconcileOccupiedHold } = await import('../run-lifecycle/stale-hold-reclaim.js');
       return reconcileOccupiedHold(slotId);
