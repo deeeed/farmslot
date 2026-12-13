@@ -83,7 +83,9 @@ export async function lostWithHost(
 ): Promise<boolean> {
   if (!connectionLost(error, confirmed)) return false;
   const deadline = Date.now() + DYING_MS;
-  while (host && hostRuns(root, confirmed, host)) {
+  // Its own confirmation: the shared one must not keep a supervisor that may be ending.
+  const dying: ConfirmedProcesses = new Set();
+  while (host && hostRuns(root, dying, host)) {
     if (Date.now() >= deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }

@@ -91,6 +91,8 @@ test('a read is not sent again to a host that still runs, nor a command to any',
   await start('running', (socket) => socket.end());
   await assert.rejects(client.inspect('owner', 'kept'), { code: 'NATIVE_HOST_REPLY_UNKNOWN' });
   assert.equal(requests(), 1);
+  // It may be ending: once its PID is another process's, a kept confirmation would be wrong.
+  assert.equal(client.confirmed.size, 0, 'the next check asks again whose PID it is');
   await start('dying', dies);
   await assert.rejects(client.interrupt('owner', 'kept'), { code: 'NATIVE_HOST_REPLY_UNKNOWN' });
   assert.equal(requests(), 2);
