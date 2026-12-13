@@ -274,6 +274,34 @@ test('fleet refresh does not turn a requested slot into an acquired slot', () =>
   }
 });
 
+test('fleet refresh leaves a failed run off the slot it was released from', () => {
+  const run = makeRun({ id: 'failed-run', status: 'failed' });
+  const reason = 'Storage unavailable: /Volumes/disk is not mounted.';
+  const released = makeRefreshRow();
+  run.slotId = released.slot;
+  const held = makeRefreshRow({
+    lifecycle: 'held',
+    phase: 'occupied',
+    cleanup_run_id: run.id,
+    held_reason: reason,
+  });
+  for (const [row, heldReason] of [
+    [released, undefined],
+    [held, reason],
+  ] as const) {
+    const refreshed: Record<string, unknown> = buildFleetRefreshSnapshot(
+      [row],
+      [makeRefreshRow()],
+      [run],
+      'now',
+    ).slots[0]!;
+    assert.equal(refreshed.current_run_id, null);
+    assert.equal(refreshed.lifecycle, row.lifecycle);
+    assert.equal(refreshed.phase, row.phase);
+    assert.equal(refreshed.held_reason, heldReason);
+  }
+});
+
 test('fleet refresh preserves the recorded successor over a higher-priority prior run', () => {
   const parent = makeRun({ id: 'parent', status: 'monitoring', slotId: 'fixture' });
   const successor = makeRun({ id: 'child', status: 'slot-finding', slotId: 'fixture' });

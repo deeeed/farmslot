@@ -49,6 +49,7 @@ import {
   routeRunTransition,
   type RunTransitionEffectOutcome,
 } from '../../run-lifecycle/transition-router.js';
+import { releaseSlotOrAwaitVolume } from '../../run-lifecycle/unmounted-slot-release.js';
 import { parksBranchCommits } from '../../run-lifecycle/validation-run-commits.js';
 import {
   isRunnerPaneRetired,
@@ -375,7 +376,9 @@ export async function releaseCompletedRunSlot(run: Run): Promise<SlotReleaseResu
     slotId,
     async () => {
       const measured = await measurePhases(() =>
-        withTerminalTeardown(slotId, () => releaseCompletedRunSlotOnce(run)),
+        withTerminalTeardown(slotId, () =>
+          releaseSlotOrAwaitVolume(run, releaseCompletedRunSlotOnce),
+        ),
       );
       timing = measured.timing;
       return measured.value;

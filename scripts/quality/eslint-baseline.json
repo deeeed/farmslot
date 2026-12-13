@@ -674,10 +674,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/fleet/state.ts:@typescript-eslint/no-restricted-imports",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/integrations/github-graphql.ts:preserve-caught-error",
       "count": 1
     },

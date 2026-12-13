@@ -58,14 +58,12 @@ import {
   type SourceRuntimeSettings,
   usesRuntimeSettings,
 } from '../core/config.js';
-import { isLocal } from '../core/exec.js';
 import { watchedEventPath } from '../core/file-observation.js';
 import { lazyImport } from '../core/lazy-import.js';
 import { committedStatusText, onStatusCommit, statusFileStamp } from '../core/state.js';
 import {
   gatewayStorageRoots,
   gatewayStorageVolumeErrors,
-  storageVolumeError,
   watchStorageVolumes,
 } from '../core/storage-volume.js';
 import { TriagePilotObservation } from '../intelligence/triage/pilot-observation.js';
@@ -96,6 +94,14 @@ import { manualReservationTransformField } from './manual-reservation.js';
 import { enrichSlotHostLoad, getAllMachineHealth } from './node-health.js';
 import { normalizeProjectWebhooks } from './project-webhooks.js';
 import { getActiveResources, getCachedSlotResources } from './resource-manager.js';
+import {
+  bindSlotCheckouts,
+  localSlotRepos,
+  onSlotCheckoutsBound,
+  onSlotStorageChange,
+  publishSlotStorage,
+  slotStorageError,
+} from './slot-storage.js';
 
 // These modules import this one (a cycle).
 const loadPRRules = lazyImport(() => import('../methods/pr-rules.js'));
@@ -669,10 +675,6 @@ function computeResourceRollup(slot: SlotStatus): ResourceRollup {
   return 'coherent';
 }
 
-const localSlotRepos = new Map<string, string>();
-const localStorageAvailability = new Map<string, string | undefined>();
-const storageBindingHandlers = new Set<() => void>();
-
 /** A row's workspace overlay describes the slot for this long after it was observed. */
 export const WORKSPACE_OVERLAY_MAX_AGE_MS = 30_000;
 
@@ -709,8 +711,7 @@ function overlaySlot(
   if (branchOverride) {
     slot.branch = branchOverride;
   }
-  const repo = localSlotRepos.get(slot.slot);
-  const storageError = repo && storageVolumeError(repo);
+  const storageError = slotStorageError(slot.slot);
   if (storageError) {
     slot.enabled = false;
     slot.dispatchable = false;
@@ -798,25 +799,7 @@ export async function loadFleetStatus(
     const resources = statusSlotResources(raw);
     const pools = await loadPoolConfigs();
     const liveIds = new Set(pools.flatMap((pool) => pool.slots.map((slot) => slot.id)));
-    if (version === fleetReadVersion) {
-      const previousRepos = new Map(localSlotRepos);
-      localSlotRepos.clear();
-      for (const pool of pools) {
-        if (!isLocal(pool.host, pool.machine)) continue;
-        for (const slot of pool.slots) {
-          localSlotRepos.set(slot.id, slot.repo);
-          if (previousRepos.get(slot.id) !== slot.repo || !localStorageAvailability.has(slot.id))
-            localStorageAvailability.set(slot.id, storageVolumeError(slot.repo));
-        }
-      }
-      for (const slotId of localStorageAvailability.keys())
-        if (!localSlotRepos.has(slotId)) localStorageAvailability.delete(slotId);
-      if (
-        previousRepos.size !== localSlotRepos.size ||
-        [...localSlotRepos].some(([id, repo]) => previousRepos.get(id) !== repo)
-      )
-        for (const handler of storageBindingHandlers) handler();
-    }
+    if (version === fleetReadVersion) bindSlotCheckouts(pools);
     next = withMachineDispatch(markGhostSlots(transformFleet(raw), liveIds), pools);
     workspaceRecoveryIds.set(
       next,
@@ -1270,14 +1253,9 @@ export function startFileWatcher() {
   });
   // Share one stable metadata watcher across every slot/store on a volume.
   // Baseline includes unavailable roots, including when the gateway starts offline.
-  for (const [slotId, repo] of localSlotRepos) {
-    const error = storageVolumeError(repo);
-    localStorageAvailability.set(slotId, error);
-    if (error) console.error(`[storage] ${slotId}: ${error}`);
-  }
   let storeErrors = new Set(gatewayStorageVolumeErrors());
   for (const error of storeErrors) console.error(`[storage] ${error}`);
-  const storageTargets = () => [...localSlotRepos.values(), ...gatewayStorageRoots()];
+  const storageTargets = () => [...localSlotRepos(), ...gatewayStorageRoots()];
   const volumesWatcher = watchStorageVolumes(storageTargets(), () => {
     // Gateway stores do not depend on the fleet snapshot, so they are tracked before it.
     const currentErrors = new Set(gatewayStorageVolumeErrors());
@@ -1289,23 +1267,14 @@ export function startFileWatcher() {
         ({ requestRunBundleSpoolFlush }) => requestRunBundleSpoolFlush('storage volume returned'),
       );
     storeErrors = currentErrors;
-    const fleet = getCachedFleet();
-    if (!fleet) return;
-    let changed = false;
-    for (const [slotId, repo] of localSlotRepos) {
-      const error = storageVolumeError(repo);
-      if (error === localStorageAvailability.get(slotId)) continue;
-      localStorageAvailability.set(slotId, error);
-      if (error) {
-        console.error(`[storage] ${slotId}: ${error}`);
-      } else {
-        console.info(`[storage] ${slotId}: volume available again`);
-      }
-      slotResources.overlayChanged(slotId);
-      changed = true;
-    }
-    if (changed) for (const handler of changeHandlers) handler(fleet);
+    publishSlotStorage();
   });
+  const stopSlotStorage = onSlotStorageChange(({ lost, restored }) => {
+    for (const slotId of [...lost, ...restored]) slotResources.overlayChanged(slotId);
+    const fleet = getCachedFleet();
+    if (fleet) for (const handler of changeHandlers) handler(fleet);
+  });
+  publishSlotStorage();
   const repoDocWatchers = new Map<string, FSWatcher>();
   const repoDocFileNames = new Set(['AGENTS.md', 'CLAUDE.md', 'package.json', '.agents']);
   const resolveLocalWatchedRepo = (repo: string): string => {
@@ -1320,7 +1289,7 @@ export function startFileWatcher() {
   };
   const syncRepoDocWatchers = () => {
     const desired = new Set<string>();
-    for (const rawRepo of localSlotRepos.values()) {
+    for (const rawRepo of localSlotRepos()) {
       if (!rawRepo) continue;
       const repo = resolveLocalWatchedRepo(rawRepo);
       desired.add(repo);
@@ -1367,7 +1336,7 @@ export function startFileWatcher() {
     volumesWatcher.refresh(storageTargets());
     syncRepoDocWatchers();
   };
-  storageBindingHandlers.add(refreshStorageBindings);
+  const stopStorageBindings = onSlotCheckoutsBound(refreshStorageBindings);
   return {
     ready: Promise.all([
       once(watcher, 'ready'),
@@ -1393,7 +1362,8 @@ export function startFileWatcher() {
       poolHandlers.dispose();
       fileEdits.dispose();
       stopPoolSnapshot?.();
-      storageBindingHandlers.delete(refreshStorageBindings);
+      stopStorageBindings();
+      stopSlotStorage();
       for (const handle of repoDocWatchers.values()) handle.close();
       repoDocWatchers.clear();
       volumesWatcher.close();

@@ -12,6 +12,7 @@ import {
   type NodeFsChangedPayload,
   type NodeFsWatchResult,
   NodeLinkFailure,
+  type NodeStorageReport,
   PROTOCOL_VERSION,
   type RequestFrame,
   type ResponseFrame,
@@ -61,6 +62,7 @@ import {
 } from './commands/screen.js';
 import { startScreenControlServer, stopScreenControlServer } from './commands/screen-control.js';
 import { NodeSources } from './commands/sources.js';
+import { startStorageWatch, stopStorageWatch } from './commands/storage-watch.js';
 import {
   collectMetrics,
   startMetricsSubscription,
@@ -200,6 +202,7 @@ function connect(): void {
     stopMetricsSubscription();
     stopAllCaptures();
     stopAllResourceWatches();
+    stopStorageWatch();
     stopTmuxWorkerWatch();
     ws = null;
     scheduleReconnect();
@@ -257,6 +260,7 @@ async function handshake(socket: WebSocket): Promise<void> {
         textReads: 1,
         batchReads: 1,
         runnerAccounts: 1,
+        storage: 1,
       },
     });
     if (ws !== socket) {
@@ -432,6 +436,28 @@ function parseScreenCaptureConfig(params: Record<string, unknown>): ScreenCaptur
     ...(typeof params.repo === 'string' ? { repo: params.repo } : {}),
     ...(typeof params.runtimeDir === 'string' ? { runtimeDir: params.runtimeDir } : {}),
   };
+}
+
+function watchStorageFor(socket: WebSocket, paths: unknown): NodeStorageReport {
+  if (!Array.isArray(paths) || !paths.every((entry) => typeof entry === 'string'))
+    throw new Error('storage.watch.start requires a paths array of strings');
+  return startStorageWatch(paths, (payload) => {
+    if (ws !== socket || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'event', event: 'node.storage.changed', payload }));
+  });
+}
+
+function watchResourcesFor(slotId: string, resources: WatchInstruction[]): number {
+  return startResourceWatch(slotId, resources, (change: ResourceStatusChange) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(
+      JSON.stringify({
+        type: 'event',
+        event: 'node.resource.changed',
+        payload: { machine: MACHINE_NAME, ...change },
+      }),
+    );
+  });
 }
 
 async function handleRequest(
@@ -1066,17 +1092,7 @@ async function handleRequest(
 
       case 'resource.watch.start': {
         const slotId = requireString(params, 'slotId');
-        const resources = params.resources as WatchInstruction[];
-        const count = startResourceWatch(slotId, resources, (change: ResourceStatusChange) => {
-          if (!ws || ws.readyState !== WebSocket.OPEN) return;
-          ws.send(
-            JSON.stringify({
-              type: 'event',
-              event: 'node.resource.changed',
-              payload: { machine: MACHINE_NAME, ...change },
-            }),
-          );
-        });
+        const count = watchResourcesFor(slotId, params.resources as WatchInstruction[]);
         sendResponse(frame.id, true, { watching: true, count });
         break;
       }
@@ -1085,6 +1101,12 @@ async function handleRequest(
         const stopSlotId = requireString(params, 'slotId');
         stopResourceWatch(stopSlotId);
         sendResponse(frame.id, true, { stopped: true });
+        break;
+      }
+
+      case 'storage.watch.start': {
+        const report = watchStorageFor(socket, params.paths);
+        sendResponse(frame.id, true, report, undefined, undefined, socket);
         break;
       }
 
@@ -1132,6 +1154,7 @@ async function shutdown(): Promise<void> {
   stopScreenControlServer();
   stopAllCaptures();
   stopAllResourceWatches();
+  stopStorageWatch();
   stopTmuxWorkerWatch();
   ws?.close();
   await tmux.closeTmuxObservation();

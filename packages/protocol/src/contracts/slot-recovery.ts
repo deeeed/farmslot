@@ -88,6 +88,8 @@ function ownerHoldsSlot(
   );
 }
 
+const outOfService = (slot: SlotStatus) => !slot.enabled || slot.lifecycle === 'disabled';
+
 /** The gateway rechecks this same rule at execution; renderers never infer force authority. */
 export function slotRecoveryEligibility(
   slot: SlotStatus | undefined,
@@ -106,7 +108,7 @@ export function slotRecoveryEligibility(
     detail,
   });
   if (!slot || slot.missingFromPool) return blocked('Slot is missing from the pool');
-  if (!slot.enabled || slot.lifecycle === 'disabled') return blocked('Slot is disabled');
+  if (outOfService(slot)) return blocked(slot.repoBlocker ?? 'Slot is disabled');
   if (slot.health.ssh === 'FAIL') return blocked('Node is offline');
   if (slot.lifecycle === 'manual') return blocked('Slot is in manual mode');
   if (

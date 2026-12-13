@@ -1,0 +1,1 @@
+- `farmslot fleet status` names each slot that is out of service because its disk is not mounted.

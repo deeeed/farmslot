@@ -153,6 +153,7 @@ import {
   recoverActiveRuns,
   startOrphanReconciler,
   suspendPublicationReviewRecoveryForRun,
+  watchSlotStorageForRuns,
 } from './run-engine/orchestrator.js';
 import { backfillMissingRunLinks } from './run-engine/run-links.js';
 import { initRunMonitor } from './run-engine/run-monitor.js';
@@ -1110,7 +1111,12 @@ async function main(): Promise<void> {
         // record remains available for status/repair instead of blocking every unrelated run.
         console.error(`[machine-pause] startup reconcile error: ${(err as Error).message}`);
       }
-      await recoverActiveRuns();
+      try {
+        await recoverActiveRuns();
+      } finally {
+        // After recovery: a volume already missing fails the runs that recovery resumed on it.
+        watchSlotStorageForRuns(fleetHealthRefresh);
+      }
     })()
       .then(() => scanFailedRunsForAutoRecovery())
       .catch((err) => {
