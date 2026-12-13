@@ -3,6 +3,7 @@ import {
   type ArtifactRef,
   attachRunListSummaries,
   type LiveRecipeContext,
+  operatorRunView,
   type RecipeRunArtifactGroup,
   reviewChainForRun,
   type Run,
@@ -147,7 +148,7 @@ export async function runGet(params: RunGetParams): Promise<RunGetResult> {
   if (params.view === 'snapshot')
     return {
       run: {
-        ...presentTaskDebriefHistory(run),
+        ...presentTaskDebriefHistory(operatorRunView(run)),
         costAccountingRevision: readCostAccountingRevision(run, run),
       },
     };

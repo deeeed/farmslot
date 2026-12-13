@@ -8,7 +8,6 @@ import {
   agentRoleWindow,
   DEFAULT_BRANCH,
   type FlowType,
-  isCompletionPrerequisiteFailure,
   isHeldForResultDecision,
   isReviewerWindowName,
   isTerminalRunStatus,
@@ -78,7 +77,6 @@ import {
   TerminalTeardownTimeoutError,
   withTerminalTeardown,
 } from '../../run-engine/terminal-teardown-registry.js';
-import { isRunArchiving } from '../../run-lifecycle/archive-fence.js';
 import { reapSlotBrowserSession } from '../../run-lifecycle/browser-session-reap.js';
 import { canCollectRecipeArtifacts } from '../../run-lifecycle/recipe-artifacts.js';
 import { settleParkedBranch } from '../../run-lifecycle/slot-release-policy.js';
@@ -124,6 +122,7 @@ import { terminalAttachmentCleanup } from '../terminal-attachment.js';
 import { slotPrepare } from './prepare.js';
 import { prepareIdentityPath, reapSlotPrepareScope } from './prepare-command.js';
 import { closeDevServerLogTailWindow } from './prepare-devserver-log.js';
+import { releaseOwnerRefusal } from './release-owner-refusal.js';
 import {
   detachRunsForReleasedSlot,
   markCompletionFailureDiscarded,
@@ -416,7 +415,7 @@ async function releasePreflight(
   if (params.preserveAgents && ownerRun?.engineState?.evalExperiment?.blind?.isolation)
     throw new Error(BLIND_WORKER_STOP_REFUSAL);
   const ownerTerminal = !!ownerRun && isTerminalRunStatus(ownerRun.status);
-  const refusal = releaseOwnerRefusal(boundOwner, ownerTerminal, params, options);
+  const refusal = releaseOwnerRefusal(row, ownerTerminal, params, options);
   if (refusal) throw new Error(refusal);
 
   // Release runs idle-reset + the project recycle hook (both can reset --hard
@@ -510,33 +509,6 @@ export function assertReleaseRunGuards(params: SlotReleaseParams, boundOwner: st
       );
     }
   }
-}
-
-function releaseOwnerRefusal(
-  owner: string | null,
-  archivedTerminal: boolean,
-  params: SlotReleaseParams,
-  options?: SlotReleaseOptions,
-): string | null {
-  if (!owner || (params.forceReset === true && params.expectedRunId === owner)) return null;
-  const live = getRun(owner);
-  // A refused COMPLETE/FINALIZE prerequisite is terminal but keeps its checkout
-  // for a completion replay. An epoch-pinned release frees only a replay's own
-  // fresh claim, never the retained one, so only that rollback may pass. A
-  // restart is no exception: its run may have failed that way mid-replay.
-  if (live && isHeldForResultDecision(live) && options?.expectedSlotEpoch === undefined)
-    return `Slot ${params.slotId} is retained by run ${owner}, which waits for a result decision; send it back, accept or close it, or discard this workspace through slot.release RPC with forceReset:true and expectedRunId:${owner}`;
-  if (live && isCompletionPrerequisiteFailure(live) && options?.expectedSlotEpoch === undefined)
-    return `Slot ${params.slotId} is retained by run ${owner}, whose completion prerequisite failed; replay its completion, or explicitly discard this workspace through slot.release RPC with forceReset:true and expectedRunId:${owner}`;
-  if (options?.restartRunId === owner) return null;
-  // Archive already fenced a settled blocked run against replay before invoking
-  // its owner-bound release. An ordinary release cannot borrow that authority.
-  if (params.expectedRunId === owner && live?.status === 'blocked' && isRunArchiving(owner))
-    return null;
-  if (live ? isTerminalRunStatus(live.status) : archivedTerminal) return null;
-  return live
-    ? `Slot ${params.slotId} is held by non-terminal run ${owner}; finish it or use farmslot run cancel ${owner} before release`
-    : `Slot ${params.slotId} is held by missing run ${owner}; restore its run record or explicitly discard this named workspace through slot.release RPC with forceReset:true and expectedRunId:${owner}`;
 }
 
 async function slotReleaseImpl(
@@ -663,7 +635,7 @@ async function slotReleaseImpl(
           return false;
         }
         releaseRefusal = releaseOwnerRefusal(
-          owner,
+          slot,
           owner === boundOwner && ownerTerminal,
           params,
           options,
@@ -731,7 +703,7 @@ async function slotReleaseImpl(
     const row = await readSlotRow(params.slotId);
     const owner = (row?.current_run_id as string | null | undefined) ?? null;
     const refusal = releaseOwnerRefusal(
-      owner,
+      row,
       owner === boundOwner && ownerTerminal,
       params,
       options,

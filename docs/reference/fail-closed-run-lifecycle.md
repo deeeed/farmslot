@@ -355,7 +355,8 @@ waiting for an operator, then resume that same execution without a replacement.
 ## Recovery invariants and six CI scenarios
 
 Restart MUST NOT resume the engine or reconcile the runtime of a `needs-decision`
-run; it re-presents the run's result decision (ADR-065 Amendment 7).
+run; it re-presents the run's result decision (ADR-065 Amendment 7), or finishes the engine's
+own stale-receipt send-back when the restart cut that short (Amendment 15).
 
 Slot re-selection MUST retain the device capabilities of the requested or previously
 selected slot. Before `run.replayStep` clears that binding, the gateway records
@@ -556,8 +557,24 @@ Closeout and completion-recovery holds retain the refusals below.
 Pipeline entry and restart recovery MUST use the same step-to-status projection.
 A refused COMPLETE or FINALIZE prerequisite ends the pipeline as `needs-decision`
 when the run delivered a result, otherwise as `failed`; it MUST NOT leave the run
-labelled `completing` after the step stops. This failure alone
-MUST NOT release a worker, slot or runtime whose shutdown is unconfirmed.
+labelled `completing` after the step stops. A blind trial is the exception: once its
+artifacts are retained in full outside the slot and its first output is frozen, it MUST end
+`failed` and release its slot like any failed run, after the one send-back a stale
+receipt gets (Amendment 14); if either step fails, or the worker may be acting on
+that send-back without a monitor, it keeps the hold below (Amendment 15). The slot is freed only
+if that output is still the run's current capture when the failure is written, and only after
+the write succeeds. A capture that replaces that output after the send-back's own check but
+before the failing transition decides leaves the run `failed` with its refusal still on
+`gatePrerequisiteRefusal`, so the worker and slot stay held for replay or discard. Once the
+transition has decided to free the slot, a later output capture is refused and leaves the
+retained output and its decisions as they were. A slot release reads the owner as recorded, so
+a failure still being written does not yet free its slot. The failure records the worker stop
+and slot cleanup it still owes (`engineState.refusedTrialCleanup`); restart recovery finishes
+that teardown instead of resetting the slot, and the record is cleared only once the slot is no
+longer the run's. Until the
+send-back hands its hold to a person, no read shows that hold's
+decision, and neither a resolution nor a named discard of its slot is accepted.
+For every other run this failure alone MUST NOT release a worker, slot or runtime whose shutdown is unconfirmed.
 Dispatch occupancy, orphan cleanup and automatic recovery MUST retain this failed
 gate for explicit operator recovery.
 Retention follows the slot's current ownership; it MUST NOT make an explicitly

@@ -103,6 +103,7 @@ function restartAt(
     dispatchPromptAccepted: async () => promptAccepted,
     absentExecutionNode: async () => null,
     waitForExecutionNode: unexpected,
+    resumeStaleReceiptHold: unexpected,
     rearmHandoffAutoRecovery: unexpected,
     rearmPublicationReviewRecovery: unexpected,
     recoverInflightPublicationReviews: unexpected,

@@ -26,7 +26,6 @@ import {
   taskTitleText,
 } from '@farmslot/protocol';
 
-import { loadSlotVars, readSlotPools, type SlotPools } from '../core/config.js';
 import { syntheticEvalTicket } from '../evals/package-store.js';
 import { refreshRetrospectiveFeedback } from '../intelligence/feedback-candidates.js';
 import { readPortableTextIfExists } from '../live-recipe/context.js';
@@ -34,7 +33,6 @@ import { loadRecipeQualityEvaluation } from '../quality/recipe-quality.js';
 import { buildRetrospectivePayload } from '../run-completion/orchestrator.js';
 import {
   readOptionalRetainedRunText,
-  retainedArtifactRun,
   retainedRunArtifactManifest,
 } from '../run-completion/retained-artifacts.js';
 import { inferRetrospectiveOutcome } from '../run-completion/retrospective.js';
@@ -42,7 +40,6 @@ import { buildGateSummary } from '../run-engine/gate-summary.js';
 import { readFrozenRecordedEvidenceSources } from '../run-engine/recorded-evidence-sources.js';
 import { runDurationMs } from '../runs/run-duration.js';
 import { getAllRuns } from '../runs/store.js';
-import { projectArchivedRunnerUsage } from '../runtime/session-usage.js';
 import {
   ACCEPTANCE_STATUS_FILENAME,
   acceptanceCoverageMarkdown,
@@ -65,6 +62,7 @@ import {
   findReferenceOnlyExperiments,
 } from './eval-experiments.js';
 import { readJsonIfExists, readTextIfExists } from './io.js';
+import { servedFamilyRuns } from './served-runs.js';
 import { buildFamilyStateSummary, sortRunsByFreshness } from './state.js';
 import { buildFamilyObservabilityTokenSummary } from './token-summary.js';
 import { buildFamilyUsage } from './usage.js';
@@ -875,14 +873,7 @@ export async function buildFamilyObservabilitySnapshotFromRuns(
   runs: Run[],
   allRuns: Run[] = [],
 ): Promise<FamilyObservabilitySnapshot> {
-  let archivePools: Promise<SlotPools> | undefined;
-  const lookupArchiveSlot = async (slotId: string) =>
-    loadSlotVars(slotId, await (archivePools ??= Promise.resolve().then(readSlotPools)));
-  const familyRuns = await Promise.all(
-    sortRunsByFreshness(runs).map(async (run) =>
-      retainedArtifactRun(await projectArchivedRunnerUsage(run, lookupArchiveSlot)),
-    ),
-  );
+  const familyRuns = await servedFamilyRuns(runs);
   if (familyRuns.length === 0) {
     throw new Error('No runs found for family snapshot');
   }

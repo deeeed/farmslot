@@ -14,7 +14,7 @@ import { runReplayStep } from '../methods/run/replay-step.js';
 import { deleteTestRunIfPresent } from '../run-engine/test-fixtures.js';
 import { createRun, getRun, updateRun } from '../runs/store.js';
 
-import { sendBackStaleReceiptOnce } from './result-decision.js';
+import { sendBackStaleReceiptOnce } from './stale-receipt-send-back.js';
 
 const stale = {
   code: 'deterministic-stale',
@@ -81,6 +81,6 @@ test('961d55d3: the stale-receipt send-back stays spent across the real completi
   assert.equal(replayed.engineState?.staleReceiptSendBack?.decisionId, 'first');
   // COMPLETE refuses a stale receipt again: this one waits for a person.
   updateRun(run.id, { status: 'needs-decision', decisions: [staleDecision('second', false)] });
-  assert.equal(await sendBackStaleReceiptOnce(getRun(run.id)!), false);
+  assert.equal(await sendBackStaleReceiptOnce(run.id), 'unsent');
   assert.equal(pendingResultDecision(getRun(run.id)!)?.id, 'second');
 });

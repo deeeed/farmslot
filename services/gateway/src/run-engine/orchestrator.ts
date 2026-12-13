@@ -61,12 +61,8 @@ import {
 } from '../review-workspaces/pipeline.js';
 import { PublishPackageRefusedError } from '../run-completion/publish-package-refused.js';
 import {
-  announcePendingResultDecision,
   holdRunForResultDecision,
   ResultDecisionHoldError,
-  runDeliveredResult,
-  sendBackStaleReceiptOnce,
-  staleReceiptSendBackDue,
 } from '../run-completion/result-decision.js';
 import {
   reserveRunArtifactMetadata,
@@ -169,6 +165,7 @@ import {
   type RunRecoveryCollaborators,
   startOrphanReconciler as startOrphanReconcilerImpl,
 } from './recovery.js';
+import { createRefusedCompletion, resumeRefusedTrialCleanup } from './refused-completion.js';
 import { copyWorkerArtifacts, readReviewArtifacts } from './review-artifacts.js';
 import { executeReviewGate, setReviewGateBroadcast } from './review-gate.js';
 import { runSupersededSince } from './run-generation.js';
@@ -345,81 +342,25 @@ async function runDeferredSlotRelease(release: SlotReleaseParams): Promise<void>
   await releaseCompletedRunSlot(run);
 }
 
-/** Refused completion retains its workers and slot until supported recovery. */
-async function retainCompletionPrerequisiteFailure(
-  runId: string,
-  generation: number,
-  stepName: typeof S.COMPLETE | typeof S.FINALIZE,
-  error: GatewayMethodError | PublishPackageRefusedError | DeterministicGateBlockedError,
-): Promise<void> {
-  const current = getRun(runId);
-  if (runSupersededSince(current, generation)) return;
-  updateRunStep(runId, stepName, {
-    status: 'failed',
-    detail: error.message,
-    outputs: {
-      gatePrerequisiteRefusal:
-        error instanceof GatewayMethodError
-          ? (error.details ?? {})
-          : error instanceof DeterministicGateBlockedError
-            ? { readiness: { reasons: error.reasons } }
-            : {},
-    },
-  });
-  const steps = pipelineStepsForRun(current!);
-  for (const next of steps.slice(steps.indexOf(stepName) + 1)) {
-    updateRunStep(runId, next, { status: 'skipped' });
-  }
-  // A delivered result waits for a person instead of failing (ADR-065
-  // Amendment 7); without one the refusal stays Amendment 6's `failed`.
-  if (runDeliveredResult(getRun(runId)!)) {
-    // Only a refusal the engine sends back at once holds without a card first.
-    const sendBackDue = stepName === S.COMPLETE && staleReceiptSendBackDue(getRun(runId)!);
-    let held: Run | null | undefined;
-    try {
-      held = await holdRunForResultDecision(
-        runId,
-        stepName === S.COMPLETE ? 'complete' : 'finalize',
-        error.message,
-        {
-          patch: { metrics: { ...current!.metrics, outcome: 'partial' } },
-          announce: !sendBackDue,
-        },
-      );
-    } catch (holdError) {
-      // Never left `completing`: an unrecorded hold falls back to Amendment 6.
-      console.error(
-        `[run-engine] run ${runId.slice(0, 8)} could not be held for a decision; failing it: ${(holdError as Error).message}`,
-      );
-    }
-    if (held !== undefined) {
-      // The run is held: a failed announcement never fails it.
-      if (held && sendBackDue && !(await sendBackStaleReceiptOnce(held)))
-        await announcePendingResultDecision(runId).catch((announceError: unknown) =>
-          console.warn(
-            `[run-engine] run ${runId.slice(0, 8)} held, but its decision was not announced: ${(announceError as Error).message}`,
-          ),
-        );
-      return;
-    }
-  }
-  const collaborators = terminalCollaborators(Events.RUN_UPDATED, null);
-  await routeAndRecordTerminalTransition({
-    runId,
-    kind: 'fail',
-    actor: 'engine',
-    patch: {
-      status: 'failed',
-      completedAt: new Date().toISOString(),
-      error: error.message,
-      metrics: {
-        ...current!.metrics,
-        outcome: error instanceof PublishPackageRefusedError ? 'failure' : 'partial',
-      },
-    },
-    collaborators: { ...collaborators, cleanupEvalHarness: null, cleanupWorkspace: null },
-  });
-}
+const refusedCompletion = createRefusedCompletion({
+  transition: routeAndRecordTerminalTransition,
+  takeRelease: (runId, generation) => takePendingTerminalSlotRelease(runId, generation),
+  freeSlot: (release) =>
+    terminalCollaborators(
+      Events.RUN_UPDATED,
+      terminalSlotCleanup(release, failedRunSlotCleanupEffect('refused trial completion')),
+    ),
+  keepSlot: () => ({
+    ...terminalCollaborators(Events.RUN_UPDATED, null),
+    cleanupEvalHarness: null,
+    cleanupWorkspace: null,
+  }),
+  waitForSlotNode: async (slotId) => {
+    const machine = await absentExecutionNode(slotId);
+    if (machine) await waitForExecutionNode(machine);
+  },
+});
+export const { resumeStaleReceiptHold } = refusedCompletion;
 
 /**
  * Slot teardown for a run going terminal by a FAILURE route that may still owe
@@ -1066,7 +1007,7 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
         (stepName === S.COMPLETE || stepName === S.FINALIZE)
       ) {
         stepPartialIO.delete(runId);
-        await retainCompletionPrerequisiteFailure(runId, myGen, stepName, err);
+        await refusedCompletion.retain(runId, myGen, stepName, err);
         return;
       }
 
@@ -1074,7 +1015,7 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
         const progress = await readRunProgress(interruptedRun);
         if (runSupersededSince(getRun(runId), myGen)) return;
         if (stepName === S.COMPLETE || stepName === S.FINALIZE) {
-          await retainCompletionPrerequisiteFailure(runId, myGen, stepName, err);
+          await refusedCompletion.retain(runId, myGen, stepName, err);
           return;
         }
         updateRunStep(runId, stepName, {
@@ -1357,7 +1298,7 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
     } catch (error) {
       if (!(error instanceof GatewayMethodError) || error.code !== 'RUN_GATE_NOT_READY')
         throw error;
-      await retainCompletionPrerequisiteFailure(runId, myGen, S.FINALIZE, error);
+      await refusedCompletion.retain(runId, myGen, S.FINALIZE, error);
       return;
     }
     const durationMs = Date.now() - new Date(finalRun.createdAt).getTime();
@@ -1769,6 +1710,18 @@ export function suspendPublicationReviewRecoveryForRun(runId: string): boolean {
   return watcher !== undefined;
 }
 
+async function absentExecutionNode(slotId: string): Promise<string | null> {
+  // An unloadable slot has no node to wait for: reconciliation hits the same error, then the card.
+  const vars = await loadSlotVars(slotId).catch(() => null);
+  return vars && !isLocal(vars.host, vars.machine) && !isNodeConnected(vars.machine)
+    ? vars.machine
+    : null;
+}
+
+async function waitForExecutionNode(machine: string): Promise<void> {
+  await waitForNode(machine, 120_000);
+}
+
 function buildRecoveryDeps(): RunRecoveryCollaborators {
   return {
     observeRunProgress: readRunProgress,
@@ -1813,6 +1766,8 @@ function buildRecoveryDeps(): RunRecoveryCollaborators {
       const { retryOccupiedRunSlot } = await import('../run-lifecycle/slot-teardown.js');
       return retryOccupiedRunSlot(slotId);
     },
+    finishRefusedTrialCleanup: (run) =>
+      resumeRefusedTrialCleanup(run, failedRunSlotCleanupEffect('refused trial completion')),
     reconcileOccupiedHold: async (slotId) => {
       const { reconcileOccupiedHold } = await import('../run-lifecycle/stale-hold-reclaim.js');
       return reconcileOccupiedHold(slotId);
@@ -1857,17 +1812,10 @@ function buildRecoveryDeps(): RunRecoveryCollaborators {
       await reconcileRunAgentRuntime(run);
     },
     dispatchPromptAccepted: dispatchPromptHandoffProven,
-    absentExecutionNode: async (slotId) => {
-      // An unloadable slot has no node to wait for: reconciliation hits the same error, then the card.
-      const vars = await loadSlotVars(slotId).catch(() => null);
-      return vars && !isLocal(vars.host, vars.machine) && !isNodeConnected(vars.machine)
-        ? vars.machine
-        : null;
-    },
-    waitForExecutionNode: async (machine) => {
-      await waitForNode(machine, 120_000);
-    },
+    absentExecutionNode,
+    waitForExecutionNode,
     clearSettledWorkerError,
+    resumeStaleReceiptHold,
     rearmHandoffAutoRecovery: (run) =>
       rearmInteractiveHandoffAutoRecovery(run, async (runId, decisionId, actionId) => {
         await runResolveDecision({ runId, decisionId, actionId }, (event, payload) =>

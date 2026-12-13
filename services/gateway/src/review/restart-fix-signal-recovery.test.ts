@@ -407,6 +407,7 @@ function restartRecovery(run: Run, reEnterReview: (runId: string) => void) {
     resetSlotIf: refuse('resetSlotIf'),
     updateSlotStatusIf: refuse('updateSlotStatusIf'),
     quarantineLeakedRun: refuse('quarantineLeakedRun'),
+    resumeStaleReceiptHold: refuse('resumeStaleReceiptHold'),
     rearmHandoffAutoRecovery: refuse('rearmHandoffAutoRecovery'),
     rearmPublicationReviewRecovery: refuse('rearmPublicationReviewRecovery'),
     recoverInflightPublicationReviews: refuse('recoverInflightPublicationReviews'),

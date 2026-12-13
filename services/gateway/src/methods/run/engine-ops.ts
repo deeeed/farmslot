@@ -25,6 +25,7 @@ import { loadSlotVars, resolveProjectTaskDirName, type SlotVars } from '../../co
 import { claimSlotStatusIf, updateSlotStatusIf } from '../../core/index.js';
 import { slotFileExists } from '../../core/slot-io.js';
 import { loadFleetStatus } from '../../fleet/state.js';
+import { FreedTrialOutputRefusedError } from '../../run-completion/freed-trial.js';
 import { captureRunOutput, failRunOutputCapture } from '../../run-completion/output.js';
 import { refreshResultDecisionAfterCapture } from '../../run-completion/result-decision.js';
 import { pinnedActivationProfile, runPrepareIsPinned } from '../../run-engine/pinned-prepare.js';
@@ -108,6 +109,8 @@ export async function runRefreshMirror(
     emit(Events.RUN_UPDATED, { run: getRun(run.id) });
     return { ok: true, copied };
   } catch (err) {
+    // The retained output is a freed trial's evidence: the refusal changed nothing to retire.
+    if (err instanceof FreedTrialOutputRefusedError) return { ok: false, reason: err.message };
     // A failed mirror can leave partial files. Retire any review of that snapshot
     // until a successful refresh establishes a fingerprinted output again.
     const current = getRun(run.id);

@@ -10,6 +10,7 @@ import {
   type FailureCategory,
   isCompletionPrerequisiteFailure,
   isTerminalRunStatus,
+  operatorRunView,
   type OperatorSnapshotResult,
   RECOVERABLE_FAILURE_CATEGORIES,
   type Run,
@@ -32,9 +33,10 @@ import {
   listLogRegistryEntries,
   redactLogContent,
 } from '../observability/log-registry.js';
-import { getRun, listRuns } from '../runs/store.js';
+import { listRuns } from '../runs/store.js';
 
 import { decisionList } from './decisions.js';
+import { resolveOperatorRun } from './operator-run.js';
 
 const TEXT_PREVIEW_LIMIT = 12_000;
 const RECOVERY_EXCERPT_LIMIT = 600;
@@ -95,7 +97,7 @@ export async function operatorSnapshot(): Promise<OperatorSnapshotResult> {
       step: run.steps.find((step) => step.status === 'running')?.name,
       slotId: run.slotId,
       ticketOrPr: run.ticketOrPr,
-      pendingDecisions: run.decisions?.filter((d) => !d.resolvedAt).length ?? 0,
+      pendingDecisions: operatorRunView(run).decisions.filter((d) => !d.resolvedAt).length,
     })),
     queue: queueItems.map((item) => ({
       id: item.id,
@@ -125,7 +127,7 @@ export async function operatorSnapshot(): Promise<OperatorSnapshotResult> {
 export async function runContextBundle(
   params: RunContextBundleParams,
 ): Promise<RunContextBundleResult> {
-  const run = resolveRun(params.runId);
+  const run = resolveOperatorRun(params.runId);
   if (!run) throw new Error(`Run not found: ${params.runId}`);
 
   const taskCandidates = [
@@ -196,7 +198,7 @@ export async function runContextBundle(
 export async function runRecoveryProposal(
   params: RunRecoveryProposalParams,
 ): Promise<RunRecoveryProposalResult> {
-  const run = resolveRun(params.runId);
+  const run = resolveOperatorRun(params.runId);
   if (!run) {
     return {
       proposal: {
@@ -373,10 +375,6 @@ export async function runRecoveryProposal(
         : {}),
     },
   };
-}
-
-function resolveRun(id: string) {
-  return getRun(id) ?? listRuns({ limit: 500 }).runs.find((run) => run.id.startsWith(id));
 }
 
 function selectRecoveryStep(run: Run, stepName: string | undefined): RunStep | null {

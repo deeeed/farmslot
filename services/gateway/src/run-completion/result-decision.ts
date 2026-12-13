@@ -9,6 +9,7 @@ import {
   Events,
   hasDeliveredResult,
   isHeldForResultDecision,
+  isStaleReceiptSendBackHold,
   pendingResultDecision,
   PipelineSteps,
   RESULT_DECISION_ACTION_LABELS,
@@ -19,6 +20,7 @@ import {
   type ReviewIssue,
   type Run,
   type RunDecision,
+  type RunEngineState,
   type RunGatePrerequisiteReason,
   supersedePendingResultDecisions,
 } from '@farmslot/protocol';
@@ -40,7 +42,7 @@ import {
   RunTransitionRefusedError,
 } from '../run-lifecycle/transition-router.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
-import { currentSessionPrincipal, runWithSystemOriginator } from '../security/work-originator.js';
+import { currentSessionPrincipal } from '../security/work-originator.js';
 
 import { retainFinalRunArtifacts } from './output.js';
 import { acceptedTaskDebriefPatch } from './task-debrief.js';
@@ -98,7 +100,7 @@ function reviewFindings(run: Run): ReviewIssue[] {
   return Array.isArray(issues) ? (issues as ReviewIssue[]) : [];
 }
 
-function refusal(run: Run, stoppedAt: ResultDecisionStop): ResultDecisionPayload['refusal'] {
+export function refusal(run: Run, stoppedAt: ResultDecisionStop): ResultDecisionPayload['refusal'] {
   // The failed COMPLETE or FINALIZE step: a gate refusal lists its reasons, a
   // refused publish package only says why.
   const step = run.steps.find((entry) => entry.name === stoppedAt && entry.status === 'failed');
@@ -171,7 +173,7 @@ function reviewStopText(review: Record<string, unknown> | undefined): string {
 }
 
 /** One line on why the run stopped; the findings or refused prerequisites follow it. */
-function decisionReason(
+export function decisionReason(
   run: Run,
   stoppedAt: ResultDecisionStop,
   findings: ReviewIssue[] | undefined,
@@ -245,7 +247,7 @@ export async function buildResultDecision(
   };
 }
 
-async function publishDecision(run: Run, decision: RunDecision | undefined): Promise<void> {
+export async function publishDecision(run: Run, decision: RunDecision | undefined): Promise<void> {
   const { broadcastEvent } = await import('../server.js');
   broadcastEvent(Events.RUN_UPDATED, { run });
   if (decision) {
@@ -262,12 +264,17 @@ async function publishDecision(run: Run, decision: RunDecision | undefined): Pro
  * Hold a run that delivered a result for one person's decision. Keeps its
  * worker branch, checkout and slot under the ADR-054 operator-wait boundary.
  * `settlingStatus` re-projects a run another writer already settled (restart).
+ * `staleReceiptHold` holds for the engine's own send-back instead: it shows no card.
  */
 export async function holdRunForResultDecision(
   runId: string,
   stoppedAt: ResultDecisionStop,
   reason: string,
-  options: { settlingStatus?: Run['status']; patch?: Partial<Run>; announce?: boolean } = {},
+  options: {
+    settlingStatus?: Run['status'];
+    patch?: Partial<Run>;
+    staleReceiptHold?: RunEngineState['staleReceiptHold'];
+  } = {},
 ): Promise<Run | null> {
   const run = getRun(runId);
   if (!run) return null;
@@ -291,21 +298,19 @@ export async function holdRunForResultDecision(
         kind: 'hold-result',
         runId,
         actor: 'engine',
-        patch: {
+        patch: (latest) => ({
           ...options.patch,
           status: 'needs-decision',
           error: reason,
           completedAt: undefined,
+          engineState: { ...latest.engineState, staleReceiptHold: options.staleReceiptHold },
           // A run held again (after a replay or a failed send-back) has one pending decision.
-          decisions: [
-            ...supersedePendingResultDecisions(getRun(runId)?.decisions ?? run.decisions, now),
-            decision,
-          ],
-        },
+          decisions: [...supersedePendingResultDecisions(latest.decisions, now), decision],
+        }),
         ...(options.settlingStatus ? { settlingStatus: options.settlingStatus } : {}),
         persist: (next) => persistRunNow(next, 'held for a result decision'),
         collaborators: operatorCompletionCollaborators((next) =>
-          publishDecision(next, options.announce === false ? undefined : decision),
+          publishDecision(next, options.staleReceiptHold ? undefined : decision),
         ),
       }),
     );
@@ -352,7 +357,7 @@ export async function representResultDecision(runId: string): Promise<Run | null
       ],
     });
     await persistRunNow(updated, 'result decision re-presented');
-    await publishDecision(updated, next);
+    await publishDecision(updated, isStaleReceiptSendBackHold(updated) ? undefined : next);
     return updated;
   });
 }
@@ -400,6 +405,16 @@ export function recordedReviewResult(
   };
 }
 
+/** What a completion send-back tells the worker. */
+export function completionFeedback(
+  refused: Pick<ResultDecisionPayload, 'reason' | 'refusal'>,
+): string {
+  return [
+    refused.refusal?.message ?? refused.reason,
+    ...(refused.refusal?.reasons.map((entry) => entry.message) ?? []),
+  ].join('\n');
+}
+
 const sendBackReviews = new Map<string, ReviewResult>();
 
 /** The recorded review a send-back resumes: the review step reads it once. */
@@ -444,6 +459,19 @@ function adoptedAcceptState(
     : { id: 'accept-result', available: true, requiresReason: true };
 }
 
+/** Whether the engine's own send-back (`automatic`) or a person may settle `decision` now. */
+function assertResolvable(run: Run, decision: RunDecision, automatic: boolean): void {
+  if (
+    decision.resolvedAt ||
+    !isHeldForResultDecision(run) ||
+    pendingResultDecision(run) !== decision
+  )
+    throw new Error('This result decision is no longer pending. Refresh the run.');
+  // Not a person's until the engine's own send-back hands the hold over (operatorRunView).
+  if (!automatic && isStaleReceiptSendBackHold(run))
+    throw new Error('The engine is sending this result back to its worker. Refresh the run.');
+}
+
 /** Settle a held run through one result-decision action (ADR-065 Amendment 7). */
 export async function resolveResultDecision(
   params: ResolveResultDecisionParams,
@@ -470,19 +498,11 @@ export async function resolveResultDecision(
       const decision = run.decisions.find((entry) => entry.id === params.decisionId);
       if (!decision || decision.payload?.kind !== 'result-decision')
         throw new Error(`Result decision not found: ${params.decisionId}`);
-      if (
-        decision.resolvedAt ||
-        !isHeldForResultDecision(run) ||
-        pendingResultDecision(run) !== decision
-      )
-        throw new Error('This result decision is no longer pending. Refresh the run.');
+      assertResolvable(run, decision, options.staleReceiptSendBack === true);
       const payload = decision.payload;
       stoppedAt = payload.stoppedAt;
       reasonOfHold = payload.reason;
-      workerFeedback = [
-        payload.refusal?.message ?? payload.reason,
-        ...(payload.refusal?.reasons.map((entry) => entry.message) ?? []),
-      ].join('\n');
+      workerFeedback = completionFeedback(payload);
       if (
         payload.outputReviewDecisionId &&
         run.decisions.find((entry) => entry.id === payload.outputReviewDecisionId)?.resolvedAt
@@ -645,7 +665,10 @@ export async function resolveResultDecision(
     throw error;
   }
   if (actionId === 'send-back')
-    await sendBack(settled, stoppedAt, reasonOfHold, params.decisionId, workerFeedback, reason);
+    await sendBack(settled, stoppedAt, reasonOfHold, params.decisionId, workerFeedback, {
+      note: reason,
+      automatic: options.staleReceiptSendBack,
+    });
   else {
     // Released outside the run lock, like other operator terminal actions; the episode follows.
     const releaseSlot = settled.slotId && options.releaseSlot !== false;
@@ -661,65 +684,6 @@ export async function resolveResultDecision(
   return getRun(params.runId) ?? settled;
 }
 
-/** Every refused prerequisite is a stale CI receipt. */
-function onlyStaleReceipts(reasons: readonly RunGatePrerequisiteReason[] | undefined): boolean {
-  return (
-    Boolean(reasons?.length) && reasons!.every((reason) => reason.code === 'deterministic-stale')
-  );
-}
-
-/** A COMPLETE refusal whose every owed check is a stale CI receipt. */
-function staleReceiptRefusal(decision: RunDecision): boolean {
-  const payload = decision.payload;
-  return (
-    payload?.kind === 'result-decision' &&
-    payload.stoppedAt === 'complete' &&
-    onlyStaleReceipts(payload.refusal?.reasons)
-  );
-}
-
-/** COMPLETE's recorded refusal will be sent back at once: its hold needs no card. */
-export function staleReceiptSendBackDue(run: Run): boolean {
-  return (
-    !run.engineState?.staleReceiptSendBack && onlyStaleReceipts(refusal(run, 'complete')?.reasons)
-  );
-}
-
-/**
- * A stale CI receipt is the worker's to rerun: a held run sends it back once with the
- * steps to mark again, and any later stale refusal waits for a person (961d55d3).
- * The marker lives in engineState because a completion replay drops resolved decisions.
- * Returns false only when its decision is still pending unannounced: a send-back that
- * failed after resolving re-holds and announces on its own.
- */
-export async function sendBackStaleReceiptOnce(run: Run): Promise<boolean> {
-  const decision = pendingResultDecision(run);
-  if (!decision || !staleReceiptRefusal(decision) || run.engineState?.staleReceiptSendBack)
-    return false;
-  try {
-    // The engine decides this, not the person whose session started the run.
-    await runWithSystemOriginator(() =>
-      resolveResultDecision(
-        { runId: run.id, decisionId: decision.id, actionId: 'send-back' },
-        { staleReceiptSendBack: true },
-      ),
-    );
-    return true;
-  } catch (error) {
-    console.warn(
-      `[result-decision] automatic send-back for ${run.id.slice(0, 8)} did not complete: ${(error as Error).message}`,
-    );
-    return pendingResultDecision(getRun(run.id) ?? run)?.id !== decision.id;
-  }
-}
-
-/** Announce the run's pending result decision, after a quiet hold the engine did not settle. */
-export async function announcePendingResultDecision(runId: string): Promise<void> {
-  const run = getRun(runId);
-  const decision = run && pendingResultDecision(run);
-  if (run && decision) await publishDecision(run, decision);
-}
-
 /** A recapture replaced the output snapshot the decision was presented on. */
 export class StaleResultDecisionError extends Error {
   constructor() {
@@ -728,19 +692,19 @@ export class StaleResultDecisionError extends Error {
   }
 }
 
-async function sendBack(
+export async function sendBack(
   run: Run,
   stoppedAt: ResultDecisionStop,
   reason: string,
   decisionId: string,
   feedback: string,
-  note?: string,
+  options: { note?: string; automatic?: true } = {},
 ): Promise<void> {
   if (stoppedAt !== 'review') {
     const { sendBackCompletion } = await import('./completion-send-back.js');
     const { broadcastEvent } = await import('../server.js');
     try {
-      await sendBackCompletion(run, decisionId, feedback, broadcastEvent, note);
+      await sendBackCompletion(run, decisionId, feedback, broadcastEvent, options.note);
     } catch (error) {
       // An instruction the worker already has cannot be un-sent. Re-presenting
       // the refusal it is acting on is what run 1ad82ba1 (audiolab#526) did: the
@@ -760,7 +724,8 @@ async function sendBack(
       if (error instanceof CompletionFeedbackDeliveryError && error.handedOver) throw error;
       if (isHeldForResultDecision(getRun(run.id) ?? run)) {
         try {
-          await holdRunForResultDecision(run.id, stoppedAt, reason);
+          const staleReceiptHold = options.automatic && run.engineState?.staleReceiptHold;
+          await holdRunForResultDecision(run.id, stoppedAt, reason, { staleReceiptHold });
         } catch (holdError) {
           // The run waits without a decision until restart holds it again; the
           // caller must see both failures.

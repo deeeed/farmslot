@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, afterEach, beforeEach, mock, test } from 'node:test';
@@ -437,6 +439,57 @@ async function heldResultForDiscard() {
   return run;
 }
 
+test('a plain release leaves a slot whose owner is failing until the failure is written', async () => {
+  const run = realRuns.getRun('incoming')!;
+  run.slotId = SLOT_ID;
+  slotRow.current_run_id = run.id;
+  slotRow.lifecycle = 'busy';
+  slotRow.phase = 'working';
+  // The owner's failure is applied in memory while its one durable write stalls.
+  let writing = () => {};
+  const stalled = new Promise<void>((resolve) => (writing = resolve));
+  let finish = () => {};
+  const resume = new Promise<void>((resolve) => (finish = resolve));
+  const realWriteFile = fsPromises.writeFile;
+  fsPromises.writeFile = (async (...args: Parameters<typeof realWriteFile>) => {
+    const [file, body] = args;
+    if (
+      typeof file === 'string' &&
+      file.startsWith(path.join(runRoot, `${run.id}.json.tmp.`)) &&
+      typeof body === 'string' &&
+      (JSON.parse(body) as Run).status === 'failed'
+    ) {
+      writing();
+      await resume;
+    }
+    return realWriteFile(...args);
+  }) as typeof realWriteFile;
+  syncBuiltinESMExports();
+  try {
+    const failure = realRuns.updateRunDurably(run.id, { status: 'failed' }, 'owner failed');
+    await stalled;
+    assert.equal(run.status, 'failed', 'memory already shows the failure');
+    // Refused at once: a release let through would instead stop the worker.
+    let bound: NodeJS.Timeout | undefined;
+    await assert.rejects(
+      Promise.race([
+        slotRelease({ slotId: SLOT_ID }, emit),
+        new Promise((_, reject) => {
+          bound = setTimeout(() => reject(new Error('the release went ahead')), 2_000);
+        }),
+      ]).finally(() => clearTimeout(bound)),
+      /non-terminal run/,
+    );
+    assert.deepEqual(events, [], 'its worker and checkout were left alone');
+    finish();
+    await failure;
+  } finally {
+    fsPromises.writeFile = realWriteFile;
+    syncBuiltinESMExports();
+  }
+  assert.equal((await slotRelease({ slotId: SLOT_ID }, emit)).released, true, 'then it may go');
+});
+
 test('named discard retains a held result before removing its task and performs Close', async () => {
   const run = await heldResultForDiscard();
   const result = await slotRelease(
@@ -448,6 +501,52 @@ test('named discard retains a held result before removing its task and performs 
   assert(events.indexOf('retain-final-result') < events.indexOf('task-clean'));
   assert.equal(run.resultDecisionReceipt?.action, 'close-result');
 });
+
+for (const cleanupOnly of [false, true])
+  test(`named discard waits while the engine still sends ${cleanupOnly ? 'a cleanup-only' : 'the'} held result back`, async () => {
+    const run = await heldResultForDiscard();
+    // A failed release whose stop was unconfirmed leaves the run only as the slot's cleanup owner.
+    if (cleanupOnly) {
+      slotRow.current_run_id = null;
+      slotRow.cleanup_run_id = run.id;
+    }
+    run.steps = [
+      {
+        name: 'complete',
+        status: 'failed',
+        outputs: {
+          gatePrerequisiteRefusal: {
+            reasons: [
+              {
+                code: 'deterministic-stale',
+                prerequisite: 'deterministic',
+                message: 'Step 4 is stale.',
+                actionId: 'hold',
+              },
+            ],
+          },
+        },
+      },
+    ];
+    run.engineState = { ...run.engineState, staleReceiptHold: {} };
+    await assert.rejects(
+      slotRelease({ slotId: SLOT_ID, forceReset: true, expectedRunId: run.id }, emit),
+      /still sending back to its worker/,
+    );
+    assert.deepEqual(events, [], 'nothing on the slot was stopped, retained or removed');
+    assert.equal(slotRow.current_run_id ?? slotRow.cleanup_run_id, run.id);
+    assert.equal(run.status, 'needs-decision');
+    assert.equal(realRuns.getRun(run.id)?.resultDecisionReceipt, undefined, 'not closed');
+
+    // Handed to a person, the same discard performs Close.
+    run.engineState = { ...run.engineState, staleReceiptHold: undefined };
+    const result = await slotRelease(
+      { slotId: SLOT_ID, forceReset: true, expectedRunId: run.id },
+      emit,
+    );
+    assert.equal(result.released, true);
+    assert.equal(run.resultDecisionReceipt?.action, 'close-result');
+  });
 
 test('named discard retains a cleanup-only held owner before task deletion', async () => {
   const run = await heldResultForDiscard();

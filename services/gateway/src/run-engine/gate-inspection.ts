@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import type { Run, RunDecision } from '@farmslot/protocol';
+import { operatorRunView, type Run, type RunDecision } from '@farmslot/protocol';
 
 import { outsideGatewayRequest } from '../observability/performance.js';
 import { captureRunResources, publishRunResources } from '../resources/run-changes.js';
@@ -47,12 +47,12 @@ function servedDecisions(run: Run, projected: GateInspection['projected']): Run[
   return changed ? decisions : run.decisions;
 }
 
-/** The stored run, with the decisions its last check projected. */
+/** The stored run as a person sees it, with the decisions its last check projected. */
 export function inspectedRun(run: Run): Run {
   requestGateInspection(run);
   const projected = inspections.get(run.id)?.projected;
   const decisions = projected ? servedDecisions(run, projected) : run.decisions;
-  return decisions === run.decisions ? run : { ...run, decisions };
+  return operatorRunView(decisions === run.decisions ? run : { ...run, decisions });
 }
 
 function retire(runId: string): void {

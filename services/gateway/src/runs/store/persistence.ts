@@ -14,6 +14,33 @@ import { removeLiveRun, runs } from './state.js';
 
 /** Per-run write chain so background and awaitable persists cannot reorder renames. */
 const runPersistChains = new Map<string, Promise<void>>();
+/**
+ * Runs whose update waits on one durable write (`persistRunCommit`): the run as it was, which
+ * every other write of the run records until that write lands.
+ */
+const commitsInFlight = new Map<string, { prior: Run; own?: Run }>();
+
+/**
+ * The run as its record says, for readers that must not act on an update before it is durable
+ * (slot release): during an in-flight commit, the run as it was.
+ */
+export function runAsRecorded(id: string): Run | undefined {
+  return commitsInFlight.get(id)?.prior ?? runs.get(id);
+}
+
+/**
+ * What a write of `snapshot` records, read as it is serialized. During an in-flight commit a
+ * write of the live run records the run as it was; a write of its own snapshot also keeps the
+ * fields that snapshot changed. Other changes made in memory meanwhile reach disk with the
+ * commit's own write, or with the write that follows it.
+ */
+function recordedBody(run: Run, snapshot: Run): Run {
+  const commit = commitsInFlight.get(run.id);
+  if (!commit || snapshot === commit.own) return snapshot;
+  if (snapshot === run) return commit.prior;
+  const own = Object.entries(snapshot).filter(([key, value]) => value !== run[key as keyof Run]);
+  return { ...commit.prior, ...Object.fromEntries(own) };
+}
 
 export async function persistBody(
   run: Run,
@@ -38,7 +65,7 @@ export async function persistBody(
   // Snapshot at write time so a later in-memory mutation cannot land an older
   // serialized body after a newer persistRunNow (chain still serializes, but
   // capture the object state this call intends to flush).
-  const payload = JSON.stringify(snapshot, null, 2);
+  const payload = JSON.stringify(recordedBody(run, snapshot), null, 2);
   await writeFile(tmpPath, payload, {
     encoding: 'utf-8',
     ...(run.transport === 'native' ? { mode: 0o600 } : {}),
@@ -87,6 +114,38 @@ export async function enqueueRunWrite(id: string, write: () => Promise<void>): P
 
 function enqueueRunPersist(run: Run): Promise<void> {
   return enqueueRunWrite(run.id, () => persistBody(run));
+}
+
+/**
+ * Write `run` as the one durable record of an update already applied in memory, with `prior`
+ * standing in for it in every other write until this one lands. When it fails, `rollback`
+ * puts memory back before any other write can record the failed update.
+ */
+export async function persistRunCommit(
+  run: Run,
+  prior: Run,
+  reason: string,
+  rollback: () => void,
+): Promise<void> {
+  const commit: { prior: Run; own?: Run } = { prior };
+  commitsInFlight.set(run.id, commit);
+  try {
+    await enqueueRunWrite(run.id, async () => {
+      commit.own = { ...run };
+      await persistBody(run, commit.own);
+      if (commitsInFlight.get(run.id) === commit) commitsInFlight.delete(run.id);
+    });
+  } catch (err) {
+    rollback();
+    if (commitsInFlight.get(run.id) === commit) commitsInFlight.delete(run.id);
+    // Record the run as put back: a write that failed after its rename, or a change made in
+    // memory meanwhile, must not be left as what disk says.
+    persistRunBackground(run, `${reason} (put back)`);
+    console.warn(
+      `[run-store] failed to persist run ${run.id} after ${reason}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    throw err;
+  }
 }
 
 export function persistRunBackground(run: Run, reason: string): void {

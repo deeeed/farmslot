@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 
 import {
+  operatorRunView,
   type Run,
   type RunListRow,
   runListRow,
@@ -46,10 +47,11 @@ function listedRun(run: Run): ListedRun {
   const stamp = runChangeStamp(run);
   const known = listed.get(run.id);
   if (known?.stamp === stamp) return known;
-  const row = runListRow(run);
+  const served = operatorRunView(run);
+  const row = runListRow(served);
   const derived: ListedRun = {
     stamp,
-    version: rowVersion(trimRunForList(run)),
+    version: rowVersion(trimRunForList(served)),
     row,
     bytes: Buffer.byteLength(JSON.stringify(row)),
   };
@@ -67,7 +69,7 @@ export function servedRunListRow(run: Run, view: RunListViewMode = 'full'): RunL
   const entry = listedRun(run);
   if (view !== 'summary') return entry.row;
   if (!entry.summaryRow) {
-    entry.summaryRow = runListSummaryRow(run);
+    entry.summaryRow = runListSummaryRow(operatorRunView(run));
     entry.summaryBytes = Buffer.byteLength(JSON.stringify(entry.summaryRow));
   }
   return entry.summaryRow;

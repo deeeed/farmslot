@@ -59,6 +59,7 @@ function recoveryDeps(run: Run, started: string[]): RunRecoveryCollaborators {
     resetSlotIf: unexpected,
     updateSlotStatusIf: unexpected,
     quarantineLeakedRun: async () => {},
+    resumeStaleReceiptHold: unexpected,
     rearmHandoffAutoRecovery: unexpected,
     rearmPublicationReviewRecovery: unexpected,
     recoverInflightPublicationReviews: unexpected,
@@ -113,4 +114,35 @@ test('restart leaves other parked steps, and an uncertain monitor, to the operat
     assert.equal(run.status, 'blocked');
     assert.equal(run.decisions.filter((decision) => !decision.resolvedAt).length, 1);
   }
+});
+
+test('restart hands a hold the engine was sending back to its continuation, untouched', async () => {
+  const run = makeRun({
+    id: 'stale-receipt-hold',
+    flowType: 'fix-bug',
+    status: 'needs-decision',
+    slotId: 'slot-1',
+    engineState: {
+      generation: 1,
+      staleReceiptHold: { evidence: { capturedAt: 'now', manifestDigest: 'm', bundleDigest: 'b' } },
+      staleReceiptSendBack: { decisionId: 'sent', sentAt: '2026-01-01T00:00:00.000Z' },
+    },
+    steps: FLOW_STEPS['fix-bug'].map((name) => ({
+      name,
+      status: name === 'complete' ? 'failed' : 'done',
+      ...(name === 'complete' ? { outputs: { gatePrerequisiteRefusal: {} } } : {}),
+    })),
+  });
+  const before = structuredClone(run);
+  const resumed: string[] = [];
+  await recoverActiveRuns({
+    ...recoveryDeps(run, []),
+    loadFleetStatus: async () => ({ slots: [] }),
+    updateRun: unexpected,
+    resumeStaleReceiptHold: async (held) => {
+      resumed.push(held.id);
+    },
+  });
+  assert.deepEqual(resumed, [run.id]);
+  assert.deepEqual(run, before, 'no replacement decision');
 });

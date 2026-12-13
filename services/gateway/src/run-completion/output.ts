@@ -15,18 +15,14 @@ import {
   runOutputReviewEnabled,
   type RunStatus,
 } from '@farmslot/protocol';
-import {
-  isRunBundleMedia,
-  OPTIONAL_RECEIPT_UNAVAILABLE,
-  parseRunBundleMissingData,
-  waitForRunBundleQueueTurn,
-} from '@farmslot/run-bundle';
+import { isRunBundleMedia, waitForRunBundleQueueTurn } from '@farmslot/run-bundle';
 
 import { GATEWAY_OWNED_DIFF_ARTIFACT_PATHS } from '../core/artifact-copy-policy.js';
 import { failedBeforeWorkerLaunch } from '../run-lifecycle/pre-worker-failure.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 
 import { type ArtifactMirrorOptions, refreshArtifactMirror } from './artifact-mirror.js';
+import { FreedTrialOutputRefusedError, trialSlotFreed } from './freed-trial.js';
 import { timeCompletePhase } from './phase-timing.js';
 import {
   publicationBaselineContext,
@@ -42,6 +38,7 @@ import {
   retainedRunBundleRef,
   retainedRunExcludedPaths,
 } from './retained-artifacts.js';
+import { unretainedArtifacts } from './unretained-artifacts.js';
 
 // Completion writes the gateway diff files after the worker output gate opens.
 // Keep them browsable without changing the report and evidence being reviewed. The retained
@@ -432,6 +429,9 @@ async function captureRunOutputNow(
           throw new Error(
             'Run attempt changed while retaining output; refresh the current attempt',
           );
+        // No await until the write below: a failure that freed the slot saw this or is seen here.
+        if (purpose === 'snapshot' && trialSlotFreed(latest))
+          throw new FreedTrialOutputRefusedError();
         if (purpose === 'final-result') {
           await persistRunNow(
             updateRun(runId, { artifactBundle: ref }),
@@ -457,10 +457,7 @@ async function captureRunOutputNow(
     }),
   );
   if (purpose === 'final-result') {
-    const missing = retained.missingData.filter((entry) => {
-      const { reason } = parseRunBundleMissingData(entry);
-      return reason !== 'excluded' && reason !== OPTIONAL_RECEIPT_UNAVAILABLE;
-    });
+    const missing = unretainedArtifacts(retained.missingData);
     if (missing.length)
       throw new Error(`Final result artifacts were not retained: ${missing.join(', ')}`);
   }

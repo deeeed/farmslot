@@ -24,7 +24,7 @@ import {
 import { markBacklogRunObserved } from '../backlog/store.js';
 import { scheduledGraphOf } from '../run-engine/stack-base.js';
 import { withTerminalTeardown } from '../run-engine/terminal-teardown-registry.js';
-import { getRun, updateRun } from '../runs/store.js';
+import { getRun, updateRun, updateRunDurably } from '../runs/store.js';
 import { schedulerTick } from '../work-graph/store.js';
 
 import { EPISODE_AFTER_CALLER_RELEASE, episodeCaptureEffect } from './episode-capture-effect.js';
@@ -184,6 +184,8 @@ export interface TerminalTransitionRequest {
    */
   settlingStatus?: Run['status'];
   persist?: RunTransitionDeps['persist'];
+  /** Record the transition with one durable write first (`updateRunDurably`), for this reason. */
+  durable?: string;
   before?: RunTransitionSyncEffect[];
   collaborators: TerminalTransitionCollaborators;
 }
@@ -225,6 +227,12 @@ export function terminalTransitionDeps(request: TerminalTransitionRequest): RunT
     getRun,
     updateRun,
     persist: request.persist,
+    ...(request.durable
+      ? {
+          commit: (id: string, patch: Partial<Run>) =>
+            updateRunDurably(id, patch, request.durable!),
+        }
+      : {}),
     planFor: terminalPlan(request),
     onMutated: (run) => request.collaborators.emit(run),
     guard: (run) => {

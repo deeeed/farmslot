@@ -64,6 +64,33 @@ let reviewError: (() => Promise<Error>) | null = null;
 /** What COMPLETE throws; the gate refusal of 3e2f400a unless a test sets another. */
 let completeError: (() => Promise<Error>) | null = null;
 
+/** Whether the run is a blind trial whose evidence is safe outside its slot. */
+let trialKept = false;
+let evidenceCopies = 0;
+let duringEvidenceCopy: (() => void) | null = null;
+/** Runs once the evidence identity is taken, before the refusal settles. */
+let afterEvidenceKept: (() => void) | null = null;
+const trialRefusal = await import('./trial-completion-refusal.js');
+mock.module('./trial-completion-refusal.js', {
+  namedExports: {
+    ...trialRefusal,
+    trialEvidenceRetained: async () => {
+      evidenceCopies++;
+      duringEvidenceCopy?.();
+      const bundle = run.output?.artifactBundle;
+      const kept =
+        trialKept && bundle
+          ? {
+              capturedAt: run.output!.capturedAt,
+              manifestDigest: run.output!.manifestDigest,
+              bundleDigest: bundle.bundleDigest,
+            }
+          : undefined;
+      afterEvidenceKept?.();
+      return kept;
+    },
+  },
+});
 mock.module('./post-dispatch-steps.js', {
   namedExports: {
     executeReviewStep: async () => {
@@ -125,6 +152,8 @@ mock.module('../runs/store.js', {
     getRun: (id: string) => (run?.id === id ? run : undefined),
     getAllRuns: () => (run ? [run] : []),
     updateRun: (_id: string, patch: Partial<Run>) => Object.assign(run, patch),
+    // ./refused-trial-settlement.test.ts drives the real durable write.
+    updateRunDurably: async (_id: string, patch: Partial<Run>) => Object.assign(run, patch),
     updateRunStep: (_id: string, name: string, patch: Partial<RunStep>) =>
       Object.assign(run.steps.find((step) => step.name === name)!, patch),
     persistRunNow: async (_run: Run, reason: string) => {
@@ -141,13 +170,23 @@ const backlog = await import('../backlog/store.js');
 mock.module('../backlog/store.js', {
   namedExports: { ...backlog, markBacklogRunObserved: async () => undefined },
 });
+/** Runs while a recorded hold waits for resource reconciliation, before any send-back. */
+let afterHoldPersisted: (() => Promise<void>) | null = null;
 const posture = await import('./resource-posture.js');
 mock.module('./resource-posture.js', {
-  namedExports: { ...posture, reconcileRunPosture: async () => ({ result: undefined }) },
+  namedExports: {
+    ...posture,
+    reconcileRunPosture: async () => {
+      await afterHoldPersisted?.();
+      return { result: undefined };
+    },
+  },
 });
 /** Completion feedback a send-back delivered to the retained worker. */
 const sendBacks: Array<{ runId: string; feedback: string; note?: string }> = [];
 let sendBackError: Error | null = null;
+/** Whether the feedback was typed at the worker before `sendBackError`. */
+let feedbackTyped = false;
 const completionSendBack = await import('../run-completion/completion-send-back.js');
 mock.module('../run-completion/completion-send-back.js', {
   namedExports: {
@@ -160,11 +199,26 @@ mock.module('../run-completion/completion-send-back.js', {
       note?: string,
     ) => {
       sendBacks.push({ runId: sent.id, feedback, note });
+      if (feedbackTyped)
+        Object.assign(run.steps.find((step) => step.name === S.DISPATCH)!, {
+          outputs: {
+            completionSendBackDelivery: {
+              key: 'feedback',
+              text: feedback,
+              slotId: 'slot-1',
+              contextId: 'primary',
+              confirmed: false,
+              startedAt: 1,
+            },
+          },
+        });
       if (sendBackError) throw sendBackError;
     },
   },
 });
-const { startRun } = await import('./orchestrator.js');
+const { resumeStaleReceiptHold, startRun } = await import('./orchestrator.js');
+const { restartDisposition } = await import('./recovery.js');
+const { whenTrialFreed } = await import('./refused-completion.js');
 
 function delivered(flowType: Run['flowType'], status: Run['status'], at: PipelineStep): Run {
   const steps = FLOW_STEPS[flowType];
@@ -600,6 +654,239 @@ test('a failed automatic send-back re-holds with exactly one decision card', asy
   assert.ok(pendingResultDecision(run), 'held again for a person');
   assert.equal(decisionCards(), 1);
 });
+
+/** A delivered publishing run whose COMPLETE is about to be refused. */
+const trialBundle = {
+  storeId: 'store',
+  bundleDigest: 'bundle',
+  taskKey: 'task',
+  manifestDigest: v2Output.manifestDigest,
+};
+const deliveredRun = () => tat4146v2({ ...v2Output, artifactBundle: trialBundle });
+const settledTrial = () => {
+  assert.equal(run.status, 'failed');
+  assert.equal(isCompletionPrerequisiteFailure(run), false, 'nothing holds its slot');
+  assert.equal(pendingResultDecision(run), undefined, 'nobody is asked');
+};
+
+test('a blind trial gets a stale receipt back once, then fails without a hold', async (t) => {
+  trialKept = true;
+  t.after(() => {
+    trialKept = false;
+  });
+  run = deliveredRun();
+  sendBacks.length = 0;
+  broadcasts.length = 0;
+  await completeRefused([staleReason]);
+  assert.equal(sendBacks.length, 1);
+  assert.notEqual(run.status, 'failed');
+  backAtComplete();
+
+  await completeRefused([staleReason]);
+  assert.equal(sendBacks.length, 1, 'still one send-back');
+  assert.equal(decisionCards(), 0);
+  settledTrial();
+});
+
+test('a blind trial fails at once on a check that is not stale', async (t) => {
+  trialKept = true;
+  t.after(() => {
+    trialKept = false;
+  });
+  run = deliveredRun();
+  sendBacks.length = 0;
+  await completeRefused([failedReason]);
+  assert.equal(sendBacks.length, 0);
+  settledTrial();
+});
+
+test('a blind trial whose worker cannot be reached fails instead of waiting for a person', async (t) => {
+  trialKept = true;
+  sendBackError = new Error('worker pane is gone');
+  t.after(() => {
+    trialKept = false;
+    sendBackError = null;
+  });
+  run = deliveredRun();
+  sendBacks.length = 0;
+  broadcasts.length = 0;
+  evidenceCopies = 0;
+  await completeRefused([staleReason]);
+  assert.equal(sendBacks.length, 1);
+  assert.equal(evidenceCopies, 1, 'the copy made before the send-back still holds');
+  assert.equal(decisionCards(), 0, 'the automatic re-hold asks nobody');
+  settledTrial();
+});
+
+test('a blind trial whose worker may have the feedback stays held for a person', async (t) => {
+  trialKept = true;
+  feedbackTyped = true;
+  sendBackError = new AggregateError(
+    [new Error('delivery is unconfirmed'), new Error('monitoring could not be resumed')],
+    'Completion feedback delivery is unconfirmed; monitoring could not be resumed',
+  );
+  t.after(() => {
+    trialKept = false;
+    feedbackTyped = false;
+    sendBackError = null;
+  });
+  run = deliveredRun();
+  sendBacks.length = 0;
+  broadcasts.length = 0;
+  await completeRefused([staleReason]);
+  assert.equal(sendBacks.length, 1);
+  assert.equal(run.status, 'needs-decision');
+  assert.equal(isCompletionPrerequisiteFailure(run), true, 'the worker and slot stay held');
+  assert.ok(pendingResultDecision(run));
+  assert.equal(decisionCards(), 1);
+  assert.equal(restartDisposition(run), 'present-decision', 'a restart asks again, never resends');
+});
+
+test('a trial whose kept evidence a refresh replaced during its quiet hold stays held', async (t) => {
+  trialKept = true;
+  sendBackError = new Error('worker pane is gone');
+  // run.refreshMirror committed a new capture that left the recording on the slot (quota).
+  afterHoldPersisted = async () => {
+    run.output = {
+      ...run.output!,
+      artifactBundle: { ...trialBundle, bundleDigest: 'refreshed' },
+      retentionMissingData: ['media-capacity:artifacts/recording.mp4'],
+    };
+  };
+  t.after(() => {
+    trialKept = false;
+    sendBackError = null;
+    afterHoldPersisted = null;
+  });
+  run = deliveredRun();
+  sendBacks.length = 0;
+  broadcasts.length = 0;
+  await completeRefused([staleReason]);
+  assert.equal(sendBacks.length, 1, 'the send-back was not delivered');
+  assert.equal(run.status, 'needs-decision');
+  assert.equal(isCompletionPrerequisiteFailure(run), true, 'the worker and slot stay held');
+  assert.equal(run.engineState?.staleReceiptHold, undefined, 'handed to a person');
+  assert.ok(pendingResultDecision(run));
+  assert.equal(decisionCards(), 1);
+});
+
+test('a trial whose output a refresh replaced before its failure keeps its slot', async (t) => {
+  trialKept = true;
+  afterEvidenceKept = () => {
+    run.output = {
+      ...run.output!,
+      capturedAt: '2026-10-18T19:15:00.000Z',
+      artifactBundle: { ...trialBundle, bundleDigest: 'refreshed' },
+      retentionMissingData: ['media-capacity:artifacts/recording.mp4'],
+    };
+  };
+  t.after(() => {
+    trialKept = false;
+    afterEvidenceKept = null;
+  });
+  run = deliveredRun();
+  await completeRefused([failedReason]);
+  assert.equal(run.status, 'failed');
+  assert.equal(isCompletionPrerequisiteFailure(run), true, 'the worker and slot stay held');
+  const refused = run.steps.find((step) => step.name === S.COMPLETE)?.outputs;
+  assert.equal(refused?.trialCompletionRefusal, undefined);
+});
+
+test('a trial teardown follows the failure that was written, not the one requested', async () => {
+  const stopped: string[] = [];
+  const stop = (what: string) => async () => {
+    stopped.push(what);
+  };
+  const shared = { settleBacklog: async () => {}, tickWorkGraph: async () => {}, emit: () => {} };
+  const collaborators = whenTrialFreed(
+    {
+      freeSlot: () => ({
+        ...shared,
+        cleanupEvalHarness: stop('worker'),
+        cleanupSlot: stop('slot'),
+        cleanupWorkspace: stop('workspace'),
+      }),
+      keepSlot: () => ({
+        ...shared,
+        cleanupEvalHarness: null,
+        cleanupSlot: null,
+        cleanupWorkspace: null,
+      }),
+    },
+    S.COMPLETE,
+    undefined,
+  );
+  const teardown = async (outputs: Record<string, unknown>) => {
+    const failed = { ...deliveredRun(), status: 'failed' as const };
+    failed.steps = failed.steps.map((step) =>
+      step.name === S.COMPLETE ? { ...step, status: 'failed' as const, outputs } : step,
+    );
+    for (const name of ['cleanupEvalHarness', 'cleanupSlot', 'cleanupWorkspace'] as const)
+      await collaborators[name]?.(failed);
+  };
+  await teardown({ gatePrerequisiteRefusal: {} });
+  assert.deepEqual(stopped, [], 'a refusal still on the step keeps the worker and slot');
+  await teardown({ trialCompletionRefusal: {} });
+  assert.deepEqual(stopped, ['worker', 'slot', 'workspace']);
+});
+
+test('a trial cancelled while its evidence is copied stays cancelled', async (t) => {
+  trialKept = true;
+  duringEvidenceCopy = () => (run.status = 'cancelled');
+  t.after(() => {
+    trialKept = false;
+    duringEvidenceCopy = null;
+  });
+  run = deliveredRun();
+  sendBacks.length = 0;
+  await completeRefused([staleReason]);
+  assert.equal(run.status, 'cancelled');
+  assert.equal(sendBacks.length, 0);
+  assert.equal(run.steps.find((step) => step.name === S.COMPLETE)?.outputs, undefined);
+});
+
+/** The run as a gateway that died while its quiet hold waited on resources left it on disk. */
+async function diedInQuietHold(id: string): Promise<Run> {
+  run = { ...deliveredRun(), id };
+  sendBacks.length = 0;
+  broadcasts.length = 0;
+  const onDisk = await new Promise<Run>((resolve, reject) => {
+    afterHoldPersisted = () => {
+      resolve(JSON.parse(JSON.stringify(run)));
+      // That gateway never gets further.
+      return new Promise(() => {});
+    };
+    completeRefused([staleReason]).catch(reject);
+  });
+  afterHoldPersisted = null;
+  completeError = null;
+  assert.equal(onDisk.status, 'needs-decision');
+  assert.equal(sendBacks.length, 0, 'it died before the send-back');
+  return onDisk;
+}
+
+for (const reachable of [true, false]) {
+  test(`a restart during a trial's quiet hold ${reachable ? 'sends the receipt back once' : 'frees the slot when the worker is gone'}`, async (t) => {
+    trialKept = true;
+    t.after(() => {
+      trialKept = false;
+      sendBackError = null;
+    });
+    run = await diedInQuietHold(`quiet-hold-${reachable}`);
+    if (!reachable) sendBackError = new Error('worker pane is gone');
+
+    assert.equal(restartDisposition(run), 'resume-send-back');
+    await resumeStaleReceiptHold(run);
+
+    assert.equal(sendBacks.length, 1);
+    assert.equal(decisionCards(), 0);
+    if (reachable) {
+      assert.ok(run.engineState?.staleReceiptSendBack, 'the one send-back is spent');
+      assert.equal(pendingResultDecision(run), undefined);
+      assert.notEqual(run.status, 'failed');
+    } else settledTrial();
+  });
+}
 
 test('the hold lists only the reasons that gated COMPLETE, so one excluded reason does not block the send-back', async () => {
   run = qaRun(qaOutput);
