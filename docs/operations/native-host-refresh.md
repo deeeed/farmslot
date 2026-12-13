@@ -20,7 +20,7 @@ A native host is the detached supervisor and host process that runs native runne
   - Residual risks: a session released when the list was sent can be claimed by a run before the stop, and is stopped anyway. Its next use resumes it, or a person must if it became a run's own worker, CI fix or static review workspace. The host's fence checks busy state, not the list, so a launch the host held from before a node restart that finishes in between leaves an idle unlisted session that is stopped too.
 - **Gateway start, and any launch on the gateway's local host on another runtime.** The gateway refreshes its local host when every live session is idle:
   - Idle runners are stopped, and their journals and saved runner identities are kept. At startup the gateway then starts the current host.
-  - The next host marks those sessions for resume. Warm reviewers, review fixes and messages to a worker then resume them on their own. A Command Center chat shows its resume action. The Co-Pilot starts again from Command Center.
+  - The next host resumes the standalone ones (see "A host that went away"). Warm reviewers, review fixes and messages to a worker resume a worker's session.
   - Some idle sessions of an active run count as busy, because their next step would need a person: its own worker (`primary`, `dev`, `fix-bug`), a CI fix and a static review workspace.
   - A session with a turn, approval, compaction or other request in flight is busy too.
   - A request from the gateway that adds work (a launch, a message, a compaction) and is already on its way to the host also holds it.
@@ -33,6 +33,26 @@ A host with a busy session keeps running. New launches fail, and the error lists
 The nightly canary checks this on an isolated stack (the `node-host-refresh` case of `canary.mts --profile nightly`). It writes a build change into its checkout, so it runs only in the canary's dedicated clone (`nightly.sh` sets `FARMSLOT_CANARY_DISPOSABLE_CHECKOUT=1`), never from a checkout a gateway or node runs. A busy runner keeps an older-build node host across a node restart, a launch is refused naming it, and the launch after it closes refreshes the host. It doesn't cover an idle worker of a finished run, the session the release list names.
 
 A launch that refreshes a host takes longer than usual: up to a minute plus 15 s per idle runner. Command Center (15 s) and Companion resume (30 s) can time out first and show an error for a session that was in fact created; refresh the view before retrying.
+
+## A host that went away
+
+The gateway keeps its local host running, and each node its own. When the host is gone, whatever stopped it, they start another and log `[native] the native host was gone; started it again`. They notice a clean stop at once and a kill within 15 s. The first loss is made good straight away. If the start fails, or each new host dies within a minute, the next attempt waits 10 s, then twice as long each time, up to 10 minutes.
+
+Standalone sessions (Command Center and Companion chats, the Co-Pilot, the farm lead) continue on the new host under the same ID:
+
+- After a clean stop (a refresh or a signal to the supervisor) the new host resumes them one after another. A message sent before a session's turn comes resumes it first.
+- After a crash or a kill a session shows `failed` and its next message resumes it, also when more hosts were lost in between. In the chat apps, resume it there; Command Center can resume and send in one step. This way one session can't bring its host down again and again.
+- Closing a session ends this, also while it is being resumed.
+- A turn that was running ends there. Its message isn't sent again, and the session waits for the next one.
+- Reads, lists and open conversations wait up to 12 s for a host that is coming back, and so does one that was being answered when the host died. A command isn't sent again.
+- A chat that never got a message has nothing to continue and is closed.
+- A worker's session is left to its run. One started with its own environment variables must be resumed by hand, because their values aren't saved. `host.log` says which sessions were resumed and why one wasn't.
+
+A supervisor that is killed alone leaves its host and runners running, out of reach. The next supervisor stops them first, with any process their sessions left behind, and `host.log` says so. It only signals a process whose PID and start time were recorded, and doesn't start while any of them survives.
+
+The stopped supervisor doesn't start its own successor: it only knows the runtime and login environment it was started with, and those are what a refresh replaces. So nothing comes back while the gateway or node itself is down; its start does it.
+
+A gateway home that never had a host gets its first one from a launch. A node always starts one when it starts. A validation gateway (`FARMSLOT_DISABLE_ORCHESTRATION=1`) never starts one this way, since it may share the operator's home.
 
 ## Manual refresh
 
@@ -47,6 +67,6 @@ It prints the host's runtime and each live session, with its state, runner, owne
 
 1. For each live session, find its run with `farmslot run list` and `farmslot run get <runId>`. Read its journal at `<root>/sessions/<id>.journal` if the owner is unclear: the first prompt names a Co-Pilot or a reviewer. Finish, close or cancel what must not stop. A dev worker or a static review workspace of an active run needs an operator afterwards.
 2. `--refresh` retires the host only if every runner has stopped; otherwise it says live runners remain. `--refresh --stop-idle` also stops idle runners, keeping their journals. A busy session still blocks it, and the output names it. On a host older than this version, `--stop-idle` can't fence the gateway: a message the gateway sends at that moment would be lost. Run it while the gateway is stopped, or when nothing is using the host.
-3. The script never starts a host. The next native launch from the gateway or node starts one on the current runtime, from its own process and environment. Check the new `host.json`: a new `pid`, and `runtimeVersion` equal to the deployed version.
+3. The script never starts a host. A running gateway or node starts the next one right away, on the current runtime, from its own process and environment. Check the new `host.json`: a new `pid`, and `runtimeVersion` equal to the deployed version.
 
 Do not kill the supervisor or host processes by hand, and do not edit `host.json` or journals. The supervisor's own shutdown stops each runner and records the cleanup the next host relies on.

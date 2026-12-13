@@ -2,7 +2,13 @@ import { connect } from 'node:net';
 
 import type { NativeConversationInitial, NativeConversationUpdate } from '@farmslot/protocol';
 
+import { NATIVE_SOURCE_UNAVAILABLE } from './host-unavailable.js';
 import type { HostIdentity, HostRequest } from './ipc.js';
+
+const sourceClosed = () =>
+  Object.assign(new Error('Native conversation source closed'), {
+    code: NATIVE_SOURCE_UNAVAILABLE,
+  });
 
 export interface NativeConversationConnection {
   initial: NativeConversationInitial;
@@ -63,7 +69,7 @@ export function subscribeHost(
     }
     socket.on('connect', () => socket.end(JSON.stringify({ token: host.token, request })));
     socket.on('error', fail);
-    socket.on('close', () => fail(new Error('Native conversation source closed')));
+    socket.on('close', () => fail(sourceClosed()));
     socket.on('data', (chunk: string) => {
       input += chunk;
       for (;;) {

@@ -1,0 +1,1 @@
+- Add `resumesOnInput` to native session info: the session's host was lost, and its next message resumes it.

@@ -40,7 +40,6 @@ import {
 import { tryDispatchNext } from './backlog/dispatch-queue.js';
 import { autoDispatchBacklogReady, listBacklogItems } from './backlog/store.js';
 import { ChatActionRejectError } from './chat/chat-actions.js';
-import { getCopilotRuntime } from './copilot-runtime/controller.js';
 import { GatewayInternalError, GatewayMethodError } from './core/method-error.js';
 import { setSlotUpdateHook } from './core/state.js';
 import { noteNodeFrame, unregisterByWs } from './fleet/machine-registry.js';
@@ -113,8 +112,6 @@ import {
 } from './resources/workspace-read.js';
 import { handleReviewFsChanged } from './review/orchestrator.js';
 import { invalidateReviewProgressForMachine } from './review/progress.js';
-import { refreshGatewayLocalNativeHost } from './runners/native/host-refresh.js';
-import { nativeSessionManager } from './runners/native/manager.js';
 import { resolveNativeExecutionNode } from './runners/native/node.js';
 import { onPtyExit, unsubscribeAllPty } from './runtime/pty-stream.js';
 import {
@@ -153,6 +150,7 @@ import {
   wirePayload,
   withoutHeldList,
 } from './server/event-frame.js';
+import { startLocalNativeHost, stopLocalNativeHostKeeper } from './server/local-native-host.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { currentSourceResourceChanges, noteRunEvent } from './sources/change-signal.js';
 import { handleAgentFsChanged, invalidateTaskProgressForMachine } from './tasks/watcher.js';
@@ -611,27 +609,7 @@ export function initServerGlobals(): void {
   // reconnects.
   startScreenRelaunchWatcher();
 
-  // A deploy can leave the gateway-local native host on the previous runtime: refresh it,
-  // start the current one when that stopped it, and immediately re-hydrate any gracefully
-  // retired idle standalone/Co-Pilot sessions before observing it. A busy host keeps running
-  // and refreshes at a later launch. Tests never touch the operator's host: every test runner
-  // context counts, as for the backlog store (node --test sets 'child-v8').
-  const nativeRefresh = process.env.NODE_TEST_CONTEXT
-    ? Promise.resolve()
-    : refreshGatewayLocalNativeHost(nativeSessionManager, {
-        onRehydrated: (session) => getCopilotRuntime().onNativeSessionRehydrated(session),
-      })
-        // Startup goes on without it: launches retry the refresh, and observation reports
-        // an unavailable host rather than blocking the gateway.
-        .catch((error: unknown) => console.error('[native] local host refresh failed:', error));
-  const nativeOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
-  if (nativeOwner)
-    void nativeRefresh.then(() =>
-      nativeObservations.startLocal(nativeOwner).catch((error) => {
-        if (!(error instanceof NativeSourceUnavailable)) throw error;
-        // Source failure is published and marked reads expose error/Retry; no host launches.
-      }),
-    );
+  startLocalNativeHost();
   // Init thumbnail cache (demand-driven — only polls when clients subscribe)
   initThumbnailCache(broadcastEvent);
   resourceRevisions.setPublisher((payload) => {
@@ -677,6 +655,7 @@ export function initServerGlobals(): void {
 }
 
 export function disposeServerResourceObservations(): void {
+  stopLocalNativeHostKeeper();
   nativeObservations.dispose();
   workspaceObservations.dispose();
   stopServedWorkspaceObservations();

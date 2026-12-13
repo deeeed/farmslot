@@ -12,7 +12,8 @@ import test from 'node:test';
 
 import { RUNTIME_VERSION } from '../version.js';
 
-import { type NativeHostStartLimits, NativeSessionClient } from './client.js';
+import { NativeSessionClient } from './client.js';
+import type { NativeHostStartLimits } from './host-runtime.js';
 import { NATIVE_HOST_UNAVAILABLE } from './host-unavailable.js';
 import { currentRuntimeBuild } from './runtime-build.js';
 import { processStartIdentity } from './storage.js';

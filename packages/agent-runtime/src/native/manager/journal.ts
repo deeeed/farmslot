@@ -22,10 +22,8 @@ import {
 } from '@farmslot/protocol';
 
 import type { NativeConversationJournal } from '../conversation.js';
-import { NATIVE_HOST_GRACEFUL_RETIRE_FILE } from '../host-runtime.js';
 import { journalProcesses, type ProcessJournalEntry } from '../process-tree.js';
 import { durableWrite, forEachJournalLineSync, privateDirectory, readJson } from '../storage.js';
-import type { NativeEventInput } from '../types.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 
 import {
@@ -35,6 +33,7 @@ import {
 } from './conversation-view.js';
 import { indexSessionWait } from './session-waits.js';
 import {
+  isEndedState,
   isSettledState,
   type JournalEntry,
   type ManagerState,
@@ -325,48 +324,11 @@ export function sessionRecord(state: ManagerState, owner: string, id: string): S
   return hydrateRecord(state, record);
 }
 
-function readGracefulRetireHostPid(state: Pick<ManagerState, 'root'>): number | undefined {
-  const marker = join(dirname(state.root), NATIVE_HOST_GRACEFUL_RETIRE_FILE);
-  if (!existsSync(marker)) return undefined;
-  try {
-    const parsed = readJson<{ hostPid?: unknown }>(marker);
-    return typeof parsed.hostPid === 'number' && Number.isSafeInteger(parsed.hostPid)
-      ? parsed.hostPid
-      : undefined;
-  } catch (error) {
-    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT')
-      return undefined;
-    throw error;
-  } finally {
-    rmSync(marker, { force: true });
-  }
-}
-
-function isGracefulIdleHostRetirement(
-  record: SessionRecord,
-  retiredHostPid: number | undefined,
-): boolean {
-  if (record.info.state !== 'idle' || record.info.processStopped !== true) return false;
-  if (record.pendingRequests.size > 0) return false;
-  for (const command of record.commands.values()) {
-    if (
-      command.generation === record.info.generation &&
-      (command.queued || ['pending', 'unknown', 'accepted'].includes(command.state))
-    ) {
-      return false;
-    }
-  }
-  return (
-    record.gracefulHostStop === true ||
-    (retiredHostPid !== undefined && record.info.hostPid === retiredHostPid)
-  );
-}
-
 export function loadPersistedSessions(
   state: ManagerState,
-  appendEvent: (record: SessionRecord, event: NativeEventInput) => void,
+  /** Takes in each session its previous host was still running. */
+  hostStopped: (record: SessionRecord) => void,
 ): void {
-  const retiredHostPid = readGracefulRetireHostPid(state);
   for (const name of readdirSync(state.root).filter((entry) => entry.endsWith('.journal'))) {
     const path = join(state.root, name);
     // A settled session's summary stands in for its journal until something reads it.
@@ -385,27 +347,8 @@ export function loadPersistedSessions(
     // The first durable record precedes process launch; a torn first write owned no input.
     if (!record) continue;
     state.sessions.set(record.info.id, record);
-    if (!['closed', 'failed'].includes(record.info.state)) {
-      if (isGracefulIdleHostRetirement(record, retiredHostPid)) {
-        record.info.state = 'closed';
-        record.info.recovery = 'Native host refreshed while idle. Resume to continue this session.';
-        appendEvent(record, {
-          type: 'session.closed',
-          text: record.info.recovery,
-        });
-      } else {
-        record.info.state = 'failed';
-        record.info.recovery =
-          'Native host stopped. Verify the old process group is stopped, then explicitly resume the saved native identity.';
-        for (const command of record.commands.values())
-          if (command.state === 'pending' && !command.queued) command.state = 'unknown';
-        appendEvent(record, {
-          type: 'session.closed',
-          status: 'failed',
-          text: record.info.recovery,
-        });
-      }
-    } else writeSummary(state, record, path);
+    if (isEndedState(record.info.state)) writeSummary(state, record, path);
+    else hostStopped(record);
   }
   // A summary whose journal is gone (archived, or removed by hand) is not kept.
   const summaries = join(state.root, 'summaries');
