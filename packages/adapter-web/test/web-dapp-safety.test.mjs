@@ -1360,6 +1360,8 @@ describe('round 4: enforcement identity, venue endpoints, probes and attribution
 
 describe('launch rollback', () => {
   const fast = { timeouts: { browserStartMs: 4000, hostReadyMs: 6000 } };
+  // The macOS process probe: `<python> [flags] -c <source> <pid>`, whatever flags precede -c.
+  const processProbe = (argv) => argv?.at(-3) === '-c' && /^\d+$/u.test(argv.at(-1) ?? '');
 
   it('stops a browser that never opens its CDP port and tightens the runtime dir', async () => {
     const s = await slot();
@@ -1426,7 +1428,7 @@ describe('launch rollback', () => {
     const started = path.join(s.runtime, 'browser.pid');
     const original = childProcess.execFileSync;
     t.mock.method(childProcess, 'execFileSync', (file, argv, options) => {
-      if (argv?.[0] === '-c' && existsSync(started))
+      if (processProbe(argv) && existsSync(started))
         throw Object.assign(new Error(`spawnSync ${file} ETIMEDOUT`), { code: 'ETIMEDOUT' });
       return original(file, argv, options);
     });
@@ -1465,7 +1467,7 @@ describe('launch rollback', () => {
       t.mock.method(childProcess, 'execFileSync', (file, argv, options) => {
         if (file === 'pgrep' && argv?.includes(ownerMarker('browser', s.runtime)))
           return `${pid}\n`;
-        if (argv?.[0] === '-c' && argv.at(-1) === String(pid))
+        if (processProbe(argv) && argv.at(-1) === String(pid))
           throw Object.assign(new Error(`spawnSync ${file} ETIMEDOUT`), { code: 'ETIMEDOUT' });
         return original(file, argv, options);
       });
