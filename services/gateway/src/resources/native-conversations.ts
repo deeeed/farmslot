@@ -236,20 +236,7 @@ export class NativeConversations {
       this.clients.set(client, subscriptions);
       source.viewers.add(viewer);
       registered = viewer;
-      this.stopResources ??= resourceRevisions.subscribe((payload) => {
-        const runs = new Set(
-          payload.changes.flatMap((change) =>
-            change.key.family === 'run' ? [change.key.runId] : [],
-          ),
-        );
-        if (!runs.size) return;
-        for (const subscriptions of this.clients.values())
-          for (const recipient of subscriptions.values())
-            if (recipient.worker && runs.has(recipient.worker.runId))
-              void this.authorize(recipient).catch(() =>
-                this.terminate(recipient, 'access-denied'),
-              );
-      });
+      this.stopResources ??= this.recheckWorkerViewers();
       source.connection.activate();
       viewer.check = await this.authorize(viewer);
       viewer.check();
@@ -327,6 +314,22 @@ export class NativeConversations {
       throw error;
     }
   }
+  /** A changed run can change who may read its worker's conversation. */
+  private recheckWorkerViewers(): () => void {
+    return resourceRevisions.subscribe((payload) => {
+      const runs = new Set(
+        payload.changes.flatMap((change) =>
+          change.key.family === 'run' ? [change.key.runId] : [],
+        ),
+      );
+      if (!runs.size) return;
+      for (const subscriptions of this.clients.values())
+        for (const recipient of subscriptions.values())
+          if (recipient.worker && runs.has(recipient.worker.runId))
+            void this.authorize(recipient).catch(() => this.terminate(recipient, 'access-denied'));
+    });
+  }
+
   private async authorize(
     viewer: Pick<Viewer, 'principal' | 'interest' | 'source' | 'readerGeneration'>,
   ): Promise<() => void> {

@@ -155,6 +155,12 @@ const DecisionCard = React.memo(function DecisionCard({ decision }: { decision: 
   );
 });
 
+/** Nothing is said before the first read answers. */
+function noDecisionsText(connected: boolean, loaded: boolean): string | null {
+  if (!connected) return 'Connect to gateway to see decisions';
+  return loaded ? 'No pending decisions' : null;
+}
+
 function InboxScreen() {
   const insets = useSafeAreaInsets();
   const focused = useSafeIsFocused();
@@ -275,11 +281,7 @@ function InboxScreen() {
           ) : (
             <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
               <Text style={baseStyles.textSecondary}>
-                {!connected
-                  ? 'Connect to gateway to see decisions'
-                  : observation.data
-                    ? 'No pending decisions'
-                    : null}
+                {noDecisionsText(connected, observation.data !== undefined)}
               </Text>
             </View>
           )
