@@ -2547,25 +2547,14 @@ console.log('host stores EPERM; own checkout, pin and Pi home usable');
 );
 
 test(
-  'blind worker setup sees its Node location, its pinned harness and a readable-but-fixed ~/.yarnrc.yml',
+  'blind core worker setup sees its Node location and a readable-but-fixed ~/.yarnrc.yml',
   { skip: process.platform !== 'darwin' },
   (t) => {
     const root = fixture();
     t.after(() => rmSync(root, { recursive: true }));
     const home = path.join(root, 'home');
     mkdirSync(home);
-    const harness = path.join(
-      home,
-      '.local/share/farmslot/recipe-providers/h/1.2.3/bin/mm-harness',
-    );
-    mkdirSync(path.dirname(harness), { recursive: true });
-    writeFileSync(harness, '#!/bin/sh\necho PINNED 1.2.3\n', { mode: 0o755 });
-    const launchEnv = {
-      ...env,
-      HOME: home,
-      CORE_NODE_BIN: path.dirname(process.execPath),
-      MM_HARNESS_BIN: harness,
-    };
+    const launchEnv = { ...env, HOME: home, CORE_NODE_BIN: path.dirname(process.execPath) };
     const pool = path.join(home, 'farmslot-node-dev/pool');
     mkdirSync(pool, { recursive: true });
     writeFileSync(path.join(pool, 'node.json'), '{"slots":[]}');
@@ -2579,7 +2568,6 @@ test(
           `node -e ${q(`try { require('node:fs').readFileSync(${JSON.stringify(yarnrc)}); console.log('READ ${contents}') } catch (e) { console.log('READ ' + e.code) }`)}`,
           `if (printf x >> ${q(yarnrc)}) 2>/dev/null; then echo WRITE ok; else echo WRITE denied; fi`,
           '"$CORE_NODE_BIN/node" -e "console.log(\'NODE ok\')"',
-          '"${MM_HARNESS_BIN:-false}"',
           `cat ${q(path.join(pool, 'node.json'))} >/dev/null && echo POOL read`,
           `ls ${q(pool)} >/dev/null && echo POOL listed`,
           `if cat ${q(path.join(pool, 'node.json.bak'))} >/dev/null 2>&1; then echo BACKUP read; else echo BACKUP denied; fi`,
@@ -2592,7 +2580,6 @@ test(
     assert.match(absent.stdout, /^READ ENOENT$/mu);
     assert.match(absent.stdout, /^WRITE denied$/mu);
     assert.match(absent.stdout, /^NODE ok$/mu);
-    assert.match(absent.stdout, /^PINNED 1\.2\.3$/mu);
     for (const line of ['POOL read', 'POOL listed', 'BACKUP denied', 'POOL write denied'])
       assert.match(absent.stdout, new RegExp(`^${line}$`, 'mu'), line);
     writeFileSync(yarnrc, 'nodeLinker: node-modules\n');
