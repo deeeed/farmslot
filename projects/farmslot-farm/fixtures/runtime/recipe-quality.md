@@ -8,6 +8,7 @@ Read this before authoring `{{TASK_DIR}}/artifacts/recipe.json`.
 - Runner: `{{recipe_validate_wrapper}}` with `{{recipe_manifest_path}}`.
 - Discovery: before authoring, inspect action names in `{{recipe_manifest_path}}`, then read only the relevant metadata/examples and existing recipes under `{{farmslot_dir}}/docs/examples/recipes/farmslot/`; reuse declared capabilities instead of guessing action names.
 - Prepared-resource prerequisite: use only the resources preparation assigned to this run. The gateway owns capability discovery and leases; workers do not call `runtime.capability.*`, guess control-plane URLs, or request credentials. A catalog entry alone is not a prepared resource. If a required surface is missing or unhealthy, mark the task blocked with the resource and failed check; do not launch or install it yourself.
+- Native session launcher and other signed-in UI: the default `sandbox` profile has no signed-in principal, so these never mount there. They need a slot prepared with `sandbox-auth`; the runner signs the browser in by itself. On a `sandbox` slot, mark the task blocked naming that profile instead of switching the sandbox or handling a token.
 - Verify prepared Command Center resources before proof: `cd {{REPO}} && node apps/command-center/scripts/agentic/recipe-doctor.mjs --cdp-port {{CDP_PORT}} --gateway-port {{WATCHER_PORT}} --json`
 
 > **Worktree proof — set FARMSLOT_SLOT_REPO:** When validating a branch in a slot worktree,

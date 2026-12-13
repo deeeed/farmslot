@@ -21,9 +21,11 @@ pin_sandbox_home() {
 }
 
 # Sandbox services and their clients must never open the operator credential store.
+# isolate_sandbox_home <runtime dir> [home name]
 isolate_sandbox_home() {
-  mkdir -p "$1/home"
-  export FARMSLOT_SANDBOX_HOME="$(cd "$1/home" && pwd -P)"
+  local home_name="${2:-home}"
+  mkdir -p "$1/$home_name"
+  export FARMSLOT_SANDBOX_HOME="$(cd "$1/$home_name" && pwd -P)"
   local home_guard guard_tmp
   home_guard="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sandbox-home.cjs"
   export FARMSLOT_SANDBOX_HOME_GUARD="$(cd "$1" && pwd -P)/sandbox-home.cjs"
@@ -32,4 +34,20 @@ isolate_sandbox_home() {
   cp "$home_guard" "$guard_tmp"
   mv -f "$guard_tmp" "$FARMSLOT_SANDBOX_HOME_GUARD"
   pin_sandbox_home
+}
+
+# A sandbox that serves a signed-in admin keeps its own runs, so a proof cannot change the
+# operator's. The other names are every store and pool a caller's environment can point at the
+# operator's farm (packages/protocol/src/node/farm-paths.ts); unset, they resolve to this
+# sandbox's home or checkout.
+isolate_sandbox_state() {
+  unset FARMSLOT_POOL_DIR FARMSLOT_PROJECTS_DIR FARMSLOT_SOURCES_CONFIG FARMSLOT_WORKSPACE
+  unset FARMSLOT_DIR FARMSLOT_NATIVE_STATE_DIR FARMSLOT_LOG_DIR FARMSLOT_EXTRA_LOG_DIRS
+  unset FARMSLOT_RUN_ARCHIVE_ROOT CANARY_HOME FARMSLOT_ANALYTICS_DIR FARMSLOT_FEEDBACK_LEDGER
+  unset FARMSLOT_INTELLIGENCE_AUDIT_DIR FARMSLOT_OBSERVABILITY_AGREEMENT_DIR
+  unset FARMSLOT_BACKLOG_FILE FARMSLOT_BACKLOG_SPEC_DIR FARMSLOT_BACKLOG_REFINEMENT_PROMPT_DIR
+  unset FARMSLOT_ROADMAP_DIR FARMSLOT_ROADMAP_REFINEMENT_PROMPT_DIR FARMSLOT_WORK_GRAPH_DIR
+  unset FARMSLOT_COPILOT_DIR FARMSLOT_DISPATCH_QUEUE_FILE FARMSLOT_EVAL_SUITE_CAP_FILE
+  unset FARMSLOT_RESOURCE_WATCH_STATE_FILE FARMSLOT_CAPABILITY_STORE_FILE
+  export FARMSLOT_RUNS_DIR="$FARMSLOT_HOME/runs"
 }

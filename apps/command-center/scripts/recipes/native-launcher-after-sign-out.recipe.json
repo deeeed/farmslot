@@ -1,0 +1,86 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "A sign-out in one recipe run does not reach the next",
+  "description": "Run through projects/farmslot-farm/setup/validate-recipe.sh on a slot prepared with the sandbox-auth profile. Signs out through the account menu, then runs native-launcher-signed-in.recipe.json as a new recipe run. Fails when a sign-out in one run reaches the next one, or when the release notes open over a recipe. Starts no session.",
+  "paramsSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["farmslot_dir", "repo", "cdp_port", "gateway_port"],
+    "properties": {
+      "farmslot_dir": {
+        "type": "string"
+      },
+      "repo": {
+        "type": "string"
+      },
+      "cdp_port": {
+        "type": ["string", "number"]
+      },
+      "gateway_port": {
+        "type": ["string", "number"]
+      }
+    }
+  },
+  "workflow": {
+    "entry": "openFleet",
+    "nodes": {
+      "openFleet": {
+        "action": "ui.navigate",
+        "target": "#fleet",
+        "intent": "Open Command Center signed in.",
+        "next": "signedInShell"
+      },
+      "signedInShell": {
+        "action": "ui.wait_for",
+        "test_id": "account-menu",
+        "timeout_ms": 20000,
+        "intent": "The signed-in shell is ready.",
+        "next": "openAccount"
+      },
+      "openAccount": {
+        "action": "ui.press",
+        "test_id": "account-menu",
+        "intent": "Open the account menu.",
+        "next": "signOut"
+      },
+      "signOut": {
+        "action": "ui.press",
+        "test_id": "account-sign-out",
+        "intent": "Sign out.",
+        "next": "confirmSignOut"
+      },
+      "confirmSignOut": {
+        "action": "ui.press",
+        "test_id": "account-sign-out-confirm",
+        "intent": "Confirm the sign-out.",
+        "next": "signedOut"
+      },
+      "signedOut": {
+        "action": "ui.wait_for",
+        "selector": ".auth-card .auth-secret",
+        "timeout_ms": 10000,
+        "intent": "The sign-in form shows: this browser is signed out.",
+        "next": "nextRecipe"
+      },
+      "nextRecipe": {
+        "action": "command",
+        "cmd": "node \"{{params.farmslot_dir}}/apps/command-center/scripts/agentic/run-recipe.mjs\" apps/command-center/scripts/recipes/native-launcher-signed-in.recipe.json --artifacts-dir \"$RECIPE_ARTIFACTS_DIR/next-recipe\" --action-manifest \"{{params.farmslot_dir}}/docs/examples/recipes/farmslot-v1.action-manifest.json\" --project-root \"{{params.repo}}\" --cdp-port {{params.cdp_port}} --gateway-port {{params.gateway_port}} --record-video=full-run",
+        "timeout_ms": 120000,
+        "intent": "A new recipe run signs in and opens the native launcher.",
+        "next": "nextRecipePassed"
+      },
+      "nextRecipePassed": {
+        "action": "assert_output",
+        "source": "nextRecipe",
+        "stream": "stdout",
+        "contains": "Recipe run: pass",
+        "intent": "The next recipe passed.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}
