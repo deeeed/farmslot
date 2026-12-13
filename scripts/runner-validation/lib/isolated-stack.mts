@@ -7,7 +7,18 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { closeSync, existsSync, openSync } from 'node:fs';
-import { cp, link, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  link,
+  lstat,
+  mkdir,
+  readdir,
+  rename,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -205,6 +216,32 @@ export async function linkCheckout(
       if (existsSync(path.join(root, entry)))
         await symlink(path.join(root, entry), path.join(dir, entry));
   await writeFile(path.join(dir, 'CLAUDE.md'), `# ${note}\n`);
+}
+
+/** Replace the fixture's symlinked path with a real copy, splitting symlinked parents into real dirs. */
+export async function materialize(root: string, fixture: string, relative: string) {
+  const parts = relative.split('/');
+  if (!existsSync(path.join(root, relative))) return;
+  let current = fixture;
+  for (let index = 0; index < parts.length; index++) {
+    const next = path.join(current, parts[index]!);
+    const source = path.join(root, ...parts.slice(0, index + 1));
+    const stat = await lstat(next).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (index === parts.length - 1) {
+      if (stat?.isSymbolicLink()) await unlink(next);
+      if (!stat || stat.isSymbolicLink())
+        await cp(source, next, { recursive: true, dereference: true });
+    } else if (stat?.isSymbolicLink()) {
+      await unlink(next);
+      await mkdir(next);
+      for (const entry of await readdir(source))
+        await symlink(path.join(source, entry), path.join(next, entry));
+    }
+    current = next;
+  }
 }
 
 export async function writeJson(file: string, value: unknown): Promise<void> {

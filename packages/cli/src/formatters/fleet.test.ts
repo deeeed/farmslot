@@ -117,3 +117,18 @@ test('pool and slot config the gateway could not read are shown, not left out (F
     /macpro-audiolab-1: config could not be loaded \(Unterminated string in JSON\)/u,
   );
 });
+
+test('a slot the gateway cannot use says why', () => {
+  const output = formatFleetStatus(
+    resultFixture({
+      slots: [
+        slotFixture({
+          slot: 'worker-1',
+          enabled: false,
+          repoBlocker: 'Storage unavailable: /Volumes/disk is not mounted.',
+        }),
+      ],
+    }),
+  );
+  assert.match(output, /worker-1: Storage unavailable: \/Volumes\/disk is not mounted\./u);
+});

@@ -50,6 +50,10 @@ export function formatFleetStatus(result: FleetStatusResult): string {
       ),
     );
 
+  // A slot its pool enables that the gateway cannot use now, like one whose volume is away.
+  for (const slot of fleet.slots.filter((s) => !s.enabled && s.repoBlocker))
+    lines.push(red(`${slot.slot}: ${slot.repoBlocker}`));
+
   lines.push(bold('='.repeat(Math.min(termWidth, 140))));
 
   // Summary

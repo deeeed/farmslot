@@ -54,6 +54,7 @@ import {
   startResourcePolling,
 } from './fleet/resource-manager.js';
 import { stopSlotEntityExpiries } from './fleet/slot-entities.js';
+import { acceptNodeStorageEvent } from './fleet/slot-storage.js';
 import { loadFleetStatus, onStateChange } from './fleet/state.js';
 import { forgetGitHubAccountsClientInterest } from './integrations/github-accounts.js';
 import {
@@ -166,6 +167,15 @@ const ENABLE_RESOURCE_POLL_ALL =
 
 let clientSeq = 0;
 const clients = new Map<WebSocket, ClientState>();
+const nodePushEvents = new Map<string, (ws: WebSocket, payload: unknown) => void>([
+  [
+    'node.resource.changed',
+    (_ws, payload) =>
+      handleNodeResourceChanged(payload as Parameters<typeof handleNodeResourceChanged>[0]),
+  ],
+  ['node.tmux.workers.changed', acceptWorkerObservation],
+  ['node.storage.changed', acceptNodeStorageEvent],
+]);
 let activeAuthRuntime: GatewayAuthRuntime | null = null;
 const invalidationInstalled = new WeakSet<GatewayAuthRuntime>();
 
@@ -393,28 +403,18 @@ export function createWebSocketServer(
           });
           return;
         }
-        // Route node resource.changed events to resource manager
-        if (peek.type === 'event' && peek.event === 'node.resource.changed') {
+        // State the node owns and pushes: it samples, so the gateway never polls for these.
+        const acceptPush = peek.type === 'event' ? nodePushEvents.get(peek.event) : undefined;
+        if (acceptPush) {
           if (!isNodeSubjectSession(authRuntime, state)) {
             console.warn(`[auth] rejected pre-auth node event from ${state.id}`);
             ws.close(1008, 'node authentication required');
             return;
           }
-          handleNodeResourceChanged(peek.payload);
+          acceptPush(ws, peek.payload);
           return;
         }
 
-        // Route node-pushed tmux worker inventory/status updates. The node owns
-        // sampling so the gateway can broadcast changes without polling every pane.
-        if (peek.type === 'event' && peek.event === 'node.tmux.workers.changed') {
-          if (!isNodeSubjectSession(authRuntime, state)) {
-            console.warn(`[auth] rejected pre-auth node event from ${state.id}`);
-            ws.close(1008, 'node authentication required');
-            return;
-          }
-          acceptWorkerObservation(ws, peek.payload);
-          return;
-        }
         // Route node metrics events to node health
         if (peek.type === 'event' && peek.event === 'node.metrics') {
           if (!isNodeSubjectSession(authRuntime, state)) {

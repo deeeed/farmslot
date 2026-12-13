@@ -1,0 +1,1 @@
+- Add `@farmslot/capabilities/storage-volume`: whether the external volume a path lives on is mounted, and a watch for it.

@@ -174,6 +174,12 @@ import { executeReviewGate, setReviewGateBroadcast } from './review-gate.js';
 import { runSupersededSince } from './run-generation.js';
 import { refreshRunLinks } from './run-links.js';
 import { rearmInteractiveHandoffAutoRecovery } from './run-monitor.js';
+import {
+  failRunIfStorageLost,
+  type FleetReprobe,
+  startSlotStorageReactions,
+  type StorageLossEngine,
+} from './slot-storage-loss.js';
 import { getDiffStat, readTaskArtifactText, readWorkerReport } from './task-artifacts.js';
 import { executeGradeStep, executeWriteTaskStep } from './task-steps.js';
 import {
@@ -746,6 +752,27 @@ export function stepEntryTiming(
   };
 }
 
+/**
+ * The run a step error still has to settle. Undefined when something else settled it: an operator
+ * action meanwhile, or its slot's volume, whose absence is the reason whatever the step reported.
+ */
+async function runStillFailing(
+  runId: string,
+  generation: number,
+  stepName: string,
+): Promise<Run | undefined> {
+  const superseded = () => runSupersededSince(getRun(runId), generation);
+  const run = getRun(runId);
+  if (!run || superseded()) {
+    console.log(
+      `[run-engine] run ${runId.slice(0, 8)} step ${stepName} threw after ${run?.status ?? 'deletion'}; preserving operator state`,
+    );
+    return undefined;
+  }
+  if (await failRunIfStorageLost(runId, storageLossEngine, superseded)) return undefined;
+  return getRun(runId);
+}
+
 async function driveRun(runId: string, options: StartRunOptions): Promise<void> {
   const initialRun = getRun(runId);
   if (!initialRun) throw new Error(`Run not found: ${runId}`);
@@ -913,13 +940,8 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
 
       // An operator may cancel while an asynchronous step is failing. The
       // operator-owned terminal state wins over the late exception.
-      const interruptedRun = getRun(runId);
-      if (!interruptedRun || runSupersededSince(interruptedRun, myGen)) {
-        console.log(
-          `[run-engine] run ${runId.slice(0, 8)} step ${stepName} threw after ${interruptedRun?.status ?? 'deletion'}; preserving operator state`,
-        );
-        return;
-      }
+      const interruptedRun = await runStillFailing(runId, myGen, stepName);
+      if (!interruptedRun) return;
 
       const uncertainOperation = findUncertainReviewerOperation(err);
       const reviewRecoveryHold =
@@ -1410,6 +1432,38 @@ export function startRunWithStepAcknowledgement(
     );
   });
 }
+
+// ─── A slot's volume went away ───
+
+const storageLossEngine: StorageLossEngine = {
+  stopLoop(runId) {
+    bumpRunGeneration(runId);
+    cancelRunEngine(runId);
+  },
+  fail: (run, reason) =>
+    routeAndRecordTerminalTransition({
+      runId: run.id,
+      kind: 'fail',
+      actor: 'engine',
+      patch: {
+        status: 'failed',
+        error: reason,
+        completedAt: new Date().toISOString(),
+        metrics: {
+          ...run.metrics,
+          outcome: 'failure',
+          durationMs: Date.now() - new Date(run.createdAt).getTime(),
+        },
+      },
+      collaborators: terminalCollaborators(
+        Events.RUN_UPDATED,
+        failedRunSlotCleanupEffect('slot volume lost'),
+      ),
+    }),
+};
+
+export const watchSlotStorageForRuns = (reprobe: FleetReprobe): (() => void) =>
+  startSlotStorageReactions(storageLossEngine, reprobe);
 
 // ─── Cancel a running engine ───
 

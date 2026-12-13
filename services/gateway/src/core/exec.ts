@@ -19,7 +19,7 @@ import { executionKind, measureManagedOperation } from '../observability/perform
 import { androidPlatformToolsDirs, resolveAdbBinary } from './adb-path.js';
 import { assertCleanupCurrent, cleanupSignal, trackCleanupCommand } from './cleanup-scope.js';
 import type { SlotVars } from './config.js';
-import { currentSlotCommandExecutor } from './exec-scope.js';
+import { currentSlotCommandExecutor, slotCommandCwd } from './exec-scope.js';
 import { lazyImport } from './lazy-import.js';
 import { isLocal } from './locality.js';
 
@@ -457,12 +457,12 @@ export async function execOnSlot(
     return trackCleanupCommand(
       scoped(slotVars, cmd, {
         ...opts,
-        cwd: opts.cwd ?? slotVars.remoteRepo,
+        cwd: slotCommandCwd(slotVars, opts.cwd),
         signal: cleanupSignal(opts.signal),
       }),
     );
   }
-  const cwd = opts.cwd ?? slotVars.remoteRepo;
+  const cwd = slotCommandCwd(slotVars, opts.cwd);
   const signal = cleanupSignal(opts.signal);
   const sources = currentProjectSources();
   if (sources) {
@@ -536,7 +536,7 @@ export async function execArgvOnSlot(
 ): Promise<ExecResult> {
   assertCleanupCurrent();
   const signal = cleanupSignal(opts.signal);
-  const cwd = opts.cwd ?? slotVars.remoteRepo;
+  const cwd = slotCommandCwd(slotVars, opts.cwd);
   if (isLocal(slotVars.host, slotVars.machine) && !usesNodeLink(slotVars.machine)) {
     return execFileArgv(argv, { ...opts, cwd, signal });
   }
@@ -545,7 +545,7 @@ export async function execArgvOnSlot(
     return execThroughNodeLink(
       slotVars,
       argv,
-      { ...opts, cwd: opts.cwd ?? slotVars.remoteRepo, signal },
+      { ...opts, cwd, signal },
       opts.environment ?? 'service',
     );
   }

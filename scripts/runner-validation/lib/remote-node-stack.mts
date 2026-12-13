@@ -20,7 +20,6 @@ import {
   lstat,
   mkdir,
   mkdtemp,
-  readdir,
   realpath,
   rm,
   symlink,
@@ -46,6 +45,7 @@ import {
   issueNodeCredential,
   linkCheckout,
   listProcesses,
+  materialize,
   poll,
   type Reaper,
   startWorkspaceProcess,
@@ -75,6 +75,8 @@ export interface RemoteNodeStackOptions {
   nodeLink?: boolean;
   /** Newly allocated caller-owned writable state, already registered with the reaper; cleaned with this stack. */
   workerRoot?: string;
+  /** A slot's checkout when it is not under the worker root; the caller owns and removes it. */
+  slotRepoAt?: (slotId: string) => string | undefined;
   machine: string;
   /** Slot ids; each starts with `<project>-` and belongs to that project's pool. */
   slots: string[];
@@ -734,7 +736,8 @@ export async function startRemoteNodeStack(
       );
       git(fixture, 'clone', '-q', '--bare', seed, origin(pack.name));
     }
-    const slotRepo = (slotId: string) => path.join(options.workerRoot ?? fixture, 'slots', slotId);
+    const slotRepo = (slotId: string) =>
+      options.slotRepoAt?.(slotId) ?? path.join(options.workerRoot ?? fixture, 'slots', slotId);
     const projectOf = (slotId: string) => {
       const pack = packs.find((candidate) => slotId.startsWith(`${candidate.name}-`));
       if (!pack) throw new Error(`Slot ${slotId} belongs to no project`);
@@ -1019,32 +1022,6 @@ export async function startRemoteNodeStack(
     if (errors.length)
       throw new AggregateError([error, ...errors], `Stack startup failed: ${String(error)}`);
     throw error;
-  }
-}
-
-/** Replace the fixture's symlinked path with a real copy, splitting symlinked parents into real dirs. */
-async function materialize(root: string, fixture: string, relative: string) {
-  const parts = relative.split('/');
-  if (!existsSync(path.join(root, relative))) return;
-  let current = fixture;
-  for (let index = 0; index < parts.length; index++) {
-    const next = path.join(current, parts[index]!);
-    const source = path.join(root, ...parts.slice(0, index + 1));
-    const stat = await lstat(next).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return undefined;
-      throw error;
-    });
-    if (index === parts.length - 1) {
-      if (stat?.isSymbolicLink()) await unlink(next);
-      if (!stat || stat.isSymbolicLink())
-        await cp(source, next, { recursive: true, dereference: true });
-    } else if (stat?.isSymbolicLink()) {
-      await unlink(next);
-      await mkdir(next);
-      for (const entry of await readdir(source))
-        await symlink(path.join(source, entry), path.join(next, entry));
-    }
-    current = next;
   }
 }
 

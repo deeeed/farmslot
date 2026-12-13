@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { slotRecoveryEligibility } from '@farmslot/protocol';
+
 const root = await mkdtemp(path.join(os.tmpdir(), 'storage-availability-'));
 process.env.NODE_TEST_CONTEXT = '1';
 process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');
@@ -91,3 +93,40 @@ test(
     assert.equal(restored.currentRunId, 'retained-owner');
   },
 );
+
+test('a slot its pool disables gives that reason, not a saved blocker or its missing volume', async () => {
+  const slot = 'disabled-proof';
+  await writeFile(
+    path.join(root, 'pool', `${slot}.json`),
+    JSON.stringify({
+      schema_version: 2,
+      machine: slot,
+      host: 'localhost',
+      project: 'proof',
+      platform: 'cli',
+      os: 'darwin',
+      slots: [{ id: slot, repo: missing, enabled: false }],
+    }),
+  );
+  const row = { slot, machine: slot, project: 'proof', repo_blocker: "no default branch 'main'" };
+  const read = async (fields: object) => {
+    await writeFile(
+      process.env.FARMSLOT_TEST_STATUS_FILE!,
+      JSON.stringify({ checked_at: new Date().toISOString(), slots: [{ ...row, ...fields }] }),
+    );
+    return (await loadFleetStatus(true)).slots.find((candidate) => candidate.slot === slot)!;
+  };
+  const disabled = await read({
+    lifecycle: 'disabled',
+    phase: null,
+    enabled: false,
+    mode: 'disabled',
+  });
+  assert.equal(disabled.lifecycle, 'disabled');
+  assert.equal(disabled.repoBlocker, undefined);
+  assert.equal(slotRecoveryEligibility(disabled).detail, 'Slot is disabled');
+  assert.equal(
+    validateSlotForDispatch(disabled, [disabled], { skipPrepare: false, explicitSlot: true }),
+    'Slot is disabled',
+  );
+});

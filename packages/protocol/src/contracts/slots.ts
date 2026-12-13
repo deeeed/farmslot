@@ -106,8 +106,9 @@ export interface SlotStatus {
   dispatchable: boolean;
   /**
    * Why prepare cannot check out the project's default branch in this repo
-   * (see `defaultBranchRepoBlocker`), probed at fleet refresh. Dispatch never
-   * selects a slot that carries one.
+   * (see `defaultBranchRepoBlocker`), probed at fleet refresh. Or, live, that the
+   * volume holding the checkout is not mounted: such a slot also reads disabled
+   * until it is back. Dispatch never selects a slot that carries one.
    */
   repoBlocker?: string;
   /** Why the gateway could not load this slot's config at the last refresh; the row keeps its pool resources but is not probed or dispatchable. */

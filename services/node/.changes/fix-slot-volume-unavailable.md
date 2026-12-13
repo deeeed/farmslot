@@ -1,0 +1,1 @@
+- Watch the disks the node's slots live on and report to the gateway when one goes away or comes back.

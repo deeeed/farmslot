@@ -1,0 +1,21 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "A slot's disk goes away and comes back",
+  "description": "Isolated, macOS: two slots of a real node live on a temporary APFS image, one slot does not. The image is force-detached under a monitored scripted worker. Fails unless both slots become unavailable with the volume as the reason, the run fails with it and leaves the slot, no prepare starts, each gateway logs the volume once, the other slot still runs, a gateway restarted meanwhile agrees, and after the re-attach the slots are ready and run again. No model is called.",
+  "workflow": {
+    "entry": "prove",
+    "nodes": {
+      "prove": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=$PWD/services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/slot-volume-loss.mts \"${FARMSLOT_SLOT_VOLUME_OUTPUT:-${TMPDIR:-/tmp}/slot-volume-loss}\"",
+        "intent": "The slots leave and return on their own, and the interrupted run fails with the volume as its reason.",
+        "timeout_ms": 600000,
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}
