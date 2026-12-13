@@ -7,8 +7,9 @@ import { getRun } from '../runs/store.js';
 /**
  * Whether `runId` is a blind trial whose evidence is safe outside its slot: the worker's
  * artifacts, copied again from the slot since an earlier copy may have failed and with every
- * byte retained, and the frozen first output. False for any other run, and for a trial that could not keep them: its slot is
- * then the only copy, so it stays held like any refused completion.
+ * byte retained, and the frozen first output. False for any other run, and for a trial that
+ * could not keep them: its slot is then the only copy, so it stays held like any refused
+ * completion.
  */
 export async function trialEvidenceRetained(runId: string): Promise<boolean> {
   if (!getRun(runId)?.engineState?.evalExperiment?.blind) return false;
