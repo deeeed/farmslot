@@ -33,6 +33,13 @@ export function checkRevision(
   }
   const ancestry = gitAncestry(sourceRoot, expected, actual);
   if (ancestry.ancestor) return;
+  if (ancestry.status === 1 && ancestry.shallow) {
+    throw new ProjectBindingError(
+      'SOURCE_REVISION_MISMATCH',
+      `Shallow history could not establish that configured ${label} revision ${expected} is an ancestor of ${actual}.`,
+      'deepen or unshallow the source (git fetch --unshallow, or --deepen) so its history reaches the configured revision, or configure the exact commit',
+    );
+  }
   if (ancestry.status === 1) {
     throw new ProjectBindingError(
       'SOURCE_REVISION_MISMATCH',

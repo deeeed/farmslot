@@ -50,6 +50,8 @@ export interface GitAncestry {
   ancestor: boolean;
   status: number | null;
   detail: string;
+  /** The repository is shallow, so a negative answer may only mean the history stops early. */
+  shallow: boolean;
 }
 
 /**
@@ -58,30 +60,42 @@ export interface GitAncestry {
  * boundary; a negative or failed answer is asked again on every call.
  */
 export function gitAncestry(root: string, ancestor: string, descendant: string): GitAncestry {
-  const shallow = createHash('sha256').update(shallowBoundary(root)).digest('hex');
+  const boundary = shallowBoundary(root);
+  const shallow = boundary.trim().length > 0;
   return preparedMetadataValue(
     root,
-    { kind: 'git-ancestry', ancestor, descendant, shallow },
-    () => freshGitAncestry(root, ancestor, descendant),
+    {
+      kind: 'git-ancestry',
+      ancestor,
+      descendant,
+      shallow: createHash('sha256').update(boundary).digest('hex'),
+    },
+    () => freshGitAncestry(root, ancestor, descendant, shallow),
     (value): GitAncestry | undefined =>
       typeof value === 'object' && value !== null && 'ancestor' in value && value.ancestor === true
-        ? { ancestor: true, status: 0, detail: '' }
+        ? { ancestor: true, status: 0, detail: '', shallow }
         : undefined,
   );
 }
 
-function freshGitAncestry(root: string, ancestor: string, descendant: string): GitAncestry {
+function freshGitAncestry(
+  root: string,
+  ancestor: string,
+  descendant: string,
+  shallow: boolean,
+): GitAncestry {
   countCallWork('git');
   const result = spawnSync(
     'git',
     gitReadArgs(['merge-base', '--is-ancestor', ancestor, descendant]),
     { cwd: root, env: gitReadEnv(), encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'] },
   );
-  if (result.status === 0) return { ancestor: true, status: 0, detail: '' };
+  if (result.status === 0) return { ancestor: true, status: 0, detail: '', shallow };
   return {
     ancestor: false,
     status: result.status,
     detail: result.error?.message ?? result.stderr?.trim() ?? '',
+    shallow,
   };
 }
 

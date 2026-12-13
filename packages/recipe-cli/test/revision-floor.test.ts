@@ -12,7 +12,10 @@ import { CallTimingRecorder, withCallTimings } from '../src/harness/call-timings
 import { resolveProjectContext } from '../src/harness/context.js';
 
 const roots: string[] = [];
-const savedCacheDir = process.env.FARMSLOT_RECIPE_CACHE_DIR;
+const savedEnv = {
+  FARMSLOT_RECIPE_CACHE_DIR: process.env.FARMSLOT_RECIPE_CACHE_DIR,
+  LC_ALL: process.env.LC_ALL,
+};
 
 function root(): string {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'revision-floor-')));
@@ -75,8 +78,10 @@ function project(library: Partial<ProjectRecipeLibrary>, env: NodeJS.ProcessEnv 
 }
 
 afterEach(() => {
-  if (savedCacheDir === undefined) delete process.env.FARMSLOT_RECIPE_CACHE_DIR;
-  else process.env.FARMSLOT_RECIPE_CACHE_DIR = savedCacheDir;
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   for (const directory of roots.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
 });
 
@@ -134,6 +139,7 @@ test('unversioned sources and exported trees without history are rejected', asyn
 });
 
 test("a floor missing from the source history fails with Git's cause", async () => {
+  process.env.LC_ALL = 'C';
   const { repo, base, descendant } = history();
   await assert.rejects(resolveProjectContext(project({ source: repo, revision: 'f'.repeat(40) })), {
     code: 'SOURCE_REVISION_MISMATCH',
@@ -151,6 +157,26 @@ test("a floor missing from the source history fails with Git's cause", async () 
     new RegExp(`Could not verify .*${base} is an ancestor of ${descendant}`),
   );
   assert.match(error.userAction ?? '', /fetch the configured revision/);
+});
+
+test('a shallow boundary between two present commits is not reported as divergence', async () => {
+  const { repo, base, descendant } = history();
+  const shallow = path.join(root(), 'shallow');
+  execFileSync('git', ['clone', '-q', '--depth', '1', `file://${repo}`, shallow]);
+  git(repo, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+  git(shallow, 'fetch', '-q', '--depth', '1', 'origin', base);
+  git(shallow, 'cat-file', '-e', `${base}^{commit}`);
+  assert.equal(git(shallow, 'rev-parse', 'HEAD'), descendant);
+  const error = await resolveProjectContext(project({ source: shallow, revision: base })).then(
+    () => assert.fail('shallow history cannot prove the floor'),
+    (failure: Error & { code?: string; userAction?: string }) => failure,
+  );
+  assert.equal(error.code, 'SOURCE_REVISION_MISMATCH');
+  assert.match(
+    error.message,
+    new RegExp(`Shallow history could not establish .*${base} is an ancestor of ${descendant}`),
+  );
+  assert.match(error.userAction ?? '', /deepen or unshallow/);
 });
 
 test('a floor that is not a commit id is refused before Git runs', async () => {
@@ -181,24 +207,34 @@ test('RECIPE_EXACT_REVISION=1 in the selected pool env rejects a descendant', as
   });
 });
 
-test('a verified floor starts no Git process on a warm resolution', async () => {
-  process.env.FARMSLOT_RECIPE_CACHE_DIR = root();
-  const { repo, base } = history();
-  const options = project({ source: repo, revision: base });
-  // A real checkout whose outputs are ignored, as the witness requires before it reuses anything.
-  fs.writeFileSync(path.join(options.cwd, '.gitignore'), '.runtime\nartifacts\ntemp\n');
-  git(options.cwd, 'init', '-q');
-  commit(options.cwd, 'README.md');
-  const resolve = async () => {
+test('a verified floor costs one cold Git start and none on a warm resolution', async () => {
+  const { repo, base, descendant } = history();
+  const resolve = async (options: ReturnType<typeof project>) => {
     const recorder = new CallTimingRecorder();
     await withCallTimings(recorder, () =>
       withPreparedSourceWitness(() => resolveProjectContext(options), new PreparedSourceWitness()),
     );
     return recorder.snapshot();
   };
-  const cold = await resolve();
-  assert.ok(cold.work.git > 0, `cold resolution counted ${cold.work.git} Git reads`);
-  const warm = await resolve();
+  const checkout = (revision: string) => {
+    const options = project({ source: repo, revision });
+    // A real checkout whose outputs are ignored, as the witness requires before it reuses anything.
+    fs.writeFileSync(path.join(options.cwd, '.gitignore'), '.runtime\nartifacts\ntemp\n');
+    git(options.cwd, 'init', '-q');
+    commit(options.cwd, 'README.md');
+    return options;
+  };
+  process.env.FARMSLOT_RECIPE_CACHE_DIR = root();
+  const pinned = await resolve(checkout(descendant));
+  process.env.FARMSLOT_RECIPE_CACHE_DIR = root();
+  const floor = checkout(base);
+  const cold = await resolve(floor);
+  assert.equal(
+    cold.work.git - pinned.work.git,
+    1,
+    'the cold ancestry check is one counted Git read',
+  );
+  const warm = await resolve(floor);
   assert.deepEqual({ git: warm.work.git, processes: warm.processes }, { git: 0, processes: 0 });
 });
 
