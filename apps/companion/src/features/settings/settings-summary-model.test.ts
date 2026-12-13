@@ -5,6 +5,7 @@ import {
   formatDiagnosticsRowSummary,
   formatProfilesRowSummary,
   formatVoiceAsrRowSummary,
+  readsAsConnected,
   shouldHighlightConnectionSetup,
   summarizeGatewayHeroStatus,
   summarizeVoiceAsrRow,
@@ -28,6 +29,21 @@ test('summarizeGatewayHeroStatus formats Connected with probe latency', () => {
   assert.equal(result.tone, 'ok');
   assert.equal(result.pulsing, true);
   assert.equal(result.subtitle, 'Last proven 15s ago · 38ms');
+});
+
+test('a drop too short to mention still reads as connected; a lasting one does not', () => {
+  assert.equal(
+    readsAsConnected({ connectionStatus: 'disconnected', healthStatus: 'healthy' }),
+    true,
+  );
+  assert.equal(
+    readsAsConnected({ connectionStatus: 'disconnected', healthStatus: 'disconnected' }),
+    false,
+  );
+  assert.equal(
+    readsAsConnected({ connectionStatus: 'connected', healthStatus: 'socket-up-not-proven' }),
+    true,
+  );
 });
 
 test('summarizeGatewayHeroStatus formats Reconnecting, Offline, and Sign in needed states', () => {

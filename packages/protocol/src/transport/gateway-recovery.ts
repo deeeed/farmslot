@@ -196,12 +196,13 @@ export class GatewayRecovery {
     const startedAt = Date.now();
     this.lastWake = startedAt;
     const generation = this.generation;
-    const giveUp = (since: number) =>
+    const silentUntil = () => Math.max(startedAt, this.lastHeard) + GATEWAY_PING_DEADLINE_MS;
+    const giveUp = () =>
       this.schedule(() => {
-        if (this.lastHeard >= since) giveUp(Date.now());
+        if (Date.now() < silentUntil()) giveUp();
         else this.fail();
-      }, GATEWAY_PING_DEADLINE_MS);
-    giveUp(startedAt);
+      }, silentUntil() - Date.now());
+    giveUp();
     void this.options.ping().then(
       (reply) => {
         if (generation !== this.generation || !this.enabled()) return;

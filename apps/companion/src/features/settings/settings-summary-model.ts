@@ -72,6 +72,13 @@ function formatNormalizedVersion(appVersion: string): string {
   return trimmed.startsWith('v') ? trimmed : `v${trimmed}`;
 }
 
+/** For display: a drop too short to mention leaves the shown health healthy, so it reads as connected. */
+export function readsAsConnected(
+  input: Pick<GatewayHeroStatusInput, 'healthStatus' | 'connectionStatus'>,
+): boolean {
+  return input.connectionStatus === 'connected' || input.healthStatus === 'healthy';
+}
+
 export function shouldHighlightConnectionSetup(input: ConnectionSetupHighlightInput): boolean {
   if (input.signedOut) return true;
   if (input.workspaceAccess === 'none') return true;

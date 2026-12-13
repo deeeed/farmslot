@@ -12,6 +12,7 @@ import type { SettingsSheetKind } from './components/SettingsModals';
 import { confirmDeleteGatewayProfile } from './confirm-delete-gateway-profile';
 import {
   formatProfilesRowSummary,
+  readsAsConnected,
   shouldHighlightConnectionSetup,
   summarizeGatewayHeroStatus,
 } from './settings-summary-model';
@@ -284,7 +285,7 @@ export function useSettingsGatewayController({
   });
 
   return {
-    connected: connectionStatus === 'connected',
+    connected: readsAsConnected({ connectionStatus, healthStatus }),
     gatewayVoiceStt,
     heroStatus,
     gatewayDisplayName,

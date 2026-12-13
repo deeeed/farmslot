@@ -419,7 +419,7 @@ export class GatewayClient {
       this.advanceGatewayCandidate();
     },
     canProbe: () => this.lastAuthentication?.capabilities.gatewayPing === true,
-    ping: () => this.rawRequest(Methods.GATEWAY_PING, {}, 120_000),
+    ping: () => this.rawRequest(Methods.GATEWAY_PING, {}, { timeout: null }),
   });
   private stopRecoveryEvents?: () => void;
   readonly outage = this.recovery.outage;

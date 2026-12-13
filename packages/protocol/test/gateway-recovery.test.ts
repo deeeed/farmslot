@@ -145,12 +145,25 @@ test('a probe waits while the link is still delivering a large reply', async (t)
   for (let i = 0; i < 3; i++) {
     t.mock.timers.tick(GATEWAY_PING_DEADLINE_MS - 1);
     recovery.heard();
-    t.mock.timers.tick(1);
   }
   await settle();
   assert.equal(state.retires, 0);
   t.mock.timers.tick(GATEWAY_PING_DEADLINE_MS);
   assert.equal(state.retires, 1, 'silence still ends the connection');
+});
+
+test('a link that goes silent mid-probe is retired a full deadline after its last frame', async (t) => {
+  const { state, recovery, settle } = fixture(t);
+  state.answer = () => new Promise(() => {});
+  recovery.update('connected');
+  t.mock.timers.tick(GATEWAY_HEARTBEAT_MS);
+  t.mock.timers.tick(1_000);
+  recovery.heard();
+  t.mock.timers.tick(GATEWAY_PING_DEADLINE_MS - 1);
+  await settle();
+  assert.equal(state.retires, 0);
+  t.mock.timers.tick(1);
+  assert.equal(state.retires, 1);
 });
 
 test('an uncompleted socket/auth handshake is retired and retried', (t) => {
