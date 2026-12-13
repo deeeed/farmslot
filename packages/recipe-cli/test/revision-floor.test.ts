@@ -6,10 +6,13 @@ import path from 'node:path';
 import { afterEach, test } from 'node:test';
 
 import type { ProjectConfig, ProjectRecipeLibrary } from '@farmslot/protocol';
+import { PreparedSourceWitness, withPreparedSourceWitness } from '@farmslot/recipe-runner';
 
+import { CallTimingRecorder, withCallTimings } from '../src/harness/call-timings.js';
 import { resolveProjectContext } from '../src/harness/context.js';
 
 const roots: string[] = [];
+const savedCacheDir = process.env.FARMSLOT_RECIPE_CACHE_DIR;
 
 function root(): string {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'revision-floor-')));
@@ -72,6 +75,8 @@ function project(library: Partial<ProjectRecipeLibrary>, env: NodeJS.ProcessEnv 
 }
 
 afterEach(() => {
+  if (savedCacheDir === undefined) delete process.env.FARMSLOT_RECIPE_CACHE_DIR;
+  else process.env.FARMSLOT_RECIPE_CACHE_DIR = savedCacheDir;
   for (const directory of roots.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
 });
 
@@ -116,18 +121,85 @@ test('unversioned sources and exported trees without history are rejected', asyn
     code: 'SOURCE_REVISION_MISMATCH',
     message: /an unversioned source/,
   });
-  const locked = project({ source: { sourceId: 'library', entry: '.' }, revision: base });
-  await assert.rejects(
-    resolveProjectContext({
-      ...locked,
-      resolveSourceBinding: () => ({
-        root: exported,
-        commit: descendant,
-        lockDigest: 'b'.repeat(64),
-      }),
-    }),
-    { code: 'SOURCE_REVISION_MISMATCH', message: /is not an ancestor of/ },
+  const locked = (commit: string) => ({
+    ...project({ source: { sourceId: 'library', entry: '.' }, revision: base }),
+    resolveSourceBinding: () => ({ root: exported, commit, lockDigest: 'b'.repeat(64) }),
+  });
+  await assert.rejects(resolveProjectContext(locked(descendant)), {
+    code: 'SOURCE_REVISION_MISMATCH',
+    message: /Could not verify .* is an ancestor of .*not a git repository/,
+  });
+  const exact = await resolveProjectContext(locked(base));
+  assert.equal(exact.project?.libraries[0]?.identity?.head, base);
+});
+
+test("a floor missing from the source history fails with Git's cause", async () => {
+  const { repo, base, descendant } = history();
+  await assert.rejects(resolveProjectContext(project({ source: repo, revision: 'f'.repeat(40) })), {
+    code: 'SOURCE_REVISION_MISMATCH',
+    message: /Could not verify .*Not a valid commit name/,
+  });
+  const shallow = path.join(root(), 'shallow');
+  execFileSync('git', ['clone', '-q', '--depth', '1', `file://${repo}`, shallow]);
+  const error = await resolveProjectContext(project({ source: shallow, revision: base })).then(
+    () => assert.fail('a shallow source cannot prove its floor'),
+    (failure: Error & { code?: string; userAction?: string }) => failure,
   );
+  assert.equal(error.code, 'SOURCE_REVISION_MISMATCH');
+  assert.match(
+    error.message,
+    new RegExp(`Could not verify .*${base} is an ancestor of ${descendant}`),
+  );
+  assert.match(error.userAction ?? '', /fetch the configured revision/);
+});
+
+test('a floor that is not a commit id is refused before Git runs', async () => {
+  const { repo } = history();
+  for (const revision of ['main', '-h', 'ABCDEF1'])
+    await assert.rejects(resolveProjectContext(project({ source: repo, revision })), {
+      code: 'SOURCE_REVISION_MISMATCH',
+      message: /is not a commit id/,
+    });
+});
+
+test('RECIPE_EXACT_REVISION=1 in the selected pool env rejects a descendant', async () => {
+  const { repo, base } = history();
+  const options = project({ source: repo, revision: base });
+  const pool = root();
+  fs.writeFileSync(
+    path.join(pool, 'local.json'),
+    JSON.stringify({
+      host: 'localhost',
+      project: 'floor',
+      env: { RECIPE_EXACT_REVISION: '1' },
+      slots: [{ id: 'one', repo: options.cwd }],
+    }),
+  );
+  await assert.rejects(resolveProjectContext({ ...options, slotPoolDir: pool }), {
+    code: 'SOURCE_REVISION_MISMATCH',
+    message: /differs from/,
+  });
+});
+
+test('a verified floor starts no Git process on a warm resolution', async () => {
+  process.env.FARMSLOT_RECIPE_CACHE_DIR = root();
+  const { repo, base } = history();
+  const options = project({ source: repo, revision: base });
+  // A real checkout whose outputs are ignored, as the witness requires before it reuses anything.
+  fs.writeFileSync(path.join(options.cwd, '.gitignore'), '.runtime\nartifacts\ntemp\n');
+  git(options.cwd, 'init', '-q');
+  commit(options.cwd, 'README.md');
+  const resolve = async () => {
+    const recorder = new CallTimingRecorder();
+    await withCallTimings(recorder, () =>
+      withPreparedSourceWitness(() => resolveProjectContext(options), new PreparedSourceWitness()),
+    );
+    return recorder.snapshot();
+  };
+  const cold = await resolve();
+  assert.ok(cold.work.git > 0, `cold resolution counted ${cold.work.git} Git reads`);
+  const warm = await resolve();
+  assert.deepEqual({ git: warm.work.git, processes: warm.processes }, { git: 0, processes: 0 });
 });
 
 test('a descendant of the configured provider revision passes unless exact', async () => {

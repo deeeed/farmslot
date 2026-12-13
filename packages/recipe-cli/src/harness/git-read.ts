@@ -3,7 +3,8 @@
 // index locks), facts that cannot change within a command are read once, and
 // HEAD comes from the repository's files when they answer it.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -42,6 +43,55 @@ export function readGit(cwd: string, args: readonly string[]): Buffer {
     maxBuffer: 128 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'ignore'],
   });
+}
+
+/** Git's answer to whether one commit is an ancestor of another; `status` 1 means it is not. */
+export interface GitAncestry {
+  ancestor: boolean;
+  status: number | null;
+  detail: string;
+}
+
+/**
+ * Whether `ancestor` is reachable from `descendant` in the repository at `root`. Only a confirmed
+ * ancestry is reused, bound to both commits, the prepared HEAD/ref/config state and the shallow
+ * boundary; a negative or failed answer is asked again on every call.
+ */
+export function gitAncestry(root: string, ancestor: string, descendant: string): GitAncestry {
+  const shallow = createHash('sha256').update(shallowBoundary(root)).digest('hex');
+  return preparedMetadataValue(
+    root,
+    { kind: 'git-ancestry', ancestor, descendant, shallow },
+    () => freshGitAncestry(root, ancestor, descendant),
+    (value): GitAncestry | undefined =>
+      typeof value === 'object' && value !== null && 'ancestor' in value && value.ancestor === true
+        ? { ancestor: true, status: 0, detail: '' }
+        : undefined,
+  );
+}
+
+function freshGitAncestry(root: string, ancestor: string, descendant: string): GitAncestry {
+  countCallWork('git');
+  const result = spawnSync(
+    'git',
+    gitReadArgs(['merge-base', '--is-ancestor', ancestor, descendant]),
+    { cwd: root, env: gitReadEnv(), encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'] },
+  );
+  if (result.status === 0) return { ancestor: true, status: 0, detail: '' };
+  return {
+    ancestor: false,
+    status: result.status,
+    detail: result.error?.message ?? result.stderr?.trim() ?? '',
+  };
+}
+
+/** The shallow commit list of the repository holding `root`, read from its files. */
+function shallowBoundary(root: string): string {
+  const topLevel = sourceGitRoot(root);
+  const gitDir = topLevel ? repositoryDir(topLevel) : undefined;
+  if (!gitDir) return '';
+  const commonDir = readText(path.join(gitDir, 'commondir'))?.trim();
+  return readText(path.join(commonDir ? path.resolve(gitDir, commonDir) : gitDir, 'shallow')) ?? '';
 }
 
 const topLevels = new Map<string, string | null>();

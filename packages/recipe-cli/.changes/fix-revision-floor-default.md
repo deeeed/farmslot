@@ -1,1 +1,2 @@
 - A configured provider or library `revision` is now a minimum commit: descendant checkouts pass, behind or diverged ones still fail. Set `exactRevision: true` or `RECIPE_EXACT_REVISION=1` to require the exact commit.
+- A floor that is not a commit SHA, or that a shallow or history-less source cannot show, fails with Git's reason and a fetch hint instead of "not an ancestor". A verified floor is reused, so warm calls start no Git process for it.
