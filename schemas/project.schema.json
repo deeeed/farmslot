@@ -101,6 +101,7 @@
               "minLength": 1,
               "pattern": "\\S"
             },
+            "exactRevision": { "type": "boolean" },
             "root": {
               "$ref": "#/properties/execution_templates/properties/sources/items/properties/root"
             }
@@ -135,11 +136,8 @@
                 "minLength": 1,
                 "pattern": "\\S"
               },
-              "revision": {
-                "type": "string",
-                "minLength": 1,
-                "pattern": "\\S"
-              },
+              "revision": { "$ref": "#/properties/recipe/properties/provider/properties/revision" },
+              "exactRevision": { "type": "boolean" },
               "domains": {
                 "type": "array",
                 "items": {

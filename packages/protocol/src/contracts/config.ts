@@ -6,10 +6,7 @@ import { isContainedSourceEntry } from '../sources/validation.js';
 import type { SafetyTier } from './agents.js';
 import type { ProjectBacklogConfig } from './backlog.js';
 import type { FailureCategory } from './chat.js';
-import type {
-  ExecutionTemplateSourceRoot,
-  ProjectExecutionTemplatesConfig,
-} from './execution-templates.js';
+import type { ProjectExecutionTemplatesConfig } from './execution-templates.js';
 import { invalidRecipeLibraryRoutingField } from './knowledge-destination.js';
 import type {
   PRExecutionProfile,
@@ -17,6 +14,11 @@ import type {
   PRWorkspaceExecutionProfile,
 } from './pr-monitoring.js';
 import type { PRReviewOptions } from './pr-rules.js';
+import {
+  assertRevisionPin,
+  type ProjectRecipeLibrary,
+  type ProjectRecipeProvider,
+} from './recipe-sources.js';
 import type { ResourceDefinition, SlotActionDefinition } from './resources.js';
 import type { FlowType, ReviewSelection } from './runs.js';
 import type { ProjectRuntimeCapabilitiesConfig } from './runtime-capabilities.js';
@@ -24,6 +26,8 @@ import type { SlotFixtureOverrides, SlotTemplateVars } from './slot-overrides.js
 import type { PoolSlotMode } from './slots.js';
 import type { TaskSchema } from './task.js';
 import { isTaskDebriefPromptRelativePath } from './task-debrief.js';
+
+export type { ProjectRecipeLibrary, ProjectRecipeProvider } from './recipe-sources.js';
 
 // ─── Config ───
 
@@ -221,25 +225,6 @@ export interface ProjectPrepareConfig {
   pinnedProfiles?: string[] | Record<string, string[]>;
 }
 
-/** Executable source is trusted by operator configuration, never by discovery. */
-export interface ProjectRecipeProvider {
-  module: string;
-  root?: ExecutionTemplateSourceRoot;
-  export?: string;
-  package?: string;
-  revision?: string;
-}
-
-export interface ProjectRecipeLibrary {
-  name: string;
-  source: string | ExecutionTemplateSourceRoot;
-  owner: string;
-  revision?: string;
-  domains?: string[];
-  repo?: string;
-  knowledge_path?: string;
-}
-
 function normalizeRecipeDomain(value: string | undefined): string | undefined {
   const trimmed = value?.trim().toLowerCase();
   return trimmed ? trimmed : undefined;
@@ -320,10 +305,11 @@ export function validateProjectRecipeConfig(value: unknown): asserts value is Pr
   if (!record(value)) return fail('declaration');
   if (!record(value.provider) || !string(value.provider.module)) return fail('provider.module');
   if (value.provider.root !== undefined && !root(value.provider.root)) fail('provider.root');
-  for (const field of ['export', 'package', 'revision']) {
+  for (const field of ['export', 'package']) {
     if (value.provider[field] !== undefined && !string(value.provider[field]))
       fail(`provider.${field}`);
   }
+  assertRevisionPin(value.provider, 'provider', fail);
   for (const field of ['adapter', 'app', 'domain', 'template', 'manifest', 'recordingCapability']) {
     if (value[field] !== undefined && !string(value[field])) fail(field);
   }
@@ -385,8 +371,7 @@ export function validateProjectRecipeConfig(value: unknown): asserts value is Pr
           );
       }
       if (!string(library.source) && !root(library.source)) fail(`libraries[${index}].source`);
-      if (library.revision !== undefined && !string(library.revision))
-        fail(`libraries[${index}].revision`);
+      assertRevisionPin(library, `libraries[${index}]`, fail);
       const invalidRoutingField = invalidRecipeLibraryRoutingField(library);
       if (invalidRoutingField) fail(`libraries[${index}].${invalidRoutingField}`);
       const name = library.name as string;
