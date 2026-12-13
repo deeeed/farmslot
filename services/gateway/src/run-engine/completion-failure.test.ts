@@ -77,6 +77,11 @@ mock.module('../runs/store.js', {
       runWrites++;
       return Object.assign(run, patch);
     },
+    // ./refused-trial-settlement.test.ts drives the real durable write.
+    updateRunDurably: async (_id: string, patch: Partial<Run>) => {
+      runWrites++;
+      return Object.assign(run, patch);
+    },
     updateRunStep: (_id: string, name: string, patch: Partial<Run['steps'][number]>) =>
       Object.assign(run.steps.find((step) => step.name === name)!, patch),
   },

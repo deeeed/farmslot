@@ -415,7 +415,7 @@ async function releasePreflight(
   if (params.preserveAgents && ownerRun?.engineState?.evalExperiment?.blind?.isolation)
     throw new Error(BLIND_WORKER_STOP_REFUSAL);
   const ownerTerminal = !!ownerRun && isTerminalRunStatus(ownerRun.status);
-  const refusal = releaseOwnerRefusal(boundOwner, ownerTerminal, params, options);
+  const refusal = releaseOwnerRefusal(row, ownerTerminal, params, options);
   if (refusal) throw new Error(refusal);
 
   // Release runs idle-reset + the project recycle hook (both can reset --hard
@@ -635,7 +635,7 @@ async function slotReleaseImpl(
           return false;
         }
         releaseRefusal = releaseOwnerRefusal(
-          owner,
+          slot,
           owner === boundOwner && ownerTerminal,
           params,
           options,
@@ -703,7 +703,7 @@ async function slotReleaseImpl(
     const row = await readSlotRow(params.slotId);
     const owner = (row?.current_run_id as string | null | undefined) ?? null;
     const refusal = releaseOwnerRefusal(
-      owner,
+      row,
       owner === boundOwner && ownerTerminal,
       params,
       options,

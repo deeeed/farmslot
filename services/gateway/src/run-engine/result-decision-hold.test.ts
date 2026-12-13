@@ -59,8 +59,6 @@ const refusalReasons = [
   },
 ];
 let failHoldPersist = false;
-/** Fails the durable write of a refused trial's failure, before its teardown. */
-let failTrialPersist = false;
 /** What REVIEW throws; the 8cff6e80 hold unless a test sets another. */
 let reviewError: (() => Promise<Error>) | null = null;
 /** What COMPLETE throws; the gate refusal of 3e2f400a unless a test sets another. */
@@ -154,30 +152,23 @@ mock.module('../runs/store.js', {
     getRun: (id: string) => (run?.id === id ? run : undefined),
     getAllRuns: () => (run ? [run] : []),
     updateRun: (_id: string, patch: Partial<Run>) => Object.assign(run, patch),
+    // ./refused-trial-settlement.test.ts drives the real durable write.
+    updateRunDurably: async (_id: string, patch: Partial<Run>) => Object.assign(run, patch),
     updateRunStep: (_id: string, name: string, patch: Partial<RunStep>) =>
       Object.assign(run.steps.find((step) => step.name === name)!, patch),
     persistRunNow: async (_run: Run, reason: string) => {
       if (failHoldPersist && reason === 'held for a result decision') throw new Error('disk full');
-      if (failTrialPersist && reason === 'refused trial completion failed')
-        throw new Error('disk full');
     },
   },
 });
 /** Events the engine broadcast; a quiet hold sends no decision card. */
 const broadcasts: string[] = [];
-let terminalAfterEffects = 0;
 mock.module('../server.js', {
   namedExports: { broadcastEvent: (event: string) => broadcasts.push(event) },
 });
 const backlog = await import('../backlog/store.js');
 mock.module('../backlog/store.js', {
-  namedExports: {
-    ...backlog,
-    // A terminal transition's first after-effect: it ran only if teardown was let start.
-    markBacklogRunObserved: async () => {
-      terminalAfterEffects++;
-    },
-  },
+  namedExports: { ...backlog, markBacklogRunObserved: async () => undefined },
 });
 /** Runs while a recorded hold waits for resource reconciliation, before any send-back. */
 let afterHoldPersisted: (() => Promise<void>) | null = null;
@@ -226,7 +217,7 @@ mock.module('../run-completion/completion-send-back.js', {
   },
 });
 const { resumeStaleReceiptHold, startRun } = await import('./orchestrator.js');
-const { reconcileOrphanedSlots, restartDisposition } = await import('./recovery.js');
+const { restartDisposition } = await import('./recovery.js');
 const { whenTrialFreed } = await import('./refused-completion.js');
 
 function delivered(flowType: Run['flowType'], status: Run['status'], at: PipelineStep): Run {
@@ -777,55 +768,6 @@ test('a trial whose kept evidence a refresh replaced during its quiet hold stays
   assert.equal(run.engineState?.staleReceiptHold, undefined, 'handed to a person');
   assert.ok(pendingResultDecision(run));
   assert.equal(decisionCards(), 1);
-});
-
-/** Slot resets one orphan-reconciliation pass makes, with `run` the slot's owner. */
-async function orphanResets(slotId: string): Promise<string[]> {
-  const resets: string[] = [];
-  const rows = new Map([[slotId, { lifecycle: 'busy', phase: 'working', current_run_id: run.id }]]);
-  await reconcileOrphanedSlots({
-    listRuns: () => ({ runs: [run], totalCount: 1 }),
-    loadFleetStatus: async () => ({
-      slots: [...rows].map(([slot, row]) => ({ slot, lifecycle: row.lifecycle, phase: row.phase })),
-    }),
-    isTerminalTeardownInFlight: () => false,
-    readSlotField: async (slot, field) =>
-      (rows.get(slot) as Record<string, unknown> | undefined)?.[field] ?? null,
-    getRun: (id) => (id === run.id ? run : undefined),
-    updateRun: () => assert.fail('no run update expected'),
-    resetSlot: async () => assert.fail('only conditional resets expected'),
-    resetSlotIf: async (slot) => {
-      resets.push(slot);
-      return true;
-    },
-    updateSlotStatusIf: async () => false,
-    broadcast: () => {},
-    retryOccupiedRunSlot: async () => false,
-    resumeInterruptedRecovery: () => {},
-  });
-  return resets;
-}
-
-test('a trial whose failure cannot be written keeps its worker and its slot', async (t) => {
-  trialKept = true;
-  failTrialPersist = true;
-  t.after(() => {
-    trialKept = false;
-    failTrialPersist = false;
-  });
-  run = { ...deliveredRun(), slotId: 'slot-trial' };
-  terminalAfterEffects = 0;
-  await assert.rejects(completeRefused([failedReason]), /disk full/);
-  assert.equal(terminalAfterEffects, 0, 'no teardown before the failure is on disk');
-  assert.equal(run.status, 'completing', 'memory shows what disk has');
-  assert.equal(isCompletionPrerequisiteFailure(run), false);
-  assert.deepEqual(await orphanResets('slot-trial'), [], 'its live worker keeps the slot');
-
-  failTrialPersist = false;
-  run = deliveredRun();
-  await completeRefused([failedReason]);
-  settledTrial();
-  assert.equal(terminalAfterEffects, 1, 'teardown follows a written failure');
 });
 
 test('a trial whose output a refresh replaced before its failure keeps its slot', async (t) => {

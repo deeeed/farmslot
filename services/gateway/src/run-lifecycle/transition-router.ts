@@ -146,6 +146,11 @@ export interface RunTransitionDeps {
   /** Required durability before publication or destructive after-effects. */
   persist?(run: Run): Promise<void>;
   /**
+   * Replaces `updateRun` and `persist` with one durable write that no other write of the run
+   * precedes; a failed write leaves memory and disk as they were.
+   */
+  commit?(runId: string, partial: Partial<Run>): Promise<Run>;
+  /**
    * Called with the mutated run before the after-effects. Callers publish the
    * terminal state here so the UI reflects it immediately, without waiting on
    * slow teardown further down the effect list.
@@ -291,8 +296,11 @@ export async function routeRunTransition(
 
     // No await between the guard and the mutation — see RunTransitionSyncEffect.
     runSyncEffects(plan.before, { run: existing, request }, effects);
-    const run = deps.updateRun(request.runId, plan.mutate(existing));
-    if (deps.persist) await deps.persist(run);
+    const patch = plan.mutate(existing);
+    const run = deps.commit
+      ? await deps.commit(request.runId, patch)
+      : deps.updateRun(request.runId, patch);
+    if (!deps.commit && deps.persist) await deps.persist(run);
     // A UI publish must not abort store settlement, but it must not vanish either:
     // record it as a visible outcome instead of throwing or swallowing.
     if (deps.onMutated) {

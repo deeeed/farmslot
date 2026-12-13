@@ -563,7 +563,11 @@ artifacts are retained in full outside the slot and its first output is frozen, 
 receipt gets (Amendment 14); if either step fails, or the worker may be acting on
 that send-back without a monitor, it keeps the hold below (Amendment 15). The slot is freed only
 if that output is still the run's current capture when the failure is written, and only after
-the write succeeds. Until the send-back hands its hold to a person, no read shows that hold's
+the write succeeds. A capture that replaces that output after the send-back's own check but
+before the failing transition decides leaves the run `failed` with its refusal still on
+`gatePrerequisiteRefusal`, so the worker and slot stay held for replay or discard. Once the
+transition has decided to free the slot, a later output capture is refused. Until the
+send-back hands its hold to a person, no read shows that hold's
 decision, and neither a resolution nor a named discard of its slot is accepted.
 For every other run this failure alone MUST NOT release a worker, slot or runtime whose shutdown is unconfirmed.
 Dispatch occupancy, orphan cleanup and automatic recovery MUST retain this failed

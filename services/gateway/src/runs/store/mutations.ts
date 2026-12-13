@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   type AgentContext,
@@ -26,7 +27,7 @@ import {
 } from './classification.js';
 import { retainDecisionHistory } from './decision-history.js';
 import { runsDirectory } from './paths.js';
-import { persistRunBackground } from './persistence.js';
+import { persistRunBackground, persistRunCommit } from './persistence.js';
 import { getAllRuns, getRun, runs, syncRunIndexes } from './state.js';
 import {
   unsentNativeReservationReleaseAuthorization,
@@ -117,6 +118,44 @@ function finalizeRunUpdateSideEffects(
 }
 
 export function updateRun(id: string, partial: Partial<Run>, authorization?: symbol): Run {
+  const { run, finalize } = applyRunUpdate(id, partial, authorization);
+  finalize();
+  return run;
+}
+
+/**
+ * Apply `partial` and record it with one durable write before anything else records it:
+ * meanwhile every other write of this run records the run as it was. Its side effects
+ * (indexes, analytics, resource events) follow that write. When the write fails, the keys the
+ * update changed are put back and disk keeps the run as it was. Putting whole keys back is
+ * safe only because callers hold the run's transition lock, which serializes its writers.
+ */
+export async function updateRunDurably(
+  id: string,
+  partial: Partial<Run>,
+  reason: string,
+): Promise<Run> {
+  const before = runs.get(id);
+  if (!before) throw new Error(`Run not found: ${id}`);
+  const prior = structuredClone(before);
+  const { run, finalize } = applyRunUpdate(id, partial);
+  const changed = [...new Set([...Object.keys(prior), ...Object.keys(run)])].filter(
+    (key) => !isDeepStrictEqual(prior[key as keyof Run], run[key as keyof Run]),
+  ) as (keyof Run)[];
+  await persistRunCommit(run, prior, reason, () => {
+    for (const key of changed)
+      if (key in prior) Object.assign(run, { [key]: prior[key] });
+      else delete run[key];
+  });
+  finalize();
+  return run;
+}
+
+function applyRunUpdate(
+  id: string,
+  partial: Partial<Run>,
+  authorization?: symbol,
+): { run: Run; finalize: () => void } {
   const run = runs.get(id);
   if (!run) throw new Error(`Run not found: ${id}`);
   assertRunUpdateAllowed(run, partial, authorization);
@@ -132,7 +171,7 @@ export function updateRun(id: string, partial: Partial<Run>, authorization?: sym
     console.warn(
       `[run-store] ignored stale status '${partial.status}' for operator-force-completed run ${id}`,
     );
-    return run;
+    return { run, finalize: () => {} };
   }
   const updatedAt = new Date().toISOString();
 
@@ -167,14 +206,15 @@ export function updateRun(id: string, partial: Partial<Run>, authorization?: sym
     const rows = registerContextSessionUsage(run, updatedAt);
     if (rows) run.sessionUsage = rows;
   }
-  finalizeRunUpdateSideEffects(
-    id,
-    run,
-    partial,
-    previousResources,
-    shouldInvalidateRecipeRunGroups,
-  );
-  return run;
+  const finalize = () =>
+    finalizeRunUpdateSideEffects(
+      id,
+      run,
+      partial,
+      previousResources,
+      shouldInvalidateRecipeRunGroups,
+    );
+  return { run, finalize };
 }
 
 /**

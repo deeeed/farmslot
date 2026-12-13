@@ -48,7 +48,7 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
   );
   // Stands in for the worker CLI: it stays open until it is stopped.
   await writeFile(
-    path.join(root, 'bin/codex'),
+    path.join(root, 'bin/pi'),
     [
       '#!/usr/bin/env node',
       "const fs = require('node:fs');",
@@ -159,7 +159,7 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
       mode: 'autonomous',
       ticketOrPr: `FIXTURE-${slotId}`,
       slotId,
-      runner: 'codex',
+      runner: 'pi',
       model: 'fixture',
       completionPolicy: 'artifact-only',
     });
@@ -219,7 +219,7 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
       ...['new-session', '-d', '-P', '-F', '#{pane_id} #{pane_pid}', '-s', slotId, '-n', 'dev'],
       ...['-c', repo, '/bin/sh'],
     ).split(' ');
-    tmux('send-keys', '-t', paneId, path.join(root, 'bin/codex'), 'Enter');
+    tmux('send-keys', '-t', paneId, path.join(root, 'bin/pi'), 'Enter');
     const pidFile = path.join(repo, '.agent/worker.pid');
     const deadline = Date.now() + WORKER_START_MS;
     while (!existsSync(pidFile)) {
@@ -239,7 +239,7 @@ test('a refused completion frees only the slot of a trial whose evidence is kept
           label: 'Primary',
           status: 'working',
           slotId,
-          runner: 'codex',
+          runner: 'pi',
           target: { session: slotId, window: 'dev', paneId, target: `${slotId}:dev` },
         },
       ],

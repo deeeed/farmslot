@@ -35,6 +35,7 @@ export {
   timeRunSlotRelease,
   updateRun,
   updateRunAgentContexts,
+  updateRunDurably,
   updateRunStep,
 } from './store/mutations.js';
 export { normalizePersistedRun } from './store/normalize.js';

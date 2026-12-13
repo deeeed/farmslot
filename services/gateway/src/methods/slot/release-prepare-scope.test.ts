@@ -449,45 +449,51 @@ test('named discard retains a held result before removing its task and performs 
   assert.equal(run.resultDecisionReceipt?.action, 'close-result');
 });
 
-test('named discard waits while the engine still sends the held result back', async () => {
-  const run = await heldResultForDiscard();
-  run.steps = [
-    {
-      name: 'complete',
-      status: 'failed',
-      outputs: {
-        gatePrerequisiteRefusal: {
-          reasons: [
-            {
-              code: 'deterministic-stale',
-              prerequisite: 'deterministic',
-              message: 'Step 4 is stale.',
-              actionId: 'hold',
-            },
-          ],
+for (const cleanupOnly of [false, true])
+  test(`named discard waits while the engine still sends ${cleanupOnly ? 'a cleanup-only' : 'the'} held result back`, async () => {
+    const run = await heldResultForDiscard();
+    // A failed release whose stop was unconfirmed leaves the run only as the slot's cleanup owner.
+    if (cleanupOnly) {
+      slotRow.current_run_id = null;
+      slotRow.cleanup_run_id = run.id;
+    }
+    run.steps = [
+      {
+        name: 'complete',
+        status: 'failed',
+        outputs: {
+          gatePrerequisiteRefusal: {
+            reasons: [
+              {
+                code: 'deterministic-stale',
+                prerequisite: 'deterministic',
+                message: 'Step 4 is stale.',
+                actionId: 'hold',
+              },
+            ],
+          },
         },
       },
-    },
-  ];
-  run.engineState = { ...run.engineState, staleReceiptHold: {} };
-  await assert.rejects(
-    slotRelease({ slotId: SLOT_ID, forceReset: true, expectedRunId: run.id }, emit),
-    /still sending back to its worker/,
-  );
-  assert.deepEqual(events, [], 'nothing on the slot was stopped, retained or removed');
-  assert.equal(slotRow.current_run_id, run.id);
-  assert.equal(run.status, 'needs-decision');
-  assert.equal(realRuns.getRun(run.id)?.resultDecisionReceipt, undefined, 'not closed');
+    ];
+    run.engineState = { ...run.engineState, staleReceiptHold: {} };
+    await assert.rejects(
+      slotRelease({ slotId: SLOT_ID, forceReset: true, expectedRunId: run.id }, emit),
+      /still sending back to its worker/,
+    );
+    assert.deepEqual(events, [], 'nothing on the slot was stopped, retained or removed');
+    assert.equal(slotRow.current_run_id ?? slotRow.cleanup_run_id, run.id);
+    assert.equal(run.status, 'needs-decision');
+    assert.equal(realRuns.getRun(run.id)?.resultDecisionReceipt, undefined, 'not closed');
 
-  // Handed to a person, the same discard performs Close.
-  run.engineState = { ...run.engineState, staleReceiptHold: undefined };
-  const result = await slotRelease(
-    { slotId: SLOT_ID, forceReset: true, expectedRunId: run.id },
-    emit,
-  );
-  assert.equal(result.released, true);
-  assert.equal(run.resultDecisionReceipt?.action, 'close-result');
-});
+    // Handed to a person, the same discard performs Close.
+    run.engineState = { ...run.engineState, staleReceiptHold: undefined };
+    const result = await slotRelease(
+      { slotId: SLOT_ID, forceReset: true, expectedRunId: run.id },
+      emit,
+    );
+    assert.equal(result.released, true);
+    assert.equal(run.resultDecisionReceipt?.action, 'close-result');
+  });
 
 test('named discard retains a cleanup-only held owner before task deletion', async () => {
   const run = await heldResultForDiscard();

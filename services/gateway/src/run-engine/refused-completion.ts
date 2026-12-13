@@ -14,6 +14,7 @@ import {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { trialSlotFreed } from '../run-completion/freed-trial.js';
 import { PublishPackageRefusedError } from '../run-completion/publish-package-refused.js';
 import { holdRunForResultDecision, runDeliveredResult } from '../run-completion/result-decision.js';
 import {
@@ -25,7 +26,7 @@ import type {
   TerminalTransitionCollaborators,
   TerminalTransitionRequest,
 } from '../run-lifecycle/terminal-transition.js';
-import { getRun, persistRunNow, updateRun, updateRunStep } from '../runs/store.js';
+import { getRun, updateRunStep } from '../runs/store.js';
 import { DeterministicGateBlockedError } from '../tasks/worker-terminal-contract.js';
 
 import { runSupersededSince } from './run-generation.js';
@@ -120,10 +121,6 @@ async function retain(
   });
 }
 
-/** The trial's slot is freed: the failure moved its refusal off `gatePrerequisiteRefusal`. */
-const trialFreed = (run: Run, stepName: RefusedStep) =>
-  run.steps.some((step) => step.name === stepName && step.outputs?.trialCompletionRefusal);
-
 /** Teardown that runs only when the committed failure freed the trial's slot. */
 export function whenTrialFreed(
   ports: Pick<RefusedCompletionPorts, 'freeSlot' | 'keepSlot'>,
@@ -135,7 +132,7 @@ export function whenTrialFreed(
   const gate =
     (name: 'cleanupEvalHarness' | 'cleanupSlot' | 'cleanupWorkspace') =>
     async (run: Run): Promise<void> =>
-      (trialFreed(run, stepName) ? free[name] : keep[name])?.(run);
+      (trialSlotFreed(run) ? free[name] : keep[name])?.(run);
   return {
     ...free,
     cleanupEvalHarness: gate('cleanupEvalHarness'),
@@ -161,8 +158,6 @@ async function failRefusedCompletion(
   },
 ): Promise<void> {
   const evidence = refused.evidence;
-  /** What the failure replaces in memory, put back when it cannot be written. */
-  let prior: Partial<Run> = {};
   await ports.transition({
     runId,
     kind: 'fail',
@@ -191,24 +186,11 @@ async function failRefusedCompletion(
             }
           : {}),
       };
-      for (const key of [...Object.keys(patch), 'backlogReconcilePending'] as (keyof Run)[])
-        Object.assign(prior, { [key]: latest[key] });
       return patch;
     },
-    // Teardown stops the worker: only once disk says failed too. Until then every reader, the
-    // orphan reconciler included, still sees the hold or the completion that owns the slot.
-    ...(evidence
-      ? {
-          persist: async (next: Run) => {
-            try {
-              await persistRunNow(next, 'refused trial completion failed');
-            } catch (error) {
-              updateRun(runId, prior);
-              throw error;
-            }
-          },
-        }
-      : {}),
+    // Teardown stops the worker: only once one durable write says failed. Every other write
+    // records the hold or the completion until then, and a failed write leaves both in place.
+    ...(evidence ? { durable: 'refused trial completion failed' } : {}),
     collaborators: evidence ? whenTrialFreed(ports, stepName, refused.release) : ports.keepSlot(),
   });
 }

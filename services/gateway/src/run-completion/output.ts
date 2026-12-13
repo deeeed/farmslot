@@ -22,6 +22,7 @@ import { failedBeforeWorkerLaunch } from '../run-lifecycle/pre-worker-failure.js
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 
 import { type ArtifactMirrorOptions, refreshArtifactMirror } from './artifact-mirror.js';
+import { trialSlotFreed } from './freed-trial.js';
 import { timeCompletePhase } from './phase-timing.js';
 import {
   publicationBaselineContext,
@@ -428,6 +429,9 @@ async function captureRunOutputNow(
           throw new Error(
             'Run attempt changed while retaining output; refresh the current attempt',
           );
+        // No await until the write below: a failure that freed the slot saw this or is seen here.
+        if (purpose === 'snapshot' && trialSlotFreed(latest))
+          throw new Error('A freed trial keeps the output its evidence was verified on');
         if (purpose === 'final-result') {
           await persistRunNow(
             updateRun(runId, { artifactBundle: ref }),
