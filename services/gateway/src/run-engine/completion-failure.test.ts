@@ -82,6 +82,8 @@ mock.module('../runs/store.js', {
   },
 });
 const { startRun } = await import('./orchestrator.js');
+// A held result announces its decision through the gateway's broadcaster: loaded once, up front.
+await import('../server.js');
 const { runDeliveredResult } = await import('../run-completion/result-decision.js');
 
 for (const observed of ['making-progress', 'idle', 'unproven'] as const) {
@@ -209,7 +211,14 @@ for (const kept of [true, false]) {
           : {}),
       })),
     });
-    Object.assign(run, { output: { manifestDigest: 'fixture', artifactManifest: [] } });
+    Object.assign(run, {
+      output: {
+        capturedAt: 'now',
+        manifestDigest: 'manifest',
+        artifactManifest: [],
+        artifactBundle: { storeId: 's', bundleDigest: 'bundle', taskKey: 't', manifestDigest: 'm' },
+      },
+    });
     assert.equal(runDeliveredResult(run), true, 'this result would otherwise wait for a person');
     kind = 'idle';
     await startRun(run.id);

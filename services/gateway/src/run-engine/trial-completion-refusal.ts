@@ -51,10 +51,13 @@ export async function trialEvidenceRetained(
     if (!output) throw new Error('no output was captured');
     const missing = unretainedArtifacts(output.retentionMissingData ?? []);
     if (missing.length) throw new Error(`artifacts not retained: ${missing.join(', ')}`);
-    const evidence = retainedOutput(getRun(runId));
-    if (!evidence) throw new Error('no retained bundle was recorded');
+    const captured = retainedOutput(getRun(runId));
+    if (!captured) throw new Error('no retained bundle was recorded');
     await freezeBlindTrialFirstOutput(runId);
-    return evidence;
+    // A mirror refresh can commit another capture while the freeze runs.
+    if (!trialEvidenceStillRetained(getRun(runId), captured))
+      throw new Error('a later capture replaced the retained output');
+    return captured;
   } catch (error) {
     console.warn(
       `[run-engine] trial ${runId.slice(0, 8)} keeps its slot after a refused completion; its evidence was not retained: ${(error as Error).message}`,

@@ -6,6 +6,7 @@ import {
   pendingResultDecision,
   PipelineSteps as S,
   pipelineStepsForRun,
+  type RetainedTrialEvidence,
   type Run,
   type RunStatus,
   type SlotReleaseParams,
@@ -24,7 +25,7 @@ import type {
   TerminalTransitionCollaborators,
   TerminalTransitionRequest,
 } from '../run-lifecycle/terminal-transition.js';
-import { getRun, persistRunNow, updateRunStep } from '../runs/store.js';
+import { getRun, persistRunNow, updateRun, updateRunStep } from '../runs/store.js';
 import { DeterministicGateBlockedError } from '../tasks/worker-terminal-contract.js';
 
 import { runSupersededSince } from './run-generation.js';
@@ -114,12 +115,39 @@ async function retain(
   await failRefusedCompletion(ports, runId, stepName, {
     error: error.message,
     outcome: error instanceof PublishPackageRefusedError ? 'failure' : 'partial',
-    evidenceKept: evidence !== undefined,
+    evidence,
     release: evidence ? ports.takeRelease(runId, generation) : undefined,
   });
 }
 
-/** Fail a refused completion. Only a trial whose evidence is kept gives its slot back. */
+/** The trial's slot is freed: the failure moved its refusal off `gatePrerequisiteRefusal`. */
+const trialFreed = (run: Run, stepName: RefusedStep) =>
+  run.steps.some((step) => step.name === stepName && step.outputs?.trialCompletionRefusal);
+
+/** Teardown that runs only when the committed failure freed the trial's slot. */
+export function whenTrialFreed(
+  ports: Pick<RefusedCompletionPorts, 'freeSlot' | 'keepSlot'>,
+  stepName: RefusedStep,
+  release: SlotReleaseParams | undefined,
+): TerminalTransitionCollaborators {
+  const free = ports.freeSlot(release);
+  const keep = ports.keepSlot();
+  const gate =
+    (name: 'cleanupEvalHarness' | 'cleanupSlot' | 'cleanupWorkspace') =>
+    async (run: Run): Promise<void> =>
+      (trialFreed(run, stepName) ? free[name] : keep[name])?.(run);
+  return {
+    ...free,
+    cleanupEvalHarness: gate('cleanupEvalHarness'),
+    cleanupSlot: gate('cleanupSlot'),
+    cleanupWorkspace: gate('cleanupWorkspace'),
+  };
+}
+
+/**
+ * Fail a refused completion. Only a trial whose kept evidence is still its current output gives
+ * its slot back, decided inside the transition: a capture committed since then keeps the slot.
+ */
 async function failRefusedCompletion(
   ports: RefusedCompletionPorts,
   runId: string,
@@ -127,43 +155,61 @@ async function failRefusedCompletion(
   refused: {
     error: string;
     outcome: 'partial' | 'failure';
-    evidenceKept: boolean;
+    evidence?: RetainedTrialEvidence;
     release?: SlotReleaseParams;
     settlingStatus?: RunStatus;
   },
 ): Promise<void> {
+  const evidence = refused.evidence;
+  /** What the failure replaces in memory, put back when it cannot be written. */
+  let prior: Partial<Run> = {};
   await ports.transition({
     runId,
     kind: 'fail',
     actor: 'engine',
     ...(refused.settlingStatus ? { settlingStatus: refused.settlingStatus } : {}),
-    patch: (latest) => ({
-      status: 'failed',
-      completedAt: new Date().toISOString(),
-      error: refused.error,
-      decisions: supersedePendingResultDecisions(latest.decisions, new Date().toISOString()),
-      metrics: { ...latest.metrics, outcome: refused.outcome },
-      // Every hold keys on `gatePrerequisiteRefusal`, so a freed trial is an ordinary failure.
-      // Written with the status: a restart sees the hold or the failure, never half of each.
-      ...(refused.evidenceKept
-        ? {
-            steps: latest.steps.map((step) =>
-              step.name === stepName
-                ? {
-                    ...step,
-                    outputs: { trialCompletionRefusal: step.outputs?.gatePrerequisiteRefusal },
-                  }
-                : step,
-            ),
-          }
-        : {}),
-    }),
-    // Teardown stops the worker: only once disk says failed too, so a restart never recovers
-    // a hold or a completion whose worker is already gone.
-    ...(refused.evidenceKept
-      ? { persist: (next: Run) => persistRunNow(next, 'refused trial completion failed') }
+    patch: (latest) => {
+      const now = new Date().toISOString();
+      const patch: Partial<Run> = {
+        status: 'failed',
+        completedAt: now,
+        error: refused.error,
+        decisions: supersedePendingResultDecisions(latest.decisions, now),
+        metrics: { ...latest.metrics, outcome: refused.outcome },
+        // Every hold keys on `gatePrerequisiteRefusal`, so a freed trial is an ordinary failure.
+        // Written with the status: a restart sees the hold or the failure, never half of each.
+        ...(evidence && trialEvidenceStillRetained(latest, evidence)
+          ? {
+              steps: latest.steps.map((step) =>
+                step.name === stepName
+                  ? {
+                      ...step,
+                      outputs: { trialCompletionRefusal: step.outputs?.gatePrerequisiteRefusal },
+                    }
+                  : step,
+              ),
+            }
+          : {}),
+      };
+      for (const key of [...Object.keys(patch), 'backlogReconcilePending'] as (keyof Run)[])
+        Object.assign(prior, { [key]: latest[key] });
+      return patch;
+    },
+    // Teardown stops the worker: only once disk says failed too. Until then every reader, the
+    // orphan reconciler included, still sees the hold or the completion that owns the slot.
+    ...(evidence
+      ? {
+          persist: async (next: Run) => {
+            try {
+              await persistRunNow(next, 'refused trial completion failed');
+            } catch (error) {
+              updateRun(runId, prior);
+              throw error;
+            }
+          },
+        }
       : {}),
-    collaborators: refused.evidenceKept ? ports.freeSlot(refused.release) : ports.keepSlot(),
+    collaborators: evidence ? whenTrialFreed(ports, stepName, refused.release) : ports.keepSlot(),
   });
 }
 
@@ -189,7 +235,7 @@ async function settleStaleReceiptHold(ports: RefusedCompletionPorts, runId: stri
     await failRefusedCompletion(ports, runId, S.COMPLETE, {
       error: refused?.detail ?? run.error ?? 'A completion prerequisite was refused.',
       outcome: 'partial',
-      evidenceKept: true,
+      evidence,
       settlingStatus: 'needs-decision',
     });
     return;

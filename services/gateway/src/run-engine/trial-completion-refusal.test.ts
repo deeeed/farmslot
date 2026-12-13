@@ -30,6 +30,8 @@ const kept = {
 };
 const calls: unknown[][] = [];
 let failing: 'capture' | 'freeze' | null = null;
+/** Runs while the first output is frozen: a mirror refresh that commits meanwhile. */
+let duringFreeze: (() => void) | null = null;
 let run: Run;
 /** What the retained bundle reports missing after the capture. */
 let missingData: string[] = [];
@@ -39,6 +41,7 @@ const step =
     calls.push([name, ...args]);
     if (failing === name) throw new Error(`${name} failed`);
     if (name === 'capture') run.output = capturedOutput();
+    if (name === 'freeze') duringFreeze?.();
   };
 mock.module('../runs/store.js', { namedExports: { getRun: () => run } });
 mock.module('../run-completion/output.js', {
@@ -76,6 +79,7 @@ const trialState: NonNullable<Run['engineState']> = {
 beforeEach(() => {
   calls.length = 0;
   failing = null;
+  duringFreeze = null;
   missingData = [];
   run = makeRun({ id: 'trial', engineState: trialState });
 });
@@ -103,6 +107,18 @@ test('a copied report beside media the spool had no room for is not retained', a
     ['capture'],
     'the slot still has the only recording',
   );
+});
+
+test('a refresh that commits quota-deferred media during the freeze is not retained', async () => {
+  duringFreeze = () => {
+    run.output = {
+      ...capturedOutput(),
+      capturedAt: '2026-01-01T00:05:00.000Z',
+      artifactBundle: { ...capturedOutput().artifactBundle!, bundleDigest: 'refreshed' },
+      retentionMissingData: ['media-capacity:artifacts/recording.mp4'],
+    };
+  };
+  assert.equal(await trialEvidenceRetained('trial'), undefined);
 });
 
 test('files the bundle never keeps do not hold the slot', async () => {

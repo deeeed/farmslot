@@ -12,6 +12,8 @@ await import('../../runtime/mock-pty.test-support.js');
 const { createRun, deleteRun, getRun, updateRun } = await import('../../runs/store.js');
 const { runGet, runList } = await import('./context.js');
 const { decisionList, decisionResolve } = await import('../decisions.js');
+const { familyObservabilityGet } = await import('../family-observability.js');
+const { runContextBundle, runRecoveryProposal } = await import('../operator.js');
 const { askForResultDecision } = await import('../../run-completion/stale-receipt-send-back.js');
 // The hand-over announces the decision through the gateway's broadcaster: loaded once, up front.
 await import('../../server.js');
@@ -64,11 +66,17 @@ function heldForSendBack(t: TestContext): Run {
   return getRun(run.id)!;
 }
 
-async function servedDecisionIds(run: Run) {
+async function servedDecisionCounts(run: Run) {
   const listed = (await decisionList()).decisions.filter((d) => d.id === `result-${run.id}`);
   const [row] = (await runList({ ids: [run.id] })).runs;
   const [summary] = (await runList({ ids: [run.id], view: 'summary' })).runs;
+  const { snapshot } = await familyObservabilityGet({ familyId: run.familyId });
+  const { proposal } = await runRecoveryProposal({ runId: run.id });
   return {
+    family: snapshot.runs.find((entry) => entry.runId === run.id)!.decisions?.length,
+    context: (await runContextBundle({ runId: run.id })).pendingDecisions.length,
+    recovery: proposal.evidence.filter((entry) => entry.label.startsWith('Pending decision'))
+      .length,
     list: listed.length,
     get: (await runGet({ runId: run.id })).run.decisions.length,
     snapshot: (await runGet({ runId: run.id, view: 'snapshot' })).run.decisions.length,
@@ -81,7 +89,10 @@ test('a quiet send-back hold shows no decision and refuses resolution until hand
   const run = heldForSendBack(t);
   const decisionId = `result-${run.id}`;
 
-  assert.deepEqual(await servedDecisionIds(run), {
+  assert.deepEqual(await servedDecisionCounts(run), {
+    family: 0,
+    context: 0,
+    recovery: 0,
     list: 0,
     get: 0,
     snapshot: 0,
@@ -98,7 +109,10 @@ test('a quiet send-back hold shows no decision and refuses resolution until hand
   await askForResultDecision(run.id);
 
   assert.equal(getRun(run.id)!.engineState?.staleReceiptHold, undefined);
-  assert.deepEqual(await servedDecisionIds(run), {
+  assert.deepEqual(await servedDecisionCounts(run), {
+    family: 1,
+    context: 1,
+    recovery: 1,
     list: 1,
     get: 1,
     snapshot: 1,

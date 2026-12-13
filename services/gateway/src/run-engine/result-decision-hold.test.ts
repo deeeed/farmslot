@@ -70,6 +70,8 @@ let completeError: (() => Promise<Error>) | null = null;
 let trialKept = false;
 let evidenceCopies = 0;
 let duringEvidenceCopy: (() => void) | null = null;
+/** Runs once the evidence identity is taken, before the refusal settles. */
+let afterEvidenceKept: (() => void) | null = null;
 const trialRefusal = await import('./trial-completion-refusal.js');
 mock.module('./trial-completion-refusal.js', {
   namedExports: {
@@ -78,13 +80,16 @@ mock.module('./trial-completion-refusal.js', {
       evidenceCopies++;
       duringEvidenceCopy?.();
       const bundle = run.output?.artifactBundle;
-      return trialKept && bundle
-        ? {
-            capturedAt: run.output!.capturedAt,
-            manifestDigest: run.output!.manifestDigest,
-            bundleDigest: bundle.bundleDigest,
-          }
-        : undefined;
+      const kept =
+        trialKept && bundle
+          ? {
+              capturedAt: run.output!.capturedAt,
+              manifestDigest: run.output!.manifestDigest,
+              bundleDigest: bundle.bundleDigest,
+            }
+          : undefined;
+      afterEvidenceKept?.();
+      return kept;
     },
   },
 });
@@ -221,7 +226,8 @@ mock.module('../run-completion/completion-send-back.js', {
   },
 });
 const { resumeStaleReceiptHold, startRun } = await import('./orchestrator.js');
-const { restartDisposition } = await import('./recovery.js');
+const { reconcileOrphanedSlots, restartDisposition } = await import('./recovery.js');
+const { whenTrialFreed } = await import('./refused-completion.js');
 
 function delivered(flowType: Run['flowType'], status: Run['status'], at: PipelineStep): Run {
   const steps = FLOW_STEPS[flowType];
@@ -773,23 +779,113 @@ test('a trial whose kept evidence a refresh replaced during its quiet hold stays
   assert.equal(decisionCards(), 1);
 });
 
-test('a trial whose failure cannot be written keeps its worker', async (t) => {
+/** Slot resets one orphan-reconciliation pass makes, with `run` the slot's owner. */
+async function orphanResets(slotId: string): Promise<string[]> {
+  const resets: string[] = [];
+  const rows = new Map([[slotId, { lifecycle: 'busy', phase: 'working', current_run_id: run.id }]]);
+  await reconcileOrphanedSlots({
+    listRuns: () => ({ runs: [run], totalCount: 1 }),
+    loadFleetStatus: async () => ({
+      slots: [...rows].map(([slot, row]) => ({ slot, lifecycle: row.lifecycle, phase: row.phase })),
+    }),
+    isTerminalTeardownInFlight: () => false,
+    readSlotField: async (slot, field) =>
+      (rows.get(slot) as Record<string, unknown> | undefined)?.[field] ?? null,
+    getRun: (id) => (id === run.id ? run : undefined),
+    updateRun: () => assert.fail('no run update expected'),
+    resetSlot: async () => assert.fail('only conditional resets expected'),
+    resetSlotIf: async (slot) => {
+      resets.push(slot);
+      return true;
+    },
+    updateSlotStatusIf: async () => false,
+    broadcast: () => {},
+    retryOccupiedRunSlot: async () => false,
+    resumeInterruptedRecovery: () => {},
+  });
+  return resets;
+}
+
+test('a trial whose failure cannot be written keeps its worker and its slot', async (t) => {
   trialKept = true;
   failTrialPersist = true;
   t.after(() => {
     trialKept = false;
     failTrialPersist = false;
   });
-  run = deliveredRun();
+  run = { ...deliveredRun(), slotId: 'slot-trial' };
   terminalAfterEffects = 0;
   await assert.rejects(completeRefused([failedReason]), /disk full/);
   assert.equal(terminalAfterEffects, 0, 'no teardown before the failure is on disk');
+  assert.equal(run.status, 'completing', 'memory shows what disk has');
+  assert.equal(isCompletionPrerequisiteFailure(run), false);
+  assert.deepEqual(await orphanResets('slot-trial'), [], 'its live worker keeps the slot');
 
   failTrialPersist = false;
   run = deliveredRun();
   await completeRefused([failedReason]);
   settledTrial();
   assert.equal(terminalAfterEffects, 1, 'teardown follows a written failure');
+});
+
+test('a trial whose output a refresh replaced before its failure keeps its slot', async (t) => {
+  trialKept = true;
+  afterEvidenceKept = () => {
+    run.output = {
+      ...run.output!,
+      capturedAt: '2026-10-18T19:15:00.000Z',
+      artifactBundle: { ...trialBundle, bundleDigest: 'refreshed' },
+      retentionMissingData: ['media-capacity:artifacts/recording.mp4'],
+    };
+  };
+  t.after(() => {
+    trialKept = false;
+    afterEvidenceKept = null;
+  });
+  run = deliveredRun();
+  await completeRefused([failedReason]);
+  assert.equal(run.status, 'failed');
+  assert.equal(isCompletionPrerequisiteFailure(run), true, 'the worker and slot stay held');
+  const refused = run.steps.find((step) => step.name === S.COMPLETE)?.outputs;
+  assert.equal(refused?.trialCompletionRefusal, undefined);
+});
+
+test('a trial teardown follows the failure that was written, not the one requested', async () => {
+  const stopped: string[] = [];
+  const stop = (what: string) => async () => {
+    stopped.push(what);
+  };
+  const shared = { settleBacklog: async () => {}, tickWorkGraph: async () => {}, emit: () => {} };
+  const collaborators = whenTrialFreed(
+    {
+      freeSlot: () => ({
+        ...shared,
+        cleanupEvalHarness: stop('worker'),
+        cleanupSlot: stop('slot'),
+        cleanupWorkspace: stop('workspace'),
+      }),
+      keepSlot: () => ({
+        ...shared,
+        cleanupEvalHarness: null,
+        cleanupSlot: null,
+        cleanupWorkspace: null,
+      }),
+    },
+    S.COMPLETE,
+    undefined,
+  );
+  const teardown = async (outputs: Record<string, unknown>) => {
+    const failed = { ...deliveredRun(), status: 'failed' as const };
+    failed.steps = failed.steps.map((step) =>
+      step.name === S.COMPLETE ? { ...step, status: 'failed' as const, outputs } : step,
+    );
+    for (const name of ['cleanupEvalHarness', 'cleanupSlot', 'cleanupWorkspace'] as const)
+      await collaborators[name]?.(failed);
+  };
+  await teardown({ gatePrerequisiteRefusal: {} });
+  assert.deepEqual(stopped, [], 'a refusal still on the step keeps the worker and slot');
+  await teardown({ trialCompletionRefusal: {} });
+  assert.deepEqual(stopped, ['worker', 'slot', 'workspace']);
 });
 
 test('a trial cancelled while its evidence is copied stays cancelled', async (t) => {
