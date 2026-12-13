@@ -3,7 +3,6 @@ import { describe, it } from 'node:test';
 
 import {
   COMMAND_CENTER_RECIPE_SOURCE,
-  gatewayTokenSeedScript,
   pidListeningOnPort,
   resolveCommandCenterRecipeTrust,
   resolveRecordingTarget,
@@ -132,21 +131,6 @@ describe('withCapturableRecordingTarget', () => {
     await recorder.start({ target: { kind: 'pid', pid: 123 } });
     assert.equal(prepareCalls, 1);
     assert.deepEqual(startedTarget, { kind: 'window-id', windowId: 'prepared' });
-  });
-});
-
-describe('gatewayTokenSeedScript', () => {
-  it('seeds the localStorage keys the UI reads so the slot UI authenticates on load', () => {
-    const script = gatewayTokenSeedScript('tok-123');
-    assert.match(script, /localStorage\.setItem\('farmslot\.gateway\.authMode', 'token'\)/);
-    assert.match(script, /localStorage\.setItem\('farmslot\.gateway\.token', "tok-123"\)/);
-  });
-
-  it('JSON-escapes the token so quotes/backslashes cannot break out of the script', () => {
-    const script = gatewayTokenSeedScript('a"b\\c');
-    // The token must be embedded as a valid JSON string literal.
-    assert.ok(script.includes(JSON.stringify('a"b\\c')));
-    assert.doesNotMatch(script, /token', 'a"b/);
   });
 });
 
