@@ -1556,7 +1556,7 @@ test('a dev server the gateway does not watch still holds the slot', async () =>
   );
 });
 
-/** Run fcc852c3's biggy-mme-1: the worker's shell is gone, its `&` subshell and server are not. */
+/** Detached background tree: the worker's shell is gone, its `&` subshell and server are not. */
 function leftBackgroundServer(): SlotProcess[] {
   run.agentContexts = [
     {
