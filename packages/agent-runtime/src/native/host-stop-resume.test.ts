@@ -94,6 +94,7 @@ test('a viewer whose host stops opens its stream again on the next one', async (
   const { cwd, root } = fixture;
   const client = new NativeSessionClient(root);
   const keeper = new NativeHostKeeper(client, { checkMs: 60_000, onLog: () => {} });
+  let viewing = true;
   try {
     await client.warm();
     keeper.start();
@@ -107,7 +108,7 @@ test('a viewer whose host stops opens its stream again on the next one', async (
     const view = async (): Promise<void> => {
       opened += 1;
       const stream = await client.subscribe('owner', session.id, undefined, (update) => {
-        if (update.kind === 'terminal' && opened < 3) void view();
+        if (update.kind === 'terminal' && viewing && opened < 3) void view();
         if (update.kind === 'delta')
           seen.push(...update.page.events.flatMap((event) => event.text ?? []));
       });
@@ -118,6 +119,8 @@ test('a viewer whose host stops opens its stream again on the next one', async (
     await client.send('owner', session.id, 'second', 'second');
     await until(() => seen.includes('second'));
   } finally {
+    // Stopping the last host ends the stream too.
+    viewing = false;
     keeper.stop();
     await stopNativeStack(fixture);
   }

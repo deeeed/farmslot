@@ -105,6 +105,8 @@ try {
   const first = runningHost();
   assert(first, 'the first host runs');
   result.readableBefore = await readable();
+  // The gateway watches a home from its first check after the home exists.
+  await delay(16_000);
 
   let from = Date.now();
   process.kill(first.supervisor, 'SIGTERM');
@@ -112,6 +114,7 @@ try {
   // The new process first: a read would make the gateway look for a lost host.
   const second = await back(first, from);
   result.afterCleanStop = second;
+  assert(second.seconds < 10, 'a clean stop is noticed by the watch, not by the next check');
   result.readableAfter = await readable();
 
   from = Date.now();
