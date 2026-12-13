@@ -19,6 +19,8 @@ export const GATEWAY_CONNECT_DEADLINE_MS = 20_000;
 export const GATEWAY_PING_DEADLINE_MS = 10_000;
 /** The first retry. With doubling, a drop of about three seconds ends before it is mentioned. */
 const FIRST_RETRY_MS = 500;
+/** The longest wait between failed attempts while the drop is still too short to mention. */
+const BRIEF_RETRY_MS = 2_000;
 /** A connection that drops sooner than this keeps the retry delay growing. */
 export const GATEWAY_STABLE_MS = 10_000;
 /** A shorter drop is never mentioned: saved data stays on screen and the client reconnects. */
@@ -131,9 +133,12 @@ export class GatewayRecovery {
       // Signing in alone proves little: a gateway can accept a client and drop it again at once.
       if (this.connectedAt !== undefined && Date.now() - this.connectedAt >= GATEWAY_STABLE_MS)
         this.delay = FIRST_RETRY_MS;
+      // The wait after a drop is never cut short, so a gateway that keeps dropping us gets its rest.
+      const attemptFailed = this.connectedAt === undefined;
       this.connectedAt = undefined;
-      const delay = this.delay;
-      this.delay = Math.min(delay * 2, 30_000);
+      const delay =
+        attemptFailed && this.outage.isBrief() ? Math.min(this.delay, BRIEF_RETRY_MS) : this.delay;
+      this.delay = Math.min(this.delay * 2, 30_000);
       this.schedule(() => this.options.connect(), delay);
     }
   }

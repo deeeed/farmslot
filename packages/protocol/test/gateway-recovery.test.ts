@@ -52,7 +52,8 @@ function fixture(t: TestContext) {
 
 test('failed sockets back off to 30 seconds and a connection that lasts resets the delay', (t) => {
   const { state, recovery } = fixture(t);
-  for (const delay of [500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+  // The fourth attempt is still inside the unmentioned five seconds, so it does not wait longer.
+  for (const delay of [500, 1000, 2000, 2000, 8000, 16000, 30000, 30000]) {
     recovery.update('disconnected');
     const before = state.connects;
     t.mock.timers.tick(delay - 1);
@@ -79,6 +80,29 @@ test('a gateway that signs the client in and drops it again keeps the delay grow
     t.mock.timers.tick(1);
     assert.equal(state.connects, before + 1);
   }
+});
+
+test('a three-second drop right after another one ends before it is mentioned', (t) => {
+  const { recovery, state } = fixture(t);
+  const changes: boolean[] = [];
+  recovery.outage.subscribe(() => changes.push(recovery.outage.isShown()));
+  // A one-second drop: the first attempt fails, the second gets through.
+  recovery.update('connected');
+  recovery.update('disconnected');
+  t.mock.timers.tick(500);
+  recovery.update('disconnected');
+  t.mock.timers.tick(1000);
+  recovery.update('connected');
+
+  t.mock.timers.tick(GATEWAY_STABLE_MS - 1);
+  recovery.update('disconnected');
+  t.mock.timers.tick(2000);
+  recovery.update('disconnected');
+  const before = state.connects;
+  t.mock.timers.tick(2000);
+  assert.equal(state.connects, before + 1, 'retried while the drop is still unmentioned');
+  recovery.update('connected');
+  assert.deepEqual(changes, []);
 });
 
 test('an outage is mentioned once, after five seconds, and stays through every retry', (t) => {
