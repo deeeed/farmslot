@@ -48,7 +48,7 @@ test('local host survives caller exit, authenticates IPC, replays once and clean
     ).href;
     writeFileSync(
       callerFile,
-      `import {NativeSessionClient} from ${JSON.stringify(clientUrl)}; const c=new NativeSessionClient(${JSON.stringify(root)});const s=await c.create('owner',{runner:'codex',cwd:${JSON.stringify(cwd)}});await c.send('owner',s.id,'once','side-effect');console.log(JSON.stringify(s));`,
+      `import {NativeSessionClient} from ${JSON.stringify(clientUrl)}; const c=new NativeSessionClient(${JSON.stringify(root)});const s=await c.create('owner',{runner:'codex',cwd:${JSON.stringify(cwd)},approvalMode:'ask'});await c.send('owner',s.id,'once','side-effect');console.log(JSON.stringify(s));`,
     );
     const caller = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), callerFile], {
       stdio: ['ignore', 'pipe', 'pipe'],

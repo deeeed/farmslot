@@ -124,7 +124,11 @@ test('approval.requested and question.requested transition session state to wait
 test('the native host projects an open standalone approval and drops it after progress', async (t) => {
   const fixture = setup();
   const manager = new NativeSessionManager(fixture.root);
-  const session = await manager.create('owner', { runner: 'codex', cwd: fixture.cwd });
+  const session = await manager.create('owner', {
+    runner: 'codex',
+    cwd: fixture.cwd,
+    approvalMode: 'ask',
+  });
   const idle = manager.listWaits('owner');
   assert.deepEqual(idle, []);
   const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
