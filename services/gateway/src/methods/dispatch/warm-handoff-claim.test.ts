@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, mock, test } from 'node:test';
+
+import type { Run } from '@farmslot/protocol';
 
 import '../../runtime/mock-pty.test-support.js';
 
@@ -53,6 +55,8 @@ writeFileSync(taskFile, '# Warm claim proof\n');
 
 /** The slot row, as the status file would hold it. */
 let row: Record<string, unknown> = {};
+/** Whether the slot changed hands right before the claim's write. */
+let claimRefusal = () => false;
 const store = await import('../../runs/store.js');
 const core = await import('../../core/index.js');
 mock.module('../../core/index.js', {
@@ -70,7 +74,7 @@ mock.module('../../core/index.js', {
       predicate: (slot: Readonly<Record<string, unknown>>) => boolean,
       fields: Record<string, unknown>,
     ) => {
-      if (!predicate({ ...row })) return { claimed: false, epoch: null };
+      if (claimRefusal() || !predicate({ ...row })) return { claimed: false, epoch: null };
       const epoch = (Number(row.slot_epoch) || 0) + 1;
       row = { ...row, ...fields, slot_epoch: epoch };
       return { claimed: true, epoch };
@@ -98,7 +102,9 @@ const fleet = await import('../../fleet/state.js');
 mock.module('../../fleet/state.js', {
   namedExports: {
     ...fleet,
-    loadFleetStatus: async () => ({ slots: [{ slot: slotId, branch: 'feature' }] }),
+    loadFleetStatus: async () => ({
+      slots: [{ slot: slotId, branch: 'feature', currentRunId: row.current_run_id ?? null }],
+    }),
   },
 });
 const preview = await import('./preview.js');
@@ -120,6 +126,16 @@ mock.module('../../runners/session-process.js', {
     resolveRetainedRunnerPane: async () => ({ target: 'proof:dev.0', window: 'dev', pane: '0' }),
     resolvePersistedRunnerSessionBinding: () => ({ ok: true, binding: null }),
   },
+});
+const registry = await import('../../runners/registry.js');
+mock.module('../../runners/registry.js', {
+  namedExports: { ...registry, sendRunnerInstructionSafely: async () => true },
+});
+// History written between the claim and the child's own context: where a restart can land.
+let captureEpisode: (runId: string) => Promise<void> = async () => undefined;
+const episodes = await import('../../run-lifecycle/episode-capture-effect.js');
+mock.module('../../run-lifecycle/episode-capture-effect.js', {
+  namedExports: { ...episodes, captureEpisodeAfterRelease: (id: string) => captureEpisode(id) },
 });
 const prompts = await import('../../runners/worker-prompt.js');
 mock.module('../../runners/worker-prompt.js', {
@@ -193,7 +209,9 @@ const warmModule: string = './warm-session-handoff.js?parent-hold-claim';
 const { warmSessionHandoffDispatch } = (await import(
   warmModule
 )) as typeof import('./warm-session-handoff.js');
-const { activeRunOnSlotReason } = await import('./slot-scoring.js');
+const nudgeModule: string = './nudge.js?takeover-restart';
+const { nudgeDispatch } = (await import(nudgeModule)) as typeof import('./nudge.js');
+const { activeRunOnSlotReason, SLOT_CLAIM_REFUSED_CODE } = await import('./slot-scoring.js');
 
 const parent = store.createRun({
   flowType: 'dev',
@@ -242,10 +260,10 @@ async function chainedChild(t: { after: (fn: () => Promise<void>) => void }) {
   });
   return child;
 }
-const handoff = (runId: string) =>
+const handoff = (runId: string, parentRunId = parent.id) =>
   warmSessionHandoffDispatch(
     {
-      parentRunId: parent.id,
+      parentRunId,
       slotId,
       taskFile,
       runId,
@@ -299,6 +317,100 @@ test("the child restores the idle dev server on its parent's hold, sends, then c
   assert.equal(row.held_reason, null);
   assert.equal(row.cleanup_run_id, null);
 });
+
+/** What a restarted gateway reads back about the worker's launches. */
+const launchesOnDisk = (runId: string) => {
+  const saved: Run = JSON.parse(readFileSync(path.join(root, 'runs', `${runId}.json`), 'utf8'));
+  return saved.agentContexts?.flatMap((context) => context.workerLaunchRunIds ?? []);
+};
+/** A parent still working on the slot, itself on a worker an earlier run launched. */
+async function workingParent(t: { after: (fn: () => Promise<void>) => void }) {
+  const owner = store.createRun({
+    flowType: 'dev',
+    project: 'proof',
+    ticketOrPr: 'example/repo#1',
+    runner: 'claude',
+  });
+  const [worker] = store.getRun(parent.id)!.agentContexts!;
+  store.updateRun(owner.id, {
+    slotId,
+    status: 'monitoring',
+    agentContexts: [
+      { ...worker!, runId: owner.id, status: 'working', workerLaunchRunIds: ['root'] },
+    ],
+  });
+  t.after(async () => {
+    store.updateRun(owner.id, { status: 'done' });
+    await store.deleteRun(owner.id);
+  });
+  return owner;
+}
+const takeovers = {
+  'warm handoff': (parentRunId: string, runId: string) => handoff(runId, parentRunId),
+  nudge: (_parentRunId: string, runId: string) =>
+    nudgeDispatch(
+      { slotId, taskFile, runId, ticketOrPr: 'example/repo#1', flowType: 'pr-complete' },
+      () => undefined,
+    ),
+};
+for (const [caller, takeOver] of Object.entries(takeovers)) {
+  test(`a restart right after the ${caller} claim still knows who launched the worker`, async (t) => {
+    const owner = await workingParent(t);
+    const child = await chainedChild(t);
+    row = {
+      slot: slotId,
+      slot_epoch: 3,
+      lifecycle: 'busy',
+      phase: 'working',
+      current_run_id: owner.id,
+      handoff_run_id: child.id,
+    };
+    onSend = () => ({ delivered: true });
+    let atRestart: unknown;
+    captureEpisode = async (runId) => {
+      // The gateway dies here: the claim is published, nothing after it runs.
+      atRestart = {
+        runId,
+        agent: row.agent,
+        owner: row.current_run_id,
+        launches: launchesOnDisk(child.id),
+      };
+      throw new Error('gateway restarted');
+    };
+    t.after(async () => {
+      captureEpisode = async () => undefined;
+    });
+    await assert.rejects(takeOver(owner.id, child.id), /gateway restarted/);
+    assert.deepEqual(atRestart, {
+      runId: owner.id,
+      agent: 'working',
+      owner: child.id,
+      launches: ['root', owner.id],
+    });
+  });
+
+  test(`a ${caller} whose claim is refused records no launch`, async (t) => {
+    const owner = await workingParent(t);
+    const child = await chainedChild(t);
+    row = { slot: slotId, slot_epoch: 3, phase: 'working', current_run_id: owner.id };
+    row.handoff_run_id = child.id;
+    onSend = () => ({ delivered: true });
+    let refusedWith: string[] | undefined;
+    claimRefusal = () => {
+      refusedWith = launchesOnDisk(child.id);
+      return true;
+    };
+    t.after(async () => {
+      claimRefusal = () => false;
+    });
+    await assert.rejects(takeOver(owner.id, child.id), { code: SLOT_CLAIM_REFUSED_CODE });
+    assert.deepEqual(refusedWith, ['root', owner.id], 'recorded before the claim');
+    assert.deepEqual(
+      store.getRun(child.id)?.agentContexts?.flatMap((c) => c.workerLaunchRunIds ?? []),
+      [],
+    );
+  });
+}
 
 test("a parent's hold that lands during the send is claimed after it", async (t) => {
   const child = await chainedChild(t);

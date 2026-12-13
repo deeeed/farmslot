@@ -12,7 +12,12 @@ import {
   primaryRoleForFlow,
 } from '@farmslot/protocol';
 
-import { selectAgentContext, takeOverWorker, upsertAgentContext } from '../../agents/contexts.js';
+import { selectAgentContext, upsertAgentContext } from '../../agents/contexts.js';
+import {
+  claimTakenOverWorker,
+  takenOverSlotFields,
+  takeOverWorker,
+} from '../../agents/worker-takeover.js';
 import {
   claimSlotStatusIf,
   execOnSlot,
@@ -518,30 +523,23 @@ export async function nudgeDispatch(
   // half-cleared slot state — a later same-family dispatch would see
   // current_run_id=<new-id> + family=null and trip evaluateSlotIdentityPolicy
   // as "different identity, block".
-  const nudgeClaim = await claimSlotStatusIf(
-    params.slotId,
-    // The final handoff claim must be the reservation holder — both nudge
-    // entry paths (decision-card and wizard) reserve at FIND_SLOT, so an
-    // absent reservation means it was cleared by a failure path or rival.
-    (slot) => slotClaimBlockedByRelease(slot) === null && slot.handoff_run_id === params.runId,
-    {
+  const nudgeClaim = await claimTakenOverWorker(params.runId, takenOver.launchedBy, () =>
+    claimSlotStatusIf(
+      params.slotId,
+      // The final handoff claim must be the reservation holder — both nudge
+      // entry paths (decision-card and wizard) reserve at FIND_SLOT, so an
+      // absent reservation means it was cleared by a failure path or rival.
+      (slot) => slotClaimBlockedByRelease(slot) === null && slot.handoff_run_id === params.runId,
       // Working state is part of the SAME claim write: a separate follow-up
       // markSlotBusy would overwrite a release marker that landed in between
       // without bumping the epoch, letting that release kill the new owner.
-      lifecycle: 'busy',
-      phase: 'working',
-      agent: 'working',
-      handoff_run_id: null,
-      current_run_id: params.runId,
-      current_ticket_or_pr: params.ticketOrPr,
-      current_flow_type: flowType,
-      current_family_id: requestingRun.familyId ?? null,
-      current_lane: requestingRun.lane ?? null,
-      current_variant: requestingRun.variant ?? null,
-      task_id: taskFolderId,
-      task_file: `${workerTaskDir}/TASK.md`,
-      dispatched_at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
-    },
+      takenOverSlotFields(requestingRun, {
+        ticketOrPr: params.ticketOrPr,
+        flowType,
+        id: taskFolderId,
+        dir: workerTaskDir,
+      }),
+    ),
   );
   if (!nudgeClaim.claimed) {
     throw Object.assign(new Error(`Slot ${params.slotId} is mid-release; nudge cannot claim it`), {
@@ -564,7 +562,7 @@ export async function nudgeDispatch(
     signalFile: `${workerTaskDir}/SIGNAL.json`,
     runner,
     target: primaryTarget,
-    ...takenOver,
+    nudgeCount: takenOver.nudgeCount,
     // The nudged worker keeps the session it was already running, so the new
     // run inherits that identity. Without this the run reads back as
     // `session-not-captured` and the operator cannot reopen a live worker.

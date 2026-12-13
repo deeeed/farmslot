@@ -276,13 +276,15 @@ test('a slot reading working proves nothing for a plain dispatch either', async 
 test('warm handoffs and branch nudges keep the claim as their record', async () => {
   const cases: RunEngineFlags[] = [{ warmSessionReuse: true }, { nudgeReuse: true }];
   for (const flags of cases) {
-    const { restart, deps } = restartAt(dispatchingRun('claude', undefined, { flags }), {
-      slotAgent: 'working',
-    });
+    const run = dispatchingRun('claude', undefined, { flags });
+    // Recorded before the claim, so the record the restart read has it.
+    run.agentContexts![0]!.workerLaunchRunIds = ['run-parent'];
+    const { restart, deps } = restartAt(run, { slotAgent: 'working' });
 
     await recoverActiveRuns(deps);
 
     assertAdopted(restart, JSON.stringify(flags));
+    assert.deepEqual(restart.run.agentContexts?.[0]?.workerLaunchRunIds, ['run-parent']);
   }
 });
 

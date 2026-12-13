@@ -11,7 +11,12 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
-import { selectAgentContext, takeOverWorker, upsertAgentContext } from '../../agents/contexts.js';
+import { selectAgentContext, upsertAgentContext } from '../../agents/contexts.js';
+import {
+  claimTakenOverWorker,
+  takenOverSlotFields,
+  takeOverWorker,
+} from '../../agents/worker-takeover.js';
 import {
   claimSlotStatusIf,
   farmslotRoot,
@@ -526,37 +531,32 @@ export async function warmSessionHandoffDispatch(
 
   const prior = await terminalizePriorRunOnSlot(params.slotId, params.runId, 'warm-handoff');
   const handoffFields: Record<string, unknown> = {
-    lifecycle: 'busy',
-    phase: 'working',
-    agent: 'working',
-    handoff_run_id: null,
-    current_run_id: params.runId,
-    current_ticket_or_pr: params.ticketOrPr,
-    current_flow_type: flowType,
-    current_family_id: requestingRun.familyId ?? null,
-    current_lane: requestingRun.lane ?? null,
-    current_variant: requestingRun.variant ?? null,
-    task_id: taskFolderId,
-    task_file: `${workerTaskDir}/TASK.md`,
-    dispatched_at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    ...takenOverSlotFields(requestingRun, {
+      ticketOrPr: params.ticketOrPr,
+      flowType,
+      id: taskFolderId,
+      dir: workerTaskDir,
+    }),
     runner,
     ...(handoffModel ? { model: handoffModel } : {}),
   };
   let refusedBy: WarmHandoffClaimBlocker | null = null;
-  const handoffClaim = await claimSlotStatusIf(
-    params.slotId,
-    // Prefer the FIND_SLOT handoff reservation when present; allow claim when
-    // the slot is free of a foreign handoff so recovery paths without a prior
-    // reservation can still adopt a warm worker.
-    (slot) => {
-      refusedBy = claimBlocker(slot);
-      if (refusedBy) return false;
-      // The parent's hold for this run ends with this claim.
-      if (parentHoldForWarmChild(slot, claimant()))
-        Object.assign(handoffFields, PARENT_HOLD_CLAIM_FIELDS);
-      return true;
-    },
-    handoffFields,
+  const handoffClaim = await claimTakenOverWorker(params.runId, takenOver.launchedBy, () =>
+    claimSlotStatusIf(
+      params.slotId,
+      // Prefer the FIND_SLOT handoff reservation when present; allow claim when
+      // the slot is free of a foreign handoff so recovery paths without a prior
+      // reservation can still adopt a warm worker.
+      (slot) => {
+        refusedBy = claimBlocker(slot);
+        if (refusedBy) return false;
+        // The parent's hold for this run ends with this claim.
+        if (parentHoldForWarmChild(slot, claimant()))
+          Object.assign(handoffFields, PARENT_HOLD_CLAIM_FIELDS);
+        return true;
+      },
+      handoffFields,
+    ),
   );
   if (!handoffClaim.claimed) throw refuseClaim(refusedBy);
   // The superseded run's episode, now that the new run owns the slot.
@@ -569,7 +569,7 @@ export async function warmSessionHandoffDispatch(
     signalFile: `${workerTaskDir}/SIGNAL.json`,
     runner,
     target: primaryTarget,
-    ...takenOver,
+    nudgeCount: takenOver.nudgeCount,
     ...(runnerSessionContextPatch(
       { runnerSessionId: retainedSessionId, runnerSessionPath: retainedSessionPath },
       'retained warm handoff',

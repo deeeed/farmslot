@@ -69,17 +69,6 @@ function taskIdentityForRun(
   return markerIndex >= 0 ? normalizedContext.slice(markerIndex + 1) : null;
 }
 
-/** What a run records about the live tmux worker it takes over from `prior`, for its first nudge. */
-export function takeOverWorker(
-  priorRun: Pick<Run, 'id'> | null | undefined,
-  prior: Pick<AgentContext, 'nudgeCount' | 'workerLaunchRunIds'> | null | undefined,
-) {
-  return {
-    nudgeCount: (prior?.nudgeCount ?? 0) + 1,
-    workerLaunchRunIds: priorRun ? [...(prior?.workerLaunchRunIds ?? []), priorRun.id] : undefined,
-  };
-}
-
 export function summarizeAgentContexts(
   run: Pick<Run, 'agentContexts' | 'taskFile'>,
 ): AgentContextSummary[] {

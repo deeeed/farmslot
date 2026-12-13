@@ -215,11 +215,13 @@ mock.module('../core/index.js', {
         return { stdout: reapBrowserSession(cmd), stderr: '', exitCode: 0 };
       if (cmd.startsWith(': farmslot-worker-process-census')) {
         const marks = /-v marks='([^']*)'/.exec(cmd)?.[1].split(' ') ?? [];
+        const asked = / -p ([\d,]+) /.exec(cmd)?.[1].split(',') ?? [];
         return {
           stdout: slotProcesses
             .filter(
               (proc) =>
                 proc.alive &&
+                asked.includes(String(proc.pid)) &&
                 proc.launchedBy &&
                 marks.includes(`FARMSLOT_WORKER_RUN_ID=${proc.launchedBy}`),
             )
