@@ -5,10 +5,13 @@
 // real on an isolated gateway (own pool, projects, runs, home and private tmux server).
 //
 // Run: yarn tsx scripts/runner-validation/gateway/background-process-teardown.mts [evidence-dir]
+// With --cancelled it starts that proof, kills it once the worker's server is up, as a cancelled
+// recipe does, and checks that the reaper stops the server.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir, userInfo } from 'node:os';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import {
   alive,
   cleanupOnExit,
+  installCheckoutCli,
   type IsolatedStackParts,
   linkCheckout,
   listProcesses,
@@ -23,16 +27,22 @@ import {
   startIsolatedStack,
   startReaper,
   stopProcess,
+  writeAtomic,
   writeJson as json,
 } from '../lib/isolated-stack.mjs';
 import type { Run } from '../../../packages/protocol/src/index.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
+const cancelled = process.argv[2] === '--cancelled';
 const evidence = path.resolve(
   root,
-  process.argv[2] ?? `temp/background-process-teardown/${Date.now()}`,
+  process.argv[cancelled ? 3 : 2] ?? `temp/background-process-teardown/${Date.now()}`,
 );
 await mkdir(evidence, { recursive: true });
+if (cancelled) {
+  await proveCancelledCleanup();
+  process.exit(0);
+}
 const fixture = await realpath(await mkdtemp(path.join(tmpdir(), 'background-teardown-')));
 const tmuxDir = await mkdtemp('/tmp/bpt-');
 const project = 'background-teardown';
@@ -45,6 +55,7 @@ const inherited = ['PATH', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM',
 const env: NodeJS.ProcessEnv = {
   ...Object.fromEntries(inherited.map((name) => [name, process.env[name]])),
   HOME: path.join(fixture, 'user-home'),
+  FARMSLOT_CLI: path.join(fixture, 'installation/packages/cli/bin/farmslot.mjs'),
   TMUX_TMPDIR: tmuxDir,
   COPILOT_PROVIDER: 'codex-lb',
   YARN_INJECT_ENVIRONMENT_FILES: path.join(fixture, 'no-yarn-env?'),
@@ -55,6 +66,11 @@ const reaper = startReaper();
 reaper.path(fixture);
 reaper.path(tmuxDir);
 reaper.command(['tmux', ...tmux, 'kill-server'], env);
+// The worker's leftovers outlive the gateway and tmux, and their pids are not known yet. Both carry
+// the pid file's path, which is unique to this fixture, in their arguments: a pid reused by another
+// process never matches.
+const stopLeftovers = ['pkill', '-KILL', '-f', pidFile];
+reaper.command(stopLeftovers, env);
 const parts: IsolatedStackParts = {};
 /** The worker's leftovers: a subshell and the server it started. */
 let left: number[] = [];
@@ -65,7 +81,7 @@ const cleanup = cleanupOnExit(async () => {
   parts.connection?.close();
   await attempt(() => stopProcess(parts.gateway));
   spawnSync('tmux', [...tmux, 'kill-server'], { stdio: 'ignore', env });
-  for (const pid of left) if (alive(pid)) process.kill(pid, 'SIGKILL');
+  spawnSync(stopLeftovers[0]!, stopLeftovers.slice(1), { stdio: 'ignore' });
   await attempt(() =>
     rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }),
   );
@@ -86,9 +102,8 @@ let failure: unknown;
 let result: Record<string, unknown> | undefined;
 try {
   await linkCheckout(root, fixture, 'Isolated background teardown fixture');
-  const cli = '.local/bin/farmslot';
-  await mkdir(path.dirname(path.join(env.HOME!, cli)), { recursive: true });
-  await symlink(path.join(homedir(), cli), path.join(env.HOME!, cli));
+  assert.equal(await installCheckoutCli(root, fixture), env.FARMSLOT_CLI);
+  await mkdir(env.HOME!, { recursive: true });
   // A small real checkout with an origin, so the finished run returns it to idle for real.
   const origin = path.join(fixture, 'origin');
   await mkdir(origin);
@@ -109,7 +124,7 @@ try {
     path.join(config, 'templates/worker/dev.md'),
     '# Worker: dev\n\n- [ ] Run the configured command.\n',
   );
-  const server = `'${process.execPath}' -e 'setInterval(() => {}, 1e6)'`;
+  const server = `'${process.execPath}' -e 'setInterval(() => {}, 1e6)' '${pidFile}'`;
   const work = [
     `(${server} & echo $! > '${pidFile}'; wait) </dev/null >/dev/null 2>&1 &`,
     `until [ -s '${pidFile}' ]; do sleep 0.1; done`,
@@ -198,8 +213,12 @@ try {
     },
     180_000,
   );
-  const parent = listProcesses().find(({ pid }) => pid === serverPid)?.ppid;
+  const processes = listProcesses();
+  const parent = processes.find(({ pid }) => pid === serverPid)?.ppid;
   left = [serverPid, ...(parent && parent !== 1 ? [parent] : [])];
+  for (const { pid, command } of processes)
+    if (left.includes(pid)) assert.ok(command.includes(pidFile), `cleanup can identify ${pid}`);
+  await writeAtomic(path.join(evidence, 'left.json'), JSON.stringify({ fixture, tmuxDir, left }));
   const run = await poll(
     'the run to end',
     async () => {
@@ -243,8 +262,6 @@ try {
   assert.equal(result.teardownSkipped, null);
   assert.equal(slot.lifecycle, 'ready', 'the slot is free');
   assert.equal(slot.current_run_id ?? null, null);
-  result = { pass: true, ...result };
-  await json(path.join(evidence, 'result.json'), result);
 } catch (error) {
   failure = error;
   await json(path.join(evidence, 'failure.json'), { error: String(error), result });
@@ -257,4 +274,51 @@ try {
     );
 }
 if (failure) throw failure;
+result = { pass: true, ...result };
+await json(path.join(evidence, 'result.json'), result);
 console.log(JSON.stringify(result));
+
+/** Kill the proof with SIGKILL while its worker's server runs, then wait for the reaper. */
+async function proveCancelledCleanup(): Promise<void> {
+  const script = fileURLToPath(import.meta.url);
+  const receipt = path.join(evidence, 'left.json');
+  await rm(receipt, { force: true });
+  const reaper = startReaper();
+  const proof = spawn(process.execPath, [...process.execArgv, script, evidence], {
+    cwd: root,
+    detached: true,
+    stdio: 'inherit',
+  });
+  reaper.group(proof.pid);
+  let owned: { fixture: string; tmuxDir: string; left: number[] };
+  try {
+    await poll(
+      'the proof to leave its server',
+      async () => {
+        assert.equal(proof.exitCode, null, 'the proof ended before it was cancelled');
+        return existsSync(receipt) || undefined;
+      },
+      240_000,
+    );
+    owned = JSON.parse(await readFile(receipt, 'utf8'));
+    assert.equal(owned.left.length, 2);
+    assert.deepEqual(
+      owned.left.filter(alive),
+      owned.left,
+      'the leftovers run when it is cancelled',
+    );
+  } finally {
+    if (proof.exitCode === null) process.kill(-proof.pid!, 'SIGKILL');
+    reaper.done();
+  }
+  await poll(
+    'the reaper to stop the leftovers and remove the fixture',
+    async () =>
+      (!owned.left.some(alive) && !existsSync(owned.fixture) && !existsSync(owned.tmuxDir)) ||
+      undefined,
+    30_000,
+  );
+  const cancelledResult = { pass: true, cancelled: true, evidence, ...owned };
+  await json(path.join(evidence, 'result.json'), cancelledResult);
+  console.log(JSON.stringify(cancelledResult));
+}

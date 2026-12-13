@@ -5,7 +5,7 @@
 import type { Run, RuntimeCapabilityLease } from '@farmslot/protocol';
 
 import { execOnSlot, type SlotVars } from '../core/index.js';
-import { shellQuote } from '../core/tmux.js';
+import { shellQuote, tmuxShellSnippet } from '../core/tmux.js';
 import { contextPaneId } from '../runners/session-record.js';
 
 import type { ProcessCensusRow } from './process-census.js';
@@ -14,13 +14,48 @@ import { reapIdentifiedSlotProcesses } from './process-reap.js';
 /** Daemons every slot on a host may use. The browser reap alone decides agent-browser. */
 const SHARED_DAEMON = /(?:^|\/)(?:adb|watchman|agent-browser(?:-[\w-]+)?)$/;
 
-/** The processes whose environment names one of the panes. Only pids leave the node. */
-async function processesStartedInPanes(vars: SlotVars, panes: string[]): Promise<Set<string>> {
+/**
+ * Reads the tmux server's line, then `ps` rows. Pane ids repeat across tmux servers and restarts,
+ * so a pane alone proves nothing: the process's `TMUX` must name this server's socket and pid, the
+ * server must be older than the run whose panes were recorded on it, and the process younger.
+ */
+const PANE_PROCESSES = `
+BEGIN { n = split(panes, ids, " "); for (i = 1; i <= n; i++) want["TMUX_PANE=" ids[i]] = 1 }
+$0 == "__census_failed__" { exit 1 }
+NR == 1 {
+  if (NF != 2 || $1 !~ /^[0-9]+$/ || $1 + 0 > created + 0) exit 1
+  server = "TMUX=" $2
+  next
+}
+{
+  pane = own = 0
+  for (i = 4; i <= NF; i++) { if ($i in want) pane = 1; if (index($i, server) == 1) own = 1 }
+  if (pane && own) elapsed[$1] = $2
+}
+END {
+  "date +%s" | getline now
+  for (pid in elapsed) {
+    n = split(elapsed[pid], t, /[-:]/)
+    if (now - t[n] - 60 * t[n - 1] - 3600 * t[n - 2] - 86400 * t[n - 3] >= created + 0) print pid
+  }
+}`;
+
+/** The processes the run started in one of its panes. Only pids leave the node. */
+async function processesStartedInPanes(
+  vars: SlotVars,
+  panes: string[],
+  runCreatedAt: string,
+): Promise<Set<string>> {
+  const created = Math.floor(Date.parse(runCreatedAt) / 1000);
+  if (!Number.isFinite(created)) return new Set();
   const marked = await execOnSlot(
     vars,
     [
       ': farmslot-pane-process-census',
-      `(ps axeww -o pid= -o command= 2>/dev/null || echo __census_failed__) | awk -v panes=${shellQuote(panes.join(' '))} 'BEGIN { n = split(panes, ids, " "); for (i = 1; i <= n; i++) want["TMUX_PANE=" ids[i]] = 1 } $0 == "__census_failed__" { exit 1 } { for (i = 3; i <= NF; i++) if ($i in want) { print $1; next } }'`,
+      '{ (',
+      tmuxShellSnippet(`display-message -p '#{start_time} #{socket_path},#{pid},'`),
+      ') && ps axeww -o pid= -o etime= -o command= || echo __census_failed__; } 2>/dev/null |',
+      `awk -v panes=${shellQuote(panes.join(' '))} -v created=${created} ${shellQuote(PANE_PROCESSES)}`,
     ].join('\n'),
     { cwd: '/', timeout: 15_000 },
   );
@@ -32,14 +67,14 @@ async function processesStartedInPanes(vars: SlotVars, panes: string[]): Promise
  * Stop the detached processes this run's worker panes started that still occupy the checkout,
  * with their descendants and the detached rest of their process group. The group's attached
  * members stay: a script's `&` shares its group with the pane's own shell. A detached process
- * outside the checkout, such as a node agent, is never stopped for a child it has inside. One
- * member's environment must name a recorded pane of the run, and none may be a resident (tmux, a
- * worker shell, a declared resource, a leased provider) or a daemon other slots share. Returns
- * whether it signalled anything; the caller then inspects the checkout again.
+ * outside the checkout, such as a node agent, is never stopped for a child it has inside. The run
+ * must have started one member in a pane recorded on it, and none may be a resident (tmux, a worker
+ * shell, a declared resource, a leased provider) or a daemon other slots share. Returns whether it
+ * signalled anything; the caller then inspects the checkout again.
  */
 export async function reapRunBackgroundProcesses(
   vars: SlotVars,
-  run: Pick<Run, 'slotId' | 'agentContexts'>,
+  run: Pick<Run, 'slotId' | 'agentContexts' | 'createdAt'>,
   census: {
     rows: ProcessCensusRow[];
     occupants: string[];
@@ -83,7 +118,7 @@ export async function reapRunBackgroundProcesses(
   const leased = new Set(
     census.leases.flatMap((lease) => (lease.providerProcesses ?? []).map((frame) => frame.group)),
   );
-  const started = await processesStartedInPanes(vars, panes);
+  const started = await processesStartedInPanes(vars, panes, run.createdAt);
   const candidates = [...groups].flatMap((group) => {
     const members = census.rows.filter((row) => row.group === group && detached(row));
     const tree = new Map(members.map((row) => [row.pid, row]));

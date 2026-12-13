@@ -7,9 +7,16 @@
     "nodes": {
       "background-process-teardown": {
         "action": "command",
-        "cmd": "node --import tsx scripts/runner-validation/gateway/background-process-teardown.mts",
+        "cmd": "node --import tsx scripts/runner-validation/gateway/background-process-teardown.mts \"$RECIPE_ARTIFACTS_DIR/background-process-teardown\"",
         "timeout_ms": 600000,
         "intent": "A background process the run's own pane started does not keep its slot held.",
+        "next": "cancelled-cleanup"
+      },
+      "cancelled-cleanup": {
+        "action": "command",
+        "cmd": "node --import tsx scripts/runner-validation/gateway/background-process-teardown.mts --cancelled \"$RECIPE_ARTIFACTS_DIR/cancelled-cleanup\"",
+        "timeout_ms": 300000,
+        "intent": "Cancelling the proof while its worker's server runs leaves neither the server nor its subshell. Negative control: without the reaper's leftover command both keep running.",
         "next": "done"
       },
       "done": {
