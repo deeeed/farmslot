@@ -27,17 +27,32 @@ const [busy, idle, elsewhere] = [1, 2, 3].map((n) => `${PIPE_PROJECT}-${n}`) as 
 ];
 const onVolume = [busy, idle];
 
+/** hdiutil answers "Resource busy" for a moment while macOS still settles another image. */
 const disk = (...args: string[]) =>
-  execFileSync('hdiutil', args, { encoding: 'utf8', stdio: 'pipe' });
+  poll(
+    `hdiutil ${args[0]}`,
+    async () => {
+      try {
+        execFileSync('hdiutil', args, { encoding: 'utf8', stdio: 'pipe' });
+        return true;
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('Resource busy')) return undefined;
+        throw error;
+      }
+    },
+    20_000,
+  );
 const attach = () => disk('attach', '-nobrowse', '-mountpoint', mount, image);
 const detach = () => disk('detach', '-force', mount);
 
 const reaper = startReaper();
+reaper.command(['hdiutil', 'detach', '-force', mount], process.env);
+reaper.path(scratch);
 let stack: Awaited<ReturnType<typeof startRemoteNodeStack>> | undefined;
 let attached = false;
 const cleanup = cleanupOnExit(async () => {
   const errors = stack ? await stack.cleanup() : [];
-  if (attached) detach();
+  if (attached) await detach();
   await rm(scratch, { recursive: true, force: true });
   reaper.done();
   assert.deepEqual(errors, []);
@@ -59,8 +74,8 @@ const outageLog = (text: string) => {
 const receipt: Record<string, unknown> = {};
 
 try {
-  disk('create', '-size', '256m', '-fs', 'APFS', '-volname', path.basename(mount), image);
-  attach();
+  await disk('create', '-size', '256m', '-fs', 'APFS', '-volname', path.basename(mount), image);
+  await attach();
   attached = true;
   stack = await startRemoteNodeStack({
     root,
@@ -108,7 +123,7 @@ try {
   // ---- the disk goes away under a working run
   const beforeLoss = gatewayLog(1).length;
   const detachAt = Date.now();
-  detach();
+  await detach();
   const lostAt = Date.now();
   receipt.detachMs = lostAt - detachAt;
   attached = false;
@@ -204,7 +219,7 @@ try {
 
   // ---- the disk comes back
   const backAt = Date.now();
-  attach();
+  await attach();
   attached = true;
   await poll(
     'the slots to come back',
