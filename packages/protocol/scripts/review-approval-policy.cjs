@@ -108,7 +108,7 @@ Write \`${resultRelPath}\` as JSON before completing:
 For an issues verdict, set \`verdict\` to \`"issues"\` and include at least one
 \`{ "file": "path", "line": 1, "description": "specific finding", "severity": "minor" }\` entry.
 Use verdict pass when the shared approval policy permits APPROVE, otherwise issues. The recommendation must match that policy. Retain permitted nits in issues even with verdict pass.
-Omit line for body-only findings without a source location.
+Omit line for body-only findings without a source location; omit file too when no single file applies.
 The JSON verdict and issues are authoritative; the Markdown file is the human-readable report.`;
 }
 

@@ -821,7 +821,7 @@ export async function materializeReviewWorkspaceTask(
       '',
       '## Review result',
       '',
-      `Write ${RESULT} using this shape, retaining all findings and permitted nits in issues. The gateway derives comments from issues; each description contains the full problem, evidence and concrete ask. Omit line for body-only findings.`,
+      `Write ${RESULT} using this shape, retaining all findings and permitted nits in issues. The gateway derives comments from issues; each description contains the full problem, evidence and concrete ask. Omit line for body-only findings; omit file too when no single file applies.`,
       'Use verdict pass when the approval policy permits APPROVE, otherwise issues. The gateway adds the frozen run, workspace, source and accepted-attempt identity and computes the report digest when retaining the result.',
       `The report requires separate VERDICT: <recommendation> and COMMIT: ${subject.headSha} lines. Required artifacts: ${terminalContract.commands.complete.artifacts.join(', ')}.`,
       '```json',

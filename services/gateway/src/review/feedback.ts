@@ -38,6 +38,27 @@ interface StructuredReviewIssueCandidate {
   severity?: unknown;
 }
 
+/** Location of a finding that names no file; review history shows the same label. */
+const GENERAL_FINDING_FILE = 'General finding';
+
+function isValidStructuredIssue(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const { file, line, description, severity } = value as StructuredReviewIssueCandidate;
+  const hasLine = line !== undefined && line !== null;
+  // A body-only finding may concern no single file; a line always needs one.
+  const validFile =
+    file === undefined || file === null
+      ? !hasLine
+      : typeof file === 'string' && file.trim().length > 0;
+  return (
+    validFile &&
+    (!hasLine || (typeof line === 'number' && Number.isInteger(line) && line > 0)) &&
+    typeof description === 'string' &&
+    description.trim().length > 0 &&
+    (severity === undefined || isReviewSeverity(severity))
+  );
+}
+
 export function parseStructuredReviewFeedback(
   raw: string,
   resultRelPath: string,
@@ -68,22 +89,7 @@ export function parseStructuredReviewFeedback(
   const verdict =
     typeof candidate.verdict === 'string' ? candidate.verdict.trim().toLowerCase() : undefined;
   const issues = Array.isArray(candidate.issues) ? candidate.issues : null;
-  const validIssues =
-    issues?.every((value) => {
-      const issue = value as StructuredReviewIssueCandidate;
-      return (
-        !!issue &&
-        typeof issue === 'object' &&
-        typeof issue.file === 'string' &&
-        issue.file.trim().length > 0 &&
-        (issue.line === undefined ||
-          issue.line === null ||
-          (typeof issue.line === 'number' && Number.isInteger(issue.line) && issue.line > 0)) &&
-        typeof issue.description === 'string' &&
-        issue.description.trim().length > 0 &&
-        (issue.severity === undefined || isReviewSeverity(issue.severity))
-      );
-    }) ?? false;
+  const validIssues = issues?.every(isValidStructuredIssue) ?? false;
   if (
     candidate.schemaVersion !== 1 ||
     (verdict !== 'pass' && verdict !== 'issues') ||
@@ -95,12 +101,12 @@ export function parseStructuredReviewFeedback(
       issues: [],
       incomplete: true,
       terminalInvalidReason:
-        `${resultRelPath} must match schemaVersion 1 with valid findings and verdict pass or issues; ` +
-        'an issues verdict requires at least one { file, line?, description, severity } finding',
+        `${resultRelPath} must match schemaVersion 1 with a valid issues array and verdict pass or issues; ` +
+        'an issues verdict requires at least one { file?, line?, description, severity } entry, and a line requires its file',
     };
   }
   const normalizedIssues = (issues as StructuredReviewIssueCandidate[]).map((issue) => ({
-    file: issue.file as string,
+    file: typeof issue.file === 'string' ? issue.file : GENERAL_FINDING_FILE,
     ...(typeof issue.line === 'number' ? { line: issue.line } : {}),
     description: issue.description as string,
     ...(issue.severity !== undefined ? { severity: issue.severity as ReviewSeverity } : {}),
