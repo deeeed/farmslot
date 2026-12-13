@@ -6,6 +6,7 @@ let node: unknown;
 let remoteError: Error | undefined;
 const sentCmds: string[] = [];
 const sentTimeouts: number[] = [];
+const sentOptions: unknown[] = [];
 let resolutionMs = 0;
 let now = 0;
 let bundlePending = false;
@@ -40,7 +41,9 @@ mock.module('./node-rpc.js', {
       _node: unknown,
       _method: string,
       params: { cmd: string; timeout: number },
+      options?: unknown,
     ) => {
+      sentOptions.push(options);
       sentCmds.push(params.cmd);
       sentTimeouts.push(params.timeout);
       if (remoteError) throw remoteError;
@@ -64,6 +67,15 @@ test('a slow support resolution leaves the resource probe its execution timeout'
   sentTimeouts.length = 0;
   await execResourceCommand('slot', '/tmp', 'bash ~/farmslot-node/scripts/health.sh', 5_000);
   assert.deepEqual(sentTimeouts, [5_000]);
+});
+
+test('the node request outlives the command timeout it carries', async () => {
+  node = {};
+  remoteError = undefined;
+  sentOptions.length = 0;
+  await execResourceCommand('slot', '/tmp', 'echo slow', 45_000);
+  // The default 30 s request deadline would give up while the node still runs it.
+  assert.deepEqual(sentOptions, [{ timeout: 55_000, requireSameConnection: true }]);
 });
 
 test('remote commands never execute locally across disconnect and reconnect', async () => {

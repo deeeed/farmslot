@@ -373,7 +373,7 @@
     "packages/slot-config/src/pack-requires.ts": 583,
     "packages/slot-config/src/session-usage.ts": 2103,
     "packages/slot-config/src/task-runtime.ts": 662,
-    "schemas/project.schema.json": 3352,
+    "schemas/project.schema.json": 3348,
     "scripts/acceptance-evidence/results/v3-typesafe-gateway-receipts.json": 1282,
     "scripts/build-dist-atomic.mjs": 562,
     "scripts/e2e-capture-followups.mts": 574,
