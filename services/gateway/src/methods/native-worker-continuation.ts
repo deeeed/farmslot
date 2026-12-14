@@ -61,6 +61,17 @@ export function closedWorkerSource(run: Run, params: Record<string, unknown>) {
   };
 }
 
+function hasRequester(session: NativeSessionInfo) {
+  const { requestedByPrincipalId: id, requestedByPrincipalGeneration: generation } = session;
+  return (
+    typeof id === 'string' &&
+    id.trim().length > 0 &&
+    typeof generation === 'number' &&
+    Number.isSafeInteger(generation) &&
+    generation >= 0
+  );
+}
+
 export async function continueNativeWorker(
   value: unknown,
   principal: Principal,
@@ -90,12 +101,12 @@ export async function continueNativeWorker(
   const source = closedWorkerSource(run, value);
   const owner = standaloneOwner(principal, source.executionNodeId);
   const requester = { principalId: principal.id, principalGeneration: principal.generation ?? 0 };
-  const { session } = (await routeNativeExecution(
+  const { session, reused } = (await routeNativeExecution(
     owner,
     Methods.NATIVE_SESSION_CONTINUE_WORKER,
     source,
     requester,
-  )) as { session: NativeSessionInfo };
+  )) as { session: NativeSessionInfo; reused?: boolean };
   if (
     standaloneOwner(principal, source.executionNodeId) !== owner ||
     session.ownerPrincipalId !== owner ||
@@ -107,8 +118,11 @@ export async function continueNativeWorker(
     session.id === source.sessionId ||
     session.runner !== source.runner ||
     session.nativeSessionId !== source.runnerSessionId ||
-    session.requestedByPrincipalId !== principal.id ||
-    session.requestedByPrincipalGeneration !== requester.principalGeneration
+    // A reopened journal retains the original requester, even under another admin.
+    (reused === true
+      ? !hasRequester(session)
+      : session.requestedByPrincipalId !== principal.id ||
+        session.requestedByPrincipalGeneration !== requester.principalGeneration)
   )
     throw new GatewayMethodError(
       'NATIVE_SESSION_ERROR',

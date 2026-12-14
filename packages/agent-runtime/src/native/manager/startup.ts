@@ -379,11 +379,6 @@ export function continueWorkerSession(
           throw new Error('Close the current native input owner before resuming');
         if (chat || other.context.continuedFrom !== sessionId || other.info.runner !== runner)
           throw new Error('Cannot identify a unique worker continuation');
-        if (
-          other.info.requestedByPrincipalId !== requester.principalId ||
-          other.info.requestedByPrincipalGeneration !== requester.principalGeneration
-        )
-          throw new Error('This conversation was continued by another administrator');
         chat = other;
       }
       return chat;
@@ -399,7 +394,7 @@ export function continueWorkerSession(
       if (!existsSync(join(codexHome, 'config.toml')))
         throw new Error('Worker account configuration is unavailable');
     }
-    return startSession({
+    const session = await startSession({
       state,
       ownerPrincipalId: owner,
       requester,
@@ -423,6 +418,7 @@ export function continueWorkerSession(
         approvalMode: 'ask',
       },
     });
+    return { ...session, reused: Boolean(existing) };
   });
 }
 

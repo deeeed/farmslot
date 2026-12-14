@@ -746,7 +746,7 @@ export class NativeSessionClient {
     return annotateSkewedReadOrList(request.method, result, !nativeHostRunsCurrentRuntime(host));
   }
   continueWorker(request: WorkerContinuation) {
-    return this.call<NativeSessionInfo>(request);
+    return this.call<NativeSessionInfo & { reused?: boolean }>(request);
   }
   create(
     owner: string,

@@ -107,11 +107,11 @@ test('worker host rejects public input and accepts only leased commands and perm
       runnerSessionId: session.nativeSessionId,
       stateDirectory,
     };
-    const open = () =>
+    const open = (principalId = 'operator', principalGeneration = 0) =>
       client.continueWorker({
         method: 'continueWorker',
         owner: 'operator',
-        requester: { principalId: 'operator', principalGeneration: 0 },
+        requester: { principalId, principalGeneration },
         source,
       });
     await assert.rejects(open(), /closed worker/);
@@ -119,6 +119,7 @@ test('worker host rejects public input and accepts only leased commands and perm
     const journal = join(fixture.root, 'sessions', session.id + '.journal');
     const original = readFileSync(journal);
     const chat = await open();
+    assert.equal(chat.reused, false);
     assert.notEqual(chat.id, session.id);
     assert.equal(chat.nativeSessionId, session.nativeSessionId);
     assert.equal(chat.ownerPrincipalId, 'operator');
@@ -127,7 +128,10 @@ test('worker host rejects public input and accepts only leased commands and perm
     assert.equal(chat.approvalMode, 'ask');
     await assert.rejects(open(), /input owner/);
     await client.close('operator', chat.id);
-    const reopened = await open();
+    const reopened = await open('operator-2', 1);
+    assert.equal(reopened.reused, true);
+    assert.equal(reopened.requestedByPrincipalId, 'operator');
+    assert.equal(reopened.requestedByPrincipalGeneration, 0);
     assert.equal(reopened.id, chat.id);
     assert.notEqual(reopened.generation, chat.generation);
     await t.test('repeat continuation keeps the same idle chat across host drain', async () => {
@@ -138,6 +142,8 @@ test('worker host rejects public input and accepts only leased commands and perm
       const { session: restored, events } = await client.read('operator', reopened.id);
       assert.notEqual(restored.hostPid, reopened.hostPid);
       assert.equal(restored.id, reopened.id);
+      assert.equal(restored.requestedByPrincipalId, 'operator');
+      assert.equal(restored.requestedByPrincipalGeneration, 0);
       assert.ok(
         events.some(
           (event) => event.generation === chat.generation && event.type === 'session.closed',

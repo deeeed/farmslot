@@ -136,14 +136,13 @@ async function routeQueuedOrLifecycleMethod(
             client.workerStateDirectory(source.workerOwner, source.sessionId))
       )
         throw new Error('Invalid worker continuation authority or state directory');
-      return {
-        session: await client.continueWorker({
-          method: 'continueWorker',
-          owner: principal,
-          requester,
-          source,
-        }),
-      };
+      const { reused, ...session } = await client.continueWorker({
+        method: 'continueWorker',
+        owner: principal,
+        requester,
+        source,
+      });
+      return { session, reused };
     }
 
     case Methods.NATIVE_SESSION_INTERRUPT:
