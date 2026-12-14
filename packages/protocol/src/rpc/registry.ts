@@ -126,7 +126,6 @@ export const Methods = {
   DIAGNOSTICS_FILE_TRANSFER_REMOTE_E2E: 'diagnostics.fileTransfer.remoteE2e',
   FILE_TRANSFER_CANCEL: 'file.transfer.cancel',
   FILE_TRANSFER_LIST: 'file.transfer.list',
-
   // Terminal
   TERMINAL_SUBSCRIBE: 'terminal.subscribe',
   TERMINAL_UNSUBSCRIBE: 'terminal.unsubscribe',
@@ -145,6 +144,7 @@ export const Methods = {
   TERMINAL_WORKER_SCROLL: 'terminal.worker.scroll',
   TERMINAL_WORKER_RESIZE: 'terminal.worker.resize',
   TERMINAL_WORKER_SNAPSHOT: 'terminal.worker.snapshot',
+  NATIVE_SESSION_CONTINUE_WORKER: 'native.session.continueWorker',
   NATIVE_SESSION_CREATE: 'native.session.create',
   NATIVE_PROFILE_LIST: 'native.profile.list',
   NATIVE_PROFILE_ADD: 'native.profile.add',

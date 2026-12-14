@@ -212,7 +212,13 @@ function assertResumeExecutionContextMatches(
   workerLaunch?: NativeWorkerLaunch,
   profile?: NativeProfileInfo,
 ): void {
-  const currentContext = executionContext(workerLaunch, params.runner, profile);
+  const currentContext = executionContext(
+    workerLaunch,
+    params.runner,
+    profile,
+    undefined,
+    previous.context,
+  );
   if (
     workerLaunch?.reviewerEnvironmentKeys &&
     (!previous.context.workerLaunchDigest ||
@@ -241,13 +247,27 @@ export async function resolveResumePrevious(
   assertResumeCurrent?: () => void,
   relocation?: NativeWorkerResumeParams['relocation'],
 ): Promise<SessionRecord> {
-  const previous = [...state.sessions.values()]
+  const matches = [...state.sessions.values()]
     .reverse()
-    .find(
+    .filter(
       (record) =>
         record.info.nativeSessionId === params.resumeSessionId &&
         record.info.runner === params.runner,
     );
+  // Replay order cannot tell the worker journal from its standalone continuation.
+  const previous = workerLaunch
+    ? matches.find(
+        ({ info, context }) =>
+          info.workerManaged &&
+          !context.continuedFrom &&
+          ('sessionId' in params
+            ? info.id === params.sessionId
+            : info.workerLeaseId === workerLaunch.leaseId),
+      )
+    : (matches.find(
+        (record) =>
+          record.context.continuedFrom && record.info.ownerPrincipalId === ownerPrincipalId,
+      ) ?? matches[0]);
   if (!previous || previous.info.ownerPrincipalId !== ownerPrincipalId)
     throw new Error('Resume requires an owned native session');
   // A resume continues the saved history, so a dormant session is replayed first.

@@ -9,6 +9,7 @@ import { gateway } from '../../gateway-client.js';
 import { getState } from '../../state.js';
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 import { useViewState } from '../../utils/view-state.js';
+import { renderContinueWorker } from '../chat/continue-worker.js';
 import {
   buildRerunAlongsideHref,
   canReplayRunSteps,
@@ -227,17 +228,15 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
   const connected = gateway.connectionState === 'connected';
   const workspaceError = connected ? view._workspaceReads.error : '';
   const workspaceText = connected ? view._workspaceReads.status : 'Showing saved files';
-  const selectedAgentContext = view._selectedAgentContext();
+  const selected = view._selectedAgentContext();
   const pinnedContextUnresolved = isSlotViewContextPinUnresolved({
     run: view._linkedRun,
     requestedRunId: requestedRunFromHash(),
     requestedContextId: getSlotViewHashParam('contextId'),
     slotId: view.slotId,
   });
-  const selectedRole =
-    selectedAgentContext?.role === 'primary' ? '' : (selectedAgentContext?.role ?? '');
-  const selectedContextId =
-    selectedAgentContext?.id === 'primary' ? '' : (selectedAgentContext?.id ?? '');
+  const selectedRole = selected?.role === 'primary' ? '' : (selected?.role ?? '');
+  const selectedContextId = selected?.id === 'primary' ? '' : (selected?.id ?? '');
   const terminalRunId = slotViewTerminalRunId(
     view.slotId,
     view._linkedRun,
@@ -252,7 +251,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
     tabs: nativeTabs,
   } = slotSessionView(view._linkedRun?.agentContexts ?? [], {
     slotId: view.slotId,
-    contextId: selectedAgentContext?.id ?? '',
+    contextId: selected?.id ?? '',
     tmux: false,
   });
   const nativeWorker = tmuxSelected ? undefined : selectedNativeWorker;
@@ -598,6 +597,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
                         >${view._formatDuration(view._linkedRun.metrics.durationMs)}</span
                       >`
                     : nothing}
+                  ${renderContinueWorker(view._linkedRun, selected, view._isRecoveryBlocked)}
                   <a
                     class="sv-run-link"
                     href=${`#${routeForRun(view._linkedRun)}`}
@@ -864,7 +864,6 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
                                   @terminal-subscribe-failed=${(
                                     e: CustomEvent<{ contextId?: string; role?: string }>,
                                   ) => {
-                                    const selected = selectedAgentContext;
                                     const key =
                                       e.detail?.contextId ||
                                       (selected

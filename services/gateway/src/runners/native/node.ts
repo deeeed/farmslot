@@ -77,6 +77,7 @@ const loadRunStore = lazyImport(() => import('../../runs/store.js'));
 
 /** Launches a node may refresh its host on another runtime for. */
 const NODE_ADMISSION_METHODS: readonly string[] = [
+  Methods.NATIVE_SESSION_CONTINUE_WORKER,
   Methods.NATIVE_SESSION_CREATE,
   Methods.NATIVE_SESSION_ENSURE,
   NATIVE_WORKER_ENSURE,

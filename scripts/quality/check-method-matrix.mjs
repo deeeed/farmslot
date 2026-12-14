@@ -20,7 +20,13 @@ const matrixPath = resolve(repoRoot, 'docs/reference/cli-protocol-method-matrix.
 const markdownPath = resolve(repoRoot, 'docs/reference/cli-protocol-method-matrix.md');
 const exemptionsPath = resolve(repoRoot, 'docs/reference/cli-exemptions.json');
 
-const SURFACES = new Set(['typed-command', 'tui', 'rpc-only', 'na']);
+const SURFACE_DESCRIPTIONS = {
+  'typed-command': 'Reachable through a dedicated farmslot subcommand (envelope-emitting).',
+  tui: 'Driven from a farmslot tui surface.',
+  'rpc-only': 'Reachable via `farmslot rpc <method>`; no dedicated command yet.',
+  na: 'Not a CLI target (web-UI-internal or transport-level); note explains why.',
+};
+const SURFACES = new Set(Object.keys(SURFACE_DESCRIPTIONS));
 /** Surfaces that count as a dedicated CLI operator surface. */
 const CLI_SURFACES = new Set(['typed-command', 'tui']);
 
@@ -68,7 +74,7 @@ function renderMarkdown(matrix, methods) {
     'CI fails when a registry method is missing from the matrix or this file is stale.',
     '',
   ];
-  for (const [surface, description] of Object.entries(matrix.surfaces)) {
+  for (const [surface, description] of Object.entries(SURFACE_DESCRIPTIONS)) {
     lines.push(`- **${surface}** — ${description}`);
   }
   lines.push('');

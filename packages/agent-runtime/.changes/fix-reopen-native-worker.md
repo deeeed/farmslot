@@ -1,0 +1,2 @@
+- Resume stopped worker conversations in a separate chat without changing worker history.
+- Continuing in Chat permanently ends warm resume and handoff for that worker, even after the chat closes.

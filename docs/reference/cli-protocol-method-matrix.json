@@ -1,11 +1,5 @@
 {
   "description": "Operator-surface classification of every gateway RPC method (protocol registry). CI-enforced: scripts/quality/check-method-matrix.mjs.",
-  "surfaces": {
-    "typed-command": "Reachable through a dedicated farmslot subcommand (envelope-emitting).",
-    "tui": "Driven from a farmslot tui surface.",
-    "rpc-only": "Reachable via `farmslot rpc <method>`; no dedicated command yet.",
-    "na": "Not a CLI target (web-UI-internal or transport-level); note explains why."
-  },
   "methods": {
     "acceptance.evidence.analyze": {
       "surface": "rpc-only",
@@ -702,6 +696,11 @@
     "native.session.close": {
       "surface": "rpc-only",
       "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
+    },
+    "native.session.continueWorker": {
+      "surface": "typed-command",
+      "command": "farmslot chat continue <runId>",
+      "note": "Continue a closed native worker in a standalone chat. Requires administrator access."
     },
     "native.session.create": {
       "surface": "typed-command",

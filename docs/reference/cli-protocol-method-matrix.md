@@ -303,6 +303,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 | Method                             | Surface       | CLI command                                    | TUI | Note                                                                                                     |
 | ---------------------------------- | ------------- | ---------------------------------------------- | --- | -------------------------------------------------------------------------------------------------------- |
+| `native.session.continueWorker`    | typed-command | `farmslot chat continue <runId>`               |     | Continue a closed native worker in a standalone chat. Requires administrator access.                     |
 | `native.session.create`            | typed-command | `farmslot chat new`                            |     | Create a standalone native session (optionally named and attached to the Ink TUI).                       |
 | `native.profile.list`              | rpc-only      |                                                |     | List registered native configuration directories on an owned execution node.                             |
 | `native.profile.add`               | rpc-only      |                                                |     | Register a native configuration directory without accepting credentials.                                 |

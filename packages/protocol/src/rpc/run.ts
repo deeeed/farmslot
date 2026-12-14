@@ -788,6 +788,15 @@ export interface RunProbeWorkerSignalResult extends WorkerSignalProbeResult {
   resumable?: boolean;
 }
 
+/** The gateway resolves the worker, execution node and runner from the completed run. */
+export interface NativeSessionContinueWorkerParams {
+  runId: string;
+  contextId?: string;
+  /** Pin a selected worker attempt when continuing from a history view. */
+  generation?: string;
+  leaseId?: string;
+}
+
 export interface RunSessionCommandParams {
   runId: string;
   /**
@@ -822,7 +831,8 @@ export interface RunSessionCommandSupportedResult {
   runner: string;
   model: string | null;
   sessionId: string;
-  sessionPath: string;
+  /** Native runners that resume by ID may have no transcript path. */
+  sessionPath: string | null;
   capturedAt: string | null;
   slotId: string;
   machine: string;

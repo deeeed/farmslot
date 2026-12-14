@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 import type {
   NativeProfileInfo,
@@ -14,14 +15,17 @@ import {
   requireNativeProfile,
 } from '../account-profiles.js';
 import { discoverAdapterSkills } from '../commands.js';
+import type { WorkerContinuation } from '../ipc-decoders.js';
 import type { NativeWorkerLaunch, NativeWorkerResumeParams } from '../worker-launch.js';
 
 import { admit } from './admission.js';
+import { snapshotSession } from './conversation-view.js';
 import {
   executionContext,
   resolveBaseEnvironment,
   resolveNativeExecutable,
 } from './environment.js';
+import { sessionRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
 import { launchAdapter } from './startup-launch.js';
 import {
@@ -44,6 +48,7 @@ import { type ManagerState, type SessionRecord, UUID_PATTERN } from './types.js'
 import {
   assertWorkerLease,
   assertWorkerNotCancelled,
+  assertWorkerNotContinued,
   resumeCancellationPath,
 } from './worker-lifecycle.js';
 
@@ -52,6 +57,7 @@ interface StartSessionOptions {
   ownerPrincipalId: string;
   params: NativeSessionCreateParams;
   reservedId?: string;
+  continuation?: { continuedFrom: string; continuedHome?: string; nativeSessionHasInput?: boolean };
   workerLaunch?: NativeWorkerLaunch;
   assertResumeCurrent?: () => void;
   relocation?: NativeWorkerResumeParams['relocation'];
@@ -176,9 +182,6 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     workerLaunch,
     assertResumeCurrent,
     relocation,
-    requester,
-    trustedExecutable,
-    sessionEnvironmentOverrides,
   } = options;
   assertResumeCurrent?.();
   const { requestedName, requestedEnv, profile } = validateInitialSessionOptions(
@@ -192,18 +195,21 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     if (workerLaunch) assertWorkerNotCancelled(state, reservedId);
   }
   const transport = await validateTransportAndWorkspace(params, workerLaunch);
-  const previous = params.resumeSessionId
-    ? await resolveResumePrevious(
-        state,
-        ownerPrincipalId,
-        params,
-        transport,
-        workerLaunch,
-        profile,
-        assertResumeCurrent,
-        relocation,
-      )
-    : undefined;
+  const previous =
+    params.resumeSessionId && !options.continuation
+      ? await resolveResumePrevious(
+          state,
+          ownerPrincipalId,
+          params,
+          transport,
+          workerLaunch,
+          profile,
+          assertResumeCurrent,
+          relocation,
+        )
+      : undefined;
+  const continuation = options.continuation ?? previous?.context;
+  const continuedHome = continuation?.continuedHome;
   const mode = params.mode ?? previous?.info.mode ?? 'default';
   if (!transport.adapter.capabilities.modes.includes(mode))
     throw new Error('Native runner does not support this interaction mode');
@@ -217,8 +223,10 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
       profile,
       workerLaunch,
       relocation,
-      trustedExecutable,
-      sessionEnvironmentOverrides,
+      trustedExecutable: options.trustedExecutable,
+      sessionEnvironmentOverrides: continuedHome
+        ? { CODEX_HOME: continuedHome }
+        : options.sessionEnvironmentOverrides,
       standaloneEnv: requestedEnv,
     });
   // Validation above awaits filesystem/process probes. Recheck synchronously before reservation.
@@ -227,6 +235,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
   const existing = existingCreation(state, ownerPrincipalId, params, reservedId, workerLaunch);
   if (existing) return createdSession(existing);
   if (reservedId && workerLaunch) assertWorkerNotCancelled(state, reservedId);
+  if (workerLaunch && previous) assertWorkerNotContinued(state, previous.info.id);
   assertNoActiveResumeOwner(state, params.resumeSessionId);
   const effort = workerLaunch
     ? workerLaunch.effort
@@ -258,12 +267,13 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     previous,
     profile,
     workerLaunch,
-    requester,
+    requester: options.requester,
   });
+  if (options.continuation) info.nativeSessionHasInput = options.continuation.nativeSessionHasInput;
   const record = reserveSessionRecord(
     state,
     info,
-    executionContext(workerLaunch, params.runner, profile, requestedEnv),
+    executionContext(workerLaunch, params.runner, profile, requestedEnv, continuation),
     discoveredSkills,
     previous,
   );
@@ -332,6 +342,84 @@ export async function ensureSession(
       sessionEnvironmentOverrides,
     }),
   );
+}
+
+/** Create one standalone journal per worker and owner, then resume it on repeat opens. */
+export function continueWorkerSession(
+  state: ManagerState,
+  { owner, requester, source }: WorkerContinuation,
+) {
+  return admit(state, async () => {
+    const { workerOwner, sessionId, generation, leaseId, runner, runnerSessionId, stateDirectory } =
+      source;
+    const record = sessionRecord(state, workerOwner, sessionId);
+    const info = record.info;
+    const currentChat = () => {
+      if (
+        state.sessions.get(sessionId) !== record ||
+        !info.workerManaged ||
+        info.generation !== generation ||
+        info.workerLeaseId !== leaseId ||
+        info.runner !== runner ||
+        info.nativeSessionId !== runnerSessionId ||
+        info.executionNodeId !== state.executionNodeId ||
+        !snapshotSession(record).capabilities.resume ||
+        info.state !== 'closed' ||
+        info.processStopped !== true
+      )
+        throw new Error('Continuation requires the exact closed worker and confirmed process stop');
+      let chat: SessionRecord | undefined;
+      for (const other of state.sessions.values()) {
+        if (other === record || other.info.nativeSessionId !== runnerSessionId) continue;
+        if (
+          other.info.workerManaged ||
+          other.info.ownerPrincipalId !== owner ||
+          !other.info.processStopped
+        )
+          throw new Error('Close the current native input owner before resuming');
+        if (chat || other.context.continuedFrom !== sessionId || other.info.runner !== runner)
+          throw new Error('Cannot identify a unique worker continuation');
+        chat = other;
+      }
+      return chat;
+    };
+    const existing = currentChat();
+    const assertResumeCurrent = () => {
+      if (currentChat() !== existing) throw new Error('Worker continuation changed during startup');
+    };
+    let codexHome: string | undefined;
+    if (runner === 'codex' && !info.profileId) {
+      if (!stateDirectory) throw new Error('Worker account directory is unavailable');
+      codexHome = join(stateDirectory, 'codex-home');
+      if (!existsSync(join(codexHome, 'config.toml')))
+        throw new Error('Worker account configuration is unavailable');
+    }
+    const session = await startSession({
+      state,
+      ownerPrincipalId: owner,
+      requester,
+      continuation: existing
+        ? undefined
+        : {
+            continuedFrom: sessionId,
+            continuedHome: codexHome,
+            nativeSessionHasInput: info.nativeSessionHasInput,
+          },
+      assertResumeCurrent,
+      trustedExecutable: info.executable,
+      params: {
+        runner,
+        cwd: info.cwd,
+        resumeSessionId: runnerSessionId,
+        model: info.model,
+        effort: info.effort,
+        profileId: info.profileId,
+        accountContextId: info.accountContextId,
+        approvalMode: 'ask',
+      },
+    });
+    return { ...session, reused: Boolean(existing) };
+  });
 }
 
 export function resumeWorkerSession(

@@ -8,6 +8,7 @@ import {
   buildRunnerSessionReloadCommand,
 } from '../../runners/launch-command.js';
 import { makeVars } from '../../runners/test-fixtures.js';
+import { closedWorkerSource } from '../native-worker-continuation.js';
 
 import { runSessionCommand, type RunSessionCommandDeps } from './session-command.js';
 import { makeRun } from './test-fixtures.js';
@@ -926,4 +927,72 @@ test('the pi reopen command checks its saved session file before resuming', asyn
     /missing, unreadable or empty/,
     'and say why it refused, since an operator reads this output',
   );
+});
+
+function nativeWorkerRun(
+  runner = 'codex',
+  options: Partial<NonNullable<AgentContext['nativeSession']>> = {},
+): Run {
+  const nativeSession = {
+    sessionId: 'worker',
+    generation: 'gen',
+    leaseId: 'lease',
+    commandId: 'prompt',
+    executionNodeId: 'local',
+    ownerPrincipalId: 'owner',
+    closedAt: 'done',
+    stateDirectory: '/state/worker',
+    ...options,
+  };
+  const context = agentContext({ runner, runnerSessionPath: null, nativeSession, target: null });
+  return {
+    ...codexWorkerRun({ agentContexts: [context] }),
+    transport: 'native',
+    nativeOwnerPrincipalId: 'owner',
+    status: 'done',
+  };
+}
+
+test('a named native profile requires Continue in Chat instead of an ambient reopen', async () => {
+  const profile = {
+    runner: 'codex',
+    executionNodeId: 'local',
+    profileId: 'work',
+    accountContextId: 'account',
+  };
+  const run = nativeWorkerRun(profile.runner, { profile });
+  const result = await runSessionCommand({ runId: run.id }, deps(run));
+  assert.ok(!result.supported);
+  assert.match(result.detail, /Continue in Chat/);
+  assert.match(result.detail, /administrator access/);
+  assert.match(result.detail, /closed worker on a completed native run/);
+});
+
+test('a live native worker cannot be reopened by ID', async () => {
+  const run = nativeWorkerRun('codex', { closedAt: undefined });
+  run.status = 'monitoring';
+  assert.equal((await runSessionCommand({ runId: run.id }, deps(run))).supported, false);
+});
+
+test('only verified native ID-based sessions reopen without paths or a tmux target', async () => {
+  for (const runner of ['claude', 'codex', 'pi']) {
+    const run = nativeWorkerRun(runner);
+    assert.equal(closedWorkerSource(run, {}).sessionId, 'worker');
+    assert.throws(() => closedWorkerSource({ ...run, status: 'monitoring' }, {}), /completed run/);
+    assert.throws(() => closedWorkerSource(run, { generation: 'stale' }), /closed native worker/);
+    const result = await runSessionCommand({ runId: run.id }, deps(run));
+    assert.equal(result.supported, runner !== 'pi');
+    if (result.supported) {
+      assert.equal(result.sessionPath, null);
+      assert.equal(result.attachCommand, null);
+      assert.ok(result.reopenCommand.includes(result.sessionId));
+      if (runner === 'codex') assert.ok(result.reopenCommand.includes('/state/worker/codex-home'));
+    }
+    for (const invalid of [
+      { ...run, transport: 'tmux' as const },
+      { ...run, nativeOwnerPrincipalId: 'other' },
+    ]) {
+      assert.equal((await runSessionCommand({ runId: run.id }, deps(invalid))).supported, false);
+    }
+  }
 });

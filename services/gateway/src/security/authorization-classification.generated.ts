@@ -193,6 +193,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'native.session.cancel': { classification: 'native-owner' },
   'native.session.catalog': { classification: 'native-owner' },
   'native.session.close': { classification: 'native-owner' },
+  'native.session.continueWorker': { classification: 'admin' },
   'native.session.create': { classification: 'native-owner' },
   'native.session.editQueued': { classification: 'native-owner' },
   'native.session.ensure': { classification: 'native-owner' },

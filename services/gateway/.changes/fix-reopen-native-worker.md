@@ -1,0 +1,2 @@
+- Allow administrators to continue completed native workers in Chat and reopen ID-based runner sessions without a transcript path.
+- Continuing in Chat permanently ends warm resume and handoff for that worker, even after the chat closes.

@@ -43,6 +43,13 @@ export function assertUnmanagedSession(state: ManagerState, owner: string, id: s
     throw new Error('Native worker input requires its run context, generation and task lease');
 }
 
+/** Closing a continued chat does not return its runner history to the worker. */
+export function assertWorkerNotContinued(state: ManagerState, id: string): void {
+  for (const record of state.sessions.values())
+    if (record.context.continuedFrom === id)
+      throw new Error('Worker conversation was continued in Chat');
+}
+
 export function assertWorkerNotCancelled(state: Pick<ManagerState, 'root'>, id: string): void {
   if (existsSync(join(state.root, 'cancelled-workers', `${id}.json`)))
     throw new Error('Native worker reservation was cancelled before launch');
@@ -392,6 +399,7 @@ export function transferWorker(
     ['closed', 'failed'].includes(record.info.state) &&
     Boolean(record.info.processStopped) &&
     Boolean(record.info.nativeSessionId);
+  if (stopped) assertWorkerNotContinued(state, id);
   const exactMatch =
     Boolean(record.context.workerLaunchDigest) &&
     nativeWorkerLaunchMatchesDigest(record.context.workerLaunchDigest!, launch);

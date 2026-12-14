@@ -14,6 +14,12 @@ test('native RPC fails closed without an authenticated pinned profile owner', as
     roles: [],
   };
   await assert.rejects(
+    runWithSessionOriginator(principal, () =>
+      nativeSessionRoute('native.session.continueWorker', { runId: 'run' }, principal),
+    ),
+    /requires an administrator/,
+  );
+  await assert.rejects(
     nativeSessionRoute('native.session.list', {}, principal),
     /authenticated owner/,
   );

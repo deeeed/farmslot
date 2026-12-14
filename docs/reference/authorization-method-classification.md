@@ -174,6 +174,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.cancel`                 | native-owner         |                                                                                    |
 | `native.session.catalog`                | native-owner         |                                                                                    |
 | `native.session.close`                  | native-owner         |                                                                                    |
+| `native.session.continueWorker`         | admin                |                                                                                    |
 | `native.session.create`                 | native-owner         |                                                                                    |
 | `native.session.editQueued`             | native-owner         |                                                                                    |
 | `native.session.ensure`                 | native-owner         |                                                                                    |

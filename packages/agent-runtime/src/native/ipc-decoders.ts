@@ -1,7 +1,9 @@
 import {
   NATIVE_ATTACHMENT_MAX_COUNT,
   NATIVE_QUEUED_EDIT_MAX_BYTES,
+  NATIVE_SESSION_ARCHIVE_LIMIT,
   type NativeChatAttachmentInput,
+  type NativeSessionRequester,
 } from '@farmslot/protocol';
 
 import type { NativeAttachmentChunkPayload } from './attachments.js';
@@ -17,6 +19,38 @@ function objectValue(value: unknown): Record<string, unknown> {
 function nonemptyString(p: Record<string, unknown>, key: string): string {
   if (typeof p[key] !== 'string' || !p[key].trim()) throw new Error(`Invalid IPC ${key}`);
   return p[key];
+}
+
+export function decodeArchiveIds(ids: unknown): string[] {
+  if (
+    !Array.isArray(ids) ||
+    ids.length > NATIVE_SESSION_ARCHIVE_LIMIT ||
+    !ids.every(
+      (id) => typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id),
+    )
+  )
+    throw new Error('Invalid IPC ids');
+  return ids as string[];
+}
+
+export interface WorkerContinuation {
+  method: 'continueWorker';
+  owner: string;
+  requester: NativeSessionRequester;
+  source: ReturnType<typeof decodeWorkerSource>;
+}
+
+export function decodeWorkerSource(p: Record<string, unknown>) {
+  return {
+    workerOwner: nonemptyString(p, 'workerOwner'),
+    sessionId: nonemptyString(p, 'sessionId'),
+    generation: nonemptyString(p, 'generation'),
+    leaseId: nonemptyString(p, 'leaseId'),
+    runner: nonemptyString(p, 'runner'),
+    runnerSessionId: nonemptyString(p, 'runnerSessionId'),
+    stateDirectory:
+      p.stateDirectory === undefined ? undefined : nonemptyString(p, 'stateDirectory'),
+  };
 }
 
 export function decodeAttachmentInputs(value: unknown): NativeChatAttachmentInput[] | undefined {

@@ -4,6 +4,7 @@ import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { progressReadNotice } from '../../../utils/progress-read-status.js';
+import { renderContinueWorker } from '../../chat/continue-worker.js';
 import {
   emptyArtifactBrowserView,
   hasArtifactBrowserView,
@@ -176,6 +177,7 @@ function renderRunDetailCiStatus(host: RunDetailHost, run: Run) {
 
 function renderRunDetailAgentSessions(host: RunDetailHost, run: Run) {
   return renderRunAgentSessions(run, {
+    renderContinue: (context) => renderContinueWorker(run, context, host._actionsBlocked()),
     nativeHistoryOpen: host._showNativeHistory,
     onToggleNativeHistory: () => {
       host._showNativeHistory = toggleRunWorkerPanel(

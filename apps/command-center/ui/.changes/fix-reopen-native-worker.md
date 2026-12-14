@@ -1,0 +1,2 @@
+- Open completed native worker conversations with Continue in Chat.
+- Continuing in Chat permanently ends warm resume and handoff for that worker, even after the chat closes.

@@ -220,6 +220,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.cancel`                 | native           | bounded-write | —                                  | —                                  | Native Session Cancel gateway method.                 |
 | `native.session.catalog`                | native           | bounded-write | —                                  | —                                  | Native Session Catalog gateway method.                |
 | `native.session.close`                  | native           | bounded-write | —                                  | —                                  | Native Session Close gateway method.                  |
+| `native.session.continueWorker`         | native           | bounded-write | —                                  | —                                  | Native Session ContinueWorker gateway method.         |
 | `native.session.create`                 | native           | bounded-write | —                                  | —                                  | Native Session Create gateway method.                 |
 | `native.session.editQueued`             | native           | bounded-write | —                                  | —                                  | Native Session EditQueued gateway method.             |
 | `native.session.ensure`                 | native           | bounded-write | —                                  | —                                  | Native Session Ensure gateway method.                 |

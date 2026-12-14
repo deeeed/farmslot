@@ -52,6 +52,7 @@ function routeNativeSessionMethod(
 ): RouteDispatchResult {
   const { authRuntime, emit, state } = context;
   switch (method) {
+    case Methods.NATIVE_SESSION_CONTINUE_WORKER:
     case Methods.NATIVE_SESSION_CREATE:
     case Methods.NATIVE_SESSION_ENSURE:
     case Methods.NATIVE_SESSION_READ:
