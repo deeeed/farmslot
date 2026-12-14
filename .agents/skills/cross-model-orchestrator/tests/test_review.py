@@ -981,6 +981,21 @@ class ReviewTests(unittest.TestCase):
                 first.result(timeout=0.5)
         self.assertEqual(1, self.state()["round"])
 
+    def test_configured_two_round_cap_stops_at_round_two_with_antislop_prompt(self):
+        self.config.setdefault("reviews", {})["max_rounds"] = 2
+        r1 = review.review(self.config, self.args)
+        self.assertEqual("needs_changes", r1["status"])
+        self.assertIn("hard maximum 2", self.prompts[-1])
+        self.assertIn("Anti-slop rule:", self.prompts[-1])
+        self.assertIn("E2E-over-unit-tests rule:", self.prompts[-1])
+        r2 = review.review(self.config, self.args)
+        self.assertEqual("stopped", r2["status"])
+        self.assertEqual(2, r2["round"])
+        self.assertIn("do not open net-new architectural", self.prompts[-1])
+        self.assertTrue(Path(self.args.report).read_text().startswith("STOPPED example/project#12 r2:"))
+        with self.assertRaisesRegex(RuntimeError, "maximum 2"):
+            review.review(self.config, self.args)
+
 
 if __name__ == "__main__":
     unittest.main()

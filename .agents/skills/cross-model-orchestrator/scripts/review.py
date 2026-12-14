@@ -163,7 +163,21 @@ def round_verdicts(config, repo, pr, sha):
     return verdicts, None if digest == bound["rules_digest"] else "review rules changed since the approved round"
 
 
-def _prompt(repo, pr, sha, base, number, mode, previous, diff_scope, rules_intro, review_rules):
+def _max_rounds(config, repo):
+    project = config.get("projects", {}).get(repo, {})
+    raw = project.get("max_rounds", config.get("reviews", {}).get("max_rounds", 5))
+    if isinstance(raw, bool):
+        raise ValueError(f"max_rounds must be an integer between 1 and 5: {raw!r}")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"max_rounds must be an integer between 1 and 5: {raw!r}") from error
+    if not 1 <= value <= 5:
+        raise ValueError(f"max_rounds must be between 1 and 5: {value}")
+    return value
+
+
+def _prompt(repo, pr, sha, base, number, mode, previous, diff_scope, rules_intro, review_rules, max_rounds=5):
     scope = (
         "Review the complete PR diff for this first round."
         if number == 1
@@ -179,7 +193,7 @@ def _prompt(repo, pr, sha, base, number, mode, previous, diff_scope, rules_intro
     return f"""You are an independent, read-only PR reviewer. Do not edit repository files or run long validators.
 Your requested review artifact is the only allowed file write.
 PR: {repo}#{pr}
-Round: {number}, hard maximum 5
+Round: {number}, hard maximum {max_rounds}
 Target commit: {sha}
 Mode: {mode}
 Saved range: {base}..{sha}
@@ -192,10 +206,17 @@ COMMIT: {sha}
 Choose one verdict on line 1. Then list blockers, improvements, evidence, and validation.
 Apply the shared approval policy below. COMMENT records concrete asks and never authorizes merge.
 Every blocker must name a realistic failure and its changed file and line.
+Anti-slop rule: reject speculative hardening ("could happen" edge cases with no observed failure log or failing test).
+E2E-over-unit-tests rule: validate changes via fast real-runtime E2E or canary checks whenever possible, not mocked unit tests.
+Do not block or demand mocked unit tests when a fast E2E/canary or real-endpoint check validates the fix.
+Flag mock-heavy unit-test bloat (fake pages, fake processes, or stubbed internals that only mirror the implementation) as slop unless pure zero-mock logic or a mandatory CI coverage floor requires it.
+Flag internal tooling PRs exceeding 300 net LOC or 10 changed files without explicit human approval.
+At round 2 or later, do not open net-new architectural or speculative race blockers not introduced by the prior round's fixes,
+except loss of real funds, credential exposure, user-data loss, or a failing test.
 Crafted input with no realistic source belongs in improvements unless it risks real funds or credentials.
 Do not reopen settled issues or unchanged code from earlier rounds, except for loss of real funds,
 credential exposure, or user-data loss. Check prior findings only to verify the named fixes.
-At round 4 or 5, block only realistic failures in changed code and state whether scope creep
+At round 4 or 5 (or final allowed round {max_rounds}), block only realistic failures in changed code and state whether scope creep
 or a design problem prevents convergence. Suggest a concrete scope cut or redesign when blocking.
 Check new duplication, portability, and migration feature loss. Deleted capabilities need a new
 home or proof they are dead. Evidence must prove behavior; recipe captures need the HUD when supported.
@@ -398,21 +419,21 @@ def _stop_reason(directory, number):
     return f"design problem | scope creep: {detail}; proposed cut or redesign: return the named blockers to the lead before changing scope"
 
 
-def _report_status(report, repo, pr, state, directory):
+def _report_status(report, repo, pr, state, directory, max_rounds=5):
     number = state["round"]
     identity = f"{repo}#{pr}"
     if state["status"] == "frozen":
         append_report(report, f"FROZEN {identity} {state['frozen_sha']}: both reviews approve; lead must check CI and merge gates")
-    elif number >= 5:
-        append_report(report, f"STOPPED {identity} r5: {state.get('stop_reason') or _stop_reason(directory, number)}")
-    elif number == 4:
-        append_report(report, f"ESCALATE {identity} r4: {_stop_reason(directory, number)}")
+    elif number >= max_rounds:
+        append_report(report, f"STOPPED {identity} r{number}: {state.get('stop_reason') or _stop_reason(directory, number)}")
+    elif max_rounds >= 3 and number >= max_rounds - 1:
+        append_report(report, f"ESCALATE {identity} r{number}: {_stop_reason(directory, number)}")
     else:
         append_report(report, f"REVIEW {identity} r{number} {state['head']}: {state['status']}; artifacts {directory}")
-    if state["status"] != "frozen" and number >= 4:
+    if state["status"] != "frozen" and (number >= max_rounds or (max_rounds >= 3 and number >= max_rounds - 1)):
         target = Path(report)
         lines = target.read_text().splitlines()
-        prefix = f"{'STOPPED' if number >= 5 else 'ESCALATE'} {identity} r{number}:"
+        prefix = f"{'STOPPED' if number >= max_rounds else 'ESCALATE'} {identity} r{number}:"
         alarms = [line for line in lines if line.startswith(prefix)]
         target.write_text("\n".join(alarms + [line for line in lines if not line.startswith(prefix)]) + "\n")
 
@@ -453,20 +474,21 @@ def _locked_review(config, args, directory):
     rules_changed = bool(state["rounds"]) and state["rounds"][-1].get("rules_digest") != rules_digest
     if rules_changed:
         conflict_only = approved_delta = False
+    max_rounds = _max_rounds(config, args.repo)
     if state.get("frozen_sha") and not conflict_only and not approved_delta and not rules_changed:
         if state["status"] != "frozen" or sha != state["frozen_sha"]:
             raise RuntimeError("approved PR is frozen; use --approved-delta for CI/test fixes or --conflict-only for resolutions")
-        _report_status(args.report, args.repo, args.pr, state, directory)
+        _report_status(args.report, args.repo, args.pr, state, directory, max_rounds=max_rounds)
         return state
-    if state["round"] >= 5:
+    if state["round"] >= max_rounds:
         if state["status"] != "frozen" or rules_changed:
             if state["status"] == "frozen":
                 state["stop_reason"] = ("review rules changed after the final-round approval; "
                                         "the lead decides whether to merge or restart the review")
             state["status"] = "stopped"
             write_json(path, state)
-            _report_status(args.report, args.repo, args.pr, state, directory)
-        raise RuntimeError("hard maximum 5 review rounds reached; no new review or push is allowed")
+            _report_status(args.report, args.repo, args.pr, state, directory, max_rounds=max_rounds)
+        raise RuntimeError(f"hard maximum {max_rounds} review rounds reached; no new review or push is allowed")
     if conflict_only and not state.get("frozen_sha"):
         raise RuntimeError("conflict-only review requires an existing frozen approval")
     if conflict_only and sha == state["frozen_sha"]:
@@ -475,9 +497,9 @@ def _locked_review(config, args, directory):
         raise RuntimeError("approved-delta requires an existing frozen approval")
     if approved_delta and sha == state["rounds"][-1]["head"]:
         raise RuntimeError("approved-delta requires a changed head")
-    if state["round"] >= 4 and state["status"] == "running":
-        # A crash in round 4 must still alarm before round 5 is reserved.
-        _report_status(args.report, args.repo, args.pr, state, directory)
+    if max_rounds >= 3 and state["round"] >= max_rounds - 1 and state["status"] == "running":
+        # A crash in the escalation round must still alarm before the final round is reserved.
+        _report_status(args.report, args.repo, args.pr, state, directory, max_rounds=max_rounds)
     number = state["round"] + 1
     if conflict_only:
         previous = state["rounds"][-1]
@@ -502,7 +524,10 @@ def _locked_review(config, args, directory):
     scope_script = Path(__file__).resolve().parents[4] / "packages/agent-runtime/scripts/review-diff-scope.cjs"
     approval_policy = config.get("projects", {}).get(args.repo, {}).get("approvalPolicy", {})
     diff_scope = run(["node", str(scope_script), "packet", str(cwd), args.base, sha, json.dumps(approval_policy)], cwd=cwd).stdout
-    prompt = _prompt(args.repo, args.pr, sha, base, number, mode, _previous(directory, state["rounds"]), diff_scope, rules_intro, review_rules)
+    prompt = _prompt(
+        args.repo, args.pr, sha, base, number, mode,
+        _previous(directory, state["rounds"]), diff_scope, rules_intro, review_rules, max_rounds=max_rounds,
+    )
     prompt_file = round_dir / "prompt.md"
     _save_text(prompt_file, prompt)
     item = {"number": number, "head": sha, "base": base, "mode": mode, "rules_digest": rules_digest,
@@ -546,12 +571,12 @@ def _locked_review(config, args, directory):
     approved = unchanged and all(outcomes[name]["verdict"] == "APPROVE" for name in REVIEWERS)
     if approved:
         state.update(status="frozen", frozen_sha=sha)
-    elif number >= 5:
+    elif number >= max_rounds:
         state["status"] = "stopped"
     else:
         state["status"] = "needs_changes" if all(outcomes[name]["verdict"] for name in REVIEWERS) else "review_error"
     if not unchanged:
-        state["status"] = "stopped" if number >= 5 else "review_error"
+        state["status"] = "stopped" if number >= max_rounds else "review_error"
         result["error"] = "worktree HEAD changed during independent review"
         state["error"] = result["error"]
     _save_text(round_dir / "result.json", json.dumps(result, indent=2) + "\n")
@@ -566,7 +591,7 @@ def _locked_review(config, args, directory):
                 key: outcome[key] for key in ("repo", "pr", "lane", "session_id")
             }
     write_json(path, state)
-    _report_status(args.report, args.repo, args.pr, state, directory)
+    _report_status(args.report, args.repo, args.pr, state, directory, max_rounds=max_rounds)
     return state
 
 
