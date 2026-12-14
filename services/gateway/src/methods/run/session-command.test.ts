@@ -8,6 +8,7 @@ import {
   buildRunnerSessionReloadCommand,
 } from '../../runners/launch-command.js';
 import { makeVars } from '../../runners/test-fixtures.js';
+import { closedWorkerSource } from '../native-worker-continuation.js';
 
 import { runSessionCommand, type RunSessionCommandDeps } from './session-command.js';
 import { makeRun } from './test-fixtures.js';
@@ -926,4 +927,43 @@ test('the pi reopen command checks its saved session file before resuming', asyn
     /missing, unreadable or empty/,
     'and say why it refused, since an operator reads this output',
   );
+});
+
+test('only verified native ID-based sessions reopen without paths or a tmux target', async () => {
+  const nativeSession = {
+    sessionId: 'worker',
+    generation: 'gen',
+    leaseId: 'lease',
+    commandId: 'prompt',
+    executionNodeId: 'local',
+    ownerPrincipalId: 'owner',
+    closedAt: 'done',
+    stateDirectory: '/state/worker',
+  };
+  for (const runner of ['claude', 'codex', 'pi']) {
+    const context = agentContext({ runner, runnerSessionPath: null, nativeSession, target: null });
+    const run: Run = {
+      ...codexWorkerRun({ agentContexts: [context] }),
+      transport: 'native',
+      nativeOwnerPrincipalId: 'owner',
+      status: 'done',
+    };
+    assert.equal(closedWorkerSource(run, {}).sessionId, 'worker');
+    assert.throws(() => closedWorkerSource({ ...run, status: 'monitoring' }, {}), /completed run/);
+    assert.throws(() => closedWorkerSource(run, { generation: 'stale' }), /closed native worker/);
+    const result = await runSessionCommand({ runId: run.id }, deps(run));
+    assert.equal(result.supported, runner !== 'pi');
+    if (result.supported) {
+      assert.equal(result.sessionPath, null);
+      assert.equal(result.attachCommand, null);
+      assert.ok(result.reopenCommand.includes(result.sessionId));
+      if (runner === 'codex') assert.ok(result.reopenCommand.includes('/state/worker/codex-home'));
+    }
+    for (const invalid of [
+      { ...run, transport: 'tmux' as const },
+      { ...run, nativeOwnerPrincipalId: 'other' },
+    ]) {
+      assert.equal((await runSessionCommand({ runId: run.id }, deps(invalid))).supported, false);
+    }
+  }
 });

@@ -1,0 +1,1 @@
+- Allow administrators to continue completed native workers in Chat and reopen ID-based runner sessions without a transcript path.

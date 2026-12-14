@@ -45,24 +45,22 @@ const manager = new NativeSessionManager(
   identity.executionNodeId ?? 'local',
 );
 
-const STANDALONE_ACTION_METHODS = new Set([
+const STANDALONE_ACTION_METHODS = [
+  'rename',
   'cancelCommand',
   'editQueued',
   'steerAllQueued',
   'respond',
   'interrupt',
   'close',
-]);
-
+] as const;
 type StandaloneActionRequest = Extract<
   ReturnType<typeof decodeRequest>,
-  {
-    method: 'cancelCommand' | 'editQueued' | 'steerAllQueued' | 'respond' | 'interrupt' | 'close';
-  }
+  { method: (typeof STANDALONE_ACTION_METHODS)[number] }
 >;
 
 function isStandaloneAction(p: ReturnType<typeof decodeRequest>): p is StandaloneActionRequest {
-  return STANDALONE_ACTION_METHODS.has(p.method);
+  return STANDALONE_ACTION_METHODS.some((method) => method === p.method);
 }
 
 const PRESERVED_HOST_ERROR_CODES = new Set<string>([
@@ -97,6 +95,8 @@ function formatHostErrorPayload(error: unknown): string {
 async function dispatchStandaloneAction(p: StandaloneActionRequest): Promise<unknown> {
   manager.assertUnmanagedSession(p.owner, p.id);
   switch (p.method) {
+    case 'rename':
+      return manager.rename(p.owner, p.id, p.name);
     case 'cancelCommand':
       return manager.cancelCommand(p.owner, p.id, p.commandId);
     case 'editQueued':
@@ -111,6 +111,16 @@ async function dispatchStandaloneAction(p: StandaloneActionRequest): Promise<unk
       return manager.close(p.owner, p.id, p.ifIdle ? { ifIdle: true } : undefined);
   }
 }
+
+function startStandalone(
+  p: Extract<ReturnType<typeof decodeRequest>, { method: 'continueWorker' | 'ensure' | 'create' }>,
+) {
+  if (p.method === 'continueWorker') return manager.continueWorker(p);
+  if (p.method === 'create')
+    return manager.create(p.owner, p.params, undefined, p.requester, p.executable);
+  return manager.ensure(p.owner, p.params, undefined, p.requester, p.executable, p.environment);
+}
+
 const server = createServer({ allowHalfOpen: true }, (socket) => {
   socket.setTimeout(50_000, () => socket.destroy());
   const input = collectBoundedUtf8(1024 * 1024, () => socket.destroy());
@@ -202,22 +212,10 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
             case 'setApprovalMode':
               value = await manager.setApprovalMode(p.owner, p.id, p.approvalMode);
               break;
-            case 'rename':
-              manager.assertUnmanagedSession(p.owner, p.id);
-              value = manager.rename(p.owner, p.id, p.name);
-              break;
+            case 'continueWorker':
             case 'create':
-              value = await manager.create(p.owner, p.params, undefined, p.requester, p.executable);
-              break;
             case 'ensure':
-              value = await manager.ensure(
-                p.owner,
-                p.params,
-                undefined,
-                p.requester,
-                p.executable,
-                p.environment,
-              );
+              value = await startStandalone(p);
               break;
             case NATIVE_WORKER_ENSURE:
               value = await manager.ensure(p.owner, p.params, p.launch);

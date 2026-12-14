@@ -1,0 +1,1 @@
+- Document the gateway method for continuing a completed worker in Chat.

@@ -46,7 +46,12 @@ import {
   waitCommandStatus,
 } from './manager/session-control.js';
 import { listSessionWaits } from './manager/session-waits.js';
-import { createSession, ensureSession, resumeWorkerSession } from './manager/startup.js';
+import {
+  continueWorkerSession,
+  createSession,
+  ensureSession,
+  resumeWorkerSession,
+} from './manager/startup.js';
 import { steerSessionInput } from './manager/steer.js';
 import type { ManagerState, SessionRecord } from './manager/types.js';
 import {
@@ -59,6 +64,7 @@ import {
 } from './manager/worker-lifecycle.js';
 import { type NativeAttachmentChunkPayload, NativeAttachmentStore } from './attachments.js';
 import type { NativeConversationJournal } from './conversation.js';
+import type { WorkerContinuation } from './ipc-decoders.js';
 import { privateRootDirectory } from './storage.js';
 import type { NativeEventInput } from './types.js';
 import type {
@@ -125,6 +131,10 @@ export class NativeSessionManager {
    */
   prepareIdleRunnerUpgrade(): string[] {
     return prepareIdleRunnerUpgrade(this.state);
+  }
+
+  continueWorker(request: WorkerContinuation) {
+    return continueWorkerSession(this.state, request);
   }
 
   create(

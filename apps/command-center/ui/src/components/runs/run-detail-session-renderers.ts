@@ -18,6 +18,7 @@ import {
   type ReviewExecutionLocation,
   reviewExecutionLocation,
 } from './review-execution-location.js';
+import { copyGlyph, openGlyph } from './run-session-glyphs.js';
 
 export type RunSessionCopyKind = 'reopen' | 'attach';
 
@@ -221,39 +222,10 @@ export interface RunSessionRenderContext {
   nativeHistoryOpen: boolean;
   onToggleNativeHistory: () => void;
   actionsBlocked?: boolean;
+  renderContinue?: (context: AgentContext) => unknown;
   states: Record<string, RunSessionRowState | undefined>;
   onCopy: (row: RunSessionRow, kind: RunSessionCopyKind) => void;
   onOpenOnHost?: (row: RunSessionRow) => void;
-}
-
-function copyGlyph(state: 'idle' | 'loading' | 'copied') {
-  if (state === 'copied') {
-    return html`<svg
-      class="agent-session-copy-icon"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M20 6 9 17l-5-5" />
-    </svg>`;
-  }
-  return html`<svg
-    class="agent-session-copy-icon"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-  >
-    <rect x="9" y="9" width="13" height="13" rx="2" />
-    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-  </svg>`;
 }
 
 function renderSessionCopyButton(
@@ -282,22 +254,6 @@ function renderSessionCopyButton(
       <span>${runSessionCopyButtonLabel(state, kind)}</span>
     </button>
   `;
-}
-
-function openGlyph() {
-  return html`<svg
-    class="agent-session-open-icon"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-  >
-    <path d="M5 12h14" />
-    <path d="m12 5 7 7-7 7" />
-  </svg>`;
 }
 
 function renderSessionOpenButton(
@@ -335,8 +291,33 @@ function livenessColor(liveness: RunSessionLiveness): string {
   return colors.textMuted;
 }
 
+function renderSessionActions(
+  context: AgentContext | undefined,
+  row: RunSessionRow,
+  state: RunSessionRowState | undefined,
+  ctx: RunSessionRenderContext,
+) {
+  return html`
+    ${context?.runnerSessionId ? ctx.renderContinue?.(context) : nothing}
+    ${row.nativeHref
+      ? html`<a
+          class="agent-session-btn"
+          data-testid="run-native-session-${row.contextId}"
+          href=${row.nativeHref}
+          >Open conversation</a
+        >`
+      : row.nativeHistory || row.workspaceView
+        ? nothing
+        : html`${renderSessionCopyButton(row, 'reopen', state, ctx.onCopy)}
+          ${renderSessionCopyButton(row, 'attach', state, ctx.onCopy)}
+          ${ctx.onOpenOnHost
+            ? renderSessionOpenButton(row, state, ctx.onOpenOnHost, ctx.actionsBlocked)
+            : nothing}`}
+  `;
+}
+
 export function renderRunAgentSessions(
-  run: Pick<Run, 'agentContexts' | 'metrics' | 'reviewWorkspace' | 'reviewWorkspaceTarget'>,
+  run: Parameters<typeof runAgentSessionRows>[0],
   ctx: RunSessionRenderContext,
 ): unknown {
   const rows = runAgentSessionRows(run);
@@ -508,7 +489,7 @@ export function renderRunAgentSessions(
           ? 'Use the run terminal or conversation below to inspect this worker.'
           : 'Copy a command and paste it on the named node, or open it here to recover on the host.'}
       </div>
-      ${rows.map((row) => {
+      ${rows.map((row, index) => {
         const state = ctx.states[row.contextId];
         const location = runSessionLocationLabel(row);
         const pasteOn = state ? runSessionPasteOnLabel(state) : null;
@@ -559,20 +540,7 @@ export function renderRunAgentSessions(
                 >`
               : nothing}
             <span class="agent-session-actions">
-              ${row.nativeHref
-                ? html`<a
-                    class="agent-session-btn"
-                    data-testid="run-native-session-${row.contextId}"
-                    href=${row.nativeHref}
-                    >Open conversation</a
-                  >`
-                : row.nativeHistory || row.workspaceView
-                  ? nothing
-                  : html`${renderSessionCopyButton(row, 'reopen', state, ctx.onCopy)}
-                    ${renderSessionCopyButton(row, 'attach', state, ctx.onCopy)}
-                    ${ctx.onOpenOnHost
-                      ? renderSessionOpenButton(row, state, ctx.onOpenOnHost, ctx.actionsBlocked)
-                      : nothing}`}
+              ${renderSessionActions(run.agentContexts?.[index], row, state, ctx)}
             </span>
             ${state?.command
               ? html`<div class="agent-session-copied-block">

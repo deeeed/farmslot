@@ -101,6 +101,7 @@ export function executionContext(
   runner?: string,
   profile?: NativeProfileInfo,
   sessionEnv?: Readonly<Record<string, string>>,
+  continuation?: { continuedFrom?: string; continuedHome?: string },
 ): Record<string, string> {
   const environment = profile
     ? nativeProfileEnvironment(
@@ -109,6 +110,9 @@ export function executionContext(
       )
     : process.env;
   return {
+    ...(continuation?.continuedFrom
+      ? { continuedFrom: continuation.continuedFrom, continuedHome: continuation.continuedHome }
+      : {}),
     home: profile ? (environment.HOME ?? homedir()) : homedir(),
     codexHome: environment.CODEX_HOME ?? '',
     claudeConfigDir: environment.CLAUDE_CONFIG_DIR ?? '',

@@ -51,6 +51,7 @@ import {
 } from './host-runtime.js';
 import { nativeHostUnavailableError } from './host-unavailable.js';
 import { type HostIdentity, type HostRequest, requestHost } from './ipc.js';
+import type { WorkerContinuation } from './ipc-decoders.js';
 import { readJournalOwner } from './journal-owner.js';
 import { currentRuntimeBuild, runtimeBuildIdentity } from './runtime-build.js';
 import {
@@ -154,6 +155,7 @@ const STALE_RELEASE_LIST = 'another refresh ran while this launch waited: retry 
 const NATIVE_REFRESH_BUSY_REUSE_MS = 5_000;
 
 const NATIVE_ADMISSION_METHODS: readonly string[] = [
+  'continueWorker',
   'create',
   'ensure',
   NATIVE_WORKER_ENSURE,
@@ -743,6 +745,9 @@ export class NativeSessionClient {
     }
     return annotateSkewedReadOrList(request.method, result, !nativeHostRunsCurrentRuntime(host));
   }
+  continueWorker(request: WorkerContinuation) {
+    return this.call<NativeSessionInfo>(request);
+  }
   create(
     owner: string,
     params: NativeSessionCreateParams,
@@ -751,13 +756,7 @@ export class NativeSessionClient {
   ) {
     if (params.executionNodeId !== undefined && params.executionNodeId !== this.executionNodeId)
       throw new Error('Native session targets another execution node');
-    return this.call<NativeSessionInfo>({
-      method: 'create',
-      owner,
-      params,
-      requester,
-      ...(executable ? { executable } : {}),
-    });
+    return this.call<NativeSessionInfo>({ method: 'create', owner, params, requester, executable });
   }
   ensure(
     owner: string,

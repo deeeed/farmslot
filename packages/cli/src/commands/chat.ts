@@ -42,6 +42,7 @@ import { createEmitter } from '../envelope.js';
 import type { GatewayClient, GatewayConnection } from '../gateway-client.js';
 import type { OutputContext } from '../output.js';
 
+import { registerChatContinue } from './chat-continue.js';
 import {
   type ChatReadResult,
   renderChatWait,
@@ -1134,6 +1135,7 @@ export function registerChatCommand(program: Command): void {
     });
 
   registerChatNewCommand(chat);
+  registerChatContinue(chat);
 
   chat
     .command('rename')

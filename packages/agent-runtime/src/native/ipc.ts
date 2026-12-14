@@ -2,7 +2,6 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 
 import {
-  NATIVE_SESSION_ARCHIVE_LIMIT,
   type NativeApprovalMode,
   type NativeChatAttachmentInput,
   type NativeContextCompactionRequest,
@@ -18,9 +17,12 @@ import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-
 
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import {
+  decodeArchiveIds,
   decodeAttachmentChunk,
   decodeAttachmentInputs,
   decodeQueuedOrLifecycleRequest,
+  decodeWorkerSource,
+  type WorkerContinuation,
 } from './ipc-decoders.js';
 import { parseNativeSessionRequester } from './requester.js';
 import {
@@ -84,6 +86,7 @@ export interface HostIdentity {
   socket: string;
 }
 export type HostRequest =
+  | WorkerContinuation
   | { method: 'prepareUpgrade'; owner: string; idleRunners?: boolean }
   | {
       method: typeof NATIVE_WORKER_COMPACT;
@@ -318,17 +321,11 @@ export function decodeRequest(value: unknown): HostRequest {
   const owner = string(p, 'owner');
   const method = p.method;
   if (method === 'list' || method === 'listWaits') return { method, owner };
-  if (method === 'archiveSessions') {
-    const ids = p.ids;
-    if (
-      !Array.isArray(ids) ||
-      ids.length > NATIVE_SESSION_ARCHIVE_LIMIT ||
-      !ids.every(
-        (id) => typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id),
-      )
-    )
-      throw new Error('Invalid IPC ids');
-    return { method, owner, ids: ids as string[] };
+  if (method === 'archiveSessions') return { method, owner, ids: decodeArchiveIds(p.ids) };
+  if (method === 'continueWorker') {
+    const requester = parseNativeSessionRequester(p.requester);
+    if (!requester) throw new Error('Worker continuation requires an operator');
+    return { method, owner, requester, source: decodeWorkerSource(object(p.source)) };
   }
   if (method === 'prepareUpgrade')
     return p.idleRunners === true ? { method, owner, idleRunners: true } : { method, owner };

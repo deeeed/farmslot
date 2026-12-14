@@ -14,7 +14,11 @@ import { Methods } from '@farmslot/protocol/rpc';
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
 import { preservedNativeHostCode } from './host-unavailable.js';
-import { decodeQueuedEditText, decodeSteerAllCommandIds } from './ipc-decoders.js';
+import {
+  decodeQueuedEditText,
+  decodeSteerAllCommandIds,
+  decodeWorkerSource,
+} from './ipc-decoders.js';
 import { nativeParamString as string, NativeSessionMethodError } from './method-error.js';
 import { NATIVE_PROFILE_METHODS, routeNativeProfile } from './profile-service.js';
 import { NATIVE_SESSION_LIST_WAITS } from './supervision.js';
@@ -90,6 +94,7 @@ export interface NativeSessionRouteOptions {
 }
 
 const QUEUED_OR_LIFECYCLE_METHODS = new Set<string>([
+  Methods.NATIVE_SESSION_CONTINUE_WORKER,
   Methods.NATIVE_SESSION_INTERRUPT,
   Methods.NATIVE_SESSION_CANCEL,
   Methods.NATIVE_SESSION_EDIT_QUEUED,
@@ -119,8 +124,28 @@ async function routeQueuedOrLifecycleMethod(
   principal: string,
   method: string,
   p: Record<string, unknown>,
+  requester?: NativeSessionRequester,
 ): Promise<unknown> {
   switch (method) {
+    case Methods.NATIVE_SESSION_CONTINUE_WORKER: {
+      const source = decodeWorkerSource(p);
+      if (
+        !requester ||
+        (source.stateDirectory &&
+          source.stateDirectory !==
+            client.workerStateDirectory(source.workerOwner, source.sessionId))
+      )
+        throw new Error('Invalid worker continuation authority or state directory');
+      return {
+        session: await client.continueWorker({
+          method: 'continueWorker',
+          owner: principal,
+          requester,
+          source,
+        }),
+      };
+    }
+
     case Methods.NATIVE_SESSION_INTERRUPT:
       await client.interrupt(principal, string(p, 'sessionId'));
       return { interrupted: true };
@@ -210,7 +235,7 @@ export async function routeNativeSession(
         resolveExecutable: options?.resolveExecutable,
       });
     if (QUEUED_OR_LIFECYCLE_METHODS.has(method))
-      return await routeQueuedOrLifecycleMethod(client, principal, method, p);
+      return await routeQueuedOrLifecycleMethod(client, principal, method, p, requester);
     switch (method) {
       case Methods.NATIVE_SESSION_WORKSPACE_LIST:
       case Methods.NATIVE_SESSION_WORKSPACE_READ:

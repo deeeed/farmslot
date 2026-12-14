@@ -1,0 +1,1 @@
+- Open completed native worker conversations with Continue in Chat.

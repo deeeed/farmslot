@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -96,7 +96,44 @@ test('worker host rejects public input and accepts only leased commands and perm
     await client.respondWorker('owner', target, pending, { decision: 'deny' });
     await until(async () => (await client.read('owner', session.id)).session.state === 'idle');
     assert.equal(readFileSync(join(fixture.cwd, 'inputs'), 'utf8'), 'approval\n');
+    const stateDirectory = client.prepareWorkerState('owner', session.id);
+    mkdirSync(join(stateDirectory, 'codex-home'));
+    writeFileSync(join(stateDirectory, 'codex-home', 'config.toml'), '');
+    const source = {
+      ...target,
+      workerOwner: 'owner',
+      runner: session.runner,
+      runnerSessionId: session.nativeSessionId,
+      stateDirectory,
+    };
+    const open = () =>
+      client.continueWorker({
+        method: 'continueWorker',
+        owner: 'operator',
+        requester: { principalId: 'operator', principalGeneration: 0 },
+        source,
+      });
+    await assert.rejects(open(), /closed worker/);
     assert.equal((await client.closeWorker('owner', target)).processStopped, true);
+    const journal = join(fixture.root, 'sessions', session.id + '.journal');
+    const original = readFileSync(journal);
+    const chat = await open();
+    assert.notEqual(chat.id, session.id);
+    assert.equal(chat.nativeSessionId, session.nativeSessionId);
+    assert.equal(chat.ownerPrincipalId, 'operator');
+    assert.equal(chat.workerManaged, undefined);
+    assert.equal(chat.workerLeaseId, undefined);
+    assert.equal(chat.approvalMode, 'ask');
+    await assert.rejects(open(), /input owner/);
+    await client.close('operator', chat.id);
+    const resumed = await client.create('operator', {
+      runner: session.runner,
+      cwd: fixture.cwd,
+      resumeSessionId: session.nativeSessionId,
+    });
+    assert.equal(resumed.id, chat.id);
+    await client.close('operator', resumed.id);
+    assert.deepEqual(readFileSync(journal), original);
   } finally {
     const file = join(fixture.root, 'host.json');
     if (existsSync(file)) {

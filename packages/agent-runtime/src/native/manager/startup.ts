@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 import type {
   NativeProfileInfo,
@@ -14,14 +15,17 @@ import {
   requireNativeProfile,
 } from '../account-profiles.js';
 import { discoverAdapterSkills } from '../commands.js';
+import type { WorkerContinuation } from '../ipc-decoders.js';
 import type { NativeWorkerLaunch, NativeWorkerResumeParams } from '../worker-launch.js';
 
 import { admit } from './admission.js';
+import { snapshotSession } from './conversation-view.js';
 import {
   executionContext,
   resolveBaseEnvironment,
   resolveNativeExecutable,
 } from './environment.js';
+import { sessionRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
 import { launchAdapter } from './startup-launch.js';
 import {
@@ -52,6 +56,7 @@ interface StartSessionOptions {
   ownerPrincipalId: string;
   params: NativeSessionCreateParams;
   reservedId?: string;
+  continuation?: { continuedFrom: string; continuedHome?: string };
   workerLaunch?: NativeWorkerLaunch;
   assertResumeCurrent?: () => void;
   relocation?: NativeWorkerResumeParams['relocation'];
@@ -177,8 +182,6 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     assertResumeCurrent,
     relocation,
     requester,
-    trustedExecutable,
-    sessionEnvironmentOverrides,
   } = options;
   assertResumeCurrent?.();
   const { requestedName, requestedEnv, profile } = validateInitialSessionOptions(
@@ -192,18 +195,21 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     if (workerLaunch) assertWorkerNotCancelled(state, reservedId);
   }
   const transport = await validateTransportAndWorkspace(params, workerLaunch);
-  const previous = params.resumeSessionId
-    ? await resolveResumePrevious(
-        state,
-        ownerPrincipalId,
-        params,
-        transport,
-        workerLaunch,
-        profile,
-        assertResumeCurrent,
-        relocation,
-      )
-    : undefined;
+  const previous =
+    params.resumeSessionId && !options.continuation
+      ? await resolveResumePrevious(
+          state,
+          ownerPrincipalId,
+          params,
+          transport,
+          workerLaunch,
+          profile,
+          assertResumeCurrent,
+          relocation,
+        )
+      : undefined;
+  const continuation = options.continuation ?? previous?.context;
+  const continuedHome = continuation?.continuedHome;
   const mode = params.mode ?? previous?.info.mode ?? 'default';
   if (!transport.adapter.capabilities.modes.includes(mode))
     throw new Error('Native runner does not support this interaction mode');
@@ -217,8 +223,10 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
       profile,
       workerLaunch,
       relocation,
-      trustedExecutable,
-      sessionEnvironmentOverrides,
+      trustedExecutable: options.trustedExecutable,
+      sessionEnvironmentOverrides: continuedHome
+        ? { CODEX_HOME: continuedHome }
+        : options.sessionEnvironmentOverrides,
       standaloneEnv: requestedEnv,
     });
   // Validation above awaits filesystem/process probes. Recheck synchronously before reservation.
@@ -263,7 +271,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
   const record = reserveSessionRecord(
     state,
     info,
-    executionContext(workerLaunch, params.runner, profile, requestedEnv),
+    executionContext(workerLaunch, params.runner, profile, requestedEnv, continuation),
     discoveredSkills,
     previous,
   );
@@ -332,6 +340,69 @@ export async function ensureSession(
       sessionEnvironmentOverrides,
     }),
   );
+}
+
+/** Only the private host operation may start a fresh journal from a pinned worker. */
+export function continueWorkerSession(
+  state: ManagerState,
+  { owner, requester, source }: WorkerContinuation,
+) {
+  return admit(state, async () => {
+    const { workerOwner, sessionId, generation, leaseId, runner, runnerSessionId, stateDirectory } =
+      source;
+    const record = sessionRecord(state, workerOwner, sessionId);
+    const info = record.info;
+    const assertResumeCurrent = () => {
+      if (
+        state.sessions.get(sessionId) !== record ||
+        !info.workerManaged ||
+        info.generation !== generation ||
+        info.workerLeaseId !== leaseId ||
+        info.runner !== runner ||
+        info.nativeSessionId !== runnerSessionId ||
+        info.executionNodeId !== state.executionNodeId ||
+        !snapshotSession(record).capabilities.resume ||
+        info.state !== 'closed' ||
+        info.processStopped !== true
+      )
+        throw new Error('Continuation requires the exact closed worker and confirmed process stop');
+      for (const other of state.sessions.values()) {
+        if (
+          other !== record &&
+          other.info.nativeSessionId === runnerSessionId &&
+          (other.info.workerManaged ||
+            other.info.ownerPrincipalId !== owner ||
+            !other.info.processStopped)
+        )
+          throw new Error('Close the current native input owner before resuming');
+      }
+    };
+    let codexHome: string | undefined;
+    if (runner === 'codex' && !info.profileId) {
+      if (!stateDirectory) throw new Error('Worker account directory is unavailable');
+      codexHome = join(stateDirectory, 'codex-home');
+      if (!existsSync(join(codexHome, 'config.toml')))
+        throw new Error('Worker account configuration is unavailable');
+    }
+    return startSession({
+      state,
+      ownerPrincipalId: owner,
+      requester,
+      continuation: { continuedFrom: sessionId, continuedHome: codexHome },
+      assertResumeCurrent,
+      trustedExecutable: info.executable,
+      params: {
+        runner,
+        cwd: info.cwd,
+        resumeSessionId: runnerSessionId,
+        model: info.model,
+        effort: info.effort,
+        profileId: info.profileId,
+        accountContextId: info.accountContextId,
+        approvalMode: 'ask',
+      },
+    });
+  });
 }
 
 export function resumeWorkerSession(

@@ -705,8 +705,7 @@
     },
     "native.session.create": {
       "surface": "typed-command",
-      "command": "farmslot chat new",
-      "note": "Create a standalone native session (optionally named and attached to the Ink TUI)."
+      "command": "farmslot chat new"
     },
     "native.session.ensure": {
       "surface": "rpc-only",
@@ -720,18 +719,19 @@
     "native.session.list": {
       "surface": "typed-command",
       "command": "farmslot chat list",
-      "tui": true,
-      "note": "List active native sessions across execution nodes."
+      "tui": true
     },
     "native.session.read": {
       "surface": "typed-command",
-      "command": "farmslot chat read <target>",
-      "note": "Read structured recent turns, tool calls, and pending requests."
+      "command": "farmslot chat read <target>"
+    },
+    "native.session.continueWorker": {
+      "surface": "typed-command",
+      "command": "farmslot chat continue <runId>"
     },
     "native.session.rename": {
       "surface": "typed-command",
-      "command": "farmslot chat rename <target> <name>",
-      "note": "Assign or clear a friendly single-line alias on a standalone native session."
+      "command": "farmslot chat rename <target> <name>"
     },
     "native.session.attachment.upload": {
       "surface": "rpc-only",

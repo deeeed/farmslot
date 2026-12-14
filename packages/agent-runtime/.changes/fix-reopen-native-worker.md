@@ -1,0 +1,1 @@
+- Resume stopped worker conversations in a separate chat without changing worker history.

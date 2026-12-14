@@ -32,6 +32,7 @@ import {
 import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { nativeNodeListDir } from './native-node-dir.js';
+import { continueNativeWorker } from './native-worker-continuation.js';
 import { nativeCatalog } from './native-workspace.js';
 import { readExternalNativeWorkspaceFile } from './native-workspace-external.js';
 import { scopeNativeWorkspaceResolveParams } from './native-workspace-resolve.js';
@@ -183,12 +184,7 @@ function maybeReadExternalWorkspace(
     : undefined;
 }
 
-export async function nativeSessionRoute(
-  method: string,
-  value: unknown,
-  actingPrincipal: Principal,
-  emit: (event: string, payload: unknown) => void = () => {},
-): Promise<unknown> {
+function authorizeNativeCaller(actingPrincipal: Principal) {
   const originator = currentSessionOriginator();
   if (originator.kind !== 'principal')
     throw new GatewayMethodError(
@@ -200,7 +196,18 @@ export async function nativeSessionRoute(
       'AUTH_FORBIDDEN',
       'Native caller authority does not match its owner',
     );
-  const allowWorkers = nativeOwnerCanUseWorkers(actingPrincipal);
+  return nativeOwnerCanUseWorkers(actingPrincipal);
+}
+
+export async function nativeSessionRoute(
+  method: string,
+  value: unknown,
+  actingPrincipal: Principal,
+  emit: (event: string, payload: unknown) => void = () => {},
+): Promise<unknown> {
+  const allowWorkers = authorizeNativeCaller(actingPrincipal);
+  if (method === Methods.NATIVE_SESSION_CONTINUE_WORKER)
+    return continueNativeWorker(value, actingPrincipal, allowWorkers);
   try {
     const validated = validateNativeSessionEnvParam(
       method,

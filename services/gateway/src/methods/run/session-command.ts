@@ -108,7 +108,8 @@ export function selectSessionContext(
   // Several attempts can share a role (reviewer loops); prefer the one that
   // actually carries a session, then the most recently updated.
   const withSession = matching.filter(
-    (candidate) => candidate.runnerSessionId && candidate.runnerSessionPath,
+    (candidate) =>
+      candidate.runnerSessionId && (candidate.runnerSessionPath || candidate.nativeSession),
   );
   const pool = withSession.length > 0 ? withSession : matching;
   // `updatedAt` is an ISO-8601 timestamp, so lexicographic order is
@@ -199,6 +200,31 @@ async function resolveSlotOwnership(
   return owner === runId ? { kind: 'owned' } : { kind: 'transferred', ownerRunId: owner };
 }
 
+function nativeIdBinding(run: Run, context: AgentContext, runner: string) {
+  const worker = context.nativeSession;
+  const capability = getRunnerDefinition(runner).sessionContinuation;
+  if (
+    run.transport !== 'native' ||
+    !worker?.generation ||
+    !worker.sessionId ||
+    !worker.leaseId ||
+    !worker.executionNodeId ||
+    worker.releasedAt ||
+    worker.stopUnconfirmedAt ||
+    worker.recovery ||
+    !worker.ownerPrincipalId ||
+    worker.ownerPrincipalId !== run.nativeOwnerPrincipalId ||
+    context.runId !== run.id ||
+    context.nativeSessionOwner ||
+    !context.runner ||
+    !context.runnerSessionId?.trim() ||
+    !capability.native ||
+    capability.terminal?.sessionReference === 'path'
+  )
+    return null;
+  return { runnerSessionId: context.runnerSessionId.trim(), runnerSessionPath: null };
+}
+
 export async function runSessionCommand(
   params: RunSessionCommandParams,
   deps: RunSessionCommandDeps = DEFAULT_DEPS,
@@ -264,7 +290,8 @@ export async function runSessionCommand(
         ]
       : []),
   ]);
-  if (!binding.binding) {
+  const session = binding.binding ?? nativeIdBinding(run, context, runner);
+  if (!session) {
     return unsupported(
       run.id,
       role,
@@ -276,46 +303,80 @@ export async function runSessionCommand(
   const vars = await deps.loadSlotVars(slotId);
   const projectVars = await deps.loadProjectVars(run.project);
   const runtimeDir = await deps.resolveProjectRuntimeDir(run.project);
+  const native = session.runnerSessionPath === null ? context.nativeSession : undefined;
   const safetyTier = resolveDispatchSafetyTier({
     runTier: run.safetyTier,
     projectDefaultRaw: projectVars.projectJson.default_safety_tier,
   });
   const model = context.model ?? run.metrics.model ?? null;
   const blindBoundary = blindTrialWorkerBoundary(run, role);
-  const rawReopenCommand = deps.buildReloadCommand(
-    vars,
-    runner,
-    model,
-    binding.binding.runnerSessionId,
-    {
-      sessionPath: binding.binding.runnerSessionPath,
-      // A blind-eval worker's transcript stays inside its trial boundary, pasted
-      // by hand or not. Before this command could resume pi at all, the question
-      // did not arise; now it can, so the boundary travels with it.
-      ...(blindBoundary ? { blindTrialBoundary: blindBoundary } : {}),
-      effort: run.effort,
-      runtimeDir,
-      safetyTier,
-      ...(run.taskFile ? { taskDir: path.posix.dirname(run.taskFile) } : {}),
-      ...(explicitPiHarnessProfileForRun(run, runner)
-        ? { harnessProfileId: explicitPiHarnessProfileForRun(run, runner) }
-        : {}),
-      ...(run.metrics.providerAccountLabel
-        ? { codexAccountLabel: run.metrics.providerAccountLabel }
-        : {}),
-    },
-  );
+  const rawReopenCommand = deps.buildReloadCommand(vars, runner, model, session.runnerSessionId, {
+    sessionPath: session.runnerSessionPath,
+    // A blind-eval worker's transcript stays inside its trial boundary, pasted
+    // by hand or not. Before this command could resume pi at all, the question
+    // did not arise; now it can, so the boundary travels with it.
+    ...(blindBoundary ? { blindTrialBoundary: blindBoundary } : {}),
+    effort: run.effort,
+    runtimeDir:
+      native && runner === 'codex' && !native.profile
+        ? (native.stateDirectory ?? path.posix.join(runtimeDir, 'native-workers', native.sessionId))
+        : runtimeDir,
+    safetyTier,
+    ...(run.taskFile ? { taskDir: path.posix.dirname(run.taskFile) } : {}),
+    ...(explicitPiHarnessProfileForRun(run, runner)
+      ? { harnessProfileId: explicitPiHarnessProfileForRun(run, runner) }
+      : {}),
+    ...(run.metrics.providerAccountLabel
+      ? { codexAccountLabel: run.metrics.providerAccountLabel }
+      : {}),
+  });
   // The command is pasted by hand, possibly much later, so it checks the saved
   // transcript itself: a runner that resumes by file opens a *new* conversation
   // at a path whose file is gone or empty, and the operator would see a live
   // pane and believe the session was restored.
   const guarded = guardedSessionReloadCommand(runner, rawReopenCommand, {
-    sessionPath: binding.binding.runnerSessionPath,
+    sessionPath: session.runnerSessionPath,
   });
   // Operator-facing: this string is pasted into whatever interactive shell the
   // operator has, so it must survive zsh/bash history expansion.
   const reopenCommand = buildOperatorPasteableCommand(guarded);
 
+  const common = {
+    supported: true as const,
+    runId: run.id,
+    role,
+    contextId: context.id,
+    runner,
+    model,
+    sessionId: session.runnerSessionId,
+    sessionPath: session.runnerSessionPath,
+    capturedAt: context.runnerSessionCapturedAt ?? null,
+    slotId,
+    machine: vars.machine,
+    reopenCommand,
+  };
+  if (session.runnerSessionPath === null)
+    return {
+      ...common,
+      tmuxTarget: null,
+      attachCommand: null,
+      interrupt: null,
+      liveness: 'unknown',
+      livenessReason: 'Native session has no tmux pane',
+    };
+  const details = await tmuxSessionDetails(run, context, slotId, vars, runner, session, deps);
+  return { ...common, ...details };
+}
+
+async function tmuxSessionDetails(
+  run: Run,
+  context: AgentContext,
+  slotId: string,
+  vars: SlotVars,
+  runner: string,
+  session: { runnerSessionId: string; runnerSessionPath: string },
+  deps: RunSessionCommandDeps,
+) {
   const tmuxTarget = context.target?.target ?? null;
   // A context recorded before role-scoped targets (or one whose target was
   // cleared) still lives in the slot's tmux session, and that is the session an
@@ -323,7 +384,7 @@ export async function runSessionCommand(
   // Non-strict resolution always yields the configured name, so this narrows to
   // null only for a slot whose config carries no session at all.
   const tmuxSession = context.target?.session ?? (await deps.resolveSession(slotId, vars)) ?? null;
-  const recorded = await probeSessionLiveness(vars, runner, tmuxTarget, binding.binding, deps);
+  const recorded = await probeSessionLiveness(vars, runner, tmuxTarget, session, deps);
 
   // The recorded window is not where the session must be. Dispatch removes a
   // role window when its runner exits, so a reopen — pasted by an operator or
@@ -343,8 +404,8 @@ export async function runSessionCommand(
       vars,
       session: tmuxSession,
       runner,
-      expectedSessionId: binding.binding.runnerSessionId,
-      expectedSessionPath: binding.binding.runnerSessionPath,
+      expectedSessionId: session.runnerSessionId,
+      expectedSessionPath: session.runnerSessionPath,
     });
     if (rediscovered.pane) {
       effectiveTarget = rediscovered.pane.target;
@@ -391,26 +452,14 @@ export async function runSessionCommand(
   }
 
   return {
-    supported: true,
-    runId: run.id,
-    role,
-    contextId: context.id,
-    runner,
-    model,
-    sessionId: binding.binding.runnerSessionId,
-    sessionPath: binding.binding.runnerSessionPath,
-    capturedAt: context.runnerSessionCapturedAt ?? null,
-    slotId,
-    machine: vars.machine,
     tmuxTarget: effectiveTarget,
     ...(effectivePaneId ? { paneId: effectivePaneId } : {}),
-    ...(rediscovered?.pane ? { rediscoveredTarget: true } : {}),
+    ...(rediscovered?.pane ? { rediscoveredTarget: true as const } : {}),
     ownership: owned.kind,
     ...(owned.kind === 'transferred' ? { ownerRunId: owned.ownerRunId } : {}),
     // Runner-specific stop syntax stays declared in the runner registry; no
     // caller should carry a literal like `/exit`.
     interrupt: getRunnerDefinition(runner).gracefulExit ?? null,
-    reopenCommand,
     attachCommand: tmuxSession ? tmuxAttachCommandForTarget(tmuxSession, effectiveTarget) : null,
     ...liveness,
   };

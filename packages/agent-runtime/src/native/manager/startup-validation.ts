@@ -212,7 +212,13 @@ function assertResumeExecutionContextMatches(
   workerLaunch?: NativeWorkerLaunch,
   profile?: NativeProfileInfo,
 ): void {
-  const currentContext = executionContext(workerLaunch, params.runner, profile);
+  const currentContext = executionContext(
+    workerLaunch,
+    params.runner,
+    profile,
+    undefined,
+    previous.context,
+  );
   if (
     workerLaunch?.reviewerEnvironmentKeys &&
     (!previous.context.workerLaunchDigest ||
@@ -241,13 +247,22 @@ export async function resolveResumePrevious(
   assertResumeCurrent?: () => void,
   relocation?: NativeWorkerResumeParams['relocation'],
 ): Promise<SessionRecord> {
-  const previous = [...state.sessions.values()]
+  const matches = [...state.sessions.values()]
     .reverse()
-    .find(
+    .filter(
       (record) =>
         record.info.nativeSessionId === params.resumeSessionId &&
         record.info.runner === params.runner,
     );
+  // Journal replay order is independent of creation order. A chat and its closed
+  // worker share a runner ID, but subsequent chat resumes keep the chat journal.
+  const previous =
+    (!workerLaunch &&
+      matches.find(
+        (record) =>
+          record.context.continuedFrom && record.info.ownerPrincipalId === ownerPrincipalId,
+      )) ||
+    matches[0];
   if (!previous || previous.info.ownerPrincipalId !== ownerPrincipalId)
     throw new Error('Resume requires an owned native session');
   // A resume continues the saved history, so a dormant session is replayed first.
