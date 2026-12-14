@@ -42,6 +42,11 @@
 
 set -euo pipefail
 
+# An SSH probe must never drain a piped caller's remaining commands. Payloads
+# (archives, service definitions and token checks) redirect stdin explicitly.
+exec </dev/null
+echo "[deploy] starting deploy-node.sh" >&2
+
 INSTANCE="${FARMSLOT_NODE_INSTANCE:-prod}"
 DEPLOY_HOME=""
 DRY_RUN=false
@@ -326,6 +331,9 @@ if [[ "$IS_LOCAL" != true && "$NODE_TOKEN_FROM_FILE" != true && "$CLI_ONLY" != t
 fi
 
 # --- Detect OS ---
+# Never print the failing command or its arguments. They can contain credentials.
+trap 'echo "[deploy] ERROR: target=${MACHINE:-unset} line=$LINENO status=$?" >&2' ERR
+echo "[deploy] probing target=$MACHINE instance=$INSTANCE local=$IS_LOCAL" >&2
 REMOTE_OS=$(run uname -s)
 
 # --- Resolve paths ---
@@ -339,6 +347,7 @@ case "$DEPLOY_HOME" in
 esac
 [[ "$DEPLOY_HOME" == /* ]] || { echo '[deploy] ERROR: --home must be absolute or start with ~/' >&2; exit 1; }
 REMOTE_UID=$(run 'id -u')
+trap - ERR
 
 # MACHINE_NAME must stay the bare physical machine name, NOT suffixed by
 # instance: the gateway's "local node" detection matches it against its own

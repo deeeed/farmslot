@@ -115,6 +115,12 @@ branch. Merge required installation fixes before installing the release.
    bash scripts/deploy-node.sh <machine> <gateway-host> --instance dev --node-token-file <machine-credential-file>
    ```
 
+   For detached deploys, run a script file with stdin redirected from `/dev/null`.
+   In wrappers that pipe commands into Bash, use `ssh -n` for probes that need no
+   input, including any credential lookup before the deploy. Otherwise SSH can
+   consume the deploy command and the wrapper can exit successfully with an empty
+   log. Check for `[deploy] starting deploy-node.sh` to confirm the script started.
+
    Repeat for `--instance prod` when configured. Remote deploys refresh the CLI
    automatically. To refresh only a machine's CLI, the local one included, use
    `--cli-only`: it refreshes the CLI without syncing, rewriting or restarting a node
