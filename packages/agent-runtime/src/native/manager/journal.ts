@@ -131,7 +131,7 @@ export function dormantRecord(state: ManagerState, journal: string): SessionReco
   if (info.executionNodeId !== state.executionNodeId)
     throw new Error('Native journal belongs to another execution node');
   const record = createDormantSessionRecord(state, journal, info, context);
-  if (summary.window) dormantWindows.set(record, summary.window);
+  if (summary.window?.version === 2) dormantWindows.set(record, summary.window);
   return record;
 }
 
@@ -145,7 +145,7 @@ export function scanSettledJournalSummary(state: ManagerState, path: string): Jo
   let info: NativeSessionInfo | undefined;
   let context: Record<string, string> | undefined;
   let pending: NativeSessionEvent[] = [];
-  const index = new TurnIndex();
+  let index = new TurnIndex();
   const commands = new NativeCommandReceipts();
   let first: NativeSessionEvent | undefined;
   let analytics: NativeSessionAnalyticsAccumulator | undefined;
@@ -158,7 +158,7 @@ export function scanSettledJournalSummary(state: ManagerState, path: string): Jo
       for (const command of entry.commands ?? []) commands.set(command.commandId, command);
     if (entry.event) {
       first ??= entry.event;
-      index.add(entry.event);
+      index.add(entry.event, commands);
       analytics = foldNativeSessionAnalyticsEvent(analytics, entry.event);
     }
   });
@@ -168,6 +168,14 @@ export function scanSettledJournalSummary(state: ManagerState, path: string): Jo
     throw new Error('Native journal belongs to another execution node');
   if (!isSettledState(info, pending.length) || info.id !== basename(path, '.journal')) {
     return { status: 'unsettled' };
+  }
+  // Reindex only if a later receipt changed a potential boundary. Never retain earlier tool payloads.
+  if (index.needsReplay(commands)) {
+    index = new TurnIndex();
+    forEachJournalLineSync(path, (line) => {
+      const { event } = JSON.parse(line) as JournalEntry;
+      if (event) index.add(event, commands);
+    });
   }
   const summaryInfo = attachSessionLiveUsage(info, analytics);
   const record = createDormantSessionRecord(state, path, summaryInfo, context);

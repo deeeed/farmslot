@@ -49,10 +49,8 @@ export type {
   NativeTurnUsage,
 } from './native-session-analytics.js';
 export { nativeTurnTokens } from './native-session-analytics.js';
-export type {
-  NativeSessionAdvertisedCommand,
-  NativeSessionCommandSource,
-} from './native-session-commands.js';
+export type { NativeSessionAdvertisedCommand };
+export type { NativeSessionCommandSource } from './native-session-commands.js';
 export * from './native-session-env.js';
 export {
   NATIVE_SESSION_NAME_MAX_LENGTH,
@@ -63,10 +61,7 @@ import type {
   NativeProcessExitEvidence,
   NativeSessionWaiting,
 } from './native-session-supervision.js';
-export type {
-  NativeProcessExitEvidence,
-  NativeSessionWaiting,
-} from './native-session-supervision.js';
+export type { NativeProcessExitEvidence, NativeSessionWaiting };
 
 /** Server-derived audit metadata; never accepted as public launch parameters. */
 export interface NativeSessionRequester {
@@ -257,12 +252,17 @@ export interface NativeSessionReadParams extends NativeSessionTargetParams {
   after?: number;
   /** Standalone turn window. Replaces limit. Continue with the absolute after cursor. */
   lastTurns?: number;
-  limit?: number; // 1..500 events per page, default 200.
+  /** 1..500 events per page, default 200. */
+  limit?: number;
 }
 export interface NativeSessionSendParams extends NativeSessionTargetParams {
   commandId: string;
   text: string;
-  /** Add to a running turn when supported with no open request. Older hosts refuse. */
+  /**
+   * `steer`: add the message to the running turn when the session can take it there
+   * (`capabilities.steer`, a running turn, no pending request); otherwise it is sent as usual.
+   * An older host refuses it rather than queueing it.
+   */
   delivery?: 'steer';
   /** Staged attachments uploaded via `native.session.attachment.upload` for this session. */
   attachments?: NativeChatAttachmentInput[];

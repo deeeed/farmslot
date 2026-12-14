@@ -32,11 +32,36 @@ export class TurnIndex {
   private readonly seen = new Set<string>();
   private readonly turns = new Set<string>();
 
-  add(event: NativeSessionEvent) {
+  // An old journal may mark a submission as steered only in a later receipt.
+  private readonly unresolved = new Set<string>();
+
+  needsReplay(commands: SessionRecord['commands']) {
+    for (const id of this.unresolved) if (commands.get(id)?.steered) return true;
+    return false;
+  }
+
+  private isSteer(event: NativeSessionEvent, id: string, commands: SessionRecord['commands']) {
+    if (event.data?.directSteer === true) return true;
+    if (!this.active) return false;
+    if (commands.get(id)?.steered) return true;
+    this.unresolved.add(id);
+    return false;
+  }
+
+  add(event: NativeSessionEvent, commands: SessionRecord['commands']) {
     this.length++;
     const { type, commandId, sequence } = event;
-    if (type === 'command.submitted' && commandId && event.data?.directSteer === true) {
-      this.pending.set(commandId, event);
+    if (type === 'command.submitted' && commandId && this.isSteer(event, commandId, commands)) {
+      // A prior submission can cross the window boundary without its active turn.
+      this.pending.set(
+        commandId,
+        event.data?.directSteer
+          ? event
+          : {
+              ...event,
+              data: { ...event.data, directSteer: true },
+            },
+      );
       return;
     }
     if (!isTurnEvent(type)) return;
@@ -65,13 +90,13 @@ export class TurnIndex {
 
 const indexes = new WeakMap<NativeSessionEvent[], TurnIndex>();
 
-function eventIndex(events: NativeSessionEvent[]) {
+function eventIndex({ events, commands }: Pick<SessionRecord, 'events' | 'commands'>) {
   let index = indexes.get(events);
-  if (!index) {
+  if (!index || index.needsReplay(commands)) {
     index = new TurnIndex();
     indexes.set(events, index);
   }
-  while (index.length < events.length) index.add(events[index.length]!);
+  while (index.length < events.length) index.add(events[index.length]!, commands);
   return index;
 }
 
@@ -95,6 +120,7 @@ function windowReceipts(record: ReceiptSource) {
 }
 
 export interface SavedWindow {
+  version: 2;
   starts: number[];
   length: number;
   first?: NativeSessionEvent;
@@ -107,9 +133,10 @@ export interface SavedWindow {
 
 export function savedWindow(
   record: ReceiptSource & Pick<SessionRecord, 'analytics' | 'events'>,
-  index = eventIndex(record.events),
+  index = eventIndex(record),
 ): SavedWindow {
   return {
+    version: 2,
     ...windowReceipts(record),
     starts: index.starts,
     length: index.length,
