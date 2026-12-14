@@ -7,6 +7,8 @@ import {
   resolveNativeQueuedFollowUps,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
+import type { ComposerDelivery, ComposerShortcut } from '../../utils/ui-preferences-storage.js';
+
 export { type NativeQueuedFollowUp, resolveNativeQueuedFollowUps };
 export {
   type QueuedFollowUpEditState,
@@ -54,6 +56,19 @@ export interface CommandCenterComposerInput {
   steerAvailable: boolean;
   localSlashReady?: boolean;
   sendLabel?: string;
+  shortcut?: ComposerShortcut;
+  delivery?: ComposerDelivery;
+}
+
+export function isComposerSubmit(
+  event: KeyboardEvent,
+  shortcut: ComposerShortcut,
+  launching = false,
+): boolean {
+  if (event.key !== 'Enter' || event.isComposing || event.altKey) return false;
+  if (event.metaKey || event.ctrlKey) return true;
+  if (shortcut === 'default') return launching && !event.shiftKey;
+  return event.shiftKey === (shortcut === 'Shift+Enter');
 }
 
 export function isNativeTurnActive(state: NativeSessionInfo['state'] | undefined): boolean {
@@ -64,18 +79,17 @@ export function isNativeTurnActive(state: NativeSessionInfo['state'] | undefined
  * Resolve state-aware Command Center composer controls, matching Companion's `native-composer.ts`:
  * - Idle: single primary Send button (no Steer/Stop clutter).
  * - Active turn with empty draft: compact Stop button only (when interruptible).
- * - Active turn with draft and steer capability: primary Steer + secondary Queue + icon-only Stop.
+ * - Active turn with draft and steer capability: preferred action first, then the other action and Stop.
  * - Active turn with draft without steer capability: primary Queue + icon-only Stop.
  */
 export function resolveCommandCenterComposerState(
   input: CommandCenterComposerInput,
 ): CommandCenterComposerState {
+  const shortcut =
+    !input.shortcut || input.shortcut === 'default' ? 'Ctrl/⌘ + Enter' : input.shortcut;
   const turnActive = isNativeTurnActive(input.session?.state);
   const hasDraft = Boolean(input.draft.trim()) || Boolean(input.hasAttachments);
-  const uploading = Boolean(input.uploadingAttachments);
-  const localSlashReady = Boolean(input.localSlashReady);
   const resumeSend = !input.canSend && Boolean(input.canResumeSend);
-  const nativeMidTurnSteer = Boolean(input.session?.capabilities.steer);
   const steerable = nativeSessionSupportsSteer(input.session);
   const interruptible = Boolean(input.session?.capabilities.interrupt);
 
@@ -92,13 +106,16 @@ export function resolveCommandCenterComposerState(
     return {
       turnActive: false,
       placeholder,
-      shortcutHint: resumeSend ? 'Ctrl/⌘ + Enter to resume & send' : 'Ctrl/⌘ + Enter to send',
+      shortcutHint: `${shortcut} to ${resumeSend ? 'resume & send' : 'send'}`,
       primaryAction: {
         kind: 'send',
         label,
         ariaLabel: label,
         testId: 'native-send',
-        disabled: (!input.canSend && !resumeSend && !localSlashReady) || !hasDraft || uploading,
+        disabled:
+          (!input.canSend && !resumeSend && !input.localSlashReady) ||
+          !hasDraft ||
+          Boolean(input.uploadingAttachments),
       },
       secondaryAction: null,
       stopAction: null,
@@ -106,39 +123,7 @@ export function resolveCommandCenterComposerState(
     };
   }
 
-  let primaryAction: CommandCenterComposerAction | null = null;
-  let secondaryAction: CommandCenterComposerAction | null = null;
-  let shortcutHint = steerable ? 'Type to steer or queue next turn' : 'Type to queue next turn';
-
-  if (hasDraft) {
-    const queueAction: CommandCenterComposerAction = {
-      kind: 'queue',
-      label: 'Queue',
-      title: 'Queue for the next turn without interrupting',
-      ariaLabel: input.sendLabel || 'Queue message',
-      testId: 'native-send',
-      disabled: (!input.canSend && !localSlashReady) || uploading,
-    };
-    if (steerable && input.steerAvailable && !localSlashReady) {
-      primaryAction = {
-        kind: 'steer',
-        label: 'Steer',
-        title: nativeMidTurnSteer
-          ? 'Add this message to the running turn'
-          : 'Interrupts the current turn and sends this message',
-        ariaLabel: 'Steer running turn',
-        testId: 'native-steer',
-        disabled: !input.canSend || uploading,
-        delivery: 'steer',
-      };
-      secondaryAction = queueAction;
-      shortcutHint = 'Ctrl/⌘ + Enter to steer';
-    } else {
-      primaryAction = queueAction;
-      shortcutHint = 'Ctrl/⌘ + Enter to queue';
-    }
-  }
-
+  const actions = resolveRunningActions(input, hasDraft, shortcut, steerable);
   const stopAction: CommandCenterComposerStopAction | null = interruptible
     ? {
         testId: 'native-stop',
@@ -153,12 +138,54 @@ export function resolveCommandCenterComposerState(
   return {
     turnActive: true,
     placeholder,
-    shortcutHint,
-    primaryAction,
-    secondaryAction,
+    ...actions,
     stopAction,
     showInterruptUnavailableNote: !interruptible,
   };
+}
+
+function resolveRunningActions(
+  input: CommandCenterComposerInput,
+  hasDraft: boolean,
+  shortcut: string,
+  steerable: boolean,
+) {
+  const nativeMidTurnSteer = Boolean(input.session?.capabilities.steer);
+  let primaryAction: CommandCenterComposerAction | null = null;
+  let secondaryAction: CommandCenterComposerAction | null = null;
+  let shortcutHint = steerable ? 'Type to steer or queue next turn' : 'Type to queue next turn';
+
+  if (hasDraft) {
+    const queueAction: CommandCenterComposerAction = {
+      kind: 'queue',
+      label: 'Queue',
+      title: 'Queue for the next turn without interrupting',
+      ariaLabel: input.sendLabel || 'Queue message',
+      testId: 'native-send',
+      disabled: (!input.canSend && !input.localSlashReady) || Boolean(input.uploadingAttachments),
+    };
+    if (steerable && input.steerAvailable && !input.localSlashReady) {
+      const steerAction: CommandCenterComposerAction = {
+        kind: 'steer',
+        label: 'Steer',
+        title: nativeMidTurnSteer
+          ? 'Add this message to the running turn'
+          : 'Interrupts the current turn and sends this message',
+        ariaLabel: 'Steer running turn',
+        testId: 'native-steer',
+        disabled: !input.canSend || Boolean(input.uploadingAttachments),
+        delivery: 'steer',
+      };
+      const queueFirst = input.delivery === 'queue';
+      primaryAction = queueFirst ? queueAction : steerAction;
+      secondaryAction = queueFirst ? steerAction : queueAction;
+    } else {
+      primaryAction = queueAction;
+    }
+    shortcutHint = `${shortcut} to ${primaryAction.kind}`;
+  }
+
+  return { primaryAction, secondaryAction, shortcutHint };
 }
 
 export function renderComposerActionButton(
@@ -170,8 +197,8 @@ export function renderComposerActionButton(
 ): TemplateResult {
   const classes = [
     options.primary ? 'primary' : 'secondary',
-    action.kind === 'steer' ? 'btn-steer' : '',
-    action.kind === 'queue' && !options.primary ? 'btn-queue-secondary' : '',
+    action.kind === 'steer' && options.primary ? 'btn-steer' : '',
+    !options.primary ? 'btn-queue-secondary' : '',
   ]
     .filter(Boolean)
     .join(' ');

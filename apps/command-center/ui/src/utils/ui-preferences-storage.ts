@@ -36,6 +36,31 @@ function scopedStorageKey(baseKey: string, scopeKey?: string): string {
   return normalized ? `${baseKey}:${normalized}` : baseKey;
 }
 
+export const COMPOSER_PREF_KEY = 'farmslot:chat-composer';
+export const COMPOSER_PREF_CHANGED = 'farmslot:chat-composer-changed';
+export type ComposerShortcut = 'default' | 'Enter' | 'Shift+Enter';
+export type ComposerDelivery = 'steer' | 'queue';
+
+export function readComposerPreferences(scopeKey?: string) {
+  const shortcut = safeLsGet(scopedStorageKey(`${COMPOSER_PREF_KEY}:shortcut`, scopeKey));
+  const delivery = safeLsGet(scopedStorageKey(`${COMPOSER_PREF_KEY}:delivery`, scopeKey));
+  return {
+    shortcut: shortcut === 'Enter' || shortcut === 'Shift+Enter' ? shortcut : 'default',
+    delivery: delivery === 'queue' ? 'queue' : 'steer',
+  } as const;
+}
+
+export function writeComposerPreference(
+  preference: { shortcut: ComposerShortcut } | { delivery: ComposerDelivery },
+  scopeKey?: string,
+): boolean {
+  const key = 'shortcut' in preference ? 'shortcut' : 'delivery';
+  const value = 'shortcut' in preference ? preference.shortcut : preference.delivery;
+  const saved = safeLsSet(scopedStorageKey(`${COMPOSER_PREF_KEY}:${key}`, scopeKey), value);
+  if (saved) window.dispatchEvent(new CustomEvent(COMPOSER_PREF_CHANGED));
+  return saved;
+}
+
 export function dispatchTransportStorageKey(scopeKey?: string): string {
   return scopedStorageKey(DISPATCH_TRANSPORT_PREF_KEY, scopeKey);
 }

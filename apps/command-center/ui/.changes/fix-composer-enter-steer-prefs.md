@@ -1,0 +1,1 @@
+- Choose Enter or Shift+Enter to send chat messages and set Steer or Queue as the default during a running turn in Settings.

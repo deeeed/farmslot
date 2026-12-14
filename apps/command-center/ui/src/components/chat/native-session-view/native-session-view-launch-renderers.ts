@@ -21,6 +21,7 @@ import {
   type UnifiedLauncherMode,
 } from '../../shared/unified-session-launcher-model.js';
 import { renderAttachButton, renderComposerAttachmentStrip } from '../native-attachments.js';
+import { isComposerSubmit } from '../native-composer-actions.js';
 import type { NativeProfileSelection } from '../native-profiles.js';
 import type { NativeWorkspacePickDetail } from '../native-workspace-picker.js';
 import {
@@ -426,9 +427,9 @@ export function renderNewSessionView(host: NativeSessionViewState) {
           safeLsSet(host.key('new-prompt'), host.prompt);
         }}
         @keydown=${(event: KeyboardEvent) => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+          if (isComposerSubmit(event, host.composerShortcut, true)) {
             event.preventDefault();
-            void host.create();
+            if (!event.repeat && !isCreateButtonDisabled(host)) void host.create();
           }
         }}
       ></textarea>

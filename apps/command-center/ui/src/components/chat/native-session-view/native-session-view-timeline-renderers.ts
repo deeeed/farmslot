@@ -232,15 +232,15 @@ function renderActiveSessionBody(
     (item) => item.status === 'uploading',
   );
   const canStop = computeCanStop(host, session);
-  const canResume = computeCanResume(host, session);
-  const canResumeSend = computeCanResumeSend(host, session);
   const composerState = resolveCommandCenterComposerState({
     session,
     draft: host.draft,
+    shortcut: host.composerShortcut,
+    delivery: host.composerDelivery,
     hasAttachments: (host.draftAttachments?.length ?? 0) > 0,
     uploadingAttachments,
     canSend: host.canSend,
-    canResumeSend,
+    canResumeSend: computeCanResumeSend(host, session),
     canStop,
     steerAvailable: nativeSteerAvailable(session, host.requests),
     localSlashReady,
@@ -314,7 +314,7 @@ function renderActiveSessionBody(
           slashMatches,
           contextFill,
           lastReceipt,
-          canResume,
+          canResume: computeCanResume(host, session),
         })}
       </section>
       ${renderWorkspacePane(host, session)}
