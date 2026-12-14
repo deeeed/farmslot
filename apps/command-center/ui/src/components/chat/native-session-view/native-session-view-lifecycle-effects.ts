@@ -27,6 +27,9 @@ import {
 import {
   ACCOUNT_PROFILES_PREF_CHANGED,
   ACCOUNT_PROFILES_PREF_KEY,
+  COMPOSER_PREF_CHANGED,
+  COMPOSER_PREF_KEY,
+  readComposerPreferences,
   readShowAccountProfiles,
   resolveDispatchPreferenceScope,
 } from '../../../utils/ui-preferences-storage.js';
@@ -218,24 +221,31 @@ export interface LifecycleListeners {
   fullscreenChanged: () => void;
   onWindowKeyDown: (event: KeyboardEvent) => void;
   onQuickAsksChanged: (event: CustomEvent<QuickAsksChangedDetail>) => void;
-  onAccountProfilesPrefChanged: () => void;
+  onChatPreferenceChanged: () => void;
   onStoragePrefChanged: (event: StorageEvent) => void;
 }
 
-export function syncAccountProfilesPref(host: NativeSessionViewState): void {
+export function syncChatPreferences(host: NativeSessionViewState): void {
   const scopeKey = resolveDispatchPreferenceScope(
     getResourceNativeOwnerId(),
     getResourceWorkspaceKey(),
   );
   host.showAccountProfiles = readShowAccountProfiles(scopeKey);
+  const composer = readComposerPreferences(scopeKey);
+  host.composerShortcut = composer.shortcut;
+  host.composerDelivery = composer.delivery;
 }
 
-export function handleAccountProfilesStorage(
+export function handleChatPreferenceStorage(
   host: NativeSessionViewState,
   event: StorageEvent,
 ): void {
-  if (!event.key || event.key.startsWith(ACCOUNT_PROFILES_PREF_KEY)) {
-    syncAccountProfilesPref(host);
+  if (
+    !event.key ||
+    event.key.startsWith(ACCOUNT_PROFILES_PREF_KEY) ||
+    event.key.startsWith(COMPOSER_PREF_KEY)
+  ) {
+    syncChatPreferences(host);
   }
 }
 
@@ -243,7 +253,7 @@ export function connectNativeSessionView(
   host: NativeSessionViewState,
   listeners: LifecycleListeners,
 ): void {
-  syncAccountProfilesPref(host);
+  syncChatPreferences(host);
   host.cardReceiptStop = subscribeCardReceiptListeners(() => {
     host.cardReceipts = loadPersistedCardReceipts();
   });
@@ -266,7 +276,8 @@ export function connectNativeSessionView(
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', listeners.onWindowKeyDown);
     window.addEventListener(QUICK_ASKS_CHANGED, listeners.onQuickAsksChanged as EventListener);
-    window.addEventListener(ACCOUNT_PROFILES_PREF_CHANGED, listeners.onAccountProfilesPrefChanged);
+    window.addEventListener(ACCOUNT_PROFILES_PREF_CHANGED, listeners.onChatPreferenceChanged);
+    window.addEventListener(COMPOSER_PREF_CHANGED, listeners.onChatPreferenceChanged);
     window.addEventListener('storage', listeners.onStoragePrefChanged);
   }
   host.connected = Boolean(host.fixture) || gateway.connectionState === 'connected';
@@ -275,7 +286,7 @@ export function connectNativeSessionView(
     return;
   }
   host.ownerStop = subscribeResourceCache(() => {
-    syncAccountProfilesPref(host);
+    syncChatPreferences(host);
     void host.connect();
   });
   void host.connect();
@@ -312,10 +323,8 @@ export function disconnectNativeSessionView(
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', listeners.onWindowKeyDown);
     window.removeEventListener(QUICK_ASKS_CHANGED, listeners.onQuickAsksChanged as EventListener);
-    window.removeEventListener(
-      ACCOUNT_PROFILES_PREF_CHANGED,
-      listeners.onAccountProfilesPrefChanged,
-    );
+    window.removeEventListener(ACCOUNT_PROFILES_PREF_CHANGED, listeners.onChatPreferenceChanged);
+    window.removeEventListener(COMPOSER_PREF_CHANGED, listeners.onChatPreferenceChanged);
     window.removeEventListener('storage', listeners.onStoragePrefChanged);
   }
   host.revision++;

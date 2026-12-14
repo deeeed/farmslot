@@ -1,5 +1,5 @@
 import { html, LitElement, nothing } from 'lit';
-import { customElement, state } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   getResourceNativeOwnerId,
@@ -10,12 +10,18 @@ import { colors, fonts, radii } from '../../styles/theme-tokens.js';
 import {
   ACCOUNT_PROFILES_PREF_CHANGED,
   ACCOUNT_PROFILES_PREF_KEY,
+  COMPOSER_PREF_CHANGED,
+  COMPOSER_PREF_KEY,
+  type ComposerDelivery,
+  type ComposerShortcut,
   DISPATCH_TRANSPORT_PREF_CHANGED,
   DISPATCH_TRANSPORT_PREF_KEY,
   type PreferredDispatchTransport,
+  readComposerPreferences,
   readPreferredDispatchTransportSource,
   readShowAccountProfiles,
   resolveDispatchPreferenceScope,
+  writeComposerPreference,
   writePreferredDispatchTransport,
   writeShowAccountProfiles,
 } from '../../utils/ui-preferences-storage.js';
@@ -42,10 +48,14 @@ const TRANSPORT_OPTIONS: readonly TransportOption[] = [
 
 @customElement('dispatch-preferences-section')
 export class DispatchPreferencesSection extends LitElement {
+  @property({ type: Boolean, attribute: 'composer-only' }) composerOnly = false;
   @state() private _savedTransport: PreferredDispatchTransport | null = null;
   @state() private _savedScope: 'scoped' | 'client' | 'none' = 'none';
   @state() private _showAccountProfiles = false;
   @state() private _scopeKey: string | undefined = undefined;
+  @state() private _shortcut: ComposerShortcut = 'default';
+  @state() private _delivery: ComposerDelivery = 'steer';
+  @state() private _composerSaveFailed = false;
   private _unsubResource?: () => void;
 
   protected override createRenderRoot() {
@@ -62,6 +72,9 @@ export class DispatchPreferencesSection extends LitElement {
     this._savedTransport = saved.transport;
     this._savedScope = saved.scope;
     this._showAccountProfiles = readShowAccountProfiles(scopeKey);
+    const composer = readComposerPreferences(scopeKey);
+    this._shortcut = composer.shortcut;
+    this._delivery = composer.delivery;
   }
 
   private _onPrefChanged = () => {
@@ -72,6 +85,7 @@ export class DispatchPreferencesSection extends LitElement {
     if (
       !event.key ||
       event.key.startsWith(DISPATCH_TRANSPORT_PREF_KEY) ||
+      event.key.startsWith(COMPOSER_PREF_KEY) ||
       event.key.startsWith(ACCOUNT_PROFILES_PREF_KEY)
     ) {
       this._syncPreference();
@@ -84,6 +98,7 @@ export class DispatchPreferencesSection extends LitElement {
     this._unsubResource = subscribeResourceCache(() => this._syncPreference());
     window.addEventListener(DISPATCH_TRANSPORT_PREF_CHANGED, this._onPrefChanged);
     window.addEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this._onPrefChanged);
+    window.addEventListener(COMPOSER_PREF_CHANGED, this._onPrefChanged);
     window.addEventListener('storage', this._onStorage);
   }
 
@@ -93,6 +108,7 @@ export class DispatchPreferencesSection extends LitElement {
     this._unsubResource = undefined;
     window.removeEventListener(DISPATCH_TRANSPORT_PREF_CHANGED, this._onPrefChanged);
     window.removeEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this._onPrefChanged);
+    window.removeEventListener(COMPOSER_PREF_CHANGED, this._onPrefChanged);
     window.removeEventListener('storage', this._onStorage);
   }
 
@@ -106,16 +122,81 @@ export class DispatchPreferencesSection extends LitElement {
     this._syncPreference();
   }
 
+  private _composerChoice<T extends string>(
+    title: string,
+    description: string,
+    options: readonly T[],
+    selected: T,
+    save: (value: T) => boolean,
+  ) {
+    return html`<div class="cp-auto-card-head cp-feature-row">
+      <div>
+        <div class="cp-auto-title">${title}</div>
+        <div class="cp-auto-subtitle">${description}</div>
+      </div>
+      <div class="dp-segment" role="group" aria-label=${title}>
+        ${options.map(
+          (option) => html`
+            <button
+              type="button"
+              class="dp-segment-btn ${selected === option ? 'active' : ''}"
+              aria-pressed=${String(selected === option)}
+              @click=${() => {
+                this._composerSaveFailed = !save(option);
+              }}
+            >
+              ${option[0].toUpperCase() + option.slice(1)}
+            </button>
+          `,
+        )}
+      </div>
+    </div>`;
+  }
+
+  private _renderChatPreferences() {
+    return html`
+      <div class="cp-section">
+        ${this.composerOnly ? nothing : html`<div class="cp-section-title">Chat composer</div>`}
+        <div class="cp-auto-card">
+          ${this._composerChoice<ComposerShortcut>(
+            'Send shortcut',
+            'Default uses Enter for new chats and Ctrl/⌘ + Enter for replies. Choose a shortcut for both. The other key inserts a line break. When the slash menu is open, Enter selects a command.',
+            ['default', 'Enter', 'Shift+Enter'],
+            this._shortcut,
+            (shortcut) => writeComposerPreference({ shortcut }, this._scopeKey),
+          )}
+          ${this._composerChoice<ComposerDelivery>(
+            'While a turn is running',
+            'Steer updates the current turn and may interrupt it. Queue waits for the next turn. Chats without steering always queue.',
+            ['steer', 'queue'],
+            this._delivery,
+            (delivery) => writeComposerPreference({ delivery }, this._scopeKey),
+          )}
+          ${this._composerSaveFailed
+            ? html`<div role="alert">Could not save chat preferences in this browser.</div>`
+            : nothing}
+        </div>
+      </div>
+    `;
+  }
+
   override render() {
-    const effective: PreferredDispatchTransport = this._savedTransport ?? 'native';
-    const scopeCaption =
-      this._savedScope === 'scoped'
-        ? 'Saved for this account on this browser'
-        : this._savedScope === 'client'
-          ? 'Saved for this browser'
-          : 'Default (Farmslot Chat when supported)';
     return html`
       <style>
+        dispatch-preferences-section[composer-only] .cp-auto-card-head {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px;
+          margin-top: 10px;
+        }
+        dispatch-preferences-section[composer-only] .cp-auto-card-head > div:first-child {
+          flex: 1 1 280px;
+        }
+        dispatch-preferences-section[composer-only] .cp-auto-subtitle {
+          color: ${colors.textSecondary};
+          font-size: ${fonts.sizeXs};
+        }
         dispatch-preferences-section .dp-segment {
           display: inline-flex;
           border: 1px solid ${colors.bgCardHover};
@@ -154,6 +235,20 @@ export class DispatchPreferencesSection extends LitElement {
           margin-top: 4px;
         }
       </style>
+      ${this.composerOnly ? nothing : this._renderDispatchPreferences()}
+      ${this._renderChatPreferences()}
+    `;
+  }
+
+  private _renderDispatchPreferences() {
+    const effective: PreferredDispatchTransport = this._savedTransport ?? 'native';
+    const scopeCaption =
+      this._savedScope === 'scoped'
+        ? 'Saved for this account on this browser'
+        : this._savedScope === 'client'
+          ? 'Saved for this browser'
+          : 'Default (Farmslot Chat when supported)';
+    return html`
       <div class="cp-section" data-testid="cc-settings-dispatch">
         <div class="cp-section-title">Dispatch</div>
         <div class="cp-auto-card">

@@ -23,6 +23,7 @@ import {
   resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
 
+import '../../config/dispatch-preferences-section.js';
 import '../native-subagents-ui.js';
 
 import { renderConversationArtifactsDrawer } from '../native-artifacts-drawer.js';
@@ -232,15 +233,15 @@ function renderActiveSessionBody(
     (item) => item.status === 'uploading',
   );
   const canStop = computeCanStop(host, session);
-  const canResume = computeCanResume(host, session);
-  const canResumeSend = computeCanResumeSend(host, session);
   const composerState = resolveCommandCenterComposerState({
     session,
     draft: host.draft,
+    shortcut: host.composerShortcut,
+    delivery: host.composerDelivery,
     hasAttachments: (host.draftAttachments?.length ?? 0) > 0,
     uploadingAttachments,
     canSend: host.canSend,
-    canResumeSend,
+    canResumeSend: computeCanResumeSend(host, session),
     canStop,
     steerAvailable: nativeSteerAvailable(session, host.requests),
     localSlashReady,
@@ -314,7 +315,7 @@ function renderActiveSessionBody(
           slashMatches,
           contextFill,
           lastReceipt,
-          canResume,
+          canResume: computeCanResume(host, session),
         })}
       </section>
       ${renderWorkspacePane(host, session)}
@@ -450,6 +451,12 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
   return html`
     ${SAVED_PAGE_STYLE} ${renderSavedPageDialog(host)} ${renderHistoryNotice(host)}
     ${renderHeaderOrCompactStatus(host, headerContext, session, readError)}
+    ${headerContext.sessionSwitcher && !host.compact
+      ? html`<details>
+          <summary>Chat composer settings</summary>
+          <dispatch-preferences-section composer-only></dispatch-preferences-section>
+        </details>`
+      : nothing}
     ${renderConversationArtifactsDrawer({
       open: host.artifactsDrawerOpen,
       items: artifacts,

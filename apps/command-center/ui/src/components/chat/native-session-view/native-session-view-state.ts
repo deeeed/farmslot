@@ -51,6 +51,7 @@ import { getResourceCache, getResourceWorkspaceAccess } from '../../../resource-
 import { getState } from '../../../state.js';
 import { loadPersistedCardReceipts } from '../../../utils/native-session-card-receipts.js';
 import { getQuickAskConfig } from '../../../utils/quick-asks.js';
+import type { ComposerDelivery, ComposerShortcut } from '../../../utils/ui-preferences-storage.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../../../utils/view-state.js';
 import { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
 import { ResourceQueryController } from '../../shared/resource-query-controller.js';
@@ -124,6 +125,8 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() creating = false;
   @state() profile?: NativeProfileInfo;
   @state() profileReady = true;
+  @state() composerShortcut: ComposerShortcut = 'default';
+  @state() composerDelivery: ComposerDelivery = 'steer';
   @state() showAccountProfiles = false;
   profileNodeId = 'local';
   executionPicker = new ReviewDispatchViewModel({ context: { allowedActions: ['chat'] } });

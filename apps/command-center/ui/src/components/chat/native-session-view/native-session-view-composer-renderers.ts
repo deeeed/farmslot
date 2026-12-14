@@ -16,6 +16,7 @@ import { canSteerAllQueuedFollowUps } from '@farmslot/protocol/native-session-mo
 import { safeLsSet } from '../../../utils/storage.js';
 import { renderAttachButton, renderComposerAttachmentStrip } from '../native-attachments.js';
 import {
+  isComposerSubmit,
   type NativeQueuedFollowUp,
   renderComposerActionButton,
   renderComposerStopButton,
@@ -140,9 +141,13 @@ function handleComposerKeydown(
   composerState: CommandCenterComposerState,
   slashMatches: readonly NativeSlashCommandSpec[],
 ): void {
-  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+  if (event.isComposing) return;
+  const selectingSlash =
+    slashMatches.length > 0 && !event.shiftKey && !event.metaKey && !event.ctrlKey;
+  if (!selectingSlash && isComposerSubmit(event, host.composerShortcut)) {
     event.preventDefault();
-    void host.send(composerState.primaryAction?.delivery);
+    const action = composerState.primaryAction;
+    if (action && !action.disabled && !event.repeat) void host.send(action.delivery);
     return;
   }
   if (slashMatches.length === 0) return;
