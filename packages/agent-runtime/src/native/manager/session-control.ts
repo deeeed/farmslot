@@ -182,10 +182,12 @@ export function readSession(
     events,
     cursor: after + events.length,
     hasMore: after + events.length < record.events.length,
-    // Match the lease before public receipts strip the journal-only lease ID.
-    commands: [...record.commands.recentValues()]
-      .filter((command) => !command.queued || isActivelyQueuedForGeneration(record, command))
-      .map(record.info.workerManaged ? toPassiveCommandReceipt : toPublicCommandReceipt),
+    // Keep receipt history across leases. Only active standalone inputs expose previews.
+    commands: Array.from(record.commands.recentValues(), (command) =>
+      !record.info.workerManaged && isActivelyQueuedForGeneration(record, command)
+        ? toPublicCommandReceipt(command)
+        : toPassiveCommandReceipt(command),
+    ),
     pendingRequests: [...record.pendingRequests.values()],
     ...(hasNativeSessionAnalyticsAccumulatorData(record.analytics)
       ? { analytics: structuredClone(record.analytics) }
