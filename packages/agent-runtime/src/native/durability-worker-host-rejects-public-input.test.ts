@@ -126,14 +126,23 @@ test('worker host rejects public input and accepts only leased commands and perm
     assert.equal(chat.workerLeaseId, undefined);
     assert.equal(chat.approvalMode, 'ask');
     await assert.rejects(open(), /input owner/);
-    await t.test('idle continued chat survives host drain before input', async () => {
+    await client.close('operator', chat.id);
+    const reopened = await open();
+    assert.equal(reopened.id, chat.id);
+    assert.notEqual(reopened.generation, chat.generation);
+    await t.test('repeat continuation keeps the same idle chat across host drain', async () => {
       const file = join(fixture.root, 'host.json');
       const before = readJson<HostIdentity>(file);
       writeFileSync(file, JSON.stringify({ ...before, runtimeVersion: '0.0.0' }));
       assert.equal((await refreshAndRehydrateStaleHost(client)).rehydrated, 1);
-      const restored = await client.inspect('operator', chat.id);
-      assert.notEqual(restored.hostPid, chat.hostPid);
-      assert.equal(restored.id, chat.id);
+      const { session: restored, events } = await client.read('operator', reopened.id);
+      assert.notEqual(restored.hostPid, reopened.hostPid);
+      assert.equal(restored.id, reopened.id);
+      assert.ok(
+        events.some(
+          (event) => event.generation === chat.generation && event.type === 'session.closed',
+        ),
+      );
       assert.equal(restored.nativeSessionId, session.nativeSessionId);
       assert.equal(restored.nativeSessionHasInput, true);
       assert.equal(restored.state, 'idle');

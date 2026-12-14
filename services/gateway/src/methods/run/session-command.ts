@@ -268,7 +268,7 @@ export async function runSessionCommand(
       run.id,
       role,
       'session-reload-unsupported',
-      'The named account directory is available only on the native host. Use Continue in Chat.',
+      'The named account directory is available only on the native host. Continue in Chat requires administrator access and a closed worker on a completed native run.',
     );
   if (!runnerSupportsSessionReload(runner)) {
     return unsupported(

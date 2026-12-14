@@ -964,6 +964,8 @@ test('a named native profile requires Continue in Chat instead of an ambient reo
   const result = await runSessionCommand({ runId: run.id }, deps(run));
   assert.ok(!result.supported);
   assert.match(result.detail, /Continue in Chat/);
+  assert.match(result.detail, /administrator access/);
+  assert.match(result.detail, /closed worker on a completed native run/);
 });
 
 test('a live native worker cannot be reopened by ID', async () => {

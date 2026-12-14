@@ -344,7 +344,7 @@ export async function ensureSession(
   );
 }
 
-/** Only the private host operation may start a fresh journal from a pinned worker. */
+/** Create one standalone journal per worker and owner, then resume it on repeat opens. */
 export function continueWorkerSession(
   state: ManagerState,
   { owner, requester, source }: WorkerContinuation,
@@ -354,7 +354,7 @@ export function continueWorkerSession(
       source;
     const record = sessionRecord(state, workerOwner, sessionId);
     const info = record.info;
-    const assertResumeCurrent = () => {
+    const currentChat = () => {
       if (
         state.sessions.get(sessionId) !== record ||
         !info.workerManaged ||
@@ -368,16 +368,29 @@ export function continueWorkerSession(
         info.processStopped !== true
       )
         throw new Error('Continuation requires the exact closed worker and confirmed process stop');
+      let chat: SessionRecord | undefined;
       for (const other of state.sessions.values()) {
+        if (other === record || other.info.nativeSessionId !== runnerSessionId) continue;
         if (
-          other !== record &&
-          other.info.nativeSessionId === runnerSessionId &&
-          (other.info.workerManaged ||
-            other.info.ownerPrincipalId !== owner ||
-            !other.info.processStopped)
+          other.info.workerManaged ||
+          other.info.ownerPrincipalId !== owner ||
+          !other.info.processStopped
         )
           throw new Error('Close the current native input owner before resuming');
+        if (chat || other.context.continuedFrom !== sessionId || other.info.runner !== runner)
+          throw new Error('Cannot identify a unique worker continuation');
+        if (
+          other.info.requestedByPrincipalId !== requester.principalId ||
+          other.info.requestedByPrincipalGeneration !== requester.principalGeneration
+        )
+          throw new Error('This conversation was continued by another administrator');
+        chat = other;
       }
+      return chat;
+    };
+    const existing = currentChat();
+    const assertResumeCurrent = () => {
+      if (currentChat() !== existing) throw new Error('Worker continuation changed during startup');
     };
     let codexHome: string | undefined;
     if (runner === 'codex' && !info.profileId) {
@@ -390,11 +403,13 @@ export function continueWorkerSession(
       state,
       ownerPrincipalId: owner,
       requester,
-      continuation: {
-        continuedFrom: sessionId,
-        continuedHome: codexHome,
-        nativeSessionHasInput: info.nativeSessionHasInput,
-      },
+      continuation: existing
+        ? undefined
+        : {
+            continuedFrom: sessionId,
+            continuedHome: codexHome,
+            nativeSessionHasInput: info.nativeSessionHasInput,
+          },
       assertResumeCurrent,
       trustedExecutable: info.executable,
       params: {

@@ -73,6 +73,7 @@ export class ContinueWorker extends LitElement {
   render() {
     return html`<button
         style="cursor:pointer;color:${colors.accent};background:transparent;border:1px solid ${colors.accent}66;border-radius:4px;padding:6px 10px;font:${fonts.sizeXs} ${fonts.mono}"
+        title="Continuing in Chat permanently ends warm resume and handoff for this worker."
         ?disabled=${this.busy || this.blocked}
         @click=${this.open}
       >
