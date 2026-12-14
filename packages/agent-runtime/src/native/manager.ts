@@ -354,7 +354,9 @@ export class NativeSessionManager {
   ): Promise<NativeSessionSendResult> {
     return Promise.resolve(
       this.whenReady(owner, id, () =>
-        steerSessionInput(this.state, owner, id, commandId, text, attachments),
+        steerSessionInput(this.state, owner, id, commandId, text, attachments, () =>
+          steerAllQueuedCommands(this.state, owner, id),
+        ),
       ),
     );
   }

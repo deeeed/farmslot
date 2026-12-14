@@ -1,4 +1,8 @@
-import type { NativeChatAttachmentInput, NativeSessionSendResult } from '@farmslot/protocol';
+import type {
+  NativeChatAttachmentInput,
+  NativeSessionSendResult,
+  NativeSessionSteerAllQueuedResult,
+} from '@farmslot/protocol';
 
 import { toPublicAttachmentRefs } from '../attachments.js';
 import { isInteractiveCompactCommand } from '../commands.js';
@@ -139,6 +143,7 @@ export async function steerSessionInput(
   commandId: string,
   text: string,
   attachments?: NativeChatAttachmentInput[],
+  drainQueued?: () => Promise<NativeSessionSteerAllQueuedResult>,
 ): Promise<NativeSessionSendResult> {
   const record = ownedRecord(state, owner, id);
   const adapter = record.adapter;
@@ -163,5 +168,29 @@ export async function steerSessionInput(
   const resolvedAttachments = resolveTurnAttachments(state, record, normalizedAttachments);
   if (interruptSteer)
     return steerViaInterrupt(state, record, commandId, text, normalizedAttachments);
+  // Only an incoming direct steer can keep a turn open indefinitely. Explicit queue
+  // drains call this without a callback so their command-ID snapshot stays authoritative.
+  if (drainQueued && !record.commands.queuedValues().next().done) {
+    // Compaction needs its own turn. Keep it and the new input separate, in FIFO order.
+    for (const pending of record.commands.queuedValues()) {
+      if (
+        pending.generation === record.info.generation &&
+        pending.leaseId === record.info.workerLeaseId &&
+        isInteractiveCompactCommand(pending.text)
+      )
+        return sendSessionInput(state, owner, id, commandId, text, normalizedAttachments);
+    }
+    const generation = record.info.generation;
+    const lease = record.info.workerLeaseId;
+    await drainQueued();
+    if (
+      state.sessions.get(id) !== record ||
+      generation !== record.info.generation ||
+      lease !== record.info.workerLeaseId
+    )
+      throw new Error('Native session changed while draining queued messages');
+    // Re-check admission, turn state and idempotency after the runner reply.
+    return steerSessionInput(state, owner, id, commandId, text, normalizedAttachments);
+  }
   return steerDirectly(state, record, commandId, text, normalizedAttachments, resolvedAttachments);
 }

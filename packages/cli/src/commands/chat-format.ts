@@ -1,6 +1,7 @@
 // chat-format.ts — human-readable terminal table and transcript rendering for `farmslot chat`.
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
+import { summarizeNativeQueuedFollowUp } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import { bold, cyan, dim, green, magenta, red, yellow } from '../colors.js';
 import { TableRenderer } from '../table.js';
@@ -9,9 +10,11 @@ import {
   type ChatPendingRequestSummary,
   type ChatSessionSummary,
   type ChatTurnSummary,
+  type ChatWaitOutcome,
   formatInteractiveCardsPlainText,
   sanitizeTerminalText,
 } from './chat-model.js';
+import type { summarizeQueuedMessages } from './chat-summary.js';
 import type { ChatUnconfirmedMessage } from './chat-turns.js';
 
 function colorSessionStatus(status: NativeSessionInfo['state']): string {
@@ -56,6 +59,7 @@ export function renderSessionTable(sessions: ChatSessionSummary[]): string {
     .addColumn('NAME')
     .addColumn('ID')
     .addColumn('STATUS')
+    .addColumn('QUEUED')
     .addColumn('RUNNER')
     .addColumn('MODEL', { shrinkable: true, minWidth: 10 });
   if (showCost) table.addColumn('COST');
@@ -68,10 +72,12 @@ export function renderSessionTable(sessions: ChatSessionSummary[]): string {
       : (s.name ?? '-');
     const displayId = s.isCopilot && s.id === 'gateway-copilot' ? '-' : s.id.slice(0, 8);
     const statusCell = formatSessionStatusCell(s);
+    const queued = String(s.queuedCount ?? '?');
     const plain = [
       displayName,
       displayId,
       statusCell.plain,
+      queued,
       s.runner,
       s.model ?? '-',
       ...(showCost ? [s.costLabel ?? '-'] : []),
@@ -83,6 +89,7 @@ export function renderSessionTable(sessions: ChatSessionSummary[]): string {
       s.isCopilot ? bold(magenta(displayName)) : s.name ? bold(cyan(s.name)) : dim('-'),
       dim(displayId),
       statusCell.styled,
+      queued,
       s.runner,
       s.model ?? '-',
       ...(showCost ? [styleSessionCost(s)] : []),
@@ -102,6 +109,7 @@ export interface ChatReadResult {
   totalTurns: number;
   /** Sent into a running turn and never confirmed by the runner; they may or may not have run. */
   unconfirmedMessages: ChatUnconfirmedMessage[];
+  queuedMessages: ReturnType<typeof summarizeQueuedMessages>;
   pendingRequests: ChatPendingRequestSummary[];
   cursor: number;
   incomplete?: boolean;
@@ -156,6 +164,7 @@ export function renderReadTranscript(result: Omit<ChatReadResult, 'cursor'>): st
     lines.push(
       `${yellow(`You (delivery unconfirmed, sent ${submittedAt}):`)} ${sanitizeTerminalText(text)}`,
     );
+  appendQueuedMessages(lines, result);
   if (result.pendingRequests.length > 0) {
     lines.push(yellow(`Pending requests (${result.pendingRequests.length}):`));
     for (const req of result.pendingRequests) {
@@ -164,4 +173,40 @@ export function renderReadTranscript(result: Omit<ChatReadResult, 'cursor'>): st
     }
   }
   return lines.join('\n').trimEnd();
+}
+
+export function renderChatWait(result: ChatWaitOutcome, afterSend = false): string {
+  const lines = [
+    afterSend
+      ? `Outcome: ${bold(result.outcome)}`
+      : `${bold(result.session.name ?? result.session.id.slice(0, 8))}: ${bold(result.outcome)} (${result.session.status})`,
+  ];
+  if (result.lastAssistantText)
+    lines.push(sanitizeTerminalText(formatInteractiveCardsPlainText(result.lastAssistantText)));
+  if (result.pendingRequests.length) {
+    const label = afterSend
+      ? `Blocked on ${result.pendingRequests.length} pending request(s)`
+      : 'Pending requests';
+    const requests = result.pendingRequests.map(
+      (r) => `${r.requestId} (${sanitizeTerminalText(r.title)})`,
+    );
+    lines.push(yellow(`${label}: ${requests.join(', ')}`));
+  }
+  return lines.join('\n');
+}
+
+function appendQueuedMessages(
+  lines: string[],
+  result: Pick<ChatReadResult, 'queuedMessages' | 'session'>,
+) {
+  const shown = result.queuedMessages.length;
+  const total = result.session.queuedCount ?? shown;
+  if (!total && !shown) return;
+  lines.push(yellow(`Queued messages (${total > shown ? `${shown} of ${total} shown` : shown}):`));
+  for (const item of result.queuedMessages) {
+    const label = item.steered ? 'interrupting' : item.state;
+    lines.push(
+      `  [${sanitizeTerminalText(item.commandId)} · ${label}] ${sanitizeTerminalText(summarizeNativeQueuedFollowUp(item))}`,
+    );
+  }
 }

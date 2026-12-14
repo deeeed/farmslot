@@ -88,6 +88,19 @@ export function waitCommandStatus(
   });
 }
 
+// The queue index outlives the bounded receipt window. Never hydrate a journal for a count.
+function queuedCount(record: SessionRecord): number {
+  let count = 0;
+  for (const command of record.commands.queuedValues()) {
+    if (
+      command.generation === record.info.generation &&
+      command.leaseId === record.info.workerLeaseId
+    )
+      count++;
+  }
+  return count;
+}
+
 interface SettledRow {
   persisted: unknown;
   analytics: SessionRecord['analytics'];
@@ -119,7 +132,10 @@ function settledRow(state: ManagerState, record: SessionRecord): NativeSessionSu
     cached.reservationError === key.reservationError
   )
     return cached.row;
-  const row = nativeSessionSummary(snapshotSession(record));
+  const row = nativeSessionSummary({
+    ...snapshotSession(record),
+    queuedCount: queuedCount(record),
+  });
   settledRows.set(record, { ...key, row });
   return row;
 }
@@ -133,7 +149,13 @@ export function listSessions(state: ManagerState, owner: string): NativeSessionS
       continue;
     }
     reconcileMissingProcess(state, record, state.processObservations);
-    rows.push(nativeSessionSummary({ ...snapshotSession(record), ...waitingSince(record) }));
+    rows.push(
+      nativeSessionSummary({
+        ...snapshotSession(record),
+        ...waitingSince(record),
+        queuedCount: queuedCount(record),
+      }),
+    );
   }
   return rows;
 }
@@ -159,7 +181,7 @@ export function readSession(
     bytes += size;
   }
   return {
-    session: snapshotSession(record),
+    session: { ...snapshotSession(record), queuedCount: queuedCount(record) },
     events,
     cursor: after + events.length,
     hasMore: after + events.length < record.events.length,

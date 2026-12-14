@@ -5,11 +5,32 @@ import {
   type CopilotRuntimeStatus,
   deriveNativeSessionAnalytics,
   formatInlineLiveSessionCost,
+  type NativeCommandReceipt,
   type NativeSessionAnalytics,
   type NativeSessionAnalyticsAccumulator,
   type NativeSessionEvent,
   type NativeSessionInfo,
 } from '@farmslot/protocol';
+import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
+
+export function summarizeQueuedMessages(
+  commands: readonly NativeCommandReceipt[],
+  generation: string,
+) {
+  return commands
+    .filter(
+      (command) => command.generation === generation && isNativeReceiptActivelyQueued(command),
+    )
+    .map(({ commandId, state, steered, text, textTruncated, attachmentCount }) => ({
+      commandId,
+      state,
+      queued: true as const,
+      steered: Boolean(steered),
+      text,
+      textTruncated,
+      attachmentCount,
+    }));
+}
 
 export interface ChatSessionSummary {
   id: string;
@@ -19,6 +40,7 @@ export interface ChatSessionSummary {
   executionNodeId: string;
   cwd: string;
   status: NativeSessionInfo['state'];
+  queuedCount?: number | null;
   slotId?: string;
   mode: NativeSessionInfo['mode'];
   approvalMode?: NativeSessionInfo['approvalMode'];
@@ -95,6 +117,8 @@ export function summarizeChatSession(
     executionNodeId: session.executionNodeId,
     cwd: session.cwd,
     status: session.state,
+    // Older hosts may signal a backlog without knowing its size.
+    queuedCount: session.queuedCount ?? (isActiveNativeSession(session) ? null : 0),
     ...(slotId ? { slotId } : {}),
     mode: session.mode,
     ...(session.approvalMode ? { approvalMode: session.approvalMode } : {}),
@@ -149,6 +173,7 @@ export function summarizeCopilotRuntime(
     executionNodeId,
     cwd,
     status: copilotStatusToNativeState(copilot.status),
+    queuedCount: copilot.nativeSession ? null : 0,
     ...(slotId ? { slotId } : {}),
     mode: 'default',
     approvalMode: copilot.safetyTier === 'dangerous' ? 'bypass' : 'ask',

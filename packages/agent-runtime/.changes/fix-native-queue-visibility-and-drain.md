@@ -1,0 +1,1 @@
+- Drain queued follow-ups in FIFO order before adding a new message to a running turn.
