@@ -1,0 +1,1 @@
+- Read recent native turns without replaying earlier tool output. Keep queued messages and unconfirmed sends visible.

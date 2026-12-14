@@ -484,6 +484,7 @@ export async function readChatSession(
     });
     targetRef = { sessionId: resolved.id, executionNodeId: resolved.executionNodeId };
   }
+  const last = options.last ?? DEFAULT_READ_LAST_TURNS;
   const allEvents: NativeSessionEvent[] = [];
   let after: number | undefined;
   let latestPage: NativeSessionReadResult | undefined;
@@ -492,9 +493,10 @@ export async function readChatSession(
       sessionId: targetRef.sessionId,
       executionNodeId: targetRef.executionNodeId,
       ...(after !== undefined ? { after } : {}),
-      limit: 500,
+      ...(latestPage && latestPage.totalTurns === undefined ? { limit: 500 } : { lastTurns: last }),
     });
     latestPage = page;
+    if (page.priorSubmissions) allEvents.push(...page.priorSubmissions);
     allEvents.push(...page.events);
     if (!page.hasMore || page.events.length === 0 || page.cursor === after) break;
     after = page.cursor;
@@ -507,10 +509,11 @@ export async function readChatSession(
     events: allEvents,
     cumulative: latestPage.analytics,
   });
-  const last = options.last ?? DEFAULT_READ_LAST_TURNS;
+  const recent = projectRecentChat(allEvents, latestPage.commands, last);
   return {
     session: summarizeChatSession(latestPage.session, slotMap, copilot, analytics),
-    ...projectRecentChat(allEvents, latestPage.commands, last),
+    ...recent,
+    totalTurns: latestPage.totalTurns ?? recent.totalTurns,
     queuedMessages: summarizeQueuedMessages(latestPage.commands, latestPage.session.generation),
     pendingRequests: summarizePendingRequests(latestPage.pendingRequests),
     cursor: latestPage.cursor,

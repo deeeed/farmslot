@@ -582,3 +582,59 @@ test('worker-managed journals preserve exact multi-lease and multi-generation sc
   assert.equal(lease2Gen1Page.events.length, endLease2Gen1 - endLease1Gen1);
   assert.equal(endLease2Gen2 > endLease2Gen1, true);
 });
+
+test('a 120-turn tail keeps outstanding messages without hydrating earlier tools', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'native-turn-window-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const id = randomUUID();
+  const { lines, totalEvents, totalTurns } = buildLargeSettledJournalLines(id, root);
+  const pending = makeCommand('waiting', 'gen-1', {
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+  });
+  const output = 'build output\n'.repeat(3800);
+  const entries = lines.map((line) => {
+    const entry = JSON.parse(line);
+    if (entry.event?.type === 'tool.started') entry.event.tool.output = output;
+    if (entry.event?.sequence === 1) {
+      entry.commands = [pending];
+      entry.event = {
+        ...entry.event,
+        type: 'command.submitted',
+        commandId: 'uncertain',
+        text: 'unconfirmed',
+        data: { directSteer: true },
+      };
+    }
+    return JSON.stringify(entry);
+  });
+  writeFileSync(join(root, `${id}.journal`), entries.join('\n') + '\n', { mode: 0o600 });
+  const times: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    const start = performance.now();
+    const manager = new NativeSessionManager(root);
+    manager.read('owner', id, 0, 1);
+    const page = manager.read('owner', id, 0, -1);
+    const encoded = JSON.stringify(page);
+    times.push(performance.now() - start);
+    assert.equal(page.cursor, totalEvents);
+    assert.equal(page.totalTurns, totalTurns);
+    assert.deepEqual(
+      page.events.filter((e) => e.type === 'command.submitted').map((e) => e.commandId),
+      ['cmd-119'],
+    );
+    assert.equal(page.priorSubmissions?.[0]?.commandId, 'uncertain');
+    assert.equal(page.session.queuedCount, 1);
+    assert.equal(page.commands.find((c) => c.commandId === 'waiting')?.text, pending.text);
+    assert.ok(!encoded.includes('turn-118-chunk-'));
+    const record = sessionRecordOf(manager, id);
+    assert.ok(record && typeof record === 'object');
+    assert.deepEqual(Reflect.get(record, 'events'), []);
+    assert.equal(manager.read('owner', id, 0, -10).events[0]?.commandId, 'cmd-110');
+  }
+  const p95 = times.sort((a, b) => a - b)[18]!;
+  t.diagnostic(`120 turns, p95 ${p95.toFixed(2)} ms`);
+  assert.ok(p95 < 1000);
+});

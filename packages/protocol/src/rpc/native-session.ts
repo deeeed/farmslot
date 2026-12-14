@@ -255,17 +255,14 @@ export interface NativeSessionListResult {
 }
 export interface NativeSessionReadParams extends NativeSessionTargetParams {
   after?: number;
-  /** 1..500 events per page, default 200. */
-  limit?: number;
+  /** Standalone turn window. Replaces limit. Continue with the absolute after cursor. */
+  lastTurns?: number;
+  limit?: number; // 1..500 events per page, default 200.
 }
 export interface NativeSessionSendParams extends NativeSessionTargetParams {
   commandId: string;
   text: string;
-  /**
-   * `steer`: add the message to the running turn when the session can take it there
-   * (`capabilities.steer`, a running turn, no pending request); otherwise it is sent as usual.
-   * An older host refuses it rather than queueing it.
-   */
+  /** Add to a running turn when supported with no open request. Older hosts refuse. */
   delivery?: 'steer';
   /** Staged attachments uploaded via `native.session.attachment.upload` for this session. */
   attachments?: NativeChatAttachmentInput[];
@@ -530,7 +527,10 @@ export interface NativeSessionReadResult {
   events: NativeSessionEvent[];
   cursor: number;
   hasMore: boolean;
-  /** Most recent 100 receipts. Older command IDs remain durably deduplicated. */
+  totalTurns?: number; // Lifetime count on windowed reads.
+  /** Earlier steers still unresolved or consumed inside this window. */
+  priorSubmissions?: NativeSessionEvent[];
+  /** Most recent 100 receipts, plus active follow-ups for windowed reads. */
   commands: NativeCommandReceipt[];
   pendingRequests: NativeSessionEvent[];
   /** Worker events retain absolute session sequences inside this task's lease window. */
