@@ -42,6 +42,13 @@
 
 set -euo pipefail
 
+# An SSH probe must never drain a piped caller's remaining commands. Payloads
+# (archives, service definitions and token checks) redirect stdin explicitly.
+exec </dev/null
+echo "[deploy] starting deploy-node.sh" >&2
+# Never print the failing command or its arguments. They can contain credentials.
+trap 'echo "[deploy] ERROR: target=${MACHINE:-unset} line=$LINENO status=$?" >&2' ERR
+
 INSTANCE="${FARMSLOT_NODE_INSTANCE:-prod}"
 DEPLOY_HOME=""
 DRY_RUN=false
@@ -326,6 +333,7 @@ if [[ "$IS_LOCAL" != true && "$NODE_TOKEN_FROM_FILE" != true && "$CLI_ONLY" != t
 fi
 
 # --- Detect OS ---
+echo "[deploy] probing target=$MACHINE instance=$INSTANCE local=$IS_LOCAL" >&2
 REMOTE_OS=$(run uname -s)
 
 # --- Resolve paths ---
