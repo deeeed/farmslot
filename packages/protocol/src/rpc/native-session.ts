@@ -49,10 +49,8 @@ export type {
   NativeTurnUsage,
 } from './native-session-analytics.js';
 export { nativeTurnTokens } from './native-session-analytics.js';
-export type {
-  NativeSessionAdvertisedCommand,
-  NativeSessionCommandSource,
-} from './native-session-commands.js';
+export type { NativeSessionAdvertisedCommand };
+export type { NativeSessionCommandSource } from './native-session-commands.js';
 export * from './native-session-env.js';
 export {
   NATIVE_SESSION_NAME_MAX_LENGTH,
@@ -63,10 +61,7 @@ import type {
   NativeProcessExitEvidence,
   NativeSessionWaiting,
 } from './native-session-supervision.js';
-export type {
-  NativeProcessExitEvidence,
-  NativeSessionWaiting,
-} from './native-session-supervision.js';
+export type { NativeProcessExitEvidence, NativeSessionWaiting };
 
 /** Server-derived audit metadata; never accepted as public launch parameters. */
 export interface NativeSessionRequester {
@@ -255,6 +250,8 @@ export interface NativeSessionListResult {
 }
 export interface NativeSessionReadParams extends NativeSessionTargetParams {
   after?: number;
+  /** Standalone turn window. Replaces limit. Continue with the absolute after cursor. */
+  lastTurns?: number;
   /** 1..500 events per page, default 200. */
   limit?: number;
 }
@@ -530,7 +527,10 @@ export interface NativeSessionReadResult {
   events: NativeSessionEvent[];
   cursor: number;
   hasMore: boolean;
-  /** Most recent 100 receipts. Older command IDs remain durably deduplicated. */
+  totalTurns?: number; // Lifetime count on windowed reads.
+  /** Earlier steers still unresolved or consumed inside this window. */
+  priorSubmissions?: NativeSessionEvent[];
+  /** Most recent 100 receipts, plus active follow-ups for windowed reads. */
   commands: NativeCommandReceipt[];
   pendingRequests: NativeSessionEvent[];
   /** Worker events retain absolute session sequences inside this task's lease window. */

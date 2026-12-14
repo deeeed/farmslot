@@ -8,6 +8,7 @@ import {
   type NativeContextCompactionRequest,
   type NativeSessionEvent,
   type NativeSessionInfo,
+  type NativeSessionReadResult,
   type NativeSessionSummary,
   nativeSessionSummary,
   normalizeNativeSessionName,
@@ -19,9 +20,10 @@ import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
 import { toPassiveCommandReceipt, toPublicCommandReceipt } from './command-receipts.js';
 import { openConversation, snapshotSession } from './conversation-view.js';
 import { appendSessionEvent } from './events.js';
-import { persistRecord, sessionRecord } from './journal.js';
+import { ensureWindow, persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import { isActivelyQueuedForGeneration } from './queued-controls.js';
+import { turnPage } from './turn-window.js';
 import { isSettledState, type ManagerState, type SessionRecord } from './types.js';
 import { waitingSince } from './waiting-since.js';
 import { assertUnmanagedSession, assertWorkerLease } from './worker-lifecycle.js';
@@ -163,7 +165,25 @@ export function readSession(
   id: string,
   after = 0,
   limit = 200,
-) {
+): NativeSessionReadResult {
+  const candidate = state.sessions.get(id);
+  const file = candidate && state.dormant.get(candidate);
+  if (
+    candidate &&
+    candidate.info.ownerPrincipalId === owner &&
+    !candidate.info.workerManaged &&
+    (limit < 0 || (file && !after && limit === 1))
+  ) {
+    if (!Number.isSafeInteger(limit)) throw new Error('Invalid native event limit');
+    if (file) ensureWindow(state, candidate, file);
+    else reconcileMissingProcess(state, candidate, state.processObservations);
+    const { queuedCount, ...page } = turnPage(candidate, file, after, limit < 0 ? -limit : 0);
+    return {
+      ...page,
+      session: { ...snapshotSession(candidate), queuedCount },
+      pendingRequests: [...candidate.pendingRequests.values()],
+    };
+  }
   const record = ownedRecord(state, owner, id, state.processObservations);
   if (!Number.isSafeInteger(after) || after < 0 || after > record.events.length)
     throw new Error('Invalid native event cursor');

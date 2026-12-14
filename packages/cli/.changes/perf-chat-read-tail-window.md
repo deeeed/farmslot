@@ -1,0 +1,1 @@
+- `chat read` now requests only the most recent ten turns or the number selected with `--last` on updated hosts.

@@ -66,6 +66,19 @@ function makeCommand(
   };
 }
 
+function journalEvents(sessionId: string, generation: string) {
+  let sequence = 0;
+  return (
+    fields: Pick<NativeSessionEvent, 'type'> & Partial<NativeSessionEvent>,
+  ): NativeSessionEvent => ({
+    sessionId,
+    generation,
+    sequence: ++sequence,
+    at: '2026-12-08T00:00:00Z',
+    ...fields,
+  });
+}
+
 function buildLargeSettledJournalLines(
   id: string,
   cwd: string,
@@ -77,15 +90,14 @@ function buildLargeSettledJournalLines(
 } {
   const info = makeInfo(id, cwd, { state: 'running', processStopped: false });
   const lines: string[] = [];
-  let seq = 0;
-  const at = '2026-12-08T00:00:00Z';
+  const event = journalEvents(id, info.generation);
 
   lines.push(
     JSON.stringify({
       info,
       context: { workspace: cwd },
       pending: [],
-      event: { sessionId: id, generation: 'gen-1', sequence: ++seq, at, type: 'session.started' },
+      event: event({ type: 'session.started' }),
     }),
   );
 
@@ -109,139 +121,57 @@ function buildLargeSettledJournalLines(
       turn === 0
         ? 'Opening prompt that must stay pinned across >400-event eviction'
         : `Follow-up prompt ${turn}`;
-    const pendingCmd = makeCommand(commandId, 'gen-1', {
-      text: promptText,
-      state: 'pending',
-    });
+    const append = (fields: Pick<NativeSessionEvent, 'type'> & Partial<NativeSessionEvent>) =>
+      lines.push(JSON.stringify({ event: event({ commandId, ...fields }) }));
     lines.push(
       JSON.stringify({
-        info: { ...info, state: 'running' },
-        commands: [pendingCmd],
-        event: {
-          sessionId: id,
-          generation: 'gen-1',
-          sequence: ++seq,
-          at,
-          type: 'command.submitted',
-          commandId,
-          text: promptText,
-        },
+        info,
+        commands: [makeCommand(commandId, info.generation, { text: promptText, state: 'pending' })],
+        event: event({ type: 'command.submitted', commandId, text: promptText }),
       }),
     );
     if (turn === 0) {
-      lines.push(
-        JSON.stringify({
-          event: {
-            sessionId: id,
-            generation: 'gen-1',
-            sequence: ++seq,
-            at,
-            type: 'tool.started',
-            commandId,
-            nativeId: 'sa-early',
-            tool: { name: 'Agent', title: 'Early subagent scan' },
-          },
-        }),
-      );
-      lines.push(
-        JSON.stringify({
-          event: {
-            sessionId: id,
-            generation: 'gen-1',
-            sequence: ++seq,
-            at: '2026-12-08T00:00:05Z',
-            type: 'tool.completed',
-            commandId,
-            nativeId: 'sa-early',
-            tool: { name: 'Agent', status: 'completed' },
-          },
-        }),
-      );
+      append({
+        type: 'tool.started',
+        nativeId: 'sa-early',
+        tool: { name: 'Agent', title: 'Early subagent scan' },
+      });
+      append({
+        type: 'tool.completed',
+        nativeId: 'sa-early',
+        at: '2026-12-08T00:00:05Z',
+        tool: { name: 'Agent', status: 'completed' },
+      });
     }
-    for (let i = 0; i < 65; i++) {
-      lines.push(
-        JSON.stringify({
-          event: {
-            sessionId: id,
-            generation: 'gen-1',
-            sequence: ++seq,
-            at,
-            type: 'text.delta',
-            commandId,
-            text: `turn-${turn}-chunk-${i} `,
-          },
-        }),
-      );
-    }
-    lines.push(
-      JSON.stringify({
-        event: {
-          sessionId: id,
-          generation: 'gen-1',
-          sequence: ++seq,
-          at,
-          type: 'tool.started',
-          commandId,
-          nativeId: `bash-${turn}`,
-          tool: { name: 'bash', kind: 'command', command: 'echo ok', status: 'in_progress' },
-        },
-      }),
-    );
-    for (let i = 0; i < 5; i++) {
-      lines.push(
-        JSON.stringify({
-          event: {
-            sessionId: id,
-            generation: 'gen-1',
-            sequence: ++seq,
-            at,
-            type: 'tool.output.delta',
-            commandId,
-            nativeId: `bash-${turn}`,
-            chunk: `out-${turn}-${i}\n`,
-          },
-        }),
-      );
-    }
-    lines.push(
-      JSON.stringify({
-        event: {
-          sessionId: id,
-          generation: 'gen-1',
-          sequence: ++seq,
-          at,
-          type: 'turn.usage',
-          commandId,
-          usage: { inputTokens: 1_000, outputTokens: 250, costUsd: 0.01 },
-        },
-      }),
-    );
+    for (let i = 0; i < 65; i++) append({ type: 'text.delta', text: `turn-${turn}-chunk-${i} ` });
+    const nativeId = `bash-${turn}`;
+    append({
+      type: 'tool.started',
+      nativeId,
+      tool: { name: 'bash', kind: 'command', command: 'echo ok', status: 'in_progress' },
+    });
+    for (let i = 0; i < 5; i++)
+      append({ type: 'tool.output.delta', nativeId, chunk: `out-${turn}-${i}\n` });
+    append({ type: 'turn.usage', usage: { inputTokens: 1_000, outputTokens: 250, costUsd: 0.01 } });
     lines.push(
       JSON.stringify({
         info: { ...info, state: 'idle' },
-        commands: [makeCommand(commandId, 'gen-1', { text: promptText, outcome: 'completed' })],
-        event: {
-          sessionId: id,
-          generation: 'gen-1',
-          sequence: ++seq,
-          at,
-          type: 'turn.completed',
-          commandId,
-          status: 'completed',
-        },
+        commands: [
+          makeCommand(commandId, info.generation, { text: promptText, outcome: 'completed' }),
+        ],
+        event: event({ type: 'turn.completed', commandId, status: 'completed' }),
       }),
     );
   }
-
+  const closed = event({ type: 'session.closed' });
   lines.push(
     JSON.stringify({
       info: { ...info, state: 'closed', processStopped: true },
       pending: [],
-      event: { sessionId: id, generation: 'gen-1', sequence: ++seq, at, type: 'session.closed' },
+      event: closed,
     }),
   );
-
-  return { lines, totalEvents: seq, totalTurns, totalProcesses };
+  return { lines, totalEvents: closed.sequence, totalTurns, totalProcesses };
 }
 
 test('large settled journal without summary loads dormant in <1s and hydrates accurately in <2s', (t) => {
@@ -581,4 +511,99 @@ test('worker-managed journals preserve exact multi-lease and multi-generation sc
   });
   assert.equal(lease2Gen1Page.events.length, endLease2Gen1 - endLease1Gen1);
   assert.equal(endLease2Gen2 > endLease2Gen1, true);
+});
+
+test('a 120-turn tail keeps outstanding messages without hydrating earlier tools', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'native-turn-window-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const id = randomUUID();
+  const { lines, totalEvents, totalTurns } = buildLargeSettledJournalLines(id, root);
+  const pending = makeCommand('waiting', 'gen-1', {
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+  });
+  const output = 'build output\n'.repeat(3800);
+  const entries = lines.map((line) => {
+    const entry = JSON.parse(line);
+    if (entry.event?.type === 'tool.started') entry.event.tool.output = output;
+    if (entry.event?.sequence === 1) {
+      entry.commands = [pending];
+      entry.event = {
+        ...entry.event,
+        type: 'command.submitted',
+        commandId: 'uncertain',
+        text: 'unconfirmed',
+        data: { directSteer: true },
+      };
+    }
+    return JSON.stringify(entry);
+  });
+  writeFileSync(join(root, `${id}.journal`), entries.join('\n') + '\n', { mode: 0o600 });
+  const times: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    const start = performance.now();
+    const manager = new NativeSessionManager(root);
+    manager.read('owner', id, 0, 1);
+    const page = manager.read('owner', id, 0, -1);
+    const encoded = JSON.stringify(page);
+    times.push(performance.now() - start);
+    assert.equal(page.cursor, totalEvents);
+    assert.equal(page.totalTurns, totalTurns);
+    assert.deepEqual(
+      page.events.filter((e) => e.type === 'command.submitted').map((e) => e.commandId),
+      ['cmd-119'],
+    );
+    assert.equal(page.priorSubmissions?.[0]?.commandId, 'uncertain');
+    assert.equal(page.session.queuedCount, 1);
+    assert.equal(page.commands.find((c) => c.commandId === 'waiting')?.text, pending.text);
+    assert.ok(!encoded.includes('turn-118-chunk-'));
+    const record = sessionRecordOf(manager, id);
+    assert.ok(record && typeof record === 'object');
+    assert.deepEqual(Reflect.get(record, 'events'), []);
+    assert.equal(manager.read('owner', id, 0, -10).events[0]?.commandId, 'cmd-110');
+  }
+  const p95 = times.sort((a, b) => a - b)[18]!;
+  t.diagnostic(`120 turns, p95 ${p95.toFixed(2)} ms`);
+  assert.ok(p95 < 1000);
+});
+
+test('legacy steer receipts preserve the entire running turn in a one-turn read', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'native-legacy-steer-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const delayed of [false, true]) {
+    const id = randomUUID();
+    const info = makeInfo(id, root, { state: 'closed' });
+    const { generation } = info;
+    const commands = [makeCommand('follow', generation, { steered: true })];
+    const event = journalEvents(id, generation);
+    const events = [
+      event({ type: 'command.submitted', commandId: 'first', text: 'original' }),
+      event({ type: 'turn.started', commandId: 'first', turnId: 'turn' }),
+      event({ type: 'text.delta', commandId: 'first', text: 'before' }),
+      event({ type: 'command.submitted', commandId: 'follow', text: 'follow-up' }),
+      event({ type: 'command.accepted', commandId: 'follow', turnId: 'turn' }),
+      event({ type: 'text.delta', commandId: 'first', text: 'after' }),
+      event({ type: 'turn.completed', commandId: 'first', status: 'completed' }),
+    ];
+    const lines = events.map((event, i) =>
+      JSON.stringify({ event, commands: i === (delayed ? 4 : 3) ? commands : undefined }),
+    );
+    lines.unshift(JSON.stringify({ info, context: {} }));
+    writeFileSync(join(root, `${id}.journal`), lines.join('\n') + '\n', { mode: 0o600 });
+    const manager = new NativeSessionManager(root);
+    const cold = manager.read('owner', id, 0, -1);
+    const full = manager.read('owner', id);
+    for (const page of [
+      cold,
+      manager.read('owner', id, 0, -1),
+      new NativeSessionManager(root).read('owner', id, 0, -1),
+    ]) {
+      assert.equal(page.totalTurns, 1);
+      assert.deepEqual(page.events, events);
+      assert.deepEqual(page.events, full.events);
+      assert.deepEqual(page.commands, full.commands);
+    }
+  }
 });

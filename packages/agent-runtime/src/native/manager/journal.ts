@@ -32,6 +32,7 @@ import {
   updateConversation,
 } from './conversation-view.js';
 import { indexSessionWait } from './session-waits.js';
+import { dormantWindows, type SavedWindow, savedWindow, TurnIndex } from './turn-window.js';
 import {
   isEndedState,
   isSettledState,
@@ -91,6 +92,9 @@ export function writeSummary(state: ManagerState, record: SessionRecord, journal
     journalBytes: statSync(journal).size,
     info: attachSessionLiveUsage(record.info, record.analytics),
     context: record.context,
+    window: record.info.workerManaged
+      ? undefined
+      : (dormantWindows.get(record) ?? savedWindow(record)),
   });
 }
 
@@ -100,6 +104,7 @@ export function dormantRecord(state: ManagerState, journal: string): SessionReco
   if (!existsSync(file)) return undefined;
   let summary: {
     version?: number;
+    window?: SavedWindow;
     journalBytes?: number;
     info?: NativeSessionInfo;
     context?: Record<string, string>;
@@ -125,7 +130,9 @@ export function dormantRecord(state: ManagerState, journal: string): SessionReco
     return undefined;
   if (info.executionNodeId !== state.executionNodeId)
     throw new Error('Native journal belongs to another execution node');
-  return createDormantSessionRecord(state, journal, info, context);
+  const record = createDormantSessionRecord(state, journal, info, context);
+  if (summary.window?.version === 2) dormantWindows.set(record, summary.window);
+  return record;
 }
 
 export type JournalScanResult =
@@ -133,36 +140,26 @@ export type JournalScanResult =
   | { status: 'settled'; record: SessionRecord }
   | { status: 'unsettled' };
 
-/**
- * Lightweight startup scan when no current summary exists. Streams lines once tracking only
- * final identity, context, and pending requests so settled journals become dormant immediately
- * without retaining events or building worker/conversation projections.
- */
-function isSettledSummaryAnalyticsEvent(event: NativeSessionEvent): boolean {
-  return (
-    event.type === 'session.started' ||
-    event.type === 'turn.usage' ||
-    event.type === 'turn.completed' ||
-    event.type === 'subagent.started' ||
-    event.type === 'subagent.updated' ||
-    event.type === 'subagent.completed' ||
-    event.type === 'subagent.failed'
-  );
-}
-
+// Index turn boundaries during the existing scan without building conversation projections.
 export function scanSettledJournalSummary(state: ManagerState, path: string): JournalScanResult {
   let info: NativeSessionInfo | undefined;
   let context: Record<string, string> | undefined;
   let pending: NativeSessionEvent[] = [];
+  let index = new TurnIndex();
+  const commands = new NativeCommandReceipts();
+  let first: NativeSessionEvent | undefined;
   let analytics: NativeSessionAnalyticsAccumulator | undefined;
   const lines = forEachJournalLineSync(path, (line) => {
     const entry = JSON.parse(line) as JournalEntry;
     if (entry.info !== undefined) info = entry.info;
     if (entry.context !== undefined) context = entry.context;
     if (entry.pending !== undefined) pending = entry.pending;
-    if (entry.event && isSettledSummaryAnalyticsEvent(entry.event)) {
-      const next = foldNativeSessionAnalyticsEvent(analytics, entry.event);
-      if (hasNativeSessionAnalyticsAccumulatorData(next)) analytics = next;
+    if (!info?.workerManaged)
+      for (const command of entry.commands ?? []) commands.set(command.commandId, command);
+    if (entry.event) {
+      first ??= entry.event;
+      index.add(entry.event, commands);
+      analytics = foldNativeSessionAnalyticsEvent(analytics, entry.event);
     }
   });
   if (!lines) return { status: 'empty' };
@@ -172,10 +169,35 @@ export function scanSettledJournalSummary(state: ManagerState, path: string): Jo
   if (!isSettledState(info, pending.length) || info.id !== basename(path, '.journal')) {
     return { status: 'unsettled' };
   }
+  // Reindex only if a later receipt changed a potential boundary. Never retain earlier tool payloads.
+  if (index.needsReplay(commands)) {
+    index = new TurnIndex();
+    forEachJournalLineSync(path, (line) => {
+      const { event } = JSON.parse(line) as JournalEntry;
+      if (event) index.add(event, commands);
+    });
+  }
   const summaryInfo = attachSessionLiveUsage(info, analytics);
   const record = createDormantSessionRecord(state, path, summaryInfo, context);
+  if (!info.workerManaged)
+    dormantWindows.set(
+      record,
+      savedWindow({ info, commands, analytics, events: first ? [first] : [] }, index),
+    );
   writeSummary(state, record, path);
   return { status: 'settled', record };
+}
+
+// Upgrade a pre-window summary only when its session is opened, never during inventory reads.
+export function ensureWindow(state: ManagerState, record: SessionRecord, file: string) {
+  if (dormantWindows.has(record)) return;
+  const scan = scanSettledJournalSummary(state, file);
+  const window =
+    scan.status === 'settled' &&
+    scan.record.info.ownerPrincipalId === record.info.ownerPrincipalId &&
+    dormantWindows.get(scan.record);
+  if (!window) throw new Error('Native journal changed since its summary');
+  dormantWindows.set(record, window);
 }
 
 /** Replay a dormant session's journal into its record, the first time anything reads it. */
@@ -186,6 +208,7 @@ export function hydrateRecord(state: ManagerState, record: SessionRecord): Sessi
   if (!replayed || replayed.info.id !== record.info.id)
     throw new Error('Native session journal changed since its summary');
   state.dormant.delete(record);
+  dormantWindows.delete(record);
   Object.assign(record, replayed);
   state.persisted.set(record, state.persisted.get(replayed)!);
   return record;

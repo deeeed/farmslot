@@ -331,18 +331,7 @@ export async function routeNativeSession(
         // An older host still sends full rows; the RPC answers with summaries either way.
         return { sessions: (await client.list(principal)).map(nativeSessionSummary) };
       case Methods.NATIVE_SESSION_READ:
-        if (p.limit !== undefined && typeof p.limit !== 'number')
-          throw new NativeSessionMethodError('INVALID_PARAMS', 'limit must be an integer');
-        if (p.after !== undefined && typeof p.after !== 'number')
-          throw new NativeSessionMethodError('INVALID_PARAMS', 'after must be an integer');
-        return await observeExistingNativeHost(() =>
-          client.read(
-            principal,
-            string(p, 'sessionId'),
-            p.after as number | undefined,
-            p.limit as number | undefined,
-          ),
-        );
+        return await observeExistingNativeHost(() => readPage(client, principal, p));
       case Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD: {
         return await client.uploadAttachment(
           principal,
@@ -403,4 +392,22 @@ export async function routeNativeSession(
   } catch (error) {
     throw toNativeSessionMethodError(error);
   }
+}
+
+function readPage(client: NativeSessionClient, principal: string, p: Record<string, unknown>) {
+  const { after, limit, lastTurns } = p;
+  const integer = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n);
+  if (after !== undefined && (!integer(after) || after < 0))
+    throw new NativeSessionMethodError('INVALID_PARAMS', 'Invalid native event cursor');
+  if (limit !== undefined && (!integer(limit) || limit < 1 || limit > 500))
+    throw new NativeSessionMethodError('INVALID_PARAMS', 'Invalid native event limit');
+  if (lastTurns !== undefined && (!integer(lastTurns) || lastTurns < 1 || limit !== undefined))
+    throw new NativeSessionMethodError(
+      'INVALID_PARAMS',
+      'lastTurns must be positive and replaces limit',
+    );
+  // The private read IPC uses a signed limit: positive counts events, negative counts turns.
+  // A retained host on an earlier build still requires ordinary forward paging.
+  const size = lastTurns && !client.metadata().hostUpdatePending ? -lastTurns : limit;
+  return client.read(principal, string(p, 'sessionId'), after, size);
 }
