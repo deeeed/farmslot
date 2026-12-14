@@ -19,6 +19,7 @@ import {
 } from './input-queue.js';
 import { persistRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
+import { isActivelyQueuedForGeneration, QueueDrainRefused } from './queued-controls.js';
 import type { ManagerState, SessionRecord, StoredCommand } from './types.js';
 
 async function steerViaInterrupt(
@@ -170,27 +171,38 @@ export async function steerSessionInput(
     return steerViaInterrupt(state, record, commandId, text, normalizedAttachments);
   // Only an incoming direct steer can keep a turn open indefinitely. Explicit queue
   // drains call this without a callback so their command-ID snapshot stays authoritative.
-  if (drainQueued && !record.commands.queuedValues().next().done) {
-    // Compaction needs its own turn. Keep it and the new input separate, in FIFO order.
-    for (const pending of record.commands.queuedValues()) {
+  if (drainQueued) {
+    const queued = queuedInputKind(record);
+    if (queued === 'compaction')
+      return sendSessionInput(state, owner, id, commandId, text, normalizedAttachments);
+    if (queued) {
+      const { generation, workerLeaseId } = record.info;
+      let deliver = steerSessionInput;
+      try {
+        await drainQueued();
+      } catch (error) {
+        // Only a clean refusal leaves the original queue intact for an ordinary send.
+        if (!(error instanceof QueueDrainRefused)) throw error;
+        deliver = sendSessionInput;
+      }
       if (
-        pending.generation === record.info.generation &&
-        pending.leaseId === record.info.workerLeaseId &&
-        isInteractiveCompactCommand(pending.text)
+        state.sessions.get(id) !== record ||
+        generation !== record.info.generation ||
+        workerLeaseId !== record.info.workerLeaseId
       )
-        return sendSessionInput(state, owner, id, commandId, text, normalizedAttachments);
+        throw new Error('Native session changed while draining queued messages');
+      return deliver(state, owner, id, commandId, text, normalizedAttachments);
     }
-    const generation = record.info.generation;
-    const lease = record.info.workerLeaseId;
-    await drainQueued();
-    if (
-      state.sessions.get(id) !== record ||
-      generation !== record.info.generation ||
-      lease !== record.info.workerLeaseId
-    )
-      throw new Error('Native session changed while draining queued messages');
-    // Re-check admission, turn state and idempotency after the runner reply.
-    return steerSessionInput(state, owner, id, commandId, text, normalizedAttachments);
   }
   return steerDirectly(state, record, commandId, text, normalizedAttachments, resolvedAttachments);
+}
+
+function queuedInputKind(record: SessionRecord): 'compaction' | 'messages' | undefined {
+  let queued: 'messages' | undefined;
+  for (const pending of record.commands.queuedValues()) {
+    if (!isActivelyQueuedForGeneration(record, pending)) continue;
+    if (isInteractiveCompactCommand(pending.text)) return 'compaction';
+    queued = 'messages';
+  }
+  return queued;
 }

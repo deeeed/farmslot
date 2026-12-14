@@ -1596,3 +1596,60 @@ test('chat read and wait use the turn that consumed a steer', () => {
   assert.deepEqual(unconfirmed(7, 5), ['Late']);
   assert.deepEqual(unconfirmed(11, 1), []);
 });
+
+test('wait follows merged receipts until the replacement settles and terminates on cycles', () => {
+  const session = makeSession({ state: 'running' });
+  const original = {
+    generation: session.generation,
+    commandId: 'queued',
+    state: 'failed' as const,
+    outcome: 'cancelled' as const,
+    submitted: false,
+    accepted: false,
+    mergedIntoCommandId: 'combined',
+  };
+  const combined = { ...original, commandId: 'combined', mergedIntoCommandId: 'last' };
+  const snapshot = {
+    session,
+    events: [],
+    pendingRequests: [],
+    cursor: 0,
+    commands: [original, combined],
+  };
+  assert.equal(evaluateChatWaitState(snapshot, 'queued'), null);
+  const last = {
+    generation: session.generation,
+    commandId: 'last',
+    state: 'completed' as const,
+    submitted: true,
+    accepted: true,
+  };
+  assert.equal(
+    evaluateChatWaitState(
+      { ...snapshot, commands: [...snapshot.commands, { ...last, state: 'accepted' }] },
+      'queued',
+    ),
+    null,
+  );
+  const completion: NativeSessionEvent = {
+    sessionId: session.id,
+    generation: session.generation,
+    type: 'turn.completed',
+    status: 'completed',
+    commandId: 'last',
+    sequence: 1,
+    at: '2026-01-01T00:00:00Z',
+  };
+  assert.equal(
+    evaluateChatWaitState({ ...snapshot, events: [completion] }, 'queued')?.outcome,
+    'settled',
+  );
+  const settled = evaluateChatWaitState(
+    { ...snapshot, commands: [...snapshot.commands, last] },
+    'queued',
+  );
+  assert.equal(settled?.outcome, 'settled');
+  assert.equal(settled?.receipt?.commandId, 'last');
+  combined.mergedIntoCommandId = 'queued';
+  assert.equal(evaluateChatWaitState(snapshot, 'queued')?.outcome, 'failed');
+});

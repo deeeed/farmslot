@@ -14,7 +14,7 @@ import {
   formatInteractiveCardsPlainText,
   sanitizeTerminalText,
 } from './chat-model.js';
-import type { summarizeQueuedMessages } from './chat-summary.js';
+import type { ChatQueuedMessage } from './chat-summary.js';
 import type { ChatUnconfirmedMessage } from './chat-turns.js';
 
 function colorSessionStatus(status: NativeSessionInfo['state']): string {
@@ -109,7 +109,7 @@ export interface ChatReadResult {
   totalTurns: number;
   /** Sent into a running turn and never confirmed by the runner; they may or may not have run. */
   unconfirmedMessages: ChatUnconfirmedMessage[];
-  queuedMessages: ReturnType<typeof summarizeQueuedMessages>;
+  queuedMessages: ChatQueuedMessage[];
   pendingRequests: ChatPendingRequestSummary[];
   cursor: number;
   incomplete?: boolean;

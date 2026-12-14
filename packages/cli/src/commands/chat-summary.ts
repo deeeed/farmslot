@@ -13,18 +13,29 @@ import {
 } from '@farmslot/protocol';
 import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
 
+export interface ChatQueuedMessage extends Pick<
+  NativeCommandReceipt,
+  'commandId' | 'state' | 'text' | 'textTruncated' | 'attachmentCount'
+> {
+  queued: true;
+  steered: boolean;
+}
+
 export function summarizeQueuedMessages(
   commands: readonly NativeCommandReceipt[],
   generation: string,
-) {
+): ChatQueuedMessage[] {
   return commands
     .filter(
-      (command) => command.generation === generation && isNativeReceiptActivelyQueued(command),
+      (command) =>
+        command.generation === generation &&
+        !command.outcome &&
+        isNativeReceiptActivelyQueued(command),
     )
     .map(({ commandId, state, steered, text, textTruncated, attachmentCount }) => ({
       commandId,
       state,
-      queued: true as const,
+      queued: true,
       steered: Boolean(steered),
       text,
       textTruncated,
@@ -117,8 +128,8 @@ export function summarizeChatSession(
     executionNodeId: session.executionNodeId,
     cwd: session.cwd,
     status: session.state,
-    // Older hosts may signal a backlog without knowing its size.
-    queuedCount: session.queuedCount ?? (isActiveNativeSession(session) ? null : 0),
+    // Dormant sessions and older hosts can lack a queue index.
+    queuedCount: session.queuedCount ?? null,
     ...(slotId ? { slotId } : {}),
     mode: session.mode,
     ...(session.approvalMode ? { approvalMode: session.approvalMode } : {}),

@@ -21,6 +21,7 @@ import { openConversation, snapshotSession } from './conversation-view.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
+import { isActivelyQueuedForGeneration } from './queued-controls.js';
 import { isSettledState, type ManagerState, type SessionRecord } from './types.js';
 import { waitingSince } from './waiting-since.js';
 import { assertUnmanagedSession, assertWorkerLease } from './worker-lifecycle.js';
@@ -92,11 +93,7 @@ export function waitCommandStatus(
 function queuedCount(record: SessionRecord): number {
   let count = 0;
   for (const command of record.commands.queuedValues()) {
-    if (
-      command.generation === record.info.generation &&
-      command.leaseId === record.info.workerLeaseId
-    )
-      count++;
+    if (isActivelyQueuedForGeneration(record, command)) count++;
   }
   return count;
 }
@@ -132,10 +129,10 @@ function settledRow(state: ManagerState, record: SessionRecord): NativeSessionSu
     cached.reservationError === key.reservationError
   )
     return cached.row;
-  const row = nativeSessionSummary({
-    ...snapshotSession(record),
-    queuedCount: queuedCount(record),
-  });
+  const row = nativeSessionSummary(snapshotSession(record));
+  // A retained summary cannot attest to the current journal's queue.
+  if (state.dormant.has(record)) delete row.queuedCount;
+  else row.queuedCount = queuedCount(record);
   settledRows.set(record, { ...key, row });
   return row;
 }
@@ -185,10 +182,10 @@ export function readSession(
     events,
     cursor: after + events.length,
     hasMore: after + events.length < record.events.length,
-    commands: Array.from(
-      record.commands.recentValues(),
-      record.info.workerManaged ? toPassiveCommandReceipt : toPublicCommandReceipt,
-    ),
+    // Match the lease before public receipts strip the journal-only lease ID.
+    commands: [...record.commands.recentValues()]
+      .filter((command) => !command.queued || isActivelyQueuedForGeneration(record, command))
+      .map(record.info.workerManaged ? toPassiveCommandReceipt : toPublicCommandReceipt),
     pendingRequests: [...record.pendingRequests.values()],
     ...(hasNativeSessionAnalyticsAccumulatorData(record.analytics)
       ? { analytics: structuredClone(record.analytics) }

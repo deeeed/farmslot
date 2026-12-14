@@ -1,5 +1,6 @@
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
+import { isActivelyQueuedForGeneration } from './queued-controls.js';
 import type { SessionRecord } from './types.js';
 
 function earliest(times: Iterable<string | undefined>): string | undefined {
@@ -20,7 +21,7 @@ export function waitingSince(
   );
   const queuedInputSince = earliest(
     [...record.commands.queuedValues()]
-      .filter((command) => command.generation === record.info.generation)
+      .filter((command) => isActivelyQueuedForGeneration(record, command))
       .map((command) => command.queuedAt),
   );
   return {

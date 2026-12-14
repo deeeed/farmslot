@@ -422,25 +422,35 @@ export type ChatWaitSnapshot = Pick<
 > &
   Partial<Pick<NativeConversationSnapshot, 'analytics'>>;
 
+function resolveWaitReceipt(commands: readonly NativeCommandReceipt[], commandId?: string) {
+  let receipt = commandId ? commands.find((c) => c.commandId === commandId) : undefined;
+  if (!receipt?.mergedIntoCommandId) return { commandId, receipt };
+  const visited = new Set<string>();
+  const receipts = new Map(commands.map((c) => [c.commandId, c]));
+  while (receipt?.mergedIntoCommandId && !visited.has(receipt.commandId)) {
+    visited.add(receipt.commandId);
+    commandId = receipt.mergedIntoCommandId;
+    receipt = receipts.get(commandId);
+  }
+  return { commandId, receipt };
+}
+
 /**
  * Evaluate whether a live conversation snapshot satisfies a `farmslot chat wait`
  * or `farmslot chat send --wait` condition. Returns `null` to keep waiting.
  */
 export function evaluateChatWaitState(
   snapshot: ChatWaitSnapshot,
-  commandId?: string,
+  requestedId?: string,
   slotByScope?: ReadonlyMap<string, string>,
   copilot?: CopilotRuntimeSession,
 ): ChatWaitOutcome | null {
   const pendingRequests = summarizePendingRequests(snapshot.pendingRequests);
   const { turns, byCommandId } = projectChatConversation(snapshot.events, snapshot.commands);
+  const { commandId, receipt } = resolveWaitReceipt(snapshot.commands, requestedId);
   const targetTurn = commandId ? byCommandId.get(commandId) : turns.at(-1);
   const lastAssistantText = targetTurn?.assistantText?.trim() || undefined;
   const session = summarizeChatSnapshotSession(snapshot, slotByScope, copilot);
-  const receipt = commandId
-    ? snapshot.commands.find((cmd) => cmd.commandId === commandId)
-    : undefined;
-
   // When waiting for a specific commandId, check that command's own terminal evidence FIRST so a
   // subsequent queued turn's pending request never masks an already-finished command, and preserve
   // interrupted / failed outcomes accurately.
@@ -500,21 +510,9 @@ export function evaluateChatWaitState(
     };
   }
 
-  if (snapshot.session.state === 'failed') {
+  if (snapshot.session.state === 'failed' || snapshot.session.state === 'closed') {
     return {
-      outcome: 'failed',
-      session,
-      ...(commandId ? { commandId } : {}),
-      ...(receipt ? { receipt } : {}),
-      pendingRequests: [],
-      ...(lastAssistantText ? { lastAssistantText } : {}),
-      cursor: snapshot.cursor,
-    };
-  }
-
-  if (snapshot.session.state === 'closed') {
-    return {
-      outcome: 'closed',
+      outcome: snapshot.session.state,
       session,
       ...(commandId ? { commandId } : {}),
       ...(receipt ? { receipt } : {}),
