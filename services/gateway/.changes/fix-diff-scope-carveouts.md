@@ -1,0 +1,1 @@
+- Review instructions distinguish required baseline cleanup and documented release upgrades from unrelated tooling changes.

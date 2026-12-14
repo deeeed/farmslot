@@ -72,6 +72,10 @@ BLOCKER when the scope ticket does not cover the change and the PR title or desc
 - Repository-wide formatting churn.
 - Behavioral or production-code changes beyond the ticket's root cause (extra features, unsolicited edits to neighboring components or callers, or speculative fixes for unrelated paths not required by the ticket's acceptance criteria).
 
+Apply these two scope exceptions only after checking the diff.
+- Exempt suppression baseline cleanup required by lint or type checks on touched files from build/tooling scope blockers. The diff must only remove entries or strictly decrease individual counts. Review new suppressions, increased counts or wider disables even if the total falls.
+- If the PR description or commit history explicitly documents a dependency upgrade to a published release, check package.json and matching lockfile changes for compatibility and correctness. This includes replacing a temporary patch. Missing ticket coverage warrants at most a minor request for a link, never a scope BLOCKER. Unrelated third-party additions and unexplained lockfile churn remain scope blockers.
+
 QUESTION, not a blocker: when the scope ticket does not cover one of these changes but the PR title or description states it as the PR's purpose, report a minor finding that asks "Link the ticket that covers <change>."
 Scope unverified: when no scope ticket was found, or several could apply and none is preferred, report a minor finding that says "Scope unverified" and asks for the ticket link. Scope unverified is never a blocker by itself; a silent sensitive change is still a blocker.
 

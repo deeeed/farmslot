@@ -20,6 +20,8 @@ const sensitivePaths = [
   [
     'build/tooling configuration',
     /(^|\/)(?:[^/]*\.config\.[^/]+|tsconfig[^/]*\.json|\.?(?:babelrc|eslintrc|prettierrc)[^/]*|\.tool-versions|Makefile|Dockerfile[^/]*|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties)$/i,
+    // A baseline can match a config glob. Review its entries under the diff rule below.
+    /(^|\/)\.?(?:oxlint|eslint|eslintrc|tsc|tsconfig|knip)(?:\.config)?[.-](?:suppressions|baseline)\.json$/i,
   ],
 ];
 
@@ -39,6 +41,10 @@ const REVIEW_DIFF_SCOPE_RULE = [
   ...sensitivePaths.map(([category]) => `- ${category}.`),
   '- Repository-wide formatting churn.',
   "- Behavioral or production-code changes beyond the ticket's root cause (extra features, unsolicited edits to neighboring components or callers, or speculative fixes for unrelated paths not required by the ticket's acceptance criteria).",
+  '',
+  'Apply these two scope exceptions only after checking the diff.',
+  '- Exempt suppression baseline cleanup required by lint or type checks on touched files from build/tooling scope blockers. The diff must only remove entries or strictly decrease individual counts. Review new suppressions, increased counts or wider disables even if the total falls.',
+  '- If the PR description or commit history explicitly documents a dependency upgrade to a published release, check package.json and matching lockfile changes for compatibility and correctness. This includes replacing a temporary patch. Missing ticket coverage warrants at most a minor request for a link, never a scope BLOCKER. Unrelated third-party additions and unexplained lockfile churn remain scope blockers.',
   '',
   'QUESTION, not a blocker: when the scope ticket does not cover one of these changes but the PR title or description states it as the PR\'s purpose, report a minor finding that asks "Link the ticket that covers <change>."',
   'Scope unverified: when no scope ticket was found, or several could apply and none is preferred, report a minor finding that says "Scope unverified" and asks for the ticket link. Scope unverified is never a blocker by itself; a silent sensitive change is still a blocker.',
@@ -65,7 +71,7 @@ function publishedWordingViolations(text) {
 function diffScopeCandidates(files) {
   return [...new Set(files)].flatMap((file) =>
     sensitivePaths
-      .filter(([, pattern]) => pattern.test(file))
+      .filter(([, pattern, exclude]) => pattern.test(file) && !exclude?.test(file))
       .map(([category]) => ({ file, category })),
   );
 }
@@ -81,7 +87,7 @@ function buildDiffScopePacket(files, unavailable, approvalPolicy) {
     '### Whole-contribution path inventory',
     unavailable ? `Scope unverified: ${unavailable}` : JSON.stringify(unique),
     '',
-    '### Sensitive-path candidates the scope ticket must cover',
+    '### Sensitive-path candidates to check against the scope rules',
     unavailable ? 'Scope unverified' : JSON.stringify(candidates),
     "The path scan cannot detect changes beyond the ticket's root cause, unrelated refactors, formatting churn or single-caller abstractions. Review the diff for those as well.",
   ].join('\n');

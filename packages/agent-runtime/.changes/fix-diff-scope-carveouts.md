@@ -1,0 +1,1 @@
+- Review required suppression pruning and documented dependency upgrades without treating them as automatic scope blockers.

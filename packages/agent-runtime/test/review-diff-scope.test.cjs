@@ -34,6 +34,50 @@ test('sensitive paths are candidates, while product hooks and required tests sta
   );
 });
 
+test('suppression baselines stay in the inventory without a tooling flag', () => {
+  const files = [
+    'oxlint-suppressions.json',
+    'web/eslint-suppressions.json',
+    'tsc-suppressions.json',
+    'tools/knip-baseline.json',
+    'web/eslint.config.suppressions.json',
+    'tsconfig-suppressions.json',
+  ];
+  assert.deepEqual(diffScopeCandidates(files), []);
+  const packet = buildDiffScopePacket(files);
+  assert.ok(packet.includes(JSON.stringify([...files].sort())));
+  assert.match(packet, /only remove entries or strictly decrease individual counts/);
+  assert.match(packet, /new suppressions, increased counts or wider disables/);
+  assert.deepEqual(
+    diffScopeCandidates([
+      '.github/tsconfig-suppressions.json',
+      'tsconfig.build.json',
+      'eslint.config.js',
+    ]),
+    [
+      { file: '.github/tsconfig-suppressions.json', category: 'CI/workflow' },
+      { file: 'tsconfig.build.json', category: 'build/tooling configuration' },
+      { file: 'eslint.config.js', category: 'build/tooling configuration' },
+    ],
+  );
+});
+
+test('documented release upgrades get compatibility review without excusing unrelated changes', () => {
+  const packet = buildDiffScopePacket(['web/package.json', 'pnpm-lock.yaml']);
+  assert.match(packet, /never a scope BLOCKER/);
+  assert.match(packet, /PR description or commit history explicitly documents/);
+  assert.match(packet, /published release/);
+  assert.match(packet, /replacing a temporary patch/);
+  assert.match(packet, /compatibility and correctness/);
+  assert.match(packet, /at most a minor/);
+  assert.match(
+    packet,
+    /Unrelated third-party additions and unexplained lockfile churn remain scope blockers/,
+  );
+  assert.match(packet, /"file":"web\/package.json","category":"dependency\/lockfile"/);
+  assert.match(packet, /"file":"pnpm-lock.yaml","category":"dependency\/lockfile"/);
+});
+
 test('scope packet lists every file without granting an exception or treating an unreadable diff as clean', () => {
   const packet = buildDiffScopePacket(['src/order.ts', 'AGENTS.md', 'AGENTS.md']);
   assert.ok(packet.startsWith(REVIEW_DIFF_SCOPE_RULE));
