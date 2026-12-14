@@ -23,6 +23,7 @@ import {
   resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
 
+import '../../config/dispatch-preferences-section.js';
 import '../native-subagents-ui.js';
 
 import { renderConversationArtifactsDrawer } from '../native-artifacts-drawer.js';
@@ -450,6 +451,12 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
   return html`
     ${SAVED_PAGE_STYLE} ${renderSavedPageDialog(host)} ${renderHistoryNotice(host)}
     ${renderHeaderOrCompactStatus(host, headerContext, session, readError)}
+    ${headerContext.sessionSwitcher && !host.compact
+      ? html`<details>
+          <summary>Chat composer settings</summary>
+          <dispatch-preferences-section composer-only></dispatch-preferences-section>
+        </details>`
+      : nothing}
     ${renderConversationArtifactsDrawer({
       open: host.artifactsDrawerOpen,
       items: artifacts,

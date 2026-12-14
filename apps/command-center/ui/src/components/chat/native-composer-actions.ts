@@ -61,7 +61,7 @@ export interface CommandCenterComposerInput {
 }
 
 export function isComposerSubmit(
-  event: KeyboardEvent,
+  event: Pick<KeyboardEvent, 'key' | 'isComposing' | 'altKey' | 'metaKey' | 'ctrlKey' | 'shiftKey'>,
   shortcut: ComposerShortcut,
   launching = false,
 ): boolean {
@@ -76,7 +76,7 @@ export function isNativeTurnActive(state: NativeSessionInfo['state'] | undefined
 }
 
 /**
- * Resolve state-aware Command Center composer controls, matching Companion's `native-composer.ts`:
+ * Resolve Command Center composer controls using the preferred running action:
  * - Idle: single primary Send button (no Steer/Stop clutter).
  * - Active turn with empty draft: compact Stop button only (when interruptible).
  * - Active turn with draft and steer capability: preferred action first, then the other action and Stop.

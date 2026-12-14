@@ -10,6 +10,7 @@ import type {
 import { litText } from '../../testing/lit-text.js';
 
 import {
+  isComposerSubmit,
   isNativeTurnActive,
   renderComposerActionButton,
   renderComposerStopButton,
@@ -38,6 +39,52 @@ function makeSession(
     ...overrides,
   };
 }
+
+test('composer shortcuts preserve launch and reply defaults and ignore Alt and IME input', () => {
+  const enter = {
+    key: 'Enter',
+    isComposing: false,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+  };
+  // Each expected pair is [plain Enter, Shift+Enter].
+  for (const [shortcut, reply, launch] of [
+    ['default', [false, false], [true, false]],
+    ['Enter', [true, false], [true, false]],
+    ['Shift+Enter', [false, true], [false, true]],
+  ] as const) {
+    for (const launching of [false, true]) {
+      const expected = launching ? launch : reply;
+      for (const shiftKey of [false, true]) {
+        const key = { ...enter, shiftKey };
+        assert.equal(isComposerSubmit(key, shortcut, launching), expected[Number(shiftKey)]);
+        assert.equal(isComposerSubmit({ ...key, ctrlKey: true }, shortcut, launching), true);
+        assert.equal(isComposerSubmit({ ...key, metaKey: true }, shortcut, launching), true);
+        assert.equal(isComposerSubmit({ ...key, altKey: true }, shortcut, launching), false);
+        assert.equal(isComposerSubmit({ ...key, isComposing: true }, shortcut, launching), false);
+      }
+    }
+  }
+});
+
+test('Queue first keeps Steer available as an explicit override', () => {
+  const state = resolveCommandCenterComposerState({
+    session: makeSession({ state: 'running' }),
+    draft: 'Check the next change',
+    canSend: true,
+    canStop: true,
+    steerAvailable: true,
+    shortcut: 'Shift+Enter',
+    delivery: 'queue',
+  });
+  assert.equal(state.primaryAction?.kind, 'queue');
+  assert.equal(state.primaryAction?.delivery, undefined);
+  assert.equal(state.secondaryAction?.kind, 'steer');
+  assert.equal(state.secondaryAction?.delivery, 'steer');
+  assert.equal(state.shortcutHint, 'Shift+Enter to queue');
+});
 
 test('isNativeTurnActive only treats running and waiting states as active', () => {
   assert.equal(isNativeTurnActive('running'), true);

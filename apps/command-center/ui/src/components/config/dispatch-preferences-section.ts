@@ -1,5 +1,5 @@
 import { html, LitElement, nothing } from 'lit';
-import { customElement, state } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   getResourceNativeOwnerId,
@@ -48,6 +48,7 @@ const TRANSPORT_OPTIONS: readonly TransportOption[] = [
 
 @customElement('dispatch-preferences-section')
 export class DispatchPreferencesSection extends LitElement {
+  @property({ type: Boolean, attribute: 'composer-only' }) composerOnly = false;
   @state() private _savedTransport: PreferredDispatchTransport | null = null;
   @state() private _savedScope: 'scoped' | 'client' | 'none' = 'none';
   @state() private _showAccountProfiles = false;
@@ -155,11 +156,11 @@ export class DispatchPreferencesSection extends LitElement {
   private _renderChatPreferences() {
     return html`
       <div class="cp-section">
-        <div class="cp-section-title">Chat composer</div>
+        ${this.composerOnly ? nothing : html`<div class="cp-section-title">Chat composer</div>`}
         <div class="cp-auto-card">
           ${this._composerChoice<ComposerShortcut>(
             'Send shortcut',
-            'Default uses Enter for new chats and Ctrl/⌘ + Enter for replies. Choose a shortcut for both. The other key inserts a line break.',
+            'Default uses Enter for new chats and Ctrl/⌘ + Enter for replies. Choose a shortcut for both. The other key inserts a line break. When the slash menu is open, Enter selects a command.',
             ['default', 'Enter', 'Shift+Enter'],
             this._shortcut,
             (shortcut) => writeComposerPreference({ shortcut }, this._scopeKey),
@@ -180,15 +181,22 @@ export class DispatchPreferencesSection extends LitElement {
   }
 
   override render() {
-    const effective: PreferredDispatchTransport = this._savedTransport ?? 'native';
-    const scopeCaption =
-      this._savedScope === 'scoped'
-        ? 'Saved for this account on this browser'
-        : this._savedScope === 'client'
-          ? 'Saved for this browser'
-          : 'Default (Farmslot Chat when supported)';
     return html`
       <style>
+        dispatch-preferences-section[composer-only] .cp-auto-card-head {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px;
+          margin-top: 10px;
+        }
+        dispatch-preferences-section[composer-only] .cp-auto-card-head > div:first-child {
+          flex: 1 1 280px;
+        }
+        dispatch-preferences-section[composer-only] .cp-auto-subtitle {
+          color: ${colors.textSecondary};
+          font-size: ${fonts.sizeXs};
+        }
         dispatch-preferences-section .dp-segment {
           display: inline-flex;
           border: 1px solid ${colors.bgCardHover};
@@ -227,6 +235,20 @@ export class DispatchPreferencesSection extends LitElement {
           margin-top: 4px;
         }
       </style>
+      ${this.composerOnly ? nothing : this._renderDispatchPreferences()}
+      ${this._renderChatPreferences()}
+    `;
+  }
+
+  private _renderDispatchPreferences() {
+    const effective: PreferredDispatchTransport = this._savedTransport ?? 'native';
+    const scopeCaption =
+      this._savedScope === 'scoped'
+        ? 'Saved for this account on this browser'
+        : this._savedScope === 'client'
+          ? 'Saved for this browser'
+          : 'Default (Farmslot Chat when supported)';
+    return html`
       <div class="cp-section" data-testid="cc-settings-dispatch">
         <div class="cp-section-title">Dispatch</div>
         <div class="cp-auto-card">
@@ -286,7 +308,6 @@ export class DispatchPreferencesSection extends LitElement {
           </div>
         </div>
       </div>
-      ${this._renderChatPreferences()}
     `;
   }
 }
