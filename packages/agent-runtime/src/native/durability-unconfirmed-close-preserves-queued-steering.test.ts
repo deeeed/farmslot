@@ -47,6 +47,9 @@ test('an unconfirmed close preserves queued steering and a confirmed close cance
     );
     appendDurable(journal, { info: stopped });
     const confirmed = new NativeSessionManager(fixture.root);
+    assert.equal(Object.hasOwn(confirmed.list('owner')[0]!, 'queuedCount'), false);
+    assert.equal(confirmed.read('owner', session.id).session.queuedCount, 1);
+    assert.equal(confirmed.list('owner')[0]?.queuedCount, 1);
     await confirmed.close('owner', session.id);
     const command = new NativeSessionManager(fixture.root).read('owner', session.id).commands[0];
     assert.equal(command?.queued, false);

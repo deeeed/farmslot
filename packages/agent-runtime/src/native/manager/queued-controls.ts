@@ -7,7 +7,10 @@ import {
   type NativeCommandReceipt,
   type NativeSessionSteerAllQueuedResult,
 } from '@farmslot/protocol';
-import { coalesceNativeQueuedTexts } from '@farmslot/protocol/native-session-models/queued-followups';
+import {
+  coalesceNativeQueuedTexts,
+  isNativeReceiptActivelyQueued,
+} from '@farmslot/protocol/native-session-models/queued-followups';
 
 import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
 import { toPublicCommandReceipt } from './command-receipts.js';
@@ -30,12 +33,15 @@ interface QueuedCommandSnapshot {
   previousMergedInto: StoredCommand['mergedIntoCommandId'];
 }
 
-function isActivelyQueuedForGeneration(record: SessionRecord, command: StoredCommand): boolean {
+// Only a preflight rejection or a durably restored refusal permits an ordinary send.
+export class QueueDrainRefused extends Error {}
+
+export function isActivelyQueuedForGeneration(
+  record: Pick<SessionRecord, 'info'>,
+  command: StoredCommand,
+): boolean {
   return Boolean(
-    command.queued &&
-    !command.submitted &&
-    command.state !== 'failed' &&
-    command.state !== 'completed' &&
+    isNativeReceiptActivelyQueued(command) &&
     command.outcome === undefined &&
     command.generation === record.info.generation &&
     command.leaseId === record.info.workerLeaseId,
@@ -101,7 +107,7 @@ function collectCoalescedAttachments(
   }
   if (combined.length > NATIVE_ATTACHMENT_MAX_COUNT) {
     throw Object.assign(
-      new Error(
+      new QueueDrainRefused(
         `Cannot coalesce queued messages: combined attachments (${combined.length}) exceed the limit of ${NATIVE_ATTACHMENT_MAX_COUNT}`,
       ),
       { code: 'INVALID_PARAMS' },
@@ -262,7 +268,7 @@ export async function steerAllQueuedCommands(
       state,
       record,
       snapshots,
-      new Error('Runner refused the steered message; queued messages were preserved'),
+      new QueueDrainRefused('Runner refused the steered message; queued messages were preserved'),
     );
   }
 

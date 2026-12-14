@@ -1,4 +1,8 @@
-import type { NativeChatAttachmentInput, NativeSessionSendResult } from '@farmslot/protocol';
+import type {
+  NativeChatAttachmentInput,
+  NativeSessionSendResult,
+  NativeSessionSteerAllQueuedResult,
+} from '@farmslot/protocol';
 
 import { toPublicAttachmentRefs } from '../attachments.js';
 import { isInteractiveCompactCommand } from '../commands.js';
@@ -15,6 +19,7 @@ import {
 } from './input-queue.js';
 import { persistRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
+import { isActivelyQueuedForGeneration, QueueDrainRefused } from './queued-controls.js';
 import type { ManagerState, SessionRecord, StoredCommand } from './types.js';
 
 async function steerViaInterrupt(
@@ -139,6 +144,7 @@ export async function steerSessionInput(
   commandId: string,
   text: string,
   attachments?: NativeChatAttachmentInput[],
+  drainQueued?: () => Promise<NativeSessionSteerAllQueuedResult>,
 ): Promise<NativeSessionSendResult> {
   const record = ownedRecord(state, owner, id);
   const adapter = record.adapter;
@@ -163,5 +169,40 @@ export async function steerSessionInput(
   const resolvedAttachments = resolveTurnAttachments(state, record, normalizedAttachments);
   if (interruptSteer)
     return steerViaInterrupt(state, record, commandId, text, normalizedAttachments);
+  // Only an incoming direct steer can keep a turn open indefinitely. Explicit queue
+  // drains call this without a callback so their command-ID snapshot stays authoritative.
+  if (drainQueued) {
+    const queued = queuedInputKind(record);
+    if (queued === 'compaction')
+      return sendSessionInput(state, owner, id, commandId, text, normalizedAttachments);
+    if (queued) {
+      const { generation, workerLeaseId } = record.info;
+      let deliver = steerSessionInput;
+      try {
+        await drainQueued();
+      } catch (error) {
+        // Only a clean refusal leaves the original queue intact for an ordinary send.
+        if (!(error instanceof QueueDrainRefused)) throw error;
+        deliver = sendSessionInput;
+      }
+      if (
+        state.sessions.get(id) !== record ||
+        generation !== record.info.generation ||
+        workerLeaseId !== record.info.workerLeaseId
+      )
+        throw new Error('Native session changed while draining queued messages');
+      return deliver(state, owner, id, commandId, text, normalizedAttachments);
+    }
+  }
   return steerDirectly(state, record, commandId, text, normalizedAttachments, resolvedAttachments);
+}
+
+function queuedInputKind(record: SessionRecord): 'compaction' | 'messages' | undefined {
+  let queued: 'messages' | undefined;
+  for (const pending of record.commands.queuedValues()) {
+    if (!isActivelyQueuedForGeneration(record, pending)) continue;
+    if (isInteractiveCompactCommand(pending.text)) return 'compaction';
+    queued = 'messages';
+  }
+  return queued;
 }

@@ -14,4 +14,6 @@ export interface NativeSessionWaiting {
   pendingRequestSince?: string;
   /** When the oldest input still in the queue was queued. Absent when none, or on older hosts. */
   queuedInputSince?: string;
+  /** Active inputs for this session generation on list and read responses. Absent on older hosts. */
+  queuedCount?: number;
 }

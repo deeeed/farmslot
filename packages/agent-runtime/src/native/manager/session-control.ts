@@ -21,6 +21,7 @@ import { openConversation, snapshotSession } from './conversation-view.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
+import { isActivelyQueuedForGeneration } from './queued-controls.js';
 import { isSettledState, type ManagerState, type SessionRecord } from './types.js';
 import { waitingSince } from './waiting-since.js';
 import { assertUnmanagedSession, assertWorkerLease } from './worker-lifecycle.js';
@@ -88,6 +89,15 @@ export function waitCommandStatus(
   });
 }
 
+// The queue index outlives the bounded receipt window. Never hydrate a journal for a count.
+function queuedCount(record: SessionRecord): number {
+  let count = 0;
+  for (const command of record.commands.queuedValues()) {
+    if (isActivelyQueuedForGeneration(record, command)) count++;
+  }
+  return count;
+}
+
 interface SettledRow {
   persisted: unknown;
   analytics: SessionRecord['analytics'];
@@ -120,6 +130,9 @@ function settledRow(state: ManagerState, record: SessionRecord): NativeSessionSu
   )
     return cached.row;
   const row = nativeSessionSummary(snapshotSession(record));
+  // A retained summary cannot attest to the current journal's queue.
+  if (state.dormant.has(record)) delete row.queuedCount;
+  else row.queuedCount = queuedCount(record);
   settledRows.set(record, { ...key, row });
   return row;
 }
@@ -133,7 +146,13 @@ export function listSessions(state: ManagerState, owner: string): NativeSessionS
       continue;
     }
     reconcileMissingProcess(state, record, state.processObservations);
-    rows.push(nativeSessionSummary({ ...snapshotSession(record), ...waitingSince(record) }));
+    rows.push(
+      nativeSessionSummary({
+        ...snapshotSession(record),
+        ...waitingSince(record),
+        queuedCount: queuedCount(record),
+      }),
+    );
   }
   return rows;
 }
@@ -159,13 +178,15 @@ export function readSession(
     bytes += size;
   }
   return {
-    session: snapshotSession(record),
+    session: { ...snapshotSession(record), queuedCount: queuedCount(record) },
     events,
     cursor: after + events.length,
     hasMore: after + events.length < record.events.length,
-    commands: Array.from(
-      record.commands.recentValues(),
-      record.info.workerManaged ? toPassiveCommandReceipt : toPublicCommandReceipt,
+    // Keep receipt history across leases. Only active standalone inputs expose previews.
+    commands: Array.from(record.commands.recentValues(), (command) =>
+      !record.info.workerManaged && isActivelyQueuedForGeneration(record, command)
+        ? toPublicCommandReceipt(command)
+        : toPassiveCommandReceipt(command),
     ),
     pendingRequests: [...record.pendingRequests.values()],
     ...(hasNativeSessionAnalyticsAccumulatorData(record.analytics)

@@ -24,6 +24,7 @@ import {
   type NativeSessionReadResult,
   type NativeSessionRenameResult,
   type NativeSessionSendResult,
+  type NativeSessionSteerAllQueuedResult,
   type NativeSessionSubscribeResult,
   type NativeSessionTargetParams,
   normalizeNativeSessionEnv,
@@ -41,7 +42,12 @@ import { createEmitter } from '../envelope.js';
 import type { GatewayClient, GatewayConnection } from '../gateway-client.js';
 import type { OutputContext } from '../output.js';
 
-import { type ChatReadResult, renderReadTranscript, renderSessionTable } from './chat-format.js';
+import {
+  type ChatReadResult,
+  renderChatWait,
+  renderReadTranscript,
+  renderSessionTable,
+} from './chat-format.js';
 import {
   buildChatSessionList,
   chatSessionScopeKey,
@@ -53,7 +59,6 @@ import {
   describeSendReceipt,
   evaluateChatWaitState,
   formatCopilotStartError,
-  formatInteractiveCardsPlainText,
   isActiveNativeSession,
   isCopilotRuntimeReady,
   isCopilotStatusUnsupportedError,
@@ -61,10 +66,10 @@ import {
   isObservationChangedError,
   matchesCopilotNativeSession,
   resolveChatTarget,
-  sanitizeTerminalText,
   summarizeChatSession,
   summarizePendingRequests,
 } from './chat-model.js';
+import { summarizeQueuedMessages } from './chat-summary.js';
 import { projectRecentChat } from './chat-turns.js';
 
 const DEFAULT_WAIT_TIMEOUT_SEC = 300;
@@ -506,6 +511,7 @@ export async function readChatSession(
   return {
     session: summarizeChatSession(latestPage.session, slotMap, copilot, analytics),
     ...projectRecentChat(allEvents, latestPage.commands, last),
+    queuedMessages: summarizeQueuedMessages(latestPage.commands, latestPage.session.generation),
     pendingRequests: summarizePendingRequests(latestPage.pendingRequests),
     cursor: latestPage.cursor,
     ...(latestPage.hasMore ? { incomplete: true } : {}),
@@ -1184,10 +1190,7 @@ export function registerChatCommand(program: Command): void {
       '--wait-timeout <sec>',
       `Turn wait deadline in seconds (default: ${DEFAULT_WAIT_TIMEOUT_SEC}; distinct from root --timeout ms)`,
     )
-    .option(
-      '--queue',
-      'On a busy session, wait for its turn to end instead of adding the message at its next tool boundary',
-    )
+    .option('--queue', 'Queue until the turn ends or a later steer drains the queue')
     .action(
       async (
         target: string,
@@ -1229,25 +1232,7 @@ export function registerChatCommand(program: Command): void {
             ctx.output,
             `${green('Sent')} command ${dim(result.commandId.slice(0, 8))} to ${bold(result.session.name ?? result.session.id.slice(0, 8))} (${describeSendReceipt(result.receipt)})`,
           );
-          if (result.wait) {
-            writeLine(ctx.output, `Outcome: ${bold(result.wait.outcome)}`);
-            if (result.wait.lastAssistantText) {
-              writeLine(
-                ctx.output,
-                sanitizeTerminalText(
-                  formatInteractiveCardsPlainText(result.wait.lastAssistantText),
-                ),
-              );
-            }
-            if (result.wait.pendingRequests.length > 0) {
-              writeLine(
-                ctx.output,
-                yellow(
-                  `Blocked on ${result.wait.pendingRequests.length} pending request(s): ${result.wait.pendingRequests.map((r) => `${r.requestId} (${sanitizeTerminalText(r.title)})`).join(', ')}`,
-                ),
-              );
-            }
-          }
+          if (result.wait) writeLine(ctx.output, renderChatWait(result.wait, true));
         } catch (err) {
           emit.fail(err);
         } finally {
@@ -1289,8 +1274,41 @@ export function registerChatCommand(program: Command): void {
     );
 
   chat
+    .command('steer-queued')
+    .description('Merge queued follow-ups in FIFO order and steer them into the session')
+    .argument('<target>', 'Session name, UUID, or unique UUID prefix')
+    .action(async (target: string, _opts, cmd: Command) => {
+      const ctx = resolveContext(cmd);
+      const emit = createEmitter(ctx.output, cmd);
+      try {
+        const node = selectedNodeOption(cmd);
+        const inventory = await fetchSessions(ctx.client, node);
+        const session = resolveChatTarget(inventory.sessions, target, {
+          executionNodeId: node,
+          unavailableExecutionNodes: inventory.unavailableExecutionNodes,
+          copilot: isCopilotTargetAlias(target)
+            ? await resolveCopilotForAlias(ctx.client)
+            : undefined,
+        });
+        const result = await ctx.client.call<NativeSessionSteerAllQueuedResult>(
+          Methods.NATIVE_SESSION_STEER_ALL_QUEUED,
+          { sessionId: session.id, executionNodeId: session.executionNodeId },
+        );
+        if (emit.machine) return emit.ok(result);
+        writeLine(
+          ctx.output,
+          result.steered
+            ? `Merged ${result.count} queued messages (${result.commandId}, ${result.queued ? 'queued' : result.state})`
+            : 'No queued messages.',
+        );
+      } catch (err) {
+        emit.fail(err);
+      }
+    });
+
+  chat
     .command('read')
-    .description('Read structured recent turns, tool calls, and pending requests')
+    .description('Read recent turns, queued messages, tool calls, and pending requests')
     .argument('<target>', 'Session name, UUID, or unique UUID prefix')
     .option('--last <n>', `Number of recent turns to return (default: ${DEFAULT_READ_LAST_TURNS})`)
     .action(async (target: string, opts: { last?: string }, cmd: Command) => {
@@ -1355,24 +1373,7 @@ export function registerChatCommand(program: Command): void {
           emit.ok(result);
           return;
         }
-        writeLine(
-          ctx.output,
-          `${bold(result.session.name ?? result.session.id.slice(0, 8))}: ${bold(result.outcome)} (${result.session.status})`,
-        );
-        if (result.lastAssistantText) {
-          writeLine(
-            ctx.output,
-            sanitizeTerminalText(formatInteractiveCardsPlainText(result.lastAssistantText)),
-          );
-        }
-        if (result.pendingRequests.length > 0) {
-          writeLine(
-            ctx.output,
-            yellow(
-              `Pending requests: ${result.pendingRequests.map((r) => `${r.requestId} (${sanitizeTerminalText(r.title)})`).join(', ')}`,
-            ),
-          );
-        }
+        writeLine(ctx.output, renderChatWait(result));
       } catch (err) {
         emit.fail(err);
       } finally {
