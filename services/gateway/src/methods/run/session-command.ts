@@ -205,7 +205,8 @@ function nativeIdBinding(run: Run, context: AgentContext, runner: string) {
   const capability = getRunnerDefinition(runner).sessionContinuation;
   if (
     run.transport !== 'native' ||
-    !worker?.generation ||
+    !worker?.closedAt ||
+    !worker.generation ||
     !worker.sessionId ||
     !worker.leaseId ||
     !worker.executionNodeId ||
@@ -262,6 +263,13 @@ export async function runSessionCommand(
       `Agent context '${context.id}' records no known runner${rawRunner ? ` (got '${rawRunner}')` : ''}.`,
     );
   }
+  if (context.nativeSession?.profile)
+    return unsupported(
+      run.id,
+      role,
+      'session-reload-unsupported',
+      'The named account directory is available only on the native host. Use Continue in Chat.',
+    );
   if (!runnerSupportsSessionReload(runner)) {
     return unsupported(
       run.id,
@@ -318,7 +326,7 @@ export async function runSessionCommand(
     ...(blindBoundary ? { blindTrialBoundary: blindBoundary } : {}),
     effort: run.effort,
     runtimeDir:
-      native && runner === 'codex' && !native.profile
+      native && runner === 'codex'
         ? (native.stateDirectory ?? path.posix.join(runtimeDir, 'native-workers', native.sessionId))
         : runtimeDir,
     safetyTier,

@@ -254,15 +254,20 @@ export async function resolveResumePrevious(
         record.info.nativeSessionId === params.resumeSessionId &&
         record.info.runner === params.runner,
     );
-  // Journal replay order is independent of creation order. A chat and its closed
-  // worker share a runner ID, but subsequent chat resumes keep the chat journal.
-  const previous =
-    (!workerLaunch &&
-      matches.find(
+  // Replay order cannot tell the worker journal from its standalone continuation.
+  const previous = workerLaunch
+    ? matches.find(
+        ({ info, context }) =>
+          info.workerManaged &&
+          !context.continuedFrom &&
+          ('sessionId' in params
+            ? info.id === params.sessionId
+            : info.workerLeaseId === workerLaunch.leaseId),
+      )
+    : (matches.find(
         (record) =>
           record.context.continuedFrom && record.info.ownerPrincipalId === ownerPrincipalId,
-      )) ||
-    matches[0];
+      ) ?? matches[0]);
   if (!previous || previous.info.ownerPrincipalId !== ownerPrincipalId)
     throw new Error('Resume requires an owned native session');
   // A resume continues the saved history, so a dormant session is replayed first.

@@ -7,15 +7,16 @@ import test from 'node:test';
 import { Methods } from '@farmslot/protocol';
 
 import { NativeSessionClient } from './client.js';
-import { setup, until } from './durability.test-support.js';
+import { setup, stopNativeStack, until } from './durability.test-support.js';
+import { refreshAndRehydrateStaleHost } from './host-drain-rehydrate.js';
 import { type HostIdentity, socketDirectory } from './ipc.js';
 import { routeNativeSession } from './service.js';
-import { alive, readJson } from './storage.js';
+import { readJson } from './storage.js';
 import { NATIVE_SESSION_LIST_WAITS } from './supervision.js';
 import { NATIVE_WORKER_CANCEL_COMMAND, type NativeWorkerLaunch } from './worker-launch.js';
 import { routeNativeWorkerSession } from './worker-service.js';
 
-test('worker host rejects public input and accepts only leased commands and permission replies', async () => {
+test('worker host rejects public input and accepts only leased commands and permission replies', async (t) => {
   const fixture = setup();
   const client = new NativeSessionClient(fixture.root);
   const launch: NativeWorkerLaunch = {
@@ -125,25 +126,38 @@ test('worker host rejects public input and accepts only leased commands and perm
     assert.equal(chat.workerLeaseId, undefined);
     assert.equal(chat.approvalMode, 'ask');
     await assert.rejects(open(), /input owner/);
+    await t.test('idle continued chat survives host drain before input', async () => {
+      const file = join(fixture.root, 'host.json');
+      const before = readJson<HostIdentity>(file);
+      writeFileSync(file, JSON.stringify({ ...before, runtimeVersion: '0.0.0' }));
+      assert.equal((await refreshAndRehydrateStaleHost(client)).rehydrated, 1);
+      const restored = await client.inspect('operator', chat.id);
+      assert.notEqual(restored.hostPid, chat.hostPid);
+      assert.equal(restored.id, chat.id);
+      assert.equal(restored.nativeSessionId, session.nativeSessionId);
+      assert.equal(restored.nativeSessionHasInput, true);
+      assert.equal(restored.state, 'idle');
+    });
     await client.close('operator', chat.id);
-    const resumed = await client.create('operator', {
+    const resume = {
       runner: session.runner,
       cwd: fixture.cwd,
       resumeSessionId: session.nativeSessionId,
-    });
+    };
+    const resumed = await client.create('operator', resume);
     assert.equal(resumed.id, chat.id);
     await client.close('operator', resumed.id);
+    await t.test('closed chat prevents worker recovery and handoff', async () => {
+      const recovery = { ...target, ...resume, commandId: randomUUID() };
+      await assert.rejects(client.resumeWorker('owner', recovery, launch), /continued in Chat/);
+      await assert.rejects(
+        client.transferWorker('owner', target, { ...launch, leaseId: randomUUID() }),
+        /continued in Chat/,
+      );
+    });
     assert.deepEqual(readFileSync(journal), original);
   } finally {
-    const file = join(fixture.root, 'host.json');
-    if (existsSync(file)) {
-      const host = readJson<HostIdentity>(file);
-      if (alive(host.pid)) {
-        process.kill(host.pid, 'SIGTERM');
-        await until(() => !alive(host.pid));
-      }
-    }
+    await stopNativeStack(fixture);
     rmSync(socketDirectory(fixture.root), { recursive: true, force: true });
-    fixture.restore();
   }
 });

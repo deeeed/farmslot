@@ -48,6 +48,7 @@ import { type ManagerState, type SessionRecord, UUID_PATTERN } from './types.js'
 import {
   assertWorkerLease,
   assertWorkerNotCancelled,
+  assertWorkerNotContinued,
   resumeCancellationPath,
 } from './worker-lifecycle.js';
 
@@ -56,7 +57,7 @@ interface StartSessionOptions {
   ownerPrincipalId: string;
   params: NativeSessionCreateParams;
   reservedId?: string;
-  continuation?: { continuedFrom: string; continuedHome?: string };
+  continuation?: { continuedFrom: string; continuedHome?: string; nativeSessionHasInput?: boolean };
   workerLaunch?: NativeWorkerLaunch;
   assertResumeCurrent?: () => void;
   relocation?: NativeWorkerResumeParams['relocation'];
@@ -181,7 +182,6 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     workerLaunch,
     assertResumeCurrent,
     relocation,
-    requester,
   } = options;
   assertResumeCurrent?.();
   const { requestedName, requestedEnv, profile } = validateInitialSessionOptions(
@@ -235,6 +235,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
   const existing = existingCreation(state, ownerPrincipalId, params, reservedId, workerLaunch);
   if (existing) return createdSession(existing);
   if (reservedId && workerLaunch) assertWorkerNotCancelled(state, reservedId);
+  if (workerLaunch && previous) assertWorkerNotContinued(state, previous.info.id);
   assertNoActiveResumeOwner(state, params.resumeSessionId);
   const effort = workerLaunch
     ? workerLaunch.effort
@@ -266,8 +267,9 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     previous,
     profile,
     workerLaunch,
-    requester,
+    requester: options.requester,
   });
+  if (options.continuation) info.nativeSessionHasInput = options.continuation.nativeSessionHasInput;
   const record = reserveSessionRecord(
     state,
     info,
@@ -388,7 +390,11 @@ export function continueWorkerSession(
       state,
       ownerPrincipalId: owner,
       requester,
-      continuation: { continuedFrom: sessionId, continuedHome: codexHome },
+      continuation: {
+        continuedFrom: sessionId,
+        continuedHome: codexHome,
+        nativeSessionHasInput: info.nativeSessionHasInput,
+      },
       assertResumeCurrent,
       trustedExecutable: info.executable,
       params: {

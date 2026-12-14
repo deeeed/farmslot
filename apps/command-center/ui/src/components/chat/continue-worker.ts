@@ -11,6 +11,7 @@ import {
 } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
+import { colors, fonts } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { nativeSessionHref } from '../terminal/split-view-model.js';
 
@@ -71,7 +72,7 @@ export class ContinueWorker extends LitElement {
 
   render() {
     return html`<button
-        style="cursor:pointer;color:inherit;background:transparent;border:1px solid currentColor;border-radius:4px;padding:5px 8px"
+        style="cursor:pointer;color:${colors.accent};background:transparent;border:1px solid ${colors.accent}66;border-radius:4px;padding:6px 10px;font:${fonts.sizeXs} ${fonts.mono}"
         ?disabled=${this.busy || this.blocked}
         @click=${this.open}
       >

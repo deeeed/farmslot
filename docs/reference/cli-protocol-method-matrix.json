@@ -1,11 +1,5 @@
 {
   "description": "Operator-surface classification of every gateway RPC method (protocol registry). CI-enforced: scripts/quality/check-method-matrix.mjs.",
-  "surfaces": {
-    "typed-command": "Reachable through a dedicated farmslot subcommand (envelope-emitting).",
-    "tui": "Driven from a farmslot tui surface.",
-    "rpc-only": "Reachable via `farmslot rpc <method>`; no dedicated command yet.",
-    "na": "Not a CLI target (web-UI-internal or transport-level); note explains why."
-  },
   "methods": {
     "acceptance.evidence.analyze": {
       "surface": "rpc-only",
@@ -703,9 +697,15 @@
       "surface": "rpc-only",
       "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
     },
+    "native.session.continueWorker": {
+      "surface": "typed-command",
+      "command": "farmslot chat continue <runId>",
+      "note": "Continue a closed native worker in a standalone chat. Requires administrator access."
+    },
     "native.session.create": {
       "surface": "typed-command",
-      "command": "farmslot chat new"
+      "command": "farmslot chat new",
+      "note": "Create a standalone native session (optionally named and attached to the Ink TUI)."
     },
     "native.session.ensure": {
       "surface": "rpc-only",
@@ -719,19 +719,18 @@
     "native.session.list": {
       "surface": "typed-command",
       "command": "farmslot chat list",
-      "tui": true
+      "tui": true,
+      "note": "List active native sessions across execution nodes."
     },
     "native.session.read": {
       "surface": "typed-command",
-      "command": "farmslot chat read <target>"
-    },
-    "native.session.continueWorker": {
-      "surface": "typed-command",
-      "command": "farmslot chat continue <runId>"
+      "command": "farmslot chat read <target>",
+      "note": "Read structured recent turns, tool calls, and pending requests."
     },
     "native.session.rename": {
       "surface": "typed-command",
-      "command": "farmslot chat rename <target> <name>"
+      "command": "farmslot chat rename <target> <name>",
+      "note": "Assign or clear a friendly single-line alias on a standalone native session."
     },
     "native.session.attachment.upload": {
       "surface": "rpc-only",
