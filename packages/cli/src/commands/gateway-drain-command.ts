@@ -1,6 +1,8 @@
 // gateway-drain-command.ts: `farmslot gateway drain` and `--drain` on gateway stop/restart.
 import type { Command } from 'commander';
 
+import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
+
 import { green } from '../colors.js';
 import { resolveContext } from '../context.js';
 import { GatewayClient } from '../gateway-client.js';
@@ -25,27 +27,25 @@ export interface DrainServiceOptions {
 const TARGET_NOTE =
   'targets the installed --instance service (default prod), never the active profile or FARMSLOT_URL';
 const STANDALONE_TARGET_NOTE =
-  'targets the --instance service when given, else --url/--gateway, else the active profile';
+  '--instance targets that local service through its own listener and cannot be combined with --url/--gateway; without it, --url/--gateway, else the active profile';
 
 /**
- * A local service drain binds to the port that service's installed job serves: draining a
- * profile or inherited URL and then stopping a different instance would cut live work.
+ * A local service drain goes to the listener launchd's own process for that service serves:
+ * draining a profile, an inherited URL or another process on the port and then stopping this
+ * job would cut live work. A loopback listener may use the operator's localhost profile.
  */
-function serviceDrainClient(cmd: Command, service: GatewayService): GatewayClient {
+async function serviceDrainClient(cmd: Command, service: GatewayService): Promise<GatewayClient> {
   const opts = cmd.optsWithGlobals();
   if (opts.url || opts.gateway)
     throw new Error(
       `--drain targets the installed ${service.label} service; drop --url/--gateway, they would drain another gateway`,
     );
-  const port = service.installedPort();
-  if (port === null)
-    throw new Error(`${service.label} is not installed; there is nothing to drain`);
-  const target = resolveGatewayTarget({ url: `ws://localhost:${port}` });
-  return new GatewayClient({
-    url: target.url,
-    timeout: Number(opts.timeout),
-    credential: target.credential,
-  });
+  const url = await service.servingUrl();
+  const { hostname, port } = new URL(url);
+  const aliases = isLoopbackHost(hostname) ? [`ws://localhost:${port}`] : [];
+  const credential =
+    [url, ...aliases].map((u) => resolveGatewayTarget({ url: u }).credential).find(Boolean) ?? null;
+  return new GatewayClient({ url, timeout: Number(opts.timeout), credential });
 }
 
 export function withDrainOptions(command: Command): Command {
@@ -69,7 +69,7 @@ export async function drainThen(
   run: () => Promise<GatewayServiceStatus>,
 ): Promise<GatewayServiceStatus> {
   if (!opts.drain) return run();
-  const call = gatewayDrainCall(serviceDrainClient(cmd, service));
+  const call = gatewayDrainCall(await serviceDrainClient(cmd, service));
   await waitForDrain(call, 'gateway', parseDrainTimeout(opts.drainTimeout));
   if (!output.json) output.write(`${green('drained')} gateway; no disruptive step in flight\n`);
   try {
@@ -102,7 +102,7 @@ export function registerGatewayDrainCommand(
       try {
         const call = gatewayDrainCall(
           opts.instance
-            ? serviceDrainClient(cmd, serviceFor(opts.instance))
+            ? await serviceDrainClient(cmd, serviceFor(opts.instance))
             : resolveContext(cmd).client,
         );
         const status = opts.cancel
@@ -113,7 +113,7 @@ export function registerGatewayDrainCommand(
           output.write(
             opts.cancel
               ? `${green('undrained')} gateway; admissions reopened${describeBlockers(status)}\n`
-              : `${green('drained')} gateway until ${status.expiresAt}; restart now or run: farmslot gateway drain --cancel\n`,
+              : `${green('drained')} gateway until ${status.expiresAt}; restart now or run: farmslot gateway drain --cancel${opts.instance ? ` --instance ${opts.instance}` : ''}\n`,
           );
       } catch (error) {
         output.error(error instanceof Error ? error.message : String(error));

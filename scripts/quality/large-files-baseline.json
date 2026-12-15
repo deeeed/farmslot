@@ -272,7 +272,7 @@
     "packages/cli/src/commands/slot.ts": 670,
     "packages/cli/src/commands/up.ts": 1401,
     "packages/cli/src/gateway-client.ts": 581,
-    "packages/cli/src/gateway-service.ts": 883,
+    "packages/cli/src/gateway-service.ts": 864,
     "packages/cli/src/onboarding/add.ts": 1510,
     "packages/cli/src/onboarding/doctor.ts": 1034,
     "packages/cli/src/onboarding/pack-parity.ts": 592,

@@ -1,14 +1,14 @@
-// deploy-node's pre-restart drain (deploy-drain.sh), run the way deploy-node sources it: under
+// deploy-node's pre-restart drain (deploy-node-drain.sh), run the way deploy-node sources it: under
 // `set -euo pipefail` with a stand-in farmslot CLI that records each call and its gateway URL.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const lib = fileURLToPath(new URL('./deploy-drain.sh', import.meta.url));
+const lib = fileURLToPath(new URL('./deploy-node-drain.sh', import.meta.url));
 const DEPLOYED = 'ws://localhost:7801';
 
 function harness(t, { drainFails = false } = {}) {
@@ -31,6 +31,10 @@ if (${drainFails} && !argv.includes('--cancel')) { console.error('gateway unreac
         '-c',
         `set -euo pipefail
 DRAIN_CLI_ENTRY=${JSON.stringify(cli)} DRAIN_GATEWAY_URL=${DEPLOYED} NODE_MACHINE_NAME=mini
+# deploy-node's local run(), on a Linux target whose service manager only logs.
+REMOTE_OS=Linux REMOTE_HOME=${JSON.stringify(dir)}
+run() { eval "$1"; }
+systemctl() { echo "$*" >> ${JSON.stringify(path.join(dir, 'systemctl.log'))}; }
 source ${JSON.stringify(lib)}
 ${body}`,
       ],
@@ -90,4 +94,28 @@ test('a failed drain stops the deploy before the restart and leaves the cancel t
   assert.match(result.stderr, /gateway unreachable/);
   assert.equal(existsSync(restarted), false, 'the service is never restarted');
   assert.deepEqual(calls(), [begin]);
+});
+
+test('a failed drain leaves the legacy farmslot-agent service and dir untouched', (t) => {
+  const { dir, run, calls } = harness(t, { drainFails: true });
+  mkdirSync(path.join(dir, 'farmslot-agent'));
+  const result = run('prepare_service_replacement true 45');
+  assert.equal(result.status, 1);
+  assert.ok(existsSync(path.join(dir, 'farmslot-agent')), 'the old install stays');
+  assert.equal(
+    existsSync(path.join(dir, 'systemctl.log')),
+    false,
+    'the old service is never stopped',
+  );
+  assert.deepEqual(calls(), [begin]);
+});
+
+test('the legacy farmslot-agent service is removed only after the drain holds', (t) => {
+  const { dir, run, calls } = harness(t);
+  mkdirSync(path.join(dir, 'farmslot-agent'));
+  const result = run('prepare_service_replacement true 45\nDRAIN_HELD=false');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(calls(), [begin]);
+  assert.equal(existsSync(path.join(dir, 'farmslot-agent')), false);
+  assert.match(readFileSync(path.join(dir, 'systemctl.log'), 'utf8'), /stop farmslot-agent/);
 });

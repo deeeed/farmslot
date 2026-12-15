@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deploy-drain.sh: source it. deploy-node's pre-restart node drain.
+# deploy-node-drain.sh: source it. deploy-node's pre-restart node drain.
 #
 # Callers set DRAIN_CLI_ENTRY (the farmslot CLI bin), DRAIN_GATEWAY_URL (the gateway the
 # deployed node registers with) and NODE_MACHINE_NAME. Both the drain and its cancel go to
@@ -10,6 +10,11 @@
 #   Waits until nothing runs on the node. A failure or timeout exits the deploy (the CLI
 #   cancels its own drain then). From here on an exit cancels the drain unless the caller set
 #   DRAIN_HELD=false after verifying the restarted service, whose new process clears it.
+#
+# prepare_service_replacement <drain true|false> <timeout sec>
+#   Drains when asked, then removes the legacy farmslot-agent service and dir. A failed drain
+#   exits first, so the old service is never stopped for a deploy that will not replace it.
+#   Uses deploy-node's run, REMOTE_HOME and REMOTE_OS.
 DRAIN_HELD=false
 
 drain_cli() { node "$DRAIN_CLI_ENTRY" --url "$DRAIN_GATEWAY_URL" "$@"; }
@@ -31,4 +36,27 @@ drain_node_before_restart() {
   echo "[deploy] draining node $NODE_MACHINE_NAME via $DRAIN_GATEWAY_URL (timeout ${1}s)..."
   drain_cli node drain "$NODE_MACHINE_NAME" --drain-timeout "$1" --reason "deploy-node.sh"
   DRAIN_HELD=true
+}
+
+remove_legacy_agent_service() {
+  local old_dir="$REMOTE_HOME/farmslot-agent"
+  run "test -d $old_dir 2>/dev/null" || return 0
+  echo "[deploy] migrating: removing old farmslot-agent service..."
+  if [[ "$REMOTE_OS" == "Darwin" ]]; then
+    local old_plist="Library/LaunchAgents/com.farmslot.agent.plist"
+    run "launchctl unload ~/$old_plist 2>/dev/null || true"
+    run "rm -f ~/$old_plist"
+  elif [[ "$REMOTE_OS" == "Linux" ]]; then
+    run "systemctl --user stop farmslot-agent 2>/dev/null || true"
+    run "systemctl --user disable farmslot-agent 2>/dev/null || true"
+    run "rm -f ~/.config/systemd/user/farmslot-agent.service"
+    run "systemctl --user daemon-reload 2>/dev/null || true"
+  fi
+  run "rm -rf $old_dir"
+  echo "[deploy] migration complete."
+}
+
+prepare_service_replacement() {
+  if [[ "$1" == true ]]; then drain_node_before_restart "$2"; fi
+  remove_legacy_agent_service
 }

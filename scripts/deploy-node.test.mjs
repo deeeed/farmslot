@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildSync } from 'esbuild';
 
 // The deploy's drain stage, fast and on its own; it runs wherever this suite runs.
-import './lib/deploy-drain.test.mjs';
+import './deploy-node-drain.test.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const protocolTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'node-deploy-protocol-'));
@@ -78,7 +78,7 @@ const deployFixture = (t, prefix) => {
     'scripts/lib/node-cli-refresh.sh',
     'scripts/lib/node-token.sh',
     'scripts/lib/launchd-reload.sh',
-    'scripts/lib/deploy-drain.sh',
+    'scripts/deploy-node-drain.sh',
     'scripts/lib/deploy-paths.mts',
     'services/node/package.json',
   ])
@@ -2998,7 +2998,7 @@ test('node pool sync copies gateway contents over stale node-local links', (t) =
   assert.equal(fs.readFileSync(path.join(gateway, file), 'utf8'), current);
 });
 
-// The drain itself is exercised fast in scripts/lib/deploy-drain.test.mjs; these cover the
+// The drain itself is exercised fast in scripts/deploy-node-drain.test.mjs; these cover the
 // flags and the gateway the deploy binds the drain to, without a full fixture deploy.
 test('deploy-node --drain binds to the deployed instance gateway, not FARMSLOT_URL', (t) => {
   const fixture = cliFixture(t);

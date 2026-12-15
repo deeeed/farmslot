@@ -769,24 +769,6 @@ if [[ "$REMOTE_OS" == "Darwin" && "${FARMSLOT_DEPLOY_LOCAL_CAPTURE_HELPER:-}" ==
   fi
 fi
 
-# --- Migrate: remove old farmslot-agent service and dir ---
-OLD_DIR="$REMOTE_HOME/farmslot-agent"
-if run "test -d $OLD_DIR 2>/dev/null"; then
-  echo "[deploy] migrating: removing old farmslot-agent service..."
-  if [[ "$REMOTE_OS" == "Darwin" ]]; then
-    OLD_PLIST="Library/LaunchAgents/com.farmslot.agent.plist"
-    run "launchctl unload ~/$OLD_PLIST 2>/dev/null || true"
-    run "rm -f ~/$OLD_PLIST"
-  elif [[ "$REMOTE_OS" == "Linux" ]]; then
-    run "systemctl --user stop farmslot-agent 2>/dev/null || true"
-    run "systemctl --user disable farmslot-agent 2>/dev/null || true"
-    run "rm -f ~/.config/systemd/user/farmslot-agent.service"
-    run "systemctl --user daemon-reload 2>/dev/null || true"
-  fi
-  run "rm -rf $OLD_DIR"
-  echo "[deploy] migration complete."
-fi
-
 # --- rsync the node build ---
 echo "[deploy] syncing node build..."
 run "mkdir -p $(printf '%q' "$REMOTE_DIR/dist")"
@@ -967,8 +949,9 @@ fi
 # --- Drain right before the service is replaced: sync, deps and checks above leave the running
 # node admitting work. Fail closed; undrain on any exit before the restarted service is verified ---
 DRAIN_CLI_ENTRY="$REPO_ROOT/packages/cli/bin/farmslot.mjs"
-source "$SCRIPT_DIR/lib/deploy-drain.sh"
-if [[ "$DRAIN" == true ]]; then drain_node_before_restart "$DRAIN_TIMEOUT"; fi
+source "$SCRIPT_DIR/deploy-node-drain.sh"
+# The legacy farmslot-agent service is removed only once the drain holds (deploy-node-drain.sh).
+prepare_service_replacement "$DRAIN" "$DRAIN_TIMEOUT"
 
 # --- Install service (platform-specific) ---
 

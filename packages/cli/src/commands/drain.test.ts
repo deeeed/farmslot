@@ -47,18 +47,33 @@ test('SIGINT during the wait cancels the drain before failing', async () => {
   assert.equal(process.listenerCount('SIGINT'), 0, 'signal handlers are removed');
 });
 
-test('a drained answer that arrives after the deadline still cancels the drain', async () => {
-  const actions: DrainAction[] = [];
-  const call: DrainCall = async (action) => {
-    actions.push(action);
-    if (action === 'cancel') return { ...blocked, draining: false };
-    // The begin call alone outlasts the whole wait, then reports drained.
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    return { ...blocked, drained: true, blocking: [] };
-  };
-  await assert.rejects(
-    waitForDrain(call, 'gateway', 0.03),
-    /did not drain within 0.03s; drain cancelled/,
-  );
-  assert.deepEqual(actions, ['begin', 'cancel']);
-});
+test(
+  'a drained answer that arrives after the deadline still cancels the drain',
+  { timeout: 2000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const actions: DrainAction[] = [];
+    let releaseBegin = () => {};
+    const beginHeld = new Promise<void>((resolve) => {
+      releaseBegin = resolve;
+    });
+    const call: DrainCall = async (action) => {
+      actions.push(action);
+      if (action === 'cancel') return { ...blocked, draining: false };
+      // The begin call outlasts the whole wait, then reports drained.
+      await beginHeld;
+      return { ...blocked, drained: true, blocking: [] };
+    };
+    const waiting = waitForDrain(call, 'gateway', 30);
+    try {
+      t.mock.timers.tick(30_000);
+      await assert.rejects(waiting, /did not drain within 30s; drain cancelled/);
+      assert.deepEqual(actions, ['begin', 'cancel']);
+    } finally {
+      // The late answer settles into the finished wait and changes nothing.
+      releaseBegin();
+    }
+    await beginHeld;
+    assert.deepEqual(actions, ['begin', 'cancel']);
+  },
+);

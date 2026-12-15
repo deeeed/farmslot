@@ -25,6 +25,7 @@ import { dirname, join, resolve } from 'node:path';
 
 import { gatewayLogPath } from '@farmslot/protocol/node/service-log';
 
+import { alive, parseLsofListeners, processStartTime } from './gateway-host-probes.js';
 import { compiledEntryPath, serviceBuildState } from './prod-runtime.js';
 
 export type GatewayInstance = 'prod' | 'dev';
@@ -291,14 +292,30 @@ export class GatewayService {
    * override GATEWAY_HOST, and another process may hold a different address on the same port.
    */
   async notServing(installed: InstalledGateway): Promise<string | null> {
+    const served = await this.servedAddress(installed.port);
+    return typeof served === 'string' ? null : served.reason;
+  }
+
+  private async servedAddress(port: number): Promise<string | { reason: string }> {
     const pid = this.pid();
-    if (pid === null) return `launchd has no running ${this.label} process`;
-    const own = this.host.listeners(installed.port).filter((socket) => socket.pid === pid);
-    if (own.length === 0) return `pid ${pid} does not listen on :${installed.port}`;
+    if (pid === null) return { reason: `launchd has no running ${this.label} process` };
+    const own = this.host.listeners(port).filter((socket) => socket.pid === pid);
+    if (own.length === 0) return { reason: `pid ${pid} does not listen on :${port}` };
     const addresses = [...new Set(own.map((socket) => probeAddress(socket.address)))];
-    for (const address of addresses)
-      if (await this.host.healthy(address, installed.port)) return null;
-    return `pid ${pid} does not answer /health on ${addresses.map((a) => `${a}:${installed.port}`).join(', ')}`;
+    for (const address of addresses) if (await this.host.healthy(address, port)) return address;
+    return {
+      reason: `pid ${pid} does not answer /health on ${addresses.map((a) => `${a}:${port}`).join(', ')}`,
+    };
+  }
+
+  /** The WebSocket URL of the installed job's own healthy listener, as notServing finds it. */
+  async servingUrl(): Promise<string> {
+    const installed = this.definition();
+    if (!installed) throw new GatewayServiceError(`${this.label} is not installed`);
+    const served = await this.servedAddress(installed.port);
+    if (typeof served !== 'string')
+      throw new GatewayServiceError(`${this.label} is not serving: ${served.reason}`);
+    return `ws://${served.includes(':') ? `[${served}]` : served}:${installed.port}`;
   }
 
   /**
@@ -813,25 +830,6 @@ function healthOnce(address: string, port: number): Promise<boolean> {
   });
 }
 
-/**
- * The listening sockets on a TCP port from `lsof -F pn`: a `p<pid>` line per process, then an
- * `n<address>:<port>` line per socket. Only lsof's documented no-match (exit 1, no output)
- * means nothing listens; any other failure leaves ownership unknown and throws.
- */
-export function parseLsofListeners(output: string): Listener[] {
-  const listeners: Listener[] = [];
-  let pid = 0;
-  for (const line of output.split('\n')) {
-    if (line.startsWith('p')) pid = Number(line.slice(1));
-    else if (line.startsWith('n') && pid > 0) {
-      const name = line.slice(1);
-      const host = name.slice(0, name.lastIndexOf(':'));
-      listeners.push({ pid, address: host.replace(/^\[(.*)\]$/, '$1') });
-    }
-  }
-  return listeners;
-}
-
 function listeners(port: number): Listener[] {
   const result = spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-F', 'pn'], {
     encoding: 'utf8',
@@ -843,23 +841,6 @@ function listeners(port: number): Listener[] {
       `cannot tell what listens on :${port}: lsof ${result.signal ? `was killed by ${result.signal}` : `exited ${result.status}`}${result.stderr.trim() ? `: ${result.stderr.trim()}` : ''}`,
     );
   return parseLsofListeners(result.stdout);
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: it exists under another user. ESRCH: gone.
-    return error instanceof Error && 'code' in error && error.code === 'EPERM';
-  }
-}
-
-function processStartTime(pid: number): string | null {
-  const result = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
-  if (result.error || result.status !== 0) return null;
-  const started = result.stdout.trim();
-  return started || null;
 }
 
 export function systemServiceHost(): ServiceHost {

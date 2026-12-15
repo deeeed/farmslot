@@ -4,13 +4,13 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { resolveInstallHost } from './commands/gateway.js';
+import { parseLsofListeners } from './gateway-host-probes.js';
 import {
   acquireInstallClaim,
   GatewayService,
   type GatewayServiceConfig,
   GatewayServiceError,
   parseGatewayPlist,
-  parseLsofListeners,
   plistString,
   releaseInstallClaim,
   renderGatewayPlist,

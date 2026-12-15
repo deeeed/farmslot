@@ -1,5 +1,5 @@
 // drain.ts: wait for a gateway or node drain, and never leave one stranded on failure.
-import { setTimeout as sleep } from 'node:timers/promises';
+import timers from 'node:timers/promises';
 
 import type {
   DrainAction,
@@ -63,6 +63,9 @@ export function nodeDrainCall(client: GatewayClient, machine: string): DrainCall
   return (action, extra) =>
     client.call<NodeDrainStatusResult>('node.drain', { machine, action, ...extra });
 }
+
+// Called through the module object so a test's mock clock (node:test mock.timers) drives it.
+const sleep: typeof timers.setTimeout = (...args) => timers.setTimeout(...args);
 
 /** Settle `work` before `deadline`, or fail; an interrupt rejects through `signal`. */
 async function beforeDeadline<T>(

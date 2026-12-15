@@ -1,5 +1,6 @@
-// `gateway stop|restart --drain` drains the installed service it acts on: two real WebSocket
-// gateways stand in for the dev service and for the operator's FARMSLOT_URL target.
+// `gateway stop|restart --drain` drains the installed service it acts on, through the listener
+// launchd's own process for that service holds. Real WebSocket gateways stand in for the service
+// and for other gateways: one at the operator's FARMSLOT_URL, one on the same port, other address.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,14 +12,21 @@ import test, { type TestContext } from 'node:test';
 import { Command } from 'commander';
 import { WebSocketServer } from 'ws';
 
-import { gatewayPlistPath, renderGatewayPlist } from '../gateway-service.js';
+import { gatewayPlistPath, GatewayService, renderGatewayPlist } from '../gateway-service.js';
 import { fakeLaunchd } from '../gateway-service.test-support.js';
 
 import { registerServiceSubcommands } from './gateway.js';
 
+const DEV_LABEL = 'com.farmslot.gateway.dev';
+const LIFECYCLE = new Set(['bootout', 'bootstrap', 'kickstart', 'kill']);
+
 /** A gateway that answers every drain as drained and records the methods it was asked. */
-async function fakeGateway(t: TestContext): Promise<{ port: number; methods: string[] }> {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+async function fakeGateway(
+  t: TestContext,
+  host = '127.0.0.1',
+  port = 0,
+): Promise<{ port: number; methods: string[] }> {
+  const server = new WebSocketServer({ host, port });
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   await once(server, 'listening');
   const methods: string[] = [];
@@ -34,7 +42,8 @@ async function fakeGateway(t: TestContext): Promise<{ port: number; methods: str
   return { port: (server.address() as AddressInfo).port, methods };
 }
 
-async function setup(t: TestContext) {
+/** The dev service installed on `port`; launchd's process for it listens on `bind`. */
+async function setup(t: TestContext, port: number, bind: string | null) {
   const sandbox = mkdtempSync(path.join(tmpdir(), 'farmslot-gw-drain-'));
   const saved = {
     HOME: process.env.HOME,
@@ -47,14 +56,14 @@ async function setup(t: TestContext) {
       else process.env[name] = value;
     rmSync(sandbox, { recursive: true, force: true });
   });
-  const [dev, other] = [await fakeGateway(t), await fakeGateway(t)];
+  const profileTarget = await fakeGateway(t);
   const home = path.join(sandbox, 'home');
   mkdirSync(home, { recursive: true });
   // No stored profile: the operator's own profiles never leak into the test.
   Object.assign(process.env, {
     HOME: home,
     FARMSLOT_HOME: home,
-    FARMSLOT_URL: `ws://127.0.0.1:${other.port}`,
+    FARMSLOT_URL: `ws://127.0.0.1:${profileTarget.port}`,
   });
   const launchd = fakeLaunchd(t);
   writeFileSync(
@@ -63,11 +72,12 @@ async function setup(t: TestContext) {
       instance: 'dev',
       root: sandbox,
       home,
-      port: dev.port,
-      host: '127.0.0.1',
+      port,
+      host: bind ?? '127.0.0.1',
       nodeBinary: process.execPath,
     }),
   );
+  if (bind) launchd.jobs.set(DEV_LABEL, { loaded: true, pid: 4242, port, bind });
   t.mock.method(process, 'exit', (code?: number) => {
     throw new Error(`exit ${code}`);
   });
@@ -90,19 +100,58 @@ async function setup(t: TestContext) {
     );
     return program.parseAsync(['node', 'farmslot', ...args]);
   };
-  return { dev, other, launchd, errors, farmslot };
+  const lifecycleCalls = () => launchd.calls.filter(([verb]) => LIFECYCLE.has(verb!));
+  return { profileTarget, launchd, errors, farmslot, lifecycleCalls };
 }
 
-test('gateway stop --drain drains the installed instance, never FARMSLOT_URL', async (t) => {
-  const { dev, other, farmslot } = await setup(t);
-  await farmslot('gateway', 'stop', '--instance', 'dev', '--drain', '--drain-timeout', '5');
-  assert.deepEqual(dev.methods, ['gateway.drain'], 'the dev service it stops was drained');
-  assert.deepEqual(other.methods, [], 'the inherited FARMSLOT_URL gateway is untouched');
+// Both orders, so a shortcut to localhost hits the wrong gateway whichever way it resolves.
+for (const [own, other] of [
+  ['::1', '127.0.0.1'],
+  ['127.0.0.1', '::1'],
+] as const) {
+  test(`stop --drain drains the service on its own ${own} listener, not ${other} on its port`, async (t) => {
+    const dev = await fakeGateway(t, own);
+    const squatter = await fakeGateway(t, other, dev.port);
+    const { profileTarget, launchd, farmslot } = await setup(t, dev.port, own);
+    launchd.foreign.set(dev.port, { pid: 999, address: other });
+    await farmslot('gateway', 'stop', '--instance', 'dev', '--drain', '--drain-timeout', '5');
+    assert.deepEqual(dev.methods, ['gateway.drain'], 'the job it stops was drained');
+    assert.deepEqual(squatter.methods, [], 'the foreign listener is never drained');
+    assert.deepEqual(profileTarget.methods, [], 'the inherited FARMSLOT_URL gateway is untouched');
+  });
+}
+
+test('a LAN-bound service drains at its LAN address', async (t) => {
+  const { launchd } = await setup(t, 7801, '192.168.50.7');
+  const service = new GatewayService(launchd.host, 'dev', process.env.FARMSLOT_HOME!);
+  assert.equal(await service.servingUrl(), 'ws://192.168.50.7:7801');
 });
 
-test('gateway restart --drain refuses an explicit gateway that is not the service', async (t) => {
-  const { dev, other, launchd, errors, farmslot } = await setup(t);
-  const url = `ws://127.0.0.1:${other.port}`;
+for (const [name, bind] of [
+  ['no running job', null],
+  ['a job whose process owns no healthy listener', '10.0.0.9'],
+] as const) {
+  test(`restart --drain fails closed for ${name}, even when another process answers`, async (t) => {
+    const other = await fakeGateway(t);
+    const { profileTarget, launchd, errors, farmslot, lifecycleCalls } = await setup(
+      t,
+      other.port,
+      bind,
+    );
+    launchd.foreign.set(other.port, { pid: 999, address: '127.0.0.1' });
+    // The job's own address answers no /health; only the foreign process does.
+    if (bind) launchd.silent.add(4242);
+    await assert.rejects(farmslot('gateway', 'restart', '--instance', 'dev', '--drain'), /exit 1/);
+    assert.match(errors.join(''), /com\.farmslot\.gateway\.dev is not serving/);
+    assert.deepEqual([...other.methods, ...profileTarget.methods], [], 'nothing drained');
+    assert.deepEqual(lifecycleCalls(), [], 'nothing restarted');
+  });
+}
+
+test('restart --drain refuses an explicit gateway that is not the service', async (t) => {
+  const dev = await fakeGateway(t);
+  const { profileTarget, errors, farmslot, lifecycleCalls } = await setup(t, dev.port, '127.0.0.1');
+  const url = `ws://127.0.0.1:${profileTarget.port}`;
   await assert.rejects(
     farmslot('--url', url, 'gateway', 'restart', '--instance', 'dev', '--drain'),
     /exit 1/,
@@ -111,6 +160,6 @@ test('gateway restart --drain refuses an explicit gateway that is not the servic
     errors.join(''),
     /--drain targets the installed com\.farmslot\.gateway\.dev service/,
   );
-  assert.deepEqual([...dev.methods, ...other.methods], [], 'nothing drained');
-  assert.deepEqual(launchd.calls, [], 'nothing restarted');
+  assert.deepEqual([...dev.methods, ...profileTarget.methods], [], 'nothing drained');
+  assert.deepEqual(lifecycleCalls(), [], 'nothing restarted');
 });
