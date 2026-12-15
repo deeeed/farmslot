@@ -50,6 +50,7 @@
     "@farmslot/recipe-runner": "workspace:*",
     "@farmslot/review-dispatch": "workspace:*",
     "@farmslot/run-bundle": "workspace:*",
+    "@farmslot/skills": "workspace:*",
     "@farmslot/slot-config": "workspace:*",
     "@sinclair/typebox": "^0.34.49",
     "@typesafe-ai/sdk": "^0.6.0",

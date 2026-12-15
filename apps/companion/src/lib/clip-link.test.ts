@@ -554,3 +554,26 @@ test('recognizes both /drops/* and backwards-compatible /clips/* and /clipboard 
   assert.equal(extractDropKeyFromUrl('farmslot://clips/ops-board'), 'ops-board');
   assert.equal(extractDropKeyFromUrl('https://farm.example.test/drops/../secret'), undefined);
 });
+
+test('drop views and same-gateway viewer URLs open the selected drop in the app', () => {
+  const gateway = 'wss://farm.test:7801/ws';
+  for (const href of [
+    'https://farm.test:7801/drops/board',
+    'https://farm.test:7801/clips/board',
+    'farmslot://view/#drops?drop=board',
+  ]) {
+    const link = resolveClipLink(href, gateway);
+    assert.ok(link?.kind === 'in-app');
+    assert.deepEqual(link.target, {
+      kind: 'route',
+      route: { pathname: '/drops', params: { drop: 'board' } },
+    });
+  }
+  for (const href of [
+    'https://farm.test/drops/board',
+    'http://farm.test:7801/drops/board',
+    'https://other.test:7801/drops/board',
+    'https://farm.test:7801/drops/a%2Fb',
+  ])
+    assert.equal(resolveClipLink(href, gateway)?.kind, 'external');
+});

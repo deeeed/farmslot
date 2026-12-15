@@ -107,7 +107,7 @@ export function ClipBanner() {
   const router = useRouter();
   const segments = useSegments();
   const insets = useSafeAreaInsets();
-  const { workspaceKey, authorityEpoch } = useDropOpenContext();
+  const { workspaceKey, authorityEpoch, gatewayUrl } = useDropOpenContext();
   const seen = useRef<Set<string> | undefined>(undefined);
   const [drop, setDrop] = useState<DropItem>();
 
@@ -146,6 +146,7 @@ export function ClipBanner() {
         void openResolvedDropLink(text, {
           pushRoute: (href) => router.push(href),
           openExternal: (href) => Linking.openURL(href),
+          gatewayUrl,
           workspaceKey,
           authorityEpoch,
         }).then((result) => {

@@ -30,7 +30,7 @@ farmslot drop --file ./report.html \
 - Maximum file size: **5 MiB**.
 - Pass `--slug <slug>` (lowercase `[a-z0-9][a-z0-9-]{0,63}`) for live-updating canonical pages: pushing again with the same slug updates the drop in place and keeps its `/drops/<slug>` (and legacy `/clips/<slug>`) URL stable.
 - Pass repeatable `--tag <tag>` (up to 8 lowercase tags) for quick filtering.
-- The CLI prints the canonical gateway viewer URL (`<gateway>/drops/<slug-or-id>`) and includes `url` in `--json` output.
+- In chat, share the CLI's `viewUrl`, for example [Daily Ops Board](farmslot://view/#drops?drop=ops-board). The app uses the reader's gateway access. The HTTP `url` remains available to authenticated clients. Never share a temporary grant.
 
 ### Share a link or text snippet
 

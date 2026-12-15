@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { Marked, marked, Renderer, type Token, type TokensList } from 'marked';
 
+import { bareDropViewLink, dropViewHash, extractDropKeyFromUrl } from '@farmslot/protocol';
 import { needsChatPathResolution } from '@farmslot/protocol/t3-links';
 
 import { type FilePathPosition, formatFilePathPosition } from './t3/fileLinks.js';
@@ -114,8 +115,13 @@ function codeBlock(text: string, fence: string | undefined): string {
   )}</span><span class="cm-code-actions" role="toolbar" aria-label="Code block actions"><button type="button" data-code-action="wrap" aria-pressed="true" title="Wrap lines">Wrap</button><button type="button" data-code-action="copy" title="Copy code">Copy</button></span></div>${body}</div>`;
 }
 
+export function chatDropHash(href: string, gatewayUrl: string | null = null) {
+  const key = extractDropKeyFromUrl(href, gatewayUrl);
+  return key ? dropViewHash(key) : undefined;
+}
+
 function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
-  return new Marked({
+  const parser = new Marked({
     breaks: true,
     gfm: true,
     walkTokens: (token) => {
@@ -124,6 +130,8 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
     },
     renderer: {
       link(token) {
+        const drop = chatDropHash(token.href);
+        if (drop) return `<a href="${drop}">${this.parser.parseInline(token.tokens)}</a>`;
         const parsed = fileLinks ? parseMarkdownFileLink(token.href) : null;
         const target = linkedFile(parsed);
         if (parsed && !target) return this.parser.parseInline(token.tokens);
@@ -153,6 +161,23 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
           : `<a ${NEW_TAB} href="${escapeText(token.href)}">${token.text || escapeText(token.href)}</a>`,
     },
   });
+  parser.use({
+    extensions: [
+      {
+        name: 'dropView',
+        level: 'inline',
+        start: (src) => src.indexOf('farmslot://view/#drops?'),
+        tokenizer(src) {
+          if (this.lexer.state.inLink) return;
+          const raw = bareDropViewLink(src);
+          const href = raw && chatDropHash(raw);
+          if (raw && href) return { type: 'dropView', raw, href };
+        },
+        renderer: (token) => `<a href="${token.href}">${token.raw}</a>`,
+      },
+    ],
+  });
+  return parser;
 }
 
 const chatMarked = createChatMarked({});

@@ -286,3 +286,62 @@ export function dropLinkTarget(text: string): DropLinkTarget | undefined {
   };
 }
 export const clipLinkTarget = dropLinkTarget;
+
+/** Only the selected gateway may turn a web URL into an authenticated local lookup.
+ * Omitting the gateway is for parsing keys only. Pass null if no gateway is connected. */
+export function extractDropKeyFromUrl(text: string, gateway?: string | null): string | undefined {
+  const path = /^\/(?:drops|clips)\/([^/?#]+)(?:[?#].*)?$/;
+  if (text.startsWith('/')) return decodedDropKey(path.exec(text)?.[1]);
+  const target = dropLinkTarget(text);
+  if (!target || target.url.username || target.url.password) return;
+  const { url } = target;
+  if (target.kind === 'web') {
+    const key = path.exec(url.pathname)?.[1];
+    if (!key) return;
+    if (gateway !== undefined) {
+      if (!gateway) return;
+      try {
+        if (new URL(gateway.replace(/^ws(s?):/i, 'http$1:')).origin !== url.origin) return;
+      } catch {
+        // A malformed gateway must never select a local drop.
+        return;
+      }
+    }
+    return decodedDropKey(key);
+  }
+  if (url.search) return;
+  if (url.hostname === 'view' && url.pathname === '/' && /^#(?:drops|clipboard)\?/.test(url.hash)) {
+    const keys = new URLSearchParams(url.hash.slice(url.hash.indexOf('?') + 1)).getAll('drop');
+    return keys.length === 1 && validDropKey(keys[0]) ? keys[0] : undefined;
+  }
+  if (!url.hash)
+    return decodedDropKey(
+      path.exec(url.hostname ? '/' + url.hostname + url.pathname : url.pathname)?.[1],
+    );
+}
+
+function decodedDropKey(raw?: string) {
+  if (!raw) return;
+  try {
+    const key = decodeURIComponent(raw);
+    return validDropKey(key) ? key : undefined;
+  } catch {
+    // Malformed percent escapes are not a viewer key.
+    return;
+  }
+}
+
+function validDropKey(value: string): boolean {
+  return isValidDropSlug(value) || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+}
+
+/** Match an unformatted CLI link at a prose boundary, excluding sentence punctuation. */
+export function bareDropViewLink(text: string) {
+  return /^farmslot:\/\/view\/#drops\?drop=[a-z0-9][a-z0-9-]{0,63}(?=$|[\s.,;!?)\]])/.exec(
+    text,
+  )?.[0];
+}
+
+export function dropViewHash(key: string): string {
+  return '#drops?drop=' + encodeURIComponent(key);
+}

@@ -1,0 +1,1 @@
+- Include bundled skills with gateway-hosted native chat.

@@ -1,10 +1,23 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
-import { viewTextField } from '@farmslot/protocol';
+import { type DropItem, viewTextField } from '@farmslot/protocol';
 
 import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
 
 const DROPS_SEARCH_FIELD = viewTextField('q', '');
+const DROP_FIELD = viewTextField('drop', '');
+
+export function dropsSelectionFromHash(
+  hash = typeof location !== 'undefined' ? location.hash : '',
+) {
+  const { route, params } = parseHashRoute(hash);
+  return isDropsRoute(route) ? DROP_FIELD.read(params) : '';
+}
+
+export function selectedDrop(drops: readonly DropItem[], key: string) {
+  return key ? drops.find((item) => item.id === key || item.slug === key) : drops[0];
+}
+
 const SEARCH_DEBOUNCE_MS = 150;
 
 export function isDropsRoute(route: string): boolean {
@@ -33,19 +46,19 @@ export class DropsSearchUrlController implements ReactiveController {
   private timer?: ReturnType<typeof setTimeout>;
   private readonly onHashChange = () => {
     this.clearTimer();
-    this.apply(dropsSearchFromHash());
+    this.apply(dropsSearchFromHash(), dropsSelectionFromHash(), true);
   };
 
   constructor(
     host: ReactiveControllerHost,
-    private readonly apply: (search: string) => void,
+    private readonly apply: (search: string, drop: string, restore?: boolean) => void,
     private readonly debounceMs = SEARCH_DEBOUNCE_MS,
   ) {
     host.addController(this);
   }
 
   hostConnected(): void {
-    this.apply(dropsSearchFromHash());
+    this.onHashChange();
     if (typeof window !== 'undefined') window.addEventListener('hashchange', this.onHashChange);
   }
 
@@ -54,7 +67,18 @@ export class DropsSearchUrlController implements ReactiveController {
     if (typeof window !== 'undefined') window.removeEventListener('hashchange', this.onHashChange);
   }
 
+  select(drop: string, search = dropsSearchFromHash()): void {
+    this.clearTimer();
+    const next = dropsSearchHash(search);
+    if (!next) return;
+    const { route, params } = parseHashRoute(next);
+    DROP_FIELD.write(params, drop);
+    navigateHash(buildHash(route, params), 'replace');
+    this.apply(search, drop);
+  }
+
   sync(search: string): void {
+    if (dropsSelectionFromHash()) return this.select('', search);
     this.clearTimer();
     const write = () => {
       const next = dropsSearchHash(search);

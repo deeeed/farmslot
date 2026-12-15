@@ -1,7 +1,9 @@
 import { Stack, useRouter } from 'expo-router';
 import { Alert, Linking, Pressable, Text, View } from 'react-native';
 
+import { dropRoute } from '../../lib/clip-link';
 import { nativeFileRouteParams, nativeLinkedFileLocation } from '../../lib/native-workspace-target';
+import { useConnectionStore } from '../../store/connection';
 import { FileMarkdownPreview } from '../../t3/features/files/FileMarkdownPreview';
 import { SourceFileSurface } from '../../t3/features/files/SourceFileSurface';
 import { resolveMarkdownLinkPresentation } from '../../t3/lib/markdownLinks';
@@ -18,6 +20,8 @@ export function NativeFileScreen({ viewModel: vm, actions }: Screen) {
   const router = useRouter();
   const title = vm.path ? fileLinkLabel({ path: vm.path, line: vm.line }, new Map()) : 'File';
   const openLink = (href: string) => {
+    const route = dropRoute(href, useConnectionStore.getState().gatewayUrl);
+    if (route) return router.push(route);
     const link = resolveMarkdownLinkPresentation(href);
     if (link.kind === 'external')
       Linking.openURL(link.href).catch((error: Error) =>

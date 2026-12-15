@@ -11,6 +11,7 @@ import {
   recordedApprovalMode,
 } from '@farmslot/protocol';
 
+import { mergeAdvertisedCommands } from '../commands.js';
 import { effectiveModelQuestions } from '../model-questions.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 import { type NativeWorkerLaunch, nativeWorkerProjectToolsFirst } from '../worker-launch.js';
@@ -137,7 +138,9 @@ export function buildInitialSessionInfo(options: {
     state: 'starting',
     // Until it has started: a resume that fails is tried again, also by a later host.
     ...(previous?.info.resumesOnInput ? { resumesOnInput: true as const } : {}),
-    ...(discoveredSkills.length ? { availableCommands: discoveredSkills } : {}),
+    ...(discoveredSkills.length
+      ? { availableCommands: mergeAdvertisedCommands(discoveredSkills) }
+      : {}),
     ...(instructions ? { instructions } : {}),
     capabilities: {
       ...transport.adapter.capabilities,

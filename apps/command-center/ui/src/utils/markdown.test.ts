@@ -4,7 +4,7 @@ import test from 'node:test';
 import DOMPurify from 'dompurify';
 
 import { preloadCodeLanguage } from './code-highlight.js';
-import { chatMarkdownHtml, renderChatMarkdown } from './markdown.js';
+import { chatDropHash, chatMarkdownHtml, renderChatMarkdown } from './markdown.js';
 
 const NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
 
@@ -211,4 +211,22 @@ test('with file links on, paths become workspace chips and other links stay link
   assert.equal(html.split('cm-file').length - 1, 3, 'exactly the three paths');
   // Off by default: hosts without a workspace keep plain links and code.
   assert.doesNotMatch(renderChatMarkdown(md), /cm-file/);
+});
+
+test('chat routes only local drop links into the authenticated viewer', () => {
+  const view = 'farmslot://view/#drops?drop=farm-board';
+  for (const href of [
+    view,
+    'https://farm.test/drops/farm-board',
+    'https://farm.test/clips/farm-board',
+    '/drops/farm-board',
+  ]) {
+    assert.equal(chatDropHash(href, 'wss://farm.test/ws'), '#drops?drop=farm-board');
+  }
+  assert.equal(
+    chatDropHash('https://elsewhere.test/drops/farm-board', 'wss://farm.test/ws'),
+    undefined,
+  );
+  assert.match(chatMarkdownHtml(`[Report](${view})`), /href="#drops\?drop=farm-board"/);
+  assert.match(chatMarkdownHtml(`See ${view}.`), /href="#drops\?drop=farm-board"/);
 });

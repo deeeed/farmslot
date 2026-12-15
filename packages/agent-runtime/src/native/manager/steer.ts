@@ -5,7 +5,7 @@ import type {
 } from '@farmslot/protocol';
 
 import { toPublicAttachmentRefs } from '../attachments.js';
-import { isInteractiveCompactCommand } from '../commands.js';
+import { isInteractiveCompactCommand, resolveBundledSkill } from '../commands.js';
 import { NativeRequestRefused } from '../process.js';
 import type { NativeAdapterAttachment } from '../types.js';
 
@@ -104,7 +104,11 @@ async function steerDirectly(
     ...(publicAttachments ? { attachments: publicAttachments } : {}),
   });
   try {
-    await record.adapter!.steer!(text, commandId, resolvedAttachments);
+    await record.adapter!.steer!(
+      resolveBundledSkill(text, record.discoveredSkills),
+      commandId,
+      resolvedAttachments,
+    );
   } catch (error) {
     // Only a refusal proves the runner did not take it; a lost reply (exit, timeout) may have.
     const refused = error instanceof NativeRequestRefused;

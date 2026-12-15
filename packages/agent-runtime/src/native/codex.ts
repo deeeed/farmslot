@@ -29,6 +29,7 @@ import { JsonLineProcess, NativeRequestRefused } from './process.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
 import { validateNativeWorkerFilesystemPolicy } from './worker-launch.js';
 
+type PendingRequest = { id: string | number; method: string; params: Record<string, unknown> };
 const READ_ONLY_PROFILE = 'farmslot-read-only-source';
 /**
  * The app-server leaves Codex's plan tool off unless the thread enables it; without it a turn
@@ -184,10 +185,7 @@ export const codexNativeAdapter: NativeAdapter = {
     let turnId: string | undefined;
     let commandId: string | undefined;
     let startingTurn: Promise<unknown> | undefined;
-    const requests = new Map<
-      string,
-      { id: string | number; method: string; params: Record<string, unknown> }
-    >();
+    const requests = new Map<string, PendingRequest>();
     const publish = (event: NativeEventInput) => emit({ commandId, turnId, ...event });
     const pendingTools = new Map<string, NonNullable<NativeEventInput['tool']>>();
     const trackedChildren = new Set<string>();
@@ -387,6 +385,7 @@ export const codexNativeAdapter: NativeAdapter = {
           ...(options.resumeSessionId ? { threadId: options.resumeSessionId } : {}),
           cwd: options.cwd,
           model: options.model,
+          developerInstructions: options.skillInstructions,
           ...(options.filesystemPolicy
             ? {
                 approvalPolicy: 'never',

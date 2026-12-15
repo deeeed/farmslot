@@ -17,6 +17,7 @@ import {
   type DropPushResult,
   type DropSourceKind,
   dropViewerPath,
+  dropViewHash,
   isDropSourceKind,
   isValidDropSlug,
   isValidDropTag,
@@ -375,6 +376,17 @@ export function dropCliViewerUrl(
   return `${base}${viewerPath}`;
 }
 
+export function dropCliLinks(
+  gateway: string,
+  item: Pick<DropItem, 'id' | 'slug'>,
+  legacy: boolean,
+) {
+  return {
+    url: dropCliViewerUrl(gateway, item, legacy),
+    viewUrl: 'farmslot://view/' + dropViewHash(item.slug ?? item.id),
+  };
+}
+
 export function registerDropCommand(program: Command): void {
   program
     .command('drop')
@@ -407,16 +419,14 @@ export function registerDropCommand(program: Command): void {
         const attribution = resolveDropAttribution(options);
         const params = dropPushParams(options, stdinText, attribution);
         const { result, item, usedLegacyClipPush } = await pushDropWithFallback(client, params);
-        const viewerUrl =
-          item.kind === 'artifact'
-            ? dropCliViewerUrl(target.url, item, usedLegacyClipPush)
-            : undefined;
+        const links =
+          item.kind === 'artifact' ? dropCliLinks(target.url, item, usedLegacyClipPush) : undefined;
         if (emit.machine) {
-          emit.ok(viewerUrl ? { ...result, url: viewerUrl } : result);
-        } else if (viewerUrl && item.artifact) {
+          emit.ok(links ? { ...result, ...links } : result);
+        } else if (links && item.artifact) {
           const title = item.label ?? item.artifact.fileName ?? 'artifact';
           output.write(
-            `Dropped artifact "${title}" (${item.artifact.byteLength} bytes)\n${viewerUrl}\n`,
+            `Dropped artifact "${title}" (${item.artifact.byteLength} bytes)\n${links.viewUrl}\n${links.url}\n`,
           );
         } else {
           output.write(

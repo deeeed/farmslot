@@ -89,3 +89,8 @@ test('redirectSystemPath leaves non-view native links and dev client URLs untouc
     );
   }
 });
+
+test('drop view intents retain the selected artifact', () => {
+  for (const path of ['farmslot://view/#drops?drop=board', '/drops/board', '/clips/board'])
+    assert.equal(redirectSystemPath({ path, initial: true }), '/drops?drop=board');
+});

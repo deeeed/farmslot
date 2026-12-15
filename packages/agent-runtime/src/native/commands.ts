@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import type {
   NativeContextCompactionEvidence,
@@ -14,6 +15,12 @@ import type { NativeAdapterSkillDiscovery } from './types.js';
 
 const COMMAND_TOKEN_RE = /^[a-zA-Z0-9_.:-]+$/;
 const MAX_ADVERTISED_COMMANDS = 250;
+// Both source and deployed hosts load skills beside the runtime, never from the chat cwd.
+const bundledRoot = join(
+  dirname(createRequire(import.meta.url).resolve('@farmslot/skills/package.json')),
+  'skills',
+);
+type DiscoveredSkill = NativeSessionAdvertisedCommand & { bundled?: true };
 const MAX_SKILL_FILE_BYTES = 64 * 1024;
 const MAX_DESCRIPTION_CHARS = 240;
 const EXPECTED_SKILL_FS_ERRORS = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP']);
@@ -174,14 +181,16 @@ export function discoverWorkspaceSkillCommands(
   cwd: string,
   env?: NodeJS.ProcessEnv,
   options?: Partial<NativeAdapterSkillDiscovery>,
-): NativeSessionAdvertisedCommand[] {
+  includeBundled = false,
+): DiscoveredSkill[] {
   const roots = options?.roots ?? DEFAULT_SKILL_ROOTS;
   const commandPrefix = options?.commandPrefix ?? '';
   const home = env?.HOME || env?.USERPROFILE || homedir();
   const baseDirs = [cwd, ...(home ? [home] : [])];
   const candidates = baseDirs.flatMap((base) => roots.map((rel) => join(base, rel)));
+  if (includeBundled) candidates.push(bundledRoot);
   const visitedRoots = new Set<string>();
-  const discovered: NativeSessionAdvertisedCommand[] = [];
+  const discovered: DiscoveredSkill[] = [];
   const seenNames = new Set<string>();
 
   for (const candidate of candidates) {
@@ -204,22 +213,43 @@ export function discoverWorkspaceSkillCommands(
       const key = skill.name.toLowerCase();
       if (seenNames.has(key)) continue;
       seenNames.add(key);
-      discovered.push(skill);
+      discovered.push(candidate === bundledRoot ? { ...skill, bundled: true } : skill);
       if (discovered.length >= MAX_ADVERTISED_COMMANDS) return discovered;
     }
   }
   return discovered;
 }
 
-/** Discover workspace/user skills only when the adapter opts in and no read-only sandbox applies. */
+export function appendSkillInstructions(hint?: string) {
+  return hint ? ['--append-system-prompt', hint] : [];
+}
+
+export function bundledSkillInstructions(skills: readonly DiscoveredSkill[]) {
+  const names = skills.filter((s) => s.bundled).map((s) => s.name.replace(/^skill:/, ''));
+  if (!names.length) return;
+  return `Farmslot skills: ${names.join(', ')}. Read ${bundledRoot}/<name>/SKILL.md when relevant. For shared artifacts use farmslot drop --file <path> --json and link viewUrl in chat. Preserve FARMSLOT_SESSION_LABEL for attribution.`;
+}
+
+export function resolveBundledSkill(text: string, skills?: readonly DiscoveredSkill[]) {
+  const name = /^\/([^\s]+)(?:\s|$)/.exec(text)?.[1];
+  if (!name) return text;
+  const match = skills?.find((skill) => skill.name === name);
+  const file = match?.bundled && join(bundledRoot, match.name.replace(/^skill:/, ''), 'SKILL.md');
+  return file ? `Read and apply ${file} for this request:\n${text}` : text;
+}
+
+/** Workers retain runner-specific roots. Read-only launches skip all discovery. */
 export function discoverAdapterSkills(
   skillDiscovery: NativeAdapterSkillDiscovery | undefined,
-  readOnlyFilesystem: boolean,
-  cwd: string,
-  env?: NodeJS.ProcessEnv,
-): NativeSessionAdvertisedCommand[] {
-  if (!skillDiscovery || readOnlyFilesystem) return [];
-  return discoverWorkspaceSkillCommands(cwd, env, skillDiscovery);
+  {
+    cwd,
+    env,
+    readOnly,
+    standalone,
+  }: { cwd: string; env?: NodeJS.ProcessEnv; readOnly: boolean; standalone: boolean },
+): DiscoveredSkill[] {
+  if (readOnly || (!standalone && !skillDiscovery)) return [];
+  return discoverWorkspaceSkillCommands(cwd, env, skillDiscovery ?? { roots: [] }, standalone);
 }
 
 /**

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -612,4 +612,30 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   assert.equal(childEditCompletions.length, 2);
   assert.equal(childEditCompletions[1]?.tool?.name, 'edit_file');
   assert.equal(childEditCompletions[1]?.tool?.diffs?.[0]?.path, 'src/a.ts');
+});
+
+test('ACP keeps the skill hint through a refused prompt and consumes it on acceptance', async (t) => {
+  const [, adapter] = acpAdapters[0];
+  const f = setup();
+  const events: NativeEventInput[] = [];
+  const session = await adapter.start({ ...f, skillInstructions: 'Read the guide' }, (event) =>
+    events.push(event),
+  );
+  t.after(async () => {
+    await session.close();
+    f.cleanup();
+  });
+  for (const id of ['error', 'retry', 'later']) {
+    await session.send(id, id);
+    await until(() => events.some((e) => e.commandId === id && e.type === 'turn.completed'));
+  }
+  const prompts = (await readFile(join(f.cwd, 'wire'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+    .filter((m) => m.method === 'session/prompt');
+  assert.deepEqual(
+    prompts.map((m) => m.params.prompt[1]?.text),
+    ['Read the guide', 'Read the guide', undefined],
+  );
 });

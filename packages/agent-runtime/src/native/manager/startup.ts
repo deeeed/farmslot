@@ -247,12 +247,12 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     previous,
     workerLaunch,
   );
-  const discoveredSkills = discoverAdapterSkills(
-    transport.adapter.skillDiscovery,
-    Boolean(filesystemPolicy),
-    params.cwd,
-    runnerEnvironment,
-  );
+  const discoveredSkills = discoverAdapterSkills(transport.adapter.skillDiscovery, {
+    cwd: params.cwd,
+    env: runnerEnvironment,
+    readOnly: !!filesystemPolicy,
+    standalone: !workerLaunch,
+  });
   const info = buildInitialSessionInfo({
     state,
     ownerPrincipalId,

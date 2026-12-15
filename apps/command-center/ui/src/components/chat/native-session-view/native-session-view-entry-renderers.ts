@@ -1,10 +1,11 @@
 import { html, nothing } from 'lit';
 
-import type {
-  NativeCommandReceipt,
-  NativeSessionInfo,
-  NativeTurnUsage,
-  RunCreateParams,
+import {
+  dropTextLinkParts,
+  type NativeCommandReceipt,
+  type NativeSessionInfo,
+  type NativeTurnUsage,
+  type RunCreateParams,
 } from '@farmslot/protocol';
 import {
   nativeDeliveryLabel,
@@ -20,8 +21,10 @@ import {
   type NativeTimelineEntry,
 } from '@farmslot/protocol/client-cache';
 
+import { gateway } from '../../../gateway-client.js';
 import { getState } from '../../../state.js';
 import { copyTextToClipboard } from '../../../utils/clipboard.js';
+import { chatDropHash } from '../../../utils/markdown.js';
 import { renderMessageAttachments } from '../native-attachments.js';
 import { resolveThinkingOpenForMode } from '../native-display-mode.js';
 import type { NativeInteractiveCardSubmitDetail } from '../native-interactive-card.js';
@@ -204,6 +207,15 @@ function renderAssistantContent(
   });
 }
 
+function renderLinkedText(text: string) {
+  return html`<span class="body"
+    >${dropTextLinkParts(text).map((part) => {
+      const hash = part.href && chatDropHash(part.href, gateway.gatewayUrl);
+      return hash ? html`<a href=${hash}>${part.text}</a>` : part.text;
+    })}</span
+  >`;
+}
+
 function renderMessageEntryContent(
   host: NativeSessionViewState,
   entry: NativeTimelineEntry,
@@ -226,6 +238,7 @@ function renderMessageEntryContent(
               entry.text,
               nativeEntryPreview(entry),
               entry.event.commandId ?? String(entry.key),
+              renderLinkedText,
             )
           : nothing}
     </div>

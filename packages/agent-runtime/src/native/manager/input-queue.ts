@@ -13,6 +13,7 @@ import {
   validateNativeAttachmentChunk,
 } from '../attachments.js';
 import { NATIVE_CHECKPOINT_WAIT_MS } from '../checkpoint.js';
+import { resolveBundledSkill } from '../commands.js';
 import type { NativeAdapterAttachment } from '../types.js';
 
 import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
@@ -192,7 +193,11 @@ export async function submitCommand(
       ...(publicAttachments ? { attachments: publicAttachments } : {}),
     });
     await checkpointBefore(state, record, commandId, deadline);
-    await record.adapter!.send(text, commandId, resolvedAttachments);
+    await record.adapter!.send(
+      resolveBundledSkill(text, record.discoveredSkills),
+      commandId,
+      resolvedAttachments,
+    );
     return {
       submitted: command.submitted,
       accepted: command.accepted,

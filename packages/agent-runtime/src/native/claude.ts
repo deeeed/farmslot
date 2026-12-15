@@ -31,6 +31,7 @@ import { createClaudeInterruptControl } from './claude-interrupt.js';
 import { createClaudeSubagentTracker } from './claude-subagents.js';
 import { ClaudeTurnUsageTracker } from './claude-usage.js';
 import {
+  appendSkillInstructions,
   extractClaudeCommands,
   mergeAdvertisedCommands,
   optionalCommandsField,
@@ -39,6 +40,7 @@ import { handleClaudeCompactBoundary } from './compaction-events.js';
 import { JsonLineProcess } from './process.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
 
+const STREAM_FORMAT = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
 type JsonRecord = Record<string, unknown>;
 
 interface PendingContextCompaction {
@@ -515,11 +517,9 @@ export const claudeNativeAdapter: NativeAdapter = {
         ...(options.resultSchema
           ? ['--json-schema', JSON.stringify(nativeResultJsonSchema(options.resultSchema))]
           : []),
+        ...appendSkillInstructions(options.skillInstructions),
         '--print',
-        '--input-format',
-        'stream-json',
-        '--output-format',
-        'stream-json',
+        ...STREAM_FORMAT,
         '--verbose',
         '--include-partial-messages',
         '--replay-user-messages',

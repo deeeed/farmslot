@@ -68,9 +68,11 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
   if (m.method === 'session/prompt') {
     const blocks = m.params.prompt || [];
-    const text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('');
+    const texts = blocks.filter(b => b.type === 'text');
+    const hint = texts.find(b => b.annotations?.audience?.includes('assistant'));
+    const text = texts.filter(b => b !== hint).map(b => b.text).join('');
     const imageCount = blocks.filter((b) => b.type === 'image').length;
-    fs.appendFileSync('prompts.jsonl', JSON.stringify({ text, imageCount }) + '\\n');
+    fs.appendFileSync('prompts.jsonl', JSON.stringify({ text, imageCount, hint:hint?.text }) + '\\n');
     update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working on: ' + text } });
     if (text === 'slow-turn') {
       activePrompt = m.id;
@@ -274,9 +276,11 @@ test('steerAllQueued coalesces queued prompts and attachments in FIFO order, hon
     const prompts = readFileSync(join(fixture.cwd, 'prompts.jsonl'), 'utf8')
       .trim()
       .split('\n')
-      .map((line) => JSON.parse(line) as { text: string; imageCount: number });
+      .map((line) => JSON.parse(line) as { text: string; imageCount: number; hint?: string });
 
     assert.equal(prompts[0]?.text, 'slow-turn');
+    assert.match(prompts[0]?.hint ?? '', /farmslot-session/);
+    assert.equal(prompts[1]?.hint, undefined);
     assert.equal(prompts[1]?.text, 'First follow-up\n\n---\n\nSecond follow-up');
     assert.equal(prompts[1]?.imageCount, 2);
     assert.equal(prompts[2]?.text, 'Arrived concurrently');

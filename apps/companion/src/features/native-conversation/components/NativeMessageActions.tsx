@@ -9,7 +9,8 @@ import {
   View,
 } from 'react-native';
 
-import { nativeMessageCopyLabel, textLinkParts } from '@farmslot/protocol/client-cache';
+import { dropTextLinkParts, extractDropKeyFromUrl } from '@farmslot/protocol';
+import { nativeMessageCopyLabel } from '@farmslot/protocol/client-cache';
 
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import { useCopyText } from '../use-copy-text';
@@ -94,14 +95,24 @@ export function NativeCopyableCard({
   );
 }
 
-/** Opens an http(s) address in the phone's browser; a refusal is shown, not dropped. */
-function openWebLink(href: string) {
-  Linking.openURL(href).catch((error: Error) => Alert.alert('Could not open link', error.message));
+async function openMessageLink(href: string) {
+  try {
+    if (extractDropKeyFromUrl(href)) {
+      const { useConnectionStore } = await import('../../../store/connection');
+      const drop = extractDropKeyFromUrl(href, useConnectionStore.getState().gatewayUrl);
+      if (drop) {
+        const { router } = await import('expo-router');
+        return router.push({ pathname: '/drops', params: { drop } });
+      }
+    }
+    await Linking.openURL(href);
+  } catch (error) {
+    Alert.alert('Could not open link', (error as Error).message);
+  }
 }
 
 /**
- * Selectable message text whose http(s) addresses open in the browser. The text is split
- * once per text, not on every render of the row.
+ * Split selectable messages once. Drop links stay in the app.
  */
 export const NativeLinkedText = memo(function NativeLinkedText({
   text,
@@ -110,17 +121,17 @@ export const NativeLinkedText = memo(function NativeLinkedText({
   text: string;
   style: StyleProp<TextStyle>;
 }) {
-  const parts = useMemo(() => textLinkParts(text), [text]);
+  const parts = useMemo(() => dropTextLinkParts(text), [text]);
   return (
     <Text selectable style={style}>
       {parts.map(({ text: run, href }, index) =>
-        href ? (
+        href && (/^https?:/i.test(href) || extractDropKeyFromUrl(href)) ? (
           <Text
             key={index}
             testID="companion-native-link"
             accessibilityRole="link"
             style={styles.link}
-            onPress={() => openWebLink(href)}
+            onPress={() => void openMessageLink(href)}
           >
             {run}
           </Text>

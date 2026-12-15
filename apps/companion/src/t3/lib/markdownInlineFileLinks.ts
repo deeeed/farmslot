@@ -2,6 +2,8 @@
 // into a markdown link the native renderer draws as a file chip, while skipping fenced code
 // blocks, indented code blocks, CommonMark HTML blocks, markdown links, and inline HTML tags.
 
+import { bareDropViewLink } from '@farmslot/protocol';
+
 import { collectProseRanges } from './markdownBlockScanner';
 import { findHtmlOrAutolinkEnd, type HtmlScanMemo } from './markdownHtmlScanner';
 
@@ -261,7 +263,7 @@ function findMarkdownLinkEnd(
 }
 
 export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
-  if (!markdown.includes('`')) return markdown;
+  if (!markdown.includes('`') && !markdown.includes('farmslot://view/#drops?')) return markdown;
 
   const refDefs = collectLinkRefDefinitions(markdown);
   const proseRanges = collectProseRanges(markdown);
@@ -308,6 +310,18 @@ export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp):
         }
         i++;
         continue;
+      }
+      if (
+        ch === 'f' &&
+        (i === 0 || /[\s([{"'“‘]/u.test(markdown[i - 1]!)) &&
+        markdown.startsWith('farmslot://view/#drops?drop=', i)
+      ) {
+        const url = bareDropViewLink(markdown.slice(i, i + 100));
+        if (url) {
+          edits.push({ start: i, end: i + url.length, content: `<${url}>` });
+          i += url.length;
+          continue;
+        }
       }
       if (ch === '`') {
         let j = i;

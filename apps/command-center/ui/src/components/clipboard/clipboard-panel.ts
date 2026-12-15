@@ -16,11 +16,11 @@ import { loadDropArtifactGrant } from '../shared/gateway-media-src.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
-  deriveDropSources,
   DROP_KIND_FILTERS,
   dropBadgeLabel,
   type DropKindFilter,
-  filterDropItems,
+  dropPreviewNotice,
+  dropsViewState,
   formatDropBytes,
   isBlockedDropFrameViolation,
   isImageArtifact,
@@ -310,7 +310,14 @@ export class ClipboardPanel extends LitElement {
   `;
 
   private readonly dropsController = new ResourceQueryController<ClipListResult>(this);
-  private readonly searchUrl = new DropsSearchUrlController(this, (q) => (this.searchQuery = q));
+  private readonly searchUrl = new DropsSearchUrlController(this, (q, drop, restore) => {
+    this.searchQuery = q;
+    this.selectedId = drop;
+    if (drop && restore) {
+      this.kindFilter = 'all';
+      this.sourceFilter = '';
+    }
+  });
   private grantAbort: AbortController | undefined;
   private grantKey = '';
 
@@ -361,24 +368,14 @@ export class ClipboardPanel extends LitElement {
     this.ensureGrantLoaded(this.resolveViewState().selected);
   }
 
-  private resolveViewState(): {
-    drops: DropItem[];
-    sources: string[];
-    activeSource: string;
-    filtered: DropItem[];
-    selected: DropItem | undefined;
-  } {
-    const drops = this.dropsController.state.data?.clips ?? [];
-    const sources = deriveDropSources(drops);
-    const activeSource =
-      this.sourceFilter && sources.includes(this.sourceFilter) ? this.sourceFilter : '';
-    const filtered = filterDropItems(drops, {
-      kind: this.kindFilter,
-      source: activeSource,
-      search: this.searchQuery,
-    });
-    const selected = filtered.find((drop) => drop.id === this.selectedId) ?? filtered[0];
-    return { drops, sources, activeSource, filtered, selected };
+  private resolveViewState() {
+    return dropsViewState(
+      this.dropsController.state.data?.clips ?? [],
+      this.kindFilter,
+      this.sourceFilter,
+      this.searchQuery,
+      this.selectedId,
+    );
   }
 
   private resetGrantState(): void {
@@ -425,7 +422,9 @@ export class ClipboardPanel extends LitElement {
     }
   }
 
-  private renderPreview(drop: DropItem | undefined) {
+  private renderPreview(drop: DropItem | undefined, query: typeof this.dropsController.state) {
+    const notice = dropPreviewNotice(query, !!this.selectedId && !drop);
+    if (notice) return html`<div class=${query.error ? 'error' : 'empty'}>${notice}</div>`;
     if (!drop) {
       return html`<div class="empty">
         Select a drop to inspect it. Push files with
@@ -558,6 +557,7 @@ export class ClipboardPanel extends LitElement {
                   <button
                     class="pill ${this.kindFilter === entry.id ? 'active' : ''}"
                     @click=${() => {
+                      this.searchUrl.select('', this.searchQuery);
                       this.kindFilter = entry.id;
                     }}
                   >
@@ -572,6 +572,7 @@ export class ClipboardPanel extends LitElement {
                     <button
                       class="pill source ${!activeSource ? 'active' : ''}"
                       @click=${() => {
+                        this.searchUrl.select('', this.searchQuery);
                         this.sourceFilter = '';
                       }}
                     >
@@ -582,6 +583,7 @@ export class ClipboardPanel extends LitElement {
                         <button
                           class="pill source ${activeSource === source ? 'active' : ''}"
                           @click=${() => {
+                            this.searchUrl.select('', this.searchQuery);
                             this.sourceFilter = activeSource === source ? '' : source;
                           }}
                         >
@@ -593,9 +595,7 @@ export class ClipboardPanel extends LitElement {
                 `
               : nothing}
           </div>
-
           ${queryState.error ? html`<div class="error">${queryState.error.message}</div>` : nothing}
-
           <div class="list">
             ${queryState.status === 'loading' && !queryState.data
               ? html`<div class="empty">Loading drops…</div>`
@@ -622,7 +622,7 @@ export class ClipboardPanel extends LitElement {
                       <button
                         class="item ${selected?.id === drop.id ? 'selected' : ''}"
                         @click=${() => {
-                          this.selectedId = drop.id;
+                          this.searchUrl.select(drop.id, this.searchQuery);
                         }}
                       >
                         <div class="item-top">
@@ -641,7 +641,7 @@ export class ClipboardPanel extends LitElement {
           </div>
         </section>
 
-        <section class="preview-pane">${this.renderPreview(selected)}</section>
+        <section class="preview-pane">${this.renderPreview(selected, queryState)}</section>
       </div>
     `;
   }

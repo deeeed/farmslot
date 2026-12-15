@@ -180,3 +180,13 @@ test('large documents with fences, links, and pathological unclosed tokens scan 
   assert.doesNotMatch(output, /\[src\/skip-0\.ts\]\(<src\/skip-0\.ts>\)/);
   assert.doesNotMatch(output, /\[src\/fenced-0\.ts:2\]\(<src\/fenced-0\.ts:2>\)/);
 });
+
+test('bare drop links become tappable without rewriting code or markdown links', () => {
+  const url = 'farmslot://view/#drops?drop=board';
+  assert.equal(link(`(${url}).`), `(<${url}>).`);
+  assert.equal(link(`[${url}](${url})`), `[${url}](${url})`);
+  assert.equal(
+    link(`See ${url}. [Board](${url}) \`${url}\``),
+    `See <${url}>. [Board](${url}) \`${url}\``,
+  );
+});

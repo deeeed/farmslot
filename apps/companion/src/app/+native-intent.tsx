@@ -1,3 +1,4 @@
+import { extractDropKeyFromUrl } from '@farmslot/protocol';
 import { companionRouteFromViewRoute } from '@farmslot/protocol/surfaces/view-links';
 
 const VIEW_LINK_PREFIX_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/)?\/?view(?:\/|$|#|\?)/i;
@@ -8,10 +9,24 @@ const VIEW_LINK_PREFIX_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/)?\/?view(?:\/|$|#|\?)/i;
  * query parameters. Unknown or unshareable view links fall back to `/` without leaking params;
  * non-view deep links (native Expo paths, `/pair`, Expo Dev Client) pass through untouched.
  */
-export function redirectSystemPath({ path }: { path: string; initial: boolean }): string {
+export function redirectSystemPath({
+  path,
+}: {
+  path: string;
+  initial: boolean;
+}): string | Promise<string> {
   if (typeof path !== 'string' || !path) return '/';
   try {
-    if (!VIEW_LINK_PREFIX_RE.test(path)) return path;
+    if (/^https?:\/\//i.test(path) && extractDropKeyFromUrl(path)) {
+      return import('../store/connection').then(({ useConnectionStore }) => {
+        const drop = extractDropKeyFromUrl(path, useConnectionStore.getState().gatewayUrl);
+        return drop ? '/drops?drop=' + encodeURIComponent(drop) : path;
+      });
+    }
+    if (!VIEW_LINK_PREFIX_RE.test(path)) {
+      const drop = extractDropKeyFromUrl(path, null);
+      return drop ? '/drops?drop=' + encodeURIComponent(drop) : path;
+    }
     return companionRouteFromViewRoute(path) ?? '/';
   } catch {
     return '/';
