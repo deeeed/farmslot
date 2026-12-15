@@ -861,6 +861,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     retention: { maxEntries: 1, maxBytes: 2 * mb },
   },
   [Methods.CONFIG_POOLS]: configurationDefinition,
+  [Methods.CONFIG_EXTERNAL_FILES_GET]: { ...configurationDefinition, persisted: false },
   [Methods.CONFIG_POOL]: {
     ...configurationDefinition,
     normalizeParams: (params: unknown) => configurationParams(params, ['machine'], ['machine']),

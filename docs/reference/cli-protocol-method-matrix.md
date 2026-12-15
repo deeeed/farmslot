@@ -110,6 +110,8 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `config.templateOptions`             | rpc-only      |                                      |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.       |
 | `config.slot.update`                 | rpc-only      |                                      |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.       |
 | `config.pool.update`                 | rpc-only      |                                      |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.       |
+| `config.externalFiles.get`           | rpc-only      |                                      |     | Read the gateway's external file preview folders as an admin.                                        |
+| `config.externalFiles.set`           | rpc-only      |                                      |     | Replace the gateway's external file preview folders as an admin.                                     |
 | `config.project.autoRecovery.update` | rpc-only      |                                      |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.       |
 | `config.project.backlog.update`      | rpc-only      |                                      |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.       |
 

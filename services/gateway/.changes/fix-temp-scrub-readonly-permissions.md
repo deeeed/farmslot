@@ -1,0 +1,1 @@
+- Clear read-only module caches during slot preparation and scratch cleanup without changing symlink targets or retained files.

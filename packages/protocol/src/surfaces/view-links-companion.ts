@@ -35,6 +35,19 @@ export function isSafeRelativeViewPath(value: string | null | undefined): value 
   );
 }
 
+export function isSafeNativeFileViewPath(value: string | null | undefined): value is string {
+  if (!value || value.length > 512) return false;
+  const path = value.startsWith('~/') ? value.slice(2) : value.replace(/^\//, '');
+  return isSafeRelativeViewPath(path);
+}
+
+export function nativeFileHasWorkerPin(params: URLSearchParams): boolean {
+  return (
+    params.getAll('workerManaged').includes('1') ||
+    ['runId', 'contextId', 'generation', 'leaseId'].some((key) => params.has(key))
+  );
+}
+
 const COMPANION_COLLECTION_TO_CC: Readonly<Record<string, string>> = {
   '/fleet': 'fleet',
   '/inbox': 'decisions',
@@ -73,7 +86,7 @@ function mapCompanionNativeFile(
   if (
     !VIEW_ID_RE.test(sessionId) ||
     !VIEW_ID_RE.test(executionNodeId) ||
-    !isSafeRelativeViewPath(filePath)
+    !isSafeNativeFileViewPath(filePath)
   ) {
     return null;
   }
@@ -81,6 +94,7 @@ function mapCompanionNativeFile(
     sessionId,
     executionNodeId,
     nativeFile: filePath,
+    nativeFileLine: one('line'),
     nativeFileView: 'source',
   });
 }
@@ -199,23 +213,26 @@ function mapBacklogToCompanion(params: URLSearchParams): string | null {
 function mapNativeToCompanion(params: URLSearchParams): string | null {
   const out = new URLSearchParams();
   const nativeFile = params.get('nativeFile');
+  if (nativeFile && nativeFileHasWorkerPin(params)) return null;
   const sessionId = params.get('sessionId');
   const executionNodeId = params.get('executionNodeId');
   if (nativeFile && sessionId && executionNodeId) {
     if (
       !VIEW_ID_RE.test(sessionId) ||
       !VIEW_ID_RE.test(executionNodeId) ||
-      !isSafeRelativeViewPath(nativeFile)
+      !isSafeNativeFileViewPath(nativeFile)
     ) {
       return null;
     }
     out.set('sessionId', sessionId);
     out.set('executionNodeId', executionNodeId);
     out.set('path', nativeFile);
+    const line = params.get('nativeFileLine');
+    if (line) out.set('line', line);
     appendRemainingParams(
       params,
       out,
-      new Set(['sessionId', 'executionNodeId', 'nativeFile', 'nativeFileView']),
+      new Set(['sessionId', 'executionNodeId', 'nativeFile', 'nativeFileLine', 'nativeFileView']),
     );
     return formatCompanionPath('/native-file', out);
   }

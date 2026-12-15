@@ -1,0 +1,1 @@
+- Add gateway configuration methods for external file preview folders and support Markdown line-range anchors.

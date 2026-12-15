@@ -31,6 +31,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import './config-native-profiles-section.js';
 import './dispatch-preferences-section.js';
+import './external-file-settings-section.js';
 import './farm-integration-maturity.js';
 import './llm-config.js';
 import './quick-asks-config-section.js';
@@ -1337,7 +1338,6 @@ export class ConfigPanel extends LitElement {
       </flow-graph>
     </div>`;
   }
-
   private renderSettingsContent() {
     const prefs = this._notificationPrefs;
     const snoozed = isNotificationSnoozed(prefs);
@@ -1351,9 +1351,9 @@ export class ConfigPanel extends LitElement {
     const permission = this._notificationPermission;
     const { label: permissionLabel, tone: permissionTone } =
       NOTIFICATION_PERMISSION_META[permission];
-
     return html`
       <dispatch-preferences-section></dispatch-preferences-section>
+      <external-file-settings-section></external-file-settings-section>
       <div class="cp-section" data-testid="cc-settings-notifications">
         <div class="cp-section-title cp-section-title--row">
           <span>Notifications</span>

@@ -40,6 +40,7 @@ import {
 import { serveFile } from './filesystem.js';
 import {
   type ExternalWorkspaceDeps,
+  normalizeExternalWorkspaceTarget,
   resolveExternalWorkspaceTarget,
 } from './native-workspace-external.js';
 import {
@@ -409,14 +410,15 @@ export async function serveNativeWorkspaceFileRequest(
         return;
       }
       const session = await resolveSession(principal, { sessionId, executionNodeId, worker });
+      const externalDeps = {
+        ...deps.externalWorkspaceDeps,
+        remoteRequest: deps.externalWorkspaceDeps?.remoteRequest ?? deps.remoteRequest,
+      };
       const resolved = await resolveExternalWorkspaceTarget({
         principal,
         session,
-        rawPath,
-        deps: {
-          ...deps.externalWorkspaceDeps,
-          remoteRequest: deps.externalWorkspaceDeps?.remoteRequest ?? deps.remoteRequest,
-        },
+        target: await normalizeExternalWorkspaceTarget({ session, rawPath, deps: externalDeps }),
+        deps: externalDeps,
       });
       const resolvedMime = mimeForPath(resolved.displayPath);
       if (!isAllowedNativeWorkspaceMediaMime(resolvedMime)) {

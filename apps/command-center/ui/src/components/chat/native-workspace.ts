@@ -157,8 +157,13 @@ export class NativeWorkspace extends LitElement {
       setTab: (v) => (this.tab = v),
       getDirectory: () => this.directory,
       setDirectory: (v) => (this.directory = v),
-      getFile: () => this.selected,
-      setFile: (v) => (this.selected = v),
+      getFile: () => this.externalPath || this.selected,
+      setFile: (v) => {
+        this.externalPath = '';
+        this.selected = v;
+      },
+      getLine: () => (this.externalPath || this.selected ? this.line : 0),
+      setLine: (v) => (this.line = v),
       getDisplay: () => this.display,
       setDisplay: (v) => (this.display = v),
       getMarkdownView: () => this.markdownView,
@@ -231,9 +236,9 @@ export class NativeWorkspace extends LitElement {
       this.prefetchReads?.clear();
       this.prefetchScheduler?.cancel();
       this.expandedDirs?.clear();
-      this.displayChoices.restore();
       this.revision++;
       resetWorkspaceHostData(this, this.cache);
+      this.displayChoices.restore();
       if (this.sessionId) void this.refresh();
       return;
     }
@@ -274,11 +279,24 @@ export class NativeWorkspace extends LitElement {
     this.stopHighlightListener = undefined;
   }
 
-  private refresh(options: { background?: boolean; force?: boolean } = {}) {
-    return refreshWorkspaceTab(this.ioContext(), {
+  private async refresh(options: { background?: boolean; force?: boolean } = {}) {
+    const io = this.ioContext();
+    const selected = this.selected || this.externalPath;
+    const external = !options.background && (selected.startsWith('/') || selected.startsWith('~/'));
+    const line = this.line;
+    if (external) {
+      this.externalPath = selected;
+      this.selected = '';
+    }
+    const refreshing = refreshWorkspaceTab(io, {
       ...options,
       expandedDirs: this.expandedDirs ? [...this.expandedDirs] : [],
     });
+    const revision = this.revision;
+    await refreshing;
+    if (external && io.currentScope() === io.scopeKey && io.isCurrentRevision(revision)) {
+      await this.openExternalPath(selected, line);
+    }
   }
 
   /** Opens `path` (relative to the workspace) in the Files tab at `line`, listing its directory. */
@@ -366,12 +384,15 @@ export class NativeWorkspace extends LitElement {
 
   private openInEditor() {
     const activeExternal = this.externalPath?.trim() || '';
+    const confinedPath = activeExternal && !this.source?.externalSource && this.source?.path;
+    const absolutePath =
+      !confinedPath && activeExternal.startsWith('/') ? activeExternal : undefined;
+    if (activeExternal && !confinedPath && !absolutePath) return;
     const url = buildEditorUrl({
       editor: this.editor ?? 'cursor',
       cwd: this.sessionCwd ?? '',
-      ...(activeExternal
-        ? { absolutePath: activeExternal }
-        : { relativePath: this.selected || undefined }),
+      absolutePath,
+      relativePath: confinedPath || this.selected || undefined,
       line: this.line > 0 ? this.line : undefined,
       host: this.sessionHost || undefined,
     });

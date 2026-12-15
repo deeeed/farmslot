@@ -12,6 +12,7 @@ import {
 
 import { GatewayMethodError } from '../core/method-error.js';
 import {
+  readWorkspaceFile,
   readWorkspaceFileHandle,
   WORKSPACE_IMAGE_LIMIT,
   WORKSPACE_INLINE_IMAGE_LIMIT,
@@ -19,7 +20,10 @@ import {
   workspaceMediaInfo,
 } from '../core/workspace-files.js';
 import { routeNativeExecution } from '../runners/native/node.js';
-import { authorizeNativeWorkerHistory } from '../runners/native/worker-history.js';
+import {
+  authorizeNativeWorkerHistory,
+  routeNativeWorkerRead,
+} from '../runners/native/worker-history.js';
 import { requireNativeSessionOwner } from '../security/native-owner.js';
 import { isStandaloneAdmin, standaloneOwner } from '../security/native-standalone.js';
 
@@ -27,7 +31,9 @@ import {
   createExternalRemoteRequester,
   type ExternalSessionSummary,
   type ExternalWorkspaceDeps,
+  homeWorkspaceRelativePath,
   mapExternalFsError,
+  normalizeExternalWorkspaceTarget,
   resolveExternalWorkspaceTarget,
 } from './native-workspace-external-resolve.js';
 
@@ -35,6 +41,7 @@ export {
   type ExternalWorkspaceDeps,
   type ExternalWorkspaceResolution,
   listRegisteredSlotRootsForNode,
+  normalizeExternalWorkspaceTarget,
   type RegisteredSlotRoot,
   resolveExternalWorkspaceTarget,
 } from './native-workspace-external-resolve.js';
@@ -263,7 +270,7 @@ export async function defaultResolveSession(
 
 /**
  * Handler for `native.session.workspace.read` when `allowExternal: true`.
- * Strictly read-only, with two-layer authorization (registered slot or admin + bypass + denylist).
+ * Home-relative links in the workspace use its normal read rules.
  */
 export async function readExternalNativeWorkspaceFile(
   principal: Principal,
@@ -280,11 +287,31 @@ export async function readExternalNativeWorkspaceFile(
     params,
     allowWorkers,
   );
+  const target = await normalizeExternalWorkspaceTarget({ session, rawPath, owner, deps });
+  const workspace = await homeWorkspaceRelativePath(target, session, deps);
+  if (workspace) {
+    const read = {
+      sessionId: session.id,
+      executionNodeId: session.executionNodeId,
+      path: workspace.relative,
+    };
+    const method = Methods.NATIVE_SESSION_WORKSPACE_READ;
+    const result =
+      session.executionNodeId === 'local' && params.worker === undefined
+        ? await readWorkspaceFile(workspace.cwd, workspace.relative).catch(mapExternalFsError)
+        : ((await (params.worker === undefined
+            ? routeNativeExecution(owner, method, read)
+            : routeNativeWorkerRead(method, {
+                ...read,
+                worker: params.worker,
+              }))) as NativeWorkspaceReadResult);
+    if (revalidate) await revalidate();
+    return result;
+  }
   const resolved = await resolveExternalWorkspaceTarget({
     principal,
     session,
-    rawPath,
-    owner,
+    target,
     deps,
   });
   const fileResult = resolved.localTarget
