@@ -21,7 +21,11 @@ import { redactCommandCredentials } from '@farmslot/protocol';
 
 import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
 
-import { buildBlindGitCommand, withBlindTrialBoundary } from './blind-git.js';
+import {
+  blindCapsuleChromeProfileName,
+  buildBlindGitCommand,
+  withBlindTrialBoundary,
+} from './blind-git.js';
 
 interface CapsuleProfileRules {
   profile: string;
@@ -608,6 +612,46 @@ test('blind boundary strips gateway credentials, routing, tmux and SSH agent var
   assert.match(worker.stdout, /^FARMSLOT_CI_BASE_REF=a{40}$/mu);
   assert.ok(worker.stdout.includes(`ZDOTDIR=${root}/boundary/shell\n`));
   assert.doesNotMatch(worker.stdout, /^(?:BASH_ENV|ENV)=/mu);
+});
+
+function boundaryEnvironment(trial: { capsule: string; browserCdpPort?: number }): string {
+  mkdirSync(path.join(trial.capsule, 'boundary'), { recursive: true });
+  const temporary = path.join(trial.capsule, 'temporary');
+  mkdirSync(temporary, { recursive: true });
+  symlinkSync(temporary, path.join(trial.capsule, 'boundary/tmp'));
+  const command = withBlindTrialBoundary('env', { ...trial, baseSha: 'a'.repeat(40) });
+  const setup = command.slice(0, command.indexOf('/usr/bin/sandbox-exec'));
+  const worker = spawnSync('/bin/sh', ['-c', `${setup} env`], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, RECIPE_CHROME_PROFILE_NAME: 'chrome-profile' },
+    timeout: 4500,
+  });
+  assert.equal(worker.status, 0, worker.stderr);
+  return worker.stdout;
+}
+
+test('blind boundary replaces an ambient Chrome profile name with the capsule profile', (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'seatbelt-profile-'));
+  t.after(() => rmSync(root, { recursive: true }));
+  const stdout = boundaryEnvironment({ capsule: root, browserCdpPort: 19444 });
+  const profile = blindCapsuleChromeProfileName(root);
+  assert.match(profile, /^chrome-profile-capsule-[a-f0-9]{8}$/u);
+  assert.match(stdout, new RegExp(`^RECIPE_CHROME_PROFILE_NAME=${profile}$`, 'mu'));
+  assert.doesNotMatch(stdout, /^RECIPE_CHROME_PROFILE_NAME=chrome-profile$/mu);
+});
+
+test('blind boundary without a trial browser never leaks an ambient Chrome profile name', (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'seatbelt-profile-'));
+  t.after(() => rmSync(root, { recursive: true }));
+  assert.doesNotMatch(boundaryEnvironment({ capsule: root }), /^RECIPE_CHROME_PROFILE_NAME=/mu);
+});
+
+test('capsule Chrome profile names are stable per capsule and distinct across capsules', () => {
+  const first = blindCapsuleChromeProfileName('/farm/capsules/trial-a');
+  assert.equal(first, blindCapsuleChromeProfileName('/farm/capsules/trial-a'));
+  const second = blindCapsuleChromeProfileName('/farm/capsules/trial-b');
+  assert.match(second, /^chrome-profile-capsule-[a-f0-9]{8}$/u);
+  assert.notEqual(first, second);
 });
 
 test('blind profile denies system ps execution, including aliases', (t) => {

@@ -1,0 +1,1 @@
+- Blind eval trials with a browser now get their own Chrome profile (`RECIPE_CHROME_PROFILE_NAME=chrome-profile-capsule-<hash>`), so the trial browser and worker no longer collide with the `chrome-profile` that prepare's browser holds outside the seatbelt. An inherited host value never reaches the trial.

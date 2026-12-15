@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -199,6 +200,7 @@ const BLIND_ENVIRONMENT = [
   'MAC_CHROMIUM_TMPDIR',
   'CDP_PORT',
   'RECIPE_CDP_PORT',
+  'RECIPE_CHROME_PROFILE_NAME',
   'GIT_TRACE2_EVENT',
   'GIT_TRACE2_EVENT_NESTING',
   'GIT_SSH_COMMAND',
@@ -272,6 +274,14 @@ export function blindLaunchScript(command: string, after: readonly string[] = []
 }
 
 /**
+ * Chrome profile a trial's browser and worker share, never the operator's
+ * `chrome-profile` that prepare's browser holds outside the seatbelt.
+ */
+export function blindCapsuleChromeProfileName(capsule: string): string {
+  return `chrome-profile-capsule-${createHash('sha256').update(capsule).digest('hex').slice(0, 8)}`;
+}
+
+/**
  * Start a blind worker without GitHub credentials, under the capsule's sandbox
  * profile (blind-git.py). Its gh, credential-helper and SSH-transport calls
  * reach the capsule's recording stand-ins, and Git's trace records refused transports.
@@ -288,7 +298,7 @@ export function withBlindTrialBoundary(
   // and omits unset variables. No parent environment enumeration or logging.
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
   return [
-    'unset CDP_PORT RECIPE_CDP_PORT FARMSLOT_BLIND_CDP_PORT',
+    'unset CDP_PORT RECIPE_CDP_PORT FARMSLOT_BLIND_CDP_PORT RECIPE_CHROME_PROFILE_NAME',
     `export FARMSLOT_CI_BASE_REF=${shSingleQuote(trial.baseSha)}`,
     `export GH_CONFIG_DIR=${shSingleQuote(`${boundary}/gh-config`)}`,
     // zsh always reads $ZDOTDIR/.zshenv; home startup files export operator secrets.
@@ -304,6 +314,7 @@ export function withBlindTrialBoundary(
     ...(trial.browserCdpPort
       ? [
           `export FARMSLOT_BLIND_CDP_PORT=${shSingleQuote(String(trial.browserCdpPort))} RECIPE_CDP_PORT=${shSingleQuote(String(trial.browserCdpPort))} CDP_PORT=${shSingleQuote(String(trial.browserCdpPort))}`,
+          `export RECIPE_CHROME_PROFILE_NAME=${shSingleQuote(blindCapsuleChromeProfileName(trial.capsule))}`,
         ]
       : []),
     // Records transports the isolated repository refuses, for any git binary.
