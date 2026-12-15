@@ -279,15 +279,24 @@ export class NativeWorkspace extends LitElement {
     this.stopHighlightListener = undefined;
   }
 
-  private refresh(options: { background?: boolean; force?: boolean } = {}) {
-    const file = this.selected || this.externalPath;
-    if (!options.background && (file.startsWith('/') || file.startsWith('~/'))) {
-      return this.openExternalPath(file, this.line);
+  private async refresh(options: { background?: boolean; force?: boolean } = {}) {
+    const io = this.ioContext();
+    const selected = this.selected || this.externalPath;
+    const external = !options.background && (selected.startsWith('/') || selected.startsWith('~/'));
+    const line = this.line;
+    if (external) {
+      this.externalPath = selected;
+      this.selected = '';
     }
-    return refreshWorkspaceTab(this.ioContext(), {
+    const refreshing = refreshWorkspaceTab(io, {
       ...options,
       expandedDirs: this.expandedDirs ? [...this.expandedDirs] : [],
     });
+    const revision = this.revision;
+    await refreshing;
+    if (external && io.currentScope() === io.scopeKey && io.isCurrentRevision(revision)) {
+      await this.openExternalPath(selected, line);
+    }
   }
 
   /** Opens `path` (relative to the workspace) in the Files tab at `line`, listing its directory. */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -296,7 +296,7 @@ test('external workspace read allows registered slot files in non-bypass mode an
   // Layer 1: registered slot match works in non-bypass mode even for non-admin native-owner.
   const result = await readExternalNativeWorkspaceFile(
     NON_ADMIN_PRINCIPAL,
-    { sessionId: 'sess-1', executionNodeId: 'local', path: tracePath },
+    { sessionId: 'sess-1', executionNodeId: 'local', path: '~/slot-b/temp/runs/trace.json' },
     true,
     baseDeps,
   );
@@ -336,6 +336,56 @@ test('external workspace read allows registered slot files in non-bypass mode an
     ),
     (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_FORBIDDEN',
   );
+});
+
+test('home-relative links inside an Ask workspace use the confined workspace reader', async (t) => {
+  const home = await realpath(await mkdtemp(path.join(tmpdir(), 'native-home-workspace-')));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const cwd = path.join(home, 'project');
+  await mkdir(cwd);
+  await writeFile(path.join(cwd, 'README.md'), 'workspace read');
+  await writeFile(path.join(home, 'outside.md'), 'outside workspace');
+  await symlink(path.join(home, 'outside.md'), path.join(cwd, 'link.md'));
+  const alias = path.join(home, 'workspace-alias');
+  await symlink(cwd, alias);
+  const deps = {
+    resolveHomeDir: async () => home,
+    listSlotRoots: async () => [],
+    readExternalFileSettings: async () => ({ externalFileAllowlistRoots: [] }),
+    resolveSession: async () => ({
+      session: { id: 'standalone', cwd, executionNodeId: 'local', approvalMode: 'ask' as const },
+      owner: NON_ADMIN_PRINCIPAL.id,
+    }),
+  };
+  const read = (file: string) =>
+    readExternalNativeWorkspaceFile(NON_ADMIN_PRINCIPAL, { path: file }, false, deps);
+  assert.deepEqual(await read('~/project/README.md'), {
+    path: 'README.md',
+    content: 'workspace read',
+  });
+  assert.deepEqual(
+    await readExternalNativeWorkspaceFile(
+      NON_ADMIN_PRINCIPAL,
+      { path: '~/project/README.md' },
+      false,
+      {
+        ...deps,
+        resolveSession: async () => {
+          const resolved = await deps.resolveSession();
+          return { ...resolved, session: { ...resolved.session, cwd: alias } };
+        },
+      },
+    ),
+    { path: 'README.md', content: 'workspace read' },
+  );
+  await assert.rejects(read('~/project/link.md'), {
+    code: 'AUTH_FORBIDDEN',
+    message: /symlinks are not readable/,
+  });
+  await assert.rejects(read('~/outside.md'), {
+    code: 'AUTH_FORBIDDEN',
+    message: /admin authority/,
+  });
 });
 
 test('external workspace reads require admin, Bypass and an allowed folder outside slots', async (t) => {
@@ -398,7 +448,7 @@ test('external workspace reads require admin, Bypass and an allowed folder outsi
   assert.equal(exampleOk.content, 'FOO=bar\n');
 
   for (const [target, folders] of [
-    [safeTrace, []],
+    ['~/logs/trace.json', []],
     [outside, ['~/logs']],
     [`${otherDir}/../outside.md`, ['~/logs']],
     [escape, ['~/logs']],
@@ -418,7 +468,7 @@ test('external workspace reads require admin, Bypass and an allowed folder outsi
   await assert.rejects(
     readExternalNativeWorkspaceFile(
       ADMIN_PRINCIPAL,
-      { sessionId: 'sess-2', executionNodeId: 'local', path: safeTrace },
+      { sessionId: 'sess-2', executionNodeId: 'local', path: '~/logs/trace.json' },
       true,
       makeDeps('ask'),
     ),

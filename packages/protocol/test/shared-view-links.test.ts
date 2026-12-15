@@ -836,6 +836,33 @@ test('external native file links preserve the path and anchor across web and Com
   }
 });
 
+test('worker-pinned native files cannot be shared or mapped without their pin', () => {
+  const file = { sessionId: 'sess-1', executionNodeId: 'node-2', path: '/docs/design.md' };
+  const pin = { runId: 'run-1', contextId: 'ctx-1', generation: 'gen-1', leaseId: 'lease-1' };
+  for (const selectors of [
+    pin,
+    { workerManaged: '1' },
+    ...Object.entries(pin).map(([key, value]) => ({ [key]: value })),
+  ]) {
+    const params = { ...file, ...selectors };
+    const location = { companion: { pathname: '/native-file', params } };
+    assert.equal(resolveSharedViewLink(location, base).status, 'unavailable');
+    assert.equal(resolveSharedViewLink(location, undefined, 'farmslot').status, 'unavailable');
+    assert.equal(
+      viewRouteFromCompanionLink(`farmslot:///native-file?${new URLSearchParams(params)}`),
+      null,
+    );
+    const route = `#native?${new URLSearchParams({
+      sessionId: file.sessionId,
+      executionNodeId: file.executionNodeId,
+      nativeFile: file.path,
+      ...selectors,
+    })}`;
+    assert.equal(companionRouteFromViewRoute(route), null);
+    assert.equal(resolveSharedViewLink({ route }, base).status, 'unavailable');
+  }
+});
+
 test('Desktop view links round-trip into Companion Expo Router paths and strip private params', () => {
   const roundTrips: Array<[string, string]> = [
     ['farmslot://view/#plan?tab=graph&projects=core', '/(tabs)/plan?tab=graph&projects=core'],

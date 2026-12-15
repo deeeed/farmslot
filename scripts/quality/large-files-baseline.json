@@ -39,7 +39,7 @@
     "apps/command-center/ui/src/components/chat/voice-dictation-controller.ts": 742,
     "apps/command-center/ui/src/components/clipboard/clipboard-panel.ts": 654,
     "apps/command-center/ui/src/components/config/config-panel-styles.ts": 747,
-    "apps/command-center/ui/src/components/config/config-panel.ts": 1696,
+    "apps/command-center/ui/src/components/config/config-panel.ts": 1694,
     "apps/command-center/ui/src/components/config/farm-integration-maturity.ts": 669,
     "apps/command-center/ui/src/components/config/llm-config.ts": 878,
     "apps/command-center/ui/src/components/config/quick-asks-config-section.ts": 765,

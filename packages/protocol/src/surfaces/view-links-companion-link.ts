@@ -3,6 +3,7 @@ import type { TmuxWorkerRef } from '../rpc/tmux.js';
 import {
   COMPANION_NATIVE_QUERY_PARAMETERS,
   isSafeNativeFileViewPath,
+  nativeFileHasWorkerPin,
   VIEW_ID_RE,
 } from './view-links-companion.js';
 import {
@@ -135,7 +136,11 @@ export function parseCompanionNativeLink(value: unknown): ParsedCompanionLink | 
 
   const pathname = `/${segments.join('/')}`;
   if (/^\/run\/[^/]+$/.test(pathname) && parsedQuery.search.has('runId')) return null;
-  if (pathname === '/native-file' && !isSafeNativeFileViewPath(parsedQuery.search.get('path')))
+  if (
+    pathname === '/native-file' &&
+    (nativeFileHasWorkerPin(parsedQuery.search) ||
+      !isSafeNativeFileViewPath(parsedQuery.search.get('path')))
+  )
     return null;
 
   let workerSelection: TmuxWorkerRef | undefined;

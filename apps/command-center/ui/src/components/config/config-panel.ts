@@ -1338,7 +1338,6 @@ export class ConfigPanel extends LitElement {
       </flow-graph>
     </div>`;
   }
-
   private renderSettingsContent() {
     const prefs = this._notificationPrefs;
     const snoozed = isNotificationSnoozed(prefs);
@@ -1352,7 +1351,6 @@ export class ConfigPanel extends LitElement {
     const permission = this._notificationPermission;
     const { label: permissionLabel, tone: permissionTone } =
       NOTIFICATION_PERMISSION_META[permission];
-
     return html`
       <dispatch-preferences-section></dispatch-preferences-section>
       <external-file-settings-section></external-file-settings-section>

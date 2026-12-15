@@ -390,19 +390,13 @@ async function resolveLayer2ExternalTarget(params: {
   };
 }
 
-/**
- * Resolves an out-of-workspace path using the two-layer security model:
- * - Layer 1: Registered slot repo on `session.executionNodeId` (all approval modes, confined + no symlinks).
- * - Layer 2: Admin in Bypass, confined to a configured folder, with sensitive paths denied.
- */
-export async function resolveExternalWorkspaceTarget(params: {
-  principal: Principal;
+export async function normalizeExternalWorkspaceTarget(params: {
   session: ExternalSessionSummary;
   rawPath: string;
   owner?: string;
   deps?: ExternalWorkspaceDeps;
-}): Promise<ExternalWorkspaceResolution> {
-  const { principal, session, rawPath, owner, deps = {} } = params;
+}) {
+  const { session, rawPath, owner, deps = {} } = params;
   const trimmed = rawPath.trim();
   if (!trimmed || trimmed.includes('\0') || trimmed.includes('\\')) {
     throw new GatewayMethodError('INVALID_PARAMS', 'Invalid external file path');
@@ -421,6 +415,53 @@ export async function resolveExternalWorkspaceTarget(params: {
   if (!normalizedPath) {
     throw new GatewayMethodError('INVALID_PARAMS', 'Unable to resolve external file path');
   }
+  return { normalizedPath, homeDir, homeRelative: trimmed.startsWith('~/') };
+}
+
+type NormalizedExternalTarget = Awaited<ReturnType<typeof normalizeExternalWorkspaceTarget>>;
+
+export async function homeWorkspaceRelativePath(
+  target: NormalizedExternalTarget,
+  session: ExternalSessionSummary,
+  deps: ExternalWorkspaceDeps,
+): Promise<{ cwd: string; relative: string } | null> {
+  if (!target.homeRelative) return null;
+  const cwd = normalizeExternalPath(session.cwd, target.homeDir);
+  if (!cwd) return null;
+  const relative = relativeInsideRoot(cwd, target.normalizedPath);
+  if (relative) return { cwd, relative };
+  try {
+    const canonical = await resolveCanonicalExternalPath(
+      session.executionNodeId,
+      cwd,
+      deps.remoteRequest,
+    );
+    const canonicalRelative = relativeInsideRoot(canonical, target.normalizedPath);
+    return canonicalRelative ? { cwd, relative: canonicalRelative } : null;
+  } catch (error) {
+    // A removed or inaccessible workspace cannot supply a canonical alias.
+    if (
+      error instanceof GatewayMethodError &&
+      (error.code === 'NOT_FOUND' || error.code === 'AUTH_FORBIDDEN')
+    )
+      return null;
+    throw error;
+  }
+}
+
+/** Resolves paths outside the workspace through registered slots, then the Bypass allowlist. */
+export async function resolveExternalWorkspaceTarget(params: {
+  principal: Principal;
+  session: ExternalSessionSummary;
+  target: NormalizedExternalTarget;
+  deps?: ExternalWorkspaceDeps;
+}): Promise<ExternalWorkspaceResolution> {
+  const {
+    principal,
+    session,
+    target: { normalizedPath, homeDir },
+    deps = {},
+  } = params;
   const slots = await (deps.listSlotRoots ?? listRegisteredSlotRootsForNode)(
     session.executionNodeId,
     homeDir,

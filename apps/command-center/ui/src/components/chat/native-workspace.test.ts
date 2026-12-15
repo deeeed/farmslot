@@ -25,6 +25,7 @@ interface Workspace {
   openFile(path: string, display: 'source' | 'diff'): Promise<void>;
   openPath(path: string, line?: number): Promise<void>;
   openExternalPath(path: string, line?: number): Promise<void>;
+  refresh(options?: { background?: boolean; force?: boolean }): Promise<void>;
   directory: string;
   externalPath?: string;
   line: number;
@@ -626,6 +627,46 @@ test('openExternalPath previews slot and external files read-only without distur
   const normalHtml = litText(view.render());
   assert.doesNotMatch(normalHtml, /data-testid="workspace-external-badge"/);
   assert.match(normalHtml, /data-testid="workspace-diff"/);
+});
+
+test('opening and refreshing an external selection also refreshes the workspace tabs', async () => {
+  const requests: Array<{ method: string; params: unknown }> = [];
+  const file = '/docs/shared.md';
+  const view = makeWorkspace(async (method, params) => {
+    requests.push({ method, params });
+    if (method === 'native.session.workspace.list') return { entries: [], truncated: false };
+    if (method === 'native.session.workspace.changes') return { files: [], repository: true };
+    return {
+      path: file,
+      content: 'external content',
+      externalSource: { kind: 'external', label: 'External file' },
+    };
+  });
+  Object.assign(view, { selected: file, tab: 'files', line: 12, externalPath: '' });
+  await view.refresh();
+  assert.deepEqual(
+    requests.map(({ method }) => method),
+    ['native.session.workspace.list', 'native.session.workspace.read'],
+  );
+  assert.deepEqual(requests[1]?.params, {
+    sessionId: 'session-1',
+    executionNodeId: 'local',
+    path: file,
+    allowExternal: true,
+  });
+  assert.equal(view.selected, '');
+  assert.equal(view.externalPath, file);
+  assert.equal(view.line, 12);
+
+  requests.length = 0;
+  view.tab = 'changes';
+  await view.refresh({ force: true });
+  assert.deepEqual(
+    requests.map(({ method }) => method),
+    ['native.session.workspace.changes', 'native.session.workspace.read'],
+  );
+  assert.equal(view.externalPath, file);
+  assert.equal(view.line, 12);
 });
 
 test('external media URL appends external=1 for /api/native-workspace-file', async () => {

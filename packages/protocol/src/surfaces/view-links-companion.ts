@@ -41,6 +41,13 @@ export function isSafeNativeFileViewPath(value: string | null | undefined): valu
   return isSafeRelativeViewPath(path);
 }
 
+export function nativeFileHasWorkerPin(params: URLSearchParams): boolean {
+  return (
+    params.getAll('workerManaged').includes('1') ||
+    ['runId', 'contextId', 'generation', 'leaseId'].some((key) => params.has(key))
+  );
+}
+
 const COMPANION_COLLECTION_TO_CC: Readonly<Record<string, string>> = {
   '/fleet': 'fleet',
   '/inbox': 'decisions',
@@ -206,6 +213,7 @@ function mapBacklogToCompanion(params: URLSearchParams): string | null {
 function mapNativeToCompanion(params: URLSearchParams): string | null {
   const out = new URLSearchParams();
   const nativeFile = params.get('nativeFile');
+  if (nativeFile && nativeFileHasWorkerPin(params)) return null;
   const sessionId = params.get('sessionId');
   const executionNodeId = params.get('executionNodeId');
   if (nativeFile && sessionId && executionNodeId) {

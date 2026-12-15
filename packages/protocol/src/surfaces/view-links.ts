@@ -6,6 +6,7 @@ import {
   COMPANION_NATIVE_QUERY_PARAMETERS,
   companionRouteFromViewRoute,
   mapCompanionSimplePathToViewRoute,
+  nativeFileHasWorkerPin,
 } from './view-links-companion.js';
 import {
   parseCompanionNativeLink,
@@ -441,6 +442,25 @@ function nativeViewUrl(
     : null;
 }
 
+function companionNativeShareRefusal(location: CompanionViewLocation): string | undefined {
+  const path = location.pathname.replace(/^\/\(tabs\)/, '');
+  if (path === '/native-file' && nativeFileHasWorkerPin(viewStateSearchParams(location.params)))
+    return 'Files in worker-managed conversations cannot be shared.';
+  if (path !== '/native') return;
+  if (location.params.workerManaged === '1')
+    return 'Web link unavailable: task conversations have no exact web route yet.';
+  if (location.params.sessionObserved !== '1')
+    return 'Web link unavailable: select a loaded conversation.';
+}
+
+function pinnedNativeFileView(path: string, params: URLSearchParams): boolean {
+  return (
+    normalizeViewRoutePath(path.slice(1)) === 'native' &&
+    params.has('nativeFile') &&
+    nativeFileHasWorkerPin(params)
+  );
+}
+
 /** One mapping for Companion generation and Command Center receipt. */
 export function resolveSharedViewLink(
   location: SharedViewLocation,
@@ -459,12 +479,8 @@ export function resolveSharedViewLink(
     if (location.companion.unavailableMessage && !nativeScheme)
       return unavailable(location.companion.unavailableMessage);
     const companionPath = location.companion.pathname.replace(/^\/\(tabs\)/, '') || '/';
-    if (companionPath === '/native') {
-      if (location.companion.params.workerManaged === '1')
-        return unavailable('Web link unavailable: task conversations have no exact web route yet.');
-      if (location.companion.params.sessionObserved !== '1')
-        return unavailable('Web link unavailable: select a loaded conversation.');
-    }
+    const refusal = companionNativeShareRefusal(location.companion);
+    if (refusal) return unavailable(refusal);
     candidate = companionViewRoute(location.companion);
     if (nativeScheme) {
       const native = location.companion;
@@ -541,8 +557,10 @@ export function resolveSharedViewLink(
   }
   if (!validViewRoute(candidate))
     return unavailable('Web link unavailable: invalid view selection.', 'invalid-view');
-  const [path, query = ''] = candidate.split('?');
+  const [path = '', query = ''] = candidate.split('?');
   const params = new URLSearchParams(query);
+  if (pinnedNativeFileView(path, params))
+    return unavailable('Files in worker-managed conversations cannot be shared.');
   const seen = new Set<string>();
   for (const [key] of params) {
     if (
