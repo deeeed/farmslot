@@ -1,4 +1,4 @@
-import { viewChoiceField, viewTextField } from '@farmslot/protocol';
+import { viewChoiceField, viewIntegerField, viewTextField } from '@farmslot/protocol';
 
 import {
   clampNativeWorkspaceNavWidth,
@@ -12,6 +12,7 @@ export const workspaceFields = {
   tab: viewChoiceField<'files' | 'changes'>('nativeFilesTab', 'changes', ['files', 'changes']),
   directory: viewTextField('nativeDirectory', '.'),
   file: viewTextField('nativeFile'),
+  line: viewIntegerField('nativeFileLine'),
   fileView: viewChoiceField<'source' | 'diff'>('nativeFileView', 'diff', ['source', 'diff']),
   markdownView: viewChoiceField<'rendered' | 'raw'>('nativeMarkdownView', 'rendered', [
     'rendered',
@@ -27,6 +28,8 @@ export interface WorkspaceBindingAccessors {
   setDirectory: (value: string) => void;
   getFile: () => string;
   setFile: (value: string) => void;
+  getLine: () => number;
+  setLine: (value: number) => void;
   getDisplay: () => 'source' | 'diff';
   setDisplay: (value: 'source' | 'diff') => void;
   getMarkdownView: () => 'rendered' | 'raw';
@@ -57,6 +60,13 @@ export function createWorkspaceBindings(access: WorkspaceBindingAccessors): View
       () => (access.isDisabled() ? browserViewState.get(workspaceFields.file) : access.getFile()),
       (value) => {
         if (!access.isDisabled()) access.setFile(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.line,
+      () => (access.isDisabled() ? browserViewState.get(workspaceFields.line) : access.getLine()),
+      (value) => {
+        if (!access.isDisabled()) access.setLine(value);
       },
     ),
     viewBinding(

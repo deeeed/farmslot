@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { normalizeNativeWorkspaceResolveInput, type Principal } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -6,12 +8,15 @@ import { checkExternalFileDenylist } from '../security/external-file-denylist.js
 
 import { defaultResolveSession } from './native-workspace-external.js';
 import {
+  canonicalExternalRoots,
   defaultResolveHomeDir,
   type ExternalWorkspaceDeps,
   listRegisteredSlotRootsForNode,
+  matchingExternalRootPath,
 } from './native-workspace-external-resolve.js';
 
-const isWithin = (root: string, dir: string) => dir === root || dir.startsWith(`${root}/`);
+const isWithin = (root: string, dir: string) =>
+  dir === root || dir.startsWith(root === '/' ? root : `${root}/`);
 
 /** The scoped request and the check each returned target must pass before the caller sees it. */
 export interface ScopedNativeWorkspaceResolve {
@@ -22,7 +27,7 @@ export interface ScopedNativeWorkspaceResolve {
 /**
  * Validates `native.session.workspace.resolve` and keeps only the base directories the caller
  * could preview, in the conversation's order: inside a registered slot on the session's node (any
- * mode) or, for an admin in a Bypass session, any directory the sensitive-file denylist allows.
+ * mode) or, for an admin in a Bypass session, a configured external folder.
  * The cwd is always searched first. A Bypass target outside the cwd and the
  * slots must also pass the denylist itself, as the preview checks it per file.
  */
@@ -52,13 +57,35 @@ export async function scopeNativeWorkspaceResolveParams(
     homeDir,
   );
   const inSlot = (dir: string) => slots.some((slot) => isWithin(slot.root, dir));
-  const allowed = (dir: string) => !checkExternalFileDenylist(dir, { homeDir }).blocked;
+  const roots = bypassAdmin
+    ? await canonicalExternalRoots(session.executionNodeId, homeDir, deps)
+    : [];
+  const canonicalAllowed = (dir: string) => {
+    if (checkExternalFileDenylist(dir, { homeDir }).blocked) return null;
+    let closest: { prefix: string; canonical: string } | undefined;
+    for (const root of roots) {
+      if (root.blockedReason) continue;
+      const prefix = matchingExternalRootPath(root, dir);
+      if (prefix !== null && prefix.length > (closest?.prefix.length ?? 0)) {
+        closest = { prefix, canonical: root.canonical };
+      }
+    }
+    if (!closest) return null;
+    const canonical = path.posix.join(closest.canonical, dir.slice(closest.prefix.length));
+    return checkExternalFileDenylist(canonical, { homeDir }).blocked ? null : canonical;
+  };
   // The conversation's order is kept, nearest named directory first, so a path resolves where
   // the message that names it points. The host's first existing match decides: in Bypass, a
   // denied one is refused rather than replaced by a later match, as the name is ambiguous.
-  const baseDirs = input.baseDirs.filter((dir) => inSlot(dir) || (bypassAdmin && allowed(dir)));
+  const baseDirs = [
+    ...new Set(
+      input.baseDirs
+        .map((dir) => (inSlot(dir) ? dir : canonicalAllowed(dir)))
+        .filter((dir) => dir !== null),
+    ),
+  ];
   const admitTarget = (target: string | null) =>
-    target === null || isWithin(session.cwd, target) || inSlot(target) || allowed(target)
+    target === null || isWithin(session.cwd, target) || inSlot(target) || canonicalAllowed(target)
       ? target
       : null;
   return {

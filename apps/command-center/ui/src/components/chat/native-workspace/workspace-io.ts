@@ -117,10 +117,6 @@ export async function openWorkspacePath(
   await refreshWorkspaceTab(ctx);
 }
 
-/**
- * Opens an external file (registered slot or admin bypass) read-only in the preview pane
- * without modifying the session's workspace file tree or URL-synced selection.
- */
 export async function openExternalWorkspacePath(
   ctx: WorkspaceIoContext,
   path: string,
@@ -143,7 +139,7 @@ export async function openExternalWorkspacePath(
     const apply = (incoming: NativeWorkspaceReadResult) => {
       if (!ctx.isCurrentRevision(revision)) return;
       ctx.host.source = incoming;
-      ctx.host.externalPath = incoming.path || path;
+      ctx.host.externalPath = incoming.externalSource ? incoming.path || path : path;
       ctx.host.diff = undefined;
       ctx.host.error = '';
     };
@@ -151,6 +147,7 @@ export async function openExternalWorkspacePath(
       Methods.NATIVE_SESSION_WORKSPACE_READ,
       workspaceParams(ctx.target, { path, allowExternal: true }),
       apply,
+      { current: true },
     );
     apply(result);
   } catch (error) {
@@ -198,6 +195,7 @@ export async function fetchWorkspaceDirectory(
   ctx: WorkspaceIoContext,
   dirPath: string,
   revision?: number,
+  current = false,
 ): Promise<void> {
   const isActive = () =>
     revision === undefined
@@ -221,6 +219,7 @@ export async function fetchWorkspaceDirectory(
     Methods.NATIVE_SESSION_WORKSPACE_LIST,
     workspaceParams(ctx.target, { path: dirPath }),
     apply,
+    { current },
   );
   apply(result);
 }
@@ -313,7 +312,7 @@ async function refreshFilesTab(
   revision: number | undefined,
   options: { background: boolean; force: boolean; expandedDirs: readonly string[] },
 ): Promise<void> {
-  await fetchWorkspaceDirectory(ctx, ctx.host.directory, revision);
+  await fetchWorkspaceDirectory(ctx, ctx.host.directory, revision, options.force);
   if (
     ctx.host.directory === '.' &&
     ctx.prefetchReads &&
@@ -330,6 +329,7 @@ async function refreshFilesTab(
 async function refreshChangesTab(
   ctx: WorkspaceIoContext,
   revision: number | undefined,
+  current: boolean,
 ): Promise<void> {
   const isActive = () =>
     revision === undefined
@@ -346,6 +346,7 @@ async function refreshChangesTab(
     Methods.NATIVE_SESSION_WORKSPACE_CHANGES,
     workspaceParams(ctx.target),
     apply,
+    { current },
   );
   apply(result);
 }
@@ -385,7 +386,7 @@ export async function refreshWorkspaceTab(
     if (ctx.host.tab === 'files') {
       await refreshFilesTab(ctx, revision, { background, force, expandedDirs });
     } else {
-      await refreshChangesTab(ctx, revision);
+      await refreshChangesTab(ctx, revision, force);
     }
     restoreSelected = true;
   } catch (error) {

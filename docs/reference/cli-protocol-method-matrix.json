@@ -214,6 +214,14 @@
       "command": "farmslot clip",
       "note": "Backwards-compatible alias for drop.push (`farmslot drop`)."
     },
+    "config.externalFiles.get": {
+      "surface": "rpc-only",
+      "note": "Read the gateway's external file preview folders as an admin."
+    },
+    "config.externalFiles.set": {
+      "surface": "rpc-only",
+      "note": "Replace the gateway's external file preview folders as an admin."
+    },
     "config.githubAccounts": {
       "surface": "rpc-only",
       "command": "farmslot rpc config.githubAccounts",

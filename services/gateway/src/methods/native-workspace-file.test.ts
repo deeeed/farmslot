@@ -319,7 +319,7 @@ test('clamps open-ended Range bytes=0- on 30 MiB remote video to a streaming 206
   assert.equal(dirAsVideoRes.status, 400);
 });
 
-test('external media streaming (?external=1) enforces registered-slot and admin+bypass+denylist rules', async (t) => {
+test('external media streaming enforces registered slots and the admin Bypass folder allowlist', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'native-ws-media-ext-'));
   const home = path.join(root, 'home');
   const cwd = path.join(root, 'slot-a');
@@ -343,12 +343,14 @@ test('external media streaming (?external=1) enforces registered-slot and admin+
   await symlink(fakePngTarget, fakePngLink);
 
   let approvalMode: 'ask' | 'bypass' = 'ask';
+  let allowedFolders: string[] = [];
   const runtime = createSoloRuntime(home);
   const { server, baseUrl } = await startTestServer(runtime, {
     resolveSession: async () => ({ id: 'sess-ext', cwd, executionNodeId: 'local', approvalMode }),
     externalWorkspaceDeps: {
       resolveHomeDir: async () => root,
       listSlotRoots: async () => [{ slotId: 'slot-b', root: slotB }],
+      readExternalFileSettings: async () => ({ externalFileAllowlistRoots: allowedFolders }),
     },
   });
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -367,12 +369,13 @@ test('external media streaming (?external=1) enforces registered-slot and admin+
   );
   assert.equal(deniedAsk.status, 403);
 
-  // Layer 2: allowed in bypass mode with HTTP 206 Range streaming.
   approvalMode = 'bypass';
-  const okBypass = await fetch(
-    `${baseUrl}/api/native-workspace-file?sessionId=sess-ext&executionNodeId=local&external=1&path=${encodeURIComponent(path.join(extDir, 'clip.wav'))}`,
-    { headers: { Range: 'bytes=5-12' } },
-  );
+  const mediaUrl = `${baseUrl}/api/native-workspace-file?sessionId=sess-ext&executionNodeId=local&external=1&path=${encodeURIComponent(path.join(extDir, 'clip.wav'))}`;
+  const deniedEmpty = await fetch(mediaUrl);
+  assert.equal(deniedEmpty.status, 403);
+  assert.match(await deniedEmpty.text(), /Settings.*External file folders/);
+  allowedFolders = [extDir];
+  const okBypass = await fetch(mediaUrl, { headers: { Range: 'bytes=5-12' } });
   assert.equal(okBypass.status, 206);
   assert.equal(await okBypass.text(), 'EXTERNAL');
 

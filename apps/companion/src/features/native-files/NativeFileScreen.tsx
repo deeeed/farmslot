@@ -1,7 +1,7 @@
 import { Stack, useRouter } from 'expo-router';
 import { Alert, Linking, Pressable, Text, View } from 'react-native';
 
-import { nativeLinkedFileLocation } from '../../lib/native-workspace-target';
+import { nativeFileRouteParams, nativeLinkedFileLocation } from '../../lib/native-workspace-target';
 import { FileMarkdownPreview } from '../../t3/features/files/FileMarkdownPreview';
 import { SourceFileSurface } from '../../t3/features/files/SourceFileSurface';
 import { resolveMarkdownLinkPresentation } from '../../t3/lib/markdownLinks';
@@ -17,7 +17,6 @@ type Screen = ReturnType<typeof useNativeFileController>;
 export function NativeFileScreen({ viewModel: vm, actions }: Screen) {
   const router = useRouter();
   const title = vm.path ? fileLinkLabel({ path: vm.path, line: vm.line }, new Map()) : 'File';
-  // Links in a markdown file resolve against that file's folder, or the session folder.
   const openLink = (href: string) => {
     const link = resolveMarkdownLinkPresentation(href);
     if (link.kind === 'external')
@@ -25,21 +24,14 @@ export function NativeFileScreen({ viewModel: vm, actions }: Screen) {
         Alert.alert('Could not open link', error.message),
       );
     if (link.kind !== 'file' || !vm.route || !vm.path) return;
-    const location = nativeLinkedFileLocation(href, vm.path, vm.route.cwd);
+    const location = nativeLinkedFileLocation(href, vm.resolvedPath ?? vm.path, vm.route.cwd);
     if (!location) {
-      Alert.alert('Cannot open this file', 'It is outside the session folder.');
+      Alert.alert('Cannot open this file', 'Use a file path supported by this session.');
       return;
     }
     router.push({
       pathname: '/native-file',
-      params: {
-        sessionId: vm.route.target.sessionId,
-        executionNodeId: vm.route.target.executionNodeId,
-        path: location.path,
-        ...(location.line ? { line: String(location.line) } : {}),
-        ...(vm.route.cwd ? { cwd: vm.route.cwd } : {}),
-        ...(vm.route.target.worker ?? {}),
-      },
+      params: { ...nativeFileRouteParams({ ...vm.route.target, cwd: vm.route.cwd }, location) },
     });
   };
   return (

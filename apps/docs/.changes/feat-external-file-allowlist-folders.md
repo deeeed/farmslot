@@ -1,0 +1,1 @@
+- Document the gateway methods for external file preview settings.

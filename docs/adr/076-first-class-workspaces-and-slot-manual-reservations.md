@@ -68,7 +68,7 @@ flowchart LR
 - **Git worktree isolation (optional, user's choice):**
   - When a standalone workspace is a **Git repository**, the user can choose **`In place`** (directly in the folder) or **`Sibling worktree`** (`<repo>-wt/<slug>`, easy to inspect in Finder/Cursor, with clean teardown on archive/delete).
   - When a standalone workspace is **not a Git repository**, sessions launch directly in the folder itself (no Git requirement).
-- **Security & confinement:** Each standalone workspace session remains strictly confined to its workspace/worktree root for `native.session.workspace.*` RPCs (with external read-only preview governed separately by the known-slot + `admin`/`bypass` denylist policy).
+- **Security & confinement:** Each standalone workspace session remains confined to its workspace root. Read-only previews can also open files in registered slots. Admins in Bypass can preview files under the folders configured in Settings under External file folders. The list starts empty, and sensitive paths stay blocked.
 
 ### 3.2 Atomic Manual Slot Reservation (Farm-Linked `ready` Slots Only)
 

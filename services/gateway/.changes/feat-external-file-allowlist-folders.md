@@ -1,0 +1,1 @@
+- Require an explicitly configured folder for Bypass previews outside registered slots.
