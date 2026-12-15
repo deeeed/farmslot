@@ -575,7 +575,7 @@
     "services/gateway/src/run-engine/dispatch-lifecycle-steps.ts": 1257,
     "services/gateway/src/run-engine/engine-decisions.ts": 979,
     "services/gateway/src/run-engine/finalize-step.ts": 742,
-    "services/gateway/src/run-engine/find-slot-step.ts": 2794,
+    "services/gateway/src/run-engine/find-slot-step.ts": 2785,
     "services/gateway/src/run-engine/gate-policy.ts": 1066,
     "services/gateway/src/run-engine/gate-prerequisites.ts": 1327,
     "services/gateway/src/run-engine/gate-summary.ts": 594,

@@ -46,3 +46,19 @@ test('SIGINT during the wait cancels the drain before failing', async () => {
   assert.equal(gateway.actions.at(-1), 'cancel');
   assert.equal(process.listenerCount('SIGINT'), 0, 'signal handlers are removed');
 });
+
+test('a drained answer that arrives after the deadline still cancels the drain', async () => {
+  const actions: DrainAction[] = [];
+  const call: DrainCall = async (action) => {
+    actions.push(action);
+    if (action === 'cancel') return { ...blocked, draining: false };
+    // The begin call alone outlasts the whole wait, then reports drained.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    return { ...blocked, drained: true, blocking: [] };
+  };
+  await assert.rejects(
+    waitForDrain(call, 'gateway', 0.03),
+    /did not drain within 0.03s; drain cancelled/,
+  );
+  assert.deepEqual(actions, ['begin', 'cancel']);
+});

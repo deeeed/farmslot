@@ -1,6 +1,7 @@
 // gateway-drain.ts: the single owner of pre-restart drain state.
 //
-// A drain holds new disruptive pipeline steps (prepare, dispatch, review, finalize/publish)
+// A drain holds new disruptive pipeline steps (prepare, dispatch, review, complete and
+// finalize/publish: complete resets the slot and can mutate the PR)
 // gateway-wide or for one machine, and counts the ones still in flight. Monitoring runs,
 // queued runs and Chat sessions never enter the census. Every drain carries a TTL so a
 // caller that crashed mid-deploy cannot leave admissions closed.
@@ -20,6 +21,7 @@ const DISRUPTIVE_STEPS: ReadonlySet<string> = new Set([
   S.PREPARE,
   S.DISPATCH,
   S.REVIEW,
+  S.COMPLETE,
   S.FINALIZE,
 ]);
 
@@ -43,6 +45,28 @@ function wake(): void {
   const pending = [...waiters];
   waiters.clear();
   for (const resume of pending) resume();
+}
+
+/**
+ * Sleep `ms` through `sleep`, cut short when a drain ends (cancel or expiry): a placement wait
+ * for a draining node resumes as soon as the node takes runs again.
+ */
+export async function sleepUntilDrainEnds(
+  ms: number,
+  sleep: (ms: number, value: undefined, options: { signal: AbortSignal }) => Promise<unknown>,
+): Promise<void> {
+  const settled = new AbortController();
+  let resume = () => {};
+  const ended = new Promise<void>((resolve) => {
+    resume = resolve;
+    waiters.add(resume);
+  });
+  try {
+    await Promise.race([sleep(ms, undefined, { signal: settled.signal }), ended]);
+  } finally {
+    settled.abort();
+    waiters.delete(resume);
+  }
 }
 
 function ttlMs(ttlSec: number | undefined): number {

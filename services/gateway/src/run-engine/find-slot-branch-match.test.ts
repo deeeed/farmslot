@@ -27,6 +27,7 @@ const core = await import('../core/index.js');
 const branches = await import('../dispatch/branch-checkout.js');
 const { registerDispatchPrRawReader } = await import('../dispatch/pr-raw-port.js');
 const { registerRunEngineMethodPorts } = await import('./method-ports.js');
+const { beginMachineDrain, cancelMachineDrain } = await import('../core/gateway-drain.js');
 
 // Pool `app` per slot and the project's default app, for the app binding check (F306).
 // The project default is served by the core/index mock below.
@@ -962,6 +963,37 @@ test('find-slot queues an all-overloaded allowlist until an allowed node cools',
   assert.equal(run.steps[0]!.queuedMs, 5_000);
   assert.equal(run.steps[0]!.queuedSince, undefined);
 });
+
+for (const pin of ['allowlist', 'slot'] as const) {
+  // A lost wake never resumes (the load wait never times out), so the timeout fails the test.
+  test(
+    `find-slot waits for a draining node's sole ${pin} pin and wakes when the drain ends`,
+    { timeout: 2000 },
+    async (t) => {
+      reset('fix-bug', 'TAT-4137');
+      if (pin === 'slot') {
+        run.slotId = 'macpro-mmt-1';
+        freshPreview = true;
+        expectedTarget = undefined;
+      } else run.allowedSlots = ['macpro-mmt-1'];
+      beginMachineDrain('macpro', { reason: 'deploy' }, undefined);
+      t.after(() => cancelMachineDrain('macpro'));
+      afterLoadWait = async () => {
+        const step = run.steps.find((step) => step.name === 'find-slot')!;
+        assert.match(String(step.inputs?.hostLoadWaitReason), /Machine macpro is draining/);
+        assert.deepEqual(claims, [], 'nothing is claimed on a draining node');
+        assert.deepEqual(reuseCalls, [], 'a draining slot is waited for, never refused as unsafe');
+        // The load wait never times out here: only the drain ending can resume selection.
+        setImmediate(() => cancelMachineDrain('macpro'));
+        await new Promise(() => {});
+      };
+      const result = await executeFindSlotStep(run.id, run, 0, context);
+      assert.equal(result.outputs?.selectedSlot, 'macpro-mmt-1');
+      assert.deepEqual(loadWaits, [5_000]);
+      assert.deepEqual(claims, ['macpro-mmt-1']);
+    },
+  );
+}
 
 for (const change of ['cancel', 'pause', 'replay'] as const) {
   test(`find-slot stops its load wait after ${change} without claiming a slot`, async () => {

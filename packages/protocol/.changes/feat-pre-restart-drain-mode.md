@@ -1,1 +1,1 @@
-- Add the `gateway.drain` and `node.drain` RPC contracts (`begin`, `status`, `cancel`), drain status and blocker types, and the `NODE_DRAINING` refusal code.
+- Add the `gateway.drain` and `node.drain` RPC contracts (`begin`, `status`, `cancel`), drain status and blocker types, the `NODE_DRAINING` refusal code, and `daemonUnavailable` on a node drain whose daemon is not connected.

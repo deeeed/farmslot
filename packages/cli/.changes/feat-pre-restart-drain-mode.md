@@ -1,1 +1,3 @@
 - Add `farmslot gateway drain [--instance prod|dev] [--drain-timeout <sec>] [--cancel]` and `farmslot node drain <machine> [--drain-timeout <sec>] [--cancel]`, plus `--drain` / `--drain-timeout` on `farmslot gateway stop` and `restart`. A timeout or SIGINT/SIGTERM cancels the drain and exits non-zero listing the blocking run IDs and steps.
+- `gateway stop|restart --drain` drains the installed service it acts on (`--instance`, default prod), never the active profile or `FARMSLOT_URL`, and refuses an explicit `--url` or `--gateway`.
+- One deadline covers the drain request and every status poll; an answer that arrives after it still cancels the drain.

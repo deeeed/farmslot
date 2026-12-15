@@ -4366,7 +4366,7 @@
       "complexity": 26
     },
     "services/gateway/src/run-engine/find-slot-step.ts::findSlotAttempt": {
-      "lines": 1257,
+      "lines": 1253,
       "complexity": 233
     },
     "services/gateway/src/run-engine/find-slot-step.ts::previewWhenSlotClaimable": {

@@ -40,6 +40,8 @@ export function describeBlockers(status: DrainStatus | undefined): string {
     (b: DrainBlocker) =>
       `  run ${b.runId} step ${b.step}${b.machine ? ` on ${b.machine}` : ''} since ${b.startedAt}`,
   );
+  if ('daemonUnavailable' in status && status.daemonUnavailable)
+    rows.push(`  ${status.daemonUnavailable}`);
   if ('node' in status && status.node && !status.node.drained)
     rows.push(
       `  node ${status.machine}: ${status.node.activeExecs} exec(s), ${status.node.activeNodeLinkCommands} node-link command(s) active`,
@@ -62,9 +64,33 @@ export function nodeDrainCall(client: GatewayClient, machine: string): DrainCall
     client.call<NodeDrainStatusResult>('node.drain', { machine, action, ...extra });
 }
 
+/** Settle `work` before `deadline`, or fail; an interrupt rejects through `signal`. */
+async function beforeDeadline<T>(
+  work: Promise<T>,
+  deadline: number,
+  timeoutSec: number,
+  signal: AbortSignal,
+): Promise<T> {
+  const expired = () => new Error(`did not drain within ${timeoutSec}s`);
+  const left = deadline - Date.now();
+  if (left <= 0) throw expired();
+  const settled = new AbortController();
+  try {
+    return await Promise.race([
+      work,
+      sleep(left, undefined, { signal: AbortSignal.any([signal, settled.signal]) }).then(() => {
+        throw expired();
+      }),
+    ]);
+  } finally {
+    settled.abort();
+  }
+}
+
 /**
- * Begin the drain and wait until nothing disruptive is in flight. On timeout, SIGINT or
- * SIGTERM the drain is cancelled before this throws, so admissions reopen.
+ * Begin the drain and wait until nothing disruptive is in flight. One deadline covers the
+ * begin call and every status poll; on timeout, SIGINT or SIGTERM the drain is cancelled
+ * before this throws, so admissions reopen and a late answer never counts as drained.
  */
 export async function waitForDrain(
   call: DrainCall,
@@ -77,17 +103,17 @@ export async function waitForDrain(
     interrupt.abort(new Error(`interrupted by ${signal}`));
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
+  const deadline = Date.now() + timeoutSec * 1000;
+  const bounded = <T>(work: Promise<T>) =>
+    beforeDeadline(work, deadline, timeoutSec, interrupt.signal);
   let status: DrainStatus | undefined;
   try {
-    status = await call('begin', { reason, ttlSec: timeoutSec + TTL_MARGIN_SEC });
-    const deadline = Date.now() + timeoutSec * 1000;
+    status = await bounded(call('begin', { reason, ttlSec: timeoutSec + TTL_MARGIN_SEC }));
     while (!status.drained) {
-      const left = deadline - Date.now();
-      if (left <= 0) throw new Error(`did not drain within ${timeoutSec}s`);
-      await sleep(Math.min(POLL_MS, left), undefined, { signal: interrupt.signal });
-      status = await call('status');
+      const pause = Math.max(0, Math.min(POLL_MS, deadline - Date.now()));
+      await bounded(sleep(pause, undefined, { signal: interrupt.signal }));
+      status = await bounded(call('status'));
     }
-    interrupt.signal.throwIfAborted();
     return status;
   } catch (error) {
     const cause = interrupt.signal.aborted ? interrupt.signal.reason : error;

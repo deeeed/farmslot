@@ -40,13 +40,16 @@ test('only control-priority link commands and non-executions pass a draining nod
   assert.equal(drain.status().drained, true);
 });
 
-test('a drain past its TTL admits executions again', async () => {
+test('a drain past its TTL admits executions again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const drain = new NodeDrain();
   const { ran, handle } = harness(drain);
-  drain.begin({ ttlSec: 0.02 });
+  drain.begin({ ttlSec: 20 });
   await handle('exec');
   assert.deepEqual(ran, []);
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  t.mock.timers.tick(19_999);
+  assert.equal(drain.status().draining, true);
+  t.mock.timers.tick(1);
   assert.equal(drain.status().draining, false);
   await handle('exec');
   assert.deepEqual(ran, ['exec']);

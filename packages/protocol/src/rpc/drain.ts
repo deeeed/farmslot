@@ -11,7 +11,7 @@ export interface DrainState {
   expiresAt?: string;
 }
 
-/** One in-flight disruptive pipeline step (prepare, dispatch, review or finalize/publish). */
+/** One in-flight disruptive pipeline step (prepare, dispatch, review, finalize/publish or complete). */
 export interface DrainBlocker {
   runId: string;
   step: string;
@@ -53,4 +53,6 @@ export interface NodeDrainStatusResult extends DrainState {
   blocking: DrainBlocker[];
   /** Null while the daemon is disconnected or not yet asked to drain. */
   node: NodeDaemonDrainStatus | null;
+  /** Set while the gateway cannot reach the daemon to count its executions; never drained then. */
+  daemonUnavailable?: string;
 }

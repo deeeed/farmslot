@@ -59,12 +59,25 @@ async function machineStatus(machine: string): Promise<NodeDrainStatusResult> {
   const state = machineDrainState(machine);
   const blocking = machineDrainBlockers(machine);
   const forward = state.draining && blocking.length === 0;
-  const daemon = forward
-    ? await sendDaemonDrain(machine, { reason: state.reason, ttlSec: remainingTtlSec(state) })
-    : null;
-  // A disconnected daemon runs nothing the gateway admitted, so only gateway steps count.
-  const drained = forward && (getNode(machine) ? !!daemon?.drained : true);
-  return { ...state, machine, drained, blocking, node: daemon };
+  const connected = getNode(machine) !== undefined;
+  const daemon =
+    forward && connected
+      ? await sendDaemonDrain(machine, { reason: state.reason, ttlSec: remainingTtlSec(state) })
+      : null;
+  // Only the daemon can count its own executions: a dropped socket can outlive a running exec.
+  const drained = forward && !!daemon?.drained;
+  return {
+    ...state,
+    machine,
+    drained,
+    blocking,
+    node: daemon,
+    ...(forward && !connected
+      ? {
+          daemonUnavailable: `node ${machine} daemon is not connected; its running executions cannot be counted`,
+        }
+      : {}),
+  };
 }
 
 export async function nodeDrain(params: NodeDrainParams): Promise<NodeDrainStatusResult> {

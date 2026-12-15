@@ -9,8 +9,11 @@ import '../runtime/mock-pty.test-support.js';
 
 import {
   beginGatewayDrain,
+  beginMachineDrain,
   cancelGatewayDrain,
+  cancelMachineDrain,
   gatewayDrainStatus,
+  machineDrainBlockers,
 } from '../core/gateway-drain.js';
 
 import { makeRun } from './test-fixtures.js';
@@ -18,14 +21,21 @@ import { makeRun } from './test-fixtures.js';
 const runs = new Map<string, Run>();
 const gates = new Map<string, () => void>();
 const entered: string[] = [];
+const watchers = new Set<() => void>();
+
+/** Recheck every pending `until` after an observable change: a step entry or a run write. */
+function changed(): void {
+  for (const watch of [...watchers]) watch();
+}
 
 /** A step body that records entry and settles only when the test opens its gate. */
 function gatedStep(step: string) {
   return (runId: string) => {
     entered.push(`${runId}:${step}`);
-    return new Promise<{ outputs: Record<string, unknown> }>((resolve) =>
-      gates.set(`${runId}:${step}`, () => resolve({ outputs: {} })),
-    );
+    return new Promise<{ outputs: Record<string, unknown> }>((resolve) => {
+      gates.set(`${runId}:${step}`, () => resolve({ outputs: {} }));
+      changed();
+    });
   };
 }
 
@@ -52,12 +62,20 @@ mock.module('../runs/store.js', {
   namedExports: {
     ...store,
     getRun: (id: string) => runs.get(id),
-    updateRun: (id: string, patch: Partial<Run>) => Object.assign(runs.get(id)!, patch),
-    updateRunStep: (id: string, name: string, patch: Partial<Run['steps'][number]>) =>
-      Object.assign(runs.get(id)!.steps.find((step) => step.name === name)!, patch),
+    updateRun: (id: string, patch: Partial<Run>) => {
+      const run = Object.assign(runs.get(id)!, patch);
+      changed();
+      return run;
+    },
+    updateRunStep: (id: string, name: string, patch: Partial<Run['steps'][number]>) => {
+      const step = Object.assign(runs.get(id)!.steps.find((s) => s.name === name)!, patch);
+      changed();
+      return step;
+    },
   },
 });
 const { startRun } = await import('./orchestrator.js');
+const { admitRunStep } = await import('./drain-admission.js');
 
 /** A qa run whose earlier steps are done, so the drive loop starts at `from`. */
 function runFrom(id: string, from: string): Run {
@@ -76,10 +94,17 @@ function runFrom(id: string, from: string): Run {
   return run;
 }
 
-async function until(check: () => boolean): Promise<void> {
-  const deadline = Date.now() + 2_000;
-  while (!check() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 2));
-  assert.ok(check(), 'condition not reached');
+/** Resolves once `check` holds; each test's own timeout bounds the wait. */
+function until(check: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const watch = () => {
+      if (!check()) return;
+      watchers.delete(watch);
+      resolve();
+    };
+    watchers.add(watch);
+    watch();
+  });
 }
 
 function open(key: string): void {
@@ -130,14 +155,18 @@ test(
   },
 );
 
-test('an expired drain reopens admissions on its own', { timeout: 5000 }, async () => {
+test('an expired drain reopens admissions on its own', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const run = runFrom('expiring', S.PREPARE);
-  beginGatewayDrain({ ttlSec: 0.05 });
+  beginGatewayDrain({ ttlSec: 60 });
   const drive = startRun(run.id);
   await until(() => /Held until drain ends/.test(run.steps[2].detail ?? ''));
+  t.mock.timers.tick(59_999);
+  assert.equal(gatewayDrainStatus().draining, true);
   assert.ok(!entered.includes('expiring:prepare'));
-  await until(() => gates.has('expiring:prepare'));
+  t.mock.timers.tick(1);
   assert.equal(gatewayDrainStatus().draining, false);
+  await until(() => gates.has('expiring:prepare'));
   updateStatus(run, 'cancelled');
   open('expiring:prepare');
   await drive;
@@ -154,6 +183,56 @@ test('a run cancelled while held never starts its step', { timeout: 5000 }, asyn
   assert.ok(!entered.includes('cancelled-held:prepare'));
   assert.deepEqual(gatewayDrainStatus().blocking, []);
 });
+
+const stepNamed = (run: Run, name: string) => run.steps.find((step) => step.name === name)!;
+
+test(
+  'a complete step waits out a drain, then counts toward the next one',
+  { timeout: 5000 },
+  async () => {
+    const run = runFrom('completing', S.COMPLETE);
+    beginGatewayDrain({ reason: 'complete' });
+    const admission = admitRunStep(run.id, S.COMPLETE, 0, () => {});
+    await until(() => /Held until drain ends/.test(stepNamed(run, S.COMPLETE).detail ?? ''));
+    cancelGatewayDrain();
+    const release = await admission;
+    assert.ok(release, 'admitted once the drain ended');
+
+    const begun = beginGatewayDrain({ reason: 'complete' });
+    assert.equal(begun.drained, false, 'slot reset and PR publication finish first');
+    assert.deepEqual(
+      begun.blocking.map((b) => `${b.runId}:${b.step}`),
+      ['completing:complete'],
+    );
+    release();
+    assert.equal(gatewayDrainStatus().drained, true);
+    cancelGatewayDrain();
+  },
+);
+
+test(
+  'a slotless workspace review obeys its machine drain and joins its census',
+  { timeout: 5000 },
+  async () => {
+    const review = runFrom('workspace-review', S.PREPARE);
+    review.reviewWorkspaceTarget = { machine: 'mini' };
+    beginMachineDrain('mini', { reason: 'deploy' }, undefined);
+    const drive = startRun(review.id);
+    await until(() => /node mini draining/.test(stepNamed(review, S.PREPARE).detail ?? ''));
+    assert.ok(!entered.includes('workspace-review:prepare'));
+
+    cancelMachineDrain('mini');
+    await until(() => gates.has('workspace-review:prepare'));
+    assert.deepEqual(
+      machineDrainBlockers('mini').map((b) => `${b.runId}:${b.step}`),
+      ['workspace-review:prepare'],
+    );
+    updateStatus(review, 'cancelled');
+    open('workspace-review:prepare');
+    await drive;
+    assert.deepEqual(machineDrainBlockers('mini'), []);
+  },
+);
 
 function updateStatus(run: Run, status: Run['status']): void {
   run.status = status;

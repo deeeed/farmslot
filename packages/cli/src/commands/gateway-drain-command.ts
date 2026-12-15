@@ -4,7 +4,7 @@ import type { Command } from 'commander';
 import { green } from '../colors.js';
 import { resolveContext } from '../context.js';
 import { GatewayClient } from '../gateway-client.js';
-import { DEFAULT_GATEWAY_PORT, resolveGatewayTarget } from '../gateway-profiles.js';
+import { resolveGatewayTarget } from '../gateway-profiles.js';
 import type { GatewayService, GatewayServiceStatus } from '../gateway-service.js';
 import type { OutputContext } from '../output.js';
 
@@ -23,13 +23,23 @@ export interface DrainServiceOptions {
 }
 
 const TARGET_NOTE =
-  'targets --url/--gateway when given, else the --instance service port, else the active profile';
+  'targets the installed --instance service (default prod), never the active profile or FARMSLOT_URL';
+const STANDALONE_TARGET_NOTE =
+  'targets the --instance service when given, else --url/--gateway, else the active profile';
 
-/** An explicit --instance means that local service; an explicit gateway target always wins. */
-function drainClient(cmd: Command, service: GatewayService | undefined): GatewayClient {
+/**
+ * A local service drain binds to the port that service's installed job serves: draining a
+ * profile or inherited URL and then stopping a different instance would cut live work.
+ */
+function serviceDrainClient(cmd: Command, service: GatewayService): GatewayClient {
   const opts = cmd.optsWithGlobals();
-  if (!service || opts.url || opts.gateway) return resolveContext(cmd).client;
-  const port = service.installedPort() ?? DEFAULT_GATEWAY_PORT;
+  if (opts.url || opts.gateway)
+    throw new Error(
+      `--drain targets the installed ${service.label} service; drop --url/--gateway, they would drain another gateway`,
+    );
+  const port = service.installedPort();
+  if (port === null)
+    throw new Error(`${service.label} is not installed; there is nothing to drain`);
   const target = resolveGatewayTarget({ url: `ws://localhost:${port}` });
   return new GatewayClient({
     url: target.url,
@@ -42,7 +52,7 @@ export function withDrainOptions(command: Command): Command {
   return command
     .option(
       '--drain',
-      `wait for in-flight prepare/dispatch/review/publish steps first; ${TARGET_NOTE}`,
+      `wait for in-flight prepare/dispatch/review/publish/complete steps first; ${TARGET_NOTE}`,
     )
     .option(
       '--drain-timeout <sec>',
@@ -59,7 +69,7 @@ export async function drainThen(
   run: () => Promise<GatewayServiceStatus>,
 ): Promise<GatewayServiceStatus> {
   if (!opts.drain) return run();
-  const call = gatewayDrainCall(drainClient(cmd, opts.instance ? service : undefined));
+  const call = gatewayDrainCall(serviceDrainClient(cmd, service));
   await waitForDrain(call, 'gateway', parseDrainTimeout(opts.drainTimeout));
   if (!output.json) output.write(`${green('drained')} gateway; no disruptive step in flight\n`);
   try {
@@ -78,7 +88,7 @@ export function registerGatewayDrainCommand(
   gateway
     .command('drain')
     .description(
-      `Hold new disruptive steps and wait until none is in flight; ${TARGET_NOTE}. Monitoring runs and Chat stay live.`,
+      `Hold new disruptive steps and wait until none is in flight; ${STANDALONE_TARGET_NOTE}. Monitoring runs and Chat stay live.`,
     )
     .option('--instance <instance>', 'drain the local prod or dev gateway service')
     .option(
@@ -91,7 +101,9 @@ export function registerGatewayDrainCommand(
       const { output } = resolveContext(cmd);
       try {
         const call = gatewayDrainCall(
-          drainClient(cmd, opts.instance ? serviceFor(opts.instance) : undefined),
+          opts.instance
+            ? serviceDrainClient(cmd, serviceFor(opts.instance))
+            : resolveContext(cmd).client,
         );
         const status = opts.cancel
           ? await call('cancel')

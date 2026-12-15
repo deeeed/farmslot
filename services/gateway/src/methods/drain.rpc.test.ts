@@ -136,6 +136,47 @@ test(
   },
 );
 
+test(
+  'a node drain never reports drained while the daemon is disconnected',
+  { timeout: 4000 },
+  async (t) => {
+    const machine = 'drain-offline-node';
+    const harness = await startServer();
+    t.after(() => harness.close());
+    const operator = await connect(harness.url);
+    await request(operator, Methods.AUTH_CONNECT, { clientKind: 'ui' });
+    const status = async (params: Record<string, unknown> = { action: 'status' }) =>
+      (await request(operator, Methods.NODE_DRAIN, { machine, ...params }))
+        .payload as NodeDrainStatusResult;
+    const node = await connect(harness.url);
+    await request(node, Methods.AUTH_CONNECT, { clientKind: 'node' });
+    const daemon = new NodeDrain();
+    answerAsDaemon(node, daemon);
+    assert.equal((await request(node, 'node.connect', { machine, pid: 7 })).ok, true);
+    assert.equal((await status({})).drained, true, 'an idle connected daemon drains');
+
+    // The socket drops while the daemon may still run an exec the gateway can no longer count.
+    node.terminate();
+    // Each status round trip lets the server handle the close; then the registry has dropped it.
+    while (getNode(machine)) await status();
+    const offline = await status();
+    assert.equal(offline.draining, true);
+    assert.equal(offline.drained, false);
+    assert.equal(offline.node, null);
+    assert.match(offline.daemonUnavailable ?? '', /daemon is not connected/);
+
+    // The same daemon process reconnects: its own census decides again.
+    const back = await connect(harness.url);
+    await request(back, Methods.AUTH_CONNECT, { clientKind: 'node' });
+    answerAsDaemon(back, daemon);
+    assert.equal((await request(back, 'node.connect', { machine, pid: 7 })).ok, true);
+    const online = await status();
+    assert.equal(online.drained, true);
+    assert.equal(online.daemonUnavailable, undefined);
+    await status({ action: 'cancel' });
+  },
+);
+
 test('gateway.drain begins, reports and cancels over RPC', { timeout: 4000 }, async (t) => {
   const harness = await startServer();
   t.after(() => harness.close());
@@ -152,6 +193,25 @@ test('gateway.drain begins, reports and cancels over RPC', { timeout: 4000 }, as
   const invalid = await request(operator, Methods.GATEWAY_DRAIN, { ttlSec: -1 });
   assert.equal(invalid.ok, false);
 });
+
+/** Answer gateway requests on `ws` through the daemon's real drain gate. */
+function answerAsDaemon(ws: WebSocket, daemon: InstanceType<typeof NodeDrain>): void {
+  ws.on('message', (raw) => {
+    const frame = JSON.parse(raw.toString()) as RequestFrame;
+    if (frame.type !== 'req') return;
+    const send = (id: string, ok: boolean, payload?: unknown, error?: string, code?: string) =>
+      ws.send(
+        JSON.stringify({
+          type: 'res',
+          id,
+          ok,
+          payload,
+          error: ok ? undefined : { code, message: error },
+        }),
+      );
+    void daemon.handle(frame, ws, send, undefined, async (request) => send(request.id, true, {}));
+  });
+}
 
 async function startServer() {
   const home = mkdtempSync(join(tmpdir(), 'farmslot-drain-rpc-'));

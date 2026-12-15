@@ -18,11 +18,12 @@
 # elsewhere (the dev stack's own node on the gateway machine). --packs-only syncs
 # only the pool configs and pack files (project.json, setup/, scripts/, templates,
 # checklists): no node bundle, deps, node token, CLI or service restart, so it is
-# safe while the node has live runs. --drain first runs `farmslot node drain` (through the
-# CLI's target gateway: FARMSLOT_URL or the active profile) so no new run step or exec starts
+# safe while the node has live runs. --drain runs `farmslot node drain` against the gateway
+# this node registers with (its port selects the prod or dev instance) right before the
+# service is replaced, after sync and dependency install, so no new run step or exec starts
 # and in-flight ones finish; a drain failure or timeout (--drain-timeout, default 300s) stops
-# the deploy before it changes anything, and an exit before the restarted service is verified
-# cancels the drain. Running tmux workers and Chat hosts are never stopped by the drain.
+# the deploy before the service is touched, and an exit before the restarted service is
+# verified cancels the drain. Running tmux workers and Chat hosts are never stopped by the drain.
 # CLI_LOCK_WAIT_SECONDS (default 600) bounds the wait
 # for another deploy's CLI refresh on the same machine, and
 # CLI_VERIFY_TIMEOUT_SECONDS (default 120) the CLI body; each tmux client is
@@ -157,6 +158,7 @@ fi
 
 MACHINE="${1:?Usage: deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--drain [--drain-timeout sec]]}"
 GATEWAY_IP="${2:-}"
+GATEWAY_IP_GIVEN="$GATEWAY_IP"
 
 # --instance is the legacy deployment alias. An explicit --home selects the target marker.
 if [[ "$INSTANCE" != prod && "$INSTANCE" != dev ]]; then
@@ -416,6 +418,14 @@ if [[ -z "$GATEWAY_IP" ]]; then
 fi
 # The URL the node dials, and so the GW_URL its workers get from the gateway.
 NODE_GATEWAY_URL="ws://${GATEWAY_IP}:${GATEWAY_PORT}"
+# --drain talks to the gateway this node registers with, never the CLI's active profile or
+# FARMSLOT_URL: prod and dev nodes share a machine name and differ only by gateway port. A
+# gateway resolved to this host is reached over localhost, as `farmslot gateway --instance` does.
+if [[ -n "$GATEWAY_IP_GIVEN" ]]; then
+  DRAIN_GATEWAY_URL="$NODE_GATEWAY_URL"
+else
+  DRAIN_GATEWAY_URL="ws://localhost:${GATEWAY_PORT}"
+fi
 echo "[deploy] target=$MACHINE instance=$INSTANCE os=$REMOTE_OS gateway=$NODE_GATEWAY_URL dir=$REMOTE_DIR"
 
 # Pack files only: the running node and its install are left as they are.
@@ -734,31 +744,9 @@ if [[ "$DRY_RUN" == true ]]; then
   launchd_instance_env_xml
   systemd_instance_env_lines
   if [[ "$DRAIN" == true ]]; then
-    printf 'drain node %q timeout=%ss before the service restart\n' "$NODE_MACHINE_NAME" "$DRAIN_TIMEOUT"
+    printf 'drain node %q via %q timeout=%ss before the service restart\n' "$NODE_MACHINE_NAME" "$DRAIN_GATEWAY_URL" "$DRAIN_TIMEOUT"
   fi
   exit 0
-fi
-
-# --- Drain before anything changes: fail closed, undrain on any exit before a verified restart ---
-DRAIN_HELD=false
-drain_cli() { node "$REPO_ROOT/packages/cli/bin/farmslot.mjs" "$@"; }
-undrain_unless_restarted() {
-  local status=$?
-  if [[ "$DRAIN_HELD" == true ]]; then
-    echo "[deploy] cancelling the drain on $NODE_MACHINE_NAME: the restarted service was not verified" >&2
-    drain_cli node drain "$NODE_MACHINE_NAME" --cancel >&2 ||
-      echo "[deploy] WARN: drain cancel failed; it expires on its own (TTL)" >&2
-  fi
-  return "$status"
-}
-if [[ "$DRAIN" == true ]]; then
-  trap undrain_unless_restarted EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  echo "[deploy] draining node $NODE_MACHINE_NAME (timeout ${DRAIN_TIMEOUT}s)..."
-  # The CLI cancels its own drain on timeout or interrupt, so only a later failure needs the trap.
-  drain_cli node drain "$NODE_MACHINE_NAME" --drain-timeout "$DRAIN_TIMEOUT" --reason "deploy-node.sh"
-  DRAIN_HELD=true
 fi
 
 LOCAL_CAPTURE_HELPER=""
@@ -975,6 +963,12 @@ if [[ -n "$DEPLOYED_NODE_TOKEN" ]]; then
     exit 1
   fi
 fi
+
+# --- Drain right before the service is replaced: sync, deps and checks above leave the running
+# node admitting work. Fail closed; undrain on any exit before the restarted service is verified ---
+DRAIN_CLI_ENTRY="$REPO_ROOT/packages/cli/bin/farmslot.mjs"
+source "$SCRIPT_DIR/lib/deploy-drain.sh"
+if [[ "$DRAIN" == true ]]; then drain_node_before_restart "$DRAIN_TIMEOUT"; fi
 
 # --- Install service (platform-specific) ---
 

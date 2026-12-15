@@ -330,7 +330,7 @@ export function createPrPlan({
         15,
       ),
     );
-  if (touches(['services/node/', 'scripts/deploy-node', 'scripts/lib/launchd-reload', '.github/']))
+  if (touches(['services/node/', 'scripts/deploy-node', 'scripts/lib/', '.github/']))
     tasks.push(
       command(
         'node-deploy-tests',

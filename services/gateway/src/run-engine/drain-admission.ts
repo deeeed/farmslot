@@ -9,6 +9,24 @@ import { getRun, updateRunStep } from '../runs/store.js';
 const releaseNothing = () => {};
 
 /**
+ * The machine a run executes on: its slot's machine, else the retained or requested
+ * review-workspace placement of a slotless standalone review.
+ */
+async function runMachine(runId: string): Promise<string | undefined> {
+  const run = getRun(runId);
+  if (!run?.slotId) return run?.reviewWorkspace?.machine ?? run?.reviewWorkspaceTarget?.machine;
+  try {
+    return (await loadSlotVars(run.slotId)).machine;
+  } catch (error) {
+    // The step reports its own slot failure; only a gateway-wide drain can hold it here.
+    console.warn(
+      `[run-engine] run ${runId.slice(0, 8)} drain admission: slot ${run.slotId} unloadable (${(error as Error).message})`,
+    );
+    return undefined;
+  }
+}
+
+/**
  * Admit one pipeline step. Non-disruptive steps pass straight through. A disruptive step
  * waits out any gateway or node drain, then counts in flight until its release runs.
  * Returns null when the run stopped wanting this step while held (cancel, pause, replay
@@ -21,18 +39,7 @@ export async function admitRunStep(
   broadcast: (event: string, payload: unknown) => void,
 ): Promise<(() => void) | null> {
   if (!isDisruptiveStep(step)) return releaseNothing;
-  const slotId = getRun(runId)?.slotId;
-  let machine: string | undefined;
-  if (slotId) {
-    try {
-      machine = (await loadSlotVars(slotId)).machine;
-    } catch (error) {
-      // The step reports its own slot failure; only a gateway-wide drain can hold it here.
-      console.warn(
-        `[run-engine] run ${runId.slice(0, 8)} drain admission: slot ${slotId} unloadable (${(error as Error).message})`,
-      );
-    }
-  }
+  const machine = await runMachine(runId);
   let held = false;
   const release = await admitDisruptiveStep({
     runId,
