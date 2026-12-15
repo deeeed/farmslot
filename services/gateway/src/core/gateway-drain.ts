@@ -25,6 +25,8 @@ const DISRUPTIVE_STEPS: ReadonlySet<string> = new Set([
   S.REVIEW,
   S.COMPLETE,
   S.FINALIZE,
+  // Publication-gate reviews and repairs; its operator card leaves the census while it waits.
+  S.HUMAN_GATE,
 ]);
 
 interface Hold {
@@ -43,35 +45,57 @@ interface Hold {
 let gatewayHold: Hold | undefined;
 const machineHolds = new Map<string, Hold>();
 const inflight = new Map<number, DrainBlocker>();
-const waiters = new Set<() => void>();
+/**
+ * A held step or a placement sleep. `machine` is the node drain it waits on ('*' for any node,
+ * as placement may pick any); `runId` is the run whose own changes end the wait early.
+ */
+interface Waiter {
+  runId: string;
+  machine?: string;
+  resume: () => void;
+}
+const waiters = new Set<Waiter>();
 let nextToken = 0;
 
-/** Wake held step starts so each rechecks admission and its own run state. */
-export function wakeDrainWaiters(): void {
-  const pending = [...waiters];
-  waiters.clear();
-  for (const resume of pending) resume();
+function wakeWhere(match: (waiter: Waiter) => boolean): void {
+  for (const waiter of [...waiters])
+    if (match(waiter)) {
+      waiters.delete(waiter);
+      waiter.resume();
+    }
+}
+
+/** Resolves on the next wake that concerns this waiter; `cancel` drops it unresolved. */
+function waitForWake(runId: string, machine?: string): { woken: Promise<void>; cancel(): void } {
+  let waiter: Waiter | undefined;
+  const woken = new Promise<void>((resume) => {
+    waiter = { runId, machine, resume };
+    waiters.add(waiter);
+  });
+  return { woken, cancel: () => waiters.delete(waiter!) };
+}
+
+/** A cancel, pause or generation bump of this run: its held step or placement wait rechecks now. */
+export function wakeRunWaiters(runId: string): void {
+  wakeWhere((waiter) => waiter.runId === runId);
 }
 
 /**
- * Sleep `ms` through `sleep`, cut short when a drain ends (cancel or expiry): a placement wait
- * for a draining node resumes as soon as the node takes runs again.
+ * Sleep `ms` through `sleep`, cut short when a gateway or node drain ends (cancel or expiry) or
+ * when this run changes: a placement wait for a draining node resumes as soon as it takes runs.
  */
 export async function sleepUntilDrainEnds(
+  runId: string,
   ms: number,
   sleep: (ms: number, value: undefined, options: { signal: AbortSignal }) => Promise<unknown>,
 ): Promise<void> {
   const settled = new AbortController();
-  let resume = () => {};
-  const ended = new Promise<void>((resolve) => {
-    resume = resolve;
-    waiters.add(resume);
-  });
+  const wake = waitForWake(runId, '*');
   try {
-    await Promise.race([sleep(ms, undefined, { signal: settled.signal }), ended]);
+    await Promise.race([sleep(ms, undefined, { signal: settled.signal }), wake.woken]);
   } finally {
     settled.abort();
-    waiters.delete(resume);
+    wake.cancel();
   }
 }
 
@@ -88,8 +112,10 @@ function openHold(
   expire: (id: string) => void,
 ): Hold {
   const ms = ttlMs(params.ttlSec);
+  if (params.holdId !== undefined && (typeof params.holdId !== 'string' || !params.holdId.trim()))
+    throw new GatewayMethodError('INVALID_PARAMS', 'holdId must be a non-empty string');
   if (previous) clearTimeout(previous.timer);
-  const id = randomUUID();
+  const id = params.holdId ?? randomUUID();
   const timer = setTimeout(() => expire(id), ms);
   timer.unref?.();
   return {
@@ -131,7 +157,7 @@ export function cancelGatewayDrain(holdId?: string): GatewayDrainStatusResult {
   if (holdId !== undefined && gatewayHold?.id !== holdId) return gatewayDrainStatus();
   if (gatewayHold) clearTimeout(gatewayHold.timer);
   gatewayHold = undefined;
-  wakeDrainWaiters();
+  wakeWhere(() => true);
   return gatewayDrainStatus();
 }
 
@@ -164,7 +190,7 @@ export function cancelMachineDrain(machine: string, holdId?: string): boolean {
   if (!hold || (holdId !== undefined && hold.id !== holdId)) return false;
   clearTimeout(hold.timer);
   machineHolds.delete(machine);
-  wakeDrainWaiters();
+  wakeWhere((waiter) => waiter.machine === machine || waiter.machine === '*');
   return true;
 }
 
@@ -236,7 +262,7 @@ export async function admitDisruptiveStep(
       notified = true;
       admission.onHeld?.(reason);
     }
-    await new Promise<void>((resume) => waiters.add(resume));
+    await waitForWake(admission.runId, admission.machine).woken;
     if (!admission.stillWanted()) return null;
   }
   const token = ++nextToken;

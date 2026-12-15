@@ -46,13 +46,19 @@ ${body}`,
         timeout: 15_000,
       },
     );
-  const calls = () =>
-    existsSync(log)
+  // Every call names the same hold id the deploy generated; it reads back as HOLD.
+  const calls = () => {
+    const argvs = existsSync(log)
       ? readFileSync(log, 'utf8')
           .split('\n')
           .filter(Boolean)
           .map((line) => JSON.parse(line))
       : [];
+    const ids = new Set(argvs.map((argv) => argv[argv.indexOf('--hold-id') + 1]));
+    assert.ok(ids.size <= 1, `one hold id per deploy, got ${[...ids]}`);
+    for (const id of ids) assert.match(id, /^[0-9a-f-]{36}$/);
+    return argvs.map((argv) => argv.map((arg) => (ids.has(arg) ? 'HOLD' : arg)));
+  };
   return { dir, run, calls };
 }
 
@@ -66,8 +72,11 @@ const begin = [
   '45',
   '--reason',
   'deploy-node.sh',
+  '--hold-id',
+  'HOLD',
 ];
-const cancel = ['--url', DEPLOYED, 'node', 'drain', 'mini', '--cancel'];
+// The cleanup cancels only the hold this deploy opened, never one another operator holds.
+const cancel = ['--url', DEPLOYED, 'node', 'drain', 'mini', '--cancel', '--hold-id', 'HOLD'];
 
 test('a deploy that fails after the drain cancels it on the deployed gateway', (t) => {
   const { run, calls } = harness(t);

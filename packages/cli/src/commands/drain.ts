@@ -1,4 +1,5 @@
 // drain.ts: wait for a gateway or node drain, and never leave one stranded on failure.
+import { randomUUID } from 'node:crypto';
 import timers from 'node:timers/promises';
 
 import type {
@@ -92,16 +93,16 @@ async function beforeDeadline<T>(
 
 /**
  * Cancel the drain after a failure and say how that went. A failed cancel is reported, never
- * thrown: the failure that led here is the one the caller must surface. With `holdId` only the
- * hold this caller opened is cancelled; a hold another caller opened since stays.
+ * thrown: the failure that led here is the one the caller must surface. Only the hold this
+ * caller opened is cancelled; a hold another caller opened, before or since, stays.
  */
 async function cancelAfterFailure(
   call: DrainCall,
-  expiresAt?: string,
-  holdId?: string,
+  expiresAt: string | undefined,
+  holdId: string,
 ): Promise<string> {
   try {
-    const result = await call('cancel', holdId ? { holdId } : undefined);
+    const result = await call('cancel', { holdId });
     if (result.cancelPending) {
       const detail =
         ('daemonUnavailable' in result && result.daemonUnavailable) ||
@@ -125,6 +126,7 @@ export async function waitForDrain(
   label: string,
   timeoutSec: number,
   reason = 'farmslot pre-restart drain',
+  ownHoldId: string = randomUUID(),
 ): Promise<DrainStatus> {
   const interrupt = new AbortController();
   const onSignal = (signal: NodeJS.Signals) =>
@@ -135,18 +137,18 @@ export async function waitForDrain(
   const bounded = <T>(work: Promise<T>) =>
     beforeDeadline(work, deadline, timeoutSec, interrupt.signal);
   let status: DrainStatus | undefined;
-  // Unset until begin answers, so a begin that outlived the deadline is still cancelled.
-  let ownHoldId: string | undefined;
   try {
-    status = await bounded(call('begin', { reason, ttlSec: timeoutSec + TTL_MARGIN_SEC }));
-    ownHoldId = status.holdId;
+    // The hold id is ours before begin is sent: a begin that was refused, or outlived the
+    // deadline, is cleaned up without ever touching a hold another caller holds.
+    status = await bounded(
+      call('begin', { reason, ttlSec: timeoutSec + TTL_MARGIN_SEC, holdId: ownHoldId }),
+    );
     for (;;) {
       // Another client's cancel or the TTL ended the hold: admissions are open again, so an
       // empty census no longer means nothing will start.
       if (!status.draining) throw new Error('drain ended before it drained (cancelled or expired)');
       // A hold another caller opened is theirs to end: never act on its census.
-      if (ownHoldId && status.holdId !== ownHoldId)
-        throw new Error('drain was replaced by another drain');
+      if (status.holdId !== ownHoldId) throw new Error('drain was replaced by another drain');
       if (status.cancelPending) throw new Error('drain cancel is pending');
       if (status.drained) return status;
       const pause = Math.max(0, Math.min(POLL_MS, deadline - Date.now()));
@@ -172,7 +174,7 @@ export async function runDrained<T>(
   call: DrainCall,
   expiresAt: string | undefined,
   run: () => Promise<T>,
-  holdId?: string,
+  holdId: string,
 ): Promise<T> {
   try {
     return await run();

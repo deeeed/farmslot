@@ -67,15 +67,15 @@ async function machineStatus(machine: string): Promise<NodeDrainStatusResult> {
       ? await sendDaemonDrain(machine, { reason: state.reason, ttlSec: remainingTtlSec(state) })
       : null;
   // The hold can end or be replaced, and a step admitted, during the round trip: report now.
-  const after = machineDrainState(machine);
+  // A replacement belongs to its own caller: this one only learns that its hold is gone.
+  const live = machineDrainState(machine);
+  const after: DrainState =
+    state.draining && live.holdId !== state.holdId
+      ? { draining: false, holdId: state.holdId }
+      : live;
   const afterBlocking = machineDrainBlockers(machine);
   // Only the daemon can count its own executions: a dropped socket can outlive a running exec.
-  const drained =
-    forward &&
-    !!daemon?.drained &&
-    after.draining &&
-    after.holdId === state.holdId &&
-    afterBlocking.length === 0;
+  const drained = forward && !!daemon?.drained && after.draining && afterBlocking.length === 0;
   return {
     ...after,
     machine,

@@ -31,7 +31,11 @@ export type DrainAction = 'begin' | 'status' | 'cancel';
 
 export interface GatewayDrainParams {
   action?: DrainAction;
-  /** On `cancel`: cancel only this hold, leaving one another caller opened since untouched. */
+  /**
+   * On `begin`: the caller's own id for the hold it opens (else the gateway picks one), so it
+   * can always cancel exactly its own hold. On `cancel`: cancel only this hold, leaving one
+   * another caller opened since untouched.
+   */
   holdId?: string;
   reason?: string;
   /** Safety TTL in seconds (default 900, max 21600). */

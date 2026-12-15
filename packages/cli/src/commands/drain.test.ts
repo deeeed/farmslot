@@ -14,14 +14,16 @@ const blocked: GatewayDrainStatusResult = {
   ],
 };
 
-/** A gateway that never drains and records every action it receives. */
+/** A gateway that never drains, keeps the caller's hold id and records every action. */
 function stuckGateway(): { actions: DrainAction[]; call: DrainCall } {
   const actions: DrainAction[] = [];
+  let holdId: string | undefined;
   return {
     actions,
-    call: async (action) => {
+    call: async (action, extra) => {
       actions.push(action);
-      return action === 'cancel' ? { ...blocked, draining: false } : blocked;
+      if (action === 'begin') holdId = extra?.holdId;
+      return action === 'cancel' ? { ...blocked, draining: false } : { ...blocked, holdId };
     },
   };
 }
@@ -57,12 +59,12 @@ test(
     const beginHeld = new Promise<void>((resolve) => {
       releaseBegin = resolve;
     });
-    const call: DrainCall = async (action) => {
+    const call: DrainCall = async (action, extra) => {
       actions.push(action);
       if (action === 'cancel') return { ...blocked, draining: false };
       // The begin call outlasts the whole wait, then reports drained.
       await beginHeld;
-      return { ...blocked, drained: true, blocking: [] };
+      return { ...blocked, holdId: extra?.holdId, drained: true, blocking: [] };
     };
     const waiting = waitForDrain(call, 'gateway', 30);
     try {
@@ -87,7 +89,7 @@ test('a failed restart surfaces its own error even when the drain cancel fails t
   };
   const startFailure = new Error('launchd could not start com.farmslot.gateway');
   await assert.rejects(
-    runDrained(call, '2026-12-15T00:15:00.000Z', () => Promise.reject(startFailure)),
+    runDrained(call, '2026-12-15T00:15:00.000Z', () => Promise.reject(startFailure), 'mine'),
     (error) => {
       assert.ok(error instanceof Error);
       assert.match(error.message, /^launchd could not start com\.farmslot\.gateway; /);
@@ -110,8 +112,8 @@ test('a timed-out drain whose cancel is pending never claims admissions reopened
           cancelPending: true,
           daemonUnavailable: 'node mini daemon is not connected',
         }
-      : blocked;
-  await assert.rejects(waitForDrain(call, 'node mini', 0.05), (error) => {
+      : { ...blocked, holdId: 'mine' };
+  await assert.rejects(waitForDrain(call, 'node mini', 0.05, undefined, 'mine'), (error) => {
     assert.ok(error instanceof DrainFailedError);
     assert.match(error.message, /drain cancel PENDING \(node mini daemon is not connected\)/);
     assert.doesNotMatch(error.message, /admissions reopened/);
@@ -130,4 +132,24 @@ test('a failure cleanup cancels only its own hold and reports another one as lef
     /^Error: stop failed; another drain hold is active; left untouched$/,
   );
   assert.deepEqual(cancels, [{ holdId: 'mine' }]);
+});
+
+test('a refused begin cancels only the hold id it sent, never another hold', async () => {
+  const sent: unknown[] = [];
+  const call: DrainCall = async (action, extra) => {
+    sent.push({ action, ...extra });
+    if (action === 'begin') throw new Error('ttlSec must be in (0, 21600]');
+    return { draining: true, holdId: 'theirs', drained: false, blocking: [] };
+  };
+  await assert.rejects(waitForDrain(call, 'gateway', 21_600, 'deploy', 'mine'), (error) => {
+    assert.match(
+      String(error),
+      /ttlSec must be in .*; another drain hold is active; left untouched/,
+    );
+    return true;
+  });
+  assert.deepEqual(sent, [
+    { action: 'begin', reason: 'deploy', ttlSec: 22_200, holdId: 'mine' },
+    { action: 'cancel', holdId: 'mine' },
+  ]);
 });

@@ -1,12 +1,7 @@
-- Add pre-restart drain: `gateway.drain` holds new prepare, dispatch, review, complete and finalize steps gateway-wide and reports the ones still in flight. Monitoring runs, queued runs and Chat sessions never block it. `/health` reports `draining`.
-- Add `node.drain`: runs whose slot, or whose standalone review workspace, sits on the draining machine hold their next disruptive step, and the node daemon is asked to drain once no gateway step on it is in flight. A node that answers `NODE_DRAINING` counts as not admitted. A restarted node clears its drain when it registers.
-- A node drain never reports drained while its daemon is disconnected; the status names the missing daemon instead.
-- Slot selection waits for a draining machine like for an overloaded one, including for pinned slots, and resumes as soon as the drain ends, is cancelled or expires.
-- Every drain carries a TTL (default 15 minutes) so a crashed caller cannot leave admissions closed.
-- Cancelling a node drain while its daemon is offline keeps the machine out of placement until the daemon acknowledges the cancel when it reconnects, or the drain expires; the cancel reports `cancelPending`.
-- Kill & dispatch fresh, from the branch-affinity card or the wizard, waits out a drain on the slot's machine before it claims the slot or stops its worker, and counts in the drain census while it runs. The card itself stays open outside the census.
-- Drains carry a `holdId`; `cancel` with a `holdId` and drain expiry only end that hold. Only an `Unknown method: node.drain` reply releases a node drain cancel at once; other daemon errors keep it pending.
-- A step's earlier detail comes back once a drain hold on it ends.
-- A step waiting on an operator decision card (such as an interactive `review_complete`) leaves the drain census until the operator answers, then waits out any drain before it resumes.
-- A drain-held step ends as soon as its run is cancelled, paused or superseded, without waiting for the drain to end.
-- `node.drain` reports the drain state and census as they stand after the daemon round trip, so a hold that ended meanwhile never reads as drained.
+- Add pre-restart drain: `gateway.drain` holds new prepare, dispatch, review, publication-gate, complete and finalize steps gateway-wide and reports the ones still in flight. Monitoring runs, queued runs, open operator decision cards and Chat sessions never block it. `/health` reports `draining`.
+- Add `node.drain`: runs whose slot, or whose standalone review workspace, sits on the draining machine hold their next disruptive step, and the node daemon is asked to drain once no gateway step on it is in flight. A node that answers `NODE_DRAINING` counts as not admitted, and a restarted node clears its drain when it registers.
+- A node drain never reports drained while its daemon is disconnected or while the hold changed during the daemon round trip.
+- Slot selection waits for a draining machine like for an overloaded one, including for pinned slots, and resumes as soon as the drain ends. Kill & dispatch fresh waits out a drain on the slot's machine and counts in the census while it runs.
+- Every drain carries a TTL (default 15 minutes) and a `holdId`, which `begin` may supply. `cancel` with a `holdId` and drain expiry end only that hold. Cancelling a node drain while its daemon is offline keeps the machine out of placement until the daemon acknowledges or the drain expires (`cancelPending`).
+- A drain-held step ends as soon as its run is cancelled, paused or superseded.
+- Standalone `slot.prepare` calls and direct local executions are not yet held or counted by a drain.

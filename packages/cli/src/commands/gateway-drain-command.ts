@@ -1,4 +1,8 @@
 // gateway-drain-command.ts: `farmslot gateway drain` and `--drain` on gateway stop/restart.
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { connect } from 'node:net';
+
 import type { Command } from 'commander';
 
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
@@ -30,10 +34,38 @@ const TARGET_NOTE =
 const STANDALONE_TARGET_NOTE =
   '--instance targets that local service through its own listener and cannot be combined with --url/--gateway; without it, --url/--gateway, else the active profile';
 
+/** The address a client dialing localhost:`port` reaches now, as a localhost profile would. */
+async function localhostReaches(port: number): Promise<string | null> {
+  const socket = connect({ host: 'localhost', port });
+  try {
+    await once(socket, 'connect');
+    return socket.remoteAddress ?? null;
+  } catch {
+    // Nothing answers localhost on this port: its profile belongs to no listener here.
+    return null;
+  } finally {
+    socket.destroy();
+  }
+}
+
+/**
+ * The credential for exactly the listener at `url`: its own profile, else, for a loopback
+ * listener, the operator's localhost profile only when localhost reaches that same address.
+ * Another listener on the port (IPv4 vs IPv6) never gets a credential paired with it.
+ */
+async function listenerCredential(url: string) {
+  const own = resolveGatewayTarget({ url }).credential;
+  const { hostname, port } = new URL(url);
+  const address = hostname.replace(/^\[|\]$/g, '');
+  if (own || !isLoopbackHost(address)) return own ?? null;
+  if ((await localhostReaches(Number(port))) !== address) return null;
+  return resolveGatewayTarget({ url: `ws://localhost:${port}` }).credential ?? null;
+}
+
 /**
  * A local service drain goes to the listener launchd's own process for that service serves:
  * draining a profile, an inherited URL or another process on the port and then stopping this
- * job would cut live work. A loopback listener may use the operator's localhost profile.
+ * job would cut live work.
  */
 async function serviceDrainClient(cmd: Command, service: GatewayService): Promise<GatewayClient> {
   const opts = cmd.optsWithGlobals();
@@ -42,10 +74,7 @@ async function serviceDrainClient(cmd: Command, service: GatewayService): Promis
       `--drain targets the installed ${service.label} service; drop --url/--gateway, they would drain another gateway`,
     );
   const url = await service.servingUrl();
-  const { hostname, port } = new URL(url);
-  const aliases = isLoopbackHost(hostname) ? [`ws://localhost:${port}`] : [];
-  const credential =
-    [url, ...aliases].map((u) => resolveGatewayTarget({ url: u }).credential).find(Boolean) ?? null;
+  const credential = await listenerCredential(url);
   return new GatewayClient({ url, timeout: Number(opts.timeout), credential });
 }
 
@@ -71,9 +100,11 @@ export async function drainThen(
 ): Promise<GatewayServiceStatus> {
   if (!opts.drain) return run();
   const call = gatewayDrainCall(await serviceDrainClient(cmd, service));
-  const drained = await waitForDrain(call, 'gateway', parseDrainTimeout(opts.drainTimeout));
+  const holdId = randomUUID();
+  const timeoutSec = parseDrainTimeout(opts.drainTimeout);
+  const drained = await waitForDrain(call, 'gateway', timeoutSec, undefined, holdId);
   if (!output.json) output.write(`${green('drained')} gateway; no disruptive step in flight\n`);
-  return runDrained(call, drained.expiresAt, run, drained.holdId);
+  return runDrained(call, drained.expiresAt, run, holdId);
 }
 
 export function registerGatewayDrainCommand(

@@ -111,23 +111,28 @@ export function registerNodeCommand(program: Command): void {
       `fail and cancel the drain after this many seconds (default ${DEFAULT_DRAIN_TIMEOUT_SEC})`,
     )
     .option('--cancel', 'cancel an active drain and reopen admissions')
+    .option(
+      '--hold-id <id>',
+      'name the hold this drain opens; with --cancel, cancel only that hold and leave any other',
+    )
     .option('--reason <text>', 'recorded on the drain')
     .action(
       async (
         machine: string,
-        opts: { drainTimeout?: string; cancel?: boolean; reason?: string },
+        opts: { drainTimeout?: string; cancel?: boolean; holdId?: string; reason?: string },
         cmd: Command,
       ) => {
         const { client, output } = resolveContext(cmd);
         const call = nodeDrainCall(client, machine);
         try {
           const status = opts.cancel
-            ? await call('cancel')
+            ? await call('cancel', opts.holdId ? { holdId: opts.holdId } : undefined)
             : await waitForDrain(
                 call,
                 `node ${machine}`,
                 parseDrainTimeout(opts.drainTimeout),
                 opts.reason,
+                opts.holdId,
               );
           if (output.json) output.writeJson(status);
           else

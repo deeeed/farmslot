@@ -29,6 +29,7 @@ const { getNode } = await import('../fleet/machine-registry.js');
 const { isNodeRequestNotAcceptedError, sendNodeRequest } = await import('../fleet/node-rpc.js');
 const {
   admitDisruptiveStep,
+  beginMachineDrain,
   cancelGatewayDrain,
   cancelMachineDrain,
   gatewayDrainStatus,
@@ -361,7 +362,7 @@ test(
     });
     assert.ok(release);
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    let ownHoldId: string | undefined;
+    const ownHoldId = 'waiter-hold';
     let begun = () => {};
     const beginAnswered = new Promise<void>((resolve) => {
       begun = resolve;
@@ -370,13 +371,15 @@ test(
       async (action, extra) => {
         const status = await drainOn(waiter)(action, extra);
         if (action === 'begin') {
-          ownHoldId = status.holdId;
+          assert.equal(status.holdId, ownHoldId, 'the hold carries the id the waiter chose');
           begun();
         }
         return status;
       },
       'gateway',
       30,
+      undefined,
+      ownHoldId,
     );
     await beginAnswered;
     // A second operator cancels this drain and opens its own before the dispatch settles.
@@ -455,46 +458,85 @@ test(
   },
 );
 
+// The daemon really drains (its reply says drained) while the gateway hold changes under it.
+for (const change of ['expires', 'is replaced'] as const)
+  test(
+    `a node drain whose hold ${change} during the daemon round trip never reads as drained`,
+    { timeout: 4000 },
+    async (t) => {
+      const machine = `drain-hold-${change.replace(' ', '-')}-in-flight-node`;
+      const harness = await startServer();
+      t.after(() => harness.close());
+      t.after(() => cancelMachineDrain(machine));
+      const operator = await connect(harness.url);
+      await request(operator, Methods.AUTH_CONNECT, { clientKind: 'ui' });
+      const node = await connect(harness.url);
+      await request(node, Methods.AUTH_CONNECT, { clientKind: 'node' });
+      let release: (() => void) | null = null;
+      t.after(() => release?.());
+      let replacement: string | undefined;
+      answerAsDaemon(node, new NodeDrain(), undefined, async () => {
+        if (change === 'is replaced') {
+          replacement = beginMachineDrain(machine, { reason: 'another operator' }, 51).holdId;
+          return;
+        }
+        // Expiry, then a prepare admitted on the reopened node.
+        cancelMachineDrain(machine, machineDrainState(machine).holdId);
+        release = await admitDisruptiveStep({
+          runId: 'run-late-prepare',
+          step: 'prepare',
+          machine,
+          stillWanted: () => true,
+        });
+      });
+      assert.equal((await request(node, 'node.connect', { machine, pid: 51 })).ok, true);
+      const begun = (await request(operator, Methods.NODE_DRAIN, { machine, holdId: 'mine' }))
+        .payload as NodeDrainStatusResult;
+      assert.equal(begun.node?.drained, true, 'the daemon itself drained');
+      assert.equal(
+        begun.drained,
+        false,
+        'a hold that changed mid round trip never reads as drained',
+      );
+      assert.equal(begun.draining, false);
+      assert.equal(begun.holdId, 'mine', "never the replacement's hold id");
+      if (change === 'is replaced') {
+        assert.deepEqual(begun.blocking, []);
+        assert.equal(machineDrainState(machine).holdId, replacement, 'the replacement stays');
+      } else
+        assert.deepEqual(
+          begun.blocking.map((b) => `${b.runId}:${b.step}`),
+          ['run-late-prepare:prepare'],
+        );
+    },
+  );
+
 test(
-  'a node drain whose hold expires during the daemon round trip reports the live census',
+  'a begin the gateway refuses never cancels the hold another operator holds',
   { timeout: 4000 },
   async (t) => {
-    const machine = 'drain-expire-in-flight-node';
     const harness = await startServer();
     t.after(() => harness.close());
-    const operator = await connect(harness.url);
-    await request(operator, Methods.AUTH_CONNECT, { clientKind: 'ui' });
-    const node = await connect(harness.url);
-    await request(node, Methods.AUTH_CONNECT, { clientKind: 'node' });
-    const daemon = new NodeDrain();
-    let release: (() => void) | null = null;
-    // While node.drain is in flight the gateway hold expires and a prepare is admitted there.
-    node.on('message', (raw) => {
-      const frame = JSON.parse(raw.toString()) as RequestFrame;
-      if (frame.type !== 'req' || frame.method !== 'node.drain') return;
-      cancelMachineDrain(machine, machineDrainState(machine).holdId);
-      void admitDisruptiveStep({
-        runId: 'run-late-prepare',
-        step: 'prepare',
-        machine,
-        stillWanted: () => true,
-      }).then((admitted) => {
-        release = admitted;
-        node.send(
-          JSON.stringify({ type: 'res', id: frame.id, ok: true, payload: daemon.status() }),
-        );
-      });
+    t.after(() => cancelGatewayDrain());
+    const [waiter, other] = [await connect(harness.url), await connect(harness.url)];
+    for (const ws of [waiter, other]) await request(ws, Methods.AUTH_CONNECT, { clientKind: 'ui' });
+    const theirs = (await request(other, Methods.GATEWAY_DRAIN, { reason: 'theirs' }))
+      .payload as GatewayDrainStatusResult;
+    const call = async (
+      action: DrainAction,
+      extra?: { reason?: string; ttlSec?: number; holdId?: string },
+    ) => {
+      const response = await request(waiter, Methods.GATEWAY_DRAIN, { action, ...extra });
+      if (!response.ok) throw new Error(response.error?.message);
+      return response.payload as GatewayDrainStatusResult;
+    };
+    // 21600 s plus the CLI's TTL margin is past the gateway's 6 h TTL cap.
+    await assert.rejects(waitForDrain(call, 'gateway', 21_600), (error: Error) => {
+      assert.match(error.message, /ttlSec must be in/);
+      assert.match(error.message, /another drain hold is active; left untouched/);
+      return true;
     });
-    t.after(() => release?.());
-    assert.equal((await request(node, 'node.connect', { machine, pid: 41 })).ok, true);
-    const begun = (await request(operator, Methods.NODE_DRAIN, { machine }))
-      .payload as NodeDrainStatusResult;
-    assert.equal(begun.drained, false, 'a hold that ended mid round trip never reads as drained');
-    assert.equal(begun.draining, false);
-    assert.deepEqual(
-      begun.blocking.map((b) => `${b.runId}:${b.step}`),
-      ['run-late-prepare:prepare'],
-    );
+    assert.equal(gatewayDrainStatus().holdId, theirs.holdId, 'the other hold stays');
   },
 );
 
@@ -520,10 +562,13 @@ function answerAsDaemon(
   ws: WebSocket,
   daemon: InstanceType<typeof NodeDrain>,
   onDrainAnswered?: (frame: RequestFrame) => void,
+  beforeDrainBegin?: () => Promise<void>,
 ): void {
-  ws.on('message', (raw) => {
+  ws.on('message', async (raw) => {
     const frame = JSON.parse(raw.toString()) as RequestFrame;
     if (frame.type !== 'req') return;
+    const action = (frame.params as { action?: string } | undefined)?.action;
+    if (frame.method === 'node.drain' && action !== 'cancel') await beforeDrainBegin?.();
     const send = (id: string, ok: boolean, payload?: unknown, error?: string, code?: string) =>
       ws.send(
         JSON.stringify({

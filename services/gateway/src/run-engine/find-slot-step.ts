@@ -1350,7 +1350,7 @@ export async function executeFindSlotStep(
     });
     if (runSupersededSince(getRun(runId), generation)) throw runChangedError(runId, slotId);
     await awaitAsQueueTime(runId, 'find-slot', async () => {
-      await sleepUntilDrainEnds(5_000, delay);
+      await sleepUntilDrainEnds(runId, 5_000, delay);
       if (runSupersededSince(getRun(runId), generation)) throw runChangedError(runId, slotId);
     });
     // Retry full selection so source refusals, capabilities and fleet eligibility
