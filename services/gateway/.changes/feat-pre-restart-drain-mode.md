@@ -5,3 +5,5 @@
 - Every drain carries a TTL (default 15 minutes) so a crashed caller cannot leave admissions closed.
 - Cancelling a node drain while its daemon is offline keeps the machine out of placement until the daemon acknowledges the cancel when it reconnects, or the drain expires; the cancel reports `cancelPending`.
 - Kill & dispatch fresh, from the branch-affinity card or the wizard, waits out a drain on the slot's machine before it claims the slot or stops its worker, and counts in the drain census while it runs. The card itself stays open outside the census.
+- Drains carry a `holdId`; `cancel` with a `holdId` and drain expiry only end that hold. Only an `Unknown method: node.drain` reply releases a node drain cancel at once; other daemon errors keep it pending.
+- A step's earlier detail comes back once a drain hold on it ends.

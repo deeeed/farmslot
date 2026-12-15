@@ -5,6 +5,8 @@
 // gateway-wide or for one machine, and counts the ones still in flight. Monitoring runs,
 // queued runs and Chat sessions never enter the census. Every drain carries a TTL so a
 // caller that crashed mid-deploy cannot leave admissions closed.
+import { randomUUID } from 'node:crypto';
+
 import {
   type DrainBlocker,
   type DrainState,
@@ -26,6 +28,8 @@ const DISRUPTIVE_STEPS: ReadonlySet<string> = new Set([
 ]);
 
 interface Hold {
+  /** New on every begin, so a caller only ever waits on or cancels the hold it opened. */
+  id: string;
   since: string;
   reason?: string;
   expiresAt: number;
@@ -81,13 +85,15 @@ function ttlMs(ttlSec: number | undefined): number {
 function openHold(
   previous: Hold | undefined,
   params: GatewayDrainParams,
-  expire: () => void,
+  expire: (id: string) => void,
 ): Hold {
   const ms = ttlMs(params.ttlSec);
   if (previous) clearTimeout(previous.timer);
-  const timer = setTimeout(expire, ms);
+  const id = randomUUID();
+  const timer = setTimeout(() => expire(id), ms);
   timer.unref?.();
   return {
+    id,
     since: previous?.since ?? new Date().toISOString(),
     reason: params.reason ?? previous?.reason,
     expiresAt: Date.now() + ms,
@@ -100,6 +106,7 @@ function stateOf(hold: Hold | undefined): DrainState {
   if (!hold) return { draining: false };
   return {
     draining: true,
+    holdId: hold.id,
     drainingSince: hold.since,
     ...(hold.reason ? { reason: hold.reason } : {}),
     expiresAt: new Date(hold.expiresAt).toISOString(),
@@ -112,14 +119,16 @@ export function isDisruptiveStep(step: string): boolean {
 }
 
 export function beginGatewayDrain(params: GatewayDrainParams = {}): GatewayDrainStatusResult {
-  gatewayHold = openHold(gatewayHold, params, () => {
+  gatewayHold = openHold(gatewayHold, params, (id) => {
     console.warn('[drain] gateway drain expired; admissions reopened');
-    cancelGatewayDrain();
+    cancelGatewayDrain(id);
   });
   return gatewayDrainStatus();
 }
 
-export function cancelGatewayDrain(): GatewayDrainStatusResult {
+/** With `holdId`, only that hold is cancelled; a hold another caller opened since stays. */
+export function cancelGatewayDrain(holdId?: string): GatewayDrainStatusResult {
+  if (holdId !== undefined && gatewayHold?.id !== holdId) return gatewayDrainStatus();
   if (gatewayHold) clearTimeout(gatewayHold.timer);
   gatewayHold = undefined;
   wake();
@@ -140,18 +149,19 @@ export function beginMachineDrain(
   params: GatewayDrainParams,
   nodePid: number | undefined,
 ): DrainState {
-  const hold = openHold(machineHolds.get(machine), params, () => {
+  const hold = openHold(machineHolds.get(machine), params, (id) => {
     console.warn(`[drain] node ${machine} drain expired; admissions reopened`);
-    cancelMachineDrain(machine);
+    cancelMachineDrain(machine, id);
   });
   hold.nodePid ??= nodePid;
   machineHolds.set(machine, hold);
   return stateOf(hold);
 }
 
-export function cancelMachineDrain(machine: string): boolean {
+/** With `holdId`, only that hold is cancelled; a hold another caller opened since stays. */
+export function cancelMachineDrain(machine: string, holdId?: string): boolean {
   const hold = machineHolds.get(machine);
-  if (!hold) return false;
+  if (!hold || (holdId !== undefined && hold.id !== holdId)) return false;
   clearTimeout(hold.timer);
   machineHolds.delete(machine);
   wake();
@@ -163,9 +173,9 @@ export function cancelMachineDrain(machine: string): boolean {
  * TTL: keep the hold (and with it the placement exclusion) until it acknowledges. False when
  * there is no hold to keep.
  */
-export function markMachineDrainCancelPending(machine: string): boolean {
+export function markMachineDrainCancelPending(machine: string, holdId?: string): boolean {
   const hold = machineHolds.get(machine);
-  if (!hold) return false;
+  if (!hold || (holdId !== undefined && hold.id !== holdId)) return false;
   hold.cancelPending = true;
   return true;
 }

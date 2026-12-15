@@ -51,7 +51,7 @@ export function describeBlockers(status: DrainStatus | undefined): string {
 
 export type DrainCall = (
   action: DrainAction,
-  extra?: { reason?: string; ttlSec?: number },
+  extra?: { reason?: string; ttlSec?: number; holdId?: string },
 ) => Promise<DrainStatus>;
 
 export function gatewayDrainCall(client: GatewayClient): DrainCall {
@@ -92,11 +92,23 @@ async function beforeDeadline<T>(
 
 /**
  * Cancel the drain after a failure and say how that went. A failed cancel is reported, never
- * thrown: the failure that led here is the one the caller must surface.
+ * thrown: the failure that led here is the one the caller must surface. With `holdId` only the
+ * hold this caller opened is cancelled; a hold another caller opened since stays.
  */
-async function cancelAfterFailure(call: DrainCall, expiresAt?: string): Promise<string> {
+async function cancelAfterFailure(
+  call: DrainCall,
+  expiresAt?: string,
+  holdId?: string,
+): Promise<string> {
   try {
-    await call('cancel');
+    const result = await call('cancel', holdId ? { holdId } : undefined);
+    if (result.cancelPending) {
+      const detail =
+        ('daemonUnavailable' in result && result.daemonUnavailable) ||
+        `pending daemon reconnect or expiry at ${result.expiresAt ?? expiresAt ?? 'its TTL'}`;
+      return `drain cancel PENDING (${detail})`;
+    }
+    if (result.draining) return 'another drain hold is active; left untouched';
     return 'drain cancelled; admissions reopened';
   } catch (cancelError) {
     return `drain cancel FAILED (${cancelError instanceof Error ? cancelError.message : String(cancelError)}); it expires on its own at ${expiresAt ?? 'its TTL'}`;
@@ -123,12 +135,19 @@ export async function waitForDrain(
   const bounded = <T>(work: Promise<T>) =>
     beforeDeadline(work, deadline, timeoutSec, interrupt.signal);
   let status: DrainStatus | undefined;
+  // Unset until begin answers, so a begin that outlived the deadline is still cancelled.
+  let ownHoldId: string | undefined;
   try {
     status = await bounded(call('begin', { reason, ttlSec: timeoutSec + TTL_MARGIN_SEC }));
+    ownHoldId = status.holdId;
     for (;;) {
       // Another client's cancel or the TTL ended the hold: admissions are open again, so an
       // empty census no longer means nothing will start.
       if (!status.draining) throw new Error('drain ended before it drained (cancelled or expired)');
+      // A hold another caller opened is theirs to end: never act on its census.
+      if (ownHoldId && status.holdId !== ownHoldId)
+        throw new Error('drain was replaced by another drain');
+      if (status.cancelPending) throw new Error('drain cancel is pending');
       if (status.drained) return status;
       const pause = Math.max(0, Math.min(POLL_MS, deadline - Date.now()));
       await bounded(sleep(pause, undefined, { signal: interrupt.signal }));
@@ -137,7 +156,7 @@ export async function waitForDrain(
   } catch (error) {
     const cause = interrupt.signal.aborted ? interrupt.signal.reason : error;
     const why = cause instanceof Error ? cause.message : String(cause);
-    const cancelled = await cancelAfterFailure(call, status?.expiresAt);
+    const cancelled = await cancelAfterFailure(call, status?.expiresAt, ownHoldId);
     throw new DrainFailedError(`${label} ${why}; ${cancelled}${describeBlockers(status)}`, status);
   } finally {
     process.off('SIGINT', onSignal);
@@ -153,11 +172,12 @@ export async function runDrained<T>(
   call: DrainCall,
   expiresAt: string | undefined,
   run: () => Promise<T>,
+  holdId?: string,
 ): Promise<T> {
   try {
     return await run();
   } catch (error) {
-    const cancelled = await cancelAfterFailure(call, expiresAt);
+    const cancelled = await cancelAfterFailure(call, expiresAt, holdId);
     const why = error instanceof Error ? error.message : String(error);
     throw new Error(`${why}; ${cancelled}`, { cause: error });
   }

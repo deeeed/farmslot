@@ -73,7 +73,7 @@ export async function drainThen(
   const call = gatewayDrainCall(await serviceDrainClient(cmd, service));
   const drained = await waitForDrain(call, 'gateway', parseDrainTimeout(opts.drainTimeout));
   if (!output.json) output.write(`${green('drained')} gateway; no disruptive step in flight\n`);
-  return runDrained(call, drained.expiresAt, run);
+  return runDrained(call, drained.expiresAt, run, drained.holdId);
 }
 
 export function registerGatewayDrainCommand(

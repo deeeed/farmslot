@@ -99,3 +99,35 @@ test('a failed restart surfaces its own error even when the drain cancel fails t
   );
   assert.deepEqual(actions, ['cancel']);
 });
+
+test('a timed-out drain whose cancel is pending never claims admissions reopened', async () => {
+  const call: DrainCall = async (action) =>
+    action === 'cancel'
+      ? {
+          ...blocked,
+          machine: 'mini',
+          node: null,
+          cancelPending: true,
+          daemonUnavailable: 'node mini daemon is not connected',
+        }
+      : blocked;
+  await assert.rejects(waitForDrain(call, 'node mini', 0.05), (error) => {
+    assert.ok(error instanceof DrainFailedError);
+    assert.match(error.message, /drain cancel PENDING \(node mini daemon is not connected\)/);
+    assert.doesNotMatch(error.message, /admissions reopened/);
+    return true;
+  });
+});
+
+test('a failure cleanup cancels only its own hold and reports another one as left alone', async () => {
+  const cancels: unknown[] = [];
+  const call: DrainCall = async (action, extra) => {
+    if (action === 'cancel') cancels.push(extra);
+    return { draining: true, holdId: 'theirs', drained: true, blocking: [] };
+  };
+  await assert.rejects(
+    runDrained(call, undefined, () => Promise.reject(new Error('stop failed')), 'mine'),
+    /^Error: stop failed; another drain hold is active; left untouched$/,
+  );
+  assert.deepEqual(cancels, [{ holdId: 'mine' }]);
+});

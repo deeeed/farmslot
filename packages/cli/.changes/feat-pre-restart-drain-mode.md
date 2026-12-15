@@ -4,3 +4,5 @@
 - A drain another client cancels, or one that expires, fails the wait instead of reading as drained, so `gateway restart --drain` never restarts with admissions open.
 - When the stop or restart after a drain fails, that failure is what `gateway stop|restart --drain` reports, with the drain cancel outcome appended, even when the cancel itself fails.
 - `node drain --cancel` prints `cancel pending` while the node daemon has not acknowledged the cancel.
+- A drain wait and its failure cleanup are bound to the hold their `begin` opened: a hold another operator opened since is never accepted as drained or cancelled, and the error says it was left untouched.
+- A failed drain whose cancel is still pending on an offline node says `drain cancel PENDING` with the reconnect or expiry detail instead of claiming admissions reopened.

@@ -73,12 +73,14 @@ async function admitOnMachine(
   broadcast: Broadcast,
 ): Promise<(() => void) | null> {
   let held = false;
+  let previousDetail: string | undefined;
   const release = await admitDisruptiveStep({
     runId,
     step,
     machine,
     onHeld: (reason) => {
       held = true;
+      previousDetail = getRun(runId)?.steps.find((s) => s.name === step)?.detail;
       console.log(`[run-engine] run ${runId.slice(0, 8)} step ${step} held: ${reason}`);
       updateRunStep(runId, step, { detail: `Held until drain ends (${reason})` });
       broadcast(Events.RUN_UPDATED, { run: getRun(runId) });
@@ -94,6 +96,7 @@ async function admitOnMachine(
       );
     },
   });
-  if (release && held) updateRunStep(runId, step, { detail: undefined });
+  // The hold notice gives way to whatever the step showed before it.
+  if (release && held) updateRunStep(runId, step, { detail: previousDetail });
   return release;
 }

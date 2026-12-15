@@ -27,9 +27,15 @@ import {
 await import('../runtime/mock-pty.test-support.js');
 const { getNode } = await import('../fleet/machine-registry.js');
 const { isNodeRequestNotAcceptedError, sendNodeRequest } = await import('../fleet/node-rpc.js');
-const { admitDisruptiveStep, isMachineDraining } = await import('../core/gateway-drain.js');
+const {
+  admitDisruptiveStep,
+  cancelGatewayDrain,
+  cancelMachineDrain,
+  gatewayDrainStatus,
+  isMachineDraining,
+} = await import('../core/gateway-drain.js');
 const { startDrainCancelReconciler } = await import('./drain.js');
-const { waitForDrain } = await import('../../../../packages/cli/src/commands/drain.js');
+const { runDrained, waitForDrain } = await import('../../../../packages/cli/src/commands/drain.js');
 const { createGatewayAuthRuntime, initializeGatewayIdentity } = await import('../security/auth.js');
 const { createWebSocketServer } = await import('../server.js');
 const { NodeDrain } = await import('../../../node/src/drain.js');
@@ -49,6 +55,15 @@ test(
     await request(operator, Methods.AUTH_CONNECT, { clientKind: 'ui' });
     const daemon = new NodeDrain();
     const passedThrough: string[] = [];
+    // Every child exec is aborted and awaited on any exit, before its FIFO gate is removed.
+    const execAbort = new AbortController();
+    const runningExecs = new Set<Promise<unknown>>();
+    const gateDir = mkdtempSync(join(tmpdir(), 'farmslot-drain-gate-'));
+    t.after(async () => {
+      execAbort.abort();
+      await Promise.allSettled(runningExecs);
+      rmSync(gateDir, { recursive: true, force: true });
+    });
     const node = await connect(harness.url);
     await request(node, Methods.AUTH_CONNECT, { clientKind: 'node' });
     // The node end of the wire: the daemon's drain gate in front of a real exec handler.
@@ -68,8 +83,14 @@ test(
       void daemon.handle(frame, node, send, undefined, async (request) => {
         passedThrough.push(request.method);
         const params = request.params as { cmd: string };
-        const result = request.method === 'exec' ? await exec({ cmd: params.cmd }) : { ok: true };
-        send(request.id, true, result);
+        if (request.method !== 'exec') return send(request.id, true, { ok: true });
+        const running = exec({ cmd: params.cmd, timeout: 5_000 }, undefined, execAbort.signal);
+        runningExecs.add(running);
+        try {
+          send(request.id, true, await running);
+        } finally {
+          runningExecs.delete(running);
+        }
       });
     });
     assert.equal((await request(node, 'node.connect', { machine: MACHINE, pid: 1 })).ok, true);
@@ -84,8 +105,6 @@ test(
     });
     assert.ok(release);
     // The admitted exec runs until the test opens its gate, so the census below always sees it.
-    const gateDir = mkdtempSync(join(tmpdir(), 'farmslot-drain-gate-'));
-    t.after(() => rmSync(gateDir, { recursive: true, force: true }));
     const gate = join(gateDir, 'gate');
     execFileSync('mkfifo', [gate]);
     const inflightExec = sendNodeRequest(connected, 'exec', {
@@ -284,7 +303,7 @@ test(
     for (const ws of [waiter, other]) await request(ws, Methods.AUTH_CONNECT, { clientKind: 'ui' });
     const drainOn =
       (ws: WebSocket) =>
-      async (action: DrainAction, extra?: { reason?: string; ttlSec?: number }) =>
+      async (action: DrainAction, extra?: { reason?: string; ttlSec?: number; holdId?: string }) =>
         (await request(ws, Methods.GATEWAY_DRAIN, { action, ...extra }))
           .payload as GatewayDrainStatusResult;
     // A dispatch is in flight, so the waiting client's begin does not drain at once.
@@ -317,6 +336,121 @@ test(
     t.mock.timers.tick(1_000);
     await assert.rejects(waiting, /gateway drain ended before it drained/);
     assert.deepEqual(actions, ['begin', 'status', 'cancel']);
+  },
+);
+
+test(
+  'a waiter whose drain another operator replaced neither accepts nor cancels the new hold',
+  { timeout: 4000 },
+  async (t) => {
+    const harness = await startServer();
+    t.after(() => harness.close());
+    t.after(() => cancelGatewayDrain());
+    const [waiter, other] = [await connect(harness.url), await connect(harness.url)];
+    for (const ws of [waiter, other]) await request(ws, Methods.AUTH_CONNECT, { clientKind: 'ui' });
+    const drainOn =
+      (ws: WebSocket) =>
+      async (action: DrainAction, extra?: { reason?: string; ttlSec?: number; holdId?: string }) =>
+        (await request(ws, Methods.GATEWAY_DRAIN, { action, ...extra }))
+          .payload as GatewayDrainStatusResult;
+    const release = await admitDisruptiveStep({
+      runId: 'run-dispatch',
+      step: 'dispatch',
+      stillWanted: () => true,
+    });
+    assert.ok(release);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let ownHoldId: string | undefined;
+    let begun = () => {};
+    const beginAnswered = new Promise<void>((resolve) => {
+      begun = resolve;
+    });
+    const waiting = waitForDrain(
+      async (action, extra) => {
+        const status = await drainOn(waiter)(action, extra);
+        if (action === 'begin') {
+          ownHoldId = status.holdId;
+          begun();
+        }
+        return status;
+      },
+      'gateway',
+      30,
+    );
+    await beginAnswered;
+    // A second operator cancels this drain and opens its own before the dispatch settles.
+    await drainOn(other)('cancel');
+    const second = await drainOn(other)('begin', { reason: 'second operator' });
+    assert.ok(second.holdId && second.holdId !== ownHoldId);
+    release();
+    t.mock.timers.tick(1_000);
+    await assert.rejects(waiting, (error: Error) => {
+      assert.match(error.message, /drain was replaced by another drain/);
+      assert.match(error.message, /another drain hold is active; left untouched/);
+      return true;
+    });
+    assert.equal(gatewayDrainStatus().holdId, second.holdId, 'the second hold stays');
+    // A failed service action bound to the first hold leaves the second one too.
+    await assert.rejects(
+      runDrained(
+        drainOn(waiter),
+        undefined,
+        () => Promise.reject(new Error('restart failed')),
+        ownHoldId,
+      ),
+      /^Error: restart failed; another drain hold is active; left untouched$/,
+    );
+    assert.equal(gatewayDrainStatus().holdId, second.holdId);
+  },
+);
+
+test(
+  'an interrupted node drain with its daemon offline reports the cancel as pending',
+  { timeout: 4000 },
+  async (t) => {
+    const machine = 'drain-interrupt-offline-node';
+    const harness = await startServer();
+    t.after(() => harness.close());
+    t.after(() => cancelMachineDrain(machine));
+    const operator = await connect(harness.url);
+    await request(operator, Methods.AUTH_CONNECT, { clientKind: 'ui' });
+    const node = await connect(harness.url);
+    await request(node, Methods.AUTH_CONNECT, { clientKind: 'node' });
+    answerAsDaemon(node, new NodeDrain());
+    assert.equal((await request(node, 'node.connect', { machine, pid: 31 })).ok, true);
+    node.terminate();
+    const call = async (
+      action: DrainAction,
+      extra?: { reason?: string; ttlSec?: number; holdId?: string },
+    ) =>
+      (await request(operator, Methods.NODE_DRAIN, { machine, action, ...extra }))
+        .payload as NodeDrainStatusResult;
+    while (getNode(machine)) await call('status');
+    let begun = () => {};
+    const beginAnswered = new Promise<void>((resolve) => {
+      begun = resolve;
+    });
+    const waiting = waitForDrain(
+      async (action, extra) => {
+        const status = await call(action, extra);
+        if (action === 'begin') begun();
+        return status;
+      },
+      `node ${machine}`,
+      30,
+    );
+    await beginAnswered;
+    process.emit('SIGINT', 'SIGINT');
+    await assert.rejects(waiting, (error: Error) => {
+      assert.match(error.message, /interrupted by SIGINT; drain cancel PENDING \(node /);
+      assert.match(
+        error.message,
+        /daemon is not connected; the cancel completes when it reconnects/,
+      );
+      assert.doesNotMatch(error.message, /admissions reopened/);
+      return true;
+    });
+    assert.equal(isMachineDraining(machine), true, 'placement stays off the machine');
   },
 );
 

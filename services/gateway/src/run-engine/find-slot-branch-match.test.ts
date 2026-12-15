@@ -1228,8 +1228,18 @@ test(
     const census: string[][] = [];
     cardFreshTeardown = () =>
       census.push(machineDrainBlockers(warm.machine).map((b) => `${b.runId}:${b.step}`));
+    const step = run.steps.find((s) => s.name === 'find-slot')!;
+    let onHeld = () => {};
+    const held = new Promise<void>((resolve) => {
+      onHeld = resolve;
+    });
     const finding = executeFindSlotStep(run.id, run, 0, {
       ...context,
+      // The hold announces itself through the run-update broadcast.
+      broadcastFn: (event, payload) => {
+        if (/Held until drain ends/.test(String(step.detail))) onHeld();
+        context.broadcastFn(event, payload);
+      },
       createEngineDecision: async (_id, reason) => {
         assert.equal(reason, 'branch_affinity_nudge');
         // The node starts draining while the card waits for the operator.
@@ -1237,11 +1247,12 @@ test(
         return 'fresh';
       },
     });
-    const step = run.steps.find((s) => s.name === 'find-slot')!;
-    while (!/Held until drain ends/.test(String(step.detail))) {
-      assert.deepEqual(freshTeardowns, [], 'the draining slot is never torn down');
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    // Selection that settles without holding fails here instead of waiting out the timeout.
+    await Promise.race([
+      held,
+      finding.then(() => assert.fail('find-slot settled without holding for the drain')),
+    ]);
+    assert.deepEqual(freshTeardowns, [], 'the draining slot is never torn down');
     assert.deepEqual(claims, [], 'the draining slot is not claimed');
     cancelMachineDrain(warm.machine);
     const result = await finding;

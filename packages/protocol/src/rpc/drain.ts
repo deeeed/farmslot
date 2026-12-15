@@ -5,6 +5,8 @@ export const NODE_DRAINING = 'NODE_DRAINING';
 
 export interface DrainState {
   draining: boolean;
+  /** Identifies the hold one `begin` opened; a later `begin` replaces it with a new id. */
+  holdId?: string;
   drainingSince?: string;
   reason?: string;
   /** The drain cancels itself at this time so a crashed caller cannot wedge admissions. */
@@ -29,6 +31,8 @@ export type DrainAction = 'begin' | 'status' | 'cancel';
 
 export interface GatewayDrainParams {
   action?: DrainAction;
+  /** On `cancel`: cancel only this hold, leaving one another caller opened since untouched. */
+  holdId?: string;
   reason?: string;
   /** Safety TTL in seconds (default 900, max 21600). */
   ttlSec?: number;
