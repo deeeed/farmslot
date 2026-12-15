@@ -33,6 +33,7 @@ const {
   cancelMachineDrain,
   gatewayDrainStatus,
   isMachineDraining,
+  machineDrainState,
 } = await import('../core/gateway-drain.js');
 const { startDrainCancelReconciler } = await import('./drain.js');
 const { runDrained, waitForDrain } = await import('../../../../packages/cli/src/commands/drain.js');
@@ -451,6 +452,49 @@ test(
       return true;
     });
     assert.equal(isMachineDraining(machine), true, 'placement stays off the machine');
+  },
+);
+
+test(
+  'a node drain whose hold expires during the daemon round trip reports the live census',
+  { timeout: 4000 },
+  async (t) => {
+    const machine = 'drain-expire-in-flight-node';
+    const harness = await startServer();
+    t.after(() => harness.close());
+    const operator = await connect(harness.url);
+    await request(operator, Methods.AUTH_CONNECT, { clientKind: 'ui' });
+    const node = await connect(harness.url);
+    await request(node, Methods.AUTH_CONNECT, { clientKind: 'node' });
+    const daemon = new NodeDrain();
+    let release: (() => void) | null = null;
+    // While node.drain is in flight the gateway hold expires and a prepare is admitted there.
+    node.on('message', (raw) => {
+      const frame = JSON.parse(raw.toString()) as RequestFrame;
+      if (frame.type !== 'req' || frame.method !== 'node.drain') return;
+      cancelMachineDrain(machine, machineDrainState(machine).holdId);
+      void admitDisruptiveStep({
+        runId: 'run-late-prepare',
+        step: 'prepare',
+        machine,
+        stillWanted: () => true,
+      }).then((admitted) => {
+        release = admitted;
+        node.send(
+          JSON.stringify({ type: 'res', id: frame.id, ok: true, payload: daemon.status() }),
+        );
+      });
+    });
+    t.after(() => release?.());
+    assert.equal((await request(node, 'node.connect', { machine, pid: 41 })).ok, true);
+    const begun = (await request(operator, Methods.NODE_DRAIN, { machine }))
+      .payload as NodeDrainStatusResult;
+    assert.equal(begun.drained, false, 'a hold that ended mid round trip never reads as drained');
+    assert.equal(begun.draining, false);
+    assert.deepEqual(
+      begun.blocking.map((b) => `${b.runId}:${b.step}`),
+      ['run-late-prepare:prepare'],
+    );
   },
 );
 

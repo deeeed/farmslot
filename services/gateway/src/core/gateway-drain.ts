@@ -47,7 +47,7 @@ const waiters = new Set<() => void>();
 let nextToken = 0;
 
 /** Wake held step starts so each rechecks admission and its own run state. */
-function wake(): void {
+export function wakeDrainWaiters(): void {
   const pending = [...waiters];
   waiters.clear();
   for (const resume of pending) resume();
@@ -131,7 +131,7 @@ export function cancelGatewayDrain(holdId?: string): GatewayDrainStatusResult {
   if (holdId !== undefined && gatewayHold?.id !== holdId) return gatewayDrainStatus();
   if (gatewayHold) clearTimeout(gatewayHold.timer);
   gatewayHold = undefined;
-  wake();
+  wakeDrainWaiters();
   return gatewayDrainStatus();
 }
 
@@ -164,7 +164,7 @@ export function cancelMachineDrain(machine: string, holdId?: string): boolean {
   if (!hold || (holdId !== undefined && hold.id !== holdId)) return false;
   clearTimeout(hold.timer);
   machineHolds.delete(machine);
-  wake();
+  wakeDrainWaiters();
   return true;
 }
 

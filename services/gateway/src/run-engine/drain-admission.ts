@@ -1,4 +1,6 @@
 // drain-admission.ts: hold a run's disruptive step while a pre-restart drain covers it.
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { Events, PipelineSteps as S } from '@farmslot/protocol';
 
 import { loadSlotVars } from '../core/config.js';
@@ -28,20 +30,76 @@ async function runMachine(runId: string): Promise<string | undefined> {
 
 type Broadcast = (event: string, payload: unknown) => void;
 
+interface StepAdmission {
+  runId: string;
+  step: string;
+  generation: number;
+  broadcast: Broadcast;
+  machine: string | undefined;
+  /** The census token this step holds now; a no-op while an operator wait suspended it. */
+  release: () => void;
+  /** False once the step settled, so work it left running cannot re-admit it. */
+  active: boolean;
+  suspended: boolean;
+}
+
+const stepAdmission = new AsyncLocalStorage<StepAdmission>();
+
 /**
- * Admit one pipeline step. Non-disruptive steps pass straight through. A disruptive step
- * waits out any gateway or node drain, then counts in flight until its release runs.
- * Returns null when the run stopped wanting this step while held (cancel, pause, replay
+ * Run one pipeline step under drain admission. Non-disruptive steps run straight through. A
+ * disruptive step waits out any gateway or node drain, then counts in flight until it settles.
+ * Returns `abandoned` when the run stopped wanting this step while held (cancel, pause, replay
  * or shutdown); the drive loop's own post-step checks then end that loop.
  */
-export async function admitRunStep(
+export async function withStepDrainAdmission<T>(
   runId: string,
   step: string,
   generation: number,
   broadcast: Broadcast,
-): Promise<(() => void) | null> {
-  if (!isDisruptiveStep(step)) return releaseNothing;
-  return admitOnMachine(runId, step, await runMachine(runId), generation, broadcast);
+  abandoned: T,
+  work: () => Promise<T>,
+): Promise<T> {
+  if (!isDisruptiveStep(step)) return work();
+  const machine = await runMachine(runId);
+  const release = await admitOnMachine(runId, step, machine, generation, broadcast);
+  if (!release) return abandoned;
+  const admission: StepAdmission = {
+    ...{ runId, step, generation, broadcast, machine, release },
+    active: true,
+    suspended: false,
+  };
+  try {
+    return await stepAdmission.run(admission, work);
+  } finally {
+    admission.active = false;
+    admission.release();
+  }
+}
+
+/**
+ * Wait for an operator decision outside the drain census: the wait is restart-safe, so the
+ * step leaves the census while the card is open and is admitted again before it resumes.
+ * Returns `abandoned` when the run stopped wanting the step while re-admission was held.
+ */
+export async function suspendStepDrainAdmission<T>(
+  executor: (resolve: (value: T) => void) => void,
+  abandoned: T,
+): Promise<T> {
+  const admission = stepAdmission.getStore();
+  if (!admission?.active || admission.suspended) return new Promise<T>(executor);
+  admission.suspended = true;
+  admission.release();
+  admission.release = releaseNothing;
+  try {
+    const answer = await new Promise<T>(executor);
+    const { runId, step, machine, generation, broadcast } = admission;
+    const release = await admitOnMachine(runId, step, machine, generation, broadcast);
+    if (!release) return abandoned;
+    admission.release = release;
+    return answer;
+  } finally {
+    admission.suspended = false;
+  }
 }
 
 /**

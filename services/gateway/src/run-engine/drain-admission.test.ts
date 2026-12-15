@@ -39,24 +39,14 @@ function gatedStep(step: string) {
   };
 }
 
-const lifecycle = await import('./dispatch-lifecycle-steps.js');
-mock.module('./dispatch-lifecycle-steps.js', {
-  namedExports: {
-    ...lifecycle,
-    executePrepareStep: gatedStep(S.PREPARE),
-    executeDispatchStep: gatedStep(S.DISPATCH),
-  },
-});
-const post = await import('./post-dispatch-steps.js');
-mock.module('./post-dispatch-steps.js', {
-  namedExports: { ...post, executeMonitorStep: gatedStep(S.MONITOR) },
-});
-mock.module('../runners/run-progress.js', {
-  namedExports: {
-    readRunProgress: async () => ({ kind: 'idle', activeRole: 'primary' }),
-    runDecisionWaitingStatus: (run: Run) => run.status,
-  },
-});
+type DecisionAsk = (
+  runId: string,
+  reason: string,
+  description: string,
+  actions: Array<{ id: string; label: string; style: 'primary' | 'secondary' }>,
+) => Promise<string>;
+
+// The store mock goes first: the step modules below already import the store.
 const store = await import('../runs/store.js');
 mock.module('../runs/store.js', {
   namedExports: {
@@ -74,20 +64,50 @@ mock.module('../runs/store.js', {
     },
   },
 });
+const lifecycle = await import('./dispatch-lifecycle-steps.js');
+mock.module('./dispatch-lifecycle-steps.js', {
+  namedExports: {
+    ...lifecycle,
+    executePrepareStep: gatedStep(S.PREPARE),
+    executeDispatchStep: gatedStep(S.DISPATCH),
+  },
+});
+const post = await import('./post-dispatch-steps.js');
+mock.module('./post-dispatch-steps.js', {
+  namedExports: {
+    ...post,
+    executeMonitorStep: gatedStep(S.MONITOR),
+    // An interactive review: the operator's review_complete card, then the follow-up it chose.
+    executeReviewStep: async (runId: string, deps: { createEngineDecision: DecisionAsk }) => {
+      const action = await deps.createEngineDecision(runId, 'review_complete', 'Review found', [
+        { id: 'send_feedback', label: 'Send feedback', style: 'primary' },
+        { id: 'skip', label: 'Skip', style: 'secondary' },
+      ]);
+      return gatedStep(`review-${action}`)(runId);
+    },
+  },
+});
+mock.module('../runners/run-progress.js', {
+  namedExports: {
+    readRunProgress: async () => ({ kind: 'idle', activeRole: 'primary' }),
+    runDecisionWaitingStatus: (run: Run) => run.status,
+  },
+});
 const { startRun } = await import('./orchestrator.js');
-const { admitRunStep } = await import('./drain-admission.js');
+const { withStepDrainAdmission } = await import('./drain-admission.js');
+const { resolveEngineDecision } = await import('./engine-decisions.js');
 
-/** A qa run whose earlier steps are done, so the drive loop starts at `from`. */
-function runFrom(id: string, from: string): Run {
-  const steps = FLOW_STEPS.qa;
+/** A run whose earlier steps are done, so the drive loop starts at `from`. */
+function runFrom(id: string, from: string, flowType: 'qa' | 'fix-bug' = 'qa'): Run {
+  const steps: readonly string[] = FLOW_STEPS[flowType];
   const run = makeRun({
     id,
-    flowType: 'qa',
+    flowType,
     slotId: null,
     engineState: { generation: 0 },
     steps: steps.map((name, index) => ({
       name,
-      status: index < steps.indexOf(from as (typeof steps)[number]) ? 'done' : 'pending',
+      status: index < steps.indexOf(from) ? 'done' : 'pending',
     })),
   });
   runs.set(id, run);
@@ -192,11 +212,23 @@ test(
   async () => {
     const run = runFrom('completing', S.COMPLETE);
     beginGatewayDrain({ reason: 'complete' });
-    const admission = admitRunStep(run.id, S.COMPLETE, 0, () => {});
+    let finish = () => {};
+    const working = withStepDrainAdmission(
+      run.id,
+      S.COMPLETE,
+      0,
+      () => {},
+      'abandoned',
+      () =>
+        new Promise<string>((resolve) => {
+          finish = () => resolve('completed');
+          gates.set('completing:complete', finish);
+          changed();
+        }),
+    );
     await until(() => /Held until drain ends/.test(stepNamed(run, S.COMPLETE).detail ?? ''));
     cancelGatewayDrain();
-    const release = await admission;
-    assert.ok(release, 'admitted once the drain ended');
+    await until(() => gates.has('completing:complete'));
 
     const begun = beginGatewayDrain({ reason: 'complete' });
     assert.equal(begun.drained, false, 'slot reset and PR publication finish first');
@@ -204,9 +236,44 @@ test(
       begun.blocking.map((b) => `${b.runId}:${b.step}`),
       ['completing:complete'],
     );
-    release();
+    open('completing:complete');
+    assert.equal(await working, 'completed', 'admitted once the drain ended');
     assert.equal(gatewayDrainStatus().drained, true);
     cancelGatewayDrain();
+  },
+);
+
+test(
+  'an interactive review waiting on its operator card never blocks a drain',
+  { timeout: 5000 },
+  async () => {
+    const run = runFrom('reviewing', S.REVIEW, 'fix-bug');
+    const drive = startRun(run.id);
+    const card = () =>
+      run.decisions.find((d) => d.type === 'engine_review_complete' && !d.resolvedAt);
+    await until(() => card() !== undefined);
+
+    const begun = beginGatewayDrain({ reason: 'review card' });
+    assert.equal(begun.drained, true, 'an open operator card is restart-safe');
+    assert.deepEqual(begun.blocking, []);
+
+    // The operator answers during the drain: the follow-up waits for the drain to end.
+    assert.ok(resolveEngineDecision(card()!.id, 'send_feedback'));
+    await until(() => /Held until drain ends/.test(stepNamed(run, S.REVIEW).detail ?? ''));
+    assert.ok(!entered.includes('reviewing:review-send_feedback'));
+    assert.equal(gatewayDrainStatus().drained, true);
+
+    cancelGatewayDrain();
+    await until(() => gates.has('reviewing:review-send_feedback'));
+    assert.deepEqual(
+      gatewayDrainStatus().blocking.map((b) => `${b.runId}:${b.step}`),
+      ['reviewing:review'],
+      'the resumed review counts in flight again',
+    );
+    updateStatus(run, 'cancelled');
+    open('reviewing:review-send_feedback');
+    await drive;
+    assert.deepEqual(gatewayDrainStatus().blocking, []);
   },
 );
 

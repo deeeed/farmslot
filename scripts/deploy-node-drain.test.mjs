@@ -39,7 +39,12 @@ source ${JSON.stringify(lib)}
 ${body}`,
       ],
       // The operator's shell may point the CLI at another gateway; the drain never follows it.
-      { encoding: 'utf8', env: { ...process.env, FARMSLOT_URL: 'ws://localhost:7777' } },
+      {
+        encoding: 'utf8',
+        env: { ...process.env, FARMSLOT_URL: 'ws://localhost:7777' },
+        // A regression that hangs the shell fails the test instead of the suite.
+        timeout: 15_000,
+      },
     );
   const calls = () =>
     existsSync(log)

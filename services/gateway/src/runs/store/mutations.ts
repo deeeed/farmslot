@@ -12,6 +12,7 @@ import {
 import { appendDecisionHistoryFile, decisionHistoryFile } from '@farmslot/run-bundle';
 
 import { assertPRRunActivation } from '../../backlog/pr-admission.js';
+import { wakeDrainWaiters } from '../../core/gateway-drain.js';
 import { invalidateLiveRecipeContextMemo } from '../../live-recipe/context.js';
 import { invalidateRecipeRunGroupCache } from '../../methods/filesystem.js';
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
@@ -93,6 +94,8 @@ function finalizeRunUpdateSideEffects(
   if (shouldInvalidateRecipeRunGroups) {
     invalidateRecipeRunGroupCache(id);
   }
+  // A cancel, pause or generation bump ends a drain-held step now, not when the drain ends.
+  if ('status' in partial || 'engineState' in partial) wakeDrainWaiters();
   if (shouldInvalidateLiveRecipeMemoForUpdate(partial)) {
     invalidateLiveRecipeContextMemo(id);
   }

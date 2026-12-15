@@ -7,3 +7,6 @@
 - Kill & dispatch fresh, from the branch-affinity card or the wizard, waits out a drain on the slot's machine before it claims the slot or stops its worker, and counts in the drain census while it runs. The card itself stays open outside the census.
 - Drains carry a `holdId`; `cancel` with a `holdId` and drain expiry only end that hold. Only an `Unknown method: node.drain` reply releases a node drain cancel at once; other daemon errors keep it pending.
 - A step's earlier detail comes back once a drain hold on it ends.
+- A step waiting on an operator decision card (such as an interactive `review_complete`) leaves the drain census until the operator answers, then waits out any drain before it resumes.
+- A drain-held step ends as soon as its run is cancelled, paused or superseded, without waiting for the drain to end.
+- `node.drain` reports the drain state and census as they stand after the daemon round trip, so a hold that ended meanwhile never reads as drained.
