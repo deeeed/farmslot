@@ -116,11 +116,11 @@ export default function ClipboardScreen() {
     return copyValue(drop.id, link);
   };
 
-  // Opens only validated http(s) URLs externally or allowlisted Farmslot deep links in-app.
   const open = async (text: string) => {
     const result = await openResolvedDropLink(text, {
       pushRoute: (href) => router.push(href),
       openExternal: (href) => Linking.openURL(href),
+      gatewayUrl,
       workspaceKey,
       authorityEpoch,
     });
@@ -344,7 +344,7 @@ export default function ClipboardScreen() {
 
         {links.length ? <Text style={styles.section}>Links</Text> : null}
         {links.map((drop) => {
-          const resolved = resolveDropLink(drop.text);
+          const resolved = resolveDropLink(drop.text, gatewayUrl);
           const actionable =
             resolved && resolved.kind !== 'unsupported-deeplink' ? resolved : undefined;
           const subtitle = actionable ? actionable.subtitle : 'Unsupported link';

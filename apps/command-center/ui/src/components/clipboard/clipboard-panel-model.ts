@@ -1,5 +1,7 @@
 import { dropArtifactShortBadge, type DropItem, dropViewerPath } from '@farmslot/protocol';
 
+import { selectedDrop } from './clipboard-panel-url-state.js';
+
 export type DropKindFilter = 'all' | 'artifact' | 'link' | 'text';
 export type ClipboardKindFilter = DropKindFilter;
 
@@ -119,4 +121,18 @@ export function isBlockedDropFrameViolation(
   } catch {
     return false;
   }
+}
+
+export function dropsViewState(
+  drops: DropItem[],
+  kind: DropKindFilter,
+  source: string,
+  search: string,
+  key: string,
+) {
+  const sources = deriveDropSources(drops);
+  const activeSource = sources.includes(source) ? source : '';
+  const filtered = filterDropItems(drops, { kind, source: activeSource, search });
+  const selected = selectedDrop(key ? drops : filtered, key);
+  return { drops, sources, activeSource, filtered, selected };
 }

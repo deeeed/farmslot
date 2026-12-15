@@ -26,6 +26,7 @@
     "@farmslot/agent-runtime": "workspace:*",
     "@farmslot/capabilities": "workspace:*",
     "@farmslot/protocol": "workspace:*",
+    "@farmslot/skills": "workspace:*",
     "@farmslot/slot-config": "workspace:*",
     "node-pty": "^1.0.0",
     "ws": "^8.18.0"

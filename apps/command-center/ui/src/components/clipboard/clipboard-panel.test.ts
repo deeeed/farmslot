@@ -22,6 +22,8 @@ import {
   dropsSearchFromHash,
   dropsSearchHash,
   DropsSearchUrlController,
+  dropsSelectionFromHash,
+  selectedDrop,
 } from './clipboard-panel-url-state.js';
 
 const sampleDrops: DropItem[] = [
@@ -253,4 +255,12 @@ test('DropsSearchUrlController restores from hash and writes via replaceState', 
   assert.deepEqual(modes, ['replace', 'replace']);
 
   controller.hostDisconnected();
+});
+
+test('a pinned drop selects by slug or ID and never falls through to the newest drop', () => {
+  assert.equal(dropsSelectionFromHash('#drops?drop=farm-board'), 'farm-board');
+  assert.equal(dropsSelectionFromHash('#runs?drop=ignored'), '');
+  assert.equal(selectedDrop(sampleDrops, 'farm-board')?.id, 'art-html');
+  assert.equal(selectedDrop(sampleDrops, 'art-png')?.id, 'art-png');
+  assert.equal(selectedDrop(sampleDrops, 'expired'), undefined);
 });

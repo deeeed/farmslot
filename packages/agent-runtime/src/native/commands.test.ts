@@ -8,6 +8,8 @@ import type { NativeSessionInfo } from '@farmslot/protocol';
 
 import {
   applySessionCommandsUpdate,
+  bundledSkillInstructions,
+  discoverAdapterSkills,
   discoverWorkspaceSkillCommands,
   extractAcpCommands,
   extractClaudeCommands,
@@ -15,6 +17,7 @@ import {
   formatClaudeCompactionNotice,
   mergeAdvertisedCommands,
   parseSkillFrontmatter,
+  resolveBundledSkill,
 } from './commands.js';
 import { NativeSessionManager } from './manager.js';
 
@@ -294,15 +297,45 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   );
   sessionId = created.id;
 
-  const expected = [
+  const expected: NonNullable<NativeSessionInfo['availableCommands']> = [
     { name: 'local-skill', source: 'skill', description: 'Workspace local skill' },
     { name: 'review', source: 'runner', description: 'Runner review command' },
   ];
-  assert.deepEqual(created.availableCommands, expected);
+  const bundled = discoverAdapterSkills({ roots: ['.claude/skills'] }, false, cwd, {
+    HOME: home,
+  }).filter((item) => item.name !== 'local-skill');
+  assert.ok(bundled.some((item) => item.name === 'farmslot-drop'));
+
+  assert.deepEqual(created.availableCommands, mergeAdvertisedCommands(expected, bundled));
   const readBack = manager.read('owner', sessionId);
-  assert.deepEqual(readBack.session.availableCommands, expected);
+  assert.deepEqual(readBack.session.availableCommands, created.availableCommands);
   // The catalog is detail-only: list rows stay small.
   const listed = manager.list('owner').find((item) => item.id === sessionId);
   assert.ok(listed);
   assert.equal('availableCommands' in listed, false);
+});
+
+test('standalone chats discover bundled skills after workspace skills and skip read-only launches', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'bundled-skills-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const env = { HOME: cwd };
+  await writeSkill(
+    join(cwd, '.agents/skills'),
+    'farmslot-drop',
+    '---\nname: farmslot-drop\ndescription: Local override\n---\n',
+  );
+  const skills = discoverAdapterSkills(undefined, false, cwd, env);
+  assert.equal(skills.find((s) => s.name === 'farmslot-drop')?.description, 'Local override');
+  const scoped = discoverAdapterSkills({ roots: ['.claude/skills'] }, false, cwd, env);
+  assert.equal(scoped.find((s) => s.name === 'farmslot-drop')?.description, 'Local override');
+  assert.ok(skills.some((s) => s.name === 'farmslot-session'));
+  assert.ok(skills.some((s) => s.name === 'task-resume'));
+  assert.deepEqual(discoverAdapterSkills(undefined, true, cwd, env), []);
+  assert.equal(resolveBundledSkill('/farmslot-drop board', skills), '/farmslot-drop board');
+  assert.match(resolveBundledSkill('/farmslot-session', skills), /farmslot-session\/SKILL.md/);
+  assert.match(bundledSkillInstructions(skills) ?? '', /viewUrl/);
+  assert.equal(
+    bundledSkillInstructions(discoverAdapterSkills(undefined, false, cwd, env, false)),
+    undefined,
+  );
 });

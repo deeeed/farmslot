@@ -174,15 +174,8 @@ function validateInitialSessionOptions(
 }
 
 async function startSession(options: StartSessionOptions): Promise<NativeSessionInfo> {
-  const {
-    state,
-    ownerPrincipalId,
-    params,
-    reservedId,
-    workerLaunch,
-    assertResumeCurrent,
-    relocation,
-  } = options;
+  const { state, ownerPrincipalId, params, reservedId, workerLaunch, assertResumeCurrent } =
+    options;
   assertResumeCurrent?.();
   const { requestedName, requestedEnv, profile } = validateInitialSessionOptions(
     state,
@@ -205,7 +198,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
           workerLaunch,
           profile,
           assertResumeCurrent,
-          relocation,
+          options.relocation,
         )
       : undefined;
   const continuation = options.continuation ?? previous?.context;
@@ -222,7 +215,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
       previous,
       profile,
       workerLaunch,
-      relocation,
+      relocation: options.relocation,
       trustedExecutable: options.trustedExecutable,
       sessionEnvironmentOverrides: continuedHome
         ? { CODEX_HOME: continuedHome }
@@ -252,6 +245,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     Boolean(filesystemPolicy),
     params.cwd,
     runnerEnvironment,
+    !workerLaunch,
   );
   const info = buildInitialSessionInfo({
     state,

@@ -30,6 +30,7 @@ export type NativeEventInput = Omit<
   'sequence' | 'at' | 'sessionId' | 'generation' | 'response'
 >;
 export interface NativeAdapterOptions {
+  skillInstructions?: string;
   cwd: string;
   onSpawn?: (pid: number, identity: string) => void;
   onProcessSnapshot?: (snapshot: ProcessIdentity[]) => void;

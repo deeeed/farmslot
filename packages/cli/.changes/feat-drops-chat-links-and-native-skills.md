@@ -1,0 +1,1 @@
+- Print a shareable drop link and return `viewUrl` alongside the existing artifact `url`.

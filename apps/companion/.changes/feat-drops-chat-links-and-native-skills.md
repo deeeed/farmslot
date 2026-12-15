@@ -1,0 +1,1 @@
+- Open shared drop links from chat and Markdown files in the authenticated Drops viewer.

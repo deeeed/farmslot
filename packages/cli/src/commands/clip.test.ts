@@ -11,6 +11,7 @@ import { CLIP_ARTIFACT_MAX_BYTES, CLIP_TEXT_MAX_BYTES, Methods } from '@farmslot
 
 import {
   clipPushParams,
+  dropCliLinks,
   dropCliViewerUrl,
   dropPushParams,
   gatewayHttpBaseFromWsUrl,
@@ -303,4 +304,15 @@ test('pushDropWithFallback uses drop.push on new gateways and falls back to clip
     /Forbidden/,
   );
   assert.deepEqual(authCalls, [Methods.DROP_PUSH]);
+});
+
+test('artifact CLI output retains the HTTP URL alongside the shareable view', () => {
+  assert.deepEqual(dropCliLinks('wss://farm.test/ws', { id: 'id-1', slug: 'board' }, false), {
+    url: 'https://farm.test/drops/board',
+    viewUrl: 'farmslot://view/#drops?drop=board',
+  });
+  assert.deepEqual(dropCliLinks('ws://farm.test/ws', { id: 'id-1' }, true), {
+    url: 'http://farm.test/clips/id-1',
+    viewUrl: 'farmslot://view/#drops?drop=id-1',
+  });
 });

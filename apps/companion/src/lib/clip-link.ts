@@ -1,6 +1,6 @@
 import type { Href } from 'expo-router';
 
-import { clipLinkTarget, isValidDropSlug } from '@farmslot/protocol';
+import { clipLinkTarget, extractDropKeyFromUrl } from '@farmslot/protocol';
 
 import { capCompanionDraft, copilotHandoffRoute } from './copilot-handoff';
 import { queueCompanionCopilotDraft as queueNativeConversationDraft } from './copilot-ops-dock';
@@ -68,6 +68,7 @@ export type ActionableClipLink = Extract<ResolvedClipLink, { kind: 'external' | 
 export type ClipLinkOpenResult = { ok: true } | { ok: false; error: string };
 
 export interface OpenResolvedClipLinkActions {
+  gatewayUrl?: string;
   pushRoute: (href: Href) => void;
   openExternal: (href: string) => Promise<unknown>;
   workspaceKey?: string | null;
@@ -832,43 +833,11 @@ function resolveFarmslotDeepLink(url: URL): ResolvedClipLink {
   return resolveFarmslotRoute(segments, url.searchParams, href, false);
 }
 
-const DROP_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export { extractDropKeyFromUrl };
 
-/**
- * Recognizes canonical `/drops/:idOrSlug` and legacy `/clips/:idOrSlug` paths on web or Farmslot
- * URLs, returning the validated slug or UUID when present.
- */
-export function extractDropKeyFromUrl(text: string): string | undefined {
-  const target = clipLinkTarget(text);
-  if (!target) return undefined;
-  const { url } = target;
-  let candidate: string | undefined;
-  if (target.kind === 'web') {
-    const match = /^\/(?:drops|clips)\/([^/]+)$/u.exec(url.pathname);
-    if (!match) return undefined;
-    try {
-      candidate = decodeURIComponent(match[1]!);
-    } catch {
-      return undefined;
-    }
-  } else {
-    const rawSegments = [
-      ...(url.hostname ? [url.hostname] : []),
-      ...url.pathname.split('/').filter(Boolean),
-    ];
-    if (
-      rawSegments.length === 2 &&
-      (rawSegments[0]!.toLowerCase() === 'drops' || rawSegments[0]!.toLowerCase() === 'clips')
-    ) {
-      try {
-        candidate = decodeURIComponent(rawSegments[1]!);
-      } catch {
-        return undefined;
-      }
-    }
-  }
-  if (!candidate) return undefined;
-  return DROP_UUID_RE.test(candidate) || isValidDropSlug(candidate) ? candidate : undefined;
+export function dropRoute(href: string, gatewayUrl?: string | null) {
+  const drop = extractDropKeyFromUrl(href, gatewayUrl ?? null);
+  return drop ? { pathname: '/drops' as const, params: { drop } } : undefined;
 }
 export const extractClipKeyFromUrl = extractDropKeyFromUrl;
 
@@ -876,7 +845,12 @@ export const extractClipKeyFromUrl = extractDropKeyFromUrl;
  * Purely resolves a validated drop URL into an explicit external web action, an in-app
  * Companion route/draft target, or an explicit unsupported Farmslot link fallback.
  */
-export function resolveClipLink(text: string): ResolvedClipLink | undefined {
+export function resolveClipLink(
+  text: string,
+  gatewayUrl?: string | null,
+): ResolvedClipLink | undefined {
+  const route = dropRoute(text, gatewayUrl);
+  if (route) return inAppRoute(text.trim(), route, `Farmslot · Drop ${route.params.drop}`);
   const target = clipLinkTarget(text);
   if (!target) return undefined;
   if (target.kind === 'web') {
@@ -908,7 +882,7 @@ export async function openResolvedClipLink(
   text: string,
   actions: OpenResolvedClipLinkActions,
 ): Promise<ClipLinkOpenResult> {
-  const resolved = resolveClipLink(text);
+  const resolved = resolveClipLink(text, actions.gatewayUrl);
   if (!resolved) return { ok: false, error: NOT_A_WEB_LINK_MESSAGE };
   if (resolved.kind === 'unsupported-deeplink') return { ok: false, error: resolved.message };
   if (resolved.kind === 'in-app') {

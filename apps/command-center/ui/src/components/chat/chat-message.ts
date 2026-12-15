@@ -5,9 +5,11 @@ import type { ChatMessage } from '@farmslot/protocol';
 
 import './chat-action-card.js';
 
+import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { highlightGeneration, onHighlighterReady } from '../../utils/code-highlight.js';
-import { chatPathTargetsKey, renderChatMarkdown } from '../../utils/markdown.js';
+import { chatDropHash, chatPathTargetsKey, renderChatMarkdown } from '../../utils/markdown.js';
+import { navigateHash } from '../../utils/url-state.js';
 
 /** Asks the chat view to open a workspace file a message names (a file chip was clicked). */
 export interface ChatOpenFileDetail {
@@ -334,6 +336,13 @@ export class ChatMessageElement extends LitElement {
       }
       return;
     }
+    const href = target?.closest('a')?.getAttribute('href');
+    const drop = href && chatDropHash(href, gateway.gatewayUrl);
+    if (drop) {
+      event.preventDefault();
+      navigateHash(drop);
+      return;
+    }
     const chip = target?.closest<HTMLAnchorElement>('a[data-file-path]');
     if (!chip) return;
     event.preventDefault();
@@ -427,7 +436,11 @@ export class ChatMessageElement extends LitElement {
     if (isSystem) {
       return html`
         <div class="cm-system ${content.includes('🔴') ? 'cm-system-error' : ''}">
-          <span class="cm-markdown" .innerHTML=${this.markdownHtml(content)}></span>
+          <span
+            class="cm-markdown"
+            @click=${this.onMarkdownClick}
+            .innerHTML=${this.markdownHtml(content)}
+          ></span>
           <span class="cm-system-ts">
             — ${new Date(this.message.timestamp).toLocaleTimeString()}</span
           >

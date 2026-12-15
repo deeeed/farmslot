@@ -13,7 +13,11 @@ import {
   NativeRunnerAuthError,
   RUNNER_AUTH_REQUIRED_CODE,
 } from '../auth-error.js';
-import { applySessionCommandsUpdate, extractErrorStringArray } from '../commands.js';
+import {
+  applySessionCommandsUpdate,
+  bundledSkillInstructions,
+  extractErrorStringArray,
+} from '../commands.js';
 import type { ProcessIdentity } from '../process-tree.js';
 import type { NativeWorkerLaunch } from '../worker-launch.js';
 
@@ -174,6 +178,7 @@ export async function launchAdapter(options: {
     record.startup = transport.adapter.start(
       {
         ...adapterParams,
+        skillInstructions: bundledSkillInstructions(discoveredSkills),
         resultSchema: info.resultSchema,
         signal: record.startupAbort.signal,
         mode,

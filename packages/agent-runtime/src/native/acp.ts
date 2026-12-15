@@ -148,6 +148,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       let approvalMode = options.approvalMode ?? 'ask';
       let nativeSessionId = '';
       let command: AcpTurn | undefined;
+      let skillHint = options.skillInstructions;
       let closed = false;
       let closing = false;
       let initialized = false;
@@ -516,6 +517,10 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           const promptBlocks = buildAcpPromptBlocks(text, attachments, promptCapabilities);
           const deliver = () => {
             if (closed || closing) return;
+            if (skillHint) {
+              promptBlocks.push({ type: 'text', text: skillHint });
+              skillHint = undefined;
+            }
             command = {
               id,
               turnId: randomUUID(),

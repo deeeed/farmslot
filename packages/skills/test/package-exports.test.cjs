@@ -19,6 +19,7 @@ for (const skillName of [
   'recipe-harness',
   'project-adopt',
   'packet',
+  'farmslot-session',
   'farmslot-drop',
   'farmslot-clip',
   'task-resume',

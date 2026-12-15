@@ -4,11 +4,13 @@ import { memo, useCallback } from 'react';
 import { Alert, Linking } from 'react-native';
 
 import { recordNativeMarkdown } from '../../farmslot/native-render-proof';
+import { dropRoute } from '../../lib/clip-link';
 import {
   nativeFileLocation,
   nativeFileRouteParams,
   type NativeWorkspaceTarget,
 } from '../../lib/native-workspace-target';
+import { useConnectionStore } from '../../store/connection';
 import {
   fileChipClipboardPath,
   fileChipMenu,
@@ -27,7 +29,7 @@ function copy(text: string) {
 
 /**
  * A message's markdown, drawn natively. File links become chips that open the file viewer at
- * their line; web links open in the browser.
+ * their line. Drop links stay in the app and other web links open in the browser.
  */
 export const NativeMarkdown = memo(function NativeMarkdown({
   text,
@@ -57,6 +59,8 @@ export const NativeMarkdown = memo(function NativeMarkdown({
   );
   const onLinkPress = useCallback(
     (href: string) => {
+      const route = dropRoute(href, useConnectionStore.getState().gatewayUrl);
+      if (route) return router.push(route);
       const link = resolveMarkdownLinkPresentation(href);
       if (link.kind === 'file') openFile(href);
       else if (link.kind === 'external' || link.href)
@@ -64,7 +68,7 @@ export const NativeMarkdown = memo(function NativeMarkdown({
           Alert.alert('Could not open link', error.message),
         );
     },
-    [openFile],
+    [openFile, router],
   );
   const fileContextMenu = useCallback(
     (href: string) => {

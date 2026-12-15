@@ -16,7 +16,7 @@ import { PI_THINKING_LEVELS } from '@farmslot/protocol/contracts/runs';
 
 import { acpObject as piObject } from './acp-rpc.js';
 import { buildPiPromptPayload } from './attachment-delivery.js';
-import { startPiCommandDiscovery } from './commands.js';
+import { appendSkillInstructions, startPiCommandDiscovery } from './commands.js';
 import { handlePiOutOfBandMessage } from './compaction-events.js';
 import {
   piDeclaredAttachments,
@@ -77,6 +77,7 @@ export function resolveWorkspacePiExtensionPath(overridePath?: string): string {
 export function buildPiNativeArgs(
   options: Pick<
     NativeAdapterOptions,
+    | 'skillInstructions'
     | 'filesystemPolicy'
     | 'model'
     | 'effort'
@@ -91,6 +92,7 @@ export function buildPiNativeArgs(
   const isolateAmbientExtensions = Boolean(profileId) && !reviewArgs.includes('--no-extensions');
   return [
     ...reviewArgs,
+    ...appendSkillInstructions(options.skillInstructions),
     ...(isolateAmbientExtensions ? ['--no-extensions'] : []),
     '--extension',
     PI_BASH_TIMEOUT_EXTENSION,

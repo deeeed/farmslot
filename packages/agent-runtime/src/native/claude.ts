@@ -31,6 +31,7 @@ import { createClaudeInterruptControl } from './claude-interrupt.js';
 import { createClaudeSubagentTracker } from './claude-subagents.js';
 import { ClaudeTurnUsageTracker } from './claude-usage.js';
 import {
+  appendSkillInstructions,
   extractClaudeCommands,
   mergeAdvertisedCommands,
   optionalCommandsField,
@@ -515,6 +516,7 @@ export const claudeNativeAdapter: NativeAdapter = {
         ...(options.resultSchema
           ? ['--json-schema', JSON.stringify(nativeResultJsonSchema(options.resultSchema))]
           : []),
+        ...appendSkillInstructions(options.skillInstructions),
         '--print',
         '--input-format',
         'stream-json',
@@ -526,9 +528,7 @@ export const claudeNativeAdapter: NativeAdapter = {
         '--permission-prompt-tool',
         'stdio',
         ...(options.approvalMode !== undefined ? ['--allow-dangerously-skip-permissions'] : []),
-        // A reviewer launch (approvalPolicy 'never', no live approval mode) has every approval
-        // refused by the gateway, so it must not ask: on the sandboxed tier it could not run its
-        // marker or write its result. ACP reviewers already grant their tools the same way.
+        // Reviewers cannot ask the gateway for approvals to run their marker or write results.
         ...(options.approvalMode === 'bypass' ||
         options.processSandbox ||
         (options.approvalMode === undefined && options.approvalPolicy === 'never') ||

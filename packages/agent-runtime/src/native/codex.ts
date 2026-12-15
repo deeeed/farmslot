@@ -29,11 +29,12 @@ import { JsonLineProcess, NativeRequestRefused } from './process.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
 import { validateNativeWorkerFilesystemPolicy } from './worker-launch.js';
 
+const INITIALIZE = {
+  clientInfo: { name: 'farmslot', version: '0.1.0' },
+  capabilities: { experimentalApi: true },
+};
 const READ_ONLY_PROFILE = 'farmslot-read-only-source';
-/**
- * The app-server leaves Codex's plan tool off unless the thread enables it; without it a turn
- * sends no `turn/plan/updated` (measured on 0.166). The tool only reports progress.
- */
+// Enable turn/plan/updated on app-server versions that default the progress tool off.
 const CODEX_PLAN_TOOL = { 'tools.update_plan.enabled': true };
 
 /** Git's shared metadata can live outside a linked worktree's writable root. */
@@ -367,10 +368,7 @@ export const codexNativeAdapter: NativeAdapter = {
         }),
     );
     try {
-      await process.request('initialize', {
-        clientInfo: { name: 'farmslot', version: '0.1.0' },
-        capabilities: { experimentalApi: true },
-      });
+      await process.request('initialize', INITIALIZE);
       process.write({ method: 'initialized', params: {} });
       gitRoot =
         options.safetyTier === 'dangerous' || approvalMode === 'bypass'
@@ -387,6 +385,7 @@ export const codexNativeAdapter: NativeAdapter = {
           ...(options.resumeSessionId ? { threadId: options.resumeSessionId } : {}),
           cwd: options.cwd,
           model: options.model,
+          developerInstructions: options.skillInstructions,
           ...(options.filesystemPolicy
             ? {
                 approvalPolicy: 'never',
