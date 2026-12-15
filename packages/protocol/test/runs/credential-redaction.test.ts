@@ -148,6 +148,18 @@ test('credential literals are detected in any key casing, form body or bearer he
     assert.equal(containsCredentialLiteral(text), true, text);
 });
 
+test('credential literals nested in quoted strings, escaped JSON or URLs are detected', () => {
+  for (const text of [
+    "fetch('https://auth.example/token', { method: 'POST', body: 'access_token=ya29a0AfH6SMBx1234567890&grant_type=client_credentials' })",
+    'body: "{\\"accessToken\\": \\"ya29a0AfH6SMBx1234567890\\"}"',
+    "url: 'https://api.example/x?access_token=ya29a0AfH6SMBx1234567890'",
+    'curl https://api.example/x?client_secret=s3cr3tValue99AbCd',
+    "body: 'access_token=AbCdEfGh-IjKlMnOpQr&grant_type=client_credentials'",
+    'const auth = { accessToken: `ya29a0AfH6SMBx1234567890` };',
+  ])
+    assert.equal(containsCredentialLiteral(text), true, text);
+});
+
 test('references, placeholders and ordinary recipe JSON are not credential literals', () => {
   for (const text of [
     '{"access_token": "ok"}',
@@ -161,6 +173,11 @@ test('references, placeholders and ordinary recipe JSON are not credential liter
     'Authorization: Bearer <token>',
     'const accessToken = process.env.ACCESS_TOKEN;',
     'headers: { accessToken: session.accessToken }',
+    "body: 'access_token=$ACCESS_TOKEN&grant_type=client_credentials'",
+    "url: 'https://api.example/x?token=none'",
+    'body: \'{"accessToken": "ok"}\'',
+    'const auth = { accessToken: currentAccessToken };',
+    'const cfg = { password: userPassword };',
   ])
     assert.equal(containsCredentialLiteral(text), false, text);
 });

@@ -567,6 +567,12 @@ test('warm QA never stages credential literals in any key casing', async (t) => 
     'qa-suite/suite-scope.json': "password: 'Sup3rSecretPass1'\n",
     'report-data.json': '{"api_key": "AbCdEf0123456789xyz"}',
     'learnings.md': 'Send Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc123 first.\n',
+    'task-actions/fetch-oauth.ts':
+      "await fetch('https://auth.example/token', { method: 'POST', body: 'access_token=ya29a0AfH6SMBx1234567890&grant_type=client_credentials' });\n",
+    'task-actions/escaped-json.ts':
+      'const body = "{\\"accessToken\\": \\"ya29a0AfH6SMBx1234567890\\"}";\n',
+    'task-actions/query-url.ts':
+      "const url = 'https://api.example/x?access_token=ya29a0AfH6SMBx1234567890';\n",
   };
   const allowed: Record<string, string> = {
     'recipe.json': '{"title": "Open a BTC long", "tokenSymbol": "USDC", "key": "row-BTC"}',
@@ -587,4 +593,8 @@ test('warm QA never stages credential literals in any key casing', async (t) => 
     readFileSync(path.join(task, 'inputs/prior-qa/manifest.json'), 'utf8'),
   );
   assert.deepEqual(manifest.stagedFiles, ['qa-scope.json', ...Object.keys(allowed)].sort());
+  for (const name of Object.keys(secrets)) {
+    assert.equal(manifest.stagedFiles.includes(name), false, name);
+    assert.equal(existsSync(path.join(task, 'inputs/prior-qa', name)), false, name);
+  }
 });

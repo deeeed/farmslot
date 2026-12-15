@@ -1,2 +1,2 @@
 - Define warm QA requests and prior run metadata for dispatch previews and runs.
-- Add `containsCredentialLiteral` to detect credential literals in any key casing, form body or bearer header.
+- Add `containsCredentialLiteral` to detect credential literals in any key casing, form body, bearer header, or a quoted string, escaped JSON or URL inside code.
