@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { type AddressInfo, connect } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -141,20 +141,11 @@ for (const [own, other] of [
   });
 }
 
-/** The address localhost:`port` reaches, as the drain client's own check dials it. */
-async function localhostReaches(port: number): Promise<string | undefined> {
-  const socket = connect({ host: 'localhost', port });
-  await once(socket, 'connect');
-  const address = socket.remoteAddress;
-  socket.destroy();
-  return address;
-}
-
 const urlOf = (address: string, port: number) =>
   `ws://${address.includes(':') ? `[${address}]` : address}:${port}`;
 
 // Two listeners share the port, each paired with its own credential: each gets only its own,
-// and a localhost profile is used only for the listener localhost actually reaches.
+// and a localhost profile is never used for either numeric listener.
 for (const [own, other] of [
   ['::1', '127.0.0.1'],
   ['127.0.0.1', '::1'],
@@ -172,17 +163,18 @@ for (const [own, other] of [
     assert.deepEqual(squatter.tokens, []);
   });
 
-  test(`a localhost profile reaches the ${own} service only when localhost dials it`, async (t) => {
+  test(`a localhost profile never sends its token to the ${own} listener`, async (t) => {
     const dev = await fakeGateway(t, own);
     const squatter = await fakeGateway(t, other, dev.port);
     const { launchd, farmslot } = await setup(t, dev.port, own, {
       local: { url: `ws://localhost:${dev.port}`, authMode: 'token', secret: 'token-localhost' },
     });
     launchd.foreign.set(dev.port, { pid: 999, address: other });
-    const reached = await localhostReaches(dev.port);
     await farmslot('gateway', 'stop', '--instance', 'dev', '--drain', '--drain-timeout', '5');
-    assert.deepEqual(dev.tokens, reached === own ? ['token-localhost'] : []);
-    assert.deepEqual(squatter.tokens, [], 'never paired with the other listener');
+    assert.deepEqual(dev.methods, ['gateway.drain'], 'the service is still drained');
+    // Whichever family localhost resolves to, a localhost pairing is never a numeric listener's.
+    assert.deepEqual(dev.tokens, []);
+    assert.deepEqual(squatter.tokens, []);
   });
 }
 

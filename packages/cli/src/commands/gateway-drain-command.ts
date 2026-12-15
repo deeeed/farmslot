@@ -1,11 +1,7 @@
 // gateway-drain-command.ts: `farmslot gateway drain` and `--drain` on gateway stop/restart.
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { connect } from 'node:net';
 
 import type { Command } from 'commander';
-
-import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
 import { green } from '../colors.js';
 import { resolveContext } from '../context.js';
@@ -34,32 +30,13 @@ const TARGET_NOTE =
 const STANDALONE_TARGET_NOTE =
   '--instance targets that local service through its own listener and cannot be combined with --url/--gateway; without it, --url/--gateway, else the active profile';
 
-/** The address a client dialing localhost:`port` reaches now, as a localhost profile would. */
-async function localhostReaches(port: number): Promise<string | null> {
-  const socket = connect({ host: 'localhost', port });
-  try {
-    await once(socket, 'connect');
-    return socket.remoteAddress ?? null;
-  } catch {
-    // Nothing answers localhost on this port: its profile belongs to no listener here.
-    return null;
-  } finally {
-    socket.destroy();
-  }
-}
-
 /**
- * The credential for exactly the listener at `url`: its own profile, else, for a loopback
- * listener, the operator's localhost profile only when localhost reaches that same address.
- * Another listener on the port (IPv4 vs IPv6) never gets a credential paired with it.
+ * The credential for exactly the listener at `url`: only a profile with that same URL. A
+ * `ws://localhost:<port>` profile never attaches to a numeric listener on the port, since the
+ * other loopback family can hold another gateway there.
  */
-async function listenerCredential(url: string) {
-  const own = resolveGatewayTarget({ url }).credential;
-  const { hostname, port } = new URL(url);
-  const address = hostname.replace(/^\[|\]$/g, '');
-  if (own || !isLoopbackHost(address)) return own ?? null;
-  if ((await localhostReaches(Number(port))) !== address) return null;
-  return resolveGatewayTarget({ url: `ws://localhost:${port}` }).credential ?? null;
+function listenerCredential(url: string) {
+  return resolveGatewayTarget({ url }).credential ?? null;
 }
 
 /**
@@ -74,7 +51,7 @@ async function serviceDrainClient(cmd: Command, service: GatewayService): Promis
       `--drain targets the installed ${service.label} service; drop --url/--gateway, they would drain another gateway`,
     );
   const url = await service.servingUrl();
-  const credential = await listenerCredential(url);
+  const credential = listenerCredential(url);
   return new GatewayClient({ url, timeout: Number(opts.timeout), credential });
 }
 
