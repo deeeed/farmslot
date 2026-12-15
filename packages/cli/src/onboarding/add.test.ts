@@ -1069,3 +1069,22 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
   assert.equal(readFileSync(env, 'utf-8'), 'TOKEN=real\n');
   assert.equal(readFileSync(settings, 'utf-8'), '{"operator":true}\n');
 });
+
+test('assertTakeoverSafe reads git listings larger than the 1 MiB spawnSync default', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fs-adopt-big-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args: string[]): void => {
+    assert.equal(spawnSync('git', ['-C', dir, ...args]).status, 0, `git ${args.join(' ')}`);
+  };
+  git('init', '-q', '-b', 'main');
+  // 1.5k tracked paths of ~900 chars: `git ls-files -v` prints ~1.3 MiB.
+  const deep = join(dir, 'a'.repeat(220), 'b'.repeat(220), 'c'.repeat(220));
+  mkdirSync(deep, { recursive: true });
+  for (let i = 0; i < 1500; i++) writeFileSync(join(deep, `${i}-${'x'.repeat(220)}`), '');
+  git('add', '-A');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'big');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const listing = spawnSync('git', ['-C', dir, 'ls-files', '-v'], { maxBuffer: 1 << 30 });
+  assert.ok(listing.stdout.length > 1.2 * 1024 * 1024, `${listing.stdout.length} bytes`);
+  assert.doesNotThrow(() => assertTakeoverSafe(realpathSync(dir), 'm-app-1', { slots: [] }));
+});
