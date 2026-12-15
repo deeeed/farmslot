@@ -38,10 +38,14 @@ export function workspaceDependenciesOf(pkg) {
   return [...deps].sort();
 }
 
+/** Runtime assets still propagate lockstep bumps but do not impose a build or publish order. */
+export function orderingDependenciesOf(pkg, dependencies = workspaceDependenciesOf(pkg)) {
+  return dependencies.filter((name) => !pkg.farmslot?.runtimeOnlyDependencies?.includes(name));
+}
+
 /**
- * Orders `targetDirs` dependency-first (every `workspace:` dependency appears
- * before any package that depends on it). Traverses through the full `packages`
- * graph so transitive ordering is preserved even when ordering a subset.
+ * Orders `targetDirs` by build dependencies, excluding runtime-only assets.
+ * Traverse the full graph to preserve transitive order even on subsets.
  */
 export function sortWorkspacesTopologically(packages, targetDirs) {
   const targetSet = new Set(targetDirs);
@@ -49,7 +53,7 @@ export function sortWorkspacesTopologically(packages, targetDirs) {
   const entries = [];
   for (const [dir, pkg] of packages.entries()) {
     if (!pkg || typeof pkg.name !== 'string') continue;
-    const entry = { dir, name: pkg.name, deps: workspaceDependenciesOf(pkg) };
+    const entry = { dir, name: pkg.name, deps: orderingDependenciesOf(pkg) };
     byName.set(pkg.name, entry);
     entries.push(entry);
   }

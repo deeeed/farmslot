@@ -117,6 +117,10 @@ export function acpRunsToolsUnasked(options: NativeAdapterOptions): boolean {
   );
 }
 
+function acpSkillHint(text?: string) {
+  return text ? { type: 'text', text, annotations: { audience: ['assistant'] } } : undefined;
+}
+
 interface AcpTurn {
   /** None for a turn the runner started itself. */
   id?: string;
@@ -148,7 +152,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       let approvalMode = options.approvalMode ?? 'ask';
       let nativeSessionId = '';
       let command: AcpTurn | undefined;
-      let skillHint = options.skillInstructions;
+      let skillHint = acpSkillHint(options.skillInstructions);
       let closed = false;
       let closing = false;
       let initialized = false;
@@ -517,10 +521,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           const promptBlocks = buildAcpPromptBlocks(text, attachments, promptCapabilities);
           const deliver = () => {
             if (closed || closing) return;
-            if (skillHint) {
-              promptBlocks.push({ type: 'text', text: skillHint });
-              skillHint = undefined;
-            }
+            if (skillHint) promptBlocks.push(skillHint);
             command = {
               id,
               turnId: randomUUID(),
@@ -538,6 +539,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                   if (closed || closing) return;
                   const response = acpObject(result);
                   const stopReason = acpString(response.stopReason);
+                  skillHint = undefined;
                   const tokens = acpTurnTokens(response);
                   const usage = { ...command?.usage, ...(tokens ? { tokens } : {}) };
                   accept();

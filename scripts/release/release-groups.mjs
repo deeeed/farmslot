@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { orderingDependenciesOf } from './lib/lockstep-cohort.mjs';
+
 const packagesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../packages');
 
 /**
@@ -30,7 +32,11 @@ export function publishableWorkspaces(root = packagesDir) {
       ...(pkg.peerDependencies ?? {}),
       ...(pkg.optionalDependencies ?? {}),
     }).filter((name) => name.startsWith('@farmslot/'));
-    manifests.push({ name: pkg.name, dir: `packages/${dir.name}`, deps });
+    manifests.push({
+      name: pkg.name,
+      dir: `packages/${dir.name}`,
+      deps: orderingDependenciesOf(pkg, deps),
+    });
   }
   const byName = new Map(manifests.map((entry) => [entry.name, entry]));
   const ordered = [];

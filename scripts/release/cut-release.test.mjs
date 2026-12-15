@@ -245,7 +245,8 @@ test('npm release group is every non-private package, dependency-first', () => {
       ...(pkg.dependencies ?? {}),
       ...(pkg.peerDependencies ?? {}),
     })) {
-      if (!dep.startsWith('@farmslot/')) continue;
+      if (!dep.startsWith('@farmslot/') || pkg.farmslot?.runtimeOnlyDependencies?.includes(dep))
+        continue;
       const depDir = workspaces.find(
         (candidate) =>
           JSON.parse(readFileSync(path.join(repoRoot, candidate, 'package.json'), 'utf8')).name ===

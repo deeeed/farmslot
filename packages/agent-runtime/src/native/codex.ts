@@ -29,12 +29,12 @@ import { JsonLineProcess, NativeRequestRefused } from './process.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
 import { validateNativeWorkerFilesystemPolicy } from './worker-launch.js';
 
-const INITIALIZE = {
-  clientInfo: { name: 'farmslot', version: '0.1.0' },
-  capabilities: { experimentalApi: true },
-};
+type PendingRequest = { id: string | number; method: string; params: Record<string, unknown> };
 const READ_ONLY_PROFILE = 'farmslot-read-only-source';
-// Enable turn/plan/updated on app-server versions that default the progress tool off.
+/**
+ * The app-server leaves Codex's plan tool off unless the thread enables it; without it a turn
+ * sends no `turn/plan/updated` (measured on 0.166). The tool only reports progress.
+ */
 const CODEX_PLAN_TOOL = { 'tools.update_plan.enabled': true };
 
 /** Git's shared metadata can live outside a linked worktree's writable root. */
@@ -185,10 +185,7 @@ export const codexNativeAdapter: NativeAdapter = {
     let turnId: string | undefined;
     let commandId: string | undefined;
     let startingTurn: Promise<unknown> | undefined;
-    const requests = new Map<
-      string,
-      { id: string | number; method: string; params: Record<string, unknown> }
-    >();
+    const requests = new Map<string, PendingRequest>();
     const publish = (event: NativeEventInput) => emit({ commandId, turnId, ...event });
     const pendingTools = new Map<string, NonNullable<NativeEventInput['tool']>>();
     const trackedChildren = new Set<string>();
@@ -368,7 +365,10 @@ export const codexNativeAdapter: NativeAdapter = {
         }),
     );
     try {
-      await process.request('initialize', INITIALIZE);
+      await process.request('initialize', {
+        clientInfo: { name: 'farmslot', version: '0.1.0' },
+        capabilities: { experimentalApi: true },
+      });
       process.write({ method: 'initialized', params: {} });
       gitRoot =
         options.safetyTier === 'dangerous' || approvalMode === 'bypass'

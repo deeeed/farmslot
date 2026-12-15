@@ -19,6 +19,7 @@ import {
   DROP_KIND_FILTERS,
   dropBadgeLabel,
   type DropKindFilter,
+  dropPreviewNotice,
   dropsViewState,
   formatDropBytes,
   isBlockedDropFrameViolation,
@@ -421,9 +422,10 @@ export class ClipboardPanel extends LitElement {
     }
   }
 
-  private renderPreview(drop: DropItem | undefined) {
+  private renderPreview(drop: DropItem | undefined, query: typeof this.dropsController.state) {
+    const notice = dropPreviewNotice(query, !!this.selectedId && !drop);
+    if (notice) return html`<div class=${query.error ? 'error' : 'empty'}>${notice}</div>`;
     if (!drop) {
-      if (this.selectedId) return html`<div class="empty">The selected drop is unavailable.</div>`;
       return html`<div class="empty">
         Select a drop to inspect it. Push files with
         <code>farmslot drop --file report.html --label "Report"</code>.
@@ -594,8 +596,6 @@ export class ClipboardPanel extends LitElement {
               : nothing}
           </div>
 
-          ${queryState.error ? html`<div class="error">${queryState.error.message}</div>` : nothing}
-
           <div class="list">
             ${queryState.status === 'loading' && !queryState.data
               ? html`<div class="empty">Loading drops…</div>`
@@ -641,7 +641,7 @@ export class ClipboardPanel extends LitElement {
           </div>
         </section>
 
-        <section class="preview-pane">${this.renderPreview(selected)}</section>
+        <section class="preview-pane">${this.renderPreview(selected, queryState)}</section>
       </div>
     `;
   }

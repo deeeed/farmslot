@@ -174,8 +174,15 @@ function validateInitialSessionOptions(
 }
 
 async function startSession(options: StartSessionOptions): Promise<NativeSessionInfo> {
-  const { state, ownerPrincipalId, params, reservedId, workerLaunch, assertResumeCurrent } =
-    options;
+  const {
+    state,
+    ownerPrincipalId,
+    params,
+    reservedId,
+    workerLaunch,
+    assertResumeCurrent,
+    relocation,
+  } = options;
   assertResumeCurrent?.();
   const { requestedName, requestedEnv, profile } = validateInitialSessionOptions(
     state,
@@ -198,7 +205,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
           workerLaunch,
           profile,
           assertResumeCurrent,
-          options.relocation,
+          relocation,
         )
       : undefined;
   const continuation = options.continuation ?? previous?.context;
@@ -215,7 +222,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
       previous,
       profile,
       workerLaunch,
-      relocation: options.relocation,
+      relocation,
       trustedExecutable: options.trustedExecutable,
       sessionEnvironmentOverrides: continuedHome
         ? { CODEX_HOME: continuedHome }
@@ -240,13 +247,12 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     previous,
     workerLaunch,
   );
-  const discoveredSkills = discoverAdapterSkills(
-    transport.adapter.skillDiscovery,
-    Boolean(filesystemPolicy),
-    params.cwd,
-    runnerEnvironment,
-    !workerLaunch,
-  );
+  const discoveredSkills = discoverAdapterSkills(transport.adapter.skillDiscovery, {
+    cwd: params.cwd,
+    env: runnerEnvironment,
+    readOnly: !!filesystemPolicy,
+    standalone: !workerLaunch,
+  });
   const info = buildInitialSessionInfo({
     state,
     ownerPrincipalId,

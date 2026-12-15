@@ -313,7 +313,7 @@ export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp):
       }
       if (
         ch === 'f' &&
-        (i === 0 || /\s/.test(markdown[i - 1]!)) &&
+        (i === 0 || /[\s([{"'“‘]/u.test(markdown[i - 1]!)) &&
         markdown.startsWith('farmslot://view/#drops?drop=', i)
       ) {
         const url = bareDropViewLink(markdown.slice(i, i + 100));

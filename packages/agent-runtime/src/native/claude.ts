@@ -40,6 +40,7 @@ import { handleClaudeCompactBoundary } from './compaction-events.js';
 import { JsonLineProcess } from './process.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
 
+const STREAM_FORMAT = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
 type JsonRecord = Record<string, unknown>;
 
 interface PendingContextCompaction {
@@ -518,17 +519,16 @@ export const claudeNativeAdapter: NativeAdapter = {
           : []),
         ...appendSkillInstructions(options.skillInstructions),
         '--print',
-        '--input-format',
-        'stream-json',
-        '--output-format',
-        'stream-json',
+        ...STREAM_FORMAT,
         '--verbose',
         '--include-partial-messages',
         '--replay-user-messages',
         '--permission-prompt-tool',
         'stdio',
         ...(options.approvalMode !== undefined ? ['--allow-dangerously-skip-permissions'] : []),
-        // Reviewers cannot ask the gateway for approvals to run their marker or write results.
+        // A reviewer launch (approvalPolicy 'never', no live approval mode) has every approval
+        // refused by the gateway, so it must not ask: on the sandboxed tier it could not run its
+        // marker or write its result. ACP reviewers already grant their tools the same way.
         ...(options.approvalMode === 'bypass' ||
         options.processSandbox ||
         (options.approvalMode === undefined && options.approvalPolicy === 'never') ||

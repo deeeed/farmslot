@@ -9,6 +9,7 @@ import {
   formatLockstepChangelogEntry,
   formatPublishCommands,
   maxBump,
+  orderingDependenciesOf,
   resolveLockstepCohort,
   sortWorkspacesTopologically,
   workspaceDependenciesOf,
@@ -99,7 +100,7 @@ function assertTopologicalOrder(packages, orderedDirs) {
   for (const dir of orderedDirs) {
     const pkg = packages.get(dir);
     const pkgIndex = indexByName.get(pkg.name);
-    for (const depName of workspaceDependenciesOf(pkg)) {
+    for (const depName of orderingDependenciesOf(pkg)) {
       if (!indexByName.has(depName)) continue;
       assert.ok(
         indexByName.get(depName) < pkgIndex,
@@ -157,6 +158,18 @@ test('single-package protocol bump propagates transitively across real Farmslot 
 
   assertTopologicalOrder(packages, cohort.orderedDirs);
   assertTopologicalOrder(packages, cohort.publishOrder);
+});
+
+test('bundled skills and their runtime scripts stay in one release cohort', () => {
+  const packages = loadWorkspacePackages(repoRoot);
+  const runtime = packages.get('packages/agent-runtime');
+  assert.ok(workspaceDependenciesOf(runtime).includes('@farmslot/skills'));
+  const cohort = resolveLockstepCohort(packages, new Map([['packages/skills', 'patch']]));
+  assert.equal(cohort.bumpsByDir.get('packages/agent-runtime'), 'patch');
+  assert.ok(
+    cohort.publishOrder.indexOf('packages/agent-runtime') <
+      cohort.publishOrder.indexOf('packages/skills'),
+  );
 });
 
 test('mid-graph bump propagates only to transitive publishable dependents', () => {

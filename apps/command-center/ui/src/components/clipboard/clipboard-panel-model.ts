@@ -1,4 +1,10 @@
-import { dropArtifactShortBadge, type DropItem, dropViewerPath } from '@farmslot/protocol';
+import {
+  type ClipListResult,
+  dropArtifactShortBadge,
+  type DropItem,
+  dropViewerPath,
+} from '@farmslot/protocol';
+import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import { selectedDrop } from './clipboard-panel-url-state.js';
 
@@ -135,4 +141,15 @@ export function dropsViewState(
   const filtered = filterDropItems(drops, { kind, source: activeSource, search });
   const selected = selectedDrop(key ? drops : filtered, key);
   return { drops, sources, activeSource, filtered, selected };
+}
+
+/** A missing selection is conclusive only after the list has loaded. */
+export function dropPreviewNotice(
+  query: ResourceQueryState<ClipListResult>,
+  missingSelection: boolean,
+) {
+  if (query.error) return query.error.message;
+  if (!query.data) return 'Loading drops…';
+  if (missingSelection) return 'The selected drop is unavailable.';
+  return undefined;
 }

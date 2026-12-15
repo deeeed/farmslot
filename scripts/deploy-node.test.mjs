@@ -92,6 +92,7 @@ const deployFixture = (t, prefix) => {
     'protocol',
     'capabilities',
     'agent-runtime',
+    'skills',
     'slot-config',
     'adapter-sdk',
     'recipe-runner',
@@ -576,6 +577,10 @@ for (const mode of ['local', 'remote']) {
     for (const [relative, content] of Object.entries(files))
       write(`packages/protocol/${relative}`, content);
     write('packages/protocol/schemas/private.txt', 'unpublished\n');
+    const skillsManifest = fs.readFileSync(path.join(repo, 'packages/skills/package.json'));
+    write('packages/skills/package.json', skillsManifest);
+    const guide = 'skills/farmslot-session/SKILL.md';
+    write(`packages/skills/${guide}`, 'session guide');
     write('packages/source-only/package.json', '{"name":"@farmslot/source-only"}\n');
     write('packages/source-only/src/index.ts', 'export {};\n');
     write('packages/source-only/private.txt', 'unpublished\n');
@@ -594,11 +599,14 @@ for (const mode of ['local', 'remote']) {
         REMOTE_DIR: path.join(root, 'node'),
         RSYNC_PREFIX: mode === 'remote' ? 'fixture-node:' : '',
         RSYNC_RSH: path.join(root, 'ssh'),
-        FARMSLOT_DEPS: '@farmslot/protocol\tprotocol\t0\n@farmslot/source-only\tsource-only\t0',
+        FARMSLOT_DEPS:
+          '@farmslot/protocol\tprotocol\t0\n@farmslot/source-only\tsource-only\t0\n@farmslot/skills\tskills\t1',
       },
       stdio: 'pipe',
       timeout: 4000,
     });
+    const installed = path.join(root, 'node/node_modules/@farmslot/skills');
+    assert.equal(fs.readFileSync(path.join(installed, guide), 'utf8'), 'session guide');
     for (const [relative, content] of Object.entries(files))
       assert.equal(fs.readFileSync(path.join(root, destination, relative), 'utf8'), content);
     for (const directory of ['src', 'dist', 'scripts', 'bin'])

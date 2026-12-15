@@ -10,6 +10,7 @@ import {
   deriveClipboardSources,
   deriveDropSources,
   dropBadgeLabel,
+  dropPreviewNotice,
   filterClipboardItems,
   filterDropItems,
   formatClipBytes,
@@ -263,4 +264,20 @@ test('a pinned drop selects by slug or ID and never falls through to the newest 
   assert.equal(selectedDrop(sampleDrops, 'farm-board')?.id, 'art-html');
   assert.equal(selectedDrop(sampleDrops, 'art-png')?.id, 'art-png');
   assert.equal(selectedDrop(sampleDrops, 'expired'), undefined);
+});
+
+test('a pinned drop distinguishes pending, failed and complete list reads', () => {
+  assert.equal(dropPreviewNotice({ status: 'loading' }, true), 'Loading drops…');
+  assert.equal(
+    dropPreviewNotice(
+      { status: 'error', error: { code: 'OFFLINE', message: 'Read failed' } },
+      true,
+    ),
+    'Read failed',
+  );
+  assert.equal(
+    dropPreviewNotice({ status: 'ready', data: { clips: [] } }, true),
+    'The selected drop is unavailable.',
+  );
+  assert.equal(dropPreviewNotice({ status: 'ready', data: { clips: [] } }, false), undefined);
 });

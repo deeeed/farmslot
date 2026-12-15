@@ -15,8 +15,7 @@
 // once and after the packages it depends on. A build script that is not only chained builds, an
 // optional dist/ removal, a `tsc --project <file>` and an optional final
 // `node ../../scripts/finish-dist-build.mjs [--assets]` falls back to its own (non-atomic) build.
-// The tsconfig must emit to dist/, as every package's does. Workspace packages live under
-// packages/ and services/.
+// Workspace packages under packages/ and services/ must emit to dist/.
 //
 // Incremental: each build records a hash of its inputs in dist/.build-hash (written into the new
 // build before the exchange), and a package whose dist/ holds the hash of its current inputs is
@@ -108,10 +107,11 @@ export function copyDistAssets(packageDir, outDir = 'dist') {
   return copied.sort();
 }
 
-/** The workspace packages `entry` builds against: those its build chains, and its dependencies. */
-function upstream(entry, byName) {
-  const deps = Object.keys({ ...entry.pkg.dependencies, ...entry.pkg.peerDependencies });
-  const chain = parseBuild(entry.pkg.scripts?.build)?.chain ?? [];
+function upstream({ pkg }, byName) {
+  const deps = Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies }).filter(
+    (dep) => !pkg.farmslot?.runtimeOnlyDependencies?.includes(dep),
+  );
+  const chain = parseBuild(pkg.scripts?.build)?.chain ?? [];
   return [...new Set([...chain, ...deps])].filter((dep) => byName.has(dep)).sort();
 }
 

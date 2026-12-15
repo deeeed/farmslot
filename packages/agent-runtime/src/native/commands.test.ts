@@ -301,9 +301,12 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
     { name: 'local-skill', source: 'skill', description: 'Workspace local skill' },
     { name: 'review', source: 'runner', description: 'Runner review command' },
   ];
-  const bundled = discoverAdapterSkills({ roots: ['.claude/skills'] }, false, cwd, {
-    HOME: home,
-  }).filter((item) => item.name !== 'local-skill');
+  const bundled = discoverAdapterSkills(undefined, {
+    cwd,
+    env: { HOME: home },
+    readOnly: false,
+    standalone: true,
+  });
   assert.ok(bundled.some((item) => item.name === 'farmslot-drop'));
 
   assert.deepEqual(created.availableCommands, mergeAdvertisedCommands(expected, bundled));
@@ -324,18 +327,28 @@ test('standalone chats discover bundled skills after workspace skills and skip r
     'farmslot-drop',
     '---\nname: farmslot-drop\ndescription: Local override\n---\n',
   );
-  const skills = discoverAdapterSkills(undefined, false, cwd, env);
-  assert.equal(skills.find((s) => s.name === 'farmslot-drop')?.description, 'Local override');
-  const scoped = discoverAdapterSkills({ roots: ['.claude/skills'] }, false, cwd, env);
-  assert.equal(scoped.find((s) => s.name === 'farmslot-drop')?.description, 'Local override');
+  await writeSkill(join(cwd, '.claude/skills'), 'local-only', '---\nname: local-only\n---\n');
+  const options = { cwd, env, readOnly: false, standalone: true };
+  const skills = discoverAdapterSkills(undefined, options);
+  assert.ok(!skills.some((s) => s.name === 'local-only'));
+  assert.notEqual(skills.find((s) => s.name === 'farmslot-drop')?.description, 'Local override');
+  const scoped = discoverAdapterSkills({ roots: ['.claude/skills'] }, options);
+  assert.match(
+    resolveBundledSkill('/farmslot-drop board', structuredClone(scoped)),
+    /farmslot-drop\/SKILL.md/,
+  );
+  assert.ok(scoped.some((s) => s.name === 'local-only'));
   assert.ok(skills.some((s) => s.name === 'farmslot-session'));
   assert.ok(skills.some((s) => s.name === 'task-resume'));
-  assert.deepEqual(discoverAdapterSkills(undefined, true, cwd, env), []);
-  assert.equal(resolveBundledSkill('/farmslot-drop board', skills), '/farmslot-drop board');
+  assert.deepEqual(discoverAdapterSkills(undefined, { ...options, readOnly: true }), []);
+  assert.match(resolveBundledSkill('/farmslot-drop board', skills), /farmslot-drop\/SKILL.md/);
+  const local = discoverAdapterSkills({ roots: ['.agents/skills'] }, options);
+  assert.equal(local.find((s) => s.name === 'farmslot-drop')?.description, 'Local override');
+  assert.equal(resolveBundledSkill('/farmslot-drop board', local), '/farmslot-drop board');
   assert.match(resolveBundledSkill('/farmslot-session', skills), /farmslot-session\/SKILL.md/);
   assert.match(bundledSkillInstructions(skills) ?? '', /viewUrl/);
   assert.equal(
-    bundledSkillInstructions(discoverAdapterSkills(undefined, false, cwd, env, false)),
+    bundledSkillInstructions(discoverAdapterSkills(undefined, { ...options, standalone: false })),
     undefined,
   );
 });
