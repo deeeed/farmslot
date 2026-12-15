@@ -72,6 +72,15 @@ test('a deploy that fails after the drain cancels it on the deployed gateway', (
   assert.deepEqual(calls(), [begin, cancel]);
 });
 
+test('a local run command that fails after the drain still cancels it', (t) => {
+  // The errexit comes from inside run's eval, as with a failed local service reload or verify.
+  const { run, calls } = harness(t);
+  const result = run('drain_node_before_restart 45\nrun false');
+  assert.equal(result.status, 1, result.stderr);
+  assert.doesNotMatch(result.stderr, /can only be used in a function/);
+  assert.deepEqual(calls(), [begin, cancel]);
+});
+
 test('a verified restart keeps the drain for the new node to clear', (t) => {
   const { run, calls } = harness(t);
   const result = run('drain_node_before_restart 45\nDRAIN_HELD=false');
@@ -119,3 +128,37 @@ test('the legacy farmslot-agent service is removed only after the drain holds', 
   assert.equal(existsSync(path.join(dir, 'farmslot-agent')), false);
   assert.match(readFileSync(path.join(dir, 'systemctl.log'), 'utf8'), /stop farmslot-agent/);
 });
+
+// deploy-node's own launchd and systemd service-file writes, as a local deploy evals them. Their
+// temp file sets an EXIT trap; it must never replace the deploy's undrain trap.
+const serviceWrites = [
+  ...readFileSync(fileURLToPath(new URL('./deploy-node.sh', import.meta.url)), 'utf8').matchAll(
+    /^\s*(run "\(?umask 077;.*") << (PLIST|UNIT)$/gm,
+  ),
+].map(([, command, kind]) => ({ command, kind }));
+
+test('deploy-node has one service write per platform', () => {
+  assert.deepEqual(
+    serviceWrites.map((write) => write.kind),
+    ['PLIST', 'UNIT'],
+  );
+});
+
+for (const { command, kind } of serviceWrites)
+  test(`a deploy that fails after its ${kind === 'PLIST' ? 'launchd' : 'systemd'} service write still cancels the drain`, (t) => {
+    const { dir, run, calls } = harness(t);
+    // Written under the test dir: a reassigned HOME does not reliably steer the shell's `~`.
+    const local = command.replaceAll('~/', `${dir}/`);
+    assert.doesNotMatch(local, /~/);
+    const result = run(`drain_node_before_restart 45
+PLIST_REL=Library/LaunchAgents/fixture.plist UNIT_DIR=.config/systemd/user UNIT_NAME=fixture-node
+${local} <<< 'service definition'
+false`);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(calls(), [begin, cancel], 'the undrain trap survived the service write');
+    const written =
+      kind === 'PLIST'
+        ? 'Library/LaunchAgents/fixture.plist'
+        : '.config/systemd/user/fixture-node.service';
+    assert.equal(readFileSync(path.join(dir, written), 'utf8'), 'service definition\n');
+  });

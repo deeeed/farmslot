@@ -3003,8 +3003,10 @@ test('node pool sync copies gateway contents over stale node-local links', (t) =
 // flags and the gateway the deploy binds the drain to, without a full fixture deploy.
 test('deploy-node --drain binds to the deployed instance gateway, not FARMSLOT_URL', (t) => {
   const fixture = cliFixture(t);
+  // No gateway address: the drain must still follow the URL the node is given to dial.
   const output = fixture.deploy({
     instance: 'dev',
+    gatewayIp: null,
     args: ['--drain', '--drain-timeout=12', '--dry-run'],
     env: { FARMSLOT_URL: 'ws://127.0.0.1:7777' },
   });
@@ -3027,48 +3029,5 @@ test('deploy-node refuses --drain without a service restart or with a bad timeou
   assert.throws(
     () => fixture.deploy({ args: ['--drain', '--drain-timeout', '0'] }),
     /--drain-timeout must be a positive whole number/,
-  );
-});
-
-const drainCalls = (fixture) =>
-  fixture
-    .calls()
-    .map((call) => call.argv)
-    .filter((argv) => argv.includes('drain'));
-
-test('a local --drain deploy whose service verify fails still cancels the drain', (t) => {
-  const fixture = cliFixture(t);
-  // The restarted unit never comes up.
-  fixture.write(
-    'bin/systemctl',
-    '#!/bin/sh\necho "$*" >> "$HOME/systemctl.log"\ncase "$*" in *is-active*) exit 3 ;; esac\n',
-    true,
-  );
-  assert.throws(
-    () => fixture.deploy({ machine: localMachine(), args: ['--drain', '--drain-timeout=12'] }),
-    (error) => /cancelling the drain on /.test(String(error.stderr)),
-  );
-  const [begin, cancel, ...rest] = drainCalls(fixture);
-  assert.ok(begin?.includes('--drain-timeout'), JSON.stringify(begin));
-  assert.deepEqual(cancel?.slice(-2), [localMachine(), '--cancel']);
-  assert.equal(cancel[1], begin[1], 'the cancel goes to the gateway that drained');
-  assert.deepEqual(rest, []);
-});
-
-test('deploy-node --drain without a gateway address drains where the remote node dials', (t) => {
-  const fixture = cliFixture(t);
-  // The gateway host's mDNS name, which the remote node is given to dial.
-  fixture.write('bin/scutil', '#!/bin/sh\necho fixture-gateway\n', true);
-  const output = fixture.deploy({
-    instance: 'dev',
-    gatewayIp: null,
-    args: ['--drain', '--drain-timeout=12'],
-  });
-  const [, nodeUrl] = /gateway=(ws:\/\/fixture-gateway\.local:\d+)/.exec(output) ?? [];
-  assert.ok(nodeUrl, output);
-  assert.deepEqual(
-    drainCalls(fixture).map((argv) => argv.slice(0, 2)),
-    [['--url', nodeUrl]],
-    'the drain goes to the address the node registers through, not localhost',
   );
 });

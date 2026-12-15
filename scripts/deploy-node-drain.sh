@@ -19,14 +19,16 @@ DRAIN_HELD=false
 
 drain_cli() { node "$DRAIN_CLI_ENTRY" --url "$DRAIN_GATEWAY_URL" "$@"; }
 
+# No `local` here: bash 5.3 runs this EXIT trap without a function scope after an errexit inside
+# a local deploy's `run` (eval), where `local` itself fails and the cancel never ran.
 undrain_unless_restarted() {
-  local status=$?
+  DRAIN_EXIT_STATUS=$?
   if [[ "$DRAIN_HELD" == true ]]; then
     echo "[deploy] cancelling the drain on $NODE_MACHINE_NAME: the restarted service was not verified" >&2
     drain_cli node drain "$NODE_MACHINE_NAME" --cancel >&2 ||
       echo "[deploy] WARN: drain cancel failed; it expires on its own (TTL)" >&2
   fi
-  return "$status"
+  return "$DRAIN_EXIT_STATUS"
 }
 
 drain_node_before_restart() {
