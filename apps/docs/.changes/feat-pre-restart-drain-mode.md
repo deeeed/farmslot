@@ -1,0 +1,1 @@
+- List the `gateway.drain` and `node.drain` methods in the gateway API reference.
