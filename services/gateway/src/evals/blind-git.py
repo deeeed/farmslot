@@ -1475,6 +1475,9 @@ INDEX_LOCK_WAIT_S = 5.0
 def wait_for_index_lock(git_dir):
     lock = Path(git_dir) / 'index.lock'
     deadline = time.monotonic() + float(os.environ.get('FARMSLOT_BLIND_GIT_LOCK_WAIT_SECS', INDEX_LOCK_WAIT_S))
+    if lock.exists():
+        sys.stderr.write(f'Waiting for blind trial repository index.lock: {lock}\n')
+        sys.stderr.flush()
     while lock.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     return lock if lock.exists() else None
@@ -1599,6 +1602,7 @@ def isolate_locked(spec):
                 (repo / '.git').rename(capsule / 'failed.git')
             original.rename(repo / '.git')
             restore_submodule_entries(state)
+            # Result ignored: if still held, reset --hard reports Git's own File exists error.
             wait_for_index_lock(original_directory)
             git(repo, 'reset', '--hard', state['originalHead'])
         restore_ignored(repo, capsule, state)
