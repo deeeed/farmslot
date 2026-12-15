@@ -20,6 +20,7 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { isValidManualBacklogRunHandoff } from '../../backlog/store.js';
+import { GatewayMethodError } from '../../core/method-error.js';
 import { buildFollowUpLineage, isFollowUpFlow } from '../../family-observability/context.js';
 import { findFollowUpParentRun } from '../../family-observability/state.js';
 import { loadFleetStatus, type loadProjectConfig } from '../../fleet/state.js';
@@ -110,7 +111,11 @@ export async function validateTaskFileReadable(taskFile: string): Promise<void> 
 }
 
 export function assertCreateRequestGuards(params: RunCreateParams): RunCreateParams {
-  assertQaAdmission(params);
+  if (assertQaAdmission(params) === 'warm' && params.taskFile !== undefined)
+    throw new GatewayMethodError(
+      'FAILED_PRECONDITION',
+      'Warm QA requires generated QA task inputs and cannot be combined with --task-file.',
+    );
   const proof = params.engineState?.evalExperiment?.blind?.proof;
   if (
     proof &&

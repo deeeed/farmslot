@@ -268,7 +268,8 @@ test('proof admission refuses full-profile drift even when IDs and effective inp
 const source = { headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40) };
 const { firstOutputFixture, proofInputFixture } =
   await import('../../evals/first-output.test-support.js');
-const { retainRunFixture } = await import('../../run-engine/test-fixtures.js');
+const { retainRunFixture, overwriteRetainedFixture } =
+  await import('../../run-engine/test-fixtures.js');
 const { writeQaInput, buildQaTaskSection } = await import('../../tasks/qa-input.js');
 const { readFileSync, existsSync, symlinkSync } = await import('node:fs');
 
@@ -335,7 +336,9 @@ test('warm QA stages only safe retained drafts and retries byte-for-byte', async
   t.after(() => cleanup(next.id));
   const wire = { version: 1, runId: run.id, ...source, stagedDir: 'inputs/prior-qa' };
   assert.equal(next.qaMode, 'warm');
-  assert.deepEqual(next.priorQa, { ...wire, priorStatus: 'failed', priorSlotId: 'prior-slot' });
+  const { draftsDigest, ...admitted } = next.priorQa!;
+  assert.match(draftsDigest, /^sha256:[a-f0-9]{64}$/);
+  assert.deepEqual(admitted, { ...wire, priorStatus: 'failed', priorSlotId: 'prior-slot' });
   next.executionTemplate = proofInputFixture().executionTemplate;
   const task = path.join(root, next.id);
   mkdirSync(path.join(task, 'inputs'), { recursive: true });
@@ -428,6 +431,7 @@ test('warm admission fails closed for missing scope, wrong lineage, forged refer
       runId: run.id,
       ...source,
       stagedDir: 'inputs/prior-qa' as const,
+      draftsDigest: 'sha256:' + 'd'.repeat(64),
       priorStatus: 'failed',
     },
   };
@@ -489,4 +493,134 @@ test('proof experiment creation rejects warm inputs before looking up a source',
       }),
       /blind/i,
     );
+});
+
+const proofTemplate = () => proofInputFixture().executionTemplate;
+const failedPrecondition = (pattern: RegExp) => (error: unknown) =>
+  error instanceof Error &&
+  (error as Error & { code?: string }).code === 'FAILED_PRECONDITION' &&
+  pattern.test(error.message);
+
+test('warm QA refuses --task-file at create intake', async () => {
+  const f = fixture();
+  const taskFile = path.join(root, 'operator-task', 'TASK.md');
+  for (const extra of [{ qaMode: 'warm' as const }, { priorQaRunId: 'prior' }])
+    await assert.rejects(
+      runCreate({ ...f.params, ...extra, taskFile }, () => {}),
+      failedPrecondition(
+        /^Warm QA requires generated QA task inputs and cannot be combined with --task-file\.$/,
+      ),
+    );
+});
+
+test('unreadable retained bundles refuse explicit and automatic warm QA with their cause', async (t) => {
+  const f = fixture();
+  const older = await prior(t, f, 'done');
+  const newer = await prior(t, f, 'done');
+  const at = '2026-01-01T00:00:00Z';
+  const later = '2026-01-02T00:00:00Z';
+  updateRun(older.run.id, { branch: 'one', createdAt: at, completedAt: at });
+  updateRun(newer.run.id, { branch: 'one', createdAt: later, completedAt: later });
+  writeFileSync(path.join(newer.artifacts, 'recipe.json'), '{}');
+  await retainRunFixture(newer.run);
+  await overwriteRetainedFixture(newer.run, 'artifacts/recipe.json', 'tampered');
+  const { resolvePriorQaRun } = await import('../../qa/lineage.js');
+  const unreadable = failedPrecondition(
+    new RegExp(
+      `^Prior QA run ${newer.run.id} retained bundle \\S+ failed at (open-bundle|read-file): .+`,
+    ),
+  );
+  await assert.rejects(
+    runCreate({ ...f.params, priorQaRunId: newer.run.id }, () => {}),
+    unreadable,
+  );
+  // The older readable run on the same branch must not be substituted.
+  await assert.rejects(resolvePriorQaRun({ ...f.params, qaMode: 'warm' }), unreadable);
+});
+
+test('a retained backfill after admission cannot swap the admitted drafts', async (t) => {
+  const f = fixture();
+  const { run, artifacts } = await prior(t, f, 'done');
+  writeFileSync(path.join(artifacts, 'recipe.json'), '{"admitted":true}');
+  const { run: next } = await runCreate({ ...f.params, priorQaRunId: run.id }, () => {}, {
+    awaitPersist: true,
+  });
+  t.after(() => cleanup(next.id));
+  writeFileSync(path.join(artifacts, 'recipe.json'), '{"backfilled":true}');
+  await retainRunFixture(run);
+  const task = path.join(root, next.id);
+  mkdirSync(path.join(task, 'inputs'), { recursive: true });
+  await assert.rejects(
+    writeQaInput(task, { ...next, executionTemplate: proofTemplate() }),
+    /drafts changed after admission/,
+  );
+  assert.equal(existsSync(path.join(task, 'inputs/prior-qa')), false);
+});
+
+test('warm QA never stages lowercase or mixed-case OAuth literals', async (t) => {
+  const f = fixture();
+  const { run, artifacts } = await prior(t, f);
+  const secrets: Record<string, string> = {
+    'task-actions/login.ts': 'const access_token = "ya29a0AfH6SMBx1234567890";\n',
+    'learnings.md': 'Send authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc123 first.\n',
+    'report-data.json': '{"Refresh_Token": "1//0gAbCdEf123456"}',
+    'qa-suite/suite-scope.json': '{"client_secret": "s3cr3tValue99"}',
+  };
+  writeFileSync(path.join(artifacts, 'recipe.json'), '{}');
+  for (const [name, text] of Object.entries(secrets)) {
+    mkdirSync(path.dirname(path.join(artifacts, name)), { recursive: true });
+    writeFileSync(path.join(artifacts, name), text);
+  }
+  const { run: next } = await runCreate({ ...f.params, priorQaRunId: run.id }, () => {}, {
+    awaitPersist: true,
+  });
+  t.after(() => cleanup(next.id));
+  const task = path.join(root, next.id);
+  mkdirSync(path.join(task, 'inputs'), { recursive: true });
+  await writeQaInput(task, { ...next, executionTemplate: proofTemplate() });
+  const manifest = JSON.parse(
+    readFileSync(path.join(task, 'inputs/prior-qa/manifest.json'), 'utf8'),
+  );
+  assert.deepEqual(manifest.stagedFiles, ['qa-scope.json', 'recipe.json']);
+});
+
+test('multi-slot source planning resolves prior QA once and keeps FAILED_PRECONDITION', async (t) => {
+  const { planProspectiveSlotSources } = await import('../../sources/slot-planning.js');
+  const { priorQaResolver, PriorQaRefusal } = await import('../../qa/lineage.js');
+  const { sourceTestLock, sourceTestMaterialization } =
+    await import('../../sources/source.test-support.js');
+  const slots = ['a', 'b', 'c'].map((slot) => ({ slot, machine: 'node-' + slot, project: 'demo' }));
+  const plan = (args: typeof f.params & { qaMode: 'warm' }) => {
+    const resolve = priorQaResolver();
+    return planProspectiveSlotSources('demo', slots, {
+      authority: { lock: async (context) => sourceTestLock(context.nodeId, null) },
+      gatewayMaterialization: async (lock) => sourceTestMaterialization(lock, 'gateway'),
+      plan: async (slotId) => ({
+        params: { ...args, project: 'demo', slotId },
+        priorQa: await resolve(args),
+        workflowExecution: undefined,
+        reviewQa: undefined,
+        qaAfterReview: undefined,
+        directReviewPublication: undefined,
+        executionTemplateSnapshot: undefined,
+        workspaceAdmission: undefined,
+        staticReviewOwner: undefined,
+      }),
+      params: (created) => created.params,
+      projectConfigs: async () => ({ demo: { defaultBranch: 'main' } }),
+    });
+  };
+  const f = fixture();
+  const missing = [...(await plan({ ...f.params, qaMode: 'warm' })).values()];
+  assert.equal(missing.length, 3);
+  const refusal = missing[0];
+  assert.ok('refusal' in refusal && refusal.configurationError instanceof PriorQaRefusal);
+  assert.equal(refusal.configurationError.code, 'FAILED_PRECONDITION');
+  for (const other of missing)
+    assert.ok('refusal' in other && other.configurationError === refusal.configurationError);
+  const { run } = await prior(t, f);
+  const planned = [...(await plan({ ...f.params, qaMode: 'warm' })).values()];
+  const first = planned[0];
+  assert.ok('priorQa' in first && first.priorQa?.runId === run.id);
+  for (const other of planned) assert.ok('priorQa' in other && other.priorQa === first.priorQa);
 });

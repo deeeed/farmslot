@@ -237,6 +237,7 @@ test('warm QA preview names the prior run and its head', () => {
       baseSha: 'b'.repeat(40),
       priorStatus: 'blocked',
       stagedDir: 'inputs/prior-qa',
+      draftsDigest: 'sha256:' + 'd'.repeat(64),
     },
   });
   assert.match(lines.join(' '), /prior-id.*aaaaaaaa/);

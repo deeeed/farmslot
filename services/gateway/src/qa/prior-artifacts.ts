@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -24,6 +25,9 @@ const names = new Set([
   'qa-suite/suite-scope.json',
   'qa-suite/suite-result.json',
 ]);
+/** Lowercase or mixed-case OAuth literals the uppercase credential-name grammar does not cover. */
+const OAUTH_LITERAL =
+  /\b(?:access_token|refresh_token|id_token|client_secret|bearer)\b["']?\s*[:=]\s*["']?[\w.~+/-]{8,}|\bbearer\s+(?=[\w.~+/-]*[\d.])[\w.~+/-]{16,}/i;
 const maxBytes = 2 * 1024 * 1024;
 const maxTotal = 16 * 1024 * 1024;
 
@@ -138,10 +142,12 @@ function describe(run: Run, files: Map<string, string>) {
       else if (row.kind === 'verdict' && (row.status === 'pass' || row.status === 'fail'))
         outcomes.set(row.id, row.status);
     }
+  const canonical = JSON.stringify([...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   return {
     headSha,
     baseSha,
     ...(proofDigest ? { proofDigest } : {}),
+    draftsDigest: 'sha256:' + createHash('sha256').update(canonical).digest('hex'),
     files,
     priorCaseOutcomes: Object.fromEntries(outcomes),
   };
@@ -161,7 +167,8 @@ async function collect(
       text === undefined ||
       text.includes('\0') ||
       text.includes('\ufffd') ||
-      redactCommandCredentials(text).count
+      redactCommandCredentials(text).count ||
+      OAUTH_LITERAL.test(text)
     )
       continue;
     total += Buffer.byteLength(text);
@@ -171,12 +178,18 @@ async function collect(
   return describe(run, files);
 }
 
+export interface UnreadablePriorArtifacts {
+  unreadable: { stage: 'open-bundle' | 'read-file'; bundleDigest: string; cause: string };
+}
+
 export async function priorArtifacts(run: Run) {
   const refs = candidateBundleRefs(run);
   for (const ref of refs) {
+    let stage: UnreadablePriorArtifacts['unreadable']['stage'] = 'open-bundle';
     try {
       // The same snapshot as retainedRunTaskDirectory, with per-file digest verification.
       const bundle = await readRetainedBundleFor(ref, run.id);
+      stage = 'read-file';
       const prefix = 'tasks/' + ref.taskKey + '/artifacts/';
       const paths = Object.entries(bundle.manifest.entries)
         .filter(([key, meta]) => key.startsWith(prefix) && meta.bytes <= maxBytes)
@@ -184,8 +197,12 @@ export async function priorArtifacts(run: Run) {
       const data = await collect(run, paths, (name) => bundle.readText('artifacts/' + name));
       if (data) return data;
     } catch (error) {
-      // Older retained snapshots may still be readable. Never substitute live bytes for a failed bundle.
-      console.warn('[warm-qa] unavailable retained snapshot for ' + run.id, error);
+      // Typed refusal, not a missing scope: callers must never fall back to older or live drafts.
+      const cause = error instanceof Error ? error.message : String(error);
+      const unreadable: UnreadablePriorArtifacts = {
+        unreadable: { stage, bundleDigest: ref.bundleDigest, cause },
+      };
+      return unreadable;
     }
   }
   if (refs.length || !run.taskFile) return;

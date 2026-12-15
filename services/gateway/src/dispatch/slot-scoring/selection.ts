@@ -174,10 +174,6 @@ export function compareSlotLoads(
   return before === after ? 0 : before > after ? -1 : 1;
 }
 
-function unavailablePriorSlot(s: SlotStatus, selected: SlotSelectionOptions) {
-  return selected.priorQa?.priorSlotId === s.slot && (!s.dispatchable || s.health.ssh === 'FAIL');
-}
-
 function isCandidateSlotEligible(
   s: SlotStatus,
   slots: SlotStatus[],
@@ -187,7 +183,6 @@ function isCandidateSlotEligible(
   const selected = slotSelectionOptionsFor(s, options);
   if (!selected) return false;
   const allow = selected.allowedSlots?.length ? new Set(selected.allowedSlots) : null;
-  if (unavailablePriorSlot(s, selected)) return false;
   if (s.project !== project || !isFreeSlot(s) || (allow && !allow.has(s.slot))) return false;
   if (slotRepoBlocker(s, selected) || automaticSlotLoadBlocker(s, selected)) return false;
   if (slotCapabilityBlocker(s.slot, selected.requiredCapabilities, selected.capabilityCatalogs))
@@ -244,10 +239,14 @@ export function findBestSlot(
       );
     });
   if (candidates.length === 0) return null;
-  // A previous QA slot is a preference among eligible slots, never a pin.
+  // A previous QA slot is a preference among eligible slots, never a pin. It beats load
+  // ordering only while dispatchable and SSH-healthy; otherwise it stays an ordinary candidate.
   if (options?.priorQa || options?.plans) {
     const prior = candidates.find(
-      (slot) => slotSelectionOptionsFor(slot, options)?.priorQa?.priorSlotId === slot.slot,
+      (slot) =>
+        slotSelectionOptionsFor(slot, options)?.priorQa?.priorSlotId === slot.slot &&
+        slot.dispatchable &&
+        slot.health.ssh !== 'FAIL',
     );
     if (prior) return prior;
   }

@@ -35,6 +35,7 @@ test('source revalidation keeps warm QA identity across slot release and status 
     headSha: 'a'.repeat(40),
     baseSha: 'b'.repeat(40),
     stagedDir: 'inputs/prior-qa' as const,
+    draftsDigest: 'sha256:' + 'd'.repeat(64),
     priorStatus: 'blocked',
   };
   const admitted = { priorQa: { ...priorQa, priorSlotId: 'a' } };

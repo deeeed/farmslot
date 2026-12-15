@@ -9,6 +9,7 @@ import { assertSourceAttestation } from '@farmslot/slot-config/sources';
 
 import type { SlotSelectionPlan, SlotSelectionRefusal } from '../methods/dispatch/slot-scoring.js';
 import type { RunCreationPlan } from '../methods/run.js';
+import { PriorQaRefusal } from '../qa/lineage.js';
 
 import type { SourceAuthority } from './authority.js';
 import type { RunSourceAdmissionDependencies } from './run-admission.js';
@@ -20,7 +21,7 @@ export interface SourceSlotPlan extends SlotSelectionPlan {
 }
 
 export interface SourceSlotRefusal extends SlotSelectionRefusal {
-  configurationError?: ReviewQaConfigurationError;
+  configurationError?: ReviewQaConfigurationError | PriorQaRefusal;
 }
 
 export type SourceSlotPlans = ReadonlyMap<string, SourceSlotPlan | SourceSlotRefusal>;
@@ -109,7 +110,10 @@ async function collectSlotSourcePlans<T extends SourceSlotPlan>(
           // Refusals stay per candidate; another node's verified closure can still be selected.
           plans.set(slot.slot, {
             refusal: (error as Error).message,
-            ...(error instanceof ReviewQaConfigurationError ? { configurationError: error } : {}),
+            // Prior-QA refusals are shared by every candidate; keep them typed, not flattened.
+            ...(error instanceof ReviewQaConfigurationError || error instanceof PriorQaRefusal
+              ? { configurationError: error }
+              : {}),
           });
         }
       }),

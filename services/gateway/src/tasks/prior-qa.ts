@@ -51,6 +51,9 @@ export async function stagePriorQaSidecars(task: string, run: Run) {
   const input = priorQaInput(prior);
   if (!isDeepStrictEqual(priorQaInput(reference), input))
     throw new Error('Prior QA reference changed after admission');
+  // A retained-bundle backfill after admission must not swap the admitted draft bytes.
+  if (reference.draftsDigest !== prior.draftsDigest)
+    throw new Error('Prior QA drafts changed after admission');
   const { files, priorCaseOutcomes } = data;
   files.set(
     'manifest.json',

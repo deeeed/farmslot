@@ -36,6 +36,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { assertNodeReconnectCurrent, sendNodeRequest, waitForNode } from '../fleet/node-rpc.js';
 import { loadFleetStatus, loadPoolConfigs, loadProjectConfig } from '../fleet/state.js';
 import type { RunCreateInternalOptions, RunCreationPlan } from '../methods/run.js';
+import { priorQaResolver } from '../qa/lineage.js';
 import { RunTransitionCoordinator } from '../run-lifecycle/transition-coordinator.js';
 import { requestedRunSlotId } from '../runs/slot-pin.js';
 import { buildRunRecord, getAllRuns, getRun, persistRunNow, updateRun } from '../runs/store.js';
@@ -351,6 +352,7 @@ export async function planSourceRequestSlots(
   if (!gateway) throw new SourceAdmissionRefusal('Source authority is unavailable');
   const resolver = authority;
   const materializer = gateway;
+  const planning = { ...options, priorQaResolver: options.priorQaResolver ?? priorQaResolver() };
   const [{ planRunCreation }, { projectConfigsFromProjects }] = await Promise.all([
     import('../methods/run.js'),
     import('../methods/dispatch/slot-scoring.js'),
@@ -376,7 +378,7 @@ export async function planSourceRequestSlots(
       plan: (slotId) =>
         planRunCreation(
           { ...structuredClone(params), slotId },
-          { ...options, beforeCreateAsync: undefined, sourceCreationSeal: undefined },
+          { ...planning, beforeCreateAsync: undefined, sourceCreationSeal: undefined },
         ),
       params: (plan) => ({
         ...plan.params,
@@ -409,7 +411,7 @@ export function withSourceRequestPlanning<T>(
 ): Promise<T> {
   return withSourceCreationPlan(
     params,
-    { sourcePlanningPurpose: purpose },
+    { sourcePlanningPurpose: purpose, priorQaResolver: priorQaResolver() },
     (plan, _seal, _runId, planning) => read(plan, planning),
   );
 }
@@ -480,7 +482,7 @@ export async function withSourceCreationPlan<T>(
   options = { ...options, sourceCreationRunId: runId, sourceCreationPins: prepared };
   let candidate: SourceCreationCandidate | undefined;
   const reasons: string[] = [];
-  let configurationError: ReviewQaConfigurationError | undefined;
+  let configurationError: Error | undefined;
   if (
     params.reviewWorkspaceTarget ||
     (params.flowType === 'review-pr' && params.reviewValidationDepth !== 'full-live')

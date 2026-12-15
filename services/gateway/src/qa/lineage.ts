@@ -14,6 +14,9 @@ import { getAllRunsWithArchived, getRunWithArchived } from '../runs/store.js';
 
 import { priorArtifacts } from './prior-artifacts.js';
 
+/** Prior-QA refusals stay typed through per-slot source planning instead of flattening. */
+export class PriorQaRefusal extends GatewayMethodError {}
+
 export function assertQaAdmission(params: RunCreateParams) {
   if ('priorQa' in params)
     throw new GatewayMethodError('INVALID_PARAMS', 'Prior QA references are gateway-owned');
@@ -49,7 +52,14 @@ export function matchesPriorQa(candidate: Run, params: RunCreateParams) {
 async function resolveCandidate(candidate: Run) {
   const data = await priorArtifacts(candidate);
   if (!data) return;
-  const { headSha, baseSha, proofDigest } = data;
+  if ('unreadable' in data) {
+    const { stage, bundleDigest, cause } = data.unreadable;
+    throw new PriorQaRefusal(
+      'FAILED_PRECONDITION',
+      `Prior QA run ${candidate.id} retained bundle ${bundleDigest} failed at ${stage}: ${cause}`,
+    );
+  }
+  const { headSha, baseSha, proofDigest, draftsDigest } = data;
   const reference: PriorQaReference = {
     version: 1,
     runId: candidate.id,
@@ -57,6 +67,7 @@ async function resolveCandidate(candidate: Run) {
     baseSha,
     ...(proofDigest ? { proofDigest } : {}),
     stagedDir: 'inputs/prior-qa',
+    draftsDigest,
     priorStatus: candidate.status,
     ...(candidate.slotId ? { priorSlotId: candidate.slotId } : {}),
   };
@@ -66,13 +77,13 @@ async function resolveCandidate(candidate: Run) {
 export async function explicitPriorQa(params: RunCreateParams, id: string) {
   const candidate = await getRunWithArchived(id);
   if (!candidate || !matchesPriorQa(candidate, params))
-    throw new GatewayMethodError(
+    throw new PriorQaRefusal(
       'INVALID_PARAMS',
       'Prior QA run must be a settled non-blind QA run for the same project, ticket or PR and profile.',
     );
   const result = await resolveCandidate(candidate);
   if (!result)
-    throw new GatewayMethodError(
+    throw new PriorQaRefusal(
       'FAILED_PRECONDITION',
       'Prior QA run lacks a retained qa-scope.json with usable source commits.',
     );
@@ -101,16 +112,36 @@ export async function resolvePriorQaRun(
     const result = await resolveCandidate(run);
     if (!result) continue;
     if (selected)
-      throw new GatewayMethodError(
+      throw new PriorQaRefusal(
         'FAILED_PRECONDITION',
         'Ambiguous prior QA lineage. Select --prior-qa-run explicitly.',
       );
     selected = { run, reference: result.reference };
   }
   if (!selected)
-    throw new GatewayMethodError(
+    throw new PriorQaRefusal(
       'FAILED_PRECONDITION',
       'No eligible prior QA run with retained qa-scope.json. Use cold QA.',
     );
   return selected.reference;
+}
+
+/** One resolution per request: candidate-slot planning shares it instead of rereading bundles. */
+export function priorQaResolver(): typeof resolvePriorQaRun {
+  const resolved = new Map<string, ReturnType<typeof resolvePriorQaRun>>();
+  return (params) => {
+    const { flowType, project, ticketOrPr, qaProfileId, branch, qaMode, priorQaRunId } = params;
+    const key = JSON.stringify([
+      flowType,
+      project,
+      ticketOrPr,
+      qaProfileId,
+      branch,
+      qaMode,
+      priorQaRunId,
+    ]);
+    let result = resolved.get(key);
+    if (!result) resolved.set(key, (result = resolvePriorQaRun(params)));
+    return result;
+  };
 }

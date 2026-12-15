@@ -57,8 +57,8 @@ export async function planRunCreation(
       'taskFile must be an absolute path resolved by the caller. Upgrade the Farmslot CLI on every node, then upgrade the gateway; older CLIs send relative task paths. Retry with the upgraded CLI or supply an absolute taskFile through RPC.',
     );
   }
-  if (params.taskFile !== undefined) await validateTaskFileReadable(params.taskFile);
   params = assertCreateRequestGuards(params);
+  if (params.taskFile !== undefined) await validateTaskFileReadable(params.taskFile);
   params.ticketOrPr = normalizeTicketRef(params.ticketOrPr);
 
   const projectConfig = await loadProjectConfig(params.project);
@@ -118,7 +118,7 @@ export async function planRunCreation(
   const normalizedTaskTemplate = await resolveWorkerTaskTemplateForCreate(params, projectConfig);
   validateCreateTicketRef(params, initialContext, projectConfig);
   params = await resolveRunnerModelAndFollowUp(params, projectConfig);
-  const priorQa = await resolvePriorQaRun(params);
+  const priorQa = await (options.priorQaResolver ?? resolvePriorQaRun)(params);
   if (priorQa) params = { ...params, qaMode: 'warm', priorQaRunId: priorQa.runId };
   const startRefSkipPrepareVerified = await validateReuseAndDuplicateGuards(params, options);
 

@@ -52,6 +52,8 @@ export interface RunCreateInternalOptions {
   expectedSkillsSourceOverride?: RunSkillsSourceOverride;
   prWork?: Run['prWork'];
   expectedQa?: QueuedQaExpectation;
+  /** Shared per request so candidate-slot planning reads retained prior QA once. */
+  priorQaResolver?: typeof import('../../qa/lineage.js').resolvePriorQaRun;
   reviewQaContract?: import('@farmslot/protocol').ReviewQaContract;
   workflowExecution?: import('@farmslot/protocol').PRExecutionProfile;
   beforeCreateAsync?: () => Promise<void>;
