@@ -390,6 +390,7 @@ test('explicit warm QA reads the verified bundle after the task is removed', asy
   const task = path.join(root, next.id);
   mkdirSync(path.join(task, 'inputs'), { recursive: true });
   await writeQaInput(task, { ...next, executionTemplate: proofInputFixture().executionTemplate });
+  assert.match(buildQaTaskSection(task, next), /rebuild missing recipes[\s\S]*replay-all/i);
   assert.equal(
     JSON.parse(readFileSync(path.join(task, 'inputs/prior-qa/manifest.json'), 'utf8'))
       .priorProofDigest,

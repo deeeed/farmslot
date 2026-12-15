@@ -903,6 +903,7 @@ test('warm QA prefers only a free eligible previous slot and honors a pin', () =
     resolveDispatchPreviewFromFleet({ ...params, ...options }, [a, other], undefined, { priorQa })
       .preview;
   const native = { ...b, agent: 'no-tmux' as const };
+  assert.equal(choose(native).slotId, 'b');
   assert.equal(choose(native, { allowedSlots: ['b'] }).slotId, 'b');
   assert.equal(choose(b).slotId, 'b');
   assert.deepEqual(choose(b).priorQa, priorQa);

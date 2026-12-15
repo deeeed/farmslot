@@ -247,9 +247,7 @@ export function findBestSlot(
   // A previous QA slot is a preference among eligible slots, never a pin.
   if (options?.priorQa || options?.plans) {
     const prior = candidates.find(
-      (slot) =>
-        slot.agent === 'idle' &&
-        slotSelectionOptionsFor(slot, options)?.priorQa?.priorSlotId === slot.slot,
+      (slot) => slotSelectionOptionsFor(slot, options)?.priorQa?.priorSlotId === slot.slot,
     );
     if (prior) return prior;
   }
