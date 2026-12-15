@@ -16,11 +16,9 @@ import type {
   TaskProgressResult,
 } from '@farmslot/protocol';
 import {
-  groupRunsByFamily,
   isEvalRun,
   Methods,
   normalizeRunTags,
-  productFamiliesFirst,
   resolveRunSlotId,
   runDisplayStatus,
   runElapsedTimeView,
@@ -74,9 +72,9 @@ import { familyRunHash } from './family-observability-url-state.js';
 import { standaloneRunDetailHash } from './run-detail-url-state.js';
 import { archiveRunSelection } from './run-list-archive.js';
 import {
+  renderRunListFilterBar,
   renderRunListManageBar,
   renderRunListSearchRow,
-  renderRunListStatusFilter,
   renderRunListToolbar,
 } from './run-list-filter-renderers.js';
 import {
@@ -87,8 +85,11 @@ import {
 import {
   activeRunsForGlobalFilters,
   countRunListProjections,
+  familyGroupsInListOrder,
   filterRunList,
+  hasRunListFilters,
   isArchivableRun,
+  recentRunTags,
   runGradeColor,
   type RunListFilters,
   runListObservationAttributes,
@@ -104,6 +105,7 @@ import { renderRunListSkeleton } from './run-list-skeleton.js';
 import {
   FLOW_OPTIONS,
   LANE_OPTIONS,
+  LANE_PILLS,
   RunListState,
   SORT_OPTIONS,
   type SortOption,
@@ -652,7 +654,7 @@ export class RunList extends RunListState {
 
   render() {
     const filtered = this.filteredRuns;
-    const familyGroups = productFamiliesFirst(groupRunsByFamily(filtered));
+    const familyGroups = familyGroupsInListOrder(filtered);
     const showFamilyGroups =
       Boolean(this.familyFilter) ||
       this.laneFilter === 'comparison' ||
@@ -662,7 +664,6 @@ export class RunList extends RunListState {
       this.globalFilters,
       this.fleet?.slots ?? [],
     ).length;
-    const showStatusFilter = this.tab === 'history' || this.tab === 'all';
     const showCheckboxes = this.manageMode;
     const selCount = this.selectedIds.size;
     const selectedRuns = [...this.selectedIds]
@@ -688,11 +689,7 @@ export class RunList extends RunListState {
         activeCount,
         manageMode: this.manageMode,
         actionsReady: this.canAct,
-        setTab: (tab) => {
-          this.tab = tab;
-          this.selectedIds = new Set();
-          this._persistHashState();
-        },
+        setTab: (tab) => this.setTab(tab),
         setManageMode: (manageMode) => this.setManageMode(manageMode),
         openNewRun: () => {
           navigateHash('dispatch');
@@ -702,30 +699,18 @@ export class RunList extends RunListState {
         searchQuery: this.searchQuery,
         tagFilter: this.tagFilter,
         flowFilter: this.flowFilter,
-        laneFilter: this.laneFilter,
         sortBy: this.sortBy,
         filteredCount: counts.filtered,
         totalCount: counts.total,
         flowOptions: FLOW_OPTIONS,
-        laneOptions: LANE_OPTIONS,
         sortOptions: SORT_OPTIONS,
         setSearchQuery: (value) => {
           this.searchQuery = value;
           this._persistHashState();
         },
-        setTagFilter: (value) => {
-          const [tag] = normalizeRunTags([value]);
-          this.tagFilter = tag ?? '';
-          if (this.tagFilter && this.tab === 'active') this.tab = 'all';
-          void this.refreshTagFilter();
-          this._persistHashState();
-        },
+        setTagFilter: (value) => this.setTagFilter(value),
         setFlowFilter: (value) => {
           this.flowFilter = value;
-          this._persistHashState();
-        },
-        setLaneFilter: (value) => {
-          this.laneFilter = value;
           this._persistHashState();
         },
         setSortBy: (value) => {
@@ -733,33 +718,30 @@ export class RunList extends RunListState {
           this._persistHashState();
         },
       })}
-      ${showStatusFilter
-        ? renderRunListStatusFilter({
-            statusFilter: this.statusFilter,
-            statusPills: STATUS_PILLS,
-            familyFilter: this.familyFilter,
-            tagFilter: this.tagFilter,
-            actionInProgress: this.actionInProgress || !this.canAct,
-            setStatusFilter: (value) => {
-              this.statusFilter = value;
-              this._persistHashState();
-            },
-            clearFamilyFilter: () => {
-              this.familyFilter = '';
-              this.familyRuns = null;
-              void this.refreshFamilyFilter();
-              this._persistHashState();
-            },
-            clearTagFilter: () => {
-              this.tagFilter = '';
-              this.tagRuns = null;
-              void this.refreshTagFilter();
-              this._persistHashState();
-            },
-            startCleanup: () => this.startCleanup(),
-            shortId,
-          })
-        : nothing}
+      ${renderRunListFilterBar({
+        history: this.tab === 'history',
+        showStatus: this.tab !== 'active',
+        statusFilter: this.statusFilter,
+        statusPills: STATUS_PILLS,
+        laneFilter: this.laneFilter,
+        lanePills: LANE_PILLS,
+        extraLaneLabel: LANE_PILLS.some((pill) => pill.value === this.laneFilter)
+          ? ''
+          : (LANE_OPTIONS.find((option) => option.value === this.laneFilter)?.label ?? ''),
+        familyFilter: this.familyFilter,
+        tagFilter: this.tagFilter,
+        quickTags: recentRunTags(this.runs, 8, this.tagFilter),
+        hasFilters: hasRunListFilters(this),
+        actionInProgress: this.actionInProgress || !this.canAct,
+        setStatusFilter: (value) => this.setStatusFilter(value),
+        setLaneFilter: (value) => this.setLaneFilter(value),
+        toggleTag: (tag) => this.toggleTagFilter(tag),
+        clearHistory: () => this.setTab('all'),
+        clearFamilyFilter: () => this.clearFamilyFilter(),
+        clearFilters: () => this.clearFilters(),
+        startCleanup: () => this.startCleanup(),
+        shortId,
+      })}
       ${this.manageMode
         ? renderRunListManageBar({
             selectedCount: selCount,
@@ -1100,20 +1082,13 @@ export class RunList extends RunListState {
     await gateway.request(Methods.RUN_TAGS_SET, { runId: run.id, tags });
   }
 
-  private filterByTag(tag: string) {
-    this.tagFilter = tag;
-    if (this.tab === 'active') this.tab = 'all';
-    void this.refreshTagFilter();
-    this._persistHashState();
-  }
-
   private renderRunTags(run: RunListRow) {
     return html`
       <run-tag-editor
         .tags=${normalizeRunTags(run.tags)}
         .disabled=${!this.canAct}
         .saveTags=${(tags: string[]) => this.setRunTags(run, tags)}
-        .filterTag=${(tag: string) => this.filterByTag(tag)}
+        .filterTag=${(tag: string) => this.setTagFilter(tag)}
       ></run-tag-editor>
     `;
   }

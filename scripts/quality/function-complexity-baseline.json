@@ -450,7 +450,7 @@
       "complexity": 35
     },
     "apps/command-center/ui/src/components/runs/run-list.ts::RunList.render": {
-      "lines": 217,
+      "lines": 197,
       "complexity": 17
     },
     "apps/command-center/ui/src/components/runs/run-list.ts::RunList.renderCard": {

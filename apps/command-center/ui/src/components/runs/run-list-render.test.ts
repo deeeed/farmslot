@@ -148,3 +148,44 @@ test('runs page omits the project analytics summary strip and renders the runs t
   const betweenFilterAndLayout = historyHtml.slice(filterBarIdx, historyLayoutIdx);
   assert.doesNotMatch(betweenFilterAndLayout, /analytics/i);
 });
+
+test('runs filters render as a 2-way view switch, lane pills, quick tags and Clear filters', async (t) => {
+  installFakeGateway(t);
+  const { RunList } = await import('./run-list.js');
+  const evalRun = makeRun('eval-1', {
+    lane: 'comparison',
+    status: 'done',
+    tags: ['bench'],
+    createdAt: '2026-12-10T10:00:00.000Z',
+    updatedAt: '2026-12-10T10:00:00.000Z',
+  });
+  const productRun = makeRun('product-1', { status: 'done', tags: ['perps'] });
+  const runs = [evalRun, productRun];
+
+  const activeHtml = litText(createRunListView(RunList, { runs, tab: 'active' }).render());
+  assert.match(activeHtml, /data-testid="runs-view-active"[^>]*>\s*Active \(0\)/);
+  assert.match(activeHtml, /data-testid="runs-view-all"[^>]*>\s*All\s*</);
+  assert.doesNotMatch(activeHtml, />\s*History\s*</);
+  for (const lane of ['all', 'product', 'comparison'])
+    assert.match(activeHtml, new RegExp(`data-testid="runs-lane-${lane}"`));
+  assert.doesNotMatch(activeHtml, /data-testid="runs-status-/);
+  assert.doesNotMatch(activeHtml, /runs-clear-filters/);
+  assert.match(activeHtml, /data-tag="?bench[\s\S]*data-tag="?perps/);
+
+  const allHtml = litText(createRunListView(RunList, { runs, tab: 'all' }).render());
+  assert.match(allHtml, /data-testid="runs-status-failed"/);
+
+  const historyHtml = litText(
+    createRunListView(RunList, {
+      runs,
+      tab: 'history',
+      laneFilter: 'validation',
+      tagFilter: 'perps',
+    }).render(),
+  );
+  assert.match(historyHtml, /class="tab active"[^>]*data-testid="runs-view-all"/);
+  assert.match(historyHtml, /Finished only ×/);
+  assert.match(historyHtml, /Lane Validation ×/);
+  assert.match(historyHtml, /data-tag="?perps[^>]*>\s*perps ×/);
+  assert.match(historyHtml, /runs-clear-filters/);
+});

@@ -10,9 +10,11 @@ import {
   type RunStatus,
 } from '@farmslot/protocol';
 import {
+  groupRunsByFamily,
   isArchivableRun,
   isSettledBlockedRun,
-  productRunsFirst,
+  normalizeRunTags,
+  type RunFamilyGroup,
   selectRunList,
   TERMINAL_RUN_STATUSES,
 } from '@farmslot/protocol';
@@ -252,7 +254,64 @@ export function filterRunList(input: FilterRunListInput): readonly RunListRow[] 
       input.sortBy,
     );
   }
-  return productRunsFirst(sortRunList(result, input.sortBy));
+  // Every lane sorts together: a recent eval lists above an older product run.
+  return sortRunList(result, input.sortBy);
+}
+
+/** Family groups in the order their first run appears in the sorted list. */
+export function familyGroupsInListOrder(runs: readonly RunListRow[]): RunFamilyGroup[] {
+  const firstIndex = new Map<string, number>();
+  runs.forEach((run, index) => {
+    const key = `${run.project}::${run.familyId || run.id}`;
+    if (!firstIndex.has(key)) firstIndex.set(key, index);
+  });
+  const indexOf = (group: RunFamilyGroup) =>
+    firstIndex.get(`${group.project}::${group.familyId}`) ?? runs.length;
+  return groupRunsByFamily(runs).sort((left, right) => indexOf(left) - indexOf(right));
+}
+
+/** Tags of the most recently updated runs, newest first, plus the active tag if it fell off. */
+export function recentRunTags(
+  runs: readonly Pick<RunListRow, 'tags' | 'createdAt' | 'updatedAt'>[],
+  limit: number,
+  activeTag = '',
+): string[] {
+  const latest = new Map<string, string>();
+  for (const run of runs) {
+    const at = run.updatedAt || run.createdAt;
+    for (const tag of normalizeRunTags(run.tags)) {
+      if ((latest.get(tag) ?? '') < at) latest.set(tag, at);
+    }
+  }
+  const tags = [...latest]
+    .sort((left, right) => right[1].localeCompare(left[1]) || left[0].localeCompare(right[0]))
+    .slice(0, limit)
+    .map(([tag]) => tag);
+  return activeTag && !tags.includes(activeTag) ? [...tags, activeTag] : tags;
+}
+
+/** Whether any run-list filter beyond the Active/All view and sort is set. */
+export function hasRunListFilters(
+  input: Pick<
+    FilterRunListInput,
+    | 'tab'
+    | 'laneFilter'
+    | 'statusFilter'
+    | 'flowFilter'
+    | 'tagFilter'
+    | 'familyFilter'
+    | 'searchQuery'
+  >,
+): boolean {
+  return Boolean(
+    input.tab === 'history' ||
+    input.laneFilter ||
+    input.statusFilter !== 'all' ||
+    input.flowFilter ||
+    input.tagFilter ||
+    input.familyFilter ||
+    input.searchQuery.trim(),
+  );
 }
 
 function sortRunList(result: readonly RunListRow[], sortBy: SortOption): readonly RunListRow[] {
