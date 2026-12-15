@@ -384,12 +384,15 @@ export class NativeWorkspace extends LitElement {
 
   private openInEditor() {
     const activeExternal = this.externalPath?.trim() || '';
+    const confinedPath = activeExternal && !this.source?.externalSource && this.source?.path;
+    const absolutePath =
+      !confinedPath && activeExternal.startsWith('/') ? activeExternal : undefined;
+    if (activeExternal && !confinedPath && !absolutePath) return;
     const url = buildEditorUrl({
       editor: this.editor ?? 'cursor',
       cwd: this.sessionCwd ?? '',
-      ...(activeExternal
-        ? { absolutePath: activeExternal }
-        : { relativePath: this.selected || undefined }),
+      absolutePath,
+      relativePath: confinedPath || this.selected || undefined,
       line: this.line > 0 ? this.line : undefined,
       host: this.sessionHost || undefined,
     });
