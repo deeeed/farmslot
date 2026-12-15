@@ -61,7 +61,7 @@ export const FLOW_OPTIONS: { label: string; value: FlowType | '' }[] = [
   { label: 'PR Complete', value: 'pr-complete' },
 ];
 
-/** Every lane a URL may select; the filter bar offers the first three as pills. */
+/** Every lane the filter bar offers as a pill and a URL may select. */
 export const LANE_OPTIONS: { label: string; value: RunLaneFilter }[] = [
   { label: 'All', value: '' },
   { label: 'Product', value: 'product' },
@@ -69,7 +69,6 @@ export const LANE_OPTIONS: { label: string; value: RunLaneFilter }[] = [
   { label: 'Production', value: 'production' },
   { label: 'Validation', value: 'validation' },
 ];
-export const LANE_PILLS = LANE_OPTIONS.slice(0, 3);
 
 export const SORT_OPTIONS: { label: string; value: SortOption }[] = [
   { label: 'Newest', value: 'newest' },

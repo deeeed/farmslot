@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
 import {
+  orderFamilyGroupsByRunList,
   type Run,
   runElapsedTimeView,
   runListProjection,
@@ -13,7 +14,6 @@ import { colors } from '../../styles/theme-tokens.js';
 
 import {
   countRunListProjections,
-  familyGroupsInListOrder,
   filterRunList,
   hasRunListFilters,
   isArchivableRun,
@@ -937,11 +937,11 @@ test('All lanes keep newest-first order across lanes; Product hides evals and Ev
     ['eval-old', 'eval-new', 'product-mid', 'validation-old'],
   );
   assert.deepEqual(
-    familyGroupsInListOrder(filter({ runs })).map((group) => group.familyId),
+    orderFamilyGroupsByRunList(filter({ runs })).map((group) => group.familyId),
     ['family-e', 'family-p', 'family-v'],
   );
   assert.deepEqual(
-    familyGroupsInListOrder(filter({ runs, sortBy: 'oldest' })).map((group) => group.familyId),
+    orderFamilyGroupsByRunList(filter({ runs, sortBy: 'oldest' })).map((group) => group.familyId),
     ['family-v', 'family-e', 'family-p'],
   );
   assert.deepEqual(
@@ -970,6 +970,17 @@ test('quick tags list the most recently touched tags first and keep the active t
   assert.deepEqual(recentRunTags(runs, 2), ['shared', 'new']);
   assert.deepEqual(recentRunTags(runs, 2, 'old'), ['shared', 'new', 'old']);
   assert.deepEqual(recentRunTags(runs, 2, 'gone'), ['shared', 'new', 'gone']);
+});
+
+test('quick tags rank once per loaded run array, so Search renders on the same rows reuse it', () => {
+  const runs = [{ tags: ['a'], createdAt: '2026-12-01', updatedAt: '2026-12-01' }];
+  const first = recentRunTags(runs, 8);
+  // Same array reference: the ranking is reused, even if a row changed in place.
+  runs[0].tags = ['b'];
+  assert.equal(recentRunTags(runs, 8), first);
+  assert.equal(recentRunTags(runs, 8, 'a'), first);
+  // A new array (a list refresh) ranks again.
+  assert.deepEqual(recentRunTags([...runs], 8), ['b']);
 });
 
 test('Clear filters shows for any filter but not for the plain Active or All view', () => {

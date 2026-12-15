@@ -19,6 +19,7 @@ import {
   isEvalRun,
   Methods,
   normalizeRunTags,
+  orderFamilyGroupsByRunList,
   resolveRunSlotId,
   runDisplayStatus,
   runElapsedTimeView,
@@ -85,7 +86,6 @@ import {
 import {
   activeRunsForGlobalFilters,
   countRunListProjections,
-  familyGroupsInListOrder,
   filterRunList,
   hasRunListFilters,
   isArchivableRun,
@@ -105,7 +105,6 @@ import { renderRunListSkeleton } from './run-list-skeleton.js';
 import {
   FLOW_OPTIONS,
   LANE_OPTIONS,
-  LANE_PILLS,
   RunListState,
   SORT_OPTIONS,
   type SortOption,
@@ -654,7 +653,7 @@ export class RunList extends RunListState {
 
   render() {
     const filtered = this.filteredRuns;
-    const familyGroups = familyGroupsInListOrder(filtered);
+    const familyGroups = orderFamilyGroupsByRunList(filtered);
     const showFamilyGroups =
       Boolean(this.familyFilter) ||
       this.laneFilter === 'comparison' ||
@@ -724,10 +723,7 @@ export class RunList extends RunListState {
         statusFilter: this.statusFilter,
         statusPills: STATUS_PILLS,
         laneFilter: this.laneFilter,
-        lanePills: LANE_PILLS,
-        extraLaneLabel: LANE_PILLS.some((pill) => pill.value === this.laneFilter)
-          ? ''
-          : (LANE_OPTIONS.find((option) => option.value === this.laneFilter)?.label ?? ''),
+        lanePills: LANE_OPTIONS,
         familyFilter: this.familyFilter,
         tagFilter: this.tagFilter,
         quickTags: recentRunTags(this.runs, 8, this.tagFilter),

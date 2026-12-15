@@ -166,7 +166,7 @@ test('runs filters render as a 2-way view switch, lane pills, quick tags and Cle
   assert.match(activeHtml, /data-testid="runs-view-active"[^>]*>\s*Active \(0\)/);
   assert.match(activeHtml, /data-testid="runs-view-all"[^>]*>\s*All\s*</);
   assert.doesNotMatch(activeHtml, />\s*History\s*</);
-  for (const lane of ['all', 'product', 'comparison'])
+  for (const lane of ['all', 'product', 'comparison', 'production', 'validation'])
     assert.match(activeHtml, new RegExp(`data-testid="runs-lane-${lane}"`));
   assert.doesNotMatch(activeHtml, /data-testid="runs-status-/);
   assert.doesNotMatch(activeHtml, /runs-clear-filters/);
@@ -185,7 +185,17 @@ test('runs filters render as a 2-way view switch, lane pills, quick tags and Cle
   );
   assert.match(historyHtml, /class="tab active"[^>]*data-testid="runs-view-all"/);
   assert.match(historyHtml, /Finished only ×/);
-  assert.match(historyHtml, /Lane Validation ×/);
+  assert.match(historyHtml, /class="pill active"[^>]*data-testid="runs-lane-validation"/);
+  assert.doesNotMatch(historyHtml, /Lane Validation ×/);
   assert.match(historyHtml, /data-tag="?perps[^>]*>\s*perps ×/);
   assert.match(historyHtml, /runs-clear-filters/);
+
+  // The Tags row keeps its place with no tags, so a first tag does not shift the table.
+  const untaggedHtml = litText(
+    createRunListView(RunList, {
+      runs: [makeRun('plain-1', { status: 'done' })],
+      tab: 'all',
+    }).render(),
+  );
+  assert.match(untaggedHtml, /data-testid="runs-quick-tags"[\s\S]*Tags:[\s\S]*disabled[^>]*>None</);
 });

@@ -139,6 +139,19 @@ test('selectRecentFamilyShortcuts respects product lane filtering', () => {
   assert.equal(all.length, 2);
 });
 
+test('grouped Runs rows and family shortcuts list a recent eval family above an older product one', () => {
+  const evalRun = makeRun('e1', { lane: 'comparison', createdAt: '2026-12-07T12:00:00Z' });
+  const prod = makeRun('p1', { createdAt: '2026-12-06T12:00:00Z' });
+  assert.deepEqual(
+    buildRunsListRows([evalRun, prod]).map((row) => (row.kind === 'run' ? row.run.id : row.kind)),
+    ['e1', 'p1'],
+  );
+  assert.deepEqual(
+    selectRecentFamilyShortcuts([evalRun, prod], '').map((group) => group.familyId),
+    ['e1', 'p1'],
+  );
+});
+
 test('formatRunsScopeSummary handles singular, plural, filter, and search suffixes', () => {
   assert.equal(
     formatRunsScopeSummary({

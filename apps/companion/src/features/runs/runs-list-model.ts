@@ -1,6 +1,5 @@
 import {
   groupRunsByFamily,
-  productFamiliesFirst,
   type RunFamilyGroup,
   type RunListRow,
   selectRecentRunFamilyGroups,
@@ -80,7 +79,7 @@ export function formatRunPositionLabel(
 }
 
 export function buildRunsListRows(visibleRuns: readonly RunListRow[]): RunsListRow[] {
-  const groups = productFamiliesFirst(groupRunsByFamily(visibleRuns));
+  const groups = groupRunsByFamily(visibleRuns);
   const hierarchicalGroups = groups.filter((group) => group.runs.length > 1);
   const familyIndexById = new Map(
     hierarchicalGroups.map((group, index) => [group.familyId, index]),
@@ -113,7 +112,7 @@ export function selectRecentFamilyShortcuts(
   lane: string,
   limit = 3,
 ): RunFamilyGroup[] {
-  // Shortcuts follow the list: product families first, and no eval families under Hide evals.
+  // Shortcuts follow the list: newest first in every lane, and no eval families under Hide evals.
   const sourceRuns =
     lane === 'product'
       ? selectRunList(filteredRuns, { scope: 'all', lane: 'product' })

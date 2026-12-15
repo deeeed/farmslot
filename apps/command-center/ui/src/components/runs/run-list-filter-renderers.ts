@@ -131,8 +131,6 @@ export interface RunListFilterBarContext<Status extends string, Lane extends str
   statusPills: Option<Status>[];
   laneFilter: Lane;
   lanePills: Option<Lane>[];
-  /** A deep-linked lane the pills do not offer, shown as a removable chip. */
-  extraLaneLabel: string;
   familyFilter: string;
   tagFilter: string;
   quickTags: readonly string[];
@@ -177,11 +175,6 @@ export function renderRunListFilterBar<Status extends string, Lane extends strin
   return html`
     <div class="filter-bar" data-testid="runs-filter-bar">
       ${renderPills('Lane:', ctx.lanePills, ctx.laneFilter, ctx.setLaneFilter, 'runs-lane')}
-      ${ctx.extraLaneLabel
-        ? html`<button class="pill active" @click=${() => ctx.setLaneFilter('' as Lane)}>
-            Lane ${ctx.extraLaneLabel} ×
-          </button>`
-        : nothing}
       ${ctx.showStatus
         ? renderPills(
             'Status:',
@@ -215,10 +208,10 @@ export function renderRunListFilterBar<Status extends string, Lane extends strin
           </button>`
         : nothing}
     </div>
-    ${ctx.quickTags.length
-      ? html`<div class="filter-bar" data-testid="runs-quick-tags">
-          <span class="filter-label">Tags:</span>
-          ${ctx.quickTags.map(
+    <div class="filter-bar" data-testid="runs-quick-tags">
+      <span class="filter-label">Tags:</span>
+      ${ctx.quickTags.length
+        ? ctx.quickTags.map(
             (tag) => html`
               <button
                 class="pill ${ctx.tagFilter === tag ? 'active' : ''}"
@@ -229,9 +222,9 @@ export function renderRunListFilterBar<Status extends string, Lane extends strin
                 ${tag}${ctx.tagFilter === tag ? ' ×' : ''}
               </button>
             `,
-          )}
-        </div>`
-      : nothing}
+          )
+        : html`<button class="pill" disabled>None</button>`}
+    </div>
   `;
 }
 

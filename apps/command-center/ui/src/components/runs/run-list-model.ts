@@ -10,11 +10,9 @@ import {
   type RunStatus,
 } from '@farmslot/protocol';
 import {
-  groupRunsByFamily,
   isArchivableRun,
   isSettledBlockedRun,
   normalizeRunTags,
-  type RunFamilyGroup,
   selectRunList,
   TERMINAL_RUN_STATUSES,
 } from '@farmslot/protocol';
@@ -258,24 +256,10 @@ export function filterRunList(input: FilterRunListInput): readonly RunListRow[] 
   return sortRunList(result, input.sortBy);
 }
 
-/** Family groups in the order their first run appears in the sorted list. */
-export function familyGroupsInListOrder(runs: readonly RunListRow[]): RunFamilyGroup[] {
-  const firstIndex = new Map<string, number>();
-  runs.forEach((run, index) => {
-    const key = `${run.project}::${run.familyId || run.id}`;
-    if (!firstIndex.has(key)) firstIndex.set(key, index);
-  });
-  const indexOf = (group: RunFamilyGroup) =>
-    firstIndex.get(`${group.project}::${group.familyId}`) ?? runs.length;
-  return groupRunsByFamily(runs).sort((left, right) => indexOf(left) - indexOf(right));
-}
+type TaggedRun = Pick<RunListRow, 'tags' | 'createdAt' | 'updatedAt'>;
 
-/** Tags of the most recently updated runs, newest first, plus the active tag if it fell off. */
-export function recentRunTags(
-  runs: readonly Pick<RunListRow, 'tags' | 'createdAt' | 'updatedAt'>[],
-  limit: number,
-  activeTag = '',
-): string[] {
+/** Tags of the most recently updated runs, newest first. */
+function rankRecentRunTags(runs: readonly TaggedRun[], limit: number): string[] {
   const latest = new Map<string, string>();
   for (const run of runs) {
     const at = run.updatedAt || run.createdAt;
@@ -283,10 +267,29 @@ export function recentRunTags(
       if ((latest.get(tag) ?? '') < at) latest.set(tag, at);
     }
   }
-  const tags = [...latest]
+  return [...latest]
     .sort((left, right) => right[1].localeCompare(left[1]) || left[0].localeCompare(right[0]))
     .slice(0, limit)
     .map(([tag]) => tag);
+}
+
+const rankedTagsByRuns = new WeakMap<readonly TaggedRun[], { limit: number; tags: string[] }>();
+
+/**
+ * Quick tags for a run list, ranked once per loaded run array: renders on the same rows (typing
+ * in Search) reuse the ranking. The active tag is pinned on top of it if it fell off.
+ */
+export function recentRunTags(
+  runs: readonly TaggedRun[],
+  limit: number,
+  activeTag = '',
+): readonly string[] {
+  let ranked = rankedTagsByRuns.get(runs);
+  if (ranked?.limit !== limit) {
+    ranked = { limit, tags: rankRecentRunTags(runs, limit) };
+    rankedTagsByRuns.set(runs, ranked);
+  }
+  const { tags } = ranked;
   return activeTag && !tags.includes(activeTag) ? [...tags, activeTag] : tags;
 }
 
