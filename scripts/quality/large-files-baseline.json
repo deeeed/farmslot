@@ -618,7 +618,7 @@
     "services/gateway/src/security/auth.ts": 599,
     "services/gateway/src/server.ts": 1441,
     "services/gateway/src/sources/authority.ts": 873,
-    "services/gateway/src/sources/runtime.ts": 872,
+    "services/gateway/src/sources/runtime.ts": 878,
     "services/gateway/src/tasks/subtasks.ts": 509,
     "services/gateway/src/tasks/watcher.ts": 1689,
     "services/gateway/src/tasks/worker-terminal-contract.ts": 837,

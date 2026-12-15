@@ -3,12 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
-import {
-  containsCredentialLiteral,
-  digestRecipeDocument,
-  isRecord,
-  type Run,
-} from '@farmslot/protocol';
+import { containsCredentialLiteral, isRecord, type Run } from '@farmslot/protocol';
 import { isRunBundleMedia, shouldSkipBundleFilesystemEntry } from '@farmslot/run-bundle';
 
 import { candidateBundleRefs } from '../run-completion/prior-family-proof.js';
@@ -110,6 +105,24 @@ function documentOf(files: Map<string, string>, name: string) {
   }
 }
 
+/** Declared suite cases start `not_executed`; a suite result overlays its resolutions. */
+function caseOutcomes(files: Map<string, string>) {
+  const outcomes = new Map<string, string>();
+  const cases = documentOf(files, 'qa-suite/suite-scope.json')?.cases;
+  if (Array.isArray(cases))
+    for (const row of cases)
+      if (isRecord(row) && typeof row.id === 'string') outcomes.set(row.id, 'not_executed');
+  const resolutions = documentOf(files, 'qa-suite/suite-result.json')?.resolutions;
+  if (Array.isArray(resolutions))
+    for (const row of resolutions) {
+      if (!isRecord(row) || typeof row.id !== 'string') continue;
+      if (row.kind === 'not_executed') outcomes.set(row.id, 'not_executed');
+      else if (row.kind === 'verdict' && (row.status === 'pass' || row.status === 'fail'))
+        outcomes.set(row.id, row.status);
+    }
+  return Object.fromEntries(outcomes);
+}
+
 function describe(run: Run, files: Map<string, string>) {
   const scope = documentOf(files, 'qa-scope.json');
   if (!scope) return;
@@ -122,23 +135,14 @@ function describe(run: Run, files: Map<string, string>) {
     (run.qaSource && run.qaSource.headSha !== headSha)
   )
     return;
-  const proof = documentOf(files, 'qa-proof.json');
-  const digest = proof?.proofDigest ?? documentOf(files, 'qa-result.json')?.proofDigest;
-  const proofDigest =
-    typeof digest === 'string' && /^sha256:[a-f0-9]{64}$/.test(digest)
+  // Layer 1 stage-prior-qa.mjs parity: the digest of the exact qa-proof.json bytes.
+  const proofText = files.get('qa-proof.json');
+  const digest = documentOf(files, 'qa-result.json')?.proofDigest;
+  const proofDigest = proofText
+    ? 'sha256:' + createHash('sha256').update(proofText).digest('hex')
+    : typeof digest === 'string' && /^sha256:[a-f0-9]{64}$/.test(digest)
       ? digest
-      : proof
-        ? digestRecipeDocument(proof)
-        : undefined;
-  const resolutions = documentOf(files, 'qa-suite/suite-result.json')?.resolutions;
-  const outcomes = new Map<string, string>();
-  if (Array.isArray(resolutions))
-    for (const row of resolutions) {
-      if (!isRecord(row) || typeof row.id !== 'string') continue;
-      if (row.kind === 'not_executed') outcomes.set(row.id, 'not_executed');
-      else if (row.kind === 'verdict' && (row.status === 'pass' || row.status === 'fail'))
-        outcomes.set(row.id, row.status);
-    }
+      : undefined;
   const canonical = JSON.stringify([...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   return {
     headSha,
@@ -146,7 +150,7 @@ function describe(run: Run, files: Map<string, string>) {
     ...(proofDigest ? { proofDigest } : {}),
     draftsDigest: 'sha256:' + createHash('sha256').update(canonical).digest('hex'),
     files,
-    priorCaseOutcomes: Object.fromEntries(outcomes),
+    priorCaseOutcomes: caseOutcomes(files),
   };
 }
 

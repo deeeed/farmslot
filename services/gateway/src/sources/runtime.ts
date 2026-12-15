@@ -250,7 +250,11 @@ async function runNodeId(run: Run): Promise<string | undefined> {
   return pool.machine;
 }
 
-export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): Promise<Run> {
+export async function replanSourceRun(
+  run: Run,
+  target: SourceAdmissionTarget,
+  priorQaResolver?: RunCreateInternalOptions['priorQaResolver'],
+): Promise<Run> {
   const request = run.dispatchRequest;
   if (!request) throw new Error('Provisional run has no retained dispatch request');
   const { planRunCreation } = await import('../methods/run.js');
@@ -272,6 +276,7 @@ export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): 
         prWork: run.prWork,
         workflowExecution: run.workflowExecution,
         reviewQaContract: run.reviewQaContract,
+        priorQaResolver,
       },
     );
   // A delegated static review replans as its native owner, not its requester.
@@ -325,11 +330,12 @@ export async function planRunSourceSlots(
   ]);
   const materializer = gateway;
   const resolver = authority;
+  const priorQa = priorQaResolver(); // one prior QA bundle read across candidate slots
   return planRunSlotSources(run, slots, {
     authority: { lock: (context) => resolver.lock(context, prepared) },
     getRun,
     gatewayMaterialization: (lock) => materializer.materialize(lock),
-    replan: replanSourceRun,
+    replan: (candidate, target) => replanSourceRun(candidate, target, priorQa),
     params: (planned) => ({
       ...buildDispatchPreviewParamsForRun(planned),
       ...(planned.metrics.runner ? { runner: planned.metrics.runner } : {}),

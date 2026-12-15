@@ -160,6 +160,18 @@ test('credential literals nested in quoted strings, escaped JSON or URLs are det
     assert.equal(containsCredentialLiteral(text), true, text);
 });
 
+test('PEM private key blocks are credential literals', () => {
+  // Markers are assembled here so no key-shaped literal sits in the source.
+  const dashes = '-'.repeat(5);
+  for (const kind of ['', 'RSA ', 'EC ', 'OPENSSH ', 'ENCRYPTED '])
+    for (const text of [
+      `${dashes}BEGIN ${kind}PRIVATE KEY${dashes}\nAAAA\n${dashes}END ${kind}PRIVATE KEY${dashes}`,
+      JSON.stringify({ key: `${dashes}BEGIN ${kind}PRIVATE KEY${dashes}\nAAAA` }),
+    ])
+      assert.equal(containsCredentialLiteral(text), true, kind);
+  assert.equal(containsCredentialLiteral(`${dashes}BEGIN PUBLIC KEY${dashes}\nAAAA`), false);
+});
+
 test('references, placeholders and ordinary recipe JSON are not credential literals', () => {
   for (const text of [
     '{"access_token": "ok"}',

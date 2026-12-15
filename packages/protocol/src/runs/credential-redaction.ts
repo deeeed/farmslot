@@ -214,6 +214,8 @@ const KEYED_LITERAL =
   /(?<![\w$])(["']?)([A-Za-z][\w-]*)\1[ \t]*[=:][ \t]*('[^'\n]*'|"(?:[^"\\\n]|\\.)*"|`[^`$\n]*`|[^\s&;,'"`)}\]]+)/g;
 /** An HTTP bearer credential: a token of 16+ characters holding a digit or a dot. */
 const BEARER_LITERAL = /\bbearer[ \t]+(?=[\w.~+/=-]*[\d.])[\w.~+/=-]{16,}/i;
+/** A PEM private key block header (PKCS#8, RSA, EC, OpenSSH, encrypted). */
+const PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/;
 
 /** accessToken, APIKey and client-secret become ACCESS_TOKEN, API_KEY and CLIENT_SECRET. */
 function credentialKey(name: string): string {
@@ -241,6 +243,7 @@ const MAX_LITERAL_DEPTH = 4;
  */
 export function containsCredentialLiteral(text: string, depth = 0): boolean {
   if (redactCommandCredentials(text).count > 0 || BEARER_LITERAL.test(text)) return true;
+  if (PRIVATE_KEY_BLOCK.test(text)) return true;
   for (const [, , key, value] of text.matchAll(KEYED_LITERAL)) {
     const name = credentialKey(key);
     // A bare `key` names map entries and list keys in recipes, not a credential.

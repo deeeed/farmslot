@@ -60,6 +60,8 @@ async function resolveCandidate(candidate: Run) {
     );
   }
   const { headSha, baseSha, proofDigest, draftsDigest } = data;
+  // A keepWork release moves the slot to releasedCheckout and clears slotId.
+  const priorSlotId = candidate.slotId ?? candidate.releasedCheckout?.slotId;
   const reference: PriorQaReference = {
     version: 1,
     runId: candidate.id,
@@ -69,7 +71,7 @@ async function resolveCandidate(candidate: Run) {
     stagedDir: 'inputs/prior-qa',
     draftsDigest,
     priorStatus: candidate.status,
-    ...(candidate.slotId ? { priorSlotId: candidate.slotId } : {}),
+    ...(priorSlotId ? { priorSlotId } : {}),
   };
   return { reference, data };
 }

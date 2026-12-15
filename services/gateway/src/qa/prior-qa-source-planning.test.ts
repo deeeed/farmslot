@@ -103,6 +103,8 @@ async function initialize(t: TestContext) {
     projectSelectionKey: () => 'fixture',
     lock: async (context: SourceLock['context']) =>
       sourceTestLock(context.nodeId, context.runId ?? null),
+    // Run creation seals against the fixture lock, which is always current.
+    withCurrentLock: (_lock: SourceLock, commit: () => Promise<unknown>) => commit(),
   }));
   t.mock.method(SourceMaterializer.prototype, 'materialize', async (lock: SourceLock) => ({
     ...sourceTestMaterialization(lock, 'gateway'),
@@ -165,6 +167,30 @@ test('source-backed warm QA planning reads the retained prior bundle once per re
   for (const plan of planned) {
     assert.ok('creationPlan' in plan, 'refusal' in plan ? plan.refusal : 'missing plan');
     assert.equal(plan.creationPlan.priorQa?.runId, prior.id);
+  }
+  assert.equal(bundleReads, 1);
+});
+
+test('delayed FIND_SLOT replans share one prior QA resolution across candidate slots', async (t) => {
+  await initialize(t);
+  const prior = await priorRun(t, 'failed');
+  const { run } = await runCreate(warm, () => {}, { awaitPersist: true });
+  t.after(async () => {
+    store.updateRun(run.id, { status: 'done' });
+    await store.deleteRun(run.id);
+  });
+  assert.equal(run.priorQa?.runId, prior.id);
+  bundleReads = 0;
+  const slots = [
+    { slot: 'a1', machine: 'node-a', project: 'demo' },
+    { slot: 'a2', machine: 'node-a', project: 'demo' },
+    { slot: 'b1', machine: 'node-b', project: 'demo' },
+  ];
+  const plans = [...((await runtime.planRunSourceSlots(run, slots))?.values() ?? [])];
+  assert.equal(plans.length, 3);
+  for (const plan of plans) {
+    assert.ok('run' in plan, 'refusal' in plan ? plan.refusal : 'missing plan');
+    assert.equal(plan.priorQa?.runId, prior.id);
   }
   assert.equal(bundleReads, 1);
 });

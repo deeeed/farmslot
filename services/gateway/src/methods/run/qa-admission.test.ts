@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,8 @@ import {
   type QueueItem,
   resolveReviewQaDispatch,
   ReviewQaConfigurationError,
+  type RunCreateParams,
+  type SlotStatus,
 } from '@farmslot/protocol';
 
 const root = mkdtempSync(path.join(tmpdir(), 'qa-run-admission-'));
@@ -380,8 +383,10 @@ test('warm QA stages only safe retained drafts and retries byte-for-byte', async
 test('explicit warm QA reads the verified bundle after the task is removed', async (t) => {
   const f = fixture();
   const { run, dir, artifacts } = await prior(t, f, 'done');
-  const proofDigest = 'sha256:' + 'c'.repeat(64);
-  writeFileSync(path.join(artifacts, 'qa-proof.json'), JSON.stringify({ proofDigest }));
+  // Layer 1 parity: the digest of the exact qa-proof.json bytes, not a digest it claims.
+  const proof = JSON.stringify({ proofDigest: 'sha256:' + 'c'.repeat(64) });
+  writeFileSync(path.join(artifacts, 'qa-proof.json'), proof);
+  const proofDigest = 'sha256:' + createHash('sha256').update(proof).digest('hex');
   await retainRunFixture(run);
   rmSync(dir, { recursive: true });
   const { run: next } = await runCreate({ ...f.params, priorQaRunId: run.id }, () => {}, {
@@ -573,6 +578,10 @@ test('warm QA never stages credential literals in any key casing', async (t) => 
       'const body = "{\\"accessToken\\": \\"ya29a0AfH6SMBx1234567890\\"}";\n',
     'task-actions/query-url.ts':
       "const url = 'https://api.example/x?access_token=ya29a0AfH6SMBx1234567890';\n",
+    // Assembled so no key-shaped literal sits in the source.
+    'task-actions/deploy-key.json': JSON.stringify({
+      key: `${'-'.repeat(5)}BEGIN OPENSSH PRIVATE KEY${'-'.repeat(5)}\nAAAA`,
+    }),
   };
   const allowed: Record<string, string> = {
     'recipe.json': '{"title": "Open a BTC long", "tokenSymbol": "USDC", "key": "row-BTC"}',
@@ -597,4 +606,88 @@ test('warm QA never stages credential literals in any key casing', async (t) => 
     assert.equal(manifest.stagedFiles.includes(name), false, name);
     assert.equal(existsSync(path.join(task, 'inputs/prior-qa', name)), false, name);
   }
+});
+
+async function stagedManifest(params: RunCreateParams) {
+  const { run: next } = await runCreate(params, () => {}, { awaitPersist: true });
+  try {
+    const task = path.join(root, next.id);
+    mkdirSync(path.join(task, 'inputs'), { recursive: true });
+    await writeQaInput(task, { ...next, executionTemplate: proofTemplate() });
+    return JSON.parse(readFileSync(path.join(task, 'inputs/prior-qa/manifest.json'), 'utf8'));
+  } finally {
+    // One active run per ticket: the next admission needs this one gone.
+    await cleanup(next.id);
+  }
+}
+
+test('warm QA manifest matches Layer 1 proof digest and declared case outcomes', async (t) => {
+  const f = fixture();
+  const { run, artifacts } = await prior(t, f);
+  const resultDigest = 'sha256:' + 'e'.repeat(64);
+  mkdirSync(path.join(artifacts, 'qa-suite'), { recursive: true });
+  const cases = [{ id: 'one' }, { id: 'two' }, { title: 'no id' }];
+  writeFileSync(path.join(artifacts, 'qa-suite/suite-scope.json'), JSON.stringify({ cases }));
+  writeFileSync(
+    path.join(artifacts, 'qa-result.json'),
+    JSON.stringify({ proofDigest: resultDigest }),
+  );
+  const params = { ...f.params, priorQaRunId: run.id };
+  // A failed run that declared cases but never wrote suite-result.json.
+  const first = await stagedManifest(params);
+  assert.equal(first.priorProofDigest, resultDigest);
+  assert.deepEqual(first.priorCaseOutcomes, { one: 'not_executed', two: 'not_executed' });
+  const proof = `{ "proofDigest": "${resultDigest}" }\n`;
+  writeFileSync(path.join(artifacts, 'qa-proof.json'), proof);
+  const resolutions = [{ id: 'one', kind: 'verdict', status: 'pass' }];
+  writeFileSync(
+    path.join(artifacts, 'qa-suite/suite-result.json'),
+    JSON.stringify({ resolutions }),
+  );
+  const second = await stagedManifest(params);
+  assert.equal(
+    second.priorProofDigest,
+    'sha256:' + createHash('sha256').update(proof).digest('hex'),
+  );
+  assert.deepEqual(second.priorCaseOutcomes, { one: 'pass', two: 'not_executed' });
+});
+
+const { resolveDispatchPreviewFromFleet } = await import('../dispatch/preview.js');
+const fleetSlot = (slot: string, branch: string) =>
+  ({
+    slot,
+    machine: 'node-' + slot,
+    project: 'demo-farm',
+    platform: 'ios',
+    health: { ssh: 'LOCAL', device: 'sim:OK', devserver: 'OK', cdp: 'Wallet', fixtures: 'OK' },
+    branch,
+    agent: 'idle',
+    enabled: true,
+    dispatchable: true,
+    lifecycle: 'ready',
+    warm: true,
+  }) as SlotStatus;
+
+test('warm QA keeps the prior slot preference after a keepWork release', async (t) => {
+  const f = fixture();
+  const { run } = await prior(t, f);
+  // release-run-ownership with keepWork moves the slot to releasedCheckout and clears slotId.
+  const releasedCheckout = {
+    slotId: 'prior-slot',
+    branch: 'old',
+    headSha: source.headSha,
+    at: new Date().toISOString(),
+  };
+  updateRun(run.id, { slotId: null, releasedCheckout });
+  const { run: next } = await runCreate({ ...f.params, qaMode: 'warm' }, () => {}, {
+    awaitPersist: true,
+  });
+  t.after(() => cleanup(next.id));
+  assert.equal(next.priorQa?.priorSlotId, 'prior-slot');
+  const fleet = [fleetSlot('cold-slot', 'main'), fleetSlot('prior-slot', 'old')];
+  const params = { project: 'demo-farm', flowType: 'qa' as const, ticketOrPr: 'owner/app#4' };
+  const choose = (options = {}) =>
+    resolveDispatchPreviewFromFleet(params, fleet, undefined, options).preview.slotId;
+  assert.equal(choose(), 'cold-slot');
+  assert.equal(choose({ priorQa: next.priorQa }), 'prior-slot');
 });
