@@ -1,5 +1,5 @@
 import {
-  groupRunsByFamily,
+  orderFamilyGroupsByRunList,
   type RunFamilyGroup,
   type RunListRow,
   selectRecentRunFamilyGroups,
@@ -79,7 +79,7 @@ export function formatRunPositionLabel(
 }
 
 export function buildRunsListRows(visibleRuns: readonly RunListRow[]): RunsListRow[] {
-  const groups = groupRunsByFamily(visibleRuns);
+  const groups = orderFamilyGroupsByRunList(visibleRuns);
   const hierarchicalGroups = groups.filter((group) => group.runs.length > 1);
   const familyIndexById = new Map(
     hierarchicalGroups.map((group, index) => [group.familyId, index]),

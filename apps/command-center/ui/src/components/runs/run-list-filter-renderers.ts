@@ -208,7 +208,11 @@ export function renderRunListFilterBar<Status extends string, Lane extends strin
           </button>`
         : nothing}
     </div>
-    <div class="filter-bar" data-testid="runs-quick-tags">
+    <div
+      class="filter-bar"
+      data-testid="runs-quick-tags"
+      style="flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none"
+    >
       <span class="filter-label">Tags:</span>
       ${ctx.quickTags.length
         ? ctx.quickTags.map(

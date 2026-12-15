@@ -38,11 +38,11 @@ export function sortRunsForFamilyView(runs: readonly RunListRow[]): RunListRow[]
   });
 }
 
-/** Runs grouped by project and family, newest family first; Command Center and Companion share it. */
 function familyKey(project: string, familyId: string): string {
   return `${project}::${familyId}`;
 }
 
+/** Runs grouped by project and family, newest family first; Command Center and Companion share it. */
 export function groupRunsByFamily(runs: readonly RunListRow[]): RunFamilyGroup[] {
   const grouped = new Map<string, { familyId: string; project: string; runs: RunListRow[] }>();
   for (const run of runs) {

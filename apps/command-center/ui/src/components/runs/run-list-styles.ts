@@ -95,6 +95,7 @@ export const runListStyles = css`
     color: ${unsafeCSS(colors.textMuted)};
     font-size: 11px;
     margin-right: 2px;
+    flex-shrink: 0;
   }
   .pill {
     padding: 2px 8px;
@@ -105,6 +106,7 @@ export const runListStyles = css`
     font-family: inherit;
     font-size: 11px;
     cursor: pointer;
+    flex-shrink: 0;
   }
   .pill:hover {
     border-color: ${unsafeCSS(colors.textMuted)}88;
