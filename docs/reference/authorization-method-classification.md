@@ -133,6 +133,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `fs.reveal`                             | admin                |                                                                                    |
 | `fs.write`                              | admin                |                                                                                    |
 | `gateway.doctor`                        | admin                |                                                                                    |
+| `gateway.drain`                         | admin                |                                                                                    |
 | `gateway.performance.get`               | admin                |                                                                                    |
 | `gateway.performance.report`            | authenticated-client |                                                                                    |
 | `gateway.ping`                          | native-owner         |                                                                                    |
@@ -197,6 +198,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.workspace.read`         | native-owner         |                                                                                    |
 | `native.session.workspace.resolve`      | native-owner         |                                                                                    |
 | `node.connect`                          | node-subject         |                                                                                    |
+| `node.drain`                            | admin                |                                                                                    |
 | `node.health`                           | operator             |                                                                                    |
 | `node.health.all`                       | operator             |                                                                                    |
 | `nodes.deploy`                          | admin                |                                                                                    |

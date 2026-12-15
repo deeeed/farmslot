@@ -1,0 +1,1 @@
+- Add `farmslot gateway drain [--instance prod|dev] [--drain-timeout <sec>] [--cancel]` and `farmslot node drain <machine> [--drain-timeout <sec>] [--cancel]`, plus `--drain` / `--drain-timeout` on `farmslot gateway stop` and `restart`. A timeout or SIGINT/SIGTERM cancels the drain and exits non-zero listing the blocking run IDs and steps.

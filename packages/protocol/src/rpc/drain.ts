@@ -1,0 +1,56 @@
+// Pre-restart drain: hold new disruptive work, report what still blocks a restart.
+
+/** Typed refusal a draining node daemon returns for new non-control executions. */
+export const NODE_DRAINING = 'NODE_DRAINING';
+
+export interface DrainState {
+  draining: boolean;
+  drainingSince?: string;
+  reason?: string;
+  /** The drain cancels itself at this time so a crashed caller cannot wedge admissions. */
+  expiresAt?: string;
+}
+
+/** One in-flight disruptive pipeline step (prepare, dispatch, review or finalize/publish). */
+export interface DrainBlocker {
+  runId: string;
+  step: string;
+  machine?: string;
+  startedAt: string;
+}
+
+/** `begin` (default) opens or refreshes the drain, `status` reads it, `cancel` reopens admissions. */
+export type DrainAction = 'begin' | 'status' | 'cancel';
+
+export interface GatewayDrainParams {
+  action?: DrainAction;
+  reason?: string;
+  /** Safety TTL in seconds (default 900, max 21600). */
+  ttlSec?: number;
+}
+
+export interface GatewayDrainStatusResult extends DrainState {
+  /** No disruptive step is in flight; monitoring runs and Chat sessions never count. */
+  drained: boolean;
+  blocking: DrainBlocker[];
+}
+
+export interface NodeDrainParams extends GatewayDrainParams {
+  machine: string;
+}
+
+/** The node daemon's own census: requests it admitted that have not settled. */
+export interface NodeDaemonDrainStatus extends DrainState {
+  activeExecs: number;
+  activeNodeLinkCommands: number;
+  drained: boolean;
+}
+
+export interface NodeDrainStatusResult extends DrainState {
+  machine: string;
+  /** Gateway steps on this machine and daemon executions have all settled. */
+  drained: boolean;
+  blocking: DrainBlocker[];
+  /** Null while the daemon is disconnected or not yet asked to drain. */
+  node: NodeDaemonDrainStatus | null;
+}

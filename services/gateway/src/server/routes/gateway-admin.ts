@@ -5,9 +5,11 @@ import {
   type CredentialListParams,
   type CredentialRevokeParams,
   type GatewayDoctorParams,
+  type GatewayDrainParams,
   type GatewayStatusParams,
   type GatewayUpdateParams,
   Methods,
+  type NodeDrainParams,
   type PairingCandidatesParams,
   type PairingCreateParams,
   type PrincipalBindNativeOwnerParams,
@@ -26,6 +28,7 @@ import { isClientPerformanceReport } from '@farmslot/protocol/performance';
 import { GatewayMethodError } from '../../core/method-error.js';
 import { pairingCandidates, pairingCreate } from '../../fleet/pairing.js';
 import { clipList, clipPush, dropList, dropPush } from '../../methods/clip.js';
+import { gatewayDrain, nodeDrain } from '../../methods/drain.js';
 import { gatewayDoctor } from '../../methods/gateway-doctor.js';
 import { gatewayStatus } from '../../methods/gateway-status.js';
 import { gatewayUpdate } from '../../methods/gateway-update.js';
@@ -89,6 +92,7 @@ export const gatewayAdminRoutes: DomainRouteTable = {
   },
   [Methods.GATEWAY_DOCTOR]: (p, { authRuntime }) =>
     gatewayDoctor(p as GatewayDoctorParams, authRuntime),
+  [Methods.GATEWAY_DRAIN]: (p) => gatewayDrain(p as GatewayDrainParams),
   [Methods.RUNNER_MODEL_CATALOG]: (p, { state }) =>
     runnerModelCatalog(p, {
       legacyInterest: !upstreamObservers.manages(state, Methods.RUNNER_MODEL_CATALOG),
@@ -128,6 +132,7 @@ export const gatewayAdminRoutes: DomainRouteTable = {
   [Methods.PAIRING_CREATE]: (p, { authRuntime }) =>
     pairingCreate(p as PairingCreateParams, authRuntime),
   [Methods.NODE_DEPLOY]: (p) => handleNodeDeploy(p),
+  [Methods.NODE_DRAIN]: (p) => nodeDrain(p as NodeDrainParams),
   [Methods.SOURCES_STATUS]: async (p, { authRuntime, method, state }) => {
     const caller = sourceRpcCaller(authRuntime, state, method);
     const result = await sourcesStatus(p as SourcesStatusParams);

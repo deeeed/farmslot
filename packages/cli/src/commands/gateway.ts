@@ -13,15 +13,7 @@ import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import { bold, cyan, dim, green, red } from '../colors.js';
 import { resolveContext } from '../context.js';
 import { isMachineMode } from '../envelope.js';
-import {
-  assertGatewayUrl,
-  assertProfileName,
-  DEFAULT_GATEWAY_PORT,
-  type GatewayProfile,
-  loadProfiles,
-  loadProfilesOrExit,
-  saveProfiles,
-} from '../gateway-profiles.js';
+import { DEFAULT_GATEWAY_PORT } from '../gateway-profiles.js';
 import {
   type GatewayInstance,
   GatewayService,
@@ -34,6 +26,16 @@ import { resolveGatewayTls } from '../gateway-tls.js';
 import { repoRoot } from '../onboarding/workspace.js';
 import { isStdoutClosed, onStdoutClosed, OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
+
+import {
+  type DrainServiceOptions,
+  drainThen,
+  registerGatewayDrainCommand,
+  withDrainOptions,
+} from './gateway-drain-command.js';
+import { registerProfileSubcommands } from './gateway-profile-commands.js';
+
+export { redactProfile } from './gateway-profile-commands.js';
 
 interface GatewayHealthResult {
   status?: string;
@@ -178,122 +180,14 @@ export function registerGatewayCommand(program: Command): void {
 
   registerProfileSubcommands(gateway);
   registerServiceSubcommands(gateway);
+  registerGatewayDrainCommand(
+    gateway,
+    (instance) =>
+      new GatewayService(systemServiceHost(), parseInstance(instance), resolve(farmslotHome())),
+  );
 }
 
-/** Strip secrets for any output path — tokens never leave the store file. */
-export function redactProfile(name: string, profile: GatewayProfile, active: string | undefined) {
-  return {
-    name,
-    url: profile.url,
-    active: name === active,
-    authMode: profile.authMode ?? null,
-    loggedIn: Boolean(profile.secret || profile.personSession),
-  };
-}
-
-function registerProfileSubcommands(gateway: Command): void {
-  gateway
-    .command('add')
-    .description('Add a named gateway profile')
-    .argument('<name>', 'profile name (lowercase kebab-case)')
-    // Positional URL: the global --url target flag is parsed at program level,
-    // so a same-named subcommand option can never receive a value.
-    .argument('<ws-url>', 'gateway WebSocket URL, e.g. wss://host:7777')
-    .option('--use', 'make this the active profile')
-    .action((name: string, url: string, opts: { use?: boolean }, cmd: Command) => {
-      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
-      try {
-        assertProfileName(name);
-        assertGatewayUrl(url);
-        const profiles = loadProfiles();
-        if (profiles.gateways[name]) {
-          output.error(`profile '${name}' already exists — remove it first or pick another name`);
-          process.exit(1);
-        }
-        profiles.gateways[name] = { url };
-        if (opts.use || !profiles.active) profiles.active = name;
-        saveProfiles(profiles);
-        const entry = redactProfile(name, profiles.gateways[name], profiles.active);
-        if (output.json) output.writeJson(entry);
-        else {
-          output.write(
-            `${green('added')} ${name} ${dim(url)}${entry.active ? ` ${dim('(active)')}` : ''}\n` +
-              `${dim(`next: farmslot login ${name}`)}\n`,
-          );
-        }
-      } catch (err) {
-        output.error(err instanceof Error ? err.message : String(err));
-        process.exit(1);
-      }
-    });
-
-  gateway
-    .command('remove')
-    .description('Remove a gateway profile')
-    .argument('<name>', 'profile name')
-    .action((name: string, _opts: unknown, cmd: Command) => {
-      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
-      const profiles = loadProfilesOrExit(output);
-      if (!profiles.gateways[name]) {
-        output.error(`profile '${name}' not found`);
-        process.exit(1);
-      }
-      delete profiles.gateways[name];
-      if (profiles.active === name) delete profiles.active;
-      saveProfiles(profiles);
-      if (output.json) output.writeJson({ removed: name });
-      else output.write(`${green('removed')} ${name}\n`);
-    });
-
-  gateway
-    .command('list')
-    .description('List gateway profiles (secrets never shown)')
-    .action((_opts: unknown, cmd: Command) => {
-      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
-      const profiles = loadProfilesOrExit(output);
-      const entries = Object.entries(profiles.gateways).map(([name, profile]) =>
-        redactProfile(name, profile, profiles.active),
-      );
-      if (output.json) {
-        output.writeJson({ active: profiles.active ?? null, gateways: entries });
-        return;
-      }
-      if (entries.length === 0) {
-        output.write(
-          `${dim('no profiles — add one with: farmslot gateway add <name> <ws-url>')}\n`,
-        );
-        return;
-      }
-      for (const entry of entries) {
-        const marker = entry.active ? green('* ') : '  ';
-        const auth = entry.loggedIn ? green(`${entry.authMode} (logged in)`) : dim('no credential');
-        output.write(`${marker}${bold(entry.name)}  ${entry.url}  ${auth}\n`);
-      }
-    });
-
-  gateway
-    .command('use')
-    .description('Set the active gateway profile')
-    .argument('<name>', 'profile name')
-    .action((name: string, _opts: unknown, cmd: Command) => {
-      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
-      const profiles = loadProfilesOrExit(output);
-      if (!profiles.gateways[name]) {
-        output.error(
-          `profile '${name}' not found — add it with: farmslot gateway add ${name} <ws-url>`,
-        );
-        process.exit(1);
-      }
-      profiles.active = name;
-      saveProfiles(profiles);
-      if (output.json) output.writeJson({ active: name });
-      else
-        output.write(`${green('active profile:')} ${name} ${dim(profiles.gateways[name].url)}\n`);
-    });
-}
-
-interface ServiceOptions {
-  instance?: string;
+interface ServiceOptions extends DrainServiceOptions {
   port?: string;
   host?: string;
 }
@@ -395,7 +289,9 @@ export function registerServiceSubcommands(
       try {
         const home = resolve(farmslotHome());
         const service = new GatewayService(host(), parseInstance(opts.instance), home);
-        writeServiceStatus(output, verb, await run(service, opts));
+        // Only stop and restart take --drain; without it this runs the action directly.
+        const status = await drainThen(cmd, service, opts, output, () => run(service, opts));
+        writeServiceStatus(output, verb, status);
       } catch (err) {
         output.error(err instanceof Error ? err.message : String(err));
         process.exit(1);
@@ -441,78 +337,83 @@ export function registerServiceSubcommands(
   withInstance(gateway.command('start').description('Start the installed gateway service')).action(
     action('started', (service) => service.start()),
   );
-  withInstance(
-    gateway
-      .command('stop')
-      .description('Stop the gateway service and wait for its process to exit'),
+  withDrainOptions(
+    withInstance(
+      gateway
+        .command('stop')
+        .description('Stop the gateway service and wait for its process to exit'),
+    ),
   ).action(action('stopped', (service) => service.stop()));
-  withInstance(gateway.command('restart').description('Restart the gateway service')).action(
-    action('restarted', (service) => service.restart()),
-  );
+  withDrainOptions(
+    withInstance(gateway.command('restart').description('Restart the gateway service')),
+  ).action(action('restarted', (service) => service.restart()));
   withInstance(
     gateway.command('uninstall').description('Stop the gateway service and remove its plist'),
   ).action(action('uninstalled', (service) => service.uninstall()));
 
-  withInstance(
-    gateway
-      .command('logs')
-      .description('Print the gateway service log')
-      .option('--lines <n>', 'lines to print', '100')
-      .option('--follow', 'keep printing new lines'),
-  ).action((opts: { instance?: string; lines: string; follow?: boolean }, cmd: Command) => {
-    const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
-    try {
-      const service = new GatewayService(host(), parseInstance(opts.instance), farmslotHome());
-      const lines = Number(opts.lines);
-      if (!Number.isInteger(lines) || lines < 0)
-        throw new GatewayServiceError(`--lines must be a whole number (got ${opts.lines})`);
-      const { command, args } = service.logsCommand(lines, opts.follow === true);
-      const child = spawn(command, args, { stdio: ['inherit', 'pipe', 'inherit'] });
-      let stoppedByStdoutClose = false;
-      let drainListener: (() => void) | undefined;
-      const clearDrainListener = () => {
-        if (drainListener) {
-          process.stdout.off('drain', drainListener);
-          drainListener = undefined;
-        }
-      };
-      const offStdoutClosed = onStdoutClosed(() => {
-        stoppedByStdoutClose = true;
-        clearDrainListener();
-        child.kill('SIGTERM');
-      });
-      child.stdout?.on('data', (chunk: Buffer) => {
-        if (stoppedByStdoutClose || isStdoutClosed()) return;
-        if (!process.stdout.write(chunk) && child.stdout && !stoppedByStdoutClose) {
-          child.stdout.pause();
-          clearDrainListener();
-          drainListener = () => {
+  registerServiceLogs(withInstance(gateway.command('logs')), host);
+}
+
+/** `farmslot gateway logs`: print, or follow, the installed service log. */
+function registerServiceLogs(logs: Command, host: () => ServiceHost): void {
+  logs
+    .description('Print the gateway service log')
+    .option('--lines <n>', 'lines to print', '100')
+    .option('--follow', 'keep printing new lines')
+    .action((opts: { instance?: string; lines: string; follow?: boolean }, cmd: Command) => {
+      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
+      try {
+        const service = new GatewayService(host(), parseInstance(opts.instance), farmslotHome());
+        const lines = Number(opts.lines);
+        if (!Number.isInteger(lines) || lines < 0)
+          throw new GatewayServiceError(`--lines must be a whole number (got ${opts.lines})`);
+        const { command, args } = service.logsCommand(lines, opts.follow === true);
+        const child = spawn(command, args, { stdio: ['inherit', 'pipe', 'inherit'] });
+        let stoppedByStdoutClose = false;
+        let drainListener: (() => void) | undefined;
+        const clearDrainListener = () => {
+          if (drainListener) {
+            process.stdout.off('drain', drainListener);
             drainListener = undefined;
-            if (!stoppedByStdoutClose && !isStdoutClosed()) {
-              child.stdout?.resume();
-            }
-          };
-          process.stdout.once('drain', drainListener);
-        }
-      });
-      child.once('error', (error) => {
-        clearDrainListener();
-        offStdoutClosed();
-        output.error(`tail failed to start: ${error.message}`);
-        process.exitCode = 1;
-      });
-      child.once('exit', (code, signal) => {
-        clearDrainListener();
-        offStdoutClosed();
-        if (stoppedByStdoutClose || signal === 'SIGPIPE') {
-          process.exitCode = 0;
-        } else {
-          process.exitCode = code ?? 1;
-        }
-      });
-    } catch (err) {
-      output.error(err instanceof Error ? err.message : String(err));
-      process.exit(1);
-    }
-  });
+          }
+        };
+        const offStdoutClosed = onStdoutClosed(() => {
+          stoppedByStdoutClose = true;
+          clearDrainListener();
+          child.kill('SIGTERM');
+        });
+        child.stdout?.on('data', (chunk: Buffer) => {
+          if (stoppedByStdoutClose || isStdoutClosed()) return;
+          if (!process.stdout.write(chunk) && child.stdout && !stoppedByStdoutClose) {
+            child.stdout.pause();
+            clearDrainListener();
+            drainListener = () => {
+              drainListener = undefined;
+              if (!stoppedByStdoutClose && !isStdoutClosed()) {
+                child.stdout?.resume();
+              }
+            };
+            process.stdout.once('drain', drainListener);
+          }
+        });
+        child.once('error', (error) => {
+          clearDrainListener();
+          offStdoutClosed();
+          output.error(`tail failed to start: ${error.message}`);
+          process.exitCode = 1;
+        });
+        child.once('exit', (code, signal) => {
+          clearDrainListener();
+          offStdoutClosed();
+          if (stoppedByStdoutClose || signal === 'SIGPIPE') {
+            process.exitCode = 0;
+          } else {
+            process.exitCode = code ?? 1;
+          }
+        });
+      } catch (err) {
+        output.error(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
+    });
 }

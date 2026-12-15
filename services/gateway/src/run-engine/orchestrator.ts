@@ -108,6 +108,7 @@ import {
   resolveCIWatchTerminalPatch,
   resolveRunDispatchRunnerModel,
 } from './dispatch-policy.js';
+import { admitRunStep } from './drain-admission.js';
 import {
   createEngineDecision,
   handleCollisionDecision,
@@ -1866,18 +1867,25 @@ export function startOrphanReconciler(): void {
 type StepIO = { inputs?: Record<string, unknown>; outputs?: Record<string, unknown> };
 
 async function executeStep(runId: string, step: string, generation: number): Promise<StepIO> {
-  return withRunSessionUsageContext(runId, step, () =>
-    runManagedStepWithTransientRetry({
-      runId,
-      stepName: step,
-      generation,
-      execute: () => executeStepWithUsage(runId, step, generation),
-      getRun,
-      isShuttingDown: isGatewayShuttingDown,
-      updateRunStep,
-      broadcast: broadcastFn,
-    }),
-  );
+  const release = await admitRunStep(runId, step, generation, broadcastFn);
+  // Abandoned while drain-held: driveRun's post-step checks see why and end the loop.
+  if (!release) return {};
+  try {
+    return await withRunSessionUsageContext(runId, step, () =>
+      runManagedStepWithTransientRetry({
+        runId,
+        stepName: step,
+        generation,
+        execute: () => executeStepWithUsage(runId, step, generation),
+        getRun,
+        isShuttingDown: isGatewayShuttingDown,
+        updateRunStep,
+        broadcast: broadcastFn,
+      }),
+    );
+  } finally {
+    release();
+  }
 }
 
 async function executeStepWithUsage(

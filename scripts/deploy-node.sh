@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploy-node.sh — Deploy/update farmslot node to any fleet machine
-# Usage: bash scripts/deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only]
+# Usage: bash scripts/deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--drain [--drain-timeout sec]]
 #
 # Supports:
 #   macOS local  (runner-local) — launchd LaunchAgent
@@ -18,7 +18,12 @@
 # elsewhere (the dev stack's own node on the gateway machine). --packs-only syncs
 # only the pool configs and pack files (project.json, setup/, scripts/, templates,
 # checklists): no node bundle, deps, node token, CLI or service restart, so it is
-# safe while the node has live runs. CLI_LOCK_WAIT_SECONDS (default 600) bounds the wait
+# safe while the node has live runs. --drain first runs `farmslot node drain` (through the
+# CLI's target gateway: FARMSLOT_URL or the active profile) so no new run step or exec starts
+# and in-flight ones finish; a drain failure or timeout (--drain-timeout, default 300s) stops
+# the deploy before it changes anything, and an exit before the restarted service is verified
+# cancels the drain. Running tmux workers and Chat hosts are never stopped by the drain.
+# CLI_LOCK_WAIT_SECONDS (default 600) bounds the wait
 # for another deploy's CLI refresh on the same machine, and
 # CLI_VERIFY_TIMEOUT_SECONDS (default 120) the CLI body; each tmux client is
 # separately bounded to at most five seconds.
@@ -57,6 +62,8 @@ NODE_TOKEN_FROM_FILE=false
 REFRESH_CLI=false
 CLI_ONLY=false
 PACKS_ONLY=false
+DRAIN=false
+DRAIN_TIMEOUT=300
 ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -95,6 +102,18 @@ while [[ $# -gt 0 ]]; do
       PACKS_ONLY=true
       shift
       ;;
+    --drain)
+      DRAIN=true
+      shift
+      ;;
+    --drain-timeout)
+      DRAIN_TIMEOUT="${2:?--drain-timeout requires seconds}"
+      shift 2
+      ;;
+    --drain-timeout=*)
+      DRAIN_TIMEOUT="${1#*=}"
+      shift
+      ;;
     --node-token-file)
       NODE_TOKEN_FILE="${2:?--node-token-file requires a path}"
       shift 2
@@ -123,12 +142,20 @@ if [[ "$NO_NODE_TOKEN" == true && ( -n "$NODE_TOKEN_FILE" || -n "${FARMSLOT_NODE
   echo '[deploy] ERROR: --no-node-token contradicts --node-token-file or a FARMSLOT_NODE_TOKEN in the environment' >&2
   exit 1
 fi
+if [[ "$DRAIN" == true && ( "$PACKS_ONLY" == true || "$CLI_ONLY" == true ) ]]; then
+  echo '[deploy] ERROR: --drain applies to a node service restart; --packs-only and --cli-only restart nothing' >&2
+  exit 1
+fi
+if [[ ! "$DRAIN_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+  echo "[deploy] ERROR: --drain-timeout must be a positive whole number of seconds (got '$DRAIN_TIMEOUT')" >&2
+  exit 1
+fi
 if [[ "$PACKS_ONLY" == true && -n "$NODE_TOKEN_FILE" ]]; then
   echo '[deploy] ERROR: --packs-only needs no node token; drop --node-token-file' >&2
   exit 1
 fi
 
-MACHINE="${1:?Usage: deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only]}"
+MACHINE="${1:?Usage: deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--drain [--drain-timeout sec]]}"
 GATEWAY_IP="${2:-}"
 
 # --instance is the legacy deployment alias. An explicit --home selects the target marker.
@@ -706,7 +733,32 @@ if [[ "$DRY_RUN" == true ]]; then
   launchd_node_arguments
   launchd_instance_env_xml
   systemd_instance_env_lines
+  if [[ "$DRAIN" == true ]]; then
+    printf 'drain node %q timeout=%ss before the service restart\n' "$NODE_MACHINE_NAME" "$DRAIN_TIMEOUT"
+  fi
   exit 0
+fi
+
+# --- Drain before anything changes: fail closed, undrain on any exit before a verified restart ---
+DRAIN_HELD=false
+drain_cli() { node "$REPO_ROOT/packages/cli/bin/farmslot.mjs" "$@"; }
+undrain_unless_restarted() {
+  local status=$?
+  if [[ "$DRAIN_HELD" == true ]]; then
+    echo "[deploy] cancelling the drain on $NODE_MACHINE_NAME: the restarted service was not verified" >&2
+    drain_cli node drain "$NODE_MACHINE_NAME" --cancel >&2 ||
+      echo "[deploy] WARN: drain cancel failed; it expires on its own (TTL)" >&2
+  fi
+  return "$status"
+}
+if [[ "$DRAIN" == true ]]; then
+  trap undrain_unless_restarted EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  echo "[deploy] draining node $NODE_MACHINE_NAME (timeout ${DRAIN_TIMEOUT}s)..."
+  # The CLI cancels its own drain on timeout or interrupt, so only a later failure needs the trap.
+  drain_cli node drain "$NODE_MACHINE_NAME" --drain-timeout "$DRAIN_TIMEOUT" --reason "deploy-node.sh"
+  DRAIN_HELD=true
 fi
 
 LOCAL_CAPTURE_HELPER=""
@@ -976,6 +1028,8 @@ PLIST
   run "$(launchd_reload_script "$PLIST_NAME" "$PLIST_REL" "$REMOTE_DIR/node.log")"
   echo "[deploy] verifying..."
   run "launchctl print gui/\$(id -u)/$PLIST_NAME | grep -E 'state = running|pid ='"
+  # A new node process clears its gateway-side drain when it registers.
+  DRAIN_HELD=false
   echo ""
   echo "[deploy] done."
   echo "  Logs:   tail -f $REMOTE_DIR/node.log"
@@ -1020,6 +1074,7 @@ UNIT
   run "$(systemd_restart_script "$UNIT_NAME" "$REMOTE_DIR/node.log")"
   echo "[deploy] verifying..."
   run "systemctl --user is-active --quiet $UNIT_NAME && systemctl --user show $UNIT_NAME --property=ActiveState --property=SubState --property=MainPID"
+  DRAIN_HELD=false
   echo ""
   echo "[deploy] done."
   echo "  Logs:   tail -f $REMOTE_DIR/node.log"

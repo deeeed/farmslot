@@ -7,7 +7,7 @@ export const Methods = {
   GATEWAY_PERFORMANCE_GET: 'gateway.performance.get',
   GATEWAY_PERFORMANCE_REPORT: 'gateway.performance.report',
   GATEWAY_DOCTOR: 'gateway.doctor',
-
+  GATEWAY_DRAIN: 'gateway.drain',
   // Connection-bound shared collector observers
   RESOURCE_OBSERVERS_REPLACE: 'resource.observers.replace',
 
@@ -233,7 +233,7 @@ export const Methods = {
   SOURCES_PIN: 'sources.pin',
   SOURCES_UNPIN: 'sources.unpin',
   NODE_DEPLOY: 'nodes.deploy',
-
+  NODE_DRAIN: 'node.drain',
   // Task
   TASK_PROGRESS: 'task.progress',
 

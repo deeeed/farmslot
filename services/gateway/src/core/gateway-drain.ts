@@ -1,0 +1,199 @@
+// gateway-drain.ts: the single owner of pre-restart drain state.
+//
+// A drain holds new disruptive pipeline steps (prepare, dispatch, review, finalize/publish)
+// gateway-wide or for one machine, and counts the ones still in flight. Monitoring runs,
+// queued runs and Chat sessions never enter the census. Every drain carries a TTL so a
+// caller that crashed mid-deploy cannot leave admissions closed.
+import {
+  type DrainBlocker,
+  type DrainState,
+  type GatewayDrainParams,
+  type GatewayDrainStatusResult,
+  PipelineSteps as S,
+} from '@farmslot/protocol';
+
+import { GatewayMethodError } from './method-error.js';
+
+const DEFAULT_TTL_SEC = 900;
+const MAX_TTL_SEC = 6 * 60 * 60;
+const DISRUPTIVE_STEPS: ReadonlySet<string> = new Set([
+  S.PREPARE,
+  S.DISPATCH,
+  S.REVIEW,
+  S.FINALIZE,
+]);
+
+interface Hold {
+  since: string;
+  reason?: string;
+  expiresAt: number;
+  timer: ReturnType<typeof setTimeout>;
+  /** Node daemon pid when the machine drain began; a different pid means the node restarted. */
+  nodePid?: number;
+}
+
+let gatewayHold: Hold | undefined;
+const machineHolds = new Map<string, Hold>();
+const inflight = new Map<number, DrainBlocker>();
+const waiters = new Set<() => void>();
+let nextToken = 0;
+
+/** Wake held step starts so each rechecks admission and its own run state. */
+function wake(): void {
+  const pending = [...waiters];
+  waiters.clear();
+  for (const resume of pending) resume();
+}
+
+function ttlMs(ttlSec: number | undefined): number {
+  const sec = ttlSec ?? DEFAULT_TTL_SEC;
+  if (!Number.isFinite(sec) || sec <= 0 || sec > MAX_TTL_SEC)
+    throw new GatewayMethodError('INVALID_PARAMS', `ttlSec must be in (0, ${MAX_TTL_SEC}]`);
+  return sec * 1000;
+}
+
+function openHold(
+  previous: Hold | undefined,
+  params: GatewayDrainParams,
+  expire: () => void,
+): Hold {
+  const ms = ttlMs(params.ttlSec);
+  if (previous) clearTimeout(previous.timer);
+  const timer = setTimeout(expire, ms);
+  timer.unref?.();
+  return {
+    since: previous?.since ?? new Date().toISOString(),
+    reason: params.reason ?? previous?.reason,
+    expiresAt: Date.now() + ms,
+    timer,
+    nodePid: previous?.nodePid,
+  };
+}
+
+function stateOf(hold: Hold | undefined): DrainState {
+  if (!hold) return { draining: false };
+  return {
+    draining: true,
+    drainingSince: hold.since,
+    ...(hold.reason ? { reason: hold.reason } : {}),
+    expiresAt: new Date(hold.expiresAt).toISOString(),
+  };
+}
+
+export function isDisruptiveStep(step: string): boolean {
+  return DISRUPTIVE_STEPS.has(step);
+}
+
+export function beginGatewayDrain(params: GatewayDrainParams = {}): GatewayDrainStatusResult {
+  gatewayHold = openHold(gatewayHold, params, () => {
+    console.warn('[drain] gateway drain expired; admissions reopened');
+    cancelGatewayDrain();
+  });
+  return gatewayDrainStatus();
+}
+
+export function cancelGatewayDrain(): GatewayDrainStatusResult {
+  if (gatewayHold) clearTimeout(gatewayHold.timer);
+  gatewayHold = undefined;
+  wake();
+  return gatewayDrainStatus();
+}
+
+export function gatewayDrainStatus(): GatewayDrainStatusResult {
+  const blocking = [...inflight.values()];
+  return { ...stateOf(gatewayHold), drained: blocking.length === 0, blocking };
+}
+
+export function isGatewayDraining(): boolean {
+  return gatewayHold !== undefined;
+}
+
+export function beginMachineDrain(
+  machine: string,
+  params: GatewayDrainParams,
+  nodePid: number | undefined,
+): DrainState {
+  const hold = openHold(machineHolds.get(machine), params, () => {
+    console.warn(`[drain] node ${machine} drain expired; admissions reopened`);
+    cancelMachineDrain(machine);
+  });
+  hold.nodePid ??= nodePid;
+  machineHolds.set(machine, hold);
+  return stateOf(hold);
+}
+
+export function cancelMachineDrain(machine: string): boolean {
+  const hold = machineHolds.get(machine);
+  if (!hold) return false;
+  clearTimeout(hold.timer);
+  machineHolds.delete(machine);
+  wake();
+  return true;
+}
+
+export function machineDrainState(machine: string): DrainState {
+  return stateOf(machineHolds.get(machine));
+}
+
+export function isMachineDraining(machine: string): boolean {
+  return machineHolds.has(machine);
+}
+
+/** A replacement daemon process starts undrained, so the gateway-side hold ends with it. */
+export function clearMachineDrainForNodeProcess(machine: string, pid: number): void {
+  const hold = machineHolds.get(machine);
+  // An unknown pid means the daemon was offline when the drain began; any registration is new.
+  if (!hold || hold.nodePid === pid) return;
+  console.log(`[drain] node ${machine} restarted (pid ${hold.nodePid} -> ${pid}); drain cleared`);
+  cancelMachineDrain(machine);
+}
+
+export function machineDrainBlockers(machine: string): DrainBlocker[] {
+  return [...inflight.values()].filter((blocker) => blocker.machine === machine);
+}
+
+function admissionHoldReason(machine: string | undefined): string | null {
+  if (gatewayHold) return 'gateway draining';
+  if (machine && machineHolds.has(machine)) return `node ${machine} draining`;
+  return null;
+}
+
+export interface DisruptiveAdmission {
+  runId: string;
+  step: string;
+  machine?: string;
+  /** Called once when the step is held; lets the caller surface the hold. */
+  onHeld?: (reason: string) => void;
+  /** Rechecked after every drain change; false abandons the admission. */
+  stillWanted: () => boolean;
+}
+
+/**
+ * Wait until no drain covers this step, then count it in flight. Returns the release
+ * callback, or null when the caller stopped wanting the step while it was held.
+ */
+export async function admitDisruptiveStep(
+  admission: DisruptiveAdmission,
+): Promise<(() => void) | null> {
+  let notified = false;
+  for (;;) {
+    const reason = admissionHoldReason(admission.machine);
+    if (!reason) break;
+    if (!notified) {
+      notified = true;
+      admission.onHeld?.(reason);
+    }
+    await new Promise<void>((resume) => waiters.add(resume));
+    if (!admission.stillWanted()) return null;
+  }
+  const token = ++nextToken;
+  inflight.set(token, {
+    runId: admission.runId,
+    step: admission.step,
+    ...(admission.machine ? { machine: admission.machine } : {}),
+    startedAt: new Date().toISOString(),
+  });
+  return () => {
+    inflight.delete(token);
+  };
+}

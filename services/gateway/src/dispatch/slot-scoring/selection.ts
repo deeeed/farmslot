@@ -4,6 +4,7 @@ import {
   type SlotStatus,
 } from '@farmslot/protocol';
 
+import { isMachineDraining } from '../../core/gateway-drain.js';
 import { slotCapabilityBlocker } from '../../run-engine/slot-capability-requirements.js';
 import type { AutomaticSlotLoad } from '../pressure-admission.js';
 import { JIRA_KEY_RE, normalizeTicketRef } from '../ticket-ref.js';
@@ -189,6 +190,8 @@ function isCandidateSlotEligible(
     return false;
   if (slotModelNodeBlocker(s, selected)) return false;
   if (selected.pressureRejectedMachines?.has(s.machine)) return false;
+  // A draining node takes no new runs; the picker waits or chooses another machine.
+  if (isMachineDraining(s.machine)) return false;
   if (
     slotBranchCheckoutBlocker(s, slots, selected.targetBranch, selected.releasableBranchHolderIds)
   ) {

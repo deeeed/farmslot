@@ -1,0 +1,1 @@
+- Add the `gateway.drain` and `node.drain` RPC contracts (`begin`, `status`, `cancel`), drain status and blocker types, and the `NODE_DRAINING` refusal code.

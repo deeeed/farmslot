@@ -1,0 +1,2 @@
+- While draining, the node refuses new `exec`, `task.runtime` and non-control node-link commands with `NODE_DRAINING` before running them, lets admitted ones finish, and reports when none is active. Running tmux workers, observation and native Chat hosts are untouched.
+- `scripts/deploy-node.sh --drain [--drain-timeout <sec>]` drains the node before changing anything, fails closed when the drain fails, and cancels the drain on any exit before the restarted service is verified.

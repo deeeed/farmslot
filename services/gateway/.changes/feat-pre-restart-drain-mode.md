@@ -1,0 +1,3 @@
+- Add pre-restart drain: `gateway.drain` holds new prepare, dispatch, review and finalize steps gateway-wide and reports the ones still in flight. Monitoring runs, queued runs and Chat sessions never block it. `/health` reports `draining`.
+- Add `node.drain`: slot selection skips the draining machine, its runs hold their next disruptive step, and the node daemon is asked to drain once no gateway step on it is in flight. A node that answers `NODE_DRAINING` counts as not admitted. A restarted node clears its drain when it registers.
+- Every drain carries a TTL (default 15 minutes) so a crashed caller cannot leave admissions closed.

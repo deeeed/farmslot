@@ -12,6 +12,7 @@ import {
 import type { NodeFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { setNodeFarmPathsLookup } from '@farmslot/slot-config';
 
+import { clearMachineDrainForNodeProcess } from '../core/gateway-drain.js';
 import { revokeNodeFileObservations } from '../resources/node-file-observations.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { publishWorkerResources, scheduleWorkerStatusExpiry } from '../resources/worker-changes.js';
@@ -231,6 +232,7 @@ export function registerNode(
   );
   const previous = nodes.get(machine);
   if (previous) revokeNodeFileObservations(previous.ws);
+  clearMachineDrainForNodeProcess(machine, pid);
   // The same process reconnecting keeps the record of the duplicates it refused.
   const refusals =
     previous?.pid === pid
