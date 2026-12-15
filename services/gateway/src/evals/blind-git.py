@@ -1467,6 +1467,19 @@ def prefetch_partial_clone(repo, snapshots, scratch_root):
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+# A concurrent Git command (status polling, a background refresh) can hold index.lock
+# briefly. Moving .git while it exists strands the lock in the capsule and breaks the swap.
+INDEX_LOCK_WAIT_S = 5.0
+
+
+def wait_for_index_lock(git_dir):
+    lock = Path(git_dir) / 'index.lock'
+    deadline = time.monotonic() + float(os.environ.get('FARMSLOT_BLIND_GIT_LOCK_WAIT_SECS', INDEX_LOCK_WAIT_S))
+    while lock.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return lock if lock.exists() else None
+
+
 def isolate(spec):
     # One isolation per capsule at a time: a timed-out caller can leave one running.
     capsule = Path(spec['capsule'])
@@ -1566,6 +1579,10 @@ def isolate_locked(spec):
                            [spec['baseSha']] + ([spec['proof']['baseSha']] if spec.get('proof') else []),
                            state, capsule)
         save(journal, state)
+        # Never delete a held lock: its owner may be a live Git process. Fail before moving .git.
+        held = wait_for_index_lock(original_directory)
+        if held:
+            raise RuntimeError(f'Blind trial repository index.lock remained held before isolation: {held}')
         (repo / '.git').rename(original)
         source = original if state['originalIsDirectory'] else original_directory
         # The original index knows which later tracked files must disappear.
@@ -1582,6 +1599,7 @@ def isolate_locked(spec):
                 (repo / '.git').rename(capsule / 'failed.git')
             original.rename(repo / '.git')
             restore_submodule_entries(state)
+            wait_for_index_lock(original_directory)
             git(repo, 'reset', '--hard', state['originalHead'])
         restore_ignored(repo, capsule, state)
         state['phase'] = 'restored'

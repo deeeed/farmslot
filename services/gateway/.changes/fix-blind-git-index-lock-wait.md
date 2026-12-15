@@ -1,0 +1,1 @@
+- Blind eval isolation now waits up to 5 seconds for a concurrent Git command's `index.lock` to clear before moving `.git`, and fails cleanly without moving `.git` or deleting the lock if it stays held.
