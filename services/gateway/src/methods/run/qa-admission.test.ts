@@ -300,6 +300,7 @@ test('warm QA stages only safe retained drafts and retries byte-for-byte', async
   ];
   for (const name of [
     ...files,
+    'qa-suite/smoke/recipe.json',
     'task-actions/.env',
     'task-actions/logs/raw.json',
     'task-actions/trace.json',
@@ -338,6 +339,7 @@ test('warm QA stages only safe retained drafts and retries byte-for-byte', async
   next.executionTemplate = proofInputFixture().executionTemplate;
   const task = path.join(root, next.id);
   mkdirSync(path.join(task, 'inputs'), { recursive: true });
+  updateRun(run.id, { slotId: null });
   await writeQaInput(task, next);
   await writeQaInput(task, next);
   assert.deepEqual(

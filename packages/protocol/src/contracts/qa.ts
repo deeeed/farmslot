@@ -11,6 +11,14 @@ export interface PriorQaReference {
   priorStatus: string;
 }
 
+/* The worker and source revalidation bind only retained evidence. Slot and status
+ * describe admission time and may change when an operator releases the slot. */
+export function priorQaInput(prior: PriorQaReference | undefined) {
+  if (!prior) return;
+  const { version, runId, headSha, baseSha, proofDigest, stagedDir } = prior;
+  return { version, runId, headSha, baseSha, ...(proofDigest ? { proofDigest } : {}), stagedDir };
+}
+
 /** A prior run is itself an explicit request for warm QA. */
 export function qaDispatchMode(input: {
   flowType?: string;

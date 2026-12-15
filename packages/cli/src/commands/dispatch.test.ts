@@ -12,6 +12,7 @@ import {
   renderAdmissionControl,
   renderInheritedAcceptance,
   renderPressureAdmission,
+  renderPreviewHistory,
 } from './dispatch.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -225,4 +226,19 @@ test('the dispatch preview prints the criteria a pr-complete run inherits (F286)
     ),
     /inherited from run gone, unreadable: no parent/,
   );
+});
+
+test('warm QA preview names the prior run and its head', () => {
+  const lines = renderPreviewHistory({
+    priorQa: {
+      version: 1,
+      runId: 'prior-id',
+      headSha: 'a'.repeat(40),
+      baseSha: 'b'.repeat(40),
+      priorStatus: 'blocked',
+      stagedDir: 'inputs/prior-qa',
+    },
+  });
+  assert.match(lines.join(' '), /prior-id.*aaaaaaaa/);
+  assert.deepEqual(renderPreviewHistory({}), []);
 });

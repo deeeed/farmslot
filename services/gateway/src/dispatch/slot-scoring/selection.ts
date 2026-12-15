@@ -175,10 +175,7 @@ export function compareSlotLoads(
 }
 
 function unavailablePriorSlot(s: SlotStatus, selected: SlotSelectionOptions) {
-  return (
-    selected.priorQa?.priorSlotId === s.slot &&
-    (!s.dispatchable || s.health.ssh === 'FAIL' || s.agent !== 'idle')
-  );
+  return selected.priorQa?.priorSlotId === s.slot && (!s.dispatchable || s.health.ssh === 'FAIL');
 }
 
 function isCandidateSlotEligible(
@@ -250,7 +247,9 @@ export function findBestSlot(
   // A previous QA slot is a preference among eligible slots, never a pin.
   if (options?.priorQa || options?.plans) {
     const prior = candidates.find(
-      (slot) => slotSelectionOptionsFor(slot, options)?.priorQa?.priorSlotId === slot.slot,
+      (slot) =>
+        slot.agent === 'idle' &&
+        slotSelectionOptionsFor(slot, options)?.priorQa?.priorSlotId === slot.slot,
     );
     if (prior) return prior;
   }

@@ -2,7 +2,7 @@ import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from 
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import type { Run } from '@farmslot/protocol';
+import { priorQaInput, type Run } from '@farmslot/protocol';
 
 import { explicitPriorQa } from '../qa/lineage.js';
 import { readRegularDraft } from '../qa/prior-artifacts.js';
@@ -48,7 +48,8 @@ export async function stagePriorQaSidecars(task: string, run: Run) {
     },
     prior.runId,
   );
-  if (!isDeepStrictEqual(reference, prior))
+  const input = priorQaInput(prior);
+  if (!isDeepStrictEqual(priorQaInput(reference), input))
     throw new Error('Prior QA reference changed after admission');
   const { files, priorCaseOutcomes } = data;
   files.set(
@@ -84,6 +85,5 @@ export async function stagePriorQaSidecars(task: string, run: Run) {
       await rm(temp, { recursive: true, force: true });
     }
   }
-  const { version, runId, headSha, baseSha, proofDigest, stagedDir } = prior;
-  return { version, runId, headSha, baseSha, ...(proofDigest ? { proofDigest } : {}), stagedDir };
+  return input;
 }

@@ -287,7 +287,7 @@ export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): 
     dispatchRequest: run.dispatchRequest,
     workflowExecution: plan.workflowExecution,
     reviewQa: plan.reviewQa,
-    priorQa: plan.priorQa,
+    priorQa: run.priorQa,
     qaAfterReview: run.qaAfterReview,
     directReviewPublication: plan.directReviewPublication,
     ...(plan.skillsSourceOverride ? { skillsSourceOverride: plan.skillsSourceOverride } : {}),

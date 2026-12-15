@@ -132,7 +132,7 @@ export function assertDuplicateRunAllowed(
       !(
         params.flowType === 'qa' &&
         r.flowType === 'qa' &&
-        r.id === params.priorQaRunId &&
+        params.priorQaRunId &&
         (r.status === 'failed' || isSettledBlockedRun(r))
       ),
   );
