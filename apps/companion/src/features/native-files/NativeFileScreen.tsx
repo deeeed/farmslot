@@ -24,7 +24,7 @@ export function NativeFileScreen({ viewModel: vm, actions }: Screen) {
         Alert.alert('Could not open link', error.message),
       );
     if (link.kind !== 'file' || !vm.route || !vm.path) return;
-    const location = nativeLinkedFileLocation(href, vm.path, vm.route.cwd);
+    const location = nativeLinkedFileLocation(href, vm.resolvedPath ?? vm.path, vm.route.cwd);
     if (!location) {
       Alert.alert('Cannot open this file', 'Use a file path supported by this session.');
       return;

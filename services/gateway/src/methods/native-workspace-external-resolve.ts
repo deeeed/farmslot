@@ -257,25 +257,52 @@ async function resolveCanonicalExternalPath(
   }
 }
 
+interface ExternalRoot {
+  configured: string;
+  canonical: string;
+  blockedReason?: string;
+}
+
+export function matchingExternalRootPath(root: ExternalRoot, target: string): string | null {
+  const { configured, canonical } = root;
+  const paths =
+    configured.length > canonical.length ? [configured, canonical] : [canonical, configured];
+  for (const prefix of paths) {
+    if (target === prefix || relativeInsideRoot(prefix, target)) return prefix;
+  }
+  return null;
+}
+
 export async function canonicalExternalRoots(
   executionNodeId: string,
   homeDir: string | undefined,
   deps: ExternalWorkspaceDeps,
-): Promise<{ configured: string; canonical: string }[]> {
+): Promise<ExternalRoot[]> {
   const settings = await (deps.readExternalFileSettings ?? readExternalFileSettings)();
   const roots = await Promise.all(
     settings.externalFileAllowlistRoots.map(async (root) => {
       const configured = normalizeExternalPath(root, homeDir);
-      if (!configured || checkExternalFileDenylist(configured, { homeDir }).blocked) return null;
+      if (!configured) return null;
+      const lexical = checkExternalFileDenylist(configured, { homeDir });
+      if (lexical.blocked) {
+        return {
+          configured,
+          canonical: configured,
+          blockedReason: lexical.reason ?? 'sensitive folder',
+        };
+      }
       try {
         const canonical = await resolveCanonicalExternalPath(
           executionNodeId,
           configured,
           deps.remoteRequest,
         );
-        return checkExternalFileDenylist(canonical, { homeDir }).blocked
-          ? null
-          : { configured, canonical };
+        const denial = checkExternalFileDenylist(canonical, { homeDir });
+        return {
+          configured,
+          canonical,
+          ...(denial.blocked ? { blockedReason: denial.reason ?? 'sensitive folder' } : {}),
+        };
       } catch (error) {
         // A shared setting may name a directory that is absent or inaccessible on this node.
         if (
@@ -315,11 +342,16 @@ async function resolveLayer2ExternalTarget(params: {
     );
   }
   const roots = (await canonicalExternalRoots(session.executionNodeId, homeDir, deps)).filter(
-    ({ configured, canonical }) =>
-      relativeInsideRoot(configured, normalizedPath) ||
-      relativeInsideRoot(canonical, normalizedPath),
+    (root) => matchingExternalRootPath(root, normalizedPath),
   );
   if (roots.length === 0) throw new GatewayMethodError('AUTH_FORBIDDEN', OUTSIDE_ALLOWLIST_MSG);
+  const blocked = roots.find((root) => root.blockedReason);
+  if (blocked && roots.every((root) => root.blockedReason)) {
+    throw new GatewayMethodError(
+      'AUTH_FORBIDDEN',
+      `Path is blocked by sensitive-file protection (${blocked.blockedReason})`,
+    );
+  }
   const canonicalPath = await resolveCanonicalExternalPath(
     session.executionNodeId,
     normalizedPath,
@@ -332,7 +364,9 @@ async function resolveLayer2ExternalTarget(params: {
       `Path is blocked by sensitive-file protection (${canonical.reason})`,
     );
   }
-  if (!roots.some((root) => relativeInsideRoot(root.canonical, canonicalPath))) {
+  if (
+    !roots.some((root) => !root.blockedReason && relativeInsideRoot(root.canonical, canonicalPath))
+  ) {
     throw new GatewayMethodError('AUTH_FORBIDDEN', OUTSIDE_ALLOWLIST_MSG);
   }
   // Check the entire canonical path for symlinks again at read time, including the allowed root.

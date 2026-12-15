@@ -7,6 +7,7 @@ import {
   nativeFileRouteParams,
   nativeFileRouteTarget,
   nativeLinkedFileLocation,
+  nativeMarkdownDefaultView,
 } from './native-workspace-target';
 
 const cwd = '/Users/me/repo';
@@ -57,6 +58,26 @@ test('route params round-trip, including the worker pin', () => {
   );
 });
 
+test('home-relative links use the execution node home even when the cwd implies a different home', () => {
+  const target = { sessionId: 's', executionNodeId: 'node', cwd: '/home/shared/workspace' };
+  const location = nativeFileLocation('~/workspace/notes.md#L12', target.cwd);
+  assert.deepEqual(location, { path: '~/workspace/notes.md', line: 12 });
+  assert.ok(location);
+  const route = nativeFileRouteTarget(nativeFileRouteParams(target, location));
+  assert.ok(route);
+  assert.deepEqual(nativeFileReadParams(route), {
+    sessionId: 's',
+    executionNodeId: 'node',
+    path: '~/workspace/notes.md',
+    allowExternal: true,
+  });
+});
+
+test('an anchored Markdown file defaults to the raw viewer that can position by line', () => {
+  assert.equal(nativeMarkdownDefaultView(nativeFileLocation('notes.md#L12', cwd)?.line), 'raw');
+  assert.equal(nativeMarkdownDefaultView(nativeFileLocation('notes.md', cwd)?.line), 'rendered');
+});
+
 test('external intent survives the file route and opts in on the workspace read', () => {
   const target = { sessionId: 's', executionNodeId: 'remote' };
   for (const file of ['/docs/board.md', '~/docs/board.md', 'docs/board.md']) {
@@ -93,8 +114,17 @@ test('links inside an opened markdown file resolve like message links', () => {
     path: 'notes/todo.md',
   });
   assert.equal(nativeLinkedFileLocation('../../x.ts', 'notes/plan.md', cwd), null);
-  assert.deepEqual(nativeLinkedFileLocation('todo.md', '/docs/plan.md', cwd), { path: 'todo.md' });
-  assert.equal(nativeLinkedFileLocation('../todo.md', '/docs/plan.md', cwd), null);
+  assert.deepEqual(nativeLinkedFileLocation('todo.md#L5', '/docs/plan.md', cwd), {
+    path: '/docs/todo.md',
+    line: 5,
+  });
+  assert.deepEqual(nativeLinkedFileLocation('../todo.md', '~/docs/plan.md', cwd), {
+    path: '~/todo.md',
+  });
+  assert.deepEqual(nativeLinkedFileLocation('../todo.md', '/docs/plan.md', cwd), {
+    path: '/todo.md',
+  });
+  assert.equal(nativeLinkedFileLocation('../../todo.md', '/docs/plan.md', cwd), null);
   assert.deepEqual(nativeLinkedFileLocation('/docs/x.ts', 'notes/plan.md', undefined), {
     path: '/docs/x.ts',
   });

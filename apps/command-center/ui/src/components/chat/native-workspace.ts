@@ -157,8 +157,13 @@ export class NativeWorkspace extends LitElement {
       setTab: (v) => (this.tab = v),
       getDirectory: () => this.directory,
       setDirectory: (v) => (this.directory = v),
-      getFile: () => this.selected,
-      setFile: (v) => (this.selected = v),
+      getFile: () => this.externalPath || this.selected,
+      setFile: (v) => {
+        this.externalPath = '';
+        this.selected = v;
+      },
+      getLine: () => (this.externalPath || this.selected ? this.line : 0),
+      setLine: (v) => (this.line = v),
       getDisplay: () => this.display,
       setDisplay: (v) => (this.display = v),
       getMarkdownView: () => this.markdownView,
@@ -231,9 +236,9 @@ export class NativeWorkspace extends LitElement {
       this.prefetchReads?.clear();
       this.prefetchScheduler?.cancel();
       this.expandedDirs?.clear();
-      this.displayChoices.restore();
       this.revision++;
       resetWorkspaceHostData(this, this.cache);
+      this.displayChoices.restore();
       if (this.sessionId) void this.refresh();
       return;
     }
@@ -275,6 +280,10 @@ export class NativeWorkspace extends LitElement {
   }
 
   private refresh(options: { background?: boolean; force?: boolean } = {}) {
+    const file = this.selected || this.externalPath;
+    if (!options.background && (file.startsWith('/') || file.startsWith('~/'))) {
+      return this.openExternalPath(file, this.line);
+    }
     return refreshWorkspaceTab(this.ioContext(), {
       ...options,
       expandedDirs: this.expandedDirs ? [...this.expandedDirs] : [],

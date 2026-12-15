@@ -90,16 +90,12 @@ function renderMarkdown(matrix, methods) {
       const tui = entry.surface === 'tui' || entry.tui ? 'yes' : '';
       const command = entry.command ? `\`${escapeCell(entry.command)}\`` : '';
       lines.push(
-        `| \`${method}\` | ${entry.surface} | ${command} | ${tui} | ${escapeCell(methodNote(matrix, entry) ?? '')} |`,
+        `| \`${method}\` | ${entry.surface} | ${command} | ${tui} | ${escapeCell(entry.note ?? '')} |`,
       );
     }
     lines.push('');
   }
   return `${lines.join('\n').trimEnd()}\n`;
-}
-
-function methodNote(matrix, entry) {
-  return entry.note ?? (entry.surface === 'rpc-only' ? matrix.rpcOnlyNote : undefined);
 }
 
 const methods = registryMethods();
@@ -123,7 +119,7 @@ for (const method of methods) {
   if (entry.surface === 'na' && !nonEmptyString(entry.note)) {
     problems.push(`na without a justification note: ${method}`);
   }
-  if (entry.surface === 'rpc-only' && !nonEmptyString(methodNote(matrix, entry))) {
+  if (entry.surface === 'rpc-only' && !nonEmptyString(entry.note)) {
     problems.push(`rpc-only without a justification note: ${method}`);
   }
   // Every method must have a dedicated CLI surface, an interim rpc-only entry,

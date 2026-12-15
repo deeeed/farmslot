@@ -267,6 +267,7 @@ export function connectNativeSessionView(
   });
   const params = hashParams();
   if (host.initialExecutionNodeId) host.executionNodeId = host.initialExecutionNodeId;
+  if (!host.compact && host.initialSessionId && params.has('nativeFile')) host.workspace = true;
   if (!host.compact && params.has('cwd')) {
     host.cwd = params.get('cwd') ?? '';
     host.executionNodeId = params.get('executionNodeId') ?? 'local';

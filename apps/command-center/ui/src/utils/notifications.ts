@@ -20,11 +20,6 @@ export const OPEN_COPILOT_OVERLAY_EVENT = 'farmslot-open-copilot-overlay';
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
-export function formatSnoozeUntil(untilMs: number): string {
-  if (!Number.isFinite(untilMs)) return '';
-  return new Date(untilMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
 export const NOTIFICATION_PERMISSION_META: Readonly<
   Record<NotificationPermissionState, { label: string; tone: 'ok' | 'fail' | 'warn' }>
 > = {

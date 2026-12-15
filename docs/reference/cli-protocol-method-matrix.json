@@ -1,6 +1,5 @@
 {
   "description": "Operator-surface classification of every gateway RPC method (protocol registry). CI-enforced: scripts/quality/check-method-matrix.mjs.",
-  "rpcOnlyNote": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.",
   "methods": {
     "acceptance.evidence.analyze": {
       "surface": "rpc-only",
@@ -228,14 +227,26 @@
       "command": "farmslot rpc config.githubAccounts",
       "note": "List verified gateway GitHub accounts without credentials; explicit refresh rechecks authentication."
     },
-    "config.pool": { "surface": "rpc-only" },
-    "config.pool.raw": { "surface": "rpc-only" },
-    "config.pool.update": { "surface": "rpc-only" },
+    "config.pool": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
+    "config.pool.raw": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
+    "config.pool.update": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
     "config.pools": {
       "surface": "typed-command",
       "command": "farmslot config"
     },
-    "config.project": { "surface": "rpc-only" },
+    "config.project": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
     "config.project.autoRecovery.update": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."

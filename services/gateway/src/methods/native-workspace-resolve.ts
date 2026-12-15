@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { normalizeNativeWorkspaceResolveInput, type Principal } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -10,6 +12,7 @@ import {
   defaultResolveHomeDir,
   type ExternalWorkspaceDeps,
   listRegisteredSlotRootsForNode,
+  matchingExternalRootPath,
 } from './native-workspace-external-resolve.js';
 
 const isWithin = (root: string, dir: string) =>
@@ -57,15 +60,32 @@ export async function scopeNativeWorkspaceResolveParams(
   const roots = bypassAdmin
     ? await canonicalExternalRoots(session.executionNodeId, homeDir, deps)
     : [];
-  const allowed = (dir: string) =>
-    roots.some(({ canonical }) => isWithin(canonical, dir)) &&
-    !checkExternalFileDenylist(dir, { homeDir }).blocked;
+  const canonicalAllowed = (dir: string) => {
+    if (checkExternalFileDenylist(dir, { homeDir }).blocked) return null;
+    let closest: { prefix: string; canonical: string } | undefined;
+    for (const root of roots) {
+      if (root.blockedReason) continue;
+      const prefix = matchingExternalRootPath(root, dir);
+      if (prefix !== null && prefix.length > (closest?.prefix.length ?? 0)) {
+        closest = { prefix, canonical: root.canonical };
+      }
+    }
+    if (!closest) return null;
+    const canonical = path.posix.join(closest.canonical, dir.slice(closest.prefix.length));
+    return checkExternalFileDenylist(canonical, { homeDir }).blocked ? null : canonical;
+  };
   // The conversation's order is kept, nearest named directory first, so a path resolves where
   // the message that names it points. The host's first existing match decides: in Bypass, a
   // denied one is refused rather than replaced by a later match, as the name is ambiguous.
-  const baseDirs = input.baseDirs.filter((dir) => inSlot(dir) || allowed(dir));
+  const baseDirs = [
+    ...new Set(
+      input.baseDirs
+        .map((dir) => (inSlot(dir) ? dir : canonicalAllowed(dir)))
+        .filter((dir) => dir !== null),
+    ),
+  ];
   const admitTarget = (target: string | null) =>
-    target === null || isWithin(session.cwd, target) || inSlot(target) || allowed(target)
+    target === null || isWithin(session.cwd, target) || inSlot(target) || canonicalAllowed(target)
       ? target
       : null;
   return {

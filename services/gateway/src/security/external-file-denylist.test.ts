@@ -84,6 +84,14 @@ test('allows safe external files including trace.json and .env template files', 
   }
 });
 
+test('checks sensitive names on directory segments as well as file names', () => {
+  for (const folder of ['credentials', 'secrets', 'archive.key', 'cert.pem']) {
+    const result = checkExternalFileDenylist(`/docs/${folder}/readme.md`);
+    assert.equal(result.blocked, true, folder);
+    assert.ok(result.reason, folder);
+  }
+});
+
 test('blocks symlinks pointing from an innocent path to a sensitive target via realpath check', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'external-denylist-'));
   t.after(() => rm(root, { recursive: true, force: true }));

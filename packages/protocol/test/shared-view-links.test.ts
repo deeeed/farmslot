@@ -793,7 +793,8 @@ test('bidirectional route mappings cover plan, drops, copilot, work-graphs, pr-a
   for (const badParams of [
     { sessionId: 'sess-1', path: 'src/index.ts' },
     { sessionId: 'sess-1', executionNodeId: 'node-2', path: '../secret.txt' },
-    { sessionId: 'sess-1', executionNodeId: 'node-2', path: '/etc/passwd' },
+    { sessionId: 'sess-1', executionNodeId: 'node-2', path: '/docs/../private.txt' },
+    { sessionId: 'sess-1', executionNodeId: 'node-2', path: '//host/docs/a.md' },
   ]) {
     assert.equal(
       resolveSharedViewLink({ companion: { pathname: '/native-file', params: badParams } }, base)
@@ -808,6 +809,30 @@ test('bidirectional route mappings cover plan, drops, copilot, work-graphs, pr-a
       ).status,
       'unavailable',
     );
+  }
+});
+
+test('external native file links preserve the path and anchor across web and Companion', () => {
+  for (const path of ['/docs/design notes.md', '~/docs/design notes.md']) {
+    const location = {
+      companion: {
+        pathname: '/native-file',
+        params: { sessionId: 'sess-1', executionNodeId: 'node-2', path, line: '12' },
+      },
+    };
+    const web = resolveSharedViewLink(location, base);
+    const native = resolveSharedViewLink(location, undefined, 'farmslot');
+    assert.equal(web.status, 'available');
+    assert.equal(native.status, 'available');
+    if (web.status !== 'available' || native.status !== 'available') assert.fail('Missing links');
+
+    const roundTrip = companionRouteFromViewRoute(web.route);
+    assert.ok(roundTrip);
+    const result = new URL(roundTrip, base);
+    assert.equal(result.pathname, '/native-file');
+    assert.equal(result.searchParams.get('path'), path);
+    assert.equal(result.searchParams.get('line'), '12');
+    assert.equal(viewRouteFromCompanionLink(native.url), web.route);
   }
 });
 

@@ -35,6 +35,12 @@ export function isSafeRelativeViewPath(value: string | null | undefined): value 
   );
 }
 
+export function isSafeNativeFileViewPath(value: string | null | undefined): value is string {
+  if (!value || value.length > 512) return false;
+  const path = value.startsWith('~/') ? value.slice(2) : value.replace(/^\//, '');
+  return isSafeRelativeViewPath(path);
+}
+
 const COMPANION_COLLECTION_TO_CC: Readonly<Record<string, string>> = {
   '/fleet': 'fleet',
   '/inbox': 'decisions',
@@ -73,7 +79,7 @@ function mapCompanionNativeFile(
   if (
     !VIEW_ID_RE.test(sessionId) ||
     !VIEW_ID_RE.test(executionNodeId) ||
-    !isSafeRelativeViewPath(filePath)
+    !isSafeNativeFileViewPath(filePath)
   ) {
     return null;
   }
@@ -81,6 +87,7 @@ function mapCompanionNativeFile(
     sessionId,
     executionNodeId,
     nativeFile: filePath,
+    nativeFileLine: one('line'),
     nativeFileView: 'source',
   });
 }
@@ -205,17 +212,19 @@ function mapNativeToCompanion(params: URLSearchParams): string | null {
     if (
       !VIEW_ID_RE.test(sessionId) ||
       !VIEW_ID_RE.test(executionNodeId) ||
-      !isSafeRelativeViewPath(nativeFile)
+      !isSafeNativeFileViewPath(nativeFile)
     ) {
       return null;
     }
     out.set('sessionId', sessionId);
     out.set('executionNodeId', executionNodeId);
     out.set('path', nativeFile);
+    const line = params.get('nativeFileLine');
+    if (line) out.set('line', line);
     appendRemainingParams(
       params,
       out,
-      new Set(['sessionId', 'executionNodeId', 'nativeFile', 'nativeFileView']),
+      new Set(['sessionId', 'executionNodeId', 'nativeFile', 'nativeFileLine', 'nativeFileView']),
     );
     return formatCompanionPath('/native-file', out);
   }

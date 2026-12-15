@@ -64,6 +64,7 @@ export class ResourceQueryController<T> implements ReactiveController {
   constructor(
     private readonly host: ReactiveControllerHost,
     private readonly onChange?: (state: ResourceQueryState<T>) => void,
+    private readonly canObserve = () => true,
   ) {
     host.addController(this);
   }
@@ -100,6 +101,7 @@ export class ResourceQueryController<T> implements ReactiveController {
   get belongsToWorkspace(): boolean {
     return (
       this.connected &&
+      this.canObserve() &&
       this.cache !== undefined &&
       this.cache === getResourceCache() &&
       this.workspaceKey === getResourceWorkspaceKey() &&
@@ -151,7 +153,7 @@ export class ResourceQueryController<T> implements ReactiveController {
   }
 
   readonly retry = async (): Promise<ResourceQueryState<T>> => {
-    if (!this.cache || !this.query) return this.state;
+    if (!this.cache || !this.query || !this.canObserve()) return this.state;
     return this.cache.retry(this.query);
   };
 
@@ -160,7 +162,7 @@ export class ResourceQueryController<T> implements ReactiveController {
     const farm =
       getResourceWorkspaceAccess() === 'farm' ||
       (gateway.connectionState === 'connected' && gateway.workspaceAccess === 'farm');
-    const cache = farm ? getResourceCache() : undefined;
+    const cache = farm && this.canObserve() ? getResourceCache() : undefined;
     const key = getResourceWorkspaceKey();
     notificationTray.setOwner(farm ? key : undefined);
     if (!force && cache === this.cache && key === this.workspaceKey) return;
@@ -173,7 +175,8 @@ export class ResourceQueryController<T> implements ReactiveController {
     this.publish({ status: 'loading' });
     if (cache && this.query && version === this.version && key === getResourceWorkspaceKey()) {
       const stop = cache.observe(this.query, (state) => {
-        if (version === this.version && key === getResourceWorkspaceKey()) this.publish(state);
+        if (version === this.version && this.canObserve() && key === getResourceWorkspaceKey())
+          this.publish(state);
       });
       // An immediate cached reply may retire or replace this query from its callback.
       if (version === this.version && cache === this.cache && key === getResourceWorkspaceKey())

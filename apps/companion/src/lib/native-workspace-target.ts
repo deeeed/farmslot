@@ -4,8 +4,11 @@ import type {
   NativeWorkspacePathParams,
 } from '@farmslot/protocol';
 
-import { isAbsolutePath, resolveFileLinkPath } from '../t3/features/files/filePath';
-import { resolveFileChipTarget } from '../t3/features/threads/fileChipMenu';
+import {
+  isAbsolutePath,
+  resolveFileLinkPath,
+  resolveWorkspaceRelativeFilePath,
+} from '../t3/features/files/filePath';
 import { resolveMarkdownLinkPresentation } from '../t3/lib/markdownLinks';
 
 /** The session a message belongs to, and the folder its relative file links resolve against. */
@@ -40,14 +43,16 @@ const isExternalNativeFilePath = (path: string) => path.startsWith('/') || path.
 export function nativeFileLocation(href: string, cwd?: string): NativeFileLocation | null {
   const link = resolveMarkdownLinkPresentation(href);
   if (link.kind !== 'file') return null;
-  const relative = resolveFileChipTarget(href, cwd)?.relativePath;
-  const path = relative ?? (isExternalNativeFilePath(link.path) ? link.path : undefined);
+  const path = link.path.startsWith('~/')
+    ? link.path
+    : (resolveWorkspaceRelativeFilePath(cwd, link.path) ??
+      (isExternalNativeFilePath(link.path) ? link.path : undefined));
   return path ? { path, ...(link.line ? { line: link.line } : {}) } : null;
 }
 
 /**
  * A file link inside the file at `fromPath`: an absolute or home path resolves against the session
- * folder like a message link. Relative links from an external file start at the workspace cwd.
+ * folder like a message link. Relative links start at the opened file's containing directory.
  */
 export function nativeLinkedFileLocation(
   href: string,
@@ -57,11 +62,14 @@ export function nativeLinkedFileLocation(
   const link = resolveMarkdownLinkPresentation(href);
   if (link.kind !== 'file') return null;
   if (isAbsolutePath(link.path) || link.path.startsWith('~')) return nativeFileLocation(href, cwd);
-  const folder = isExternalNativeFilePath(fromPath)
-    ? ''
-    : fromPath.slice(0, fromPath.lastIndexOf('/') + 1);
+  const prefix = fromPath.startsWith('~/') ? '~/' : fromPath.startsWith('/') ? '/' : '';
+  const folder = fromPath.slice(prefix.length, fromPath.lastIndexOf('/') + 1);
   const path = resolveFileLinkPath(null, `${folder}${link.path}`);
-  return path ? { path, ...(link.line ? { line: link.line } : {}) } : null;
+  return path ? { path: prefix + path, ...(link.line ? { line: link.line } : {}) } : null;
+}
+
+export function nativeMarkdownDefaultView(initialLine?: number): 'rendered' | 'raw' {
+  return initialLine === undefined ? 'rendered' : 'raw';
 }
 
 export function nativeFileRouteParams(

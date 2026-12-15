@@ -15,6 +15,7 @@ import {
   nativeFileReadParams,
   type NativeFileRouteParams,
   nativeFileRouteTarget,
+  nativeMarkdownDefaultView,
 } from '../../lib/native-workspace-target';
 import { getResourceNativeOwnerId } from '../../lib/resource-cache';
 import type { NativeReviewDiffDebugEvent } from '../../t3/features/diffs/nativeReviewDiffSurface';
@@ -67,7 +68,11 @@ export function useNativeFileController(
   const observation = useResourceQuery(query);
   const markdown = route ? isMarkdownPreviewFile(route.location.path) : false;
   const [view, setView] = useViewChoice(
-    viewChoiceField<'rendered' | 'raw'>('nativeMarkdownView', 'rendered', ['rendered', 'raw']),
+    viewChoiceField<'rendered' | 'raw'>(
+      'nativeMarkdownView',
+      nativeMarkdownDefaultView(route?.location.line),
+      ['rendered', 'raw'],
+    ),
   );
   const [selectable, setSelectable] = useViewChoice(
     viewToggleField('panels', 'native-file-select', false),
@@ -104,6 +109,7 @@ export function useNativeFileController(
     viewModel: {
       route,
       path,
+      resolvedPath: observation.data?.externalSource ? observation.data.path : undefined,
       line,
       markdown,
       mode,

@@ -1,6 +1,10 @@
 import type { TmuxWorkerRef } from '../rpc/tmux.js';
 
-import { COMPANION_NATIVE_QUERY_PARAMETERS, VIEW_ID_RE } from './view-links-companion.js';
+import {
+  COMPANION_NATIVE_QUERY_PARAMETERS,
+  isSafeNativeFileViewPath,
+  VIEW_ID_RE,
+} from './view-links-companion.js';
 import {
   PRIVATE_VIEW_QUERY_PARAMETERS,
   validViewRoute,
@@ -131,6 +135,8 @@ export function parseCompanionNativeLink(value: unknown): ParsedCompanionLink | 
 
   const pathname = `/${segments.join('/')}`;
   if (/^\/run\/[^/]+$/.test(pathname) && parsedQuery.search.has('runId')) return null;
+  if (pathname === '/native-file' && !isSafeNativeFileViewPath(parsedQuery.search.get('path')))
+    return null;
 
   let workerSelection: TmuxWorkerRef | undefined;
   if (pathname === '/terminal/worker') {

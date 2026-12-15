@@ -54,7 +54,6 @@ import {
 import { renderMarkdown } from '../../utils/markdown.js';
 import {
   clearNotificationSnooze,
-  formatSnoozeUntil,
   getNotificationPermissionState,
   getNotificationPreferences,
   NOTIFICATION_PERMISSION_META,
@@ -1344,7 +1343,12 @@ export class ConfigPanel extends LitElement {
     const prefs = this._notificationPrefs;
     const snoozed = isNotificationSnoozed(prefs);
     const snoozeUntilLabel =
-      prefs.snoozedUntilMs === null ? '' : formatSnoozeUntil(prefs.snoozedUntilMs);
+      snoozed && prefs.snoozedUntilMs !== null
+        ? new Date(prefs.snoozedUntilMs).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '';
     const permission = this._notificationPermission;
     const { label: permissionLabel, tone: permissionTone } =
       NOTIFICATION_PERMISSION_META[permission];

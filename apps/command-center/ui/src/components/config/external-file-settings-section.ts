@@ -13,7 +13,11 @@ export class ExternalFileSettingsSection extends LitElement {
   @state() private draft?: { owner: string | undefined; text: string };
   @state() private saving = false;
   @state() private saveError = '';
-  private readonly settings = new ResourceQueryController<ExternalFileSettings>(this);
+  private readonly settings = new ResourceQueryController<ExternalFileSettings>(
+    this,
+    undefined,
+    () => gateway.isGlobalAdmin,
+  );
 
   protected override createRenderRoot(): HTMLElement {
     return this;
@@ -25,7 +29,8 @@ export class ExternalFileSettingsSection extends LitElement {
   }
 
   private async save(text: string, owner: string | undefined) {
-    if (!this.settings.ready || owner !== getResourceWorkspaceKey()) return;
+    if (!gateway.isGlobalAdmin || !this.settings.ready || owner !== getResourceWorkspaceKey())
+      return;
     this.saving = true;
     this.saveError = '';
     try {
@@ -48,7 +53,7 @@ export class ExternalFileSettingsSection extends LitElement {
   }
 
   protected override render() {
-    if (gateway.workspaceAccess !== 'farm') return nothing;
+    if (!gateway.isGlobalAdmin) return nothing;
     const { data, error } = this.settings.state;
     if (error?.code === 'AUTH_FORBIDDEN') return nothing;
     const owner = getResourceWorkspaceKey();

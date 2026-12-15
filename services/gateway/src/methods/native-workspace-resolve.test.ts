@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -80,6 +80,25 @@ test('an admin in Bypass keeps only registered or allowlisted base directories',
     deps('local', 'bypass', [], [folder]),
   );
   assert.deepEqual(scoped.params.baseDirs, [folder, SLOT]);
+});
+
+test('configured directory aliases and real paths search the same canonical directory', async (t) => {
+  const folder = await externalFolder(t);
+  const canonical = path.join(folder, 'actual');
+  const configured = path.join(canonical, 'alias');
+  await mkdir(canonical);
+  await symlink(canonical, configured);
+  const scoped = await scopeNativeWorkspaceResolveParams(
+    ADMIN,
+    params([`${configured}/docs`, `${canonical}/docs`, `${canonical}-other`]),
+    true,
+    deps('local', 'bypass', [], [configured]),
+  );
+  assert.deepEqual(scoped.params.baseDirs, [`${canonical}/docs`]);
+  for (const spelling of [configured, canonical]) {
+    const result = { resolved: [`${spelling}/docs/guide.md`] };
+    assert.deepEqual(scoped.admit(result), result);
+  }
 });
 
 test('a Bypass target the preview would refuse is not reported as resolved', async () => {
