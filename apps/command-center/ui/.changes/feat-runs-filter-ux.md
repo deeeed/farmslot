@@ -1,0 +1,3 @@
+- Runs view switches between `Active (N)` and `All` in one click; old `runsTab=history` and `runsTab=all` links still open.
+- Newest and Updated sorts list recent eval runs in date order with product runs instead of below them.
+- Lane pills (All, Product, Evals), quick tag chips from recent runs, and a `Clear filters` button replace the lane dropdown.

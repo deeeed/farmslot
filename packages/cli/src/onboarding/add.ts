@@ -863,13 +863,13 @@ export function matchAdoptedCheckouts(
   return adopted;
 }
 
+/** Full-repo listings (`ls-files -v` on a large monorepo) outgrow spawnSync's 1 MiB default. */
+const GIT_OUTPUT = { encoding: 'utf-8', maxBuffer: 128 * 1024 * 1024 } as const;
 function gitLines(dir: string, args: string[]): string[] {
-  const result = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf-8' });
-  if (result.error) throw new AddError(`git ${args[0]} failed to start: ${result.error.message}`);
-  if (result.status !== 0) {
-    throw new AddError(
-      `git -C ${dir} ${args.join(' ')} exited ${result.status}: ${result.stderr.trim()}`,
-    );
+  const result = spawnSync('git', ['-C', dir, ...args], GIT_OUTPUT);
+  if (result.error || result.status !== 0) {
+    const reason = result.error?.message ?? `exited ${result.status}: ${result.stderr.trim()}`;
+    throw new AddError(`git -C ${dir} ${args.join(' ')} failed: ${reason}`);
   }
   return result.stdout.split('\n').filter(Boolean);
 }

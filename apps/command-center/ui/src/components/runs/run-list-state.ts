@@ -14,6 +14,7 @@ import type {
   RunStatus,
   TaskProgressSummary,
 } from '@farmslot/protocol';
+import { normalizeRunTags } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import type { GlobalFilters } from '../../state.js';
@@ -60,12 +61,13 @@ export const FLOW_OPTIONS: { label: string; value: FlowType | '' }[] = [
   { label: 'PR Complete', value: 'pr-complete' },
 ];
 
+/** Every lane the filter bar offers as a pill and a URL may select. */
 export const LANE_OPTIONS: { label: string; value: RunLaneFilter }[] = [
-  { label: 'All lanes', value: '' },
-  { label: 'Hide evals', value: 'product' },
+  { label: 'All', value: '' },
+  { label: 'Product', value: 'product' },
+  { label: 'Evals', value: 'comparison' },
   { label: 'Production', value: 'production' },
   { label: 'Validation', value: 'validation' },
-  { label: 'Comparison (evals)', value: 'comparison' },
 ];
 
 export const SORT_OPTIONS: { label: string; value: SortOption }[] = [
@@ -130,7 +132,9 @@ export abstract class RunListState extends LitElement {
   @state() bootstrapFailed = false;
   @state() taskProgressByRun = new Map<string, TaskProgressSummary>();
   unsub?: () => void;
-  _onHashChange = () => {
+  _onHashChange = () => this.restoreHashState();
+
+  restoreHashState() {
     const raw = location.hash.replace(/^#/, '');
     if (!raw.startsWith('runs')) return;
     const parsed = parseRunsHashState();
@@ -160,13 +164,63 @@ export abstract class RunListState extends LitElement {
     this.selectedRunId = parsed.run ?? '';
     if (familyChanged) void this.refreshFamilyFilter();
     if (tagChanged) void this.refreshTagFilter();
-  };
+  }
+
+  setTab(tab: TabFilter) {
+    this.tab = tab;
+    this.selectedIds = new Set();
+    this._persistHashState();
+  }
+
+  setLaneFilter(lane: RunLaneFilter) {
+    this.laneFilter = lane;
+    this._persistHashState();
+  }
+
+  setStatusFilter(status: StatusFilter) {
+    this.statusFilter = status;
+    this._persistHashState();
+  }
+
+  /** A tag reaches past active runs, so setting one leaves Active for All. */
+  setTagFilter(value: string) {
+    const [tag] = normalizeRunTags([value]);
+    this.tagFilter = tag ?? '';
+    if (this.tagFilter && this.tab === 'active') this.tab = 'all';
+    void this.refreshTagFilter();
+    this._persistHashState();
+  }
+
+  toggleTagFilter(tag: string) {
+    this.setTagFilter(this.tagFilter === tag ? '' : tag);
+  }
+
+  clearFamilyFilter() {
+    this.familyFilter = '';
+    this.familyRuns = null;
+    void this.refreshFamilyFilter();
+    this._persistHashState();
+  }
+
+  /** Resets every filter in one step; keeps the Active/All view and the sort. */
+  clearFilters() {
+    if (this.tab === 'history') this.tab = 'all';
+    this.laneFilter = '';
+    this.statusFilter = 'all';
+    this.flowFilter = '';
+    this.searchQuery = '';
+    this.familyFilter = '';
+    this.familyRuns = null;
+    void this.refreshFamilyFilter();
+    this.setTagFilter('');
+  }
 
   _persistHashState(historyMode: 'replace' | 'push' = 'replace') {
     writeRunsHashState(
       {
         run: this.selectedRunId || '',
-        tab: this.tab !== 'active' ? this.tab : '',
+        // A tag with no tab opens All, so an Active view with a tag names its tab.
+        tab: this.tab !== 'active' || this.tagFilter ? this.tab : '',
         status: this.statusFilter !== 'all' ? this.statusFilter : '',
         flow: this.flowFilter || '',
         lane: this.laneFilter || '',

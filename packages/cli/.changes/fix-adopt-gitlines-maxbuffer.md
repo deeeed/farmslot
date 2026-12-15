@@ -1,0 +1,1 @@
+- Fix `farmslot project add --adopt` failing with `spawnSync git ENOBUFS` on large checkouts whose git listings exceed 1 MiB.

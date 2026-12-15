@@ -12,7 +12,7 @@ import {
 import {
   isArchivableRun,
   isSettledBlockedRun,
-  productRunsFirst,
+  normalizeRunTags,
   selectRunList,
   TERMINAL_RUN_STATUSES,
 } from '@farmslot/protocol';
@@ -252,7 +252,69 @@ export function filterRunList(input: FilterRunListInput): readonly RunListRow[] 
       input.sortBy,
     );
   }
-  return productRunsFirst(sortRunList(result, input.sortBy));
+  // Every lane sorts together: a recent eval lists above an older product run.
+  return sortRunList(result, input.sortBy);
+}
+
+type TaggedRun = Pick<RunListRow, 'tags' | 'createdAt' | 'updatedAt'>;
+
+/** Tags of the most recently updated runs, newest first. */
+function rankRecentRunTags(runs: readonly TaggedRun[], limit: number): string[] {
+  const latest = new Map<string, string>();
+  for (const run of runs) {
+    const at = run.updatedAt || run.createdAt;
+    for (const tag of normalizeRunTags(run.tags)) {
+      if ((latest.get(tag) ?? '') < at) latest.set(tag, at);
+    }
+  }
+  return [...latest]
+    .sort((left, right) => right[1].localeCompare(left[1]) || left[0].localeCompare(right[0]))
+    .slice(0, limit)
+    .map(([tag]) => tag);
+}
+
+const rankedTagsByRuns = new WeakMap<readonly TaggedRun[], { limit: number; tags: string[] }>();
+
+/**
+ * Quick tags for a run list, ranked once per loaded run array: renders on the same rows (typing
+ * in Search) reuse the ranking. The active tag is pinned on top of it if it fell off.
+ */
+export function recentRunTags(
+  runs: readonly TaggedRun[],
+  limit: number,
+  activeTag = '',
+): readonly string[] {
+  let ranked = rankedTagsByRuns.get(runs);
+  if (ranked?.limit !== limit) {
+    ranked = { limit, tags: rankRecentRunTags(runs, limit) };
+    rankedTagsByRuns.set(runs, ranked);
+  }
+  const { tags } = ranked;
+  return activeTag && !tags.includes(activeTag) ? [...tags, activeTag] : tags;
+}
+
+/** Whether any run-list filter beyond the Active/All view and sort is set. */
+export function hasRunListFilters(
+  input: Pick<
+    FilterRunListInput,
+    | 'tab'
+    | 'laneFilter'
+    | 'statusFilter'
+    | 'flowFilter'
+    | 'tagFilter'
+    | 'familyFilter'
+    | 'searchQuery'
+  >,
+): boolean {
+  return Boolean(
+    input.tab === 'history' ||
+    input.laneFilter ||
+    input.statusFilter !== 'all' ||
+    input.flowFilter ||
+    input.tagFilter ||
+    input.familyFilter ||
+    input.searchQuery.trim(),
+  );
 }
 
 function sortRunList(result: readonly RunListRow[], sortBy: SortOption): readonly RunListRow[] {

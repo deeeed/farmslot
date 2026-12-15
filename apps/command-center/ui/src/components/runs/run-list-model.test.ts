@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
 import {
+  orderFamilyGroupsByRunList,
   type Run,
   runElapsedTimeView,
   runListProjection,
@@ -14,7 +15,9 @@ import { colors } from '../../styles/theme-tokens.js';
 import {
   countRunListProjections,
   filterRunList,
+  hasRunListFilters,
   isArchivableRun,
+  recentRunTags,
   RUN_STALE_AFTER_MS,
   runGradeColor,
   runListObservationAttributes,
@@ -901,16 +904,45 @@ test('run progress leaves operator waits and terminal outcomes alone', () => {
     assert.equal(runProgressSummary(run(status, { status }), now), null);
 });
 
-test('eval runs list after product runs by default and Hide evals drops them', () => {
+test('All lanes keep newest-first order across lanes; Product hides evals and Evals isolates them', () => {
+  const at = (hour: number) => `2026-12-1${hour}T00:00:00.000Z`;
+  // The shared run list arrives newest first.
   const runs = [
-    run('eval-new', { lane: 'comparison', variant: 'glm-c3b', familyId: 'family-e' }),
-    run('product-mid', { familyId: 'family-p' }),
-    run('eval-old', { lane: 'comparison', variant: 'ds41-t2', familyId: 'family-e' }),
-    run('validation-old', { lane: 'validation', familyId: 'family-v' }),
+    run('eval-new', {
+      lane: 'comparison',
+      familyId: 'family-e',
+      createdAt: at(4),
+      updatedAt: at(4),
+    }),
+    run('product-mid', { familyId: 'family-p', createdAt: at(3), updatedAt: at(3) }),
+    run('eval-old', {
+      lane: 'comparison',
+      familyId: 'family-e',
+      createdAt: at(2),
+      updatedAt: at(5),
+    }),
+    run('validation-old', {
+      lane: 'validation',
+      familyId: 'family-v',
+      createdAt: at(1),
+      updatedAt: at(1),
+    }),
   ];
   assert.deepEqual(
     filter({ runs }).map((item) => item.id),
-    ['product-mid', 'validation-old', 'eval-new', 'eval-old'],
+    ['eval-new', 'product-mid', 'eval-old', 'validation-old'],
+  );
+  assert.deepEqual(
+    filter({ runs, sortBy: 'updated-desc' }).map((item) => item.id),
+    ['eval-old', 'eval-new', 'product-mid', 'validation-old'],
+  );
+  assert.deepEqual(
+    orderFamilyGroupsByRunList(filter({ runs })).map((group) => group.familyId),
+    ['family-e', 'family-p', 'family-v'],
+  );
+  assert.deepEqual(
+    orderFamilyGroupsByRunList(filter({ runs, sortBy: 'oldest' })).map((group) => group.familyId),
+    ['family-v', 'family-e', 'family-p'],
   );
   assert.deepEqual(
     filter({ runs, laneFilter: 'product' }).map((item) => item.id),
@@ -925,4 +957,49 @@ test('eval runs list after product runs by default and Hide evals drops them', (
     filter({ runs, familyFilter: 'family-e', familyRuns: runs }).map((item) => item.id),
     ['eval-new', 'eval-old'],
   );
+});
+
+test('quick tags list the most recently touched tags first and keep the active tag', () => {
+  const runs = [
+    { tags: ['Old', 'shared'], createdAt: '2026-12-01', updatedAt: '2026-12-01' },
+    { tags: ['new'], createdAt: '2026-12-03', updatedAt: '2026-12-03' },
+    { tags: ['shared'], createdAt: '2026-12-02', updatedAt: '2026-12-04' },
+    { tags: undefined, createdAt: '2026-12-05', updatedAt: '2026-12-05' },
+  ];
+  assert.deepEqual(recentRunTags(runs, 8), ['shared', 'new', 'old']);
+  assert.deepEqual(recentRunTags(runs, 2), ['shared', 'new']);
+  assert.deepEqual(recentRunTags(runs, 2, 'old'), ['shared', 'new', 'old']);
+  assert.deepEqual(recentRunTags(runs, 2, 'gone'), ['shared', 'new', 'gone']);
+});
+
+test('quick tags rank once per loaded run array, so Search renders on the same rows reuse it', () => {
+  const runs = [{ tags: ['a'], createdAt: '2026-12-01', updatedAt: '2026-12-01' }];
+  const first = recentRunTags(runs, 8);
+  // Same array reference: the ranking is reused, even if a row changed in place.
+  runs[0].tags = ['b'];
+  assert.equal(recentRunTags(runs, 8), first);
+  assert.equal(recentRunTags(runs, 8, 'a'), first);
+  // A new array (a list refresh) ranks again.
+  assert.deepEqual(recentRunTags([...runs], 8), ['b']);
+});
+
+test('Clear filters shows for any filter but not for the plain Active or All view', () => {
+  const none = {
+    tab: 'all' as const,
+    laneFilter: '' as const,
+    statusFilter: 'all' as const,
+    flowFilter: '' as const,
+    tagFilter: '',
+    familyFilter: '',
+    searchQuery: '  ',
+  };
+  assert.equal(hasRunListFilters(none), false);
+  assert.equal(hasRunListFilters({ ...none, tab: 'active' }), false);
+  assert.equal(hasRunListFilters({ ...none, tab: 'history' }), true);
+  assert.equal(hasRunListFilters({ ...none, laneFilter: 'comparison' }), true);
+  assert.equal(hasRunListFilters({ ...none, statusFilter: 'failed' }), true);
+  assert.equal(hasRunListFilters({ ...none, flowFilter: 'qa' }), true);
+  assert.equal(hasRunListFilters({ ...none, tagFilter: 'x' }), true);
+  assert.equal(hasRunListFilters({ ...none, familyFilter: 'f' }), true);
+  assert.equal(hasRunListFilters({ ...none, searchQuery: 'pr' }), true);
 });
