@@ -16,6 +16,7 @@ import { createEmitter } from '../envelope.js';
 import { withProgress } from '../progress.js';
 
 import {
+  addQaOptions,
   buildQaDispatchParams,
   buildReviewDispatchParams,
   buildValidationRunParams,
@@ -143,6 +144,16 @@ function parseDispatchMode(value: string | undefined) {
   return value as 'interactive' | 'autonomous' | 'validation';
 }
 
+export function renderPreviewHistory(
+  preview: Pick<DispatchPreviewResult['preview'], 'priorQa' | 'inheritedAcceptance'>,
+): string[] {
+  const { priorQa, inheritedAcceptance } = preview;
+  return [
+    ...(priorQa ? ['  Prior QA  ' + priorQa.runId + ' at ' + priorQa.headSha] : []),
+    ...(inheritedAcceptance ? renderInheritedAcceptance(inheritedAcceptance) : []),
+  ];
+}
+
 export function registerDispatchCommand(program: Command): void {
   const dispatch = program
     .command('dispatch')
@@ -166,19 +177,16 @@ export function registerDispatchCommand(program: Command): void {
       }
     });
 
-  dispatch
-    .command('preview')
-    .description('Preview dispatch plan')
-    .requiredOption('--project <name>', 'Project name')
-    .requiredOption('--flow-type <type>', 'Flow type (fix-bug, review-pr, qa, dev, pr-complete)')
-    .requiredOption('--ticket <id>', 'Ticket or PR identifier')
-    .option('--slot <id>', 'Specific slot ID')
-    .option('--review-machine <machine>', 'Machine for a static review workspace')
-    .option(
-      '--qa-profile <id>',
-      'Farm-owned QA profile for --flow-type qa (otherwise farm default)',
-    )
-    .option('--qa-inputs <json>', 'JSON object of skill inputs for --flow-type qa')
+  addQaOptions(
+    dispatch
+      .command('preview')
+      .description('Preview dispatch plan')
+      .requiredOption('--project <name>', 'Project name')
+      .requiredOption('--flow-type <type>', 'Flow type (fix-bug, review-pr, qa, dev, pr-complete)')
+      .requiredOption('--ticket <id>', 'Ticket or PR identifier')
+      .option('--slot <id>', 'Specific slot ID')
+      .option('--review-machine <machine>', 'Machine for a static review workspace'),
+  )
     .option('--runner <name>', 'Runner override')
     .option('--model <name>', 'Model override')
     .option('--effort <effort>', 'Runner effort override')
@@ -234,7 +242,7 @@ export function registerDispatchCommand(program: Command): void {
               `  Branch:    ${p.branch || dim('(none)')}`,
               `  Runner:    ${p.runner}:${p.model}`,
               `  Task:      ${p.taskId}`,
-              ...(p.inheritedAcceptance ? renderInheritedAcceptance(p.inheritedAcceptance) : []),
+              ...renderPreviewHistory(p),
               ...(p.domain ? [`  Domain:    ${p.domain}`] : []),
               ...(p.pipelineReview ? [`  Review:    ${dim('off (artifact-only run)')}`] : []),
               ...(p.executionTemplate

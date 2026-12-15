@@ -220,3 +220,28 @@ test('matches GitHub PR refs case-insensitively so casing cannot bypass duplicat
     ),
   );
 });
+
+test('warm QA retries survive consecutive failures but never displace a live run', () => {
+  const params = {
+    flowType: 'qa' as const,
+    project: PROJECT,
+    ticketOrPr: PR_REF,
+    priorQaRunId: 'second',
+    qaMode: 'warm' as const,
+  };
+  const history = [
+    activeRun('qa', { id: 'first', status: 'failed' }),
+    activeRun('qa', { id: 'second', status: 'blocked' }),
+  ];
+  assert.doesNotThrow(() => assertDuplicateRunAllowed(params, history));
+  assert.throws(
+    () => assertDuplicateRunAllowed({ ...params, priorQaRunId: undefined }, history),
+    /Active run/,
+  );
+  for (const active of [
+    activeRun('qa'),
+    activeRun('dev', { status: 'failed' }),
+    activeRun('qa', { status: 'blocked', steps: [{ name: 'dispatch', status: 'running' }] }),
+  ])
+    assert.throws(() => assertDuplicateRunAllowed(params, [...history, active]), /Active run/);
+});

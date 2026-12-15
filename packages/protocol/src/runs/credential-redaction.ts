@@ -208,6 +208,60 @@ export function redactCommandCredentials(command: string): { text: string; count
   return { text, count };
 }
 
+/** A key in any case or style (accessToken, access_token, "api_key", password) assigned a literal
+ * with `=` or `:`, as in JS, JSON, YAML, query strings and form bodies. */
+const KEYED_LITERAL =
+  /(?<![\w$])(["']?)([A-Za-z][\w-]*)\1[ \t]*[=:][ \t]*('[^'\n]*'|"(?:[^"\\\n]|\\.)*"|`[^`$\n]*`|[^\s&;,'"`)}\]]+)/g;
+/** An HTTP bearer credential: a token of 16+ characters holding a digit or a dot. */
+const BEARER_LITERAL = /\bbearer[ \t]+(?=[\w.~+/=-]*[\d.])[\w.~+/=-]{16,}/i;
+/** A PEM private key block header (PKCS#8, RSA, EC, OpenSSH, encrypted). */
+const PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/;
+
+/** accessToken, APIKey and client-secret become ACCESS_TOKEN, API_KEY and CLIENT_SECRET. */
+function credentialKey(name: string): string {
+  return name
+    .replace(/([a-z\d])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .replaceAll('-', '_')
+    .toUpperCase();
+}
+
+/** A quoted literal without its quotes; a double-quoted one also has its escapes decoded. */
+function unquoteLiteral(value: string): string {
+  if (value.startsWith('"')) return value.slice(1, -1).replace(/\\(.)/g, '$1');
+  return /^['`]/.test(value) ? value.slice(1, -1) : value;
+}
+
+/** Values nested deeper than this are not scanned again. */
+const MAX_LITERAL_DEPTH = 4;
+
+/**
+ * True when text holds a literal credential in any key casing, with the same name and value rules
+ * as redaction. References (`$ACCESS_TOKEN`) and placeholders such as `ok` or `local` are not.
+ * Quoted values and unquoted URLs are scanned in turn, so a form body, escaped JSON or query string
+ * inside code (`body: 'access_token=…'`, `url: https://host/x?client_secret=…`) still counts.
+ */
+export function containsCredentialLiteral(text: string, depth = 0): boolean {
+  if (redactCommandCredentials(text).count > 0 || BEARER_LITERAL.test(text)) return true;
+  if (PRIVATE_KEY_BLOCK.test(text)) return true;
+  for (const [, , key, value] of text.matchAll(KEYED_LITERAL)) {
+    const name = credentialKey(key);
+    // A bare `key` names map entries and list keys in recipes, not a credential.
+    const isCredential = name !== 'KEY' && (isCredentialName(name) || name === 'BEARER');
+    // Unquoted, an identifier path such as session.accessToken is an expression, not a value.
+    const isValue = /^["'`]/.test(value) || !/^[A-Za-z_$][A-Za-z_$.]*$/.test(value);
+    const options = { literal: value.startsWith("'") };
+    if (isCredential && isValue && isSecretValue(unquoteLiteral(value), name, options)) return true;
+    // Scan the value for its own assignments, e.g. a form body or a URL's query string. The
+    // depth bound keeps a long `a=a=a=…` run linear.
+    const inner = unquoteLiteral(value);
+    const nested = depth < MAX_LITERAL_DEPTH && inner.length < text.length;
+    if (nested && /[=:]|\bbearer\b/i.test(inner) && containsCredentialLiteral(inner, depth + 1))
+      return true;
+  }
+  return false;
+}
+
 /** Step output fields that hold shell command lines. */
 export const COMMAND_OUTPUT_KEYS = ['launchCommand', 'cliCommand', 'failedCommand'] as const;
 

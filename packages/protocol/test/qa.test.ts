@@ -273,3 +273,16 @@ test('new review selections must be static and name the QA flow for runtime vali
       /QA flow/.test(error.message),
   );
 });
+
+test('QA mode and prior run are exclusive to QA and cannot conflict', () => {
+  for (const flowType of ['dev', 'review-pr']) {
+    for (const fields of [{ qaMode: 'warm' as const }, { priorQaRunId: 'prior' }])
+      assert.throws(() => resolveReviewQaDispatch({ flowType, ...fields }, config), /QA flow/);
+  }
+  assert.throws(
+    () =>
+      resolveReviewQaDispatch({ flowType: 'qa', qaMode: 'cold', priorQaRunId: 'prior' }, config),
+    /cold/,
+  );
+  assert.doesNotThrow(() => resolveReviewQaDispatch({ flowType: 'qa', qaMode: 'warm' }, config));
+});

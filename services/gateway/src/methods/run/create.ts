@@ -52,6 +52,7 @@ function createRunRecordFromPlan(
     deferBackgroundPersist: Boolean(options.awaitPersist),
     workflowExecution: plan.workflowExecution,
     reviewQa: plan.reviewQa,
+    priorQa: plan.priorQa,
     qaAfterReview: plan.qaAfterReview,
     directReviewPublication: plan.directReviewPublication,
     ...(plan.skillsSourceOverride ? { skillsSourceOverride: plan.skillsSourceOverride } : {}),

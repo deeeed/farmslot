@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 
 import {
   type QueueItem,
@@ -37,6 +36,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { assertNodeReconnectCurrent, sendNodeRequest, waitForNode } from '../fleet/node-rpc.js';
 import { loadFleetStatus, loadPoolConfigs, loadProjectConfig } from '../fleet/state.js';
 import type { RunCreateInternalOptions, RunCreationPlan } from '../methods/run.js';
+import { priorQaResolver } from '../qa/lineage.js';
 import { RunTransitionCoordinator } from '../run-lifecycle/transition-coordinator.js';
 import { requestedRunSlotId } from '../runs/slot-pin.js';
 import { buildRunRecord, getAllRuns, getRun, persistRunNow, updateRun } from '../runs/store.js';
@@ -50,7 +50,7 @@ import {
   noteRunSourceWrite,
   noteSourceMaterialized,
 } from './change-signal.js';
-import { captureRunCreationRequest } from './creation-request.js';
+import { assertReplannedQa, captureRunCreationRequest } from './creation-request.js';
 import { assertSourcePinTarget } from './pin-target.js';
 import {
   admitPlannedRunSources,
@@ -250,7 +250,11 @@ async function runNodeId(run: Run): Promise<string | undefined> {
   return pool.machine;
 }
 
-export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): Promise<Run> {
+export async function replanSourceRun(
+  run: Run,
+  target: SourceAdmissionTarget,
+  priorQaResolver?: RunCreateInternalOptions['priorQaResolver'],
+): Promise<Run> {
   const request = run.dispatchRequest;
   if (!request) throw new Error('Provisional run has no retained dispatch request');
   const { planRunCreation } = await import('../methods/run.js');
@@ -258,6 +262,7 @@ export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): 
     planRunCreation(
       {
         ...structuredClone(request),
+        ...(run.priorQa ? { priorQaRunId: run.priorQa.runId } : {}),
         ...(target.slotId ? { slotId: target.slotId } : {}),
         familyId: run.familyId,
         parentRunId: run.parentRunId ?? undefined,
@@ -271,6 +276,7 @@ export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): 
         prWork: run.prWork,
         workflowExecution: run.workflowExecution,
         reviewQaContract: run.reviewQaContract,
+        priorQaResolver,
       },
     );
   // A delegated static review replans as its native owner, not its requester.
@@ -278,15 +284,7 @@ export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): 
     run.requestedByPrincipalId && run.createdByPrincipalId
       ? await runWithPrincipalOwner({ ownerId: run.createdByPrincipalId }, replan)
       : await replan();
-  const originalQa = run.qaAfterReview;
-  const plannedQa = plan.qaAfterReview;
-  if (
-    originalQa?.version !== plannedQa?.version ||
-    !isDeepStrictEqual(originalQa?.selection, plannedQa?.selection) ||
-    !isDeepStrictEqual(originalQa?.execution, plannedQa?.execution) ||
-    !isDeepStrictEqual(originalQa?.review, plannedQa?.review)
-  )
-    throw new Error('Automatic QA admission contract changed during source revalidation');
+  assertReplannedQa(run, plan);
   const next = buildRunRecord(plan.params, {
     runId: run.id,
     createdByPrincipalId: run.createdByPrincipalId,
@@ -295,7 +293,8 @@ export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): 
     dispatchRequest: run.dispatchRequest,
     workflowExecution: plan.workflowExecution,
     reviewQa: plan.reviewQa,
-    qaAfterReview: originalQa,
+    priorQa: run.priorQa,
+    qaAfterReview: run.qaAfterReview,
     directReviewPublication: plan.directReviewPublication,
     ...(plan.skillsSourceOverride ? { skillsSourceOverride: plan.skillsSourceOverride } : {}),
   });
@@ -331,14 +330,14 @@ export async function planRunSourceSlots(
   ]);
   const materializer = gateway;
   const resolver = authority;
+  const priorQa = priorQaResolver(); // one prior QA bundle read across candidate slots
   return planRunSlotSources(run, slots, {
     authority: { lock: (context) => resolver.lock(context, prepared) },
     getRun,
     gatewayMaterialization: (lock) => materializer.materialize(lock),
-    replan: replanSourceRun,
+    replan: (candidate, target) => replanSourceRun(candidate, target, priorQa),
     params: (planned) => ({
       ...buildDispatchPreviewParamsForRun(planned),
-      ...(planned.qa ? { qaProfileId: planned.qa.profile.id, qaInputs: planned.qa.inputs } : {}),
       ...(planned.metrics.runner ? { runner: planned.metrics.runner } : {}),
       ...(planned.metrics.model ? { model: planned.metrics.model } : {}),
       ...(planned.engineState?.flags?.skipPrepare ? { skipPrepare: true } : {}),
@@ -359,6 +358,7 @@ export async function planSourceRequestSlots(
   if (!gateway) throw new SourceAdmissionRefusal('Source authority is unavailable');
   const resolver = authority;
   const materializer = gateway;
+  const planning = { ...options, priorQaResolver: options.priorQaResolver ?? priorQaResolver() };
   const [{ planRunCreation }, { projectConfigsFromProjects }] = await Promise.all([
     import('../methods/run.js'),
     import('../methods/dispatch/slot-scoring.js'),
@@ -384,7 +384,7 @@ export async function planSourceRequestSlots(
       plan: (slotId) =>
         planRunCreation(
           { ...structuredClone(params), slotId },
-          { ...options, beforeCreateAsync: undefined, sourceCreationSeal: undefined },
+          { ...planning, beforeCreateAsync: undefined, sourceCreationSeal: undefined },
         ),
       params: (plan) => ({
         ...plan.params,
@@ -417,7 +417,7 @@ export function withSourceRequestPlanning<T>(
 ): Promise<T> {
   return withSourceCreationPlan(
     params,
-    { sourcePlanningPurpose: purpose },
+    { sourcePlanningPurpose: purpose, priorQaResolver: priorQaResolver() },
     (plan, _seal, _runId, planning) => read(plan, planning),
   );
 }
@@ -488,7 +488,7 @@ export async function withSourceCreationPlan<T>(
   options = { ...options, sourceCreationRunId: runId, sourceCreationPins: prepared };
   let candidate: SourceCreationCandidate | undefined;
   const reasons: string[] = [];
-  let configurationError: ReviewQaConfigurationError | undefined;
+  let configurationError: Error | undefined;
   if (
     params.reviewWorkspaceTarget ||
     (params.flowType === 'review-pr' && params.reviewValidationDepth !== 'full-live')

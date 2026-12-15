@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  containsCredentialLiteral,
   redactCommandCredentials,
   REDACTED_CREDENTIAL,
   redactStepOutputCommands,
@@ -130,4 +131,65 @@ test('an @ after the authority is not user info', () => {
     redacted('https://ops:Fixture-Pass-42@api.example.net:8443?email=ops@example.net'),
     `https://ops:${REDACTED_CREDENTIAL}@api.example.net:8443?email=ops@example.net`,
   );
+});
+
+test('credential literals are detected in any key casing, form body or bearer header', () => {
+  for (const text of [
+    "const auth = { accessToken: 'ya29a0AfH6SMBx1234567890' };",
+    'access_token=ya29.a0AfH6SMBx1234567890&grant_type=client_credentials',
+    "password: 'Sup3rSecretPass1'",
+    'password: Sup3rSecretPass1',
+    '{"api_key": "AbCdEf0123456789xyz"}',
+    '{"Refresh_Token": "1//0gAbCdEf123456"}',
+    'clientSecret = "s3cr3tValue99AbCd"',
+    'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc123',
+    'export GH_TOKEN=ghp_' + 'a'.repeat(36),
+  ])
+    assert.equal(containsCredentialLiteral(text), true, text);
+});
+
+test('credential literals nested in quoted strings, escaped JSON or URLs are detected', () => {
+  for (const text of [
+    "fetch('https://auth.example/token', { method: 'POST', body: 'access_token=ya29a0AfH6SMBx1234567890&grant_type=client_credentials' })",
+    'body: "{\\"accessToken\\": \\"ya29a0AfH6SMBx1234567890\\"}"',
+    "url: 'https://api.example/x?access_token=ya29a0AfH6SMBx1234567890'",
+    'curl https://api.example/x?client_secret=s3cr3tValue99AbCd',
+    "body: 'access_token=AbCdEfGh-IjKlMnOpQr&grant_type=client_credentials'",
+    'const auth = { accessToken: `ya29a0AfH6SMBx1234567890` };',
+  ])
+    assert.equal(containsCredentialLiteral(text), true, text);
+});
+
+test('PEM private key blocks are credential literals', () => {
+  // Markers are assembled here so no key-shaped literal sits in the source.
+  const dashes = '-'.repeat(5);
+  for (const kind of ['', 'RSA ', 'EC ', 'OPENSSH ', 'ENCRYPTED '])
+    for (const text of [
+      `${dashes}BEGIN ${kind}PRIVATE KEY${dashes}\nAAAA\n${dashes}END ${kind}PRIVATE KEY${dashes}`,
+      JSON.stringify({ key: `${dashes}BEGIN ${kind}PRIVATE KEY${dashes}\nAAAA` }),
+    ])
+      assert.equal(containsCredentialLiteral(text), true, kind);
+  assert.equal(containsCredentialLiteral(`${dashes}BEGIN PUBLIC KEY${dashes}\nAAAA`), false);
+});
+
+test('references, placeholders and ordinary recipe JSON are not credential literals', () => {
+  for (const text of [
+    '{"access_token": "ok"}',
+    "password: 'local'",
+    'token: none',
+    'access_token=$ACCESS_TOKEN&grant_type=client_credentials',
+    '{"accessToken": "${ACCESS_TOKEN}"}',
+    '{"key": "perps-market-row-BTC"}',
+    '{"tokenSymbol": "USDC", "title": "Open a BTC long", "workflow": {"entry": "request"}}',
+    'The bearer token is refreshed before each request.',
+    'Authorization: Bearer <token>',
+    'const accessToken = process.env.ACCESS_TOKEN;',
+    'headers: { accessToken: session.accessToken }',
+    "body: 'access_token=$ACCESS_TOKEN&grant_type=client_credentials'",
+    "url: 'https://api.example/x?token=none'",
+    'body: \'{"accessToken": "ok"}\'',
+    'const auth = { accessToken: currentAccessToken };',
+    'const cfg = { password: userPassword };',
+  ])
+    assert.equal(containsCredentialLiteral(text), false, text);
 });

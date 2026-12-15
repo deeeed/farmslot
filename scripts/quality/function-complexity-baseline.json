@@ -1834,7 +1834,7 @@
       "complexity": 1
     },
     "packages/cli/src/commands/dispatch.ts::registerDispatchCommand": {
-      "lines": 194,
+      "lines": 191,
       "complexity": 3
     },
     "packages/cli/src/commands/doctor.ts::prepareProjectConformance": {
@@ -1962,7 +1962,7 @@
       "complexity": 42
     },
     "packages/cli/src/commands/run.ts::registerRunCommand": {
-      "lines": 804,
+      "lines": 772,
       "complexity": 1
     },
     "packages/cli/src/commands/run.ts::registerRunCommand.cb:action#6": {
@@ -2276,10 +2276,6 @@
     "packages/protocol/src/contracts/interactive-operator-packets.ts::parseAnchors.cb:value.forEach": {
       "lines": 47,
       "complexity": 30
-    },
-    "packages/protocol/src/contracts/qa.ts::resolveReviewQaDispatch": {
-      "lines": 70,
-      "complexity": 37
     },
     "packages/protocol/src/contracts/qa.ts::validateQaConfig": {
       "lines": 84,
@@ -3510,16 +3506,16 @@
       "complexity": 10
     },
     "services/gateway/src/methods/dispatch/preview.ts::previewDispatch": {
-      "lines": 368,
-      "complexity": 47
+      "lines": 348,
+      "complexity": 45
     },
     "services/gateway/src/methods/dispatch/preview.ts::previewDispatch.completePreview": {
       "lines": 109,
       "complexity": 39
     },
     "services/gateway/src/methods/dispatch/preview.ts::resolveDispatchPreviewFromFleet": {
-      "lines": 224,
-      "complexity": 38
+      "lines": 183,
+      "complexity": 36
     },
     "services/gateway/src/methods/dispatch/preview.ts::selectBranchAffinityEligibleSlots": {
       "lines": 67,
@@ -3534,8 +3530,8 @@
       "complexity": 69
     },
     "services/gateway/src/methods/eval.ts::evalExperimentCreate": {
-      "lines": 172,
-      "complexity": 23
+      "lines": 161,
+      "complexity": 16
     },
     "services/gateway/src/methods/eval.ts::startTrial": {
       "lines": 384,
@@ -4362,7 +4358,7 @@
       "complexity": 105
     },
     "services/gateway/src/run-engine/find-slot-step.ts::commitSlotClaim": {
-      "lines": 183,
+      "lines": 182,
       "complexity": 20
     },
     "services/gateway/src/run-engine/find-slot-step.ts::executeFindSlotStep": {
@@ -4370,7 +4366,7 @@
       "complexity": 26
     },
     "services/gateway/src/run-engine/find-slot-step.ts::findSlotAttempt": {
-      "lines": 1259,
+      "lines": 1257,
       "complexity": 233
     },
     "services/gateway/src/run-engine/find-slot-step.ts::previewWhenSlotClaimable": {

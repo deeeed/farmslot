@@ -1203,7 +1203,7 @@ test('QA CLI rejects malformed JSON, non-object roots and unrepresentable JSON n
   }
 });
 
-test('run create and dispatch preview register QA flags and forward only typed QA fields', async () => {
+async function checkQaCli(command: readonly string[], method: string, valid: boolean) {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await once(server, 'listening');
@@ -1234,87 +1234,67 @@ test('run create and dispatch preview register QA flags and forward only typed Q
     recipes: ['smoke'],
     enabled: true,
   };
+
   try {
-    for (const command of [
-      ['run', 'create'],
-      ['dispatch', 'preview'],
-    ]) {
-      const result = await spawnRunCli(
-        [
-          '--url',
-          url,
-          '--timeout',
-          '3000',
-          '--json',
-          ...command,
-          '--project',
-          'example-farm',
-          '--flow-type',
-          'qa',
-          '--ticket',
-          'change-range',
-          '--qa-profile',
-          'release-check',
-          '--qa-inputs',
-          JSON.stringify(inputs),
-          '--slot',
-          'runtime-1',
-          '--runner',
-          'codex',
-          '--model',
-          'gpt-6-astra',
-          '--effort',
-          'high',
-          '--transport',
-          'native',
-        ],
-        home,
-      );
-      assert.equal(result.status, 0, result.stderr || result.stdout);
-      const params = calls.at(-1)!.params;
-      assert.equal(params.flowType, 'qa');
-      assert.equal(params.qaProfileId, 'release-check');
-      assert.deepEqual(params.qaInputs, inputs);
-      assert.equal(params.slotId, 'runtime-1');
-      assert.equal(params.runner, 'codex');
-      assert.equal(params.model, 'gpt-6-astra');
-      assert.equal(params.effort, 'high');
-      assert.equal(params.transport, 'native');
-      assert.equal('sessionIntent' in params, false);
-      assert.equal('scope' in params, false);
+    const result = await spawnRunCli(
+      [
+        '--url',
+        url,
+        '--timeout',
+        '3000',
+        '--json',
+        ...command,
+        '--project',
+        'example-farm',
+        '--flow-type',
+        'qa',
+        '--ticket',
+        'change-range',
+        '--qa-profile',
+        'release-check',
+        '--qa-mode',
+        'warm',
+        '--prior-qa-run',
+        'prior',
+        '--qa-inputs',
+        valid ? JSON.stringify(inputs) : '[1,2]',
+        '--slot',
+        'runtime-1',
+        '--runner',
+        'codex',
+        '--model',
+        'gpt-6-astra',
+        '--effort',
+        'high',
+        '--transport',
+        'native',
+      ],
+      home,
+    );
+    if (!valid) {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stdout + result.stderr, /QA inputs.*object/);
+      assert.equal(calls.length, 0, 'invalid inputs must not reach the create/preview RPC');
+      return;
     }
+    assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.deepEqual(
       calls.map((call) => call.method),
-      ['run.createNative', 'dispatch.preview'],
+      [method],
     );
-    for (const command of [
-      ['run', 'create'],
-      ['dispatch', 'preview'],
-    ]) {
-      const before = calls.length;
-      const invalid = await spawnRunCli(
-        [
-          '--url',
-          url,
-          '--timeout',
-          '3000',
-          '--json',
-          ...command,
-          '--project',
-          'example-farm',
-          '--flow-type',
-          'qa',
-          '--ticket',
-          'change-range',
-          '--qa-inputs',
-          '[1,2]',
-        ],
-        home,
-      );
-      assert.notEqual(invalid.status, 0);
-      assert.match(invalid.stdout + invalid.stderr, /QA inputs.*object/);
-      assert.equal(calls.length, before, 'invalid inputs must not reach the create/preview RPC');
-    }
+    const params = calls[0]!.params;
+    assert.equal(params.flowType, 'qa');
+    assert.equal(params.qaProfileId, 'release-check');
+    assert.equal(params.qaMode, 'warm');
+    assert.equal(params.priorQaRunId, 'prior');
+    assert.deepEqual(params.qaInputs, inputs);
+    assert.equal(params.slotId, 'runtime-1');
+    assert.equal(params.runner, 'codex');
+    assert.equal(params.model, 'gpt-6-astra');
+    assert.equal(params.effort, 'high');
+    assert.equal(params.transport, 'native');
+    assert.equal('sessionIntent' in params, false);
+    assert.equal('scope' in params, false);
   } finally {
     for (const socket of server.clients) socket.terminate();
     await new Promise<void>((resolve, reject) =>
@@ -1322,7 +1302,20 @@ test('run create and dispatch preview register QA flags and forward only typed Q
     );
     rmSync(home, { recursive: true, force: true });
   }
-});
+}
+
+for (const [command, method] of [
+  [['run', 'create'], 'run.createNative'],
+  [['dispatch', 'preview'], 'dispatch.preview'],
+] as const) {
+  for (const valid of [true, false]) {
+    test(
+      command.join(' ') +
+        (valid ? ' forwards warm QA inputs' : ' rejects invalid QA inputs before RPC'),
+      () => checkQaCli(command, method, valid),
+    );
+  }
+}
 
 test('direct publication flags preserve unset, explicit true and explicit false values', () => {
   const base = {
@@ -1534,4 +1527,18 @@ test('run create CLI forwards --harness-profile into run.create params', () => {
       .commands.find((c) => c.name() === 'create')!
       .options.some((o) => o.long === '--harness-profile'),
   );
+});
+
+test('QA warm flags validate mode, flow and explicit prior selection', () => {
+  const base = { project: 'farm', flowType: 'qa', ticket: 'owner/app#2' };
+  assert.equal(buildRunCreateParams({ ...base, priorQaRun: 'abc' }).qaMode, 'warm');
+  assert.equal(buildRunCreateParams({ ...base, qaMode: 'cold' }).qaMode, 'cold');
+  for (const fields of [{ qaMode: 'warm' }, { priorQaRun: 'x' }])
+    assert.throws(
+      () => buildRunCreateParams({ ...base, flowType: 'dev', ...fields }),
+      /--flow-type qa/,
+    );
+  assert.throws(() => buildRunCreateParams({ ...base, qaMode: 'cold', priorQaRun: 'abc' }), /cold/);
+  assert.throws(() => buildRunCreateParams({ ...base, qaMode: 'hot' }), /cold.*warm/);
+  assert.throws(() => buildRunCreateParams({ ...base, priorQaRun: ' ' }), /prior/i);
 });

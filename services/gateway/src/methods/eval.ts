@@ -255,9 +255,9 @@ function buildEvalRoot(
   );
 }
 
-export async function evalExperimentCreate(
-  params: EvalExperimentCreateParams,
-): Promise<EvalExperimentCreateResult> {
+function validateExperimentInput(params: EvalExperimentCreateParams) {
+  if ('qaMode' in params || 'priorQaRunId' in params || 'priorQa' in params)
+    throw new Error('Blind evals cannot select prior QA inputs');
   if (!params.project) throw new Error('Missing required field: project');
   if (!params.source) throw new Error('Missing required field: source');
   if (!['dev', 'fix-bug', 'proof'].includes(params.taskProfile))
@@ -269,7 +269,12 @@ export async function evalExperimentCreate(
       params.qaInputs !== undefined)
   )
     throw new Error('acceptanceCriteria and QA selection are only valid for proof evals.');
+}
 
+export async function evalExperimentCreate(
+  params: EvalExperimentCreateParams,
+): Promise<EvalExperimentCreateResult> {
+  validateExperimentInput(params);
   const { resolved, package: existingPackage } = await resolveEvalSource(
     params.project,
     params.source,

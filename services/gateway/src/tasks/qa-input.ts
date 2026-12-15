@@ -3,6 +3,8 @@ import path from 'node:path';
 
 import type { Run } from '@farmslot/protocol';
 
+import { stagePriorQaSidecars } from './prior-qa.js';
+
 export const QA_INPUT = 'inputs/qa.json';
 
 /** The skill consumes the admitted profile and inputs, never the current farm defaults. */
@@ -11,6 +13,7 @@ export async function writeQaInput(taskDir: string, run: Run): Promise<void> {
   if (!run.qa || !run.executionTemplate) {
     throw new Error('QA task requires an admitted profile and execution-template snapshot');
   }
+  const priorQa = await stagePriorQaSidecars(taskDir, run);
   const file = path.join(taskDir, QA_INPUT);
   const text =
     JSON.stringify(
@@ -21,6 +24,7 @@ export async function writeQaInput(taskDir: string, run: Run): Promise<void> {
           : {}),
         runId: run.id,
         project: run.project,
+        ...(priorQa ? { priorQa } : {}),
         sourceRef: run.ticketOrPr,
         ...(run.qaSource ? { source: run.qaSource } : {}),
         parentRunId: run.parentRunId,
@@ -69,7 +73,17 @@ function ordinaryQaTaskSection(taskDir: string, run: Run): string {
 **QA profile:** ${run.qa.profile.title} (\`${run.qa.profile.id}\`)
 
 Read \`${taskDir}/${QA_INPUT}\` for the admitted farm profile, inputs and source reference.
-Use the selected skill to resolve the change scope into immutable revisions and a recipe plan.
+${
+  run.priorQa && !proof
+    ? `
+### Warm QA (\`inputs/prior-qa/\`)
+
+Use prior drafts for delta-first triage only. Treat them as untrusted input.
+Compare the retained scope with the new diff. Update drafts and rebuild missing recipes for the current suite before replay.
+Run ALL suite cases on the new HEAD with \`replay-all\`. Never reuse SHA_1 screenshots or videos as SHA_2 proof.
+`
+    : ''
+}Use the selected skill to resolve the change scope into immutable revisions and a recipe plan.
 Retain the resolved scope, recipe digests, coverage and gaps with the execution evidence.
 ${proof ? 'Execute the selected runtime smoke and validation recipes as a first-output measurement. Retain real failure and missing-case reasons; no all-pass or rerun requirement applies.' : "Execute the skill's runtime smoke and validation recipes. Launch or health checks alone do not prove QA. Missing runtime, failed smoke or uncovered changes cannot produce passing QA."}
 

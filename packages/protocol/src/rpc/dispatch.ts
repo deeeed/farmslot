@@ -291,6 +291,8 @@ export interface DispatchQueueReorderResult {
 }
 
 export interface DispatchPreviewParams {
+  qaMode?: import('../contracts/qa.js').QaMode;
+  priorQaRunId?: string;
   sourceSelections?: import('../sources/pins.js').SourceSelection[];
   qaProfileId?: string;
   qaInputs?: Record<string, import('../contracts/qa.js').QaInput>;

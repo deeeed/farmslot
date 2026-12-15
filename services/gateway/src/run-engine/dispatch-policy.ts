@@ -21,6 +21,8 @@ export function interactiveLightweightSkipOutputs(step: string): {
 export function buildDispatchPreviewParamsForRun(
   run: Pick<
     Run,
+    | 'qa'
+    | 'qaMode'
     | 'project'
     | 'flowType'
     | 'reviewValidationDepth'
@@ -47,6 +49,9 @@ export function buildDispatchPreviewParamsForRun(
       ? run.branch
       : undefined;
   return {
+    ...(run.qa
+      ? { qaProfileId: run.qa.profile.id, qaInputs: run.qa.inputs, qaMode: run.qaMode }
+      : {}),
     project: run.project,
     flowType: run.flowType,
     reviewValidationDepth: run.reviewValidationDepth,

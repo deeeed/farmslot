@@ -1919,6 +1919,7 @@ async function findSlotAttempt(
   );
   const selectionOptions: SlotSelectionOptions = {
     ...capabilitySelection,
+    priorQa: run.priorQa,
     ...modelNodeSelection,
     automaticLoads,
     pinnedSlotSelection: automaticLoadPinned,
@@ -2641,7 +2642,6 @@ async function findSlotAttempt(
             // A lower-load unsafe candidate must not win again after another was recovered.
             ...(reusableSlotId ? { allowedSlots: [reusableSlotId] } : {}),
             targetBranch,
-            ...(run.qa ? { qaProfileId: run.qa.profile.id, qaInputs: run.qa.inputs } : {}),
             ...(skipPrepare ? { skipPrepare } : {}),
           },
           // Delayed engine preview: the audit principal was resolved and persisted
@@ -2651,6 +2651,7 @@ async function findSlotAttempt(
               ? { overridePrincipalId: run.pressureOverride.principalId }
               : {}),
             includeProfileFit: false,
+            priorQa: run.priorQa,
             candidateTemplate: run.engineState?.evalExperiment?.candidateTemplate,
             automaticLoadPinned,
             sourcePlans,

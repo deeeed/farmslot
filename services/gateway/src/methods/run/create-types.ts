@@ -5,6 +5,7 @@ import {
   canRunConcurrentlyOnSameTicket,
   captureQaAfterReview,
   type ExecutionTemplateReference,
+  isSettledBlockedRun,
   isTerminalRunStatus,
   parseGitHubRef,
   type QaInput,
@@ -51,6 +52,8 @@ export interface RunCreateInternalOptions {
   expectedSkillsSourceOverride?: RunSkillsSourceOverride;
   prWork?: Run['prWork'];
   expectedQa?: QueuedQaExpectation;
+  /** Shared per request so candidate-slot planning reads retained prior QA once. */
+  priorQaResolver?: typeof import('../../qa/lineage.js').resolvePriorQaRun;
   reviewQaContract?: import('@farmslot/protocol').ReviewQaContract;
   workflowExecution?: import('@farmslot/protocol').PRExecutionProfile;
   beforeCreateAsync?: () => Promise<void>;
@@ -83,6 +86,7 @@ export interface RunCreateInternalOptions {
 }
 
 export interface RunCreationPlan {
+  priorQa?: Run['priorQa'];
   params: RunCreateParams;
   workflowExecution: Awaited<ReturnType<typeof resolveDirectWorkflowDefaults>>['execution'];
   reviewQa: ReviewQaDispatchSelection | undefined;
@@ -109,6 +113,7 @@ function sameTicketOrPr(a: string, b: string): boolean {
 export function assertDuplicateRunAllowed(
   params: Pick<
     RunCreateParams,
+    | 'priorQaRunId'
     | 'ticketOrPr'
     | 'project'
     | 'flowType'
@@ -123,7 +128,15 @@ export function assertDuplicateRunAllowed(
   existing: Run[],
 ): void {
   const sameTicket = existing.filter(
-    (r) => sameTicketOrPr(r.ticketOrPr, params.ticketOrPr) && r.project === params.project,
+    (r) =>
+      sameTicketOrPr(r.ticketOrPr, params.ticketOrPr) &&
+      r.project === params.project &&
+      !(
+        params.flowType === 'qa' &&
+        r.flowType === 'qa' &&
+        params.priorQaRunId &&
+        (r.status === 'failed' || isSettledBlockedRun(r))
+      ),
   );
   if (sameTicket.length === 0) return;
   if (params.lane !== 'comparison') {

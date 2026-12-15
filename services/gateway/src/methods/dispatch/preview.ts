@@ -34,6 +34,7 @@ import { buildFollowUpLineage } from '../../family-observability/context.js';
 import { findFollowUpParentRun } from '../../family-observability/state.js';
 import { getNode } from '../../fleet/machine-registry.js';
 import { loadFleetStatus, loadProjectConfig, loadProjectConfigs } from '../../fleet/state.js';
+import { assertQaAdmission, resolvePriorQaRun } from '../../qa/lineage.js';
 import {
   assertReviewWorkspacePlacement,
   inspectReviewWorkspaceTarget,
@@ -60,7 +61,6 @@ import {
 import { getRunnerStatusProvider } from '../../runners/status-provider.js';
 import { getAllRuns } from '../../runs/store.js';
 import { resolveStaticReviewOwner } from '../../security/native-worker-owner.js';
-import { currentSessionOriginator } from '../../security/work-originator.js';
 import {
   planSourceRequestSlots,
   sourceAuthority,
@@ -86,6 +86,7 @@ import {
   formatPressureRejection,
   isPinnedSlotSelection,
 } from './pressure-admission.js';
+import { previewPressure, previewWithPressure } from './preview-pressure.js';
 import {
   activeRunIds,
   activeRunSlotIds,
@@ -945,6 +946,7 @@ export async function dispatchPreview(
   params: DispatchPreviewParams,
   internalOptions: DispatchPreviewInternalOptions = {},
 ): Promise<DispatchPreviewResult> {
+  assertQaAdmission(params);
   const pipelineReviewError = pipelineReviewPolicyError(params);
   if (pipelineReviewError) throw new Error(pipelineReviewError);
   const result = await previewDispatch(params, internalOptions);
@@ -965,6 +967,7 @@ async function previewDispatch(
     overridePrincipalId?: string;
     /** FIND_SLOT presents no operator advice (profile fit, inherited acceptance); skip their lookups. */
     includeProfileFit?: boolean;
+    priorQa?: Run['priorQa'];
     /** Frozen trial snapshot from FIND_SLOT; never a public preview parameter. */
     candidateTemplate?: EvalCandidateTemplate;
     /** Original caller intent, before gateway candidate narrowing. */
@@ -1100,6 +1103,8 @@ async function previewDispatch(
     }
     await normalizeRunCreateMode(params, projectConfig);
   }
+  const priorQa =
+    internalOptions.priorQa ?? (sourcePlans ? undefined : await resolvePriorQaRun(params));
   const fleet = await loadFleetStatus(true);
   const projectSlots = fleet.slots.filter(
     (s) => s.project === params.project && s.lifecycle !== 'disabled',
@@ -1139,35 +1144,11 @@ async function previewDispatch(
   } as Run;
   // Explicit prepare only for resource eligibility; profileFit is attached later as non-binding advisory.
   const requiredPrepareProfile = params.prepareProfile || null;
-  // One deduplicated pressure capture for every machine this preview can
-  // touch; the same captured evidence drives auto-selection exclusion and the
-  // explicit-slot decision. Override principal: run-engine passes the audit
-  // recorded at run.create; direct RPC callers resolve the session originator.
-  const explicitSlotMachine = params.slotId
-    ? fleet.slots.find((s) => s.slot === params.slotId)?.machine
-    : undefined;
-  const pressureDecisions = await capturePressureAdmissionDecisions(
-    [
-      ...new Set([
-        ...projectSlots.map((s) => s.machine),
-        ...(explicitSlotMachine ? [explicitSlotMachine] : []),
-      ]),
-    ],
-    {
-      ...(params.pressureOverride
-        ? {
-            // Wire params never carry the audit principal. Extra JSON fields
-            // must not be able to spoof it. Only the internal run-engine path
-            // may supply a persisted audit principal.
-            override: {
-              machine: params.pressureOverride.machine,
-              pressureGeneration: params.pressureOverride.pressureGeneration,
-              reason: params.pressureOverride.reason,
-            },
-            principalId: internalOptions.overridePrincipalId ?? sessionPrincipalId(),
-          }
-        : {}),
-    },
+  const pressureDecisions = await previewPressure(
+    params,
+    fleet.slots,
+    projectSlots,
+    internalOptions.overridePrincipalId,
   );
   const allRuns = getAllRuns();
   const activeSlotIds = activeRunSlotIds(allRuns);
@@ -1193,6 +1174,7 @@ async function previewDispatch(
       pressureDecisions,
       automaticLoadPinned,
       replaceableWarmSlotIds,
+      priorQa,
       // ADR-054: the same exception `dispatchCandidates` applies. Every
       // ranking path that has run context passes it, so a park-preserved slot
       // cannot be stale to one picker and idle to another.
@@ -1336,6 +1318,7 @@ export function resolveDispatchPreviewFromFleet(
     pressureDecisions?: ReadonlyMap<string, PressureAdmissionDecision>;
     /** Original caller intent; a reduced candidate scope is not an operator pin. */
     automaticLoadPinned?: boolean;
+    priorQa?: Run['priorQa'];
     replaceableWarmSlotIds?: ReadonlySet<string>;
     /** Machine the caller's override names, if any. A rejected SELECTED
      * machine that differs from it reports PRESSURE_OVERRIDE_MISMATCH; other
@@ -1360,6 +1343,7 @@ export function resolveDispatchPreviewFromFleet(
   const pinnedSlotSelection = options?.automaticLoadPinned ?? isPinnedSlotSelection(params);
   const selectionOptions: SlotSelectionOptions = {
     ...params,
+    priorQa: options?.priorQa,
     modelNodeBlocker: runnerModelNodeBlocker,
     modelNodePreference: runnerModelNodePreference,
     requiredCapabilities: options?.requiredCapabilities,
@@ -1387,32 +1371,7 @@ export function resolveDispatchPreviewFromFleet(
       );
     return plan && 'params' in plan ? plan.params : params;
   };
-  const withPressure = (result: DispatchPreviewResult, machine: string): DispatchPreviewResult => {
-    let decision = pressureDecisions?.get(machine);
-    // An override naming a DIFFERENT machine than the selected one is a
-    // misdirected operator intent: reject at the boundary regardless of the
-    // selected machine's own state (green included). Only the disabled kill
-    // switch, the deliberate global bypass, ignores it.
-    if (
-      decision &&
-      options?.pressureOverrideMachine &&
-      options.pressureOverrideMachine !== machine &&
-      !(decision.outcome === 'admitted' && decision.state === 'disabled')
-    ) {
-      decision = {
-        outcome: 'rejected',
-        machine,
-        state: isPressureAdmissionRejected(decision) ? decision.state : 'stale',
-        code: 'PRESSURE_OVERRIDE_MISMATCH',
-        reason: `Override is bound to machine ${options.pressureOverrideMachine} but the dispatch selected ${machine}; drop the override or submit one for this machine.`,
-        causes: isPressureAdmissionRejected(decision) ? decision.causes : [],
-        evidence: decision.evidence,
-        overridable: isPressureAdmissionRejected(decision) ? decision.overridable : false,
-      };
-    }
-    return decision ? { ...result, pressureAdmission: decision } : result;
-  };
-
+  const withPressure = previewWithPressure(pressureDecisions, options?.pressureOverrideMachine);
   if (params.slotId) {
     const found = slots.find((s) => s.slot === params.slotId);
     if (!found) throw new Error(`Slot ${params.slotId} not found`);
@@ -1451,21 +1410,14 @@ export function resolveDispatchPreviewFromFleet(
         console.log(
           `[dispatch] ${params.flowType} affinity: reusing slot ${affinitySlot.slot} (lifecycle=${affinitySlot.lifecycle}, branch=${affinitySlot.branch})`,
         );
-        slotInfo = affinitySlot;
-        const chosen = selectedParams(slotInfo);
         return withPressure(
-          {
-            preview: {
-              slotId: slotInfo.slot,
-              project: chosen.project,
-              flowType: chosen.flowType as FlowType,
-              branch: slotInfo.branch || null,
-              ...resolvePreviewExecution(slotInfo, chosen),
-              taskId: chosen.ticketOrPr,
-              ...(chosen.domain ? { domain: chosen.domain } : {}),
-            },
-          },
-          slotInfo.machine,
+          selectedPreview(
+            affinitySlot,
+            selectedParams(affinitySlot),
+            selectionOptions,
+            affinitySlot.branch || null,
+          ),
+          affinitySlot.machine,
         );
       }
     }
@@ -1531,28 +1483,35 @@ export function resolveDispatchPreviewFromFleet(
     slotInfo = best;
   }
 
-  const chosen = selectedParams(slotInfo);
   return withPressure(
-    {
-      preview: {
-        slotId: slotInfo.slot,
-        project: chosen.project,
-        flowType: chosen.flowType as FlowType,
-        branch: null,
-        ...resolvePreviewExecution(slotInfo, chosen),
-        taskId: chosen.ticketOrPr,
-        ...(chosen.domain ? { domain: chosen.domain } : {}),
-      },
-    },
+    selectedPreview(slotInfo, selectedParams(slotInfo), selectionOptions),
     slotInfo.machine,
   );
 }
 
-/** Authenticated origin for a direct RPC override; 'system' only for trusted
- * in-process callers that never enter through an ingress. */
-function sessionPrincipalId(): string {
-  const originator = currentSessionOriginator();
-  return originator.kind === 'principal' ? originator.principalId : 'system';
+function selectedPreview(
+  slotInfo: SlotStatus,
+  chosen: DispatchPreviewParams,
+  options: SlotSelectionOptions,
+  branch: string | null = null,
+): DispatchPreviewResult {
+  const priorQa = slotSelectionOptionsFor(slotInfo, options)?.priorQa;
+  return {
+    preview: {
+      slotId: slotInfo.slot,
+      project: chosen.project,
+      flowType: chosen.flowType,
+      branch,
+      ...(priorQa
+        ? { qaMode: 'warm' as const, priorQa }
+        : chosen.qaMode
+          ? { qaMode: chosen.qaMode }
+          : {}),
+      ...resolvePreviewExecution(slotInfo, chosen),
+      taskId: chosen.ticketOrPr,
+      ...(chosen.domain ? { domain: chosen.domain } : {}),
+    },
+  };
 }
 
 /** Keep explicit launch choices visible on both affinity and scored previews. */

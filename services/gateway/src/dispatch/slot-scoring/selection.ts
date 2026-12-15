@@ -239,6 +239,17 @@ export function findBestSlot(
       );
     });
   if (candidates.length === 0) return null;
+  // A previous QA slot is a preference among eligible slots, never a pin. It beats load
+  // ordering only while dispatchable and SSH-healthy; otherwise it stays an ordinary candidate.
+  if (options?.priorQa || options?.plans) {
+    const prior = candidates.find(
+      (slot) =>
+        slotSelectionOptionsFor(slot, options)?.priorQa?.priorSlotId === slot.slot &&
+        slot.dispatchable &&
+        slot.health.ssh !== 'FAIL',
+    );
+    if (prior) return prior;
+  }
   // Prefer live CDP only when model availability, machine priority and node load match.
   const cdpCandidates = candidates.filter(
     (s) =>

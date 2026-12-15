@@ -1,3 +1,56 @@
+export type QaMode = 'cold' | 'warm';
+
+export interface PriorQaReference {
+  version: 1;
+  runId: string;
+  headSha: string;
+  baseSha: string;
+  proofDigest?: string;
+  stagedDir: 'inputs/prior-qa';
+  /** Gateway-computed digest of the admitted drafts. Run records and previews carry it; staging
+   * re-checks it, and priorQaInput() strips it from the worker's inputs/qa.json. */
+  draftsDigest: string;
+  priorSlotId?: string;
+  priorStatus: string;
+}
+
+/* The worker and source revalidation bind only retained evidence. Slot and status
+ * describe admission time and may change when an operator releases the slot. The
+ * drafts digest is left out so inputs/qa.json keeps the skill's schema. */
+export function priorQaInput(prior: PriorQaReference | undefined) {
+  if (!prior) return;
+  const { version, runId, headSha, baseSha, proofDigest, stagedDir } = prior;
+  return { version, runId, headSha, baseSha, ...(proofDigest ? { proofDigest } : {}), stagedDir };
+}
+
+/** A prior run is itself an explicit request for warm QA. */
+export function qaDispatchMode(input: {
+  flowType?: string;
+  qaMode?: unknown;
+  priorQaRunId?: unknown;
+}): QaMode | undefined {
+  const { qaMode, priorQaRunId } = input;
+  if (qaMode === undefined && priorQaRunId === undefined) return undefined;
+  if (input.flowType !== 'qa')
+    throw new ReviewQaConfigurationError(
+      'QA mode and prior run require the QA flow (--flow-type qa)',
+    );
+  if (qaMode !== undefined && qaMode !== 'cold' && qaMode !== 'warm')
+    throw new ReviewQaConfigurationError('--qa-mode must be cold or warm');
+  if (priorQaRunId !== undefined) {
+    if (
+      typeof priorQaRunId !== 'string' ||
+      !priorQaRunId.trim() ||
+      priorQaRunId.trim() !== priorQaRunId
+    )
+      throw new ReviewQaConfigurationError('Invalid prior QA run ID');
+    if (qaMode === 'cold')
+      throw new ReviewQaConfigurationError('--qa-mode cold conflicts with --prior-qa-run');
+    return 'warm';
+  }
+  return qaMode;
+}
+
 /** Project-defined inputs passed unchanged to a shared validation skill. */
 export type QaInput = string | number | boolean | null | QaInput[] | { [key: string]: QaInput };
 
@@ -65,6 +118,8 @@ export interface ReviewQaContract {
 }
 
 export interface ReviewQaDispatchInput {
+  qaMode?: QaMode;
+  priorQaRunId?: string;
   flowType: string;
   executionTemplateId?: string;
   taskTemplate?: import('./evals.js').TaskTemplateSelection;
@@ -88,17 +143,7 @@ export class ReviewQaConfigurationError extends Error {
   details?: QaProfileChoiceDetails;
 }
 
-/** Apply at unstarted intake boundaries; running and historical records keep their contract. */
-export function resolveReviewQaDispatch(
-  input: ReviewQaDispatchInput,
-  config?: ProjectQaConfig,
-): ReviewQaDispatchSelection | undefined {
-  if (input.flowType !== 'review-pr' && input.flowType !== 'qa') {
-    if (input.qaProfileId !== undefined || input.qaInputs !== undefined) {
-      throw new ReviewQaConfigurationError('QA preset inputs require the QA flow');
-    }
-    return undefined;
-  }
+function reviewSettings(input: ReviewQaDispatchInput) {
   const depth = input.reviewValidationDepth;
   const tier = input.reviewTier?.trim();
   const strategy = input.recipeStrategy?.trim();
@@ -126,6 +171,22 @@ export function resolveReviewQaDispatch(
       throw new ReviewQaConfigurationError('Static Review cannot select a QA preset; use Run QA');
     }
   }
+  return { depth, tier, strategy };
+}
+
+/** Apply at unstarted intake boundaries; running and historical records keep their contract. */
+export function resolveReviewQaDispatch(
+  input: ReviewQaDispatchInput,
+  config?: ProjectQaConfig,
+): ReviewQaDispatchSelection | undefined {
+  qaDispatchMode(input);
+  if (input.flowType !== 'review-pr' && input.flowType !== 'qa') {
+    if (input.qaProfileId !== undefined || input.qaInputs !== undefined) {
+      throw new ReviewQaConfigurationError('QA preset inputs require the QA flow');
+    }
+    return undefined;
+  }
+  const { depth, tier, strategy } = reviewSettings(input);
   const legacy: LegacyReviewSettings = {
     ...(depth !== undefined ? { validationDepth: depth } : {}),
     ...(tier ? { tier } : {}),
