@@ -15,12 +15,16 @@ import {
   cancelGatewayDrain,
   cancelMachineDrain,
   gatewayDrainStatus,
+  isMachineDrainCancelPending,
+  isMachineDraining,
   machineDrainBlockers,
   machineDrainState,
+  markMachineDrainCancelPending,
 } from '../core/gateway-drain.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { getNode } from '../fleet/machine-registry.js';
+import { getNode, onNodeConnected } from '../fleet/machine-registry.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
+import { isNodeTransportUnavailableError } from '../fleet/node-transport-errors.js';
 
 const NODE_CONTROL_TIMEOUT_MS = 10_000;
 
@@ -80,6 +84,60 @@ async function machineStatus(machine: string): Promise<NodeDrainStatusResult> {
   };
 }
 
+/**
+ * Cancel on the daemon first. The gateway hold, and with it the placement exclusion, ends only
+ * once the daemon acknowledged: a daemon that missed the cancel keeps refusing executions until
+ * its own TTL. Otherwise the cancel stays pending until the daemon reconnects or the drain expires.
+ */
+async function cancelMachine(machine: string): Promise<NodeDrainStatusResult> {
+  let daemon: NodeDaemonDrainStatus | null = null;
+  let unacknowledged = `node ${machine} daemon is not connected`;
+  let answered = false;
+  try {
+    daemon = await sendDaemonDrain(machine, { action: 'cancel' });
+    answered = daemon !== null;
+  } catch (error) {
+    if (!isNodeTransportUnavailableError(error)) {
+      // The daemon answered with an error: a release from before drain support, which never
+      // drained, so nothing on the node outlives the gateway hold.
+      console.warn(
+        `[drain] node ${machine} answered the cancel with: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      answered = true;
+    } else {
+      // Dropped socket or timeout: the cancel stays pending below and is reported to the
+      // caller, and the daemon's reconnect retries it.
+      unacknowledged = `node ${machine} daemon did not acknowledge the cancel (${error.message})`;
+    }
+  }
+  if (answered) cancelMachineDrain(machine);
+  else markMachineDrainCancelPending(machine);
+  const state = machineDrainState(machine);
+  return {
+    ...state,
+    machine,
+    drained: false,
+    blocking: machineDrainBlockers(machine),
+    node: daemon,
+    ...(isMachineDraining(machine)
+      ? {
+          daemonUnavailable: `${unacknowledged}; the cancel completes when it reconnects, or the drain expires at ${state.expiresAt}`,
+        }
+      : {}),
+  };
+}
+
+/** Finish a pending cancel once the same daemon process is back. */
+export function startDrainCancelReconciler(): () => void {
+  return onNodeConnected((machine) => {
+    if (!isMachineDrainCancelPending(machine)) return;
+    void cancelMachine(machine).then((status) => {
+      if (status.cancelPending) console.warn(`[drain] ${status.daemonUnavailable}`);
+      else console.log(`[drain] node ${machine} reconnected and acknowledged the cancel`);
+    });
+  });
+}
+
 export async function nodeDrain(params: NodeDrainParams): Promise<NodeDrainStatusResult> {
   const machine = params?.machine;
   if (typeof machine !== 'string' || !machine.trim())
@@ -87,16 +145,9 @@ export async function nodeDrain(params: NodeDrainParams): Promise<NodeDrainStatu
   const action = actionOf(params);
   if (action === 'begin') {
     beginMachineDrain(machine, params, getNode(machine)?.pid);
-  } else if (action === 'cancel') {
-    cancelMachineDrain(machine);
-    const daemon = await sendDaemonDrain(machine, { action: 'cancel' });
-    return {
-      ...machineDrainState(machine),
-      machine,
-      drained: false,
-      blocking: machineDrainBlockers(machine),
-      node: daemon,
-    };
+  } else if (action === 'cancel' || isMachineDrainCancelPending(machine)) {
+    // A status read retries a pending cancel rather than draining the daemon again.
+    return cancelMachine(machine);
   }
   return machineStatus(machine);
 }

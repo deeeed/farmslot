@@ -9,6 +9,11 @@ export interface DrainState {
   reason?: string;
   /** The drain cancels itself at this time so a crashed caller cannot wedge admissions. */
   expiresAt?: string;
+  /**
+   * Cancel was asked while the node daemon could not acknowledge it. The daemon may still refuse
+   * executions, so placement stays off the machine until it acknowledges on reconnect or expiry.
+   */
+  cancelPending?: boolean;
 }
 
 /** One in-flight disruptive pipeline step (prepare, dispatch, review, finalize/publish or complete). */

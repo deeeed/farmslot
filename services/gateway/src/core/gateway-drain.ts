@@ -32,6 +32,8 @@ interface Hold {
   timer: ReturnType<typeof setTimeout>;
   /** Node daemon pid when the machine drain began; a different pid means the node restarted. */
   nodePid?: number;
+  /** Cancel asked while the daemon was unreachable; held until it acknowledges or expires. */
+  cancelPending?: boolean;
 }
 
 let gatewayHold: Hold | undefined;
@@ -101,6 +103,7 @@ function stateOf(hold: Hold | undefined): DrainState {
     drainingSince: hold.since,
     ...(hold.reason ? { reason: hold.reason } : {}),
     expiresAt: new Date(hold.expiresAt).toISOString(),
+    ...(hold.cancelPending ? { cancelPending: true } : {}),
   };
 }
 
@@ -153,6 +156,22 @@ export function cancelMachineDrain(machine: string): boolean {
   machineHolds.delete(machine);
   wake();
   return true;
+}
+
+/**
+ * The daemon could not acknowledge a cancel, so it may keep refusing executions until its own
+ * TTL: keep the hold (and with it the placement exclusion) until it acknowledges. False when
+ * there is no hold to keep.
+ */
+export function markMachineDrainCancelPending(machine: string): boolean {
+  const hold = machineHolds.get(machine);
+  if (!hold) return false;
+  hold.cancelPending = true;
+  return true;
+}
+
+export function isMachineDrainCancelPending(machine: string): boolean {
+  return machineHolds.get(machine)?.cancelPending === true;
 }
 
 export function machineDrainState(machine: string): DrainState {

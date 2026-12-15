@@ -3,3 +3,5 @@
 - A node drain never reports drained while its daemon is disconnected; the status names the missing daemon instead.
 - Slot selection waits for a draining machine like for an overloaded one, including for pinned slots, and resumes as soon as the drain ends, is cancelled or expires.
 - Every drain carries a TTL (default 15 minutes) so a crashed caller cannot leave admissions closed.
+- Cancelling a node drain while its daemon is offline keeps the machine out of placement until the daemon acknowledges the cancel when it reconnects, or the drain expires; the cancel reports `cancelPending`.
+- Kill & dispatch fresh, from the branch-affinity card or the wizard, waits out a drain on the slot's machine before it claims the slot or stops its worker, and counts in the drain census while it runs. The card itself stays open outside the census.

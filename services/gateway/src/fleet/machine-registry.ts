@@ -50,7 +50,7 @@ export interface ConnectedNode extends PeerVersionDeclaration {
 
 const nodes = new Map<string, ConnectedNode>();
 setNodeFarmPathsLookup((machine) => nodes.get(machine)?.farmPaths);
-const nodeConnectListeners = new Set<() => void>();
+const nodeConnectListeners = new Set<(machine: string) => void>();
 /** Machines with a node.connect admission probe in progress. */
 const admissions = new Set<string>();
 /** When each node socket last sent the gateway a frame: a busy node is alive even if a probe is slow. */
@@ -180,7 +180,7 @@ export async function admitNodeConnection(
   }
 }
 
-export function onNodeConnected(listener: () => void): () => void {
+export function onNodeConnected(listener: (machine: string) => void): () => void {
   nodeConnectListeners.add(listener);
   return () => {
     nodeConnectListeners.delete(listener);
@@ -271,7 +271,7 @@ export function registerNode(
   publishWorkerResources(machine);
   resourceRevisions.advance({ family: 'node', scope: 'farm' });
   resourceRevisions.advance({ family: 'node', nodeId: machine });
-  for (const listener of nodeConnectListeners) listener();
+  for (const listener of nodeConnectListeners) listener(machine);
 }
 
 export function unregisterByWs(ws: WebSocket): string | null {

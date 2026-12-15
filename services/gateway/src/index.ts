@@ -94,6 +94,7 @@ import { refreshBranches } from './methods/dispatch.js';
 import { assertPressureAdmissionConfigValid } from './methods/dispatch/pressure-admission.js';
 import { assertDispatchPressureAdmissionEnvValid } from './methods/dispatch/pressure-admission-control.js';
 import { isFreeSlot } from './methods/dispatch/slot-scoring.js';
+import { startDrainCancelReconciler } from './methods/drain.js';
 import { serveRunArtifactRequest } from './methods/filesystem.js';
 import { fleetHealthRefresh, isFleetCheckedAtStale, isFleetRefreshDue } from './methods/fleet.js';
 import {
@@ -1127,6 +1128,7 @@ async function main(): Promise<void> {
       '[run-engine] orchestration disabled (validation stack; FARMSLOT_DISABLE_ORCHESTRATION=1)',
     );
   }
+  startDrainCancelReconciler();
   if (ENABLE_ORCHESTRATION) {
     reconcileStalePrepareLocks().catch((err) => {
       console.error(`[slot.prepare] startup reconcile error: ${(err as Error).message}`);

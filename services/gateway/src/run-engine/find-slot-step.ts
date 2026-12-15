@@ -151,6 +151,7 @@ import { precheckTaskDirCollision } from '../tasks/writer.js';
 import { appBindingMismatch, boundApp, type ProjectAppDefaults } from './app-binding.js';
 import { canReplayBranchAffinityDecision, findLatestResolvedDecision } from './decision-replay.js';
 import { assertNativeRunForSlot, runExplicitRunnerModel } from './dispatch-policy.js';
+import { whileDrainAdmits } from './drain-admission.js';
 import { hasEngineDecisionWaiter, resolveEngineDecision } from './engine-decisions.js';
 import { BlockedRunError } from './errors.js';
 import {
@@ -1876,11 +1877,14 @@ async function findSlotAttempt(
     // the same CAS that refuses foreign reservations. A read-then-teardown
     // check would let a nudge reserve in the gap and have its in-flight
     // delivery killed here. The ordinary claim below consumes the fence.
-    await claimSelectedSlot(run.slotId, runId, generation, context, 'preparing', undefined, {
-      ...(replaceableWarm || becameFree ? { reserveOnly: true } : { takeoverLiveOwner: true }),
+    const slotId = run.slotId;
+    await whileDrainAdmits(runId, wizardSlot?.machine, generation, broadcastFn, async () => {
+      await claimSelectedSlot(slotId, runId, generation, context, 'preparing', undefined, {
+        ...(replaceableWarm || becameFree ? { reserveOnly: true } : { takeoverLiveOwner: true }),
+      });
+      await withRunSources(getRun(runId)!, () => prepareSlotForFreshReuse(slotId, runId));
+      await claimSelectedSlot(slotId, runId, generation, context, 'preparing');
     });
-    await withRunSources(getRun(runId)!, () => prepareSlotForFreshReuse(run.slotId!, runId));
-    await claimSelectedSlot(run.slotId, runId, generation, context, 'preparing');
     broadcastFn(Events.FLEET_UPDATED, { fleet: await loadFleetStatus() });
     return {
       inputs,
@@ -2194,27 +2198,19 @@ async function findSlotAttempt(
           // terminalize-prior-run + kill-worker-on-slot in the right order.
           // Fresh dispatch on the slot: pressure gate before claim/teardown.
           await assertEngineBoundSlotPressureAdmitted(runId, run, top.slot.machine);
-          // Atomic fence BEFORE destroying the prior worker — same rationale
-          // as the freshReuse wizard-shortcut above.
-          await claimSelectedSlot(
-            top.slot.slot,
-            runId,
-            generation,
-            context,
-            'preparing',
-            undefined,
-            {
+          const slotId = top.slot.slot;
+          // A drain covering the slot's machine holds the claim and teardown, not the card.
+          await whileDrainAdmits(runId, top.slot.machine, generation, broadcastFn, async () => {
+            // Atomic fence BEFORE destroying the prior worker, as in the wizard shortcut.
+            await claimSelectedSlot(slotId, runId, generation, context, 'preparing', undefined, {
               takeoverLiveOwner: true,
-            },
-          );
-          // Bind the slot BEFORE the destructive teardown: if preparation
-          // throws, failure cleanup locates the slot via run.slotId and can
-          // clear the reservation the fence just wrote.
-          updateRun(runId, { slotId: top.slot.slot });
-          await withRunSources(getRun(runId)!, () =>
-            prepareSlotForFreshReuse(top.slot.slot, runId),
-          );
-          await claimSelectedSlot(top.slot.slot, runId, generation, context, 'preparing');
+            });
+            // Bind the slot BEFORE the destructive teardown: if preparation throws, failure
+            // cleanup locates the slot via run.slotId and clears the fence's reservation.
+            updateRun(runId, { slotId });
+            await withRunSources(getRun(runId)!, () => prepareSlotForFreshReuse(slotId, runId));
+            await claimSelectedSlot(slotId, runId, generation, context, 'preparing');
+          });
           broadcastFn(Events.FLEET_UPDATED, { fleet: await loadFleetStatus() });
           return {
             inputs,

@@ -1,5 +1,5 @@
 // drain-admission.ts: hold a run's disruptive step while a pre-restart drain covers it.
-import { Events } from '@farmslot/protocol';
+import { Events, PipelineSteps as S } from '@farmslot/protocol';
 
 import { loadSlotVars } from '../core/config.js';
 import { admitDisruptiveStep, isDisruptiveStep } from '../core/gateway-drain.js';
@@ -26,6 +26,8 @@ async function runMachine(runId: string): Promise<string | undefined> {
   }
 }
 
+type Broadcast = (event: string, payload: unknown) => void;
+
 /**
  * Admit one pipeline step. Non-disruptive steps pass straight through. A disruptive step
  * waits out any gateway or node drain, then counts in flight until its release runs.
@@ -36,10 +38,40 @@ export async function admitRunStep(
   runId: string,
   step: string,
   generation: number,
-  broadcast: (event: string, payload: unknown) => void,
+  broadcast: Broadcast,
 ): Promise<(() => void) | null> {
   if (!isDisruptiveStep(step)) return releaseNothing;
-  const machine = await runMachine(runId);
+  return admitOnMachine(runId, step, await runMachine(runId), generation, broadcast);
+}
+
+/**
+ * Run a slot takeover FIND_SLOT chose (Kill & dispatch fresh): claiming the busy slot and
+ * tearing its worker down is disruptive work on `machine`, so it waits out a drain there and
+ * counts in the census until it settles. The operator's answer was awaited before, outside it.
+ */
+export async function whileDrainAdmits<T>(
+  runId: string,
+  machine: string | undefined,
+  generation: number,
+  broadcast: Broadcast,
+  work: () => Promise<T>,
+): Promise<T> {
+  const release = await admitOnMachine(runId, S.FIND_SLOT, machine, generation, broadcast);
+  if (!release) throw new Error(`run ${runId.slice(0, 8)} stopped while a drain held its slot`);
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+async function admitOnMachine(
+  runId: string,
+  step: string,
+  machine: string | undefined,
+  generation: number,
+  broadcast: Broadcast,
+): Promise<(() => void) | null> {
   let held = false;
   const release = await admitDisruptiveStep({
     runId,

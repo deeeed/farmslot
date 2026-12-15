@@ -3,15 +3,19 @@
 process.env.NODE_TEST_CONTEXT = '1';
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import WebSocket from 'ws';
 
 import {
+  type DrainAction,
   type ExecResult,
   type GatewayDrainStatusResult,
   Methods,
@@ -24,6 +28,8 @@ await import('../runtime/mock-pty.test-support.js');
 const { getNode } = await import('../fleet/machine-registry.js');
 const { isNodeRequestNotAcceptedError, sendNodeRequest } = await import('../fleet/node-rpc.js');
 const { admitDisruptiveStep, isMachineDraining } = await import('../core/gateway-drain.js');
+const { startDrainCancelReconciler } = await import('./drain.js');
+const { waitForDrain } = await import('../../../../packages/cli/src/commands/drain.js');
 const { createGatewayAuthRuntime, initializeGatewayIdentity } = await import('../security/auth.js');
 const { createWebSocketServer } = await import('../server.js');
 const { NodeDrain } = await import('../../../node/src/drain.js');
@@ -77,7 +83,14 @@ test(
       stillWanted: () => true,
     });
     assert.ok(release);
-    const inflightExec = sendNodeRequest(connected, 'exec', { cmd: 'sleep 0.3; echo settled' });
+    // The admitted exec runs until the test opens its gate, so the census below always sees it.
+    const gateDir = mkdtempSync(join(tmpdir(), 'farmslot-drain-gate-'));
+    t.after(() => rmSync(gateDir, { recursive: true, force: true }));
+    const gate = join(gateDir, 'gate');
+    execFileSync('mkfifo', [gate]);
+    const inflightExec = sendNodeRequest(connected, 'exec', {
+      cmd: `read -r _ < '${gate}'; echo settled`,
+    });
 
     const begun = (await request(operator, Methods.NODE_DRAIN, { machine: MACHINE }))
       .payload as NodeDrainStatusResult;
@@ -104,6 +117,7 @@ test(
       return true;
     });
     await sendNodeRequest(connected, 'tmux.capture', { session: 'worker' });
+    await writeFile(gate, 'go\n');
     assert.equal(((await inflightExec) as ExecResult).stdout.trim(), 'settled');
     assert.deepEqual(
       passedThrough.filter((method) => method === 'exec' || method === 'tmux.capture'),
@@ -177,6 +191,135 @@ test(
   },
 );
 
+test(
+  'a node drain cancelled while the daemon is offline keeps placement held until it acknowledges',
+  { timeout: 4000 },
+  async (t) => {
+    const machine = 'drain-offline-cancel-node';
+    const harness = await startServer();
+    t.after(() => harness.close());
+    t.after(startDrainCancelReconciler());
+    const operator = await connect(harness.url);
+    await request(operator, Methods.AUTH_CONNECT, { clientKind: 'ui' });
+    const drain = async (action: DrainAction) =>
+      (await request(operator, Methods.NODE_DRAIN, { machine, action }))
+        .payload as NodeDrainStatusResult;
+    const node = await connect(harness.url);
+    await request(node, Methods.AUTH_CONNECT, { clientKind: 'node' });
+    const daemon = new NodeDrain();
+    answerAsDaemon(node, daemon);
+    assert.equal((await request(node, 'node.connect', { machine, pid: 11 })).ok, true);
+    assert.equal((await drain('begin')).drained, true);
+    assert.equal(daemon.status().draining, true, 'the daemon refuses executions');
+
+    node.terminate();
+    while (getNode(machine)) await drain('status');
+    const pending = await drain('cancel');
+    assert.equal(pending.draining, true, 'the daemon never heard the cancel');
+    assert.equal(pending.cancelPending, true);
+    assert.match(pending.daemonUnavailable ?? '', /not connected; the cancel completes when it/);
+    assert.equal(isMachineDraining(machine), true, 'placement stays off the machine');
+    assert.equal((await drain('status')).cancelPending, true, 'a status read never re-drains');
+
+    // The same daemon process reconnects, still draining: the gateway finishes the cancel.
+    const back = await connect(harness.url);
+    await request(back, Methods.AUTH_CONNECT, { clientKind: 'node' });
+    const cancelled = new Promise<void>((resolve) =>
+      answerAsDaemon(back, daemon, (frame) => {
+        if ((frame.params as { action?: string }).action === 'cancel') resolve();
+      }),
+    );
+    assert.equal((await request(back, 'node.connect', { machine, pid: 11 })).ok, true);
+    assert.equal(isMachineDraining(machine), true, 'held until the daemon acknowledges');
+    await cancelled;
+    assert.equal(daemon.status().draining, false, 'the daemon admits executions again');
+    while (isMachineDraining(machine)) await nextTurn();
+    assert.equal((await drain('status')).draining, false);
+  },
+);
+
+test(
+  'a node from before drain support fails the drain closed and its cancel reopens placement',
+  { timeout: 4000 },
+  async (t) => {
+    const machine = 'drain-legacy-node';
+    const harness = await startServer();
+    t.after(() => harness.close());
+    const operator = await connect(harness.url);
+    await request(operator, Methods.AUTH_CONNECT, { clientKind: 'ui' });
+    const node = await connect(harness.url);
+    await request(node, Methods.AUTH_CONNECT, { clientKind: 'node' });
+    // An older daemon answers node.drain the way it answers any method it does not know.
+    node.on('message', (raw) => {
+      const frame = JSON.parse(raw.toString()) as RequestFrame;
+      if (frame.type === 'req')
+        node.send(
+          JSON.stringify({
+            type: 'res',
+            id: frame.id,
+            ok: false,
+            error: { message: `Unknown method: ${frame.method}` },
+          }),
+        );
+    });
+    assert.equal((await request(node, 'node.connect', { machine, pid: 21 })).ok, true);
+    const begun = await request(operator, Methods.NODE_DRAIN, { machine });
+    assert.equal(begun.ok, false);
+    assert.match(begun.error?.message ?? '', /Unknown method: node\.drain/);
+    const cancelled = (await request(operator, Methods.NODE_DRAIN, { machine, action: 'cancel' }))
+      .payload as NodeDrainStatusResult;
+    assert.equal(cancelled.draining, false);
+    assert.equal(cancelled.cancelPending, undefined);
+    assert.equal(isMachineDraining(machine), false, 'the node takes runs again at once');
+  },
+);
+
+test(
+  'a gateway drain another client cancels never reads as drained to the waiting client',
+  { timeout: 4000 },
+  async (t) => {
+    const harness = await startServer();
+    t.after(() => harness.close());
+    const [waiter, other] = [await connect(harness.url), await connect(harness.url)];
+    for (const ws of [waiter, other]) await request(ws, Methods.AUTH_CONNECT, { clientKind: 'ui' });
+    const drainOn =
+      (ws: WebSocket) =>
+      async (action: DrainAction, extra?: { reason?: string; ttlSec?: number }) =>
+        (await request(ws, Methods.GATEWAY_DRAIN, { action, ...extra }))
+          .payload as GatewayDrainStatusResult;
+    // A dispatch is in flight, so the waiting client's begin does not drain at once.
+    const release = await admitDisruptiveStep({
+      runId: 'run-dispatch',
+      step: 'dispatch',
+      stillWanted: () => true,
+    });
+    assert.ok(release);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const actions: DrainAction[] = [];
+    let begun = () => {};
+    const beginAnswered = new Promise<void>((resolve) => {
+      begun = resolve;
+    });
+    const waiting = waitForDrain(
+      async (action, extra) => {
+        actions.push(action);
+        const status = await drainOn(waiter)(action, extra);
+        if (action === 'begin') begun();
+        return status;
+      },
+      'gateway',
+      30,
+    );
+    await beginAnswered;
+    assert.equal((await drainOn(other)('cancel')).draining, false);
+    release();
+    // The waiting client's next poll finds no hold and nothing in flight.
+    t.mock.timers.tick(1_000);
+    await assert.rejects(waiting, /gateway drain ended before it drained/);
+    assert.deepEqual(actions, ['begin', 'status', 'cancel']);
+  },
+);
+
 test('gateway.drain begins, reports and cancels over RPC', { timeout: 4000 }, async (t) => {
   const harness = await startServer();
   t.after(() => harness.close());
@@ -195,7 +338,11 @@ test('gateway.drain begins, reports and cancels over RPC', { timeout: 4000 }, as
 });
 
 /** Answer gateway requests on `ws` through the daemon's real drain gate. */
-function answerAsDaemon(ws: WebSocket, daemon: InstanceType<typeof NodeDrain>): void {
+function answerAsDaemon(
+  ws: WebSocket,
+  daemon: InstanceType<typeof NodeDrain>,
+  onDrainAnswered?: (frame: RequestFrame) => void,
+): void {
   ws.on('message', (raw) => {
     const frame = JSON.parse(raw.toString()) as RequestFrame;
     if (frame.type !== 'req') return;
@@ -209,7 +356,11 @@ function answerAsDaemon(ws: WebSocket, daemon: InstanceType<typeof NodeDrain>): 
           error: ok ? undefined : { code, message: error },
         }),
       );
-    void daemon.handle(frame, ws, send, undefined, async (request) => send(request.id, true, {}));
+    void daemon
+      .handle(frame, ws, send, undefined, async (request) => send(request.id, true, {}))
+      .then(() => {
+        if (frame.method === 'node.drain') onDrainAnswered?.(frame);
+      });
   });
 }
 
