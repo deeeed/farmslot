@@ -91,6 +91,19 @@ async function beforeDeadline<T>(
 }
 
 /**
+ * Cancel the drain after a failure and say how that went. A failed cancel is reported, never
+ * thrown: the failure that led here is the one the caller must surface.
+ */
+async function cancelAfterFailure(call: DrainCall, expiresAt?: string): Promise<string> {
+  try {
+    await call('cancel');
+    return 'drain cancelled; admissions reopened';
+  } catch (cancelError) {
+    return `drain cancel FAILED (${cancelError instanceof Error ? cancelError.message : String(cancelError)}); it expires on its own at ${expiresAt ?? 'its TTL'}`;
+  }
+}
+
+/**
  * Begin the drain and wait until nothing disruptive is in flight. One deadline covers the
  * begin call and every status poll; on timeout, SIGINT or SIGTERM the drain is cancelled
  * before this throws, so admissions reopen and a late answer never counts as drained.
@@ -112,24 +125,40 @@ export async function waitForDrain(
   let status: DrainStatus | undefined;
   try {
     status = await bounded(call('begin', { reason, ttlSec: timeoutSec + TTL_MARGIN_SEC }));
-    while (!status.drained) {
+    for (;;) {
+      // Another client's cancel or the TTL ended the hold: admissions are open again, so an
+      // empty census no longer means nothing will start.
+      if (!status.draining) throw new Error('drain ended before it drained (cancelled or expired)');
+      if (status.drained) return status;
       const pause = Math.max(0, Math.min(POLL_MS, deadline - Date.now()));
       await bounded(sleep(pause, undefined, { signal: interrupt.signal }));
       status = await bounded(call('status'));
     }
-    return status;
   } catch (error) {
     const cause = interrupt.signal.aborted ? interrupt.signal.reason : error;
     const why = cause instanceof Error ? cause.message : String(cause);
-    let cancelled = 'drain cancelled; admissions reopened';
-    try {
-      await call('cancel');
-    } catch (cancelError) {
-      cancelled = `drain cancel FAILED (${cancelError instanceof Error ? cancelError.message : String(cancelError)}); it expires on its own at ${status?.expiresAt ?? 'its TTL'}`;
-    }
+    const cancelled = await cancelAfterFailure(call, status?.expiresAt);
     throw new DrainFailedError(`${label} ${why}; ${cancelled}${describeBlockers(status)}`, status);
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
+  }
+}
+
+/**
+ * Run a service action on a drained gateway. On failure the gateway may still be up, so the
+ * drain is cancelled; the action's own error is what surfaces, with the cancel outcome added.
+ */
+export async function runDrained<T>(
+  call: DrainCall,
+  expiresAt: string | undefined,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    const cancelled = await cancelAfterFailure(call, expiresAt);
+    const why = error instanceof Error ? error.message : String(error);
+    throw new Error(`${why}; ${cancelled}`, { cause: error });
   }
 }

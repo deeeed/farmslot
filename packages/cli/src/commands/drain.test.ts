@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { DrainAction, GatewayDrainStatusResult } from '@farmslot/protocol';
 
-import { type DrainCall, DrainFailedError, waitForDrain } from './drain.js';
+import { type DrainCall, DrainFailedError, runDrained, waitForDrain } from './drain.js';
 
 const blocked: GatewayDrainStatusResult = {
   draining: true,
@@ -77,3 +77,25 @@ test(
     assert.deepEqual(actions, ['begin', 'cancel']);
   },
 );
+
+test('a failed restart surfaces its own error even when the drain cancel fails too', async () => {
+  const actions: DrainAction[] = [];
+  const call: DrainCall = async (action) => {
+    actions.push(action);
+    // The gateway was stopped, so nothing answers the cancel.
+    throw new Error('connect ECONNREFUSED 127.0.0.1:7801');
+  };
+  const startFailure = new Error('launchd could not start com.farmslot.gateway');
+  await assert.rejects(
+    runDrained(call, '2026-12-15T00:15:00.000Z', () => Promise.reject(startFailure)),
+    (error) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /^launchd could not start com\.farmslot\.gateway; /);
+      assert.match(error.message, /drain cancel FAILED \(connect ECONNREFUSED/);
+      assert.match(error.message, /expires on its own at 2026-12-15T00:15:00.000Z/);
+      assert.equal(error.cause, startFailure);
+      return true;
+    },
+  );
+  assert.deepEqual(actions, ['cancel']);
+});

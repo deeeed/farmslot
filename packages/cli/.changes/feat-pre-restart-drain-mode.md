@@ -1,3 +1,6 @@
 - Add `farmslot gateway drain [--instance prod|dev] [--drain-timeout <sec>] [--cancel]` and `farmslot node drain <machine> [--drain-timeout <sec>] [--cancel]`, plus `--drain` / `--drain-timeout` on `farmslot gateway stop` and `restart`. A timeout or SIGINT/SIGTERM cancels the drain and exits non-zero listing the blocking run IDs and steps.
 - `gateway stop|restart --drain` drains the installed service it acts on (`--instance`, default prod) at the listener launchd's own process for it holds, never the active profile, `FARMSLOT_URL` or another process on the port, and refuses an explicit `--url` or `--gateway`. It fails closed when that process serves no healthy listener.
 - One deadline covers the drain request and every status poll; an answer that arrives after it still cancels the drain.
+- A drain another client cancels, or one that expires, fails the wait instead of reading as drained, so `gateway restart --drain` never restarts with admissions open.
+- When the stop or restart after a drain fails, that failure is what `gateway stop|restart --drain` reports, with the drain cancel outcome appended, even when the cancel itself fails.
+- `node drain --cancel` prints `cancel pending` while the node daemon has not acknowledged the cancel.

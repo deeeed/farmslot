@@ -15,6 +15,7 @@ import {
   describeBlockers,
   gatewayDrainCall,
   parseDrainTimeout,
+  runDrained,
   waitForDrain,
 } from './drain.js';
 
@@ -70,15 +71,9 @@ export async function drainThen(
 ): Promise<GatewayServiceStatus> {
   if (!opts.drain) return run();
   const call = gatewayDrainCall(await serviceDrainClient(cmd, service));
-  await waitForDrain(call, 'gateway', parseDrainTimeout(opts.drainTimeout));
+  const drained = await waitForDrain(call, 'gateway', parseDrainTimeout(opts.drainTimeout));
   if (!output.json) output.write(`${green('drained')} gateway; no disruptive step in flight\n`);
-  try {
-    return await run();
-  } catch (error) {
-    // The gateway may still be up: reopen admissions before reporting the failure.
-    await call('cancel');
-    throw error;
-  }
+  return runDrained(call, drained.expiresAt, run);
 }
 
 export function registerGatewayDrainCommand(

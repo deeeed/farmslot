@@ -133,7 +133,7 @@ export function registerNodeCommand(program: Command): void {
           else
             output.write(
               opts.cancel
-                ? `${green('undrained')} node ${machine}${describeBlockers(status)}\n`
+                ? `${status.cancelPending ? yellow('cancel pending') : green('undrained')} node ${machine}${describeBlockers(status)}\n`
                 : `${green('drained')} node ${machine} until ${status.expiresAt}\n`,
             );
         } catch (err) {
