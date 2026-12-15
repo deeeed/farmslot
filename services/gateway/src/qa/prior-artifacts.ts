@@ -4,9 +4,9 @@ import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  containsCredentialLiteral,
   digestRecipeDocument,
   isRecord,
-  redactCommandCredentials,
   type Run,
 } from '@farmslot/protocol';
 import { isRunBundleMedia, shouldSkipBundleFilesystemEntry } from '@farmslot/run-bundle';
@@ -25,9 +25,6 @@ const names = new Set([
   'qa-suite/suite-scope.json',
   'qa-suite/suite-result.json',
 ]);
-/** Lowercase or mixed-case OAuth literals the uppercase credential-name grammar does not cover. */
-const OAUTH_LITERAL =
-  /\b(?:access_token|refresh_token|id_token|client_secret|bearer)\b["']?\s*[:=]\s*["']?[\w.~+/-]{8,}|\bbearer\s+(?=[\w.~+/-]*[\d.])[\w.~+/-]{16,}/i;
 const maxBytes = 2 * 1024 * 1024;
 const maxTotal = 16 * 1024 * 1024;
 
@@ -167,8 +164,7 @@ async function collect(
       text === undefined ||
       text.includes('\0') ||
       text.includes('\ufffd') ||
-      redactCommandCredentials(text).count ||
-      OAUTH_LITERAL.test(text)
+      containsCredentialLiteral(text)
     )
       continue;
     total += Buffer.byteLength(text);

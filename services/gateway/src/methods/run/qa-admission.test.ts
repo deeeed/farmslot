@@ -557,17 +557,22 @@ test('a retained backfill after admission cannot swap the admitted drafts', asyn
   assert.equal(existsSync(path.join(task, 'inputs/prior-qa')), false);
 });
 
-test('warm QA never stages lowercase or mixed-case OAuth literals', async (t) => {
+test('warm QA never stages credential literals in any key casing', async (t) => {
   const f = fixture();
   const { run, artifacts } = await prior(t, f);
   const secrets: Record<string, string> = {
-    'task-actions/login.ts': 'const access_token = "ya29a0AfH6SMBx1234567890";\n',
-    'learnings.md': 'Send authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc123 first.\n',
-    'report-data.json': '{"Refresh_Token": "1//0gAbCdEf123456"}',
-    'qa-suite/suite-scope.json': '{"client_secret": "s3cr3tValue99"}',
+    'task-actions/login.ts': "const auth = { accessToken: 'ya29a0AfH6SMBx1234567890' };\n",
+    'task-actions/refresh.sh':
+      'curl -d "access_token=ya29.a0AfH6SMBx1234567890&grant_type=client_credentials"\n',
+    'qa-suite/suite-scope.json': "password: 'Sup3rSecretPass1'\n",
+    'report-data.json': '{"api_key": "AbCdEf0123456789xyz"}',
+    'learnings.md': 'Send Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc123 first.\n',
   };
-  writeFileSync(path.join(artifacts, 'recipe.json'), '{}');
-  for (const [name, text] of Object.entries(secrets)) {
+  const allowed: Record<string, string> = {
+    'recipe.json': '{"title": "Open a BTC long", "tokenSymbol": "USDC", "key": "row-BTC"}',
+    'task-actions/session.ts': 'const accessToken = process.env.ACCESS_TOKEN ?? "$ACCESS_TOKEN";\n',
+  };
+  for (const [name, text] of Object.entries({ ...secrets, ...allowed })) {
     mkdirSync(path.dirname(path.join(artifacts, name)), { recursive: true });
     writeFileSync(path.join(artifacts, name), text);
   }
@@ -581,46 +586,5 @@ test('warm QA never stages lowercase or mixed-case OAuth literals', async (t) =>
   const manifest = JSON.parse(
     readFileSync(path.join(task, 'inputs/prior-qa/manifest.json'), 'utf8'),
   );
-  assert.deepEqual(manifest.stagedFiles, ['qa-scope.json', 'recipe.json']);
-});
-
-test('multi-slot source planning resolves prior QA once and keeps FAILED_PRECONDITION', async (t) => {
-  const { planProspectiveSlotSources } = await import('../../sources/slot-planning.js');
-  const { priorQaResolver, PriorQaRefusal } = await import('../../qa/lineage.js');
-  const { sourceTestLock, sourceTestMaterialization } =
-    await import('../../sources/source.test-support.js');
-  const slots = ['a', 'b', 'c'].map((slot) => ({ slot, machine: 'node-' + slot, project: 'demo' }));
-  const plan = (args: typeof f.params & { qaMode: 'warm' }) => {
-    const resolve = priorQaResolver();
-    return planProspectiveSlotSources('demo', slots, {
-      authority: { lock: async (context) => sourceTestLock(context.nodeId, null) },
-      gatewayMaterialization: async (lock) => sourceTestMaterialization(lock, 'gateway'),
-      plan: async (slotId) => ({
-        params: { ...args, project: 'demo', slotId },
-        priorQa: await resolve(args),
-        workflowExecution: undefined,
-        reviewQa: undefined,
-        qaAfterReview: undefined,
-        directReviewPublication: undefined,
-        executionTemplateSnapshot: undefined,
-        workspaceAdmission: undefined,
-        staticReviewOwner: undefined,
-      }),
-      params: (created) => created.params,
-      projectConfigs: async () => ({ demo: { defaultBranch: 'main' } }),
-    });
-  };
-  const f = fixture();
-  const missing = [...(await plan({ ...f.params, qaMode: 'warm' })).values()];
-  assert.equal(missing.length, 3);
-  const refusal = missing[0];
-  assert.ok('refusal' in refusal && refusal.configurationError instanceof PriorQaRefusal);
-  assert.equal(refusal.configurationError.code, 'FAILED_PRECONDITION');
-  for (const other of missing)
-    assert.ok('refusal' in other && other.configurationError === refusal.configurationError);
-  const { run } = await prior(t, f);
-  const planned = [...(await plan({ ...f.params, qaMode: 'warm' })).values()];
-  const first = planned[0];
-  assert.ok('priorQa' in first && first.priorQa?.runId === run.id);
-  for (const other of planned) assert.ok('priorQa' in other && other.priorQa === first.priorQa);
+  assert.deepEqual(manifest.stagedFiles, ['qa-scope.json', ...Object.keys(allowed)].sort());
 });

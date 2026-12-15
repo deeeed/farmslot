@@ -1,2 +1,3 @@
 - Stage retained QA drafts for a fresh suite replay and prefer the previous slot when eligible.
 - Refuse warm QA with the failed stage and cause when a retained prior bundle is unreadable, and refuse warm QA combined with `--task-file`.
+- Never stage retained QA drafts holding a credential literal in any key casing.

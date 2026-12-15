@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  containsCredentialLiteral,
   redactCommandCredentials,
   REDACTED_CREDENTIAL,
   redactStepOutputCommands,
@@ -130,4 +131,36 @@ test('an @ after the authority is not user info', () => {
     redacted('https://ops:Fixture-Pass-42@api.example.net:8443?email=ops@example.net'),
     `https://ops:${REDACTED_CREDENTIAL}@api.example.net:8443?email=ops@example.net`,
   );
+});
+
+test('credential literals are detected in any key casing, form body or bearer header', () => {
+  for (const text of [
+    "const auth = { accessToken: 'ya29a0AfH6SMBx1234567890' };",
+    'access_token=ya29.a0AfH6SMBx1234567890&grant_type=client_credentials',
+    "password: 'Sup3rSecretPass1'",
+    'password: Sup3rSecretPass1',
+    '{"api_key": "AbCdEf0123456789xyz"}',
+    '{"Refresh_Token": "1//0gAbCdEf123456"}',
+    'clientSecret = "s3cr3tValue99AbCd"',
+    'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc123',
+    'export GH_TOKEN=ghp_' + 'a'.repeat(36),
+  ])
+    assert.equal(containsCredentialLiteral(text), true, text);
+});
+
+test('references, placeholders and ordinary recipe JSON are not credential literals', () => {
+  for (const text of [
+    '{"access_token": "ok"}',
+    "password: 'local'",
+    'token: none',
+    'access_token=$ACCESS_TOKEN&grant_type=client_credentials',
+    '{"accessToken": "${ACCESS_TOKEN}"}',
+    '{"key": "perps-market-row-BTC"}',
+    '{"tokenSymbol": "USDC", "title": "Open a BTC long", "workflow": {"entry": "request"}}',
+    'The bearer token is refreshed before each request.',
+    'Authorization: Bearer <token>',
+    'const accessToken = process.env.ACCESS_TOKEN;',
+    'headers: { accessToken: session.accessToken }',
+  ])
+    assert.equal(containsCredentialLiteral(text), false, text);
 });

@@ -208,6 +208,39 @@ export function redactCommandCredentials(command: string): { text: string; count
   return { text, count };
 }
 
+/** A key in any case or style (accessToken, access_token, "api_key", password) assigned a literal
+ * with `=` or `:`, as in JS, JSON, YAML, query strings and form bodies. */
+const KEYED_LITERAL =
+  /(?<![\w$])(["']?)([A-Za-z][\w-]*)\1[ \t]*[=:][ \t]*('[^'\n]*'|"(?:[^"\\\n]|\\.)*"|[^\s&;,'"`)}\]]+)/g;
+/** An HTTP bearer credential: a token of 16+ characters holding a digit or a dot. */
+const BEARER_LITERAL = /\bbearer[ \t]+(?=[\w.~+/=-]*[\d.])[\w.~+/=-]{16,}/i;
+
+/** accessToken, APIKey and client-secret become ACCESS_TOKEN, API_KEY and CLIENT_SECRET. */
+function credentialKey(name: string): string {
+  return name
+    .replace(/([a-z\d])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .replaceAll('-', '_')
+    .toUpperCase();
+}
+
+/**
+ * True when text holds a literal credential in any key casing, with the same name and value rules
+ * as redaction. References (`$ACCESS_TOKEN`) and placeholders such as `ok` or `local` are not.
+ */
+export function containsCredentialLiteral(text: string): boolean {
+  if (redactCommandCredentials(text).count > 0 || BEARER_LITERAL.test(text)) return true;
+  for (const [, , key, value] of text.matchAll(KEYED_LITERAL)) {
+    const name = credentialKey(key);
+    // A bare `key` names map entries and list keys in recipes, not a credential.
+    if (name === 'KEY' || !(isCredentialName(name) || name === 'BEARER')) continue;
+    // Unquoted and digit-free, a value is an expression such as session.accessToken.
+    if (!/^["']/.test(value) && !/\d/.test(value)) continue;
+    if (isSecretValue(unquote(value), name, { literal: value.startsWith("'") })) return true;
+  }
+  return false;
+}
+
 /** Step output fields that hold shell command lines. */
 export const COMMAND_OUTPUT_KEYS = ['launchCommand', 'cliCommand', 'failedCommand'] as const;
 

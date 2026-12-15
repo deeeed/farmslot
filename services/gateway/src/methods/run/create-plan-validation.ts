@@ -20,12 +20,11 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { isValidManualBacklogRunHandoff } from '../../backlog/store.js';
-import { GatewayMethodError } from '../../core/method-error.js';
 import { buildFollowUpLineage, isFollowUpFlow } from '../../family-observability/context.js';
 import { findFollowUpParentRun } from '../../family-observability/state.js';
 import { loadFleetStatus, type loadProjectConfig } from '../../fleet/state.js';
 import { assertStartRefSkipPrepareEligible } from '../../projects/start-ref-policy.js';
-import { assertQaAdmission } from '../../qa/lineage.js';
+import { assertQaAdmission, PriorQaRefusal } from '../../qa/lineage.js';
 import { assertPrimaryReviewContext } from '../../run-engine/review-plan.js';
 import {
   assertSupportedRunnerSpelling,
@@ -112,7 +111,7 @@ export async function validateTaskFileReadable(taskFile: string): Promise<void> 
 
 export function assertCreateRequestGuards(params: RunCreateParams): RunCreateParams {
   if (assertQaAdmission(params) === 'warm' && params.taskFile !== undefined)
-    throw new GatewayMethodError(
+    throw new PriorQaRefusal(
       'FAILED_PRECONDITION',
       'Warm QA requires generated QA task inputs and cannot be combined with --task-file.',
     );

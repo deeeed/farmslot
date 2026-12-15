@@ -7,7 +7,8 @@ export interface PriorQaReference {
   baseSha: string;
   proofDigest?: string;
   stagedDir: 'inputs/prior-qa';
-  /** Gateway-internal: digest of the admitted draft bytes, re-checked before staging. */
+  /** Gateway-computed digest of the admitted drafts. Run records and previews carry it; staging
+   * re-checks it, and priorQaInput() strips it from the worker's inputs/qa.json. */
   draftsDigest: string;
   priorSlotId?: string;
   priorStatus: string;
@@ -15,7 +16,7 @@ export interface PriorQaReference {
 
 /* The worker and source revalidation bind only retained evidence. Slot and status
  * describe admission time and may change when an operator releases the slot. The
- * drafts digest stays gateway-internal; inputs/qa.json keeps the skill's schema. */
+ * drafts digest is left out so inputs/qa.json keeps the skill's schema. */
 export function priorQaInput(prior: PriorQaReference | undefined) {
   if (!prior) return;
   const { version, runId, headSha, baseSha, proofDigest, stagedDir } = prior;
