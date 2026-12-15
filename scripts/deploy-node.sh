@@ -158,7 +158,6 @@ fi
 
 MACHINE="${1:?Usage: deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--drain [--drain-timeout sec]]}"
 GATEWAY_IP="${2:-}"
-GATEWAY_IP_GIVEN="$GATEWAY_IP"
 
 # --instance is the legacy deployment alias. An explicit --home selects the target marker.
 if [[ "$INSTANCE" != prod && "$INSTANCE" != dev ]]; then
@@ -418,14 +417,10 @@ if [[ -z "$GATEWAY_IP" ]]; then
 fi
 # The URL the node dials, and so the GW_URL its workers get from the gateway.
 NODE_GATEWAY_URL="ws://${GATEWAY_IP}:${GATEWAY_PORT}"
-# --drain talks to the gateway this node registers with, never the CLI's active profile or
-# FARMSLOT_URL: prod and dev nodes share a machine name and differ only by gateway port. A
-# gateway resolved to this host is reached over localhost, as `farmslot gateway --instance` does.
-if [[ -n "$GATEWAY_IP_GIVEN" ]]; then
-  DRAIN_GATEWAY_URL="$NODE_GATEWAY_URL"
-else
-  DRAIN_GATEWAY_URL="ws://localhost:${GATEWAY_PORT}"
-fi
+# --drain talks to the gateway this node registers with, at the address the node dials, never
+# the CLI's active profile or FARMSLOT_URL: prod and dev nodes share a machine name and differ
+# only by gateway port, and a LAN-bound gateway may not listen on localhost at all.
+DRAIN_GATEWAY_URL="$NODE_GATEWAY_URL"
 echo "[deploy] target=$MACHINE instance=$INSTANCE os=$REMOTE_OS gateway=$NODE_GATEWAY_URL dir=$REMOTE_DIR"
 
 # Pack files only: the running node and its install are left as they are.
@@ -959,7 +954,8 @@ if [[ "$REMOTE_OS" == "Darwin" ]]; then
   PLIST_REL="Library/LaunchAgents/${PLIST_NAME}.plist"
 
   echo "[deploy] installing launchd service..."
-  run "umask 077; mkdir -p ~/Library/LaunchAgents && private_tmp=\$(mktemp ~/$PLIST_REL.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && mv \"\$private_tmp\" ~/$PLIST_REL && trap - EXIT" << PLIST
+  # A subshell: a local run evals here, and the temp file's EXIT trap would drop the undrain trap.
+  run "(umask 077; mkdir -p ~/Library/LaunchAgents && private_tmp=\$(mktemp ~/$PLIST_REL.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && mv \"\$private_tmp\" ~/$PLIST_REL && trap - EXIT)" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -1021,7 +1017,8 @@ elif [[ "$REMOTE_OS" == "Linux" ]]; then
   UNIT_DIR=".config/systemd/user"
 
   echo "[deploy] installing systemd user service..."
-  run "umask 077; mkdir -p ~/$UNIT_DIR && private_tmp=\$(mktemp ~/$UNIT_DIR/${UNIT_NAME}.service.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && mv \"\$private_tmp\" ~/$UNIT_DIR/${UNIT_NAME}.service && trap - EXIT" << UNIT
+  # A subshell: a local run evals here, and the temp file's EXIT trap would drop the undrain trap.
+  run "(umask 077; mkdir -p ~/$UNIT_DIR && private_tmp=\$(mktemp ~/$UNIT_DIR/${UNIT_NAME}.service.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && mv \"\$private_tmp\" ~/$UNIT_DIR/${UNIT_NAME}.service && trap - EXIT)" << UNIT
 [Unit]
 Description=Farmslot Node (${MACHINE}, ${INSTANCE})
 After=network-online.target

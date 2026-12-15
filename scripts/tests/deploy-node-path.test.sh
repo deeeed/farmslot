@@ -80,6 +80,7 @@ mkdir -p \
   "$STUB_REPO/bin"
 
 cp "$REPO_ROOT/scripts/deploy-node.sh" "$STUB_REPO/scripts/deploy-node.sh"
+cp "$REPO_ROOT/scripts/deploy-node-drain.sh" "$STUB_REPO/scripts/deploy-node-drain.sh"
 cp "$REPO_ROOT/scripts/build-dist-atomic.mjs" "$STUB_REPO/scripts/build-dist-atomic.mjs"
 cp "$REPO_ROOT/scripts/finish-dist-build.mjs" "$STUB_REPO/scripts/finish-dist-build.mjs"
 cp "$REPO_ROOT/scripts/lib/deploy-paths.mts" "$STUB_REPO/scripts/lib/deploy-paths.mts"
