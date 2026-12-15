@@ -1,6 +1,5 @@
 import {
   type FlowType,
-  productRunsFirst,
   type RunListLaneFilter,
   type RunListQuery,
   type RunListRow,
@@ -14,8 +13,8 @@ export interface CompanionRunListQuery extends Omit<RunListQuery, 'flow' | 'lane
 }
 
 /**
- * The Runs tab list: the shared run-list selection in this screen's sort order, with product runs
- * ahead of eval runs as in Command Center.
+ * The Runs tab list: the shared run-list selection in this screen's sort order. Every lane sorts
+ * together, as in Command Center, so a recent eval run lists above an older product run.
  */
 export function selectCompanionRunList(
   runs: readonly RunListRow[],
@@ -31,5 +30,5 @@ export function selectCompanionRunList(
   } else if (query.sort === 'duration') {
     result.sort((a, b) => (b.metrics?.durationMs ?? 0) - (a.metrics?.durationMs ?? 0));
   }
-  return productRunsFirst(result);
+  return result;
 }

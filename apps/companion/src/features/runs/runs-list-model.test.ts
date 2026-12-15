@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import type { RunFamilyGroup, RunListRow } from '@farmslot/protocol';
 
+import { selectCompanionRunList } from '../../lib/run-list-selection';
+
 import {
   buildRunsListRows,
   deriveRunsEmptyState,
@@ -137,6 +139,50 @@ test('selectRecentFamilyShortcuts respects product lane filtering', () => {
 
   const all = selectRecentFamilyShortcuts([prod, evalRun], '');
   assert.equal(all.length, 2);
+});
+
+test('grouped Runs rows and family shortcuts list a recent eval family above an older product one', () => {
+  const evalRun = makeRun('e1', { lane: 'comparison', createdAt: '2026-12-07T12:00:00Z' });
+  const prod = makeRun('p1', { createdAt: '2026-12-06T12:00:00Z' });
+  assert.deepEqual(
+    buildRunsListRows([evalRun, prod]).map((row) => (row.kind === 'run' ? row.run.id : row.kind)),
+    ['e1', 'p1'],
+  );
+  assert.deepEqual(
+    selectRecentFamilyShortcuts([evalRun, prod], '').map((group) => group.familyId),
+    ['e1', 'p1'],
+  );
+});
+
+test('grouped Runs rows keep the selected Oldest and Duration order across families', () => {
+  const prod = makeRun('p1', {
+    createdAt: '2026-12-06T12:00:00Z',
+    metrics: { nudgeCount: 0, runner: null, model: null, durationMs: 1_000 },
+  });
+  const evalRun = makeRun('e1', {
+    lane: 'comparison',
+    createdAt: '2026-12-07T12:00:00Z',
+    metrics: { nudgeCount: 0, runner: null, model: null, durationMs: 5_000 },
+  });
+  const rowIds = (sort: 'oldest' | 'duration') =>
+    buildRunsListRows(
+      selectCompanionRunList([evalRun, prod], { scope: 'all', flow: '', lane: '', sort }),
+    ).map((row) => (row.kind === 'run' ? row.run.id : row.kind));
+  assert.deepEqual(rowIds('oldest'), ['p1', 'e1']);
+  assert.deepEqual(rowIds('duration'), ['e1', 'p1']);
+  // Duration with the longer run in the older family keeps that family first.
+  const longProd = { ...prod, metrics: { ...prod.metrics, durationMs: 9_000 } };
+  assert.deepEqual(
+    buildRunsListRows(
+      selectCompanionRunList([evalRun, longProd], {
+        scope: 'all',
+        flow: '',
+        lane: '',
+        sort: 'duration',
+      }),
+    ).map((row) => (row.kind === 'run' ? row.run.id : row.kind)),
+    ['p1', 'e1'],
+  );
 });
 
 test('formatRunsScopeSummary handles singular, plural, filter, and search suffixes', () => {

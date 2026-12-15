@@ -28,7 +28,7 @@ function row(id: string, overrides: Partial<RunListRow> = {}): RunListRow {
 
 const query: CompanionRunListQuery = { scope: 'all', flow: '', lane: '', sort: 'newest' };
 
-test('the Runs tab lists product runs before eval runs, as Command Center does', () => {
+test('the Runs tab lists every lane by date, as Command Center does', () => {
   const runs = [
     row('eval-new', { lane: 'comparison', variant: 'glm-c3b' }),
     row('product', { createdAt: '2026-11-24T00:00:00.000Z' }),
@@ -36,11 +36,11 @@ test('the Runs tab lists product runs before eval runs, as Command Center does',
   ];
   assert.deepEqual(
     selectCompanionRunList(runs, query).map((run) => run.id),
-    ['product', 'eval-new', 'eval-old'],
+    ['eval-new', 'product', 'eval-old'],
   );
   assert.deepEqual(
     selectCompanionRunList(runs, { ...query, sort: 'oldest' }).map((run) => run.id),
-    ['product', 'eval-old', 'eval-new'],
+    ['eval-old', 'product', 'eval-new'],
   );
   assert.deepEqual(
     selectCompanionRunList(runs, { ...query, lane: 'product' }).map((run) => run.id),

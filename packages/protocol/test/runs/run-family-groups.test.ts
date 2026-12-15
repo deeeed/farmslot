@@ -4,6 +4,7 @@ import test from 'node:test';
 import type { Run } from '../../src/contracts/runs.js';
 import {
   groupRunsByFamily,
+  orderFamilyGroupsByRunList,
   selectRecentRunFamilyGroups,
   sortRunsForFamilyView,
 } from '../../src/runs/run-family-groups.js';
@@ -193,9 +194,40 @@ test('selectRecentRunFamilyGroups returns latest family workspaces for mobile em
     selectRecentRunFamilyGroups([olderFamily, evalFamily, newestFamily], 2).map(
       (group) => group.familyId,
     ),
-    ['newest-family', 'older-family'],
-    'Eval-only families list after product families',
+    ['eval-family', 'newest-family'],
+    'A recent eval-only family lists by date with product families',
   );
+});
+
+test('orderFamilyGroupsByRunList keeps family groups in the sorted list order across lanes', () => {
+  const evalNew = run({
+    id: 'eval-new',
+    familyId: 'eval-family',
+    lane: 'comparison',
+    createdAt: '2026-01-04T00:00:00Z',
+  });
+  const product = run({
+    id: 'product',
+    familyId: 'product-family',
+    createdAt: '2026-01-03T00:00:00Z',
+  });
+  const evalOld = run({
+    id: 'eval-old',
+    familyId: 'eval-family',
+    lane: 'comparison',
+    createdAt: '2026-01-01T00:00:00Z',
+  });
+  const newestFirst = [evalNew, product, evalOld];
+  assert.deepEqual(
+    orderFamilyGroupsByRunList(newestFirst).map((group) => group.familyId),
+    ['eval-family', 'product-family'],
+  );
+  // Another sort keeps its own order; groupRunsByFamily alone would put eval-family first.
+  assert.deepEqual(
+    orderFamilyGroupsByRunList([product, evalOld, evalNew]).map((group) => group.familyId),
+    ['product-family', 'eval-family'],
+  );
+  assert.deepEqual(orderFamilyGroupsByRunList([]), []);
 });
 
 test('groupRunsByFamily orders families by newest activity and counts variants', () => {

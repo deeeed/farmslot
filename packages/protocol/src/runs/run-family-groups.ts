@@ -1,7 +1,6 @@
 import { isActiveListRun } from '../contracts/runs.js';
 import { compareText } from '../text-order.js';
 
-import { productFamiliesFirst } from './eval-runs.js';
 import { buildFamilySummary } from './family-readiness.js';
 import type { RunListRow } from './list-row.js';
 
@@ -39,12 +38,16 @@ export function sortRunsForFamilyView(runs: readonly RunListRow[]): RunListRow[]
   });
 }
 
+function familyKey(project: string, familyId: string): string {
+  return `${project}::${familyId}`;
+}
+
 /** Runs grouped by project and family, newest family first; Command Center and Companion share it. */
 export function groupRunsByFamily(runs: readonly RunListRow[]): RunFamilyGroup[] {
   const grouped = new Map<string, { familyId: string; project: string; runs: RunListRow[] }>();
   for (const run of runs) {
     const familyId = run.familyId || run.id;
-    const key = `${run.project}::${familyId}`;
+    const key = familyKey(run.project, familyId);
     const current = grouped.get(key);
     if (current) current.runs.push(run);
     else grouped.set(key, { familyId, project: run.project, runs: [run] });
@@ -95,11 +98,26 @@ export function groupRunsByFamily(runs: readonly RunListRow[]): RunFamilyGroup[]
     .sort((left, right) => compareText(right.latestCreatedAt, left.latestCreatedAt));
 }
 
-/** The latest families for shortcuts, product families before eval-only ones (as run lists order them). */
+/** The latest families for shortcuts, newest first whatever their lane (as run lists order them). */
 export function selectRecentRunFamilyGroups(
   runs: readonly RunListRow[],
   limit: number,
 ): RunFamilyGroup[] {
   if (limit <= 0) return [];
-  return productFamiliesFirst(groupRunsByFamily(runs)).slice(0, limit);
+  return groupRunsByFamily(runs).slice(0, limit);
+}
+
+/**
+ * Family groups in the order their first run appears in an already sorted run list, so grouped
+ * views follow the list's sort (newest, updated, oldest) across every lane.
+ */
+export function orderFamilyGroupsByRunList(runs: readonly RunListRow[]): RunFamilyGroup[] {
+  const firstIndex = new Map<string, number>();
+  runs.forEach((run, index) => {
+    const key = familyKey(run.project, run.familyId || run.id);
+    if (!firstIndex.has(key)) firstIndex.set(key, index);
+  });
+  const indexOf = (group: RunFamilyGroup) =>
+    firstIndex.get(familyKey(group.project, group.familyId)) ?? runs.length;
+  return groupRunsByFamily(runs).sort((left, right) => indexOf(left) - indexOf(right));
 }
