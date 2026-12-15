@@ -1,4 +1,4 @@
-import type { DispatchPreviewParams, SlotStatus } from '@farmslot/protocol';
+import type { DispatchPreviewParams, PriorQaReference, SlotStatus } from '@farmslot/protocol';
 
 import {
   slotCapabilityBlocker,
@@ -16,6 +16,7 @@ import {
 } from './state.js';
 
 export interface SlotSelectionPlan {
+  priorQa?: PriorQaReference;
   params: DispatchPreviewParams;
   projectConfigs?: Readonly<Record<string, SlotScoringProjectConfig>>;
 }
@@ -27,6 +28,7 @@ export interface SlotSelectionRefusal {
 export type SlotSelectionPlans = ReadonlyMap<string, SlotSelectionPlan | SlotSelectionRefusal>;
 
 export interface SlotSelectionOptions {
+  priorQa?: PriorQaReference;
   requiredCapabilities?: readonly string[];
   capabilityCatalogs?: SlotCapabilityCatalogs;
   allowedSlots?: string[] | null;
@@ -76,6 +78,7 @@ export function slotSelectionOptionsFor(
   return {
     ...fallback,
     ...plan.params,
+    priorQa: plan.priorQa ?? fallback.priorQa,
     targetBranch: plan.params.targetBranch ?? fallback.targetBranch,
     requiredPrepareProfile: plan.params.prepareProfile ?? null,
     skipPrepare: plan.params.skipPrepare,

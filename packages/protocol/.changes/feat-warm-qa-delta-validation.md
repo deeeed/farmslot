@@ -1,0 +1,1 @@
+- Define warm QA requests and prior run metadata for dispatch previews and runs.

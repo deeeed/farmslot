@@ -1,8 +1,12 @@
-import type { RunCreateParams } from '@farmslot/protocol';
+import { isDeepStrictEqual } from 'node:util';
+
+import type { Run, RunCreateParams } from '@farmslot/protocol';
 
 // Compile-time completeness keeps new dispatch inputs in queued revalidation.
 const REQUEST_FIELDS = {
   sourceSelections: true,
+  qaMode: true,
+  priorQaRunId: true,
   qaProfileId: true,
   qaInputs: true,
   flowType: true,
@@ -88,4 +92,18 @@ export function captureRunCreationRequest(params: RunCreateParams): RunCreatePar
   };
   for (const key of Object.keys(REQUEST_FIELDS) as Array<keyof RunCreateParams>) copy(key);
   return result;
+}
+
+export function assertReplannedQa(run: Run, plan: Pick<Run, 'priorQa' | 'qaAfterReview'>) {
+  if (!isDeepStrictEqual(plan.priorQa, run.priorQa))
+    throw new Error('Prior QA changed during source revalidation');
+  const originalQa = run.qaAfterReview;
+  const plannedQa = plan.qaAfterReview;
+  if (
+    originalQa?.version !== plannedQa?.version ||
+    !isDeepStrictEqual(originalQa?.selection, plannedQa?.selection) ||
+    !isDeepStrictEqual(originalQa?.execution, plannedQa?.execution) ||
+    !isDeepStrictEqual(originalQa?.review, plannedQa?.review)
+  )
+    throw new Error('Automatic QA admission contract changed during source revalidation');
 }

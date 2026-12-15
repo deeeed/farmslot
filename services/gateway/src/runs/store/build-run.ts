@@ -155,6 +155,8 @@ function buildReviewAndGovernanceFields(params: RunCreateParams, options?: RunRe
     ...(options?.reviewQa
       ? {
           reviewQaContract: structuredClone(options.reviewQa.contract),
+          ...(params.qaMode ? { qaMode: params.qaMode } : {}),
+          ...(options.priorQa ? { priorQa: structuredClone(options.priorQa) } : {}),
           ...(options.reviewQa.qa ? { qa: structuredClone(options.reviewQa.qa) } : {}),
         }
       : {}),

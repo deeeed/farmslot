@@ -557,3 +557,81 @@ test('proof measurements retain valid failed attempts without granting passing Q
   });
   assert.throws(() => validateQaPackage(value, startedAt, undefined, true), /digest/);
 });
+
+test('retained QA accepts additive priorQa only alongside a fresh complete package', async (t) => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const { createRun, updateRun, deleteRun } = await import('../runs/store.js');
+  const { retainRunFixture } = await import('../run-engine/test-fixtures.js');
+  const { assertQaCompletion } = await import('./completion.js');
+  const root = await mkdtemp(path.join(tmpdir(), 'fresh-qa-'));
+  const created = createRun(
+    { flowType: 'qa', project: 'qa-farm', ticketOrPr: 'example/app#42', slotId: 'slot-1' },
+    { reviewQa: { flowType: 'qa', contract: { version: 1 }, qa } },
+  );
+  t.after(async () => {
+    updateRun(created.id, { status: 'done' });
+    await deleteRun(created.id);
+    await rm(root, { recursive: true, force: true });
+  });
+  const fresh = updateRun(created.id, {
+    taskFile: path.join(root, 'TASK.md'),
+    qaSource: envelope.source,
+    startedAt,
+    status: 'completing',
+  });
+  const priorQa = { runId: 'previous', headSha: 'c'.repeat(40) };
+  const scope = {
+    $schema: 'https://farmslot.io/schemas/recipe-suite-scope-v1.schema.json',
+    suite_id: 'changes',
+    cases: [{ id: 'smoke' }],
+  };
+  const result = {
+    ...envelope,
+    priorQa,
+    runId: fresh.id,
+    scope: {
+      ...envelope.scope,
+      digest: digestRecipeDocument(envelope.source),
+      suiteDigest: digestRecipeDocument(scope),
+    },
+  };
+  assert.equal(parseQaResult(result, fresh, envelope.source.headSha).runId, fresh.id);
+  assert.throws(() => parseQaResult(result, fresh, priorQa.headSha), /checkout HEAD/);
+  const pkg = bundle();
+  const suite = {
+    $schema: 'https://farmslot.io/schemas/recipe-suite-result-v1.schema.json',
+    suite_id: 'changes',
+    scope_digest: result.scope.suiteDigest,
+    totals: { declared: 1, executed: 1, not_executed: 0 },
+    resolutions: [
+      {
+        id: 'smoke',
+        kind: 'verdict',
+        status: 'pass',
+        summary_path: 'smoke/summary.json',
+        summary_digest: digestRecipeDocument(pkg.summary),
+      },
+    ],
+  };
+  await writeFile(fresh.taskFile!, '# QA');
+  await mkdir(path.join(root, 'artifacts/qa-suite/smoke'), { recursive: true });
+  for (const [name, value] of Object.entries({
+    'qa-result.json': result,
+    'qa-proof.json': { priorQa },
+    'qa-scope.json': result.source,
+    'qa-suite/suite-scope.json': scope,
+    'qa-suite/suite-result.json': suite,
+    'qa-suite/smoke/recipe.json': pkg.recipe,
+    'qa-suite/smoke/summary.json': pkg.summary,
+    'qa-suite/smoke/trace.json': pkg.trace,
+    'qa-suite/smoke/artifact-manifest.json': pkg.manifest,
+    'qa-suite/smoke/recipe-resolution.json': pkg.recipeResolution,
+  }))
+    await writeFile(path.join(root, 'artifacts', name), JSON.stringify(value));
+  await retainRunFixture(fresh);
+  const checked = await assertQaCompletion(fresh, { retained: true });
+  assert.equal(checked.headSha, envelope.source.headSha);
+  assert.equal(checked.packages.length, 1);
+});

@@ -28,6 +28,7 @@ import {
   observedReviewSessionContinuity,
   pendingResultDecision,
   publicationApprovalReasonFields,
+  qaDispatchMode,
   REJECT_VISUAL_CLAIM_ACTION,
   type ResultDecisionPayload,
   type ReviewChainEntry,
@@ -460,6 +461,8 @@ export interface RunCreateCliOptions {
   taskNote?: string;
   slot?: string;
   reviewMachine?: string;
+  qaMode?: string;
+  priorQaRun?: string;
   qaProfile?: string;
   qaInputs?: string;
   effort?: string;
@@ -641,10 +644,25 @@ export function buildReviewDispatchParams(
   };
 }
 
+export function addQaOptions(command: Command) {
+  return command
+    .option(
+      '--qa-profile <id>',
+      'Farm-owned QA profile for --flow-type qa (otherwise farm default)',
+    )
+    .option('--qa-inputs <json>', 'JSON object of skill inputs for --flow-type qa')
+    .option('--qa-mode <cold|warm>', 'Cold QA or warm QA with retained drafts')
+    .option('--prior-qa-run <runId>', 'Select a prior QA run (implies warm QA)');
+}
+
 /** Farm selection stays on the gateway; the CLI validates and forwards explicit QA inputs. */
 export function buildQaDispatchParams(
-  opts: Pick<RunCreateCliOptions, 'flowType' | 'qaProfile' | 'qaInputs' | 'reviewMachine'>,
-): Pick<RunCreateParams, 'qaProfileId' | 'qaInputs'> {
+  opts: Pick<
+    RunCreateCliOptions,
+    'flowType' | 'qaProfile' | 'qaInputs' | 'reviewMachine' | 'qaMode' | 'priorQaRun'
+  >,
+): Pick<RunCreateParams, 'qaProfileId' | 'qaInputs' | 'qaMode' | 'priorQaRunId'> {
+  const qaMode = qaDispatchMode({ ...opts, priorQaRunId: opts.priorQaRun });
   if (opts.flowType !== 'qa') {
     if (opts.qaProfile !== undefined || opts.qaInputs !== undefined)
       throw new Error('--qa-profile and --qa-inputs require explicit --flow-type qa');
@@ -674,6 +692,8 @@ export function buildQaDispatchParams(
   };
   assertPRReviewOptions(review);
   return {
+    ...(qaMode ? { qaMode } : {}),
+    ...(opts.priorQaRun ? { priorQaRunId: opts.priorQaRun } : {}),
     ...(review.qaProfileId !== undefined ? { qaProfileId: review.qaProfileId } : {}),
     ...(review.qaInputs !== undefined ? { qaInputs: review.qaInputs } : {}),
   };
@@ -1463,25 +1483,22 @@ export function registerRunCommand(program: Command): void {
       }
     });
 
-  run
-    .command('create')
-    .description('Create a supervised run from a ticket/ref or an existing task file')
-    .option('--project <name>', 'Project name; required with --ticket')
-    .option('--flow-type <type>', 'Flow type (fix-bug, review-pr, qa, dev, pr-complete)')
-    .option('--ticket <ref>', 'Jira key/URL or GitHub issue/PR URL/ref')
-    .option('--task <path>', 'Existing TASK.md to dispatch through the run pipeline')
-    .option('--task-note <text>', 'Append one ## Note section to the generated TASK.md')
-    .option('--slot <id>', 'Specific slot ID')
-    .option('--review-machine <machine>', 'Machine for a static review workspace')
-    .option('--publish-review', 'Publish this static review to its PR')
-    .option('--no-publish-review', 'Keep this static review in Farmslot only')
-    .option('--review-team <id>', 'PR team/account for publication; inferred when unique')
-    .option('--team <id>', 'Alias for --review-team')
-    .option(
-      '--qa-profile <id>',
-      'Farm-owned QA profile for --flow-type qa (otherwise farm default)',
-    )
-    .option('--qa-inputs <json>', 'JSON object of skill inputs for --flow-type qa')
+  addQaOptions(
+    run
+      .command('create')
+      .description('Create a supervised run from a ticket/ref or an existing task file')
+      .option('--project <name>', 'Project name; required with --ticket')
+      .option('--flow-type <type>', 'Flow type (fix-bug, review-pr, qa, dev, pr-complete)')
+      .option('--ticket <ref>', 'Jira key/URL or GitHub issue/PR URL/ref')
+      .option('--task <path>', 'Existing TASK.md to dispatch through the run pipeline')
+      .option('--task-note <text>', 'Append one ## Note section to the generated TASK.md')
+      .option('--slot <id>', 'Specific slot ID')
+      .option('--review-machine <machine>', 'Machine for a static review workspace')
+      .option('--publish-review', 'Publish this static review to its PR')
+      .option('--no-publish-review', 'Keep this static review in Farmslot only')
+      .option('--review-team <id>', 'PR team/account for publication; inferred when unique')
+      .option('--team <id>', 'Alias for --review-team'),
+  )
     .option('--effort <effort>', 'Runner effort override')
     .option('--review-mode <mode>', 'Review mode: warm or cold')
     .option('--review-sequence <json>', 'Ordered runner/model/effort/mode review selections')

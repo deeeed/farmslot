@@ -150,6 +150,7 @@ export async function planRunSlotSources(
         throw new Error('Candidate planning returned a different run or source lock');
       return {
         run: planned,
+        priorQa: planned.priorQa,
         sources,
         params: deps.params(planned),
         projectConfigs: await deps.projectConfigs(),
@@ -188,6 +189,7 @@ export async function planProspectiveSlotSources(
         throw new Error('Prospective slot planning returned another project or placement');
       return {
         creationPlan,
+        priorQa: creationPlan.priorQa,
         sources,
         params: deps.params(creationPlan),
         projectConfigs: await deps.projectConfigs(),

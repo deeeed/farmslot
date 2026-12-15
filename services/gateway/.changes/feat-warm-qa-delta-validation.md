@@ -1,0 +1,1 @@
+- Stage retained QA drafts for a fresh suite replay and prefer the previous slot when eligible.

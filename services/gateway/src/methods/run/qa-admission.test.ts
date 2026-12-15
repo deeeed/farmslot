@@ -264,3 +264,226 @@ test('proof admission refuses full-profile drift even when IDs and effective inp
     /changed while queued/,
   );
 });
+
+const source = { headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40) };
+const { firstOutputFixture, proofInputFixture } =
+  await import('../../evals/first-output.test-support.js');
+const { retainRunFixture } = await import('../../run-engine/test-fixtures.js');
+const { writeQaInput, buildQaTaskSection } = await import('../../tasks/qa-input.js');
+const { readFileSync, existsSync, symlinkSync } = await import('node:fs');
+
+async function prior(
+  t: import('node:test').TestContext,
+  f: ReturnType<typeof fixture>,
+  status: 'done' | 'failed' | 'blocked' = 'failed',
+) {
+  const { run } = await runCreate(f.params, () => {}, { awaitPersist: true });
+  t.after(() => cleanup(run.id));
+  const dir = path.join(root, run.id);
+  const artifacts = path.join(dir, 'artifacts');
+  mkdirSync(artifacts, { recursive: true });
+  const taskFile = path.join(dir, 'TASK.md');
+  writeFileSync(taskFile, '# QA');
+  writeFileSync(path.join(artifacts, 'qa-scope.json'), JSON.stringify(source));
+  return { run: updateRun(run.id, { taskFile, slotId: 'prior-slot', status }), artifacts, dir };
+}
+
+test('warm QA stages only safe retained drafts and retries byte-for-byte', async (t) => {
+  const f = fixture();
+  const { run, artifacts, dir } = await prior(t, f);
+  const files = [
+    'recipe.json',
+    'recipe-coverage.md',
+    'report-data.json',
+    'qa-suite/suite-scope.json',
+    'task-actions/actions/check.ts',
+  ];
+  for (const name of [
+    ...files,
+    'task-actions/.env',
+    'task-actions/logs/raw.json',
+    'task-actions/trace.json',
+    'task-actions/credentials.json',
+    'task-actions/inputs/token.json',
+    'task-actions/shot.png',
+    'task-actions/video.mov',
+    'task-actions/file.log',
+    'task-actions/../excluded.json',
+  ]) {
+    mkdirSync(path.dirname(path.join(artifacts, name)), { recursive: true });
+    writeFileSync(path.join(artifacts, name), '{}');
+  }
+  symlinkSync(path.join(dir, 'TASK.md'), path.join(artifacts, 'learnings.md'));
+  symlinkSync(root, path.join(artifacts, 'task-actions/escape'));
+  writeFileSync(path.join(artifacts, 'task-actions/large.ts'), Buffer.alloc(2 * 1024 * 1024 + 1));
+  writeFileSync(
+    path.join(artifacts, 'qa-suite/suite-result.json'),
+    JSON.stringify({
+      resolutions: [
+        { id: 'one', kind: 'verdict', status: 'pass' },
+        { id: 'two', kind: 'verdict', status: 'fail' },
+        { id: 'three', kind: 'not_executed' },
+      ],
+    }),
+  );
+  const { run: next } = await runCreate(
+    { ...f.params, qaMode: 'warm', ticketOrPr: 'https://github.com/example/app/pull/42/files' },
+    () => {},
+    { awaitPersist: true },
+  );
+  t.after(() => cleanup(next.id));
+  const wire = { version: 1, runId: run.id, ...source, stagedDir: 'inputs/prior-qa' };
+  assert.equal(next.qaMode, 'warm');
+  assert.deepEqual(next.priorQa, { ...wire, priorStatus: 'failed', priorSlotId: 'prior-slot' });
+  next.executionTemplate = proofInputFixture().executionTemplate;
+  const task = path.join(root, next.id);
+  mkdirSync(path.join(task, 'inputs'), { recursive: true });
+  await writeQaInput(task, next);
+  await writeQaInput(task, next);
+  assert.deepEqual(
+    JSON.parse(readFileSync(path.join(task, 'inputs/qa.json'), 'utf8')).priorQa,
+    wire,
+  );
+  const staged = path.join(task, wire.stagedDir);
+  const expected = [...files, 'qa-scope.json', 'qa-suite/suite-result.json'].sort();
+  assert.deepEqual(JSON.parse(readFileSync(path.join(staged, 'manifest.json'), 'utf8')), {
+    schemaVersion: 1,
+    priorRunId: run.id,
+    priorHeadSha: source.headSha,
+    priorBaseSha: source.baseSha,
+    priorProofDigest: null,
+    priorStatus: 'failed',
+    stagedFiles: expected,
+    priorCaseOutcomes: { one: 'pass', two: 'fail', three: 'not_executed' },
+  });
+  const { readdirSync } = await import('node:fs');
+  assert.deepEqual(
+    readdirSync(staged, { recursive: true, withFileTypes: true })
+      .filter((x) => !x.isDirectory())
+      .map((x) => path.relative(staged, path.join(x.parentPath, x.name)))
+      .sort(),
+    [...expected, 'manifest.json'].sort(),
+  );
+  assert.match(
+    buildQaTaskSection(task, next),
+    /inputs\/prior-qa[\s\S]*replay-all[\s\S]*screenshots/i,
+  );
+  writeFileSync(path.join(staged, 'recipe.json'), 'changed');
+  await assert.rejects(writeQaInput(task, next));
+});
+
+test('explicit warm QA reads the verified bundle after the task is removed', async (t) => {
+  const f = fixture();
+  const { run, dir, artifacts } = await prior(t, f, 'done');
+  const proofDigest = 'sha256:' + 'c'.repeat(64);
+  writeFileSync(path.join(artifacts, 'qa-proof.json'), JSON.stringify({ proofDigest }));
+  await retainRunFixture(run);
+  rmSync(dir, { recursive: true });
+  const { run: next } = await runCreate({ ...f.params, priorQaRunId: run.id }, () => {}, {
+    awaitPersist: true,
+  });
+  t.after(() => cleanup(next.id));
+  assert.equal(next.qaMode, 'warm');
+  assert.equal(next.priorQa?.proofDigest, proofDigest);
+  const task = path.join(root, next.id);
+  mkdirSync(path.join(task, 'inputs'), { recursive: true });
+  await writeQaInput(task, { ...next, executionTemplate: proofInputFixture().executionTemplate });
+  assert.equal(
+    JSON.parse(readFileSync(path.join(task, 'inputs/prior-qa/manifest.json'), 'utf8'))
+      .priorProofDigest,
+    proofDigest,
+  );
+});
+
+test('warm admission fails closed for missing scope, wrong lineage, forged references and blind evals', async (t) => {
+  const f = fixture();
+  const args = { ...f.params, qaMode: 'warm' as const };
+  const launch = (extra: object) =>
+    runCreate({ ...args, ...extra }, () => {}, { awaitPersist: true });
+  await assert.rejects(launch({}), { code: 'FAILED_PRECONDITION' });
+  const { run, artifacts } = await prior(t, f);
+  const explicit = { priorQaRunId: run.id };
+  await assert.rejects(launch({ ...explicit, ticketOrPr: 'example/app#43' }), /prior QA/i);
+  await assert.rejects(launch({ priorQa: source }), /gateway-owned/i);
+  await assert.rejects(launch({ flowType: 'dev' }), { code: 'INVALID_PARAMS' });
+  const blind = await firstOutputFixture(path.join(root, 'blind'), run);
+  blind.engineState!.evalExperiment!.blind!.proof = proofInputFixture();
+  await assert.rejects(launch({ engineState: blind.engineState }), /blind/i);
+  updateRun(run.id, { engineState: blind.engineState });
+  await assert.rejects(launch(explicit), /prior QA/i);
+  updateRun(run.id, { engineState: undefined, qaSource: source });
+  rmSync(path.join(artifacts, 'qa-scope.json'));
+  await assert.rejects(launch(explicit), /qa-scope.json/);
+  const task = path.join(root, 'blind-input');
+  mkdirSync(path.join(task, 'inputs'), { recursive: true });
+  const forbidden = {
+    ...blind,
+    executionTemplate: proofInputFixture().executionTemplate,
+    qaMode: 'warm' as const,
+    priorQa: {
+      version: 1 as const,
+      runId: run.id,
+      ...source,
+      stagedDir: 'inputs/prior-qa' as const,
+      priorStatus: 'failed',
+    },
+  };
+  await assert.rejects(writeQaInput(task, forbidden), /blind/i);
+  assert.doesNotMatch(buildQaTaskSection(task, forbidden), /prior-qa|replay-all/);
+  assert.equal(existsSync(path.join(task, 'inputs/prior-qa')), false);
+  await writeQaInput(task, { ...blind, executionTemplate: forbidden.executionTemplate });
+  assert.equal(
+    JSON.parse(readFileSync(path.join(task, 'inputs/qa.json'), 'utf8')).priorQa,
+    undefined,
+  );
+  mkdirSync(path.join(task, 'inputs/prior-qa'));
+  await assert.rejects(
+    writeQaInput(task, { ...blind, executionTemplate: forbidden.executionTemplate }),
+    /blind/i,
+  );
+});
+
+test('automatic warm QA ranks within one branch and refuses ambiguous lineages or ties', async (t) => {
+  const f = fixture();
+  const older = await prior(t, f, 'done');
+  const newer = await prior(t, f, 'blocked');
+  const { resolvePriorQaRun } = await import('../../qa/lineage.js');
+  const args = { ...f.params, qaMode: 'warm' as const };
+  const latest = () => resolvePriorQaRun(args);
+  const at = '2026-01-01T00:00:00Z';
+  const later = '2026-01-02T00:00:00Z';
+  updateRun(older.run.id, { branch: 'one', createdAt: at, completedAt: at });
+  updateRun(newer.run.id, { branch: 'one', createdAt: later, completedAt: later });
+  assert.equal((await latest())?.runId, newer.run.id);
+  updateRun(newer.run.id, { branch: 'two' });
+  await assert.rejects(latest(), /ambiguous/i);
+  assert.equal(
+    (await resolvePriorQaRun({ ...args, priorQaRunId: older.run.id }))?.runId,
+    older.run.id,
+  );
+  updateRun(newer.run.id, { branch: 'one', createdAt: at, completedAt: at });
+  await assert.rejects(latest(), /ambiguous/i);
+  for (const patch of [
+    { project: 'other' },
+    { qaProfileId: 'other' },
+    { ticketOrPr: 'other/app#42' },
+  ])
+    await assert.rejects(
+      resolvePriorQaRun({ ...args, ...patch, priorQaRunId: older.run.id }),
+      /prior QA/i,
+    );
+});
+
+test('proof experiment creation rejects warm inputs before looking up a source', async () => {
+  const { evalExperimentCreate } = await import('../eval.js');
+  for (const extra of [{ qaMode: 'warm' }, { priorQaRunId: 'prior' }])
+    await assert.rejects(
+      evalExperimentCreate({
+        project: 'fixture',
+        taskProfile: 'proof',
+        source: { kind: 'git-ref', ref: 'main' },
+        ...extra,
+      }),
+      /blind/i,
+    );
+});

@@ -9,6 +9,7 @@ import {
 import { currentProjectSources } from '@farmslot/slot-config';
 
 import { loadProjectConfig } from '../../fleet/state.js';
+import { resolvePriorQaRun } from '../../qa/lineage.js';
 import { normalizeRunClassification } from '../../runs/store.js';
 import { SourceAdmissionRefusal } from '../../sources/runtime.js';
 import { normalizeTicketRef, resolvePrBoundTicketRef } from '../dispatch/ticket-ref.js';
@@ -117,6 +118,8 @@ export async function planRunCreation(
   const normalizedTaskTemplate = await resolveWorkerTaskTemplateForCreate(params, projectConfig);
   validateCreateTicketRef(params, initialContext, projectConfig);
   params = await resolveRunnerModelAndFollowUp(params, projectConfig);
+  const priorQa = await resolvePriorQaRun(params);
+  if (priorQa) params = { ...params, qaMode: 'warm', priorQaRunId: priorQa.runId };
   const startRefSkipPrepareVerified = await validateReuseAndDuplicateGuards(params, options);
 
   const createParams = {
@@ -134,6 +137,7 @@ export async function planRunCreation(
   );
   return {
     params: createParams,
+    priorQa,
     workflowExecution: options.workflowExecution ?? workflow.workflowDefaults.execution,
     reviewQa: workflow.reviewQa,
     qaAfterReview,

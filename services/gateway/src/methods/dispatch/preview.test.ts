@@ -880,3 +880,40 @@ test('PR affinity ranks machine dispatch priority before load', () => {
   assert.equal(findAffinitySlot(slots, 'demo-farm', 'PROJ-7')?.slot, 'mini-1');
   assert.equal(findAffinitySlot([slots[0]!], 'demo-farm', 'PROJ-7')?.slot, 'macwork-1');
 });
+
+test('warm QA prefers only a free eligible previous slot and honors a pin', () => {
+  const a = slot({ slot: 'a', machine: 'node-a' });
+  const b = slot({ slot: 'b', machine: 'node-b', branch: 'old' });
+  const params = {
+    project: 'demo-farm',
+    flowType: 'qa' as const,
+    ticketOrPr: 'owner/app#4',
+    qaMode: 'warm' as const,
+  };
+  const priorQa = {
+    version: 1 as const,
+    runId: 'prior',
+    priorStatus: 'failed',
+    priorSlotId: 'b',
+    headSha: 'a'.repeat(40),
+    baseSha: 'b'.repeat(40),
+    stagedDir: 'inputs/prior-qa' as const,
+  };
+  const choose = (other: SlotStatus, options: { slotId?: string; allowedSlots?: string[] } = {}) =>
+    resolveDispatchPreviewFromFleet({ ...params, ...options }, [a, other], undefined, { priorQa })
+      .preview;
+  assert.equal(choose(b).slotId, 'b');
+  assert.deepEqual(choose(b).priorQa, priorQa);
+  assert.equal(choose(b, { slotId: 'a' }).slotId, 'a');
+  assert.equal(choose(b, { allowedSlots: ['a'] }).slotId, 'a');
+  for (const patch of [
+    { agent: 'working' as const },
+    { enabled: false },
+    { lifecycle: 'held' as const },
+    { project: 'other' },
+    { dispatchable: false },
+    { health: { ...b.health, ssh: 'FAIL' } },
+    { repoBlocker: 'checkout unavailable' },
+  ])
+    assert.equal(choose({ ...b, ...patch }).slotId, 'a');
+});

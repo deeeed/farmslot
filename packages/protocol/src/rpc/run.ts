@@ -107,6 +107,8 @@ export interface RunAdoptPublishedPrResult {
 }
 
 export interface RunCreateParams {
+  qaMode?: import('../contracts/qa.js').QaMode;
+  priorQaRunId?: string;
   /** Atomic run-scoped selections, resolved before executable source planning. */
   sourceSelections?: import('../sources/pins.js').SourceSelection[];
   /** Farm preset and skill inputs, resolved and frozen at admission. */

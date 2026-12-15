@@ -1,0 +1,1 @@
+- Expose the bundle file exclusion policy for safe reuse of retained QA drafts.

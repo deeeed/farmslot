@@ -24,6 +24,7 @@ import { buildFollowUpLineage, isFollowUpFlow } from '../../family-observability
 import { findFollowUpParentRun } from '../../family-observability/state.js';
 import { loadFleetStatus, type loadProjectConfig } from '../../fleet/state.js';
 import { assertStartRefSkipPrepareEligible } from '../../projects/start-ref-policy.js';
+import { assertQaAdmission } from '../../qa/lineage.js';
 import { assertPrimaryReviewContext } from '../../run-engine/review-plan.js';
 import {
   assertSupportedRunnerSpelling,
@@ -109,6 +110,7 @@ export async function validateTaskFileReadable(taskFile: string): Promise<void> 
 }
 
 export function assertCreateRequestGuards(params: RunCreateParams): RunCreateParams {
+  assertQaAdmission(params);
   const proof = params.engineState?.evalExperiment?.blind?.proof;
   if (
     proof &&

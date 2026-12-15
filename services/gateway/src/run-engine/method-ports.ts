@@ -102,6 +102,7 @@ export interface RunEngineBranchAffinityNudgeCandidate {
 }
 
 export interface RunEngineDispatchPreviewInternalOptions {
+  priorQa?: Run['priorQa'];
   overridePrincipalId?: string;
   includeProfileFit?: boolean;
   candidateTemplate?: EvalCandidateTemplate;

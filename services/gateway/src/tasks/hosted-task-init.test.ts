@@ -379,6 +379,8 @@ test('written task stages sidecars once after QA inputs and mirrors all producer
   const sidecarFiles = [
     'assets/image.png',
     'inputs/context.json',
+    'inputs/prior-qa/manifest.json',
+    'inputs/prior-qa/task-actions/actions/smoke.ts',
     'artifacts/recipe.json',
     'subtasks/index.json',
     'artifacts/task-actions/index.json',
@@ -437,6 +439,25 @@ test('written task stages sidecars once after QA inputs and mirrors all producer
   assert.equal(fs.statSync(path.join(worker, 'mark')).mode & 0o777, 0o755);
   assert.equal(fs.existsSync(path.join(worker, '.task-init.json')), false);
   assert.equal(fs.existsSync(path.join(worker, 'inputs/context.json.worker')), false);
+  const { firstOutputFixture, proofInputFixture } =
+    await import('../evals/first-output.test-support.js');
+  const { makeRun } = await import('../run-engine/test-fixtures.js');
+  const blind = await firstOutputFixture(path.join(root, 'eval'), makeRun({ flowType: 'qa' }));
+  blind.engineState!.evalExperiment!.blind!.proof = proofInputFixture();
+  const init = () =>
+    initializeHostedTaskOnSlot(
+      fixtureSlot(root),
+      gateway,
+      { binding: 'static', task, template },
+      blind,
+    );
+  await assert.rejects(init(), /blind/i);
+  fs.rmSync(path.join(worker, 'inputs/prior-qa'), { recursive: true });
+  fs.writeFileSync(
+    path.join(worker, 'inputs/qa.json'),
+    JSON.stringify({ priorQa: { runId: 'prior' } }),
+  );
+  await assert.rejects(init(), /blind/i);
 });
 
 test('remote task calls retain the machine-selected workspace root', async () => {

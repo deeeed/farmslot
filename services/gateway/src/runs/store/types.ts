@@ -41,6 +41,7 @@ export interface RunRecordOptions {
    * Used by queue claim create so the Run file cannot land before the stamp.
    */
   deferBackgroundPersist?: boolean;
+  priorQa?: Run['priorQa'];
   reviewQa?: ReviewQaDispatchSelection;
   workflowExecution?: PRExecutionProfile;
   qaAfterReview?: QaAfterReview;

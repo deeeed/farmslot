@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 
 import {
   type QueueItem,
@@ -50,7 +49,7 @@ import {
   noteRunSourceWrite,
   noteSourceMaterialized,
 } from './change-signal.js';
-import { captureRunCreationRequest } from './creation-request.js';
+import { assertReplannedQa, captureRunCreationRequest } from './creation-request.js';
 import { assertSourcePinTarget } from './pin-target.js';
 import {
   admitPlannedRunSources,
@@ -258,6 +257,7 @@ export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): 
     planRunCreation(
       {
         ...structuredClone(request),
+        ...(run.priorQa ? { priorQaRunId: run.priorQa.runId } : {}),
         ...(target.slotId ? { slotId: target.slotId } : {}),
         familyId: run.familyId,
         parentRunId: run.parentRunId ?? undefined,
@@ -278,15 +278,7 @@ export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): 
     run.requestedByPrincipalId && run.createdByPrincipalId
       ? await runWithPrincipalOwner({ ownerId: run.createdByPrincipalId }, replan)
       : await replan();
-  const originalQa = run.qaAfterReview;
-  const plannedQa = plan.qaAfterReview;
-  if (
-    originalQa?.version !== plannedQa?.version ||
-    !isDeepStrictEqual(originalQa?.selection, plannedQa?.selection) ||
-    !isDeepStrictEqual(originalQa?.execution, plannedQa?.execution) ||
-    !isDeepStrictEqual(originalQa?.review, plannedQa?.review)
-  )
-    throw new Error('Automatic QA admission contract changed during source revalidation');
+  assertReplannedQa(run, plan);
   const next = buildRunRecord(plan.params, {
     runId: run.id,
     createdByPrincipalId: run.createdByPrincipalId,
@@ -295,7 +287,8 @@ export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): 
     dispatchRequest: run.dispatchRequest,
     workflowExecution: plan.workflowExecution,
     reviewQa: plan.reviewQa,
-    qaAfterReview: originalQa,
+    priorQa: plan.priorQa,
+    qaAfterReview: run.qaAfterReview,
     directReviewPublication: plan.directReviewPublication,
     ...(plan.skillsSourceOverride ? { skillsSourceOverride: plan.skillsSourceOverride } : {}),
   });
@@ -338,7 +331,6 @@ export async function planRunSourceSlots(
     replan: replanSourceRun,
     params: (planned) => ({
       ...buildDispatchPreviewParamsForRun(planned),
-      ...(planned.qa ? { qaProfileId: planned.qa.profile.id, qaInputs: planned.qa.inputs } : {}),
       ...(planned.metrics.runner ? { runner: planned.metrics.runner } : {}),
       ...(planned.metrics.model ? { model: planned.metrics.model } : {}),
       ...(planned.engineState?.flags?.skipPrepare ? { skipPrepare: true } : {}),

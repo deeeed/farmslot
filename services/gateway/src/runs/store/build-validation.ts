@@ -3,6 +3,7 @@ import {
   isReviewValidationDepth,
   isValidDomainName,
   parseNativeProfileReference,
+  qaDispatchMode,
   type Run,
   type RunCreateParams,
 } from '@farmslot/protocol';
@@ -100,6 +101,20 @@ export function creationRequestForFreeze(
   return { ...selected, taskNote };
 }
 
+function assertPriorQaBinding(params: RunCreateParams, options?: RunRecordBuildOptions) {
+  if ('priorQa' in params) throw new Error('Prior QA references are gateway-owned');
+  qaDispatchMode(params);
+  if (
+    (params.qaMode === 'warm' || params.priorQaRunId !== undefined || options?.priorQa) &&
+    (!options?.priorQa ||
+      params.flowType !== 'qa' ||
+      params.qaMode !== 'warm' ||
+      params.priorQaRunId !== options.priorQa.runId ||
+      params.engineState?.evalExperiment?.blind?.proof)
+  )
+    throw new Error('Warm QA requires a resolved non-blind prior QA reference');
+}
+
 export function assertGatewayOwnedCreateFields(
   params: RunCreateParams,
   options?: RunRecordBuildOptions,
@@ -133,6 +148,7 @@ export function assertGatewayOwnedCreateFields(
   ) {
     throw new Error('Workspace bindings cannot be supplied in run parameters');
   }
+  assertPriorQaBinding(params, options);
   if (params.flowType === 'qa' && options?.reviewQa?.flowType !== 'qa')
     throw new Error('QA creation requires a resolved farm profile');
   if (options?.reviewQa && options.reviewQa.flowType !== params.flowType)

@@ -38,6 +38,7 @@ import {
   slotFileExists,
   slotMkdir,
   slotReadFile,
+  slotReadFileIfExists,
   slotWriteFiles,
 } from '../core/slot-io.js';
 import { ownsRunTaskWrite, readSlotRow } from '../core/state.js';
@@ -343,6 +344,20 @@ async function hostedTaskInitWithRetry(
   }
 }
 
+async function assertBlindInputs(slot: SlotVars, dir: string, run: Run) {
+  if (
+    run.priorQa ||
+    run.qaMode === 'warm' ||
+    (await slotFileExists(slot, path.posix.join(dir, 'inputs/prior-qa')))
+  )
+    throw new Error('Blind proof evals cannot receive prior QA inputs');
+  const existing = await slotReadFileIfExists(slot, path.posix.join(dir, 'inputs/qa.json'));
+  if (existing === null) return;
+  const input: unknown = JSON.parse(existing);
+  if (!isRecord(input) || input.runId !== run.id || 'priorQa' in input)
+    throw new Error('Blind proof evals cannot reuse another QA input');
+}
+
 /** The gateway transports task data and mirrors the one producer's final bytes. */
 export async function initializeHostedTaskOnSlot(
   slot: SlotVars,
@@ -356,6 +371,8 @@ export async function initializeHostedTaskOnSlot(
     readSlot?: typeof readSlotRow;
   },
 ): Promise<ExecutionTemplateReference> {
+  if (run?.engineState?.evalExperiment?.blind?.proof)
+    await assertBlindInputs(slot, input.task.taskDir, run);
   const requestPath = path.posix.join(input.task.taskDir, `.task-init-${randomUUID()}.json`);
   const request = hostedTaskRequest(slot.slotId, input);
   const hadReceipt = await slotFileExists(
