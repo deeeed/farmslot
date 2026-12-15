@@ -11,8 +11,9 @@ import {
 } from '../../src/client-cache/index.js';
 import { Methods } from '../../src/rpc/registry.js';
 
-/** Raw operator-authored SOUL.md and opt-in MEMORY.md stay memory-only so they are never copied into browser offline storage. */
+/** Operator documents and private host paths stay out of browser offline storage. */
 const MEMORY_ONLY_REGISTERED_READS = new Set<string>([
+  Methods.CONFIG_EXTERNAL_FILES_GET,
   Methods.COPILOT_SOUL_GET,
   Methods.COPILOT_MEMORY_GET,
 ]);

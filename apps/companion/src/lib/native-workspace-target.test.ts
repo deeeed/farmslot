@@ -3,9 +3,11 @@ import test from 'node:test';
 
 import {
   nativeFileLocation,
+  nativeFileReadParams,
   nativeFileRouteParams,
   nativeFileRouteTarget,
   nativeLinkedFileLocation,
+  nativeMarkdownDefaultView,
 } from './native-workspace-target';
 
 const cwd = '/Users/me/repo';
@@ -19,8 +21,19 @@ test('file links resolve to a path in the session folder, with their line', () =
   assert.deepEqual(nativeFileLocation('<src/a b.ts:4:2>', cwd), { path: 'src/a b.ts', line: 4 });
 });
 
-test('links outside the folder, and web links, are not files of the session', () => {
-  assert.equal(nativeFileLocation('/Users/me/other/x.ts', cwd), null);
+test('external POSIX links retain their path and jump to the first line of an anchor', () => {
+  assert.deepEqual(nativeFileLocation('/home/operator/notes/x.ts#L10-L20', cwd), {
+    path: '/home/operator/notes/x.ts',
+    line: 10,
+  });
+  assert.deepEqual(nativeFileLocation('file:///docs/a%20b.md#L20-L30', cwd), {
+    path: '/docs/a b.md',
+    line: 20,
+  });
+  assert.deepEqual(nativeFileLocation('~/docs/board.md#L7', cwd), {
+    path: '~/docs/board.md',
+    line: 7,
+  });
   assert.equal(nativeFileLocation('../x.ts', cwd), null);
   assert.equal(nativeFileLocation('https://example.com/a.ts', cwd), null);
   assert.equal(nativeFileLocation('#heading', cwd), null);
@@ -45,8 +58,42 @@ test('route params round-trip, including the worker pin', () => {
   );
 });
 
+test('home-relative links use the execution node home even when the cwd implies a different home', () => {
+  const target = { sessionId: 's', executionNodeId: 'node', cwd: '/home/shared/workspace' };
+  const location = nativeFileLocation('~/workspace/notes.md#L12', target.cwd);
+  assert.deepEqual(location, { path: '~/workspace/notes.md', line: 12 });
+  assert.ok(location);
+  const route = nativeFileRouteTarget(nativeFileRouteParams(target, location));
+  assert.ok(route);
+  assert.deepEqual(nativeFileReadParams(route), {
+    sessionId: 's',
+    executionNodeId: 'node',
+    path: '~/workspace/notes.md',
+    allowExternal: true,
+  });
+});
+
+test('an anchored Markdown file defaults to the raw viewer that can position by line', () => {
+  assert.equal(nativeMarkdownDefaultView(nativeFileLocation('notes.md#L12', cwd)?.line), 'raw');
+  assert.equal(nativeMarkdownDefaultView(nativeFileLocation('notes.md', cwd)?.line), 'rendered');
+});
+
+test('external intent survives the file route and opts in on the workspace read', () => {
+  const target = { sessionId: 's', executionNodeId: 'remote' };
+  for (const file of ['/docs/board.md', '~/docs/board.md', 'docs/board.md']) {
+    const params = nativeFileRouteParams({ ...target, cwd }, { path: file, line: 10 });
+    const route = nativeFileRouteTarget(params);
+    assert.ok(route);
+    assert.equal(route.location.line, 10);
+    assert.deepEqual(nativeFileReadParams(route), {
+      ...target,
+      path: file,
+      ...(!file.startsWith('docs/') ? { allowExternal: true } : {}),
+    });
+  }
+});
+
 test('links inside an opened markdown file resolve like message links', () => {
-  // An absolute path inside the session folder opens; one outside it does not.
   assert.deepEqual(
     nativeLinkedFileLocation('/Users/me/repo/src/demo.ts:32', 'notes/plan.md', cwd),
     {
@@ -54,7 +101,10 @@ test('links inside an opened markdown file resolve like message links', () => {
       line: 32,
     },
   );
-  assert.equal(nativeLinkedFileLocation('/Users/me/other/x.ts', 'notes/plan.md', cwd), null);
+  assert.deepEqual(nativeLinkedFileLocation('/docs/x.ts#L3', 'notes/plan.md', cwd), {
+    path: '/docs/x.ts',
+    line: 3,
+  });
   // A relative link resolves against the linking file's folder, and may not leave the session.
   assert.deepEqual(nativeLinkedFileLocation('../src/demo.ts:32', 'notes/plan.md', cwd), {
     path: 'src/demo.ts',
@@ -64,9 +114,18 @@ test('links inside an opened markdown file resolve like message links', () => {
     path: 'notes/todo.md',
   });
   assert.equal(nativeLinkedFileLocation('../../x.ts', 'notes/plan.md', cwd), null);
-  // Without the session folder an absolute link cannot be placed.
-  assert.equal(
-    nativeLinkedFileLocation('/Users/me/repo/src/demo.ts', 'notes/plan.md', undefined),
-    null,
-  );
+  assert.deepEqual(nativeLinkedFileLocation('todo.md#L5', '/docs/plan.md', cwd), {
+    path: '/docs/todo.md',
+    line: 5,
+  });
+  assert.deepEqual(nativeLinkedFileLocation('../todo.md', '~/docs/plan.md', cwd), {
+    path: '~/todo.md',
+  });
+  assert.deepEqual(nativeLinkedFileLocation('../todo.md', '/docs/plan.md', cwd), {
+    path: '/todo.md',
+  });
+  assert.equal(nativeLinkedFileLocation('../../todo.md', '/docs/plan.md', cwd), null);
+  assert.deepEqual(nativeLinkedFileLocation('/docs/x.ts', 'notes/plan.md', undefined), {
+    path: '/docs/x.ts',
+  });
 });

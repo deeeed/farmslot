@@ -13,6 +13,7 @@ import { baseStyles, spacing } from '../../lib/theme';
 import { SourceStatusSection } from '../sources/SourceStatusSection';
 
 import { DailyPreferencesSection } from './components/DailyPreferencesSection';
+import { ExternalFileSettingsSection } from './components/ExternalFileSettingsSection';
 import { FeaturesSettingsSection } from './components/FeaturesSettingsSection';
 import { MicrophoneSetupCard } from './components/MicrophoneSetupCard';
 import { NotificationsSettingsSection } from './components/NotificationsSettingsSection';
@@ -80,6 +81,8 @@ export function SettingsScreen({ requestedSheet, onConsumeRequestedSheet }: Sett
         <NotificationsSettingsSection />
 
         <DailyPreferencesSection {...dailyPreferencesProps} />
+
+        <ExternalFileSettingsSection />
 
         <FeaturesSettingsSection />
 

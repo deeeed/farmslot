@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import type { NativeApprovalMode, Principal } from '@farmslot/protocol';
@@ -21,8 +24,14 @@ const OPERATOR: Principal = {
 const HOME = '/Users/me';
 const SLOT = '/Users/me/dev/farmslot-wt/slot-1';
 
-function deps(executionNodeId: string, approvalMode: NativeApprovalMode, seen: string[] = []) {
+function deps(
+  executionNodeId: string,
+  approvalMode: NativeApprovalMode,
+  seen: string[] = [],
+  roots: string[] = [],
+) {
   return {
+    readExternalFileSettings: async () => ({ externalFileAllowlistRoots: roots }),
     resolveHomeDir: async (node: string) => {
       seen.push(`home:${node}`);
       return HOME;
@@ -45,6 +54,12 @@ const params = (baseDirs: string[]) => ({
   baseDirs,
 });
 
+async function externalFolder(t: { after: (cleanup: () => Promise<void>) => void }) {
+  const folder = await mkdtemp(path.join(tmpdir(), 'native-workspace-resolve-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  return realpath(folder);
+}
+
 test('an Ask session keeps only base directories inside a registered slot', async () => {
   const scoped = await scopeNativeWorkspaceResolveParams(
     OPERATOR,
@@ -56,14 +71,34 @@ test('an Ask session keeps only base directories inside a registered slot', asyn
   assert.deepEqual(scoped.params.paths, ['02-org-adoption/CONTEXT.md']);
 });
 
-test('an admin in Bypass keeps any base directory the denylist allows', async () => {
+test('an admin in Bypass keeps only registered or allowlisted base directories', async (t) => {
+  const folder = await externalFolder(t);
   const scoped = await scopeNativeWorkspaceResolveParams(
     ADMIN,
-    params([`${HOME}/dev/acme/notes-repo`, `${HOME}/.ssh`]),
+    params([folder, `${folder}/.ssh`, `${folder}-other`, SLOT]),
     true,
-    deps('local', 'bypass'),
+    deps('local', 'bypass', [], [folder]),
   );
-  assert.deepEqual(scoped.params.baseDirs, [`${HOME}/dev/acme/notes-repo`]);
+  assert.deepEqual(scoped.params.baseDirs, [folder, SLOT]);
+});
+
+test('configured directory aliases and real paths search the same canonical directory', async (t) => {
+  const folder = await externalFolder(t);
+  const canonical = path.join(folder, 'actual');
+  const configured = path.join(canonical, 'alias');
+  await mkdir(canonical);
+  await symlink(canonical, configured);
+  const scoped = await scopeNativeWorkspaceResolveParams(
+    ADMIN,
+    params([`${configured}/docs`, `${canonical}/docs`, `${canonical}-other`]),
+    true,
+    deps('local', 'bypass', [], [configured]),
+  );
+  assert.deepEqual(scoped.params.baseDirs, [`${canonical}/docs`]);
+  for (const spelling of [configured, canonical]) {
+    const result = { resolved: [`${spelling}/docs/guide.md`] };
+    assert.deepEqual(scoped.admit(result), result);
+  }
 });
 
 test('a Bypass target the preview would refuse is not reported as resolved', async () => {
@@ -81,13 +116,13 @@ test('a Bypass target the preview would refuse is not reported as resolved', asy
   });
 });
 
-test('base directories keep the conversation order, nearest named first, in every mode', async () => {
-  const other = `${HOME}/dev/acme/notes-repo`;
+test('base directories keep the conversation order, nearest named first, in every mode', async (t) => {
+  const other = await externalFolder(t);
   const bypass = await scopeNativeWorkspaceResolveParams(
     ADMIN,
     params([other, `${HOME}/.ssh`, `${SLOT}/config`]),
     true,
-    deps('local', 'bypass'),
+    deps('local', 'bypass', [], [other]),
   );
   assert.deepEqual(bypass.params.baseDirs, [other, `${SLOT}/config`]);
   const ask = await scopeNativeWorkspaceResolveParams(
@@ -99,13 +134,13 @@ test('base directories keep the conversation order, nearest named first, in ever
   assert.deepEqual(ask.params.baseDirs, [`${SLOT}/config`]);
 });
 
-test('in Bypass the first existing match decides: an eligible one wins, a denied one is refused', async () => {
-  const other = `${HOME}/dev/acme/notes-repo`;
+test('in Bypass the first existing match decides: an eligible one wins, a denied one is refused', async (t) => {
+  const other = await externalFolder(t);
   const scoped = await scopeNativeWorkspaceResolveParams(
     ADMIN,
     { ...params([other, SLOT]), paths: ['docs/plan.md', '.env'] },
     true,
-    deps('local', 'bypass'),
+    deps('local', 'bypass', [], [other]),
   );
   // As the native host does: the cwd, then each base in order, first existing file wins.
   const existing = new Set([

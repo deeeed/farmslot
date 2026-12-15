@@ -1,0 +1,1 @@
+- Edit the gateway's external file preview folders in Settings.

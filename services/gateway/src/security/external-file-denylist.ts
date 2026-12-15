@@ -164,10 +164,10 @@ export function checkExternalFileDenylist(
   const homeCheck = checkHomeSubtrees(lowerSegments, options.homeDir);
   if (homeCheck) return homeCheck;
 
-  const base = lowerSegments.at(-1) ?? '';
-  const baseCheck = checkBasename(base);
-  if (baseCheck) return baseCheck;
-
+  for (const segment of lowerSegments) {
+    const nameCheck = checkBasename(segment);
+    if (nameCheck) return nameCheck;
+  }
   return { blocked: false };
 }
 

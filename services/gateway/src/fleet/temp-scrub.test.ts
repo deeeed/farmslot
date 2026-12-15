@@ -364,3 +364,51 @@ test('a clone whose worktree is kept, unmounted, recorded relatively or unreadab
   for (const kept of ['ref-clone/.git', 'mount-clone/.git', 'unreadable-clone/.git'])
     assert.equal(existsSync(path.join(repo, 'temp/tasks', kept)), true, kept);
 });
+
+test('prepare clears read-only module caches without changing link targets or farm state', async (t) => {
+  const cache = 'temp/go-toolchain/gopath/pkg/mod/example.org/mod@v1';
+  const { parent, repo } = await slotWith([
+    `${cache}/go.mod`,
+    'outside/file',
+    'temp/farmslot/lock',
+  ]);
+  const dir = path.join(repo, cache);
+  const outside = path.join(repo, 'outside');
+  const kept = path.join(repo, 'temp/farmslot');
+  t.after(async () => {
+    for (const p of [path.dirname(dir), dir, outside, kept])
+      if (existsSync(p)) await chmod(p, 0o755);
+    await rm(parent, { recursive: true, force: true });
+  });
+  await symlink(outside, path.join(dir, 'link'));
+  await symlink(path.join(outside, 'file'), path.join(dir, 'file-link'));
+  await chmod(path.join(outside, 'file'), 0o444);
+  await chmod(path.join(dir, 'go.mod'), 0o444);
+  for (const p of [dir, path.dirname(dir), outside, kept]) await chmod(p, 0o555);
+
+  const result = await scrub(repo, ['temp/farmslot']);
+  assert.deepEqual(result.refused, []);
+  assert.deepEqual(result.removed, [{ path: 'temp/go-toolchain', kind: 'dir' }]);
+  assert.equal(existsSync(path.join(repo, 'temp/go-toolchain')), false);
+  assert.equal(lstatSync(outside).mode & 0o777, 0o555);
+  assert.equal(lstatSync(path.join(outside, 'file')).mode & 0o777, 0o444);
+  assert.equal(lstatSync(kept).mode & 0o777, 0o555);
+  assert.ok(existsSync(path.join(kept, 'lock')));
+});
+
+test('scratch cleanup restores the retained parent mode after unlinking a symlink', async (t) => {
+  const { parent, repo } = await slotWith(['temp/scratch-cache/x', 'outside/file']);
+  const temp = path.join(repo, 'temp');
+  const cache = path.join(temp, 'scratch-cache');
+  t.after(async () => {
+    for (const p of [temp, cache]) if (existsSync(p)) await chmod(p, 0o755);
+    await rm(parent, { recursive: true, force: true });
+  });
+  await symlink(path.join(repo, 'outside'), path.join(cache, 'link'));
+  await chmod(cache, 0o555);
+  await chmod(temp, 0o555);
+  const result = parseTempScratchDeleteOutput(await run(buildTempScratchDeleteCommand({ repo })));
+  assert.deepEqual(result, { deleted: [cache], refused: [] });
+  assert.equal(lstatSync(temp).mode & 0o777, 0o555);
+  assert.ok(existsSync(path.join(repo, 'outside/file')));
+});
