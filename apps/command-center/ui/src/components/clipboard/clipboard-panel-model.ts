@@ -148,8 +148,7 @@ export function dropPreviewNotice(
   query: ResourceQueryState<ClipListResult>,
   missingSelection: boolean,
 ) {
-  if (query.error) return query.error.message;
-  if (!query.data) return 'Loading drops…';
+  if (!query.data) return query.error?.message ?? 'Loading drops…';
   if (missingSelection) return 'The selected drop is unavailable.';
   return undefined;
 }

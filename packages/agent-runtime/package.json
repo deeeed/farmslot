@@ -105,15 +105,9 @@
     "test:branch-maintenance-live": "node --import tsx --test test/branch-maintenance-live.mts",
     "test:native-observation-live": "NATIVE_OBSERVATION_LIVE=1 node --import tsx --test --test-name-pattern='source admits the actual supervisor' src/native/observation.test.ts"
   },
-  "farmslot": {
-    "runtimeOnlyDependencies": [
-      "@farmslot/skills"
-    ]
-  },
   "dependencies": {
     "@farmslot/adapter-sdk": "workspace:*",
-    "@farmslot/protocol": "workspace:*",
-    "@farmslot/skills": "workspace:*"
+    "@farmslot/protocol": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

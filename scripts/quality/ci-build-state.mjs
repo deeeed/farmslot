@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { globSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { orderingDependenciesOf } from '../release/lib/lockstep-cohort.mjs';
 import { loadWorkspacePackages } from '../release/lib/workspace-utils.mjs';
 
 export const BUILD_RECEIPT = '.cache/ci-builds/receipt.json';
@@ -19,7 +18,6 @@ export const BUILD_INPUTS = [
   'scripts/finish-dist-build.mjs',
   'scripts/lib/**/*',
   'scripts/quality/ci-build*.mjs',
-  'scripts/release/lib/lockstep-cohort.mjs',
 ];
 
 const FINISH_STEP = /^node \.\.\/\.\.\/scripts\/finish-dist-build\.mjs( --assets)?$/;
@@ -47,10 +45,9 @@ export function buildProjects(root) {
     const chainedDeps = parts
       .filter((part) => part.startsWith('yarn workspace '))
       .map((part) => part.split(' ')[2]);
-    const pkgDeps = orderingDependenciesOf(
-      pkg,
-      Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies }),
-    ).filter((dep) => buildableNames.has(dep));
+    const pkgDeps = Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies }).filter((dep) =>
+      buildableNames.has(dep),
+    );
     return {
       name: pkg.name,
       dir,

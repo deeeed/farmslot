@@ -281,3 +281,13 @@ test('a pinned drop distinguishes pending, failed and complete list reads', () =
   );
   assert.equal(dropPreviewNotice({ status: 'ready', data: { clips: [] } }, false), undefined);
 });
+
+test('a failed refresh keeps the selected drop preview when cached data exists', () => {
+  const error = { code: 'OFFLINE', message: 'Refresh failed' };
+  const data = { clips: sampleDrops };
+  assert.equal(dropPreviewNotice({ status: 'stale', data, error }, false), undefined);
+  assert.equal(
+    dropPreviewNotice({ status: 'error', data: undefined, error }, false),
+    error.message,
+  );
+});

@@ -595,7 +595,7 @@ export class ClipboardPanel extends LitElement {
                 `
               : nothing}
           </div>
-
+          ${queryState.error ? html`<div class="error">${queryState.error.message}</div>` : nothing}
           <div class="list">
             ${queryState.status === 'loading' && !queryState.data
               ? html`<div class="empty">Loading drops…</div>`
