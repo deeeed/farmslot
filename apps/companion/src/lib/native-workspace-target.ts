@@ -1,4 +1,8 @@
-import type { NativeSessionTargetParams, NativeWorkerControlTarget } from '@farmslot/protocol';
+import type {
+  NativeSessionTargetParams,
+  NativeWorkerControlTarget,
+  NativeWorkspacePathParams,
+} from '@farmslot/protocol';
 
 import { isAbsolutePath, resolveFileLinkPath } from '../t3/features/files/filePath';
 import { resolveFileChipTarget } from '../t3/features/threads/fileChipMenu';
@@ -25,22 +29,25 @@ export interface NativeFileRouteParams {
 }
 
 export interface NativeFileLocation {
-  /** Relative to the session's folder, as the workspace RPCs take it. */
+  /** A workspace-relative path or a POSIX absolute/home-relative external path. */
   path: string;
   line?: number;
 }
 
-/** A markdown link to a file inside the session's folder, or null for any other link. */
-export function nativeFileLocation(href: string, cwd: string): NativeFileLocation | null {
-  const target = resolveFileChipTarget(href, cwd);
-  if (!target?.relativePath) return null;
-  return { path: target.relativePath, ...(target.line ? { line: target.line } : {}) };
+const isExternalNativeFilePath = (path: string) => path.startsWith('/') || path.startsWith('~/');
+
+/** Workspace links read relative to the cwd. Absolute links can ask the gateway for a preview. */
+export function nativeFileLocation(href: string, cwd?: string): NativeFileLocation | null {
+  const link = resolveMarkdownLinkPresentation(href);
+  if (link.kind !== 'file') return null;
+  const relative = resolveFileChipTarget(href, cwd)?.relativePath;
+  const path = relative ?? (isExternalNativeFilePath(link.path) ? link.path : undefined);
+  return path ? { path, ...(link.line ? { line: link.line } : {}) } : null;
 }
 
 /**
  * A file link inside the file at `fromPath`: an absolute or home path resolves against the session
- * folder like a message link; a relative path resolves against the linking file's folder. Null when
- * the target is outside the session folder or is not a file.
+ * folder like a message link. Relative links from an external file start at the workspace cwd.
  */
 export function nativeLinkedFileLocation(
   href: string,
@@ -49,15 +56,16 @@ export function nativeLinkedFileLocation(
 ): NativeFileLocation | null {
   const link = resolveMarkdownLinkPresentation(href);
   if (link.kind !== 'file') return null;
-  if (isAbsolutePath(link.path) || link.path.startsWith('~'))
-    return cwd ? nativeFileLocation(href, cwd) : null;
-  const folder = fromPath.includes('/') ? fromPath.slice(0, fromPath.lastIndexOf('/') + 1) : '';
+  if (isAbsolutePath(link.path) || link.path.startsWith('~')) return nativeFileLocation(href, cwd);
+  const folder = isExternalNativeFilePath(fromPath)
+    ? ''
+    : fromPath.slice(0, fromPath.lastIndexOf('/') + 1);
   const path = resolveFileLinkPath(null, `${folder}${link.path}`);
   return path ? { path, ...(link.line ? { line: link.line } : {}) } : null;
 }
 
 export function nativeFileRouteParams(
-  target: NativeWorkspaceTarget,
+  target: NativeSessionTargetParams & { executionNodeId: string; cwd?: string },
   location: NativeFileLocation,
 ): NativeFileRouteParams {
   return {
@@ -65,7 +73,7 @@ export function nativeFileRouteParams(
     executionNodeId: target.executionNodeId,
     path: location.path,
     ...(location.line ? { line: String(location.line) } : {}),
-    cwd: target.cwd,
+    ...(target.cwd ? { cwd: target.cwd } : {}),
     ...(target.worker ? { ...target.worker } : {}),
   };
 }
@@ -97,5 +105,16 @@ export function nativeFileRouteTarget(
       path,
       ...(line !== undefined && Number.isSafeInteger(line) && line > 0 ? { line } : {}),
     },
+  };
+}
+
+export function nativeFileReadParams(
+  route: NonNullable<ReturnType<typeof nativeFileRouteTarget>>,
+): NativeWorkspacePathParams {
+  const { path } = route.location;
+  return {
+    ...route.target,
+    path,
+    ...(isExternalNativeFilePath(path) ? { allowExternal: true } : {}),
   };
 }

@@ -45,7 +45,7 @@ export const NativeMarkdown = memo(function NativeMarkdown({
     (href: string) => {
       const location = workspace && nativeFileLocation(href, workspace.cwd);
       if (!workspace || !location) {
-        Alert.alert('Cannot open this file', 'It is outside the session folder.');
+        Alert.alert('Cannot open this file', 'Use a file path supported by this session.');
         return;
       }
       router.push({
@@ -69,16 +69,17 @@ export const NativeMarkdown = memo(function NativeMarkdown({
   const fileContextMenu = useCallback(
     (href: string) => {
       const target = resolveFileChipTarget(href, workspace?.cwd);
-      return target ? fileChipMenu(target) : undefined;
+      return target
+        ? fileChipMenu(target, Boolean(workspace && nativeFileLocation(href, workspace.cwd)))
+        : undefined;
     },
-    [workspace?.cwd],
+    [workspace],
   );
   const onFileContextMenuAction = useCallback(
     (href: string, actionId: string) => {
       const target = resolveFileChipTarget(href, workspace?.cwd);
-      if (!target) return;
       if (actionId === 'open-file') openFile(href);
-      else if (actionId === 'copy-full-path' || actionId === 'copy-relative-path') {
+      else if (target && (actionId === 'copy-full-path' || actionId === 'copy-relative-path')) {
         const path = fileChipClipboardPath(target, actionId);
         if (path) copy(path);
       }

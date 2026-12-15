@@ -27,9 +27,15 @@ export const ConfigMethods = {
   templateOptions: Methods.CONFIG_TEMPLATE_OPTIONS,
   slotUpdate: Methods.CONFIG_SLOT_UPDATE,
   poolUpdate: Methods.CONFIG_POOL_UPDATE,
+  externalFilesGet: Methods.CONFIG_EXTERNAL_FILES_GET,
+  externalFilesSet: Methods.CONFIG_EXTERNAL_FILES_SET,
   projectAutoRecoveryUpdate: Methods.CONFIG_PROJECT_AUTO_RECOVERY_UPDATE,
   projectBacklogUpdate: Methods.CONFIG_PROJECT_BACKLOG_UPDATE,
 } as const;
+
+export interface ExternalFileSettings {
+  externalFileAllowlistRoots: string[];
+}
 
 export interface ConfigPoolParams {
   machine: string;

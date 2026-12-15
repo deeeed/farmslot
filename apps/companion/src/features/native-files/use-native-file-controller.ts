@@ -12,6 +12,7 @@ import { useViewChoice } from '../../components/view-state';
 import { recordNativeFile } from '../../farmslot/native-render-proof';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import {
+  nativeFileReadParams,
   type NativeFileRouteParams,
   nativeFileRouteTarget,
 } from '../../lib/native-workspace-target';
@@ -57,7 +58,7 @@ export function useNativeFileController(
       route && owner
         ? nativeObservationQuery<NativeWorkspaceReadResult>(
             Methods.NATIVE_SESSION_WORKSPACE_READ,
-            { ...route.target, path: route.location.path },
+            nativeFileReadParams(route),
             owner,
           )
         : undefined,

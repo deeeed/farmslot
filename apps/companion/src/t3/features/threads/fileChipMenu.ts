@@ -46,14 +46,16 @@ export function resolveFileChipTarget(
   };
 }
 
-export function fileChipMenu(target: FileChipTarget): MarkdownFileContextMenu {
+export function fileChipMenu(
+  target: FileChipTarget,
+  canOpen = Boolean(target.relativePath),
+): MarkdownFileContextMenu {
   return {
     title: target.fullPath ?? target.relativePath ?? '',
     actions: [
       ...(target.fullPath ? [{ id: 'copy-full-path', title: 'Copy full path' }] : []),
       ...(target.relativePath ? [{ id: 'copy-relative-path', title: 'Copy relative path' }] : []),
-      // The gateway reads files relative to the session's folder.
-      { id: 'open-file', title: 'Open in file viewer', disabled: !target.relativePath },
+      { id: 'open-file', title: 'Open in file viewer', disabled: !canOpen },
     ],
   };
 }

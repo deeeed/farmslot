@@ -23,6 +23,7 @@ import {
   checkExternalFilePathAndRealpath,
   normalizeExternalPath,
 } from '../security/external-file-denylist.js';
+import { readExternalFileSettings } from '../security/external-file-settings.js';
 
 export interface RegisteredSlotRoot {
   slotId: string;
@@ -45,6 +46,7 @@ export interface ExternalWorkspaceDeps {
   listSlotRoots?: (executionNodeId: string, homeDir?: string) => Promise<RegisteredSlotRoot[]>;
   resolveHomeDir?: (executionNodeId: string, owner?: string) => Promise<string | undefined>;
   remoteRequest?: (machine: string, method: string, params: unknown) => Promise<unknown>;
+  readExternalFileSettings?: typeof readExternalFileSettings;
   resolveSession?: (
     principal: Principal,
     params: Record<string, unknown>,
@@ -60,6 +62,8 @@ const NON_ADMIN_EXTERNAL_MSG =
   'External file preview outside registered slots requires admin authority and a Bypass / yolo session.';
 const NON_BYPASS_EXTERNAL_MSG =
   'Switch session to Bypass / yolo mode (or open a file inside this workspace or a registered slot) to preview external files.';
+const OUTSIDE_ALLOWLIST_MSG =
+  'External preview requires an allowed folder. Add the folder in Settings under External file folders, or open a file inside a registered slot.';
 
 export function mapExternalFsError(error: unknown): never {
   if (error instanceof GatewayMethodError) throw error;
@@ -242,7 +246,7 @@ async function resolveCanonicalExternalPath(
   try {
     const resolved = (await request('fs.realpath', {
       root: '/',
-      relPath: normalizedPath.replace(/^\/+/, ''),
+      relPath: normalizedPath.slice(1) || '.',
     })) as { path?: string };
     if (!resolved?.path || !resolved.path.startsWith('/')) {
       throw new GatewayMethodError('NOT_FOUND', 'File not found');
@@ -253,14 +257,47 @@ async function resolveCanonicalExternalPath(
   }
 }
 
+export async function canonicalExternalRoots(
+  executionNodeId: string,
+  homeDir: string | undefined,
+  deps: ExternalWorkspaceDeps,
+): Promise<{ configured: string; canonical: string }[]> {
+  const settings = await (deps.readExternalFileSettings ?? readExternalFileSettings)();
+  const roots = await Promise.all(
+    settings.externalFileAllowlistRoots.map(async (root) => {
+      const configured = normalizeExternalPath(root, homeDir);
+      if (!configured || checkExternalFileDenylist(configured, { homeDir }).blocked) return null;
+      try {
+        const canonical = await resolveCanonicalExternalPath(
+          executionNodeId,
+          configured,
+          deps.remoteRequest,
+        );
+        return checkExternalFileDenylist(canonical, { homeDir }).blocked
+          ? null
+          : { configured, canonical };
+      } catch (error) {
+        // A shared setting may name a directory that is absent or inaccessible on this node.
+        if (
+          error instanceof GatewayMethodError &&
+          (error.code === 'NOT_FOUND' || error.code === 'AUTH_FORBIDDEN')
+        )
+          return null;
+        throw error;
+      }
+    }),
+  );
+  return roots.filter((root) => root !== null);
+}
+
 async function resolveLayer2ExternalTarget(params: {
   principal: Principal;
   session: ExternalSessionSummary;
   normalizedPath: string;
   homeDir?: string;
-  remoteRequest?: (machine: string, method: string, params: unknown) => Promise<unknown>;
+  deps: ExternalWorkspaceDeps;
 }): Promise<ExternalWorkspaceResolution> {
-  const { principal, session, normalizedPath, homeDir, remoteRequest } = params;
+  const { principal, session, normalizedPath, homeDir, deps } = params;
   if (!isAdminPrincipal(principal)) {
     throw new GatewayMethodError('AUTH_FORBIDDEN', NON_ADMIN_EXTERNAL_MSG);
   }
@@ -277,10 +314,16 @@ async function resolveLayer2ExternalTarget(params: {
       `Path is blocked by sensitive-file protection (${lexical.reason})`,
     );
   }
+  const roots = (await canonicalExternalRoots(session.executionNodeId, homeDir, deps)).filter(
+    ({ configured, canonical }) =>
+      relativeInsideRoot(configured, normalizedPath) ||
+      relativeInsideRoot(canonical, normalizedPath),
+  );
+  if (roots.length === 0) throw new GatewayMethodError('AUTH_FORBIDDEN', OUTSIDE_ALLOWLIST_MSG);
   const canonicalPath = await resolveCanonicalExternalPath(
     session.executionNodeId,
     normalizedPath,
-    remoteRequest,
+    deps.remoteRequest,
   );
   const canonical = checkExternalFilePathAndRealpath(normalizedPath, canonicalPath, { homeDir });
   if (canonical.blocked) {
@@ -289,13 +332,16 @@ async function resolveLayer2ExternalTarget(params: {
       `Path is blocked by sensitive-file protection (${canonical.reason})`,
     );
   }
-  if (canonicalPath === '/') {
-    throw new GatewayMethodError('INVALID_PARAMS', 'Select a regular file');
+  if (!roots.some((root) => relativeInsideRoot(root.canonical, canonicalPath))) {
+    throw new GatewayMethodError('AUTH_FORBIDDEN', OUTSIDE_ALLOWLIST_MSG);
   }
+  // Check the entire canonical path for symlinks again at read time, including the allowed root.
+  const relPath = canonicalPath.slice(1);
   if (session.executionNodeId === 'local') {
+    const localTarget = await workspacePath('/', relPath).catch(mapExternalFsError);
     return {
       displayPath: canonicalPath,
-      localTarget: canonicalPath,
+      localTarget,
       externalSource: { kind: 'external', label: 'External file' },
     };
   }
@@ -303,8 +349,8 @@ async function resolveLayer2ExternalTarget(params: {
     displayPath: canonicalPath,
     remoteFile: {
       machine: session.executionNodeId,
-      root: path.posix.dirname(canonicalPath),
-      relPath: path.posix.basename(canonicalPath),
+      root: '/',
+      relPath,
     },
     externalSource: { kind: 'external', label: 'External file' },
   };
@@ -313,7 +359,7 @@ async function resolveLayer2ExternalTarget(params: {
 /**
  * Resolves an out-of-workspace path using the two-layer security model:
  * - Layer 1: Registered slot repo on `session.executionNodeId` (all approval modes, confined + no symlinks).
- * - Layer 2: Admin principal + `session.approvalMode === 'bypass'` + lexical & realpath denylist.
+ * - Layer 2: Admin in Bypass, confined to a configured folder, with sensitive paths denied.
  */
 export async function resolveExternalWorkspaceTarget(params: {
   principal: Principal;
@@ -356,6 +402,6 @@ export async function resolveExternalWorkspaceTarget(params: {
     session,
     normalizedPath,
     homeDir,
-    remoteRequest: deps.remoteRequest,
+    deps,
   });
 }

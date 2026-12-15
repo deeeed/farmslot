@@ -102,6 +102,8 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `chat.sessionsBulkDelete`               | chat             | bounded-write | —                                  | —                                  | Chat SessionsBulkDelete gateway method.               |
 | `clip.list`                             | clip             | read-only     | —                                  | —                                  | Clip List gateway method.                             |
 | `clip.push`                             | clip             | bounded-write | —                                  | —                                  | Clip Push gateway method.                             |
+| `config.externalFiles.get`              | config           | read-only     | —                                  | —                                  | Config ExternalFiles Get gateway method.              |
+| `config.externalFiles.set`              | config           | bounded-write | —                                  | —                                  | Config ExternalFiles Set gateway method.              |
 | `config.githubAccounts`                 | config           | bounded-write | —                                  | —                                  | Config GithubAccounts gateway method.                 |
 | `config.pool`                           | config           | bounded-write | —                                  | —                                  | Config Pool gateway method.                           |
 | `config.pool.raw`                       | config           | bounded-write | —                                  | —                                  | Config Pool Raw gateway method.                       |

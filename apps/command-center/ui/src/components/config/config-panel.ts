@@ -31,6 +31,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import './config-native-profiles-section.js';
 import './dispatch-preferences-section.js';
+import './external-file-settings-section.js';
 import './farm-integration-maturity.js';
 import './llm-config.js';
 import './quick-asks-config-section.js';
@@ -53,6 +54,7 @@ import {
 import { renderMarkdown } from '../../utils/markdown.js';
 import {
   clearNotificationSnooze,
+  formatSnoozeUntil,
   getNotificationPermissionState,
   getNotificationPreferences,
   NOTIFICATION_PERMISSION_META,
@@ -1342,18 +1344,14 @@ export class ConfigPanel extends LitElement {
     const prefs = this._notificationPrefs;
     const snoozed = isNotificationSnoozed(prefs);
     const snoozeUntilLabel =
-      snoozed && prefs.snoozedUntilMs !== null
-        ? new Date(prefs.snoozedUntilMs).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-          })
-        : '';
+      prefs.snoozedUntilMs === null ? '' : formatSnoozeUntil(prefs.snoozedUntilMs);
     const permission = this._notificationPermission;
     const { label: permissionLabel, tone: permissionTone } =
       NOTIFICATION_PERMISSION_META[permission];
 
     return html`
       <dispatch-preferences-section></dispatch-preferences-section>
+      <external-file-settings-section></external-file-settings-section>
       <div class="cp-section" data-testid="cc-settings-notifications">
         <div class="cp-section-title cp-section-title--row">
           <span>Notifications</span>

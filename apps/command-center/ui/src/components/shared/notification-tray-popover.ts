@@ -10,7 +10,11 @@ import {
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { notificationTray } from '../../utils/notification-tray.js';
 import type { ActivityItem, TrayItem } from '../../utils/notification-tray-model.js';
-import { clearNotificationSnooze, snoozeNotifications } from '../../utils/notifications.js';
+import {
+  clearNotificationSnooze,
+  formatSnoozeUntil,
+  snoozeNotifications,
+} from '../../utils/notifications.js';
 
 const CATEGORY_LABELS: Record<NotificationCategory, string> = {
   decisions: 'Decision',
@@ -20,11 +24,6 @@ const CATEGORY_LABELS: Record<NotificationCategory, string> = {
   runFailed: 'Failed',
   violations: 'Monitor',
 };
-
-function formatSnoozeUntil(untilMs: number): string {
-  if (!Number.isFinite(untilMs)) return '';
-  return new Date(untilMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
 
 function formatRelativeAge(createdAt: number, now = Date.now()): string {
   const deltaSec = Math.max(0, Math.floor((now - createdAt) / 1000));

@@ -605,7 +605,7 @@ export interface NativeSessionCatalogResult {
 export interface NativeWorkspacePathParams extends NativeSessionTargetParams {
   /** Relative to the session's recorded working directory, or absolute/`~/...` when `allowExternal` is true. */
   path: string;
-  /** Opt-in read-only external file preview (registered slot repo or admin + bypass session). */
+  /** Opt-in preview from registered slots or configured folders for admins in Bypass. */
   allowExternal?: boolean;
 }
 export interface NativeWorkspaceExternalSource {

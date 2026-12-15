@@ -263,7 +263,7 @@ export async function defaultResolveSession(
 
 /**
  * Handler for `native.session.workspace.read` when `allowExternal: true`.
- * Strictly read-only, with two-layer authorization (registered slot or admin + bypass + denylist).
+ * Read-only access to registered slots or configured folders for admins in Bypass.
  */
 export async function readExternalNativeWorkspaceFile(
   principal: Principal,

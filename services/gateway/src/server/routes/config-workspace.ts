@@ -118,12 +118,18 @@ import { tmuxWorkerCreateSession } from '../../methods/tmux-worker-create.js';
 import { tmuxWorkerEndSession, tmuxWorkerList } from '../../methods/tmux-workers.js';
 import { metroSubscribe, metroUnsubscribe } from '../../methods/workspace.js';
 import { upstreamObservers } from '../../resources/upstream-observers.js';
+import {
+  readExternalFileSettings,
+  writeExternalFileSettings,
+} from '../../security/external-file-settings.js';
 
 import type { DomainRouteTable } from './types.js';
 
 export const configWorkspaceRoutes: DomainRouteTable = {
   // Config
   [Methods.CONFIG_POOLS]: () => configPools(),
+  [Methods.CONFIG_EXTERNAL_FILES_GET]: () => readExternalFileSettings(),
+  [Methods.CONFIG_EXTERNAL_FILES_SET]: (p) => writeExternalFileSettings(p),
   [Methods.CONFIG_POOL]: (p) => configPool(p as ConfigPoolParams),
   [Methods.CONFIG_POOL_RAW]: (p) => configPoolRaw(p as ConfigPoolParams),
   [Methods.CONFIG_PROJECTS]: () => configProjects(),

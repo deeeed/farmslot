@@ -256,7 +256,6 @@ export const Methods = {
 
   // Editor
   SLOT_OPEN_EDITOR: 'slot.openEditor',
-
   // Config
   CONFIG_POOLS: 'config.pools',
   CONFIG_POOL: 'config.pool',
@@ -269,10 +268,11 @@ export const Methods = {
   CONFIG_TEMPLATE_OPTIONS: 'config.templateOptions',
   CONFIG_SLOT_UPDATE: 'config.slot.update',
   CONFIG_POOL_UPDATE: 'config.pool.update',
+  CONFIG_EXTERNAL_FILES_GET: 'config.externalFiles.get',
+  CONFIG_EXTERNAL_FILES_SET: 'config.externalFiles.set',
   CONFIG_PROJECT_AUTO_RECOVERY_UPDATE: 'config.project.autoRecovery.update',
   CONFIG_PROJECT_BACKLOG_UPDATE: 'config.project.backlog.update',
   PROJECT_INTEGRATION_STATUS: 'project.integrationStatus',
-
   // Filesystem
   FS_LIST: 'fs.list',
   FS_READ: 'fs.read',
@@ -282,7 +282,6 @@ export const Methods = {
   FS_DELETE: 'fs.delete',
   FS_REVEAL: 'fs.reveal',
   FS_MKDIR: 'fs.mkdir',
-
   // Git
   GIT_STATUS: 'git.status',
   GIT_DIFF: 'git.diff',
