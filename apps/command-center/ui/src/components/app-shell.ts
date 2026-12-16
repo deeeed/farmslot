@@ -342,7 +342,9 @@ export class FarmApp extends LitElement implements AppShellHost {
   }
 
   render() {
-    return html`<gateway-connection-indicator></gateway-connection-indicator
+    return html`<gateway-connection-indicator
+        ?savedWorkspace=${this.shownWorkspaceAccess !== 'none'}
+      ></gateway-connection-indicator
       >${this.renderWorkspace()}`;
   }
 

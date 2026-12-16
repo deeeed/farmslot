@@ -11,8 +11,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { connect } from 'node:tls';
 
+import { certSanCoversHost } from '@farmslot/protocol/node/tls-cert-sans';
+
 import {
-  certSanCoversHost,
   gatewayTlsCertSans,
   gatewayTlsServerOptions,
   loadGatewayTlsMaterial,
@@ -87,6 +88,9 @@ test(
       const sans = gatewayTlsCertSans(material);
       assert.equal(certSanCoversHost(sans, TAILNET_HOST), true);
       assert.equal(certSanCoversHost(sans, '127.0.0.1'), true);
+      // Once both 1-day certs expire, nothing is advertised (no wss:// URL that fails validation).
+      const expired = gatewayTlsCertSans(material, Date.now() + 2 * 24 * 60 * 60 * 1000);
+      assert.deepEqual(expired, { dnsNames: [], ipAddresses: [] });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -72,9 +72,9 @@ import {
   type InstallClaimOwner,
   releaseInstallClaim,
 } from '../gateway-service.js';
-import { gatewayTlsCoversTailnet, gatewayTlsEnv, resolveGatewayTls } from '../gateway-tls.js';
-import { hostNetwork } from '../host-network.js';
+import { gatewayTlsEnv, resolveGatewayTls } from '../gateway-tls.js';
 import {
+  type BoundGatewayTls,
   HOSTED_COMMAND_CENTER_BASE,
   hostedCommandCenterUrl,
   sameOriginCommandCenterUrl,
@@ -83,6 +83,7 @@ import { UI_BUILD_ARGS } from '../onboarding/update.js';
 import { repoRoot } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 import { compiledEntryPath, serviceEntry, sourceEntryPath } from '../prod-runtime.js';
+import { advertisedTlsUrls, confirmedGatewayTls, writeTlsLines } from '../up-tls.js';
 
 import { promptNewPassword, selectPromptOutputStream } from './password-prompt.js';
 
@@ -926,9 +927,8 @@ export function writeUpResult(params: {
   dashboardBuilt: boolean;
   openBrowser: boolean;
   printConnectUrl: boolean;
-  tlsPort: number | null;
-  /** A served TLS cert covers this host's Tailscale MagicDNS name. */
-  tailnetTls?: boolean;
+  /** The running gateway's bound TLS listener (from /health), or null when none is listening. */
+  tls: BoundGatewayTls | null;
   open?: (url: string) => boolean;
 }): void {
   // The connect link carries the gateway token, so it only reaches stdout (terminals,
@@ -936,11 +936,11 @@ export function writeUpResult(params: {
   // Without TLS a hosted HTTPS page cannot reach ws:// (mixed content), so the link is the
   // Command Center the gateway serves on its own origin; until that UI is built, nothing that
   // could connect exists, so no browser is opened and the build is the next step.
-  const sameOrigin = params.tlsPort === null;
+  const target = { port: params.port, tls: params.tls };
+  const secure = advertisedTlsUrls(target);
+  // A listener whose certs cover none of this host's names cannot serve the hosted page.
+  const sameOrigin = secure.urls.length === 0;
   const uiBuildRequired = sameOrigin && !params.dashboardBuilt;
-  const target = { port: params.port, tlsPort: params.tlsPort, tailnetTls: params.tailnetTls };
-  const tailnetDns = params.tlsPort && params.tailnetTls ? hostNetwork().tailnetDns : null;
-  const tailnetTlsUrl = tailnetDns ? `wss://${tailnetDns}:${params.tlsPort}/ws` : null;
   const hostedDashboard = hostedCommandCenterUrl(target, null);
   const token = params.token && !parsePersonSessionToken(params.token, 'fsa') ? params.token : null;
   const connectUrl = sameOrigin
@@ -962,9 +962,9 @@ export function writeUpResult(params: {
       // The raw token, like the link that carries it, only on --print-connect-url.
       ...(params.printConnectUrl ? { ...(token ? { token } : {}), connectUrl } : {}),
       fallbackDashboard,
-      tlsPort: params.tlsPort,
-      tlsUrl: params.tlsPort ? `wss://localhost:${params.tlsPort}/ws` : null,
-      tailnetTlsUrl,
+      tlsPort: sameOrigin ? null : (params.tls?.port ?? null),
+      tlsUrl: secure.primary,
+      tailnetTlsUrl: secure.tailnet,
     });
     return;
   }
@@ -998,21 +998,10 @@ export function writeUpResult(params: {
     );
   }
   params.output.write(`  ${dim('gateway')}        ${cyan(`ws://localhost:${params.port}/ws`)}\n`);
-  if (params.tlsPort) writeTlsLines(params.output, params.tlsPort, tailnetTlsUrl);
+  if (!sameOrigin && params.tls) writeTlsLines(params.output, params.tls.port, secure);
   params.output.write(
     `  ${dim('next')}           ${bold(pairHint(params.localActive))} ${dim('(pair your phone)')}\n`,
   );
-}
-
-function writeTlsLines(output: OutputContext, tlsPort: number, tailnetTlsUrl: string | null) {
-  output.write(
-    `  ${dim('gateway (TLS)')}  ${cyan(`wss://localhost:${tlsPort}/ws`)} ${dim(`(TLS port ${tlsPort}, hosted HTTPS Command Center)`)}\n`,
-  );
-  if (tailnetTlsUrl) {
-    output.write(
-      `  ${dim('tailscale (TLS)')} ${cyan(tailnetTlsUrl)} ${dim('(trusted cert, any tailnet device)')}\n`,
-    );
-  }
 }
 
 // Co-launch a local node so the gateway host is a real, ONLINE node in the fleet and
@@ -1081,7 +1070,6 @@ async function up(
   // the gateway also serves wss:// (on tls.port: --tls-port, else --port + 1) and the
   // hosted-CC connect payload leads with the wss:// candidates. Absent, ws:// only.
   const tls = resolveGatewayTls(port, explicitTlsPort);
-  const tailnetTls = gatewayTlsCoversTailnet(tls);
 
   // Don't silently ignore a half-set env config: without both vars TLS stays off,
   // and the spawned gateway never sees the half-config to teach it, so warn here.
@@ -1126,8 +1114,7 @@ async function up(
         dashboardBuilt: existsSync(UI_DIST_INDEX),
         openBrowser,
         printConnectUrl,
-        tlsPort: tls?.port ?? null,
-        tailnetTls,
+        tls: await confirmedGatewayTls(port, tls, output, true, logFilePath()),
       });
       return;
     }
@@ -1227,8 +1214,7 @@ async function up(
     dashboardBuilt: existsSync(UI_DIST_INDEX),
     openBrowser,
     printConnectUrl,
-    tlsPort: tls?.port ?? null,
-    tailnetTls,
+    tls: await confirmedGatewayTls(port, tls, output, false, logFilePath()),
   });
 }
 

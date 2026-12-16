@@ -1,6 +1,9 @@
 // hosted-connect.ts: the hosted Command Center (https://farmslot.io/cc) connect
 // payload `farmslot up` prints/opens: an ordered list of gateway candidates the
 // page tries until one connects.
+import type { TlsCertSans } from '@farmslot/protocol';
+import { certSanCoversHost } from '@farmslot/protocol/node/tls-cert-sans';
+
 import { type HostNetwork, hostNetwork } from './host-network.js';
 
 export const HOSTED_COMMAND_CENTER_BASE = 'https://farmslot.io/cc';
@@ -10,11 +13,16 @@ export interface HostedGatewayCandidate {
   label: string;
 }
 
+/** The TLS listener the running gateway reports on /health (bound port + covered hosts). */
+export interface BoundGatewayTls {
+  port: number;
+  /** Null when the gateway does not report coverage (older gateway): hosts are not filtered. */
+  sans: TlsCertSans | null;
+}
+
 export interface HostedGatewayTarget {
   port: number;
-  tlsPort: number | null;
-  /** True when a served TLS cert covers the Tailscale MagicDNS name (e.g. `tailscale cert`). */
-  tailnetTls?: boolean;
+  tls: BoundGatewayTls | null;
 }
 
 function encodeBase64UrlJson(value: unknown): string {
@@ -24,24 +32,17 @@ function encodeBase64UrlJson(value: unknown): string {
 // When TLS is active, the wss:// candidates come FIRST: a hosted HTTPS Command
 // Center refuses ws:// as mixed content and picks the first reachable wss://
 // candidate, while the ws:// entries remain for an http-origin CC or the local UI.
-// The Tailscale MagicDNS wss:// leads when a cert covers it: it is publicly trusted
-// and reachable from any tailnet device. Pure (network injected) for unit tests.
+// A wss:// host is listed only when a served cert covers it (a Tailscale-only setup
+// covers just `<host>.ts.net`), the same rule pairing.candidates applies. The
+// MagicDNS name leads: its cert is publicly trusted and reachable from any tailnet
+// device. Pure (network injected) for unit tests.
 export function buildHostedGatewayCandidates(
   target: HostedGatewayTarget,
   network: HostNetwork,
 ): HostedGatewayCandidate[] {
-  const { port, tlsPort } = target;
+  const { port, tls } = target;
   const { host, lanIps, vpnIps, tailnetDns } = network;
-  const secure: HostedGatewayCandidate[] = tlsPort
-    ? [
-        ...(tailnetDns && target.tailnetTls
-          ? [{ url: `wss://${tailnetDns}:${tlsPort}/ws`, label: `${host} Tailscale (TLS)` }]
-          : []),
-        { url: `wss://localhost:${tlsPort}/ws`, label: 'Local gateway (TLS)' },
-        ...lanIps.map((ip) => ({ url: `wss://${ip}:${tlsPort}/ws`, label: `${host} LAN (TLS)` })),
-        ...vpnIps.map((ip) => ({ url: `wss://${ip}:${tlsPort}/ws`, label: `${host} VPN (TLS)` })),
-      ]
-    : [];
+  const secure = tls ? secureCandidates(tls, network) : [];
   return [
     ...secure,
     { url: `ws://localhost:${port}/ws`, label: 'Local gateway' },
@@ -49,6 +50,24 @@ export function buildHostedGatewayCandidates(
     ...vpnIps.map((ip) => ({ url: `ws://${ip}:${port}/ws`, label: `${host} VPN` })),
     ...(tailnetDns ? [{ url: `ws://${tailnetDns}:${port}/ws`, label: `${host} Tailscale` }] : []),
   ];
+}
+
+function secureCandidates(tls: BoundGatewayTls, network: HostNetwork): HostedGatewayCandidate[] {
+  const { host, lanIps, vpnIps, tailnetDns } = network;
+  const sans = tls.sans;
+  // Unknown coverage never claims the MagicDNS name (no cert covered it before Tailscale certs).
+  const tailnet: Array<[string, string]> =
+    tailnetDns && sans && certSanCoversHost(sans, tailnetDns)
+      ? [[tailnetDns, `${host} Tailscale (TLS)`]]
+      : [];
+  const local: Array<[string, string]> = [
+    ['localhost', 'Local gateway (TLS)'],
+    ...lanIps.map((ip): [string, string] => [ip, `${host} LAN (TLS)`]),
+    ...vpnIps.map((ip): [string, string] => [ip, `${host} VPN (TLS)`]),
+  ];
+  return [...tailnet, ...local.filter(([name]) => !sans || certSanCoversHost(sans, name))].map(
+    ([name, label]) => ({ url: `wss://${name}:${tls.port}/ws`, label }),
+  );
 }
 
 // Without a token the payload still pre-fills the gateway candidates; the Command
@@ -79,5 +98,5 @@ export function sameOriginCommandCenterUrl(
   token: string | null,
   code?: string,
 ): string {
-  return `http://localhost:${port}#connect=${connectPayload({ port, tlsPort: null }, token, code)}`;
+  return `http://localhost:${port}#connect=${connectPayload({ port, tls: null }, token, code)}`;
 }

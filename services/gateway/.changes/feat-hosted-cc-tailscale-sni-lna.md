@@ -1,2 +1,3 @@
 - The TLS listener serves a second cert by SNI (`FARMSLOT_GATEWAY_TLS_SNI_CERT`/`_KEY`), so a Tailscale cert and the local mkcert cert both validate on one port.
 - The default TLS port is `GATEWAY_PORT + 1` instead of a fixed 7778.
+- The TLS listener reports coverage only for unexpired certs, so pairing and `farmslot up` stop advertising hosts whose cert expired.

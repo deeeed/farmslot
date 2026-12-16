@@ -15,15 +15,9 @@
 import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { ServerOptions } from 'node:https';
-import net from 'node:net';
 import { createSecureContext } from 'node:tls';
 
-import { deriveGatewayTlsPort } from '@farmslot/protocol';
-
-export interface GatewayTlsCertSanMatcher {
-  dnsNames: string[];
-  ipAddresses: string[];
-}
+import { deriveGatewayTlsPort, type TlsCertSans } from '@farmslot/protocol';
 
 interface GatewayTlsPairPaths {
   certPath: string;
@@ -146,19 +140,33 @@ export function gatewayTlsServerOptions(material: GatewayTlsMaterial): ServerOpt
   };
 }
 
-/** Union of DNS/IP SANs across the primary and SNI certs: every host the listener can serve. */
-export function gatewayTlsCertSans(material: GatewayTlsMaterial): GatewayTlsCertSanMatcher {
-  const primary = extractCertSanEntries(material.cert);
-  if (!material.sni) return primary;
-  const sni = extractCertSanEntries(material.sni.cert);
+/**
+ * Union of DNS/IP SANs across the unexpired primary and SNI certs: every host the listener
+ * can serve. An expired cert (e.g. a 90-day `tailscale cert` never renewed) still answers
+ * handshakes but is left out, so no client is handed a wss:// URL that fails validation.
+ */
+export function gatewayTlsCertSans(material: GatewayTlsMaterial, now = Date.now()): TlsCertSans {
+  const sans = [material.cert, material.sni?.cert]
+    .filter((cert): cert is Buffer => cert !== undefined && certIsCurrent(cert, now))
+    .map((cert) => extractCertSanEntries(cert));
   return {
-    dnsNames: [...new Set([...primary.dnsNames, ...sni.dnsNames])],
-    ipAddresses: [...new Set([...primary.ipAddresses, ...sni.ipAddresses])],
+    dnsNames: [...new Set(sans.flatMap((san) => san.dnsNames))],
+    ipAddresses: [...new Set(sans.flatMap((san) => san.ipAddresses))],
   };
 }
 
+function certIsCurrent(certPem: Buffer, now: number): boolean {
+  try {
+    const x509 = new X509Certificate(certPem);
+    return Date.parse(x509.validFrom) <= now && now < Date.parse(x509.validTo);
+  } catch {
+    // Unparseable PEM: the TLS server already refused it at startup; it covers nothing.
+    return false;
+  }
+}
+
 /** Extract DNS and IP Subject Alternative Names from a PEM-encoded X.509 certificate. */
-export function extractCertSanEntries(certPem: Buffer | string): GatewayTlsCertSanMatcher {
+export function extractCertSanEntries(certPem: Buffer | string): TlsCertSans {
   try {
     const x509 = new X509Certificate(certPem);
     return parseSubjectAltName(x509.subjectAltName ?? '');
@@ -167,7 +175,7 @@ export function extractCertSanEntries(certPem: Buffer | string): GatewayTlsCertS
   }
 }
 
-export function parseSubjectAltName(san: string): GatewayTlsCertSanMatcher {
+export function parseSubjectAltName(san: string): TlsCertSans {
   const dnsNames: string[] = [];
   const ipAddresses: string[] = [];
   for (const rawPart of san.split(',')) {
@@ -181,28 +189,4 @@ export function parseSubjectAltName(san: string): GatewayTlsCertSanMatcher {
     }
   }
   return { dnsNames: [...new Set(dnsNames)], ipAddresses: [...new Set(ipAddresses)] };
-}
-
-/** True when the certificate's DNS or IP SANs cover `hostOrIp` (supports single-label `*` wildcards). */
-export function certSanCoversHost(san: GatewayTlsCertSanMatcher, hostOrIp: string): boolean {
-  const normalized = hostOrIp
-    .trim()
-    .replace(/^\[|\]$/gu, '')
-    .replace(/\.$/u, '')
-    .toLowerCase();
-  if (!normalized) return false;
-  if (net.isIP(normalized) !== 0) {
-    return san.ipAddresses.includes(normalized);
-  }
-  for (const pattern of san.dnsNames) {
-    if (pattern === normalized) return true;
-    if (pattern.startsWith('*.')) {
-      const suffix = pattern.slice(1);
-      const firstDot = normalized.indexOf('.');
-      if (firstDot > 0 && normalized.slice(firstDot) === suffix) {
-        return true;
-      }
-    }
-  }
-  return false;
 }

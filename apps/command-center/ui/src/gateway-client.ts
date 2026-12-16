@@ -392,7 +392,7 @@ export class GatewayClient {
       !this.disposed &&
       !this.authBlocked &&
       !this.insecureBlocked &&
-      !this.localNetwork.blocked &&
+      this.localNetwork.held(this.urls) === null &&
       this.activeExplicitSignInTargetUrl === null &&
       Boolean(this.url)
     );
@@ -668,12 +668,12 @@ export class GatewayClient {
 
   /** 'prompt'/'denied' while Local Network Access permission holds the socket back, else null. */
   get localNetworkAccess(): 'prompt' | 'denied' | null {
-    return this.localNetwork.blocked;
+    return this.localNetwork.held(this.urls);
   }
 
   /** From a click: raise the browser's Local Network Access prompt, then reconnect if allowed. */
   requestLocalNetworkAccess(): Promise<void> {
-    return this.localNetwork.request(this.url);
+    return this.localNetwork.request(this.urls);
   }
 
   /** What the gateway accepts, from its last unauthenticated refusal; null before one. */
@@ -786,9 +786,13 @@ export class GatewayClient {
       this.setState('disconnected');
       return true;
     }
-    // Public https page to private gateway: wait for the LNA permission (it resumes connect()).
-    if (this.localNetwork.allows(this.url)) return false;
-    this.setState(this.localNetwork.blocked ? 'disconnected' : 'connecting');
+    // Public https page to private gateway: wait for the LNA permission (it resumes connect()),
+    // failing over first to any candidate the browser may already reach.
+    const failover = this.activeExplicitSignInTargetUrl === null ? this.urls : [];
+    const target = this.localNetwork.choose(this.url, failover);
+    if (target !== null && target !== this.url) this.selectGatewayCandidate(target);
+    if (target !== null) return false;
+    this.setState(this.localNetwork.held(this.urls) ? 'disconnected' : 'connecting');
     return true;
   }
 
@@ -1447,9 +1451,13 @@ export class GatewayClient {
 
   private advanceGatewayCandidate(): void {
     if (this.urls.length <= 1 || this.activeExplicitSignInTargetUrl !== null) return;
+    this.selectGatewayCandidate(this.urls[(this.urlIndex + 1) % this.urls.length]);
+  }
+
+  private selectGatewayCandidate(url: string): void {
     const previousUrl = this.url;
-    this.urlIndex = (this.urlIndex + 1) % this.urls.length;
-    this.url = this.urls[this.urlIndex];
+    this.urlIndex = this.urls.indexOf(url);
+    this.url = url;
     if (this.url !== previousUrl) {
       this.rebindPersonSessionForCurrentUrl();
     }

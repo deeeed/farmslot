@@ -2,7 +2,7 @@
 // gate (local-network-access.ts): address classification, the Permissions API query,
 // and the user-gesture probe. Lazy so the cold-start bundle only carries the gate.
 import { gatewayWebSocketToHttpOrigin } from './gateway-url.js';
-import type { LocalNetworkAccessState } from './local-network-access.js';
+import type { LocalNetworkAccessGate, LocalNetworkAccessState } from './local-network-access.js';
 
 export type LocalAddressSpace = 'loopback' | 'local';
 
@@ -110,4 +110,34 @@ export async function probeLocalNetwork(wsUrl: string, page: PageLocation): Prom
     if (!(error instanceof TypeError)) throw error;
     return false;
   }
+}
+
+/**
+ * The gate's lazy half: optionally probe (raising Chrome's prompt from the click), read the
+ * permission, settle the gate, and re-check once if the user later changes the permission.
+ */
+export async function checkLocalNetworkAccess(
+  gate: LocalNetworkAccessGate,
+  wsUrl: string,
+  probe: boolean,
+): Promise<void> {
+  const reached = probe ? await probeLocalNetwork(wsUrl, gate.page) : false;
+  const state = await localNetworkAccessState(wsUrl, gate.page, reached, () => {
+    void gate.check(wsUrl);
+  });
+  // Held for the user: register the prompt element the shell, onboarding and Doctor render
+  // (loaded here, not eagerly, to keep it out of the cold-start bundle).
+  if (state === 'prompt' || state === 'denied') {
+    await import('./components/shared/local-network-access-prompt.js');
+  }
+  gate.settle(wsUrl, state);
+}
+
+/** Probe a candidate still awaiting the user's answer (else the first) and re-check it. */
+export function requestLocalNetworkAccess(
+  gate: LocalNetworkAccessGate,
+  wsUrls: readonly string[],
+): Promise<void> {
+  const target = wsUrls.find((url) => gate.states.get(url) === 'prompt') ?? wsUrls[0];
+  return target ? gate.check(target, true) : Promise.resolve();
 }

@@ -1,1 +1,2 @@
 - Add `deriveGatewayTlsPort` (`port + 1`) for the gateway's default TLS port.
+- `GatewayListenInfo` carries the bound `tlsPort` and `tlsCertSans`. New `@farmslot/protocol/node/tls-cert-sans` (`certSanCoversHost`) and `@farmslot/protocol/node/tailscale-cli` (Tailscale binary lookup) are shared by the gateway and the CLI.

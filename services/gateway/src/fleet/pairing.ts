@@ -18,9 +18,14 @@ import {
   parseTailscaleDnsNameFromStatus,
   type PersonDeviceDescription,
   type PersonSessionGrant,
+  type TlsCertSans,
 } from '@farmslot/protocol';
+import {
+  isMissingBinaryError,
+  tailscaleBinaryCandidates,
+} from '@farmslot/protocol/node/tailscale-cli';
+import { certSanCoversHost } from '@farmslot/protocol/node/tls-cert-sans';
 
-import { certSanCoversHost, type GatewayTlsCertSanMatcher } from '../core/gateway-tls.js';
 import { type GatewayListenSnapshot, getGatewayListenSnapshot } from '../core/listen-address.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
@@ -57,7 +62,7 @@ export interface ReachablePairingCandidatesOptions {
   /** Bound direct TLS listener port (if an active direct TLS server is listening). */
   directTlsPort?: number | null;
   /** SAN entries of the active direct TLS certificate; restricts direct TLS candidates to covered hosts/IPs. */
-  directTlsCertSans?: GatewayTlsCertSanMatcher | null;
+  directTlsCertSans?: TlsCertSans | null;
   /** Bound listen host; non-wildcard addresses restrict direct candidates to that bound interface. */
   listenHost?: string | null;
 }
@@ -79,7 +84,6 @@ export interface PairingCandidatesDependencies {
 const pairings = new Map<string, PairingRecord>();
 const DEFAULT_TTL_SECONDS = 120;
 const MAX_TTL_SECONDS = 600;
-const MACOS_TAILSCALE_BINARY = '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
 const execFileAsync = promisify(execFile);
 
 const defaultTailscaleExec: TailscaleExec = async (command, args, options) => {
@@ -462,26 +466,16 @@ export async function runTailscaleCommand(
   platform: NodeJS.Platform = process.platform,
 ): Promise<string | null> {
   const opts = { encoding: 'utf-8' as const, timeout: 4000 };
-  try {
-    const { stdout } = await exec('tailscale', args, opts);
-    return stdout;
-  } catch (error) {
-    if (
-      platform === 'darwin' &&
-      error !== null &&
-      typeof error === 'object' &&
-      'code' in error &&
-      error.code === 'ENOENT'
-    ) {
-      try {
-        const { stdout } = await exec(MACOS_TAILSCALE_BINARY, args, opts);
-        return stdout;
-      } catch {
-        return null;
-      }
+  for (const binary of tailscaleBinaryCandidates(platform)) {
+    try {
+      const { stdout } = await exec(binary, args, opts);
+      return stdout;
+    } catch (error) {
+      // Not installed here: try the next location. Any other failure: Tailscale is unusable.
+      if (!isMissingBinaryError(error)) return null;
     }
-    return null;
   }
+  return null;
 }
 
 function selectServeHandlerForWs(

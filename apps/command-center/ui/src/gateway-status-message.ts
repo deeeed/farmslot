@@ -1,6 +1,7 @@
 // gateway-status-message.ts: the disconnected-state copy the Command Center shows,
 // one message per distinct cause (gateway down, mixed content). Local Network Access
-// has its own actionable prompt (components/shared/local-network-access-prompt.ts).
+// has its own actionable prompt (components/shared/local-network-access-prompt.ts), so
+// the gateway-down copy is suppressed while it holds the socket.
 
 /**
  * Copy shown while the UI is waiting to reach a genuinely-down gateway (http origin, or a
@@ -20,21 +21,22 @@ export function gatewayWaitingMessage(gatewayUrl: string): string {
  */
 export function gatewayInsecureBlockedMessage(): string {
   return [
-    "This page can't reach a local ws:// gateway (browser policy). One-time fix: run `farmslot certs setup` (installs a local TLS cert), then `farmslot up`, then reload this page; the gateway will be reachable over wss://. (mkcert required: `brew install mkcert`.)",
+    "This page can't reach a local ws:// gateway (browser policy). One-time fix: run `farmslot certs setup`, then `farmslot up`, then reload this page; the gateway will be reachable over wss://. It needs either Tailscale signed in with HTTPS certificates enabled (trusted `<host>.ts.net` cert) or mkcert (`brew install mkcert`) for localhost and LAN addresses.",
     'Fallback: serve the UI from a local http origin instead (build the ui, serve dist over http) with the same #connect payload.',
   ].join('\n');
 }
 
 /**
  * Pick the disconnected-state copy: the mixed-content explanation when the browser is blocking
- * every candidate, otherwise the "gateway is genuinely down" teaching. These are different
- * states with different fixes.
+ * every candidate, nothing while Local Network Access holds the socket (the gateway is fine; the
+ * permission prompt carries the action), otherwise the "gateway is genuinely down" teaching.
+ * These are different states with different fixes.
  */
 export function gatewayStatusMessage(client: {
   gatewayUrl: string;
   insecureContentBlocked: boolean;
+  localNetworkAccess: 'prompt' | 'denied' | null;
 }): string {
-  return client.insecureContentBlocked
-    ? gatewayInsecureBlockedMessage()
-    : gatewayWaitingMessage(client.gatewayUrl);
+  if (client.insecureContentBlocked) return gatewayInsecureBlockedMessage();
+  return client.localNetworkAccess ? '' : gatewayWaitingMessage(client.gatewayUrl);
 }

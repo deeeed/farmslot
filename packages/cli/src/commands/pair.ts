@@ -122,7 +122,7 @@ export function registerPairCommand(program: Command): void {
       }
       const directTls = opts.plaintext ? [] : qrCandidates.filter((c) => c.directTls);
       if (directTls.length > 0) {
-        output.write(`  ${dim('TLS port')}  ${new URL(directTls[0]!.gatewayUrl).port}\n`);
+        output.write(`  ${dim('TLS port')}  ${new URL(directTls[0]!.gatewayUrl).port || '443'}\n`);
       }
       // A `<host>.ts.net` cert from `tailscale cert` is publicly trusted; LAN/IP TLS uses mkcert's CA.
       if (directTls.some((c) => !isTailnetGatewayUrl(c.gatewayUrl))) {

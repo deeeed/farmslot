@@ -6,7 +6,7 @@
 //   - Local (when mkcert is installed): localhost + LAN/VPN IPs (+ --name/--ip extras),
 //     trusted through mkcert's local CA.
 // The gateway serves both on one TLS port by SNI. `farmslot up` picks them up.
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type StdioOptions } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { hostname, networkInterfaces } from 'node:os';
 
@@ -56,6 +56,11 @@ function localCertSans(extraNames: readonly string[], extraIps: readonly string[
   return [...sans];
 }
 
+/** Child tool output: the terminal normally; stderr under --json so stdout stays one JSON document. */
+function childStdio(output: OutputContext): StdioOptions {
+  return output.json ? ['ignore', 'pipe', 'inherit'] : 'inherit';
+}
+
 function fail(output: OutputContext, message: string): never {
   output.error(message);
   process.exit(1);
@@ -66,12 +71,12 @@ function issueTailscaleCert(output: OutputContext, dnsName: string): IssuedCert 
   const keyPath = tailscaleGatewayKeyPath();
   const result = runTailscale(['cert', '--cert-file', certPath, '--key-file', keyPath, dnsName], {
     timeout: 120_000,
-    inherit: !output.json,
+    stdio: childStdio(output),
   });
   if (result?.status === 0 && existsSync(certPath) && existsSync(keyPath)) {
     return { kind: 'tailscale', certPath, keyPath, sans: [dnsName] };
   }
-  output.write(
+  output.notice(
     `${yellow('  tailscale cert failed')} ${dim(
       `for ${dnsName}. Next: enable HTTPS certificates in the Tailscale admin console (DNS page), ` +
         `then re-run \`farmslot certs setup\`; run \`tailscale cert ${dnsName}\` to see the error.`,
@@ -82,7 +87,7 @@ function issueTailscaleCert(output: OutputContext, dnsName: string): IssuedCert 
 
 function issueLocalCert(output: OutputContext, sans: string[]): IssuedCert {
   // Install the mkcert local CA into the system/browser trust stores (idempotent).
-  const install = spawnSync('mkcert', ['-install'], { stdio: output.json ? 'ignore' : 'inherit' });
+  const install = spawnSync('mkcert', ['-install'], { stdio: childStdio(output) });
   if (install.status !== 0) {
     fail(
       output,
@@ -93,7 +98,7 @@ function issueLocalCert(output: OutputContext, sans: string[]): IssuedCert {
   const certPath = defaultGatewayCertPath();
   const keyPath = defaultGatewayKeyPath();
   const issue = spawnSync('mkcert', ['-cert-file', certPath, '-key-file', keyPath, ...sans], {
-    stdio: output.json ? 'ignore' : 'inherit',
+    stdio: childStdio(output),
   });
   if (issue.status !== 0 || !existsSync(certPath) || !existsSync(keyPath)) {
     fail(
@@ -123,7 +128,7 @@ function setup(output: OutputContext, opts: CertsSetupOptions): void {
         'then re-run `farmslot certs setup`.',
     );
   } else if (opts.name.length > 0 || opts.ip.length > 0) {
-    output.write(
+    output.notice(
       `${yellow('  --name/--ip ignored')} ${dim('(mkcert is not installed; the Tailscale cert covers only its MagicDNS name)')}\n`,
     );
   }

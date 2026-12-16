@@ -1,5 +1,5 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
-import { customElement } from 'lit/decorators.js';
+import { customElement, property } from 'lit/decorators.js';
 
 import { GATEWAY_OFFLINE_LABEL } from '@farmslot/protocol';
 
@@ -8,13 +8,18 @@ import { colors } from '../../styles/theme-tokens.js';
 
 @customElement('gateway-connection-indicator')
 export class GatewayConnectionIndicator extends LitElement {
+  /** Set by the shell while it shows a saved workspace instead of onboarding. */
+  @property() savedWorkspace = false;
   private stop?: () => void;
+  private stopConnection?: () => void;
   connectedCallback() {
     super.connectedCallback();
     this.stop = gateway.outage.subscribe(() => this.requestUpdate());
+    this.stopConnection = gateway.onConnectionChange(() => this.requestUpdate());
   }
   disconnectedCallback() {
     this.stop?.();
+    this.stopConnection?.();
     super.disconnectedCallback();
   }
   static styles = css`
@@ -37,6 +42,12 @@ export class GatewayConnectionIndicator extends LitElement {
     }
   `;
   render() {
+    // A saved workspace on screen while Local Network Access holds the socket: show the
+    // action here (onboarding, shown otherwise, and Doctor carry the full explanation).
+    const lna = this.savedWorkspace ? gateway.localNetworkAccess : null;
+    if (lna) {
+      return html`<local-network-access-prompt compact></local-network-access-prompt>`;
+    }
     return gateway.outage.isShown()
       ? html`<span
           role="status"

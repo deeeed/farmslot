@@ -20,8 +20,6 @@ import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
 
 export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
-  // Lazy: only a hosted page waiting on Local Network Access needs the prompt element.
-  if (gateway.localNetworkAccess) void import('../shared/local-network-access-prompt.js');
   if (isDesktopClient()) {
     return html`
       ${renderAppShellOnboardingStyles(embedded)}
@@ -46,6 +44,7 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
             No saved gateway connection was found in this browser. Start a local gateway, paste a
             generated connect URL, or continue manually if you already know where your gateway runs.
           </p>
+          <!-- Registered lazily by local-network-access-check.ts when a socket is held. -->
           <local-network-access-prompt></local-network-access-prompt>
         </div>
 

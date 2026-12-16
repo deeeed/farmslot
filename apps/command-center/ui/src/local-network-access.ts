@@ -13,48 +13,76 @@ export type LocalNetworkAccessState =
   | 'unsupported'
   | 'not-needed';
 
+type HeldState = 'prompt' | 'denied';
+
+const HOLDING: readonly string[] = ['checking', 'prompt', 'denied'];
+
+const loadCheck = () => import('./local-network-access-check.js');
+
 /**
- * Gate in front of the gateway socket. `allows()` answers synchronously and, the first time
- * it sees a URL from an https page, checks it and calls `resume` once the answer is known.
+ * Gate in front of the gateway socket, per candidate URL (Chrome scopes the permission per
+ * address space, so a denied MagicDNS candidate may sit next to a granted localhost one).
+ * `allows()` answers synchronously; the first time it sees a URL from an https page it
+ * checks it lazily and calls `resume` once the answer is known.
  */
 export class LocalNetworkAccessGate {
-  private status: { url: string; state: LocalNetworkAccessState | 'checking' } | null = null;
+  readonly states = new Map<string, LocalNetworkAccessState | 'checking'>();
 
   constructor(
     private readonly resume: () => void,
-    private readonly page: { protocol: string; hostname: string } = location,
+    readonly page: { protocol: string; hostname: string } = location,
   ) {}
-
-  /** 'prompt' or 'denied' while the socket is held back for a user decision, else null. */
-  get blocked(): 'prompt' | 'denied' | null {
-    const state = this.status?.state;
-    return state === 'prompt' || state === 'denied' ? state : null;
-  }
 
   allows(wsUrl: string): boolean {
     if (this.page.protocol !== 'https:') return true;
-    if (this.status?.url === wsUrl) {
-      return !['checking', 'prompt', 'denied'].includes(this.status.state);
+    const state = this.states.get(wsUrl);
+    if (state === undefined) {
+      this.states.set(wsUrl, 'checking');
+      void this.check(wsUrl);
+      return false;
     }
-    this.status = { url: wsUrl, state: 'checking' };
-    void this.refresh(wsUrl);
-    return false;
+    return !HOLDING.includes(state);
   }
 
-  private async refresh(wsUrl: string, probed = false): Promise<void> {
-    const { localNetworkAccessState } = await import('./local-network-access-check.js');
-    // Settings changes (site settings, a later prompt) re-run the gate.
-    const state = await localNetworkAccessState(wsUrl, this.page, probed, () => {
-      void this.refresh(wsUrl);
-    });
-    if (this.status !== null && this.status.url !== wsUrl) return;
-    this.status = { url: wsUrl, state };
+  /**
+   * The candidate to open now: `current` when allowed, else the first allowed fallback (Chrome
+   * scopes LNA per address space, so a denied MagicDNS URL must not hide a granted localhost
+   * one); null while every candidate is held or still being checked.
+   */
+  choose(current: string, fallbacks: readonly string[]): string | null {
+    if (this.allows(current)) return current;
+    return fallbacks.find((url) => this.allows(url)) ?? null;
+  }
+
+  /**
+   * 'prompt'/'denied' when every candidate is answered and none may connect (the socket is
+   * held for a user decision); null while any candidate is allowed or still being checked.
+   */
+  held(wsUrls: readonly string[]): HeldState | null {
+    const states = wsUrls.map((url) => (this.allows(url) ? 'open' : this.states.get(url)));
+    if (states.some((state) => state === 'open' || state === 'checking')) return null;
+    return states.includes('prompt') ? 'prompt' : 'denied';
+  }
+
+  /** Check `wsUrl` (after a user-gesture probe when `probe`); settles and resumes either way. */
+  async check(wsUrl: string, probe = false): Promise<void> {
+    try {
+      await (await loadCheck()).checkLocalNetworkAccess(this, wsUrl, probe);
+    } catch (error) {
+      // A failed chunk load or permission query must not hold the socket forever: connect as
+      // before this gate existed and let the socket report any real failure.
+      console.warn('[lna]', error);
+      this.settle(wsUrl, 'unsupported');
+    }
+  }
+
+  settle(wsUrl: string, state: LocalNetworkAccessState): void {
+    this.states.set(wsUrl, state);
     this.resume();
   }
 
-  /** From a click: probe the gateway so Chrome raises its LNA prompt, then re-check. */
-  async request(wsUrl: string): Promise<void> {
-    const { probeLocalNetwork } = await import('./local-network-access-check.js');
-    await this.refresh(wsUrl, await probeLocalNetwork(wsUrl, this.page));
+  /** From a click: raise Chrome's LNA prompt for a held candidate, then re-check it. */
+  async request(wsUrls: readonly string[]): Promise<void> {
+    await (await loadCheck()).requestLocalNetworkAccess(this, wsUrls);
   }
 }

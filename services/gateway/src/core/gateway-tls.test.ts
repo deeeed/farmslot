@@ -7,9 +7,9 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULT_GATEWAY_TLS_PORT } from '@farmslot/protocol';
+import { certSanCoversHost } from '@farmslot/protocol/node/tls-cert-sans';
 
 import {
-  certSanCoversHost,
   extractCertSanEntries,
   loadGatewayTlsMaterial,
   parseGatewayTlsConfig,

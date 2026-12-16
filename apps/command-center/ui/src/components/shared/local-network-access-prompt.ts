@@ -2,13 +2,15 @@
 // Local Network Access flow. Shown only while the gateway client holds its socket for the
 // permission; the click runs a private-network fetch so Chrome raises its native prompt.
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
-import { customElement, state } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, radii, spacing } from '../../styles/theme-tokens.js';
 
 @customElement('local-network-access-prompt')
 export class LocalNetworkAccessPrompt extends LitElement {
+  /** Button only (the shell's connection pill over a saved workspace). */
+  @property({ type: Boolean }) compact = false;
   @state() private access = gateway.localNetworkAccess;
   @state() private requesting = false;
   private unsubscribe: (() => void) | null = null;
@@ -16,6 +18,10 @@ export class LocalNetworkAccessPrompt extends LitElement {
   static styles = css`
     :host {
       display: block;
+    }
+    /* Inside the shell's click-through connection indicator. */
+    :host([compact]) {
+      pointer-events: auto;
     }
     .card {
       border: 1px solid ${unsafeCSS(colors.accent)}66;
@@ -35,6 +41,17 @@ export class LocalNetworkAccessPrompt extends LitElement {
       font: inherit;
       cursor: pointer;
       min-height: 44px;
+    }
+    button.compact {
+      margin-top: 0;
+      min-height: 0;
+      padding: 5px 9px;
+      border-color: ${unsafeCSS(colors.statusWarn)};
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.statusWarn)};
+      font:
+        11px/16px system-ui,
+        sans-serif;
     }
     button:disabled {
       opacity: 0.55;
@@ -69,6 +86,16 @@ export class LocalNetworkAccessPrompt extends LitElement {
   render() {
     if (!this.access) return nothing;
     const denied = this.access === 'denied';
+    if (this.compact) {
+      return html`<button
+        class="compact"
+        title="This page needs permission to reach your gateway on the local network or tailnet."
+        @click=${() => this.allow()}
+        ?disabled=${this.requesting}
+      >
+        ${denied ? 'Local network blocked: check again' : 'Allow local network access'}
+      </button>`;
+    }
     return html`
       <div class="card" data-lna-state=${this.access}>
         <div>

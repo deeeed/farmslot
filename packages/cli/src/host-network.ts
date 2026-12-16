@@ -2,12 +2,15 @@
 // Center connect payload (`farmslot up`) and cert SANs (`farmslot certs setup`):
 // private LAN IPv4s, VPN IPv4s (Tailscale 100.64/10 and tunnel interfaces), and the
 // Tailscale MagicDNS name when Tailscale is signed in.
-import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns, type StdioOptions } from 'node:child_process';
 import { hostname, type NetworkInterfaceInfo, networkInterfaces } from 'node:os';
 
 import { parseTailscaleDnsNameFromStatus } from '@farmslot/protocol';
+import {
+  isMissingBinaryError,
+  tailscaleBinaryCandidates,
+} from '@farmslot/protocol/node/tailscale-cli';
 
-const MACOS_TAILSCALE_BINARY = '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
 const TAILSCALE_CGNAT = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
 const TUNNEL_INTERFACE = /^(utun|tun|tap|wg|ppp|ipsec|tailscale)/i;
 const PRIVATE_IPV4 = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
@@ -47,16 +50,16 @@ export function classifyHostIPv4s(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]
  */
 export function runTailscale(
   args: readonly string[],
-  options: { timeout: number; inherit?: boolean },
+  options: { timeout: number; stdio?: StdioOptions },
 ): SpawnSyncReturns<string> | null {
-  for (const binary of ['tailscale', MACOS_TAILSCALE_BINARY]) {
+  for (const binary of tailscaleBinaryCandidates()) {
     const result = spawnSync(binary, [...args], {
       encoding: 'utf8',
       timeout: options.timeout,
-      stdio: options.inherit ? 'inherit' : 'pipe',
+      stdio: options.stdio ?? 'pipe',
     });
-    // ENOENT: try the macOS app binary next.
-    if (result.error && 'code' in result.error && result.error.code === 'ENOENT') continue;
+    // Not installed here: try the next location.
+    if (isMissingBinaryError(result.error)) continue;
     return result;
   }
   return null;
