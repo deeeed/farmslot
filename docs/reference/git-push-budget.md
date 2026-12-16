@@ -1,7 +1,7 @@
 # Git push budget
 
-Farm-owned Git commands using OpenSSH add SSH `ServerAliveInterval=20` and
-`ServerAliveCountMax=30`. They preserve the existing `GIT_SSH_COMMAND`,
+Farm-owned Git commands using OpenSSH add SSH `ServerAliveInterval=20`,
+`ServerAliveCountMax=30`, `ControlMaster=no`, and `ControlPersist=no`. They preserve the existing `GIT_SSH_COMMAND`,
 `core.sshCommand`, or `GIT_SSH` transport and its arguments. Existing SSH options
 take precedence. Git's `ssh.variant` and `GIT_SSH_VARIANT` select the transport
 contract, with Git-compatible command detection and `-G` probing for auto.

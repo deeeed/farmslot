@@ -120,6 +120,8 @@ export function registerPushHookBudget(variant: (typeof pushHookBudgets)[number]
       assert.ok(existsSync(path.join(f.repo, '.git/hook-finished')));
       assert.match(readFileSync(capture, 'utf8'), /ServerAliveInterval=20/);
       assert.match(readFileSync(capture, 'utf8'), /ServerAliveCountMax=30/);
+      assert.match(readFileSync(capture, 'utf8'), /ControlMaster=no/);
+      assert.match(readFileSync(capture, 'utf8'), /ControlPersist=no/);
     }
     // Read the bare remote directly; no network or worker transport is needed.
     const remoteHead = execFileSync(

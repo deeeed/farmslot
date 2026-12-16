@@ -90,6 +90,8 @@ for (const source of [
     const actual = readFileSync(capture, 'utf8').trim().split('\n');
     assert.ok(actual.includes('ServerAliveInterval=20'), actual.join(' '));
     assert.ok(actual.includes('ServerAliveCountMax=30'), actual.join(' '));
+    assert.ok(actual.includes('ControlMaster=no'), actual.join(' '));
+    assert.ok(actual.includes('ControlPersist=no'), actual.join(' '));
     if (
       ['environment', 'repository', 'parameters', 'count', 'auto', 'argv', 'POSIX'].includes(source)
     ) {
