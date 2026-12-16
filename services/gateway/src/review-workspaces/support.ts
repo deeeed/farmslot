@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readlinkSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -14,7 +13,7 @@ import {
   type Run,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
-import { currentProjectSources, resolveSourceBinding } from '@farmslot/slot-config';
+import type { RawPoolJson } from '@farmslot/slot-config';
 
 import {
   loadProjectVars,
@@ -32,7 +31,6 @@ import {
   slotWriteFiles,
 } from '../core/slot-io.js';
 import { loadPoolConfigs } from '../fleet/state.js';
-import { resolveConfiguredExecutionTemplateSources } from '../host-services/execution-template-sources.js';
 import { execNativeNodeArgv, requestNativeNode } from '../runners/native/node.js';
 import { getRun, persistRunNow, runsDirectory, updateRun } from '../runs/store.js';
 import { assertNativeRunOwner } from '../security/native-worker-owner.js';
@@ -43,12 +41,12 @@ import {
   collectReviewWorkspaceSupport,
   type FrozenReviewWorkspaceSupport,
   reviewSkillFor,
-  reviewSkillInstallerDirectory,
   reviewTaskRoot,
   reviewWorkspaceSupportEnvironment,
   verifyReviewWorkspaceSupport,
 } from './skills.js';
 import { useReviewWorkspaceStorage } from './storage-use.js';
+import { readGatewayPools, sourceFingerprint, supportEnv } from './support-sources.js';
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const MAX_BATCH_BYTES = 512 * 1024;
@@ -113,6 +111,8 @@ export interface ReviewWorkspaceSupportDependencies {
   collect: typeof collectReviewWorkspaceSupport;
   cacheRoot: () => string;
   env: () => NodeJS.ProcessEnv;
+  /** Raw pool files; gateway-host `pool.env` fills roots the process env lacks. */
+  readPools: () => RawPoolJson[];
   writeFiles: typeof slotWriteFiles;
   writeBuffer: typeof slotWriteFileBuffer;
   mkdir: typeof slotMkdir;
@@ -135,6 +135,7 @@ const defaults: ReviewWorkspaceSupportDependencies = {
       ? currentFarmPaths('gateway').state.reviewWorkspaceSupport
       : path.join(runsDirectory(), 'review-workspace-support'),
   env: () => process.env,
+  readPools: readGatewayPools,
   writeFiles: slotWriteFiles,
   writeBuffer: slotWriteFileBuffer,
   mkdir: slotMkdir,
@@ -177,69 +178,6 @@ async function optionalJson<T>(file: string): Promise<T | undefined> {
   }
 }
 
-/** Metadata includes ctime/inode as well as content size/mtime, including dirty source trees. */
-async function sourceFingerprint(
-  projectConfig: string,
-  config: ReviewWorkspaceSupportConfig,
-  env: NodeJS.ProcessEnv,
-): Promise<string> {
-  const definitions = [
-    ...(config.skills ?? []),
-    ...(config.libraries ?? []),
-    ...(config.runtime ? [config.runtime] : []),
-  ];
-  const resolution = await resolveConfiguredExecutionTemplateSources(
-    {
-      sources: definitions.map((source, i) => ({
-        id: String(i),
-        kind: 'workspace',
-        root: source.root,
-        ...(source.subpath ? { subpath: source.subpath } : {}),
-      })),
-    },
-    {
-      resolveSourceBinding: currentProjectSources()
-        ? (selection) => resolveSourceBinding(selection, currentProjectSources()!.materialization)
-        : undefined,
-      projectPackRoot: path.dirname(projectConfig),
-      env,
-    },
-  );
-  if (resolution.unavailable.length)
-    throw new Error(
-      `Admitted review support source is unavailable: ${resolution.unavailable.map((item) => `${definitions[Number(item.id)].name} (${item.reason})`).join(', ')}`,
-    );
-  const fingerprint = createHash('sha256').update(JSON.stringify(config));
-  for (const [index, source] of resolution.sources.entries()) {
-    fingerprint.update(JSON.stringify([source.root, source.sourceRevision, source.sourceDirty]));
-    const definition = definitions[index];
-    const includeDependencies = definition === config.runtime;
-    function visit(directory: string) {
-      for (const name of readdirSync(directory).sort()) {
-        if (name === '.git' || (!includeDependencies && name === 'node_modules')) continue;
-        const file = path.join(directory, name),
-          st = lstatSync(file, { bigint: true });
-        fingerprint.update(
-          JSON.stringify([
-            file,
-            String(st.ino),
-            String(st.mode),
-            String(st.size),
-            String(st.mtimeNs),
-            String(st.ctimeNs),
-          ]),
-        );
-        if (st.isSymbolicLink()) fingerprint.update(readlinkSync(file));
-        else if (st.isDirectory()) visit(file);
-      }
-    }
-    visit(source.root);
-    if ('install' in definition && definition.install && definition.subpath)
-      visit(reviewSkillInstallerDirectory(source.root, definition.subpath));
-  }
-  return fingerprint.digest('hex');
-}
-
 async function gatewayBundle(
   project: Awaited<ReturnType<typeof loadProjectVars>>,
   config: ReviewWorkspaceSupportConfig,
@@ -260,9 +198,9 @@ async function gatewayBundle(
         throw new Error('Trusted gateway support cache is corrupt');
       return manifest;
     }
-    const bundle = await deps.collect(project, config, { env: deps.env() });
+    const bundle = await deps.collect(project, config, { env: supportEnv(deps) });
     verifyReviewWorkspaceSupport(bundle, bundle.manifest.sha256);
-    if ((await sourceFingerprint(project.projectConfig, config, deps.env())) !== fingerprint)
+    if ((await sourceFingerprint(project.projectConfig, config, deps)) !== fingerprint)
       throw new Error('Review support sources changed while freezing');
     const directory = path.join(deps.cacheRoot(), 'bundles', bundle.manifest.sha256);
     const parent = path.dirname(directory);
@@ -560,10 +498,10 @@ export async function ensureReviewWorkspaceSupport(
         )
       )
         throw new Error('Cannot add review support after reviewer launch');
-      const fingerprint = await sourceFingerprint(project.projectConfig, config, deps.env());
+      const fingerprint = await sourceFingerprint(project.projectConfig, config, deps);
       manifest = await gatewayBundle(project, config, fingerprint, deps);
       if (
-        (await sourceFingerprint(project.projectConfig, config, deps.env())) !== fingerprint ||
+        (await sourceFingerprint(project.projectConfig, config, deps)) !== fingerprint ||
         !isDeepStrictEqual(selectedSupport(await deps.loadProjectVars(initial.project)), config)
       )
         throw new Error('Review support source changed before admission');

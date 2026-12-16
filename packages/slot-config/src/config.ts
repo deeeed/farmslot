@@ -34,6 +34,7 @@ export {
   normalizeRawMachineDispatch,
   normalizeRawReviewWorkspaces,
   slotOverridesProblems,
+  validateMachineEnv,
 } from './config/pool-validation.js';
 export { normalizeRawHostPressureAdmission } from './config/posture-and-pressure.js';
 export {
