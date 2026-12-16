@@ -86,9 +86,7 @@ import { type FSWatcher, watchGatewayPath as chokidarWatch } from '../../utils/c
 
 import { runFixtureSync } from './fixtures.js';
 import {
-  CLEAR_INDEX_FLAGS_COMMAND,
-  CLEAR_INDEX_FLAGS_THEN_REFRESH_COMMAND,
-  createUnlockReset,
+  createUnlockIndexHelpers,
   FETCH_MAINTENANCE_COMMAND,
   gitMaintenanceNotes,
   recreateBranchCommand,
@@ -1019,7 +1017,10 @@ async function slotPrepareInner(
     trees: string[] = [],
     opts?: { allowStaleIndexLock?: boolean },
   ) => timeGit(op, () => guardedGit(cmd, trees, opts), 'guarded-mutation');
-  const unlockReset = createUnlockReset(mutateGit, shellQuote(vars.remoteRepo));
+  const { unlockReset, sweepIndexFlags } = createUnlockIndexHelpers(
+    mutateGit,
+    shellQuote(vars.remoteRepo),
+  );
 
   // A requested start ref must resolve to structured provenance on every branch
   // path: a slot already on the work branch, a preserved replay branch, or a
@@ -1127,10 +1128,7 @@ async function slotPrepareInner(
     if (probe.exitCode !== 0) return;
     if (own !== '0' || !tip || !baseSha || tip === baseSha) return;
     // The flag sweep ends with `exit`, so it runs as its own command before the merge.
-    const sweep = await mutateGit(
-      'clear-advance-index-flags',
-      `cd ${shellQuote(vars.remoteRepo)} && { ${CLEAR_INDEX_FLAGS_THEN_REFRESH_COMMAND}; }`,
-    );
+    const sweep = await sweepIndexFlags('clear-advance-index-flags', true);
     const moved =
       sweep.exitCode !== 0
         ? sweep
@@ -1369,10 +1367,7 @@ async function slotPrepareInner(
       noteGitMaintenance(fetchBranchR.stdout);
       if (fetchBranchR.exitCode === 0) {
         workBranchPublished = true;
-        const refreshCurrentBranchR = await mutateGit(
-          'clear-current-index-flags',
-          `cd ${shellQuote(vars.remoteRepo)} && { ${CLEAR_INDEX_FLAGS_THEN_REFRESH_COMMAND}; }`,
-        );
+        const refreshCurrentBranchR = await sweepIndexFlags('clear-current-index-flags', true);
         if (refreshCurrentBranchR.exitCode !== 0) {
           throw new Error(
             `failed to clear skip-worktree/assume-unchanged flags on ${vars.slotId} (${vars.remoteRepo}): ${refreshCurrentBranchR.stderr.slice(-200) || refreshCurrentBranchR.stdout.slice(-200)}`,
@@ -1439,10 +1434,7 @@ async function slotPrepareInner(
           });
         }
         if (resolvedStartRef) {
-          const refreshLocalBranchR = await mutateGit(
-            'clear-local-index-flags',
-            `cd ${shellQuote(vars.remoteRepo)} && { ${CLEAR_INDEX_FLAGS_THEN_REFRESH_COMMAND}; }`,
-          );
+          const refreshLocalBranchR = await sweepIndexFlags('clear-local-index-flags', true);
           if (refreshLocalBranchR.exitCode !== 0) {
             throw new Error(
               `failed to clear skip-worktree/assume-unchanged flags on ${vars.slotId} (${vars.remoteRepo}): ${refreshLocalBranchR.stderr.slice(-200) || refreshLocalBranchR.stdout.slice(-200)}`,
@@ -1506,10 +1498,7 @@ async function slotPrepareInner(
       // argument parsing keeps the final mutation), so combining them silently
       // leaves skip-worktree intact and the next `reset --hard <ref>` trips on
       // "Entry not uptodate. Cannot merge." Run them as separate invocations.
-      const flagSweep = await mutateGit(
-        'clear-index-flags',
-        `cd ${shellQuote(vars.remoteRepo)} && { ${CLEAR_INDEX_FLAGS_COMMAND}; }`,
-      );
+      const flagSweep = await sweepIndexFlags('clear-index-flags', false);
       if (flagSweep.exitCode !== 0)
         throw new Error(
           `failed to clear skip-worktree/assume-unchanged flags on ${vars.slotId} (${vars.remoteRepo}): ${flagSweep.stderr.slice(-200) || flagSweep.stdout.slice(-200)}`,
@@ -1749,10 +1738,7 @@ async function slotPrepareInner(
     // (checked above). Detaching first keeps that branch where it was; release
     // checks it out again.
     await resolveRequestedStartRef();
-    const flagSweep = await mutateGit(
-      'clear-detached-index-flags',
-      `cd ${shellQuote(vars.remoteRepo)} && { ${CLEAR_INDEX_FLAGS_THEN_REFRESH_COMMAND}; }`,
-    );
+    const flagSweep = await sweepIndexFlags('clear-detached-index-flags', true);
     if (flagSweep.exitCode !== 0)
       throw new Error(
         `failed to clear skip-worktree/assume-unchanged flags on ${vars.slotId} (${vars.remoteRepo}): ${flagSweep.stderr.slice(-200) || flagSweep.stdout.slice(-200)}`,

@@ -5,7 +5,10 @@ export const CLEAR_INDEX_FLAGS_COMMAND = `paths=$(git -c core.quotePath=false ls
 // Drop stale git index locks only when lsof is present and no process still
 // owns the lock; if ownership cannot be checked, leave the lock for git to
 // report instead of deleting a potentially live lock.
-export const REFRESH_INDEX_AND_UNLOCK_COMMAND = `index_lock=$(git rev-parse --git-path index.lock 2>/dev/null || echo .git/index.lock); if [ -f "$index_lock" ]; then now=$(date +%s); mtime=$(stat -f %m "$index_lock" 2>/dev/null) || mtime=$(stat -c %Y "$index_lock" 2>/dev/null || echo "$now"); if [ $((now - mtime)) -gt 30 ] && command -v lsof >/dev/null 2>&1 && ! lsof "$index_lock" >/dev/null 2>&1; then rm -f "$index_lock"; fi; fi; git update-index --refresh -q || true`;
+export const UNLOCK_STALE_INDEX_LOCK_COMMAND = `index_lock=$(git rev-parse --git-path index.lock 2>/dev/null || echo .git/index.lock); if [ -f "$index_lock" ]; then now=$(date +%s); mtime=$(stat -f %m "$index_lock" 2>/dev/null) || mtime=$(stat -c %Y "$index_lock" 2>/dev/null || echo "$now"); if [ $((now - mtime)) -gt 30 ] && command -v lsof >/dev/null 2>&1 && ! lsof "$index_lock" >/dev/null 2>&1; then rm -f "$index_lock"; fi; fi`;
+
+/** The stale-lock guard, then an index refresh that never fails the command. */
+export const REFRESH_INDEX_AND_UNLOCK_COMMAND = `${UNLOCK_STALE_INDEX_LOCK_COMMAND}; git update-index --refresh -q || true`;
 
 // `git fetch --prune` can leave per-ref lock files under refs/remotes/origin
 // after an interrupted refresh. Clear only old, unowned locks; otherwise leave
@@ -106,9 +109,9 @@ export function gitMaintenanceNotes(output: string): string[] {
     .map((line) => line.slice(GIT_MAINTENANCE_NOTE.length).trim());
 }
 
-// Same-branch prepares should still refresh/unlock after flag-sweep failures,
-// but the final exit status must preserve the flag-sweep failure.
-export const CLEAR_INDEX_FLAGS_THEN_REFRESH_COMMAND = `flag_status=0; ${CLEAR_INDEX_FLAGS_COMMAND} || flag_status=$?; ${REFRESH_INDEX_AND_UNLOCK_COMMAND}; exit $flag_status`;
+// Same-branch prepares drop a stale lock before the sweep and still refresh/unlock
+// after flag-sweep failures, but the final exit status preserves the sweep failure.
+export const CLEAR_INDEX_FLAGS_THEN_REFRESH_COMMAND = `${UNLOCK_STALE_INDEX_LOCK_COMMAND}; flag_status=0; ${CLEAR_INDEX_FLAGS_COMMAND} || flag_status=$?; ${REFRESH_INDEX_AND_UNLOCK_COMMAND}; exit $flag_status`;
 
 /**
  * `git branch -D <branch>` then `git checkout -b <branch> <base>` as one guarded mutation, from
@@ -124,8 +127,12 @@ export function recreateBranchCommand(
   return `git branch -D ${quote(branch)} && git checkout -b ${quote(branch)} ${quote(base)}`;
 }
 
-/** Build an unlock-prefixed `git` mutation runner with stale-lock passthrough enabled. */
-export function createUnlockReset(
+/**
+ * Unlock-prefixed `git` mutation runners with stale-lock passthrough enabled: `unlockReset` runs a
+ * reset after the stale-lock guard and an index refresh; `sweepIndexFlags` runs the index flag
+ * sweep after the guard, optionally followed by a refresh that keeps the sweep's exit status.
+ */
+export function createUnlockIndexHelpers(
   mutateGit: (
     operation: string,
     command: string,
@@ -134,11 +141,19 @@ export function createUnlockReset(
   ) => Promise<import('@farmslot/protocol').ExecResult>,
   quotedRepo: string,
 ) {
-  return (operation: string, resetCommand: string, targetTrees: string[] = []) =>
+  const unlockReset = (operation: string, resetCommand: string, targetTrees: string[] = []) =>
     mutateGit(
       operation,
       `cd ${quotedRepo} && { ${REFRESH_INDEX_AND_UNLOCK_COMMAND}; ${resetCommand}; }`,
       targetTrees,
       { allowStaleIndexLock: true },
     );
+  const sweepIndexFlags = (operation: string, refresh: boolean) =>
+    mutateGit(
+      operation,
+      `cd ${quotedRepo} && { ${refresh ? CLEAR_INDEX_FLAGS_THEN_REFRESH_COMMAND : `${UNLOCK_STALE_INDEX_LOCK_COMMAND}; ${CLEAR_INDEX_FLAGS_COMMAND}`}; }`,
+      [],
+      { allowStaleIndexLock: true },
+    );
+  return { unlockReset, sweepIndexFlags };
 }

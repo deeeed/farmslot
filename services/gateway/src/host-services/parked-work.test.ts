@@ -29,7 +29,11 @@ import vm from 'node:vm';
 import { isRecord } from '@farmslot/protocol/recipe';
 
 import type { execOnSlot } from '../core/exec.js';
-import { REFRESH_INDEX_AND_UNLOCK_COMMAND } from '../prepare/git-cleanup-commands.js';
+import {
+  CLEAR_INDEX_FLAGS_COMMAND,
+  REFRESH_INDEX_AND_UNLOCK_COMMAND,
+  UNLOCK_STALE_INDEX_LOCK_COMMAND,
+} from '../prepare/git-cleanup-commands.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
 import {
@@ -763,14 +767,16 @@ test('parked-work mutate and mutateSaved re-verify after waiting and reject WORK
 
 test('stale unowned index.lock passthrough requires opt-in and never unblocks restore, waitIndex, or default mutate', async (t) => {
   const { vars, repo, git, options } = await fixture(t);
+  // Written before parking, so the capture fingerprint covers it and restore's own
+  // preconditions hold: only the lock guard can refuse it.
+  const untrackedFile = path.join(repo, 'untracked-keep');
+  await writeFile(untrackedFile, 'keep me\n');
   const capture = await parkGitWork(vars, options, localExec);
   const lock = path.join(repo, '.git/index.lock');
   await writeFile(lock, 'stale-owner');
   const staleAt = new Date(Date.now() - 60_000);
   await utimes(lock, staleAt, staleAt);
 
-  const untrackedFile = path.join(repo, 'untracked-keep');
-  await writeFile(untrackedFile, 'keep me\n');
   for (const requestInput of [
     {
       op: 'mutate',
@@ -804,17 +810,29 @@ test('stale unowned index.lock passthrough requires opt-in and never unblocks re
   }
   assert.equal(existsSync(untrackedFile), true, 'restore must not clean before lock clears');
   assert.equal(await readFile(lock, 'utf8'), 'stale-owner');
-  await rm(untrackedFile, { force: true });
 
-  const result = await executeParkedGitMutation(
+  // Prepare's two-step sequence: the unlock-prefixed flag sweep, then the unlock-prefixed reset.
+  const sweep = await executeParkedGitMutation(
     vars,
-    { slotId: 'proof', allowStaleIndexLock: true },
+    { slotId: 'proof', allowStaleIndexLock: true, lockWaitMs: 150 },
     capture,
-    `${REFRESH_INDEX_AND_UNLOCK_COMMAND}; git checkout -q main`,
+    `${UNLOCK_STALE_INDEX_LOCK_COMMAND}; ${CLEAR_INDEX_FLAGS_COMMAND}`,
     localExec,
   );
-  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(sweep.exitCode, 0, sweep.stderr);
+  assert.equal(existsSync(lock), false, 'flag sweep drops the stale unowned lock');
+  const reset = await executeSavedGitMutation(
+    vars,
+    { slotId: 'proof', allowStaleIndexLock: true, lockWaitMs: 150 },
+    capture,
+    sweep.state,
+    `${REFRESH_INDEX_AND_UNLOCK_COMMAND}; git checkout -q main && git reset --hard HEAD`,
+    localExec,
+  );
+  assert.equal(reset.exitCode, 0, reset.stderr);
   assert.equal(git('branch', '--show-current'), 'main');
+  assert.equal(git('status', '--porcelain', '--untracked-files=no'), '');
+  assert.equal(existsSync(untrackedFile), true);
 });
 
 test('an ignored file that reset would expose to clean is retained in the original snapshot', async (t) => {
