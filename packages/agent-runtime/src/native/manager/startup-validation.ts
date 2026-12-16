@@ -132,7 +132,7 @@ export function parseRequestedSessionName(
     });
   const parsedName = normalizeNativeSessionName(name);
   if (!parsedName.ok) throw Object.assign(new Error(parsedName.error), { code: 'INVALID_PARAMS' });
-  return parsedName.name;
+  return parsedName.name ?? '';
 }
 
 export function parseRequestedSessionEnv(

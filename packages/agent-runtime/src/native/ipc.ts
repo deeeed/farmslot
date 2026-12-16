@@ -365,7 +365,7 @@ export function decodeRequest(value: unknown): HostRequest {
         throw new Error('Worker sessions do not accept custom names');
       const parsed = normalizeNativeSessionName(v.name);
       if (!parsed.ok) throw new Error(parsed.error);
-      if (parsed.name !== undefined) params.name = parsed.name;
+      params.name = parsed.name ?? '';
     }
     applyCreateEnv(params, v, method === NATIVE_WORKER_ENSURE || method === NATIVE_WORKER_RESUME);
     if (method === 'ensure' || method === NATIVE_WORKER_ENSURE) {
