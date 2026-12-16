@@ -1,0 +1,1 @@
+- Command Center tmux panes on tmux 3.7+ receive Backspace, arrow keys and other control keys as raw bytes again instead of literal `^?` / `^[[A` text; tmux < 3.7 still works through an automatic fallback.
