@@ -110,6 +110,7 @@ export function renderActiveSubagentsStripContent(options: {
   activeSubagentCount?: number;
   nowMs: number;
   onInspect?: () => void;
+  onSelect?: (id: string) => void;
 }): TemplateResult | typeof nothing {
   const totalActive = Math.max(options.activeSubagentCount ?? 0, options.running.length);
   if (totalActive === 0) return nothing;
@@ -128,10 +129,11 @@ export function renderActiveSubagentsStripContent(options: {
           type="button"
           class="active-subagent-row"
           data-testid="native-active-subagent-chip"
+          data-subagent-id=${child.id}
           title=${child.description
             ? `${summary.primaryLabel}: ${child.description}`
             : summary.primaryLabel}
-          @click=${() => options.onInspect?.()}
+          @click=${() => (options.onSelect ? options.onSelect(child.id) : options.onInspect?.())}
         >
           <span class="active-subagent-row-left">
             <span class="subagent-pulse-dot" aria-hidden="true"></span>
@@ -167,6 +169,7 @@ export function renderSubagentsPopoverContent(options: {
   sessionState?: NativeSessionInfo['state'];
   nowMs: number;
   onClose: () => void;
+  onSelect?: (id: string) => void;
 }): TemplateResult | typeof nothing {
   if (options.subagents.length === 0) return nothing;
   const running = activeRunningSubagents(options.subagents, options.sessionState);
@@ -208,6 +211,16 @@ export function renderSubagentsPopoverContent(options: {
           child.costUsd !== undefined ? formatAnalyticsUsd(child.costUsd) : undefined,
         ].filter((part): part is string => Boolean(part));
         return html`<li class="subagent-popover-row" data-status=${badge.tone}>
+          ${options.onSelect
+            ? html`<button
+                type="button"
+                class="subagent-popover-open"
+                data-testid="native-subagent-popover-open"
+                data-subagent-id=${child.id}
+                aria-label=${`Show ${child.label} conversation`}
+                @click=${() => options.onSelect?.(child.id)}
+              ></button>`
+            : nothing}
           <div class="subagent-popover-main">
             <span class="subagent-popover-name">${child.label}</span>
             <span class="subagent-status-badge" data-tone=${badge.tone}>${badge.text}</span>
@@ -234,6 +247,7 @@ export class NativeActiveSubagentsStripView extends LitElement {
   @property({ type: Number }) activeSubagentCount = 0;
   @property({ attribute: false }) sessionState?: NativeSessionInfo['state'];
   @property({ attribute: false }) onInspect?: () => void;
+  @property({ attribute: false }) onSelect?: (id: string) => void;
   @state() private now = Date.now();
   private timer?: ReturnType<typeof setInterval>;
 
@@ -301,6 +315,7 @@ export class NativeActiveSubagentsStripView extends LitElement {
       activeSubagentCount: this.effectiveActiveCount(running),
       nowMs: this.now,
       onInspect: this.onInspect,
+      onSelect: this.onSelect,
     });
   }
 }
@@ -312,6 +327,7 @@ export class NativeSubagentsPopoverView extends LitElement {
   @property({ attribute: false }) subagents: readonly NativeSessionSubagentMetric[] = [];
   @property({ attribute: false }) sessionState?: NativeSessionInfo['state'];
   @property({ attribute: false }) onClose: () => void = () => {};
+  @property({ attribute: false }) onSelect?: (id: string) => void;
   @state() private now = Date.now();
   private timer?: ReturnType<typeof setInterval>;
 
@@ -370,6 +386,7 @@ export class NativeSubagentsPopoverView extends LitElement {
       sessionState: this.sessionState,
       nowMs: this.now,
       onClose: this.onClose,
+      onSelect: this.onSelect,
     });
   }
 }

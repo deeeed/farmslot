@@ -221,7 +221,7 @@ export function viewToggleOverrideField(
 
 /** Display parameters carried across sibling workspace tabs; no action or authority inputs. */
 export const VIEW_STATE_PARAMETERS: ReadonlySet<string> = new Set(
-  'panels round step section runsTab flow lane sort q tag workers treeOpen branchFilesView branchFilesClosed changesView changesClosed problemSource commentFilter commentAuthor commentThread logFilter compareStep workerSession expandedSlot messages turnFiles rawClaims prReviews prMonitors folds terminalView reviewReport stage delivery diffMode devicePanes pausedDevicePanes deviceLayout nativePanes sidebarWidth diffFilter diffQuery diffPath mobileDiffMode claims evidenceFilter compareIndex mediaIndex mediaSource prFilter subtasks stepDetails mediaGroups reviewTimeline mediaTimelineSource mediaTimelineAt mediaTimelineAnchor familyCompareIndex assessmentConsumer finetuneProject flowNode nativeFilesTab nativeDirectory nativeFile nativeFileLine nativeFileView nativeMarkdownView session slotChatMode copilotArchive copilotTarget projects machines'.split(
+  'panels round step section runsTab flow lane sort q tag workers treeOpen branchFilesView branchFilesClosed changesView changesClosed problemSource commentFilter commentAuthor commentThread logFilter compareStep workerSession expandedSlot messages turnFiles rawClaims prReviews prMonitors folds terminalView reviewReport stage delivery diffMode devicePanes pausedDevicePanes deviceLayout nativePanes sidebarWidth diffFilter diffQuery diffPath mobileDiffMode claims evidenceFilter compareIndex mediaIndex mediaSource prFilter subtasks stepDetails mediaGroups reviewTimeline mediaTimelineSource mediaTimelineAt mediaTimelineAnchor familyCompareIndex assessmentConsumer finetuneProject flowNode nativeFilesTab nativeDirectory nativeFile nativeFileLine nativeFileView nativeMarkdownView subagent subagentScope session slotChatMode copilotArchive copilotTarget projects machines'.split(
     ' ',
   ),
 );
@@ -236,6 +236,27 @@ export function selectedViewStateParams(
         : [],
     ),
   );
+}
+
+/**
+ * A text selection that belongs to one view, named by `scope` in `scopeKey`. Another view sharing
+ * the page URL (a different worker attempt, say) reads the default instead of that selection.
+ */
+export function viewScopedTextField(
+  key: string,
+  scopeKey: string,
+  scope: string,
+): ViewStateField<string> {
+  const value = viewTextField(key);
+  const owner = viewTextField(scopeKey);
+  return {
+    key,
+    read: (params) => (owner.read(params) === scope ? value.read(params) : ''),
+    write: (params, next) => {
+      value.write(params, next);
+      owner.write(params, next ? scope : '');
+    },
+  };
 }
 
 /** An explicit new selection has its own index; reloading the same selection keeps it. */

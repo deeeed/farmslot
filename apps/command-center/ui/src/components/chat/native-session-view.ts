@@ -40,6 +40,7 @@ import {
   reconcileQueuedCardReceipts,
   recordCardReceipt,
 } from './native-session-view/native-session-view-card-attachment-effects.js';
+import { resolveCachedSessionAnalytics } from './native-session-view/native-session-view-chrome-renderers.js';
 import {
   canSubmitPrompt,
   deliverLocalCommand,
@@ -114,6 +115,7 @@ import {
   implementPlan,
 } from './native-session-view/native-session-view-session-effects.js';
 import { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
+import { handleSubagentSwitchKey } from './native-session-view/native-session-view-subagent-effects.js';
 import { renderNativeSessionView } from './native-session-view/native-session-view-timeline-renderers.js';
 import type { LocalCommand } from './native-session-view/native-session-view-types.js';
 import type { ChatOpenFileDetail } from './chat-message.js';
@@ -153,6 +155,8 @@ export class NativeSessionView extends NativeSessionViewState {
     handleOpenFile(this, event);
   };
   private readonly onWindowKeyDown = (event: KeyboardEvent) => {
+    const analytics = this.session ? resolveCachedSessionAnalytics(this, this.session) : null;
+    if (handleSubagentSwitchKey(this, event, analytics)) return;
     handleWindowKeyDown(this, event);
   };
   private readonly onQuickAsksChanged = (event: CustomEvent<QuickAsksChangedDetail>) => {
