@@ -2,7 +2,6 @@
 // <cm-mermaid-diagram> around its escaped source; this element reads the source on mount and only
 // then imports mermaid, so a page with no diagram never fetches it. A block whose fence has not
 // closed yet (still streaming) and a block mermaid rejects stay as source, with a short status.
-import DOMPurify from 'dompurify';
 import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
@@ -27,7 +26,8 @@ const outcomes = new Map<string, Promise<Outcome>>();
 let renders = 0;
 
 function loadMermaid(): Promise<Mermaid> {
-  mermaid ??= import('mermaid').then(({ default: api }) => {
+  if (mermaid) return mermaid;
+  const loading = import('mermaid').then(({ default: api }) => {
     api.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
@@ -53,11 +53,13 @@ function loadMermaid(): Promise<Mermaid> {
     });
     return api;
   });
-  // A failed chunk load is forgotten, so the next diagram that mounts imports again.
-  mermaid.catch(() => {
-    mermaid = undefined;
+  // A failed chunk load is forgotten, so the next diagram that mounts imports again. Attached once,
+  // when this attempt starts, and it clears only this attempt, never a later retry.
+  loading.catch(() => {
+    if (mermaid === loading) mermaid = undefined;
   });
-  return mermaid;
+  mermaid = loading;
+  return loading;
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -77,7 +79,7 @@ async function draw(source: string): Promise<Outcome> {
     const { svg } = await api.render(id, source);
     // securityLevel 'strict' already escapes labels; DOMPurify drops anything else active. Its SVG
     // allowlist keeps <image> and <feImage>, which load their href: a diagram never needs one.
-    return { svg: sanitizeHtml(DOMPurify.sanitize(svg, { FORBID_TAGS: ['image', 'feimage'] })) };
+    return { svg: sanitizeHtml(svg, { forbidTags: ['image', 'feimage'] }) };
   } catch (error) {
     // A diagram that parses can still fail to lay out; mermaid leaves its scratch node behind.
     document.getElementById(`d${id}`)?.remove();

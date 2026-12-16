@@ -4,9 +4,17 @@
 // themeCSS) and raw loading tags in labels. Links only navigate on a click, so they stay.
 
 const LOADING_SYNTAX: readonly RegExp[] = [
-  /\bimg\s*:/i,
-  /\bshape\s*:\s*["']?image\b/i,
-  /["']?\bicon["']?\s*:/i,
+  // Shape data `@{ ... }` is YAML and `properties` is JSON: a quoted key means the same as a bare
+  // one, and an escape (`"\x69mg"`) can spell any key. A quoted `}` can end `[^}]*` early, so
+  // once a source has shape data, no backslash may follow anywhere.
+  /["']?\bimg["']?\s*:/i,
+  /["']?\bshape["']?\s*:\s*["']?image\b/i,
+  /@\{[\s\S]*\\/,
+  /^\s*properties\b.*\\/im,
+  // An icon is metadata on a shape or an actor; `icon:` in message text stays.
+  /@\{[^}]*\bicon\b/i,
+  /["']icon["']\s*:/i,
+  /^\s*properties\b.*\bicon\b/im,
   /\burl\s*\(/i,
   /@import\b/i,
   /<\s*(?:img|image|use|svg|iframe|frame|object|embed|link|style|script|video|audio|source|picture|input|track|feimage)\b/i,

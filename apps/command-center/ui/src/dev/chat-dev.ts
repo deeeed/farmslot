@@ -46,10 +46,14 @@ const MOCK_MERMAID = [
   // Refused before mermaid loads: drawing it would fetch the image (the local probe port).
   mermaidMessage(
     'mermaid-external-image',
-    '```mermaid\nflowchart LR\n  A@{ img: "http://127.0.0.1:8871/probe.png", label: "logo" }\n```',
+    '```mermaid\nflowchart LR\n  A@{ "img": "http://127.0.0.1:8871/probe.png", label: "logo" }\n```',
   ),
   // A four-backtick fence holding a three-backtick line: still open until four backticks close it.
   mermaidMessage('mermaid-nested-fence', '````mermaid\nflowchart LR\n  A --> B\n```'),
+  mermaidMessage(
+    'mermaid-icon-text',
+    '```mermaid\nsequenceDiagram\n  A->>B: Set icon: refresh\n```',
+  ),
 ];
 
 const MOCK_MESSAGES: ChatMessage[] = [
