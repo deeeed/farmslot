@@ -1,6 +1,9 @@
 import type { NativeCommandReceipt, NativeSessionEvent } from '@farmslot/protocol';
 import { nativeCommandLockSettled, nativeMessageDropped } from '@farmslot/protocol/client-cache';
-import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
+import {
+  formatNativeQueuedTruncatedNotice,
+  isNativeReceiptActivelyQueued,
+} from '@farmslot/protocol/native-session-models/queued-followups';
 
 import { safeLsGet, safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 
@@ -57,11 +60,17 @@ function storeQueuedCommands(
   else safeLsRemove(key);
 }
 
-/** The queued copy carrying another client's in-place edit, while the host still holds it. */
+/**
+ * The queued copy carrying another client's in-place edit, while the host still holds it. A long
+ * edit arrives as the host's bounded preview: that is all any client can recover, so it is kept
+ * with a note that the text is incomplete rather than the stale pre-edit text.
+ */
 function withReceiptText(command: LocalCommand, receipt: NativeCommandReceipt): LocalCommand {
-  if (receipt.text === undefined || receipt.textTruncated || receipt.text === command.text)
-    return command;
-  return { ...command, text: receipt.text };
+  if (receipt.text === undefined) return command;
+  if (!receipt.textTruncated)
+    return receipt.text === command.text ? command : { ...command, text: receipt.text };
+  if (command.text.startsWith(receipt.text)) return command;
+  return { ...command, text: `${receipt.text}\n\n[${formatNativeQueuedTruncatedNotice()}]` };
 }
 
 /**

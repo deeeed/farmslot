@@ -109,8 +109,17 @@ const reaper = startReaper();
 const supervisorLock = path.join(root, 'native/lock/owner.json');
 const watchSupervisor = setInterval(() => {
   if (!fs.existsSync(supervisorLock)) return;
+  let owner: { pid: number };
+  try {
+    owner = JSON.parse(fs.readFileSync(supervisorLock, 'utf8')) as { pid: number };
+  } catch (error) {
+    // The supervisor may still be writing (or replacing) the file; poll again, never throw.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (error instanceof SyntaxError || code === 'ENOENT') return;
+    throw error;
+  }
   clearInterval(watchSupervisor);
-  reaper.group((JSON.parse(fs.readFileSync(supervisorLock, 'utf8')) as { pid: number }).pid);
+  reaper.group(owner.pid);
 }, 100);
 const results: Record<string, { pass: boolean; detail: unknown }> = {};
 const children: ChildProcess[] = [];
@@ -339,23 +348,38 @@ const run = async () => {
 
   await check('card-kept', async () => {
     const worker = '[worker rev-1] review finished: 0 findings';
-    const cardState = `const cards=all.filter(e=>e.matches('[data-testid=native-interactive-card]'));
-       return {open:cards.length,
-         clickable:cards.flatMap(c=>[...(c.shadowRoot??c).querySelectorAll('button')]).filter(b=>!b.disabled).length,
+    // Answerable means its choices and Send: a locked card still leaves Dismiss enabled.
+    const cardState = `const enabled=(id)=>all.filter(e=>e.matches('[data-testid='+id+']')&&!e.disabled).length;
+       return {open:all.filter(e=>e.matches('[data-testid=native-interactive-card]')).length,
+         options:enabled('interactive-choice-option'),submit:enabled('interactive-card-submit'),
          replaced:all.filter(e=>e.matches('[data-testid=native-interactive-card-replaced]')).length,
          worker:all.filter(e=>e.matches('article.user')).some(e=>e.textContent.includes(${JSON.stringify(worker)}))};`;
-    type CardState = { open: number; clickable: number; replaced: number; worker: boolean };
+    type CardState = {
+      open: number;
+      options: number;
+      submit: number;
+      replaced: number;
+      worker: boolean;
+    };
     await sendTurn('Show a card.');
     await waitFor<CardState>(cardState, (value) => value.open === 1, 'open choice card');
     // A worker notification arrives the way `farmslot chat send --queue` delivers it: a user turn.
     await sendTurn(worker);
     // Only a snapshot that already shows the worker message can prove the card outlived it.
     await waitFor<CardState>(cardState, (value) => value.worker, 'worker message rendered');
-    return waitFor<CardState>(
+    const open = await waitFor<CardState>(
       cardState,
-      (value) => value.worker && value.open === 1 && value.clickable > 0 && value.replaced === 0,
-      'card still open and clickable after the worker message',
+      (value) => value.worker && value.open === 1 && value.options === 2 && value.replaced === 0,
+      'card still open with both choices enabled after the worker message',
     );
+    await dismissNews();
+    await cdp('click', route, '[data-testid=interactive-choice-option]');
+    const picked = await waitFor<CardState>(
+      cardState,
+      (value) => value.submit === 1,
+      'picking a choice enables Send',
+    );
+    return { open, picked };
   });
 };
 

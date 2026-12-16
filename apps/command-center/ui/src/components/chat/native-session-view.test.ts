@@ -19,6 +19,10 @@ import {
   nativeObservationQuery,
   type NativeTimelineRow,
 } from '@farmslot/protocol/client-cache';
+import {
+  boundNativeQueuedReceiptText,
+  formatNativeQueuedTruncatedNotice,
+} from '@farmslot/protocol/native-session-models/queued-followups';
 import { catalogForNativeRunners, ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import { ResourceCacheConformanceTransport } from '../../../../../../packages/protocol/src/client-cache/conformance.js';
@@ -522,6 +526,30 @@ test('a queued message edited from another client goes back to the composer with
   Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
   await view.poll();
   assert.equal(view.draft, 'Edited in Companion.');
+});
+
+test('a long edit from another client goes back as the host preview, marked incomplete', async () => {
+  const edited = `Edited in Companion. ${'x'.repeat(4_730)}`;
+  assert.equal(Buffer.byteLength(edited), 4_751);
+  const preview = boundNativeQueuedReceiptText(edited);
+  assert.equal(preview.textTruncated, true);
+  const waiting = (text: { text: string; textTruncated?: true }): NativeCommandReceipt => ({
+    commandId: 'queued',
+    generation: 'generation',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+    ...text,
+  });
+  const view = makeView(waiting({ text }), '');
+  await view.poll();
+  Object.assign(view, { fixture: { read: async () => page(waiting(preview)) } });
+  await view.poll();
+  Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
+  await view.poll();
+  // Never the stale pre-edit text: the host's 4 KiB preview, labelled as cut short.
+  assert.equal(view.draft, `${preview.text}\n\n[${formatNativeQueuedTruncatedNotice()}]`);
 });
 
 test("two tabs of one session keep each other's saved queued messages", async () => {
