@@ -31,6 +31,7 @@ import {
   slotWriteFiles,
 } from '../core/slot-io.js';
 import { loadPoolConfigs } from '../fleet/state.js';
+import { readGatewayPools, supportEnv } from '../host-services/pool-env.js';
 import { execNativeNodeArgv, requestNativeNode } from '../runners/native/node.js';
 import { getRun, persistRunNow, runsDirectory, updateRun } from '../runs/store.js';
 import { assertNativeRunOwner } from '../security/native-worker-owner.js';
@@ -46,7 +47,7 @@ import {
   verifyReviewWorkspaceSupport,
 } from './skills.js';
 import { useReviewWorkspaceStorage } from './storage-use.js';
-import { readGatewayPools, sourceFingerprint, supportEnv } from './support-sources.js';
+import { sourceFingerprint } from './support-sources.js';
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const MAX_BATCH_BYTES = 512 * 1024;

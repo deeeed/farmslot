@@ -1,0 +1,1 @@
+- Add `localPoolEnv` to merge `pool.env` across a host's pools, leaving out keys they disagree on, and share the gateway's `isLocalForHostname` locality rule.

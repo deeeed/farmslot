@@ -1,32 +1,9 @@
 import os from 'node:os';
 
-function normalizeLocalName(value: string | undefined): string {
-  return (value ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/\.local$/, '');
-}
+// The gateway and `farmslot doctor` share one locality rule (slot-config).
+import { isLocalForHostname, normalizeLocalName } from '@farmslot/slot-config';
 
 const localHostname = os.hostname().trim().toLowerCase();
-
-/** Pure locality check against an explicit OS hostname (exported for tests). */
-export function isLocalForHostname(
-  host: string | undefined,
-  machine: string | undefined,
-  currentHostname: string | undefined,
-): boolean {
-  const normalizedHost = (host ?? '').trim().toLowerCase();
-  const normalizedMachine = (machine ?? '').trim().toLowerCase();
-  const currentShort = normalizeLocalName(currentHostname);
-  return (
-    normalizedHost === 'localhost' ||
-    normalizedHost === '127.0.0.1' ||
-    (currentShort.length > 0 &&
-      (normalizedHost === `${currentShort}.local` ||
-        normalizedMachine === currentShort ||
-        normalizedMachine === `${currentShort}.local`))
-  );
-}
 
 /** Mirrors bash is_local() for an execution host or machine. */
 export function isLocal(host: string | undefined, machine: string | undefined): boolean {

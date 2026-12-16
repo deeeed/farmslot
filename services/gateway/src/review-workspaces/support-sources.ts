@@ -3,46 +3,12 @@ import { lstatSync, readdirSync, readlinkSync } from 'node:fs';
 import path from 'node:path';
 
 import type { ReviewWorkspaceSupportConfig } from '@farmslot/protocol';
-import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
-import { readPoolFiles } from '@farmslot/protocol/node/slot-by-repo';
-import {
-  currentProjectSources,
-  type RawPoolJson,
-  resolveSourceBinding,
-  validateMachineEnv,
-} from '@farmslot/slot-config';
+import { currentProjectSources, resolveSourceBinding } from '@farmslot/slot-config';
 
-import { isLocal } from '../core/locality.js';
 import { resolveConfiguredExecutionTemplateSources } from '../host-services/execution-template-sources.js';
+import { supportEnv, type SupportEnvSource } from '../host-services/pool-env.js';
 
 import { reviewSkillInstallerDirectory } from './skills.js';
-
-export const readGatewayPools = (): RawPoolJson[] =>
-  readPoolFiles<RawPoolJson>(currentFarmPaths('gateway').pool).map(({ pool }) => pool);
-
-/**
- * Support sources resolve on the gateway host, so only gateway-host pools
- * contribute `pool.env`. A key those pools disagree on is left out, and an
- * explicit process env value always wins.
- */
-export interface SupportEnvSource {
-  readPools: () => RawPoolJson[];
-  env: () => NodeJS.ProcessEnv;
-}
-
-export function supportEnv(deps: SupportEnvSource): NodeJS.ProcessEnv {
-  const poolEnv: Record<string, string> = {};
-  const conflicts = new Set<string>();
-  for (const pool of deps.readPools()) {
-    if (!isLocal(pool.host, pool.machine)) continue;
-    for (const [name, value] of Object.entries(validateMachineEnv(pool.env, pool.machine))) {
-      if (Object.hasOwn(poolEnv, name) && poolEnv[name] !== value) conflicts.add(name);
-      else poolEnv[name] = value;
-    }
-  }
-  for (const name of conflicts) delete poolEnv[name];
-  return { ...poolEnv, ...deps.env() };
-}
 
 /** Metadata includes ctime/inode as well as content size/mtime, including dirty source trees. */
 export async function sourceFingerprint(

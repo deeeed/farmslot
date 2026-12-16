@@ -995,16 +995,15 @@ export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
   const { section: workspace, state } = workspaceSection(ws);
   // Packs as the gateway resolves them: the active farm layout, with the workspace clone as
   // the legacy checkout root, plus the source-bound packs its sources.json declares, read
-  // from the source authority's current locks and verified materializations (sources/runtime.ts).
+  // from the source authority's current locks and verified materializations (sources/runtime.ts),
+  // with configured template roots from this host's pool env.
   const gatewayPaths = currentFarmPaths('gateway', process.env, ws?.farmslotDir);
   const parity = await packParitySection(
     gatewayPaths.projects,
     gatewayPaths.configFiles.sources
-      ? {
-          configFile: gatewayPaths.configFiles.sources,
-          stateRoot: gatewayPaths.state.sources,
-        }
+      ? { configFile: gatewayPaths.configFiles.sources, stateRoot: gatewayPaths.state.sources }
       : undefined,
+    gatewayPaths.pool,
   );
   const readiness = await evaluateProjectsReadiness(
     ws?.projectsDir ?? gatewayPaths.projects,

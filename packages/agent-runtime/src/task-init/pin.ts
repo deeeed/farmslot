@@ -98,6 +98,28 @@ export function taskInstallationDigests(roots: readonly string[]): string[] {
   });
 }
 
+/**
+ * Move a staged copy into place. The pin store often sits on another volume than the system temp
+ * directory (an external disk), where rename fails with EXDEV: copy beside the destination there,
+ * then rename on its own volume so the destination still appears whole or not at all.
+ */
+function moveStagedInput(copy: string, destination: string): void {
+  try {
+    fs.renameSync(copy, destination);
+    return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+  }
+  const sibling = fs.mkdtempSync(path.join(path.dirname(destination), '.farmslot-task-pin-'));
+  try {
+    const moved = path.join(sibling, 'input');
+    fs.cpSync(copy, moved, { recursive: true, verbatimSymlinks: true });
+    fs.renameSync(moved, destination);
+  } finally {
+    fs.rmSync(sibling, { recursive: true, force: true });
+  }
+}
+
 /** Generalized task-local pinning; never installs packages or changes a global pointer. */
 export function retainTaskInput(
   source: string,
@@ -288,7 +310,7 @@ export function retainTaskInput(
       fs.symlinkSync(path.relative(path.dirname(link.retained), mapped) || '.', link.retained);
     }
     const sha256 = taskInputDigest(copy);
-    fs.renameSync(copy, destination);
+    moveStagedInput(copy, destination);
     for (const [original, retained] of mappings) {
       if (original === source) continue;
       const file = path.join(destination, path.relative(copy, retained));

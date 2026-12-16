@@ -11,6 +11,7 @@ import {
   isFreeSlot,
   type ParkPreservedWorkspace,
   physicalDevicePolicyBlocker,
+  projectFlowDefault,
   type SlotScoringProjectConfig,
   unattachedDeviceBlocker,
 } from './state.js';
@@ -49,6 +50,8 @@ export interface SlotSelectionOptions {
   parkPreservedSlotIds?: ReadonlyMap<string, ParkPreservedWorkspace[]>;
   skipPrepare?: boolean;
   plans?: SlotSelectionPlans;
+  /** Selects the candidate project's `defaults` entry when neither run nor slot names a runner. */
+  flowType?: string | null;
   /** The run's runner override and model, checked against the slot's node by `modelNodeBlocker`. */
   runner?: string | null;
   model?: string | null;
@@ -69,13 +72,13 @@ export function slotModelNodeBlocker(
 
 /** One candidate context supplies eligibility and score; a missing scoped plan refuses. */
 export function slotSelectionOptionsFor(
-  slot: Pick<SlotStatus, 'slot'>,
+  slot: Pick<SlotStatus, 'slot' | 'runner' | 'project'>,
   fallback: SlotSelectionOptions = {},
 ): SlotSelectionOptions | undefined {
-  if (!fallback.plans) return fallback;
+  if (!fallback.plans) return withProjectFlowDefault(slot, fallback);
   const plan = fallback.plans.get(slot.slot);
   if (!plan || 'refusal' in plan) return undefined;
-  return {
+  return withProjectFlowDefault(slot, {
     ...fallback,
     ...plan.params,
     priorQa: plan.priorQa ?? fallback.priorQa,
@@ -83,7 +86,24 @@ export function slotSelectionOptionsFor(
     requiredPrepareProfile: plan.params.prepareProfile ?? null,
     skipPrepare: plan.params.skipPrepare,
     projectConfigs: plan.projectConfigs,
-  };
+  });
+}
+
+/**
+ * A run and slot that name no runner launch with the candidate project's flow default, so
+ * eligibility, ranking and the preview check the model that will actually run.
+ */
+function withProjectFlowDefault(
+  slot: Pick<SlotStatus, 'runner' | 'project'>,
+  options: SlotSelectionOptions,
+): SlotSelectionOptions {
+  if (options.runner || slot.runner) return options;
+  const flowDefault = projectFlowDefault(
+    options.projectConfigs?.[slot.project]?.defaults,
+    options.flowType,
+  );
+  if (!flowDefault?.runner) return options;
+  return { ...options, runner: flowDefault.runner, model: options.model || flowDefault.model };
 }
 
 export function automaticSlotLoadBlocker(

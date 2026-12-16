@@ -25,6 +25,7 @@ import {
 } from '@farmslot/slot-config/sources';
 
 import { evaluatePackParity, packParitySection } from './pack-parity.js';
+import { gatewayTemplateSourceEnv } from './pack-template-ambiguities.js';
 
 const PROJECTS_DIR = join(import.meta.dirname, '../../../../projects');
 
@@ -563,5 +564,74 @@ test('a broken bound template source is reported and the rest of the catalog is 
   assert.match(
     section.checks.find((c) => c.name === 'bound-farm execution template sources')?.detail ?? '',
     /not evaluated for ambiguity: gone \(invalid-root: /,
+  );
+});
+
+test('doctor resolves configured source roots from the gateway host pool env', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-pool-env-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const library = join(root, 'library');
+  const pool = join(root, 'pool');
+  mkdirSync(library);
+  mkdirSync(pool);
+  writePack(root, 'env-farm', {
+    'project.json': JSON.stringify({
+      name: 'env-farm',
+      execution_templates: {
+        sources: [{ id: 'team:library', kind: 'package', root: { env: 'PARITY_LIBRARY_ROOT' } }],
+      },
+    }),
+  });
+  delete process.env.PARITY_LIBRARY_ROOT;
+  const unavailable = async () =>
+    (await packParitySection(root, undefined, pool)).reports.find((r) => r.project === 'env-farm')!
+      .unavailableTemplateSources;
+  assert.deepEqual(await unavailable(), [{ id: 'team:library', reason: 'missing-environment' }]);
+  // A clean install writes the root into this host's pool.env, not the process env.
+  writeFileSync(
+    join(pool, 'local.json'),
+    JSON.stringify({
+      machine: 'local',
+      host: 'localhost',
+      slots: [],
+      env: { PARITY_LIBRARY_ROOT: library },
+    }),
+  );
+  assert.deepEqual(await unavailable(), []);
+});
+
+test('doctor counts pools as local by the gateway rule: an SSH alias host is remote', (t) => {
+  const pool = mkdtempSync(join(tmpdir(), 'pack-parity-alias-'));
+  t.after(() => rmSync(pool, { recursive: true, force: true }));
+  delete process.env.ALIAS_ROOT;
+  const writePool = (host: string, machine: string) =>
+    writeFileSync(
+      join(pool, 'node.json'),
+      JSON.stringify({ machine, host, slots: [], env: { ALIAS_ROOT: '/alias/root' } }),
+    );
+  // On OS hostname builder.local, host "builder" with machine "worker" is an SSH alias.
+  writePool('builder', 'worker');
+  assert.equal(gatewayTemplateSourceEnv(pool, 'builder.local').ALIAS_ROOT, undefined);
+  writePool('builder.local', 'builder');
+  assert.equal(gatewayTemplateSourceEnv(pool, 'builder.local').ALIAS_ROOT, '/alias/root');
+});
+
+test('a malformed local pool.env is a failed doctor check, not an aborted report', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-bad-env-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const pool = join(root, 'pool');
+  mkdirSync(pool);
+  writePack(root, 'bad-env-farm', { 'project.json': JSON.stringify({ name: 'bad-env-farm' }) });
+  writeFileSync(
+    join(pool, 'local.json'),
+    JSON.stringify({ machine: 'local', host: 'localhost', slots: [], env: { PORT: 8080 } }),
+  );
+  const { section, reports } = await packParitySection(join(root), undefined, pool);
+  const check = section.checks.find((c) => c.name === 'pool env');
+  assert.equal(check?.ok, false);
+  assert.match(check?.detail ?? '', /env\.PORT must be a string/);
+  assert.deepEqual(
+    reports.map((r) => r.project),
+    ['bad-env-farm'],
   );
 });
