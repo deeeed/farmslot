@@ -388,5 +388,11 @@
     "literal": "./config/pool-types.js",
     "reason": "Module or schema import specifier, not a farm storage root.",
     "count": 1
+  },
+  {
+    "file": "services/gateway/src/sources/runtime.ts",
+    "literal": "../review-workspaces/pool.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
   }
 ]
