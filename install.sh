@@ -600,6 +600,10 @@ step_cli() {
   FARMSLOT_BIN="${CLONE}/packages/cli/bin/farmslot.mjs"
   "$FARMSLOT_BIN" --version >/dev/null || fail "farmslot CLI failed to run" "check the yarn install output above"
   green "  [OK] farmslot CLI runs"
+  # Task pinning refuses this mutable checkout (TASK_INSTALL_UNSUPPORTED); the gateway runs
+  # task init through the instance's immutable snapshot at ${HOME_DIR}/code/bin/farmslot.
+  run_step "install immutable task CLI snapshot" bash -c 'source "$1/scripts/lib/cli-snapshot.sh" && farmslot_cli_snapshot "$1" "$2"' _ "$CLONE" "$HOME_DIR"
+  green "  [OK] ${HOME_DIR}/code/bin/farmslot -> $(readlink "${HOME_DIR}/code/bin/farmslot")"
 
   mkdir -p "$BIN_DIR"
   ln -sf "$FARMSLOT_BIN" "${BIN_DIR}/farmslot"

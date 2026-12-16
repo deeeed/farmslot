@@ -23,7 +23,7 @@ import {
 import { runTailscale, tailscaleDnsName } from '../host-network.js';
 import { OutputContext } from '../output.js';
 
-interface CertsSetupOptions {
+export interface CertsSetupOptions {
   name: string[];
   ip: string[];
   tailscale: boolean;
@@ -110,7 +110,7 @@ function issueLocalCert(output: OutputContext, sans: string[]): IssuedCert {
   return { kind: 'local', certPath, keyPath, sans };
 }
 
-function setup(output: OutputContext, opts: CertsSetupOptions): void {
+export function setupCerts(output: OutputContext, opts: CertsSetupOptions): void {
   mkdirSync(gatewayCertsDir(), { recursive: true, mode: 0o700 });
   const dnsName = opts.tailscale ? tailscaleDnsName() : null;
   const issued: IssuedCert[] = [];
@@ -127,9 +127,14 @@ function setup(output: OutputContext, opts: CertsSetupOptions): void {
         '(macOS: `brew install mkcert`; see https://github.com/FiloSottile/mkcert#installation), ' +
         'then re-run `farmslot certs setup`.',
     );
-  } else if (opts.name.length > 0 || opts.ip.length > 0) {
+  } else {
     output.notice(
-      `${yellow('  --name/--ip ignored')} ${dim('(mkcert is not installed; the Tailscale cert covers only its MagicDNS name)')}\n`,
+      `${yellow('  local/LAN cert skipped')} ${dim(
+        `(mkcert is not installed, so localhost and LAN wss:// are unavailable${
+          opts.name.length > 0 || opts.ip.length > 0 ? '; --name/--ip ignored' : ''
+        }; the Tailscale cert covers only its MagicDNS name). ` +
+          'Next: `brew install mkcert`, then re-run `farmslot certs setup`.',
+      )}\n`,
     );
   }
 
@@ -175,6 +180,6 @@ export function registerCertsCommand(program: Command): void {
     .option('--no-tailscale', 'skip `tailscale cert` even when Tailscale is signed in')
     .action((opts: CertsSetupOptions, cmd: Command) => {
       const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
-      setup(output, opts);
+      setupCerts(output, opts);
     });
 }

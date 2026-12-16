@@ -353,6 +353,53 @@ test('legacy CLI receives the selected bundle for init and no catalog context fo
   }
 });
 
+test('hosted task CLI prefers explicit, instance, bin dir, user bin, then the checkout', async (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-task-cli-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const support = path.join(root, 'support');
+  fs.mkdirSync(path.join(support, 'scripts/lib'), { recursive: true });
+  fs.copyFileSync(
+    path.resolve(import.meta.dirname, '../../../../scripts/lib/resolve-farmslot-cli.sh'),
+    path.join(support, 'scripts/lib/resolve-farmslot-cli.sh'),
+  );
+  const cli = (name: string, file: string) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `#!/bin/sh\necho ${name}\n`, { mode: 0o755 });
+  };
+  const explicit = path.join(root, 'explicit');
+  cli('explicit', explicit);
+  cli('instance', path.join(root, 'instance/code/bin/farmslot'));
+  cli('bin-dir', path.join(root, 'bin/farmslot'));
+  cli('user-bin', path.join(root, 'home/.local/bin/farmslot'));
+  cli('checkout', path.join(support, 'packages/cli/bin/farmslot.mjs'));
+  const base: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin', HOME: path.join(root, 'home') };
+  const env = {
+    FARMSLOT_HOME: path.join(root, 'instance'),
+    FARMSLOT_BIN_DIR: path.join(root, 'bin'),
+  };
+  const command = await hostedTaskCommand(
+    { ...fixtureSlot(fixtureFarm), host: 'remote.invalid', machine: 'remote-node' },
+    ['task', 'verify', '/node/task'],
+    support,
+  );
+  const resolved = (environment: NodeJS.ProcessEnv) =>
+    execFileSync('bash', ['-c', command], {
+      env: { ...base, ...environment },
+      encoding: 'utf8',
+    }).trim();
+  assert.equal(resolved({ ...env, FARMSLOT_CLI: explicit }), 'explicit');
+  assert.equal(resolved(env), 'instance');
+  cli('default-instance', path.join(root, 'home/.farmslot/code/bin/farmslot'));
+  assert.equal(resolved({ FARMSLOT_BIN_DIR: env.FARMSLOT_BIN_DIR }), 'default-instance');
+  fs.rmSync(path.join(root, 'home/.farmslot'), { recursive: true });
+  fs.rmSync(path.join(root, 'instance'), { recursive: true });
+  assert.equal(resolved(env), 'bin-dir');
+  fs.rmSync(path.join(root, 'bin'), { recursive: true });
+  assert.equal(resolved(env), 'user-bin');
+  fs.rmSync(path.join(root, 'home'), { recursive: true });
+  assert.equal(resolved(env), 'checkout');
+});
+
 test('written task stages sidecars once after QA inputs and mirrors all producer bytes', async (t) => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-staging-')));
   t.after(() => {

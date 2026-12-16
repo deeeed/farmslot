@@ -145,8 +145,8 @@
   },
   {
     "file": "services/gateway/src/tasks/hosted-task-init.ts",
-    "literal": "farm=\"$1\"; support=\"$2\"; shift 2; unset FARMSLOT_ROOT; export FARMSLOT_POOL_DIR=\"${FARMSLOT_POOL_DIR:-$farm/pool}\" FARMSLOT_PROJECTS_DIR=\"${FARMSLOT_PROJECTS_DIR:-$support/projects}\" FARMSLOT_CLI=\"${FARMSLOT_CLI:-$HOME/.local/bin/farmslot}\"; source \"$support/scripts/lib/resolve-farmslot-cli.sh\" && exec \"$FARMSLOT_CLI\" --json \"$@\"",
-    "reason": "Shell command receives farm/support roots as arguments; pool and projects are context-selected leaves. Shell transport migration is deferred to Pass 3.",
+    "literal": " if [ -z \"${FARMSLOT_CLI:-}\" ]; then for cli in \"${FARMSLOT_HOME:-$HOME/.farmslot}/code/bin/farmslot\" ${FARMSLOT_BIN_DIR:+\"$FARMSLOT_BIN_DIR/farmslot\"} \"$HOME/.local/bin/farmslot\"; do if [ -x \"$cli\" ]; then export FARMSLOT_CLI=\"$cli\"; break; fi; done; fi;",
+    "reason": "Shell command resolves the instance CLI under FARMSLOT_HOME with the farm-paths default home before the bin dir, user bin and checkout resolver.",
     "count": 1
   },
   {
