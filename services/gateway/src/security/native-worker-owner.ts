@@ -3,7 +3,7 @@ import { isTerminalRunStatus, type Run } from '@farmslot/protocol';
 import { GatewayMethodError } from '../core/method-error.js';
 
 import { isAdminPrincipal } from './authorization.js';
-import { credentialStorePath, readCredentialStoreSnapshot } from './credential-store.js';
+import { readCredentialStoreSnapshot } from './credential-store.js';
 import {
   isGenerationZeroPrincipal,
   nativeOwnerAssignedMachines,
@@ -11,9 +11,12 @@ import {
 } from './native-node.js';
 import {
   configuredLocalNativeOwner,
+  defaultLocalNativeOwner,
+  localNativeOwner,
   type NativeOwnerPolicyContext,
   type NativeOwnerPosture,
   ownsLocalNativeProfile,
+  resolveNativeOwnerPolicy,
   resolveNativeOwnerPosture,
 } from './native-owner.js';
 import { currentSessionOriginator, currentSessionPrincipal } from './work-originator.js';
@@ -41,15 +44,15 @@ export function requireNativeProfileOwner(
   principalId: string | undefined,
   context?: NativeOwnerPolicyContext,
 ): string {
-  const env = context?.env ?? process.env;
-  const configured = configuredLocalNativeOwner(env);
-  const principals =
-    context?.principals ?? readCredentialStoreSnapshot(credentialStorePath(env)).principals;
+  const { env, principals, isActivated } = resolveNativeOwnerPolicy(context);
+  const configured =
+    configuredLocalNativeOwner(env) ??
+    defaultLocalNativeOwner(principals, isActivated, env, context);
   if (!configured) {
     throw new GatewayMethodError(
       'AUTH_FORBIDDEN',
       'Native execution requires this principal to own the configured native runner profile ' +
-        '(FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID is not configured)',
+        '(FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID is not configured and no single-person default owner applies)',
       {
         userAction:
           'Set FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID to the principal that owns the local native runner profile and restart the gateway.',
@@ -162,7 +165,7 @@ export function resolveStaticReviewOwner(delegation?: StaticReviewDelegation): S
   try {
     return { ownerId: resolveReviewWorkspaceOwner() };
   } catch (error) {
-    const configured = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    const configured = localNativeOwner();
     if (
       delegation !== 'live' ||
       !configured ||

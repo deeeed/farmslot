@@ -5,9 +5,31 @@ import { getCopilotRuntime } from '../copilot-runtime/controller.js';
 import { nativeObservations } from '../resources/native-observations.js';
 import { refreshGatewayLocalNativeHost } from '../runners/native/host-refresh.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
+import { localNativeOwner, ownsLocalNativeProfile } from '../security/native-owner.js';
 
 const keeper = new NativeHostKeeper(nativeSessionManager);
 let stopped = false;
+let hostSettled = false;
+let observedOwner: string | undefined;
+
+/**
+ * Starts local observation for the current effective owner, and restarts it when credential
+ * changes move ownership (activation, a second person retired), and stops it when no principal
+ * owns the local node. Every local read and control also re-checks `ownsLocalNativeProfile`.
+ */
+export function reconcileLocalNativeObservation(): void {
+  if (!hostSettled || stopped) return;
+  const configured = localNativeOwner();
+  const owner = configured && ownsLocalNativeProfile(configured) ? configured : undefined;
+  if (owner === observedOwner) return;
+  observedOwner = owner;
+  // No owner can read the source any more: stop its watchers and polling.
+  if (!owner) return nativeObservations.stopLocal();
+  nativeObservations.startLocal(owner).catch((error) => {
+    if (!(error instanceof NativeSourceUnavailable)) throw error;
+    // Source failure is published and marked reads expose error/Retry; reads start no host.
+  });
+}
 
 /**
  * Brings the gateway's own native host up to date, keeps it running, and observes it.
@@ -20,6 +42,8 @@ let stopped = false;
  */
 export function startLocalNativeHost(): void {
   stopped = false;
+  hostSettled = false;
+  observedOwner = undefined;
   const inTest = Boolean(process.env.NODE_TEST_CONTEXT);
   const refreshed = inTest
     ? Promise.resolve()
@@ -29,15 +53,11 @@ export function startLocalNativeHost(): void {
         // Startup goes on without it: launches retry the refresh, and observation reports
         // an unavailable host rather than blocking the gateway.
         .catch((error: unknown) => console.error('[native] local host refresh failed:', error));
-  const nativeOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
   void refreshed.then(() => {
     // A validation stack may share the operator's home, and must not start a host there.
     if (!inTest && !stopped && process.env.FARMSLOT_DISABLE_ORCHESTRATION !== '1') keeper.start();
-    if (nativeOwner)
-      nativeObservations.startLocal(nativeOwner).catch((error) => {
-        if (!(error instanceof NativeSourceUnavailable)) throw error;
-        // Source failure is published and marked reads expose error/Retry; reads start no host.
-      });
+    hostSettled = true;
+    reconcileLocalNativeObservation();
   });
 }
 

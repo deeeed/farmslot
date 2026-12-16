@@ -48,6 +48,7 @@ import { nativeSessionManager } from '../runners/native/manager.js';
 import { resolveTrustedNativeExecutable } from '../runners/native/node.js';
 import { getAllRuns } from '../runs/store.js';
 import { requireGenerationZeroOwner } from '../security/native-node.js';
+import { localNativeOwner } from '../security/native-owner.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
 import {
@@ -145,10 +146,9 @@ function initialSafetyTier(): 'dangerous' | 'sandboxed' {
   return 'sandboxed';
 }
 function configuredOwner(): string {
-  const owner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID?.trim();
+  const owner = localNativeOwner();
   if (!owner) throw new Error('Configure the gateway native owner before starting the Co-Pilot');
-  requireGenerationZeroOwner(owner);
-  return owner;
+  return requireGenerationZeroOwner(owner);
 }
 export interface CopilotRuntimeControllerOptions {
   store?: CopilotRuntimeStore;

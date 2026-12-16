@@ -63,6 +63,7 @@ import {
   type NativeCatalogSourceReceipt,
   NativeCatalogSourceUnavailable,
 } from './native-catalog-changes.js';
+import { validatePartialNativeList } from './native-partial-list.js';
 import { publishNativeSessionChange } from './native-session-changes.js';
 import { resourceRevisions } from './revisions.js';
 
@@ -572,6 +573,14 @@ export class GatewayNativeObservations {
         this.invalidateSource('local', this.localReceipt.ownerId, ['profiles']);
       }
     }
+  }
+
+  /** Stops local observation once no principal owns the local node; its readers see it gone. */
+  stopLocal(): void {
+    const ownerId = this.localReceipt?.ownerId;
+    this.local?.stop();
+    this.local = this.localReceipt = undefined;
+    if (ownerId) this.invalidateSource('local', ownerId);
   }
 
   localProfileStatus(ownerId: string, profileId: string): unknown {
@@ -1695,36 +1704,7 @@ export class GatewayNativeObservations {
     for (const key of keys.values()) this.invalidate(key);
   }
 }
-/** Internal route provenance check, not a new wire shape. Every skipped assigned host is explicit. */
-export function validatePartialNativeList(
-  payload: unknown,
-  admitted: ReadonlySet<string>,
-  skipped: ReadonlySet<string>,
-  ownerId: string,
-  owners?: Readonly<Record<string, string>>,
-): void {
-  const result = payload as
-    | { sessions?: NativeSessionInfo[]; unavailableExecutionNodes?: { executionNodeId: string }[] }
-    | undefined;
-  if (
-    !result ||
-    !Array.isArray(result.sessions) ||
-    !Array.isArray(result.unavailableExecutionNodes)
-  )
-    throw new NativeSourceUnavailable();
-  const unavailable = new Set(result.unavailableExecutionNodes.map((n) => n.executionNodeId));
-  if (
-    result.sessions.some(
-      (s) =>
-        s.ownerPrincipalId !== (owners?.[s.executionNodeId] ?? ownerId) ||
-        !admitted.has(s.executionNodeId) ||
-        unavailable.has(s.executionNodeId),
-    ) ||
-    [...skipped].some((id) => !unavailable.has(id)) ||
-    [...unavailable].some((id) => !skipped.has(id) && !admitted.has(id))
-  )
-    throw new NativeSourceUnavailable();
-}
+export { validatePartialNativeList };
 export const NATIVE_OBSERVED_READS = new Set([
   'native.session.read',
   'native.session.list',
