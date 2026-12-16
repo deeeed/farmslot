@@ -1,5 +1,5 @@
 /**
- * Native chat queue, shortcut and card proof: a synthetic Claude peer behind the real native host
+ * Native chat queue, shortcut and card proof: a synthetic `claude` runner peer behind the real native host
  * and an in-process gateway; Command Center (Vite, this checkout) driven over CDP with real keys.
  *   focus      `/` outside any field focuses the composer;
  *   steer      the steer chord sends a message into the held turn, shown once;

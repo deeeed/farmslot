@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Synthetic Claude stream-json peer for the chat queue and card proof. "Hold" keeps its turn
+// Synthetic `claude` runner peer (stream-json) for the chat queue and card proof. "Hold" keeps its turn
 // running until the workspace has a `release` file, so a person can queue messages behind it;
 // "card" answers with an open choice card; anything else gets a one-line acknowledgement.
 const { existsSync } = require('node:fs');
