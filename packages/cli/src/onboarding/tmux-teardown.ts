@@ -1,5 +1,6 @@
 // tmux-teardown.ts: exact-name tmux session teardown for `farmslot uninstall`.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
@@ -20,7 +21,7 @@ export interface TeardownHooks {
 }
 
 export const REVIEW_SESSION_FORMAT =
-  '#{session_name}\t#{@farmslot-review-workspace}\t#{session_path}';
+  '#{session_name}\t#{@farmslot-review-workspace}\t#{session_path}\t#{@farmslot-review-run}';
 
 function realOrResolved(path: string): string {
   try {
@@ -53,22 +54,48 @@ function launchRecordMatches(workspaceDir: string, tag: string, session: string)
     ) as { workspaceId?: unknown; session?: unknown };
     return record.workspaceId === tag && record.session === session;
   } catch {
+    // A missing or unreadable record is expected (other producers, interrupted launches): skip.
     return false;
   }
 }
 
-/** Review worker sessions this install owns, from a `tmux list-sessions -F REVIEW_SESSION_FORMAT`
- *  listing. A session is selected only when its `@farmslot-review-workspace` tag is a plain id,
- *  it runs inside `<root>/.../runs/<tag>` for one of the owned `roots`, and that workspace's launch
- *  record names the same workspace id and session. Anything unverifiable is left running. */
+const SAFE_ID = /^[A-Za-z0-9._-]+$/;
+
+/** `attemptId` of the review task handoff in `taskDir`, or null when it cannot be read. */
+function handoffAttempt(taskDir: string): string | null {
+  try {
+    const file = join(taskDir, 'inputs', 'handoff.json');
+    const handoff = JSON.parse(readFileSync(file, 'utf-8')) as { attemptId?: unknown };
+    return typeof handoff.attemptId === 'string' ? handoff.attemptId : null;
+  } catch {
+    return null; // no task written yet, or not a review task dir: unverifiable, skip
+  }
+}
+
+/** The gateway's worktree shell (workspace-terminal.ts): `review-shell-<id>` with its task in
+ *  `task/`, or `review-shell-<id>-<sha256(run)[0:12]>` with its task in `tasks/<run>/` for a
+ *  continuation; that task's handoff `attemptId` must be the shell's tagged run. */
+function worktreeShellMatches(dir: string, tag: string, session: string, run?: string): boolean {
+  if (!run || !SAFE_ID.test(run)) return false;
+  if (session === `review-shell-${tag}`) return handoffAttempt(join(dir, 'task')) === run;
+  const runTag = createHash('sha256').update(run).digest('hex').slice(0, 12);
+  return (
+    session === `review-shell-${tag}-${runTag}` && handoffAttempt(join(dir, 'tasks', run)) === run
+  );
+}
+
+/** Sessions this install owns, from a `tmux list-sessions -F REVIEW_SESSION_FORMAT` listing: a
+ *  plain-id tag, running in `<root>/.../runs/<tag>` under an owned root, and verified as that
+ *  workspace's review worker or worktree shell. Anything unverifiable is left running. */
 export function ownedReviewSessions(listing: string, roots: string[]): string[] {
   const owned: string[] = [];
   for (const line of listing.split('\n')) {
-    const [name, tag, path] = line.split('\t');
-    if (!name || !tag || !path || !/^[A-Za-z0-9._-]+$/.test(tag)) continue;
+    const [name, tag, path, run] = line.split('\t');
+    if (!name || !tag || !path || !SAFE_ID.test(tag)) continue;
     const workspace = reviewWorkspaceDir(path, tag);
     if (!workspace || !roots.some((root) => isInside(workspace, root))) continue;
-    if (launchRecordMatches(workspace, tag, name)) owned.push(name);
+    const verified = launchRecordMatches(workspace, tag, name);
+    if (verified || worktreeShellMatches(workspace, tag, name, run)) owned.push(name);
   }
   return owned;
 }
