@@ -1637,25 +1637,41 @@ export function reconcileQueuedCardReceipt(
   return receipt;
 }
 
+/** Which decision a card asks for: its explicit `id`, else its kind and title. */
+function interactiveCardIdentity(card: InteractiveCardEnvelope): string {
+  return card.id ? `id:${card.id}` : `${card.kind}:${card.title.trim().toLowerCase()}`;
+}
+
+function parsedEntryCards(entry: { text: string }): InteractiveCardEnvelope[] {
+  return parseInteractiveCards(entry.text).flatMap((segment) =>
+    segment.type === 'card' ? [segment.card] : [],
+  );
+}
+
 /**
- * Identify assistant timeline entry keys whose unsubmitted interactive cards have been superseded
- * by a later user message or a later assistant message containing a valid interactive card.
+ * The cards a later assistant message asks again, by entry key and card index: a card is replaced
+ * only by a later card with the same identity, so its other cards in the same message stay open.
+ * User messages never replace a card, since queued notifications from workers and other clients
+ * arrive as user turns while the operator still has to answer it; a submitted or dismissed card
+ * carries its own receipt.
  */
-export function resolveSupersededCardEntryKeys(
-  entries: ReadonlyArray<{ key: number; kind: string; text: string }>,
-): Set<number> {
-  const superseded = new Set<number>();
-  let seenLaterTurnOrCard = false;
+export function resolveSupersededInteractiveCards<
+  TEntry extends { key: number; kind: string; text: string },
+>(
+  entries: readonly TEntry[],
+  cardsOf: (entry: TEntry) => readonly InteractiveCardEnvelope[] = parsedEntryCards,
+): Map<number, ReadonlySet<number>> {
+  const superseded = new Map<number, ReadonlySet<number>>();
+  const laterIdentities = new Set<string>();
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i]!;
-    if (entry.kind === 'assistant' && hasInteractiveCards(entry.text)) {
-      if (seenLaterTurnOrCard) {
-        superseded.add(entry.key);
-      }
-      seenLaterTurnOrCard = true;
-    } else if (entry.kind === 'user') {
-      seenLaterTurnOrCard = true;
-    }
+    if (entry.kind !== 'assistant' || !entry.text.includes(INTERACTIVE_CARD_FENCE_TAG)) continue;
+    const identities = cardsOf(entry).map(interactiveCardIdentity);
+    const replaced = new Set(
+      identities.flatMap((identity, index) => (laterIdentities.has(identity) ? [index] : [])),
+    );
+    if (replaced.size) superseded.set(entry.key, replaced);
+    for (const identity of identities) laterIdentities.add(identity);
   }
   return superseded;
 }

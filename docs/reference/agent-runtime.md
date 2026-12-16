@@ -373,7 +373,13 @@ joined. Codex steers with `turn/steer` (`expectedTurnId`, the command ID as
 `clientUserMessageId`). Claude steers by writing the message to stdin: Claude Code takes it in
 at the next tool boundary without stopping the running tool, and acceptance is its replay of
 the message. A message that misses the turn runs as the next one and settles with it (adapter
-`steerAcceptance: 'consumption'`). ACP does not declare `steer`. `farmslot chat send` steers a
+`steerAcceptance: 'consumption'`). Antigravity steers with a second `session/prompt`: `agy acp`
+takes it into the running turn, keeps its async subagents running and answers the earlier prompt
+with `end_turn`. That answer is acceptance, and the turn ends with the last prompt's reply. A
+steer during a turn Antigravity started itself, with no prompt open, waits in the queue. An error
+reply returns any queued messages drained into the steer to the queue, behind it. Other
+ACP runners do not declare `steer`. A runner that steers only by interrupting queues the message
+instead while its async subagents run. `farmslot chat send` steers a
 running session that declares `steer` unless `--queue` is given. Interactive `/compact` waits
 for the current turn to finish. If replay never confirms a steered message after a turn, the
 receipt reports unconfirmed delivery and queued input can continue.
@@ -437,6 +443,19 @@ between them; a pinned worker reads the event within its lease. A session keeps 
 100 checkpoints and deletes its refs and index at close, also after a failure or a host
 restart (a failed deletion is an `error` event; closing again retries); a diff whose
 checkpoints are no longer under the session's refs is refused as no longer retained.
+
+`native.session.subagent.read` returns one bounded page of a subagent the session reported,
+found in the session's own journal by its `id`, `<generation>:<id>` or `childSessionId`. An
+Antigravity child's `transcript.jsonl` is read only inside the default transcript root and
+bound to the child id; a Claude Code child's `subagents/agent-<id>.jsonl` only under the
+session's own config directory, its named profile's when it has one. Otherwise the page holds
+what the parent journal recorded for the subagent: its spawn tool, the child tool events an
+ACP runner tags with `data.subagentId`, and its lifecycle as the task given and how it ended.
+Codex records only lifecycle for a child thread, and Antigravity versions that complete
+`invoke_subagent` without its conversation id record only the spawn. A pinned worker,
+including a released attempt, reads within its recorded lease. Pages are cursor-based: a row
+still being written is read once complete, a replaced transcript restarts with `reset`, and
+an empty page with `hasMore` on a long journal asks the reader to continue.
 
 After runner or host failure, reads expose failure and recovery instructions.
 Explicit `create` with the recorded `resumeSessionId` retains the Farmslot session

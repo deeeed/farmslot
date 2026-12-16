@@ -235,6 +235,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.send`                   | native           | bounded-write | —                                  | —                                  | Native Session Send gateway method.                   |
 | `native.session.setApprovalMode`        | native           | bounded-write | —                                  | —                                  | Native Session SetApprovalMode gateway method.        |
 | `native.session.steerAllQueued`         | native           | bounded-write | —                                  | —                                  | Native Session SteerAllQueued gateway method.         |
+| `native.session.subagent.read`          | native           | read-only     | —                                  | —                                  | Native Session Subagent Read gateway method.          |
 | `native.session.subscribe`              | native           | bounded-write | —                                  | —                                  | Native Session Subscribe gateway method.              |
 | `native.session.turn.diff`              | native           | bounded-write | —                                  | —                                  | Native Session Turn Diff gateway method.              |
 | `native.session.unsubscribe`            | native           | bounded-write | —                                  | —                                  | Native Session Unsubscribe gateway method.            |

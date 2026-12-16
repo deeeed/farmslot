@@ -189,6 +189,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.send`                   | native-owner         |                                                                                    |
 | `native.session.setApprovalMode`        | native-owner         |                                                                                    |
 | `native.session.steerAllQueued`         | native-owner         |                                                                                    |
+| `native.session.subagent.read`          | native-owner         |                                                                                    |
 | `native.session.subscribe`              | native-owner         |                                                                                    |
 | `native.session.turn.diff`              | native-owner         |                                                                                    |
 | `native.session.unsubscribe`            | native-owner         |                                                                                    |

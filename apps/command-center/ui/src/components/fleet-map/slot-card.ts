@@ -25,6 +25,7 @@ import { navigateHash } from '../../utils/url-state.js';
 import { dispatchLazySlotCopilotHandoff, isSlotUnhealthy } from '../chat/copilot-handoff-health.js';
 import { runStatusColor } from '../runs/run-display-primitives.js';
 import { renderRunTitle } from '../shared/run-title.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
 
 import { slotBranchDisplay } from './slot-branch-display.js';
@@ -219,7 +220,7 @@ export class SlotCard extends LitElement {
         : nothing}
       ${s.runner
         ? html`<div class="runner">
-            ${s.runner}${s.model ? `/${s.model}` : ''}
+            ${renderRunnerModelBadge({ runner: s.runner, model: s.model })}
             <span class="agent-indicator ${s.agent === 'working' ? 'working' : ''}"
               >${s.agent === 'working' ? '*' : '-'}</span
             >

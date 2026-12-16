@@ -1088,3 +1088,83 @@ test('assertTakeoverSafe reads git listings larger than the 1 MiB spawnSync defa
   assert.ok(listing.stdout.length > 1.2 * 1024 * 1024, `${listing.stdout.length} bytes`);
   assert.doesNotThrow(() => assertTakeoverSafe(realpathSync(dir), 'm-app-1', { slots: [] }));
 });
+
+test('projectAdd clones blobless instead of borrowing from a shallow --reference checkout', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-add-shallow-ref-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws: Workspace = workspaceAt(join(root, 'ws'));
+  const scriptsDir = join(ws.farmslotDir, 'scripts');
+  mkdirSync(scriptsDir, { recursive: true });
+  for (const script of ['sync-fixtures.sh', 'setup-slot.sh', 'preflight-slot.sh']) {
+    writeFileSync(join(scriptsDir, script), '#!/usr/bin/env bash\n');
+    chmodSync(join(scriptsDir, script), 0o755);
+  }
+  const git = (...args: string[]) => {
+    const result = spawnSync(
+      'git',
+      ['-c', 'user.email=a@example.com', '-c', 'user.name=A', ...args],
+      {
+        encoding: 'utf-8',
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git('init', '-q', '-b', 'main', join(root, 'src'));
+  for (const n of [1, 2]) {
+    writeFileSync(join(root, 'src', 'tracked.txt'), `rev ${n}\n`);
+    git('-C', join(root, 'src'), 'add', 'tracked.txt');
+    git('-C', join(root, 'src'), 'commit', '-q', '-m', `rev ${n}`);
+  }
+  const repo = join(root, 'repo.git');
+  git('clone', '-q', '--bare', join(root, 'src'), repo);
+  git('-C', repo, 'config', 'uploadpack.allowFilter', 'true');
+  const shallowRef = join(root, 'shallow-ref');
+  git('clone', '-q', '--depth', '1', `file://${repo}`, shallowRef);
+  assert.equal(git('-C', shallowRef, 'rev-parse', '--is-shallow-repository'), 'true');
+
+  const pack = join(root, 'pack');
+  const projectDir = join(pack, 'projects', 'app-farm');
+  mkdirSync(join(projectDir, 'setup'), { recursive: true });
+  writeFileSync(join(projectDir, 'setup', 'cli.sh'), '#!/usr/bin/env bash\n');
+  writeFileSync(
+    join(projectDir, 'project.json'),
+    JSON.stringify({
+      name: 'app-farm',
+      repo_url: repo,
+      default_branch: 'main',
+      qa: {
+        default_profile: 'smoke',
+        profiles: [{ id: 'smoke', title: 'Smoke', template_id: 'qa/default' }],
+      },
+    }),
+  );
+  writeFileSync(
+    join(pack, 'pack.json'),
+    JSON.stringify({
+      name: 'team',
+      projects: [{ dir: 'projects/app-farm', platform: 'cli', slots: 1, short: 'app' }],
+    }),
+  );
+
+  const infos: string[] = [];
+  projectAdd(
+    pack,
+    ws,
+    { step: () => {}, info: (line) => infos.push(line) },
+    { noSetup: true, reference: shallowRef },
+  );
+
+  const slotRepo = join(ws.reposDir, readdirSync(ws.reposDir).find((d) => d.startsWith('app'))!);
+  assert.ok(
+    infos.some((line) => line.includes(`reference ${shallowRef} is a shallow clone`)),
+    'the shallow reference is reported',
+  );
+  assert.equal(git('-C', slotRepo, 'config', 'remote.origin.partialclonefilter'), 'blob:none');
+  assert.ok(
+    !existsSync(join(slotRepo, '.git', 'objects', 'info', 'alternates')),
+    'no alternates on the shallow reference',
+  );
+  assert.equal(git('-C', slotRepo, 'rev-parse', '--is-shallow-repository'), 'false');
+  assert.equal(readFileSync(join(slotRepo, 'tracked.txt'), 'utf-8'), 'rev 2\n');
+});

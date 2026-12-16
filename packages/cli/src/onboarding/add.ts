@@ -42,6 +42,7 @@ import {
   scaffoldRequiredFiles,
 } from '@farmslot/slot-config';
 
+import { gitOriginUrl, isShallowRepo } from './git-probe.js';
 import {
   decideAddAction,
   expandPackVars,
@@ -125,15 +126,6 @@ function run(
 
 function isGitUrl(source: string): boolean {
   return /^(https?|ssh|git):\/\//.test(source) || /^[\w.-]+@[\w.-]+:/.test(source);
-}
-
-/** Origin remote URL of a clone, or '' when git fails / no origin is configured. */
-function gitOriginUrl(repoDir: string): string {
-  const result = spawnSync('git', ['-C', repoDir, 'remote', 'get-url', 'origin'], {
-    encoding: 'utf-8',
-  });
-  if (result.error || result.status !== 0) return '';
-  return result.stdout.trim();
 }
 
 /** Equivalent-URL compare: .git suffix and trailing slashes don't make a different repo. */
@@ -787,7 +779,11 @@ function cloneSlotRepo(
     progress.info(`repo exists: ${repoPath}`);
     return;
   }
-  if (reference) {
+  if (reference && isShallowRepo(reference)) {
+    // Git cannot borrow objects from a shallow checkout: --reference-if-able skips it and the
+    // clone silently becomes a full, non-blobless clone. A blobless clone is faster and smaller.
+    progress.info(`reference ${reference} is a shallow clone; cloning blobless instead`);
+  } else if (reference) {
     // Borrow objects from the local checkout, then copy them in: a full, independent clone
     // without network cost and without sharing that checkout's worktree branch locks.
     run(

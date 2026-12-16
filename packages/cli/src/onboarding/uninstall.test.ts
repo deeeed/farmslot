@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   cpSync,
@@ -14,13 +15,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import test from 'node:test';
+import test, { after, before, describe } from 'node:test';
 import { promisify } from 'node:util';
 
 import { GatewayService } from '../gateway-service.js';
 import { fakeLaunchd } from '../gateway-service.test-support.js';
 import { fixtureCheckout } from '../prod-runtime.test-support.js';
 
+import { reviewTeardownRoots, teardownReviewSessions } from './tmux-teardown.js';
 import {
   buildUninstallPlan,
   executeUninstallPlan,
@@ -674,6 +676,8 @@ test('executeUninstallPlan kills each slot session before repos are removed, and
   // out `collisionSession` too (e.g. a dev pool's `mm` killing a live `mm-1`/`mmprod-1`).
   const deadSession = `farmslot_uninstall_dead_${process.pid}`;
   const collisionSession = `${deadSession}_suffix`;
+  // A verified review worker of this install: the stop phase must take it down too.
+  const reviewSession = `farmslot_uninstall_review_${process.pid}`;
 
   mkdirSync(join(root, 'farmslot', 'pool'), { recursive: true });
   mkdirSync(join(root, 'repos'), { recursive: true });
@@ -729,6 +733,24 @@ test('executeUninstallPlan kills each slot session before repos are removed, and
     'bash',
   ]);
 
+  await execFileAsync('tmux', [
+    '-S',
+    tmuxSandbox!,
+    'new-session',
+    '-d',
+    '-s',
+    reviewSession,
+    '-c',
+    reviewWorkspace(homeDir, `ws-wired-${process.pid}`, reviewSession),
+    'bash',
+    ';',
+    'set-option',
+    '-t',
+    reviewSession,
+    '@farmslot-review-workspace',
+    `ws-wired-${process.pid}`,
+  ]);
+
   try {
     const plan = buildUninstallPlan(workspaceAt(root), baseState({ home_dir: homeDir }), {
       history: 'keep',
@@ -740,6 +762,7 @@ test('executeUninstallPlan kills each slot session before repos are removed, and
 
     assert.ok(steps.includes(`stopped tmux session ${targetSession}`));
     assert.ok(!hasTmuxSession(targetSession), 'this workspace’s slot session was killed');
+    assert.ok(!hasTmuxSession(reviewSession), 'the verified review session was stopped too');
     assert.ok(hasTmuxSession(otherSession), 'an unrelated session must survive (no kill-server)');
     assert.ok(
       hasTmuxSession(collisionSession),
@@ -748,10 +771,274 @@ test('executeUninstallPlan kills each slot session before repos are removed, and
     assert.ok(!existsSync(join(root, 'repos')), 'repos removed once its session stopped writing');
   } finally {
     spawnSync('tmux', ['-S', tmuxSandbox!, 'kill-session', '-t', `=${otherSession}`]);
+    spawnSync('tmux', ['-S', tmuxSandbox!, 'kill-session', '-t', `=${reviewSession}`]);
     spawnSync('tmux', ['-S', tmuxSandbox!, 'kill-session', '-t', `=${collisionSession}`]);
     rmSync(root, { recursive: true, force: true });
     rmSync(homeDir, { recursive: true, force: true });
   }
+});
+
+/** A review workspace as the gateway lays it out (`<home>/review-workspaces/<owner>/runs/<id>`)
+ *  with the launch record the review launcher writes; returns the session cwd (`source`). */
+function reviewWorkspace(home: string, workspaceId: string, recordSession: string): string {
+  const dir = join(home, 'review-workspaces', 'owner', 'runs', workspaceId);
+  mkdirSync(join(dir, 'source'), { recursive: true });
+  mkdirSync(join(dir, 'task'));
+  writeFileSync(
+    join(dir, 'task', '.terminal-launch.json'),
+    JSON.stringify({ workspaceId, session: recordSession }),
+  );
+  return join(dir, 'source');
+}
+
+/** Real review-like tmux sessions on the private server, killed again after the test. */
+function reviewSessions(t: { after: (fn: () => void) => void }) {
+  const started: string[] = [];
+  t.after(() => {
+    for (const s of started) spawnSync('tmux', ['-S', tmuxSandbox!, 'kill-session', '-t', `=${s}`]);
+  });
+  return async (session: string, cwd: string, tag?: string, run?: string): Promise<void> => {
+    started.push(session);
+    await execFileAsync('tmux', [
+      '-S',
+      tmuxSandbox!,
+      'new-session',
+      '-d',
+      '-s',
+      session,
+      '-c',
+      cwd,
+      'bash',
+      ...(tag ? [';', 'set-option', '-t', session, '@farmslot-review-workspace', tag] : []),
+      ...(run ? [';', 'set-option', '-t', session, '@farmslot-review-run', run] : []),
+    ]);
+  };
+}
+
+/** Start a worktree shell as workspace-terminal.ts names it (round 1, or continuation with the
+ *  run hash) over a workspace whose task handoff names `attempt`, or, with `pre`, a workspace
+ *  still before its handoff (allocation identity and optional transfer receipt only). */
+async function startShell(
+  start: ReturnType<typeof reviewSessions>,
+  home: string,
+  key: string,
+  opts: {
+    attempt?: string;
+    continuation?: boolean;
+    wrongHash?: boolean;
+    pre?: { identity?: { workspaceId?: string; runId?: string }; transfer?: boolean };
+  } = {},
+): Promise<string> {
+  const [id, run] = [`ws-${key}-${process.pid}`, `run-${key}-${process.pid}`];
+  const hash = createHash('sha256').update(run).digest('hex').slice(0, 12);
+  const suffix = opts.wrongHash ? '-000000000000' : opts.continuation ? `-${hash}` : '';
+  const dir = join(home, 'review-workspaces', 'owner', 'runs', id);
+  const task = opts.continuation ? join(dir, 'tasks', run) : join(dir, 'task');
+  mkdirSync(join(dir, 'source'), { recursive: true });
+  const to = { workspaceId: id, runId: run };
+  if (opts.pre) {
+    writeFileSync(join(dir, 'identity.json'), JSON.stringify({ ...to, ...opts.pre.identity }));
+    if (opts.pre.transfer)
+      writeFileSync(join(dir, 'transfer.json'), JSON.stringify({ from: {}, to }));
+  } else {
+    mkdirSync(join(task, 'inputs'), { recursive: true });
+    writeFileSync(
+      join(task, 'inputs', 'handoff.json'),
+      JSON.stringify({ attemptId: opts.attempt ?? run }),
+    );
+  }
+  await start(`review-shell-${id}${suffix}`, join(dir, 'source'), id, run);
+  return `review-shell-${id}${suffix}`;
+}
+
+/** The plan of an owned purge: state.json recorded `home` and it is deleted. */
+function ownedPlan(root: string, home: string) {
+  const opts = { history: 'delete', home: 'delete', dryRun: false, purge: true } as const;
+  return buildUninstallPlan(workspaceAt(root), baseState({ home_dir: home }), opts);
+}
+
+function uninstallRoot(t: { after: (fn: () => void) => void }, prefix: string) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  mkdirSync(join(root, 'farmslot', 'pool'), { recursive: true });
+  writeFileSync(join(root, 'state.json'), '{}');
+  const home = mkdtempSync(join(tmpdir(), `${prefix}home-`));
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  });
+  return { root, home };
+}
+
+describe('review worker teardown', () => {
+  // One idle session keeps the private tmux server up across these tests, so none of them pays
+  // the server start (seconds on a loaded host) inside its own timing.
+  const keepalive = `farmslot_review_keepalive_${process.pid}`;
+  before(async () => {
+    if (await tmuxAvailable())
+      await execFileAsync('tmux', [
+        '-S',
+        tmuxSandbox!,
+        'new-session',
+        '-d',
+        '-s',
+        keepalive,
+        'bash',
+      ]);
+  });
+  after(() => {
+    if (tmuxSandbox) spawnSync('tmux', ['-S', tmuxSandbox, 'kill-session', '-t', `=${keepalive}`]);
+  });
+
+  test('uninstall without recorded state never stops review sessions under the fallback home', async (t) => {
+    if (!(await tmuxAvailable())) return t.skip('tmux is not installed');
+    const { root, home } = uninstallRoot(t, 'fs-uninstall-fallback-');
+    const start = reviewSessions(t);
+    const foreign = `review-fallback-${process.pid}`;
+    await start(
+      foreign,
+      reviewWorkspace(home, `ws-fallback-${process.pid}`, foreign),
+      `ws-fallback-${process.pid}`,
+    );
+    const shell = await startShell(start, home, 'fallback-shell');
+    const preShell = await startShell(start, home, 'fallback-pre', { pre: {} });
+    const savedHome = process.env.FARMSLOT_HOME;
+    process.env.FARMSLOT_HOME = home;
+    t.after(() => {
+      if (savedHome === undefined) delete process.env.FARMSLOT_HOME;
+      else process.env.FARMSLOT_HOME = savedHome;
+    });
+
+    // --force with missing state: the home is the ambient FARMSLOT_HOME, not one this install recorded.
+    const plan = buildUninstallPlan(workspaceAt(root), null, {
+      history: 'delete',
+      home: 'delete',
+      dryRun: false,
+      purge: true,
+    });
+    assert.equal(plan.homeDir, home);
+    assert.deepEqual(reviewTeardownRoots(plan), [plan.workspaceRoot]);
+    teardownReviewSessions(reviewTeardownRoots(plan), { step: () => {} });
+    assert.ok(
+      hasTmuxSession(foreign),
+      'a review session under an unverified fallback home survives',
+    );
+    assert.ok(hasTmuxSession(shell) && hasTmuxSession(preShell), 'its worktree shells survive too');
+  });
+
+  test('uninstall --keep-home never stops review sessions under the kept home', async (t) => {
+    if (!(await tmuxAvailable())) return t.skip('tmux is not installed');
+    const { root, home } = uninstallRoot(t, 'fs-uninstall-keephome-');
+    const start = reviewSessions(t);
+    const kept = `review-kept-${process.pid}`;
+    await start(
+      kept,
+      reviewWorkspace(home, `ws-kept-${process.pid}`, kept),
+      `ws-kept-${process.pid}`,
+    );
+    const shell = await startShell(start, home, 'kept-shell');
+    const preShell = await startShell(start, home, 'kept-pre', { pre: {} });
+
+    const plan = buildUninstallPlan(workspaceAt(root), baseState({ home_dir: home }), {
+      history: 'delete',
+      home: 'keep',
+      dryRun: false,
+    });
+    assert.deepEqual(reviewTeardownRoots(plan), [plan.workspaceRoot]);
+    teardownReviewSessions(reviewTeardownRoots(plan), { step: () => {} });
+    assert.ok(hasTmuxSession(kept), 'a review session under a kept home survives');
+    assert.ok(
+      hasTmuxSession(shell) && hasTmuxSession(preShell),
+      'kept-home worktree shells survive',
+    );
+  });
+
+  test('uninstall stops only verified review sessions of this install', async (t) => {
+    if (!(await tmuxAvailable())) return t.skip('tmux is not installed');
+    const { root, home } = uninstallRoot(t, 'fs-uninstall-review-');
+    const otherHome = mkdtempSync(join(tmpdir(), 'fs-other-home-'));
+    t.after(() => rmSync(otherHome, { recursive: true, force: true }));
+    const start = reviewSessions(t);
+    const id = (name: string) => `ws-${name}-${process.pid}`;
+    const own = `review-own-${process.pid}`;
+    const untagged = `review-untagged-${process.pid}`;
+    const unknownTag = `review-unknown-${process.pid}`;
+    const mismatch = `review-mismatch-${process.pid}`;
+    const other = `review-other-${process.pid}`;
+    const ownCwd = reviewWorkspace(home, id('own'), own);
+    await start(own, ownCwd, id('own'));
+    await start(untagged, ownCwd);
+    // Tagged, but no review workspace of that id exists in the home.
+    await start(unknownTag, ownCwd, id('nowhere'));
+    // Tagged with a real workspace whose launch record names a different session.
+    await start(mismatch, reviewWorkspace(home, id('mismatch'), 'someone-else'), id('mismatch'));
+    await start(other, reviewWorkspace(otherHome, id('other'), other), id('other'));
+
+    const plan = ownedPlan(root, home);
+    assert.deepEqual(reviewTeardownRoots(plan), [plan.workspaceRoot, home]);
+    const steps: string[] = [];
+    teardownReviewSessions(reviewTeardownRoots(plan), { step: (label) => steps.push(label) });
+
+    assert.deepEqual(steps, [`stopped tmux session ${own}`]);
+    assert.ok(!hasTmuxSession(own), 'the verified review session of this install was stopped');
+    assert.ok(hasTmuxSession(untagged), 'an untagged session survives');
+    assert.ok(hasTmuxSession(unknownTag), 'a tag with no review workspace survives');
+    assert.ok(hasTmuxSession(mismatch), 'a tag whose launch record names another session survives');
+    assert.ok(hasTmuxSession(other), 'a review session of another home survives');
+  });
+
+  test('uninstall stops pre-handoff worktree shells verified by allocation identity', async (t) => {
+    if (!(await tmuxAvailable())) return t.skip('tmux is not installed');
+    const { root, home } = uninstallRoot(t, 'fs-uninstall-pre-');
+    const otherHome = mkdtempSync(join(tmpdir(), 'fs-other-pre-'));
+    t.after(() => rmSync(otherHome, { recursive: true, force: true }));
+    const start = reviewSessions(t);
+    const round1 = await startShell(start, home, 'pre-r1', { pre: {} });
+    const cont = await startShell(start, home, 'pre-cont', {
+      continuation: true,
+      pre: { transfer: true },
+    });
+    const survivors = [
+      await startShell(start, home, 'pre-run', { pre: { identity: { runId: 'other-run' } } }),
+      await startShell(start, home, 'pre-ws', { pre: { identity: { workspaceId: 'other-ws' } } }),
+      await startShell(start, home, 'pre-forged-cont', { continuation: true, pre: {} }),
+      await startShell(start, home, 'pre-forged-r1', { pre: { transfer: true } }),
+      await startShell(start, otherHome, 'pre-other', { pre: {} }),
+    ];
+    const plan = ownedPlan(root, home);
+    teardownReviewSessions(reviewTeardownRoots(plan), { step: () => {} });
+    assert.ok(
+      !hasTmuxSession(round1) && !hasTmuxSession(cont),
+      'verified pre-handoff shells stopped',
+    );
+    for (const s of survivors) assert.ok(hasTmuxSession(s), `${s} is unverifiable and survives`);
+  });
+
+  test('uninstall stops verified worktree shells of this install', async (t) => {
+    if (!(await tmuxAvailable())) return t.skip('tmux is not installed');
+    const { root, home } = uninstallRoot(t, 'fs-uninstall-shells-');
+    const otherHome = mkdtempSync(join(tmpdir(), 'fs-other-shells-'));
+    t.after(() => rmSync(otherHome, { recursive: true, force: true }));
+    const start = reviewSessions(t);
+    const round1 = await startShell(start, home, 'r1');
+    const continuation = await startShell(start, home, 'cont', { continuation: true });
+    const otherAttempt = await startShell(start, home, 'attempt', { attempt: 'another-run' });
+    const wrongName = await startShell(start, home, 'name', {
+      continuation: true,
+      wrongHash: true,
+    });
+    const otherShell = await startShell(start, otherHome, 'other');
+
+    const plan = ownedPlan(root, home);
+    const steps: string[] = [];
+    teardownReviewSessions(reviewTeardownRoots(plan), { step: (label) => steps.push(label) });
+
+    const stopped = [round1, continuation].map((s) => `stopped tmux session ${s}`);
+    assert.deepEqual(steps.sort(), stopped.sort());
+    assert.ok(!hasTmuxSession(round1) && !hasTmuxSession(continuation), 'verified shells stopped');
+    assert.ok(hasTmuxSession(otherAttempt), 'a shell whose handoff names another run survives');
+    assert.ok(hasTmuxSession(wrongName), 'a shell with the wrong round name survives');
+    assert.ok(hasTmuxSession(otherShell), 'a worktree shell of another home survives');
+  });
 });
 
 test('purge sweeps a leaked writer and removes the whole workspace (incl unknown files) without crashing', async (t) => {

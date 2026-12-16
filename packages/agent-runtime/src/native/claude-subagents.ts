@@ -258,6 +258,12 @@ class ClaudeSubagentTrackerImpl implements ClaudeSubagentTracker {
     if (!tracked) return;
     this.activeTools.delete(toolId);
     if (!tracked.asyncSubagent) {
+      // A synchronous subagent's structured result names the child transcript it wrote.
+      const childSessionId = isSubagentToolCall({ name: tracked.name })
+        ? extractStructuredBackgroundChildId(
+            toolUseResult ?? result.toolUseResult ?? result.tool_use_result,
+          )
+        : undefined;
       this.publish({
         type: 'tool.completed',
         nativeId: toolId,
@@ -266,7 +272,7 @@ class ClaudeSubagentTrackerImpl implements ClaudeSubagentTracker {
           output: result.content,
           status: result.is_error === true ? 'failed' : 'completed',
         },
-        data: result,
+        data: childSessionId ? { ...result, childSessionId } : result,
       });
       return;
     }

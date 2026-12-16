@@ -111,7 +111,7 @@ function cancelEffects(collaborators: CancelCollaborators): {
         name: 'review-workspace',
         severity: 'advisory',
         apply: async ({ run }) => {
-          if (!run.reviewWorkspace) return 'skipped';
+          if (!run.reviewWorkspace && !run.reviewWorkspaceTarget) return 'skipped';
           if (!collaborators.releaseWorkspace)
             throw new Error('Workspace cancellation cleanup is unavailable');
           await collaborators.releaseWorkspace(run);

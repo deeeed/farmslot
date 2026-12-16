@@ -38,6 +38,7 @@ test('node native execution rejects other owners and conflicting execution ident
     supportsInitialObservationConfiguration: true,
     supportsRename: true,
     supportsSessionEnv: true,
+    supportsExecStdin: true,
   });
   await assert.rejects(
     service.route({

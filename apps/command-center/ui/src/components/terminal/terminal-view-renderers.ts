@@ -6,6 +6,7 @@ import { type nativeWorkerTabs, nativeWorkerTargetLive } from '@farmslot/review-
 import '../shared/workspace-pin.js';
 
 import { renderRunTitle } from '../shared/run-title.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 
 import {
   terminalAttachOverlay,
@@ -31,12 +32,7 @@ export interface TmuxWindowSummary {
 }
 
 export function renderRunnerBadge(runner: string, model: string, agent: string) {
-  if (!runner) return '';
-  const idle = !agent || agent === 'idle';
-  const title = `runner=${runner}${model ? ` model=${model}` : ''}${idle ? ' (last known — not running)' : ''}`;
-  return html`<span class="runner-badge ${idle ? 'dim' : ''}" title=${title}>
-    ${runner}${model ? html`<span class="runner-model">·${model}</span>` : ''}
-  </span>`;
+  return runner ? renderRunnerModelBadge({ runner, model, idle: !agent || agent === 'idle' }) : '';
 }
 
 export function renderTerminalModeBadge(mode: TerminalMode, attachPhase: TerminalAttachPhase) {

@@ -15,11 +15,20 @@ import type { NativeAdapterSkillDiscovery } from './types.js';
 
 const COMMAND_TOKEN_RE = /^[a-zA-Z0-9_.:-]+$/;
 const MAX_ADVERTISED_COMMANDS = 250;
-// Both source and deployed hosts load skills beside the runtime, never from the chat cwd.
-const bundledRoot = join(
-  dirname(createRequire(import.meta.url).resolve('@farmslot/skills/package.json')),
-  'skills',
-);
+let bundledRootPath: string | undefined;
+/**
+ * Both source and deployed hosts load skills beside the runtime, never from the chat cwd.
+ * Resolved on first bundled discovery, so importers that never discover bundled skills
+ * (`farmslot --version`, `farmslot-agent`) do not need `@farmslot/skills`. A host that
+ * discovers bundled skills without it installed fails here, loudly.
+ */
+function bundledRoot(): string {
+  bundledRootPath ??= join(
+    dirname(createRequire(import.meta.url).resolve('@farmslot/skills/package.json')),
+    'skills',
+  );
+  return bundledRootPath;
+}
 type DiscoveredSkill = NativeSessionAdvertisedCommand & { bundled?: true };
 const MAX_SKILL_FILE_BYTES = 64 * 1024;
 const MAX_DESCRIPTION_CHARS = 240;
@@ -188,7 +197,8 @@ export function discoverWorkspaceSkillCommands(
   const home = env?.HOME || env?.USERPROFILE || homedir();
   const baseDirs = [cwd, ...(home ? [home] : [])];
   const candidates = baseDirs.flatMap((base) => roots.map((rel) => join(base, rel)));
-  if (includeBundled) candidates.push(bundledRoot);
+  const bundled = includeBundled ? bundledRoot() : undefined;
+  if (bundled) candidates.push(bundled);
   const visitedRoots = new Set<string>();
   const discovered: DiscoveredSkill[] = [];
   const seenNames = new Set<string>();
@@ -213,7 +223,7 @@ export function discoverWorkspaceSkillCommands(
       const key = skill.name.toLowerCase();
       if (seenNames.has(key)) continue;
       seenNames.add(key);
-      discovered.push(candidate === bundledRoot ? { ...skill, bundled: true } : skill);
+      discovered.push(candidate === bundled ? { ...skill, bundled: true } : skill);
       if (discovered.length >= MAX_ADVERTISED_COMMANDS) return discovered;
     }
   }
@@ -227,14 +237,14 @@ export function appendSkillInstructions(hint?: string) {
 export function bundledSkillInstructions(skills: readonly DiscoveredSkill[]) {
   const names = skills.filter((s) => s.bundled).map((s) => s.name.replace(/^skill:/, ''));
   if (!names.length) return;
-  return `Farmslot skills: ${names.join(', ')}. Read ${bundledRoot}/<name>/SKILL.md when relevant. For shared artifacts use farmslot drop --file <path> --json and link viewUrl in chat. Preserve FARMSLOT_SESSION_LABEL for attribution.`;
+  return `Farmslot skills: ${names.join(', ')}. Read ${bundledRoot()}/<name>/SKILL.md when relevant. For shared artifacts use farmslot drop --file <path> --json and link viewUrl in chat. Preserve FARMSLOT_SESSION_LABEL for attribution.`;
 }
 
 export function resolveBundledSkill(text: string, skills?: readonly DiscoveredSkill[]) {
   const name = /^\/([^\s]+)(?:\s|$)/.exec(text)?.[1];
   if (!name) return text;
   const match = skills?.find((skill) => skill.name === name);
-  const file = match?.bundled && join(bundledRoot, match.name.replace(/^skill:/, ''), 'SKILL.md');
+  const file = match?.bundled && join(bundledRoot(), match.name.replace(/^skill:/, ''), 'SKILL.md');
   return file ? `Read and apply ${file} for this request:\n${text}` : text;
 }
 

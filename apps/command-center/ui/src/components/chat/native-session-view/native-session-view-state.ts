@@ -52,7 +52,6 @@ import { getState } from '../../../state.js';
 import { loadPersistedCardReceipts } from '../../../utils/native-session-card-receipts.js';
 import { getQuickAskConfig } from '../../../utils/quick-asks.js';
 import type { ComposerDelivery, ComposerShortcut } from '../../../utils/ui-preferences-storage.js';
-import { browserViewState, viewBinding, ViewStateBindings } from '../../../utils/view-state.js';
 import { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
 import { ResourceQueryController } from '../../shared/resource-query-controller.js';
 import type { UnifiedLauncherMode } from '../../shared/unified-session-launcher-model.js';
@@ -80,8 +79,9 @@ import type {
   PreservedLaunchModel,
   RecoveredFirstPrompt,
   RunStripMemoEntry,
+  SupersededCards,
 } from './native-session-view-types.js';
-import { disclosureFields, restoredFolds } from './native-session-view-types.js';
+import { nativeSessionViewBindings } from './native-session-view-url-bindings.js';
 
 export abstract class NativeSessionViewState extends LitElement {
   @property({ attribute: false }) api: NativeSessionApi = gateway;
@@ -149,6 +149,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() dragOver = false;
   sentAttachmentPreviews = new Map<string, string>();
   @state() localCommand?: LocalCommand;
+  @state() queuedCommands: LocalCommand[] = [];
   @state() connected = false;
   @state() caughtUp = false;
   @state() busy = false;
@@ -225,8 +226,9 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() artifactsDrawerOpen = false;
   /** Whether the context window fill popover is open. */
   @state() contextPopoverOpen = false;
-  /** Whether the session subagents popover is open. */
+  /** Subagents popover, and the subagent shown in place of the parent timeline (none: Parent). */
   @state() subagentsPopoverOpen = false;
+  @state() subagentView?: { id: string; parentScrollTop?: number };
   /** Inline header rename editor state for standalone native sessions. */
   @state() renameOpen = false;
   @state() renameDraft = '';
@@ -262,7 +264,7 @@ export abstract class NativeSessionViewState extends LitElement {
   artifactsCache?: ArtifactsCacheEntry;
   /** Explicit operator decision receipts for interactive cards, persisted across reloads per session/card key. */
   @state() cardReceipts = loadPersistedCardReceipts();
-  supersededCardsCache?: { entries: readonly NativeTimelineEntry[]; keys: Set<number> };
+  supersededCardsCache?: { entries: readonly NativeTimelineEntry[]; keys: SupersededCards };
   /** The proposed plan last copied, by entry key, and whether the copy worked. */
   @state() planCopy?: { key: number; copied: boolean };
   /** Turn file diffs fetched, by `sequence:path`; a diff never changes, so each is fetched once. */
@@ -292,42 +294,8 @@ export abstract class NativeSessionViewState extends LitElement {
   /** Each entry's message, the same object while its text is unchanged, so Lit skips it. */
   readonly chatMessages = new WeakMap<NativeTimelineEntry, ChatMessage>();
 
-  private get suppressUrlDisclosures(): boolean {
-    return this.compact && !this.worker;
-  }
-
-  readonly displayChoices = new ViewStateBindings(this, [
-    viewBinding(
-      disclosureFields.folds,
-      () =>
-        this.suppressUrlDisclosures
-          ? browserViewState.get(disclosureFields.folds)
-          : Object.fromEntries(this.foldOpen),
-      (values) => {
-        if (!this.suppressUrlDisclosures) this.foldOpen = restoredFolds(values);
-      },
-    ),
-    viewBinding(
-      disclosureFields.messages,
-      () =>
-        this.suppressUrlDisclosures
-          ? browserViewState.get(disclosureFields.messages)
-          : [...this.expandedMessages],
-      (value) => {
-        if (!this.suppressUrlDisclosures) this.expandedMessages = new Set(value);
-      },
-    ),
-    viewBinding(
-      disclosureFields.files,
-      () =>
-        this.suppressUrlDisclosures
-          ? browserViewState.get(disclosureFields.files)
-          : [...this.openTurnFiles],
-      (value) => {
-        if (!this.suppressUrlDisclosures) this.openTurnFiles = new Set(value);
-      },
-    ),
-  ]);
+  /** URL-backed disclosures and the selected subagent, restored before first paint. */
+  readonly displayChoices = nativeSessionViewBindings(this);
 
   get runner(): string {
     return this.executionPicker.selection!.runner;
@@ -421,7 +389,6 @@ export abstract class NativeSessionViewState extends LitElement {
       !!nativeSendLabel(this.session?.state)
     );
   }
-
   abstract timeline(): NativeTimelineEntry[];
   abstract timelineRows(): NativeTimelineRow[];
   abstract foldIsOpen(key: number): boolean;
@@ -461,7 +428,7 @@ export abstract class NativeSessionViewState extends LitElement {
   abstract syncCopilotObservation(): void;
   abstract runStripModel(): NativeRunStripModel | null;
   abstract cachedAssistantSegments(entry: NativeTimelineEntry): ParsedCardCacheEntry;
-  abstract resolveSupersededCards(entries: readonly NativeTimelineEntry[]): Set<number>;
+  abstract resolveSupersededCards(entries: readonly NativeTimelineEntry[]): SupersededCards;
   abstract reconcileQueuedCardReceipts(extraReceipts?: readonly NativeCommandReceipt[]): void;
   abstract recordCardReceipt(cardKey: string, receipt: InteractiveCardReceipt): void;
   abstract handleInteractiveCardSubmit(
@@ -491,7 +458,7 @@ export abstract class NativeSessionViewState extends LitElement {
       thinkingStreaming?: boolean;
       toolLive?: boolean;
       turnUsage?: NativeTurnUsage;
-      supersededCard?: boolean;
+      supersededCards?: ReadonlySet<number>;
     },
   ): TemplateResult;
   abstract renderApprovalMode(session?: NativeSessionInfo): unknown;

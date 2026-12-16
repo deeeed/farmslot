@@ -110,6 +110,7 @@ export const antigravityNativeAdapter = createAcpAdapter({
   defaultModeId: 'default',
   modes: ['default', 'plan'],
   startsOwnTurns: true,
+  promptSteer: true,
   args(options) {
     if (options.effort && options.effort !== 'auto') {
       throw new Error('Antigravity effort must be selected through the model ID');

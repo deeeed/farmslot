@@ -44,11 +44,6 @@ import {
   isToolRowLive,
   resolveTurnUsageByEntryKey,
 } from '../native-session-streaming.js';
-import {
-  dispatchSlashCommand,
-  matchSlashCommandQuery,
-  mergeSlashCommandCatalog,
-} from '../native-slash-commands.js';
 
 import {
   buildHeaderContext,
@@ -61,7 +56,7 @@ import {
   resolveCachedSessionAnalytics,
   SAVED_PAGE_STYLE,
 } from './native-session-view-chrome-renderers.js';
-import { toggleQuietTurn } from './native-session-view-composer-effects.js';
+import { resolveDraftSlashState, toggleQuietTurn } from './native-session-view-composer-effects.js';
 import { renderSessionComposer } from './native-session-view-composer-renderers.js';
 import { renderPendingLocalCommand } from './native-session-view-entry-renderers.js';
 import {
@@ -78,7 +73,11 @@ import {
 } from './native-session-view-model.js';
 import { scrollTimelineToEnd, scrollToArtifact } from './native-session-view-run-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
-import { timelineDistance } from './native-session-view-types.js';
+import {
+  renderSubagentSwitcher,
+  renderSubagentTimeline,
+} from './native-session-view-subagent-effects.js';
+import { type SupersededCards, timelineDistance } from './native-session-view-types.js';
 
 type DisplayRowItem = ReturnType<typeof buildNativeDisplayRowsForMode>[number];
 
@@ -88,7 +87,7 @@ function renderTimelineRow(
   rows: readonly NativeTimelineRow[],
   session: NativeSessionInfo,
   turnUsageByEntryKey: ReadonlyMap<number, NativeTurnUsage>,
-  supersededCardKeys: ReadonlySet<number>,
+  supersededCardKeys: SupersededCards,
 ) {
   if (item.kind === 'quiet-turn') {
     return renderQuietTurnPill({
@@ -100,7 +99,7 @@ function renderTimelineRow(
           thinkingStreaming: isThinkingRowStreaming(rows, rowIndex),
           toolLive: isToolRowLive(rows, rowIndex, session.state),
           turnUsage: turnUsageByEntryKey.get(row.key),
-          supersededCard: supersededCardKeys.has(row.key),
+          supersededCards: supersededCardKeys.get(row.key),
         }),
     });
   }
@@ -161,7 +160,7 @@ function renderTimelineRow(
       thinkingStreaming: isThinkingRowStreaming(rows, item.rowIndex),
       toolLive: isToolRowLive(rows, item.rowIndex, session.state),
       turnUsage: turnUsageByEntryKey.get(item.row.key),
-      supersededCard: supersededCardKeys.has(item.row.key),
+      supersededCards: supersededCardKeys.get(item.row.key),
     },
   );
 }
@@ -218,17 +217,7 @@ function renderActiveSessionBody(
   });
   const turnUsageByEntryKey = resolveTurnUsageByEntryKey(rows);
   const supersededCardKeys = host.resolveSupersededCards(host.timeline());
-  const supportsNativeCompaction = Boolean(session.capabilities.contextCompaction);
-  const slashCatalog = mergeSlashCommandCatalog(session.availableCommands, {
-    supportsNativeCompaction,
-  });
-  const slashMatches =
-    host.draft && host.draft !== host.slashDismissedDraft
-      ? matchSlashCommandQuery(host.draft, slashCatalog)
-      : [];
-  const localSlashReady =
-    Boolean(host.draft.trim()) &&
-    dispatchSlashCommand(host.draft, { supportsNativeCompaction }).kind === 'set-display-mode';
+  const { slashMatches, localSlashReady } = resolveDraftSlashState(host, session);
   const uploadingAttachments = (host.draftAttachments ?? []).some(
     (item) => item.status === 'uploading',
   );
@@ -249,7 +238,7 @@ function renderActiveSessionBody(
   });
   const queuedFollowUps = resolveNativeQueuedFollowUps({
     session,
-    localCommand: host.localCommand,
+    localCommand: [...host.queuedCommands, ...(host.localCommand ? [host.localCommand] : [])],
     receipts: host.receipts,
     events: host.transcript.events,
   });
@@ -264,8 +253,11 @@ function renderActiveSessionBody(
         : 'conversation-only'}"
     >
       <section class="conversation">
+        ${renderSubagentSwitcher(host, session, sessionAnalytics)}
         <div
           class="timeline"
+          data-parent-timeline
+          ?hidden=${Boolean(host.subagentView)}
           aria-label="Agent conversation"
           @scroll=${(event: Event) => {
             host.follow = nativeFollowScrolled(
@@ -306,6 +298,7 @@ function renderActiveSessionBody(
             : nothing}
           <div class="jump-anchor">${renderJumpLatestButton(host)}</div>
         </div>
+        ${renderSubagentTimeline(host, session, sessionAnalytics)}
         ${renderActiveSubagentsStripIfPresent(host, session, sessionAnalytics)}
         ${renderSessionComposer(host, {
           session,

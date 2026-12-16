@@ -5,7 +5,7 @@ import {
   type InteractiveMediaItem,
   type NativeSessionInfo,
   type NativeTurnUsage,
-  resolveSupersededCardEntryKeys,
+  resolveSupersededInteractiveCards,
 } from '@farmslot/protocol';
 import { nativeDeliveryLabel, type NativeTimelineRow } from '@farmslot/protocol/client-cache';
 
@@ -36,7 +36,7 @@ export interface TranscriptRenderState {
   liveToolKeys: ReadonlySet<number>;
   thinkingOverrides: Readonly<Record<string, boolean>>;
   turnUsageByEntryKey: ReadonlyMap<number, NativeTurnUsage>;
-  supersededCardKeys: ReadonlySet<number>;
+  supersededCardKeys: ReadonlyMap<number, ReadonlySet<number>>;
   cardSessionScope: string;
   cardReceipts: Controller['viewModel']['cardReceipts'];
   canSendInput: boolean;
@@ -130,7 +130,7 @@ export function buildTranscriptSignatures(derived: {
   streamingThinkingKeys: ReadonlySet<number>;
   liveToolKeys: ReadonlySet<number>;
   turnUsageByEntryKey: ReadonlyMap<number, NativeTurnUsage>;
-  supersededCardKeys: ReadonlySet<number>;
+  supersededCardKeys: ReadonlyMap<number, ReadonlySet<number>>;
 }) {
   return {
     workFoldLabelsSignature:
@@ -147,7 +147,9 @@ export function buildTranscriptSignatures(derived: {
             .map(([key, usage]) => `${key}:${turnUsageSignature(usage)}`)
             .join('|'),
     supersededCardsSignature:
-      derived.supersededCardKeys.size === 0 ? '' : [...derived.supersededCardKeys].join(','),
+      derived.supersededCardKeys.size === 0
+        ? ''
+        : [...derived.supersededCardKeys].map(([key, cards]) => `${key}:${[...cards]}`).join('|'),
   };
 }
 
@@ -165,7 +167,7 @@ function buildTranscriptRenderState(params: {
     streamingAssistantKey: number | undefined;
     liveToolKeys: ReadonlySet<number>;
     turnUsageByEntryKey: ReadonlyMap<number, NativeTurnUsage>;
-    supersededCardKeys: ReadonlySet<number>;
+    supersededCardKeys: ReadonlyMap<number, ReadonlySet<number>>;
   };
   onNavigateCard?: (target: InteractiveCardTarget) => void;
   onOpenMediaItem?: (item: InteractiveMediaItem) => void;
@@ -323,7 +325,7 @@ export function useTranscriptDerivedState(params: UseTranscriptDerivedStateParam
       streamingAssistantKey: resolveStreamingAssistantKey(vm.rows, vm.session?.state),
       liveToolKeys: resolveLiveToolKeys(vm.rows, vm.session?.state),
       turnUsageByEntryKey: resolveTurnUsageByEntryKey(vm.rows),
-      supersededCardKeys: resolveSupersededCardEntryKeys(vm.entries),
+      supersededCardKeys: resolveSupersededInteractiveCards(vm.entries),
     };
   }, [
     vm.rows,

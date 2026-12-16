@@ -74,6 +74,7 @@ function routeNativeSessionMethod(
     case Methods.NATIVE_SESSION_WORKSPACE_DIFF:
     case Methods.NATIVE_SESSION_WORKSPACE_RESOLVE:
     case Methods.NATIVE_SESSION_TURN_DIFF:
+    case Methods.NATIVE_SESSION_SUBAGENT_READ:
     case Methods.NATIVE_SESSION_CLOSE:
       return {
         handled: true,

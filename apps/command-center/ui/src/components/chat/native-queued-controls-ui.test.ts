@@ -213,13 +213,15 @@ test('queued effects: saveQueuedEdit, cancelQueuedEdit, conflict error handling,
     error: '',
     revision: 1,
     receipts,
-    localCommand: {
-      sessionId: session.id,
-      executionNodeId: session.executionNodeId,
-      generation: session.generation,
-      commandId: 'q-1',
-      text: 'Original first',
-    },
+    queuedCommands: [
+      {
+        sessionId: session.id,
+        executionNodeId: session.executionNodeId,
+        generation: session.generation,
+        commandId: 'q-1',
+        text: 'Original first',
+      },
+    ],
     queuedEdit: undefined,
     steeringAllRevision: undefined,
     sessionKey: (suffix: string) => `native:${suffix}`,
@@ -253,7 +255,7 @@ test('queued effects: saveQueuedEdit, cancelQueuedEdit, conflict error handling,
 
   const items = resolveNativeQueuedFollowUps({
     session,
-    localCommand: host.localCommand,
+    localCommand: host.queuedCommands,
     receipts: host.receipts,
     events: [],
   });
@@ -266,7 +268,7 @@ test('queued effects: saveQueuedEdit, cancelQueuedEdit, conflict error handling,
   cancelQueuedEdit(host);
   assert.equal(activeQueuedEdit(host), undefined);
 
-  // Start edit and save successfully: updates RPC, localCommand, and optimistic receipt.
+  // Start edit and save successfully: updates RPC, the queued local copy, and optimistic receipt.
   startQueuedEdit(host, items[0]!);
   updateQueuedEditDraft(host, 'Updated first prompt');
   await saveQueuedEdit(host);
@@ -274,7 +276,7 @@ test('queued effects: saveQueuedEdit, cancelQueuedEdit, conflict error handling,
   assert.equal(calls[0]?.method, Methods.NATIVE_SESSION_EDIT_QUEUED);
   assert.equal(calls[0]?.params.commandId, 'q-1');
   assert.equal(calls[0]?.params.text, 'Updated first prompt');
-  assert.equal(host.localCommand?.text, 'Updated first prompt');
+  assert.equal(host.queuedCommands[0]?.text, 'Updated first prompt');
   assert.equal(host.receipts[0]?.text, 'Updated first prompt');
   assert.equal(activeQueuedEdit(host), undefined);
 

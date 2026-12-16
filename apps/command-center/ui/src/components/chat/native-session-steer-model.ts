@@ -81,6 +81,14 @@ export function isEditableShortcutTarget(
   return candidates.some((candidate) => isEditableShortcutNode(candidate));
 }
 
+/** A bare `/` typed outside any editable field moves focus into the chat composer. */
+export function isComposerFocusShortcutKey(
+  event: SplitDrawerShortcutEvent & { ctrlKey?: boolean },
+): boolean {
+  if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return false;
+  return !isEditableShortcutTarget(event);
+}
+
 /**
  * Match Cmd+Shift+D (macOS) / Ctrl+Shift+D (Linux/Windows) always, plus the desktop-safe
  * Cmd+D alias (macOS) when focus is not inside an editable input/editor.

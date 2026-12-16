@@ -1,0 +1,1 @@
+- Resolve the bundled `@farmslot/skills` directory only when bundled skill discovery runs, so importing the native runtime no longer requires `@farmslot/skills`; discovery on a host without it still fails with the module resolution error.

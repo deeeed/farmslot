@@ -15,6 +15,7 @@ import type {
 } from './pr-monitoring.js';
 import type { PRReviewOptions } from './pr-rules.js';
 import {
+  assertProviderPackages,
   assertRevisionPin,
   type ProjectRecipeLibrary,
   type ProjectRecipeProvider,
@@ -58,7 +59,7 @@ export interface PoolConfig {
   host: string;
   sshUser: string;
   tmuxWorkers?: TmuxWorkerFilterConfig;
-  /** Machine-owned opt-in capacity for static reviews without slots. */
+  /** Static review capacity without slots; omitted uses a host-memory default, 0 disables. */
   reviewWorkspaces?: { maxConcurrent: number };
   allowedRoots?: string[];
   /** Automatic slot selection policy; omitted keeps priority 0 and no run cap. */
@@ -305,10 +306,7 @@ export function validateProjectRecipeConfig(value: unknown): asserts value is Pr
   if (!record(value)) return fail('declaration');
   if (!record(value.provider) || !string(value.provider.module)) return fail('provider.module');
   if (value.provider.root !== undefined && !root(value.provider.root)) fail('provider.root');
-  for (const field of ['export', 'package']) {
-    if (value.provider[field] !== undefined && !string(value.provider[field]))
-      fail(`provider.${field}`);
-  }
+  assertProviderPackages(value.provider, fail, string);
   assertRevisionPin(value.provider, 'provider', fail);
   for (const field of ['adapter', 'app', 'domain', 'template', 'manifest', 'recordingCapability']) {
     if (value[field] !== undefined && !string(value[field])) fail(field);

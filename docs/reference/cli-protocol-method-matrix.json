@@ -763,6 +763,7 @@
       "surface": "rpc-only",
       "note": "Change an idle standalone session tool policy through farmslot rpc native.session.setApprovalMode."
     },
+    "native.session.subagent.read": { "surface": "rpc-only", "note": "Subagent activity page." },
     "native.session.subscribe": {
       "surface": "typed-command",
       "command": "farmslot chat wait <target>",
@@ -773,10 +774,7 @@
       "surface": "rpc-only",
       "note": "Owned agent workspace session; available in Copilot and farmslot rpc."
     },
-    "native.session.unsubscribe": {
-      "surface": "rpc-only",
-      "note": "Release a connection-scoped native conversation subscription."
-    },
+    "native.session.unsubscribe": { "surface": "rpc-only", "note": "End this connection's feed." },
     "native.session.workspace.changes": {
       "surface": "rpc-only",
       "note": "Owned agent workspace session; available in Copilot and farmslot rpc."

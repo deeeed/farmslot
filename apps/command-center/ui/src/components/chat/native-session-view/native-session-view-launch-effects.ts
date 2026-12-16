@@ -6,6 +6,7 @@ import { isAbsolutePath, workspaceRelativeFilePath } from '../../../utils/t3/pat
 import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
 import type { ChatOpenFileDetail } from '../chat-message.js';
 import {
+  isComposerFocusShortcutKey,
   isEditableShortcutTarget,
   isSplitDrawerShortcutKey,
 } from '../native-session-steer-model.js';
@@ -90,6 +91,7 @@ export function startNewSessionHere(
 
   host.contextPopoverOpen = false;
   host.subagentsPopoverOpen = false;
+  host.subagentView = undefined;
   host.sessionName = '';
   host.selectRouted('');
 
@@ -196,7 +198,11 @@ export function handleOpenFile(
   );
 }
 
-function isActiveShortcutTarget(host: NativeSessionViewState, event: KeyboardEvent): boolean {
+/** Whether a window shortcut belongs to this visible, full chat view. */
+export function isActiveShortcutTarget(
+  host: NativeSessionViewState,
+  event: KeyboardEvent,
+): boolean {
   if (!host.isConnected || host.hidden || (host.compact && !host.worker)) return false;
   const composedTarget =
     typeof event.composedPath === 'function' ? event.composedPath()[0] : event.target;
@@ -224,8 +230,24 @@ function activeShadowElement(): Element | null {
   return current;
 }
 
+function focusComposerFromShortcut(host: NativeSessionViewState, event: KeyboardEvent): void {
+  if (!isActiveShortcutTarget(host, event)) return;
+  const textarea = host.renderRoot?.querySelector<HTMLTextAreaElement>(
+    '[data-testid="native-message"]',
+  );
+  if (!textarea || textarea.disabled) return;
+  event.preventDefault();
+  textarea.focus();
+  textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+}
+
 export function handleWindowKeyDown(host: NativeSessionViewState, event: KeyboardEvent): void {
-  if (event.defaultPrevented || !isSplitDrawerShortcutKey(event)) return;
+  if (event.defaultPrevented) return;
+  if (isComposerFocusShortcutKey(event)) {
+    focusComposerFromShortcut(host, event);
+    return;
+  }
+  if (!isSplitDrawerShortcutKey(event)) return;
   if (
     event.metaKey &&
     !event.shiftKey &&
