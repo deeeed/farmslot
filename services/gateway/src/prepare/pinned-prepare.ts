@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { isRecord, PREPARE_PINNED_KINDS, type PreparePinnedKind } from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/index.js';
@@ -165,4 +167,43 @@ export async function sourceBuildRefusal(
   return ancestry.exitCode === 0
     ? undefined
     : `${PREPARE_ARTIFACT_RECEIPT} reports a source build of ${revision}, which does not descend from the run's start ${baseSha}`;
+}
+
+/**
+ * Resolve the original Git metadata directory from a blind capsule's state.json
+ * so preflight hooks (e.g. Runway base resolution) can query full commit ancestry
+ * without exposing history to the worker.
+ */
+export function resolveBlindHistoryGitDir(stateRaw: string | null, capsulePath: string): string {
+  const state = parseJsonObject(stateRaw);
+  if (!state) {
+    throw new Error('Blind capsule state.json is missing or not a JSON object');
+  }
+  if (state.originalIsDirectory === true) {
+    return path.posix.join(capsulePath, 'original.entry');
+  }
+  if (state.originalIsDirectory === false) {
+    if (typeof state.originalDirectory === 'string' && state.originalDirectory.trim()) {
+      return state.originalDirectory.trim();
+    }
+    throw new Error('Blind capsule state.json is missing originalDirectory for worktree checkout');
+  }
+  throw new Error('Blind capsule state.json must declare boolean originalIsDirectory');
+}
+
+/**
+ * Shell exports exposing `FARMSLOT_PREPARE_HISTORY_GIT_DIR` to preflight hooks when
+ * prepare runs against a verified blind trial capsule.
+ */
+export async function blindHistoryGitDirExports(
+  vars: SlotLocality,
+  opts: { blindCapsulePath?: string } | undefined,
+  readFile: (ctx: SlotLocality, filePath: string) => Promise<string | null>,
+): Promise<string[]> {
+  const capsulePath = opts?.blindCapsulePath;
+  if (!capsulePath) return [];
+  const statePath = path.posix.join(capsulePath, 'state.json');
+  const stateRaw = await readFile(vars, statePath);
+  const historyGitDir = resolveBlindHistoryGitDir(stateRaw, capsulePath);
+  return [`export FARMSLOT_PREPARE_HISTORY_GIT_DIR=${shellQuote(historyGitDir)}`];
 }

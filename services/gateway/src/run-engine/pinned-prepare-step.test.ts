@@ -292,3 +292,56 @@ test('a skipped prepare (warm handoff, operator skip) is not refused for its tas
   assert.equal((await prepareRun({ skipPrepare: true })).outputs?.skipped, true);
   assert.equal(prepareOptions, undefined);
 });
+
+test('a blind capsule fix-bug eval pins its prepare and exposes blindCapsulePath once verified', async () => {
+  const blind = {
+    version: 1 as const,
+    baseSha: BASE,
+    problemDigest: 'digest',
+    referenceCommits: [],
+    referencePatchId: 'patch',
+    forbiddenInputs: [],
+    isolation: {
+      slotId: vars.slotId,
+      slotEpoch: 1,
+      capsulePath: '/capsules/trial-1',
+      repoKey: 'd'.repeat(64),
+    },
+  };
+  run = {
+    ...run,
+    flowType: 'fix-bug',
+    engineState: {
+      evalExperiment: {
+        experimentId: 'exp',
+        experimentKey: 'key',
+        experimentManifestPath: 'manifest.json',
+        packagePath: 'pkg',
+        candidateStrategyFingerprint: 'fp',
+        trialId: 'trial-1',
+        blind,
+      },
+    },
+  };
+  await prepareRun();
+  assert.equal(prepareOptions?.pinned, true);
+  assert.equal(prepareOptions?.blindCapsulePath, undefined);
+
+  run = {
+    ...run,
+    engineState: {
+      evalExperiment: {
+        ...run.engineState!.evalExperiment!,
+        blind: {
+          ...blind,
+          isolation: { ...blind.isolation, verifiedAt: '2026-12-16T00:00:00.000Z' },
+        },
+      },
+    },
+  };
+  assert.equal(prepareOptions?.blindCapsulePath, '/capsules/trial-1');
+
+  run = { ...run, flowType: 'qa' };
+  await prepareRun();
+  assert.equal(prepareOptions?.pinned, undefined);
+});

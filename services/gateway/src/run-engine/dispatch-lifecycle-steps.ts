@@ -577,6 +577,10 @@ export async function executePrepareStep(
         get blindRepoKey() {
           return getRun(runId)?.engineState?.evalExperiment?.blind?.isolation?.repoKey;
         },
+        get blindCapsulePath() {
+          const isolation = getRun(runId)?.engineState?.evalExperiment?.blind?.isolation;
+          return isolation?.verifiedAt ? isolation.capsulePath : undefined;
+        },
         allowMissingReplayBranch,
         beforeBranchSetup: branchIdentity
           ? async () => {

@@ -153,7 +153,7 @@ export function observedBuildFiles(
   ];
 }
 
-/** An eval run with a start ref that pinning excludes: capsule and proof trials. */
+/** An eval run with a start ref that pinning excludes: QA proof trials. */
 export function isObservedBuildRun(run: PinnedRunFields): boolean {
   return isEvalRun(run) && Boolean(run.startRef) && !isPinnedPrepareRun(run);
 }

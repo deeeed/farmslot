@@ -166,6 +166,9 @@ async function pinnedFixture(t: import('node:test').TestContext, label: string, 
 
 const baseFrom = (command: string) =>
   /export FARMSLOT_PREPARE_BASE_SHA='?([0-9a-f]{40})'?/.exec(command)?.[1];
+const historyGitDirFrom = (command: string) =>
+  /export FARMSLOT_PREPARE_HISTORY_GIT_DIR=(?:'([^']+)'|(\S+))/.exec(command)?.[1] ??
+  /export FARMSLOT_PREPARE_HISTORY_GIT_DIR=(?:'([^']+)'|(\S+))/.exec(command)?.[2];
 
 function writesReceipt(fields: Record<string, unknown>, exitCode = 0): Preflight {
   return async (command, runtimeDir) => {
@@ -185,7 +188,11 @@ function writesReceipt(fields: Record<string, unknown>, exitCode = 0): Preflight
   };
 }
 
-const pinnedPrepare = (slotId: string, prepareProfile?: string) =>
+const pinnedPrepare = (
+  slotId: string,
+  prepareProfile?: string,
+  extra?: { blindCapsulePath?: string },
+) =>
   slotPrepare(
     {
       slotId,
@@ -195,7 +202,7 @@ const pinnedPrepare = (slotId: string, prepareProfile?: string) =>
     },
     () => undefined,
     undefined,
-    { startRef: { requestedRef: 'pinned-base' }, pinned: true },
+    { startRef: { requestedRef: 'pinned-base' }, pinned: true, ...extra },
   );
 
 test(
@@ -354,5 +361,40 @@ test(
         JSON.stringify(payload).includes('Base ref pinned-base resolved to'),
     );
     assert.equal(resolutions.length, 1, 'one resolution feeds both the branch and the preflight');
+  },
+);
+
+test(
+  'a pinned preflight with blindCapsulePath exports FARMSLOT_PREPARE_HISTORY_GIT_DIR from state.json',
+  needsTmuxSandbox,
+  async (t) => {
+    const { slotId } = await pinnedFixture(t, 'blind-history', 48846);
+    const capsule = await mkdtemp(path.join(os.tmpdir(), 'farmslot-capsule-'));
+    t.after(() => rm(capsule, { recursive: true, force: true }));
+    await writeFile(
+      path.join(capsule, 'state.json'),
+      JSON.stringify({ originalIsDirectory: true }),
+    );
+    preflightCommands.length = 0;
+    preflight = writesReceipt({});
+    await pinnedPrepare(slotId, undefined, { blindCapsulePath: capsule });
+    assert.equal(historyGitDirFrom(preflightCommands[0] ?? ''), `${capsule}/original.entry`);
+
+    await writeFile(
+      path.join(capsule, 'state.json'),
+      JSON.stringify({
+        originalIsDirectory: false,
+        originalDirectory: '/slot/original/.git/worktrees/w1',
+      }),
+    );
+    preflightCommands.length = 0;
+    await pinnedPrepare(slotId, undefined, { blindCapsulePath: capsule });
+    assert.equal(historyGitDirFrom(preflightCommands[0] ?? ''), '/slot/original/.git/worktrees/w1');
+
+    await rm(path.join(capsule, 'state.json'));
+    await assert.rejects(
+      pinnedPrepare(slotId, undefined, { blindCapsulePath: capsule }),
+      /Blind capsule state\.json is missing/,
+    );
   },
 );

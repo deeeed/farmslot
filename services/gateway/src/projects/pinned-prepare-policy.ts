@@ -1,7 +1,6 @@
 import { isEvalRun, type Run } from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/index.js';
-import { usesEvalTrialCapsule } from '../evals/trial-policy.js';
 
 /** Every refusal of `skipPrepare` for a pinned run says this. */
 export const PINNED_SKIP_PREPARE_REFUSAL =
@@ -24,16 +23,15 @@ export type PinnedRunFields = Pick<Run, 'lane' | 'startRef' | 'flowType' | 'engi
 /**
  * A run whose prepare must install a build of its start commit: a comparison-lane
  * dev or fix-bug run with a start ref (start-ref-policy.ts limits a user start ref
- * to these flows). Blind capsule trials keep their own isolated base, so they are
- * excluded; QA proof trials, comparison-lane QA runs, are excluded by flow. Both
- * record the build they ran on instead (`prepareObservesBuild`).
+ * to these flows), including blind capsule trials. QA proof trials,
+ * comparison-lane QA runs, are excluded by flow and record the build they ran on
+ * instead (`prepareObservesBuild`).
  */
 export function isPinnedPrepareRun(run: PinnedRunFields): boolean {
   return (
     isEvalRun(run) &&
     Boolean(run.startRef) &&
-    (run.flowType === 'dev' || run.flowType === 'fix-bug') &&
-    !usesEvalTrialCapsule(run.engineState?.evalExperiment?.blind)
+    (run.flowType === 'dev' || run.flowType === 'fix-bug')
   );
 }
 

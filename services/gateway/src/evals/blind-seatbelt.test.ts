@@ -579,6 +579,9 @@ test('blind boundary strips gateway credentials, routing, tmux and SSH agent var
       FARMSLOT_POOL_DIR: '/synthetic/pool',
       FARMSLOT_TASK_DIR: '/synthetic/task',
       OPENAI_API_KEY: 'synthetic-provider',
+      SDKROOT: undefined,
+      ASDF_DATA_DIR: '/synthetic/asdf',
+      ASDF_NODEJS_LEGACY_FILE_DYNAMIC_STRATEGY: 'latest_installed',
       ZDOTDIR: '/synthetic/operator-zdotdir',
       BASH_ENV: '/synthetic/operator-bashrc',
       ENV: '/synthetic/operator-profile',
@@ -606,6 +609,8 @@ test('blind boundary strips gateway credentials, routing, tmux and SSH agent var
   assert.match(worker.stdout, /^CDP_PORT=19444$/mu);
   assert.match(worker.stdout, /^FARMSLOT_BLIND_CDP_PORT=19444$/mu);
   assert.match(worker.stdout, /^FARMSLOT_CI_BASE_REF=a{40}$/mu);
+  assert.match(worker.stdout, /^ASDF_DATA_DIR=\/synthetic\/asdf$/mu);
+  assert.match(worker.stdout, /^ASDF_NODEJS_LEGACY_FILE_DYNAMIC_STRATEGY=latest_installed$/mu);
   assert.ok(worker.stdout.includes(`ZDOTDIR=${root}/boundary/shell\n`));
   assert.doesNotMatch(worker.stdout, /^(?:BASH_ENV|ENV)=/mu);
 });
