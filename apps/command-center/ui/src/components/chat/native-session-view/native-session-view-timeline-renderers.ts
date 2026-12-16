@@ -249,7 +249,7 @@ function renderActiveSessionBody(
   });
   const queuedFollowUps = resolveNativeQueuedFollowUps({
     session,
-    localCommand: host.localCommand,
+    localCommand: [...host.queuedCommands, ...(host.localCommand ? [host.localCommand] : [])],
     receipts: host.receipts,
     events: host.transcript.events,
   });

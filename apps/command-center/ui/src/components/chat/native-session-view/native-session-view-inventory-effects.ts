@@ -160,6 +160,7 @@ export function loadLocalSessionState(host: NativeSessionViewState): void {
       ? safeLsGet(host.legacyCopilotSessionKey(`command:${host.selectedId}`))
       : null);
   host.localCommand = undefined;
+  loadQueuedCommands(host);
   host.invalidDelivery = false;
   if (raw) {
     const parsed = parseStoredLocalCommand(raw, host.selectedId, host.selectedNodeId);
@@ -171,6 +172,23 @@ export function loadLocalSessionState(host: NativeSessionViewState): void {
     }
   }
   recoverFixedTargetFirstPrompt(host);
+}
+
+/** Restores the messages this client left in the selected session's host queue. */
+function loadQueuedCommands(host: NativeSessionViewState): void {
+  const raw = safeLsGet(host.sessionKey(`queued:${host.selectedId}`));
+  let stored: unknown;
+  try {
+    stored = raw ? JSON.parse(raw) : [];
+  } catch {
+    // A corrupt entry only loses local text: the host receipts still list every queued message.
+    stored = [];
+  }
+  host.queuedCommands = (Array.isArray(stored) ? stored : []).flatMap(
+    (item) =>
+      parseStoredLocalCommand(JSON.stringify(item), host.selectedId, host.selectedNodeId).command ??
+      [],
+  );
 }
 
 function observeLiveInventory(host: NativeSessionViewState): void {

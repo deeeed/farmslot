@@ -1,0 +1,1 @@
+- `resolveSupersededCardEntryKeys` marks a card replaced only when a later card asks the same decision (same `id`, else same kind and title); user messages no longer replace open cards. Adds `interactiveCardIdentity`.

@@ -5,6 +5,7 @@ import {
   type NativeSessionTargetParams,
   parseInteractiveCards,
   type QuickAskContext,
+  resolveSupersededCardEntryKeys,
 } from '@farmslot/protocol';
 import {
   nativeTimeline,
@@ -193,20 +194,11 @@ export function computeSupersededCards(
   if (host.supersededCardsCache?.entries === entries) {
     return host.supersededCardsCache.keys;
   }
-  const keys = new Set<number>();
-  let seenLaterTurnOrCard = false;
-  for (let i = entries.length - 1; i >= 0; i -= 1) {
-    const entry = entries[i]!;
-    if (
-      entry.kind === 'assistant' &&
-      host.cachedAssistantSegments(entry).segments.some((segment) => segment.type === 'card')
-    ) {
-      if (seenLaterTurnOrCard) keys.add(entry.key);
-      seenLaterTurnOrCard = true;
-    } else if (entry.kind === 'user') {
-      seenLaterTurnOrCard = true;
-    }
-  }
+  const keys = resolveSupersededCardEntryKeys(entries, (entry) =>
+    host
+      .cachedAssistantSegments(entry)
+      .segments.flatMap((segment) => (segment.type === 'card' ? [segment.card] : [])),
+  );
   host.supersededCardsCache = { entries, keys };
   return keys;
 }

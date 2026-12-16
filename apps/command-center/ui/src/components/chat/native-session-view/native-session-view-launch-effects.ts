@@ -6,6 +6,7 @@ import { isAbsolutePath, workspaceRelativeFilePath } from '../../../utils/t3/pat
 import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
 import type { ChatOpenFileDetail } from '../chat-message.js';
 import {
+  isComposerFocusShortcutKey,
   isEditableShortcutTarget,
   isSplitDrawerShortcutKey,
 } from '../native-session-steer-model.js';
@@ -224,8 +225,24 @@ function activeShadowElement(): Element | null {
   return current;
 }
 
+function focusComposerFromShortcut(host: NativeSessionViewState, event: KeyboardEvent): void {
+  if (!isActiveShortcutTarget(host, event)) return;
+  const textarea = host.renderRoot?.querySelector<HTMLTextAreaElement>(
+    '[data-testid="native-message"]',
+  );
+  if (!textarea || textarea.disabled) return;
+  event.preventDefault();
+  textarea.focus();
+  textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+}
+
 export function handleWindowKeyDown(host: NativeSessionViewState, event: KeyboardEvent): void {
-  if (event.defaultPrevented || !isSplitDrawerShortcutKey(event)) return;
+  if (event.defaultPrevented) return;
+  if (isComposerFocusShortcutKey(event)) {
+    focusComposerFromShortcut(host, event);
+    return;
+  }
+  if (!isSplitDrawerShortcutKey(event)) return;
   if (
     event.metaKey &&
     !event.shiftKey &&

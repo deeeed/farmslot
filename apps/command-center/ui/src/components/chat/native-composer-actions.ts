@@ -71,6 +71,22 @@ export function isComposerSubmit(
   return event.shiftKey === (shortcut === 'Shift+Enter');
 }
 
+/** Sends with the other running-turn action (queue instead of steer, or the reverse). */
+export const NATIVE_SECONDARY_SEND_SHORTCUT = 'Alt/⌥ + Enter';
+
+export function isComposerSecondarySubmit(
+  event: Pick<KeyboardEvent, 'key' | 'isComposing' | 'altKey' | 'metaKey' | 'ctrlKey' | 'shiftKey'>,
+): boolean {
+  return (
+    event.key === 'Enter' &&
+    event.altKey &&
+    !event.isComposing &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey
+  );
+}
+
 export function isNativeTurnActive(state: NativeSessionInfo['state'] | undefined): boolean {
   return state === 'running' || state === 'waiting';
 }
@@ -183,6 +199,8 @@ function resolveRunningActions(
       primaryAction = queueAction;
     }
     shortcutHint = `${shortcut} to ${primaryAction.kind}`;
+    if (secondaryAction)
+      shortcutHint += ` · ${NATIVE_SECONDARY_SEND_SHORTCUT} to ${secondaryAction.kind}`;
   }
 
   return { primaryAction, secondaryAction, shortcutHint };

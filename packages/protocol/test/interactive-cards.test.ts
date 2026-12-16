@@ -438,6 +438,35 @@ test('derives card lifecycle phase and superseded/replaced entry keys', () => {
   assert.equal(superseded.has(5), false);
 });
 
+test('a later user message never supersedes an open card; only a card with the same identity does', () => {
+  const card = (body: Record<string, unknown>) =>
+    ['```farmslot-card', JSON.stringify(body), '```'].join('\n');
+  const choice = (title: string, id?: string) =>
+    card({
+      kind: 'choice',
+      title,
+      ...(id ? { id } : {}),
+      questions: [{ id: 'q', prompt: 'Pick', options: [{ label: 'A' }, { label: 'B' }] }],
+    });
+
+  const superseded = resolveSupersededCardEntryKeys([
+    { key: 1, kind: 'assistant', text: choice('Pick a target', 'target') },
+    { key: 2, kind: 'assistant', text: choice('Pick a model') },
+    { key: 3, kind: 'user', text: '[worker] review finished, queued notification' },
+    { key: 4, kind: 'user', text: 'another queued message' },
+    { key: 5, kind: 'assistant', text: choice('Pick a target, revised', 'target') },
+  ]);
+
+  assert.deepEqual([...superseded], [1]);
+  assert.equal(
+    resolveSupersededCardEntryKeys([
+      { key: 1, kind: 'assistant', text: choice('Pick a model') },
+      { key: 2, kind: 'user', text: 'farmslot chat send --queue notification' },
+    ]).size,
+    0,
+  );
+});
+
 test('parses navigate cards and typed semantic deep links while rejecting raw URLs, unknown keys, or unsafe IDs', () => {
   const valid = validateInteractiveCard({
     version: 1,

@@ -149,6 +149,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() dragOver = false;
   sentAttachmentPreviews = new Map<string, string>();
   @state() localCommand?: LocalCommand;
+  @state() queuedCommands: LocalCommand[] = [];
   @state() connected = false;
   @state() caughtUp = false;
   @state() busy = false;

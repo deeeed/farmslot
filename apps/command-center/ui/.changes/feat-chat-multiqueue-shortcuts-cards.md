@@ -1,0 +1,3 @@
+- Chat: queue several follow-up messages in a row while a turn runs; a queued message now shows only in the queued strip, not also as a pending bubble.
+- Chat: press `/` to focus the composer, and `Alt/⌥ + Enter` to send with the other running-turn action (queue instead of steer, or the reverse).
+- Chat: an unanswered choice card stays open when a queued user or worker message arrives.

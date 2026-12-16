@@ -1637,25 +1637,38 @@ export function reconcileQueuedCardReceipt(
   return receipt;
 }
 
+/** Which decision a card asks for: its explicit `id`, else its kind and title. */
+export function interactiveCardIdentity(card: InteractiveCardEnvelope): string {
+  return card.id ? `id:${card.id}` : `${card.kind}:${card.title.trim().toLowerCase()}`;
+}
+
+function parsedEntryCards(entry: { text: string }): InteractiveCardEnvelope[] {
+  return parseInteractiveCards(entry.text).flatMap((segment) =>
+    segment.type === 'card' ? [segment.card] : [],
+  );
+}
+
 /**
- * Identify assistant timeline entry keys whose unsubmitted interactive cards have been superseded
- * by a later user message or a later assistant message containing a valid interactive card.
+ * Identify assistant timeline entry keys whose cards a later assistant message asks again: every
+ * card in the entry has a later card with the same identity. User messages never supersede a card,
+ * since queued notifications from workers and other clients arrive as user turns while the
+ * operator still has to answer it; a submitted or dismissed card carries its own receipt.
  */
-export function resolveSupersededCardEntryKeys(
-  entries: ReadonlyArray<{ key: number; kind: string; text: string }>,
+export function resolveSupersededCardEntryKeys<
+  TEntry extends { key: number; kind: string; text: string },
+>(
+  entries: readonly TEntry[],
+  cardsOf: (entry: TEntry) => readonly InteractiveCardEnvelope[] = parsedEntryCards,
 ): Set<number> {
   const superseded = new Set<number>();
-  let seenLaterTurnOrCard = false;
+  const laterIdentities = new Set<string>();
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i]!;
-    if (entry.kind === 'assistant' && hasInteractiveCards(entry.text)) {
-      if (seenLaterTurnOrCard) {
-        superseded.add(entry.key);
-      }
-      seenLaterTurnOrCard = true;
-    } else if (entry.kind === 'user') {
-      seenLaterTurnOrCard = true;
-    }
+    if (entry.kind !== 'assistant' || !entry.text.includes(INTERACTIVE_CARD_FENCE_TAG)) continue;
+    const identities = cardsOf(entry).map(interactiveCardIdentity);
+    if (!identities.length) continue;
+    if (identities.every((identity) => laterIdentities.has(identity))) superseded.add(entry.key);
+    for (const identity of identities) laterIdentities.add(identity);
   }
   return superseded;
 }

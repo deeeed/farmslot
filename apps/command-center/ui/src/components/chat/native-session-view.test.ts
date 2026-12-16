@@ -356,6 +356,7 @@ test('native Default sends the selected node model after switching execution nod
 interface View {
   draft: string;
   localCommand?: { commandId: string; text: string };
+  queuedCommands: Array<{ commandId: string; text: string }>;
   poll(): Promise<void>;
   editQueued(): Promise<void>;
   sessionKey(suffix: string): string;
@@ -417,6 +418,7 @@ function makeView(receipt: NativeCommandReceipt, draft: string, generation?: str
     transcript: { events: [], cursor: 0 },
     responseAttempts: new Set<string>(),
     draft,
+    queuedCommands: [],
     localCommand: {
       sessionId: 'session',
       executionNodeId: 'local',
@@ -468,6 +470,36 @@ test('a queued message a resume carried into the new generation stays out of the
   await view.poll();
   assert.equal(view.localCommand, undefined);
   assert.equal(view.draft, '');
+});
+
+test('a host-queued message frees the composer, and a dropped one goes back to it', async () => {
+  const waiting: NativeCommandReceipt = {
+    commandId: 'queued',
+    generation: 'generation',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+  };
+  const view = makeView(waiting, '');
+  await view.poll();
+  // The strip shows it from here on; no pending bubble or input lock holds it.
+  assert.equal(view.localCommand, undefined);
+  assert.deepEqual(
+    view.queuedCommands.map((command) => command.commandId),
+    ['queued'],
+  );
+  assert.equal(stored.has(view.sessionKey('command:session')), false);
+  assert.ok(stored.get(view.sessionKey('queued:session'))?.includes('"queued"'));
+
+  Object.assign(view, {
+    draft: 'next one',
+    fixture: { read: async () => page(receipt(false)) },
+  });
+  await view.poll();
+  assert.deepEqual(view.queuedCommands, []);
+  assert.equal(view.draft, `${text}\n\nnext one`);
+  assert.equal(stored.has(view.sessionKey('queued:session')), false);
 });
 
 test('terminal text added before a worker conversation opens lands in that conversation', async () => {
@@ -1762,7 +1794,14 @@ test('interactive card segment cache preserves object identity, card drop preser
   ];
   const sup3 = Reflect.get(view, 'resolveSupersededCards').call(view, entriesAfterUserTurn);
   assert.notEqual(sup3, sup1);
-  assert.equal(sup3.has(10), true);
+  // A user turn (e.g. a worker's queued notification) leaves the open card answerable.
+  assert.equal(sup3.has(10), false);
+  const sup4 = Reflect.get(view, 'resolveSupersededCards').call(view, [
+    ...entriesAfterUserTurn,
+    { ...entry, key: 12, event: { ...entry.event, sequence: 12 } },
+  ]);
+  assert.equal(sup4.has(10), true);
+  assert.equal(sup4.has(12), false);
 
   // 3. Dropping a card-originated queued command must NEVER overwrite the operator's composer draft.
   Reflect.set(view, 'draft', 'My active composer draft');
