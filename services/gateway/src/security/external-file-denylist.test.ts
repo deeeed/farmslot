@@ -84,6 +84,76 @@ test('allows safe external files including trace.json and .env template files', 
   }
 });
 
+test('a whole-home allowlist keeps farm homes, tool auth stores and env files blocked', () => {
+  const blockedPaths = [
+    '~/.config/key-rotation/state.json',
+    '~/.farmslot/gateways.json',
+    '~/.farmslot/auth-profiles.json',
+    '~/.farmslot-dev/gateways.json',
+    '~/.farmslot-dev/provider-accounts.json',
+    '/Users/alice/.Farmslot-Staging/config/instance.json',
+    '~/.expo/state.json',
+    '~/.config/gcloud/application_default_credentials.json',
+    '~/.config/gcloud/configurations/config_default',
+    '~/.cursor/cli-config.json',
+    '~/.pi/agent/auth.json',
+    '~/.codex/auth.json',
+    '~/.claude/settings.json',
+    '~/dev/farmslot/pool/pool.env',
+    '~/dev/app/fixtures/.js.env',
+    '~/dev/app/providers.env',
+    '~/dev/app/providers.env.local',
+    '~/xreview/notes/secrets/plan.md',
+    '~/dotfiles/keys/deploy.key',
+    '~/dotfiles/certs/ca.pem',
+  ];
+  for (const candidate of blockedPaths) {
+    const result = checkExternalFileDenylist(candidate, { homeDir: HOME });
+    assert.equal(result.blocked, true, `expected blocked: ${candidate}`);
+    assert.ok(result.reason, `expected reason for blocked path: ${candidate}`);
+  }
+
+  const allowedPaths = [
+    '~',
+    '~/dev/farmslot/README.md',
+    '~/dev/farmslot-worktrees/fix/docs/plan.html',
+    '~/dev/app/fixtures/.js.env.example',
+    '~/dev/app/providers.env.sample',
+    '~/dev/app/pool.env.template',
+    '~/dev/app/environment.md',
+    '~/xreview/lead/briefs/report.md',
+    '~/xreview/out/board.pdf',
+    '~/dotfiles/skills/README.txt',
+    '~/.gemini/antigravity-cli/brain/notes.md',
+    '~/dev/project/.claude/skills/review.md',
+    '~/dev/project/.farmslot-cache/trace.json',
+  ];
+  for (const candidate of allowedPaths) {
+    const result = checkExternalFileDenylist(candidate, { homeDir: HOME });
+    assert.equal(result.blocked, false, `expected allowed: ${candidate} (${result.reason})`);
+  }
+});
+
+test('a link under home that resolves into a farm home or env file is blocked', async (t) => {
+  const home = await realpath(await mkdtemp(path.join(tmpdir(), 'external-denylist-home-')));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(path.join(home, '.farmslot-dev'));
+  await mkdir(path.join(home, 'dev'));
+  await writeFile(path.join(home, '.farmslot-dev', 'gateways.json'), '{}');
+  await writeFile(path.join(home, 'dev', 'pool.env'), 'TOKEN=1');
+  await symlink(path.join(home, '.farmslot-dev', 'gateways.json'), path.join(home, 'dev', 'a.md'));
+  await symlink(path.join(home, 'dev', 'pool.env'), path.join(home, 'dev', 'b.txt'));
+  for (const link of ['a.md', 'b.txt']) {
+    const lexical = path.join(home, 'dev', link);
+    assert.equal(checkExternalFileDenylist(lexical, { homeDir: home }).blocked, false, link);
+    const check = checkExternalFilePathAndRealpath(lexical, await realpath(lexical), {
+      homeDir: home,
+    });
+    assert.equal(check.blocked, true, link);
+  }
+});
+
 test('checks sensitive names on directory segments as well as file names', () => {
   for (const folder of ['credentials', 'secrets', 'archive.key', 'cert.pem']) {
     const result = checkExternalFileDenylist(`/docs/${folder}/readme.md`);

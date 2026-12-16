@@ -62,6 +62,11 @@ import {
   registerSlot,
   writePool,
 } from './pool-config.js';
+import {
+  installedProjectJson,
+  keptProjectDefaults,
+  writeInstalledProjectJson,
+} from './project-defaults.js';
 import { resolveProjectSlotSizing } from './slot-sizing.js';
 import {
   initWorkspaceState,
@@ -366,15 +371,6 @@ function keepsFarmDirs(dest: string): boolean {
   return lstatSync(dest, { throwIfNoEntry: false })?.isDirectory() ?? false;
 }
 
-/** project.json as registration installs it: the pack's, with pack.json's repo_url filled in. */
-function installedProjectJson(proj: PackProject, src: string, ws: Workspace): Buffer {
-  const content = readFileSync(join(src, 'project.json'));
-  if (!proj.repo_url) return content;
-  const projectJson = JSON.parse(content.toString('utf-8')) as { repo_url?: string };
-  projectJson.repo_url = expandPackVars(proj.repo_url, { workspace: ws.root });
-  return Buffer.from(JSON.stringify(projectJson, null, 2) + '\n');
-}
-
 /**
  * Files a pack replace of a real project dir would lose: ones the pack does not ship, or whose
  * content (or link target) differs from what registration installs. Farm-owned dirs stay in
@@ -593,6 +589,9 @@ export function registerProject(
   // A sync interrupted after deleting the tree left the installed copy at pack defaults and the
   // operator's files only in its stage: put them back before anything below reads the tree.
   const interrupted = replayInterruptedStages(backups, dest, name, progress);
+  // Read before the replace: operator worker runner/model choices outlive it (keptProjectDefaults).
+  const kept = keptProjectDefaults(join(dest, 'project.json'), join(src, 'project.json'));
+  const installedJson = installedProjectJson(proj, src, ws, kept);
   // Snapshot operator-added files (filled fixture secrets etc.) — the pack
   // ships only .sample templates, so the real files exist only here and would
   // be lost by the full-replace. Capture content + mode (secrets are 0600).
@@ -644,10 +643,7 @@ export function registerProject(
       const lost = filesPackReplaces(
         dest,
         src,
-        (rel) =>
-          rel === 'project.json'
-            ? installedProjectJson(proj, src, ws)
-            : readFileSync(join(src, rel)),
+        (rel) => (rel === 'project.json' ? installedJson : readFileSync(join(src, rel))),
         new Set(preserved.map((file) => file.rel)),
       );
       if (lost.length > 0) {
@@ -712,7 +708,7 @@ export function registerProject(
   }
 
   const projectJsonPath = join(dest, 'project.json');
-  if (proj.repo_url) writeFileSync(projectJsonPath, installedProjectJson(proj, src, ws));
+  writeInstalledProjectJson(projectJsonPath, installedJson);
   const projectJson = JSON.parse(readFileSync(projectJsonPath, 'utf-8')) as {
     repo_url?: string;
     default_branch?: string;

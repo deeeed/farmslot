@@ -635,3 +635,37 @@ test('a malformed local pool.env is a failed doctor check, not an aborted report
     ['bad-env-farm'],
   );
 });
+
+test('template ambiguity is checked only on the platforms a pack declares', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-platforms-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const pack = (name: string, platforms?: Record<string, unknown>) =>
+    writePack(root, name, {
+      'project.json': JSON.stringify({
+        name,
+        execution_templates: { sources: [], defaults: [] },
+        ...(platforms ? { platforms } : {}),
+      }),
+      'templates/worker/qa.md': '# qa\n',
+      'templates/worker/qa-mobile.md': '---\nplatforms: [android, ios]\n---\n# qa mobile\n',
+    });
+  const androidAmbiguity = (dir: string, name: string) =>
+    evaluatePackParity(dir, name)
+      .templateAmbiguities.filter((a) => a.platform === 'android')
+      .map((a) => [a.flow, a.runMode, a.templateIds]);
+  const ambiguous = [
+    ['qa', 'autonomous', ['qa/default', 'qa/mobile']],
+    ['qa', 'interactive', ['qa/default', 'qa/mobile']],
+  ];
+
+  // A desktop pack never dispatches on android: a shared android-only template is not its finding.
+  const desktop = pack('desktop-farm', { 'chrome-extension': {} });
+  assert.deepEqual(evaluatePackParity(desktop, 'desktop-farm').templateAmbiguities, []);
+  // A pack that declares android still fails on the real android ambiguity.
+  assert.deepEqual(
+    androidAmbiguity(pack('mobile-farm', { android: {} }), 'mobile-farm'),
+    ambiguous,
+  );
+  // Without declared platforms every named platform is still checked.
+  assert.deepEqual(androidAmbiguity(pack('open-farm'), 'open-farm'), ambiguous);
+});

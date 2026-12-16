@@ -29,6 +29,7 @@ import {
   projectAdd,
   registerProject,
   repairRegisteredProjectLinks,
+  syncPackProjects,
 } from './add.js';
 import type { PackJson, PackProject } from './pack.js';
 import type { PoolConfig } from './pool-config.js';
@@ -551,8 +552,57 @@ function resyncFixture(t: { after: (fn: () => void) => void }, prefix: string) {
   const state = stateWith({ p: { source: packDir, hash: '', projects: ['app-farm'], slots: [] } });
   const sync = () =>
     registerProject(proj, packDir, ws, state, 'p', { step: () => {}, info: (m) => infos.push(m) });
-  return { root, ws, src, dest: join(ws.farmslotDir, 'projects', 'app-farm'), infos, sync };
+  const dest = join(ws.farmslotDir, 'projects', 'app-farm');
+  return { root, ws, src, dest, infos, sync, proj, packDir, state };
 }
+
+test('a pack re-sync keeps operator project.defaults and merges new pack flows', (t) => {
+  const f = resyncFixture(t, 'fs-defaults-');
+  const packDefaults = { 'fix-bug': { runner: 'claude', model: 'opus' } };
+  writeFileSync(
+    join(f.src, 'project.json'),
+    JSON.stringify({ name: 'app-farm', defaults: packDefaults }),
+  );
+  f.sync();
+  const installed = () => JSON.parse(readFileSync(join(f.dest, 'project.json'), 'utf-8'));
+  // Untouched defaults install as the pack ships them, and a re-sync backs nothing up.
+  f.sync();
+  assert.deepEqual(installed().defaults, packDefaults);
+  assert.equal(existsSync(join(f.ws.farmslotDir, PACK_SYNC_BACKUPS)), false);
+
+  const operator = { runner: 'pi', model: 'litellm/deepseek-v4-flash' };
+  writeFileSync(
+    join(f.dest, 'project.json'),
+    JSON.stringify({ ...installed(), defaults: { 'fix-bug': operator } }),
+  );
+  // The pack ships a new flow, a changed pack-owned key and a changed template.
+  writeFileSync(
+    join(f.src, 'project.json'),
+    JSON.stringify({
+      name: 'app-farm',
+      default_branch: 'next',
+      defaults: { ...packDefaults, review: { runner: 'claude', model: 'opus' } },
+    }),
+  );
+  writeFileSync(join(f.src, 'templates', 'worker.md'), 'v2\n');
+  const pack: PackJson = { name: 'p', projects: [f.proj] };
+  syncPackProjects(pack, f.packDir, f.ws, f.state, { step: () => {}, info: () => {} });
+
+  const after = installed();
+  assert.deepEqual(after.defaults, {
+    'fix-bug': operator,
+    review: { runner: 'claude', model: 'opus' },
+  });
+  assert.equal(after.default_branch, 'next');
+  assert.equal(after.repo_url, 'https://example.invalid/app.git');
+  assert.equal(readFileSync(join(f.dest, 'templates', 'worker.md'), 'utf-8'), 'v2\n');
+  // Idempotent: a second sync changes nothing and backs nothing more up.
+  const before = readFileSync(join(f.dest, 'project.json'), 'utf-8');
+  const backups = readdirSync(join(f.ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm'));
+  f.sync();
+  assert.equal(readFileSync(join(f.dest, 'project.json'), 'utf-8'), before);
+  assert.deepEqual(readdirSync(join(f.ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm')), backups);
+});
 
 test('a pack re-sync keeps curated learnings', (t) => {
   const f = resyncFixture(t, 'fs-learnings-');

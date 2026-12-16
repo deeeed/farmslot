@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -57,10 +58,16 @@ const source = resolveFarmPaths({
   role: 'gateway',
   checkoutRoot: process.env.FARMSLOT_ROOT || fileURLToPath(new URL('../../', import.meta.url)),
 });
+// The deploying CLI's profile store (gateways.json, logins) for --drain and checks: a dev target
+// pairs with this machine's dev home unless FARMSLOT_HOME names one. Pool and projects stay put.
+const sourceHome =
+  legacy === 'dev' && !process.env.FARMSLOT_HOME?.trim()
+    ? path.join(os.homedir(), '.farmslot-dev')
+    : source.home;
 const values = {
   SOURCE_POOL_DIR: source.pool,
   SOURCE_PROJECTS_DIR: source.projects,
-  SOURCE_HOME: source.home,
+  SOURCE_HOME: sourceHome,
   INSTANCE: config ? paths.instance : legacy,
   FARM_LAYOUT: String(paths.layout),
   REMOTE_DIR: paths.code.node,

@@ -1,0 +1,3 @@
+- fix(update): `farmslot update` and `project add` re-syncs keep the operator's per-flow `project.json` `defaults` (worker runner/model) and add only the flows the pack newly ships, so a custom worker model no longer reverts to the pack default and breaks `fix-bug` dispatch.
+- fix(doctor): pack parity checks execution-template ambiguity only on platforms the pack declares in `platforms`, so a shared Android template no longer fails `farmslot doctor` and `farmslot update` for a desktop or extension pack.
+- fix(deploy): `deploy-node.sh --instance dev` runs `--drain` and its CLI checks against `~/.farmslot-dev` when `FARMSLOT_HOME` is unset, so the drain finds the dev gateway login. Pool and projects sources are unchanged.

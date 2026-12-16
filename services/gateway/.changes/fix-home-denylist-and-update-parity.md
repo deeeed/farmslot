@@ -1,0 +1,1 @@
+- fix(security): external file previews now block `~/.farmslot` and every `~/.farmslot-*` home, `~/.config/key-rotation`, `~/.config/gcloud`, `~/.expo`, local agent CLI config homes, and any `*.env` file (`.example`, `.sample` and `.template` copies stay readable), so `externalFileAllowlistRoots: ["~"]` is safe to set.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -1006,8 +1006,9 @@ for (const instance of ['prod', 'dev']) {
     const expected = {
       script: fs.realpathSync(fixture.entry),
       gwUrl,
-      // Explicit source-home export selects the same legacy worker profile.
-      farmslotHome: path.join(fixture.home, '.farmslot'),
+      // The stubbed ssh runs locally, so the check inherits the source home the deploy exports:
+      // the dev profile store for a dev instance.
+      farmslotHome: path.join(fixture.home, instance === 'dev' ? '.farmslot-dev' : '.farmslot'),
       credentials: [],
     };
     assert.deepEqual(fixture.calls(), [
@@ -3018,6 +3019,49 @@ test('deploy-node --drain binds to the deployed instance gateway, not FARMSLOT_U
   assert.equal(url, `ws://127.0.0.1:${port}`, 'the drain goes where the dev node registers');
   assert.notEqual(port, '7777');
   assert.deepEqual(fixture.calls(), [], 'a dry run drains nothing');
+});
+
+// --drain and the deploy checks run this machine's CLI with FARMSLOT_HOME=SOURCE_HOME: a dev
+// target needs the dev profile store, or the drain finds no login for the dev gateway.
+test('a dev deploy uses the dev CLI home unless FARMSLOT_HOME names one', async (t) => {
+  const userHome = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-source-home-'));
+  t.after(() => fs.rmSync(userHome, { recursive: true, force: true }));
+  const script = path.join(repo, 'scripts/lib/deploy-paths.mts');
+  // One tsx process per case, all at once: each pays a full TypeScript startup.
+  const resolve = (targetHome, { marker = '', farmslotHome } = {}) =>
+    new Promise((done, fail) => {
+      const env = { ...process.env, HOME: userHome };
+      delete env.FARMSLOT_HOME;
+      delete env.FARMSLOT_ROOT;
+      if (farmslotHome) env.FARMSLOT_HOME = farmslotHome;
+      const child = execFile(
+        process.execPath,
+        ['--import', 'tsx', script, targetHome, '/remote', '501', ''],
+        { cwd: repo, env, encoding: 'utf8', timeout: 10_000 },
+        (error, stdout) => {
+          if (error) return fail(error);
+          const values = {};
+          for (const [, key, value] of stdout.matchAll(/^(SOURCE_\w+)='(.*)'$/gm))
+            values[key] = value;
+          done(values);
+        },
+      );
+      child.stdin.end(marker);
+    });
+  const explicit = path.join(userHome, 'chosen');
+  const [prod, dev, chosen, layout2] = await Promise.all([
+    resolve('/remote/.farmslot'),
+    resolve('/remote/.farmslot-dev'),
+    resolve('/remote/.farmslot-dev', { farmslotHome: explicit }),
+    resolve('/remote/custom', { marker: JSON.stringify({ layout: 2, name: 'custom' }) }),
+  ]);
+  assert.equal(prod.SOURCE_HOME, path.join(userHome, '.farmslot'));
+  assert.equal(dev.SOURCE_HOME, path.join(userHome, '.farmslot-dev'));
+  // Only the profile home moves: the pool and projects a deploy syncs stay the checkout's.
+  assert.equal(dev.SOURCE_POOL_DIR, prod.SOURCE_POOL_DIR);
+  assert.equal(dev.SOURCE_PROJECTS_DIR, prod.SOURCE_PROJECTS_DIR);
+  assert.equal(chosen.SOURCE_HOME, explicit);
+  assert.equal(layout2.SOURCE_HOME, path.join(userHome, '.farmslot'));
 });
 
 test('deploy-node refuses --drain without a service restart or with a bad timeout', (t) => {

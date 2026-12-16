@@ -10,7 +10,7 @@ export interface ExternalFileDenylistResult {
   reason?: string;
 }
 
-const ALLOWED_ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template']);
+const ALLOWED_ENV_TEMPLATE_SUFFIXES = new Set(['.example', '.sample', '.template']);
 const BLOCKED_SEGMENTS = new Set(['.git', '.ssh', '.gnupg', '.aws', '.kube', '.docker', '.azure']);
 const BLOCKED_EXACT_FILENAMES = new Set(['.netrc', '.npmrc', '.pypirc']);
 const BLOCKED_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx', '.jks', '.keystore'] as const;
@@ -19,8 +19,17 @@ const BLOCKED_HOME_SUBTREES: ReadonlyArray<{ parts: readonly string[]; label: st
   { parts: ['.config', 'gh'], label: '~/.config/gh' },
   { parts: ['.config', 'op'], label: '~/.config/op' },
   { parts: ['.config', 'hub'], label: '~/.config/hub' },
+  { parts: ['.config', 'gcloud'], label: '~/.config/gcloud' },
+  { parts: ['.config', 'key-rotation'], label: '~/.config/key-rotation' },
   { parts: ['library', 'keychains'], label: '~/Library/Keychains' },
+  // Tool CLIs keep their logins and tokens here.
+  { parts: ['.expo'], label: '~/.expo' },
+  { parts: ['.cursor'], label: '~/.cursor' },
+  { parts: ['.pi'], label: '~/.pi' },
+  { parts: ['.codex'], label: '~/.codex' },
+  { parts: ['.claude'], label: '~/.claude' },
 ];
+const FARM_HOME_SEGMENT = /^\.farmslot(?:-.+)?$/;
 const BLOCKED_ETC_FILES = new Set([
   '/etc/shadow',
   '/etc/shadow-',
@@ -93,6 +102,11 @@ function checkHomeSubtrees(
         return { blocked: true, reason: `sensitive directory ${subtree.label}` };
       }
     }
+    // Every farm home (default and `-<instance>` ones) holds gateway logins and provider keys.
+    const top = lowerSegments[offset];
+    if (top && FARM_HOME_SEGMENT.test(top)) {
+      return { blocked: true, reason: `sensitive farm home ~/${top}` };
+    }
   }
   return null;
 }
@@ -110,12 +124,18 @@ function checkSystemPaths(lowerNormalized: string): ExternalFileDenylistResult |
   return null;
 }
 
+/** `.env`, `providers.env` and their `.local`-style variants; `.env.example`-style templates are not secrets. */
+function isEnvSecretName(base: string): boolean {
+  const match = /\.env(\.[^/]*)?$/.exec(base);
+  return match !== null && !(match[1] && ALLOWED_ENV_TEMPLATE_SUFFIXES.has(match[1]));
+}
+
 function checkBasename(base: string): ExternalFileDenylistResult | null {
   if (!base) return null;
   if (BLOCKED_EXACT_FILENAMES.has(base)) {
     return { blocked: true, reason: `sensitive credential file ${base}` };
   }
-  if ((base === '.env' || base.startsWith('.env.')) && !ALLOWED_ENV_TEMPLATES.has(base)) {
+  if (isEnvSecretName(base)) {
     return { blocked: true, reason: `environment secret file ${base}` };
   }
   for (const ext of BLOCKED_EXTENSIONS) {
