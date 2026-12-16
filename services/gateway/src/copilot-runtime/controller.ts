@@ -148,8 +148,7 @@ function initialSafetyTier(): 'dangerous' | 'sandboxed' {
 function configuredOwner(): string {
   const owner = localNativeOwner();
   if (!owner) throw new Error('Configure the gateway native owner before starting the Co-Pilot');
-  requireGenerationZeroOwner(owner);
-  return owner;
+  return requireGenerationZeroOwner(owner);
 }
 export interface CopilotRuntimeControllerOptions {
   store?: CopilotRuntimeStore;
