@@ -153,11 +153,13 @@ export async function steerSessionInput(
   const record = ownedRecord(state, owner, id);
   const adapter = record.adapter;
   const normalizedAttachments = attachments?.length ? attachments : undefined;
-  const nativeSteer = Boolean(adapter?.steer && record.info.capabilities.steer);
+  const steerCapable = Boolean(adapter?.steer && record.info.capabilities.steer);
+  // A turn the runner started itself may have nothing to steer into: the message waits in the queue.
+  const nativeSteer = steerCapable && adapter?.canSteer?.() !== false;
   // Interrupting cancels the runner's async subagents with the turn. While they run, the message
   // waits in the queue instead (the receipt says queued, not steered).
   const interruptSteer =
-    !nativeSteer &&
+    !steerCapable &&
     Boolean(adapter?.interrupt && record.info.capabilities.interrupt) &&
     !adapter?.hasRunningSubagents?.();
   if (

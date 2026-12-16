@@ -109,7 +109,13 @@ try {
   const [childDone] = child('tool.completed');
   assert.equal(childDone?.tool?.status, 'completed', 'the child command ran to completion');
   assert.ok(childDone.at > steerAtIso, 'and finished after the steer');
-  assert.match(text(), /QUEUED_SEEN/);
+  // Both drained and steered messages were answered while the child still ran.
+  const answeredBeforeChild = events(id)
+    .filter((e) => e.type === 'text.delta' && e.sequence < childDone.sequence)
+    .map((e) => e.text)
+    .join('');
+  assert.match(answeredBeforeChild, /STEER_SEEN/);
+  assert.match(answeredBeforeChild, /QUEUED_SEEN/);
   assert.match(text(), /PARENT_DONE[\s\S]*CHILD_DONE/);
   const receipts = manager.read('owner', id).commands;
   for (const commandId of ['parent', 'steer', merged]) {

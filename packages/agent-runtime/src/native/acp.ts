@@ -374,20 +374,16 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           rpc.request('session/prompt', { sessionId: nativeSessionId, prompt }, null),
         closed: () => closed || closing,
         taken: (commandId) => publish({ type: 'command.accepted', commandId }),
-        refused: (commandId, error) =>
-          publish({
-            type: 'error',
-            commandId,
-            text: `The runner did not add the message to its turn: ${error instanceof Error ? error.message : String(error)}`,
-            data: { steerReplayMissing: true },
-          }),
+        report: publish,
         finish(outcome, tokens) {
+          const usage = { ...command?.usage, ...(tokens ? { tokens } : {}) };
+          // Checked before acceptance: a malformed reply proves nothing was taken.
+          const settled = acpPromptSettledEvents(outcome, usage);
           if ('result' in outcome) {
             skillHint = undefined;
             accept();
           }
-          const usage = { ...command?.usage, ...(tokens ? { tokens } : {}) };
-          for (const event of acpPromptSettledEvents(outcome, usage)) publish(event);
+          for (const event of settled) publish(event);
           endTurn();
         },
         protocolFailure(error) {
@@ -582,6 +578,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         },
         ...(config.promptSteer && {
           steerAcceptance: 'consumption' as const,
+          canSteer: () => prompts.active() && !closed && !closing,
           /** Joins the running prompt turn; `command.accepted` follows once the agent takes it. */
           async steer(text: string, id: string, attachments?: NativeAdapterAttachment[]) {
             if (closed || closing) throw new NativeRequestRefused('ACP session is closed');

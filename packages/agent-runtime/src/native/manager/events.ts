@@ -36,6 +36,28 @@ function classifyEventContextTooLargeDetail(event: NativeEventInput): string | u
   return classified ? redactAuthDiagnostic(classified.detail) : undefined;
 }
 
+/**
+ * The runner refused a steer before taking it, so the queued messages drained into it were never
+ * delivered: they return to the queue as they were. A lost reply is not a refusal and keeps them.
+ */
+function restoreMergedQueue(record: SessionRecord, steerId: string): void {
+  for (const command of record.commands.values()) {
+    if (
+      command.mergedIntoCommandId !== steerId ||
+      command.outcome !== 'cancelled' ||
+      command.submitted ||
+      command.generation !== record.info.generation ||
+      command.leaseId !== record.info.workerLeaseId
+    )
+      continue;
+    command.queued = true;
+    command.state = 'pending';
+    delete command.outcome;
+    delete command.mergedIntoCommandId;
+    record.commands.updateQueue(command);
+  }
+}
+
 function applyErrorEvent(
   record: SessionRecord,
   event: NativeEventInput,
@@ -50,6 +72,7 @@ function applyErrorEvent(
     if (command?.state === 'unknown') {
       command.state = 'failed';
       command.outcome = 'failed';
+      if (event.data.steerRefused === true) restoreMergedQueue(record, event.commandId);
     }
   }
   if (event.status === 'failed') record.info.state = 'closing';

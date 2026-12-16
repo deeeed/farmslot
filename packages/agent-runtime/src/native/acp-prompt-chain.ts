@@ -66,6 +66,23 @@ export function acpPromptSettledEvents(
   ];
 }
 
+/** An error reply proves the runner never took the steer: queued messages it carried go back. */
+function acpSteerRefusedEvent(commandId: string, error: unknown): NativeEventInput {
+  const reason = error instanceof Error ? error.message : String(error);
+  return {
+    type: 'error',
+    commandId,
+    text: `The runner did not add the message to its turn: ${reason}`,
+    data: { steerReplayMissing: true, steerRefused: true },
+  };
+}
+
+/** The turn goes on with the next prompt; an error the earlier one reported still shows. */
+function acpSupersededEvents(outcome: AcpPromptOutcome): NativeEventInput[] {
+  const [first] = acpPromptSettledEvents(outcome, {});
+  return 'error' in outcome ? [first!] : [];
+}
+
 const resultTokens = (outcome: AcpPromptOutcome) =>
   'result' in outcome ? acpTurnTokens(acpObject(outcome.result)) : undefined;
 
@@ -80,8 +97,8 @@ export function createAcpPromptChain(options: {
   closed(): boolean;
   /** The agent answered the earlier prompt: the steered message is now part of the turn. */
   taken(commandId: string): void;
-  /** The agent refused a steered prompt; the running turn goes on without it. */
-  refused(commandId: string, error: unknown): void;
+  /** A refused steer, or an error from a prompt a steer took over from; the turn goes on. */
+  report(event: NativeEventInput): void;
   /** The turn's last prompt settled. `tokens` covers every prompt the turn took. */
   finish(outcome: AcpPromptOutcome, tokens: NativeTurnTokens | undefined): void;
   protocolFailure(error: unknown): void;
@@ -107,7 +124,8 @@ export function createAcpPromptChain(options: {
       const index = steers.findIndex((steer) => steer.seq === mine);
       if (index < 0) return;
       const [steer] = steers.splice(index, 1);
-      if ('error' in outcome) return options.refused(steer.commandId, outcome.error);
+      if ('error' in outcome)
+        return options.report(acpSteerRefusedEvent(steer.commandId, outcome.error));
       // Answered before the prompt it joined: it ran inside this turn all the same.
       earlierTokens = addTokens(earlierTokens, resultTokens(outcome));
       return options.taken(steer.commandId);
@@ -115,6 +133,7 @@ export function createAcpPromptChain(options: {
     const tokens = addTokens(earlierTokens, resultTokens(outcome));
     const next = steers.shift();
     if (next) {
+      for (const event of acpSupersededEvents(outcome)) options.report(event);
       earlierTokens = tokens;
       live = next.seq;
       return options.taken(next.commandId);
