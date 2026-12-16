@@ -6,6 +6,7 @@ import { issuedNodeAssignments, resolveNativeExecutionNode } from '../runners/na
 
 import { readCredentialStoreSnapshot, VIRTUAL_PRINCIPAL_IDS } from './credential-store.js';
 import { requireGenerationZeroOwner } from './native-node.js';
+import { localNativeOwner } from './native-owner.js';
 
 /** Standalone supervision is an explicit person-admin capability, never node ownership. */
 export function isStandaloneAdmin(principal: Principal): boolean {
@@ -36,7 +37,7 @@ export function standaloneOwners(principal: Principal): Map<string, string> {
         : [],
     ),
   );
-  const local = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const local = localNativeOwner();
   if (local) owners.set('local', local);
   return owners;
 }
@@ -57,7 +58,7 @@ const waitTargets = new WeakMap<CredentialStore, { local?: string; targets: Wait
  * credential was revoked is none: the router refuses it, so nothing about it can be checked.
  */
 export function standaloneWaitTargets(store = readCredentialStoreSnapshot()): WaitTargets {
-  const local = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const local = localNativeOwner();
   const known = waitTargets.get(store);
   if (known && known.local === local) return known.targets;
   const owners = new Set(
@@ -78,7 +79,7 @@ export function standaloneOwner(principal: Principal, executionNodeId: string): 
   assertStandaloneAdmin(principal);
   const owner =
     executionNodeId === 'local'
-      ? process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID
+      ? localNativeOwner()
       : standaloneOwners(principal).get(executionNodeId);
   const configured = readCredentialStoreSnapshot().principals.find((p) => p.id === owner);
   if (!owner || !configured || configured.subject.type === 'node')

@@ -35,6 +35,7 @@ import {
   assertNativeRunOwner,
   requireNativeProfileOwner,
   resolveNativeOwnerPosture,
+  resolveReviewWorkspaceOwner,
 } from './native-worker-owner.js';
 import { runWithSessionOriginator } from './work-originator.js';
 
@@ -483,9 +484,11 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
     rmSync(home, { recursive: true, force: true });
   });
 
-  // Unconfigured owner fails closed with actionable guidance.
+  // Unconfigured owner under explicit strict posture fails closed with actionable guidance.
   delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
   delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  assert.equal(resolveNativeOwnerPosture(), 'single-person');
+  process.env.FARMSLOT_NATIVE_OWNER_POSTURE = 'strict';
   assert.equal(resolveNativeOwnerPosture(), 'strict');
   assert.throws(
     () => requireNativeProfileOwner('arthur'),
@@ -495,7 +498,9 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
       /FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID is not configured/.test(err.message),
   );
 
-  // Solo loopback unactivated store: strict default rejects local-admin; single-operator-local admits only local-admin.
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+
+  // Solo loopback unactivated store: explicit owner binding rejects local-admin; single-operator-local admits only local-admin.
   process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'farm-automation';
   process.env.GATEWAY_HOST = '127.0.0.1';
   delete process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;
@@ -559,7 +564,7 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
   assert.equal(ownsLocalNativeProfile('arthur'), true);
   assert.equal(requireNativeProfileOwner('farm-automation'), 'farm-automation');
 
-  // Strict default (or unknown posture value) rejects arthur.
+  // Explicit owner binding (or unknown posture value) rejects arthur.
   delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
   assert.throws(
     () => requireNativeProfileOwner('arthur'),
@@ -652,4 +657,110 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
     /arthur is a replacement identity/,
   );
   assert.equal(ownsLocalNativeProfile('arthur', { principals: reusedStore }), false);
+});
+
+test('single-person gateway owns the local node by default on any bind; multi-person, proxy trust, strict and explicit owners fail closed', (t) => {
+  const adminRole = [{ role: 'admin' as const, scope: { kind: 'global' as const } }];
+  const arthur: Principal = {
+    id: 'arthur',
+    subject: { type: 'person', displayName: 'Arthur' },
+    roles: adminRole,
+  };
+  const node: Principal = {
+    id: 'node-mini',
+    subject: { type: 'node', displayName: 'mini', machine: 'mini' },
+    roles: [],
+  };
+  const solo = [arthur, node];
+  const check = (principalId: string, env: NodeJS.ProcessEnv, principals = solo) => {
+    const context = { env, principals, isActivated: true, listenHost: '0.0.0.0' };
+    const owns = ownsLocalNativeProfile(principalId, context);
+    let required: string | undefined;
+    try {
+      required = requireNativeProfileOwner(principalId, context);
+    } catch (error) {
+      if (!(error instanceof GatewayMethodError) || error.code !== 'AUTH_FORBIDDEN') throw error;
+    }
+    assert.equal(required !== undefined, owns, `${principalId} profile/ownership agree`);
+    return owns;
+  };
+
+  // Activated, bound on 0.0.0.0 / LAN, one person, no owner env: that person owns the local node.
+  assert.equal(check('arthur', {}), true);
+  assert.equal(
+    ownsLocalNativeProfile('arthur', {
+      env: {},
+      principals: solo,
+      isActivated: true,
+      listenHost: '100.64.0.7',
+    }),
+    true,
+  );
+  assert.equal(check('node-mini', {}), false);
+  assert.equal(check('stranger', {}), false);
+  // A sole non-admin person or a replacement identity never qualifies.
+  assert.equal(check('arthur', {}, [{ ...arthur, roles: [] }]), false);
+  assert.equal(check('arthur', {}, [{ ...arthur, generation: 1 }]), false);
+
+  // Second person principal: strict fail-closed.
+  const bob: Principal = { ...arthur, id: 'bob', subject: { type: 'person', displayName: 'Bob' } };
+  assert.equal(check('arthur', {}, [...solo, bob]), false);
+  assert.equal(check('bob', {}, [...solo, bob]), false);
+  // Proxy trust: strict fail-closed.
+  assert.equal(check('arthur', { FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS: '1' }), false);
+  // Explicit strict posture: fail-closed even with one person.
+  assert.equal(check('arthur', { FARMSLOT_NATIVE_OWNER_POSTURE: 'strict' }), false);
+  // Explicit owner binding wins over the default.
+  assert.equal(check('arthur', { FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'farm-automation' }), false);
+  assert.equal(check('arthur', { FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'arthur' }), true);
+
+  // Unactivated (unauthenticated) solo gateway: virtual local-admin only on loopback.
+  const unactivated = (listenHost: string) =>
+    ownsLocalNativeProfile('local-admin', {
+      env: {},
+      principals: [],
+      isActivated: false,
+      listenHost,
+    });
+  assert.equal(unactivated('127.0.0.1'), true);
+  assert.equal(unactivated('0.0.0.0'), false);
+
+  // Review workspace owner resolves from the real credential store with no owner env.
+  const home = mkdtempSync(path.join(tmpdir(), 'single-person-owner-'));
+  const saved = {
+    home: process.env.FARMSLOT_HOME,
+    owner: process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID,
+    posture: process.env.FARMSLOT_NATIVE_OWNER_POSTURE,
+    host: process.env.GATEWAY_HOST,
+  };
+  t.after(() => {
+    clearGatewayListenAddressForTests();
+    for (const [key, value] of [
+      ['FARMSLOT_HOME', saved.home],
+      ['FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID', saved.owner],
+      ['FARMSLOT_NATIVE_OWNER_POSTURE', saved.posture],
+      ['GATEWAY_HOST', saved.host],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  process.env.GATEWAY_HOST = '0.0.0.0';
+  delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  setGatewayListenAddress(undefined, 7777);
+  const writer = new CredentialStoreWriter(new CredentialStoreRuntime({ FARMSLOT_HOME: home }));
+  writer.latchActivation();
+  writer.createPrincipal(arthur.subject, adminRole, 'arthur');
+  assert.equal(
+    runWithSessionOriginator(arthur, () => resolveReviewWorkspaceOwner()),
+    'arthur',
+  );
+  process.env.FARMSLOT_NATIVE_OWNER_POSTURE = 'strict';
+  assert.throws(
+    () => runWithSessionOriginator(arthur, () => resolveReviewWorkspaceOwner()),
+    /requires an owned execution node/,
+  );
 });

@@ -5,6 +5,7 @@ import { getCopilotRuntime } from '../copilot-runtime/controller.js';
 import { nativeObservations } from '../resources/native-observations.js';
 import { refreshGatewayLocalNativeHost } from '../runners/native/host-refresh.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
+import { localNativeOwner } from '../security/native-owner.js';
 
 const keeper = new NativeHostKeeper(nativeSessionManager);
 let stopped = false;
@@ -29,7 +30,7 @@ export function startLocalNativeHost(): void {
         // Startup goes on without it: launches retry the refresh, and observation reports
         // an unavailable host rather than blocking the gateway.
         .catch((error: unknown) => console.error('[native] local host refresh failed:', error));
-  const nativeOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const nativeOwner = localNativeOwner();
   void refreshed.then(() => {
     // A validation stack may share the operator's home, and must not start a host there.
     if (!inTest && !stopped && process.env.FARMSLOT_DISABLE_ORCHESTRATION !== '1') keeper.start();
