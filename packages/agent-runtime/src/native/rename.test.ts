@@ -202,3 +202,106 @@ test('IPC decodeRequest and routeNativeSession validate native.session.rename', 
     { code: 'INVALID_PARAMS' },
   );
 });
+
+test('explicit empty-string name clears inherited alias on resume across IPC, service, and manager', async (t) => {
+  assert.deepEqual(
+    decodeRequest({
+      method: 'create',
+      owner: 'owner-a',
+      params: { runner: 'codex', cwd: '/repo', resumeSessionId: 'ns-prev', name: '' },
+    }),
+    {
+      method: 'create',
+      owner: 'owner-a',
+      params: { runner: 'codex', cwd: '/repo', resumeSessionId: 'ns-prev', name: '' },
+      requester: undefined,
+    },
+  );
+
+  const routedCreates: Array<Record<string, unknown>> = [];
+  const createStub: Pick<NativeSessionClient, 'executionNodeId' | 'create'> = {
+    executionNodeId: 'local',
+    create: async (_owner, params) => {
+      routedCreates.push({ ...params });
+      return {
+        id: 'sess-2',
+        ...(params.name ? { name: params.name } : {}),
+        generation: 'gen-2',
+        hostPid: 1,
+        runner: params.runner,
+        nativeSessionId: 'ns-2',
+        ownerPrincipalId: 'owner-a',
+        executionNodeId: 'local',
+        accountContextId: 'native-local:owner-a',
+        cwd: params.cwd,
+        executable: 'codex',
+        version: '1.0.0',
+        mode: 'default',
+        accountMode: 'native',
+        state: 'idle',
+        capabilities: {
+          modes: ['default'],
+          streaming: true,
+          tools: true,
+          approvals: true,
+          questions: true,
+          interrupt: true,
+          resume: true,
+        },
+      };
+    },
+  };
+  const routedCleared = (await routeNativeSession(
+    createStub as NativeSessionClient,
+    'owner-a',
+    Methods.NATIVE_SESSION_CREATE,
+    { runner: 'codex', cwd: '/repo', resumeSessionId: 'ns-prev', name: '' },
+  )) as { session: NativeSessionInfo };
+  assert.equal(routedCreates.at(-1)?.name, '');
+  assert.equal(routedCleared.session.name, undefined);
+
+  const cwd = mkdtempSync(join(tmpdir(), 'native-resume-clear-'));
+  const oldPath = process.env.PATH;
+  const root = join(cwd, 'state');
+  writeFileSync(join(cwd, 'codex'), fixture);
+  chmodSync(join(cwd, 'codex'), 0o700);
+  process.env.PATH = cwd + delimiter + (oldPath ?? '');
+
+  const manager = new NativeSessionManager(root);
+  const createdIds: string[] = [];
+  t.after(async () => {
+    for (const id of createdIds) {
+      await manager.close('owner-a', id).catch(() => {});
+    }
+    if (oldPath === undefined) delete process.env.PATH;
+    else process.env.PATH = oldPath;
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  const initial = await manager.create('owner-a', { runner: 'codex', cwd, name: 'pilot-alias' });
+  createdIds.push(initial.id);
+  assert.equal(initial.name, 'pilot-alias');
+  await manager.close('owner-a', initial.id);
+
+  // Anonymous resume inherits the alias when still available.
+  const inherited = await manager.create('owner-a', {
+    runner: 'codex',
+    cwd,
+    resumeSessionId: initial.nativeSessionId,
+  });
+  createdIds.push(inherited.id);
+  assert.equal(inherited.name, 'pilot-alias');
+  await manager.close('owner-a', inherited.id);
+
+  // Explicit empty-string clear drops the inherited alias even when another active session holds it.
+  const holder = await manager.create('owner-a', { runner: 'codex', cwd, name: 'pilot-alias' });
+  createdIds.push(holder.id);
+  const cleared = await manager.create('owner-a', {
+    runner: 'codex',
+    cwd,
+    resumeSessionId: inherited.nativeSessionId,
+    name: '',
+  });
+  createdIds.push(cleared.id);
+  assert.equal(cleared.name, undefined);
+});

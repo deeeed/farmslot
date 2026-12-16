@@ -344,6 +344,7 @@ test('native.session.create allows naming and alias-preserving resume when only 
     },
   };
   localSessions.push(closedSession);
+  const previousLocalName = localSessions[0]!.name;
   try {
     unavailableNodes = [{ executionNodeId: 'macpro', message: 'offline' }];
     createCalls.length = 0;
@@ -381,7 +382,7 @@ test('native.session.create allows naming and alias-preserving resume when only 
       { code: 'INVALID_PARAMS' },
     );
 
-    // Failing/dropping when the target node itself ('local') is unavailable.
+    // Reject named create and clear inherited alias on anonymous resume when target node ('local') is unavailable.
     unavailableNodes = [{ executionNodeId: 'local', message: 'offline' }];
     await assert.rejects(
       runWithSessionOriginator(arthur, () =>
@@ -404,7 +405,8 @@ test('native.session.create allows naming and alias-preserving resume when only 
     assert.equal(createCalls.at(-1)?.params.name, '');
   } finally {
     unavailableNodes = [];
-    delete localSessions[0]!.name;
+    if (previousLocalName === undefined) delete localSessions[0]!.name;
+    else localSessions[0]!.name = previousLocalName;
     const idx = localSessions.findIndex((s) => s.id === closedSession.id);
     if (idx >= 0) localSessions.splice(idx, 1);
   }

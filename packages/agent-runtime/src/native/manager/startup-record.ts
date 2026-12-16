@@ -235,6 +235,7 @@ export function resolveSessionName(
   workerLaunch?: NativeWorkerLaunch,
 ): string | undefined {
   if (requestedName !== undefined) {
+    if (requestedName === '') return undefined;
     assertUniqueActiveName(state, ownerPrincipalId, requestedName, previous?.info.id);
     return requestedName;
   }

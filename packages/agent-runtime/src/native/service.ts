@@ -301,7 +301,7 @@ export async function routeNativeSession(
           const parsedName = normalizeNativeSessionName(p.name);
           if (!parsedName.ok)
             throw new NativeSessionMethodError('INVALID_PARAMS', parsedName.error);
-          if (parsedName.name !== undefined) params.name = parsedName.name;
+          params.name = parsedName.name ?? '';
         }
         applyRouteSessionEnv(params, p.env);
         const resolvedExecutable =
