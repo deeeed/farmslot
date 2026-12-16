@@ -1,6 +1,12 @@
-import type { CopilotRuntimeSession, NativeSessionInfo, RunListRow } from '@farmslot/protocol';
+import type {
+  CopilotRuntimeSession,
+  NativeSessionInfo,
+  RunListRow,
+  TmuxWorkerRef,
+} from '@farmslot/protocol';
 
 import {
+  encodeNativePaneKey,
   isCopilotSessionActive,
   type NativeSessionPaneRef,
   type TerminalPane,
@@ -65,4 +71,33 @@ export function terminalPaneName(pane: TerminalPane, runs: readonly RunListRow[]
   if (pane.type === 'worker') return tmuxRefTitle(pane.ref);
   if (pane.type === 'slot') return pane.slotId || `Pane ${pane.index + 1}`;
   return pane.ref.label ?? pane.ref.sessionId;
+}
+
+/** Layout identity of a pane (order, expand, drag). Tints use the session identities below. */
+export function splitPaneKey(pane: TerminalPane): string {
+  if (pane.type === 'native') return encodeNativePaneKey(pane.ref);
+  if (pane.type === 'run') return `run:${pane.runId}`;
+  if (pane.type === 'worker') return `worker:${pane.ref.nodeId}:${pane.ref.target}`;
+  return `slot:${pane.slotId || pane.index}`;
+}
+
+/** Tints follow the exact run, so the next run on the same slot starts untinted. */
+export function runTintKey(runId: string): string {
+  return `run:${runId}`;
+}
+
+/** Linked tmux sessions can share one pane; each session keeps its own tint. */
+export function tmuxTintKey(ref: Pick<TmuxWorkerRef, 'nodeId' | 'session' | 'target'>): string {
+  return `tmux:${ref.nodeId}:${ref.session}:${ref.target}`;
+}
+
+/**
+ * Tint identity for a tiled pane: the chat session, run or tmux session it shows, never the
+ * slot or pane container. A slot pane with no current run has no tint.
+ */
+export function paneTintKey(pane: TerminalPane, slotRunId: string): string | null {
+  if (pane.type === 'native') return encodeNativePaneKey(pane.ref);
+  if (pane.type === 'run') return runTintKey(pane.runId);
+  if (pane.type === 'worker') return tmuxTintKey(pane.ref);
+  return slotRunId ? runTintKey(slotRunId) : null;
 }

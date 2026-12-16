@@ -26,9 +26,25 @@ test('runner badge trims values, falls back to a neutral color and labels idle a
       runner: 'mystery',
       model: 'x-1',
       effort: 'high',
-      title: 'runner=mystery model=x-1 effort=high (last known, not running)',
+      title: 'mystery/x-1 · high (last known, not running)',
     },
   );
   assert.equal(runnerModelBadgePresentation({ runner: '', model: ' ' }), null);
   assert.equal(runnerModelBadgePresentation({ model: 'gpt' })?.runner, 'runner');
+});
+
+test('runner badge effort follows the protocol label: blank reads default, off stays off', () => {
+  assert.equal(
+    runnerModelBadgePresentation({ runner: 'codex', model: 'm', effort: null })?.effort,
+    'default',
+  );
+  assert.equal(
+    runnerModelBadgePresentation({ runner: 'codex', model: 'm', effort: ' ' })?.effort,
+    'default',
+  );
+  assert.equal(
+    runnerModelBadgePresentation({ runner: 'pi', model: 'm', effort: 'OFF' })?.effort,
+    'off',
+  );
+  assert.equal(runnerModelBadgePresentation({ runner: 'pi', model: 'm' })?.effort, '');
 });

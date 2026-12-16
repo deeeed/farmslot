@@ -30,11 +30,16 @@ export const splitViewArrangeStyles = css`
     border-left: 3px solid var(--session-accent);
   }
 
+  /* Tint uses outline and plain borders so attention box-shadows and borders stay visible. */
   .pane-slot[data-session-tint] {
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--session-accent) 70%, transparent);
+    outline: 1px solid color-mix(in srgb, var(--session-accent) 70%, transparent);
+    outline-offset: 1px;
   }
 
-  .pane-slot[data-session-tint] .native-grid-pane {
+  .pane-slot[data-session-tint]
+    .native-grid-pane:not([data-pane-attention='needs-input']):not(
+      [data-pane-attention='stalled']
+    ) {
     border-color: color-mix(in srgb, var(--session-accent) 60%, transparent);
   }
 

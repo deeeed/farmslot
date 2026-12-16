@@ -11,6 +11,8 @@ export class RunnerModelBadge extends LitElement {
   @property() runner = '';
   @property() model = '';
   @property() effort = '';
+  /** Set when the screen shows effort; a blank effort then reads `default`. */
+  @property({ type: Boolean, attribute: 'with-effort' }) withEffort = false;
   @property({ type: Boolean, reflect: true }) idle = false;
 
   static styles = css`
@@ -60,7 +62,12 @@ export class RunnerModelBadge extends LitElement {
   `;
 
   render() {
-    const badge = runnerModelBadgePresentation(this);
+    const badge = runnerModelBadgePresentation({
+      runner: this.runner,
+      model: this.model,
+      effort: this.withEffort ? this.effort : undefined,
+      idle: this.idle,
+    });
     if (!badge) return nothing;
     return html`<span
       class="badge"

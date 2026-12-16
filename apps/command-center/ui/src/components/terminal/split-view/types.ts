@@ -40,6 +40,8 @@ export interface TerminalSplitViewHost {
   /** Saved visual pane order (pane keys); panes not listed keep natural order first. */
   _paneOrder: string[];
   _draggingPane: string | null;
+  /** Render cache: first-render order of live panes, so a reorder never moves their DOM. */
+  _paneMountOrder: string[];
   /** Per-session tint keyed by pane key (`native:<node>:<id>`, `run:<id>`, ...). */
   _sessionTints: Record<string, SessionTintId>;
   _tintPickerOpen: string | null;

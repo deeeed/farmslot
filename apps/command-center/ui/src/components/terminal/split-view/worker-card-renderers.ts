@@ -40,8 +40,7 @@ import {
   toggleWorkerWatch,
 } from './pane-actions-controller.js';
 import { renderSessionTintPicker } from './pane-arrange.js';
-import { splitPaneKey } from './selectors.js';
-import { cwdFolder, nativeSessionIdentity } from './session-identity.js';
+import { cwdFolder, nativeSessionIdentity, runTintKey, tmuxTintKey } from './session-identity.js';
 import { type SessionTintId, sessionTintStyle } from './session-tint.js';
 import type { TerminalSplitViewHost } from './types.js';
 
@@ -194,11 +193,7 @@ export function renderAttentionRunCard(
     Boolean(run.slotId && host._selectedSlots.includes(run.slotId));
   const title = run.slotId ? `${run.slotId} · ${run.ticketOrPr}` : run.ticketOrPr;
   const engine = resolveRunEngine(run);
-  const tintKey = splitPaneKey(
-    hasReviewWorkspace || !run.slotId
-      ? { type: 'run', runId: run.id }
-      : { type: 'slot', slotId: run.slotId, index: 0 },
-  );
+  const tintKey = runTintKey(run.id);
   const tint = cardTint(host, tintKey);
   return html`<div
     class="worker-chip live ${cardAttentionClass(attention)}"
@@ -249,7 +244,7 @@ function renderSessionCard(
   // A paced reread still blocks the action, but native disabling would drop focus.
   const endDisabled = cannotEnd || !host._workerInventoryVerified || !host.workerQuery.actable;
   const attention = classifyTmuxWorkerAttention(worker);
-  const tintKey = splitPaneKey({ type: 'worker', ref });
+  const tintKey = tmuxTintKey(ref);
   const tint = cardTint(host, tintKey);
   return html`<div
     data-session=${ref.session}

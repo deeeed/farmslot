@@ -1,11 +1,13 @@
 import { html, nothing } from 'lit';
 
 import {
+  saveTerminalNativePanes,
   saveTerminalPaneOrder,
   saveTerminalSessionTints,
 } from '../../../utils/terminal-split-storage.js';
+import { encodeNativePaneKey } from '../split-view-model.js';
 
-import { movePaneKey, shiftPaneKey } from './pane-order.js';
+import { movePaneKey, shiftPaneKey, sortByKeys } from './pane-order.js';
 import {
   SESSION_TINTS,
   sessionTintAccent,
@@ -22,11 +24,21 @@ export interface PaneKeys {
   all: readonly string[];
 }
 
-/** Reorders touch displayed panes only; panes beyond layout capacity keep their place after them. */
+/**
+ * Reorders touch displayed panes only; panes beyond layout capacity keep their place after them.
+ * Chat panes are also reordered in the canonical selection, which the Sessions URL
+ * (\`nativePanes\`) records as a new history entry, so copied links and Back/Forward keep it.
+ */
 function commitPaneOrder(host: TerminalSplitViewHost, keys: PaneKeys, visible: string[]): void {
   const next = [...visible, ...keys.all.filter((key) => !visible.includes(key))];
   host._paneOrder = next;
   saveTerminalPaneOrder(next);
+  host._selectedNativeSessions = sortByKeys(
+    host._selectedNativeSessions,
+    next,
+    encodeNativePaneKey,
+  );
+  saveTerminalNativePanes(host._selectedNativeSessions);
 }
 
 export function setSessionTint(
@@ -187,12 +199,13 @@ export function paneDropHandlers(host: TerminalSplitViewHost, key: string, keys:
 export function renderPaneArrangeBar(
   host: TerminalSplitViewHost,
   key: string,
+  tintKey: string | null,
   keys: PaneKeys,
   name: string,
 ) {
   return html`<div class="pane-arrange-bar" data-pane-arrange=${key}>
     ${renderPaneMoveControls(host, key, keys, name)}
     <span class="pane-arrange-name session-name" title=${name}>${name}</span>
-    ${renderSessionTintPicker(host, key, name, 'pane')}
+    ${tintKey ? renderSessionTintPicker(host, tintKey, name, 'pane') : nothing}
   </div>`;
 }

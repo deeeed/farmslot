@@ -1,17 +1,49 @@
 /**
  * Apply the saved pane order. Panes without a saved position keep their natural
  * order and come first, so a newly opened pane is never pushed past layout capacity.
+ * Items for which `fixedSequence` is true keep their relative natural order (the
+ * Sessions URL owns the order of chat panes); the saved order only places them
+ * among the other panes.
  */
 export function orderPaneItems<T>(
   items: readonly T[],
   order: readonly string[],
   key: (item: T) => string,
+  fixedSequence: (item: T) => boolean = () => false,
 ): T[] {
   const rank = new Map(order.map((k, index) => [k, index]));
-  return items
+  const ranked = items
     .map((item, index) => ({ item, index, rank: rank.get(key(item)) ?? -1 }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
     .map(({ item }) => item);
+  const sequence = items.filter(fixedSequence);
+  let next = 0;
+  return ranked.map((item) => (fixedSequence(item) ? sequence[next++] : item));
+}
+
+/** Sort `items` by their key's position in `keys`; unknown keys keep their order at the end. */
+export function sortByKeys<T>(
+  items: readonly T[],
+  keys: readonly string[],
+  key: (item: T) => string,
+): T[] {
+  const rank = new Map(keys.map((k, index) => [k, index]));
+  return items
+    .map((item, index) => ({ item, index, rank: rank.get(key(item)) ?? keys.length }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ item }) => item);
+}
+
+/**
+ * DOM order for live panes: the order each pane was first rendered in. Reordering only
+ * changes CSS \`order\`, so a live chat or terminal is never moved in the DOM (a move
+ * disconnects and reconnects its stream).
+ */
+export function stableMountOrder(previous: readonly string[], keys: readonly string[]): string[] {
+  const live = new Set(keys);
+  const kept = previous.filter((k) => live.has(k));
+  const seen = new Set(kept);
+  return [...kept, ...keys.filter((k) => !seen.has(k))];
 }
 
 /** Move `from` into the position currently held by `to`. */

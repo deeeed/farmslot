@@ -70,8 +70,14 @@ export function formatTransportLabel(transport: 'tmux' | 'native'): string {
   return transport === 'native' ? 'Chat' : 'CLI Terminal';
 }
 
-export function buildExecutionSummaryParts(input: ExecutionSummaryInput): string[] {
-  const parts: string[] = [formatRunnerLabel(input.runner), input.model || 'default model'];
+/** Runner and model render as the shared badge; `details` are the remaining summary chips. */
+export interface ExecutionSummary {
+  engine: { runner: string; model: string };
+  details: string[];
+}
+
+export function buildExecutionSummary(input: ExecutionSummaryInput): ExecutionSummary {
+  const parts: string[] = [];
   if (input.effort) parts.push(input.effort);
   parts.push(formatTransportLabel(input.transport));
   if (input.flowType !== 'review-pr') {
@@ -86,7 +92,7 @@ export function buildExecutionSummaryParts(input: ExecutionSummaryInput): string
   if (input.reviewCount > 0) {
     parts.push(`${input.reviewCount} review${input.reviewCount === 1 ? '' : 's'}`);
   }
-  return parts;
+  return { engine: { runner: input.runner, model: input.model }, details: parts };
 }
 
 export interface CustomExecutionOptionsInput {
@@ -317,9 +323,8 @@ export interface DispatchAdvancedViewStateInput {
 export interface DispatchAdvancedViewState {
   expanded: boolean;
   hasCustomOptions: boolean;
-  summaryParts: string[];
-  /** Runner/model shown as the shared badge ahead of the remaining summary parts. */
-  summaryEngine: { runner: string; model: string };
+  summaryEngine: ExecutionSummary['engine'];
+  summaryDetails: string[];
   transportPreferenceHint: string;
 }
 
@@ -340,6 +345,20 @@ export function deriveDispatchAdvancedViewState(
     hasReviewMachineOverride: input.hasReviewMachineOverride,
     hasTemplateError: input.hasTemplateError,
   };
+  const summary = buildExecutionSummary({
+    runner: input.runner,
+    model: input.model,
+    effort: input.effort,
+    transport: input.transport,
+    flowType: input.flowType,
+    skipPrepare: input.skipPrepare,
+    prepareProfile: input.prepareProfile,
+    appLabel: input.appLabel,
+    domain: input.domain,
+    selectedSlotOverride: input.selectedSlotOverride,
+    explicitSlot: input.explicitSlot,
+    reviewCount: input.reviewSequenceLength,
+  });
   return {
     expanded: shouldAutoExpandDispatchAdvanced({
       userToggled: input.userToggled,
@@ -348,21 +367,8 @@ export function deriveDispatchAdvancedViewState(
       customOptions,
     }),
     hasCustomOptions: hasCustomExecutionOptions(customOptions),
-    summaryParts: buildExecutionSummaryParts({
-      runner: input.runner,
-      model: input.model,
-      effort: input.effort,
-      transport: input.transport,
-      flowType: input.flowType,
-      skipPrepare: input.skipPrepare,
-      prepareProfile: input.prepareProfile,
-      appLabel: input.appLabel,
-      domain: input.domain,
-      selectedSlotOverride: input.selectedSlotOverride,
-      explicitSlot: input.explicitSlot,
-      reviewCount: input.reviewSequenceLength,
-    }),
-    summaryEngine: { runner: input.runner, model: input.model },
+    summaryEngine: summary.engine,
+    summaryDetails: summary.details,
     transportPreferenceHint: formatTransportHint(input.transportSource),
   };
 }

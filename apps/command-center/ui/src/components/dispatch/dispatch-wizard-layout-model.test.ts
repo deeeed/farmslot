@@ -4,7 +4,7 @@ import test from 'node:test';
 import type { DispatchCandidatesResult, SlotStatus } from '@farmslot/protocol';
 
 import {
-  buildExecutionSummaryParts,
+  buildExecutionSummary,
   deriveDispatchAdvancedViewState,
   filterDispatchProjects,
   formatTransportHint,
@@ -50,9 +50,9 @@ test('filterDispatchProjects shows inline filter only when more than 6 projects 
   assert.deepEqual(empty.visibleProjects, []);
 });
 
-test('buildExecutionSummaryParts renders concise summary chips including overrides', () => {
+test('buildExecutionSummary returns the engine apart from the remaining summary chips', () => {
   assert.deepEqual(
-    buildExecutionSummaryParts({
+    buildExecutionSummary({
       runner: 'claude',
       model: 'opus',
       effort: 'medium',
@@ -65,11 +65,11 @@ test('buildExecutionSummaryParts renders concise summary chips including overrid
       explicitSlot: false,
       reviewCount: 0,
     }),
-    ['Claude', 'opus', 'medium', 'Chat', 'Full Prepare'],
+    { engine: { runner: 'claude', model: 'opus' }, details: ['medium', 'Chat', 'Full Prepare'] },
   );
 
   assert.deepEqual(
-    buildExecutionSummaryParts({
+    buildExecutionSummary({
       runner: 'codex',
       model: '',
       effort: '',
@@ -83,16 +83,17 @@ test('buildExecutionSummaryParts renders concise summary chips including overrid
       explicitSlot: true,
       reviewCount: 2,
     }),
-    [
-      'Codex',
-      'default model',
-      'CLI Terminal',
-      'Skip Prepare',
-      'app: mobile',
-      'domain: ios',
-      'slot: slot-2',
-      '2 reviews',
-    ],
+    {
+      engine: { runner: 'codex', model: '' },
+      details: [
+        'CLI Terminal',
+        'Skip Prepare',
+        'app: mobile',
+        'domain: ios',
+        'slot: slot-2',
+        '2 reviews',
+      ],
+    },
   );
 });
 
@@ -169,7 +170,8 @@ test('progressive disclosure stays collapsed by default, auto-expands on custom 
   });
   assert.equal(withApp.expanded, true);
   assert.equal(withApp.hasCustomOptions, true);
-  assert.ok(withApp.summaryParts.includes('app: mobile'));
+  assert.ok(withApp.summaryDetails.includes('app: mobile'));
+  assert.deepEqual(withApp.summaryEngine, { runner: 'claude', model: '' });
   assert.equal(withApp.transportPreferenceHint, 'Project workflow default');
 });
 

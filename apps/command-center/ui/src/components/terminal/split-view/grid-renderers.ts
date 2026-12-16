@@ -49,7 +49,7 @@ import {
   renderPaneMoveControls,
   renderSessionTintPicker,
 } from './pane-arrange.js';
-import { orderPaneItems } from './pane-order.js';
+import { orderPaneItems, sortByKeys, stableMountOrder } from './pane-order.js';
 import { saveSplitViewPreferences } from './persistence-controller.js';
 import {
   buildAttentionLookupContext,
@@ -58,7 +58,7 @@ import {
   splitGridStyle,
   splitPaneKey,
 } from './selectors.js';
-import { nativePaneIdentity, terminalPaneName } from './session-identity.js';
+import { nativePaneIdentity, paneTintKey, terminalPaneName } from './session-identity.js';
 import { sessionTintStyle } from './session-tint.js';
 import { type TerminalSplitViewHost, waitForCurrentWorkerInventory } from './types.js';
 
@@ -397,11 +397,19 @@ export function buildSplitViewPanes(host: TerminalSplitViewHost) {
     ...host._selectedWorkers.map((ref) => ({ type: 'worker' as const, ref })),
     ...slotsToShow.map((slotId, index) => ({ type: 'slot' as const, slotId, index })),
   ];
-  const allPanes = orderPaneItems(naturalPanes, host._paneOrder, splitPaneKey);
+  const allPanes = orderPaneItems(
+    naturalPanes,
+    host._paneOrder,
+    splitPaneKey,
+    (pane) => pane.type === 'native',
+  );
   return { max, slotsToShow, allPanes, panes: allPanes.slice(0, max) };
 }
 
-export function renderSplitViewGrid(host: TerminalSplitViewHost, panes: TerminalPane[]) {
+export function renderSplitViewGrid(
+  host: TerminalSplitViewHost,
+  { panes, allPanes }: Pick<ReturnType<typeof buildSplitViewPanes>, 'panes' | 'allPanes'>,
+) {
   const activeExpandedPane =
     host._expandedPane && panes.some((pane) => splitPaneKey(pane) === host._expandedPane)
       ? host._expandedPane
@@ -439,18 +447,23 @@ export function renderSplitViewGrid(host: TerminalSplitViewHost, panes: Terminal
   const attentionCtx = buildAttentionLookupContext(host);
   const paneKeys: PaneKeys = {
     visible: panes.map(splitPaneKey),
-    all: buildSplitViewPanes(host).allPanes.map(splitPaneKey),
+    all: allPanes.map(splitPaneKey),
   };
+  host._paneMountOrder = stableMountOrder(host._paneMountOrder, paneKeys.visible);
 
   return html`<div
     class="grid ${activeExpandedPane ? 'expanded' : ''}"
     style="${activeExpandedPane ? '' : splitGridStyle(host, paneCount)}"
   >
-    ${repeat(stableDomOrder(panes), splitPaneKey, (pane) => {
+    ${repeat(sortByKeys(panes, host._paneMountOrder, splitPaneKey), splitPaneKey, (pane) => {
       const attention = classifyPaneAttention(pane, attentionCtx);
       const key = splitPaneKey(pane);
       const drop = paneDropHandlers(host, key, paneKeys);
-      const tint = host._sessionTints[key];
+      const tintKey = paneTintKey(
+        pane,
+        pane.type === 'slot' && pane.slotId ? currentRunIdForSlot(pane.slotId) : '',
+      );
+      const tint = tintKey ? host._sessionTints[tintKey] : undefined;
       return html`<div
         class="pane-slot split-pane"
         data-pane-key=${key}
@@ -464,7 +477,7 @@ export function renderSplitViewGrid(host: TerminalSplitViewHost, panes: Terminal
       >
         ${pane.type === 'native'
           ? nothing
-          : renderPaneArrangeBar(host, key, paneKeys, terminalPaneName(pane, host._runs))}
+          : renderPaneArrangeBar(host, key, tintKey, paneKeys, terminalPaneName(pane, host._runs))}
         ${renderPaneContent(host, pane, attention, workerScope, mountedWorkers, paneKeys)}
       </div>`;
     })}
@@ -474,16 +487,4 @@ export function renderSplitViewGrid(host: TerminalSplitViewHost, panes: Terminal
 function paneDragState(host: TerminalSplitViewHost, key: string) {
   if (!host._draggingPane) return nothing;
   return host._draggingPane === key ? 'source' : 'target';
-}
-
-/**
- * Visual order comes from CSS \`order\`; the DOM keeps natural order so reordering never
- * remounts a live terminal or chat stream.
- */
-function stableDomOrder(panes: readonly TerminalPane[]): TerminalPane[] {
-  const typeRank = { native: 0, run: 1, worker: 2, slot: 3 } as const;
-  return panes
-    .map((pane, index) => ({ pane, index }))
-    .sort((a, b) => typeRank[a.pane.type] - typeRank[b.pane.type] || a.index - b.index)
-    .map(({ pane }) => pane);
 }

@@ -80,6 +80,7 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   @state() _draggingPane: string | null = null;
   @state() _sessionTints: Record<string, SessionTintId> = {};
   @state() _tintPickerOpen: string | null = null;
+  _paneMountOrder: string[] = [];
   @state() _expandedPane: string | null = null;
   @state() _hydrating = false;
   @state() _tmuxWorkers: TmuxWorkerSummary[] = [];
@@ -243,11 +244,12 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   }
 
   render() {
-    const { max, slotsToShow, allPanes, panes } = buildSplitViewPanes(this);
+    const built = buildSplitViewPanes(this);
+    const { max, slotsToShow, allPanes } = built;
     return html`
       ${renderSplitViewToolbar(this, slotsToShow, allPanes.length, max)}
       ${renderWorktreeReviewsPanel(this)} ${renderWorkerPanel(this)}
-      ${renderSplitViewGrid(this, panes)}
+      ${renderSplitViewGrid(this, built)}
     `;
   }
 }

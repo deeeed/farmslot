@@ -15,7 +15,8 @@ import type { SlotPrepareOptionsChangeDetail } from '../shared/slot-prepare-opti
 import type { PrepareProfileOption } from './dispatch-wizard-draft.js';
 import { DISPATCH_HELP } from './dispatch-wizard-help.js';
 import {
-  buildExecutionSummaryParts,
+  buildExecutionSummary,
+  type ExecutionSummary,
   filterDispatchProjects,
 } from './dispatch-wizard-layout-model.js';
 
@@ -48,8 +49,8 @@ export interface DispatchWizardPrimaryControlsRenderContext {
   advancedExpanded?: boolean;
   hasCustomOptions?: boolean;
   toggleAdvanced?: () => void;
-  summaryParts?: readonly string[];
-  summaryEngine?: { runner: string; model: string };
+  summaryEngine?: ExecutionSummary['engine'];
+  summaryDetails?: readonly string[];
   projectFilter?: string;
   setProjectFilter?: (value: string) => void;
   ticketId: string;
@@ -91,25 +92,21 @@ export function renderDispatchWizardPrimaryControls(
 ) {
   const advancedExpanded = ctx.advancedExpanded === true;
   const selection = ctx.executionPicker.selection;
-  const engine = ctx.summaryEngine ?? {
+  const fallback = buildExecutionSummary({
     runner: selection?.runner ?? 'claude',
     model: selection?.model ?? '',
-  };
-  const summaryParts =
-    ctx.summaryParts ??
-    buildExecutionSummaryParts({
-      runner: selection?.runner ?? 'claude',
-      model: selection?.model ?? '',
-      effort: (selection?.effort ?? '') as EffortLevel,
-      transport: ctx.transport,
-      flowType: ctx.flowType,
-      skipPrepare: ctx.skipPrepare,
-      prepareProfile: ctx.prepareProfile,
-      domain: '',
-      selectedSlotOverride: '',
-      explicitSlot: false,
-      reviewCount: 0,
-    });
+    effort: (selection?.effort ?? '') as EffortLevel,
+    transport: ctx.transport,
+    flowType: ctx.flowType,
+    skipPrepare: ctx.skipPrepare,
+    prepareProfile: ctx.prepareProfile,
+    domain: '',
+    selectedSlotOverride: '',
+    explicitSlot: false,
+    reviewCount: 0,
+  });
+  const engine = ctx.summaryEngine ?? fallback.engine;
+  const details = ctx.summaryDetails ?? fallback.details;
 
   return html`
     <div class="dispatch-card" data-testid="dispatch-work-target">
@@ -124,9 +121,7 @@ export function renderDispatchWizardPrimaryControls(
             runner: engine.runner || 'default runner',
             model: engine.model || 'default model',
           })}
-          ${summaryParts
-            .slice(2)
-            .map((part) => html`<span class="execution-summary-chip">${part}</span>`)}
+          ${details.map((part) => html`<span class="execution-summary-chip">${part}</span>`)}
         </div>
         <button
           type="button"
