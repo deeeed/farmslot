@@ -1,0 +1,2 @@
+- Antigravity sessions take steered and drained queued messages into the running turn while the parent waits on async subagents, without `session/cancel` and without stopping those subagents.
+- Steering an interrupt-only runner while its async subagents run now queues the message instead of interrupting the turn and cancelling them.

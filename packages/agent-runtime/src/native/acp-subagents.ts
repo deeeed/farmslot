@@ -155,6 +155,8 @@ export interface AcpSubagentTracker {
     subagentId?: string,
     scope?: AcpToolEventScope,
   ): void;
+  /** A spawned child has not finished yet. */
+  hasRunningChildren(): boolean;
   pollNow(): Promise<void>;
   close(): Promise<void>;
 }
@@ -379,6 +381,10 @@ class AcpSubagentTrackerImpl implements AcpSubagentTracker {
         async: true,
       },
     });
+  }
+
+  hasRunningChildren(): boolean {
+    return this.activeChildren.size > 0;
   }
 
   async pollNow(): Promise<void> {

@@ -78,6 +78,8 @@ export interface NativeAdapterSession {
    * after the turn it was sent to has ended, as the next turn.
    */
   steerAcceptance?: 'reply' | 'consumption';
+  /** Async subagents are still running; interrupting the turn would cancel them. */
+  hasRunningSubagents?(): boolean;
   respond(requestId: string, response: NativeSessionResponse): Promise<void>;
   interrupt(): Promise<void>;
   close(): Promise<void>;
