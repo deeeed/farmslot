@@ -1507,7 +1507,7 @@ function selectedPreview(
         : chosen.qaMode
           ? { qaMode: chosen.qaMode }
           : {}),
-      ...resolvePreviewExecution(slotInfo, chosen),
+      ...resolvePreviewExecution(slotInfo, slotSelectionOptionsFor(slotInfo, options) ?? chosen),
       taskId: chosen.ticketOrPr,
       ...(chosen.domain ? { domain: chosen.domain } : {}),
     },
@@ -1517,7 +1517,7 @@ function selectedPreview(
 /** Keep explicit launch choices visible on both affinity and scored previews. */
 export function resolvePreviewExecution(
   slotInfo: Pick<SlotStatus, 'runner' | 'model'>,
-  params: Pick<DispatchPreviewParams, 'runner' | 'model'>,
+  params: { runner?: string | null; model?: string | null },
 ): { runner: string; model: string } {
   const runner = params.runner ? normalizeRunner(params.runner) : resolvePreviewRunner(slotInfo);
   const model =
