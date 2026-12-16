@@ -6,6 +6,7 @@ export * from './nudge.js';
 export * from './pressure-admission.js';
 export * from './pressure-admission-control.js';
 export * from './preview.js';
+export * from './preview-execution.js';
 export * from './queue.js';
 export * from './slot-scoring.js';
 export * from './target-branch.js';

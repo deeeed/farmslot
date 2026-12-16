@@ -154,3 +154,24 @@ export function validateMachineEnv(raw: unknown, machine: string): Record<string
   }
   return Object.fromEntries(Object.entries(raw)) as Record<string, string>;
 }
+
+/**
+ * `env` shared by the given pools that `isLocal` keeps. A key those pools
+ * disagree on is left out rather than picked by file order.
+ */
+export function localPoolEnv<P extends { machine?: string; host?: string; env?: unknown }>(
+  pools: readonly P[],
+  isLocal: (pool: P) => boolean,
+): Record<string, string> {
+  const poolEnv: Record<string, string> = {};
+  const conflicts = new Set<string>();
+  for (const pool of pools) {
+    if (!isLocal(pool)) continue;
+    for (const [name, value] of Object.entries(validateMachineEnv(pool.env, pool.machine ?? ''))) {
+      if (Object.hasOwn(poolEnv, name) && poolEnv[name] !== value) conflicts.add(name);
+      else poolEnv[name] = value;
+    }
+  }
+  for (const name of conflicts) delete poolEnv[name];
+  return poolEnv;
+}

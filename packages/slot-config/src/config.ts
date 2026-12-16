@@ -31,6 +31,7 @@ export type {
 export {
   effectiveSlotMode,
   isHttpFetchForbiddenPort,
+  localPoolEnv,
   normalizeRawMachineDispatch,
   normalizeRawReviewWorkspaces,
   slotOverridesProblems,

@@ -17,6 +17,8 @@ import {
   withHostOperation,
 } from '../observability/performance.js';
 
+import { readGatewayPools, supportEnv } from './pool-env.js';
+
 const operation = 'executionTemplate.sources';
 registerHostOperations([operation]);
 
@@ -71,8 +73,14 @@ export function resolveConfiguredExecutionTemplateSources(
   config: ProjectExecutionTemplatesConfig | undefined,
   options: ResolveConfiguredExecutionTemplateSourcesOptions,
 ) {
-  const isolateEnv = Boolean((options.env ?? process.env).FARMSLOT_SKILLS_SOURCE_OVERRIDE?.trim());
+  // Clean installs write source roots into gateway-host `pool.env`; the given env still wins.
+  const env = supportEnv({ readPools: readGatewayPools, env: () => options.env ?? process.env });
+  const isolateEnv = Boolean(env.FARMSLOT_SKILLS_SOURCE_OVERRIDE?.trim());
   return withHostOperation(operation, () =>
-    resolveConfiguredExecutionTemplateSourcesAsync(config, options, makeRunGit(isolateEnv)),
+    resolveConfiguredExecutionTemplateSourcesAsync(
+      config,
+      { ...options, env },
+      makeRunGit(isolateEnv),
+    ),
   );
 }

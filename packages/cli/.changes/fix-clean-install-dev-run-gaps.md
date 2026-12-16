@@ -1,0 +1,1 @@
+- `farmslot doctor` resolves execution-template source roots from this host's `pool.env`, so roots a clean install writes there no longer show as `missing-environment`.

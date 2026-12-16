@@ -1,0 +1,2 @@
+- Execution-template sources (dev and fix-bug templates) read source roots from the gateway host's `pool.env`, as review support sources do; an exported process env value still wins.
+- Dispatch preview and run creation use the project's `defaults[flowType]` runner and model when the run names none and the slot has none, instead of falling back to the built-in default runner.

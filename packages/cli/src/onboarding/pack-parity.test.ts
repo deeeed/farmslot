@@ -565,3 +565,36 @@ test('a broken bound template source is reported and the rest of the catalog is 
     /not evaluated for ambiguity: gone \(invalid-root: /,
   );
 });
+
+test('doctor resolves configured source roots from the gateway host pool env', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-pool-env-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const library = join(root, 'library');
+  const pool = join(root, 'pool');
+  mkdirSync(library);
+  mkdirSync(pool);
+  writePack(root, 'env-farm', {
+    'project.json': JSON.stringify({
+      name: 'env-farm',
+      execution_templates: {
+        sources: [{ id: 'team:library', kind: 'package', root: { env: 'PARITY_LIBRARY_ROOT' } }],
+      },
+    }),
+  });
+  delete process.env.PARITY_LIBRARY_ROOT;
+  const unavailable = async () =>
+    (await packParitySection(root, undefined, pool)).reports.find((r) => r.project === 'env-farm')!
+      .unavailableTemplateSources;
+  assert.deepEqual(await unavailable(), [{ id: 'team:library', reason: 'missing-environment' }]);
+  // A clean install writes the root into this host's pool.env, not the process env.
+  writeFileSync(
+    join(pool, 'local.json'),
+    JSON.stringify({
+      machine: 'local',
+      host: 'localhost',
+      slots: [],
+      env: { PARITY_LIBRARY_ROOT: library },
+    }),
+  );
+  assert.deepEqual(await unavailable(), []);
+});

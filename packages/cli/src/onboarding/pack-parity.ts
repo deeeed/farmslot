@@ -3,23 +3,10 @@
 import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import {
-  ExecutionTemplateSelectionError,
-  listCompatibleExecutionTemplates,
-  listExecutionTemplates,
-  projectWorkerTemplateSource,
-  resolveConfiguredExecutionTemplateSources,
-  type ResolveConfiguredExecutionTemplateSourcesOptions,
-  selectExecutionTemplate,
-  type UnavailableExecutionTemplateSource,
-} from '@farmslot/agent-runtime';
 import { resolveProjectDebriefPromptOverride, resolveTaskDebriefPrompt } from '@farmslot/handoff';
 import {
   assertSourceConfiguration,
-  EXECUTION_TEMPLATE_DOMAIN_LABEL_PREFIX,
-  type ExecutionTemplateRunMode,
   parseProjectDebriefConfig,
-  type ProjectExecutionTemplatesConfig,
   type SourceConfiguration,
   type SourceEntryRef,
   type SourceLock,
@@ -33,6 +20,13 @@ import {
 } from '@farmslot/slot-config/sources';
 
 import type { DoctorCheck, DoctorSection } from './doctor.js';
+import {
+  gatewayTemplateSourceEnv,
+  type PackSourceBindingResolver,
+  type PackTemplateAmbiguity,
+  templateAmbiguities,
+  type UnavailableTemplateSource,
+} from './pack-template-ambiguities.js';
 
 export type PackParityArea = 'templates' | 'observability' | 'self-improvement';
 
@@ -43,15 +37,6 @@ export interface PackParityFinding {
   message: string;
 }
 
-/** A dispatch the pack's execution-template catalog cannot resolve without an exact id. */
-export interface PackTemplateAmbiguity {
-  flow: string;
-  runMode: ExecutionTemplateRunMode;
-  /** Absent when the ambiguity holds on every platform. */
-  platform?: string;
-  templateIds: string[];
-}
-
 export interface PackParityReport {
   project: string;
   /**
@@ -60,7 +45,7 @@ export interface PackParityReport {
    */
   templateAmbiguities: PackTemplateAmbiguity[];
   /** Configured template sources doctor could not read, so their templates were not evaluated. */
-  unavailableTemplateSources: Array<UnavailableExecutionTemplateSource & { error?: string }>;
+  unavailableTemplateSources: UnavailableTemplateSource[];
   /** Present for a source-bound pack: the verified source copy that was evaluated. */
   source?: SourceEntryRef & { commit: string; lockDigest: string };
   /** Number of baseline items checked. */
@@ -134,94 +119,18 @@ function debriefFindings(projectDir: string, projectJson: Record<string, unknown
   return findings;
 }
 
-/** The modes a dispatch resolves a template for without naming one. */
-const IMPLICIT_RUN_MODES: readonly ExecutionTemplateRunMode[] = ['autonomous', 'interactive'];
-/** Stands for a platform no template names: only `*` templates are compatible with it. */
-const ANY_OTHER_PLATFORM = '*';
-
-/** Resolves a configured source bound to a source entry, from a verified materialization. */
-export type PackSourceBindingResolver =
-  ResolveConfiguredExecutionTemplateSourcesOptions['resolveSourceBinding'];
-
-/**
- * Replay the gateway's implicit selection for every flow and run mode of a pack that uses an
- * execution-template catalog, over the same sources (the pack's worker templates plus its
- * configured sources, source-bound ones through `resolveSourceBinding`). Template-folder packs
- * pick the flow's default file and cannot be ambiguous.
- */
-function templateAmbiguities(
-  projectDir: string,
-  project: string,
-  projectJson: Record<string, unknown>,
-  resolveSourceBinding: PackSourceBindingResolver,
-): Pick<PackParityReport, 'templateAmbiguities' | 'unavailableTemplateSources'> {
-  const config = projectJson.execution_templates as ProjectExecutionTemplatesConfig | undefined;
-  if (config === undefined) return { templateAmbiguities: [], unavailableTemplateSources: [] };
-  // One source at a time: a binding that throws (say, a removed verified entry) costs only
-  // that source, which is reported, and the rest of the catalog is still evaluated.
-  const configured: PackParityReport['unavailableTemplateSources'] = [];
-  const sources = [projectWorkerTemplateSource(project, join(projectDir, 'templates'))];
-  for (const source of config.sources ?? []) {
-    try {
-      const resolved = resolveConfiguredExecutionTemplateSources(
-        { sources: [source] },
-        { projectPackRoot: projectDir, ...(resolveSourceBinding ? { resolveSourceBinding } : {}) },
-      );
-      sources.push(...resolved.sources);
-      configured.push(...resolved.unavailable);
-    } catch (error) {
-      configured.push({
-        id: source.id,
-        reason: 'invalid-root',
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-  const entries = listExecutionTemplates({ sources, includeShadowed: false });
-  const ambiguities: PackTemplateAmbiguity[] = [];
-  for (const flow of [...new Set(entries.map((entry) => entry.flow))].sort()) {
-    const named = entries
-      .filter((entry) => entry.flow === flow)
-      .flatMap((entry) => entry.platforms)
-      .filter((platform) => platform !== ANY_OTHER_PLATFORM);
-    for (const platform of [ANY_OTHER_PLATFORM, ...[...new Set(named)].sort()]) {
-      for (const runMode of IMPLICIT_RUN_MODES) {
-        try {
-          selectExecutionTemplate({ sources, flow, platform, runMode, defaults: config.defaults });
-        } catch (error) {
-          // Only ambiguity is this check's finding; other refusals have their own diagnostics.
-          if (!(error instanceof ExecutionTemplateSelectionError)) throw error;
-          if (error.code !== 'ambiguous') continue;
-          const templateIds = listCompatibleExecutionTemplates({ sources, flow, platform })
-            .filter(
-              (entry) =>
-                !entry.labels.some((label) =>
-                  label.startsWith(EXECUTION_TEMPLATE_DOMAIN_LABEL_PREFIX),
-                ),
-            )
-            .map((entry) => entry.id)
-            .sort();
-          ambiguities.push({
-            flow,
-            runMode,
-            ...(platform !== ANY_OTHER_PLATFORM ? { platform } : {}),
-            templateIds,
-          });
-        }
-      }
-    }
-  }
-  return { templateAmbiguities: ambiguities, unavailableTemplateSources: configured };
-}
-
 /** Baseline items checked per pack: templates, observability sections, debrief + learnings. */
 const BASELINE_ITEMS = WORKFLOW_TEMPLATES.length + OBSERVABILITY_SECTIONS.length + 3;
 
-/** Evaluate one pack directory (`projects/<name>`). Throws when project.json cannot be read. */
+/**
+ * Evaluate one pack directory (`projects/<name>`). Throws when project.json cannot be read.
+ * `env` resolves configured source roots as the gateway does (its pool env under process env).
+ */
 export function evaluatePackParity(
   projectDir: string,
   project: string,
   resolveSourceBinding?: PackSourceBindingResolver,
+  env?: NodeJS.ProcessEnv,
 ): PackParityReport {
   const parsed: unknown = JSON.parse(readFileSync(join(projectDir, 'project.json'), 'utf8'));
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -254,7 +163,7 @@ export function evaluatePackParity(
   }
   return {
     project,
-    ...templateAmbiguities(projectDir, project, projectJson, resolveSourceBinding),
+    ...templateAmbiguities(projectDir, project, projectJson, resolveSourceBinding, env),
     checked: BASELINE_ITEMS,
     score: Math.round(((BASELINE_ITEMS - findings.length) / BASELINE_ITEMS) * 100),
     findings,
@@ -436,6 +345,7 @@ async function sourceBoundParity(
   sources: PackSourceInputs,
   checks: DoctorCheck[],
   reports: PackParityReport[],
+  env: NodeJS.ProcessEnv | undefined,
 ): Promise<Record<string, SourceEntryRef>> {
   let configuration: SourceConfiguration | undefined;
   try {
@@ -505,8 +415,11 @@ async function sourceBoundParity(
     try {
       root = resolveSourceBinding(binding, materialization);
       // Its configured sources resolve through the same verified materialization dispatch uses.
-      report = evaluatePackParity(root.root, project, (selection) =>
-        resolveSourceBinding(selection, materialization),
+      report = evaluatePackParity(
+        root.root,
+        project,
+        (selection) => resolveSourceBinding(selection, materialization),
+        env,
       );
     } catch (error) {
       // Advisory: a verified copy whose pack cannot be read is reported with its reason.
@@ -534,6 +447,8 @@ async function sourceBoundParity(
 export async function packParitySection(
   projectsDir: string,
   sources?: PackSourceInputs,
+  /** Gateway pool directory: its local `pool.env` resolves configured source roots. */
+  poolDir?: string,
 ): Promise<{
   section: DoctorSection;
   reports: PackParityReport[];
@@ -541,7 +456,8 @@ export async function packParitySection(
   const title = 'Pack parity';
   const checks: DoctorCheck[] = [];
   const reports: PackParityReport[] = [];
-  const sourceBoundPacks = sources ? await sourceBoundParity(sources, checks, reports) : {};
+  const env = poolDir ? gatewayTemplateSourceEnv(poolDir) : undefined;
+  const sourceBoundPacks = sources ? await sourceBoundParity(sources, checks, reports, env) : {};
   const advisory = (detail: string) => ({
     section: { title, checks: [...checks, { name: 'projects', ok: true, warn: true, detail }] },
     reports,
@@ -571,7 +487,7 @@ export async function packParitySection(
   for (const project of projects) {
     let report: PackParityReport;
     try {
-      report = evaluatePackParity(join(projectsDir, project), project);
+      report = evaluatePackParity(join(projectsDir, project), project, undefined, env);
     } catch (error) {
       // Legacy packs stay fail-open: an unreadable project.json is shown, not fatal.
       checks.push({
