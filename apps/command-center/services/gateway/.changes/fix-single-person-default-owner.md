@@ -1,0 +1,2 @@
+- A gateway with exactly one admin person and no proxy trust now treats that person as the local execution node owner on any bind address (`0.0.0.0`, LAN, Tailscale or loopback), so review and fix runs work right after `farmslot up` without `FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID` or `principal bind-native-owner`.
+- Ownership stays fail-closed when a second person exists, proxy trust is enabled, `FARMSLOT_NATIVE_OWNER_POSTURE=strict` is set, or `FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID` names another principal.
