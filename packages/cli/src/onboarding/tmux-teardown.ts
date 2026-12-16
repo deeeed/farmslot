@@ -1,7 +1,7 @@
 // tmux-teardown.ts: exact-name tmux session teardown for `farmslot uninstall`.
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 
 /** Best-effort: kill a slot's tmux session. Scoped to one session id, never kill-server,
  *  which would take down other installs' sessions on the shared default tmux server. The `=`
@@ -36,18 +36,54 @@ function isInside(child: string, dir: string): boolean {
   return c === d || c.startsWith(d + sep);
 }
 
+/** The review workspace dir (`.../runs/<workspaceId>`) a session runs in, when `tag` names it. */
+function reviewWorkspaceDir(sessionPath: string, tag: string): string | null {
+  for (let dir = realOrResolved(sessionPath); dir !== dirname(dir); dir = dirname(dir)) {
+    if (basename(dir) === tag && basename(dirname(dir)) === 'runs') return dir;
+  }
+  return null;
+}
+
+/** True when the review launch record in `<workspace>/task/.terminal-launch.json` names this
+ *  session and workspace id, i.e. the session is the one the review launcher started there. */
+function launchRecordMatches(workspaceDir: string, tag: string, session: string): boolean {
+  try {
+    const record = JSON.parse(
+      readFileSync(join(workspaceDir, 'task', '.terminal-launch.json'), 'utf-8'),
+    ) as { workspaceId?: unknown; session?: unknown };
+    return record.workspaceId === tag && record.session === session;
+  } catch {
+    return false;
+  }
+}
+
 /** Review worker sessions this install owns, from a `tmux list-sessions -F REVIEW_SESSION_FORMAT`
- *  listing: the session must carry the `@farmslot-review-workspace` tag the review launcher sets
- *  AND run from inside one of `roots` (review workspaces live under the farmslot home). An
- *  untagged session, or another install's review session, is never selected. */
+ *  listing. A session is selected only when its `@farmslot-review-workspace` tag is a plain id,
+ *  it runs inside `<root>/.../runs/<tag>` for one of the owned `roots`, and that workspace's launch
+ *  record names the same workspace id and session. Anything unverifiable is left running. */
 export function ownedReviewSessions(listing: string, roots: string[]): string[] {
   const owned: string[] = [];
   for (const line of listing.split('\n')) {
     const [name, tag, path] = line.split('\t');
-    if (!name || !tag || !path) continue;
-    if (roots.some((root) => isInside(path, root))) owned.push(name);
+    if (!name || !tag || !path || !/^[A-Za-z0-9._-]+$/.test(tag)) continue;
+    const workspace = reviewWorkspaceDir(path, tag);
+    if (!workspace || !roots.some((root) => isInside(workspace, root))) continue;
+    if (launchRecordMatches(workspace, tag, name)) owned.push(name);
   }
   return owned;
+}
+
+/** Roots whose review sessions an uninstall may stop. Review workspaces live in the home, so the
+ *  home counts only when state.json recorded it (not the --force fallback to the ambient home)
+ *  and it is not kept for another gateway (--keep-home). */
+export function reviewTeardownRoots(plan: {
+  workspaceRoot: string;
+  homeDir: string;
+  homeRecorded: boolean;
+  home: string;
+}): string[] {
+  const ownsHome = plan.homeRecorded && plan.home !== 'keep';
+  return [plan.workspaceRoot, ...(ownsHome ? [plan.homeDir] : [])];
 }
 
 /** Stop this install's review worker sessions: they outlive the stopped gateway and keep a model

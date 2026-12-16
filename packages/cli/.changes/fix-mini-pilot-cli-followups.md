@@ -1,3 +1,3 @@
-- `farmslot project add --reference <dir>` clones blobless when the reference checkout is shallow; git cannot borrow objects from a shallow repository and silently fell back to a full clone.
+- `farmslot project add --reference <dir>` clones blobless when the reference checkout is shallow; git cannot borrow objects from a shallow repository and silently fell back to a full clone. The `--reference` help says so.
 - `farmslot update` no longer reports its own `pool/.onboarding.lock` as a local change or stashes it on every run.
-- `farmslot uninstall` stops this install's review worker tmux sessions (tagged `@farmslot-review-workspace` and running inside its home or workspace) and leaves every other session alive.
+- `farmslot uninstall` stops the review worker tmux sessions it can verify as this install's: the `@farmslot-review-workspace` tag names a review workspace under the workspace or a home recorded in state.json and not kept with `--keep-home`, and that workspace's launch record names the same session. Unverifiable sessions, the `--force` fallback home and other installs' sessions are left running.

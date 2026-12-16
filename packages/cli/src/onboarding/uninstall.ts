@@ -26,7 +26,7 @@ import { ORCHESTRATOR_TASK_DIR } from '@farmslot/slot-config';
 import { GatewayService, type ServiceHost, systemServiceHost } from '../gateway-service.js';
 
 import { readPool } from './pool-config.js';
-import { killTmuxSession, teardownReviewSessions } from './tmux-teardown.js';
+import { killTmuxSession, reviewTeardownRoots, teardownReviewSessions } from './tmux-teardown.js';
 import { type Workspace, type WorkspaceState } from './workspace.js';
 
 export type Disposition = 'keep' | 'backup' | 'delete';
@@ -54,6 +54,8 @@ export interface UninstallPlan {
    *  runsDir before a keep or backup, so the clone removal never takes the history with it. */
   historySources: Array<{ from: string; to: string }>;
   homeDir: string;
+  /** state.json recorded homeDir; false when it is the ambient fallback (--force, no state). */
+  homeRecorded: boolean;
   history: Disposition;
   home: Disposition;
   historyBackupPath?: string;
@@ -222,6 +224,7 @@ export function buildUninstallPlan(
       to: join(kept, rel),
     })),
     homeDir,
+    homeRecorded: Boolean(state?.home_dir),
     history: opts.history,
     home: opts.home,
     historyBackupPath: opts.historyBackupPath,
@@ -434,7 +437,7 @@ function watchmanForget(repo: string, hooks: UninstallHooks): void {
  *  at install time and kills exactly its slot sessions; every step is best-effort and never
  *  fatal — a stuck or already-gone session must not block the rest of uninstall. */
 function teardownSlots(plan: UninstallPlan, hooks: UninstallHooks): void {
-  teardownReviewSessions([plan.homeDir, plan.workspaceRoot], hooks);
+  teardownReviewSessions(reviewTeardownRoots(plan), hooks);
   if (!plan.poolFile || !existsSync(plan.poolFile)) return;
   let slots: { session: string; repo: string }[];
   try {
