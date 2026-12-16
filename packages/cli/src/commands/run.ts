@@ -14,8 +14,6 @@ import {
   CONFIRM_VISUAL_CLAIM_ACTION,
   deriveRunLifecycleView,
   DISPATCHABLE_AGENT_ROLES,
-  type DispatchQueueAddResult,
-  type EventFrame,
   evidenceAttestationAvailable,
   failedRunCancelEffects,
   type HumanGrade,
@@ -72,10 +70,11 @@ import { bold, cyan, green } from '../colors.js';
 import { type CommandContext, resolveContext } from '../context.js';
 import { createEmitter, okEnvelope } from '../envelope.js';
 import { GatewayRpcError } from '../gateway-client.js';
-import { withProgress, withStreamProgress } from '../progress.js';
+import { withProgress } from '../progress.js';
 import { collectRunCreatePlan } from '../wizard/run-create-wizard.js';
 
 import { dispatchBacklogItem, resolveItem } from './backlog.js';
+import { createRunOrQueueReview } from './run-create-queue.js';
 import { registerRunOperatorExitCommands } from './run-operator-exits.js';
 import { watchRunLifecycle } from './run-watch.js';
 
@@ -278,29 +277,6 @@ export function formatReviewChainLine(entry: ReviewChainEntry): string {
   return `G${entry.generation} ${entry.runId.slice(0, 8)}  ${entry.baseSha?.slice(0, 7) ?? '-'} -> ${entry.headSha?.slice(0, 7) ?? 'pending'}  ${entry.mode}/${entry.validationDepth}  ${entry.verdict}  ${entry.unresolvedCount == null ? 'unresolved pending' : `${entry.unresolvedCount} unresolved`}  ${observedReviewSessionContinuity(entry)}`;
 }
 
-function createRunWithEvents(
-  ctx: CommandContext,
-  emit: ReturnType<typeof createEmitter>,
-  params: Record<string, unknown>,
-): Promise<{ run: Run }> {
-  return withStreamProgress(
-    'Creating run',
-    (onData) =>
-      ctx.client.callWithEvents<{ run: Run }>(
-        params.transport === 'native' ? Methods.RUN_CREATE_NATIVE : Methods.RUN_CREATE,
-        params,
-        (event: EventFrame) => {
-          const payload = event.payload;
-          if (payload && typeof payload === 'object' && 'data' in payload) {
-            const data = payload.data;
-            if (typeof data === 'string') onData(data);
-          }
-        },
-      ),
-    !emit.machine,
-  );
-}
-
 /** The run.create pipeline shared by the flag path and the wizard entry points. */
 export async function executeRunCreate(
   ctx: CommandContext,
@@ -308,28 +284,8 @@ export async function executeRunCreate(
   opts: RunCreateCliOptions,
 ): Promise<void> {
   const params = buildRunCreateParams(opts);
-  let result: { run: Run };
-  try {
-    result = await createRunWithEvents(ctx, emit, params);
-  } catch (error) {
-    // A full review machine is a wait, not a refusal: the gateway queue starts it once a slot frees.
-    if (
-      !(error instanceof GatewayRpcError) ||
-      error.code !== 'REVIEW_WORKSPACE_CAPACITY' ||
-      params.flowType !== 'review-pr'
-    )
-      throw error;
-    const queued = await ctx.client.call<DispatchQueueAddResult>(
-      Methods.DISPATCH_QUEUE_ADD,
-      params,
-    );
-    if (emit.machine) emit.ok({ queued: queued.item, reason: error.message });
-    else
-      ctx.output.write(
-        `${error.message}; ${green('queued')} ${bold(queued.item.id.slice(0, 8))} to start when a review slot frees\n`,
-      );
-    return;
-  }
+  const result = await createRunOrQueueReview(ctx, emit, params);
+  if (!result) return;
   if (emit.machine) {
     emit.ok(result);
   } else {

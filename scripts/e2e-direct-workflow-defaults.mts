@@ -294,47 +294,13 @@ try {
     assert.equal(result.status, 'ok');
     return result.data;
   }
-  const cliPreview = cli([
-    'dispatch',
-    'preview',
-    '--project',
-    'review',
-    '--flow-type',
-    'review-pr',
-    '--ticket',
-    'example/app#99',
-    '--review-machine',
-    'review-other',
-    '--runner',
-    'codex',
-    '--model',
-    'gpt-6-astra',
-    '--effort',
-    'high',
-    '--transport',
-    'native',
-  ]);
+  const reviewArgs = (ticket: string, machine: string) =>
+    ['--project', 'review', '--flow-type', 'review-pr', '--ticket', ticket]
+      .concat(['--review-machine', machine, '--runner', 'codex', '--model', 'gpt-6-astra'])
+      .concat(['--effort', 'high', '--transport', 'native']);
+  const cliPreview = cli(['dispatch', 'preview', ...reviewArgs('example/app#99', 'review-other')]);
   assert.equal(cliPreview.preview.reviewWorkspace.machine, 'review-other');
-  const cliRun = cli([
-    'run',
-    'create',
-    '--project',
-    'review',
-    '--flow-type',
-    'review-pr',
-    '--ticket',
-    'example/app#99',
-    '--review-machine',
-    'review-other',
-    '--runner',
-    'codex',
-    '--model',
-    'gpt-6-astra',
-    '--effort',
-    'high',
-    '--transport',
-    'native',
-  ]);
+  const cliRun = cli(['run', 'create', ...reviewArgs('example/app#99', 'review-other')]);
   assert.equal(cliRun.run.slotId, null);
   assert.equal(cliRun.run.reviewWorkspaceTarget.machine, 'review-other');
   assert.equal(cliRun.run.effort, 'high');
@@ -499,22 +465,7 @@ try {
   const cliQueued = cli([
     'run',
     'create',
-    '--project',
-    'review',
-    '--flow-type',
-    'review-pr',
-    '--ticket',
-    'example/app#105',
-    '--review-machine',
-    'review-node',
-    '--runner',
-    'codex',
-    '--model',
-    'gpt-6-astra',
-    '--effort',
-    'high',
-    '--transport',
-    'native',
+    ...reviewArgs('example/app#105', 'review-node'),
     '--no-publish-review',
   ]);
   assert.match(cliQueued.reason, /Review capacity is full on review-node/);

@@ -37,6 +37,7 @@ import { assertNodeReconnectCurrent, sendNodeRequest, waitForNode } from '../fle
 import { loadFleetStatus, loadPoolConfigs, loadProjectConfig } from '../fleet/state.js';
 import type { RunCreateInternalOptions, RunCreationPlan } from '../methods/run.js';
 import { priorQaResolver } from '../qa/lineage.js';
+import { reviewPoolsByPreference } from '../review-workspaces/pool.js';
 import { RunTransitionCoordinator } from '../run-lifecycle/transition-coordinator.js';
 import { requestedRunSlotId } from '../runs/slot-pin.js';
 import { buildRunRecord, getAllRuns, getRun, persistRunNow, updateRun } from '../runs/store.js';
@@ -494,14 +495,9 @@ export async function withSourceCreationPlan<T>(
     (params.flowType === 'review-pr' && params.reviewValidationDepth !== 'full-live')
   ) {
     const { planRunCreation } = await import('../methods/run.js');
-    // Explicit review capacity is tried before host-default capacity; 0 disables a machine.
-    const pools = (await loadPoolConfigs()).sort(
-      (left, right) => Number(!left.reviewWorkspaces) - Number(!right.reviewWorkspaces),
-    );
-    for (const pool of pools) {
+    for (const pool of reviewPoolsByPreference(await loadPoolConfigs())) {
       if (params.reviewWorkspaceTarget && pool.machine !== params.reviewWorkspaceTarget.machine)
         continue;
-      if (pool.reviewWorkspaces?.maxConcurrent === 0) continue;
       try {
         const sources = await projectContext(
           params.project,

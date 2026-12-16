@@ -107,7 +107,7 @@ const loadRetention = lazyImport(() => import('./retention.js'));
 const loadDispatchQueue = lazyImport(() => import('../backlog/dispatch-queue.js'));
 
 /** Released capacity starts a review queued behind it without waiting for a fleet change. */
-export function dispatchQueuedReviews(): void {
+function dispatchQueuedReviews(): void {
   loadDispatchQueue()
     .then(({ tryDispatchNext }) => tryDispatchNext())
     .catch((error: unknown) => {
@@ -502,7 +502,11 @@ export async function teardownReviewWorkspace(
   options: { preserveInvalidOutput?: boolean } = {},
 ): Promise<void> {
   const run = getRun(runId);
-  if (!run?.reviewWorkspace) return;
+  if (!run?.reviewWorkspace) {
+    // An admitted review stopped before allocation frees its slot with nothing to stop.
+    if (run?.reviewWorkspaceTarget) dispatchQueuedReviews();
+    return;
+  }
   if (await releaseNeverLaunchedContinuation(run)) return;
   if (
     !run.reviewWorkspace.cleanedAt &&

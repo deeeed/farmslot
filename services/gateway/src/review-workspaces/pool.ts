@@ -65,3 +65,10 @@ export function resolveReviewWorkspacePool(
     reviewWorkspaces: { maxConcurrent: defaultReviewWorkspaceCapacity(hostMemoryGb(pool)) },
   };
 }
+
+/** Review candidates: explicit capacity before host-default capacity; 0 disables a machine. */
+export function reviewPoolsByPreference(pools: PoolConfig[]): PoolConfig[] {
+  return pools
+    .filter((pool) => pool.reviewWorkspaces?.maxConcurrent !== 0)
+    .sort((left, right) => Number(!left.reviewWorkspaces) - Number(!right.reviewWorkspaces));
+}
