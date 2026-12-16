@@ -44,11 +44,6 @@ import {
   isToolRowLive,
   resolveTurnUsageByEntryKey,
 } from '../native-session-streaming.js';
-import {
-  dispatchSlashCommand,
-  matchSlashCommandQuery,
-  mergeSlashCommandCatalog,
-} from '../native-slash-commands.js';
 
 import {
   buildHeaderContext,
@@ -61,7 +56,7 @@ import {
   resolveCachedSessionAnalytics,
   SAVED_PAGE_STYLE,
 } from './native-session-view-chrome-renderers.js';
-import { toggleQuietTurn } from './native-session-view-composer-effects.js';
+import { resolveDraftSlashState, toggleQuietTurn } from './native-session-view-composer-effects.js';
 import { renderSessionComposer } from './native-session-view-composer-renderers.js';
 import { renderPendingLocalCommand } from './native-session-view-entry-renderers.js';
 import {
@@ -222,17 +217,7 @@ function renderActiveSessionBody(
   });
   const turnUsageByEntryKey = resolveTurnUsageByEntryKey(rows);
   const supersededCardKeys = host.resolveSupersededCards(host.timeline());
-  const supportsNativeCompaction = Boolean(session.capabilities.contextCompaction);
-  const slashCatalog = mergeSlashCommandCatalog(session.availableCommands, {
-    supportsNativeCompaction,
-  });
-  const slashMatches =
-    host.draft && host.draft !== host.slashDismissedDraft
-      ? matchSlashCommandQuery(host.draft, slashCatalog)
-      : [];
-  const localSlashReady =
-    Boolean(host.draft.trim()) &&
-    dispatchSlashCommand(host.draft, { supportsNativeCompaction }).kind === 'set-display-mode';
+  const { slashMatches, localSlashReady } = resolveDraftSlashState(host, session);
   const uploadingAttachments = (host.draftAttachments ?? []).some(
     (item) => item.status === 'uploading',
   );

@@ -178,6 +178,10 @@ test('a transcript outside its root is never read; parent events are served inst
     const outside = join(home, 'secret.jsonl');
     writeFileSync(outside, line({ type: 'user', message: { content: 'secret' } }));
     symlinkSync(outside, join(dir, 'agent-linked.jsonl'));
+    // Named for its child, so only the transcript root keeps it out.
+    mkdirSync(join(home, 'agy'));
+    const agyOutside = join(home, 'agy', 'transcript.jsonl');
+    writeFileSync(agyOutside, line({ type: 'USER_INPUT', content: 'secret' }));
     const client = new JournalClient(session, [
       event(1, { type: 'tool.started', nativeId: 'toolu_x', tool: { name: 'Task' } }),
       event(2, { type: 'text.delta', text: 'parent text' }),
@@ -190,7 +194,7 @@ test('a transcript outside its root is never read; parent events are served inst
       // A journal-recorded path outside the runner's root never widens what is opened.
       event(4, {
         type: 'subagent.started',
-        subagent: { id: 'agy', childSessionId: 'agy', transcriptPath: outside },
+        subagent: { id: 'agy', childSessionId: 'agy', transcriptPath: agyOutside },
       }),
     ]);
     const read = (subagentId: string) =>
@@ -206,7 +210,7 @@ test('a transcript outside its root is never read; parent events are served inst
     );
     const agy = await read('agy');
     assert.equal(agy.source, 'parent');
-    assert.ok(!JSON.stringify(agy.events).includes('secret"}'));
+    assert.ok(agy.events.every((item) => item.type === 'subagent.started'));
   } finally {
     if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = previous;

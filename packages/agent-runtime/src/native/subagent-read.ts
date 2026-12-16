@@ -132,12 +132,12 @@ async function claudeChildTarget(
   childId: string,
 ): Promise<VerifiedTranscriptTarget | undefined> {
   if (!SAFE_FILE_ID.test(childId) || !SAFE_FILE_ID.test(session.nativeSessionId)) return;
-  const cwds = new Set([session.cwd]);
-  try {
-    cwds.add(await realpath(session.cwd));
-  } catch {
-    // A removed workspace keeps its recorded path; Claude's directory name used that one.
-  }
+  // Claude names the directory after the resolved cwd; a removed workspace keeps its recorded one.
+  const resolved = await realpath(session.cwd).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return session.cwd;
+    throw error;
+  });
+  const cwds = new Set([session.cwd, resolved]);
   for (const cwd of cwds) {
     const root = join(
       claudeConfigDir(),

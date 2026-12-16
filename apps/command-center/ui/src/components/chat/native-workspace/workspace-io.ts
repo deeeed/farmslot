@@ -19,29 +19,7 @@ import { isCacheEntryFresh, type NativeWorkspaceCache } from './workspace-cache.
 import { workspaceOpenError } from './workspace-open-error.js';
 import { mergeTreeChildren, toFileEntries } from './workspace-tree.js';
 
-/** Commands a native view sends. Its reads come from the shared resource cache. */
-export type NativeSessionCommand =
-  | typeof Methods.NATIVE_SESSION_CREATE
-  | typeof Methods.NATIVE_SESSION_SET_APPROVAL_MODE
-  | typeof Methods.NATIVE_SESSION_RENAME
-  | typeof Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD
-  | typeof Methods.NATIVE_SESSION_SEND
-  | typeof Methods.NATIVE_SESSION_RESPOND
-  | typeof Methods.NATIVE_SESSION_INTERRUPT
-  | typeof Methods.NATIVE_SESSION_CANCEL
-  | typeof Methods.NATIVE_SESSION_EDIT_QUEUED
-  | typeof Methods.NATIVE_SESSION_STEER_ALL_QUEUED
-  | typeof Methods.NATIVE_SESSION_TURN_DIFF
-  | typeof Methods.NATIVE_SESSION_SUBAGENT_READ
-  | typeof Methods.NATIVE_SESSION_WORKSPACE_RESOLVE
-  | typeof Methods.NATIVE_SESSION_CLOSE
-  | typeof Methods.NATIVE_PROFILE_ADD
-  | typeof Methods.NATIVE_PROFILE_REMOVE
-  | typeof Methods.SLOT_RELEASE_MANUAL;
-
-export interface NativeSessionApi {
-  request<T = unknown>(method: NativeSessionCommand, params?: unknown): Promise<T>;
-}
+export type { NativeSessionApi, NativeSessionCommand } from './native-session-api.js';
 
 export interface WorkspaceReadHandle {
   clear(): void;

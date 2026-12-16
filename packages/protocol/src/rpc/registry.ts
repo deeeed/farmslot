@@ -254,7 +254,6 @@ export const Methods = {
   TMUX_SEND_KEYS: 'tmux.sendKeys',
   TMUX_PASTE_TEXT: 'tmux.pasteText',
   TMUX_SYNCHRONIZE_PANES: 'tmux.synchronizePanes',
-
   // Editor
   SLOT_OPEN_EDITOR: 'slot.openEditor',
   // Config

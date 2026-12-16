@@ -2,6 +2,7 @@ import {
   Methods,
   type NativeChatAttachmentRef,
   type NativeCommandReceipt,
+  type NativeSessionInfo,
   type NativeSessionSendResult,
 } from '@farmslot/protocol';
 import { nativeMessageCancelable, nativeMessageDropped } from '@farmslot/protocol/client-cache';
@@ -18,6 +19,7 @@ import type { NativeSessionSteerChip } from '../native-session-steer-model.js';
 import {
   dispatchSlashCommand,
   isKnownSlashCommandDraft,
+  matchSlashCommandQuery,
   mergeSlashCommandCatalog,
   type NativeSlashCommandSpec,
   selectSlashCommandItem,
@@ -346,4 +348,20 @@ export async function cancelQueuedFollowUp(
   if (nativeMessageCancelable(host.session, receipt)) {
     await runSessionAction(host, Methods.NATIVE_SESSION_CANCEL, { commandId: item.commandId });
   }
+}
+
+/** Slash-command popup matches for the draft, and whether it is a local display-mode command. */
+export function resolveDraftSlashState(host: NativeSessionViewState, session: NativeSessionInfo) {
+  const supportsNativeCompaction = Boolean(session.capabilities.contextCompaction);
+  const slashCatalog = mergeSlashCommandCatalog(session.availableCommands, {
+    supportsNativeCompaction,
+  });
+  const slashMatches =
+    host.draft && host.draft !== host.slashDismissedDraft
+      ? matchSlashCommandQuery(host.draft, slashCatalog)
+      : [];
+  const localSlashReady =
+    Boolean(host.draft.trim()) &&
+    dispatchSlashCommand(host.draft, { supportsNativeCompaction }).kind === 'set-display-mode';
+  return { slashMatches, localSlashReady };
 }

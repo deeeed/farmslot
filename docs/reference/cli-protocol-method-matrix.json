@@ -9,10 +9,7 @@
       "surface": "rpc-only",
       "note": "Read-only criterion evidence and assessment preview via farmslot rpc acceptance.evidence.get."
     },
-    "analytics.backfill": {
-      "surface": "typed-command",
-      "command": "farmslot analytics"
-    },
+    "analytics.backfill": { "surface": "typed-command", "command": "farmslot analytics" },
     "analytics.query": {
       "surface": "typed-command",
       "command": "farmslot analytics"
@@ -763,10 +760,7 @@
       "surface": "rpc-only",
       "note": "Change an idle standalone session tool policy through farmslot rpc native.session.setApprovalMode."
     },
-    "native.session.subagent.read": {
-      "surface": "rpc-only",
-      "note": "Read one subagent's projected activity page in Command Center chat or farmslot rpc."
-    },
+    "native.session.subagent.read": { "surface": "rpc-only", "note": "Subagent activity page." },
     "native.session.subscribe": {
       "surface": "typed-command",
       "command": "farmslot chat wait <target>",
