@@ -1132,7 +1132,9 @@ export async function resolveProjectContext(
   projectProviders.set(context, structuredClone(provider));
   projectLibraries.set(context, structuredClone(libraries));
   providerOutputRoots.set(context, excludedRoots);
-  if (providerCommit) providerAttestedCommits.set(context, providerCommit);
+  // Only a provider the attestation actually stamped (inside its materialized root) keeps it.
+  if (provider.identity.head === providerCommit)
+    providerAttestedCommits.set(context, providerCommit);
   return context;
 }
 
@@ -1604,7 +1606,7 @@ function resolveProvider(
   excludedRoots: string[] = [],
   { attestedCommit, env }: { attestedCommit?: string; env?: NodeJS.ProcessEnv } = {},
 ): ResolvedProjectBinding['provider'] {
-  const file = resolveProviderModule(declaration, declaredRoot ?? root);
+  const file = resolveProviderModule(declaration, declaredRoot ?? root, !!attestedCommit);
   const packageRoot = declaration.package
     ? recipePackageRoot(file)
     : (declaredRoot ?? (within(root, file) ? root : path.dirname(file)));
@@ -1616,7 +1618,7 @@ function resolveProvider(
     : undefined;
   if (metadata) assertProviderPackageName(declaration, metadata.name);
   const identity = providerSourceSnapshot(packageRoot, file, excludedRoots);
-  if (attestedCommit)
+  if (attestedCommit && within(declaredRoot ?? root, file))
     Object.assign(identity, { head: attestedCommit, status: '', dirtyDigest: null });
   checkRevision(declaration, identity.head, packageRoot, 'provider', env);
   return {

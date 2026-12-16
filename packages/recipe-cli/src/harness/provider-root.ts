@@ -5,8 +5,9 @@ import path from 'node:path';
 import type { ProjectConfig } from '@farmslot/protocol';
 
 import { ProjectBindingError } from './context-state.js';
+import { isPathWithin } from './paths.js';
 
-type ProviderDeclaration = NonNullable<ProjectConfig['recipe']>['provider'];
+export type ProviderDeclaration = NonNullable<ProjectConfig['recipe']>['provider'];
 interface ProviderEnvironment {
   env: NodeJS.ProcessEnv;
   poolEnv?: Record<string, string>;
@@ -37,14 +38,6 @@ export function assertProviderPackageName(
   );
 }
 
-/** The package identity a reopened task carries forward to its retained provider root. */
-export function providerPackageFields({
-  package: name,
-  packageAliases,
-}: ProviderDeclaration): Pick<ProviderDeclaration, 'package' | 'packageAliases'> {
-  return { package: name, ...(packageAliases ? { packageAliases } : {}) };
-}
-
 /**
  * Specifiers to try for a package provider. A root that is itself one of the allowed packages
  * resolves its own checkout first (package self-reference), so a stale ancestor or global
@@ -60,6 +53,7 @@ function packageProviderSpecifiers(declaration: ProviderDeclaration, root: strin
         : undefined;
   if (subpath === undefined) return [declaration.module];
   const names = providerPackageNames(declaration);
+  // Self-reference needs `exports` in the root's package.json; without it the name falls through.
   const manifest = path.join(root, 'package.json');
   const own = fs.existsSync(manifest)
     ? (JSON.parse(fs.readFileSync(manifest, 'utf8')) as { name?: unknown }).name
@@ -68,26 +62,44 @@ function packageProviderSpecifiers(declaration: ProviderDeclaration, root: strin
   return [...new Set(ordered.map((name) => `${name}${subpath}`))];
 }
 
+function errorCode(error: unknown): unknown {
+  return error instanceof Error && 'code' in error ? error.code : undefined;
+}
+
 function missingModule(error: unknown): boolean {
-  const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  const code = errorCode(error);
   return code === 'ENOENT' || code === 'ENOTDIR' || code === 'MODULE_NOT_FOUND';
 }
 
-export function resolveProviderModule(declaration: ProviderDeclaration, root: string): string {
+/**
+ * Resolve the provider module from `root`. A `contained` root (a locked source materialization)
+ * only accepts a module inside it, so an ancestor install can never carry the root's attested
+ * commit. A candidate whose package does not export the subpath falls through to the next allowed
+ * name; that error is rethrown when no candidate resolves.
+ */
+export function resolveProviderModule(
+  declaration: ProviderDeclaration,
+  root: string,
+  contained = false,
+): string {
+  let notExported: unknown;
   try {
     if (!declaration.package) return fs.realpathSync(path.resolve(root, declaration.module));
     const require = createRequire(path.join(root, 'package.json'));
     for (const specifier of packageProviderSpecifiers(declaration, root)) {
       try {
-        return require.resolve(specifier);
+        const file = require.resolve(specifier);
+        if (!contained || isPathWithin(root, file)) return file;
       } catch (error) {
-        // An unresolved candidate falls through to the next allowed package name.
-        if (!missingModule(error)) throw error;
+        // An unresolved or unexported candidate falls through to the next allowed package name.
+        if (errorCode(error) === 'ERR_PACKAGE_PATH_NOT_EXPORTED') notExported ??= error;
+        else if (!missingModule(error)) throw error;
       }
     }
   } catch (error) {
     if (!missingModule(error)) throw error;
   }
+  if (notExported) throw notExported;
   throw new ProjectBindingError(
     'PROVIDER_MISSING',
     `Provider ${declaration.module} is not available.`,

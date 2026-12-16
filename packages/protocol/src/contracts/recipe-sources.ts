@@ -44,8 +44,8 @@ export function assertRevisionPin(
 export function assertProviderPackages(
   provider: Record<string, unknown>,
   fail: (field: string) => never,
+  named: (entry: unknown) => entry is string,
 ): void {
-  const named = (entry: unknown) => typeof entry === 'string' && entry.trim().length > 0;
   for (const field of ['export', 'package'])
     if (provider[field] !== undefined && !named(provider[field])) fail(`provider.${field}`);
   const aliases = provider.packageAliases;

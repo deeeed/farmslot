@@ -29,7 +29,7 @@ import {
   type ProjectRecipeHostOptions,
   withProjectRecipeHostContext,
 } from './project-host.js';
-import { providerEnvironmentRoot, providerPackageFields } from './provider-root.js';
+import { type ProviderDeclaration, providerEnvironmentRoot } from './provider-root.js';
 import {
   createTaskLibraryResolver,
   retainedPinnedPath,
@@ -419,6 +419,8 @@ export async function repinSelectedTask(
     },
   );
 }
+const packageFields = ({ package: name, packageAliases }: ProviderDeclaration) =>
+  packageAliases ? { package: name, packageAliases } : { package: name };
 
 /**
  * `verified` is the receipt this command already took from `verifySelectedTask(taskDir)`.
@@ -630,7 +632,7 @@ export async function withTaskProjectHost<T>(
                 root: { projectPath: retained(provider.root) },
                 export: provider.export,
                 ...((poolProviderRoot || fallback) && config.recipe.provider.package
-                  ? providerPackageFields(config.recipe.provider)
+                  ? packageFields(config.recipe.provider)
                   : {}),
               },
               libraries: libraries.recipeLibraries(),

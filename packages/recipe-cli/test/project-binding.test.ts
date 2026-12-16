@@ -378,6 +378,88 @@ test('provider package aliases resolve an installed renamed package and still re
   assert.equal(context.project?.provider.package, '@org/probe-harness');
 });
 
+test('a locked provider materialization never binds an alias installed outside it', async () => {
+  const host = root();
+  const materialized = path.join(host, 'materialized');
+  const commit = 'a'.repeat(40);
+  const pack = root();
+  project(pack);
+  const code = fs.readFileSync(path.join(pack, 'provider.mjs'), 'utf8');
+  const manifest = (name: string) =>
+    JSON.stringify({
+      name,
+      version: '2.0.0',
+      type: 'module',
+      exports: { './provider': './provider.mjs' },
+    });
+  write(host, 'node_modules/@org/probe-harness/package.json', manifest('@org/probe-harness'));
+  write(host, 'node_modules/@org/probe-harness/provider.mjs', 'throw new Error("external");');
+  write(materialized, 'package.json', JSON.stringify({ name: 'materialized', version: '1.0.0' }));
+  const config = project(pack, {
+    recipe: {
+      adapter: 'headless',
+      provider: {
+        module: '@deeeed/probe-harness/provider',
+        package: '@deeeed/probe-harness',
+        packageAliases: ['@org/probe-harness'],
+        root: { sourceId: 'harness', entry: '.' },
+        revision: commit,
+        exactRevision: true,
+      },
+    },
+  });
+  const bind = (tree: string) =>
+    resolveProjectContext({
+      tokens: [],
+      cwd: pack,
+      projects: [{ config, root: pack }],
+      load: { env: {} },
+      resolveSourceBinding: () => ({ root: tree, commit, lockDigest: 'b'.repeat(64) }),
+    });
+  await assert.rejects(bind(materialized), { code: 'PROVIDER_MISSING' });
+
+  // Node caches package.json per process, so the in-root provider is a separate materialization.
+  const complete = path.join(host, 'complete');
+  write(complete, 'package.json', manifest('@org/probe-harness'));
+  write(complete, 'provider.mjs', code);
+  const context = await bind(complete);
+  assert.equal(context.project?.provider.module, path.join(complete, 'provider.mjs'));
+  assert.equal(context.project?.provider.identity.head, commit);
+  assert.equal((await loadProjectProvider(context)).runtime.headless, true);
+});
+
+test('a provider package without the subpath export falls through to an alias that has it', async () => {
+  const exportsOnly = (name: string, exports: Record<string, string>) =>
+    JSON.stringify({ name, version: '2.0.0', type: 'module', exports });
+  const provider = {
+    module: '@deeeed/probe-harness/provider',
+    package: '@deeeed/probe-harness',
+    packageAliases: ['@org/probe-harness'],
+  };
+  const install = (directory: string, aliasExports: Record<string, string>) => {
+    project(directory, { recipe: { adapter: 'headless', provider } });
+    const code = fs.readFileSync(path.join(directory, 'provider.mjs'), 'utf8');
+    for (const [name, exports] of [
+      ['@deeeed/probe-harness', { '.': './index.mjs' }],
+      ['@org/probe-harness', aliasExports],
+    ] as const) {
+      write(directory, `node_modules/${name}/package.json`, exportsOnly(name, exports));
+      write(directory, `node_modules/${name}/index.mjs`, code);
+      write(directory, `node_modules/${name}/provider.mjs`, code);
+    }
+  };
+  const aliased = root();
+  install(aliased, { './provider': './provider.mjs' });
+  const context = await resolveProjectContext({ tokens: [], cwd: aliased });
+  assert.equal(context.project?.provider.package, '@org/probe-harness');
+
+  const neither = root();
+  install(neither, { '.': './index.mjs' });
+  await assert.rejects(resolveProjectContext({ tokens: [], cwd: neither }), {
+    code: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
+  });
+});
+
 test('library overrides retain ordering and configured source provenance', async () => {
   const directory = root();
   const override = root();

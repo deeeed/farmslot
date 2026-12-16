@@ -306,7 +306,7 @@ export function validateProjectRecipeConfig(value: unknown): asserts value is Pr
   if (!record(value)) return fail('declaration');
   if (!record(value.provider) || !string(value.provider.module)) return fail('provider.module');
   if (value.provider.root !== undefined && !root(value.provider.root)) fail('provider.root');
-  assertProviderPackages(value.provider, fail);
+  assertProviderPackages(value.provider, fail, string);
   assertRevisionPin(value.provider, 'provider', fail);
   for (const field of ['adapter', 'app', 'domain', 'template', 'manifest', 'recordingCapability']) {
     if (value[field] !== undefined && !string(value[field])) fail(field);
