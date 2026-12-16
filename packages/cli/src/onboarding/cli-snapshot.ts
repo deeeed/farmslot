@@ -7,19 +7,28 @@ import { expandHome, farmslotHome } from '@farmslot/protocol/node/farmslot-home'
 import { AddError } from './add.js';
 
 /**
+ * The one instance home an update refreshes and restarts: an explicit FARMSLOT_HOME (as CLI
+ * startup honors it), else the install-time home, else the default.
+ */
+export function updateHome(homeDir: string | undefined): string {
+  const explicit = process.env.FARMSLOT_HOME?.trim();
+  if (explicit) return expandHome(explicit);
+  return homeDir ? expandHome(homeDir) : farmslotHome();
+}
+
+/**
  * Task pinning refuses the mutable installer clone, so tasks run install.sh's immutable snapshot
  * (`<home>/code/bin/farmslot`): rebuild it at the clone's revision through the same producer
  * (scripts/lib/cli-snapshot.sh). A clone from before that helper has no snapshot to refresh.
  */
 export function refreshTaskCliSnapshot(
   clone: string,
-  homeDir: string | undefined,
+  home: string,
   stdio: 'inherit' | [number, number, number],
   progress: { step(label: string, detail?: string): void },
 ): void {
   const helper = join(clone, 'scripts', 'lib', 'cli-snapshot.sh');
   if (!existsSync(helper)) return;
-  const home = homeDir ? expandHome(homeDir) : farmslotHome();
   const result = spawnSync(
     'bash',
     ['-c', 'source "$1" && farmslot_cli_snapshot "$2" "$3"', '_', helper, clone, home],
