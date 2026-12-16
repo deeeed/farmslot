@@ -26,6 +26,7 @@ import {
 } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { disclosureFields, restoredFolds } from './native-session-view-types.js';
+import { subagentSelectionField } from './native-session-view-url-bindings.js';
 
 function resetStorageScope(host: NativeSessionViewState, scope: string): void {
   host.storageScope = scope;
@@ -357,7 +358,9 @@ export function selectSession(
   host.contextPopoverOpen = false;
   host.subagentsPopoverOpen = false;
   // A copied or reloaded link opens on its subagent; the parent then follows its latest output.
-  const subagent = addressed ? browserViewState.get(disclosureFields.subagent) : '';
+  const subagent = addressed
+    ? browserViewState.get(subagentSelectionField(host, id, executionNodeId))
+    : '';
   host.subagentView = subagent ? { id: subagent } : undefined;
   host.renameOpen = false;
   host.renameDraft = '';

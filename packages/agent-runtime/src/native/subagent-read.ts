@@ -259,7 +259,12 @@ async function journalFor(
     const generation = nativeParamString(params, 'generation');
     const read: JournalRead = (after, limit) =>
       client.readWorker(principal, sessionId, leaseId, after, limit, generation);
-    return { session: (await read(undefined, 1)).session, read, scope: `lease:${leaseId}` };
+    // Each generation of a lease is its own history window with its own cursor range.
+    return {
+      session: (await read(undefined, 1)).session,
+      read,
+      scope: `lease:${leaseId}\0${generation}`,
+    };
   }
   const { session } = await client.read(principal, sessionId, undefined, 1);
   if (session.workerManaged)

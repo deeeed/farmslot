@@ -1,8 +1,26 @@
+import { viewScopedTextField, type ViewStateField } from '@farmslot/protocol';
+
 import { browserViewState, viewBinding, ViewStateBindings } from '../../../utils/view-state.js';
+import { nativeWorkerAttemptKey } from '../native-worker-target.js';
 
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { selectSubagentView } from './native-session-view-subagent-effects.js';
 import { disclosureFields, restoredFolds } from './native-session-view-types.js';
+
+/**
+ * The subagent shown in place of the parent timeline, bound to the worker attempt or standalone
+ * session it was chosen in: another attempt on the same page opens on its Parent.
+ */
+export function subagentSelectionField(
+  host: NativeSessionViewState,
+  sessionId = host.selectedId,
+  executionNodeId = host.selectedNodeId,
+): ViewStateField<string> {
+  const scope = host.worker
+    ? nativeWorkerAttemptKey(host.worker)
+    : `${executionNodeId || 'local'}:${sessionId}`;
+  return viewScopedTextField('subagent', 'subagentScope', scope);
+}
 
 /**
  * The URL-backed display choices of one native session view: open folds, expanded messages and
@@ -39,10 +57,10 @@ export function nativeSessionViewBindings(host: NativeSessionViewState): ViewSta
     ),
     // Back and Forward move between Parent and subagents; the parent keeps its own scroll.
     viewBinding(
-      disclosureFields.subagent,
+      () => subagentSelectionField(host),
       () =>
         suppressed()
-          ? browserViewState.get(disclosureFields.subagent)
+          ? browserViewState.get(subagentSelectionField(host))
           : (host.subagentView?.id ?? ''),
       (id) => {
         if (!suppressed()) selectSubagentView(host, id || undefined);

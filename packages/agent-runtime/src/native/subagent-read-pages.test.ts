@@ -52,7 +52,7 @@ function claudeJournal(session: ReturnType<typeof claudeSession>, childId: strin
   ]);
 }
 
-test('a finished subagent loads every page past a view batch', async () => {
+test('the read RPC pages a finished transcript to its end over more reads than one view batch', async () => {
   await withTempEnv(
     (dir) => ({ CLAUDE_CONFIG_DIR: join(dir, 'claude') }),
     async (dir) => {

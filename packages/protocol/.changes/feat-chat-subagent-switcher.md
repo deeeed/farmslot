@@ -1,2 +1,2 @@
 - Add `native.session.subagent.read` (`NativeSessionSubagentReadParams`, `NativeSessionSubagentReadResult`) to read one subagent's activity as bounded, cursor-paged session events.
-- Register the `subagent` view parameter for the native chat view.
+- Register the `subagent` and `subagentScope` view parameters for the native chat view, and add `viewScopedTextField` for a text selection that belongs to one view.
