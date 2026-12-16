@@ -44,10 +44,9 @@ test('standalone CLI snapshots pass task pinning, prune old revisions and refuse
       ],
       { encoding: 'utf8' },
     ).trim();
-  const install = (revision: string) => {
-    fs.writeFileSync(path.join(checkout, 'revision'), revision);
+  const install = () => {
     git('add', '.');
-    git('commit', '-qm', `revision ${revision}`);
+    git('commit', '-qm', 'installed');
     execFileSync(
       'bash',
       ['-c', 'source "$1" && farmslot_cli_snapshot "$2" "$3"', '_', helper, checkout, home],
@@ -55,12 +54,19 @@ test('standalone CLI snapshots pass task pinning, prune old revisions and refuse
     );
     return git('rev-parse', 'HEAD');
   };
-  const previous = install('1');
-  // A snapshot no link names any more, left by an older install.
-  const stale = path.join(home, 'code/cli', 'c'.repeat(40));
-  fs.mkdirSync(stale);
-  fs.writeFileSync(path.join(stale, 'DEPLOYED-REVISION.json'), '{}');
-  const current = install('2');
+  // What older installs left: the snapshot the links name now, and one nothing names any more.
+  const previous = 'b'.repeat(40);
+  for (const old of [previous, 'c'.repeat(40)]) {
+    fs.mkdirSync(path.join(home, 'code/cli', old), { recursive: true });
+    fs.writeFileSync(path.join(home, 'code/cli', old, 'DEPLOYED-REVISION.json'), '{}');
+  }
+  fs.mkdirSync(path.join(home, 'code/bin'), { recursive: true });
+  for (const [link, entry] of [
+    ['farmslot', 'packages/cli/bin/farmslot.mjs'],
+    ['farmslot-agent', 'packages/agent-runtime/bin/farmslot-agent.mjs'],
+  ])
+    fs.symlinkSync(path.join(home, 'code/cli', previous, entry), path.join(home, 'code/bin', link));
+  const current = install();
   const snapshot = path.join(home, 'code/cli', current);
   assert.equal(
     fs.realpathSync(path.join(home, 'code/bin/farmslot')),

@@ -4,13 +4,13 @@ import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises
 import path from 'node:path';
 import test from 'node:test';
 
+import { withoutPreloads } from './task-env.js';
 import {
   cachedOnSuccess,
   censusPs,
   killExitedLeaderGroup,
   parseTaskMessage,
   runTaskRuntime,
-  withoutPreloads,
 } from './task-runtime.js';
 import {
   alive,
@@ -775,7 +775,7 @@ test('a layout-1 standalone task runs the instance snapshot CLI, not the mutable
     await mkdir(path.dirname(link), { recursive: true });
     await symlink(path.join(cli, 'bin/farmslot.mjs'), link);
   }
-  const inherited = { ...process.env, HOME: home, FARMSLOT_HOME: farmHome };
+  const inherited: NodeJS.ProcessEnv = { ...process.env, HOME: home, FARMSLOT_HOME: farmHome };
   delete inherited.FARMSLOT_CLI;
   const run = () =>
     runTaskRuntime(
