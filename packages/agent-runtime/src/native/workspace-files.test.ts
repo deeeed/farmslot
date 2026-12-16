@@ -121,7 +121,8 @@ test('readWorkspaceFile rejects non-media binaries, traversal, symlinks, and spe
 test('readWorkspaceFile streams bounded PDFs as media metadata', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'ws-media-pdf-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(path.join(root, 'explainer.pdf'), '%PDF-1.4\n%\u00e2\u00e3\n');
+  // Real PDFs carry binary streams; the NUL keeps this one from decoding as text.
+  await writeFile(path.join(root, 'explainer.pdf'), Buffer.from('%PDF-1.4\n%\0\xff\n', 'latin1'));
   await writeFile(path.join(root, 'huge.pdf'), '');
   await truncate(path.join(root, 'huge.pdf'), WORKSPACE_PDF_LIMIT + 1);
 
