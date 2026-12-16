@@ -8,9 +8,25 @@ const LOADING_SYNTAX: readonly RegExp[] = [
   /\b(?:src|srcset|xlink:href|background)\s*=/i,
 ];
 
+const CSS_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla']);
+
+/**
+ * Whether CSS from a diagram can load a resource. Mermaid hands style text to the browser before
+ * anything sanitizes it, and CSS has many loaders (`url()`, `image-set()`, escapes that spell
+ * them), so only colour functions are allowed and no backslash at all.
+ */
+export function cssStyleLoadsResources(style: string): boolean {
+  if (style.includes('\\')) return true;
+  for (const [, name] of style.matchAll(/([a-z_-][\w-]*)\s*\(/gi))
+    if (!CSS_FUNCTIONS.has(name.toLowerCase())) return true;
+  return false;
+}
+
 /** Whether drawing `source` could load a resource; such a block shows as source with an error. */
 export function mermaidLoadsResources(source: string): boolean {
-  return LOADING_SYNTAX.some((pattern) => pattern.test(source));
+  if (LOADING_SYNTAX.some((pattern) => pattern.test(source))) return true;
+  const styles = source.matchAll(/(?:^|[;\n])\s*(?:style|classDef|cssClass|linkStyle)\b[^\n]*/gi);
+  return [...styles].some(([statement]) => cssStyleLoadsResources(statement));
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -30,8 +46,15 @@ const itemsOf = (value: unknown): unknown[] =>
         ? Object.values(value)
         : [];
 
+/** The style text a parsed node, class or edge carries, as one string. */
+const styleText = (item: Record<string, unknown>) =>
+  ['style', 'styles', 'cssStyles', 'textStyles', 'cssCompiledStyles']
+    .flatMap((key) => itemsOf(item[key]).concat(typeof item[key] === 'string' ? [item[key]] : []))
+    .join(';');
+
 function itemLoads(item: unknown): boolean {
   if (!isRecord(item)) return false;
+  if (cssStyleLoadsResources(styleText(item))) return true;
   const shape = typeof item.shape === 'string' ? item.shape : '';
   const properties = isRecord(item.properties) ? item.properties : {};
   return (
@@ -41,14 +64,21 @@ function itemLoads(item: unknown): boolean {
   );
 }
 
-/** Whether a diagram from `mermaidAPI.getDiagramFromText` (parsed, not drawn) has an image or icon. */
+/**
+ * Whether a diagram from `mermaidAPI.getDiagramFromText` (parsed, not drawn) has an image or icon,
+ * or style text that can load one.
+ */
 export function diagramLoadsResources(diagram: unknown): boolean {
   const db = isRecord(diagram) ? diagram.db : undefined;
   if (!isRecord(db)) return false;
   const data = read(db, 'getData');
   return [
     read(db, 'getVertices'),
+    read(db, 'getEdges'),
+    read(db, 'getClasses'),
+    read(db, 'getStyleClasses'),
     isRecord(data) ? data.nodes : undefined,
+    isRecord(data) ? data.edges : undefined,
     read(db, 'getActors'),
     read(db, 'getC4ShapeArray'),
   ].some((items) => itemsOf(items).some(itemLoads));

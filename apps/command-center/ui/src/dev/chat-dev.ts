@@ -56,6 +56,15 @@ const MOCK_MERMAID = [
       `\`\`\`mermaid\nsequenceDiagram\n  participant a; properties a: {"${key}": "${PROBE}"}\n\`\`\``,
     ),
   ),
+  // Class diagram CSS: the first three would fetch the probe port, the last is plain colour.
+  ...[
+    `class A\n  style A background:u\\72l(${PROBE})`,
+    `class A:::x\n  classDef x background:u\\72l(${PROBE})`,
+    `class A\n  style A background:image-set("${PROBE}" 1x)`,
+    'class A\n  style A fill:#1e293b,stroke:rgba(255,255,255,0.2)',
+  ].map((body, i) =>
+    mermaidMessage(`mermaid-css-${i}`, `\`\`\`mermaid\nclassDiagram\n  ${body}\n\`\`\``),
+  ),
   // Drawn, except the last: unfinished front matter shows mermaid's syntax error.
   ...[
     'sequenceDiagram\n  A->>B: Start PowerShell hashtable with @{',

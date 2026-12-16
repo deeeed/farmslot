@@ -8,6 +8,13 @@ const MIN_SCALE = 0.1;
 const MAX_SCALE = 8;
 const FIT_MARGIN = 0.95;
 
+/** The scale that fits a diagram in a viewport, within the bounds Zoom in and Zoom out keep. */
+export const fitScale = (viewWidth: number, viewHeight: number, width: number, height: number) =>
+  Math.min(
+    MAX_SCALE,
+    Math.max(MIN_SCALE, Math.min(viewWidth / width, viewHeight / height) * FIT_MARGIN),
+  );
+
 /** Opens `svg` (already sanitized) in a modal dialog; the dialog removes itself once closed. */
 export function openMermaidDialog(svg: SafeHtml): HTMLDialogElement {
   const dialog = document.createElement('dialog');
@@ -52,7 +59,7 @@ export function openMermaidDialog(svg: SafeHtml): HTMLDialogElement {
   const zoomCenter = (factor: number) =>
     zoomAt(factor, viewport.clientWidth / 2, viewport.clientHeight / 2);
   const fit = () => {
-    scale = Math.min(viewport.clientWidth / width, viewport.clientHeight / height) * FIT_MARGIN;
+    scale = fitScale(viewport.clientWidth, viewport.clientHeight, width, height);
     x = (viewport.clientWidth - width * scale) / 2;
     y = (viewport.clientHeight - height * scale) / 2;
     apply();

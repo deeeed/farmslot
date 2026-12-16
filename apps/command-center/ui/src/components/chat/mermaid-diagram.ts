@@ -6,6 +6,7 @@ import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
+import { copyTextToClipboard } from '../../utils/clipboard.js';
 import { putCapped } from '../../utils/markdown.js';
 import { renderSanitizedHtml, type SafeHtml, sanitizeHtml } from '../../utils/safe-html.js';
 
@@ -64,20 +65,50 @@ function loadMermaid(): Promise<Mermaid> {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-async function draw(source: string): Promise<Outcome> {
+let queue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs `task` after every task queued before it. Mermaid keeps one database per diagram type (C4
+ * shares one across renders), so a parse must not interleave with another block's render.
+ */
+export function serialized<T>(task: () => Promise<T>): Promise<T> {
+  const run = queue.then(task);
+  // The queue only orders tasks: each caller still gets its own task's rejection from `run`.
+  queue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+type ViewState = { view: 'diagram' | 'source'; wrap: boolean };
+/** The reader's Diagram/Source and Wrap choice by source: a streamed message re-creates blocks. */
+const viewStates = new Map<string, ViewState>();
+export const viewStateFor = (source: string) => viewStates.get(source);
+export const rememberViewState = (source: string, state: ViewState) =>
+  putCapped(viewStates, source, state, OUTCOME_LIMIT);
+
+export async function draw(source: string): Promise<Outcome> {
   // Checked before mermaid loads: rendering such a source fetches before anything sanitizes it.
   if (guard.mermaidLoadsResources(source)) return { error: guard.EXTERNAL_RESOURCES_ERROR };
   const api = await loadMermaid();
+  // Mermaid only applies its size limit in render: check it before parsing too.
+  const limit = api.mermaidAPI.getConfig().maxTextSize ?? 50_000;
+  if (source.length > limit)
+    return { error: `Mermaid diagram is too large: ${source.length} of ${limit} characters` };
+  return serialized(() => parseAndRender(api, source));
+}
+
+async function parseAndRender(api: Mermaid, source: string): Promise<Outcome> {
   // Invalid syntax is expected from a model: it shows as the block's status, not as a throw. Bad
   // front matter throws synchronously, so the call itself sits inside the try.
-  let diagram: unknown;
   try {
-    diagram = await api.mermaidAPI.getDiagramFromText(source);
+    const diagram = await api.mermaidAPI.getDiagramFromText(source);
+    // Parsed, not drawn: shapes, actors and styles as mermaid read them, before any fetch.
+    if (guard.diagramLoadsResources(diagram)) return { error: guard.EXTERNAL_RESOURCES_ERROR };
   } catch (error) {
     return { error: message(error) };
   }
-  // Parsed, not drawn: shape data and actor properties as mermaid read them, before any fetch.
-  if (guard.diagramLoadsResources(diagram)) return { error: guard.EXTERNAL_RESOURCES_ERROR };
   const id = `cm-mermaid-${++renders}`;
   try {
     const { svg } = await api.render(id, source);
@@ -133,6 +164,8 @@ export class MermaidDiagramElement extends LitElement {
     if (!this.hasUpdated) {
       this.source = this.querySelector('code')?.textContent ?? '';
       this.replaceChildren();
+      const saved = viewStateFor(this.source);
+      if (saved) ({ view: this.view, wrap: this.wrap } = saved);
       if (this.dataset.complete === 'false') this.status = 'streaming';
       else void this.draw();
     }
@@ -156,7 +189,7 @@ export class MermaidDiagramElement extends LitElement {
   }
 
   private copy(button: HTMLButtonElement) {
-    void navigator.clipboard.writeText(this.source).then(
+    void copyTextToClipboard(this.source).then(
       () => this.flash(button, 'Copied'),
       (error: unknown) => {
         // Clipboard access can be refused (no focus, no permission): the button says so.
@@ -186,6 +219,7 @@ export class MermaidDiagramElement extends LitElement {
   /** Mermaid sizes its SVG to 100% of a message bubble that shrinks to fit: give it its own width. */
   protected override updated() {
     this.dataset.wrap = String(this.wrap);
+    rememberViewState(this.source, { view: this.view, wrap: this.wrap });
     const svg = this.querySelector<SVGSVGElement>('.cmm-diagram svg');
     const width = svg?.viewBox.baseVal.width;
     if (svg && width) svg.setAttribute('width', String(width));
