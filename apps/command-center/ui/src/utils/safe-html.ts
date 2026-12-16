@@ -19,6 +19,8 @@ export interface SafeHtmlOptions {
   allowBlobUrls?: boolean;
   /** Preserve `target` attribute on links (e.g. `target="_blank"`). Defaults to `false`. */
   allowTargetAttr?: boolean;
+  /** Tags to drop on top of DOMPurify's defaults, e.g. SVG `image` that loads its `href`. */
+  forbidTags?: readonly string[];
 }
 
 function escapeHtmlFallback(raw: string): string {
@@ -43,8 +45,20 @@ function stripAsciiControlAndSpace(value: string): string {
  * runtime where no DOM exists (`typeof document === 'undefined'`), so DOMPurify cannot initialize.
  * Browser runtimes always have `document` and either run DOMPurify or fail closed via escaping.
  */
-function sanitizeWithoutDom(raw: string, allowBlobUrls: boolean): string {
-  const withoutDangerousTags = raw
+function sanitizeWithoutDom(
+  raw: string,
+  allowBlobUrls: boolean,
+  forbidTags: readonly string[] = [],
+): string {
+  // Self-closing first, so an earlier `<image/>` never pairs with a later `</image>`.
+  const withoutForbidden = forbidTags.reduce((html, tag) => {
+    const open = `<\\s*${tag}\\b[^>]*`;
+    return html.replace(
+      new RegExp(`${open}\\/\\s*>|${open}>[\\s\\S]*?<\\s*\\/\\s*${tag}\\s*>|${open}>`, 'gi'),
+      '',
+    );
+  }, raw);
+  const withoutDangerousTags = withoutForbidden
     .replace(
       /<\s*(script|iframe|object|embed|applet|base|meta)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,
       '',
@@ -77,6 +91,9 @@ function buildDomPurifyConfig(options?: SafeHtmlOptions): DOMPurifyConfig {
   if (options?.allowTargetAttr) {
     base.ADD_ATTR = ['target'];
   }
+  if (options?.forbidTags) {
+    base.FORBID_TAGS = [...options.forbidTags];
+  }
   return base;
 }
 
@@ -93,7 +110,7 @@ export function sanitizeHtml(raw: string, options?: SafeHtmlOptions): SafeHtml {
   if (typeof document !== 'undefined') {
     return escapeHtmlFallback(raw) as SafeHtml;
   }
-  return sanitizeWithoutDom(raw, options?.allowBlobUrls === true) as SafeHtml;
+  return sanitizeWithoutDom(raw, options?.allowBlobUrls === true, options?.forbidTags) as SafeHtml;
 }
 
 /**

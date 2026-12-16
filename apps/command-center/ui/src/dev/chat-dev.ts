@@ -28,6 +28,69 @@ const toolTrace = (
   };
 };
 
+const mermaidMessage = (id: string, content: string): ChatMessage => ({
+  id,
+  role: 'assistant',
+  content,
+  timestamp: new Date(Date.now() - 30000).toISOString(),
+});
+
+const PROBE = 'http://127.0.0.1:8871/probe.png';
+const MOCK_MERMAID = [
+  mermaidMessage(
+    'mermaid-valid',
+    'Dispatch flow:\n\n```mermaid\nflowchart LR\n  Q[Queue] --> S{Slot free?}\n  S -- yes --> R[Run]\n  S -- no --> W[Wait]\n  R --> V[Review]\n```',
+  ),
+  mermaidMessage('mermaid-invalid', '```mermaid\nflowchart LR\n  A --> -->\n```'),
+  mermaidMessage('mermaid-streaming', '```mermaid\nsequenceDiagram\n  A->>B: hello'),
+  // Each would fetch the local probe port if drawn: refused by the text check or mermaid's parse.
+  ...[`"img": "${PROBE}"`, `label: &k img, *k : "${PROBE}"`, `[img]: "${PROBE}"`].map((data, i) =>
+    mermaidMessage(
+      `mermaid-external-image-${i}`,
+      `\`\`\`mermaid\nflowchart LR\n  A@{ ${data} }\n\`\`\``,
+    ),
+  ),
+  ...['icon', '\\u0069con'].map((key, i) =>
+    mermaidMessage(
+      `mermaid-external-properties-${i}`,
+      `\`\`\`mermaid\nsequenceDiagram\n  participant a; properties a: {"${key}": "${PROBE}"}\n\`\`\``,
+    ),
+  ),
+  // Class diagram CSS: the first three would fetch the probe port, the last is plain colour.
+  ...[
+    `class A\n  style A background:u\\72l(${PROBE})`,
+    `class A:::x\n  classDef x background:u\\72l(${PROBE})`,
+    `class A\n  style A background:image-set("${PROBE}" 1x)`,
+    'class A\n  style A fill:#1e293b,stroke:rgba(255,255,255,0.2)',
+  ].map((body, i) =>
+    mermaidMessage(`mermaid-css-${i}`, `\`\`\`mermaid\nclassDiagram\n  ${body}\n\`\`\``),
+  ),
+  // Would fetch the probe port if the render frame allowed any network: gantt, @import.
+  ...[
+    `gantt\n  dateFormat YYYY-MM-DD\n  todayMarker stroke:#0f0,mask-image:u\\72l(${PROBE})\n  section A\n  Task :a1, 2020-01-01, 9000d`,
+    `gantt\n  dateFormat YYYY-MM-DD\n  todayMarker stroke:#0f0,background-image:image-set("${PROBE}" 1x)\n  section A\n  Task :a1, 2020-01-01, 9000d`,
+    `%%{init: {"themeCSS": "@import url(${PROBE});"}}%%\nflowchart LR\n  A --> B`,
+  ].map((source, i) => mermaidMessage(`mermaid-network-${i}`, `\`\`\`mermaid\n${source}\n\`\`\``)),
+  // Drawn: one of each common diagram type, and a 200-node chain far wider than the Expand view.
+  ...[
+    'sequenceDiagram\n  A->>B: hello\n  B-->>A: done',
+    'classDiagram\n  class Slot {\n    +string id\n  }\n  Slot <|-- Lane',
+    'stateDiagram-v2\n  [*] --> Idle\n  Idle --> Busy',
+    'erDiagram\n  RUN ||--o{ SLOT : uses',
+    'gantt\n  dateFormat YYYY-MM-DD\n  section A\n  Task :a1, 2026-01-01, 3d',
+    `flowchart LR\n${Array.from({ length: 200 }, (_, i) => `  N${i} --> N${i + 1}`).join('\n')}`,
+  ].map((source, i) => mermaidMessage(`mermaid-types-${i}`, `\`\`\`mermaid\n${source}\n\`\`\``)),
+  // Drawn, except the last: unfinished front matter shows mermaid's syntax error.
+  ...[
+    'sequenceDiagram\n  A->>B: Start PowerShell hashtable with @{',
+    'flowchart LR\n  A@{ shape: rect, label: "Clear icon cache" }\n  %% C:\\temp\\foo\n  %% Start PowerShell hashtable with @{',
+    'mindmap\n  root((farm))\n    slots\n      ::icon(fa fa-book)',
+    'flowchart LR\n  A["Update theme; properties: icon, color, and label"]\n  %% Update theme; properties: icon, color, and label',
+    '---\ntitle: [unfinished\n---\nflowchart LR\n  A --> B',
+  ].map((source, i) => mermaidMessage(`mermaid-more-${i}`, `\`\`\`mermaid\n${source}\n\`\`\``)),
+  mermaidMessage('mermaid-nested-fence', '````mermaid\nflowchart LR\n  A --> B\n```'),
+];
+
 const MOCK_MESSAGES: ChatMessage[] = [
   {
     id: 'm1',
@@ -245,6 +308,17 @@ export class ChatDevHarness extends LitElement {
         <h3 style="margin:0 0 12px;color:${colors.textSecondary}">Individual Messages</h3>
         <chat-message .message=${MOCK_MESSAGES[0]}></chat-message>
         <chat-message .message=${MOCK_MESSAGES[1]}></chat-message>
+      </div>
+
+      <div class="demo-section" data-testid="chat-dev-mermaid">
+        <h3 style="margin:0 0 12px;color:${colors.textSecondary}">Mermaid Diagrams</h3>
+        ${MOCK_MERMAID.map(
+          (m) =>
+            html`<chat-message
+              .message=${m}
+              ?isStreaming=${m.id === 'mermaid-streaming' || m.id === 'mermaid-nested-fence'}
+            ></chat-message>`,
+        )}
       </div>
 
       <div class="demo-section">

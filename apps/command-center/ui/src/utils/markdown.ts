@@ -115,6 +115,30 @@ function codeBlock(text: string, fence: string | undefined): string {
   )}</span><span class="cm-code-actions" role="toolbar" aria-label="Code block actions"><button type="button" data-code-action="wrap" aria-pressed="true" title="Wrap lines">Wrap</button><button type="button" data-code-action="copy" title="Copy code">Copy</button></span></div>${body}</div>`;
 }
 
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * Whether a fenced block's closing line has arrived: the same character as its opening fence, at
+ * least as many of them, and nothing else. Until then the block is still streaming.
+ */
+function fenceClosed(raw: string): boolean {
+  const lines = raw.replace(/\n+$/, '').split('\n');
+  const opener = FENCE.exec(lines[0])?.[1];
+  const last = lines.length > 1 ? lines[lines.length - 1] : '';
+  // Spaces only after the closer: marked keeps a line ending in a tab inside the code.
+  const closer = /^ {0,3}(`{3,}|~{3,}) *$/.exec(last)?.[1];
+  return Boolean(opener && closer && closer[0] === opener[0] && closer.length >= opener.length);
+}
+
+/**
+ * A fenced `mermaid` block: its source, escaped, inside the element that draws it once mounted
+ * (`components/chat/mermaid-diagram.ts`). An unclosed fence is still streaming, so it waits.
+ */
+function mermaidBlock(text: string, raw: string): string {
+  const complete = fenceClosed(raw);
+  return `<cm-mermaid-diagram data-complete="${complete}"><pre><code>${escapeText(text)}</code></pre></cm-mermaid-diagram>`;
+}
+
 export function chatDropHash(href: string, gatewayUrl: string | null = null) {
   const key = extractDropKeyFromUrl(href, gatewayUrl);
   return key ? dropViewHash(key) : undefined;
@@ -150,7 +174,10 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
           ? fileChip(target, `<code>${token.text}</code>`)
           : `<code>${token.text}</code>`;
       },
-      code: ({ text, lang }) => codeBlock(text, lang),
+      code: ({ text, lang, raw }) =>
+        lang?.trim().split(/\s+/)[0] === 'mermaid'
+          ? mermaidBlock(text, raw)
+          : codeBlock(text, lang),
       html: ({ text, block }) =>
         block ? `<p>${escapeText(text.trimEnd()).replace(/\n/g, '<br>')}</p>` : escapeText(text),
       image: (token) =>
@@ -193,7 +220,8 @@ export function chatMarkdownHtml(md: string, options: ChatMarkdownOptions = {}):
   );
 }
 
-const sanitizeChat = (html: string) => DOMPurify.sanitize(html, { ADD_ATTR: ['target'] });
+const sanitizeChat = (html: string) =>
+  DOMPurify.sanitize(html, { ADD_ATTR: ['target'], ADD_TAGS: ['cm-mermaid-diagram'] });
 
 /**
  * Rendered, sanitized top-level blocks by options, highlighter generation, link definitions, type

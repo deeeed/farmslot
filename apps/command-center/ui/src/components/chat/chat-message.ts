@@ -4,6 +4,7 @@ import { customElement, property } from 'lit/decorators.js';
 import type { ChatMessage } from '@farmslot/protocol';
 
 import './chat-action-card.js';
+import './mermaid-diagram.js';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
@@ -19,8 +20,6 @@ export interface ChatOpenFileDetail {
 }
 
 const COPIED_MS = 1200;
-
-/** Whether markdown may hold a fenced code block, whose HTML depends on the loaded highlighters. */
 
 /** Rendered message markdown. */
 const markdownCss = `
@@ -429,18 +428,18 @@ export class ChatMessageElement extends LitElement {
   render() {
     const isUser = this.message.role === 'user';
     const isSystem = this.message.role === 'system';
-    const content =
-      this.message.content +
-      (this.isStreaming ? '<span style="animation:blink 1s infinite">▌</span>' : '');
+    // Beside the markdown, never in it: a cursor in the source would land inside an open fence.
+    const cursor = this.isStreaming ? html`<span style="animation:blink 1s infinite">▌</span>` : '';
 
     if (isSystem) {
       return html`
-        <div class="cm-system ${content.includes('🔴') ? 'cm-system-error' : ''}">
+        <div class="cm-system ${this.message.content.includes('🔴') ? 'cm-system-error' : ''}">
           <span
             class="cm-markdown"
             @click=${this.onMarkdownClick}
-            .innerHTML=${this.markdownHtml(content)}
-          ></span>
+            .innerHTML=${this.markdownHtml(this.message.content)}
+          ></span
+          >${cursor}
           <span class="cm-system-ts">
             — ${new Date(this.message.timestamp).toLocaleTimeString()}</span
           >
@@ -457,10 +456,11 @@ export class ChatMessageElement extends LitElement {
           ${isUser
             ? html`<span>${this.message.content}</span>`
             : html`<span
-                class="cm-markdown"
-                @click=${this.onMarkdownClick}
-                .innerHTML=${this.markdownHtml(content)}
-              ></span>`}
+                  class="cm-markdown"
+                  @click=${this.onMarkdownClick}
+                  .innerHTML=${this.markdownHtml(this.message.content)}
+                ></span
+                >${cursor}`}
         </div>
         ${!isUser && !this.isStreaming && this.message.content
           ? html`<div class="cm-message-actions">
