@@ -8,16 +8,6 @@ import { colors } from '../../styles/theme-tokens.js';
 
 @customElement('gateway-connection-indicator')
 export class GatewayConnectionIndicator extends LitElement {
-  private saved?: boolean;
-  /**
-   * Set by the shell (property binding `.savedWorkspace=`) while it shows a saved workspace
-   * instead of onboarding. A plain setter, not a decorated reactive property: no attribute
-   * parsing to get wrong, and no decorator helper in the cold-start bundle.
-   */
-  set savedWorkspace(saved: boolean) {
-    this.saved = saved;
-    this.requestUpdate();
-  }
   private stop?: () => void;
   connectedCallback() {
     super.connectedCallback();
@@ -47,17 +37,13 @@ export class GatewayConnectionIndicator extends LitElement {
     }
   `;
   render() {
-    // Over a saved workspace the compact Local Network Access action sits here; the element
-    // renders nothing until a socket is held for the user (onboarding and Doctor explain more).
-    return html`${gateway.outage.isShown()
+    return gateway.outage.isShown()
       ? html`<span
           role="status"
           aria-live="polite"
           title="Showing saved data. The gateway will reconnect automatically."
           >${GATEWAY_OFFLINE_LABEL}</span
         >`
-      : nothing}${this.saved
-      ? html`<local-network-access-prompt compact></local-network-access-prompt>`
-      : nothing}`;
+      : nothing;
   }
 }

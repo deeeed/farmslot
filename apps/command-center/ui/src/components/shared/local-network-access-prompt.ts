@@ -20,9 +20,12 @@ export class LocalNetworkAccessPrompt extends LitElement {
     :host {
       display: block;
     }
-    /* Inside the shell's click-through connection indicator. */
+    /* Over a saved workspace: under the shell's connection indicator, top right. */
     :host([compact]) {
-      pointer-events: auto;
+      position: fixed;
+      top: 40px;
+      right: 16px;
+      z-index: 1200;
     }
     .card {
       border: 1px solid ${unsafeCSS(colors.accent)}66;

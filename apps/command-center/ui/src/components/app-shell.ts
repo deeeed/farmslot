@@ -1,4 +1,4 @@
-import { html, LitElement } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
@@ -342,10 +342,14 @@ export class FarmApp extends LitElement implements AppShellHost {
   }
 
   render() {
-    return html`<gateway-connection-indicator
-        .savedWorkspace=${this.shownWorkspaceAccess !== 'none'}
-      ></gateway-connection-indicator
-      >${this.renderWorkspace()}`;
+    // Over a saved workspace, the compact Local Network Access action (renders nothing until a
+    // socket is held for the user; it registers lazily, so it costs cold start nothing).
+    return html`<gateway-connection-indicator></gateway-connection-indicator>${this
+        .shownWorkspaceAccess === 'none'
+        ? nothing
+        : html`<local-network-access-prompt
+            compact
+          ></local-network-access-prompt>`}${this.renderWorkspace()}`;
   }
 
   private renderWorkspace() {
