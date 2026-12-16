@@ -2,8 +2,6 @@ import { html, nothing } from 'lit';
 
 import { SIGN_IN_FIELD_PLACEHOLDER } from '@farmslot/protocol';
 
-import '../shared/local-network-access-prompt.js';
-
 import { isDesktopClient } from '../../desktop-connection.js';
 import { gateway } from '../../gateway-client.js';
 import { reloadWindow } from '../../utils/app-shell-routing.js';
@@ -22,6 +20,8 @@ import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
 
 export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
+  // Lazy: only a hosted page waiting on Local Network Access needs the prompt element.
+  if (gateway.localNetworkAccess) void import('../shared/local-network-access-prompt.js');
   if (isDesktopClient()) {
     return html`
       ${renderAppShellOnboardingStyles(embedded)}

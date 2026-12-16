@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { hostAddressSpace, localNetworkTarget } from './local-network-access.js';
+import { hostAddressSpace, localNetworkTarget } from './local-network-access-check.js';
 
 test('hostAddressSpace classifies loopback, private, Tailscale and public hosts', () => {
   for (const host of ['localhost', '127.0.0.1', '[::1]', 'app.localhost']) {
