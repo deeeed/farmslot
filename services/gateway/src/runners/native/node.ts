@@ -28,6 +28,7 @@ import { routeNativeSession } from '@farmslot/agent-runtime/native/service';
 import { routeNativeWorkerSession } from '@farmslot/agent-runtime/native/worker-service';
 import {
   type ExecResult,
+  isRecord,
   Methods,
   type NativeNodeSessionEnvelope,
   type NativeSessionInfo,
@@ -251,6 +252,13 @@ export async function requestNativeNode(
       'NATIVE_SESSION_ERROR',
       'Native node does not support owned worker operations',
     );
+  // An older node drops `stdin`, and the command would run without its input.
+  const needsStdin = method === 'exec' && isRecord(params) && params.stdin !== undefined;
+  if (needsStdin && !node.nativeSessions.supportsExecStdin)
+    throw new GatewayMethodError(
+      'NATIVE_SESSION_ERROR',
+      `Execution node ${machine} cannot pass command input on stdin; upgrade and redeploy that node. Nothing was sent.`,
+    );
   let result: unknown;
   try {
     result = await sendNodeRequest(node, method, params, {
@@ -270,12 +278,13 @@ export async function execNativeNodeArgv(
   machine: string,
   argv: string[],
   timeout: number,
+  stdin?: string,
 ): Promise<ExecResult> {
   return (await requestNativeNode(
     owner,
     machine,
     'exec',
-    { argv, timeout },
+    { argv, timeout, ...(stdin !== undefined ? { stdin } : {}) },
     timeout + 10_000,
   )) as ExecResult;
 }

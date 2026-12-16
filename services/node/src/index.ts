@@ -21,6 +21,7 @@ import { startServiceLogCap } from '@farmslot/protocol/node/service-log';
 import { configuredNodeLinkEnabled } from '@farmslot/protocol/node/slot-by-repo';
 
 import { exec, resolveExecPoolDir } from './commands/exec.js';
+import { parseNodeExecParams } from './commands/exec-params.js';
 import { ExecRequests } from './commands/exec-requests.js';
 import {
   dispatchNodeFsMediaRead,
@@ -604,57 +605,10 @@ async function handleRequest(
         break;
       }
       case 'exec': {
-        if (params.requestScoped !== undefined && typeof params.requestScoped !== 'boolean') {
-          throw new Error('requestScoped must be a boolean');
-        }
-        const requestScoped = params.requestScoped === true;
-        const closeoutTimeoutMs = params.closeoutTimeoutMs;
-        if (
-          closeoutTimeoutMs !== undefined &&
-          (typeof closeoutTimeoutMs !== 'number' ||
-            !Number.isInteger(closeoutTimeoutMs) ||
-            closeoutTimeoutMs < 1 ||
-            closeoutTimeoutMs > 300_000)
-        ) {
-          throw new Error('closeoutTimeoutMs must be an integer from 1 to 300000.');
-        }
-        const hasCmd = typeof params.cmd === 'string';
-        const hasArgv = Array.isArray(params.argv);
-        if (hasCmd === hasArgv) {
-          throw new Error('exec requires exactly one of cmd or argv');
-        }
-        let command: { cmd: string } | { argv: string[] };
-        if (hasCmd) {
-          command = { cmd: params.cmd as string };
-        } else {
-          const rawArgv = params.argv;
-          if (!Array.isArray(rawArgv)) throw new Error('exec requires exactly one of cmd or argv');
-          const argv = rawArgv.map((arg: unknown) => {
-            if (typeof arg !== 'string') {
-              throw new Error('exec argv must contain only strings');
-            }
-            return arg;
-          });
-          if (argv.length === 0) throw new Error('exec argv must contain at least one element');
-          command = { argv };
-        }
-        const environment = params.environment;
-        if (environment !== undefined && environment !== 'login' && environment !== 'service')
-          throw new Error('exec environment must be login or service');
-        const cwd = typeof params.cwd === 'string' ? params.cwd : undefined;
-        const timeout = typeof params.timeout === 'number' ? params.timeout : undefined;
-        const maxBuffer = typeof params.maxBuffer === 'number' ? params.maxBuffer : undefined;
+        const request = parseNodeExecParams(params);
         const execute = (signal?: AbortSignal) =>
           exec(
-            {
-              ...command,
-              cwd,
-              timeout,
-              maxBuffer,
-              ...(environment ? { environment } : {}),
-              ...(typeof closeoutTimeoutMs === 'number' ? { closeoutTimeoutMs } : {}),
-              ...(requestScoped ? { requestScoped: true } : {}),
-            },
+            request,
             (stream, data) => {
               const destination = responseSocket ?? ws;
               if (!destination || destination.readyState !== WebSocket.OPEN) return;
@@ -668,7 +622,9 @@ async function handleRequest(
             },
             signal,
           );
-        const result = requestScoped ? await requests.run(frame.id, execute) : await execute();
+        const result = request.requestScoped
+          ? await requests.run(frame.id, execute)
+          : await execute();
         sendResponse(frame.id, true, result, undefined, undefined, responseSocket);
         break;
       }

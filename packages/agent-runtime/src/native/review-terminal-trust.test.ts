@@ -201,14 +201,14 @@ for (const runner of ['pi', 'opencode', 'claude', 'claude-retained'])
               path.join(selected.XDG_CONFIG_HOME, 'opencode'),
             ],
     );
-    const launchArgs = (await readFile(launchEnvironment, 'utf8')).trimEnd().split('\n');
-    const environment = launchArgs.flatMap((value, index) =>
-      value === '-e' ? [launchArgs[index + 1]] : [],
+    assert.equal((await readFile(launchEnvironment, 'utf8')).split('\n').includes('-e'), false);
+    // This tmux stub never runs the launcher, so the environment file it would consume remains.
+    const { set: environment } = JSON.parse(
+      await readFile(path.join(task, '.terminal-env.json'), 'utf8'),
     );
-    assert(environment.includes(`TMPDIR=${task}`));
-    assert(
-      environment.includes(
-        `CLAUDE_CODE_TMPDIR=${runner.startsWith('claude') ? task : selected.CLAUDE_CODE_TMPDIR}`,
-      ),
+    assert.equal(environment.TMPDIR, task);
+    assert.equal(
+      environment.CLAUDE_CODE_TMPDIR,
+      runner.startsWith('claude') ? task : selected.CLAUDE_CODE_TMPDIR,
     );
   });

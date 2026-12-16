@@ -12,6 +12,7 @@ import {
   observeNodeExecAbort,
 } from '@farmslot/protocol';
 import { currentFarmPaths, legacyCliBinDirs } from '@farmslot/protocol/node/farm-paths';
+import { spawnWithStdin } from '@farmslot/protocol/node/spawn-with-stdin';
 
 import { androidPlatformToolsDirs } from './adb-path.js';
 
@@ -211,12 +212,12 @@ export async function exec(
     // gateway-side fix in core/exec.ts.
     const executable = argvMode ? params.argv[0] : SHELL;
     const spawnArgs = argvMode ? params.argv.slice(1) : [...NON_LOGIN_SHELL_ARGS, params.cmd];
-    const proc = spawn(executable, spawnArgs, {
-      cwd: cwd ?? process.cwd(),
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      detached: ownsGroup,
-    });
+    const proc = spawnWithStdin(
+      executable,
+      spawnArgs,
+      { cwd: cwd ?? process.cwd(), env, detached: ownsGroup },
+      params.stdin,
+    );
 
     const killProcessTree = (sig: NodeJS.Signals) => {
       if (ownsGroup && proc.pid) {

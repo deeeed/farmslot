@@ -10,8 +10,11 @@ let frozenRuntime: string | undefined;
 mock.module('../core/exec.js', {
   namedExports: {
     ...exec,
-    execFileArgv: async (argv: string[]) => {
+    execFileArgv: async (argv: string[], options?: { stdin?: string }) => {
       assert.equal(argv[1], '-e');
+      // A credential-free stop travels on argv, so a node that predates exec stdin runs it.
+      assert.equal(options?.stdin, undefined);
+      assert.equal(JSON.parse(argv.at(-1)!).action, 'stop');
       let stdout = '';
       const process = {
         execPath: argv[0],
