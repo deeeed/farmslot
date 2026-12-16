@@ -4,11 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, mock, test, type TestContext } from 'node:test';
 
-import {
-  type PRTeamProfile,
-  reviewPublicationPolicyForRun,
-  type SourceLock,
-} from '@farmslot/protocol';
+import { reviewPublicationPolicyForRun, type Run, type SourceLock } from '@farmslot/protocol';
 
 import type { QueueRecord } from '../backlog/dispatch-queue.js';
 
@@ -83,6 +79,7 @@ const { queuedCreatorSourcePlanning, setQueuedCreatorAuthorizer } =
 const { teardownReviewWorkspace } = await import('../review-workspaces/pipeline.js');
 const { initPRQueueAdmission } = await import('../backlog/pr-admission.js');
 const { setDirectPublicationAuthority } = await import('../review-publication/direct.js');
+const { reviewTeamFixture } = await import('../review-workspaces/task-fixture.test-support.js');
 const { createGatewayAuthRuntime } = await import('../security/auth.js');
 const { authorizeQueuedOriginator } = await import('../security/authorization.js');
 const { runWithSessionOriginator, runWithSystemOriginator } =
@@ -129,150 +126,33 @@ async function startSources(t: TestContext) {
   t.after(() => stopSourceReconciliation());
 }
 
-test('a full machine under Sources refuses with its typed capacity error, queues, and starts as the stored creator', async (t) => {
-  await startSources(t);
-  const review = {
-    flowType: 'review-pr' as const,
-    project: 'demo',
-    mode: 'autonomous' as const,
-    reviewWorkspaceTarget: { machine: 'one' },
-    runner: 'codex',
-    model: 'gpt-6-astra',
-    effort: 'high',
-    transport: 'native' as const,
-    publishReview: false,
-  };
+const review = {
+  flowType: 'review-pr' as const,
+  project: 'demo',
+  mode: 'autonomous' as const,
+  reviewWorkspaceTarget: { machine: 'one' },
+  runner: 'codex',
+  model: 'gpt-6-astra',
+  effort: 'high',
+  transport: 'native' as const,
+};
+
+/** An active reviewer holding the only review slot on machine `one`. */
+function occupySlot(t: TestContext, ticketOrPr: string): Run {
   const busy = createRun(
-    { ...review, ticketOrPr: 'example/app#1' },
-    { nativeOwnerPrincipalId: owner.id, deferBackgroundPersist: true },
-  );
-  t.after(async () => {
-    updateRun(busy.id, { status: 'cancelled' });
-    await deleteRun(busy.id);
-  });
-  await assert.rejects(
-    runWithSessionOriginator(owner, () =>
-      runCreate({ ...review, ticketOrPr: 'example/app#2' }, () => {}),
-    ),
-    { code: 'REVIEW_WORKSPACE_CAPACITY', message: 'Review capacity is full on one' },
-  );
-  const queued = await runWithSessionOriginator(owner, () =>
-    dispatchQueueAdd({ ...review, ticketOrPr: 'example/app#2' }),
-  );
-  t.after(() => queue.removeQueueItemInternalNow(queued.item.id, 'test-cleanup'));
-  assert.equal(queued.item.publishReview, false);
-
-  // The gateway's queue handoff, reduced to its order: preflight as the stored creator,
-  // then re-authorize and create the Run, then drop the queue row.
-  setQueuedCreatorAuthorizer(auth);
-  queue.initDispatchQueue(
-    () => {},
-    async (item: QueueRecord) => {
-      const planning = await queuedCreatorSourcePlanning(item, item.originator);
-      await planning.withSourceRequestPlanning(
-        planning.queuedSourceCreationRequest(item),
-        'queue',
-        () => loadProjectConfig(item.project),
-      );
-      const creator = authorizeQueuedOriginator(auth, item.originator, item.id, undefined);
-      await runWithSessionOriginator(creator, () =>
-        runCreate(queue.queuedRunCreateParams(item, undefined), () => {}, { awaitPersist: true }),
-      );
-      await queue.removeQueueItemInternalNow(item.id, 'dispatch-created');
-    },
-  );
-  await runWithSystemOriginator(() => queue.tryDispatchNext());
-  assert.equal(queue.listItems().length, 1, 'capacity is still full');
-
-  // Real release: the cancelled, never-allocated reviewer wakes the queue on teardown.
-  updateRun(busy.id, { status: 'cancelled' });
-  await teardownReviewWorkspace(busy.id);
-  const created = () => getAllRuns().find((run) => run.ticketOrPr === 'example/app#2');
-  // Polls until the handoff lands; the bound only limits a failing run.
-  const deadline = Date.now() + 10_000;
-  while ((!created() || queue.listItems().length) && Date.now() < deadline)
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  const run = created();
-  assert(run, `queued review did not start: ${queue.listItems()[0]?.waitingReason}`);
-  t.after(async () => {
-    updateRun(run.id, { status: 'cancelled' });
-    await deleteRun(run.id);
-  });
-  assert.equal(queue.listItems().length, 0, 'the queue row is removed after the Run exists');
-  assert.equal(run.nativeOwnerPrincipalId, owner.id);
-  assert.equal(run.reviewWorkspaceTarget?.machine, 'one');
-  assert.equal(run.reviewPublication?.direct?.requested, false);
-});
-
-test('an automated PR-rule review on a two-team Sources farm starts with the team bound in its PR work', async (t) => {
-  await startSources(t);
-  // Both owned teams match example/app and ask to publish, so a direct review would need an
-  // explicit team; the PR rule already froze team-b into its PR work.
-  const team = (id: string, login: string): PRTeamProfile => ({
-    id,
-    ownerId: owner.id,
-    revision: 1,
-    createdAt: '2026-12-01T00:00:00.000Z',
-    updatedAt: '2026-12-01T00:00:00.000Z',
-    config: {
-      name: id,
-      account: { host: 'github.com', login },
-      sources: [{ kind: 'repository', repo: 'example/app' }],
-      predicate: { kind: 'compare', field: 'state', operator: 'equals', value: 'open' },
-      repositories: [
-        { repo: 'example/app', project: 'demo', reviewProfile: 'standard', excludedLabels: [] },
-      ],
-      review: { mode: 'cold', publishReview: true },
-      execution: {
-        workspacePolicy: { kind: 'exact', machine: 'one' },
-        transport: 'native',
-        models: [{ runner: 'codex', model: 'gpt-6-astra', effort: 'high', mode: 'cold' }],
-      },
-      githubTeams: [],
-      notificationPrincipalIds: [],
-    },
-  });
-  const teams = [team('team-a', 'a-bot'), team('team-b', 'b-bot')];
-  setDirectPublicationAuthority({ teams: () => teams, authorize: () => {} });
-  const choice = { machine: 'one', runner: 'codex', model: 'gpt-6-astra', effort: 'high' };
-  // The PR-rule service owns this admission boundary; its frozen choice is all it supplies here.
-  initPRQueueAdmission('review', {
-    prepare: async () => ({
-      ready: true,
-      choices: [{ ...choice, mode: 'cold', transport: 'native' }],
-      pinnedSlotSelection: false,
-    }),
-    refreshBeforeCreate: async () => {},
-    assertCurrent: () => {},
-    created: async () => {},
-  });
-  const prWork = {
-    kind: 'review' as const,
-    id: 'review:rule-intent',
-    sourceId: 'rule-intent',
-    pr: { host: 'github.com', repo: 'example/app', number: 3 },
-    headSha: 'a'.repeat(40),
-    review: { profile: 'standard', ownerId: owner.id, options: { mode: 'cold' as const } },
-    publication: {
-      enabled: true,
-      source: 'team' as const,
-      teamId: 'team-b',
-      account: { host: 'github.com', login: 'b-bot' },
-    },
-  };
-  const busy = createRun(
-    {
-      flowType: 'review-pr',
-      project: 'demo',
-      ticketOrPr: 'example/app#4',
-      reviewWorkspaceTarget: { machine: 'one' },
-      ...choice,
-      transport: 'native',
-    },
+    { ...review, ticketOrPr },
     { nativeOwnerPrincipalId: owner.id, deferBackgroundPersist: true },
   );
   t.after(() => deleteRun(busy.id));
-  updateRun(busy.id, { status: 'reviewing' });
+  return updateRun(busy.id, { status: 'reviewing' });
+}
+
+/**
+ * The gateway's queue handoff, reduced to its order: preflight as the stored creator, then
+ * re-authorize and create the Run with the item's frozen PR work, then drop the queue row.
+ * Releasing `busy` through its real teardown wakes the queue; the result is the started Run.
+ */
+async function startAfterRelease(t: TestContext, busy: Run, ticketOrPr: string): Promise<Run> {
   let handedOff!: () => void;
   const handoff = new Promise<void>((resolve) => (handedOff = resolve));
   setQueuedCreatorAuthorizer(auth);
@@ -290,9 +170,8 @@ test('an automated PR-rule review on a two-team Sources farm starts with the tea
         runCreate(queue.queuedRunCreateParams(item, undefined), () => {}, {
           prWork: item.prWork,
           awaitPersist: true,
-          // The gateway attaches the frozen PR work to the Run the same way.
           afterCreateSync: (created) => {
-            created.prWork = structuredClone(item.prWork);
+            if (item.prWork) created.prWork = structuredClone(item.prWork);
           },
         }),
       );
@@ -300,40 +179,87 @@ test('an automated PR-rule review on a two-team Sources farm starts with the tea
       handedOff();
     },
   );
+  await runWithSystemOriginator(() => queue.tryDispatchNext());
+  assert.equal(queue.listItems().length, 1, 'the active review holds the only slot');
+  updateRun(busy.id, { status: 'cancelled' });
+  await teardownReviewWorkspace(busy.id);
+  // Resolves when the handoff completes; the bound only limits a failing run.
+  let bound: NodeJS.Timeout | undefined;
+  await Promise.race([handoff, new Promise((resolve) => (bound = setTimeout(resolve, 10_000)))]);
+  clearTimeout(bound);
+  const run = getAllRuns().find((entry) => entry.ticketOrPr === ticketOrPr);
+  assert(run, `queued review did not start: ${queue.listItems()[0]?.waitingReason}`);
+  t.after(() => deleteRun(updateRun(run.id, { status: 'cancelled' }).id));
+  assert.equal(queue.listItems().length, 0, 'the queue row is removed after the Run exists');
+  return run;
+}
+
+test('a full machine under Sources refuses with its typed capacity error, queues, and starts as the stored creator', async (t) => {
+  await startSources(t);
+  const busy = occupySlot(t, 'example/app#1');
+  const request = { ...review, ticketOrPr: 'example/app#2', publishReview: false };
+  await assert.rejects(
+    runWithSessionOriginator(owner, () => runCreate(request, () => {})),
+    { code: 'REVIEW_WORKSPACE_CAPACITY', message: 'Review capacity is full on one' },
+  );
+  const queued = await runWithSessionOriginator(owner, () => dispatchQueueAdd(request));
+  t.after(() => queue.removeQueueItemInternalNow(queued.item.id, 'test-cleanup'));
+  const run = await startAfterRelease(t, busy, 'example/app#2');
+  assert.equal(run.nativeOwnerPrincipalId, owner.id);
+  assert.equal(run.reviewWorkspaceTarget?.machine, 'one');
+  assert.equal(run.reviewPublication?.direct?.requested, false);
+});
+
+test('an automated PR-rule review on a two-team Sources farm starts with the team bound in its PR work', async (t) => {
+  await startSources(t);
+  // Both owned teams match example/app and ask to publish, so a direct review would need an
+  // explicit team; the PR rule already froze team-b into its PR work.
+  const teams = [
+    reviewTeamFixture('team-a', 'a-bot', owner.id, 'demo', true),
+    reviewTeamFixture('team-b', 'b-bot', owner.id, 'demo', true),
+  ];
+  setDirectPublicationAuthority({ teams: () => teams, authorize: () => {} });
+  const { flowType: _flow, mode: _mode, reviewWorkspaceTarget: _target, ...choice } = review;
+  // The PR-rule service owns this admission boundary; its frozen choice is all it supplies here.
+  initPRQueueAdmission('review', {
+    prepare: async () => ({
+      ready: true,
+      choices: [{ ...choice, machine: 'one', mode: 'cold' }],
+      pinnedSlotSelection: false,
+    }),
+    refreshBeforeCreate: async () => {},
+    assertCurrent: () => {},
+    created: async () => {},
+  });
+  const busy = occupySlot(t, 'example/app#4');
   // Enqueued the way pr-rules/dispatch.ts does, as the rule owner, with no public team field.
   const queued = queue.addItem(
     {
-      prWork,
-      flowType: 'review-pr',
-      project: 'demo',
+      ...review,
       ticketOrPr: 'example/app#3',
-      reviewWorkspaceTarget: { machine: 'one' },
-      ...choice,
-      transport: 'native',
+      prWork: {
+        kind: 'review',
+        id: 'review:rule-intent',
+        sourceId: 'rule-intent',
+        pr: { host: 'github.com', repo: 'example/app', number: 3 },
+        headSha: 'a'.repeat(40),
+        review: { profile: 'standard', ownerId: owner.id, options: { mode: 'cold' } },
+        publication: {
+          enabled: true,
+          source: 'team',
+          teamId: 'team-b',
+          account: teams[1].config.account,
+        },
+      },
       completionPolicy: 'artifact-only',
       reviewMode: 'cold',
-      mode: 'autonomous',
       autoDispatch: false,
     },
     { kind: 'principal', principalId: owner.id },
   );
   t.after(() => queue.removeQueueItemInternalNow(queued.id, 'test-cleanup'));
-  await runWithSystemOriginator(() => queue.tryDispatchNext());
-  assert.equal(queue.listItems().length, 1, 'the active review holds the only slot');
-  // Capacity opens through the real release path, which wakes the queue.
-  updateRun(busy.id, { status: 'cancelled' });
-  await teardownReviewWorkspace(busy.id);
-  let bound: NodeJS.Timeout | undefined;
-  await Promise.race([handoff, new Promise((resolve) => (bound = setTimeout(resolve, 10_000)))]);
-  clearTimeout(bound);
-  const run = getAllRuns().find((entry) => entry.ticketOrPr === 'example/app#3');
-  assert(run, `PR-rule review did not start: ${queue.listItems()[0]?.waitingReason}`);
-  t.after(async () => {
-    updateRun(run.id, { status: 'cancelled' });
-    await deleteRun(run.id);
-  });
-  assert.equal(queue.listItems().length, 0, 'the queue row is removed after the Run exists');
+  const run = await startAfterRelease(t, busy, 'example/app#3');
   assert.equal(run.prWork?.publication?.teamId, 'team-b');
-  assert.equal(run.reviewPublication?.direct, undefined, 'no direct team selection ran');
   assert.equal(reviewPublicationPolicyForRun(run)?.teamId, 'team-b');
+  assert.equal(run.reviewPublication?.direct, undefined, 'no direct team selection ran');
 });

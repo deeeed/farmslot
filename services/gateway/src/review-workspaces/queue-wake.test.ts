@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, mock, test } from 'node:test';
 
-import type { Principal, PRTeamProfile, RunReviewResult } from '@farmslot/protocol';
+import type { Principal, RunReviewResult } from '@farmslot/protocol';
 
 import '../runtime/mock-pty.test-support.js';
 
@@ -68,33 +68,14 @@ const queue = await import('../backlog/dispatch-queue.js');
 const { holdWorkspaceReview } = await import('./gate.js');
 const { runCreate } = await import('../methods/run.js');
 const { setDirectPublicationAuthority } = await import('../review-publication/direct.js');
+const { reviewTeamFixture } = await import('./task-fixture.test-support.js');
 // Two owned teams both match example/app, so only an explicit reviewTeamId selects one.
-const team = (id: string, login: string): PRTeamProfile => ({
-  id,
-  ownerId: 'owner',
-  revision: 1,
-  createdAt: '2026-12-01T00:00:00.000Z',
-  updatedAt: '2026-12-01T00:00:00.000Z',
-  config: {
-    name: id,
-    account: { host: 'github.com', login },
-    sources: [{ kind: 'repository', repo: 'example/app' }],
-    predicate: { kind: 'compare', field: 'state', operator: 'equals', value: 'open' },
-    repositories: [
-      { repo: 'example/app', project: 'farm', reviewProfile: 'standard', excludedLabels: [] },
-    ],
-    execution: {
-      workspacePolicy: { kind: 'exact', machine: 'one' },
-      transport: 'native',
-      models: [{ runner: 'codex', model: 'gpt-6-astra', effort: 'high', mode: 'cold' }],
-    },
-    githubTeams: [],
-    notificationPrincipalIds: [],
-  },
-});
+const teams = [
+  reviewTeamFixture('team-a', 'a-bot', 'owner', 'farm'),
+  reviewTeamFixture('team-b', 'b-bot', 'owner', 'farm'),
+];
 setDirectPublicationAuthority({
-  teams: (ownerId) =>
-    ownerId === 'owner' ? [team('team-a', 'a-bot'), team('team-b', 'b-bot')] : [],
+  teams: (ownerId) => (ownerId === 'owner' ? teams : []),
   authorize: () => {},
 });
 const owner: Principal = {
