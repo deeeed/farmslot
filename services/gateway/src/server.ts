@@ -151,7 +151,11 @@ import {
   wirePayload,
   withoutHeldList,
 } from './server/event-frame.js';
-import { startLocalNativeHost, stopLocalNativeHostKeeper } from './server/local-native-host.js';
+import {
+  reconcileLocalNativeObservation,
+  startLocalNativeHost,
+  stopLocalNativeHostKeeper,
+} from './server/local-native-host.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { currentSourceResourceChanges, noteRunEvent } from './sources/change-signal.js';
 import { handleAgentFsChanged, invalidateTaskProgressForMachine } from './tasks/watcher.js';
@@ -1376,6 +1380,7 @@ function installCredentialSessionInvalidation(authRuntime: GatewayAuthRuntime): 
   authRuntime.store.onChange((change) => {
     // Allow the mutation response to flush before closing its requesting socket.
     setImmediate(() => reconcileAuthenticationSessions(authRuntime, change));
+    reconcileLocalNativeObservation();
   });
 }
 

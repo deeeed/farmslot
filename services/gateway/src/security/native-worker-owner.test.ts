@@ -30,6 +30,7 @@ import {
 } from '../runs/store.js';
 
 import { ownsLocalNativeProfile } from './native-owner.js';
+import { standaloneWaitTargets } from './native-standalone.js';
 import { assertNativeWorkerRpcAccess } from './native-worker-access.js';
 import {
   assertNativeRunOwner,
@@ -672,8 +673,13 @@ test('single-person gateway owns the local node by default on any bind; multi-pe
     roles: [],
   };
   const solo = [arthur, node];
-  const check = (principalId: string, env: NodeJS.ProcessEnv, principals = solo) => {
-    const context = { env, principals, isActivated: true, listenHost: '0.0.0.0' };
+  const check = (
+    principalId: string,
+    env: NodeJS.ProcessEnv,
+    principals = solo,
+    listenHost = '0.0.0.0',
+  ) => {
+    const context = { env, principals, isActivated: true, listenHost };
     const owns = ownsLocalNativeProfile(principalId, context);
     let required: string | undefined;
     try {
@@ -708,6 +714,11 @@ test('single-person gateway owns the local node by default on any bind; multi-pe
   assert.equal(check('bob', {}, [...solo, bob]), false);
   // Proxy trust: strict fail-closed.
   assert.equal(check('arthur', { FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS: '1' }), false);
+  // Explicit single-operator-local keeps its loopback-only bind restriction.
+  const singleOperator = { FARMSLOT_NATIVE_OWNER_POSTURE: 'single-operator-local' };
+  assert.equal(check('arthur', singleOperator), false);
+  assert.equal(check('arthur', singleOperator, solo, '192.168.1.10'), false);
+  assert.equal(check('arthur', singleOperator, solo, '127.0.0.1'), true);
   // Explicit strict posture: fail-closed even with one person.
   assert.equal(check('arthur', { FARMSLOT_NATIVE_OWNER_POSTURE: 'strict' }), false);
   // Explicit owner binding wins over the default.
@@ -763,4 +774,50 @@ test('single-person gateway owns the local node by default on any bind; multi-pe
     () => runWithSessionOriginator(arthur, () => resolveReviewWorkspaceOwner()),
     /requires an owned execution node/,
   );
+});
+
+test('standalone wait targets reuse the cached snapshot owner without rescanning principals', (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'standalone-wait-targets-'));
+  const savedHome = process.env.FARMSLOT_HOME;
+  const savedOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const savedPosture = process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  t.after(() => {
+    for (const [key, value] of [
+      ['FARMSLOT_HOME', savedHome],
+      ['FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID', savedOwner],
+      ['FARMSLOT_NATIVE_OWNER_POSTURE', savedPosture],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  const runtime = new CredentialStoreRuntime({ FARMSLOT_HOME: home });
+  new CredentialStoreWriter(runtime).createPrincipal(
+    { type: 'person', displayName: 'Arthur' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'arthur',
+  );
+  const snapshot = runtime.snapshot();
+  let scans = 0;
+  const principals = new Proxy(snapshot.principals, {
+    get(target, key, receiver) {
+      if (key === 'filter' || key === 'find' || key === 'map' || key === Symbol.iterator)
+        scans += 1;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const store = { ...snapshot, principals };
+  const first = standaloneWaitTargets(store);
+  assert.deepEqual(first.get('local'), { owner: 'arthur', issuance: 'arthur' });
+  assert.ok(scans > 0);
+  const scansAfterMiss = scans;
+  assert.equal(standaloneWaitTargets(store), first);
+  assert.equal(scans, scansAfterMiss, 'a cache hit scans no principals');
+  // A changed owner policy misses the cache instead of reusing a stale owner.
+  process.env.FARMSLOT_NATIVE_OWNER_POSTURE = 'strict';
+  assert.equal(standaloneWaitTargets(store).get('local'), undefined);
 });

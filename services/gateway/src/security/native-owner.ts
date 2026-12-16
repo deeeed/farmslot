@@ -8,7 +8,11 @@ import {
 } from '../core/listen-address.js';
 import { GatewayMethodError } from '../core/method-error.js';
 
-import { credentialStorePath, readCredentialStoreSnapshot } from './credential-store.js';
+import {
+  type CredentialStore,
+  credentialStorePath,
+  readCredentialStoreSnapshot,
+} from './credential-store.js';
 import {
   isGenerationZeroPrincipal,
   nativeOwnerAssignedMachines,
@@ -72,7 +76,8 @@ function resolveEffectiveListenHost(
  * Single-person default: with no explicit native owner, the sole admin person of an activated
  * gateway owns the local node on any bind address (authentication guards remote callers). An
  * unactivated gateway has no authentication, so its virtual `local-admin` qualifies only on
- * loopback. Explicit `strict` posture, proxy trust, or a second person disables the default.
+ * loopback. Explicit `single-operator-local` keeps its loopback-only bind restriction. Explicit
+ * `strict` posture, proxy trust, or a second person disables the default.
  */
 export function defaultLocalNativeOwner(
   principals: readonly Principal[],
@@ -80,20 +85,37 @@ export function defaultLocalNativeOwner(
   env: NodeJS.ProcessEnv = process.env,
   context?: Pick<NativeOwnerPolicyContext, 'env' | 'listenHost'>,
 ): string | undefined {
-  if (resolveNativeOwnerPosture(env) === 'strict' || shouldTrustProxyHeaders(env)) return undefined;
-  if (!isActivated && principals.length === 0) {
-    const listenHost = resolveEffectiveListenHost(env, false, context);
-    return isLoopbackGatewayHost(listenHost) ? 'local-admin' : undefined;
-  }
+  const posture = resolveNativeOwnerPosture(env);
+  if (posture === 'strict' || shouldTrustProxyHeaders(env)) return undefined;
+  const unactivated = !isActivated && principals.length === 0;
+  if (
+    (unactivated || posture === 'single-operator-local') &&
+    !isLoopbackGatewayHost(resolveEffectiveListenHost(env, !unactivated, context))
+  )
+    return undefined;
+  if (unactivated) return 'local-admin';
   const [sole, ...others] = principals.filter((principal) => principal.subject.type === 'person');
   if (!sole || others.length > 0 || !nativeOwnerCanUseWorkers(sole)) return undefined;
   return isGenerationZeroPrincipal(principals, sole.id) ? sole.id : undefined;
 }
 
-/** The explicitly configured native owner, else the single-person default. */
-export function localNativeOwner(): string | undefined {
-  const { principals, isActivated } = resolveNativeOwnerPolicy();
-  return configuredLocalNativeOwner() ?? defaultLocalNativeOwner(principals, isActivated);
+/** Env inputs of the local owner besides the credential store; caches key on them. */
+export function localNativeOwnerEnvKey(env: NodeJS.ProcessEnv = process.env): string {
+  return [
+    configuredLocalNativeOwner(env) ?? '',
+    env[NATIVE_OWNER_POSTURE_ENV] ?? '',
+    shouldTrustProxyHeaders(env),
+  ].join('\n');
+}
+
+/** The explicitly configured native owner, else the single-person default of `store`. */
+export function localNativeOwner(
+  store: Pick<CredentialStore, 'principals' | 'activatedAt'> = readCredentialStoreSnapshot(),
+): string | undefined {
+  const configured = configuredLocalNativeOwner();
+  if (configured) return configured;
+  const isActivated = store.activatedAt !== null || store.principals.length > 0;
+  return defaultLocalNativeOwner(store.principals, isActivated);
 }
 
 /**
