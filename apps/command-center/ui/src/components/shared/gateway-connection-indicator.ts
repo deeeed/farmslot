@@ -19,15 +19,12 @@ export class GatewayConnectionIndicator extends LitElement {
     this.requestUpdate();
   }
   private stop?: () => void;
-  private stopConnection?: () => void;
   connectedCallback() {
     super.connectedCallback();
     this.stop = gateway.outage.subscribe(() => this.requestUpdate());
-    this.stopConnection = gateway.onConnectionChange(() => this.requestUpdate());
   }
   disconnectedCallback() {
     this.stop?.();
-    this.stopConnection?.();
     super.disconnectedCallback();
   }
   static styles = css`
@@ -50,19 +47,17 @@ export class GatewayConnectionIndicator extends LitElement {
     }
   `;
   render() {
-    // A saved workspace on screen while Local Network Access holds the socket: show the
-    // action here (onboarding, shown otherwise, and Doctor carry the full explanation).
-    const lna = this.saved ? gateway.localNetwork.held() : null;
-    if (lna) {
-      return html`<local-network-access-prompt compact></local-network-access-prompt>`;
-    }
-    return gateway.outage.isShown()
+    // Over a saved workspace the compact Local Network Access action sits here; the element
+    // renders nothing until a socket is held for the user (onboarding and Doctor explain more).
+    return html`${gateway.outage.isShown()
       ? html`<span
           role="status"
           aria-live="polite"
           title="Showing saved data. The gateway will reconnect automatically."
           >${GATEWAY_OFFLINE_LABEL}</span
         >`
-      : nothing;
+      : nothing}${this.saved
+      ? html`<local-network-access-prompt compact></local-network-access-prompt>`
+      : nothing}`;
   }
 }

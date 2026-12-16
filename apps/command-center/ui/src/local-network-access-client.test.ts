@@ -42,8 +42,10 @@ test('a mounted listener sees the permission action on the disconnect that fails
     gateway.disconnect();
   });
   // Settled up front, as the lazy permission check would: no Permissions API in this runtime.
-  client.localNetwork.states.set(TAILNET, 'prompt');
-  client.localNetwork.states.set(LOOPBACK, 'granted');
+  const gate = await client.localNetwork.load();
+  assert.ok(gate, 'an https page loads the gate');
+  gate.states.set(TAILNET, 'prompt');
+  gate.states.set(LOOPBACK, 'granted');
 
   const seen: Array<[string, string | null]> = [];
   client.onConnectionChange((state) => seen.push([state, client.localNetwork.held()]));
@@ -75,8 +77,10 @@ test('a password submitted with both endpoints permitted stays on its endpoint a
     client.disconnect();
     gateway.disconnect();
   });
-  client.localNetwork.states.set(TAILNET, 'granted');
-  client.localNetwork.states.set(LOOPBACK, 'granted');
+  const gate = await client.localNetwork.load();
+  assert.ok(gate);
+  gate.states.set(TAILNET, 'granted');
+  gate.states.set(LOOPBACK, 'granted');
   const sessionId = '5'.repeat(32);
   const now = Date.now();
   fake.responseForRequest = (request) =>
@@ -134,7 +138,7 @@ test('a password submitted with both endpoints permitted stays on its endpoint a
   await client.signIn('hosted password');
   client.connect();
   await signedIn;
-  assert.equal(client.localNetwork.failures.has(TAILNET), false, 'deliberate close is no failure');
+  assert.equal(gate.failures.has(TAILNET), false, 'deliberate close is no failure');
   assert.equal(client.gatewayUrl, TAILNET, 'the bound endpoint is kept');
   assert.equal(fake.sockets.at(-1)?.url, TAILNET);
   assert.ok(fake.requests.some((request) => request.method === 'auth.session.exchange'));

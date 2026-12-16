@@ -1418,7 +1418,7 @@ export class GatewayClient {
     this.lna = lna;
     this.resourceReason = reason;
     this.state = s;
-    if (s === 'connected') this.localNetwork.failures.clear();
+    if (s === 'connected') this.localNetwork.gate?.failures.clear();
     for (const cb of this.connSubs) {
       try {
         cb(s);
@@ -1443,7 +1443,7 @@ export class GatewayClient {
   /** After a socket failure: record it for the LNA gate (callers publish the disconnect after)
    * and move on. With `target`: an LNA failover, which is not a failure. */
   private advanceGatewayCandidate(target?: string): void {
-    if (!target) this.localNetwork.failed(this.url);
+    if (!target) this.localNetwork.gate?.failed(this.url);
     if (this.urls.length <= 1 || this.activeExplicitSignInTargetUrl !== null) return;
     const previousUrl = this.url;
     this.urlIndex = target ? this.urls.indexOf(target) : (this.urlIndex + 1) % this.urls.length;

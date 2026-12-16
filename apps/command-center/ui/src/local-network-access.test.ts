@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { gatewayStatusMessage, gatewayWaitingMessage } from './gateway-status-message.js';
-import { LocalNetworkAccessGate, type LocalNetworkAccessState } from './local-network-access.js';
-import { hostAddressSpace, localNetworkTarget } from './local-network-access-check.js';
+import type { LocalNetworkAccessState } from './local-network-access.js';
+import {
+  CandidateGate,
+  hostAddressSpace,
+  localNetworkTarget,
+} from './local-network-access-check.js';
 
 test('hostAddressSpace classifies loopback, private, Tailscale and public hosts', () => {
   for (const host of ['localhost', '127.0.0.1', '[::1]', 'app.localhost']) {
@@ -45,7 +49,7 @@ const LOOPBACK = 'wss://localhost:7778/ws';
 
 function gateWith(states: Record<string, LocalNetworkAccessState>) {
   const urls = Object.keys(states);
-  const gate = new LocalNetworkAccessGate(
+  const gate = new CandidateGate(
     () => undefined,
     () => urls,
     HOSTED_PAGE,

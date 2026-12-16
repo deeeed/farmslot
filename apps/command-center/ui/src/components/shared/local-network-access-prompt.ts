@@ -77,7 +77,8 @@ export class LocalNetworkAccessPrompt extends LitElement {
   private async allow(): Promise<void> {
     this.requesting = true;
     try {
-      await requestLocalNetworkAccess(gateway.localNetwork);
+      const gate = gateway.localNetwork.gate; // loaded: this prompt only shows once it is
+      if (gate) await requestLocalNetworkAccess(gate);
     } finally {
       this.requesting = false;
       this.access = gateway.localNetwork.held();

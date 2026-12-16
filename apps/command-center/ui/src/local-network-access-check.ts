@@ -1,8 +1,8 @@
-// local-network-access-check.ts: the lazily loaded half of the Local Network Access
-// gate (local-network-access.ts): address classification, the Permissions API query,
-// and the user-gesture probe. Lazy so the cold-start bundle only carries the gate.
+// local-network-access-check.ts: the lazily loaded Local Network Access gate behind the
+// eager facade in local-network-access.ts: candidate selection, address classification, the
+// Permissions API query and the user-gesture probe. Lazy so cold start carries only the facade.
 import { gatewayWebSocketToHttpOrigin } from './gateway-url.js';
-import type { LocalNetworkAccessGate, LocalNetworkAccessState } from './local-network-access.js';
+import type { HeldState, LocalNetworkAccessState } from './local-network-access.js';
 
 export type LocalAddressSpace = 'loopback' | 'local';
 
@@ -131,7 +131,7 @@ export async function probeLocalNetwork(wsUrl: string, page: PageLocation): Prom
  * permission, settle the gate, and re-check once if the user later changes the permission.
  */
 export async function checkLocalNetworkAccess(
-  gate: LocalNetworkAccessGate,
+  gate: CandidateGate,
   wsUrl: string,
   probe: boolean,
 ): Promise<void> {
@@ -152,9 +152,95 @@ export async function checkLocalNetworkAccess(
  * raises its LNA prompt for that address space, then re-check it.
  */
 export function requestLocalNetworkAccess(
-  gate: LocalNetworkAccessGate,
+  gate: CandidateGate,
   wsUrls: readonly string[] = gate.candidates(),
 ): Promise<void> {
   const target = wsUrls.find((url) => gate.states.get(url) === 'prompt') ?? wsUrls[0];
   return target ? gate.check(target, true) : Promise.resolve();
+}
+
+const HOLDING: readonly string[] = ['checking', 'prompt', 'denied'];
+
+/**
+ * Gate in front of the gateway socket, per candidate URL (Chrome scopes the permission per
+ * address space, so a denied MagicDNS candidate may sit next to a granted localhost one).
+ * `allows()` answers synchronously; the first time it sees a URL from an https page it
+ * checks it lazily and calls `resume` once the answer is known. Loaded lazily, only on https
+ * pages, behind the eager `LocalNetworkAccessGate` facade.
+ */
+export class CandidateGate {
+  readonly states = new Map<string, LocalNetworkAccessState | 'checking'>();
+  /** Permitted candidates that failed to connect; the client clears it once connected. */
+  readonly failures = new Set<string>();
+
+  constructor(
+    private readonly resume: () => void,
+    /** The client's gateway candidate URLs, in failover order. */
+    readonly candidates: () => readonly string[],
+    readonly page: { protocol: string; hostname: string } = location,
+  ) {}
+
+  allows(wsUrl: string): boolean {
+    if (this.page.protocol !== 'https:') return true;
+    const state = this.states.get(wsUrl);
+    if (state === undefined) {
+      this.states.set(wsUrl, 'checking');
+      void this.check(wsUrl);
+      return false;
+    }
+    return !HOLDING.includes(state);
+  }
+
+  /** A permitted candidate's socket failed (e.g. loopback on another tailnet device). */
+  failed(wsUrl: string): void {
+    // Only a gated (https) page tracks failures; elsewhere candidate order stays as before.
+    if (this.page.protocol === 'https:') this.failures.add(wsUrl);
+  }
+
+  /**
+   * The candidate to open now: `current` when permitted and not failed, else the first such
+   * candidate (Chrome scopes LNA per address space, so a denied MagicDNS URL must not hide a
+   * granted localhost one). Failed permitted candidates are still retried (a gateway restart
+   * must reconnect on its own); null only while no candidate is permitted at all, which is
+   * also when auto-reconnect stops.
+   */
+  choose(current: string, failover = true, candidates = this.candidates()): string | null {
+    let retry: string | null = null;
+    for (const url of [current, ...(failover ? candidates : [])]) {
+      if (!this.allows(url)) continue;
+      if (!this.failures.has(url)) return url;
+      retry ??= url;
+    }
+    return retry;
+  }
+
+  /**
+   * The permission action for the UI, separate from retrying: 'prompt'/'denied' when a
+   * candidate awaits the user's decision and every permitted candidate has failed (or none
+   * exists); null while a candidate is open or still being checked.
+   */
+  held(wsUrls = this.candidates()): HeldState | null {
+    const states = wsUrls.map((url) =>
+      this.allows(url) ? (this.failures.has(url) ? 'failed' : 'open') : this.states.get(url),
+    );
+    if (states.some((state) => state === 'open' || state === 'checking')) return null;
+    return states.includes('prompt') ? 'prompt' : states.includes('denied') ? 'denied' : null;
+  }
+
+  /** Check `wsUrl` (after a user-gesture probe when `probe`); settles and resumes either way. */
+  async check(wsUrl: string, probe = false): Promise<void> {
+    try {
+      await checkLocalNetworkAccess(this, wsUrl, probe);
+    } catch (error) {
+      // A failed permission query must not hold the socket forever: connect as before this
+      // gate existed and let the socket report any real failure.
+      console.warn('[lna]', error);
+      this.settle(wsUrl, 'unsupported');
+    }
+  }
+
+  settle(wsUrl: string, state: LocalNetworkAccessState): void {
+    this.states.set(wsUrl, state);
+    this.resume();
+  }
 }
