@@ -22,6 +22,7 @@ import {
 import {
   boundNativeQueuedReceiptText,
   formatNativeQueuedTruncatedNotice,
+  resolveNativeQueuedFollowUps,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 import { catalogForNativeRunners, ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
@@ -360,7 +361,7 @@ test('native Default sends the selected node model after switching execution nod
 interface View {
   draft: string;
   localCommand?: { commandId: string; text: string };
-  queuedCommands: Array<{ commandId: string; text: string }>;
+  queuedCommands: Array<{ commandId: string; text: string; editedText?: string }>;
   poll(): Promise<void>;
   editQueued(): Promise<void>;
   sessionKey(suffix: string): string;
@@ -521,7 +522,7 @@ test('a queued message edited from another client goes back to the composer with
   // Companion edits it in place; the host's receipt carries the new text while it waits.
   Object.assign(view, { fixture: { read: async () => page(waiting('Edited in Companion.')) } });
   await view.poll();
-  assert.equal(view.queuedCommands[0]?.text, 'Edited in Companion.');
+  assert.equal(view.queuedCommands[0]?.editedText, 'Edited in Companion.');
   // Cancelled: the settled receipt has no text, so only the refreshed copy can restore it.
   Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
   await view.poll();
@@ -544,12 +545,75 @@ test('a long edit from another client goes back as the host preview, marked inco
   });
   const view = makeView(waiting({ text }), '');
   await view.poll();
-  Object.assign(view, { fixture: { read: async () => page(waiting(preview)) } });
+  const longEdit = page(waiting(preview));
+  Object.assign(view, { fixture: { read: async () => longEdit } });
   await view.poll();
+  // The strip keeps the host's preview: cut short, so it cannot be edited and saved back.
+  const editable = {
+    ...longEdit.session,
+    state: 'running' as const,
+    capabilities: { ...longEdit.session.capabilities, editQueued: true, cancelQueued: true },
+  };
+  const [item] = resolveNativeQueuedFollowUps({
+    session: editable,
+    localCommand: view.queuedCommands.map((command) => ({ ...command, generation: 'generation' })),
+    receipts: longEdit.commands,
+    events: [],
+  });
+  assert.equal(item?.textTruncated, true);
+  assert.equal(item?.inlineEditable, false);
+  const { saveQueuedEdit, startQueuedEdit } =
+    await import('./native-session-view/native-session-view-queued-effects.js');
+  const host = view as InstanceType<typeof NativeSessionView>;
+  const requests: string[] = [];
+  Object.assign(view, {
+    session: editable,
+    connected: true,
+    caughtUp: true,
+    api: { request: async (method: string) => requests.push(method) },
+  });
+  startQueuedEdit(host, item!);
+  assert.equal(host.queuedEdit, undefined);
+  await saveQueuedEdit(host);
+  assert.deepEqual(requests, []);
   Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
   await view.poll();
   // Never the stale pre-edit text: the host's 4 KiB preview, labelled as cut short.
   assert.equal(view.draft, `${preview.text}\n\n[${formatNativeQueuedTruncatedNotice()}]`);
+});
+
+test("a local edit clears another client's edit, and saved records keep string edits only", async () => {
+  const waiting = (text: string): NativeCommandReceipt => ({
+    commandId: 'queued',
+    generation: 'generation',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+    text,
+  });
+  const view = makeView(waiting(text), '');
+  await view.poll();
+  Object.assign(view, { fixture: { read: async () => page(waiting('Edited in Companion.')) } });
+  await view.poll();
+  const { updateQueuedCommandText } =
+    await import('./native-session-view/native-session-view-sent-commands.js');
+  const { storedLocalCommand } = await import('./native-session-view/native-session-view-model.js');
+  updateQueuedCommandText(view as InstanceType<typeof NativeSessionView>, 'queued', 'Edited here.');
+  assert.equal(view.queuedCommands[0]?.editedText, undefined);
+  Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
+  await view.poll();
+  assert.equal(view.draft, 'Edited here.');
+
+  const saved = {
+    sessionId: 'session',
+    executionNodeId: 'local',
+    generation: 'generation',
+    commandId: 'queued',
+    text,
+  };
+  assert.ok(storedLocalCommand({ ...saved, editedText: 'kept' }, 'session', 'local'));
+  assert.equal(storedLocalCommand({ ...saved, editedText: 42 }, 'session', 'local'), undefined);
 });
 
 test("two tabs of one session keep each other's saved queued messages", async () => {

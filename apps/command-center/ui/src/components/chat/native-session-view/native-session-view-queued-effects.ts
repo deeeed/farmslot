@@ -100,7 +100,8 @@ export async function saveQueuedEdit(host: QueuedEffectsHost): Promise<void> {
     );
     if (revision !== host.revision) return;
     if (host.localCommand?.commandId === current.commandId) {
-      const updatedLocal = { ...host.localCommand, text };
+      const { editedText: _previous, ...original } = host.localCommand;
+      const updatedLocal = { ...original, text };
       host.localCommand = updatedLocal;
       safeLsSet(host.sessionKey(`command:${updatedLocal.sessionId}`), JSON.stringify(updatedLocal));
     }

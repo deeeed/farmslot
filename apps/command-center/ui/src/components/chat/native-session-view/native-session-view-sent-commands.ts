@@ -61,16 +61,24 @@ function storeQueuedCommands(
 }
 
 /**
- * The queued copy carrying another client's in-place edit, while the host still holds it. A long
- * edit arrives as the host's bounded preview: that is all any client can recover, so it is kept
- * with a note that the text is incomplete rather than the stale pre-edit text.
+ * The queued copy carrying another client's latest edit, while the host still holds it, or the same
+ * object when nothing changed. `text` stays this client's own message, so the queued strip keeps the
+ * host's bounded preview non-editable; `editedText` is only what a cancel or drop gives back. A long
+ * edit arrives as the host's 4 KiB preview, all any client can recover, marked as cut short.
  */
 function withReceiptText(command: LocalCommand, receipt: NativeCommandReceipt): LocalCommand {
   if (receipt.text === undefined) return command;
-  if (!receipt.textTruncated)
-    return receipt.text === command.text ? command : { ...command, text: receipt.text };
-  if (command.text.startsWith(receipt.text)) return command;
-  return { ...command, text: `${receipt.text}\n\n[${formatNativeQueuedTruncatedNotice()}]` };
+  const unchanged = receipt.textTruncated
+    ? command.text.startsWith(receipt.text)
+    : receipt.text === command.text;
+  const editedText = unchanged
+    ? undefined
+    : receipt.textTruncated
+      ? `${receipt.text}\n\n[${formatNativeQueuedTruncatedNotice()}]`
+      : receipt.text;
+  if (editedText === command.editedText) return command;
+  const { editedText: _previous, ...original } = command;
+  return editedText === undefined ? original : { ...original, editedText };
 }
 
 /**
@@ -107,7 +115,8 @@ export function reconcileQueuedCommands(
     if (!nativeCommandLockSettled(command, generation, receipt, events)) return [command];
     if (receipt) settled.push(receipt);
     removed.add(command.commandId);
-    if (nativeMessageDropped(receipt) && command.origin !== 'card') returned.push(command.text);
+    if (nativeMessageDropped(receipt) && command.origin !== 'card')
+      returned.push(command.editedText ?? command.text);
     return [];
   });
   if (!changed.length && !removed.size) return;
@@ -132,7 +141,8 @@ export function updateQueuedCommandText(
 ): void {
   const edited = host.queuedCommands.find((command) => command.commandId === commandId);
   if (!edited) return;
-  const current = { ...edited, text };
+  const { editedText: _previous, ...original } = edited;
+  const current = { ...original, text };
   host.queuedCommands = host.queuedCommands.map((command) =>
     command === edited ? current : command,
   );

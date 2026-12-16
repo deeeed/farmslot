@@ -297,12 +297,14 @@ export function storedLocalCommand(
   const generation = 'generation' in value ? Reflect.get(value, 'generation') : undefined;
   const commandId = 'commandId' in value ? Reflect.get(value, 'commandId') : undefined;
   const text = 'text' in value ? Reflect.get(value, 'text') : undefined;
+  const editedText = 'editedText' in value ? Reflect.get(value, 'editedText') : undefined;
   if (
     sessionId === selectedId &&
     executionNodeId === selectedNodeId &&
     typeof generation === 'string' &&
     typeof commandId === 'string' &&
-    typeof text === 'string'
+    typeof text === 'string' &&
+    (editedText === undefined || typeof editedText === 'string')
   ) {
     return value as LocalCommand;
   }
