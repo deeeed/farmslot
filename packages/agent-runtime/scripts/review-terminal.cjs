@@ -4,6 +4,9 @@ const fs = require('node:fs'),
   cp = require('node:child_process');
 const { sandbox } = require('./review-filesystem.cjs');
 const { answerCodexFolderAccess } = require('./review-codex-folder-access.cjs');
+// Gateway and installer secrets a review terminal never receives. The gateway's control call
+// supplies its own copy of this policy, so a retained runtime that predates it still strips them.
+const { STRIPPED_SECRET_KEYS: SECRET_KEYS } = require('./secret-env.cjs');
 // The gateway sends the input on stdin so its environment never shows on argv. An older
 // caller still passes it as one explicit argument.
 const rawInput = process.argv[2] || fs.readFileSync(0, 'utf8');
@@ -17,15 +20,6 @@ const check = (result) => {
   return result.stdout.trim();
 };
 const target = input.session;
-// Gateway and installer secrets a review terminal never receives.
-const SECRET_KEYS = [
-  'CLAUDECODE',
-  'FARMSLOT_NODE_TOKEN',
-  'FARMSLOT_GATEWAY_TOKEN',
-  'FARMSLOT_GATEWAY_PASSWORD',
-  'METAMASK_FARM_SRP',
-  'METAMASK_FARM_INFURA_PROJECT_ID',
-];
 
 /**
  * Answer Codex's Folder access screen for a launch record. The one Enter per

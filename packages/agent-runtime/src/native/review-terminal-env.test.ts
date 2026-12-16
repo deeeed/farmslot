@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -9,11 +8,16 @@ import { fileURLToPath } from 'node:url';
 
 const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url));
 
-// Every name the sibling launchers strip, so the terminal's inline list cannot drift from them.
-const { STRIPPED_SECRET_KEYS } = createRequire(import.meta.url)('../../scripts/secret-env.cjs') as {
-  STRIPPED_SECRET_KEYS: readonly string[];
-};
-const SECRETS = Object.fromEntries(STRIPPED_SECRET_KEYS.map((key) => [key, `secret-${key}`]));
+// Listed independently of secret-env.cjs, so dropping any key fails this launch boundary.
+const REQUIRED_SECRET_KEYS = [
+  'CLAUDECODE',
+  'FARMSLOT_NODE_TOKEN',
+  'FARMSLOT_GATEWAY_TOKEN',
+  'FARMSLOT_GATEWAY_PASSWORD',
+  'METAMASK_FARM_SRP',
+  'METAMASK_FARM_INFURA_PROJECT_ID',
+];
+const SECRETS = Object.fromEntries(REQUIRED_SECRET_KEYS.map((key) => [key, `secret-${key}`]));
 const REVIEW_KEY = 'review-api-key-value';
 
 /**

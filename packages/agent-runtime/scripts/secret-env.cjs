@@ -1,7 +1,7 @@
 // Gateway and installer secrets that no worker, review terminal, or review helper process receives.
 // The one list every agent-runtime launcher strips, so a new secret cannot reach only some of them.
-// review-terminal.cjs keeps an inline copy: the gateway runs that code against a retained task's
-// frozen runtime, which may predate this file. review-terminal-env.test.ts proves the two match.
+// The gateway injects this file into its review-terminal control call (reviewTerminalHelperCall),
+// so keep it dependency-free.
 const STRIPPED_SECRET_KEYS = Object.freeze([
   'CLAUDECODE',
   'FARMSLOT_NODE_TOKEN',

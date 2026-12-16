@@ -12,10 +12,14 @@ import { reviewTerminalHelperCall } from './review-terminal-helper.js';
 const scripts = fileURLToPath(
   new URL('../../../../packages/agent-runtime/scripts/', import.meta.url),
 );
+// Every secret a review terminal must never receive, listed independently of the shared policy.
 const SECRETS = {
+  CLAUDECODE: 'dummy-nested-session-marker',
   FARMSLOT_NODE_TOKEN: 'dummy-node-token',
   FARMSLOT_GATEWAY_TOKEN: 'dummy-gateway-token',
+  FARMSLOT_GATEWAY_PASSWORD: 'dummy-gateway-password',
   METAMASK_FARM_SRP: 'dummy-srp-words',
+  METAMASK_FARM_INFURA_PROJECT_ID: 'dummy-infura-id',
 };
 const REVIEW_KEY_NAME = 'FARMSLOT_PI_ROUTER_KEY';
 const REVIEW_KEY = 'dummy-router-key-value';
@@ -24,11 +28,15 @@ const REVIEW_KEY = 'dummy-router-key-value';
  * Staged review scripts and a tmux stand-in that records its own argv and, through
  * `ps`, the live helper's real argv, then runs the launcher with its own environment.
  */
-async function staged(t: test.TestContext) {
+async function staged(
+  t: test.TestContext,
+  retained: 'current' | 'predates-secret-env' = 'current',
+) {
   const root = await mkdtemp(path.join(tmpdir(), 'review-helper-argv-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const runtime = path.join(root, 'runtime');
   await cp(scripts, runtime, { recursive: true });
+  if (retained === 'predates-secret-env') await rm(path.join(runtime, 'secret-env.cjs'));
   const [source, task, bin] = ['source', 'task', 'bin'].map((name) => path.join(root, name));
   for (const directory of [source, task, bin]) await mkdir(directory);
   await writeFile(
@@ -78,16 +86,20 @@ const c=args.indexOf('-c');process.exit(cp.spawnSync('/bin/sh',['-c',args[c+2]],
   return { root, task, recorded, run };
 }
 
-test('a launch passes its environment on stdin, never on the helper or tmux argv', async (t) => {
-  const { root, task, recorded, run } = await staged(t);
-  const output = path.join(root, 'review-env.txt');
-  const { call } = await run({
+async function launch(run: Awaited<ReturnType<typeof staged>>['run'], output: string) {
+  return run({
     action: 'launch',
     runtimeRoots: [],
     environment: { set: { [REVIEW_KEY_NAME]: REVIEW_KEY }, unset: [] },
     prompt: 'Review only',
     command: `env > '${output}'`,
   });
+}
+
+test('a launch passes its environment on stdin, never on the helper or tmux argv', async (t) => {
+  const { root, task, recorded, run } = await staged(t);
+  const output = path.join(root, 'review-env.txt');
+  const { call } = await launch(run, output);
   assert.ok(call.stdin?.includes(REVIEW_KEY));
   const { helper, tmux } = JSON.parse(await readFile(recorded, 'utf8')) as {
     helper: string;
@@ -118,6 +130,19 @@ test('stop and inspect still work on a node that predates exec stdin', async (t)
   assert.deepEqual(inspected.receipt, { exists: false });
   const stopped = await run({ action: 'stop' }, false);
   assert.equal(stopped.call.stdin, undefined);
+  assert.deepEqual(stopped.receipt, { stopped: true });
+  assert.equal(await readFile(path.join(task, '.terminal-cancelled'), 'utf8'), 'fixture');
+});
+
+test('a retained runtime that predates secret-env.cjs still launches without secrets and stops', async (t) => {
+  const { root, task, run } = await staged(t, 'predates-secret-env');
+  const output = path.join(root, 'review-env.txt');
+  await launch(run, output);
+  const environment = await readFile(output, 'utf8');
+  assert.match(environment, new RegExp(`^${REVIEW_KEY_NAME}=${REVIEW_KEY}$`, 'm'));
+  for (const name of Object.keys(SECRETS))
+    assert.doesNotMatch(environment, new RegExp(`^${name}=`, 'm'), `review receives ${name}`);
+  const stopped = await run({ action: 'stop' }, false);
   assert.deepEqual(stopped.receipt, { stopped: true });
   assert.equal(await readFile(path.join(task, '.terminal-cancelled'), 'utf8'), 'fixture');
 });

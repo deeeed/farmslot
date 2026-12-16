@@ -8,28 +8,37 @@ const test = require('node:test');
 const { STRIPPED_SECRET_KEYS } = require('../scripts/secret-env.cjs');
 const { nativeWorkerProcessEnvironment } = require('../scripts/native-worker-env.cjs');
 
-const SECRETS = Object.fromEntries(STRIPPED_SECRET_KEYS.map((key) => [key, `secret-${key}`]));
+// Listed independently of secret-env.cjs, so dropping any key fails the launch boundaries below.
+const REQUIRED_SECRET_KEYS = [
+  'CLAUDECODE',
+  'FARMSLOT_NODE_TOKEN',
+  'FARMSLOT_GATEWAY_TOKEN',
+  'FARMSLOT_GATEWAY_PASSWORD',
+  'METAMASK_FARM_SRP',
+  'METAMASK_FARM_INFURA_PROJECT_ID',
+];
+const SECRETS = Object.fromEntries(REQUIRED_SECRET_KEYS.map((key) => [key, `secret-${key}`]));
 
-test('the shared list covers control-plane and installer secrets', () => {
-  for (const key of ['METAMASK_FARM_SRP', 'METAMASK_FARM_INFURA_PROJECT_ID', 'FARMSLOT_NODE_TOKEN'])
-    assert(STRIPPED_SECRET_KEYS.includes(key), key);
+test('the shared list is exactly the required control-plane and installer secrets', () => {
+  assert.deepEqual([...STRIPPED_SECRET_KEYS].sort(), [...REQUIRED_SECRET_KEYS].sort());
 });
 
-test('native worker environments drop every stripped secret, even one set by the launch', () => {
+test('native worker environments drop every required secret, even one set by the launch', () => {
   const env = nativeWorkerProcessEnvironment(
     { set: { METAMASK_FARM_SRP: 'set-by-launch', KEEP_SET: 'set' }, unset: [] },
     { ...SECRETS, PATH: process.env.PATH, KEEP_BASE: 'base' },
   );
-  for (const key of STRIPPED_SECRET_KEYS) assert.equal(env[key], undefined, key);
+  for (const key of REQUIRED_SECRET_KEYS) assert.equal(Object.hasOwn(env, key), false, key);
   assert.equal(env.KEEP_BASE, 'base');
   assert.equal(env.KEEP_SET, 'set');
 });
 
-test('review session reservation runs the runner without any stripped secret', (t) => {
+test('review session reservation runs the runner without any required secret', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-env-session-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const dump = path.join(root, 'runner-env.json');
-  const runner = `require('node:fs').writeFileSync(${JSON.stringify(dump)},JSON.stringify(process.env));console.log(require('node:crypto').randomUUID());`;
+  // Only key presence and the fixture's own values reach disk, never the inherited environment.
+  const runner = `const e=process.env;require('node:fs').writeFileSync(${JSON.stringify(dump)},JSON.stringify({present:${JSON.stringify(REQUIRED_SECRET_KEYS)}.filter((k)=>Object.hasOwn(e,k)),KEEP_BASE:e.KEEP_BASE,KEEP_SET:e.KEEP_SET}));console.log(require('node:crypto').randomUUID());`;
   execFileSync(
     process.execPath,
     [
@@ -49,8 +58,9 @@ test('review session reservation runs the runner without any stripped secret', (
     ],
     { env: { ...process.env, ...SECRETS, KEEP_BASE: 'base' }, stdio: ['ignore', 'pipe', 'pipe'] },
   );
-  const env = JSON.parse(fs.readFileSync(dump, 'utf8'));
-  for (const key of STRIPPED_SECRET_KEYS) assert.equal(env[key], undefined, key);
-  assert.equal(env.KEEP_BASE, 'base');
-  assert.equal(env.KEEP_SET, 'set');
+  assert.deepEqual(JSON.parse(fs.readFileSync(dump, 'utf8')), {
+    present: [],
+    KEEP_BASE: 'base',
+    KEEP_SET: 'set',
+  });
 });
