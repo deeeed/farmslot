@@ -98,10 +98,45 @@ export const nativeSessionStyles = css`
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 4px 6px;
     padding: 5px 10px;
     background: ${unsafeCSS(colors.bgSurface)};
     border-bottom: 1px solid #262640;
+  }
+  .bar-group--identity,
+  .bar-group--actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    min-width: 0;
+  }
+  .bar-group--identity {
+    flex: 1 1 260px;
+  }
+  .bar-group--actions {
+    margin-left: auto;
+    justify-content: flex-end;
+  }
+  .node-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    max-width: 140px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(34, 197, 94, 0.35);
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .node-badge-label {
+    color: ${unsafeCSS(colors.textMuted)};
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
   }
   .saved-journal-pill {
     display: inline-flex;

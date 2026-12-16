@@ -19,7 +19,11 @@ import {
   nativeWorkspaceDiff,
   nativeWorkspaceList,
 } from './native-workspace.js';
-import { readExternalNativeWorkspaceFile } from './native-workspace-external.js';
+import {
+  type ExternalWorkspaceDeps,
+  readExternalNativeWorkspaceFile,
+} from './native-workspace-external.js';
+import { isAllowedNativeWorkspaceMediaMime } from './native-workspace-file.js';
 
 test('workspace reads reject traversal, symlinks, directories, binary and oversized files', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'native-files-'));
@@ -586,4 +590,80 @@ test('external workspace read on remote node checks realpath denylist before rea
     /sensitive-file protection/,
   );
   assert.equal(remoteReadAttempted, false);
+});
+
+test('external directory links list allowlisted folders and PDFs stream as media', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'native-ext-dir-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sessionCwd = path.join(root, 'workspace');
+  const perps = path.join(root, 'dev', '11-us-perps');
+  await mkdir(path.join(perps, 'notes'), { recursive: true });
+  await mkdir(sessionCwd, { recursive: true });
+  await mkdir(path.join(root, 'private'));
+  await writeFile(path.join(perps, 'adr-0071-explainer.pdf'), '%PDF-1.4\n');
+  await symlink(path.join(root, 'private'), path.join(perps, 'linked'));
+  await symlink(path.join(root, 'private'), path.join(root, 'dev', 'escape'));
+  const deps: ExternalWorkspaceDeps = {
+    resolveHomeDir: async () => root,
+    listSlotRoots: async () => [],
+    readExternalFileSettings: async () => ({ externalFileAllowlistRoots: ['~/dev'] }),
+    resolveSession: async () => ({
+      session: { id: 's', cwd: sessionCwd, executionNodeId: 'local', approvalMode: 'bypass' },
+      owner: ADMIN_PRINCIPAL.id,
+    }),
+  };
+  const read = (target: string) =>
+    readExternalNativeWorkspaceFile(ADMIN_PRINCIPAL, { sessionId: 's', path: target }, true, deps);
+
+  const listing = await read('~/dev/11-us-perps');
+  assert.deepEqual(listing.directory?.entries, [
+    { path: `${perps}/notes`, name: 'notes', directory: true },
+    { path: `${perps}/adr-0071-explainer.pdf`, name: 'adr-0071-explainer.pdf', directory: false },
+  ]);
+  const pdf = await read(`${perps}/adr-0071-explainer.pdf`);
+  assert.equal(pdf.mediaKind, 'pdf');
+  assert.equal(pdf.content, '');
+  for (const denied of [path.join(root, 'private'), '~/dev/escape', `${perps}/linked`])
+    await assert.rejects(read(denied), { code: 'AUTH_FORBIDDEN' });
+  assert.equal(isAllowedNativeWorkspaceMediaMime('application/pdf'), true);
+  assert.equal(isAllowedNativeWorkspaceMediaMime('application/zip'), false);
+
+  const calls: string[] = [];
+  const remote = await readExternalNativeWorkspaceFile(
+    ADMIN_PRINCIPAL,
+    { sessionId: 'r', executionNodeId: 'worker-mac', path: '~/dev/11-us-perps' },
+    true,
+    {
+      ...deps,
+      resolveHomeDir: async () => '/remote/home',
+      resolveSession: async () => ({
+        session: {
+          id: 'r',
+          cwd: '/remote/home/w',
+          executionNodeId: 'worker-mac',
+          approvalMode: 'bypass',
+        },
+        owner: ADMIN_PRINCIPAL.id,
+      }),
+      remoteRequest: async (_machine, method, rawParams) => {
+        const { relPath } = rawParams as { relPath: string };
+        calls.push(`${method}:${relPath}`);
+        if (method === 'fs.realpath') return { path: `/${relPath}` };
+        if (method === 'fs.stat') return { size: 96, isFile: false, isDirectory: true };
+        if (method === 'fs.list')
+          return {
+            entries: [
+              { name: 'deck.pdf', type: 'file' },
+              { name: 'notes', type: 'directory' },
+            ],
+          };
+        throw new Error(`Unexpected remote method ${method}`);
+      },
+    },
+  );
+  assert.deepEqual(
+    remote.directory?.entries.map((entry) => entry.path),
+    ['/remote/home/dev/11-us-perps/notes', '/remote/home/dev/11-us-perps/deck.pdf'],
+  );
+  assert.ok(calls.includes('fs.list:remote/home/dev/11-us-perps'));
 });

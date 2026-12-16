@@ -67,6 +67,7 @@ const MEDIA_SECURITY_HEADERS: Record<string, string> = {
 
 export function isAllowedNativeWorkspaceMediaMime(mime: string): boolean {
   if (mime === 'image/svg+xml') return false;
+  if (mime === 'application/pdf') return true;
   return mime.startsWith('image/') || mime.startsWith('audio/') || mime.startsWith('video/');
 }
 

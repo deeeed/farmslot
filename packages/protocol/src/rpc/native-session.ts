@@ -602,14 +602,14 @@ export interface NativeSessionTurnDiffResult {
   path: string;
   diff: string;
 }
-export type NativeWorkspaceMediaKind = 'image' | 'svg' | 'audio' | 'video';
+export type NativeWorkspaceMediaKind = 'image' | 'svg' | 'audio' | 'video' | 'pdf';
 
 export interface NativeWorkspaceReadResult {
   path: string;
   content: string;
   /** Omitted or `'utf8'` for text/SVG files; `'base64'` for inline raster images. */
   encoding?: 'utf8' | 'base64';
-  /** MIME type set for previewable media files (images, SVG, audio, video). */
+  /** MIME type set for previewable media files (images, SVG, audio, video, PDF). */
   mimeType?: string;
   /** Media classification for previewable binary/vector assets. */
   mediaKind?: NativeWorkspaceMediaKind;
@@ -621,6 +621,8 @@ export interface NativeWorkspaceReadResult {
   totalLines?: number;
   /** Present when the file was previewed read-only outside the session workspace. */
   externalSource?: NativeWorkspaceExternalSource;
+  /** Present when `path` is a directory: bounded child entries whose paths reopen through the same read. */
+  directory?: NativeWorkspaceListResult;
 }
 export interface NativeWorkspaceDiffResult {
   path: string;

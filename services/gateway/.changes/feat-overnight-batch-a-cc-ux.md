@@ -1,0 +1,1 @@
+- External and slot directory links now return a bounded listing on local and remote nodes, and allowlisted PDFs stream through the authenticated media route with `nosniff`.

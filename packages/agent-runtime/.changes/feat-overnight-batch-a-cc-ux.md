@@ -1,0 +1,1 @@
+- Workspace reads now preview PDFs (32 MB cap) and return a bounded listing for directories instead of failing with "Select a regular file"; symlinks, special files and `.git` stay hidden.

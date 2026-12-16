@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,6 +9,7 @@ import {
   readWorkspaceFile,
   WORKSPACE_IMAGE_LIMIT,
   WORKSPACE_INLINE_IMAGE_LIMIT,
+  WORKSPACE_PDF_LIMIT,
 } from './workspace-files.js';
 
 const TINY_PNG = Buffer.from([
@@ -96,21 +98,63 @@ test('readWorkspaceFile reads SVG as UTF-8 text and returns metadata-only for au
   assert.equal(mov.mimeType, 'video/quicktime');
 });
 
-test('readWorkspaceFile rejects non-media binaries, traversal, symlinks, and directories', async (t) => {
+test('readWorkspaceFile rejects non-media binaries, traversal, symlinks, and special files', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'ws-media-sec-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  await mkdir(path.join(root, 'dir'));
   await writeFile(path.join(root, 'logo.png'), TINY_PNG);
+  execFileSync('mkfifo', [path.join(root, 'pipe')]);
   await writeFile(path.join(root, 'archive.zip'), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]));
   await writeFile(path.join(root, 'module.wasm'), Buffer.from([0x00, 0x61, 0x73, 0x6d]));
   await symlink(path.join(root, 'logo.png'), path.join(root, 'linked.png'));
 
   await assert.rejects(readWorkspaceFile(root, 'archive.zip'), /Binary files cannot be displayed/);
   await assert.rejects(readWorkspaceFile(root, 'module.wasm'), /Binary files cannot be displayed/);
-  await assert.rejects(readWorkspaceFile(root, 'dir'), /Select a regular file/);
+  await assert.rejects(readWorkspaceFile(root, 'pipe'), /Select a regular file/);
   await assert.rejects(readWorkspaceFile(root, 'linked.png'), /symlinks are not readable/i);
   await assert.rejects(readWorkspaceFile(root, '../escape.png'), /outside workspace/i);
   await assert.rejects(readWorkspaceFile(root, '.git/config'), /outside workspace/i);
   await assert.rejects(readWorkspaceFile(root, '/etc/passwd'), /relative workspace path/i);
+});
+
+test('readWorkspaceFile streams bounded PDFs as media metadata', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ws-media-pdf-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(path.join(root, 'explainer.pdf'), '%PDF-1.4\n%\u00e2\u00e3\n');
+  await writeFile(path.join(root, 'huge.pdf'), '');
+  await truncate(path.join(root, 'huge.pdf'), WORKSPACE_PDF_LIMIT + 1);
+
+  const pdf = await readWorkspaceFile(root, 'explainer.pdf');
+  assert.deepEqual(
+    { content: pdf.content, mediaKind: pdf.mediaKind, mimeType: pdf.mimeType },
+    { content: '', mediaKind: 'pdf', mimeType: 'application/pdf' },
+  );
+  await assert.rejects(readWorkspaceFile(root, 'huge.pdf'), /PDF exceeds 32 MB preview limit/);
+});
+
+test('readWorkspaceFile lists a directory without symlinks, special files, or .git', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ws-dir-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'docs', 'nested'), { recursive: true });
+  await mkdir(path.join(root, 'docs', '.git'));
+  await writeFile(path.join(root, 'docs', 'readme.md'), '# hi\n');
+  await symlink(path.join(root, 'docs', 'readme.md'), path.join(root, 'docs', 'alias.md'));
+  await symlink(path.join(root, 'docs'), path.join(root, 'docs-link'));
+  execFileSync('mkfifo', [path.join(root, 'docs', 'pipe')]);
+
+  const listing = await readWorkspaceFile(root, 'docs/');
+  assert.equal(listing.content, '');
+  assert.deepEqual(listing.directory, {
+    entries: [
+      { path: 'docs/nested', name: 'nested', directory: true },
+      { path: 'docs/readme.md', name: 'readme.md', directory: false },
+    ],
+    truncated: false,
+  });
+  assert.deepEqual(
+    (await readWorkspaceFile(root, '.')).directory?.entries.map((entry) => entry.path),
+    ['docs'],
+  );
+  await assert.rejects(readWorkspaceFile(root, 'docs-link'), /symlinks are not readable/i);
+  await assert.rejects(readWorkspaceFile(root, 'docs/../..'), /outside workspace/i);
 });

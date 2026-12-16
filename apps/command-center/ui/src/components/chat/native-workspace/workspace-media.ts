@@ -1,11 +1,13 @@
-import { html, type TemplateResult } from 'lit';
+import { css, html, type TemplateResult, unsafeCSS } from 'lit';
 
 import type {
   NativeWorkerControlTarget,
+  NativeWorkspaceListResult,
   NativeWorkspaceMediaKind,
   NativeWorkspaceReadResult,
 } from '@farmslot/protocol';
 
+import { colors } from '../../../styles/theme-tokens.js';
 import { isolatedArtifactHtml } from '../../../utils/artifact-html.js';
 import { gatewayResourceUrl, mintGatewayMediaGrantUrl } from '../../../utils/gateway-origin.js';
 import { renderChatMarkdown } from '../../../utils/markdown.js';
@@ -56,11 +58,43 @@ export {
   VIDEO_PLAYBACK_RATES,
 };
 
-export const nativeWorkspaceMediaStyles = mediaPreviewPaneStyles;
+const directoryPreviewStyles = css`
+  .ws-directory {
+    padding: 10px 14px;
+  }
+  .ws-directory-head {
+    margin: 0 0 8px;
+    color: ${unsafeCSS(colors.textMuted)};
+    overflow-wrap: anywhere;
+  }
+  .ws-directory-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ws-directory-entry {
+    width: 100%;
+    padding: 3px 6px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ws-directory-entry:hover {
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  .ws-directory-entry[data-kind='directory'] {
+    color: ${unsafeCSS(colors.accentHover)};
+  }
+`;
+
+export const nativeWorkspaceMediaStyles = [mediaPreviewPaneStyles, directoryPreviewStyles];
 
 export function resolveSourceMediaKind(
   source: NativeWorkspaceReadResult | undefined,
-): NativeWorkspaceMediaKind | undefined {
+): Exclude<NativeWorkspaceMediaKind, 'pdf'> | undefined {
   if (!source) return undefined;
   const classified = classifyWorkspaceFile(source);
   if (
@@ -185,6 +219,7 @@ export interface NativeWorkspaceSourceContext {
   dimensions?: { width: number; height: number };
   loadError?: string;
   resolveSrc: () => string;
+  onOpenEntry: (path: string) => void;
   onSelectBg: (bg: WorkspaceMediaBg) => void;
   onSelectZoom: (zoom: WorkspaceMediaZoom) => void;
   onSelectHtmlView: (mode: WorkspaceHtmlView) => void;
@@ -194,8 +229,40 @@ export interface NativeWorkspaceSourceContext {
   onLoadError: (message: string) => void;
 }
 
+function renderDirectoryPreview(
+  path: string,
+  listing: NativeWorkspaceListResult,
+  onOpen: (path: string) => void,
+): TemplateResult {
+  const count = `${listing.entries.length}${listing.truncated ? '+' : ''}`;
+  return html`<div class="ws-directory" data-testid="workspace-directory">
+    <p class="ws-directory-head">Folder ${path} · ${count} entries</p>
+    ${listing.entries.length
+      ? html`<ul class="ws-directory-list">
+          ${listing.entries.map(
+            (entry) =>
+              html`<li>
+                <button
+                  type="button"
+                  class="ws-directory-entry"
+                  data-testid="workspace-directory-entry"
+                  data-kind=${entry.directory ? 'directory' : 'file'}
+                  title=${entry.path}
+                  @click=${() => onOpen(entry.path)}
+                >
+                  ${entry.name}${entry.directory ? '/' : ''}
+                </button>
+              </li>`,
+          )}
+        </ul>`
+      : html`<p class="empty">This folder is empty.</p>`}
+  </div>`;
+}
+
 export function renderNativeWorkspaceSource(ctx: NativeWorkspaceSourceContext): TemplateResult {
   const { source } = ctx;
+  if (source.directory)
+    return renderDirectoryPreview(source.path, source.directory, ctx.onOpenEntry);
   const renderCode = (line = ctx.line) =>
     html`<pierre-file-view
       .path=${source.path}

@@ -1,8 +1,9 @@
 import { constants, statSync } from 'node:fs';
-import { type FileHandle, lstat, open, realpath } from 'node:fs/promises';
+import { type FileHandle, lstat, open, opendir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  type NativeWorkspaceListResult,
   type NativeWorkspaceMediaKind,
   type NativeWorkspaceReadResult,
   normalizeNativeSessionInstructions,
@@ -11,6 +12,8 @@ import {
 export const WORKSPACE_TEXT_LIMIT = 1024 * 1024;
 export const WORKSPACE_IMAGE_LIMIT = 4 * 1024 * 1024;
 export const WORKSPACE_INLINE_IMAGE_LIMIT = 512 * 1024;
+export const WORKSPACE_PDF_LIMIT = 32 * 1024 * 1024;
+export const WORKSPACE_DIRECTORY_ENTRY_LIMIT = 500;
 
 const WORKSPACE_MEDIA_BY_EXT: Record<
   string,
@@ -35,6 +38,7 @@ const WORKSPACE_MEDIA_BY_EXT: Record<
   '.m4v': { mediaKind: 'video', mimeType: 'video/mp4' },
   '.webm': { mediaKind: 'video', mimeType: 'video/webm' },
   '.mov': { mediaKind: 'video', mimeType: 'video/quicktime' },
+  '.pdf': { mediaKind: 'pdf', mimeType: 'application/pdf' },
 };
 
 export function workspaceMediaInfo(
@@ -42,6 +46,61 @@ export function workspaceMediaInfo(
 ): { mediaKind: NativeWorkspaceMediaKind; mimeType: string } | undefined {
   const ext = path.extname(relative).toLowerCase();
   return WORKSPACE_MEDIA_BY_EXT[ext];
+}
+
+/** Metadata-only result for media the client streams through the authenticated media route. */
+export function streamedWorkspaceMediaResult(
+  displayPath: string,
+  media: { mediaKind: NativeWorkspaceMediaKind; mimeType: string },
+  sizeBytes: number,
+): NativeWorkspaceReadResult {
+  if (media.mediaKind === 'pdf' && sizeBytes > WORKSPACE_PDF_LIMIT)
+    throw new Error('PDF exceeds 32 MB preview limit');
+  return {
+    path: displayPath,
+    content: '',
+    mimeType: media.mimeType,
+    mediaKind: media.mediaKind,
+    sizeBytes,
+    truncated: false,
+    totalLines: 0,
+  };
+}
+
+/** Bounded directory summary; child paths extend `displayPath` and reopen through the same checks. */
+export function workspaceDirectoryResult(
+  displayPath: string,
+  children: Array<{ name: string; directory: boolean }>,
+): NativeWorkspaceReadResult {
+  const base = displayPath === '.' ? '' : displayPath.replace(/\/+$/, '');
+  const visible = children.filter((child) => child.name.toLowerCase() !== '.git');
+  const entries: NativeWorkspaceListResult['entries'] = visible
+    .slice(0, WORKSPACE_DIRECTORY_ENTRY_LIMIT)
+    .map((child) => ({
+      path: base ? `${base}/${child.name}` : child.name,
+      name: child.name,
+      directory: child.directory,
+    }))
+    .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
+  return {
+    path: displayPath,
+    content: '',
+    directory: { entries, truncated: visible.length > entries.length },
+  };
+}
+
+async function readWorkspaceDirectory(
+  target: string,
+  displayPath: string,
+): Promise<NativeWorkspaceReadResult> {
+  const children: Array<{ name: string; directory: boolean }> = [];
+  // Symlinks and special files are not listed; one extra entry marks truncation.
+  for await (const entry of await opendir(target)) {
+    if (entry.name.toLowerCase() === '.git' || (!entry.isFile() && !entry.isDirectory())) continue;
+    children.push({ name: entry.name, directory: entry.isDirectory() });
+    if (children.length > WORKSPACE_DIRECTORY_ENTRY_LIMIT) break;
+  }
+  return workspaceDirectoryResult(displayPath, children);
 }
 export const WORKSPACE_INSTRUCTION_FILENAMES = [
   'AGENTS.md',
@@ -174,23 +233,18 @@ export async function readWorkspaceText(root: string, relative: string): Promise
   }
 }
 
+/** Reads an opened file; with `target`, an opened directory returns a bounded listing instead. */
 export async function readWorkspaceFileHandle(
   handle: FileHandle,
   displayPath: string,
+  target?: string,
 ): Promise<NativeWorkspaceReadResult> {
   const info = await handle.stat();
+  if (target && info.isDirectory()) return await readWorkspaceDirectory(target, displayPath);
   if (!info.isFile()) throw new Error('Select a regular file');
   const media = workspaceMediaInfo(displayPath);
-  if (media?.mediaKind === 'audio' || media?.mediaKind === 'video') {
-    return {
-      path: displayPath,
-      content: '',
-      mimeType: media.mimeType,
-      mediaKind: media.mediaKind,
-      sizeBytes: info.size,
-      truncated: false,
-      totalLines: 0,
-    };
+  if (media?.mediaKind === 'audio' || media?.mediaKind === 'video' || media?.mediaKind === 'pdf') {
+    return streamedWorkspaceMediaResult(displayPath, media, info.size);
   }
   if (media?.mediaKind === 'image') {
     if (info.size > WORKSPACE_IMAGE_LIMIT) {
@@ -260,7 +314,7 @@ export async function readWorkspaceFile(
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   try {
-    return await readWorkspaceFileHandle(handle, relative);
+    return await readWorkspaceFileHandle(handle, relative, target);
   } finally {
     await handle.close();
   }

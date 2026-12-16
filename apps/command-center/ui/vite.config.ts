@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 import { resolve } from 'path';
@@ -9,6 +10,34 @@ const uiPackage = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'u
   version?: string;
 };
 const appVersion = uiPackage.version ?? 'dev';
+
+/** Recent UI commits `[sha, subject]` for the lazy What's new delta, newest first. */
+function readUiCommits(): Array<[string, string]> {
+  try {
+    const log = execFileSync(
+      'git',
+      [
+        'log',
+        '-n',
+        '120',
+        '--format=%h%x09%s',
+        '--abbrev=12',
+        '--',
+        '.',
+        '../../../packages/theme',
+      ],
+      { cwd: __dirname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    return log
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => [line.slice(0, line.indexOf('\t')), line.slice(line.indexOf('\t') + 1)]);
+  } catch {
+    // A build outside a git checkout (published tarball) has no history; the modal keeps release notes.
+    return [];
+  }
+}
+const uiCommits = readUiCommits();
 
 const gatewayPort = Number(process.env.GATEWAY_PORT) || 7777;
 const gatewayHost = process.env.GATEWAY_PROXY_HOST || process.env.GATEWAY_HOST || '127.0.0.1';
@@ -36,6 +65,8 @@ export default defineConfig({
   root: resolve(__dirname),
   define: {
     __FARMSLOT_APP_VERSION__: JSON.stringify(appVersion),
+    __FARMSLOT_BUILD_SHA__: JSON.stringify(uiCommits[0]?.[0] ?? ''),
+    __FARMSLOT_UI_COMMITS__: JSON.stringify(uiCommits),
     'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify(
       devGatewayPortDefine(process.env),
     ),
