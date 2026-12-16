@@ -497,16 +497,23 @@ async function releaseNeverLaunchedContinuation(run: Run): Promise<boolean> {
   return true;
 }
 
+/** A durable capacity release, then a dispatch round for reviews queued behind it. */
+async function persistReleasedReview(run: Run, reason: string): Promise<void> {
+  await persistRunNow(run, reason);
+  dispatchQueuedReviews();
+}
+
+/** An admitted review stopped before allocation frees its slot with nothing to stop. */
+function releaseUnallocatedReview(run: Run | undefined): void {
+  if (run?.reviewWorkspaceTarget) dispatchQueuedReviews();
+}
+
 export async function teardownReviewWorkspace(
   runId: string,
   options: { preserveInvalidOutput?: boolean } = {},
 ): Promise<void> {
   const run = getRun(runId);
-  if (!run?.reviewWorkspace) {
-    // An admitted review stopped before allocation frees its slot with nothing to stop.
-    if (run?.reviewWorkspaceTarget) dispatchQueuedReviews();
-    return;
-  }
+  if (!run?.reviewWorkspace) return releaseUnallocatedReview(run);
   if (await releaseNeverLaunchedContinuation(run)) return;
   if (
     !run.reviewWorkspace.cleanedAt &&
@@ -522,7 +529,7 @@ export async function teardownReviewWorkspace(
     const current = currentWorkspaceRun(runId, generation, true);
     if (!current.reviewWorkspace) throw new Error('Review workspace changed during cleanup');
     const closedAt = new Date().toISOString();
-    await persistRunNow(
+    await persistReleasedReview(
       updateRun(runId, {
         reviewWorkspace: {
           ...current.reviewWorkspace,
@@ -533,7 +540,6 @@ export async function teardownReviewWorkspace(
       }),
       'release review workspace before reviewer launch',
     );
-    dispatchQueuedReviews();
     return;
   }
   if (options.preserveInvalidOutput && retainsInvalidReviewOutput(run)) return;
@@ -573,7 +579,7 @@ export async function teardownReviewWorkspace(
     current.agentContexts?.find((context) => context.id === 'review')?.completedAt ??
     new Date().toISOString();
   const days = current.reviewWorkspace?.retentionDays ?? DEFAULT_REVIEW_WORKSPACE_RETENTION_DAYS;
-  await persistRunNow(
+  await persistReleasedReview(
     updateRun(runId, {
       reviewWorkspace: {
         ...current.reviewWorkspace!,
@@ -587,7 +593,6 @@ export async function teardownReviewWorkspace(
     }),
     'review workspace retained after confirmed execution stop',
   );
-  dispatchQueuedReviews();
 }
 
 /** Explicit archive releases the source checkout after the existing execution stop. */
