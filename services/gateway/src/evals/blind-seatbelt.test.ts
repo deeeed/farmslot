@@ -293,14 +293,46 @@ test('blind profile denies outbound Unix sockets except the system DNS endpoint'
     '/private/var/run/mDNSResponder',
     path.join(realpathSync('/var/run'), 'mDNSResponder'),
   ]);
-  assert.equal(
-    profile.split('\n').find((line) => line.startsWith('(allow network-outbound')),
-    `(allow network-outbound ${[...resolverPaths]
-      .sort()
-      .map((socket) => `(remote unix-socket (literal "${socket}"))`)
-      .join(' ')})`,
+  const uid = process.getuid!();
+  const captureSocket = `capture-helper-${uid}.sock`;
+  const capturePaths = [`/private/tmp/${captureSocket}`, `/tmp/${captureSocket}`];
+  assert.deepEqual(
+    profile.split('\n').filter((line) => line.startsWith('(allow network-outbound')),
+    [
+      `(allow network-outbound ${[...resolverPaths]
+        .sort()
+        .map((socket) => `(remote unix-socket (literal "${socket}"))`)
+        .join(' ')})`,
+      `(allow network-outbound ${capturePaths
+        .map((socket) => `(remote unix-socket (literal "${socket}"))`)
+        .join(' ')})`,
+    ],
   );
-  assert.equal(profile.split('(allow network-outbound').length, 2);
+  assert.equal(profile.split('(allow network-outbound').length, 3);
+});
+
+test('blind profile grants connect-only access to the host capture-helper socket while keeping /tmp locked', (t) => {
+  if (!process.getuid) {
+    t.skip('POSIX uid unavailable');
+    return;
+  }
+  const { profile } = generatedProfile(t);
+  const uid = process.getuid();
+  const socketName = `capture-helper-${uid}.sock`;
+  const lockName = `capture-helper-${uid}.lock`;
+  for (const prefix of ['/tmp', '/private/tmp']) {
+    assert.ok(
+      profile.includes(`(deny file-write* (subpath "${prefix}"))`),
+      `missing /tmp write denial for ${prefix}`,
+    );
+    assert.ok(
+      profile.includes(`(remote unix-socket (literal "${prefix}/${socketName}"))`),
+      `missing capture-helper socket connect allowance for ${prefix}/${socketName}`,
+    );
+    assert.equal(profile.includes(`"${prefix}/${lockName}"`), false);
+  }
+  assert.equal(profile.includes('(remote unix-socket (subpath "/tmp"))'), false);
+  assert.equal(profile.includes('(remote unix-socket (subpath "/private/tmp"))'), false);
 });
 
 test('blind profile blocks SSH and remote shell TCP, SSH executables and credential paths', (t) => {

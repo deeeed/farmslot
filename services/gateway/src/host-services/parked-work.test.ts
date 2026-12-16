@@ -532,6 +532,126 @@ test('prepare-style checkout waits for the preceding Git index writer', async (t
   assert.equal(git('branch', '--show-current'), 'ticket');
 });
 
+test('parked-work mutate and mutateSaved wait for a live Git index writer before running', async (t) => {
+  const { vars, repo, git, options } = await fixture(t);
+  const capture = await parkGitWork(vars, options, localExec);
+  const indexLock = path.join(repo, '.git/index.lock');
+
+  const waitWhileLocked = async (
+    action: (waitingExec: typeof execOnSlot) => Promise<{ exitCode: number; state: string }>,
+  ) => {
+    const holder = spawn('git', ['-C', repo, 'update-index', '--index-info']);
+    const closed = new Promise<void>((resolve) => holder.once('close', () => resolve()));
+    t.after(async () => {
+      if (!holder.stdin.writableEnded) holder.stdin.end();
+      await closed;
+    });
+    await new Promise<void>((resolve, reject) => {
+      const watcher = watch(path.dirname(indexLock), () => {
+        if (existsSync(indexLock)) resolve();
+      });
+      watcher.once('error', reject);
+      t.after(() => watcher.close());
+      holder.once('error', reject);
+      holder.once('close', () =>
+        reject(new Error('Git exited before its index lock was observed')),
+      );
+      if (existsSync(indexLock)) resolve();
+      else if (holder.exitCode !== null) reject(new Error('Git index writer already exited'));
+    });
+    let observedWait = false;
+    let preservedLock = false;
+    const waitingExec: typeof execOnSlot = async (_vars, command) => {
+      const pending = execute('bash', ['-c', command]);
+      pending.child.stderr?.on('data', (chunk) => {
+        if (!observedWait && String(chunk).includes('Waiting for Git index lock')) {
+          observedWait = true;
+          preservedLock = existsSync(indexLock) && holder.exitCode === null;
+          holder.stdin.end();
+        }
+      });
+      const result = await pending;
+      return { ...result, exitCode: 0 };
+    };
+    const outcome = await action(waitingExec);
+    await closed;
+    assert.equal(outcome.exitCode, 0);
+    assert.ok(observedWait, 'mutation waited for live index.lock');
+    assert.ok(preservedLock, 'waiter never deleted live index.lock');
+    return outcome;
+  };
+
+  const first = await waitWhileLocked((exec) =>
+    executeParkedGitMutation(vars, { slotId: 'proof' }, capture, 'git checkout -q main', exec),
+  );
+  assert.equal(git('branch', '--show-current'), 'main');
+
+  await waitWhileLocked((exec) =>
+    executeSavedGitMutation(
+      vars,
+      { slotId: 'proof' },
+      capture,
+      first.state,
+      'git checkout -q ticket',
+      exec,
+    ),
+  );
+  assert.equal(git('branch', '--show-current'), 'ticket');
+});
+
+test('parked-work mutate fails closed with GIT_BUSY if index.lock stays held', async (t) => {
+  const { vars, repo, git, options } = await fixture(t);
+  const capture = await parkGitWork(vars, options, localExec);
+  const lock = path.join(repo, '.git/index.lock');
+  await writeFile(lock, 'unknown-owner');
+  let clock = 0;
+  let output = '';
+  class ClockDate extends Date {
+    static now() {
+      return clock;
+    }
+  }
+  vm.runInNewContext(PARKED_WORK_PROGRAM, {
+    require: createRequire(import.meta.url),
+    Buffer,
+    Date: ClockDate,
+    Atomics: {
+      wait: (_array: Int32Array, _index: number, _value: number, delay: number) => {
+        clock += delay;
+        return 'timed-out';
+      },
+    },
+    process: {
+      argv: [
+        'node',
+        JSON.stringify({
+          ...options,
+          repo,
+          op: 'mutate',
+          expectedFingerprint: capture.fingerprint,
+          saved: capture.receipts,
+          command: 'git checkout -q main',
+        }),
+      ],
+      env: process.env,
+      stdout: {
+        write: (text: string) => {
+          output += text;
+        },
+      },
+      stderr: { write: () => {} },
+    },
+  });
+  const result: unknown = JSON.parse(output);
+  assert.ok(isRecord(result));
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'GIT_BUSY');
+  assert.match(String(result.message), /index\.lock.*60000ms/);
+  assert.equal(clock, 60000);
+  assert.equal(await readFile(lock, 'utf8'), 'unknown-owner');
+  assert.equal(git('branch', '--show-current'), 'ticket');
+});
+
 test('an ignored file that reset would expose to clean is retained in the original snapshot', async (t) => {
   const { vars, repo, git, options, mutate } = await fixture(t);
   await writeFile(path.join(repo, '.gitignore'), '');

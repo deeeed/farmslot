@@ -27,6 +27,20 @@ const READY_INTERVAL_S = 0.5;
 const PROBE_TIMEOUT_MS = 30_000;
 /** blind-git.py TRIAL_BROWSER_LOCK_WAIT_S: a start may first wait out a restore. */
 const LOCK_WAIT_MS = 180_000;
+const BROKER_ENSURE_TIMEOUT_MS = 10_000;
+const CAPTURE_HELPER_HOST_ENV = [
+  'PATH',
+  'CAPTURE_HELPER_PATH',
+  'SITEED_CAPTURE_HELPER_BIN',
+] as const;
+
+export type BlindCaptureBrokerStatus =
+  | 'live'
+  | 'started'
+  | 'not-darwin'
+  | 'not-installed'
+  | 'unavailable'
+  | 'not-applicable';
 
 /**
  * Whether the slot has a browser resource the gateway starts for a capsule
@@ -191,6 +205,85 @@ export async function ensureBlindTrialBrowser(
   });
 }
 
+/**
+ * Starts the single host-owned capture-helper broker outside the trial sandbox
+ * when macOS and capture-helper are available. Concurrent blind workers share
+ * this broker via connect-only access to /tmp/capture-helper-<uid>.sock.
+ */
+export function blindCaptureHelperBrokerCommand(socketPath?: string): string {
+  const socketExpr = socketPath ? shellQuote(socketPath) : '"/tmp/capture-helper-$(id -u).sock"';
+  const socketFlag = socketPath ? ' --socket "$SOCK"' : '';
+  return [
+    '[ "$(uname -s)" = "Darwin" ] || { echo not-darwin; exit 0; }',
+    'bin=',
+    'for c in "${CAPTURE_HELPER_PATH:-}" "${SITEED_CAPTURE_HELPER_BIN:-}" "$(command -v capture-helper 2>/dev/null || true)" "/opt/homebrew/bin/capture-helper" "/usr/local/bin/capture-helper" "${HOME:+$HOME/.npm-global/bin/capture-helper}"; do if [ -n "$c" ] && [ -x "$c" ]; then bin=$c; break; fi; done',
+    '[ -n "$bin" ] || { echo not-installed; exit 0; }',
+    `SOCK=${socketExpr}`,
+    `probe() { python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(0.5); s.connect(sys.argv[1]); s.close()' "$SOCK" 2>/dev/null; }`,
+    'if probe; then echo live; exit 0; fi',
+    `"$bin" daemon --detached --idle-timeout 0${socketFlag} </dev/null >/dev/null 2>&1 &`,
+    'pid=$!; i=0; while [ "$i" -lt 60 ]; do probe && { echo started; exit 0; }; kill -0 "$pid" 2>/dev/null || break; i=$((i+1)); sleep 0.05; done',
+    'j=0; while [ "$j" -lt 10 ]; do probe && { echo started; exit 0; }; j=$((j+1)); sleep 0.05; done',
+    'echo unavailable; exit 0',
+  ].join('\n');
+}
+
+function parseBrokerStatus(
+  stdout: string,
+): Exclude<BlindCaptureBrokerStatus, 'not-applicable'> | null {
+  const line = stdout
+    .trim()
+    .split('\n')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .at(-1);
+  if (
+    line === 'live' ||
+    line === 'started' ||
+    line === 'not-darwin' ||
+    line === 'not-installed' ||
+    line === 'unavailable'
+  ) {
+    return line;
+  }
+  return null;
+}
+
+/**
+ * Ensures the single host capture-helper broker is listening outside the trial
+ * sandbox on macOS. Missing or unavailable brokers warn and return status rather
+ * than blocking text or snapshot trials.
+ */
+export async function ensureBlindCaptureHelperBroker(
+  boundary: BlindTrialWorkerBoundary | undefined,
+  launch: { vars: SlotVars },
+  deps: Pick<BlindTrialBrowserDeps, 'exec'> = defaultDeps,
+): Promise<BlindCaptureBrokerStatus> {
+  if (!boundary) return 'not-applicable';
+  const machineVars = withAllowedMachineEnv(launch.vars, CAPTURE_HELPER_HOST_ENV);
+  const command = withMachineEnv(blindCaptureHelperBrokerCommand(), machineVars);
+  try {
+    const result = await deps.exec(
+      launch.vars.slotId,
+      launch.vars.remoteRepo,
+      command,
+      BROKER_ENSURE_TIMEOUT_MS,
+    );
+    const parsed = result.exitCode === 0 ? parseBrokerStatus(result.stdout) : null;
+    if (parsed) return parsed;
+    console.warn(
+      `[dispatch] capture-helper host broker ensure on ${launch.vars.slotId} returned exit ${result.exitCode}: ` +
+        `${tail(result.stderr) || tail(result.stdout) || 'unexpected output'}`,
+    );
+    return 'unavailable';
+  } catch (error) {
+    console.warn(
+      `[dispatch] capture-helper host broker ensure on ${launch.vars.slotId} failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return 'unavailable';
+  }
+}
+
 /** Dispatch's last blind check: the isolation is intact and the trial browser answers. */
 export async function verifyBlindTrialWorkerForDispatch(
   run: Run,
@@ -199,7 +292,11 @@ export async function verifyBlindTrialWorkerForDispatch(
 ): Promise<void> {
   await verifyBlindTrialForDispatch(run, retained, launch);
   if (!run.engineState?.evalExperiment) return;
-  const browser = await ensureBlindTrialBrowser(run, blindTrialWorkerBoundary(run), launch);
+  const boundary = blindTrialWorkerBoundary(run);
+  const browser = await ensureBlindTrialBrowser(run, boundary, launch);
   if (browser !== 'not-applicable')
     console.log(`[dispatch] blind trial ${run.id} browser ${browser} on its capsule CDP port`);
+  const broker = await ensureBlindCaptureHelperBroker(boundary, launch);
+  if (broker === 'started' || broker === 'live' || broker === 'unavailable')
+    console.log(`[dispatch] blind trial ${run.id} capture-helper broker ${broker}`);
 }

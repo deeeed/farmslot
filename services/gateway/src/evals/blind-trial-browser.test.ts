@@ -24,8 +24,11 @@ import type { Run } from '@farmslot/protocol';
 import type { ProjectVars, RawProjectJson, SlotVars } from '../core/config.js';
 import { execLocal } from '../core/exec.js';
 import { shellQuote } from '../core/tmux.js';
+import { makeVars } from '../runners/test-fixtures.js';
 
 import {
+  blindCaptureHelperBrokerCommand,
+  ensureBlindCaptureHelperBroker,
   ensureBlindTrialBrowser,
   startBlindTrialBrowser,
   usesBlindTrialBrowser,
@@ -440,3 +443,121 @@ test('dispatch starts the trial browser inside the worker boundary on the capsul
   );
   assert.equal(sent.length, 0);
 });
+
+test('ensureBlindCaptureHelperBroker runs outside sandbox-exec with capture env only and handles failures', async () => {
+  const vars = makeVars({
+    slotId: 'trial',
+    machine: 'local',
+    repo: '/trial',
+    remoteRepo: '/trial',
+    machineEnv: {
+      CAPTURE_HELPER_PATH: '/opt/custom/capture-helper',
+      OPERATOR_SECRET: 'never',
+    },
+  });
+  assert.equal(await ensureBlindCaptureHelperBroker(undefined, { vars }), 'not-applicable');
+  const sent: string[] = [];
+  let nextResult: { exitCode: number; stdout: string; stderr: string } = {
+    exitCode: 0,
+    stdout: 'started\n',
+    stderr: '',
+  };
+  const boundary = { capsule: '/caps', baseSha: 'a'.repeat(40) };
+  assert.equal(
+    await ensureBlindCaptureHelperBroker(
+      boundary,
+      { vars },
+      {
+        exec: async (_slot, _cwd, command) => {
+          sent.push(command);
+          return nextResult;
+        },
+      },
+    ),
+    'started',
+  );
+  assert.equal(sent.length, 1);
+  assert.doesNotMatch(sent[0], /sandbox-exec/);
+  assert.match(sent[0], /CAPTURE_HELPER_PATH='\/opt\/custom\/capture-helper'/);
+  assert.doesNotMatch(sent[0], /OPERATOR_SECRET/);
+
+  nextResult = { exitCode: 0, stdout: 'live\n', stderr: '' };
+  assert.equal(
+    await ensureBlindCaptureHelperBroker(boundary, { vars }, { exec: async () => nextResult }),
+    'live',
+  );
+
+  nextResult = { exitCode: 0, stdout: 'not-darwin\n', stderr: '' };
+  assert.equal(
+    await ensureBlindCaptureHelperBroker(boundary, { vars }, { exec: async () => nextResult }),
+    'not-darwin',
+  );
+
+  nextResult = { exitCode: 1, stdout: '', stderr: 'boom' };
+  assert.equal(
+    await ensureBlindCaptureHelperBroker(boundary, { vars }, { exec: async () => nextResult }),
+    'unavailable',
+  );
+
+  assert.equal(
+    await ensureBlindCaptureHelperBroker(
+      boundary,
+      { vars },
+      {
+        exec: async () => {
+          throw new Error('node disconnected');
+        },
+      },
+    ),
+    'unavailable',
+  );
+});
+
+test(
+  'blindCaptureHelperBrokerCommand starts a detached daemon once and reports live afterwards',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'ch-broker-test-'));
+    const shortSockDir = await mkdtemp('/tmp/chb-');
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    t.after(() => rm(shortSockDir, { recursive: true, force: true }));
+    const sock = path.join(shortSockDir, 'ch.sock');
+    const pidFile = path.join(dir, 'daemon.pid');
+    const fakeHelper = path.join(dir, 'fake-capture-helper');
+    await writeFile(
+      fakeHelper,
+      `#!/bin/sh
+set -eu
+[ "$1" = "daemon" ] && [ "$2" = "--detached" ] && [ "$3" = "--idle-timeout" ] && [ "$4" = "0" ] && [ "$5" = "--socket" ] || exit 2
+echo "$$" > ${shellQuote(pidFile)}
+exec python3 -c '
+import os, signal, socket, sys
+sock_path = sys.argv[1]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind(sock_path)
+s.listen(8)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+while True:
+    conn, _ = s.accept()
+    conn.close()
+' "$6"
+`,
+    );
+    await chmod(fakeHelper, 0o755);
+    t.after(async () => {
+      const pidText = await readFile(pidFile, 'utf8').catch(() => '');
+      const pid = Number(pidText.trim());
+      if (Number.isInteger(pid) && pid > 0) await stopped(pid);
+    });
+    const command = `CAPTURE_HELPER_PATH=${shellQuote(fakeHelper)} && ${blindCaptureHelperBrokerCommand(sock)}`;
+    const first = await execLocal(command, { timeout: 10_000 });
+    assert.equal(first.exitCode, 0, first.stderr);
+    assert.equal(first.stdout.trim(), 'started');
+    const firstPid = (await readFile(pidFile, 'utf8')).trim();
+    assert.ok(Number(firstPid) > 0);
+    const second = await execLocal(command, { timeout: 10_000 });
+    assert.equal(second.exitCode, 0, second.stderr);
+    assert.equal(second.stdout.trim(), 'live');
+    assert.equal((await readFile(pidFile, 'utf8')).trim(), firstPid);
+  },
+);

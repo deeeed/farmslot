@@ -423,9 +423,18 @@ outside `broker`. Non-blind broker paths remain independent of `TMPDIR`.
 
 Seatbelt denies shared temporary writes, including `/tmp`, `/var/tmp` and
 `/var/folders`, then admits the trial directory and existing task write scope.
-Outbound Unix connections admit the resolver and direct children of `broker`,
+Outbound Unix connections admit the resolver, `/tmp/capture-helper-<uid>.sock`
+(with its `/private/tmp` alias), and direct children of `broker`,
 using an anchored regex with escaped literal paths from the validated physical
-allocation and its `/tmp` alias. Logical capsule paths grant no connect access.
+allocation and its `/tmp` alias. ScreenCaptureKit (`replayd`) tracks unbundled
+`capture-helper` clients by executable path, so exiting a per-capsule daemon
+stops sibling streams on the same Mac. Concurrent blind trials share the single
+host-owned broker on `/tmp/capture-helper-<uid>.sock`, ensured outside Seatbelt
+by `verifyBlindTrialWorkerForDispatch` (`capture-helper daemon --detached --idle-timeout 0`,
+non-fatal when absent or headless). `/tmp` writes, lock creation
+(`/tmp/capture-helper-<uid>.lock`), socket unlink/link/chmod, and all other
+`/tmp/*.sock` targets remain denied. Logical capsule paths grant no connect
+access to `broker`.
 That directory admits only socket vnodes, so
 workers cannot create or import directories, regular files or symlinks there,
 or move or replace the directory itself. Other

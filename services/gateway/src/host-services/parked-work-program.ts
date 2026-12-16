@@ -275,6 +275,7 @@ function quickState() {
   return hash(JSON.stringify({head,branch:branch(),status:hash(status),flags:hash(flags),refs:hash(refs),contents:hash(contents.join('\n'))}));
 }
 function runCommand() {
+  waitForIndex(text(['rev-parse','--git-path','index']));
   const commandEnv={...env,GIT_CONFIG_PARAMETERS:(env.GIT_CONFIG_PARAMETERS?env.GIT_CONFIG_PARAMETERS+' ':'')+"'core.hooksPath=/dev/null' 'submodule.recurse=false'"};
   const r=cp.spawnSync('bash',['-c',input.command],{cwd:repo,env:commandEnv,encoding:'utf8',maxBuffer:64*1024*1024});
   finishing();
@@ -305,6 +306,7 @@ function restore() {
   let name=input.restoreBranch || 'restored/parked-'+hash(saved.ref).slice(0,12);
   if(input.restoreBranch && refSha('refs/heads/'+name)) fail('BRANCH_EXISTS','The replay branch already exists');
   if(!input.restoreBranch && refSha('refs/heads/'+name)) name+='-'+crypto.randomBytes(4).toString('hex');
+  waitForIndex(text(['rev-parse','--git-path','index']));
   git(['clean','-fd']);
   git(['reset','--hard','--no-recurse-submodules','HEAD']);
   git(['checkout','-b',name,original]);
