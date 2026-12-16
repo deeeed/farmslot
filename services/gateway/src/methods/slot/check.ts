@@ -49,6 +49,7 @@ import {
 import { normalizeRunner } from '../../runners/registry.js';
 import { withSlotSources } from '../../sources/runtime.js';
 
+import { slotCheckResult } from './check-result.js';
 import { ignoreFixtureMatches, skillsFixtureMatches } from './fixture-content.js';
 import { checkCommitSigning, loadGitIdentity } from './git-identity.js';
 import { checkProjectPrerequisites } from './prerequisites.js';
@@ -212,50 +213,15 @@ async function slotCheckWithSources(
     emitStep(emit, tmuxStep);
   }
 
-  // Build slot status from fleet (for the return)
+  // Reconcile the cached fleet snapshot with the probes above (for the return)
   const fleet = await loadFleetStatus();
-  const slotStatus = fleet.slots.find((s) => s.slot === params.slotId);
-
-  const failures = checks.filter((c) => c.status === 'fail');
-  const warnings = checks.filter((c) => c.status === 'warn');
-  const ready = failures.length === 0 && warnings.length === 0;
-
-  emit('slot.check.done', {
-    slotId: params.slotId,
-    ready,
-    failures: failures.length,
-    warnings: warnings.length,
-  });
-
-  return {
-    slot: slotStatus ?? {
-      slot: params.slotId,
-      machine: slotVars.machine,
-      platform: slotVars.platform,
-      project: slotVars.projectName,
-      health: { ssh: '-', device: '-', devserver: '-', cdp: '-', fixtures: '-' },
-      branch: '-',
-      agent: 'idle',
-      enabled: slotVars.slotEnabled,
-      dispatchable: false,
-      lifecycle: slotVars.slotMode === 'disabled' ? 'disabled' : 'ready',
-      phase: null,
-      warm: false,
-      taskId: null,
-      taskFile: null,
-      dispatchedAt: null,
-      completedAt: null,
-      runner: null,
-      model: null,
-      deviceName: null,
-      taskPhase: null,
-      taskStepProgress: null,
-    },
-    checks: checks.map((c) => {
-      const status = c.status === 'warn' ? 'fail' : c.status === 'skip' ? 'pass' : c.status;
-      return { name: c.name, status, detail: c.detail };
-    }),
-  };
+  const { ready, failures, warnings, result } = slotCheckResult(
+    slotVars,
+    checks,
+    fleet.slots.find((s) => s.slot === params.slotId),
+  );
+  emit('slot.check.done', { slotId: params.slotId, ready, failures, warnings });
+  return result;
 }
 
 // ─── Individual check functions ───

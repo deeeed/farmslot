@@ -41,8 +41,9 @@ const PY_CHECKOUT = [
 ];
 
 // POSIX deletion needs write access to the parent, even for a read-only file. Pin
-// each directory from temp/ down so neither chmod nor the retry can follow a link.
-const PY_REMOVE = [
+// each directory from `temp` down so neither chmod nor the retry can follow a link.
+// The slot storage age-prune embeds it too, with `temp` set to the slot repo.
+export const PY_REMOVE = [
   'def retry_removal(op, path, error):',
   '    if not isinstance(error, PermissionError) or op not in (os.unlink, os.rmdir):',
   '        raise error',

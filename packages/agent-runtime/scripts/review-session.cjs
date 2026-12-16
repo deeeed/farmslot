@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const cp = require('node:child_process');
+const { stripSecrets } = require('./secret-env.cjs');
 const input = JSON.parse(process.argv[2]);
 const file = path.join(input.task, '.runner-session.json');
 const identity = { runId: input.runId, workspaceId: input.workspaceId, runner: input.runner };
@@ -18,14 +19,8 @@ if (fs.existsSync(file)) {
   let sessionId = input.resumeSessionId;
   if (!sessionId) {
     const env = { ...process.env, ...input.environment.set };
-    for (const key of [
-      ...input.environment.unset,
-      'FARMSLOT_NODE_TOKEN',
-      'FARMSLOT_GATEWAY_TOKEN',
-      'FARMSLOT_GATEWAY_PASSWORD',
-      'CLAUDECODE',
-    ])
-      delete env[key];
+    for (const key of input.environment.unset) delete env[key];
+    stripSecrets(env);
     const result = cp.spawnSync(input.argv[0], input.argv.slice(1), {
       cwd: input.cwd,
       env,

@@ -1,0 +1,1 @@
+- Native workers, review terminals, review session reservation and review compaction now strip one shared secret list from `scripts/secret-env.cjs`, including `METAMASK_FARM_SRP` and `METAMASK_FARM_INFURA_PROJECT_ID`.

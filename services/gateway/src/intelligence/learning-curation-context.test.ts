@@ -11,6 +11,7 @@ Object.assign(process.env, {
   FARMSLOT_HOME: path.join(root, 'home'),
   FARMSLOT_RUNS_DIR: path.join(root, 'runs'),
   FARMSLOT_PROJECTS_DIR: path.join(root, 'projects'),
+  FARMSLOT_POOL_DIR: path.join(root, 'pool'),
 });
 const { createRun, getRun, updateRun, deleteRun } = await import('../runs/store.js');
 const { retainRunFixture } = await import('../run-engine/test-fixtures.js');
@@ -185,6 +186,59 @@ test('curation reads configured shared/overlay rules and retained evidence after
     run.id,
   );
   assert.match(missing.unavailable ?? '', /no configured readable library source/);
+});
+
+test('curation resolves a library root that only the gateway-host pool.env defines', async (t) => {
+  const project = 'curation-pool-env';
+  const projectRoot = path.join(root, 'projects', project);
+  const library = path.join(root, 'pool-library');
+  await mkdir(path.join(library, 'review'), { recursive: true });
+  await writeFile(path.join(library, 'review/antipatterns.md'), '# Pool\nInstaller root.');
+  await mkdir(path.join(root, 'pool'), { recursive: true });
+  // A clean install writes the root into pool.env, never into the gateway process env.
+  await writeFile(
+    path.join(root, 'pool', 'gateway.json'),
+    JSON.stringify({
+      machine: 'gateway',
+      host: 'localhost',
+      project,
+      slots: [],
+      env: { CURATION_LIBRARY_ROOT: library },
+    }),
+  );
+  delete process.env.CURATION_LIBRARY_ROOT;
+  await mkdir(projectRoot, { recursive: true });
+  await writeFile(
+    path.join(projectRoot, 'project.json'),
+    JSON.stringify({
+      name: project,
+      static_review: {
+        support: { libraries: [{ name: 'team', root: { env: 'CURATION_LIBRARY_ROOT' } }] },
+      },
+      reference_repos: { team_library: { repo_url: 'git@github.com:example/pool.git' } },
+    }),
+  );
+  invalidateProjectVarsCache(project);
+  const run = createRun({ project, flowType: 'fix-bug', ticketOrPr: 'POOL-ENV-1' });
+  t.after(async () => {
+    updateRun(run.id, { status: 'cancelled' });
+    await deleteRun(run.id);
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 });
+  });
+  const context = await loadLearningCurationContext(
+    project,
+    {
+      repo: 'git@github.com:example/pool.git',
+      path: 'review/antipatterns.md',
+      source: 'static_review' as const,
+    },
+    run.id,
+  );
+  assert.equal(context.unavailable, undefined);
+  assert.deepEqual(
+    context.library.map((document) => document.text),
+    ['# Pool\nInstaller root.'],
+  );
 });
 
 test('a review skill round gives its ledger rows to the lesson kind check', async (t) => {

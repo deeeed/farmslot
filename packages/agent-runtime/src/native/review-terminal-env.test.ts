@@ -8,14 +8,16 @@ import { fileURLToPath } from 'node:url';
 
 const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url));
 
-const SECRETS = {
-  FARMSLOT_NODE_TOKEN: 'secret-node-token',
-  FARMSLOT_GATEWAY_TOKEN: 'secret-gateway-token',
-  FARMSLOT_GATEWAY_PASSWORD: 'secret-gateway-password',
-  METAMASK_FARM_SRP: 'secret-srp-words',
-  METAMASK_FARM_INFURA_PROJECT_ID: 'secret-infura-id',
-  CLAUDECODE: '1',
-};
+// Listed independently of secret-env.cjs, so dropping any key fails this launch boundary.
+const REQUIRED_SECRET_KEYS = [
+  'CLAUDECODE',
+  'FARMSLOT_NODE_TOKEN',
+  'FARMSLOT_GATEWAY_TOKEN',
+  'FARMSLOT_GATEWAY_PASSWORD',
+  'METAMASK_FARM_SRP',
+  'METAMASK_FARM_INFURA_PROJECT_ID',
+];
+const SECRETS = Object.fromEntries(REQUIRED_SECRET_KEYS.map((key) => [key, `secret-${key}`]));
 const REVIEW_KEY = 'review-api-key-value';
 
 /**
@@ -101,7 +103,7 @@ test('review terminal argv carries no environment and the review still receives 
   );
   assert.equal(argv.includes('-e'), false);
   assert.match(helper, /review-terminal\.cjs/);
-  for (const value of [...Object.values(SECRETS).filter((v) => v !== '1'), REVIEW_KEY]) {
+  for (const value of [...Object.values(SECRETS), REVIEW_KEY]) {
     assert.equal(
       argv.some((arg) => arg.includes(value)),
       false,

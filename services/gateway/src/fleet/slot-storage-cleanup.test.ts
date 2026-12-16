@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -89,6 +89,35 @@ test('slot storage cleanup prunes old worker task/runtime caches but preserves a
         entry.path === path.join(repo, '.agent/artifacts') && entry.reason === 'active task',
     ),
   );
+});
+
+test('the age prune removes an old task holding read-only nested directories and files', async (t) => {
+  const repo = await mkdtemp(path.join(tmpdir(), 'farmslot-storage-cleanup-readonly-'));
+  t.after(async () => {
+    await execFileAsync('chmod', ['-R', 'u+w', repo]);
+    await rm(repo, { recursive: true, force: true });
+  });
+  const oldTask = path.join(repo, '.task/fix/old');
+  const locked = path.join(oldTask, 'artifacts/deep/locked');
+  await mkdir(locked, { recursive: true });
+  await writeFile(path.join(locked, 'evidence.txt'), 'read-only\n');
+  await chmod(path.join(locked, 'evidence.txt'), 0o444);
+  await chmod(locked, 0o555);
+  await chmod(path.join(oldTask, 'artifacts/deep'), 0o555);
+  await touchOld(oldTask);
+
+  const command = buildSlotStorageCleanupCommand({
+    repo,
+    taskDirName: '.task',
+    artifactDirName: '.task',
+    runtimeDirName: '.agent',
+    includeBrowserProfiles: false,
+    retentionHours: 0.5,
+  });
+  const { stdout } = await execFileAsync('/bin/sh', ['-c', command]);
+
+  assert.equal(await exists(oldTask), false);
+  assert.ok(parseSlotStorageCleanupOutput(stdout).deleted.some((entry) => entry.path === oldTask));
 });
 
 test('slot storage cleanup prunes expired runtime caches when the slot has no active task', async () => {
