@@ -776,9 +776,10 @@ export class GatewayClient {
   private heldBeforeSocket(): boolean {
     const failover = this.activeExplicitSignInTargetUrl === null;
     const target = this.insecureBlocked ? null : this.localNetwork.choose(this.url, failover);
-    if (target !== null && target !== this.url) this.advanceGatewayCandidate(target);
-    const held = target === null && (this.insecureBlocked || this.localNetwork.held());
-    if (target === null) this.setState(held ? 'disconnected' : 'connecting');
+    if (target === null) {
+      const held = this.insecureBlocked || this.localNetwork.held();
+      this.setState(held ? 'disconnected' : 'connecting');
+    } else if (target !== this.url) this.advanceGatewayCandidate(target);
     return target === null;
   }
 

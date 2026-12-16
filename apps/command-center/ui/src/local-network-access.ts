@@ -45,7 +45,7 @@ export class LocalNetworkAccessGate {
 
   /** The UI permission action (`CandidateGate.held()`); null until the gate has loaded. */
   held(): HeldState | null {
-    return this.gate?.held() ?? null;
+    return this.gate ? this.gate.held() : null;
   }
 
   /** Loads the gate once (without resuming). A failed chunk load disables gating for good. */
