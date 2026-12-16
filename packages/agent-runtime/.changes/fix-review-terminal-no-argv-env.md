@@ -1,0 +1,1 @@
+- Review terminals no longer pass their environment as `tmux new-session -e` arguments, which exposed tokens and API keys in the process list. The launcher now reads it from a private `0600` file that it deletes on start, and strips gateway and installer secrets, including any the tmux server environment carries.
