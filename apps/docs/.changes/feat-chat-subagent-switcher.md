@@ -1,0 +1,1 @@
+- Document `native.session.subagent.read`, which reads one subagent's activity page, in the generated gateway API reference.
