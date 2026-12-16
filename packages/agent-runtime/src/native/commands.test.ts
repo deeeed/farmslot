@@ -360,15 +360,15 @@ async function runIsolated(
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const { spawn } = await import('node:child_process');
   const { fileURLToPath } = await import('node:url');
+  // `createRequire().resolve` goes through Module._resolveFilename on every supported Node.
   const hook = blockSkills
-    ? `import { registerHooks } from 'node:module';
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier.startsWith('@farmslot/skills'))
-      throw Object.assign(new Error("Cannot find module '" + specifier + "'"), { code: 'MODULE_NOT_FOUND' });
-    return next(specifier, context);
-  },
-});
+    ? `import Module from 'node:module';
+const resolveFilename = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+  if (request.startsWith('@farmslot/skills'))
+    throw Object.assign(new Error("Cannot find module '" + request + "'"), { code: 'MODULE_NOT_FOUND' });
+  return resolveFilename.call(this, request, ...rest);
+};
 `
     : '';
   const child = spawn(
