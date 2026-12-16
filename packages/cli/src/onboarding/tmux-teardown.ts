@@ -72,16 +72,54 @@ function handoffAttempt(taskDir: string): string | null {
   }
 }
 
-/** The gateway's worktree shell (workspace-terminal.ts): `review-shell-<id>` with its task in
- *  `task/`, or `review-shell-<id>-<sha256(run)[0:12]>` with its task in `tasks/<run>/` for a
- *  continuation; that task's handoff `attemptId` must be the shell's tagged run. */
+/** True when `<workspace>/identity.json` (written at allocation, before any task handoff) names
+ *  this workspace and run. */
+function allocationIdentityMatches(dir: string, tag: string, run: string): boolean {
+  try {
+    return sameIds(JSON.parse(readFileSync(join(dir, 'identity.json'), 'utf-8')) as Ids, tag, run);
+  } catch {
+    return false; // no allocation identity yet, or unreadable: unverifiable, skip
+  }
+}
+
+type Ids = { workspaceId?: unknown; runId?: unknown };
+const sameIds = (ids: Ids, tag: string, run: string): boolean =>
+  ids.workspaceId === tag && ids.runId === run;
+
+/** `<workspace>/transfer.json` (a continuation's handover). Only a missing file reads as
+ *  'missing'; anything unreadable or malformed is 'invalid' and verifies neither round. */
+function readTransferState(dir: string): 'missing' | 'invalid' | Ids {
+  let text: string;
+  try {
+    text = readFileSync(join(dir, 'transfer.json'), 'utf-8');
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'invalid';
+  }
+  try {
+    const to = (JSON.parse(text) as { to?: Ids }).to;
+    return to && typeof to === 'object' ? to : 'invalid';
+  } catch {
+    return 'invalid'; // corrupt receipt: matches no round
+  }
+}
+
+/** The gateway's worktree shell (workspace-terminal.ts): `review-shell-<id>` (round 1, task in
+ *  `task/`) or `review-shell-<id>-<sha256(run)[0:12]>` (continuation, task in `tasks/<run>/`).
+ *  Verified by that task's handoff `attemptId`, or before the handoff exists by the allocation
+ *  identity plus the transfer receipt (none for round 1, one handing over to this run). */
 function worktreeShellMatches(dir: string, tag: string, session: string, run?: string): boolean {
   if (!run || !SAFE_ID.test(run)) return false;
-  if (session === `review-shell-${tag}`) return handoffAttempt(join(dir, 'task')) === run;
+  if (session === `review-shell-${tag}`)
+    return (
+      handoffAttempt(join(dir, 'task')) === run ||
+      (allocationIdentityMatches(dir, tag, run) && readTransferState(dir) === 'missing')
+    );
   const runTag = createHash('sha256').update(run).digest('hex').slice(0, 12);
-  return (
-    session === `review-shell-${tag}-${runTag}` && handoffAttempt(join(dir, 'tasks', run)) === run
-  );
+  if (session !== `review-shell-${tag}-${runTag}`) return false;
+  if (handoffAttempt(join(dir, 'tasks', run)) === run) return true;
+  const transfer = readTransferState(dir);
+  const handedOver = typeof transfer === 'object' && sameIds(transfer, tag, run);
+  return handedOver && allocationIdentityMatches(dir, tag, run);
 }
 
 /** Sessions this install owns, from a `tmux list-sessions -F REVIEW_SESSION_FORMAT` listing: a
