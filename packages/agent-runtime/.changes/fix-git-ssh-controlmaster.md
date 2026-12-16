@@ -1,1 +1,1 @@
-- Disable OpenSSH `ControlMaster` and `ControlPersist` in `farm-git.cjs` (`GIT_SSH_COMMAND`) so slot Git commands cannot spawn persistent mux daemons holding a slot checkout's `cwd` and blocking teardown.
+- Disable OpenSSH `ControlMaster`, `ControlPersist`, and control sockets (`-S none`) in `farm-git.cjs` (`GIT_SSH_COMMAND`) so slot Git commands cannot spawn persistent mux daemons holding a slot checkout's `cwd` and blocking teardown even when explicit `core.sshCommand` options set `ControlPath`.

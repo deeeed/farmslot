@@ -92,6 +92,10 @@ for (const source of [
     assert.ok(actual.includes('ServerAliveCountMax=30'), actual.join(' '));
     assert.ok(actual.includes('ControlMaster=no'), actual.join(' '));
     assert.ok(actual.includes('ControlPersist=no'), actual.join(' '));
+    assert.ok(
+      actual.some((arg, index) => arg === '-S' && actual[index + 1] === 'none'),
+      actual.join(' '),
+    );
     if (
       ['environment', 'repository', 'parameters', 'count', 'auto', 'argv', 'POSIX'].includes(source)
     ) {
@@ -188,3 +192,49 @@ for (const variant of ['plink', 'simple', 'auto-plink', 'auto-simple']) {
     });
   }
 }
+
+test('farm SSH -S none clears explicit core.sshCommand ControlPath under real OpenSSH -G', (t) => {
+  const realSsh = execFileSync('command', ['-v', 'ssh'], {
+    shell: '/bin/sh',
+    encoding: 'utf8',
+  }).trim();
+  const root = mkdtempSync(path.join(tmpdir(), 'farm-ssh-real-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'repo');
+  const capture = path.join(root, 'ssh-g.txt');
+  const wrapper = path.join(root, 'probe-ssh');
+  writeFileSync(
+    wrapper,
+    `#!/bin/sh\nfor a do [ "$a" = -G ] && exec ${shellQuote(realSsh)} "$@"; done\n${shellQuote(realSsh)} -G "$@" > ${shellQuote(capture)}\n`,
+    { mode: 0o755 },
+  );
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+  };
+  delete env.GIT_SSH_COMMAND;
+  delete env.GIT_SSH;
+  delete env.GIT_SSH_VARIANT;
+  delete env.GIT_CONFIG_PARAMETERS;
+  delete env.GIT_CONFIG_COUNT;
+  execFileSync('git', ['init', '-q', repo], { env });
+  const sockPath = path.join(root, 'explicit-mux.sock');
+  const explicit = `${shellQuote(wrapper)} -o ControlMaster=auto -o ControlPersist=60 -o ControlPath=${shellQuote(sockPath)}`;
+  execFileSync('git', ['-C', repo, 'config', 'core.sshCommand', explicit], { env });
+  const wrapped = withFarmGitArgv(['git', '-C', repo, 'ls-remote', 'fixture@localhost:repo']);
+  let lsRemoteStatus: number | undefined;
+  try {
+    execFileSync(wrapped[0], wrapped.slice(1), { cwd: root, env, stdio: 'pipe' });
+  } catch (error) {
+    if (error instanceof Error && 'status' in error && typeof error.status === 'number') {
+      lsRemoteStatus = error.status;
+    } else {
+      throw error;
+    }
+  }
+  assert.equal(lsRemoteStatus, 128);
+  const effectiveConfig = readFileSync(capture, 'utf8');
+  assert.doesNotMatch(effectiveConfig, /^controlpath\s+(?!none$)\S+/im);
+  assert.match(effectiveConfig, /^serveraliveinterval\s+20$/im);
+});

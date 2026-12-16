@@ -122,6 +122,7 @@ export function registerPushHookBudget(variant: (typeof pushHookBudgets)[number]
       assert.match(readFileSync(capture, 'utf8'), /ServerAliveCountMax=30/);
       assert.match(readFileSync(capture, 'utf8'), /ControlMaster=no/);
       assert.match(readFileSync(capture, 'utf8'), /ControlPersist=no/);
+      assert.match(readFileSync(capture, 'utf8'), /(?:^|\n)-S\nnone(?:\n|$)/);
     }
     // Read the bare remote directly; no network or worker transport is needed.
     const remoteHead = execFileSync(

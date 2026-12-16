@@ -1,8 +1,8 @@
 # Git push budget
 
 Farm-owned Git commands using OpenSSH add SSH `ServerAliveInterval=20`,
-`ServerAliveCountMax=30`, `ControlMaster=no`, and `ControlPersist=no`. They preserve the existing `GIT_SSH_COMMAND`,
-`core.sshCommand`, or `GIT_SSH` transport and its arguments. Existing SSH options
+`ServerAliveCountMax=30`, `ControlMaster=no`, `ControlPersist=no`, and `-S none`. They preserve the existing `GIT_SSH_COMMAND`,
+`core.sshCommand`, or `GIT_SSH` transport and its arguments while disabling OpenSSH control sockets even if earlier options set `ControlPath`. Other existing SSH options
 take precedence. Git's `ssh.variant` and `GIT_SSH_VARIANT` select the transport
 contract, with Git-compatible command detection and `-G` probing for auto.
 Plink, PuTTY and simple transports keep their original arguments. HTTPS keeps its normal transport. No Git or SSH configuration
