@@ -34,9 +34,13 @@ const terminalInputs: TerminalLaunch[] = [];
 mock.module('../core/exec.js', {
   namedExports: {
     ...exec,
-    // The review terminal script receives one JSON argument; answer as it would.
-    execFileArgv: async (argv: string[]) => {
-      terminalInputs.push(JSON.parse(argv.at(-1)!));
+    // The review terminal script receives its JSON input on stdin; answer as it would.
+    execFileArgv: async (argv: string[], options?: { stdin?: string }) => {
+      assert.equal(
+        argv.some((arg) => arg.includes('"environment"')),
+        false,
+      );
+      terminalInputs.push(JSON.parse(options!.stdin!));
       return {
         exitCode: 0,
         stdout: JSON.stringify({ runner: run.metrics.runner, model: run.metrics.model }),

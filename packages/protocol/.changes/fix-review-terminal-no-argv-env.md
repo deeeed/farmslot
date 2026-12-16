@@ -1,0 +1,1 @@
+- `NodeExecParams` gains an optional `stdin` field.

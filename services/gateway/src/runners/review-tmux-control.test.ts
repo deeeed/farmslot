@@ -10,8 +10,11 @@ let frozenRuntime: string | undefined;
 mock.module('../core/exec.js', {
   namedExports: {
     ...exec,
-    execFileArgv: async (argv: string[]) => {
+    execFileArgv: async (argv: string[], options?: { stdin?: string }) => {
       assert.equal(argv[1], '-e');
+      // node, -e, loader, control code, frozen script: the operation input travels on stdin only.
+      assert.equal(argv.length, 5);
+      assert.equal(JSON.parse(options!.stdin!).action, 'stop');
       let stdout = '';
       const process = {
         execPath: argv[0],
@@ -39,6 +42,10 @@ mock.module('../core/exec.js', {
                 if (dependency === 'node:fs')
                   return {
                     existsSync: () => false,
+                    readFileSync: (fd: number) => {
+                      assert.equal(fd, 0);
+                      return options!.stdin!;
+                    },
                     writeFileSync: (file: string, value: string) => written.set(file, value),
                   };
                 if (dependency === 'node:path') return path;

@@ -4,7 +4,11 @@ const fs = require('node:fs'),
   cp = require('node:child_process');
 const { sandbox } = require('./review-filesystem.cjs');
 const { answerCodexFolderAccess } = require('./review-codex-folder-access.cjs');
-const input = JSON.parse(process.argv[2]);
+// The gateway sends the input on stdin so its environment never shows on argv. An older
+// caller still passes it as one explicit argument.
+const rawInput = process.argv[2] || fs.readFileSync(0, 'utf8');
+if (!rawInput.trim()) throw new Error('Review terminal input is missing');
+const input = JSON.parse(rawInput);
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 const tmux = (args) => cp.spawnSync('tmux', args, { encoding: 'utf8' });
 const check = (result) => {
@@ -339,10 +343,11 @@ async function main() {
       ...(input.runner === 'codex' ? { codexHandshake: 'watching' } : {}),
     };
     // The environment travels in a 0600 file, never on the tmux argv where `ps` shows it.
-    // The launcher reads and deletes it, keeps the pane's own tmux variables, then strips
-    // unset names and secrets again in case the tmux server environment carries them.
+    // The launcher reads it and deletes it in a finally, so a malformed file never stays
+    // behind. It keeps the pane's own tmux variables, then strips unset names and
+    // secrets again in case the tmux server environment carries them.
     const environmentFile = path.join(task, '.terminal-env.json');
-    const launch = `const cp=require('node:child_process'),fs=require('node:fs');const file=${JSON.stringify(environmentFile)};const saved=JSON.parse(fs.readFileSync(file,'utf8'));fs.unlinkSync(file);const env={...process.env,...saved.set};for(const key of ['TERM','TMUX','TMUX_PANE'])if(process.env[key]!==undefined)env[key]=process.env[key];for(const key of [...saved.unset,...${JSON.stringify(SECRET_KEYS)}])delete env[key];const r=cp.spawnSync(${JSON.stringify(guard.sandbox.executable)},${JSON.stringify([...guard.sandbox.args, '/bin/sh', '-c', input.command])},{cwd:${JSON.stringify(cwd)},env,stdio:'inherit'});process.exit(r.status??1);`;
+    const launch = `const cp=require('node:child_process'),fs=require('node:fs');const file=${JSON.stringify(environmentFile)};let saved;try{saved=JSON.parse(fs.readFileSync(file,'utf8'));}finally{fs.rmSync(file,{force:true});}const env={...process.env,...saved.set};for(const key of ['TERM','TMUX','TMUX_PANE'])if(process.env[key]!==undefined)env[key]=process.env[key];for(const key of [...saved.unset,...${JSON.stringify(SECRET_KEYS)}])delete env[key];const r=cp.spawnSync(${JSON.stringify(guard.sandbox.executable)},${JSON.stringify([...guard.sandbox.args, '/bin/sh', '-c', input.command])},{cwd:${JSON.stringify(cwd)},env,stdio:'inherit'});process.exit(r.status??1);`;
     fs.writeFileSync(commandFile, launch, { mode: 0o600 });
     fs.writeFileSync(marker, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
     fs.rmSync(environmentFile, { force: true });

@@ -270,12 +270,13 @@ export async function execNativeNodeArgv(
   machine: string,
   argv: string[],
   timeout: number,
+  stdin?: string,
 ): Promise<ExecResult> {
   return (await requestNativeNode(
     owner,
     machine,
     'exec',
-    { argv, timeout },
+    { argv, timeout, ...(stdin !== undefined ? { stdin } : {}) },
     timeout + 10_000,
   )) as ExecResult;
 }

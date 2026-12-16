@@ -1,0 +1,1 @@
+- Review terminal launches send the helper input, environment included, on stdin, so neither the gateway-to-helper argv nor the helper-to-tmux argv carries secret values.
