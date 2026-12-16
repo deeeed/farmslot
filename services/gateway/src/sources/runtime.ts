@@ -163,8 +163,7 @@ export async function initializeSources(): Promise<void> {
     Boolean(getRun(runId)?.sourcePlan || getRun(runId)?.sourceProvenance),
   );
   gateway = new ObservedSourceMaterializer('gateway', path.join(paths.state.sources, 'gateway'));
-  // Configure fail-closed reads immediately; each closure becomes available as
-  // its own sources finish, without waiting for an unrelated repository.
+  // Fail-closed reads now; each closure opens when its own sources finish, not unrelated ones.
   configureProjectSources(
     projectContext,
     () => Object.keys(configuration.packs),
@@ -411,15 +410,16 @@ export async function planSourceRequestSlots(
 export type SourceCreationSeal = <T>(create: () => T) => Promise<T>;
 type SourceCreationCandidate = Pick<ProspectiveSlotSourcePlan, 'sources' | 'creationPlan'>;
 
-/** Preview and queue planning reuse the creation producer without calling its publication seal. */
+/** Preview/queue planning without the publication seal; queue preflight adds its stored trust. */
 export function withSourceRequestPlanning<T>(
   params: RunCreateParams,
   purpose: 'preview' | 'queue',
   read: (plan?: RunCreationPlan, planning?: RunCreateInternalOptions) => Promise<T>,
+  trusted: Pick<RunCreateInternalOptions, 'reviewDelegation' | 'prWork'> = {},
 ): Promise<T> {
   return withSourceCreationPlan(
     params,
-    { sourcePlanningPurpose: purpose, priorQaResolver: priorQaResolver() },
+    { ...trusted, sourcePlanningPurpose: purpose, priorQaResolver: priorQaResolver() },
     (plan, _seal, _runId, planning) => read(plan, planning),
   );
 }
