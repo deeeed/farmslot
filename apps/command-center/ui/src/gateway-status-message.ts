@@ -28,15 +28,22 @@ export function gatewayInsecureBlockedMessage(): string {
 
 /**
  * Pick the disconnected-state copy: the mixed-content explanation when the browser is blocking
- * every candidate, nothing while Local Network Access holds the socket (the gateway is fine; the
- * permission prompt carries the action), otherwise the "gateway is genuinely down" teaching.
- * These are different states with different fixes.
+ * every candidate; nothing while Local Network Access holds the socket with no candidate left to
+ * retry (the gateway may be fine; the permission prompt carries the action); otherwise the
+ * "gateway is genuinely down" teaching, also while a permitted candidate (e.g. this machine's
+ * localhost) keeps retrying next to the permission prompt. Different states, different fixes.
  */
 export function gatewayStatusMessage(client: {
   gatewayUrl: string;
   insecureContentBlocked: boolean;
-  localNetwork: { held(): 'prompt' | 'denied' | null };
+  localNetwork: {
+    held(): 'prompt' | 'denied' | null;
+    choose(current: string): string | null;
+  };
 }): string {
   if (client.insecureContentBlocked) return gatewayInsecureBlockedMessage();
-  return client.localNetwork.held() ? '' : gatewayWaitingMessage(client.gatewayUrl);
+  const nothingToRetry = client.localNetwork.choose(client.gatewayUrl) === null;
+  return client.localNetwork.held() && nothingToRetry
+    ? ''
+    : gatewayWaitingMessage(client.gatewayUrl);
 }

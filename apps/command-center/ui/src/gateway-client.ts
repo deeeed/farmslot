@@ -379,8 +379,8 @@ export class GatewayClient {
     retire: () => {
       this.rejectAllPending('Gateway is unreachable');
       this.teardownSocket();
-      this.setState('disconnected');
       this.advanceGatewayCandidate();
+      this.setState('disconnected');
     },
     canProbe: () => this.lastAuthentication?.capabilities.gatewayPing === true,
     ping: () => this.rawRequest(Methods.GATEWAY_PING, {}, { timeout: null }),
@@ -866,8 +866,8 @@ export class GatewayClient {
             this.activeExplicitSignInTargetUrl = null;
             this.rejectAllPending(`Gateway authentication did not complete: ${authError.message}`);
             this.teardownSocket();
-            this.setState('disconnected');
             this.advanceGatewayCandidate();
+            this.setState('disconnected');
             return;
           }
           this.pendingSignIn = undefined;
@@ -911,8 +911,8 @@ export class GatewayClient {
           this.setState('disconnected');
           return;
         }
-        this.setState('disconnected');
         this.advanceGatewayCandidate();
+        this.setState('disconnected');
       },
       listenerOptions,
     );
@@ -1411,9 +1411,7 @@ export class GatewayClient {
     authorityChanged = false,
   ): void {
     this.recovery.update(s === 'auth_required' ? 'disconnected' : s);
-    // Record a dropped socket's candidate before listeners read the LNA permission action, and
-    // publish a changed action even when the state is not (still disconnected).
-    if (s === 'disconnected') this.localNetwork.failed(this.url);
+    // Publish a changed LNA permission action even when the state is not (still disconnected).
     const lna = this.localNetwork.held();
     const same = this.state === s && this.resourceReason === reason && lna === this.lna;
     if (same && !authorityChanged) return;
@@ -1442,12 +1440,13 @@ export class GatewayClient {
     this.person = this.createPersonClient();
   }
 
-  /** Next candidate after a failure, or `target` (an LNA failover from heldBeforeSocket). */
+  /** After a socket failure: record it for the LNA gate (callers publish the disconnect after)
+   * and move on. With `target`: an LNA failover, which is not a failure. */
   private advanceGatewayCandidate(target?: string): void {
+    if (!target) this.localNetwork.failed(this.url);
     if (this.urls.length <= 1 || this.activeExplicitSignInTargetUrl !== null) return;
     const previousUrl = this.url;
-    this.urlIndex =
-      target === undefined ? (this.urlIndex + 1) % this.urls.length : this.urls.indexOf(target);
+    this.urlIndex = target ? this.urls.indexOf(target) : (this.urlIndex + 1) % this.urls.length;
     this.url = this.urls[this.urlIndex];
     if (this.url !== previousUrl) {
       this.rebindPersonSessionForCurrentUrl();

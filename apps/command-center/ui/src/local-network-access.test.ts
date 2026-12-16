@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { gatewayStatusMessage, gatewayWaitingMessage } from './gateway-status-message.js';
 import { LocalNetworkAccessGate, type LocalNetworkAccessState } from './local-network-access.js';
 import { hostAddressSpace, localNetworkTarget } from './local-network-access-check.js';
 
@@ -87,4 +88,15 @@ test('when every candidate is permitted but failing, the gate keeps retrying wit
   gate.failed(LOOPBACK);
   assert.equal(gate.held(), null);
   assert.equal(gate.choose(LOOPBACK), LOOPBACK);
+});
+
+test('Doctor keeps the gateway-down copy while a permitted candidate retries next to the prompt', () => {
+  const retrying = gateWith({ [TAILNET]: 'prompt', [LOOPBACK]: 'granted' });
+  retrying.failed(LOOPBACK); // this machine's gateway is stopped
+  assert.equal(retrying.held(), 'prompt');
+  const client = { gatewayUrl: LOOPBACK, insecureContentBlocked: false, localNetwork: retrying };
+  assert.equal(gatewayStatusMessage(client), gatewayWaitingMessage(LOOPBACK));
+  // Nothing permitted to retry: the permission prompt alone carries the action.
+  const held = gateWith({ [TAILNET]: 'prompt', [LOOPBACK]: 'denied' });
+  assert.equal(gatewayStatusMessage({ ...client, localNetwork: held }), '');
 });
