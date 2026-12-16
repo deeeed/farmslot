@@ -1,10 +1,11 @@
-import { viewScopedTextField, type ViewStateField } from '@farmslot/protocol';
+import type { ViewStateField } from '@farmslot/protocol';
 
 import { browserViewState, viewBinding, ViewStateBindings } from '../../../utils/view-state.js';
 import { nativeWorkerAttemptKey } from '../native-worker-target.js';
 
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { selectSubagentView } from './native-session-view-subagent-effects.js';
+import { scopedSubagentSelectionField } from './native-session-view-subagent-url.js';
 import { disclosureFields, restoredFolds } from './native-session-view-types.js';
 
 /**
@@ -19,7 +20,7 @@ export function subagentSelectionField(
   const scope = host.worker
     ? nativeWorkerAttemptKey(host.worker)
     : `${executionNodeId || 'local'}:${sessionId}`;
-  return viewScopedTextField('subagent', 'subagentScope', scope);
+  return scopedSubagentSelectionField(scope);
 }
 
 /**

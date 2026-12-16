@@ -774,7 +774,7 @@
       "surface": "rpc-only",
       "note": "Owned agent workspace session; available in Copilot and farmslot rpc."
     },
-    "native.session.unsubscribe": { "surface": "rpc-only", "note": "Release a conversation feed." },
+    "native.session.unsubscribe": { "surface": "rpc-only", "note": "End this connection's feed." },
     "native.session.workspace.changes": {
       "surface": "rpc-only",
       "note": "Owned agent workspace session; available in Copilot and farmslot rpc."

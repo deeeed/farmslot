@@ -2,11 +2,15 @@ import { css, html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { keyed } from 'lit/directives/keyed.js';
 
-import { type AgentContext, viewTextField } from '@farmslot/protocol';
+import type { AgentContext } from '@farmslot/protocol';
 
 import '../chat/native-session-view.js';
 
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import {
+  switchWorkerAttempt,
+  workerSessionField,
+} from '../chat/native-session-view/native-session-view-subagent-url.js';
 import {
   nativeWorkerAttemptKey,
   nativeWorkerTargets,
@@ -21,7 +25,7 @@ export class NativeWorkerHistory extends LitElement {
 
   private readonly displayChoices = new ViewStateBindings(this, [
     viewBinding(
-      viewTextField('workerSession'),
+      workerSessionField,
       () => this.selected,
       (value) => {
         this.selected = value;
@@ -72,6 +76,8 @@ export class NativeWorkerHistory extends LitElement {
           .value=${selectedKey}
           @change=${(event: Event) => {
             this.selected = (event.target as HTMLSelectElement).value;
+            // One history entry; the attempt opens on its Parent, and Back restores the last one.
+            switchWorkerAttempt(browserViewState, this.selected);
           }}
         >
           <option value="" .selected=${!selected}>Choose task history</option>
