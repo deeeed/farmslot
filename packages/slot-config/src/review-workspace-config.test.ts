@@ -30,8 +30,11 @@ test('review inactivity minutes are configurable and require a positive finite v
   }
 });
 
-test('machine reviewer capacity requires an explicit positive integer limit', () => {
+test('machine reviewer capacity accepts a non-negative integer limit, 0 disabling it', () => {
   assert.equal(normalizeRawReviewWorkspaces(undefined, 'machine.json'), undefined);
+  assert.deepEqual(normalizeRawReviewWorkspaces({ max_concurrent: 0 }, 'machine.json'), {
+    maxConcurrent: 0,
+  });
   assert.deepEqual(normalizeRawReviewWorkspaces({ max_concurrent: 3 }, 'machine.json'), {
     maxConcurrent: 3,
   });
@@ -40,7 +43,6 @@ test('machine reviewer capacity requires an explicit positive integer limit', ()
     [],
     true,
     {},
-    { max_concurrent: 0 },
     { max_concurrent: -1 },
     { max_concurrent: 1.5 },
     { max_concurrent: '3' },

@@ -494,10 +494,14 @@ export async function withSourceCreationPlan<T>(
     (params.flowType === 'review-pr' && params.reviewValidationDepth !== 'full-live')
   ) {
     const { planRunCreation } = await import('../methods/run.js');
-    for (const pool of await loadPoolConfigs()) {
+    // Explicit review capacity is tried before host-default capacity; 0 disables a machine.
+    const pools = (await loadPoolConfigs()).sort(
+      (left, right) => Number(!left.reviewWorkspaces) - Number(!right.reviewWorkspaces),
+    );
+    for (const pool of pools) {
       if (params.reviewWorkspaceTarget && pool.machine !== params.reviewWorkspaceTarget.machine)
         continue;
-      if (!pool.reviewWorkspaces) continue;
+      if (pool.reviewWorkspaces?.maxConcurrent === 0) continue;
       try {
         const sources = await projectContext(
           params.project,

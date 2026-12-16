@@ -21,6 +21,7 @@ import type {
   ConfigProjectResult,
   DispatchPreviewResult,
   DispatchQueueAddResult,
+  Run,
   RunCreateResult,
   DispatchQueueListResult,
 } from '../packages/protocol/src/index.js';
@@ -131,7 +132,8 @@ for (const [machine, capacity] of [
     platform: 'cli',
     os: process.platform,
     slots: [],
-    ...(capacity ? { review_workspaces: { max_concurrent: capacity } } : {}),
+    // Every pool states its capacity: an omitted value would get the host-memory default.
+    review_workspaces: { max_concurrent: capacity },
   });
 }
 // A runtime slot direct reviews must leave alone: they run in review workspaces.
@@ -434,7 +436,7 @@ try {
   const originalFallbackPool = await readFile(fallbackPool, 'utf8');
   try {
     const invalidFallback = JSON.parse(originalFallbackPool);
-    delete invalidFallback.review_workspaces;
+    invalidFallback.review_workspaces = { max_concurrent: 0 };
     await json(fallbackPool, invalidFallback);
     await assert.rejects(
       connection.call('run.create', { ...base, ticketOrPr: 'example/app#103' }),
@@ -493,8 +495,42 @@ try {
     );
   }
   await connection.call('dispatch.queue.remove', { itemId: queued.item.id });
-  for (const run of [created.run, second.run])
-    await connection.call('run.cancel', { runId: run.id });
+  // A CLI review on a full machine queues instead of failing, then starts once that machine frees.
+  const cliQueued = cli([
+    'run',
+    'create',
+    '--project',
+    'review',
+    '--flow-type',
+    'review-pr',
+    '--ticket',
+    'example/app#105',
+    '--review-machine',
+    'review-node',
+    '--runner',
+    'codex',
+    '--model',
+    'gpt-6-astra',
+    '--effort',
+    'high',
+    '--transport',
+    'native',
+    '--no-publish-review',
+  ]);
+  assert.match(cliQueued.reason, /Review capacity is full on review-node/);
+  assert.equal(cliQueued.queued.reviewWorkspaceTarget.machine, 'review-node');
+  assert.equal(cliQueued.queued.publishReview, false);
+  await connection.call('run.cancel', { runId: created.run.id });
+  let released: Run | undefined;
+  const releaseDeadline = Date.now() + 15_000;
+  do {
+    const listed = await connection.call<{ runs: Run[] }>('run.list');
+    released = listed.runs.find((run) => run.ticketOrPr === 'example/app#105');
+    if (!released) await delay(100);
+  } while (!released && Date.now() < releaseDeadline);
+  assert(released, 'The queued CLI review must start once review-node frees its slot');
+  assert.equal(released.reviewWorkspaceTarget?.machine, 'review-node');
+  for (const run of [released, second.run]) await connection.call('run.cancel', { runId: run.id });
   assert.equal(
     (await connection.call<DispatchQueueListResult>('dispatch.queue.list')).items.length,
     0,

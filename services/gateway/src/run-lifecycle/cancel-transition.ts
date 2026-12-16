@@ -111,7 +111,12 @@ function cancelEffects(collaborators: CancelCollaborators): {
         name: 'review-workspace',
         severity: 'advisory',
         apply: async ({ run }) => {
-          if (!run.reviewWorkspace) return 'skipped';
+          if (!run.reviewWorkspace) {
+            // Cancelling an admitted review before allocation frees its slot with nothing to stop.
+            if (run.reviewWorkspaceTarget)
+              (await import('../review-workspaces/pipeline.js')).dispatchQueuedReviews();
+            return 'skipped';
+          }
           if (!collaborators.releaseWorkspace)
             throw new Error('Workspace cancellation cleanup is unavailable');
           await collaborators.releaseWorkspace(run);

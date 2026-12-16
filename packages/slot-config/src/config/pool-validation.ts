@@ -78,9 +78,12 @@ export function normalizeRawReviewWorkspaces(
   if (
     typeof config.max_concurrent !== 'number' ||
     !Number.isSafeInteger(config.max_concurrent) ||
-    config.max_concurrent <= 0
+    config.max_concurrent < 0
   ) {
-    throw new Error(`${poolConfig}: review_workspaces.max_concurrent must be a positive integer`);
+    // 0 deliberately disables the host-memory default capacity.
+    throw new Error(
+      `${poolConfig}: review_workspaces.max_concurrent must be a non-negative integer`,
+    );
   }
   return { maxConcurrent: config.max_concurrent };
 }

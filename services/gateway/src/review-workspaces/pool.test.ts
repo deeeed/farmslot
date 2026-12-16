@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import os from 'node:os';
 import test from 'node:test';
 
 import type { PoolConfig } from '@farmslot/protocol';
 
 import { rememberPoolFile } from '../fleet/machine-pool.js';
 
-import { resolveReviewWorkspacePool } from './pool.js';
+import { defaultReviewWorkspaceCapacity, resolveReviewWorkspacePool } from './pool.js';
 
 function reviewPool(project: string, overrides: Partial<PoolConfig> = {}): PoolConfig {
   return {
@@ -92,11 +93,38 @@ test('overlapping project pools fail with the project and matching pool ids', ()
   );
 });
 
-test('a project without review capacity on the selected machine names both in the error', () => {
+test('a project pool without review_workspaces gets the host-memory default capacity', () => {
+  const unconfigured = reviewPool('alpha', { reviewWorkspaces: undefined });
+  const resolved = resolveReviewWorkspacePool([unconfigured], 'review-node', 'alpha');
+  assert.equal(
+    resolved.reviewWorkspaces.maxConcurrent,
+    defaultReviewWorkspaceCapacity(os.totalmem() / 1024 ** 3),
+  );
+  assert.equal(unconfigured.reviewWorkspaces, undefined, 'the configured pool is not mutated');
+  assert.equal(defaultReviewWorkspaceCapacity(undefined), 1);
+  assert.equal(defaultReviewWorkspaceCapacity(32), 1);
+  assert.equal(defaultReviewWorkspaceCapacity(64), 2);
+});
+
+test('explicit max_concurrent 0 disables review capacity on the machine', () => {
+  assert.throws(
+    () =>
+      resolveReviewWorkspacePool(
+        [reviewPool('alpha', { reviewWorkspaces: { maxConcurrent: 0 } })],
+        'review-node',
+        'alpha',
+      ),
+    {
+      code: 'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
+      message: 'Review workspace capacity is disabled on review-node for project alpha',
+    },
+  );
+});
+
+test('a project without a pool on the selected machine names both in the error', () => {
   for (const pools of [
     [],
     [reviewPool('beta')],
-    [reviewPool('alpha', { reviewWorkspaces: undefined })],
     [reviewPool('alpha', { machine: 'other-node' })],
   ]) {
     assert.throws(() => resolveReviewWorkspacePool(pools, 'review-node', 'alpha'), {

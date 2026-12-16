@@ -1,0 +1,1 @@
+- Static review capacity defaults to 1 review on hosts with up to 32 GB of memory and 2 above when a pool omits `review_workspaces`; a queued review starts as soon as a review slot is released; a `--no-publish-review` run finishes without the publication gate and frees its slot.

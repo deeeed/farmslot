@@ -109,7 +109,13 @@ test('workspace admission requires machine opt-in and valid explicit runner/mode
   const noCapacity = path.join(root, 'pool/no-capacity.json');
   writeFileSync(
     noCapacity,
-    JSON.stringify({ machine: 'no-capacity', project: 'review', host: 'localhost', slots: [] }),
+    JSON.stringify({
+      machine: 'no-capacity',
+      project: 'review',
+      host: 'localhost',
+      slots: [],
+      review_workspaces: { max_concurrent: 0 },
+    }),
   );
   t.after(() => rmSync(noCapacity));
   await assert.rejects(

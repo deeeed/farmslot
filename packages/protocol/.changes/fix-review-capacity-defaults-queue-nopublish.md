@@ -1,0 +1,1 @@
+- Document that an omitted pool `reviewWorkspaces` uses a host-memory default and `0` disables it.

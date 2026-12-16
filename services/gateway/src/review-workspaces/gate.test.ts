@@ -89,19 +89,19 @@ interface GateFixture {
   previous: RunDecision;
 }
 
-async function fixture(t: TestContext, replay = false): Promise<GateFixture> {
+async function fixture(
+  t: TestContext,
+  replay = false,
+  publishReview?: false,
+): Promise<GateFixture> {
   const direct = captureDirectReviewPublication(
-    {
-      project: 'review',
-      flowType: 'review-pr',
-      ticketOrPr: 'example/app#42',
-      publishReview: false,
-    },
+    { project: 'review', flowType: 'review-pr', ticketOrPr: 'example/app#42', publishReview },
     undefined,
     owner.id,
   );
   assert.ok(direct);
-  assert.equal(direct.requested, false);
+  assert.equal(direct.requested, publishReview);
+  assert.equal(direct.policy.enabled, false);
   const run = createRun(
     {
       project: 'review',
@@ -110,7 +110,7 @@ async function fixture(t: TestContext, replay = false): Promise<GateFixture> {
       ticketOrPr: 'example/app#42',
       runner: 'claude',
       transport: 'tmux',
-      publishReview: false,
+      publishReview,
       reviewWorkspaceTarget: { machine: 'fixture' },
     },
     {
@@ -213,8 +213,18 @@ test('a fresh explicit Post clears the failed publication and retains the saved 
   assert.equal(after.reviewPublication?.error, undefined);
   assert.notEqual(after.reviewPublication?.gate?.decisionId, f.previous.id);
   assert.deepEqual(after.reviewResult, f.report);
-  assert.equal(after.reviewPublication?.direct?.requested, false);
+  assert.equal(after.reviewPublication?.direct?.requested, undefined);
   assert.equal(after.reviewPublication?.gate?.publication.requested, true);
+});
+
+test('an explicit --no-publish-review finishes without asking for a publication decision', async (t) => {
+  const f = await fixture(t, false, false);
+  const decisions = getRun(f.id)!.decisions.length;
+  assert.deepEqual(await holdWorkspaceReview(f.id), {
+    skipped: true,
+    reason: 'publication-not-requested',
+  });
+  assert.equal(getRun(f.id)!.decisions.length, decisions, 'no publish gate decision is opened');
 });
 
 test('a fresh explicit Post preserves the uncertain provider receipt byte for byte', async (t) => {

@@ -103,6 +103,20 @@ import {
 
 // The retention module reaches this one through the orchestrator (a cycle).
 const loadRetention = lazyImport(() => import('./retention.js'));
+// The dispatch queue imports admission, which this module shares (a cycle).
+const loadDispatchQueue = lazyImport(() => import('../backlog/dispatch-queue.js'));
+
+/** Released capacity starts a review queued behind it without waiting for a fleet change. */
+export function dispatchQueuedReviews(): void {
+  loadDispatchQueue()
+    .then(({ tryDispatchNext }) => tryDispatchNext())
+    .catch((error: unknown) => {
+      // The queue keeps the item and retries on its next trigger; this only reports the miss.
+      console.error(
+        `[review-workspace] queued dispatch after release failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+}
 
 /** How long a tmux reviewer's runner-state reading stays current in the monitor loop. */
 export const REVIEW_RUNNER_STATE_INTERVAL_MS = 10_000;
@@ -515,6 +529,7 @@ export async function teardownReviewWorkspace(
       }),
       'release review workspace before reviewer launch',
     );
+    dispatchQueuedReviews();
     return;
   }
   if (options.preserveInvalidOutput && retainsInvalidReviewOutput(run)) return;
@@ -568,6 +583,7 @@ export async function teardownReviewWorkspace(
     }),
     'review workspace retained after confirmed execution stop',
   );
+  dispatchQueuedReviews();
 }
 
 /** Explicit archive releases the source checkout after the existing execution stop. */

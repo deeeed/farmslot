@@ -171,6 +171,9 @@ export async function holdWorkspaceReview(runId: string) {
   let run = getRun(runId)!;
   if (run.prWork?.review?.options.autoFinish === true || run.reviewAutoFinish === true)
     return { skipped: true, reason: 'explicit-auto-finish' };
+  // An explicit --no-publish-review has nothing to publish, so the review finishes and frees its slot.
+  if (run.reviewPublication?.direct?.requested === false)
+    return { skipped: true, reason: 'publication-not-requested' };
   if (supersedeStaleHumanGateDecisions(run.decisions))
     await persistRunNow(updateRun(runId, { decisions: run.decisions }), 'review gate reentry');
   let retryError: string | undefined;

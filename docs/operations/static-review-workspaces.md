@@ -4,11 +4,13 @@ Configure and launch slot-free PR reviews under [ADR-058](../adr/058-static-revi
 
 ## Configure the farm
 
-Opt each review machine into capacity in its pool configuration:
+Set each review machine's capacity in its pool configuration:
 
 ```json
 "review_workspaces": { "max_concurrent": 3 }
 ```
+
+A project pool without `review_workspaces` gets a host-memory default: 1 review up to 32 GB, otherwise 2 (unknown remote memory counts as 1). `"max_concurrent": 0` disables reviews on that machine. A pool that states its capacity takes precedence over unconfigured pools on the same machine.
 
 The machine must belong to the project, and the authenticated requester must own its native execution node. Select a runner with managed worker and read-only workspace capabilities. A machine can provide review capacity with no device slots.
 
@@ -70,7 +72,7 @@ yarn farmslot run create --project example --flow-type review-pr --ticket exampl
 yarn farmslot run create --project example --flow-type review-pr --ticket example/app#42 --review-machine review-other --effort high
 ```
 
-Static requests default to autonomous dispatch and COLD review mode. Preview shows capacity without starting a reviewer. Direct creation refuses a full host; queued requests retain their permitted alternatives and wait. PR automation rules use the same admission and ownership checks. COLD starts a fresh reviewer session and reviews the whole PR diff. WARM resumes the identified repository/PR + reviewId session and reviews the delta from its last reviewed head. Missing or ambiguous WARM provenance is refused. The shared picker shows runner, model, effort and mode; retained lineage is request context.
+Static requests default to autonomous dispatch and COLD review mode. Preview shows capacity without starting a reviewer. Direct RPC creation refuses a full host; `farmslot run create` then queues the review instead. Queued requests retain their permitted alternatives and wait, and start when a review releases its slot. PR automation rules use the same admission and ownership checks. COLD starts a fresh reviewer session and reviews the whole PR diff. WARM resumes the identified repository/PR + reviewId session and reviews the delta from its last reviewed head. Missing or ambiguous WARM provenance is refused. The shared picker shows runner, model, effort and mode; retained lineage is request context.
 
 Finished reviews retain their worktree, task artifacts and conversation for the configured `retentionDays`, seven days by default. An idle retained review does not consume concurrent admission capacity, including while its posting decision remains open. Active work and unfinished reviews with unconfirmed cleanup still reserve capacity. Follow-up commands and terminal Enter/newline input reserve capacity before delivery. Draft keys remain raw. A raw submission releases its reservation only after a newer completed turn in that exact conversation; uncertain observations keep it. Existing periodic expiry cleanup and WARM lineage checks apply. No static worker builds, installs dependencies, runs the app or publishes a verdict. This stage retains results in Farmslot; publication policy is a separate capability.
 
@@ -140,7 +142,8 @@ yarn farmslot run create --project example --flow-type review-pr --ticket exampl
 yarn farmslot run create --project example --flow-type review-pr --ticket example/app#42 --no-publish-review
 ```
 
-`--team` aliases `--review-team`. A unique owned team mapped to the project/repository
+`--no-publish-review` keeps the result in Farmslot only: the run finishes without the publication
+gate and releases its review slot. `--team` aliases `--review-team`. A unique owned team mapped to the project/repository
 is inferred. Ambiguous configured publication policies require an explicit team;
 opt-out needs no account. Omitted publication flags inherit policy. The gateway freezes
 the selection, rejects client-forged authority and revalidates it before publication.
