@@ -380,7 +380,7 @@ the message. A message that misses the turn runs as the next one and settles wit
 takes it into the running turn, keeps its async subagents running and answers the earlier prompt
 with `end_turn`. That answer is acceptance, and the turn ends with the last prompt's reply. A
 steer during a turn Antigravity started itself, with no prompt open, waits in the queue. An error
-reply returns any queued messages drained into the steer to the queue. Other
+reply returns any queued messages drained into the steer to the queue, behind it. Other
 ACP runners do not declare `steer`. A runner that steers only by interrupting queues the message
 instead while its async subagents run. `farmslot chat send` steers a
 running session that declares `steer` unless `--queue` is given. Interactive `/compact` waits

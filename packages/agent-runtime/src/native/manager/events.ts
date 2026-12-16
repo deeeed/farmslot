@@ -54,7 +54,6 @@ function restoreMergedQueue(record: SessionRecord, steerId: string): void {
     command.state = 'pending';
     delete command.outcome;
     delete command.mergedIntoCommandId;
-    record.commands.updateQueue(command);
   }
 }
 

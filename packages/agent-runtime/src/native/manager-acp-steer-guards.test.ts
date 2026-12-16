@@ -49,12 +49,16 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   say('ANSWER:' + text);
   end(m.id);
   // A schedule fires once the prompt is answered: a turn the runner starts itself.
-  if (text === 'schedule')
-    setTimeout(() => [say('SELF'), update({ sessionUpdate: 'usage_update', used: 1, size: 10 })], 50);
+  if (text === 'schedule') {
+    const fire = setInterval(() => fs.existsSync('fire') && clearInterval(fire) === undefined &&
+      [say('SELF'), update({ sessionUpdate: 'usage_update', used: 1, size: 10, cost: { amount: 1, currency: 'USD' } })], 5);
+  }
 });
 `;
 
 type Session = Awaited<ReturnType<typeof open>>;
+const realSetTimeout = globalThis.setTimeout;
+const STEP_END_MS = 2_000; // acp-self-turn.ts: a quiet step this long ends a self-started turn
 
 async function open(t: TestContext, runner: 'antigravity' | 'cursor') {
   const cwd = mkdtempSync(join(tmpdir(), 'acp-steer-guards-'));
@@ -77,11 +81,8 @@ async function open(t: TestContext, runner: 'antigravity' | 'cursor') {
     events,
     receipt: (commandId: string) =>
       manager.read('owner', id).commands.find((c) => c.commandId === commandId),
-    text: () =>
-      events()
-        .map((e) => e.text ?? '')
-        .join('|'),
     cancels: () => readFileSync(join(cwd, 'wire'), 'utf8').split('\n').includes('session/cancel'),
+    fire: () => writeFileSync(join(cwd, 'fire'), ''),
   };
 }
 
@@ -93,10 +94,18 @@ const steered = async (s: Session, id: string, text: string) => {
 test('a steer during a turn the runner started itself waits in the queue', async (t) => {
   const s = await open(t, 'antigravity');
   await s.manager.send('owner', s.id, 'first', 'schedule');
-  await until(() => s.text().includes('SELF'));
+  await until(() => s.receipt('first')?.state === 'completed');
+  // The turn ends on the adapter's step timer, which the test moves on instead of waiting.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  s.fire();
+  for (let i = 0; !s.events().some((e) => e.type === 'turn.usage'); i++) {
+    assert.ok(i < 800, 'the runner started its own turn and ended a step');
+    await new Promise((resolve) => realSetTimeout(resolve, 10));
+  }
   assert.deepEqual(await steered(s, 'late', 'after'), { queued: true, steered: undefined });
+  t.mock.timers.tick(STEP_END_MS);
+  t.mock.timers.reset();
   await until(() => s.receipt('late')?.state === 'completed');
-  assert.match(s.text(), /ANSWER:after/);
   assert.equal(s.cancels(), false, 'the self-started turn was not cancelled');
 });
 

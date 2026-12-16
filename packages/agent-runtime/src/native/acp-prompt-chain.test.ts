@@ -21,11 +21,7 @@ function harness() {
   return { chain, replies, log, settled };
 }
 
-const usage = (inputTokens: number) => ({
-  inputTokens,
-  outputTokens: 1,
-  totalTokens: inputTokens + 1,
-});
+const usage = (n: number) => ({ inputTokens: n, outputTokens: 1, totalTokens: n + 1 });
 const reply = (input: number) => ({ stopReason: 'end_turn', usage: usage(input) });
 
 test('the answered prompt hands the turn to the steer, and tokens add up', async () => {
@@ -68,9 +64,9 @@ test('a refused steer reports steerReplayMissing and the running prompt still en
   const { replies, log, settled } = harness();
   replies[1]!.reject(new Error('busy'));
   await settled();
-  const refusal = 'The runner did not add the message to its turn: busy';
-  const data = { steerReplayMissing: true, steerRefused: true };
-  assert.deepEqual(log, [['error', 's1', refusal, data]]);
+  const [[, id, text, data]] = log;
+  assert.deepEqual([id, text], ['s1', 'The runner did not add the message to its turn: busy']);
+  assert.deepEqual(data, { steerReplayMissing: true, steerRefused: true });
   replies[0]!.resolve(reply(1));
   await settled();
   assert.equal(log.at(-1)?.[0], 'finish');
