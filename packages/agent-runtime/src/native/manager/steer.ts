@@ -137,9 +137,9 @@ async function steerDirectly(
  * Steers a running turn. Runners with native mid-turn steer (`capabilities.steer`) receive the
  * message directly into the running turn; runners that support interruption only
  * (`capabilities.interrupt`) durably queue the message with `steered: true` (drained ahead of
- * ordinary queued input) and interrupt the active turn so it runs next. Otherwise it is an
- * ordinary send. The intent is journaled before the runner write, like any submission; a
- * refusal fails the command and nothing is resent.
+ * ordinary queued input) and interrupt the active turn so it runs next, unless async subagents
+ * are running. Otherwise it is an ordinary send. The intent is journaled before the runner write,
+ * like any submission; a refusal fails the command and nothing is resent.
  */
 export async function steerSessionInput(
   state: ManagerState,
@@ -153,9 +153,15 @@ export async function steerSessionInput(
   const record = ownedRecord(state, owner, id);
   const adapter = record.adapter;
   const normalizedAttachments = attachments?.length ? attachments : undefined;
-  const nativeSteer = Boolean(adapter?.steer && record.info.capabilities.steer);
+  const steerCapable = Boolean(adapter?.steer && record.info.capabilities.steer);
+  // A turn the runner started itself may have nothing to steer into: the message waits in the queue.
+  const nativeSteer = steerCapable && adapter?.canSteer?.() !== false;
+  // Interrupting cancels the runner's async subagents with the turn. While they run, the message
+  // waits in the queue instead (the receipt says queued, not steered).
   const interruptSteer =
-    !nativeSteer && Boolean(adapter?.interrupt && record.info.capabilities.interrupt);
+    !steerCapable &&
+    Boolean(adapter?.interrupt && record.info.capabilities.interrupt) &&
+    !adapter?.hasRunningSubagents?.();
   if (
     record.commands.has(commandId) ||
     (record.info.runner === 'claude' && isInteractiveCompactCommand(text)) ||

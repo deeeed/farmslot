@@ -16,6 +16,7 @@ import { canSteerAllQueuedFollowUps } from '@farmslot/protocol/native-session-mo
 import { safeLsSet } from '../../../utils/storage.js';
 import { renderAttachButton, renderComposerAttachmentStrip } from '../native-attachments.js';
 import {
+  isComposerSecondarySubmit,
   isComposerSubmit,
   type NativeQueuedFollowUp,
   renderComposerActionButton,
@@ -144,6 +145,12 @@ function handleComposerKeydown(
   if (event.isComposing) return;
   const selectingSlash =
     slashMatches.length > 0 && !event.shiftKey && !event.metaKey && !event.ctrlKey;
+  if (isComposerSecondarySubmit(event) && composerState.secondaryAction) {
+    event.preventDefault();
+    const action = composerState.secondaryAction;
+    if (!action.disabled && !event.repeat) void host.send(action.delivery);
+    return;
+  }
   if (!selectingSlash && isComposerSubmit(event, host.composerShortcut)) {
     event.preventDefault();
     const action = composerState.primaryAction;
@@ -194,6 +201,8 @@ function renderComposerTextarea(
       data-testid="native-message"
       ?disabled=${!host.inputAllowed}
       aria-label="Message"
+      aria-keyshortcuts="/"
+      title="Press / to focus"
       rows=${host.compact ? 1 : 3}
       style=${host.compact && !host.draft ? 'height: auto' : nothing}
       placeholder=${composerState.placeholder}

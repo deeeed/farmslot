@@ -6,6 +6,7 @@ projects/*/
 pool/*.json
 !pool/example.json
 !pool/farmslot-demo.json
+pool/.onboarding.lock
 
 # Generated runtime artifacts and overlays; never commit transient Farmslot state.
 .artifact-cache/

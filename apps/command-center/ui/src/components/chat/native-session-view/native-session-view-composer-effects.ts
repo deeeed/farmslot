@@ -340,10 +340,6 @@ export async function cancelQueuedFollowUp(
   host: NativeSessionViewState,
   item: NativeQueuedFollowUp,
 ): Promise<void> {
-  if (item.isLocal) {
-    await host.editQueued();
-    return;
-  }
   const receipt = host.receipts.find((entry) => entry.commandId === item.commandId);
   if (nativeMessageCancelable(host.session, receipt)) {
     await runSessionAction(host, Methods.NATIVE_SESSION_CANCEL, { commandId: item.commandId });

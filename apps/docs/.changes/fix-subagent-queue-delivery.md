@@ -1,0 +1,1 @@
+- Document Antigravity native steer and the queued fallback for interrupt-only runners with running async subagents.

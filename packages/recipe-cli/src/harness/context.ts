@@ -71,7 +71,11 @@ import {
   recipeRuntimeDir,
 } from './paths.js';
 import { parseProjectInvocation, type ProjectCommandInvocation } from './project-command.js';
-import { providerEnvironmentRoot, resolveProviderModule } from './provider-root.js';
+import {
+  assertProviderPackageName,
+  providerEnvironmentRoot,
+  resolveProviderModule,
+} from './provider-root.js';
 import { checkRevision } from './revision-floor.js';
 import type { RecipeEngine } from './run-engine.js';
 
@@ -1128,7 +1132,9 @@ export async function resolveProjectContext(
   projectProviders.set(context, structuredClone(provider));
   projectLibraries.set(context, structuredClone(libraries));
   providerOutputRoots.set(context, excludedRoots);
-  if (providerCommit) providerAttestedCommits.set(context, providerCommit);
+  // Only a provider the attestation actually stamped (inside its materialized root) keeps it.
+  if (provider.identity.head === providerCommit)
+    providerAttestedCommits.set(context, providerCommit);
   return context;
 }
 
@@ -1600,7 +1606,7 @@ function resolveProvider(
   excludedRoots: string[] = [],
   { attestedCommit, env }: { attestedCommit?: string; env?: NodeJS.ProcessEnv } = {},
 ): ResolvedProjectBinding['provider'] {
-  const file = resolveProviderModule(declaration, declaredRoot ?? root);
+  const file = resolveProviderModule(declaration, declaredRoot ?? root, !!attestedCommit);
   const packageRoot = declaration.package
     ? recipePackageRoot(file)
     : (declaredRoot ?? (within(root, file) ? root : path.dirname(file)));
@@ -1610,22 +1616,16 @@ function resolveProvider(
         version?: string;
       })
     : undefined;
-  if (metadata && metadata.name !== declaration.package) {
-    throw new ProjectBindingError(
-      'PROVIDER_SOURCE_MISMATCH',
-      `Module ${declaration.module} belongs to ${metadata.name}, not ${declaration.package}.`,
-      'use a module exported by the declared provider package',
-    );
-  }
+  if (metadata) assertProviderPackageName(declaration, metadata.name);
   const identity = providerSourceSnapshot(packageRoot, file, excludedRoots);
-  if (attestedCommit)
+  if (attestedCommit && within(declaredRoot ?? root, file))
     Object.assign(identity, { head: attestedCommit, status: '', dirtyDigest: null });
   checkRevision(declaration, identity.head, packageRoot, 'provider', env);
   return {
     ref: declaration.module,
     module: fs.realpathSync(file),
     export: declaration.export ?? 'createProvider',
-    package: declaration.package,
+    package: metadata?.name ?? declaration.package,
     version: metadata?.version,
     root: packageRoot,
     revision: declaration.revision,

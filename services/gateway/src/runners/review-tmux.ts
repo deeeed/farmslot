@@ -41,6 +41,7 @@ import {
   workspaceTerminalSessionCreateArgv,
 } from './launch-command.js';
 import { getRunnerDefinition } from './registry.js';
+import { reviewTerminalHelperCall } from './review-terminal-helper.js';
 import {
   REVIEW_STARTUP_TIMEOUT_MS,
   type ReviewTmuxOperationResult,
@@ -356,20 +357,7 @@ export async function reviewTmuxOperation(
     baseline?.reviewWorkspace?.taskPath ?? w.taskPath,
     'inputs/runtime/node_modules/@farmslot/agent-runtime/scripts/review-terminal.cjs',
   );
-  // Control code comes from the owning gateway, even for a pre-change retained task.
-  // Resolve its unchanged runtime dependencies beside that task without rewriting it.
-  const control = await readFile(
-    new URL('../../../../packages/agent-runtime/scripts/review-terminal.cjs', import.meta.url),
-    'utf8',
-  );
-  const argv = [
-    'node',
-    '-e',
-    'const [code,file,input]=process.argv.slice(1);process.argv=[process.execPath,file,input];new Function("require",code)(require("node:module").createRequire(file));',
-    control,
-    script,
-    JSON.stringify(input),
-  ];
+  const { argv, stdin } = await reviewTerminalHelperCall(script, input);
   // The in-pane guard refuses a resume whose transcript is gone, but it refuses
   // *inside* the pane: this helper would already have recorded a new delivery
   // window and reported `resumed: true` while that pane exits. So the same check
@@ -394,8 +382,8 @@ export async function reviewTmuxOperation(
   }
   const result =
     w.executionNodeId === 'local'
-      ? await execFileArgv([process.execPath, ...argv.slice(1)], { timeout: 30000 })
-      : await execNativeNodeArgv(run.nativeOwnerPrincipalId!, w.machine, argv, 30000);
+      ? await execFileArgv([process.execPath, ...argv.slice(1)], { timeout: 30000, stdin })
+      : await execNativeNodeArgv(run.nativeOwnerPrincipalId!, w.machine, argv, 30000, stdin);
   if (result.exitCode !== 0) throw new Error(result.stderr || 'Review terminal operation failed');
   const receipt = JSON.parse(result.stdout);
   if (action === 'stop' && receipt.stopped !== true)

@@ -14,7 +14,6 @@ import {
   CONFIRM_VISUAL_CLAIM_ACTION,
   deriveRunLifecycleView,
   DISPATCHABLE_AGENT_ROLES,
-  type EventFrame,
   evidenceAttestationAvailable,
   failedRunCancelEffects,
   type HumanGrade,
@@ -71,10 +70,11 @@ import { bold, cyan, green } from '../colors.js';
 import { type CommandContext, resolveContext } from '../context.js';
 import { createEmitter, okEnvelope } from '../envelope.js';
 import { GatewayRpcError } from '../gateway-client.js';
-import { withProgress, withStreamProgress } from '../progress.js';
+import { withProgress } from '../progress.js';
 import { collectRunCreatePlan } from '../wizard/run-create-wizard.js';
 
 import { dispatchBacklogItem, resolveItem } from './backlog.js';
+import { createRunOrQueueReview } from './run-create-queue.js';
 import { registerRunOperatorExitCommands } from './run-operator-exits.js';
 import { watchRunLifecycle } from './run-watch.js';
 
@@ -284,22 +284,8 @@ export async function executeRunCreate(
   opts: RunCreateCliOptions,
 ): Promise<void> {
   const params = buildRunCreateParams(opts);
-  const result = await withStreamProgress(
-    'Creating run',
-    (onData) =>
-      ctx.client.callWithEvents<{ run: Run }>(
-        params.transport === 'native' ? Methods.RUN_CREATE_NATIVE : Methods.RUN_CREATE,
-        params,
-        (event: EventFrame) => {
-          const payload = event.payload;
-          if (payload && typeof payload === 'object' && 'data' in payload) {
-            const data = payload.data;
-            if (typeof data === 'string') onData(data);
-          }
-        },
-      ),
-    !emit.machine,
-  );
+  const result = await createRunOrQueueReview(ctx, emit, params);
+  if (!result) return;
   if (emit.machine) {
     emit.ok(result);
   } else {

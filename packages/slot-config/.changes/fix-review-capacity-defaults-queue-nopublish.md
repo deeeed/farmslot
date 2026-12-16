@@ -1,0 +1,1 @@
+- `review_workspaces.max_concurrent` accepts `0` to disable review capacity in both the runtime reader and `schemas/pool.schema.json`; omitting `review_workspaces` now uses a host-memory default.

@@ -4946,6 +4946,7 @@ __metadata:
     "@farmslot/recipe-runner": "workspace:*"
     "@farmslot/review-dispatch": "workspace:*"
     "@farmslot/run-bundle": "workspace:*"
+    "@farmslot/skills": "workspace:*"
     "@farmslot/slot-config": "workspace:*"
     "@types/node": "npm:^22.0.0"
     "@types/qrcode": "npm:^1.5.5"

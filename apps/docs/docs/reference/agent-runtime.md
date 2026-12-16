@@ -376,7 +376,13 @@ joined. Codex steers with `turn/steer` (`expectedTurnId`, the command ID as
 `clientUserMessageId`). Claude steers by writing the message to stdin: Claude Code takes it in
 at the next tool boundary without stopping the running tool, and acceptance is its replay of
 the message. A message that misses the turn runs as the next one and settles with it (adapter
-`steerAcceptance: 'consumption'`). ACP does not declare `steer`. `farmslot chat send` steers a
+`steerAcceptance: 'consumption'`). Antigravity steers with a second `session/prompt`: `agy acp`
+takes it into the running turn, keeps its async subagents running and answers the earlier prompt
+with `end_turn`. That answer is acceptance, and the turn ends with the last prompt's reply. A
+steer during a turn Antigravity started itself, with no prompt open, waits in the queue. An error
+reply returns any queued messages drained into the steer to the queue, behind it. Other
+ACP runners do not declare `steer`. A runner that steers only by interrupting queues the message
+instead while its async subagents run. `farmslot chat send` steers a
 running session that declares `steer` unless `--queue` is given. Interactive `/compact` waits
 for the current turn to finish. If replay never confirms a steered message after a turn, the
 receipt reports unconfirmed delivery and queued input can continue.

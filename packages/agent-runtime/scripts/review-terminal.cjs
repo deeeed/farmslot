@@ -4,7 +4,11 @@ const fs = require('node:fs'),
   cp = require('node:child_process');
 const { sandbox } = require('./review-filesystem.cjs');
 const { answerCodexFolderAccess } = require('./review-codex-folder-access.cjs');
-const input = JSON.parse(process.argv[2]);
+// The gateway sends the input on stdin so its environment never shows on argv. An older
+// caller still passes it as one explicit argument.
+const rawInput = process.argv[2] || fs.readFileSync(0, 'utf8');
+if (!rawInput.trim()) throw new Error('Review terminal input is missing');
+const input = JSON.parse(rawInput);
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 const tmux = (args) => cp.spawnSync('tmux', args, { encoding: 'utf8' });
 const check = (result) => {
@@ -13,6 +17,15 @@ const check = (result) => {
   return result.stdout.trim();
 };
 const target = input.session;
+// Gateway and installer secrets a review terminal never receives.
+const SECRET_KEYS = [
+  'CLAUDECODE',
+  'FARMSLOT_NODE_TOKEN',
+  'FARMSLOT_GATEWAY_TOKEN',
+  'FARMSLOT_GATEWAY_PASSWORD',
+  'METAMASK_FARM_SRP',
+  'METAMASK_FARM_INFURA_PROJECT_ID',
+];
 
 /**
  * Answer Codex's Folder access screen for a launch record. The one Enter per
@@ -274,14 +287,7 @@ async function main() {
       DISABLE_OMX: '1',
       DISABLE_OMC: '1',
     };
-    for (const key of [
-      ...input.environment.unset,
-      'CLAUDECODE',
-      'FARMSLOT_NODE_TOKEN',
-      'FARMSLOT_GATEWAY_TOKEN',
-      'FARMSLOT_GATEWAY_PASSWORD',
-    ])
-      delete environment[key];
+    for (const key of [...input.environment.unset, ...SECRET_KEYS]) delete environment[key];
     const {
       workspaceTrustByRunner,
       reviewConfigurationRootsByRunner,
@@ -336,32 +342,50 @@ async function main() {
           : {}),
       ...(input.runner === 'codex' ? { codexHandshake: 'watching' } : {}),
     };
-    const launch = `const cp=require('node:child_process');const env={...process.env};for(const key of ['FARMSLOT_NODE_TOKEN','FARMSLOT_GATEWAY_TOKEN','FARMSLOT_GATEWAY_PASSWORD','CLAUDECODE'])delete env[key];const r=cp.spawnSync(${JSON.stringify(guard.sandbox.executable)},${JSON.stringify([...guard.sandbox.args, '/bin/sh', '-c', input.command])},{cwd:${JSON.stringify(cwd)},env,stdio:'inherit'});process.exit(r.status??1);`;
+    // The environment travels in a 0600 file, never on the tmux argv where `ps` shows it.
+    // The launcher reads it and deletes it in a finally, so a malformed file never stays
+    // behind. It keeps the pane's own tmux variables, then strips unset names and
+    // secrets again in case the tmux server environment carries them.
+    const environmentFile = path.join(task, '.terminal-env.json');
+    const launch = `const cp=require('node:child_process'),fs=require('node:fs');const file=${JSON.stringify(environmentFile)};let saved;try{saved=JSON.parse(fs.readFileSync(file,'utf8'));}finally{fs.rmSync(file,{force:true});}const env={...process.env,...saved.set};for(const key of ['TERM','TMUX','TMUX_PANE'])if(process.env[key]!==undefined)env[key]=process.env[key];for(const key of [...saved.unset,...${JSON.stringify(SECRET_KEYS)}])delete env[key];const r=cp.spawnSync(${JSON.stringify(guard.sandbox.executable)},${JSON.stringify([...guard.sandbox.args, '/bin/sh', '-c', input.command])},{cwd:${JSON.stringify(cwd)},env,stdio:'inherit'});process.exit(r.status??1);`;
     fs.writeFileSync(commandFile, launch, { mode: 0o600 });
-    const envArgs = Object.entries(environment)
-      .filter(([, value]) => typeof value === 'string')
-      .flatMap(([name, value]) => ['-e', name + '=' + value]);
     fs.writeFileSync(marker, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
-    check(
-      tmux([
-        'new-session',
-        '-d',
-        ...envArgs,
-        '-s',
-        input.session,
-        '-c',
-        cwd,
-        `${quote(process.execPath)} ${quote(commandFile)}`,
-        ';',
-        'set-option',
-        '-t',
-        target,
-        '@farmslot-review-workspace',
-        input.workspaceId,
-      ]),
+    fs.rmSync(environmentFile, { force: true });
+    fs.writeFileSync(
+      environmentFile,
+      JSON.stringify({
+        set: Object.fromEntries(
+          Object.entries(environment).filter(([, value]) => typeof value === 'string'),
+        ),
+        unset: input.environment.unset,
+      }),
+      { mode: 0o600, flag: 'wx' },
     );
+    try {
+      check(
+        tmux([
+          'new-session',
+          '-d',
+          '-s',
+          input.session,
+          '-c',
+          cwd,
+          `${quote(process.execPath)} ${quote(commandFile)}`,
+          ';',
+          'set-option',
+          '-t',
+          target,
+          '@farmslot-review-workspace',
+          input.workspaceId,
+        ]),
+      );
+    } catch (error) {
+      fs.rmSync(environmentFile, { force: true });
+      throw error;
+    }
     if (fs.existsSync(cancelled) || (cancelledCommand && fs.existsSync(cancelledCommand))) {
       check(tmux(['kill-session', '-t', target]));
+      fs.rmSync(environmentFile, { force: true });
       throw new Error('Review terminal launch was cancelled');
     }
     if (record.codexHandshake) await codexHandshake(marker, claim, record, [input.cwd, cwd]);

@@ -47,7 +47,7 @@ export function registerProjectCommand(program: Command): void {
     )
     .option(
       '--reference <dir>',
-      'Clone new slot checkouts with git clone --reference-if-able <dir> --dissociate',
+      'Clone new slot checkouts with git clone --reference-if-able <dir> --dissociate (a shallow <dir> cannot lend objects: slots are then cloned blobless)',
     )
     .action(async (source: string, opts: ProjectAddCliOptions, cmd: Command) => {
       const output = new OutputContext(cmd.optsWithGlobals().json ?? false);

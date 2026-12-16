@@ -21,6 +21,7 @@ export * from './intelligence.js';
 export * from './machine-pause.js';
 export * from './native-approval-mode.js';
 export * from './native-attachment.js';
+export * from './native-node-declaration.js';
 export * from './native-node-dir.js';
 export * from './native-profile.js';
 export * from './native-queued.js';

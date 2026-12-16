@@ -19,6 +19,11 @@ import {
   nativeObservationQuery,
   type NativeTimelineRow,
 } from '@farmslot/protocol/client-cache';
+import {
+  boundNativeQueuedReceiptText,
+  formatNativeQueuedTruncatedNotice,
+  resolveNativeQueuedFollowUps,
+} from '@farmslot/protocol/native-session-models/queued-followups';
 import { catalogForNativeRunners, ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import { ResourceCacheConformanceTransport } from '../../../../../../packages/protocol/src/client-cache/conformance.js';
@@ -356,6 +361,7 @@ test('native Default sends the selected node model after switching execution nod
 interface View {
   draft: string;
   localCommand?: { commandId: string; text: string };
+  queuedCommands: Array<{ commandId: string; text: string; editedText?: string }>;
   poll(): Promise<void>;
   editQueued(): Promise<void>;
   sessionKey(suffix: string): string;
@@ -417,6 +423,7 @@ function makeView(receipt: NativeCommandReceipt, draft: string, generation?: str
     transcript: { events: [], cursor: 0 },
     responseAttempts: new Set<string>(),
     draft,
+    queuedCommands: [],
     localCommand: {
       sessionId: 'session',
       executionNodeId: 'local',
@@ -468,6 +475,174 @@ test('a queued message a resume carried into the new generation stays out of the
   await view.poll();
   assert.equal(view.localCommand, undefined);
   assert.equal(view.draft, '');
+});
+
+test('a host-queued message frees the composer, and a dropped one goes back to it', async () => {
+  const waiting: NativeCommandReceipt = {
+    commandId: 'queued',
+    generation: 'generation',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+  };
+  const view = makeView(waiting, '');
+  await view.poll();
+  // The strip shows it from here on; no pending bubble or input lock holds it.
+  assert.equal(view.localCommand, undefined);
+  assert.deepEqual(
+    view.queuedCommands.map((command) => command.commandId),
+    ['queued'],
+  );
+  assert.equal(stored.has(view.sessionKey('command:session')), false);
+  assert.ok(stored.get(view.sessionKey('queued:session'))?.includes('"queued"'));
+
+  Object.assign(view, {
+    draft: 'next one',
+    fixture: { read: async () => page(receipt(false)) },
+  });
+  await view.poll();
+  assert.deepEqual(view.queuedCommands, []);
+  assert.equal(view.draft, `${text}\n\nnext one`);
+  assert.equal(stored.has(view.sessionKey('queued:session')), false);
+});
+
+test('a queued message edited from another client goes back to the composer with that edit', async () => {
+  const waiting = (text: string): NativeCommandReceipt => ({
+    commandId: 'queued',
+    generation: 'generation',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+    text,
+  });
+  const view = makeView(waiting(text), '');
+  await view.poll();
+  // Companion edits it in place; the host's receipt carries the new text while it waits.
+  Object.assign(view, { fixture: { read: async () => page(waiting('Edited in Companion.')) } });
+  await view.poll();
+  assert.equal(view.queuedCommands[0]?.editedText, 'Edited in Companion.');
+  // Cancelled: the settled receipt has no text, so only the refreshed copy can restore it.
+  Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
+  await view.poll();
+  assert.equal(view.draft, 'Edited in Companion.');
+});
+
+test('a long edit from another client goes back as the host preview, marked incomplete', async () => {
+  const edited = `Edited in Companion. ${'x'.repeat(4_730)}`;
+  assert.equal(Buffer.byteLength(edited), 4_751);
+  const preview = boundNativeQueuedReceiptText(edited);
+  assert.equal(preview.textTruncated, true);
+  const waiting = (text: { text: string; textTruncated?: true }): NativeCommandReceipt => ({
+    commandId: 'queued',
+    generation: 'generation',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+    ...text,
+  });
+  const view = makeView(waiting({ text }), '');
+  await view.poll();
+  const longEdit = page(waiting(preview));
+  Object.assign(view, { fixture: { read: async () => longEdit } });
+  await view.poll();
+  // The strip keeps the host's preview: cut short, so it cannot be edited and saved back.
+  const editable = {
+    ...longEdit.session,
+    state: 'running' as const,
+    capabilities: { ...longEdit.session.capabilities, editQueued: true, cancelQueued: true },
+  };
+  const [item] = resolveNativeQueuedFollowUps({
+    session: editable,
+    localCommand: view.queuedCommands.map((command) => ({ ...command, generation: 'generation' })),
+    receipts: longEdit.commands,
+    events: [],
+  });
+  assert.equal(item?.textTruncated, true);
+  assert.equal(item?.inlineEditable, false);
+  const { saveQueuedEdit, startQueuedEdit } =
+    await import('./native-session-view/native-session-view-queued-effects.js');
+  const host = view as InstanceType<typeof NativeSessionView>;
+  const requests: string[] = [];
+  Object.assign(view, {
+    session: editable,
+    connected: true,
+    caughtUp: true,
+    api: { request: async (method: string) => requests.push(method) },
+  });
+  startQueuedEdit(host, item!);
+  assert.equal(host.queuedEdit, undefined);
+  await saveQueuedEdit(host);
+  assert.deepEqual(requests, []);
+  Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
+  await view.poll();
+  // Never the stale pre-edit text: the host's 4 KiB preview, labelled as cut short.
+  assert.equal(view.draft, `${preview.text}\n\n[${formatNativeQueuedTruncatedNotice()}]`);
+});
+
+test("a local edit clears another client's edit, and saved records keep string edits only", async () => {
+  const waiting = (text: string): NativeCommandReceipt => ({
+    commandId: 'queued',
+    generation: 'generation',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+    text,
+  });
+  const view = makeView(waiting(text), '');
+  await view.poll();
+  Object.assign(view, { fixture: { read: async () => page(waiting('Edited in Companion.')) } });
+  await view.poll();
+  const { updateQueuedCommandText } =
+    await import('./native-session-view/native-session-view-sent-commands.js');
+  const { storedLocalCommand } = await import('./native-session-view/native-session-view-model.js');
+  updateQueuedCommandText(view as InstanceType<typeof NativeSessionView>, 'queued', 'Edited here.');
+  assert.equal(view.queuedCommands[0]?.editedText, undefined);
+  Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
+  await view.poll();
+  assert.equal(view.draft, 'Edited here.');
+
+  const saved = {
+    sessionId: 'session',
+    executionNodeId: 'local',
+    generation: 'generation',
+    commandId: 'queued',
+    text,
+  };
+  assert.ok(storedLocalCommand({ ...saved, editedText: 'kept' }, 'session', 'local'));
+  assert.equal(storedLocalCommand({ ...saved, editedText: 42 }, 'session', 'local'), undefined);
+});
+
+test("two tabs of one session keep each other's saved queued messages", async () => {
+  const waiting: NativeCommandReceipt = {
+    commandId: 'queued',
+    generation: 'generation',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+  };
+  const view = makeView(waiting, '');
+  const otherTab = {
+    sessionId: 'session',
+    executionNodeId: 'local',
+    generation: 'generation',
+    commandId: 'other-tab',
+    text: 'Queued from the other tab.',
+  };
+  stored.set(view.sessionKey('queued:session'), JSON.stringify([otherTab]));
+  await view.poll();
+  const saved = () =>
+    (
+      JSON.parse(stored.get(view.sessionKey('queued:session')) ?? '[]') as { commandId: string }[]
+    ).map((item) => item.commandId);
+  assert.deepEqual(saved(), ['other-tab', 'queued']);
+  Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
+  await view.poll();
+  assert.deepEqual(saved(), ['other-tab']);
 });
 
 test('terminal text added before a worker conversation opens lands in that conversation', async () => {
@@ -1762,7 +1937,14 @@ test('interactive card segment cache preserves object identity, card drop preser
   ];
   const sup3 = Reflect.get(view, 'resolveSupersededCards').call(view, entriesAfterUserTurn);
   assert.notEqual(sup3, sup1);
-  assert.equal(sup3.has(10), true);
+  // A user turn (e.g. a worker's queued notification) leaves the open card answerable.
+  assert.equal(sup3.has(10), false);
+  const sup4 = Reflect.get(view, 'resolveSupersededCards').call(view, [
+    ...entriesAfterUserTurn,
+    { ...entry, key: 12, event: { ...entry.event, sequence: 12 } },
+  ]);
+  assert.equal(sup4.has(10), true);
+  assert.equal(sup4.has(12), false);
 
   // 3. Dropping a card-originated queued command must NEVER overwrite the operator's composer draft.
   Reflect.set(view, 'draft', 'My active composer draft');

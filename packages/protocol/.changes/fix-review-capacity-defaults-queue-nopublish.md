@@ -1,0 +1,2 @@
+- Add shared static-review pool eligibility helpers (`eligibleReviewWorkspacePools`, `reviewWorkspaceMachinePools`, `reviewWorkspaceCapacityLabel`, `isReviewCapacityRefusal`); an omitted `reviewWorkspaces` uses a host-memory default and `0` disables it.
+- Queue items and `dispatch.queue.add` accept `reviewTeamId`.

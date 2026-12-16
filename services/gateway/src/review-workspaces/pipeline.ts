@@ -87,6 +87,7 @@ import {
 import { holdWorkspaceReview, waitingAtReviewGate } from './gate.js';
 import { resolveWorkspaceDispatchRound } from './native-continuity.js';
 import { createReviewWorkspaceProgressPublisher } from './progress.js';
+import { wakeQueuedReviews } from './queue-wake.js';
 import { executeRetainedReviewDispatch, incompleteSavedReviewMessage } from './retained-replay.js';
 import { ensureReviewWorkspaceSupport } from './support.js';
 import {
@@ -483,12 +484,18 @@ async function releaseNeverLaunchedContinuation(run: Run): Promise<boolean> {
   return true;
 }
 
+/** A durable capacity release, then a dispatch round for reviews queued behind it. */
+async function persistReleasedReview(run: Run, reason: string): Promise<void> {
+  await persistRunNow(run, reason);
+  wakeQueuedReviews(run);
+}
+
 export async function teardownReviewWorkspace(
   runId: string,
   options: { preserveInvalidOutput?: boolean } = {},
 ): Promise<void> {
   const run = getRun(runId);
-  if (!run?.reviewWorkspace) return;
+  if (!run?.reviewWorkspace) return wakeQueuedReviews(run);
   if (await releaseNeverLaunchedContinuation(run)) return;
   if (
     !run.reviewWorkspace.cleanedAt &&
@@ -504,7 +511,7 @@ export async function teardownReviewWorkspace(
     const current = currentWorkspaceRun(runId, generation, true);
     if (!current.reviewWorkspace) throw new Error('Review workspace changed during cleanup');
     const closedAt = new Date().toISOString();
-    await persistRunNow(
+    await persistReleasedReview(
       updateRun(runId, {
         reviewWorkspace: {
           ...current.reviewWorkspace,
@@ -554,7 +561,7 @@ export async function teardownReviewWorkspace(
     current.agentContexts?.find((context) => context.id === 'review')?.completedAt ??
     new Date().toISOString();
   const days = current.reviewWorkspace?.retentionDays ?? DEFAULT_REVIEW_WORKSPACE_RETENTION_DAYS;
-  await persistRunNow(
+  await persistReleasedReview(
     updateRun(runId, {
       reviewWorkspace: {
         ...current.reviewWorkspace!,

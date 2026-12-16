@@ -77,7 +77,7 @@ import {
   renderSubagentSwitcher,
   renderSubagentTimeline,
 } from './native-session-view-subagent-effects.js';
-import { timelineDistance } from './native-session-view-types.js';
+import { type SupersededCards, timelineDistance } from './native-session-view-types.js';
 
 type DisplayRowItem = ReturnType<typeof buildNativeDisplayRowsForMode>[number];
 
@@ -87,7 +87,7 @@ function renderTimelineRow(
   rows: readonly NativeTimelineRow[],
   session: NativeSessionInfo,
   turnUsageByEntryKey: ReadonlyMap<number, NativeTurnUsage>,
-  supersededCardKeys: ReadonlySet<number>,
+  supersededCardKeys: SupersededCards,
 ) {
   if (item.kind === 'quiet-turn') {
     return renderQuietTurnPill({
@@ -99,7 +99,7 @@ function renderTimelineRow(
           thinkingStreaming: isThinkingRowStreaming(rows, rowIndex),
           toolLive: isToolRowLive(rows, rowIndex, session.state),
           turnUsage: turnUsageByEntryKey.get(row.key),
-          supersededCard: supersededCardKeys.has(row.key),
+          supersededCards: supersededCardKeys.get(row.key),
         }),
     });
   }
@@ -160,7 +160,7 @@ function renderTimelineRow(
       thinkingStreaming: isThinkingRowStreaming(rows, item.rowIndex),
       toolLive: isToolRowLive(rows, item.rowIndex, session.state),
       turnUsage: turnUsageByEntryKey.get(item.row.key),
-      supersededCard: supersededCardKeys.has(item.row.key),
+      supersededCards: supersededCardKeys.get(item.row.key),
     },
   );
 }
@@ -238,7 +238,7 @@ function renderActiveSessionBody(
   });
   const queuedFollowUps = resolveNativeQueuedFollowUps({
     session,
-    localCommand: host.localCommand,
+    localCommand: [...host.queuedCommands, ...(host.localCommand ? [host.localCommand] : [])],
     receipts: host.receipts,
     events: host.transcript.events,
   });

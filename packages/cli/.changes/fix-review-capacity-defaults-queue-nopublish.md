@@ -1,0 +1,1 @@
+- `farmslot run create` queues a static review when its machine's review capacity is full instead of failing, and starts it when a slot frees.
