@@ -1,1 +1,2 @@
 - Workspace reads now preview PDFs (32 MB cap) and return a bounded listing for directories instead of failing with "Select a regular file"; symlinks, special files and `.git` stay hidden.
+- Chat folder links (`dir/`, `a/b`) resolve to workspace directories when no file of that path exists, so they open as a folder listing.

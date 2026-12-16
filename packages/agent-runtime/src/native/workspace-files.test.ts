@@ -11,6 +11,7 @@ import {
   WORKSPACE_INLINE_IMAGE_LIMIT,
   WORKSPACE_PDF_LIMIT,
 } from './workspace-files.js';
+import { nativeWorkspaceResolve } from './workspace-resolve.js';
 
 const TINY_PNG = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
@@ -156,5 +157,10 @@ test('readWorkspaceFile lists a directory without symlinks, special files, or .g
     ['docs'],
   );
   await assert.rejects(readWorkspaceFile(root, 'docs-link'), /symlinks are not readable/i);
+  // Chat links to a folder resolve like file links, so the preview can list it.
+  assert.deepEqual(
+    (await nativeWorkspaceResolve(root, ['docs', 'docs/', 'docs-link', 'docs/readme.md'])).resolved,
+    [path.join(root, 'docs'), path.join(root, 'docs'), null, path.join(root, 'docs/readme.md')],
+  );
   await assert.rejects(readWorkspaceFile(root, 'docs/../..'), /outside workspace/i);
 });
