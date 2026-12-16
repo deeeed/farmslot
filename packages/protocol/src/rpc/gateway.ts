@@ -70,6 +70,16 @@ export interface GatewayListenInfo {
   port: number;
   /** False when bound to loopback only — QR LAN URLs will not reach phones on the network. */
   remotePairingAllowed: boolean;
+  /** Bound wss:// port, present only once the TLS listener is actually listening. */
+  tlsPort?: number;
+  /** Hosts the TLS listener's unexpired certs cover; wss:// URLs are advertised only for these. */
+  tlsCertSans?: TlsCertSans;
+}
+
+/** DNS and IP Subject Alternative Names a TLS certificate (or cert set) covers. */
+export interface TlsCertSans {
+  dnsNames: string[];
+  ipAddresses: string[];
 }
 
 /** One GraphQL caller in the rolling hour window. */

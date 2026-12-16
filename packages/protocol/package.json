@@ -575,6 +575,16 @@
       "import": "./dist/node/node-pty-helper.js",
       "default": "./dist/node/node-pty-helper.js"
     },
+    "./node/tls-cert-sans": {
+      "types": "./dist/node/tls-cert-sans.d.ts",
+      "import": "./dist/node/tls-cert-sans.js",
+      "default": "./dist/node/tls-cert-sans.js"
+    },
+    "./node/tailscale-cli": {
+      "types": "./dist/node/tailscale-cli.d.ts",
+      "import": "./dist/node/tailscale-cli.js",
+      "default": "./dist/node/tailscale-cli.js"
+    },
     "./node/loopback-host": {
       "types": "./dist/node/loopback-host.d.ts",
       "import": "./dist/node/loopback-host.js",

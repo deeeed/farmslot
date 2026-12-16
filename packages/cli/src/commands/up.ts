@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
-import { hostname, networkInterfaces } from 'node:os';
+import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -72,104 +72,23 @@ import {
   type InstallClaimOwner,
   releaseInstallClaim,
 } from '../gateway-service.js';
-import { resolveGatewayTls } from '../gateway-tls.js';
+import { gatewayTlsEnv, resolveGatewayTls } from '../gateway-tls.js';
+import {
+  type BoundGatewayTls,
+  HOSTED_COMMAND_CENTER_BASE,
+  hostedCommandCenterUrl,
+  sameOriginCommandCenterUrl,
+} from '../hosted-connect.js';
 import { UI_BUILD_ARGS } from '../onboarding/update.js';
 import { repoRoot } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 import { compiledEntryPath, serviceEntry, sourceEntryPath } from '../prod-runtime.js';
+import { advertisedTlsUrls, confirmedGatewayTls, writeTlsLines } from '../up-tls.js';
 
 import { promptNewPassword, selectPromptOutputStream } from './password-prompt.js';
 
 const LOCAL_PROFILE = 'local';
 const UI_DIST_INDEX = join(repoRoot(), 'apps', 'command-center', 'ui', 'dist', 'index.html');
-const HOSTED_COMMAND_CENTER_BASE = 'https://farmslot.io/cc';
-
-interface HostedGatewayCandidate {
-  url: string;
-  label: string;
-}
-
-function encodeBase64UrlJson(value: unknown): string {
-  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
-}
-
-function lanIPv4s(): string[] {
-  const all: string[] = [];
-  for (const list of Object.values(networkInterfaces())) {
-    for (const iface of list ?? []) {
-      if (iface.family === 'IPv4' && !iface.internal) all.push(iface.address);
-    }
-  }
-  const isPrivate = (ip: string): boolean =>
-    /^10\./.test(ip) || /^192\.168\./.test(ip) || /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
-  const privateIps = all.filter(isPrivate);
-  return [...new Set(privateIps.length > 0 ? privateIps : all)];
-}
-
-// When TLS is active, the wss:// candidates come FIRST: a hosted HTTPS Command
-// Center refuses ws:// as mixed content (Chrome 150) and will pick the first
-// reachable wss:// candidate, while the ws:// entries remain for an http-origin
-// CC or the local UI fallback. Pure (host + IPs injected) so the ordering is unit-testable.
-export function buildHostedGatewayCandidates(
-  port: number,
-  tlsPort: number | null,
-  host: string,
-  lanIps: string[],
-): HostedGatewayCandidate[] {
-  const secure: HostedGatewayCandidate[] = tlsPort
-    ? [
-        { url: `wss://localhost:${tlsPort}/ws`, label: 'Local gateway (TLS)' },
-        ...lanIps.map((ip) => ({ url: `wss://${ip}:${tlsPort}/ws`, label: `${host} LAN (TLS)` })),
-      ]
-    : [];
-  return [
-    ...secure,
-    { url: `ws://localhost:${port}/ws`, label: 'Local gateway' },
-    ...lanIps.map((ip) => ({ url: `ws://${ip}:${port}/ws`, label: `${host} LAN` })),
-  ];
-}
-
-function hostedGatewayCandidates(port: number, tlsPort: number | null): HostedGatewayCandidate[] {
-  return buildHostedGatewayCandidates(
-    port,
-    tlsPort,
-    hostname().replace(/\.local$/, ''),
-    lanIPv4s(),
-  );
-}
-
-// Without a token the payload still pre-fills the gateway candidates; the Command
-// Center then reuses a token it already stores or asks for one.
-function connectPayload(
-  port: number,
-  token: string | null,
-  tlsPort: number | null,
-  code?: string,
-): string {
-  return encodeBase64UrlJson({
-    v: 1,
-    gateways: hostedGatewayCandidates(port, tlsPort),
-    ...(token ? { token } : {}),
-    ...(code ? { code } : {}),
-  });
-}
-
-function hostedCommandCenterUrl(
-  port: number,
-  token: string | null,
-  tlsPort: number | null,
-  code?: string,
-): string {
-  return `${HOSTED_COMMAND_CENTER_BASE}#doctor?connect=${connectPayload(port, token, tlsPort, code)}`;
-}
-
-/**
- * The Command Center the gateway itself serves, on its own http:// origin, so its ws://
- * connection is same-origin and no browser refuses it as mixed content.
- */
-function sameOriginCommandCenterUrl(port: number, token: string | null, code?: string): string {
-  return `http://localhost:${port}#connect=${connectPayload(port, token, null, code)}`;
-}
 
 function openUrl(url: string): boolean {
   if (process.platform === 'darwin') {
@@ -1008,7 +927,8 @@ export function writeUpResult(params: {
   dashboardBuilt: boolean;
   openBrowser: boolean;
   printConnectUrl: boolean;
-  tlsPort: number | null;
+  /** The running gateway's bound TLS listener (from /health), or null when none is listening. */
+  tls: BoundGatewayTls | null;
   open?: (url: string) => boolean;
 }): void {
   // The connect link carries the gateway token, so it only reaches stdout (terminals,
@@ -1016,13 +936,16 @@ export function writeUpResult(params: {
   // Without TLS a hosted HTTPS page cannot reach ws:// (mixed content), so the link is the
   // Command Center the gateway serves on its own origin; until that UI is built, nothing that
   // could connect exists, so no browser is opened and the build is the next step.
-  const sameOrigin = params.tlsPort === null;
+  const target = { port: params.port, tls: params.tls };
+  const secure = advertisedTlsUrls(target);
+  // A listener whose certs cover none of this host's names cannot serve the hosted page.
+  const sameOrigin = secure.urls.length === 0;
   const uiBuildRequired = sameOrigin && !params.dashboardBuilt;
-  const hostedDashboard = hostedCommandCenterUrl(params.port, null, params.tlsPort);
+  const hostedDashboard = hostedCommandCenterUrl(target, null);
   const token = params.token && !parsePersonSessionToken(params.token, 'fsa') ? params.token : null;
   const connectUrl = sameOrigin
     ? sameOriginCommandCenterUrl(params.port, token, params.pairingCode)
-    : hostedCommandCenterUrl(params.port, token, params.tlsPort, params.pairingCode);
+    : hostedCommandCenterUrl(target, token, params.pairingCode);
   const dashboard = sameOrigin ? sameOriginCommandCenterUrl(params.port, null) : hostedDashboard;
   const fallbackDashboard = `http://localhost:${params.port}`;
   if (params.output.json) {
@@ -1039,7 +962,9 @@ export function writeUpResult(params: {
       // The raw token, like the link that carries it, only on --print-connect-url.
       ...(params.printConnectUrl ? { ...(token ? { token } : {}), connectUrl } : {}),
       fallbackDashboard,
-      tlsUrl: params.tlsPort ? `wss://localhost:${params.tlsPort}/ws` : null,
+      tlsPort: sameOrigin ? null : (params.tls?.port ?? null),
+      tlsUrl: secure.primary,
+      tailnetTlsUrl: secure.tailnet,
     });
     return;
   }
@@ -1073,11 +998,7 @@ export function writeUpResult(params: {
     );
   }
   params.output.write(`  ${dim('gateway')}        ${cyan(`ws://localhost:${params.port}/ws`)}\n`);
-  if (params.tlsPort) {
-    params.output.write(
-      `  ${dim('gateway (TLS)')}  ${cyan(`wss://localhost:${params.tlsPort}/ws`)} ${dim('(hosted HTTPS Command Center)')}\n`,
-    );
-  }
+  if (!sameOrigin && params.tls) writeTlsLines(params.output, params.tls.port, secure);
   params.output.write(
     `  ${dim('next')}           ${bold(pairHint(params.localActive))} ${dim('(pair your phone)')}\n`,
   );
@@ -1143,11 +1064,12 @@ async function up(
   openBrowser: boolean,
   printConnectUrl: boolean,
   startNode: boolean,
+  explicitTlsPort: number | null,
 ): Promise<void> {
   // TLS is opt-in: present only after `farmslot certs setup`. When it resolves,
-  // the gateway also serves wss:// (on tls.port) and the hosted-CC connect payload
-  // leads with the wss:// candidate. Absent, everything stays ws:// as before.
-  const tls = resolveGatewayTls();
+  // the gateway also serves wss:// (on tls.port: --tls-port, else --port + 1) and the
+  // hosted-CC connect payload leads with the wss:// candidates. Absent, ws:// only.
+  const tls = resolveGatewayTls(port, explicitTlsPort);
 
   // Don't silently ignore a half-set env config: without both vars TLS stays off,
   // and the spawned gateway never sees the half-config to teach it, so warn here.
@@ -1192,7 +1114,7 @@ async function up(
         dashboardBuilt: existsSync(UI_DIST_INDEX),
         openBrowser,
         printConnectUrl,
-        tlsPort: tls?.port ?? null,
+        tls: await confirmedGatewayTls(port, tls, output, true, logFilePath()),
       });
       return;
     }
@@ -1246,14 +1168,8 @@ async function up(
       TSX_TSCONFIG_PATH: join(repoRoot(), 'services', 'gateway', 'tsconfig.json'),
       GATEWAY_PORT: String(port),
       GATEWAY_HOST: '0.0.0.0',
-      // Hand the gateway the resolved cert so it serves wss:// on tls.port too.
-      ...(tls
-        ? {
-            FARMSLOT_GATEWAY_TLS_CERT: tls.certPath,
-            FARMSLOT_GATEWAY_TLS_KEY: tls.keyPath,
-            FARMSLOT_GATEWAY_TLS_PORT: String(tls.port),
-          }
-        : {}),
+      // Hand the gateway the resolved cert(s) so it serves wss:// on tls.port too.
+      ...gatewayTlsEnv(tls),
     },
   });
   closeSync(logFd);
@@ -1298,7 +1214,7 @@ async function up(
     dashboardBuilt: existsSync(UI_DIST_INDEX),
     openBrowser,
     printConnectUrl,
-    tlsPort: tls?.port ?? null,
+    tls: await confirmedGatewayTls(port, tls, output, false, logFilePath()),
   });
 }
 
@@ -1323,6 +1239,10 @@ async function down(output: OutputContext): Promise<void> {
   output.write(`${red('gateway stopped')} ${dim(`pid ${pid}`)}\n`);
 }
 
+function isUsableTlsPort(tlsPort: number, port: number): boolean {
+  return Number.isInteger(tlsPort) && tlsPort > 0 && tlsPort <= 65535 && tlsPort !== port;
+}
+
 export function registerUpCommand(program: Command): void {
   program
     .command('up')
@@ -1334,19 +1254,33 @@ export function registerUpCommand(program: Command): void {
       'also print the auto-connect Command Center link (contains the gateway token)',
     )
     .option('--no-node', 'do not co-launch the local node (degraded: no device feed/file-watch)')
+    .option('--tls-port <port>', 'wss:// port when a TLS cert is set up (default: --port + 1)')
     .action(
       async (
-        opts: { port: string; open?: boolean; node?: boolean; printConnectUrl?: boolean },
+        opts: {
+          port: string;
+          tlsPort?: string;
+          open?: boolean;
+          node?: boolean;
+          printConnectUrl?: boolean;
+        },
         cmd: Command,
       ) => {
         const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
         const startNode = opts.node !== false && process.env.FARMSLOT_SKIP_LOCAL_NODE !== '1';
+        const port = Number(opts.port);
+        const tlsPort = opts.tlsPort === undefined ? null : Number(opts.tlsPort);
+        if (tlsPort !== null && !isUsableTlsPort(tlsPort, port)) {
+          output.error(`invalid --tls-port ${opts.tlsPort}: use a port 1-65535 other than --port`);
+          process.exit(1);
+        }
         await up(
-          Number(opts.port),
+          port,
           output,
           opts.open !== false && !output.json,
           opts.printConnectUrl === true,
           startNode,
+          tlsPort,
         );
       },
     );

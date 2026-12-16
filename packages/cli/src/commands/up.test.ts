@@ -12,11 +12,13 @@ import {
 } from '@farmslot/credential-store';
 
 import { loadProfiles, profilesPath, saveProfiles } from '../gateway-profiles.js';
+import { resolveGatewayTlsPort } from '../gateway-tls.js';
+import { classifyHostIPv4s } from '../host-network.js';
+import { buildHostedGatewayCandidates } from '../hosted-connect.js';
 import { OutputContext } from '../output.js';
 
 import {
   bootstrapLocalOwner,
-  buildHostedGatewayCandidates,
   ensureLocalCredential,
   readSetupMarker,
   verifiedLocalProfile,
@@ -56,7 +58,7 @@ function runUpResult(opts: {
     dashboardBuilt: opts.dashboardBuilt ?? false,
     openBrowser: opts.open !== undefined,
     printConnectUrl: opts.printConnectUrl ?? false,
-    tlsPort: opts.tlsPort ?? null,
+    tls: opts.tlsPort ? { port: opts.tlsPort, sans: null } : null,
     open: opts.open,
   });
   return output;
@@ -68,8 +70,15 @@ function connectPayloads(text: string): Array<Record<string, unknown>> {
   );
 }
 
+const net = (lanIps: string[], vpnIps: string[] = [], tailnetDns: string | null = null) => ({
+  host: 'mac',
+  lanIps,
+  vpnIps,
+  tailnetDns,
+});
+
 test('hosted candidates are ws:// only when TLS is inactive', () => {
-  const candidates = buildHostedGatewayCandidates(7777, null, 'mac', ['192.168.1.5']);
+  const candidates = buildHostedGatewayCandidates({ port: 7777, tls: null }, net(['192.168.1.5']));
   assert.deepEqual(
     candidates.map((c) => c.url),
     ['ws://localhost:7777/ws', 'ws://192.168.1.5:7777/ws'],
@@ -77,7 +86,10 @@ test('hosted candidates are ws:// only when TLS is inactive', () => {
 });
 
 test('hosted candidates lead with wss:// when TLS is active, keeping ws:// as fallback', () => {
-  const candidates = buildHostedGatewayCandidates(7777, 7778, 'mac', ['192.168.1.5']);
+  const candidates = buildHostedGatewayCandidates(
+    { port: 7777, tls: { port: 7778, sans: null } },
+    net(['192.168.1.5']),
+  );
   assert.deepEqual(
     candidates.map((c) => c.url),
     [
@@ -92,7 +104,10 @@ test('hosted candidates lead with wss:// when TLS is active, keeping ws:// as fa
 });
 
 test('hosted candidates cover every LAN address on both transports', () => {
-  const candidates = buildHostedGatewayCandidates(7777, 7778, 'mac', ['10.0.0.2', '10.0.0.3']);
+  const candidates = buildHostedGatewayCandidates(
+    { port: 7777, tls: { port: 7778, sans: null } },
+    net(['10.0.0.2', '10.0.0.3']),
+  );
   assert.deepEqual(
     candidates.map((c) => c.url),
     [
@@ -103,6 +118,88 @@ test('hosted candidates cover every LAN address on both transports', () => {
       'ws://10.0.0.2:7777/ws',
       'ws://10.0.0.3:7777/ws',
     ],
+  );
+});
+
+test('hosted candidates lead with the Tailscale MagicDNS wss:// when a cert covers it', () => {
+  const network = net(['192.168.1.5'], ['100.101.1.2'], 'mini.tail1.ts.net');
+  const both = {
+    dnsNames: ['mini.tail1.ts.net', 'localhost'],
+    ipAddresses: ['192.168.1.5', '100.101.1.2'],
+  };
+  assert.deepEqual(
+    buildHostedGatewayCandidates({ port: 7777, tls: { port: 7778, sans: both } }, network).map(
+      (c) => c.url,
+    ),
+    [
+      'wss://mini.tail1.ts.net:7778/ws',
+      'wss://localhost:7778/ws',
+      'wss://192.168.1.5:7778/ws',
+      'wss://100.101.1.2:7778/ws',
+      'ws://localhost:7777/ws',
+      'ws://192.168.1.5:7777/ws',
+      'ws://100.101.1.2:7777/ws',
+      'ws://mini.tail1.ts.net:7777/ws',
+    ],
+  );
+  // Unknown coverage never offers the MagicDNS name over wss:// (it would fail TLS).
+  const uncovered = buildHostedGatewayCandidates(
+    { port: 7777, tls: { port: 7778, sans: null } },
+    network,
+  );
+  assert.equal(uncovered[0].url, 'wss://localhost:7778/ws');
+  assert.ok(!uncovered.some((c) => c.url.startsWith('wss://mini.tail1.ts.net')));
+});
+
+test('Tailscale-only TLS advertises wss:// only for the MagicDNS name its cert covers', () => {
+  const network = net(['192.168.1.5'], ['100.101.1.2'], 'mini.tail1.ts.net');
+  const tailscaleOnly = { dnsNames: ['mini.tail1.ts.net'], ipAddresses: [] };
+  const urls = buildHostedGatewayCandidates(
+    { port: 7777, tls: { port: 7778, sans: tailscaleOnly } },
+    network,
+  ).map((c) => c.url);
+  assert.deepEqual(
+    urls.filter((url) => url.startsWith('wss://')),
+    ['wss://mini.tail1.ts.net:7778/ws'],
+  );
+  // A listener whose certs cover none of this host's names advertises no wss:// at all.
+  const none = buildHostedGatewayCandidates(
+    { port: 7777, tls: { port: 7778, sans: { dnsNames: [], ipAddresses: [] } } },
+    network,
+  );
+  assert.ok(!none.some((c) => c.url.startsWith('wss://')));
+});
+
+test('host IPv4s split into LAN and VPN (Tailscale CGNAT, tunnel interfaces)', () => {
+  const iface = (address: string, internal = false) => ({
+    address,
+    netmask: '255.255.255.0',
+    family: 'IPv4' as const,
+    mac: '00:00:00:00:00:00',
+    internal,
+    cidr: null,
+  });
+  assert.deepEqual(
+    classifyHostIPv4s({
+      lo0: [iface('127.0.0.1', true)],
+      en0: [iface('192.168.1.5')],
+      utun4: [iface('100.101.1.2')],
+      utun7: [iface('10.8.0.3')],
+      wg0: [iface('172.20.0.2')],
+    }),
+    { lanIps: ['192.168.1.5'], vpnIps: ['100.101.1.2', '10.8.0.3', '172.20.0.2'] },
+  );
+});
+
+test('TLS port derives from --port, with --tls-port and env overrides', () => {
+  assert.equal(resolveGatewayTlsPort(7777, null, {}), 7778);
+  assert.equal(resolveGatewayTlsPort(17890, null, {}), 17891);
+  assert.equal(resolveGatewayTlsPort(7777, 9443, {}), 9443);
+  assert.equal(resolveGatewayTlsPort(17890, null, { FARMSLOT_GATEWAY_TLS_PORT: '9444' }), 9444);
+  assert.equal(resolveGatewayTlsPort(17890, 9443, { FARMSLOT_GATEWAY_TLS_PORT: '9444' }), 9443);
+  assert.throws(
+    () => resolveGatewayTlsPort(7777, null, { FARMSLOT_GATEWAY_TLS_PORT: 'nope' }),
+    /FARMSLOT_GATEWAY_TLS_PORT is invalid/,
   );
 });
 
@@ -303,7 +400,7 @@ test('startup browser handoff never puts a person access token in output or a UR
     dashboardBuilt: false,
     openBrowser: false,
     printConnectUrl: true,
-    tlsPort: null,
+    tls: null,
     open: (url) => {
       opened.push(url);
       return true;

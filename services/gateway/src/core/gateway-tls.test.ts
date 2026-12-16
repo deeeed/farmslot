@@ -7,9 +7,9 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULT_GATEWAY_TLS_PORT } from '@farmslot/protocol';
+import { certSanCoversHost } from '@farmslot/protocol/node/tls-cert-sans';
 
 import {
-  certSanCoversHost,
   extractCertSanEntries,
   loadGatewayTlsMaterial,
   parseGatewayTlsConfig,
@@ -33,10 +33,28 @@ test('parseGatewayTlsConfig throws a teaching error when only one of cert/key is
   );
 });
 
-test('parseGatewayTlsConfig defaults the port to 7778 and honours an override', () => {
+test('parseGatewayTlsConfig derives the port from GATEWAY_PORT and honours an override', () => {
   const base = { FARMSLOT_GATEWAY_TLS_CERT: '/c.pem', FARMSLOT_GATEWAY_TLS_KEY: '/k.pem' };
   assert.equal(parseGatewayTlsConfig(base)?.port, DEFAULT_GATEWAY_TLS_PORT);
+  assert.equal(parseGatewayTlsConfig({ ...base, GATEWAY_PORT: '17890' })?.port, 17891);
   assert.equal(parseGatewayTlsConfig({ ...base, FARMSLOT_GATEWAY_TLS_PORT: '9443' })?.port, 9443);
+});
+
+test('parseGatewayTlsConfig reads an optional SNI cert pair and refuses a half-set one', () => {
+  const base = { FARMSLOT_GATEWAY_TLS_CERT: '/c.pem', FARMSLOT_GATEWAY_TLS_KEY: '/k.pem' };
+  assert.equal(parseGatewayTlsConfig(base)?.sni, null);
+  assert.deepEqual(
+    parseGatewayTlsConfig({
+      ...base,
+      FARMSLOT_GATEWAY_TLS_SNI_CERT: '/ts.pem',
+      FARMSLOT_GATEWAY_TLS_SNI_KEY: '/ts-key.pem',
+    })?.sni,
+    { certPath: '/ts.pem', keyPath: '/ts-key.pem' },
+  );
+  assert.throws(
+    () => parseGatewayTlsConfig({ ...base, FARMSLOT_GATEWAY_TLS_SNI_CERT: '/ts.pem' }),
+    /FARMSLOT_GATEWAY_TLS_SNI_KEY/,
+  );
 });
 
 test('parseGatewayTlsConfig rejects a non-numeric or out-of-range port', () => {
@@ -95,6 +113,7 @@ test(
       const material = loadGatewayTlsMaterial(env);
       assert.ok(material);
       assert.equal(material.port, DEFAULT_GATEWAY_TLS_PORT);
+      assert.equal(material.sni, null);
       assert.ok(material.cert.length > 0 && material.key.length > 0);
 
       // "server starts with cert": the material is valid TLS input for an https server.

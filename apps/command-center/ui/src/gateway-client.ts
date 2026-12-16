@@ -80,6 +80,7 @@ import {
   resolveGatewayWebSocketUrls,
   setGatewayMemoryAuth,
 } from './gateway-url.js';
+import { LocalNetworkAccessGate } from './local-network-access.js';
 import {
   CommandCenterPersonSessionStorage,
   retainedImplicitPersonGatewayUrls,
@@ -127,43 +128,6 @@ export class GatewayRequestError extends Error {
     super(message);
     this.name = 'GatewayRequestError';
   }
-}
-
-/**
- * Copy shown while the UI is waiting to reach a genuinely-down gateway (http origin, or a
- * reachable wss endpoint). Names the endpoint and teaches the escape so an install-time
- * connection race is not mistaken for a failure.
- */
-export function gatewayWaitingMessage(gatewayUrl: string): string {
-  return `Waiting for gateway on ${gatewayUrl} — if this persists: run \`farmslot up\`, then check ~/.farmslot/gateway.log`;
-}
-
-/**
- * Copy shown when the browser itself is blocking the local gateway as mixed content (an
- * insecure ws:// endpoint reached from an https origin). Chrome 150's per-site "Insecure
- * content = Allow" setting does NOT unblock this (verified: ws:// still closes 1006). The
- * easy escape is now a locally-trusted TLS cert so the gateway serves wss:// (`farmslot certs
- * setup`); serving the UI from a local http origin remains a fallback.
- */
-export function gatewayInsecureBlockedMessage(): string {
-  return [
-    "This page can't reach a local ws:// gateway (browser policy). One-time fix: run `farmslot certs setup` (installs a local TLS cert), then `farmslot up`, then reload this page — the gateway will be reachable over wss://. (mkcert required: `brew install mkcert`.)",
-    'Fallback: serve the UI from a local http origin instead (build the ui, serve dist over http) with the same #connect payload.',
-  ].join('\n');
-}
-
-/**
- * Pick the disconnected-state copy: the mixed-content explanation when the browser is blocking
- * every candidate, otherwise the "gateway is genuinely down" teaching. These are different
- * states with different fixes.
- */
-export function gatewayStatusMessage(client: {
-  gatewayUrl: string;
-  insecureContentBlocked: boolean;
-}): string {
-  return client.insecureContentBlocked
-    ? gatewayInsecureBlockedMessage()
-    : gatewayWaitingMessage(client.gatewayUrl);
 }
 
 /**
@@ -415,8 +379,8 @@ export class GatewayClient {
     retire: () => {
       this.rejectAllPending('Gateway is unreachable');
       this.teardownSocket();
-      this.setState('disconnected');
       this.advanceGatewayCandidate();
+      this.setState('disconnected');
     },
     canProbe: () => this.lastAuthentication?.capabilities.gatewayPing === true,
     ping: () => this.rawRequest(Methods.GATEWAY_PING, {}, { timeout: null }),
@@ -428,6 +392,7 @@ export class GatewayClient {
       !this.disposed &&
       !this.authBlocked &&
       !this.insecureBlocked &&
+      this.localNetwork.choose(this.url) !== null &&
       this.activeExplicitSignInTargetUrl === null &&
       Boolean(this.url)
     );
@@ -558,6 +523,12 @@ export class GatewayClient {
   }
 
   private insecureBlocked = false;
+  /** Chrome Local Network Access: holds the socket until the user allows private-network access. */
+  private lna?: 'prompt' | 'denied' | null;
+  readonly localNetwork = new LocalNetworkAccessGate(
+    () => this.connect(),
+    () => this.urls,
+  );
   private lastAuthError: GatewayRequestError | null = null;
 
   constructor(url?: string, auth?: GatewayAuthCredentials) {
@@ -801,18 +772,24 @@ export class GatewayClient {
     });
   }
 
+  /** True when connect() must not open a socket: mixed content, or no LNA-permitted candidate. */
+  private heldBeforeSocket(): boolean {
+    const failover = this.activeExplicitSignInTargetUrl === null;
+    const target = this.insecureBlocked ? null : this.localNetwork.choose(this.url, failover);
+    if (target === null) {
+      const held = this.insecureBlocked || this.localNetwork.held();
+      this.setState(held ? 'disconnected' : 'connecting');
+    } else if (target !== this.url) this.advanceGatewayCandidate(target);
+    return target === null;
+  }
+
   connect(): void {
     if (this.disposed) return;
     if (this.authBlocked) {
       this.setState('auth_required', this.resourceReason);
       return;
     }
-    // No reachable candidate from this https origin — don't open a doomed socket or spin a
-    // retry loop; stay disconnected so the UI can surface the mixed-content explanation.
-    if (this.insecureBlocked) {
-      this.setState('disconnected');
-      return;
-    }
+    if (this.heldBeforeSocket()) return;
     if (
       this.ws &&
       (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
@@ -890,8 +867,8 @@ export class GatewayClient {
             this.activeExplicitSignInTargetUrl = null;
             this.rejectAllPending(`Gateway authentication did not complete: ${authError.message}`);
             this.teardownSocket();
-            this.setState('disconnected');
             this.advanceGatewayCandidate();
+            this.setState('disconnected');
             return;
           }
           this.pendingSignIn = undefined;
@@ -935,8 +912,8 @@ export class GatewayClient {
           this.setState('disconnected');
           return;
         }
-        this.setState('disconnected');
         this.advanceGatewayCandidate();
+        this.setState('disconnected');
       },
       listenerOptions,
     );
@@ -1435,9 +1412,14 @@ export class GatewayClient {
     authorityChanged = false,
   ): void {
     this.recovery.update(s === 'auth_required' ? 'disconnected' : s);
-    if (this.state === s && this.resourceReason === reason && !authorityChanged) return;
+    // Publish a changed LNA permission action even when the state is not (still disconnected).
+    const lna = this.localNetwork.held();
+    if (this.state === s && this.resourceReason === reason && lna === this.lna && !authorityChanged)
+      return;
+    this.lna = lna;
     this.resourceReason = reason;
     this.state = s;
+    if (s === 'connected') this.localNetwork.gate?.failures.clear();
     for (const cb of this.connSubs) {
       try {
         cb(s);
@@ -1459,10 +1441,13 @@ export class GatewayClient {
     this.person = this.createPersonClient();
   }
 
-  private advanceGatewayCandidate(): void {
+  /** After a socket failure: record it for the LNA gate (callers publish the disconnect after)
+   * and move on. With `target`: an LNA failover, which is not a failure. */
+  private advanceGatewayCandidate(target?: string): void {
+    if (!target) this.localNetwork.gate?.failed(this.url);
     if (this.urls.length <= 1 || this.activeExplicitSignInTargetUrl !== null) return;
     const previousUrl = this.url;
-    this.urlIndex = (this.urlIndex + 1) % this.urls.length;
+    this.urlIndex = target ? this.urls.indexOf(target) : (this.urlIndex + 1) % this.urls.length;
     this.url = this.urls[this.urlIndex];
     if (this.url !== previousUrl) {
       this.rebindPersonSessionForCurrentUrl();

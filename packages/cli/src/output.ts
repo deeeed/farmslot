@@ -107,6 +107,11 @@ export class OutputContext {
     process.stdout.write(text);
   }
 
+  /** Human diagnostics: stdout normally, stderr under --json so stdout stays one JSON document. */
+  notice(text: string): void {
+    (this.json ? process.stderr : process.stdout).write(text);
+  }
+
   error(msg: string): void {
     process.stderr.write(`Error: ${msg}\n`);
   }

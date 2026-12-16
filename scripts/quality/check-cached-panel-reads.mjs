@@ -54,6 +54,7 @@ export const HTTP_FILES = new Map([
     'apps/command-center/ui/src/utils/gateway-origin.ts',
     'connection: the authenticated gateway fetch',
   ],
+  ['apps/command-center/ui/src/local-network-access-check.ts', 'connection: LNA probe'],
   [
     'apps/command-center/ui/src/content-prefetch.ts',
     'content store: verifies bytes, then stores them',
