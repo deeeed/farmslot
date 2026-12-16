@@ -1,0 +1,1 @@
+- Preserve `bundledLibrary` identity on retained task bindings (`withTaskProjectHost`) so only the canonical provider-bundled library is omitted from synthetic `config.recipe.libraries` on task reopen while separately registered nested libraries stay resolved from their verified retained copies under `receipt.pin`.
