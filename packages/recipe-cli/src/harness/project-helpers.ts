@@ -7,7 +7,6 @@ import {
   legacyTaskCheck,
   repinTask,
   resumeTaskRepin,
-  retainedPathFor,
   retainedSourceFor,
   type TaskExecutionInput,
   type TaskExecutionProvenance,
@@ -32,6 +31,7 @@ import {
   withProjectRecipeHostContext,
 } from './project-host.js';
 import { providerEnvironmentRoot } from './provider-root.js';
+import { createTaskLibraryResolver, retainedPinnedPath } from './task-library-selection.js';
 
 interface TaskProjectSelection {
   identity: TaskRecipeBindingIdentity | null;
@@ -41,6 +41,7 @@ interface TaskProjectSelection {
   runtimeDir?: string;
   farmRuntimeDir?: string;
   artifactDir?: string;
+  bundledLibrary?: string;
   libraryOwners?: Record<string, string>;
   manifest?: string;
 }
@@ -120,6 +121,8 @@ function parseSelection(value: unknown): TaskProjectSelection {
   )
     throw new Error('Incomplete retained project selection.');
   const libraryOwners: Record<string, string> = {};
+  if (value.bundledLibrary !== undefined && typeof value.bundledLibrary !== 'string')
+    throw new Error('Invalid retained bundled library.');
   if (value.libraryOwners !== undefined) {
     if (!isRecord(value.libraryOwners)) throw new Error('Invalid retained library owners.');
     for (const [name, owner] of Object.entries(value.libraryOwners)) {
@@ -129,6 +132,7 @@ function parseSelection(value: unknown): TaskProjectSelection {
   }
   return {
     identity: value.identity,
+    ...(typeof value.bundledLibrary === 'string' ? { bundledLibrary: value.bundledLibrary } : {}),
     libraryOwners,
     ...(typeof value.manifest === 'string' ? { manifest: value.manifest } : {}),
     packRoot: value.packRoot,
@@ -222,6 +226,7 @@ export async function projectTaskExecution(
   };
   const selection: TaskProjectSelection = {
     ...(binding.manifest ? { manifest: binding.manifest } : {}),
+    bundledLibrary: host.engine.bundledLibrary.name,
     libraryOwners: Object.fromEntries(
       binding.libraries.map((entry) => [
         entry.name,
@@ -495,12 +500,17 @@ export async function withTaskProjectHost<T>(
       (file === provider.root || file.startsWith(`${provider.root}${path.sep}`))
     )
       return path.join(poolProviderRoot, path.relative(provider.root, file));
-    // A selection pinned at task init already names the retained copy.
-    if (isPathWithin(receipt.pin, file)) return file;
-    const copy = retainedPathFor(receipt.retainedInputs, file);
-    if (!copy) throw new Error(`Task input was not retained: ${file}`);
-    return copy;
+    return retainedPinnedPath(receipt, file);
   };
+  const libraries = createTaskLibraryResolver({
+    receipt,
+    selected,
+    providerRoot: provider.root,
+    declaredLibraries: config.recipe.libraries,
+    bundledLibrary: selection.bundledLibrary,
+    libraryOwners: selection.libraryOwners,
+    retainProviderFile: retained,
+  });
   const mismatch: (flag: string) => never = (flag) => {
     throw new ProjectBindingError(
       'TASK_BINDING_CHANGED',
@@ -560,13 +570,11 @@ export async function withTaskProjectHost<T>(
         if (!library?.path || equals < 1) mismatch(flag);
         const requested = path.resolve(options.cwd ?? process.cwd(), pair.slice(equals + 1));
         const root = fs.existsSync(requested) ? fs.realpathSync(requested) : requested;
-        if (
-          root !== library.path &&
-          root !== retained(library.path) &&
-          root !== retainedSource(receipt, library.path)
-        )
-          mismatch(flag);
-        result.push('--library', `${library.name}=${retained(library.path)}`);
+        if (!libraries.matchesRequested(library, library.path, root)) mismatch(flag);
+        result.push(
+          '--library',
+          `${library.name}=${libraries.resolveLibraryPath(library, library.path)}`,
+        );
       } else if (stripSelectors && (flag in fixed || flag === '--target')) {
         if (!arg.includes('=')) index += 1;
       } else result.push(arg);
@@ -587,7 +595,7 @@ export async function withTaskProjectHost<T>(
         ...(selection.manifest ? { actionManifest: retained(selection.manifest) } : {}),
         library: selected.libraries.map((entry) => {
           if (!entry.path) throw new Error(`Missing retained library ${entry.name}.`);
-          return `${entry.name}=${retained(entry.path)}`;
+          return `${entry.name}=${libraries.resolveLibraryPath(entry, entry.path)}`;
         }),
       },
       projectsDir: undefined,
@@ -627,15 +635,7 @@ export async function withTaskProjectHost<T>(
                   ? { package: config.recipe.provider.package }
                   : {}),
               },
-              libraries: selected.libraries.map((library) => {
-                if (!library.path)
-                  throw new Error(`Missing retained library path for ${library.name}.`);
-                return {
-                  name: library.name,
-                  owner: selection.libraryOwners?.[library.name] ?? selected.project,
-                  source: retained(library.path),
-                };
-              }),
+              libraries: libraries.recipeLibraries(),
             },
           },
         },
