@@ -24,9 +24,14 @@ export type LocalCommand = {
   generation: string;
   commandId: string;
   text: string;
+  /** Another client's edit while it waited queued: what a cancel or drop gives back. */
+  editedText?: string;
   attachments?: NativeChatAttachmentRef[];
   origin?: 'composer' | 'card';
 };
+
+/** Replaced cards: card indexes by timeline entry key. */
+export type SupersededCards = ReadonlyMap<number, ReadonlySet<number>>;
 
 export type ApprovalPolicy = Pick<NativeSessionInfo, 'approvalMode' | 'approvalModePending'>;
 

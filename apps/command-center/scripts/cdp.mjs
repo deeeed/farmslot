@@ -16,7 +16,7 @@
 //   node scripts/cdp.mjs click <hash> <selector>       Click a control, searching shadow roots.
 //   node scripts/cdp.mjs click <hash> <selector> --allow-disabled  Send real pointer input to a disabled control for stale-action proofs.
 //   node scripts/cdp.mjs click <hash> <selector> --observe-file <path>  Read a probe immediately after the real click.
-//   node scripts/cdp.mjs key <hash> <1-9|Enter|Escape|Tab> Send a real key to the focused control.
+//   node scripts/cdp.mjs key <hash> [Alt+|Control+|Meta+|Shift+]<1-9|Enter|Escape|Tab|/> Send a real key (chord) to the focused control.
 //   node scripts/cdp.mjs select <hash> <selector> <value> Choose a styled choice or native select option.
 //   Selectors may cross shadow roots with >>>, e.g. native-session-view >>> textarea.
 //   node scripts/cdp.mjs tabs                         List CDP tabs.
@@ -50,6 +50,7 @@ import {
   automationGatewayUrl,
 } from '../../../scripts/lib/gateway-profile.mjs';
 
+import { KEY_CHORD_USAGE, keyChordEvent } from './cdp-key-chord.mjs';
 import { grantClipboardRead, selectReusableTab, selectTab } from './cdp-tabs.mjs';
 import {
   measureOfflineClientStore,
@@ -473,19 +474,16 @@ async function evalInTab(hash, expr, { clipboardRead = false } = {}) {
   return r.result?.value;
 }
 
-async function keyInTab(hash, key) {
-  const keyCode =
-    { Enter: 13, Escape: 27, Tab: 9 }[key] ?? (/^[1-9]$/.test(key) ? key.charCodeAt(0) : undefined);
-  if (keyCode === undefined) die('key supports 1-9, Enter, Escape or Tab');
+async function keyInTab(hash, chord) {
+  const event = keyChordEvent(chord);
+  if (!event) die(`key supports ${KEY_CHORD_USAGE}`);
   const tab = await findTab(hash);
   if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
   const { call, close } = await connect(tab.webSocketDebuggerUrl);
   try {
-    const code = /^[1-9]$/.test(key) ? `Digit${key}` : key;
-    const event = { key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode };
     await call('Input.dispatchKeyEvent', { type: 'keyDown', ...event });
     await call('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
-    return { key };
+    return { key: chord };
   } finally {
     close();
   }
@@ -1600,7 +1598,7 @@ if (isMain) {
       console.log(JSON.stringify(await focusTab(hash), null, 2));
     } else if (cmd === 'key') {
       const [hash, key] = rest;
-      if (!hash || !key) die('usage: cdp.mjs key <hash> <1-9|Enter|Escape|Tab>');
+      if (!hash || !key) die(`usage: cdp.mjs key <hash> ${KEY_CHORD_USAGE}`);
       console.log(JSON.stringify(await keyInTab(hash, key)));
     } else if (cmd === 'login') {
       const credential = resolveLoginCredential(loginArgs, GATEWAY_CREDENTIAL);

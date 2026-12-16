@@ -23,6 +23,7 @@ import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { observeNativeConversationResource } from '../native-session-observation.js';
 import { assertNativeWorkerViewPage, nativeWorkerViewPin } from '../native-worker-target.js';
 
+import { reconcileQueuedCommands } from './native-session-view-sent-commands.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import {
   type ApprovalAcknowledgement,
@@ -134,6 +135,7 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
     host.receipts = page?.commands ?? [];
     host.requests = page?.pendingRequests ?? [];
     host.reconcileQueuedCardReceipts();
+    reconcileQueuedCommands(host, host.receipts, host.transcript.events);
     host.caughtUp = state.status === 'ready' && !!page && !page.hasMore;
     host.pollError = isSupersededRead(state.error) ? '' : (state.error?.message ?? '');
     if (page && host.caughtUp) {
@@ -310,6 +312,7 @@ export async function pollFixtureHistory(host: NativeSessionViewState): Promise<
       host.receipts = page.commands;
       host.requests = page.pendingRequests;
       host.reconcileQueuedCardReceipts();
+      reconcileQueuedCommands(host, host.receipts, host.transcript.events);
       host.caughtUp = !page.hasMore;
       settleObservedLocalCommand(host, page, true);
       host.followTimeline(before);

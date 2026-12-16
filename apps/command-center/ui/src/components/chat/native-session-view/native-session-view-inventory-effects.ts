@@ -23,7 +23,9 @@ import { chooseLaunch } from './native-session-view-launch-effects.js';
 import {
   parseStoredLocalCommand,
   resolveDefaultLaunchChoice,
+  storedLocalCommand,
 } from './native-session-view-model.js';
+import { readStoredQueuedCommands } from './native-session-view-sent-commands.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { disclosureFields, restoredFolds } from './native-session-view-types.js';
 
@@ -160,6 +162,7 @@ export function loadLocalSessionState(host: NativeSessionViewState): void {
       ? safeLsGet(host.legacyCopilotSessionKey(`command:${host.selectedId}`))
       : null);
   host.localCommand = undefined;
+  loadQueuedCommands(host);
   host.invalidDelivery = false;
   if (raw) {
     const parsed = parseStoredLocalCommand(raw, host.selectedId, host.selectedNodeId);
@@ -171,6 +174,13 @@ export function loadLocalSessionState(host: NativeSessionViewState): void {
     }
   }
   recoverFixedTargetFirstPrompt(host);
+}
+
+/** Restores the messages this client left in the selected session's host queue. */
+function loadQueuedCommands(host: NativeSessionViewState): void {
+  host.queuedCommands = readStoredQueuedCommands(host, host.selectedId).flatMap(
+    (item) => storedLocalCommand(item, host.selectedId, host.selectedNodeId) ?? [],
+  );
 }
 
 function observeLiveInventory(host: NativeSessionViewState): void {

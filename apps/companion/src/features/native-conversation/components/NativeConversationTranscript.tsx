@@ -80,7 +80,7 @@ function renderEntryCell(
       workspace={current.workspace}
       turnDiffs={current.turnDiffs}
       attachmentPreviewUris={current.sentAttachmentPreviews}
-      supersededCard={current.supersededCardKeys.has(item.key)}
+      supersededCards={current.supersededCardKeys.get(item.key)}
       canSubmitCard={current.canSendInput}
       cardSessionScope={current.cardSessionScope}
       cardReceipts={current.cardReceipts}

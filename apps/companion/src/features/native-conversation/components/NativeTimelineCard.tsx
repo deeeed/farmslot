@@ -60,7 +60,7 @@ interface NativeTimelineCardProps {
   workspace?: NativeWorkspaceTarget;
   turnDiffs?: NativeWorkspaceTarget;
   attachmentPreviewUris?: Readonly<Record<string, string>>;
-  supersededCard?: boolean;
+  supersededCards?: ReadonlySet<number>;
   canSubmitCard?: boolean;
   cardSessionScope?: string;
   cardReceipts?: Readonly<Record<string, InteractiveCardReceipt>>;
@@ -96,7 +96,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   workspace,
   turnDiffs,
   attachmentPreviewUris,
-  supersededCard = false,
+  supersededCards,
   canSubmitCard = false,
   cardSessionScope = '',
   cardReceipts,
@@ -207,7 +207,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
               preview={preview}
               workspace={workspace}
               onDisclosure={onDisclosure}
-              supersededCard={supersededCard}
+              supersededCards={supersededCards}
               canSubmitCard={canSubmitCard}
               cardSessionScope={cardSessionScope}
               cardReceipts={cardReceipts}
@@ -522,7 +522,7 @@ function NativeAssistantContent({
   preview,
   workspace,
   onDisclosure,
-  supersededCard,
+  supersededCards,
   canSubmitCard,
   cardSessionScope,
   cardReceipts,
@@ -539,7 +539,7 @@ function NativeAssistantContent({
   preview?: NativeMessagePreview;
   workspace?: NativeWorkspaceTarget;
   onDisclosure: () => void;
-  supersededCard: boolean;
+  supersededCards: ReadonlySet<number> | undefined;
   canSubmitCard: boolean;
   cardSessionScope: string;
   cardReceipts?: Readonly<Record<string, InteractiveCardReceipt>>;
@@ -589,7 +589,7 @@ function NativeAssistantContent({
             card={segment.card}
             cardKey={cardKey}
             disabled={!canSubmitCard}
-            superseded={supersededCard}
+            superseded={supersededCards?.has(segment.index) ?? false}
             receipt={cardReceipts?.[cardKey]}
             onSubmitReply={
               onSubmitCard

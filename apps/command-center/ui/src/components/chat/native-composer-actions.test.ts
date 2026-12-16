@@ -83,7 +83,7 @@ test('Queue first keeps Steer available as an explicit override', () => {
   assert.equal(state.primaryAction?.delivery, undefined);
   assert.equal(state.secondaryAction?.kind, 'steer');
   assert.equal(state.secondaryAction?.delivery, 'steer');
-  assert.equal(state.shortcutHint, 'Shift+Enter to queue');
+  assert.equal(state.shortcutHint, 'Shift+Enter to queue · Alt/⌥ + Enter to steer');
 });
 
 test('isNativeTurnActive only treats running and waiting states as active', () => {
@@ -170,7 +170,7 @@ test('running turn with draft and steer capability renders primary Steer + secon
   assert.equal(state.secondaryAction?.label, 'Queue');
   assert.equal(state.secondaryAction?.disabled, false);
   assert.equal(state.stopAction?.compactIconOnly, true);
-  assert.equal(state.shortcutHint, 'Ctrl/⌘ + Enter to steer');
+  assert.equal(state.shortcutHint, 'Ctrl/⌘ + Enter to steer · Alt/⌥ + Enter to queue');
 
   const steerHtml = litText(
     renderComposerActionButton(state.primaryAction!, { primary: true, onSend: () => {} }),

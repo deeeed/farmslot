@@ -80,6 +80,7 @@ import type {
   PreservedLaunchModel,
   RecoveredFirstPrompt,
   RunStripMemoEntry,
+  SupersededCards,
 } from './native-session-view-types.js';
 import { disclosureFields, restoredFolds } from './native-session-view-types.js';
 
@@ -149,6 +150,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() dragOver = false;
   sentAttachmentPreviews = new Map<string, string>();
   @state() localCommand?: LocalCommand;
+  @state() queuedCommands: LocalCommand[] = [];
   @state() connected = false;
   @state() caughtUp = false;
   @state() busy = false;
@@ -262,7 +264,7 @@ export abstract class NativeSessionViewState extends LitElement {
   artifactsCache?: ArtifactsCacheEntry;
   /** Explicit operator decision receipts for interactive cards, persisted across reloads per session/card key. */
   @state() cardReceipts = loadPersistedCardReceipts();
-  supersededCardsCache?: { entries: readonly NativeTimelineEntry[]; keys: Set<number> };
+  supersededCardsCache?: { entries: readonly NativeTimelineEntry[]; keys: SupersededCards };
   /** The proposed plan last copied, by entry key, and whether the copy worked. */
   @state() planCopy?: { key: number; copied: boolean };
   /** Turn file diffs fetched, by `sequence:path`; a diff never changes, so each is fetched once. */
@@ -421,7 +423,6 @@ export abstract class NativeSessionViewState extends LitElement {
       !!nativeSendLabel(this.session?.state)
     );
   }
-
   abstract timeline(): NativeTimelineEntry[];
   abstract timelineRows(): NativeTimelineRow[];
   abstract foldIsOpen(key: number): boolean;
@@ -461,7 +462,7 @@ export abstract class NativeSessionViewState extends LitElement {
   abstract syncCopilotObservation(): void;
   abstract runStripModel(): NativeRunStripModel | null;
   abstract cachedAssistantSegments(entry: NativeTimelineEntry): ParsedCardCacheEntry;
-  abstract resolveSupersededCards(entries: readonly NativeTimelineEntry[]): Set<number>;
+  abstract resolveSupersededCards(entries: readonly NativeTimelineEntry[]): SupersededCards;
   abstract reconcileQueuedCardReceipts(extraReceipts?: readonly NativeCommandReceipt[]): void;
   abstract recordCardReceipt(cardKey: string, receipt: InteractiveCardReceipt): void;
   abstract handleInteractiveCardSubmit(
@@ -491,7 +492,7 @@ export abstract class NativeSessionViewState extends LitElement {
       thinkingStreaming?: boolean;
       toolLive?: boolean;
       turnUsage?: NativeTurnUsage;
-      supersededCard?: boolean;
+      supersededCards?: ReadonlySet<number>;
     },
   ): TemplateResult;
   abstract renderApprovalMode(session?: NativeSessionInfo): unknown;
