@@ -1,0 +1,234 @@
+// A fenced `mermaid` block in a chat message, drawn as a diagram. Chat markdown renders the block as
+// <cm-mermaid-diagram> around its escaped source; this element reads the source on mount and only
+// then imports mermaid, so a page with no diagram never fetches it. A block whose fence has not
+// closed yet (still streaming) and a block mermaid rejects stay as source, with a short status.
+import { html, LitElement, nothing } from 'lit';
+import { customElement, state } from 'lit/decorators.js';
+
+import { colors, fonts } from '../../styles/theme-tokens.js';
+import { putCapped } from '../../utils/markdown.js';
+import { renderSanitizedHtml, type SafeHtml, sanitizeHtml } from '../../utils/safe-html.js';
+
+import { openMermaidDialog } from './mermaid-dialog.js';
+import { mermaidCss } from './mermaid-styles.js';
+
+type Mermaid = (typeof import('mermaid'))['default'];
+type Outcome = { svg: SafeHtml } | { error: string };
+
+const COPIED_MS = 1200;
+const OUTCOME_LIMIT = 100;
+
+let mermaid: Promise<Mermaid> | undefined;
+/** Rendered diagrams by source: a streamed message re-creates its blocks on every delta. */
+const outcomes = new Map<string, Promise<Outcome>>();
+let renders = 0;
+
+function loadMermaid(): Promise<Mermaid> {
+  mermaid ??= import('mermaid').then(({ default: api }) => {
+    api.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      theme: 'dark',
+      htmlLabels: false,
+      fontFamily: fonts.mono,
+      themeVariables: {
+        darkMode: true,
+        background: colors.bgSidebar,
+        mainBkg: colors.bgCard,
+        primaryColor: colors.bgCard,
+        primaryTextColor: colors.textPrimary,
+        primaryBorderColor: colors.accent,
+        secondaryColor: colors.bgCardHover,
+        tertiaryColor: colors.bgSurface,
+        lineColor: colors.textSecondary,
+        textColor: colors.textPrimary,
+        fontFamily: fonts.mono,
+        fontSize: '12px',
+      },
+    });
+    return api;
+  });
+  return mermaid;
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+async function draw(source: string): Promise<Outcome> {
+  const api = await loadMermaid();
+  // Invalid syntax is expected from a model: it shows as the block's status, not as a throw.
+  const valid = await api.parse(source).then(
+    () => null,
+    (error: unknown) => ({ error: message(error) }),
+  );
+  if (valid) return valid;
+  const id = `cm-mermaid-${++renders}`;
+  try {
+    const { svg } = await api.render(id, source);
+    // securityLevel 'strict' already escapes labels; DOMPurify drops anything else active.
+    return { svg: sanitizeHtml(svg) };
+  } catch (error) {
+    // A diagram that parses can still fail to lay out; mermaid leaves its scratch node behind.
+    document.getElementById(`d${id}`)?.remove();
+    return { error: message(error) };
+  }
+}
+
+function outcomeFor(source: string): Promise<Outcome> {
+  let outcome = outcomes.get(source);
+  if (outcome) return outcome;
+  outcome = draw(source);
+  // A failed chunk load is not cached, so the next mount tries again.
+  outcome.catch(() => outcomes.delete(source));
+  putCapped(outcomes, source, outcome, OUTCOME_LIMIT);
+  return outcome;
+}
+
+/** Built on first connection: node tests import this module without a CSSOM. */
+let sheet: CSSStyleSheet | undefined;
+
+function adoptStyles(root: Node) {
+  if (!(root instanceof Document || root instanceof ShadowRoot)) return;
+  if (!sheet) {
+    sheet = new CSSStyleSheet();
+    sheet.replaceSync(mermaidCss);
+  }
+  if (!root.adoptedStyleSheets.includes(sheet))
+    root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+}
+
+@customElement('cm-mermaid-diagram')
+export class MermaidDiagramElement extends LitElement {
+  /** Read once from the markdown's escaped source; the element owns its children after that. */
+  private source = '';
+  @state() private status: 'streaming' | 'rendering' | 'rendered' | 'error' = 'rendering';
+  @state() private view: 'diagram' | 'source' = 'diagram';
+  @state() private svg = '' as SafeHtml;
+  @state() private error = '';
+
+  protected override createRenderRoot() {
+    return this;
+  }
+
+  override connectedCallback() {
+    if (!this.hasUpdated) {
+      this.source = this.querySelector('code')?.textContent ?? '';
+      this.replaceChildren();
+      if (this.dataset.complete === 'false') this.status = 'streaming';
+      else void this.draw();
+    }
+    super.connectedCallback();
+    adoptStyles(this.getRootNode());
+    // The expand dialog lives on the document, outside any shadow root that holds the message.
+    adoptStyles(document);
+  }
+
+  private async draw() {
+    const outcome = await outcomeFor(this.source).catch((error: unknown) => ({
+      error: `Could not load the diagram renderer: ${message(error)}`,
+    }));
+    if ('svg' in outcome) {
+      this.svg = outcome.svg;
+      this.status = 'rendered';
+    } else {
+      this.error = outcome.error;
+      this.status = 'error';
+    }
+  }
+
+  private copy(button: HTMLButtonElement) {
+    void navigator.clipboard.writeText(this.source).then(
+      () => this.flash(button, 'Copied'),
+      (error: unknown) => {
+        // Clipboard access can be refused (no focus, no permission): the button says so.
+        button.title = message(error);
+        this.flash(button, 'Copy failed');
+      },
+    );
+  }
+
+  private flash(button: HTMLButtonElement, text: string) {
+    button.textContent = text;
+    setTimeout(() => {
+      button.textContent = 'Copy';
+    }, COPIED_MS);
+  }
+
+  private statusLabel() {
+    if (this.status === 'streaming') return 'waiting for the block to finish';
+    if (this.status === 'rendering') return 'rendering';
+    if (this.status === 'error')
+      return `Mermaid error: ${this.error.split('\n')[0].replace(/:\s*$/, '')}`;
+    return '';
+  }
+
+  /** Mermaid sizes its SVG to 100% of a message bubble that shrinks to fit: give it its own width. */
+  protected override updated() {
+    const svg = this.querySelector<SVGSVGElement>('.cmm-diagram svg');
+    const width = svg?.viewBox.baseVal.width;
+    if (svg && width) svg.setAttribute('width', String(width));
+  }
+
+  render() {
+    const drawn = this.status === 'rendered';
+    const showDiagram = drawn && this.view === 'diagram';
+    const label = this.statusLabel();
+    return html`<div class="cmm-head">
+        <span class="cmm-lang">mermaid</span>
+        ${label
+          ? html`<span
+              class="cmm-status"
+              data-status=${this.status}
+              title=${this.status === 'error' ? this.error : label}
+              >${label}</span
+            >`
+          : nothing}
+        <span class="cmm-actions" role="toolbar" aria-label="Diagram actions">
+          <button
+            type="button"
+            data-mermaid-action="diagram"
+            aria-pressed=${String(showDiagram)}
+            ?disabled=${!drawn}
+            @click=${() => (this.view = 'diagram')}
+          >
+            Diagram
+          </button>
+          <button
+            type="button"
+            data-mermaid-action="source"
+            aria-pressed=${String(!showDiagram)}
+            @click=${() => (this.view = 'source')}
+          >
+            Source
+          </button>
+          <button
+            type="button"
+            data-mermaid-action="expand"
+            title="Open in a zoomable view"
+            ?disabled=${!drawn}
+            @click=${() => openMermaidDialog(this.svg)}
+          >
+            Expand
+          </button>
+          <button
+            type="button"
+            data-mermaid-action="copy"
+            title="Copy Mermaid source"
+            @click=${(event: MouseEvent) => {
+              if (event.currentTarget instanceof HTMLButtonElement) this.copy(event.currentTarget);
+            }}
+          >
+            Copy
+          </button>
+        </span>
+      </div>
+      ${showDiagram
+        ? html`<div class="cmm-diagram">${renderSanitizedHtml(this.svg)}</div>`
+        : html`<pre class="cmm-source"><code>${this.source}</code></pre>`}`;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'cm-mermaid-diagram': MermaidDiagramElement;
+  }
+}

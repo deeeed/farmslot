@@ -115,6 +115,18 @@ function codeBlock(text: string, fence: string | undefined): string {
   )}</span><span class="cm-code-actions" role="toolbar" aria-label="Code block actions"><button type="button" data-code-action="wrap" aria-pressed="true" title="Wrap lines">Wrap</button><button type="button" data-code-action="copy" title="Copy code">Copy</button></span></div>${body}</div>`;
 }
 
+/** A fence closed by a line of three or more of its backticks or tildes; still open while streaming. */
+const CLOSED_FENCE = /\n {0,3}(`{3,}|~{3,})[ \t]*\n*$/;
+
+/**
+ * A fenced `mermaid` block: its source, escaped, inside the element that draws it once mounted
+ * (`components/chat/mermaid-diagram.ts`). An unclosed fence is still streaming, so it waits.
+ */
+function mermaidBlock(text: string, raw: string): string {
+  const complete = CLOSED_FENCE.test(raw);
+  return `<cm-mermaid-diagram data-complete="${complete}"><pre><code>${escapeText(text)}</code></pre></cm-mermaid-diagram>`;
+}
+
 export function chatDropHash(href: string, gatewayUrl: string | null = null) {
   const key = extractDropKeyFromUrl(href, gatewayUrl);
   return key ? dropViewHash(key) : undefined;
@@ -150,7 +162,10 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
           ? fileChip(target, `<code>${token.text}</code>`)
           : `<code>${token.text}</code>`;
       },
-      code: ({ text, lang }) => codeBlock(text, lang),
+      code: ({ text, lang, raw }) =>
+        lang?.trim().split(/\s+/)[0] === 'mermaid'
+          ? mermaidBlock(text, raw)
+          : codeBlock(text, lang),
       html: ({ text, block }) =>
         block ? `<p>${escapeText(text.trimEnd()).replace(/\n/g, '<br>')}</p>` : escapeText(text),
       image: (token) =>
@@ -193,7 +208,8 @@ export function chatMarkdownHtml(md: string, options: ChatMarkdownOptions = {}):
   );
 }
 
-const sanitizeChat = (html: string) => DOMPurify.sanitize(html, { ADD_ATTR: ['target'] });
+const sanitizeChat = (html: string) =>
+  DOMPurify.sanitize(html, { ADD_ATTR: ['target'], ADD_TAGS: ['cm-mermaid-diagram'] });
 
 /**
  * Rendered, sanitized top-level blocks by options, highlighter generation, link definitions, type

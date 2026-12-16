@@ -1,0 +1,1 @@
+- Chat messages draw fenced `mermaid` blocks as dark-mode diagrams, with Diagram/Source toggle, an Expand view that zooms and pans, and Copy. Mermaid loads only when a diagram appears; an unfinished or invalid block stays as source with a short status.

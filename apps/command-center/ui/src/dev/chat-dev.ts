@@ -28,6 +28,23 @@ const toolTrace = (
   };
 };
 
+const mermaidMessage = (id: string, content: string): ChatMessage => ({
+  id,
+  role: 'assistant',
+  content,
+  timestamp: new Date(Date.now() - 30000).toISOString(),
+});
+
+/** Fenced Mermaid blocks: one that draws, one mermaid rejects, one still streaming. */
+const MOCK_MERMAID = [
+  mermaidMessage(
+    'mermaid-valid',
+    'Dispatch flow:\n\n```mermaid\nflowchart LR\n  Q[Queue] --> S{Slot free?}\n  S -- yes --> R[Run]\n  S -- no --> W[Wait]\n  R --> V[Review]\n```',
+  ),
+  mermaidMessage('mermaid-invalid', '```mermaid\nflowchart LR\n  A --> -->\n```'),
+  mermaidMessage('mermaid-streaming', '```mermaid\nsequenceDiagram\n  A->>B: hello'),
+];
+
 const MOCK_MESSAGES: ChatMessage[] = [
   {
     id: 'm1',
@@ -245,6 +262,17 @@ export class ChatDevHarness extends LitElement {
         <h3 style="margin:0 0 12px;color:${colors.textSecondary}">Individual Messages</h3>
         <chat-message .message=${MOCK_MESSAGES[0]}></chat-message>
         <chat-message .message=${MOCK_MESSAGES[1]}></chat-message>
+      </div>
+
+      <div class="demo-section" data-testid="chat-dev-mermaid">
+        <h3 style="margin:0 0 12px;color:${colors.textSecondary}">Mermaid Diagrams</h3>
+        ${MOCK_MERMAID.map(
+          (m) =>
+            html`<chat-message
+              .message=${m}
+              ?isStreaming=${m.id === 'mermaid-streaming'}
+            ></chat-message>`,
+        )}
       </div>
 
       <div class="demo-section">

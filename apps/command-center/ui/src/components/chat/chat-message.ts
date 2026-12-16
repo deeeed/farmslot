@@ -4,6 +4,7 @@ import { customElement, property } from 'lit/decorators.js';
 import type { ChatMessage } from '@farmslot/protocol';
 
 import './chat-action-card.js';
+import './mermaid-diagram.js';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
@@ -19,8 +20,6 @@ export interface ChatOpenFileDetail {
 }
 
 const COPIED_MS = 1200;
-
-/** Whether markdown may hold a fenced code block, whose HTML depends on the loaded highlighters. */
 
 /** Rendered message markdown. */
 const markdownCss = `
