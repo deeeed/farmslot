@@ -12,6 +12,7 @@ import {
 import type { NodeFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { setNodeFarmPathsLookup } from '@farmslot/slot-config';
 
+import { clearMachineDrainForNodeProcess } from '../core/gateway-drain.js';
 import { revokeNodeFileObservations } from '../resources/node-file-observations.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { publishWorkerResources, scheduleWorkerStatusExpiry } from '../resources/worker-changes.js';
@@ -49,7 +50,7 @@ export interface ConnectedNode extends PeerVersionDeclaration {
 
 const nodes = new Map<string, ConnectedNode>();
 setNodeFarmPathsLookup((machine) => nodes.get(machine)?.farmPaths);
-const nodeConnectListeners = new Set<() => void>();
+const nodeConnectListeners = new Set<(machine: string) => void>();
 /** Machines with a node.connect admission probe in progress. */
 const admissions = new Set<string>();
 /** When each node socket last sent the gateway a frame: a busy node is alive even if a probe is slow. */
@@ -179,7 +180,7 @@ export async function admitNodeConnection(
   }
 }
 
-export function onNodeConnected(listener: () => void): () => void {
+export function onNodeConnected(listener: (machine: string) => void): () => void {
   nodeConnectListeners.add(listener);
   return () => {
     nodeConnectListeners.delete(listener);
@@ -231,6 +232,7 @@ export function registerNode(
   );
   const previous = nodes.get(machine);
   if (previous) revokeNodeFileObservations(previous.ws);
+  clearMachineDrainForNodeProcess(machine, pid);
   // The same process reconnecting keeps the record of the duplicates it refused.
   const refusals =
     previous?.pid === pid
@@ -269,7 +271,7 @@ export function registerNode(
   publishWorkerResources(machine);
   resourceRevisions.advance({ family: 'node', scope: 'farm' });
   resourceRevisions.advance({ family: 'node', nodeId: machine });
-  for (const listener of nodeConnectListeners) listener();
+  for (const listener of nodeConnectListeners) listener(machine);
 }
 
 export function unregisterByWs(ws: WebSocket): string | null {

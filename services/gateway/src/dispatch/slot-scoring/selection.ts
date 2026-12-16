@@ -4,6 +4,7 @@ import {
   type SlotStatus,
 } from '@farmslot/protocol';
 
+import { isMachineDraining } from '../../core/gateway-drain.js';
 import { slotCapabilityBlocker } from '../../run-engine/slot-capability-requirements.js';
 import type { AutomaticSlotLoad } from '../pressure-admission.js';
 import { JIRA_KEY_RE, normalizeTicketRef } from '../ticket-ref.js';
@@ -122,8 +123,9 @@ export function compareDispatchPriority(
 /**
  * Add each machine whose busy slots reach its `maxConcurrentRuns` to the automatic
  * load exclusions, so a capped machine is skipped, waited for and exempted for pins
- * exactly like a node under CPU load. `slots` must be the whole fleet: the cap counts
- * busy slots of every project on the machine.
+ * exactly like a node under CPU load. A machine under a pre-restart drain is excluded the
+ * same way. `slots` must be the whole fleet: the cap counts busy slots of every project on
+ * the machine.
  */
 export function withMachineRunCaps(
   slots: readonly SlotStatus[],
@@ -132,7 +134,9 @@ export function withMachineRunCaps(
 ): ReadonlyMap<string, AutomaticSlotLoad> | undefined {
   const busy = new Map<string, number>();
   const caps = new Map<string, number>();
+  const draining = new Set<string>();
   for (const slot of slots) {
+    if (isMachineDraining(slot.machine)) draining.add(slot.machine);
     const cap = slot.machineDispatch?.maxConcurrentRuns;
     if (cap === undefined) continue;
     caps.set(slot.machine, cap);
@@ -140,22 +144,32 @@ export function withMachineRunCaps(
       busy.set(slot.machine, (busy.get(slot.machine) ?? 0) + 1);
   }
   const capped = [...caps].filter(([machine, cap]) => (busy.get(machine) ?? 0) >= cap);
-  if (capped.length === 0) return loads;
+  if (capped.length === 0 && draining.size === 0) return loads;
   const merged = new Map(loads);
-  for (const [machine, cap] of capped) {
+  const skip = (machine: string, reason: string, skipped: boolean) => {
     const load = loads?.get(machine);
     merged.set(machine, {
       cpuIdlePercent: load?.cpuIdlePercent ?? null,
       sampledAt: load?.sampledAt ?? null,
       threshold: load?.threshold ?? 0,
-      skipped: !pinned,
-      reason: `Machine ${machine} runs ${busy.get(machine)} of max_concurrent_runs ${cap}${
+      skipped,
+      reason,
+    });
+  };
+  for (const [machine, cap] of capped)
+    skip(
+      machine,
+      `Machine ${machine} runs ${busy.get(machine)} of max_concurrent_runs ${cap}${
         pinned
           ? '; explicitly pinned slot, dispatch continues'
           : '; skipped for automatic selection'
       }.`,
-    });
-  }
+      !pinned,
+    );
+  // A drain is temporary and no pin overrides it: selection waits like for load and wakes when
+  // it ends, instead of claiming a slot whose node refuses new work.
+  for (const machine of draining)
+    skip(machine, `Machine ${machine} is draining for a restart; waiting for it to end.`, true);
   return merged;
 }
 
@@ -189,6 +203,8 @@ function isCandidateSlotEligible(
     return false;
   if (slotModelNodeBlocker(s, selected)) return false;
   if (selected.pressureRejectedMachines?.has(s.machine)) return false;
+  // A draining node takes no new runs; the picker waits or chooses another machine.
+  if (isMachineDraining(s.machine)) return false;
   if (
     slotBranchCheckoutBlocker(s, slots, selected.targetBranch, selected.releasableBranchHolderIds)
   ) {

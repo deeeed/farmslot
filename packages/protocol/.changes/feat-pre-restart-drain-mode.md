@@ -1,0 +1,3 @@
+- Add the `gateway.drain` and `node.drain` RPC contracts (`begin`, `status`, `cancel`), drain status and blocker types, the `NODE_DRAINING` refusal code, and `daemonUnavailable` on a node drain whose daemon is not connected.
+- Add `cancelPending` to drain state: set while a node drain cancel waits for the daemon to acknowledge it.
+- Add `holdId` to drain state and drain params: `begin` opens a hold with the caller's id (or a new one), and a `cancel` that names one cancels only that hold.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploy-node.sh — Deploy/update farmslot node to any fleet machine
-# Usage: bash scripts/deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only]
+# Usage: bash scripts/deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--drain [--drain-timeout sec]]
 #
 # Supports:
 #   macOS local  (runner-local) — launchd LaunchAgent
@@ -18,7 +18,13 @@
 # elsewhere (the dev stack's own node on the gateway machine). --packs-only syncs
 # only the pool configs and pack files (project.json, setup/, scripts/, templates,
 # checklists): no node bundle, deps, node token, CLI or service restart, so it is
-# safe while the node has live runs. CLI_LOCK_WAIT_SECONDS (default 600) bounds the wait
+# safe while the node has live runs. --drain runs `farmslot node drain` against the gateway
+# this node registers with (its port selects the prod or dev instance) right before the
+# service is replaced, after sync and dependency install, so no new run step or exec starts
+# and in-flight ones finish; a drain failure or timeout (--drain-timeout, default 300s) stops
+# the deploy before the service is touched, and an exit before the restarted service is
+# verified cancels the drain. Running tmux workers and Chat hosts are never stopped by the drain.
+# CLI_LOCK_WAIT_SECONDS (default 600) bounds the wait
 # for another deploy's CLI refresh on the same machine, and
 # CLI_VERIFY_TIMEOUT_SECONDS (default 120) the CLI body; each tmux client is
 # separately bounded to at most five seconds.
@@ -57,6 +63,8 @@ NODE_TOKEN_FROM_FILE=false
 REFRESH_CLI=false
 CLI_ONLY=false
 PACKS_ONLY=false
+DRAIN=false
+DRAIN_TIMEOUT=300
 ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -95,6 +103,18 @@ while [[ $# -gt 0 ]]; do
       PACKS_ONLY=true
       shift
       ;;
+    --drain)
+      DRAIN=true
+      shift
+      ;;
+    --drain-timeout)
+      DRAIN_TIMEOUT="${2:?--drain-timeout requires seconds}"
+      shift 2
+      ;;
+    --drain-timeout=*)
+      DRAIN_TIMEOUT="${1#*=}"
+      shift
+      ;;
     --node-token-file)
       NODE_TOKEN_FILE="${2:?--node-token-file requires a path}"
       shift 2
@@ -123,12 +143,20 @@ if [[ "$NO_NODE_TOKEN" == true && ( -n "$NODE_TOKEN_FILE" || -n "${FARMSLOT_NODE
   echo '[deploy] ERROR: --no-node-token contradicts --node-token-file or a FARMSLOT_NODE_TOKEN in the environment' >&2
   exit 1
 fi
+if [[ "$DRAIN" == true && ( "$PACKS_ONLY" == true || "$CLI_ONLY" == true ) ]]; then
+  echo '[deploy] ERROR: --drain applies to a node service restart; --packs-only and --cli-only restart nothing' >&2
+  exit 1
+fi
+if [[ ! "$DRAIN_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+  echo "[deploy] ERROR: --drain-timeout must be a positive whole number of seconds (got '$DRAIN_TIMEOUT')" >&2
+  exit 1
+fi
 if [[ "$PACKS_ONLY" == true && -n "$NODE_TOKEN_FILE" ]]; then
   echo '[deploy] ERROR: --packs-only needs no node token; drop --node-token-file' >&2
   exit 1
 fi
 
-MACHINE="${1:?Usage: deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only]}"
+MACHINE="${1:?Usage: deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--drain [--drain-timeout sec]]}"
 GATEWAY_IP="${2:-}"
 
 # --instance is the legacy deployment alias. An explicit --home selects the target marker.
@@ -389,6 +417,10 @@ if [[ -z "$GATEWAY_IP" ]]; then
 fi
 # The URL the node dials, and so the GW_URL its workers get from the gateway.
 NODE_GATEWAY_URL="ws://${GATEWAY_IP}:${GATEWAY_PORT}"
+# --drain talks to the gateway this node registers with, at the address the node dials, never
+# the CLI's active profile or FARMSLOT_URL: prod and dev nodes share a machine name and differ
+# only by gateway port, and a LAN-bound gateway may not listen on localhost at all.
+DRAIN_GATEWAY_URL="$NODE_GATEWAY_URL"
 echo "[deploy] target=$MACHINE instance=$INSTANCE os=$REMOTE_OS gateway=$NODE_GATEWAY_URL dir=$REMOTE_DIR"
 
 # Pack files only: the running node and its install are left as they are.
@@ -706,6 +738,9 @@ if [[ "$DRY_RUN" == true ]]; then
   launchd_node_arguments
   launchd_instance_env_xml
   systemd_instance_env_lines
+  if [[ "$DRAIN" == true ]]; then
+    printf 'drain node %q via %q timeout=%ss before the service restart\n' "$NODE_MACHINE_NAME" "$DRAIN_GATEWAY_URL" "$DRAIN_TIMEOUT"
+  fi
   exit 0
 fi
 
@@ -727,24 +762,6 @@ if [[ "$REMOTE_OS" == "Darwin" && "${FARMSLOT_DEPLOY_LOCAL_CAPTURE_HELPER:-}" ==
         ;;
     esac
   fi
-fi
-
-# --- Migrate: remove old farmslot-agent service and dir ---
-OLD_DIR="$REMOTE_HOME/farmslot-agent"
-if run "test -d $OLD_DIR 2>/dev/null"; then
-  echo "[deploy] migrating: removing old farmslot-agent service..."
-  if [[ "$REMOTE_OS" == "Darwin" ]]; then
-    OLD_PLIST="Library/LaunchAgents/com.farmslot.agent.plist"
-    run "launchctl unload ~/$OLD_PLIST 2>/dev/null || true"
-    run "rm -f ~/$OLD_PLIST"
-  elif [[ "$REMOTE_OS" == "Linux" ]]; then
-    run "systemctl --user stop farmslot-agent 2>/dev/null || true"
-    run "systemctl --user disable farmslot-agent 2>/dev/null || true"
-    run "rm -f ~/.config/systemd/user/farmslot-agent.service"
-    run "systemctl --user daemon-reload 2>/dev/null || true"
-  fi
-  run "rm -rf $OLD_DIR"
-  echo "[deploy] migration complete."
 fi
 
 # --- rsync the node build ---
@@ -924,13 +941,21 @@ if [[ -n "$DEPLOYED_NODE_TOKEN" ]]; then
   fi
 fi
 
+# --- Drain right before the service is replaced: sync, deps and checks above leave the running
+# node admitting work. Fail closed; undrain on any exit before the restarted service is verified ---
+DRAIN_CLI_ENTRY="$REPO_ROOT/packages/cli/bin/farmslot.mjs"
+source "$SCRIPT_DIR/deploy-node-drain.sh"
+# The legacy farmslot-agent service is removed only once the drain holds (deploy-node-drain.sh).
+prepare_service_replacement "$DRAIN" "$DRAIN_TIMEOUT"
+
 # --- Install service (platform-specific) ---
 
 if [[ "$REMOTE_OS" == "Darwin" ]]; then
   PLIST_REL="Library/LaunchAgents/${PLIST_NAME}.plist"
 
   echo "[deploy] installing launchd service..."
-  run "umask 077; mkdir -p ~/Library/LaunchAgents && private_tmp=\$(mktemp ~/$PLIST_REL.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && mv \"\$private_tmp\" ~/$PLIST_REL && trap - EXIT" << PLIST
+  # A subshell: a local run evals here, and the temp file's EXIT trap would drop the undrain trap.
+  run "(umask 077; mkdir -p ~/Library/LaunchAgents && private_tmp=\$(mktemp ~/$PLIST_REL.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && mv \"\$private_tmp\" ~/$PLIST_REL && trap - EXIT)" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -976,6 +1001,8 @@ PLIST
   run "$(launchd_reload_script "$PLIST_NAME" "$PLIST_REL" "$REMOTE_DIR/node.log")"
   echo "[deploy] verifying..."
   run "launchctl print gui/\$(id -u)/$PLIST_NAME | grep -E 'state = running|pid ='"
+  # A new node process clears its gateway-side drain when it registers.
+  DRAIN_HELD=false
   echo ""
   echo "[deploy] done."
   echo "  Logs:   tail -f $REMOTE_DIR/node.log"
@@ -990,7 +1017,8 @@ elif [[ "$REMOTE_OS" == "Linux" ]]; then
   UNIT_DIR=".config/systemd/user"
 
   echo "[deploy] installing systemd user service..."
-  run "umask 077; mkdir -p ~/$UNIT_DIR && private_tmp=\$(mktemp ~/$UNIT_DIR/${UNIT_NAME}.service.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && mv \"\$private_tmp\" ~/$UNIT_DIR/${UNIT_NAME}.service && trap - EXIT" << UNIT
+  # A subshell: a local run evals here, and the temp file's EXIT trap would drop the undrain trap.
+  run "(umask 077; mkdir -p ~/$UNIT_DIR && private_tmp=\$(mktemp ~/$UNIT_DIR/${UNIT_NAME}.service.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && mv \"\$private_tmp\" ~/$UNIT_DIR/${UNIT_NAME}.service && trap - EXIT)" << UNIT
 [Unit]
 Description=Farmslot Node (${MACHINE}, ${INSTANCE})
 After=network-online.target
@@ -1020,6 +1048,7 @@ UNIT
   run "$(systemd_restart_script "$UNIT_NAME" "$REMOTE_DIR/node.log")"
   echo "[deploy] verifying..."
   run "systemctl --user is-active --quiet $UNIT_NAME && systemctl --user show $UNIT_NAME --property=ActiveState --property=SubState --property=MainPID"
+  DRAIN_HELD=false
   echo ""
   echo "[deploy] done."
   echo "  Logs:   tail -f $REMOTE_DIR/node.log"

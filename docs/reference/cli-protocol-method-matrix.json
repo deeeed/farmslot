@@ -529,6 +529,10 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
+    "gateway.drain": {
+      "surface": "typed-command",
+      "command": "farmslot gateway"
+    },
     "gateway.performance.get": {
       "surface": "rpc-only",
       "note": "Performance diagnostics via the shared client, Doctor and farmslot rpc."
@@ -800,6 +804,10 @@
     "node.health.all": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
+    "node.drain": {
+      "surface": "typed-command",
+      "command": "farmslot node"
     },
     "nodes.deploy": {
       "surface": "typed-command",

@@ -51,6 +51,7 @@ import {
   isReplayableResolvedHumanGateDecision,
   latestResolvedHumanGateDecision,
 } from './decision-replay.js';
+import { suspendStepDrainAdmission } from './drain-admission.js';
 import {
   hasValidPrNumber,
   isGateDecision,
@@ -951,10 +952,10 @@ export async function createEngineDecision(
   }
   const actionId =
     autoAction ??
-    (await new Promise<string>((resolve) => {
+    (await suspendStepDrainAdmission<string>((resolve) => {
       engineDecisionResolvers.set(decision.id, resolve);
       options?.onWaiting?.(decision.id);
-    }));
+    }, 'superseded'));
 
   const resolvedRun = getRun(runId);
   if (

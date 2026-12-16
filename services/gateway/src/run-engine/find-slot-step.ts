@@ -24,6 +24,7 @@ import { canonicalResourceJson } from '@farmslot/protocol/client-cache';
 import { withProjectSources } from '@farmslot/slot-config';
 
 import { loadSlotVars } from '../core/config.js';
+import { sleepUntilDrainEnds } from '../core/gateway-drain.js';
 import {
   claimSlotStatusIf,
   getProjectField,
@@ -150,6 +151,7 @@ import { precheckTaskDirCollision } from '../tasks/writer.js';
 import { appBindingMismatch, boundApp, type ProjectAppDefaults } from './app-binding.js';
 import { canReplayBranchAffinityDecision, findLatestResolvedDecision } from './decision-replay.js';
 import { assertNativeRunForSlot, runExplicitRunnerModel } from './dispatch-policy.js';
+import { whileDrainAdmits } from './drain-admission.js';
 import { hasEngineDecisionWaiter, resolveEngineDecision } from './engine-decisions.js';
 import { BlockedRunError } from './errors.js';
 import {
@@ -159,6 +161,7 @@ import {
   refreshBranches,
   verifyBranchAffinityNudgeStillEligible,
 } from './method-ports.js';
+import { continuedOperatorPick, operatorPickedSlot } from './operator-slot-pick.js';
 import { canReconcileReviewQaRun, reviewQaMigrationPatch } from './review-qa-migration.js';
 import { runSupersededSince } from './run-generation.js';
 import { slotCapabilityBlocker, slotCapabilityCatalogs } from './slot-capability-requirements.js';
@@ -382,21 +385,6 @@ async function confirmAppBinding(
   );
   if (action !== 'continue') throw appBindingAborted(key);
   throw new AppBindingContinued(slotId, operatorPick);
-}
-
-/**
- * The operator's pick a Continue was given for, when that answer is the latest. It is
- * read from the stored card, so a Continue resolved with no attempt waiting (after a
- * gateway restart) still pins the pick.
- */
-function continuedOperatorPick(run: Run): string | undefined {
-  const decision = findLatestResolvedDecision(run.decisions, 'app_binding_mismatch');
-  const payload = decision?.payload;
-  return decision?.resolvedAction === 'continue' &&
-    payload?.kind === 'app_binding_mismatch' &&
-    payload.operatorPick
-    ? payload.slotId
-    : undefined;
 }
 
 /** The binding the operator continued on for the slot the run claimed, if any. */
@@ -1362,28 +1350,13 @@ export async function executeFindSlotStep(
     });
     if (runSupersededSince(getRun(runId), generation)) throw runChangedError(runId, slotId);
     await awaitAsQueueTime(runId, 'find-slot', async () => {
-      await delay(5_000);
+      await sleepUntilDrainEnds(runId, 5_000, delay);
       if (runSupersededSince(getRun(runId), generation)) throw runChangedError(runId, slotId);
     });
     // Retry full selection so source refusals, capabilities and fleet eligibility
     // recover together, without retaining a snapshot across load waits.
     run = getRun(runId)!;
   }
-}
-
-/** The slot an operator picked in this find-slot attempt's latest resolved slot decision, if any. */
-function operatorPickedSlot(run: Run): string | undefined {
-  const since = run.steps.find((step) => step.name === 'find-slot')?.startedAt ?? '';
-  const picked = [...run.decisions]
-    .reverse()
-    .find(
-      (decision) =>
-        (decision.type === 'engine_no_suitable_slot' ||
-          decision.type === 'engine_branch_affinity_nudge') &&
-        decision.resolvedAt &&
-        decision.createdAt >= since,
-    )?.selectionData?.slotId;
-  return typeof picked === 'string' && picked ? picked : undefined;
 }
 
 /**
@@ -1440,6 +1413,29 @@ function readSlotPickerPolicies(): Promise<Record<string, SlotScoringProjectConf
     .finally(() => {
       pickerPoliciesRead = undefined;
     }));
+}
+
+/**
+ * Persist the automatic load exclusions before any wait. Returns the wait for a pinned slot
+ * whose machine is excluded anyway: only a drain does that, and the pin waits before any slot
+ * work instead of claiming a slot its node refuses.
+ */
+async function recordHostLoadSelection(
+  runId: string,
+  inputs: Record<string, unknown>,
+  slots: readonly SlotStatus[],
+  automaticLoads: SlotSelectionOptions['automaticLoads'],
+): Promise<SlotLoadWait | undefined> {
+  if (automaticLoads?.size) {
+    inputs.hostLoadSelection = Object.fromEntries(automaticLoads);
+    // Persist exclusions before waiting when every allowed node is overloaded.
+    updateRunStep(runId, 'find-slot', { inputs });
+    await persistRunNow(getRun(runId)!, 'find-slot host load selection');
+  }
+  const slotId = getRun(runId)?.slotId;
+  const machine = slots.find((slot) => slot.slot === slotId)?.machine;
+  const load = machine ? automaticLoads?.get(machine) : undefined;
+  return slotId && load?.skipped ? { slotId, reason: load.reason } : undefined;
 }
 
 /** Keep one decision asleep until its project's observed availability actually changes. */
@@ -1666,12 +1662,8 @@ async function findSlotAttempt(
     automaticSlotLoads(pressureDecisions, undefined, automaticLoadPinned),
     automaticLoadPinned,
   );
-  if (automaticLoads?.size) {
-    inputs.hostLoadSelection = Object.fromEntries(automaticLoads);
-    // Persist exclusions before waiting when every allowed node is overloaded.
-    updateRunStep(runId, 'find-slot', { inputs });
-    await persistRunNow(getRun(runId)!, 'find-slot host load selection');
-  }
+  const pinWait = await recordHostLoadSelection(runId, inputs, branchFleet.slots, automaticLoads);
+  if (pinWait) return { inputs, hostLoadWait: pinWait };
   const selectionReason = (machine: string) => automaticLoads?.get(machine)?.reason;
   const targetBranch = await resolveDispatchTargetBranch(
     {
@@ -1885,11 +1877,14 @@ async function findSlotAttempt(
     // the same CAS that refuses foreign reservations. A read-then-teardown
     // check would let a nudge reserve in the gap and have its in-flight
     // delivery killed here. The ordinary claim below consumes the fence.
-    await claimSelectedSlot(run.slotId, runId, generation, context, 'preparing', undefined, {
-      ...(replaceableWarm || becameFree ? { reserveOnly: true } : { takeoverLiveOwner: true }),
+    const slotId = run.slotId;
+    await whileDrainAdmits(runId, wizardSlot?.machine, generation, broadcastFn, async () => {
+      await claimSelectedSlot(slotId, runId, generation, context, 'preparing', undefined, {
+        ...(replaceableWarm || becameFree ? { reserveOnly: true } : { takeoverLiveOwner: true }),
+      });
+      await withRunSources(getRun(runId)!, () => prepareSlotForFreshReuse(slotId, runId));
+      await claimSelectedSlot(slotId, runId, generation, context, 'preparing');
     });
-    await withRunSources(getRun(runId)!, () => prepareSlotForFreshReuse(run.slotId!, runId));
-    await claimSelectedSlot(run.slotId, runId, generation, context, 'preparing');
     broadcastFn(Events.FLEET_UPDATED, { fleet: await loadFleetStatus() });
     return {
       inputs,
@@ -2203,27 +2198,19 @@ async function findSlotAttempt(
           // terminalize-prior-run + kill-worker-on-slot in the right order.
           // Fresh dispatch on the slot: pressure gate before claim/teardown.
           await assertEngineBoundSlotPressureAdmitted(runId, run, top.slot.machine);
-          // Atomic fence BEFORE destroying the prior worker — same rationale
-          // as the freshReuse wizard-shortcut above.
-          await claimSelectedSlot(
-            top.slot.slot,
-            runId,
-            generation,
-            context,
-            'preparing',
-            undefined,
-            {
+          const slotId = top.slot.slot;
+          // A drain covering the slot's machine holds the claim and teardown, not the card.
+          await whileDrainAdmits(runId, top.slot.machine, generation, broadcastFn, async () => {
+            // Atomic fence BEFORE destroying the prior worker, as in the wizard shortcut.
+            await claimSelectedSlot(slotId, runId, generation, context, 'preparing', undefined, {
               takeoverLiveOwner: true,
-            },
-          );
-          // Bind the slot BEFORE the destructive teardown: if preparation
-          // throws, failure cleanup locates the slot via run.slotId and can
-          // clear the reservation the fence just wrote.
-          updateRun(runId, { slotId: top.slot.slot });
-          await withRunSources(getRun(runId)!, () =>
-            prepareSlotForFreshReuse(top.slot.slot, runId),
-          );
-          await claimSelectedSlot(top.slot.slot, runId, generation, context, 'preparing');
+            });
+            // Bind the slot BEFORE the destructive teardown: if preparation throws, failure
+            // cleanup locates the slot via run.slotId and clears the fence's reservation.
+            updateRun(runId, { slotId });
+            await withRunSources(getRun(runId)!, () => prepareSlotForFreshReuse(slotId, runId));
+            await claimSelectedSlot(slotId, runId, generation, context, 'preparing');
+          });
           broadcastFn(Events.FLEET_UPDATED, { fleet: await loadFleetStatus() });
           return {
             inputs,

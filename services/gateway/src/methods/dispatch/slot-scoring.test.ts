@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import type { Run, RuntimeCapabilityCatalogEntry, SlotStatus } from '@farmslot/protocol';
 
+import { beginMachineDrain, cancelMachineDrain } from '../../core/gateway-drain.js';
+
 import {
   activeRunIds,
   activeRunSlotIds,
@@ -1059,4 +1061,16 @@ test('max_concurrent_runs skips a capped machine for automatic selection; a pin 
   assert.equal(merged.get('macwork')!.cpuIdlePercent, 40);
   assert.equal(merged.get('macwork')!.skipped, true);
   assert.equal(sampled.get('macwork')!.skipped, false, 'the input map is not mutated');
+});
+
+test('findBestSlot skips a draining machine until its drain ends', () => {
+  const slots = [slot({ slot: 'mini-1', machine: 'mini' }), slot({ slot: 'macwork-1' })];
+  assert.equal(findBestSlot(slots, 'demo-farm')?.slot, 'mini-1');
+  beginMachineDrain('mini', {}, undefined);
+  try {
+    assert.equal(findBestSlot(slots, 'demo-farm')?.slot, 'macwork-1');
+  } finally {
+    cancelMachineDrain('mini');
+  }
+  assert.equal(findBestSlot(slots, 'demo-farm')?.slot, 'mini-1');
 });

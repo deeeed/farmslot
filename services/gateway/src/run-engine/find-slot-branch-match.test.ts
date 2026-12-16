@@ -27,6 +27,8 @@ const core = await import('../core/index.js');
 const branches = await import('../dispatch/branch-checkout.js');
 const { registerDispatchPrRawReader } = await import('../dispatch/pr-raw-port.js');
 const { registerRunEngineMethodPorts } = await import('./method-ports.js');
+const { beginMachineDrain, cancelMachineDrain, machineDrainBlockers } =
+  await import('../core/gateway-drain.js');
 
 // Pool `app` per slot and the project's default app, for the app binding check (F306).
 // The project default is served by the core/index mock below.
@@ -139,6 +141,7 @@ let repoProbeError: string | undefined;
 let prHead = branch;
 const claims: string[] = [];
 const freshTeardowns: string[] = [];
+let cardFreshTeardown: ((slotId: string) => void) | undefined;
 let pools: PoolConfig[] = [];
 let candidateSourcePlans: (() => RunSlotSourcePlans) | undefined;
 const sourceAdmissions: string[] = [];
@@ -329,7 +332,9 @@ registerRunEngineMethodPorts({
   },
   collectBranchAffinityNudgeCandidates: async () => nudgeCandidates,
   prepareSlotForFreshReuse: async (id: string) => {
-    assert.equal(run.engineState?.flags?.freshReuse, true);
+    // Only the wizard shortcut tears down under its fresh-reuse flag; a card's fresh has none.
+    if (cardFreshTeardown) cardFreshTeardown(id);
+    else assert.equal(run.engineState?.flags?.freshReuse, true);
     freshTeardowns.push(id);
   },
   verifyBranchAffinityNudgeStillEligible: () => {
@@ -538,6 +543,7 @@ function reset(flowType: Run['flowType'], ticketOrPr: string): void {
   });
   claims.length = 0;
   freshTeardowns.length = 0;
+  cardFreshTeardown = undefined;
   pools = [];
   candidateSourcePlans = undefined;
   sourceAdmissions.length = 0;
@@ -963,6 +969,37 @@ test('find-slot queues an all-overloaded allowlist until an allowed node cools',
   assert.equal(run.steps[0]!.queuedSince, undefined);
 });
 
+for (const pin of ['allowlist', 'slot'] as const) {
+  // A lost wake never resumes (the load wait never times out), so the timeout fails the test.
+  test(
+    `find-slot waits for a draining node's sole ${pin} pin and wakes when the drain ends`,
+    { timeout: 2000 },
+    async (t) => {
+      reset('fix-bug', 'TAT-4137');
+      if (pin === 'slot') {
+        run.slotId = 'macpro-mmt-1';
+        freshPreview = true;
+        expectedTarget = undefined;
+      } else run.allowedSlots = ['macpro-mmt-1'];
+      beginMachineDrain('macpro', { reason: 'deploy' }, undefined);
+      t.after(() => cancelMachineDrain('macpro'));
+      afterLoadWait = async () => {
+        const step = run.steps.find((step) => step.name === 'find-slot')!;
+        assert.match(String(step.inputs?.hostLoadWaitReason), /Machine macpro is draining/);
+        assert.deepEqual(claims, [], 'nothing is claimed on a draining node');
+        assert.deepEqual(reuseCalls, [], 'a draining slot is waited for, never refused as unsafe');
+        // The load wait never times out here: only the drain ending can resume selection.
+        setImmediate(() => cancelMachineDrain('macpro'));
+        await new Promise(() => {});
+      };
+      const result = await executeFindSlotStep(run.id, run, 0, context);
+      assert.equal(result.outputs?.selectedSlot, 'macpro-mmt-1');
+      assert.deepEqual(loadWaits, [5_000]);
+      assert.deepEqual(claims, ['macpro-mmt-1']);
+    },
+  );
+}
+
 for (const change of ['cancel', 'pause', 'replay'] as const) {
   test(`find-slot stops its load wait after ${change} without claiming a slot`, async () => {
     reset('fix-bug', 'TAT-4137');
@@ -1164,6 +1201,67 @@ test('an operator affinity-card pick retains explicit pressure policy on an over
   assert.equal(result.outputs?.selectionMethod, 'human-override');
   assert.deepEqual(claims, [hot.slot]);
 });
+
+test(
+  'Kill & dispatch fresh on an open affinity card waits out a drain on its node, then counts',
+  { timeout: 2000 },
+  async (t) => {
+    reset('pr-complete', 'example-org/terminal#210');
+    const warm = slots[2]!;
+    Object.assign(warm, { lifecycle: 'busy', agent: 'working', branch });
+    pressureDecisions.set(warm.machine, loadDecision(warm.machine, 0.2));
+    // Skip-prepare keeps the finished-checkout cleanup, covered on its own above, off this path.
+    run.engineState!.flags = { skipPrepare: true };
+    nudgeCandidates = [
+      {
+        slot: warm,
+        uncommittedCount: 0,
+        uncommittedFiles: [],
+        nudgeCount: 0,
+        ctxPct: null,
+        prMatchKind: 'branch-slug',
+        riskFlags: [],
+        canNudge: false,
+      },
+    ];
+    t.after(() => cancelMachineDrain(warm.machine));
+    const census: string[][] = [];
+    cardFreshTeardown = () =>
+      census.push(machineDrainBlockers(warm.machine).map((b) => `${b.runId}:${b.step}`));
+    const step = run.steps.find((s) => s.name === 'find-slot')!;
+    let onHeld = () => {};
+    const held = new Promise<void>((resolve) => {
+      onHeld = resolve;
+    });
+    const finding = executeFindSlotStep(run.id, run, 0, {
+      ...context,
+      // The hold announces itself through the run-update broadcast.
+      broadcastFn: (event, payload) => {
+        if (/Held until drain ends/.test(String(step.detail))) onHeld();
+        context.broadcastFn(event, payload);
+      },
+      createEngineDecision: async (_id, reason) => {
+        assert.equal(reason, 'branch_affinity_nudge');
+        // The node starts draining while the card waits for the operator.
+        beginMachineDrain(warm.machine, { reason: 'deploy' }, undefined);
+        return 'fresh';
+      },
+    });
+    // Selection that settles without holding fails here instead of waiting out the timeout.
+    await Promise.race([
+      held,
+      finding.then(() => assert.fail('find-slot settled without holding for the drain')),
+    ]);
+    assert.deepEqual(freshTeardowns, [], 'the draining slot is never torn down');
+    assert.deepEqual(claims, [], 'the draining slot is not claimed');
+    cancelMachineDrain(warm.machine);
+    const result = await finding;
+    assert.equal(result.outputs?.selectedSlot, warm.slot);
+    assert.deepEqual(freshTeardowns, [warm.slot]);
+    assert.deepEqual(census, [[`${run.id}:find-slot`]], 'the teardown counts in the drain census');
+    assert.deepEqual(machineDrainBlockers(warm.machine), [], 'and leaves it once settled');
+  },
+);
 
 for (const card of ['affinity', 'slot-picker'] as const) {
   test(`an operator ${card} pick persists the same slot through find-slot replay`, async () => {

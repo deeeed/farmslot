@@ -10,6 +10,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { buildSync } from 'esbuild';
 
+// The deploy's drain stage, fast and on its own; it runs wherever this suite runs.
+import './deploy-node-drain.test.mjs';
+
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const protocolTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'node-deploy-protocol-'));
 after(() => fs.rmSync(protocolTemp, { recursive: true, force: true }));
@@ -75,6 +78,7 @@ const deployFixture = (t, prefix) => {
     'scripts/lib/node-cli-refresh.sh',
     'scripts/lib/node-token.sh',
     'scripts/lib/launchd-reload.sh',
+    'scripts/deploy-node-drain.sh',
     'scripts/lib/deploy-paths.mts',
     'services/node/package.json',
   ])
@@ -842,6 +846,7 @@ esac
       args = [],
       shell = '/bin/bash',
       nodeTokenFile = true,
+      gatewayIp = '127.0.0.1',
       env: extraEnv = {},
     } = {}) => {
       // rsync is stubbed, so stand in for the synced node: the compiled token
@@ -873,7 +878,7 @@ esac
         [
           path.join(root, 'scripts/deploy-node.sh'),
           machine,
-          '127.0.0.1',
+          ...(gatewayIp ? [gatewayIp] : []),
           '--instance',
           instance,
           ...(nodeTokenFile ? ['--node-token-file', path.join(root, 'node-token')] : []),
@@ -2992,4 +2997,37 @@ test('node pool sync copies gateway contents over stale node-local links', (t) =
   assert.equal(fs.readFileSync(installed, 'utf8'), current);
   assert.equal(fs.readFileSync(path.join(stale, file), 'utf8'), old);
   assert.equal(fs.readFileSync(path.join(gateway, file), 'utf8'), current);
+});
+
+// The drain itself is exercised fast in scripts/deploy-node-drain.test.mjs; these cover the
+// flags and the gateway the deploy binds the drain to, without a full fixture deploy.
+test('deploy-node --drain binds to the deployed instance gateway, not FARMSLOT_URL', (t) => {
+  const fixture = cliFixture(t);
+  // No gateway address: the drain must still follow the URL the node is given to dial.
+  const output = fixture.deploy({
+    instance: 'dev',
+    gatewayIp: null,
+    args: ['--drain', '--drain-timeout=12', '--dry-run'],
+    env: { FARMSLOT_URL: 'ws://127.0.0.1:7777' },
+  });
+  const [, url] =
+    /drain node fixture-machine via (\S+) timeout=12s before the service restart/.exec(output) ??
+    [];
+  const [, port] = /gateway=ws:\/\/127\.0\.0\.1:(\d+)/.exec(output) ?? [];
+  assert.ok(port, output);
+  assert.equal(url, `ws://127.0.0.1:${port}`, 'the drain goes where the dev node registers');
+  assert.notEqual(port, '7777');
+  assert.deepEqual(fixture.calls(), [], 'a dry run drains nothing');
+});
+
+test('deploy-node refuses --drain without a service restart or with a bad timeout', (t) => {
+  const fixture = cliFixture(t);
+  assert.throws(
+    () => fixture.deploy({ args: ['--drain', '--packs-only'], nodeTokenFile: false }),
+    /--drain applies to a node service restart/,
+  );
+  assert.throws(
+    () => fixture.deploy({ args: ['--drain', '--drain-timeout', '0'] }),
+    /--drain-timeout must be a positive whole number/,
+  );
 });

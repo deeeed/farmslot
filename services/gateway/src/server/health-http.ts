@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 
+import { isGatewayDraining } from '../core/gateway-drain.js';
 import { getGatewayListenSnapshot } from '../core/listen-address.js';
 import type { BackgroundHostStatus } from '../host-services/background/client.js';
 
@@ -21,6 +22,7 @@ export function serveHealth(
       instance: INSTANCE,
       uptime: process.uptime(),
       background: { state, since, restarts },
+      draining: isGatewayDraining(),
       ...(listen ? { listen } : {}),
     }),
   );

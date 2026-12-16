@@ -179,6 +179,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `fs.reveal`                             | fs               | bounded-write | —                                  | —                                  | Fs Reveal gateway method.                             |
 | `fs.write`                              | fs               | bounded-write | —                                  | —                                  | Fs Write gateway method.                              |
 | `gateway.doctor`                        | gateway          | read-only     | —                                  | —                                  | Gateway Doctor gateway method.                        |
+| `gateway.drain`                         | gateway          | bounded-write | —                                  | —                                  | Gateway Drain gateway method.                         |
 | `gateway.performance.get`               | gateway          | read-only     | —                                  | —                                  | Gateway Performance Get gateway method.               |
 | `gateway.performance.report`            | gateway          | bounded-write | —                                  | —                                  | Gateway Performance Report gateway method.            |
 | `gateway.ping`                          | gateway          | read-only     | —                                  | —                                  | Gateway Ping gateway method.                          |
@@ -242,6 +243,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.workspace.list`         | native           | read-only     | —                                  | —                                  | Native Session Workspace List gateway method.         |
 | `native.session.workspace.read`         | native           | read-only     | —                                  | —                                  | Native Session Workspace Read gateway method.         |
 | `native.session.workspace.resolve`      | native           | high-impact   | —                                  | —                                  | Native Session Workspace Resolve gateway method.      |
+| `node.drain`                            | node             | bounded-write | —                                  | —                                  | Node Drain gateway method.                            |
 | `node.health`                           | node             | bounded-write | —                                  | —                                  | Node Health gateway method.                           |
 | `node.health.all`                       | node             | bounded-write | —                                  | —                                  | Node Health All gateway method.                       |
 | `nodes.deploy`                          | nodes            | bounded-write | —                                  | —                                  | Nodes Deploy gateway method.                          |

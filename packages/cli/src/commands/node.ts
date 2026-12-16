@@ -7,6 +7,14 @@ import { resolveContext } from '../context.js';
 import { isMachineMode } from '../envelope.js';
 import { withProgress } from '../progress.js';
 
+import {
+  DEFAULT_DRAIN_TIMEOUT_SEC,
+  describeBlockers,
+  nodeDrainCall,
+  parseDrainTimeout,
+  waitForDrain,
+} from './drain.js';
+
 function formatNodeStatus(result: NodesListResult): string {
   const lines: string[] = [];
   lines.push(`${dim('Gateway protocol:')} ${result.gatewayProtocolVersion}`);
@@ -92,6 +100,53 @@ export function registerNodeCommand(program: Command): void {
         process.exit(1);
       }
     });
+
+  node
+    .command('drain <machine>')
+    .description(
+      'Hold new runs and executions on a node and wait until none is in flight. Running tmux workers, monitoring and Chat hosts stay alive; restarting the node clears the drain.',
+    )
+    .option(
+      '--drain-timeout <sec>',
+      `fail and cancel the drain after this many seconds (default ${DEFAULT_DRAIN_TIMEOUT_SEC})`,
+    )
+    .option('--cancel', 'cancel an active drain and reopen admissions')
+    .option(
+      '--hold-id <id>',
+      'name the hold this drain opens; with --cancel, cancel only that hold and leave any other',
+    )
+    .option('--reason <text>', 'recorded on the drain')
+    .action(
+      async (
+        machine: string,
+        opts: { drainTimeout?: string; cancel?: boolean; holdId?: string; reason?: string },
+        cmd: Command,
+      ) => {
+        const { client, output } = resolveContext(cmd);
+        const call = nodeDrainCall(client, machine);
+        try {
+          const status = opts.cancel
+            ? await call('cancel', opts.holdId ? { holdId: opts.holdId } : undefined)
+            : await waitForDrain(
+                call,
+                `node ${machine}`,
+                parseDrainTimeout(opts.drainTimeout),
+                opts.reason,
+                opts.holdId,
+              );
+          if (output.json) output.writeJson(status);
+          else
+            output.write(
+              opts.cancel
+                ? `${status.cancelPending ? yellow('cancel pending') : green('undrained')} node ${machine}${describeBlockers(status)}\n`
+                : `${green('drained')} node ${machine} until ${status.expiresAt}\n`,
+            );
+        } catch (err) {
+          output.error(err instanceof Error ? err.message : String(err));
+          process.exit(1);
+        }
+      },
+    );
 
   node
     .command('deploy <machine>')

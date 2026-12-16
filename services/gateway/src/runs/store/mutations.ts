@@ -12,6 +12,7 @@ import {
 import { appendDecisionHistoryFile, decisionHistoryFile } from '@farmslot/run-bundle';
 
 import { assertPRRunActivation } from '../../backlog/pr-admission.js';
+import { wakeRunWaiters } from '../../core/gateway-drain.js';
 import { invalidateLiveRecipeContextMemo } from '../../live-recipe/context.js';
 import { invalidateRecipeRunGroupCache } from '../../methods/filesystem.js';
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
@@ -93,6 +94,8 @@ function finalizeRunUpdateSideEffects(
   if (shouldInvalidateRecipeRunGroups) {
     invalidateRecipeRunGroupCache(id);
   }
+  // A cancel, pause or generation bump ends this run's drain-held step or placement wait now.
+  if ('status' in partial || 'engineState' in partial) wakeRunWaiters(id);
   if (shouldInvalidateLiveRecipeMemoForUpdate(partial)) {
     invalidateLiveRecipeContextMemo(id);
   }

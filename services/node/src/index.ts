@@ -91,6 +91,7 @@ import {
   nodeLinkReconnectDelay,
 } from './link/reconnect.js';
 import { discoverCaptureCapabilities } from './capture-capabilities.js';
+import { NodeDrain } from './drain.js';
 import { nodeReportedFarmPaths } from './farm-paths.js';
 import { resolveGatewayCredential } from './gateway-credential.js';
 import {
@@ -120,6 +121,7 @@ const sendTerminalInputOnce = createTerminalInputWriter(
 );
 const scrollTerminalPane = createTerminalScroller(tmux.tmuxOutput);
 
+const drain = new NodeDrain();
 const execConnections = new Map<WebSocket, ExecRequests>();
 const nodeLinkEnabled = configuredNodeLinkEnabled(MACHINE_NAME, resolveExecPoolDir());
 const nodeLinks = new Map<WebSocket, NodeLinkAgent>();
@@ -169,7 +171,7 @@ function connect(): void {
           );
           return;
         }
-        await handleRequest(frame, socket, requests);
+        await drain.handle(frame, socket, sendResponse, requests, handleRequest);
       }
     } catch (err) {
       console.error('Failed to handle message:', err);
