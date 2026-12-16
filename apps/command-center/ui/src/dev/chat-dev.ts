@@ -35,6 +35,7 @@ const mermaidMessage = (id: string, content: string): ChatMessage => ({
   timestamp: new Date(Date.now() - 30000).toISOString(),
 });
 
+const PROBE = 'http://127.0.0.1:8871/probe.png';
 /** Fenced Mermaid blocks: one that draws, one mermaid rejects, one still streaming. */
 const MOCK_MERMAID = [
   mermaidMessage(
@@ -43,18 +44,25 @@ const MOCK_MERMAID = [
   ),
   mermaidMessage('mermaid-invalid', '```mermaid\nflowchart LR\n  A --> -->\n```'),
   mermaidMessage('mermaid-streaming', '```mermaid\nsequenceDiagram\n  A->>B: hello'),
+  // Each would fetch the local probe port if drawn: refused by the text check or mermaid's parse.
+  ...[`"img": "${PROBE}"`, `label: &k img, *k : "${PROBE}"`, `[img]: "${PROBE}"`].map((data, i) =>
+    mermaidMessage(
+      `mermaid-external-image-${i}`,
+      `\`\`\`mermaid\nflowchart LR\n  A@{ ${data} }\n\`\`\``,
+    ),
+  ),
   mermaidMessage(
-    'mermaid-external-image',
-    '```mermaid\nflowchart LR\n  A@{ "img": "http://127.0.0.1:8871/probe.png", label: "logo" }\n```',
+    'mermaid-external-properties',
+    `\`\`\`mermaid\nsequenceDiagram\n  participant a; properties a: {"icon": "${PROBE}"}\n\`\`\``,
   ),
   mermaidMessage('mermaid-nested-fence', '````mermaid\nflowchart LR\n  A --> B\n```'),
   mermaidMessage(
-    'mermaid-icon-text',
-    '```mermaid\nsequenceDiagram\n  A->>B: Set icon: refresh\n```',
+    'mermaid-literal-brace',
+    '```mermaid\nsequenceDiagram\n  A->>B: Start PowerShell hashtable with @{\n```',
   ),
   mermaidMessage(
     'mermaid-label-icon',
-    '```mermaid\nflowchart LR\n  A@{ shape: rect, label: "Clear icon cache" }\n  %% C:\\temp\\foo\n```',
+    '```mermaid\nflowchart LR\n  A@{ shape: rect, label: "Clear icon cache" }\n  %% C:\\temp\\foo\n  %% Start PowerShell hashtable with @{\n```',
   ),
 ];
 

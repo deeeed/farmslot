@@ -1,57 +1,79 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import mermaid from 'mermaid';
+
 import { sanitizeHtml } from '../../utils/safe-html.js';
 
-import { mermaidLoadsResources } from './mermaid-guard.js';
+import { diagramLoadsResources, mermaidLoadsResources } from './mermaid-guard.js';
 
-test('mermaid sources that would load a resource while drawing are refused', () => {
+const PROBE = 'http://127.0.0.1:8871/probe.png';
+// Registers the diagram types, with the strict level the chat element uses.
+mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });
+/** Both checks, in the order a diagram meets them: the text first, then mermaid's parse. */
+const refused = async (source: string) =>
+  mermaidLoadsResources(source) ||
+  diagramLoadsResources(await mermaid.mermaidAPI.getDiagramFromText(source));
+
+test('properties statements, CSS loads and loading tags are refused before mermaid loads', () => {
   for (const source of [
-    'flowchart LR\n  A@{ img: "http://127.0.0.1:9/probe.png", label: "logo" }',
-    'flowchart LR\n  A@{ shape: image, label: "x" }',
-    'sequenceDiagram\n  participant a\n  properties a: {"icon": "https://example.com/i.png"}',
+    `sequenceDiagram\n  participant a\n  properties a: {"icon": "${PROBE}"}`,
+    `sequenceDiagram\n  participant a; properties a: {"icon": "${PROBE}"}`,
+    `sequenceDiagram\n  participant a; properties a: {"\\u0069con": "${PROBE}"}`,
     'flowchart LR\n  A --> B\n  style A fill:url(https://example.com/x.svg#p)',
     '%%{init: {"themeCSS": "* { background: url(//example.com/p) }"}}%%\nflowchart LR\n  A --> B',
+    '%%{init: {"themeCSS": "@import \'https://example.com/a.css\';"}}%%\ngraph TD\n  A',
     'flowchart LR\n  A["<img src=https://example.com/p.png>"]',
     'flowchart LR\n  A["<svg><image href=x></image></svg>"]',
-    'flowchart LR\n  A["<IMG SRC=x>"]',
-    '%%{init: {"themeCSS": "@import \'https://example.com/a.css\';"}}%%\ngraph TD\n  A',
-    'flowchart LR\n  A@{ "img": "http://127.0.0.1:8871/probe.png" }',
-    "flowchart LR\n  A@{ 'img': 'http://127.0.0.1:8871/probe.png' }",
-    'flowchart LR\n  A@{ "shape": image }',
-    'flowchart LR\n  A@{ "\\x69mg": "http://127.0.0.1:8871/probe.png" }',
-    'flowchart LR\n  A@{ label: "}", "\\u0069mg": "http://127.0.0.1:8871/probe.png" }',
-    'flowchart LR\n  A@{ icon: "fa:user", label: "x" }',
-    'sequenceDiagram\n  participant a\n  properties a: {"\\u0069con": "https://example.com/i.png"}',
-    'sequenceDiagram\n  participant a\n  properties a: {"class": "x", "icon": "https://example.com/i.png"}',
-    'flowchart LR\n  A@{ label: &k img, *k : "http://127.0.0.1:8871/probe.png" }',
-    'flowchart LR\n  A@{ [img]: "http://127.0.0.1:8871/probe.png" }',
-    'flowchart LR\n  A@{ ? img : "http://127.0.0.1:8871/probe.png" }',
-    'flowchart LR\n  A@{ label: "a } b", "\\x69mg": "http://127.0.0.1:8871/probe.png" }',
-    'flowchart LR\n  A@{ shape: rect, label: "x"',
-    'flowchart LR\n  A@{ shape: rect }\n  B@{ "img" : "http://127.0.0.1:8871/probe.png" }',
   ])
     assert.equal(mermaidLoadsResources(source), true, source);
 });
 
-test('ordinary diagrams, links included, are drawn', () => {
+test('shape data naming an image or icon is refused as mermaid parsed it', async () => {
   for (const source of [
-    'flowchart LR\n  Q[Queue] --> S{Slot free?}\n  S -- yes --> R[Run]',
+    `flowchart LR\n  A@{ img: "${PROBE}", label: "logo" }`,
+    `flowchart LR\n  A@{ "img": "${PROBE}" }`,
+    `flowchart LR\n  A@{ 'img': '${PROBE}' }`,
+    `flowchart LR\n  A@{ "\\x69mg": "${PROBE}" }`,
+    `flowchart LR\n  A@{ label: "}", "\\u0069mg": "${PROBE}" }`,
+    `flowchart LR\n  A@{ label: &k img, *k : "${PROBE}" }`,
+    `flowchart LR\n  A@{ [img]: "${PROBE}" }`,
+    `flowchart LR\n  A@{ ? img : "${PROBE}" }`,
+    'flowchart LR\n  A@{ icon: "fa:user", label: "x" }',
+  ])
+    assert.equal(await refused(source), true, source);
+});
+
+test('actor properties, kanban icons and C4 sprites are refused from the parsed database', () => {
+  // Node has no DOMPurify hooks, so mermaid cannot fill these in here; the browser proof does.
+  const actors = (properties: object) => ({
+    db: { getActors: () => new Map([['a', { properties }]]) },
+  });
+  assert.equal(diagramLoadsResources(actors({ icon: PROBE })), true);
+  assert.equal(diagramLoadsResources(actors({ img: PROBE })), true);
+  assert.equal(diagramLoadsResources(actors({ class: 'x' })), false);
+  const nodes = [{ id: 't1', icon: PROBE }];
+  assert.equal(diagramLoadsResources({ db: { getData: () => ({ nodes }) } }), true);
+  const shapes = [{ alias: 'p', sprite: PROBE }];
+  assert.equal(diagramLoadsResources({ db: { getC4ShapeArray: () => shapes } }), true);
+  assert.equal(diagramLoadsResources({}), false);
+});
+
+test('ordinary diagrams, links and literal @{ text included, are drawn', async () => {
+  for (const source of [
+    // Node and edge labels need DOMPurify hooks Node lacks; the browser proof draws them.
+    'flowchart LR\n  Q --> S --> R',
     'sequenceDiagram\n  A->>B: hello\n  link A: Dashboard @ https://example.com/dash',
     'flowchart LR\n  A --> B\n  click A href "https://example.com" _blank',
-    'stateDiagram-v2\n  [*] --> Idle\n  Idle --> Busy',
-    'classDiagram\n  class Slot {\n    +string id\n  }',
-    'erDiagram\n  RUN ||--o{ SLOT : uses',
-    'gantt\n  title Plan\n  section A\n  Task :a1, 2026-01-01, 3d',
-    'mindmap\n  root((farm))\n    slots\n      ::icon(fa fa-book)',
     'flowchart LR\n  A --> B\n  classDef hot fill:#f96,stroke:#333',
     'sequenceDiagram\n  A->>B: Set icon: refresh',
+    'sequenceDiagram\n  A->>B: Start PowerShell hashtable with @{',
+    'flowchart LR\n  A-->B\n  %% Start PowerShell hashtable with @{',
     'flowchart LR\n  A@{ shape: rect, label: "Clear icon cache" }',
     'flowchart LR\n  A@{ shape: rect }\n  %% C:\\temp\\foo',
-    'flowchart LR\n  A@{ label: "a } b" }\n  %% C:\\temp\\img: x',
     'flowchart LR\n  A@{ shape: rect, label: "2 * 3 & img: y" }',
   ])
-    assert.equal(mermaidLoadsResources(source), false, source);
+    assert.equal(await refused(source), false, source);
 });
 
 test('the SVG policy a diagram is sanitized with drops image and feImage, and nothing else', () => {

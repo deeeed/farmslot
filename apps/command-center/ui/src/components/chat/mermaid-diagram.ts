@@ -10,7 +10,7 @@ import { putCapped } from '../../utils/markdown.js';
 import { renderSanitizedHtml, type SafeHtml, sanitizeHtml } from '../../utils/safe-html.js';
 
 import { openMermaidDialog } from './mermaid-dialog.js';
-import { EXTERNAL_RESOURCES_ERROR, mermaidLoadsResources } from './mermaid-guard.js';
+import * as guard from './mermaid-guard.js';
 import { mermaidCss } from './mermaid-styles.js';
 
 type Mermaid = (typeof import('mermaid'))['default'];
@@ -66,14 +66,16 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 async function draw(source: string): Promise<Outcome> {
   // Checked before mermaid loads: rendering such a source fetches before anything sanitizes it.
-  if (mermaidLoadsResources(source)) return { error: EXTERNAL_RESOURCES_ERROR };
+  if (guard.mermaidLoadsResources(source)) return { error: guard.EXTERNAL_RESOURCES_ERROR };
   const api = await loadMermaid();
   // Invalid syntax is expected from a model: it shows as the block's status, not as a throw.
-  const valid = await api.parse(source).then(
-    () => null,
+  const parsed = await api.mermaidAPI.getDiagramFromText(source).then(
+    (diagram) => ({ diagram }),
     (error: unknown) => ({ error: message(error) }),
   );
-  if (valid) return valid;
+  if ('error' in parsed) return parsed;
+  // Parsed, not drawn: shape data and actor properties as mermaid read them, before any fetch.
+  if (guard.diagramLoadsResources(parsed.diagram)) return { error: guard.EXTERNAL_RESOURCES_ERROR };
   const id = `cm-mermaid-${++renders}`;
   try {
     const { svg } = await api.render(id, source);
