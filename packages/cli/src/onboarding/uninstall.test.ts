@@ -754,6 +754,66 @@ test('executeUninstallPlan kills each slot session before repos are removed, and
   }
 });
 
+test('purge stops the review worker sessions of this install and leaves every other session alive', async (t) => {
+  if (!(await tmuxAvailable())) {
+    t.skip('tmux is not installed');
+    return;
+  }
+
+  const root = mkdtempSync(join(tmpdir(), 'fs-uninstall-review-'));
+  const homeDir = join(tmpdir(), `fs-home-review-${root.slice(-8)}`);
+  const otherHome = mkdtempSync(join(tmpdir(), 'fs-other-home-'));
+  const reviewCwd = join(homeDir, 'review-workspaces', 'abc', 'runs', 'r1', 'source');
+  const otherReviewCwd = join(otherHome, 'review-workspaces', 'abc', 'runs', 'r2', 'source');
+  mkdirSync(join(root, 'farmslot', 'pool'), { recursive: true });
+  mkdirSync(reviewCwd, { recursive: true });
+  mkdirSync(otherReviewCwd, { recursive: true });
+  writeFileSync(join(root, 'state.json'), '{}');
+
+  const ownReview = `review-own-${process.pid}`;
+  const untagged = `farmslot_uninstall_untagged_${process.pid}`;
+  const otherReview = `review-other-${process.pid}`;
+  const start = (session: string, cwd: string, tag?: string): Promise<unknown> =>
+    execFileAsync('tmux', [
+      '-S',
+      tmuxSandbox!,
+      'new-session',
+      '-d',
+      '-s',
+      session,
+      '-c',
+      cwd,
+      'bash',
+      ...(tag ? [';', 'set-option', '-t', session, '@farmslot-review-workspace', tag] : []),
+    ]);
+  await start(ownReview, reviewCwd, 'ws-own');
+  await start(untagged, reviewCwd);
+  await start(otherReview, otherReviewCwd, 'ws-other');
+
+  try {
+    const plan = buildUninstallPlan(workspaceAt(root), baseState({ home_dir: homeDir }), {
+      history: 'delete',
+      home: 'delete',
+      dryRun: false,
+      purge: true,
+    });
+    const steps: string[] = [];
+    await executeUninstallPlan(plan, { step: (label) => steps.push(label) });
+
+    assert.ok(steps.includes(`stopped tmux session ${ownReview}`));
+    assert.ok(!hasTmuxSession(ownReview), 'the review worker session of this install was stopped');
+    assert.ok(hasTmuxSession(untagged), 'an untagged session must survive');
+    assert.ok(hasTmuxSession(otherReview), 'a review session of another install must survive');
+  } finally {
+    for (const s of [ownReview, untagged, otherReview]) {
+      spawnSync('tmux', ['-S', tmuxSandbox!, 'kill-session', '-t', `=${s}`]);
+    }
+    rmSync(root, { recursive: true, force: true });
+    rmSync(homeDir, { recursive: true, force: true });
+    rmSync(otherHome, { recursive: true, force: true });
+  }
+});
+
 test('purge sweeps a leaked writer and removes the whole workspace (incl unknown files) without crashing', async (t) => {
   if (!requirePgrep(t)) return;
   const root = mkdtempSync(join(tmpdir(), 'fs-uninstall-purge-'));
