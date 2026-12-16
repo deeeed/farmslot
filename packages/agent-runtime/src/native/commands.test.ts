@@ -352,3 +352,40 @@ test('standalone chats discover bundled skills after workspace skills and skip r
     undefined,
   );
 });
+
+test('importing native commands needs no @farmslot/skills; bundled discovery then fails loudly', async (t) => {
+  const { spawn } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const cwd = await mkdtemp(join(tmpdir(), 'bundled-skills-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  // Plain node on the built module (CI builds every package dist; locally run the package build
+  // first): a tsx child's cold start alone exceeds the per-test budget on a loaded host.
+  const commands = JSON.stringify(new URL('../../dist/native/commands.js', import.meta.url).href);
+  // `createRequire().resolve` goes through Module._resolveFilename on every supported Node.
+  const script = `import Module from 'node:module';
+const resolveFilename = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+  if (request.startsWith('@farmslot/skills'))
+    throw Object.assign(new Error("Cannot find module '" + request + "'"), { code: 'MODULE_NOT_FOUND' });
+  return resolveFilename.call(this, request, ...rest);
+};
+const m = await import(${commands});
+console.log('imported');
+m.discoverWorkspaceSkillCommands(${JSON.stringify(cwd)}, { HOME: ${JSON.stringify(cwd)} }, undefined, true);`;
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', script], {
+    cwd: fileURLToPath(new URL('../..', import.meta.url)),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk));
+  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk));
+  const code = await new Promise<number | null>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', resolve);
+  });
+  // The import succeeds; only bundled discovery fails, naming the missing module.
+  assert.equal(stdout.trim(), 'imported', stderr);
+  assert.notEqual(code, 0);
+  assert.match(stderr, /Cannot find module '@farmslot\/skills\/package\.json'/);
+});

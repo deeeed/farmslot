@@ -1,0 +1,1 @@
+- Declare `@farmslot/skills` as a dependency, so a focused `@farmslot/cli` install (the node CLI snapshot that `deploy-node.sh --cli-only` builds) includes it and `farmslot --version` no longer crashes with `Cannot find module '@farmslot/skills/package.json'`.
