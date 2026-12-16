@@ -360,7 +360,7 @@ export class NativeSessionView extends NativeSessionViewState {
       thinkingStreaming?: boolean;
       toolLive?: boolean;
       turnUsage?: NativeTurnUsage;
-      supersededCard?: boolean;
+      supersededCards?: ReadonlySet<number>;
     },
   ) {
     return renderTimelineEntry(this, entry, session, hidden, planOpen, options);

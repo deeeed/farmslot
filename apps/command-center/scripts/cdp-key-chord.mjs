@@ -8,9 +8,10 @@ export const KEY_CHORD_USAGE = '[Alt+|Control+|Meta+|Shift+]<1-9|Enter|Escape|Ta
 export function keyChordEvent(chord) {
   const names = chord.split('+');
   const key = names.pop();
-  const modifiers = names.reduce((bits, name) => bits | (MODIFIERS[name] ?? NaN), 0);
+  if (!names.every((name) => Object.hasOwn(MODIFIERS, name))) return undefined;
+  const modifiers = names.reduce((bits, name) => bits | MODIFIERS[name], 0);
   const keyCode = KEY_CODES[key] ?? (/^[1-9]$/.test(key) ? key.charCodeAt(0) : undefined);
-  if (keyCode === undefined || Number.isNaN(modifiers)) return undefined;
+  if (keyCode === undefined) return undefined;
   const code = /^[1-9]$/.test(key) ? `Digit${key}` : key === '/' ? 'Slash' : key;
   return {
     key,

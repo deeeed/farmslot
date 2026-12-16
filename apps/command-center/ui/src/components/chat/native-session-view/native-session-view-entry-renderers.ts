@@ -157,7 +157,7 @@ export function renderPlanEntry(
 function renderAssistantContent(
   host: NativeSessionViewState,
   entry: NativeTimelineEntry,
-  supersededCard: boolean,
+  supersededCards: ReadonlySet<number> | undefined,
 ) {
   const cached = host.cachedAssistantSegments(entry);
   if (!cached.segments.some((segment) => segment.type === 'card')) {
@@ -190,7 +190,7 @@ function renderAssistantContent(
       .receipt=${host.cardReceipts.get(cardKey)}
       .fleet=${liveFleet}
       .projects=${liveProjects}
-      ?superseded=${supersededCard}
+      ?superseded=${supersededCards?.has(segment.index) ?? false}
       ?disabled=${!host.canSend}
       .disabledReason=${disabledReason}
       .modelCatalog=${host.executionPicker.catalog}
@@ -221,7 +221,7 @@ function renderMessageEntryContent(
   entry: NativeTimelineEntry,
   session: NativeSessionInfo,
   turnUsage: NativeTurnUsage | undefined,
-  supersededCard: boolean,
+  supersededCards: ReadonlySet<number> | undefined,
 ) {
   const metaLabel =
     entry.kind === 'user' ? 'You' : entry.kind === 'assistant' ? session.runner : entry.event.at;
@@ -231,7 +231,7 @@ function renderMessageEntryContent(
         ? renderMessageAttachments(entry.event.attachments, host.sentAttachmentPreviews)
         : nothing}
       ${entry.kind === 'assistant'
-        ? renderAssistantContent(host, entry, supersededCard)
+        ? renderAssistantContent(host, entry, supersededCards)
         : entry.text
           ? renderMessageBody(
               host,
@@ -263,7 +263,7 @@ export function renderTimelineEntry(
     thinkingStreaming?: boolean;
     toolLive?: boolean;
     turnUsage?: NativeTurnUsage;
-    supersededCard?: boolean;
+    supersededCards?: ReadonlySet<number>;
   },
 ) {
   const proposal = entry.event.plan?.kind === 'proposal';
@@ -302,13 +302,7 @@ export function renderTimelineEntry(
         <span class="compaction-divider-label">${entry.text}</span>
       </div>`;
     } else {
-      body = renderMessageEntryContent(
-        host,
-        entry,
-        session,
-        turnUsage,
-        options?.supersededCard ?? false,
-      );
+      body = renderMessageEntryContent(host, entry, session, turnUsage, options?.supersededCards);
     }
   }
   return html`<article

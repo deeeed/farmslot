@@ -502,6 +502,57 @@ test('a host-queued message frees the composer, and a dropped one goes back to i
   assert.equal(stored.has(view.sessionKey('queued:session')), false);
 });
 
+test('a queued message edited from another client goes back to the composer with that edit', async () => {
+  const waiting = (text: string): NativeCommandReceipt => ({
+    commandId: 'queued',
+    generation: 'generation',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+    text,
+  });
+  const view = makeView(waiting(text), '');
+  await view.poll();
+  // Companion edits it in place; the host's receipt carries the new text while it waits.
+  Object.assign(view, { fixture: { read: async () => page(waiting('Edited in Companion.')) } });
+  await view.poll();
+  assert.equal(view.queuedCommands[0]?.text, 'Edited in Companion.');
+  // Cancelled: the settled receipt has no text, so only the refreshed copy can restore it.
+  Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
+  await view.poll();
+  assert.equal(view.draft, 'Edited in Companion.');
+});
+
+test("two tabs of one session keep each other's saved queued messages", async () => {
+  const waiting: NativeCommandReceipt = {
+    commandId: 'queued',
+    generation: 'generation',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+  };
+  const view = makeView(waiting, '');
+  const otherTab = {
+    sessionId: 'session',
+    executionNodeId: 'local',
+    generation: 'generation',
+    commandId: 'other-tab',
+    text: 'Queued from the other tab.',
+  };
+  stored.set(view.sessionKey('queued:session'), JSON.stringify([otherTab]));
+  await view.poll();
+  const saved = () =>
+    (
+      JSON.parse(stored.get(view.sessionKey('queued:session')) ?? '[]') as { commandId: string }[]
+    ).map((item) => item.commandId);
+  assert.deepEqual(saved(), ['other-tab', 'queued']);
+  Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
+  await view.poll();
+  assert.deepEqual(saved(), ['other-tab']);
+});
+
 test('terminal text added before a worker conversation opens lands in that conversation', async () => {
   const { queueNativeChatContext } = await import('./native-chat-context.js');
   const { nativeWorkerAttemptKey } = await import('./native-worker-target.js');

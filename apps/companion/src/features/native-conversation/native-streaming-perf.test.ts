@@ -80,7 +80,7 @@ test('turnUsageSignature is deterministic and sensitive to flat, nested, and mod
     streamingThinkingKeys: new Set(),
     liveToolKeys: new Set(),
     turnUsageByEntryKey: new Map([[5, a]]),
-    supersededCardKeys: new Set(),
+    supersededCardKeys: new Map(),
   });
   assert.equal(sigs.turnUsageSignature, `5:${turnUsageSignature(a)}`);
 });

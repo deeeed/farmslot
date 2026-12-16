@@ -1638,7 +1638,7 @@ export function reconcileQueuedCardReceipt(
 }
 
 /** Which decision a card asks for: its explicit `id`, else its kind and title. */
-export function interactiveCardIdentity(card: InteractiveCardEnvelope): string {
+function interactiveCardIdentity(card: InteractiveCardEnvelope): string {
   return card.id ? `id:${card.id}` : `${card.kind}:${card.title.trim().toLowerCase()}`;
 }
 
@@ -1649,25 +1649,28 @@ function parsedEntryCards(entry: { text: string }): InteractiveCardEnvelope[] {
 }
 
 /**
- * Identify assistant timeline entry keys whose cards a later assistant message asks again: every
- * card in the entry has a later card with the same identity. User messages never supersede a card,
- * since queued notifications from workers and other clients arrive as user turns while the
- * operator still has to answer it; a submitted or dismissed card carries its own receipt.
+ * The cards a later assistant message asks again, by entry key and card index: a card is replaced
+ * only by a later card with the same identity, so its other cards in the same message stay open.
+ * User messages never replace a card, since queued notifications from workers and other clients
+ * arrive as user turns while the operator still has to answer it; a submitted or dismissed card
+ * carries its own receipt.
  */
-export function resolveSupersededCardEntryKeys<
+export function resolveSupersededInteractiveCards<
   TEntry extends { key: number; kind: string; text: string },
 >(
   entries: readonly TEntry[],
   cardsOf: (entry: TEntry) => readonly InteractiveCardEnvelope[] = parsedEntryCards,
-): Set<number> {
-  const superseded = new Set<number>();
+): Map<number, ReadonlySet<number>> {
+  const superseded = new Map<number, ReadonlySet<number>>();
   const laterIdentities = new Set<string>();
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i]!;
     if (entry.kind !== 'assistant' || !entry.text.includes(INTERACTIVE_CARD_FENCE_TAG)) continue;
     const identities = cardsOf(entry).map(interactiveCardIdentity);
-    if (!identities.length) continue;
-    if (identities.every((identity) => laterIdentities.has(identity))) superseded.add(entry.key);
+    const replaced = new Set(
+      identities.flatMap((identity, index) => (laterIdentities.has(identity) ? [index] : [])),
+    );
+    if (replaced.size) superseded.set(entry.key, replaced);
     for (const identity of identities) laterIdentities.add(identity);
   }
   return superseded;

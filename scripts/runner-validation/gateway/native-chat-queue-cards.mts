@@ -12,18 +12,19 @@
  *     scripts/runner-validation/gateway/native-chat-queue-cards.mts --out <dir> [--only <node,...>]
  */
 import assert from 'node:assert/strict';
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, promisify } from 'node:util';
+import { parseArgs } from 'node:util';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
-import { freePort } from '../lib/isolated-stack.mts';
+import { startProofBrowser } from '../lib/command-center-proof-browser.mts';
+import { freePort, startReaper } from '../lib/isolated-stack.mts';
 
 const NODES = ['focus', 'steer', 'queue', 'drain', 'card-kept'] as const;
 type ProofNode = (typeof NODES)[number];
@@ -102,6 +103,15 @@ const person = auth.writer.createPrincipal(
 const credential = auth.writer.issueCredential(person.id, 'Queue browser');
 process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = owner.id;
 
+// The native supervisor is detached from the recipe's process group: if the proof is cancelled or
+// killed, the reaper stops its group.
+const reaper = startReaper();
+const supervisorLock = path.join(root, 'native/lock/owner.json');
+const watchSupervisor = setInterval(() => {
+  if (!fs.existsSync(supervisorLock)) return;
+  clearInterval(watchSupervisor);
+  reaper.group((JSON.parse(fs.readFileSync(supervisorLock, 'utf8')) as { pid: number }).pid);
+}, 100);
 const results: Record<string, { pass: boolean; detail: unknown }> = {};
 const children: ChildProcess[] = [];
 let server: ReturnType<typeof createServer> | undefined;
@@ -111,8 +121,6 @@ let session: NativeSessionInfo | undefined;
 let runError: unknown;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const walk =
-  "const walk=r=>[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot?[e,...walk(e.shadowRoot)]:[e]);const all=walk(document);";
 
 const run = async () => {
   const native = new NativeSessionClient(path.join(root, 'native'));
@@ -181,104 +189,16 @@ const run = async () => {
   };
   await sendTurn('Say hello.');
 
-  // The browser signs in with the person credential, as a person does: the page exchanges it
-  // for an expiring device session.
-  await writeFile(
-    path.join(root, 'home/gateways.json'),
-    JSON.stringify({
-      gateways: { proof: { url: gatewayUrl, authMode: 'token', secret: credential.secret } },
-    }),
-  );
-  const uiPort = await freePort();
-  const env = {
-    ...process.env,
-    FARMSLOT_GATEWAY: gatewayUrl,
-    FARMSLOT_GATEWAY_PROFILE: 'proof',
-    FARMSLOT_UI_URL: `http://127.0.0.1:${uiPort}`,
-    FARMSLOT_CDP_PORT: process.env.FARMSLOT_CDP_PORT ?? '9323',
-  };
-  const log = fs.openSync(path.join(output, 'vite.log'), 'w');
-  const ui = spawn(
-    process.execPath,
-    [
-      path.join(repo, 'node_modules/vite/bin/vite.js'),
-      '--host',
-      '127.0.0.1',
-      '--port',
-      String(uiPort),
-      '--strictPort',
-    ],
-    {
-      cwd: path.join(repo, 'apps/command-center/ui'),
-      env: { ...env, VITE_FARMSLOT_GATEWAY_URL: gatewayUrl },
-      stdio: ['ignore', log, log],
-    },
-  );
-  children.push(ui);
-  const uiDeadline = Date.now() + 120_000;
-  for (;;) {
-    try {
-      if ((await fetch(env.FARMSLOT_UI_URL)).ok) break;
-    } catch (error) {
-      if (!(error instanceof TypeError)) throw error;
-    }
-    assert.equal(ui.exitCode, null, 'isolated UI exited');
-    assert.ok(Date.now() < uiDeadline, 'isolated UI must start');
-    await delay(300);
-  }
-
-  const cdpScript = path.join(repo, 'apps/command-center/scripts/cdp.mjs');
-  // Asynchronous: the gateway runs in this process, and a synchronous child would stall it.
-  const runFile = promisify(execFile);
-  const cdp = async (...args: string[]): Promise<unknown> => {
-    const text = (
-      await runFile(process.execPath, [cdpScript, ...args], {
-        cwd: repo,
-        env,
-        encoding: 'utf8',
-        timeout: 60_000,
-      })
-    ).stdout.trim();
-    if (!text) return null;
-    try {
-      return JSON.parse(text);
-    } catch (error) {
-      // The helper prints evaluated strings as plain text.
-      if (!(error instanceof SyntaxError)) throw error;
-      return text;
-    }
-  };
   const route = `native?sessionId=${encodeURIComponent(session.id)}&executionNodeId=local`;
-  const probe = (body: string) => cdp('eval', route, `${walk}${body}`);
-  const shot = (name: string) => cdp('screenshot', route, path.join(output, `${name}.png`));
-  const waitFor = async <T,>(
-    body: string,
-    ok: (value: T) => boolean,
-    label: string,
-  ): Promise<T> => {
-    const deadline = Date.now() + 90_000;
-    let last: T | undefined;
-    while (Date.now() < deadline) {
-      last = (await probe(body)) as T;
-      if (ok(last)) return last;
-      await delay(300);
-    }
-    await shot(`timeout-${label.replace(/\W+/g, '-')}`);
-    throw new Error(`${label}: ${JSON.stringify(last)}`);
-  };
-  // The What's-new card can open over the page at any point after sign-in; a person closes it.
-  const dismissNews = async () => {
-    if (
-      await probe(
-        "return all.some(e=>e.matches('whats-new-modal')&&e.shadowRoot?.querySelector('button.primary'));",
-      )
-    )
-      await cdp('click', route, 'whats-new-modal >>> button.primary');
-  };
-  const click = async (selector: string) => {
-    await dismissNews();
-    await cdp('click', route, selector);
-  };
+  const { cdp, probe, waitFor, shot, dismissNews } = await startProofBrowser({
+    repo,
+    root,
+    output,
+    gatewayUrl,
+    secret: credential.secret,
+    route,
+    children,
+  });
   const check = async (node: ProofNode, prove: () => Promise<unknown>) => {
     if (!only.has(node)) return;
     try {
@@ -402,27 +322,39 @@ const run = async () => {
   await check('drain', async () => {
     await writeFile(path.join(workspace, 'release'), '');
     await held;
+    // FIFO: each queued message shows once, in the order it was queued.
     return waitFor<QueueState>(
       queueState,
-      (value) =>
-        value.items.length === 0 &&
-        messages.every((message) => value.bubbles.filter((b) => b.includes(message)).length === 1),
-      'queue drained in order, each message shown once',
+      (value) => {
+        const at = messages.map((message) => value.bubbles.findIndex((b) => b.includes(message)));
+        return (
+          value.items.length === 0 &&
+          at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1]!)) &&
+          messages.every((message) => value.bubbles.filter((b) => b.includes(message)).length === 1)
+        );
+      },
+      'queue drained in FIFO order, each message shown once',
     );
   });
 
   await check('card-kept', async () => {
-    const cardState = `return {open:all.filter(e=>e.matches('[data-testid=native-interactive-card]')).length,
-       replaced:all.filter(e=>e.matches('[data-testid=native-interactive-card-replaced]')).length,
-       ack:all.filter(e=>e.matches('chat-message')).some(e=>e.textContent.includes('ack: '))};`;
+    const worker = '[worker rev-1] review finished: 0 findings';
+    const cardState = `const cards=all.filter(e=>e.matches('[data-testid=native-interactive-card]'));
+       return {open:cards.length,
+         clickable:cards.flatMap(c=>[...(c.shadowRoot??c).querySelectorAll('button')]).filter(b=>!b.disabled).length,
+         replaced:all.filter(e=>e.matches('[data-testid=native-interactive-card-replaced]')).length,
+         worker:all.filter(e=>e.matches('article.user')).some(e=>e.textContent.includes(${JSON.stringify(worker)}))};`;
+    type CardState = { open: number; clickable: number; replaced: number; worker: boolean };
     await sendTurn('Show a card.');
-    await waitFor<{ open: number }>(cardState, (value) => value.open === 1, 'open choice card');
+    await waitFor<CardState>(cardState, (value) => value.open === 1, 'open choice card');
     // A worker notification arrives the way `farmslot chat send --queue` delivers it: a user turn.
-    await sendTurn('[worker rev-1] review finished: 0 findings');
-    return waitFor<{ open: number; replaced: number }>(
-      `${cardState.replace('return {', 'const s={')}; const turns=all.filter(e=>e.matches('article.user')).length; return {...s,turns};`,
-      (value) => value.open === 1 && value.replaced === 0,
-      'card still open after the worker message',
+    await sendTurn(worker);
+    // Only a snapshot that already shows the worker message can prove the card outlived it.
+    await waitFor<CardState>(cardState, (value) => value.worker, 'worker message rendered');
+    return waitFor<CardState>(
+      cardState,
+      (value) => value.worker && value.open === 1 && value.clickable > 0 && value.replaced === 0,
+      'card still open and clickable after the worker message',
     );
   });
 };
@@ -463,10 +395,10 @@ try {
       await new Promise<void>((resolve) => listening.close(() => resolve()));
   });
   // The private native host outlives the gateway: stop the supervisor this root started.
+  clearInterval(watchSupervisor);
   await step(async () => {
-    const lock = path.join(root, 'native/lock/owner.json');
-    if (!fs.existsSync(lock)) return;
-    const supervisor = JSON.parse(fs.readFileSync(lock, 'utf8')) as { pid: number };
+    if (!fs.existsSync(supervisorLock)) return;
+    const supervisor = JSON.parse(fs.readFileSync(supervisorLock, 'utf8')) as { pid: number };
     const argv = execFileSync('ps', ['-p', String(supervisor.pid), '-o', 'command='], {
       encoding: 'utf8',
     });
@@ -477,6 +409,7 @@ try {
       assert.ok(Date.now() < deadline, 'Timed out: private host cleanup');
       await delay(100);
     }
+    reaper.done();
   });
   await writeFile(
     path.join(output, 'result.json'),

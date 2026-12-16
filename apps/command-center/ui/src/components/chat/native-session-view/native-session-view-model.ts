@@ -5,7 +5,7 @@ import {
   type NativeSessionTargetParams,
   parseInteractiveCards,
   type QuickAskContext,
-  resolveSupersededCardEntryKeys,
+  resolveSupersededInteractiveCards,
 } from '@farmslot/protocol';
 import {
   nativeTimeline,
@@ -33,7 +33,11 @@ import type { NativeSessionCopilotTarget } from '../native-session-header.js';
 import { nativeWorkerViewKey } from '../native-worker-target.js';
 
 import type { NativeSessionViewState } from './native-session-view-state.js';
-import type { LocalCommand, ParsedCardCacheEntry } from './native-session-view-types.js';
+import type {
+  LocalCommand,
+  ParsedCardCacheEntry,
+  SupersededCards,
+} from './native-session-view-types.js';
 
 export function resolveLaunchChoices(host: NativeSessionViewState) {
   return host.catalog
@@ -190,11 +194,11 @@ export function getCachedAssistantSegments(
 export function computeSupersededCards(
   host: NativeSessionViewState,
   entries: readonly NativeTimelineEntry[],
-): Set<number> {
+): SupersededCards {
   if (host.supersededCardsCache?.entries === entries) {
     return host.supersededCardsCache.keys;
   }
-  const keys = resolveSupersededCardEntryKeys(entries, (entry) =>
+  const keys = resolveSupersededInteractiveCards(entries, (entry) =>
     host
       .cachedAssistantSegments(entry)
       .segments.flatMap((segment) => (segment.type === 'card' ? [segment.card] : [])),
@@ -280,34 +284,39 @@ export function applyMessageContextPrefix(host: NativeSessionViewState, text: st
   return `${prefix}\n\n${trimmed}`;
 }
 
+/** A saved local command for the selected session, or undefined when the record is not one. */
+export function storedLocalCommand(
+  value: unknown,
+  selectedId: string,
+  selectedNodeId: string,
+): LocalCommand | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const sessionId = 'sessionId' in value ? Reflect.get(value, 'sessionId') : undefined;
+  const executionNodeId =
+    ('executionNodeId' in value ? Reflect.get(value, 'executionNodeId') : undefined) ?? 'local';
+  const generation = 'generation' in value ? Reflect.get(value, 'generation') : undefined;
+  const commandId = 'commandId' in value ? Reflect.get(value, 'commandId') : undefined;
+  const text = 'text' in value ? Reflect.get(value, 'text') : undefined;
+  if (
+    sessionId === selectedId &&
+    executionNodeId === selectedNodeId &&
+    typeof generation === 'string' &&
+    typeof commandId === 'string' &&
+    typeof text === 'string'
+  ) {
+    return value as LocalCommand;
+  }
+  return undefined;
+}
+
 export function parseStoredLocalCommand(
   raw: string,
   selectedId: string,
   selectedNodeId: string,
 ): { command?: LocalCommand; error?: string } {
   try {
-    const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== 'object') {
-      return {
-        error:
-          'Saved delivery receipt is invalid. Use another session to avoid duplicate delivery.',
-      };
-    }
-    const sessionId = 'sessionId' in value ? Reflect.get(value, 'sessionId') : undefined;
-    const executionNodeId =
-      ('executionNodeId' in value ? Reflect.get(value, 'executionNodeId') : undefined) ?? 'local';
-    const generation = 'generation' in value ? Reflect.get(value, 'generation') : undefined;
-    const commandId = 'commandId' in value ? Reflect.get(value, 'commandId') : undefined;
-    const text = 'text' in value ? Reflect.get(value, 'text') : undefined;
-    if (
-      sessionId === selectedId &&
-      executionNodeId === selectedNodeId &&
-      typeof generation === 'string' &&
-      typeof commandId === 'string' &&
-      typeof text === 'string'
-    ) {
-      return { command: value as LocalCommand };
-    }
+    const command = storedLocalCommand(JSON.parse(raw), selectedId, selectedNodeId);
+    if (command) return { command };
     return {
       error: 'Saved delivery receipt is invalid. Use another session to avoid duplicate delivery.',
     };

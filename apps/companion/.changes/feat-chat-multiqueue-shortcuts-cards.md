@@ -1,0 +1,1 @@
+- Chat: an open card stays clickable when you reply in free text or a worker's queued message arrives; only a later card asking the same thing replaces it, and only that card.

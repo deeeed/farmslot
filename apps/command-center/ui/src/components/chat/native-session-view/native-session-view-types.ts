@@ -28,6 +28,9 @@ export type LocalCommand = {
   origin?: 'composer' | 'card';
 };
 
+/** Replaced cards: card indexes by timeline entry key. */
+export type SupersededCards = ReadonlyMap<number, ReadonlySet<number>>;
+
 export type ApprovalPolicy = Pick<NativeSessionInfo, 'approvalMode' | 'approvalModePending'>;
 
 export function sameApprovalPolicy(left: ApprovalPolicy, right: ApprovalPolicy): boolean {
