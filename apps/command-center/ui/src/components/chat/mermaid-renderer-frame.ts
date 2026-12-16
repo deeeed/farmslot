@@ -93,6 +93,9 @@ async function render(source: string): Promise<FrameReply> {
     // with holes, so a diagram that has one shows as source instead.
     if (/<(?:image|feimage)\b/i.test(svg))
       return { error: 'Mermaid image nodes are not supported' };
+    // Labels in <foreignObject> (math, HTML) do not survive sanitizing: show source, not blanks.
+    if (/<foreignobject\b/i.test(svg))
+      return { error: 'Mermaid HTML and math labels are not supported' };
     return standalone(sanitizeHtml(svg, { forbidTags: ['image', 'feimage'] }));
   } catch (error) {
     document.getElementById(`d${id}`)?.remove();

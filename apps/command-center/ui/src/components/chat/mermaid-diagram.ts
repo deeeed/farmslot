@@ -116,29 +116,30 @@ function startRenderer(): Renderer {
   return owner;
 }
 
-async function renderInFrame(source: string): Promise<FrameReply> {
-  const owner = (renderer ??= startRenderer());
-  let port: MessagePort;
-  try {
-    port = await owner.port;
-  } catch (error) {
-    // The frame is already torn down; the block shows why, and a later mount starts a new frame.
-    return { error: message(error), transient: true };
-  }
-  // One request in flight at a time, so each deadline covers only the render it waits for.
-  return serialized(
-    () =>
-      new Promise<FrameReply>((resolve) => {
-        const id = ++requests;
-        const timer = setTimeout(
-          () => teardown(owner, 'Mermaid renderer stopped answering'),
-          RENDER_TIMEOUT_MS,
-        );
-        owner.pending.set(id, { resolve, timer });
-        port.postMessage({ id, source });
-      }),
-  );
-}
+/**
+ * One render at a time, so each deadline covers only the render it waits for. The frame is picked
+ * when the job reaches the front, so a job queued behind a frame that failed gets a new one.
+ */
+const renderInFrame = (source: string): Promise<FrameReply> =>
+  serialized(async () => {
+    const owner = (renderer ??= startRenderer());
+    let port: MessagePort;
+    try {
+      port = await owner.port;
+    } catch (error) {
+      // The frame is already torn down; the block shows why, and a later job starts a new frame.
+      return { error: message(error), transient: true };
+    }
+    return new Promise<FrameReply>((resolve) => {
+      const id = ++requests;
+      const timer = setTimeout(
+        () => teardown(owner, 'Mermaid renderer stopped answering'),
+        RENDER_TIMEOUT_MS,
+      );
+      owner.pending.set(id, { resolve, timer });
+      port.postMessage({ id, source });
+    });
+  });
 
 async function draw(source: string): Promise<Outcome> {
   const reply = await renderInFrame(source);
