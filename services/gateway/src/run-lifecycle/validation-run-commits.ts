@@ -1,4 +1,5 @@
 import {
+  type ExecResult,
   isRecord,
   isTerminalRunStatus,
   type ParkedRunCommits,
@@ -44,6 +45,7 @@ interface SlotWorkOptions {
 }
 interface SlotMutationOptions extends SlotWorkOptions {
   verifyWork?: () => Promise<void>;
+  allowStaleIndexLock?: boolean;
 }
 
 interface SlotWorkCapture extends ParkedCapture {
@@ -145,6 +147,10 @@ export async function captureSlotWork(
   };
 }
 
+function execOnly({ stdout, stderr, exitCode }: ExecResult): ExecResult {
+  return { stdout, stderr, exitCode };
+}
+
 /** The fingerprint and all saved refs are checked inside the node-side reset batch. */
 export async function mutateSlotGit(
   vars: SlotVars,
@@ -152,15 +158,8 @@ export async function mutateSlotGit(
   options: SlotMutationOptions,
   command: string,
   exec: typeof execOnSlot,
-): Promise<import('@farmslot/protocol').ExecResult> {
-  const { stdout, stderr, exitCode } = await captureAndMutate(
-    vars,
-    project,
-    options,
-    command,
-    exec,
-  );
-  return { stdout, stderr, exitCode };
+): Promise<ExecResult> {
+  return execOnly(await captureAndMutate(vars, project, options, command, exec));
 }
 
 async function captureAndMutate(
@@ -182,6 +181,7 @@ async function captureAndMutate(
       extraRefs: (options.targetBranches ?? []).map((branch) => `refs/heads/${branch}`),
       targetTrees: options.targetTrees,
       stateTrees,
+      allowStaleIndexLock: options.allowStaleIndexLock,
     },
     capture,
     command,
@@ -194,7 +194,8 @@ async function captureAndMutate(
 export type SlotGitMutation = (
   command: string,
   targetTrees?: string[],
-) => Promise<import('@farmslot/protocol').ExecResult>;
+  options?: { allowStaleIndexLock?: boolean },
+) => Promise<ExecResult>;
 
 /**
  * Guarded commands of one sequence (a prepare) under one capture. The first command parks the
@@ -215,7 +216,7 @@ export function slotGitMutations(
   let held:
     | { capture: SlotWorkCapture; trees: Map<string, string>; stateTrees: string[]; state: string }
     | undefined;
-  const capture = async (command: string, targetTrees: string[]) => {
+  const capture: SlotGitMutation = async (command, targetTrees = [], lockOpts) => {
     const resolved = await resolveTrees(
       vars,
       [...new Set([...targetTrees, ...coverTrees()])],
@@ -224,30 +225,26 @@ export function slotGitMutations(
     // A target that does not resolve is still passed, so the park refuses it as before.
     const trees = [...new Set([...targetTrees, ...resolved.keys()])];
     const stateTrees = [...new Set(resolved.values())];
-    const {
-      capture: taken,
-      state,
-      ...result
-    } = await captureAndMutate(
+    const next = await captureAndMutate(
       vars,
       project,
-      { ...sequenceOptions(), targetTrees: trees },
+      { ...sequenceOptions(), targetTrees: trees, ...lockOpts },
       command,
       exec,
       stateTrees,
     );
-    held = { capture: taken, trees: resolved, stateTrees, state };
-    return result;
+    held = { capture: next.capture, trees: resolved, stateTrees, state: next.state };
+    return execOnly(next);
   };
-  return async (command, targetTrees = []) => {
+  return async (command, targetTrees = [], lockOpts) => {
     const current = held;
     if (!current || targetTrees.some((tree) => !current.trees.has(tree)))
-      return capture(command, targetTrees);
+      return capture(command, targetTrees, lockOpts);
     const options = sequenceOptions();
     await options.verifyWork?.();
-    if (!(await current.capture.ownerUnchanged())) return capture(command, targetTrees);
+    if (!(await current.capture.ownerUnchanged())) return capture(command, targetTrees, lockOpts);
     try {
-      const { state, ...result } = await executeSavedGitMutation(
+      const next = await executeSavedGitMutation(
         vars,
         {
           slotId: vars.slotId,
@@ -256,19 +253,20 @@ export function slotGitMutations(
           expectedTrees: Object.fromEntries(
             targetTrees.map((tree) => [tree, current.trees.get(tree) ?? '']),
           ),
+          ...lockOpts,
         },
         current.capture,
         current.state,
         command,
         exec,
       );
-      current.state = state;
-      return result;
+      current.state = next.state;
+      return execOnly(next);
     } catch (error) {
       // The checkout, a branch tip or a target tree changed since the last command: park again,
       // exactly as a capture per command would have, then run.
       if (error instanceof ParkedWorkError && error.code === 'PARKED_WORK_WORK_CHANGED')
-        return capture(command, targetTrees);
+        return capture(command, targetTrees, lockOpts);
       throw error;
     }
   };

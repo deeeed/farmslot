@@ -97,14 +97,21 @@ function exposedIgnoredPaths(targets) {
   }
   return [...exposed];
 }
-function waitForIndex(indexPath) {
+function waitForIndex(indexPath, allowStale = false) {
   const lock = path.resolve(repo,indexPath)+'.lock';
-  if(!exists(lock)) return;
+  let stat = exists(lock);
+  if(!stat) return;
+  if(allowStale && Date.now()-stat.mtimeMs > 30000) {
+    const probe = cp.spawnSync('lsof', ['--', lock], { stdio: 'ignore' });
+    const after = exists(lock);
+    if(!probe.error && probe.status === 1 && (!after || (after.ino === stat.ino && after.mtimeMs === stat.mtimeMs))) return;
+  }
+  const waitMs = typeof input.lockWaitMs === 'number' && input.lockWaitMs > 0 ? input.lockWaitMs : 60000;
   process.stderr.write('Waiting for Git index lock '+lock+'\n');
-  const until=Date.now()+60000, sleeper=new Int32Array(new SharedArrayBuffer(4));
+  const until=Date.now()+waitMs, sleeper=new Int32Array(new SharedArrayBuffer(4));
   while(exists(lock)) {
     const remaining=until-Date.now();
-    if(remaining<=0) fail('GIT_BUSY','Git index lock '+lock+' did not settle within 60000ms; no lock was removed');
+    if(remaining<=0) fail('GIT_BUSY','Git index lock '+lock+' did not settle within '+waitMs+'ms; no lock was removed');
     Atomics.wait(sleeper,0,0,Math.min(50,remaining));
   }
 }
@@ -281,12 +288,14 @@ function runCommand() {
   return {stdout:r.stdout||'',stderr:r.stderr||'',exitCode:r.status === null?1:r.status,state:quickState()};
 }
 function mutate() {
+  waitForIndex(text(['rev-parse','--git-path','index']), Boolean(input.allowStaleIndexLock));
   verify();
   return runCommand();
 }
 // A later step under the same capture: the saved snapshots still exist, and the checkout is as the
 // previous step left it. Anything else wrote in between: the caller parks again.
 function mutateSaved() {
+  waitForIndex(text(['rev-parse','--git-path','index']), Boolean(input.allowStaleIndexLock));
   for(const saved of input.saved || []) {
     if(refSha(saved.ref) !== saved.headSha || !refSha(metadataRef(saved.ref))) fail('SNAPSHOT_MISSING','A required parked snapshot is missing');
   }
@@ -298,6 +307,7 @@ function mutateSaved() {
   return runCommand();
 }
 function restore() {
+  waitForIndex(text(['rev-parse','--git-path','index']), false);
   verify();
   const saved=input.receipt;
   if(refSha(saved.ref) !== saved.headSha) fail('SNAPSHOT_MISSING','The selected parked snapshot is missing');
@@ -360,7 +370,7 @@ function prune() {
 }
 try {
   let value;
-  if(input.op==='waitIndex') { waitForIndex(text(['rev-parse','--git-path','index'])); value=true; }
+  if(input.op==='waitIndex') { waitForIndex(text(['rev-parse','--git-path','index']), false); value=true; }
   else if(input.op==='park')value=park();
   else if(input.op==='list')value=inventory();
   else if(input.op==='lookup') { const sha=refSha(input.ref); const meta=refSha(metadataRef(input.ref)); value={headSha:sha,metadata:meta?git(['cat-file','blob',meta]).stdout.toString('utf8'):null}; }

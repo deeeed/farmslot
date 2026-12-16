@@ -81,6 +81,10 @@ export interface GitExecDeps {
   runShow?: (input: GitShowPageInput) => Promise<GitShowBatchResult>;
 }
 
+// Status and diff refresh index stat metadata unless told not to, taking an
+// optional .git/index.lock that can race concurrent prepare checkouts.
+const OPTIONAL_LOCK_READ_COMMANDS = new Set(['status', 'diff']);
+
 export async function gitExec(
   slotId: string,
   args: string[],
@@ -94,9 +98,9 @@ export async function gitExec(
     slotVars,
     [
       'git',
-      // Status normally refreshes index stat metadata. An observed read must not
-      // invalidate its own filesystem source by taking that optional write lock.
-      ...(isWorkspaceObservedRead() ? ['--no-optional-locks'] : []),
+      ...(isWorkspaceObservedRead() || OPTIONAL_LOCK_READ_COMMANDS.has(args[0])
+        ? ['--no-optional-locks']
+        : []),
       ...(args[0] === 'diff' ? gitDiffArgs(args.slice(1)) : args),
     ],
     {
@@ -120,7 +124,10 @@ const UNTRACKED_DIFF_BUDGET = 8 * 1024 * 1024;
 
 // Git lists a file over core.bigFileThreshold as a binary new file without reading
 // it, so a file that does not fit the remaining budget is listed exactly that way.
-const NEW_FILE_DIFF = GIT_DIFF_COMMAND.replace(/^git /, () => 'git -c core.bigFileThreshold="$1" ');
+const NEW_FILE_DIFF = GIT_DIFF_COMMAND.replace(
+  /^git /,
+  () => 'git --no-optional-locks -c core.bigFileThreshold="$1" ',
+);
 
 // Untracked files diff as new files. `--no-index` exits 1 when the sides differ.
 const UNTRACKED_DIFF_SCRIPT = [
@@ -130,7 +137,7 @@ const UNTRACKED_DIFF_SCRIPT = [
   'tmp=$(mktemp "${TMPDIR:-/tmp}/farmslot-untracked.XXXXXX")',
   `trap 'rm -f "$tmp"' EXIT`,
   `new_file_diff() { ${NEW_FILE_DIFF} --full-index --no-index -- /dev/null "$file" > "$tmp" || [ $? -eq 1 ]; }`,
-  `git -c core.quotePath=false ls-files --others --exclude-standard -z -- "$@" | while IFS= read -r -d '' file; do`,
+  `git --no-optional-locks -c core.quotePath=false ls-files --others --exclude-standard -z -- "$@" | while IFS= read -r -d '' file; do`,
   '  [ -f "$file" ] || continue',
   '  if [ "$budget" -gt 1 ]; then new_file_diff "$budget"; fi',
   '  if [ "$budget" -le 1 ] || [ $(($(wc -c < "$tmp"))) -gt "$budget" ]; then new_file_diff 1; fi',

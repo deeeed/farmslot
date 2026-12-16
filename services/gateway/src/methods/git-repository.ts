@@ -48,15 +48,71 @@ export function nonGitBranchDiffResult(base?: string): GitBranchDiffResult {
   };
 }
 
+// Upstream `git diff` against the working tree refreshes stat metadata via
+// .git/index.lock even when --no-optional-locks is set. Copy the index to a
+// private temp file so read-only diffs never contend with prepare checkouts.
+const READONLY_GIT_DIFF_INDEX_SCRIPT = [
+  'tmp=""',
+  'cleanup() { [ -n "$tmp" ] && rm -f "$tmp" "$tmp.lock"; }',
+  'trap cleanup EXIT',
+  'idx=$(git --no-optional-locks rev-parse --git-path index 2>/dev/null || true)',
+  'if [ -n "$idx" ] && [ -f "$idx" ]; then',
+  '  tmp=$(mktemp "${TMPDIR:-/tmp}/farmslot-git-index.XXXXXX" 2>/dev/null || true)',
+  '  if [ -n "$tmp" ] && cp "$idx" "$tmp" 2>/dev/null; then',
+  '    export GIT_INDEX_FILE="$tmp"',
+  '  fi',
+  'fi',
+  'status=0',
+  '"$@" || status=$?',
+  'exit "$status"',
+].join('\n');
+
+const GIT_FLAGS_WITH_VALUE = new Set([
+  '-C',
+  '-c',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--config-env',
+]);
+
+function isWorkingTreeGitDiffArgv(argv: readonly string[]): boolean {
+  if (argv[0] !== 'git' || !argv.includes('--no-optional-locks')) return false;
+  let i = 1;
+  while (i < argv.length && argv[i].startsWith('-')) {
+    const flag = argv[i];
+    if (flag === '--') break;
+    i += GIT_FLAGS_WITH_VALUE.has(flag) ? 2 : 1;
+  }
+  if (argv[i] !== 'diff') return false;
+  for (let j = i + 1; j < argv.length; j++) {
+    const arg = argv[j];
+    if (arg === '--') break;
+    if (arg === '--cached' || arg === '--staged' || arg === '--no-index' || arg.includes('..')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Wrap slot git argv with farm git config, optional `LC_ALL`, and temporary
+ * index isolation for working-tree `git diff` reads marked `--no-optional-locks`.
+ */
+export function farmGitArgv(argv: string[], env?: Record<string, string>): string[] {
+  const wrapped = withFarmGitArgv(argv);
+  const withLocale = env?.LC_ALL ? ['env', `LC_ALL=${env.LC_ALL}`, ...wrapped] : wrapped;
+  return isWorkingTreeGitDiffArgv(argv)
+    ? ['bash', '-c', READONLY_GIT_DIFF_INDEX_SCRIPT, 'git-diff-readonly', ...withLocale]
+    : withLocale;
+}
+
 /**
  * Wrap slot git execution with farm git config and, when requested (e.g. `LC_ALL: 'C'`),
  * apply the locale via `env` in argv so both local and remote node execution observe it.
  */
-export const execFarmGitArgvOnSlot: typeof execArgvOnSlot = (vars, argv, options) => {
-  const wrapped = withFarmGitArgv(argv);
-  const lcAll = options?.env?.LC_ALL;
-  return execArgvOnSlot(vars, lcAll ? ['env', `LC_ALL=${lcAll}`, ...wrapped] : wrapped, options);
-};
+export const execFarmGitArgvOnSlot: typeof execArgvOnSlot = (vars, argv, options) =>
+  execArgvOnSlot(vars, farmGitArgv(argv, options?.env), options);
 
 /**
  * Normalize a `--numstat` rename path ("old => new" or "pre/{old => new}/post")

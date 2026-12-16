@@ -311,7 +311,11 @@ function mutationResult(value: unknown): ParkedMutationResult {
 export async function executeParkedGitMutation(
   vars: SlotVars,
   options: Pick<ParkedCaptureOptions, 'slotId' | 'extraRefs' | 'targetTrees' | 'repoKey'> &
-    StateTrees,
+    StateTrees & {
+      allowStaleIndexLock?: boolean;
+      /** @internal Test-only bounded wait override; defaults to 60s in production. */
+      lockWaitMs?: number;
+    },
   capture: ParkedCapture,
   command: string,
   exec: Executor = execOnSlot,
@@ -335,7 +339,12 @@ export async function executeParkedGitMutation(
 export async function executeSavedGitMutation(
   vars: SlotVars,
   options: Pick<ParkedCaptureOptions, 'slotId' | 'repoKey'> &
-    StateTrees & { expectedTrees?: Record<string, string> },
+    StateTrees & {
+      expectedTrees?: Record<string, string>;
+      allowStaleIndexLock?: boolean;
+      /** @internal Test-only bounded wait override; defaults to 60s in production. */
+      lockWaitMs?: number;
+    },
   capture: ParkedCapture,
   expectedState: string,
   command: string,

@@ -16,6 +16,7 @@ import {
   readlink,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -28,11 +29,17 @@ import vm from 'node:vm';
 import { isRecord } from '@farmslot/protocol/recipe';
 
 import type { execOnSlot } from '../core/exec.js';
+import {
+  CLEAR_INDEX_FLAGS_COMMAND,
+  REFRESH_INDEX_AND_UNLOCK_COMMAND,
+  UNLOCK_STALE_INDEX_LOCK_COMMAND,
+} from '../prepare/git-cleanup-commands.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
 import {
   executeParkedGitMutation,
   executeSavedGitMutation,
+  ParkedWorkError,
   parkGitWork,
   pruneParkedGitWork,
   readParkedGitWork,
@@ -41,14 +48,22 @@ import {
 } from './parked-work.js';
 import { PARKED_WORK_PROGRAM } from './parked-work-program.js';
 
+function execResultFromError(error: unknown) {
+  if (!(error instanceof Error) || !('stdout' in error) || !('stderr' in error)) throw error;
+  return {
+    stdout: String(error.stdout),
+    stderr: String(error.stderr),
+    exitCode: 'code' in error && typeof error.code === 'number' ? error.code : 1,
+  };
+}
+
 const execute = promisify(execFile);
 const localExec: typeof execOnSlot = async (_vars, command) => {
   try {
     const result = await execute('bash', ['-c', command]);
     return { ...result, exitCode: 0 };
   } catch (error) {
-    if (!(error instanceof Error) || !('stdout' in error) || !('stderr' in error)) throw error;
-    return { stdout: String(error.stdout), stderr: String(error.stderr), exitCode: 1 };
+    return execResultFromError(error);
   }
 };
 async function fixture(t: test.TestContext) {
@@ -530,6 +545,294 @@ test('prepare-style checkout waits for the preceding Git index writer', async (t
   assert.ok(observedWait, 'the checkout waits instead of failing on the preceding writer');
   assert.ok(originalLockPreserved, 'the waiter never deletes a live writer lock');
   assert.equal(git('branch', '--show-current'), 'ticket');
+});
+
+test('parked-work mutate and mutateSaved wait for a live Git index writer before running', async (t) => {
+  const { vars, repo, git, options } = await fixture(t);
+  const capture = await parkGitWork(vars, options, localExec);
+  const indexLock = path.join(repo, '.git/index.lock');
+
+  const waitWhileLocked = async (
+    action: (waitingExec: typeof execOnSlot) => Promise<{ exitCode: number; state: string }>,
+  ) => {
+    const holder = spawn('git', ['-C', repo, 'update-index', '--index-info']);
+    const closed = new Promise<void>((resolve) => holder.once('close', () => resolve()));
+    t.after(async () => {
+      if (!holder.stdin.writableEnded) holder.stdin.end();
+      await closed;
+    });
+    await new Promise<void>((resolve, reject) => {
+      const watcher = watch(path.dirname(indexLock), () => {
+        if (existsSync(indexLock)) resolve();
+      });
+      watcher.once('error', reject);
+      t.after(() => watcher.close());
+      holder.once('error', reject);
+      holder.once('close', () =>
+        reject(new Error('Git exited before its index lock was observed')),
+      );
+      if (existsSync(indexLock)) resolve();
+      else if (holder.exitCode !== null) reject(new Error('Git index writer already exited'));
+    });
+    let observedWait = false;
+    let preservedLock = false;
+    const waitingExec: typeof execOnSlot = async (_vars, command) => {
+      const pending = execute('bash', ['-c', command]);
+      pending.child.stderr?.on('data', (chunk) => {
+        if (!observedWait && String(chunk).includes('Waiting for Git index lock')) {
+          observedWait = true;
+          preservedLock = existsSync(indexLock) && holder.exitCode === null;
+          holder.stdin.end();
+        }
+      });
+      const result = await pending;
+      return { ...result, exitCode: 0 };
+    };
+    let outcome: { exitCode: number; state: string };
+    try {
+      outcome = await action(waitingExec);
+    } finally {
+      if (!holder.stdin.writableEnded) holder.stdin.end();
+      await closed;
+    }
+    assert.ok(observedWait, 'mutation waited for live index.lock');
+    assert.ok(preservedLock, 'waiter never deleted live index.lock');
+    assert.equal(outcome.exitCode, 0);
+    return outcome;
+  };
+
+  const first = await waitWhileLocked((exec) =>
+    executeParkedGitMutation(vars, { slotId: 'proof' }, capture, 'git checkout -q main', exec),
+  );
+  assert.equal(git('branch', '--show-current'), 'main');
+
+  await waitWhileLocked((exec) =>
+    executeSavedGitMutation(
+      vars,
+      { slotId: 'proof' },
+      capture,
+      first.state,
+      'git checkout -q ticket',
+      exec,
+    ),
+  );
+  assert.equal(git('branch', '--show-current'), 'ticket');
+});
+
+test('parked-work mutate fails closed with GIT_BUSY if index.lock stays held', async (t) => {
+  const { vars, repo, git, options } = await fixture(t);
+  const capture = await parkGitWork(vars, options, localExec);
+  const lock = path.join(repo, '.git/index.lock');
+  await writeFile(lock, 'unknown-owner');
+  let clock = 0;
+  let output = '';
+  class ClockDate extends Date {
+    static now() {
+      return clock;
+    }
+  }
+  vm.runInNewContext(PARKED_WORK_PROGRAM, {
+    require: createRequire(import.meta.url),
+    Buffer,
+    Date: ClockDate,
+    Atomics: {
+      wait: (_array: Int32Array, _index: number, _value: number, delay: number) => {
+        clock += delay;
+        return 'timed-out';
+      },
+    },
+    process: {
+      argv: [
+        'node',
+        JSON.stringify({
+          ...options,
+          repo,
+          op: 'mutate',
+          expectedFingerprint: capture.fingerprint,
+          saved: capture.receipts,
+          command: 'git checkout -q main',
+        }),
+      ],
+      env: process.env,
+      stdout: {
+        write: (text: string) => {
+          output += text;
+        },
+      },
+      stderr: { write: () => {} },
+    },
+  });
+  const result: unknown = JSON.parse(output);
+  assert.ok(isRecord(result));
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'GIT_BUSY');
+  assert.match(String(result.message), /index\.lock.*60000ms/);
+  assert.equal(clock, 60000);
+  assert.equal(await readFile(lock, 'utf8'), 'unknown-owner');
+  assert.equal(git('branch', '--show-current'), 'ticket');
+});
+
+test('parked-work mutate and mutateSaved re-verify after waiting and reject WORK_CHANGED when the writer stages changes', async (t) => {
+  const { vars, repo, git, options } = await fixture(t);
+  const capture = await parkGitWork(vars, options, localExec);
+  const indexLock = path.join(repo, '.git/index.lock');
+
+  const expectRejectedWriteDuringWait = async (
+    stagedContent: string,
+    action: (waitingExec: typeof execOnSlot) => Promise<unknown>,
+  ) => {
+    const blobSha = execFileSync('git', ['-C', repo, 'hash-object', '-w', '--stdin'], {
+      input: stagedContent,
+      encoding: 'utf8',
+    }).trim();
+    const holder = spawn('git', ['-C', repo, 'update-index', '--index-info']);
+    const closed = new Promise<void>((resolve) => holder.once('close', () => resolve()));
+    t.after(async () => {
+      if (!holder.stdin.writableEnded) holder.stdin.end();
+      await closed;
+    });
+    await new Promise<void>((resolve, reject) => {
+      const watcher = watch(path.dirname(indexLock), () => {
+        if (existsSync(indexLock)) resolve();
+      });
+      watcher.once('error', reject);
+      t.after(() => watcher.close());
+      holder.once('error', reject);
+      holder.once('close', () =>
+        reject(new Error('Git exited before its index lock was observed')),
+      );
+      if (existsSync(indexLock)) resolve();
+      else if (holder.exitCode !== null) reject(new Error('Git index writer already exited'));
+    });
+    let observedWait = false;
+    const waitingExec: typeof execOnSlot = async (_vars, command) => {
+      const pending = execute('bash', ['-c', command]);
+      pending.child.stderr?.on('data', (chunk) => {
+        if (!observedWait && String(chunk).includes('Waiting for Git index lock')) {
+          observedWait = true;
+          holder.stdin.end(`100644 ${blobSha}\ttracked\n`);
+        }
+      });
+      try {
+        const result = await pending;
+        return { ...result, exitCode: 0 };
+      } catch (error) {
+        return execResultFromError(error);
+      }
+    };
+    try {
+      await assert.rejects(
+        action(waitingExec),
+        (error: unknown) =>
+          error instanceof ParkedWorkError && error.code === 'PARKED_WORK_WORK_CHANGED',
+      );
+    } finally {
+      if (!holder.stdin.writableEnded) holder.stdin.end();
+      await closed;
+    }
+    assert.ok(observedWait, 'waited for live index writer before verifying state');
+  };
+
+  await expectRejectedWriteDuringWait('staged while locked\n', (exec) =>
+    executeParkedGitMutation(vars, { slotId: 'proof' }, capture, 'git checkout -q main', exec),
+  );
+  assert.equal(git('branch', '--show-current'), 'ticket');
+  assert.match(git('diff', '--cached', '--', 'tracked'), /staged while locked/);
+
+  const savedCapture = await parkGitWork(
+    vars,
+    { ...options, operationKey: 'saved-writer' },
+    localExec,
+  );
+  const first = await executeParkedGitMutation(
+    vars,
+    { slotId: 'proof' },
+    savedCapture,
+    'git checkout -q main',
+    localExec,
+  );
+  await expectRejectedWriteDuringWait('staged during mutateSaved\n', (exec) =>
+    executeSavedGitMutation(
+      vars,
+      { slotId: 'proof' },
+      savedCapture,
+      first.state,
+      'git checkout -q ticket',
+      exec,
+    ),
+  );
+  assert.equal(git('branch', '--show-current'), 'main');
+  assert.match(git('diff', '--cached', '--', 'tracked'), /staged during mutateSaved/);
+});
+
+test('stale unowned index.lock passthrough requires opt-in and never unblocks restore, waitIndex, or default mutate', async (t) => {
+  const { vars, repo, git, options } = await fixture(t);
+  // Written before parking, so the capture fingerprint covers it and restore's own
+  // preconditions hold: only the lock guard can refuse it.
+  const untrackedFile = path.join(repo, 'untracked-keep');
+  await writeFile(untrackedFile, 'keep me\n');
+  const capture = await parkGitWork(vars, options, localExec);
+  const lock = path.join(repo, '.git/index.lock');
+  await writeFile(lock, 'stale-owner');
+  const staleAt = new Date(Date.now() - 60_000);
+  await utimes(lock, staleAt, staleAt);
+
+  for (const requestInput of [
+    {
+      op: 'mutate',
+      repo,
+      slotId: 'proof',
+      expectedFingerprint: capture.fingerprint,
+      saved: capture.receipts,
+      command: 'true',
+      allowStaleIndexLock: false,
+      lockWaitMs: 150,
+    },
+    {
+      op: 'restore',
+      repo,
+      slotId: 'proof',
+      expectedFingerprint: capture.fingerprint,
+      saved: capture.receipts,
+      receipt: capture.receipts[0],
+      lockWaitMs: 150,
+    },
+    {
+      op: 'waitIndex',
+      repo,
+      slotId: 'proof',
+      lockWaitMs: 150,
+    },
+  ]) {
+    const envelope = await runProgram(requestInput);
+    assert.equal(envelope.ok, false, String(requestInput.op));
+    assert.equal(envelope.code, 'GIT_BUSY', String(requestInput.op));
+  }
+  assert.equal(existsSync(untrackedFile), true, 'restore must not clean before lock clears');
+  assert.equal(await readFile(lock, 'utf8'), 'stale-owner');
+
+  // Prepare's two-step sequence: the unlock-prefixed flag sweep, then the unlock-prefixed reset.
+  const sweep = await executeParkedGitMutation(
+    vars,
+    { slotId: 'proof', allowStaleIndexLock: true, lockWaitMs: 150 },
+    capture,
+    `${UNLOCK_STALE_INDEX_LOCK_COMMAND}; ${CLEAR_INDEX_FLAGS_COMMAND}`,
+    localExec,
+  );
+  assert.equal(sweep.exitCode, 0, sweep.stderr);
+  assert.equal(existsSync(lock), false, 'flag sweep drops the stale unowned lock');
+  const reset = await executeSavedGitMutation(
+    vars,
+    { slotId: 'proof', allowStaleIndexLock: true, lockWaitMs: 150 },
+    capture,
+    sweep.state,
+    `${REFRESH_INDEX_AND_UNLOCK_COMMAND}; git checkout -q main && git reset --hard HEAD`,
+    localExec,
+  );
+  assert.equal(reset.exitCode, 0, reset.stderr);
+  assert.equal(git('branch', '--show-current'), 'main');
+  assert.equal(git('status', '--porcelain', '--untracked-files=no'), '');
+  assert.equal(existsSync(untrackedFile), true);
 });
 
 test('an ignored file that reset would expose to clean is retained in the original snapshot', async (t) => {
