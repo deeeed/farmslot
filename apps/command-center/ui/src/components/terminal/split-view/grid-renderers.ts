@@ -10,6 +10,7 @@ import { getState } from '../../../state.js';
 import { hashParams } from '../../../utils/url-state.js';
 import { renderChatGlyph } from '../../shared/chat-icon.js';
 import { heldDataIsSaved } from '../../shared/resource-query-controller.js';
+import { renderRunnerModelBadge } from '../../shared/runner-model-badge-render.js';
 import { resolveSplitViewContextSelection } from '../split-view-context-model.js';
 import {
   encodeNativePaneKey,
@@ -41,22 +42,43 @@ import {
   showActiveRuns,
   showPinnedSlots,
 } from './pane-actions-controller.js';
+import {
+  paneDropHandlers,
+  type PaneKeys,
+  renderPaneArrangeBar,
+  renderPaneMoveControls,
+  renderSessionTintPicker,
+} from './pane-arrange.js';
+import { chatOnlyReorderable, sortByKeys, stableMountOrder } from './pane-order.js';
 import { saveSplitViewPreferences } from './persistence-controller.js';
 import {
   buildAttentionLookupContext,
   currentRunIdForSlot,
   maxSplitSlots,
   splitGridStyle,
-  splitPaneKey,
 } from './selectors.js';
+import {
+  nativePaneIdentity,
+  paneTintKey,
+  splitPaneKey,
+  terminalPaneName,
+} from './session-identity.js';
+import { sessionTintStyle } from './session-tint.js';
 import { type TerminalSplitViewHost, waitForCurrentWorkerInventory } from './types.js';
 
 function renderNativeGridPane(
   host: TerminalSplitViewHost,
   ref: NativeSessionPaneRef,
   attention: SessionAttentionStatus,
+  paneKeys: PaneKeys,
 ) {
   const info = resolveNativePaneHeaderInfo(ref, host._nativeSessions, host._copilotSession);
+  const identity = nativePaneIdentity(
+    ref,
+    host._nativeSessions,
+    host._copilotSession,
+    info.isCopilot,
+  );
   const paneKey = encodeNativePaneKey(ref);
   const expanded = host._expandedPane === paneKey;
   const showAttentionBadge = attention.kind === 'needs-input' || attention.kind === 'stalled';
@@ -66,12 +88,14 @@ function renderNativeGridPane(
     data-pane-attention=${attention.kind}
   >
     <header class="native-pane-header">
+      ${renderPaneMoveControls(host, paneKey, paneKeys, identity.name)}
       <span class="session-kind-badge ${info.isCopilot ? 'copilot' : 'native'}"
         >${info.isCopilot ? nothing : renderChatGlyph(10)}${info.badge}</span
       >
-      <span class="native-pane-status" style="--pane-status-color:${info.statusColor}">
-        <span class="native-pane-status-dot"></span>${info.statusLabel}
-      </span>
+      <span class="native-pane-title" title=${info.title}
+        ><span class="session-name" data-testid="pane-session-name">${identity.name}</span></span
+      >
+      ${renderRunnerModelBadge(identity, '')}
       ${showAttentionBadge
         ? html`<span
             class="pane-attention-badge ${attention.kind}"
@@ -81,9 +105,14 @@ function renderNativeGridPane(
             ${attention.label}
           </span>`
         : nothing}
-      <span class="native-pane-title" title=${info.title}>${info.title}</span>
-      <span class="native-pane-node">${ref.executionNodeId}</span>
+      <span class="native-pane-status" style="--pane-status-color:${info.statusColor}">
+        <span class="native-pane-status-dot"></span>${info.statusLabel}
+      </span>
+      <span class="native-pane-node"
+        >${ref.executionNodeId}${identity.folder ? ` · ${identity.folder}` : ''}</span
+      >
       <div class="native-pane-actions">
+        ${renderSessionTintPicker(host, paneKey, identity.name, 'pane')}
         <workspace-pin
           .nativeSessionId=${ref.sessionId}
           .executionNodeId=${ref.executionNodeId}
@@ -350,8 +379,9 @@ function renderPaneContent(
   attention: SessionAttentionStatus,
   workerScope: string,
   mountedWorkers: Set<string> | undefined,
+  paneKeys: PaneKeys,
 ) {
-  if (pane.type === 'native') return renderNativeGridPane(host, pane.ref, attention);
+  if (pane.type === 'native') return renderNativeGridPane(host, pane.ref, attention, paneKeys);
   if (pane.type === 'run') return renderRunPaneContent(host, pane.runId);
   if (pane.type === 'worker') {
     return renderWorkerPaneContent(host, pane, workerScope, mountedWorkers);
@@ -365,16 +395,20 @@ function renderPaneContent(
 export function buildSplitViewPanes(host: TerminalSplitViewHost) {
   const max = maxSplitSlots(host);
   const slotsToShow = host._selectedSlots.slice(0, max);
-  const allPanes: TerminalPane[] = [
+  // Chat panes first in canonical URL order; only chat-only grids reorder (see pane-arrange).
+  const naturalPanes: TerminalPane[] = [
     ...host._selectedNativeSessions.map((ref) => ({ type: 'native' as const, ref })),
     ...host._selectedRuns.map((runId) => ({ type: 'run' as const, runId })),
     ...host._selectedWorkers.map((ref) => ({ type: 'worker' as const, ref })),
     ...slotsToShow.map((slotId, index) => ({ type: 'slot' as const, slotId, index })),
   ];
-  return { max, slotsToShow, allPanes, panes: allPanes.slice(0, max) };
+  return { max, slotsToShow, allPanes: naturalPanes, panes: naturalPanes.slice(0, max) };
 }
 
-export function renderSplitViewGrid(host: TerminalSplitViewHost, panes: TerminalPane[]) {
+export function renderSplitViewGrid(
+  host: TerminalSplitViewHost,
+  { panes }: Pick<ReturnType<typeof buildSplitViewPanes>, 'panes'>,
+) {
   const activeExpandedPane =
     host._expandedPane && panes.some((pane) => splitPaneKey(pane) === host._expandedPane)
       ? host._expandedPane
@@ -410,20 +444,48 @@ export function renderSplitViewGrid(host: TerminalSplitViewHost, panes: Terminal
   }
 
   const attentionCtx = buildAttentionLookupContext(host);
+  const paneKeys: PaneKeys = {
+    visible: panes.map(splitPaneKey),
+    reorderable: chatOnlyReorderable(panes.map((pane) => pane.type)),
+  };
+  host._paneMountOrder = stableMountOrder(host._paneMountOrder, paneKeys.visible);
 
   return html`<div
     class="grid ${activeExpandedPane ? 'expanded' : ''}"
     style="${activeExpandedPane ? '' : splitGridStyle(host, paneCount)}"
   >
-    ${repeat(panes, splitPaneKey, (pane) => {
+    ${repeat(sortByKeys(panes, host._paneMountOrder, splitPaneKey), splitPaneKey, (pane) => {
       const attention = classifyPaneAttention(pane, attentionCtx);
+      const key = splitPaneKey(pane);
+      const drop = paneDropHandlers(host, key, paneKeys);
+      const tintKey = paneTintKey(
+        pane,
+        pane.type === 'slot'
+          ? attentionCtx.slots.find((slot) => slot.slot === pane.slotId)
+          : undefined,
+      );
+      const tint = tintKey ? host._sessionTints[tintKey] : undefined;
       return html`<div
         class="pane-slot split-pane"
+        data-pane-key=${key}
+        data-pane-drag=${paneDragState(host, key)}
         data-pane-attention=${attention.kind}
-        ?hidden=${Boolean(activeExpandedPane && splitPaneKey(pane) !== activeExpandedPane)}
+        data-session-tint=${tint ?? nothing}
+        style=${`order:${paneKeys.visible.indexOf(key)};${sessionTintStyle(tint)}`}
+        ?hidden=${Boolean(activeExpandedPane && key !== activeExpandedPane)}
+        @dragover=${drop.dragover}
+        @drop=${drop.drop}
       >
-        ${renderPaneContent(host, pane, attention, workerScope, mountedWorkers)}
+        ${pane.type === 'native'
+          ? nothing
+          : renderPaneArrangeBar(host, key, tintKey, terminalPaneName(pane, host._runs))}
+        ${renderPaneContent(host, pane, attention, workerScope, mountedWorkers, paneKeys)}
       </div>`;
     })}
   </div>`;
+}
+
+function paneDragState(host: TerminalSplitViewHost, key: string) {
+  if (!host._draggingPane) return nothing;
+  return host._draggingPane === key ? 'source' : 'target';
 }

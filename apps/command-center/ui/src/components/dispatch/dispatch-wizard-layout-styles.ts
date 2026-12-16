@@ -286,12 +286,6 @@ export const dispatchWizardLayoutStyles = css`
     color: ${unsafeCSS(colors.textSecondary)};
   }
 
-  .execution-summary-chip--accent {
-    border-color: ${unsafeCSS(colors.accent)}55;
-    color: ${unsafeCSS(colors.accent)};
-    background: ${unsafeCSS(colors.accent)}12;
-  }
-
   .advanced-toggle-btn {
     display: inline-flex;
     align-items: center;
