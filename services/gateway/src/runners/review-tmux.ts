@@ -41,7 +41,7 @@ import {
   workspaceTerminalSessionCreateArgv,
 } from './launch-command.js';
 import { getRunnerDefinition } from './registry.js';
-import { reviewTerminalHelperArgv } from './review-terminal-helper.js';
+import { reviewTerminalHelperCall } from './review-terminal-helper.js';
 import {
   REVIEW_STARTUP_TIMEOUT_MS,
   type ReviewTmuxOperationResult,
@@ -357,8 +357,7 @@ export async function reviewTmuxOperation(
     baseline?.reviewWorkspace?.taskPath ?? w.taskPath,
     'inputs/runtime/node_modules/@farmslot/agent-runtime/scripts/review-terminal.cjs',
   );
-  const argv = await reviewTerminalHelperArgv(script);
-  const stdin = JSON.stringify(input);
+  const { argv, stdin } = await reviewTerminalHelperCall(script, input);
   // The in-pane guard refuses a resume whose transcript is gone, but it refuses
   // *inside* the pane: this helper would already have recorded a new delivery
   // window and reported `resumed: true` while that pane exits. So the same check

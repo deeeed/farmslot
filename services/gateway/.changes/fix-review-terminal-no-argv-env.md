@@ -1,1 +1,2 @@
-- Review terminal launches send the helper input, environment included, on stdin, so neither the gateway-to-helper argv nor the helper-to-tmux argv carries secret values.
+- Review terminal launches and resumes send the helper input, environment included, on stdin, so neither the gateway-to-helper argv nor the helper-to-tmux argv carries secret values. Credential-free stop and inspect stay on argv, so they still work on nodes that predate exec stdin.
+- A remote command with stdin is refused before dispatch, with an upgrade message, when its node does not declare exec stdin support.

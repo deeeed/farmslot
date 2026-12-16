@@ -12,9 +12,9 @@ mock.module('../core/exec.js', {
     ...exec,
     execFileArgv: async (argv: string[], options?: { stdin?: string }) => {
       assert.equal(argv[1], '-e');
-      // node, -e, loader, control code, frozen script: the operation input travels on stdin only.
-      assert.equal(argv.length, 5);
-      assert.equal(JSON.parse(options!.stdin!).action, 'stop');
+      // A credential-free stop travels on argv, so a node that predates exec stdin runs it.
+      assert.equal(options?.stdin, undefined);
+      assert.equal(JSON.parse(argv.at(-1)!).action, 'stop');
       let stdout = '';
       const process = {
         execPath: argv[0],
@@ -42,10 +42,6 @@ mock.module('../core/exec.js', {
                 if (dependency === 'node:fs')
                   return {
                     existsSync: () => false,
-                    readFileSync: (fd: number) => {
-                      assert.equal(fd, 0);
-                      return options!.stdin!;
-                    },
                     writeFileSync: (file: string, value: string) => written.set(file, value),
                   };
                 if (dependency === 'node:path') return path;

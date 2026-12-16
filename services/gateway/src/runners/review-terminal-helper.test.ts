@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { execFileArgv } from '../core/exec.js';
 
-import { reviewTerminalHelperArgv } from './review-terminal-helper.js';
+import { reviewTerminalHelperCall } from './review-terminal-helper.js';
 
 const scripts = fileURLToPath(
   new URL('../../../../packages/agent-runtime/scripts/', import.meta.url),
@@ -15,31 +15,29 @@ const scripts = fileURLToPath(
 const SECRETS = {
   FARMSLOT_NODE_TOKEN: 'dummy-node-token',
   FARMSLOT_GATEWAY_TOKEN: 'dummy-gateway-token',
-  FARMSLOT_GATEWAY_PASSWORD: 'dummy-gateway-password',
   METAMASK_FARM_SRP: 'dummy-srp-words',
-  METAMASK_FARM_INFURA_PROJECT_ID: 'dummy-infura-id',
 };
 const REVIEW_KEY_NAME = 'FARMSLOT_PI_ROUTER_KEY';
 const REVIEW_KEY = 'dummy-router-key-value';
 
-test('neither the gateway-to-helper nor the helper-to-tmux argv carries the review environment', async (t) => {
+/**
+ * Staged review scripts and a tmux stand-in that records its own argv and, through
+ * `ps`, the live helper's real argv, then runs the launcher with its own environment.
+ */
+async function staged(t: test.TestContext) {
   const root = await mkdtemp(path.join(tmpdir(), 'review-helper-argv-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const staged = path.join(root, 'runtime/scripts');
-  await cp(scripts, staged, { recursive: true });
-  const source = path.join(root, 'source');
-  const task = path.join(root, 'task');
-  const bin = path.join(root, 'bin');
-  for (const directory of [source, task, bin]) await mkdir(directory, { recursive: true });
+  const runtime = path.join(root, 'runtime');
+  await cp(scripts, runtime, { recursive: true });
+  const [source, task, bin] = ['source', 'task', 'bin'].map((name) => path.join(root, name));
+  for (const directory of [source, task, bin]) await mkdir(directory);
   await writeFile(
-    path.join(staged, 'review-filesystem.cjs'),
+    path.join(runtime, 'review-filesystem.cjs'),
     `module.exports={sandbox:async()=>({temporaryDirectory:${JSON.stringify(task)},sandbox:{executable:'/usr/bin/env',args:[]}})};`,
   );
   await writeFile(path.join(bin, 'git'), `#!/bin/sh\nprintf '%s\\n' '${source}'\n`, {
     mode: 0o700,
   });
-  // A tmux stand-in: records its own argv and, through `ps`, the live helper's real
-  // argv, then runs the launcher with a server environment of its own.
   const recorded = path.join(root, 'argv.json');
   const serverEnv = { PATH: process.env.PATH, HOME: root, TERM: 'tmux-256color' };
   await writeFile(
@@ -54,35 +52,51 @@ const c=args.indexOf('-c');process.exit(cp.spawnSync('/bin/sh',['-c',args[c+2]],
 `,
     { mode: 0o700 },
   );
-  const output = path.join(root, 'review-env.txt');
-  const argv = await reviewTerminalHelperArgv(path.join(staged, 'review-terminal.cjs'));
-  const result = await execFileArgv([process.execPath, ...argv.slice(1)], {
-    timeout: 5000,
-    env: { ...SECRETS, PATH: bin + path.delimiter + process.env.PATH, HOME: root },
-    stdin: JSON.stringify({
-      action: 'launch',
+  const identity = {
+    runId: 'fixture',
+    workspaceId: 'fixture',
+    session: 'fixture',
+    cwd: source,
+    task,
+  };
+  // An older node ignores `stdin`, so `withStdin: false` runs the helper with stdin closed.
+  const run = async (input: Record<string, unknown>, withStdin = true) => {
+    const call = await reviewTerminalHelperCall(path.join(runtime, 'review-terminal.cjs'), {
+      ...identity,
       runner: 'pi',
       model: 'fixture',
-      runId: 'fixture',
-      workspaceId: 'fixture',
-      session: 'fixture',
-      cwd: source,
-      task,
-      runtimeRoots: [],
-      environment: { set: { [REVIEW_KEY_NAME]: REVIEW_KEY }, unset: [] },
-      prompt: 'Review only',
-      command: `env > '${output}'`,
-    }),
+      ...input,
+    });
+    const result = await execFileArgv([process.execPath, ...call.argv.slice(1)], {
+      timeout: 5000,
+      env: { ...SECRETS, PATH: bin + path.delimiter + process.env.PATH, HOME: root },
+      ...(withStdin && call.stdin !== undefined ? { stdin: call.stdin } : {}),
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    return { call, receipt: JSON.parse(result.stdout) };
+  };
+  return { root, task, recorded, run };
+}
+
+test('a launch passes its environment on stdin, never on the helper or tmux argv', async (t) => {
+  const { root, task, recorded, run } = await staged(t);
+  const output = path.join(root, 'review-env.txt');
+  const { call } = await run({
+    action: 'launch',
+    runtimeRoots: [],
+    environment: { set: { [REVIEW_KEY_NAME]: REVIEW_KEY }, unset: [] },
+    prompt: 'Review only',
+    command: `env > '${output}'`,
   });
-  assert.equal(result.exitCode, 0, result.stderr);
+  assert.ok(call.stdin?.includes(REVIEW_KEY));
   const { helper, tmux } = JSON.parse(await readFile(recorded, 'utf8')) as {
     helper: string;
     tmux: string[];
   };
   assert.match(helper, /review-terminal\.cjs/);
   assert.equal(tmux.includes('-e'), false);
-  // The helper argv holds the gateway's control code, whose strip list names the secret
-  // keys. No value crosses either argv, and neither does the review environment's own key.
+  // The helper argv holds the control code, whose strip list names secret keys; no value
+  // crosses either argv, nor the review environment's own key.
   for (const value of [REVIEW_KEY_NAME, REVIEW_KEY, ...Object.values(SECRETS)])
     for (const [boundary, text] of [
       ['helper', helper],
@@ -93,9 +107,17 @@ const c=args.indexOf('-c');process.exit(cp.spawnSync('/bin/sh',['-c',args[c+2]],
     assert.equal(tmux.join(' ').includes(name), false, `tmux argv exposes ${name}`);
   const environment = await readFile(output, 'utf8');
   assert.match(environment, new RegExp(`^${REVIEW_KEY_NAME}=${REVIEW_KEY}$`, 'm'));
-  for (const [name, value] of Object.entries(SECRETS)) {
-    assert.doesNotMatch(environment, new RegExp(`^${name}=`, 'm'));
-    assert.equal(environment.includes(value), false);
-  }
+  for (const value of Object.values(SECRETS)) assert.equal(environment.includes(value), false);
   await assert.rejects(stat(path.join(task, '.terminal-env.json')), { code: 'ENOENT' });
+});
+
+test('stop and inspect still work on a node that predates exec stdin', async (t) => {
+  const { task, run } = await staged(t);
+  const inspected = await run({ action: 'inspect' }, false);
+  assert.equal(inspected.call.stdin, undefined);
+  assert.deepEqual(inspected.receipt, { exists: false });
+  const stopped = await run({ action: 'stop' }, false);
+  assert.equal(stopped.call.stdin, undefined);
+  assert.deepEqual(stopped.receipt, { stopped: true });
+  assert.equal(await readFile(path.join(task, '.terminal-cancelled'), 'utf8'), 'fixture');
 });

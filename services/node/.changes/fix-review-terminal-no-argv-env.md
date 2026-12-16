@@ -1,1 +1,1 @@
-- Node `exec` accepts an optional `stdin` string, written to the command and then closed, so callers can keep payloads off the process argv.
+- Node `exec` accepts an optional `stdin` string, written to the command and then closed, so callers can keep payloads off the process argv. Nodes declare this with `supportsExecStdin`.

@@ -1,1 +1,1 @@
-- `NodeExecParams` gains an optional `stdin` field.
+- `NodeExecParams` gains an optional `stdin` field, and `NativeExecutionNodeDeclaration` gains `supportsExecStdin`.
