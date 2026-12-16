@@ -49,11 +49,16 @@ const NOT_IN_MODE_RE = /not in a mode/i;
 const LEGACY_PASTE_FLAG_REPROBE_MS = 60_000;
 
 /**
- * Remembers per tmux runner whether `paste-buffer -S` (added alongside vis(3) control-char
- * sanitization in tmux 3.7) is supported. A `false` result expires after a short TTL so an
- * in-place tmux upgrade on a long-lived node daemon automatically re-enables `-S`.
+ * Whether `paste-buffer -S` (added alongside vis(3) control-char sanitization in tmux 3.7) is
+ * supported. A `false` result expires after a short TTL so an in-place tmux upgrade on a
+ * long-lived node daemon automatically re-enables `-S`.
  */
-const pasteFlagSupport = new WeakMap<RunTmux, { supported: boolean; checkedAt: number }>();
+export interface PasteFlagSupport {
+  supported?: boolean;
+  checkedAt: number;
+}
+
+const pasteFlagSupport = new WeakMap<RunTmux, PasteFlagSupport>();
 
 function errorTextWithStderr(error: unknown): string {
   const parts: string[] = [];
@@ -68,6 +73,28 @@ function errorTextWithStderr(error: unknown): string {
 
 function isUnsupportedPasteFlagError(error: unknown): boolean {
   return UNSUPPORTED_PASTE_FLAG_RE.test(errorTextWithStderr(error));
+}
+
+/**
+ * Pastes with `paste-buffer -d -r -S` so tmux >= 3.7 does not vis(3)-escape control bytes, and
+ * retries `-d -r` (buffer still intact after a flag parse error) when tmux < 3.7 rejects `-S`.
+ */
+export async function pasteBufferUnescaped(
+  support: PasteFlagSupport,
+  paste: (flags: readonly string[]) => Promise<unknown>,
+  now: () => number = Date.now,
+): Promise<void> {
+  if (support.supported !== false || now() - support.checkedAt >= LEGACY_PASTE_FLAG_REPROBE_MS) {
+    try {
+      await paste(['-d', '-r', '-S']);
+      Object.assign(support, { supported: true, checkedAt: now() });
+      return;
+    } catch (error) {
+      if (!isUnsupportedPasteFlagError(error)) throw error;
+      Object.assign(support, { supported: false, checkedAt: now() });
+    }
+  }
+  await paste(['-d', '-r']);
 }
 
 function isMissingBufferError(error: unknown): boolean {
@@ -208,20 +235,13 @@ export async function writeLiteralTerminalInput(
   const buffer = `farmslot-input-${randomUUID()}`;
   try {
     await run(['load-buffer', '-b', buffer, '-'], payload);
-    const cached = pasteFlagSupport.get(run);
-    const shouldTryUnsanitized =
-      !cached || cached.supported || now() - cached.checkedAt >= LEGACY_PASTE_FLAG_REPROBE_MS;
-    if (shouldTryUnsanitized) {
-      try {
-        await run(['paste-buffer', '-d', '-r', '-S', '-b', buffer, '-t', targetPane]);
-        pasteFlagSupport.set(run, { supported: true, checkedAt: now() });
-        return;
-      } catch (error) {
-        if (!isUnsupportedPasteFlagError(error)) throw error;
-        pasteFlagSupport.set(run, { supported: false, checkedAt: now() });
-      }
-    }
-    await run(['paste-buffer', '-d', '-r', '-b', buffer, '-t', targetPane]);
+    let support = pasteFlagSupport.get(run);
+    if (!support) pasteFlagSupport.set(run, (support = { checkedAt: 0 }));
+    await pasteBufferUnescaped(
+      support,
+      (flags) => run(['paste-buffer', ...flags, '-b', buffer, '-t', targetPane]),
+      now,
+    );
   } catch (error) {
     try {
       await run(['delete-buffer', '-b', buffer]);

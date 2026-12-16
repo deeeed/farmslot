@@ -11,7 +11,7 @@ import {
   type TerminalInputSequence,
 } from '@farmslot/protocol';
 
-import { prepareLiteralTerminalPayload } from '../commands/terminal-input.js';
+import { pasteBufferUnescaped, prepareLiteralTerminalPayload } from '../commands/terminal-input.js';
 import {
   createPaneInputSequenceTracker,
   type PaneInputSequenceTracker,
@@ -20,6 +20,7 @@ import {
 export const MAX_CONTROL_MODE_PAYLOAD_BYTES = 1024;
 const CONTROL_COMMAND_TIMEOUT_MS = 4_000;
 const SAFE_TMUX_TARGET_RE = /^[A-Za-z0-9_.:=%-]+$/u;
+type PasteFlagSupport = Parameters<typeof pasteBufferUnescaped>[0];
 
 interface PendingControlReply {
   resolve(output: string): void;
@@ -314,6 +315,7 @@ async function deliverControlWrite(
   paneId: string,
   payload: string,
   tracker: PaneInputSequenceTracker,
+  pasteSupport: PasteFlagSupport,
   seq?: TerminalInputSequence,
 ): Promise<boolean> {
   let check: { alreadyDelivered: boolean; hadStreamOnPane: boolean; option?: string };
@@ -340,7 +342,9 @@ async function deliverControlWrite(
   }
   try {
     // `paste-buffer -d -r -t %N` delivers only to the addressed pane even with synchronize-panes on.
-    await pipe.send(`paste-buffer -d -r -b ${bufferName} -t ${paneId}`);
+    await pasteBufferUnescaped(pasteSupport, (flags) =>
+      pipe.send(`paste-buffer ${flags.join(' ')} -b ${bufferName} -t ${paneId}`),
+    );
   } catch (error) {
     // Best-effort buffer cleanup after an uncertain paste; original error is rethrown below.
     void pipe.send(`delete-buffer -b ${bufferName}`).catch((cleanupError: unknown) => {
@@ -373,9 +377,8 @@ export interface TmuxControlWriter {
 
 /**
  * Persistent `tmux -C attach-session -f no-output` input channel for a linked terminal attachment.
- * Delivers pane-pinned hex bytes (`send-keys -H -t %N`), falls back before admission when
- * `synchronize-panes` is enabled, cancels copy-mode, and shares durable `@farmslot_input_<stream>`
- * pane options, stream-to-pane bindings, and stale-receipt GC with `tmux.send`.
+ * Pastes raw bytes into the pinned pane (`paste-buffer -d -r -S -t %N`), cancels copy-mode, and
+ * shares durable `@farmslot_input_<stream>` receipts, pane bindings, and GC with `tmux.send`.
  */
 export function createTmuxControlWriter(options: {
   binary: string;
@@ -384,8 +387,10 @@ export function createTmuxControlWriter(options: {
   explicitPaneId?: string;
   env: Record<string, string>;
   tracker?: PaneInputSequenceTracker;
+  pasteSupport?: PasteFlagSupport;
 }): TmuxControlWriter {
   const tracker = options.tracker ?? createPaneInputSequenceTracker();
+  const pasteSupport = options.pasteSupport ?? { checkedAt: 0 };
   let activePipe: ControlPipe | undefined;
   let readyPromise: Promise<ControlPipe> | undefined;
   let closed = false;
@@ -471,7 +476,7 @@ export function createTmuxControlWriter(options: {
       seq,
       expectedPaneId,
     );
-    return deliverControlWrite(pipe, options.target, paneId, payload, tracker, seq);
+    return deliverControlWrite(pipe, options.target, paneId, payload, tracker, pasteSupport, seq);
   };
 
   return {
