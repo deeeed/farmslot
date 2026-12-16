@@ -71,7 +71,11 @@ import {
   recipeRuntimeDir,
 } from './paths.js';
 import { parseProjectInvocation, type ProjectCommandInvocation } from './project-command.js';
-import { providerEnvironmentRoot, resolveProviderModule } from './provider-root.js';
+import {
+  providerEnvironmentRoot,
+  providerPackageNames,
+  resolveProviderModule,
+} from './provider-root.js';
 import { checkRevision } from './revision-floor.js';
 import type { RecipeEngine } from './run-engine.js';
 
@@ -1610,11 +1614,12 @@ function resolveProvider(
         version?: string;
       })
     : undefined;
-  if (metadata && metadata.name !== declaration.package) {
+  const allowedPackages = providerPackageNames(declaration);
+  if (metadata && !allowedPackages.includes(metadata.name ?? '')) {
     throw new ProjectBindingError(
       'PROVIDER_SOURCE_MISMATCH',
-      `Module ${declaration.module} belongs to ${metadata.name}, not ${declaration.package}.`,
-      'use a module exported by the declared provider package',
+      `Module ${declaration.module} belongs to ${metadata.name}, not ${allowedPackages.join(' or ')}.`,
+      'use a module exported by the declared provider package or list its name in recipe.provider.packageAliases',
     );
   }
   const identity = providerSourceSnapshot(packageRoot, file, excludedRoots);
@@ -1625,7 +1630,7 @@ function resolveProvider(
     ref: declaration.module,
     module: fs.realpathSync(file),
     export: declaration.export ?? 'createProvider',
-    package: declaration.package,
+    package: metadata?.name ?? declaration.package,
     version: metadata?.version,
     root: packageRoot,
     revision: declaration.revision,

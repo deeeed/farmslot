@@ -309,6 +309,15 @@ export function validateProjectRecipeConfig(value: unknown): asserts value is Pr
     if (value.provider[field] !== undefined && !string(value.provider[field]))
       fail(`provider.${field}`);
   }
+  const aliases = value.provider.packageAliases;
+  if (
+    aliases !== undefined &&
+    (!Array.isArray(aliases) ||
+      !aliases.every(string) ||
+      new Set(aliases).size !== aliases.length ||
+      value.provider.package === undefined)
+  )
+    fail('provider.packageAliases');
   assertRevisionPin(value.provider, 'provider', fail);
   for (const field of ['adapter', 'app', 'domain', 'template', 'manifest', 'recordingCapability']) {
     if (value[field] !== undefined && !string(value[field])) fail(field);

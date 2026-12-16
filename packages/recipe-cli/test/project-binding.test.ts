@@ -18,6 +18,8 @@ import {
 } from '../src/harness/execution-provenance.js';
 import { configureHarnessHost, harnessHost } from '../src/harness/host.js';
 
+type ProviderDeclaration = NonNullable<ProjectConfig['recipe']>['provider'];
+
 const roots: string[] = [];
 const savedHost = harnessHost();
 const savedEnv = { ...process.env };
@@ -278,6 +280,102 @@ test('provider revision and package source identity are checked without imports'
     code: 'PROVIDER_SOURCE_MISMATCH',
   });
   assert.equal(globals.bindingImports, 0);
+});
+
+test('provider package aliases bind a renamed provider root before any decoy install', async () => {
+  const pack = root();
+  const host = root();
+  project(pack);
+  const code = fs.readFileSync(path.join(pack, 'provider.mjs'), 'utf8');
+  const manifest = (name: string) =>
+    JSON.stringify({
+      name,
+      version: '2.0.0',
+      type: 'module',
+      exports: { './provider': './provider.mjs' },
+    });
+  // Node caches package.json per process, so each package name gets its own provider root.
+  const checkout = (name: string, parent = host) => {
+    const directory = path.join(parent, name.replace(/[@/]/gu, '_'));
+    write(directory, 'package.json', manifest(name));
+    write(directory, 'provider.mjs', code);
+    return directory;
+  };
+  write(host, 'node_modules/@deeeed/probe-harness/package.json', manifest('@deeeed/probe-harness'));
+  write(host, 'node_modules/@deeeed/probe-harness/provider.mjs', 'throw new Error("decoy");');
+  const provider: ProviderDeclaration = {
+    module: '@deeeed/probe-harness/provider',
+    package: '@deeeed/probe-harness',
+    root: { env: 'PROBE_HARNESS_ROOT' },
+  };
+  const aliased: ProviderDeclaration = { ...provider, packageAliases: ['@org/probe-harness'] };
+  const bind = (declaration: ProviderDeclaration, providerRoot: string) => {
+    const config = project(pack, { recipe: { adapter: 'headless', provider: declaration } });
+    return resolveProjectContext({
+      tokens: [],
+      cwd: pack,
+      projects: [{ config, root: pack }],
+      load: { env: { PROBE_HARNESS_ROOT: providerRoot } },
+    });
+  };
+
+  const renamedRoot = checkout('@org/probe-harness');
+  const renamed = await bind(aliased, renamedRoot);
+  assert.equal(renamed.project?.provider.root, renamedRoot);
+  assert.equal(renamed.project?.provider.package, '@org/probe-harness');
+  assert.equal(renamed.project?.provider.module, path.join(renamedRoot, 'provider.mjs'));
+  assert.equal((await loadProjectProvider(renamed)).runtime.headless, true);
+
+  const declaredRoot = checkout('@deeeed/probe-harness');
+  const declared = await bind(aliased, declaredRoot);
+  assert.equal(declared.project?.provider.package, '@deeeed/probe-harness');
+  assert.equal(declared.project?.provider.module, path.join(declaredRoot, 'provider.mjs'));
+
+  // Outside the decoy's tree: an unlisted package name is refused, and without the alias
+  // a renamed root has no module for the declared package.
+  const isolated = root();
+  write(
+    isolated,
+    'node_modules/@deeeed/probe-harness/package.json',
+    manifest('@other/probe-harness'),
+  );
+  write(isolated, 'node_modules/@deeeed/probe-harness/provider.mjs', 'throw new Error("decoy");');
+  await assert.rejects(bind(aliased, checkout('@other/probe-harness', isolated)), {
+    code: 'PROVIDER_SOURCE_MISMATCH',
+    message: /not @deeeed\/probe-harness or @org\/probe-harness/u,
+  });
+  await assert.rejects(bind(provider, checkout('@org/probe-harness', root())), {
+    code: 'PROVIDER_MISSING',
+  });
+  assert.equal(globals.bindingImports, 1);
+});
+
+test('provider package aliases resolve an installed renamed package and still refuse when none exist', async () => {
+  const directory = root();
+  project(directory);
+  const code = fs.readFileSync(path.join(directory, 'provider.mjs'), 'utf8');
+  const provider = {
+    module: '@deeeed/probe-harness/provider',
+    package: '@deeeed/probe-harness',
+    packageAliases: ['@org/probe-harness'],
+  };
+  project(directory, { recipe: { adapter: 'headless', provider } });
+  await assert.rejects(resolveProjectContext({ tokens: [], cwd: directory }), {
+    code: 'PROVIDER_MISSING',
+  });
+  write(
+    directory,
+    'node_modules/@org/probe-harness/package.json',
+    JSON.stringify({
+      name: '@org/probe-harness',
+      version: '2.0.0',
+      exports: { './provider': './index.mjs' },
+    }),
+  );
+  write(directory, 'node_modules/@org/probe-harness/index.mjs', code);
+  const context = await resolveProjectContext({ tokens: [], cwd: directory });
+  assert.equal(context.project?.provider.authority, 'installed');
+  assert.equal(context.project?.provider.package, '@org/probe-harness');
 });
 
 test('library overrides retain ordering and configured source provenance', async () => {

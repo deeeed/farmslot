@@ -630,7 +630,12 @@ export async function withTaskProjectHost<T>(
                 root: { projectPath: retained(provider.root) },
                 export: provider.export,
                 ...((poolProviderRoot || fallback) && config.recipe.provider.package
-                  ? { package: config.recipe.provider.package }
+                  ? {
+                      package: config.recipe.provider.package,
+                      ...(config.recipe.provider.packageAliases
+                        ? { packageAliases: config.recipe.provider.packageAliases }
+                        : {}),
+                    }
                   : {}),
               },
               libraries: libraries.recipeLibraries(),

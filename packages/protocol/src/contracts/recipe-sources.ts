@@ -6,6 +6,8 @@ export interface ProjectRecipeProvider {
   root?: ExecutionTemplateSourceRoot;
   export?: string;
   package?: string;
+  /** Other package names that publish the same provider, accepted in place of `package`. */
+  packageAliases?: string[];
   /** Minimum commit; descendants pass unless `exactRevision` (or `RECIPE_EXACT_REVISION=1`). */
   revision?: string;
   exactRevision?: boolean;

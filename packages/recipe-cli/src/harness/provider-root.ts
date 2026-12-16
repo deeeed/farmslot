@@ -18,20 +18,59 @@ interface ProviderRootSelection {
   source: 'authorized-env' | 'pool';
 }
 
+/** Package names a provider root may carry: the declared package, then its aliases. */
+export function providerPackageNames(declaration: ProviderDeclaration): string[] {
+  return declaration.package ? [declaration.package, ...(declaration.packageAliases ?? [])] : [];
+}
+
+/**
+ * Specifiers to try for a package provider. A root that is itself one of the allowed packages
+ * resolves its own checkout first (package self-reference), so a stale ancestor or global
+ * install of the declared name cannot shadow an explicit provider root.
+ */
+function packageProviderSpecifiers(declaration: ProviderDeclaration, root: string): string[] {
+  const declared = declaration.package!;
+  const subpath =
+    declaration.module === declared
+      ? ''
+      : declaration.module.startsWith(`${declared}/`)
+        ? declaration.module.slice(declared.length)
+        : undefined;
+  if (subpath === undefined) return [declaration.module];
+  const names = providerPackageNames(declaration);
+  const manifest = path.join(root, 'package.json');
+  const own = fs.existsSync(manifest)
+    ? (JSON.parse(fs.readFileSync(manifest, 'utf8')) as { name?: unknown }).name
+    : undefined;
+  const ordered = typeof own === 'string' && names.includes(own) ? [own, ...names] : names;
+  return [...new Set(ordered.map((name) => `${name}${subpath}`))];
+}
+
+function missingModule(error: unknown): boolean {
+  const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'MODULE_NOT_FOUND';
+}
+
 export function resolveProviderModule(declaration: ProviderDeclaration, root: string): string {
   try {
-    return declaration.package
-      ? createRequire(path.join(root, 'package.json')).resolve(declaration.module)
-      : fs.realpathSync(path.resolve(root, declaration.module));
+    if (!declaration.package) return fs.realpathSync(path.resolve(root, declaration.module));
+    const require = createRequire(path.join(root, 'package.json'));
+    for (const specifier of packageProviderSpecifiers(declaration, root)) {
+      try {
+        return require.resolve(specifier);
+      } catch (error) {
+        // An unresolved candidate falls through to the next allowed package name.
+        if (!missingModule(error)) throw error;
+      }
+    }
   } catch (error) {
-    const code = error instanceof Error && 'code' in error ? error.code : undefined;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'MODULE_NOT_FOUND') throw error;
-    throw new ProjectBindingError(
-      'PROVIDER_MISSING',
-      `Provider ${declaration.module} is not available.`,
-      'install the configured provider or correct recipe.provider.module',
-    );
+    if (!missingModule(error)) throw error;
   }
+  throw new ProjectBindingError(
+    'PROVIDER_MISSING',
+    `Provider ${declaration.module} is not available.`,
+    'install the configured provider or correct recipe.provider.module',
+  );
 }
 
 /** Ambient values stay below pool defaults; explicit provider authority selects the given root. */
