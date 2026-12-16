@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import test from 'node:test';
 
+import { isLocalForHostname } from '@farmslot/slot-config';
+
 import { farmslotDirForSlot } from '../fleet/farm-paths.js';
 import { getMachineHealth, updateMachineMetrics } from '../fleet/node-health.js';
 
-import { executionNodeMatchesSlotForHostname, isLocalForHostname } from './locality.js';
+import { executionNodeMatchesSlotForHostname } from './locality.js';
 
 test('isLocalForHostname recognizes macOS .local OS hostnames matching short machine and .local host', () => {
   assert.equal(isLocalForHostname('macpro.local', 'macpro', 'macpro.local'), true);

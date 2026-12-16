@@ -1,9 +1,7 @@
 import os from 'node:os';
 
-import { isLocalForHostname, normalizeLocalName } from '@farmslot/slot-config';
-
 // The gateway and `farmslot doctor` share one locality rule (slot-config).
-export { isLocalForHostname };
+import { isLocalForHostname, normalizeLocalName } from '@farmslot/slot-config';
 
 const localHostname = os.hostname().trim().toLowerCase();
 

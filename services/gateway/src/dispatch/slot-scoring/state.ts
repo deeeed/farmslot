@@ -205,8 +205,10 @@ export function flowTypeToKey(flowType: string): string {
 }
 
 /**
- * A project's `defaults` entry for a flow: the exact flow type (`defaults["fix-bug"]`) first,
- * then the launch key it maps to (`defaults.fix`), so placement and launch read the same entry.
+ * A project's `defaults` entry for a flow, as placement reads it: the exact flow type
+ * (`defaults["fix-bug"]`) first, then the canonical launch key (`defaults.fix`). FIND_SLOT
+ * persists the chosen runner and model on the run, and launch uses them; launch looks up only
+ * the canonical key (`flowTypeToKey`) when the run carries none.
  */
 export function projectFlowDefault<T>(
   defaults: Readonly<Record<string, T>> | undefined,

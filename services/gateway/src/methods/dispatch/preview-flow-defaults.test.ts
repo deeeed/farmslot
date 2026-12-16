@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -53,6 +54,21 @@ const writeProject = (defaults: Record<string, typeof flowDefault>) =>
   );
 writeProject({ 'fix-bug': flowDefault });
 const machines = { runtime: 'runtime-host', other: 'other-host' };
+// FIND_SLOT fetches each candidate's default branch, so every slot is a real clone of one origin.
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync(
+    'git',
+    ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', ...args],
+    {
+      cwd,
+      stdio: 'ignore',
+    },
+  );
+git(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+git(root, 'clone', '-q', 'origin.git', 'seed');
+git(path.join(root, 'seed'), 'commit', '-q', '--allow-empty', '-m', 'init');
+git(path.join(root, 'seed'), 'push', '-q', 'origin', 'HEAD:main');
+for (const slot of Object.keys(machines)) git(root, 'clone', '-q', 'origin.git', `repo-${slot}`);
 for (const [slot, machine] of Object.entries(machines))
   writeFileSync(
     path.join(root, `pool/${slot}.json`),
@@ -61,7 +77,7 @@ for (const [slot, machine] of Object.entries(machines))
       project: 'farm',
       host: 'localhost',
       platform: 'cli',
-      slots: [{ id: slot, enabled: true, repo: path.join(root, 'repo'), session: slot }],
+      slots: [{ id: slot, enabled: true, repo: path.join(root, `repo-${slot}`), session: slot }],
     }),
   );
 const slotStatus = (runner: string | null, model: string | null) =>
@@ -180,4 +196,37 @@ test('placement checks the project default model against each node catalog', asy
   const placed = await asOwner(() => dispatchPreview(request));
   assert.equal(placed.preview.slotId, listed);
   assert.deepEqual(execution(placed), flowDefault);
+});
+
+test('FIND_SLOT places a clean runnerless fix-bug run on the node listing the default model', async (t) => {
+  const { executeFindSlotStep } = await import('../../run-engine/find-slot-step.js');
+  const { setRunFlags } = await import('../../run-engine/orchestrator.js');
+  const { requiresCollisionPrecheck } = await import('../../run-engine/decision-replay.js');
+  const { determineSelectionMethodForRun } = await import('../../run-engine/dispatch-policy.js');
+  const { createEngineDecision, handleCollisionDecision } =
+    await import('../../run-engine/engine-decisions.js');
+  const { getRun } = await import('../../runs/store.js');
+  // Without catalog evidence FIND_SLOT ranks `runtime` first; only `other` lists the model.
+  nodeModelCatalogs.record('pi', machines.runtime, ['litellm/other']);
+  nodeModelCatalogs.record('pi', machines.other, [flowDefault.model]);
+  const { run } = await asOwner(() => runCreate(request, () => {}, { awaitPersist: true }));
+  t.after(async () => {
+    getRun(run.id)!.status = 'cancelled';
+    await deleteRun(run.id);
+  });
+  const result = await asOwner(() =>
+    executeFindSlotStep(run.id, getRun(run.id)!, 0, {
+      broadcastFn: () => {},
+      buildDispatchPreviewParamsForRun,
+      createEngineDecision,
+      determineSelectionMethodForRun,
+      handleCollisionDecision,
+      requiresCollisionPrecheck,
+      resolveRunDispatchRunnerModel,
+      setRunFlags,
+    }),
+  );
+  assert.equal(result.outputs?.selectedSlot, 'other');
+  const { runner, model } = getRun(run.id)!.metrics;
+  assert.deepEqual({ runner, model }, flowDefault);
 });

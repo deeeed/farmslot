@@ -1926,6 +1926,7 @@ async function findSlotAttempt(
     lane: run.lane,
     variant: run.variant,
     allowedSlots: run.allowedSlots,
+    flowType: run.flowType, // runnerless candidates take the project flow default
     projectConfigs,
     parkPreservedSlotIds: parkPreserved,
     plans: sourcePlans,
@@ -1936,9 +1937,8 @@ async function findSlotAttempt(
     const selected = optionsFor(slot);
     return selected ? slotScore(slot, selected.targetBranch ?? undefined, selected) : Infinity;
   };
-  // `allowedSlots` narrows the project pool to the set the dispatch UI
-  // filtered to at click time. Without this, FIND_SLOT could land the run
-  // on a machine the user had just excluded via the global filter bar.
+  // `allowedSlots` narrows the pool to the dispatch UI's click-time filter, so FIND_SLOT
+  // never lands the run on a machine the user just excluded via the global filter bar.
   const allowSet =
     run.allowedSlots && run.allowedSlots.length > 0 ? new Set(run.allowedSlots) : null;
   const projectSlots = fleet.slots.filter(
