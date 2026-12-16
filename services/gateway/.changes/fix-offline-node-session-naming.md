@@ -1,0 +1,1 @@
+- Native session creation, rename, and resume now check name uniqueness across the target and all reachable execution nodes, failing closed only when the target execution node itself is unavailable instead of blocking whenever an unrelated node is offline.
