@@ -25,7 +25,6 @@ import {
   resolveDefaultLaunchChoice,
 } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
-import { routedSessionParams } from './native-session-view-subagent-url.js';
 import { disclosureFields, restoredFolds } from './native-session-view-types.js';
 import { subagentSelectionField } from './native-session-view-url-bindings.js';
 
@@ -326,7 +325,14 @@ export function selectRoutedSession(
   }
   host.initialSessionId = id;
   host.initialExecutionNodeId = id ? executionNodeId : host.executionNodeId;
-  const params = routedSessionParams(hashParams(), id, executionNodeId, host.executionNodeId);
+  const params = hashParams();
+  if (id) {
+    params.set('sessionId', id);
+    params.set('executionNodeId', executionNodeId);
+  } else {
+    params.delete('sessionId');
+    params.set('executionNodeId', host.executionNodeId);
+  }
   navigateHash(buildHash(host.navigationRoute, params), 'replace');
 }
 

@@ -29,29 +29,3 @@ export function switchWorkerAttempt(state: ViewStateContext, attemptKey: string)
     clearSubagentSelection(values);
   }, 'push');
 }
-
-/**
- * The address of a routed standalone session. Choosing a different session drops the previous
- * one's subagent selection; re-selecting the same session keeps it.
- */
-export function routedSessionParams(
-  current: URLSearchParams,
-  id: string,
-  executionNodeId: string,
-  idleExecutionNodeId: string,
-): URLSearchParams {
-  const params = new URLSearchParams(current);
-  const switching =
-    !id ||
-    params.get('sessionId') !== id ||
-    (params.get('executionNodeId') || 'local') !== executionNodeId;
-  if (switching) scopedSubagentSelectionField('').write(params, '');
-  if (id) {
-    params.set('sessionId', id);
-    params.set('executionNodeId', executionNodeId);
-  } else {
-    params.delete('sessionId');
-    params.set('executionNodeId', idleExecutionNodeId);
-  }
-  return params;
-}

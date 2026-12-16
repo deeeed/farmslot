@@ -4,7 +4,6 @@ import test from 'node:test';
 import { createViewStateContext } from '@farmslot/protocol';
 
 import {
-  routedSessionParams,
   scopedSubagentSelectionField,
   switchWorkerAttempt,
   workerSessionField,
@@ -66,25 +65,4 @@ test('switching worker attempts opens each on its Parent while Back keeps the la
   p.back();
   assert.equal(p.state.get(workerSessionField), 'A');
   assert.equal(child('A'), 'c1', 'Back reopens attempt A on its child');
-});
-
-test('a routed standalone session switch drops the previous subagent selection', () => {
-  const current = new URLSearchParams(
-    'sessionId=s1&executionNodeId=local&subagent=c1&subagentScope=local%3As1&messages=4',
-  );
-  assert.equal(
-    routedSessionParams(current, 's2', 'local', 'local').toString(),
-    'sessionId=s2&executionNodeId=local&messages=4',
-  );
-  assert.equal(
-    routedSessionParams(current, 's1', 'other-node', 'local').get('subagent'),
-    null,
-    'the same id on another node is another session',
-  );
-  assert.equal(
-    routedSessionParams(current, '', 'local', 'local').toString(),
-    'executionNodeId=local&messages=4',
-  );
-  // Re-selecting the same session keeps its subagent.
-  assert.equal(routedSessionParams(current, 's1', 'local', 'local').get('subagent'), 'c1');
 });
