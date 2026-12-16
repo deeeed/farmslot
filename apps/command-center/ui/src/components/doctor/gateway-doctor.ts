@@ -371,7 +371,7 @@ export class GatewayDoctor extends LitElement {
         </button>
       </div>
       ${this.error ? html`<div class="error">${this.error}</div>` : nothing}
-      <local-network-access-prompt></local-network-access-prompt>
+      <lna-prompt></lna-prompt>
       <details
         class="section"
         ?open=${this.performanceOpen}

@@ -8,7 +8,8 @@ import { gateway } from '../../gateway-client.js';
 import { requestLocalNetworkAccess } from '../../local-network-access-check.js';
 import { colors, radii, spacing } from '../../styles/theme-tokens.js';
 
-@customElement('local-network-access-prompt')
+// Short tag: it appears in cold-start templates (shell, onboarding), where every byte counts.
+@customElement('lna-prompt')
 export class LocalNetworkAccessPrompt extends LitElement {
   /** Button only (the shell's connection pill over a saved workspace). */
   @property({ type: Boolean }) compact = false;

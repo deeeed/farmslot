@@ -347,9 +347,7 @@ export class FarmApp extends LitElement implements AppShellHost {
     return html`<gateway-connection-indicator></gateway-connection-indicator>${this
         .shownWorkspaceAccess === 'none'
         ? nothing
-        : html`<local-network-access-prompt
-            compact
-          ></local-network-access-prompt>`}${this.renderWorkspace()}`;
+        : html`<lna-prompt compact></lna-prompt>`}${this.renderWorkspace()}`;
   }
 
   private renderWorkspace() {
