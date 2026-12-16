@@ -41,44 +41,46 @@ const github = await startGitHubFixture((request) =>
 );
 after(() => github.close());
 const flowDefault = { runner: 'pi', model: 'litellm/fixture-flash' };
-writeFileSync(
-  path.join(root, 'projects/farm/project.json'),
-  JSON.stringify({
-    name: 'farm',
-    repo_url: 'https://github.com/example/app.git',
-    ci: { repo: 'example/app' },
-    defaults: { 'fix-bug': flowDefault },
-  }),
-);
-writeFileSync(
-  path.join(root, 'pool/runtime.json'),
-  JSON.stringify({
-    machine: 'runtime-host',
-    project: 'farm',
-    host: 'localhost',
-    platform: 'cli',
-    slots: [{ id: 'runtime', enabled: true, repo: path.join(root, 'repo'), session: 'isolated' }],
-  }),
-);
+const writeProject = (defaults: Record<string, typeof flowDefault>) =>
+  writeFileSync(
+    path.join(root, 'projects/farm/project.json'),
+    JSON.stringify({
+      name: 'farm',
+      repo_url: 'https://github.com/example/app.git',
+      ci: { repo: 'example/app' },
+      defaults,
+    }),
+  );
+writeProject({ 'fix-bug': flowDefault });
+const machines = { runtime: 'runtime-host', other: 'other-host' };
+for (const [slot, machine] of Object.entries(machines))
+  writeFileSync(
+    path.join(root, `pool/${slot}.json`),
+    JSON.stringify({
+      machine,
+      project: 'farm',
+      host: 'localhost',
+      platform: 'cli',
+      slots: [{ id: slot, enabled: true, repo: path.join(root, 'repo'), session: slot }],
+    }),
+  );
 const slotStatus = (runner: string | null, model: string | null) =>
   writeFileSync(
     path.join(root, 'fixture-status.json'),
     JSON.stringify({
       checked_at: new Date().toISOString(),
-      slots: [
-        {
-          slot: 'runtime',
-          machine: 'runtime-host',
-          project: 'farm',
-          platform: 'cli',
-          enabled: true,
-          lifecycle: 'ready',
-          agent: 'idle',
-          branch: 'main',
-          runner,
-          model,
-        },
-      ],
+      slots: Object.entries(machines).map(([slot, machine]) => ({
+        slot,
+        machine,
+        project: 'farm',
+        platform: 'cli',
+        enabled: true,
+        lifecycle: 'ready',
+        agent: 'idle',
+        branch: 'main',
+        runner,
+        model,
+      })),
     }),
   );
 slotStatus(null, null);
@@ -97,6 +99,7 @@ Object.assign(process.env, {
   FARMSLOT_GITHUB_API_URL: github.origin,
 });
 const { dispatchPreview } = await import('./preview.js');
+const { nodeModelCatalogs } = await import('../../runners/model-catalog.js');
 const { runCreate } = await import('../run.js');
 const { deleteRun } = await import('../../runs/store.js');
 const { buildDispatchPreviewParamsForRun, resolveRunDispatchRunnerModel, runExplicitRunnerModel } =
@@ -156,4 +159,25 @@ test('explicit runner/model and a slot runner still take precedence over the pro
     execution(await asOwner(() => dispatchPreview({ ...request, flowType: 'dev' }))).runner,
     'claude',
   );
+});
+
+test('a project defaults.fix entry (the launch key for fix-bug) also applies', async (t) => {
+  writeProject({ fix: flowDefault });
+  t.after(() => writeProject({ 'fix-bug': flowDefault }));
+  assert.deepEqual(execution(await asOwner(() => dispatchPreview(request))), flowDefault);
+  // The exact flow type wins over the launch key when both are present.
+  const exact = { runner: 'pi', model: 'litellm/exact' };
+  writeProject({ fix: flowDefault, 'fix-bug': exact });
+  assert.deepEqual(execution(await asOwner(() => dispatchPreview(request))), exact);
+});
+
+test('placement checks the project default model against each node catalog', async () => {
+  // Without catalog evidence either slot is eligible; list the model only on the other node.
+  const unlisted = (await asOwner(() => dispatchPreview(request))).preview.slotId!;
+  const listed = unlisted === 'runtime' ? 'other' : 'runtime';
+  nodeModelCatalogs.record('pi', machines[unlisted as keyof typeof machines], ['litellm/other']);
+  nodeModelCatalogs.record('pi', machines[listed as keyof typeof machines], [flowDefault.model]);
+  const placed = await asOwner(() => dispatchPreview(request));
+  assert.equal(placed.preview.slotId, listed);
+  assert.deepEqual(execution(placed), flowDefault);
 });

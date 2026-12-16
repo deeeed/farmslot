@@ -155,18 +155,47 @@ export function validateMachineEnv(raw: unknown, machine: string): Record<string
   return Object.fromEntries(Object.entries(raw)) as Record<string, string>;
 }
 
+export function normalizeLocalName(value: string | undefined): string {
+  return (value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\.local$/, '');
+}
+
 /**
- * `env` shared by the given pools that `isLocal` keeps. A key those pools
- * disagree on is left out rather than picked by file order.
+ * Whether a pool `host`/`machine` names this OS hostname: loopback, `<short>.local`, or the
+ * machine name. A bare SSH alias host on another machine name is remote. Mirrors bash is_local().
  */
-export function localPoolEnv<P extends { machine?: string; host?: string; env?: unknown }>(
-  pools: readonly P[],
-  isLocal: (pool: P) => boolean,
+export function isLocalForHostname(
+  host: string | undefined,
+  machine: string | undefined,
+  currentHostname: string | undefined,
+): boolean {
+  const normalizedHost = (host ?? '').trim().toLowerCase();
+  const normalizedMachine = (machine ?? '').trim().toLowerCase();
+  const currentShort = normalizeLocalName(currentHostname);
+  return (
+    normalizedHost === 'localhost' ||
+    normalizedHost === '127.0.0.1' ||
+    (currentShort.length > 0 &&
+      (normalizedHost === `${currentShort}.local` ||
+        normalizedMachine === currentShort ||
+        normalizedMachine === `${currentShort}.local`))
+  );
+}
+
+/**
+ * `env` shared by the pools on the host named `hostname` (see isLocalForHostname). A key
+ * those pools disagree on is left out rather than picked by file order.
+ */
+export function localPoolEnv(
+  pools: readonly { machine?: string; host?: string; env?: unknown }[],
+  hostname: string,
 ): Record<string, string> {
   const poolEnv: Record<string, string> = {};
   const conflicts = new Set<string>();
   for (const pool of pools) {
-    if (!isLocal(pool)) continue;
+    if (!isLocalForHostname(pool.host, pool.machine, hostname)) continue;
     for (const [name, value] of Object.entries(validateMachineEnv(pool.env, pool.machine ?? ''))) {
       if (Object.hasOwn(poolEnv, name) && poolEnv[name] !== value) conflicts.add(name);
       else poolEnv[name] = value;

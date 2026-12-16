@@ -1,6 +1,7 @@
 // onboarding/pack-template-ambiguities.ts: replays a pack's implicit execution-template
 // selection, as the gateway resolves it, for the pack-parity doctor check.
 import { existsSync } from 'node:fs';
+import { hostname as osHostname } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -21,8 +22,6 @@ import {
 import { readPoolFiles } from '@farmslot/protocol/node/slot-by-repo';
 import { localPoolEnv, type RawPoolJson } from '@farmslot/slot-config';
 
-import { isLocalPool } from '../slot-context.js';
-
 /** A dispatch the pack's execution-template catalog cannot resolve without an exact id. */
 export interface PackTemplateAmbiguity {
   flow: string;
@@ -36,13 +35,18 @@ export type UnavailableTemplateSource = UnavailableExecutionTemplateSource & { e
 
 /**
  * The env configured source roots resolve from on the gateway host: this host's `pool.env`
- * (clean installs write roots there) under the process env, which wins.
+ * (clean installs write roots there) under the process env, which wins. Pools count as this
+ * host's by the gateway's own locality rule, so doctor and dispatch agree on SSH aliases.
+ * Throws when a local pool's `env` is malformed.
  */
-export function gatewayTemplateSourceEnv(poolDir: string): NodeJS.ProcessEnv {
+export function gatewayTemplateSourceEnv(
+  poolDir: string,
+  hostname = osHostname(),
+): NodeJS.ProcessEnv {
   const pools = existsSync(poolDir)
     ? readPoolFiles<RawPoolJson>(poolDir).map(({ pool }) => pool)
     : [];
-  return { ...localPoolEnv(pools, isLocalPool), ...process.env };
+  return { ...localPoolEnv(pools, hostname), ...process.env };
 }
 
 /** The modes a dispatch resolves a template for without naming one. */

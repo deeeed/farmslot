@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CLAUDE_MODEL,
   type DispatchCandidatesParams,
   type DispatchCandidatesResult,
   type DispatchPreviewParams,
@@ -11,7 +12,6 @@ import {
   PR_BOUND_FLOW_TYPES,
   type PressureAdmissionDecision,
   primaryRoleForFlow,
-  type ProjectConfig,
   type Run,
   type SlotStatus,
 } from '@farmslot/protocol';
@@ -49,8 +49,11 @@ import {
 } from '../../run-engine/slot-capability-requirements.js';
 import { fetchTicketData } from '../../run-engine/ticket-data.js';
 import {
+  normalizeRunner,
+  runnerDefaultModel,
   runnerModelNodeBlocker,
   runnerModelNodePreference,
+  runnerRequiresAccountResolvedModel,
   runnerSupportsNativeTaskReuse,
   runnerSupportsTmuxNudges,
   runnerSupportsTmuxNudgesForLaunch,
@@ -83,7 +86,6 @@ import {
   formatPressureRejection,
   isPinnedSlotSelection,
 } from './pressure-admission.js';
-import { applyProjectFlowDefault, resolvePreviewExecution } from './preview-execution.js';
 import { previewPressure, previewWithPressure } from './preview-pressure.js';
 import {
   activeRunIds,
@@ -1224,9 +1226,10 @@ async function previewDispatch(
         parentRunId && (await inheritedPRCompletionAcceptance(parentRunId, params.project));
       if (inherited) result.preview.inheritedAcceptance = inherited;
     }
-    const project = await previewProject(params.project, sourcePlans ? null : projectConfigList);
-    applyProjectFlowDefault(result.preview, slotInfo, params, project);
-    if (slotInfo && project?.executionTemplates) {
+    const configuredProject = sourcePlans
+      ? (await loadProjectConfig(params.project))?.executionTemplates
+      : projectConfigList.find((project) => project.name === params.project)?.executionTemplates;
+    if (slotInfo && configuredProject) {
       const projectVars = await loadProjectVars(params.project);
       if (!projectUsesExecutionTemplateCatalog(projectVars)) {
         throw new Error(
@@ -1486,11 +1489,6 @@ export function resolveDispatchPreviewFromFleet(
   );
 }
 
-/** A source-planned preview reads its project inside the selected slot's verified context. */
-async function previewProject(project: string, loaded: ProjectConfig[] | null) {
-  return loaded ? loaded.find((entry) => entry.name === project) : loadProjectConfig(project);
-}
-
 function selectedPreview(
   slotInfo: SlotStatus,
   chosen: DispatchPreviewParams,
@@ -1509,9 +1507,33 @@ function selectedPreview(
         : chosen.qaMode
           ? { qaMode: chosen.qaMode }
           : {}),
-      ...resolvePreviewExecution(slotInfo, chosen),
+      ...resolvePreviewExecution(slotInfo, slotSelectionOptionsFor(slotInfo, options) ?? chosen),
       taskId: chosen.ticketOrPr,
       ...(chosen.domain ? { domain: chosen.domain } : {}),
     },
   };
+}
+
+/** Keep explicit launch choices visible on both affinity and scored previews. */
+export function resolvePreviewExecution(
+  slotInfo: Pick<SlotStatus, 'runner' | 'model'>,
+  params: { runner?: string | null; model?: string | null },
+): { runner: string; model: string } {
+  const runner = params.runner ? normalizeRunner(params.runner) : resolvePreviewRunner(slotInfo);
+  const model =
+    params.model ?? resolvePreviewModel(params.runner ? { runner, model: null } : slotInfo);
+  return { runner, model };
+}
+
+export function resolvePreviewRunner(slotInfo: Pick<SlotStatus, 'runner'>): string {
+  return normalizeRunner(slotInfo.runner || 'claude');
+}
+
+export function resolvePreviewModel(slotInfo: Pick<SlotStatus, 'runner' | 'model'>): string {
+  const slotModel = slotInfo.model && slotInfo.model !== 'unknown' ? slotInfo.model : null;
+  const runner = resolvePreviewRunner(slotInfo);
+  if (slotModel) return slotModel;
+  const defaultModel = runnerDefaultModel(runner);
+  if (defaultModel) return defaultModel;
+  return runnerRequiresAccountResolvedModel(runner) ? 'unknown' : DEFAULT_CLAUDE_MODEL;
 }

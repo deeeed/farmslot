@@ -168,11 +168,11 @@ import { resolveDispatchSafetyTier } from './safety-tier.js';
 import {
   buildSlotClaimStatus,
   evaluateSlotIdentityPolicy,
+  flowTypeToKey,
   SLOT_CLAIM_REFUSED_CODE,
   slotClaimBlockedByHandoff,
   slotClaimBlockedByRelease,
 } from './slot-scoring.js';
-import { flowTypeToKey } from './task-flow-key.js';
 
 export {
   branchContainsJiraKey,

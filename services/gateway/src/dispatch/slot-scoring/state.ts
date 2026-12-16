@@ -172,6 +172,8 @@ export function unattachedDeviceBlocker(
 
 export interface SlotScoringProjectConfig extends SlotTrackingProjectConfig {
   physicalDevices?: PhysicalDeviceSlotPolicy;
+  /** project.json `defaults`: per-flow runner and model. */
+  defaults?: Readonly<Record<string, { runner: string; model: string }>>;
 }
 
 /**
@@ -193,12 +195,34 @@ export function physicalDevicePolicyBlocker(
   return 'Physical device slot is reserved for runs that request a device (project slot_selection.physical_devices = on-request)';
 }
 
+/** Map task profile flow labels to project default keys. */
+export function flowTypeToKey(flowType: string): string {
+  if (!flowType) return '';
+  if (flowType.includes('review')) return 'review';
+  if (flowType.includes('fix')) return 'fix';
+  if (flowType.includes('dev')) return 'dev';
+  return '';
+}
+
+/**
+ * A project's `defaults` entry for a flow: the exact flow type (`defaults["fix-bug"]`) first,
+ * then the launch key it maps to (`defaults.fix`), so placement and launch read the same entry.
+ */
+export function projectFlowDefault<T>(
+  defaults: Readonly<Record<string, T>> | undefined,
+  flowType: string | null | undefined,
+): T | undefined {
+  if (!defaults || !flowType) return undefined;
+  return defaults[flowType] ?? defaults[flowTypeToKey(flowType)];
+}
+
 export function projectConfigsFromProjects(
   projects: ReadonlyArray<{
     name: string;
     defaultBranch?: string;
     slotTrackingBranch?: string;
     slotSelection?: ProjectSlotSelectionConfig;
+    defaults?: SlotScoringProjectConfig['defaults'];
   }>,
 ): Record<string, SlotScoringProjectConfig> {
   return Object.fromEntries(
@@ -208,6 +232,7 @@ export function projectConfigsFromProjects(
         defaultBranch: p.defaultBranch ?? DEFAULT_BRANCH,
         slotTrackingBranch: p.slotTrackingBranch,
         physicalDevices: p.slotSelection?.physicalDevices ?? 'any',
+        defaults: p.defaults,
       },
     ]),
   );

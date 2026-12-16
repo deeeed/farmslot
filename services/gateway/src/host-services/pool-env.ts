@@ -1,12 +1,11 @@
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { readPoolFiles } from '@farmslot/protocol/node/slot-by-repo';
 import { localPoolEnv, type RawPoolJson } from '@farmslot/slot-config';
 
-import { isLocal } from '../core/locality.js';
-
-/** Cached per file stat; a farm with no pool directory yet has no pool env. */
+/** The gateway's pool files (`readPoolFiles` caches them per stat); none before the pool dir exists. */
 export function readGatewayPools(): RawPoolJson[] {
   const directory = currentFarmPaths('gateway').pool;
   if (!existsSync(directory)) return [];
@@ -25,7 +24,7 @@ export interface SupportEnvSource {
 
 export function supportEnv(deps: SupportEnvSource): NodeJS.ProcessEnv {
   return {
-    ...localPoolEnv(deps.readPools(), (pool) => isLocal(pool.host, pool.machine)),
+    ...localPoolEnv(deps.readPools(), os.hostname()),
     ...deps.env(),
   };
 }

@@ -1,1 +1,1 @@
-- `farmslot doctor` resolves execution-template source roots from this host's `pool.env`, so roots a clean install writes there no longer show as `missing-environment`.
+- `farmslot doctor` resolves execution-template source roots from this host's `pool.env` using the gateway's locality rule, so roots a clean install writes there no longer show as `missing-environment`; a malformed `pool.env` is reported as a failed check instead of aborting the report.

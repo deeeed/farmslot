@@ -29,6 +29,7 @@ import {
   branchContainsJiraKey,
   companionResourceBlocker,
   evaluateSlotIdentityPolicy,
+  flowTypeToKey,
   isDispatchStaleBranch,
   isFreeSlot,
   prepareProfileNeedsCompanionResource,
@@ -40,7 +41,6 @@ import {
   validateSlotForDispatch,
   validateSlotForTargetBranch,
 } from './dispatch/slot-scoring.js';
-import { flowTypeToKey } from './dispatch/task-flow-key.js';
 import { assertTicketRefMatchesProjectRepo, normalizeTicketRef } from './dispatch/ticket-ref.js';
 import {
   candidateIneligibilityReason,

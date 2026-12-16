@@ -456,7 +456,18 @@ export async function packParitySection(
   const title = 'Pack parity';
   const checks: DoctorCheck[] = [];
   const reports: PackParityReport[] = [];
-  const env = poolDir ? gatewayTemplateSourceEnv(poolDir) : undefined;
+  let env: NodeJS.ProcessEnv | undefined;
+  try {
+    env = poolDir ? gatewayTemplateSourceEnv(poolDir) : undefined;
+  } catch (error) {
+    // Reported, not swallowed: the rest of doctor still runs, resolving roots from process env.
+    checks.push({
+      name: 'pool env',
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+      hint: 'pool.env values must be strings with valid shell variable names',
+    });
+  }
   const sourceBoundPacks = sources ? await sourceBoundParity(sources, checks, reports, env) : {};
   const advisory = (detail: string) => ({
     section: { title, checks: [...checks, { name: 'projects', ok: true, warn: true, detail }] },
