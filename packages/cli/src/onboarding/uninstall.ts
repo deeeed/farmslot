@@ -26,6 +26,7 @@ import { ORCHESTRATOR_TASK_DIR } from '@farmslot/slot-config';
 import { GatewayService, type ServiceHost, systemServiceHost } from '../gateway-service.js';
 
 import { readPool } from './pool-config.js';
+import { killTmuxSession, reviewTeardownRoots, teardownReviewSessions } from './tmux-teardown.js';
 import { type Workspace, type WorkspaceState } from './workspace.js';
 
 export type Disposition = 'keep' | 'backup' | 'delete';
@@ -53,6 +54,8 @@ export interface UninstallPlan {
    *  runsDir before a keep or backup, so the clone removal never takes the history with it. */
   historySources: Array<{ from: string; to: string }>;
   homeDir: string;
+  /** state.json recorded homeDir; false when it is the ambient fallback (--force, no state). */
+  homeRecorded: boolean;
   history: Disposition;
   home: Disposition;
   historyBackupPath?: string;
@@ -221,6 +224,7 @@ export function buildUninstallPlan(
       to: join(kept, rel),
     })),
     homeDir,
+    homeRecorded: Boolean(state?.home_dir),
     history: opts.history,
     home: opts.home,
     historyBackupPath: opts.historyBackupPath,
@@ -418,18 +422,6 @@ function disposeOf(
   }
 }
 
-/** Best-effort: kill a slot's tmux session. Scoped to one session id — never kill-server,
- *  which would take down other installs' sessions on the shared default tmux server. The `=`
- *  prefix forces an exact-name match: without it, tmux falls back to prefix matching when no
- *  exact session exists, so a dead session `mm` in this workspace's pool would kill an
- *  unrelated live `mm-1`/`mmprod-1` on the same server — exactly the cross-install kill this
- *  teardown exists to avoid. Any failure (tmux missing, session already gone) is silently
- *  ignored; a killed session is reported so the operator can see what was torn down. */
-function killTmuxSession(session: string, hooks: UninstallHooks): void {
-  const result = spawnSync('tmux', ['kill-session', '-t', `=${session}`], { encoding: 'utf-8' });
-  if (result.status === 0) hooks.step(`stopped tmux session ${session}`);
-}
-
 /** Best-effort: drop a watchman watch on a slot repo so its file-event daemon stops touching
  *  the tree before removal. Skips silently when watchman isn't installed. */
 function watchmanForget(repo: string, hooks: UninstallHooks): void {
@@ -444,11 +436,12 @@ function watchmanForget(repo: string, hooks: UninstallHooks): void {
  *  while removePath deletes it, racing into ENOTEMPTY. Reads the pool this workspace recorded
  *  at install time and kills exactly its slot sessions; every step is best-effort and never
  *  fatal — a stuck or already-gone session must not block the rest of uninstall. */
-function teardownSlots(poolFile: string | null, hooks: UninstallHooks): void {
-  if (!poolFile || !existsSync(poolFile)) return;
+function teardownSlots(plan: UninstallPlan, hooks: UninstallHooks): void {
+  teardownReviewSessions(reviewTeardownRoots(plan), hooks);
+  if (!plan.poolFile || !existsSync(plan.poolFile)) return;
   let slots: { session: string; repo: string }[];
   try {
-    slots = readPool(poolFile).slots;
+    slots = readPool(plan.poolFile).slots;
   } catch {
     return; // unreadable/invalid pool — nothing to key the teardown off
   }
@@ -614,7 +607,7 @@ export async function executeUninstallPlan(
 
   // 0.5. Stop everything still writing into the tree before any removal: per-slot tmux
   //      sessions, workspace-scoped watchman watches, and leaked writer processes.
-  await safeStop('slots', () => teardownSlots(plan.poolFile, hooks));
+  await safeStop('slots', () => teardownSlots(plan, hooks));
   await safeStop('watchman', () => stopWatchmanForWorkspace(plan.workspaceRoot, hooks));
   await safeStop('process sweep', () => sweepWorkspaceProcesses(plan.workspaceRoot, hooks));
 

@@ -32,6 +32,7 @@ import { applyMigrations, loadMigrations } from './migrations.js';
 import { hashPackDir, projectName, validatePackDir } from './pack.js';
 import { readPool, writePool } from './pool-config.js';
 import {
+  ONBOARDING_LOCK_FILE,
   readState,
   withWorkspaceLockAsync,
   type Workspace,
@@ -83,6 +84,19 @@ function git(args: string[], cwd: string): string {
     throw new AddError(`git ${args.join(' ')} failed in ${cwd}: ${result.stderr?.trim() ?? ''}`);
   }
   return result.stdout.trim();
+}
+
+/** Stash the installer clone's local edits before the hard update. The onboarding lock the
+ *  update itself holds lives in the clone's pool dir: it is not a local change, and stashing
+ *  it would delete a lock the update still owns. */
+export function backupLocalChanges(clone: string, progress: Pick<UpdateProgress, 'info'>): void {
+  const notOwnLock = ['--', '.', `:(exclude)pool/${ONBOARDING_LOCK_FILE}`];
+  if (!git(['status', '--porcelain', ...notOwnLock], clone)) return;
+  progress.info('clone has local changes: backing them up with git stash (recover: git stash pop)');
+  git(
+    ['stash', 'push', '--include-untracked', '-m', 'farmslot-update backup', ...notOwnLock],
+    clone,
+  );
 }
 
 function sh(
@@ -323,13 +337,7 @@ async function updateLocked(
     commit = git(['rev-parse', '--short', 'HEAD'], clone);
   } else {
     // 1. Hard-update the clone. Back up local edits — the clone is a tool, not a workspace.
-    const dirty = git(['status', '--porcelain'], clone);
-    if (dirty) {
-      progress.info(
-        'clone has local changes — backing them up with git stash (recover: git stash pop)',
-      );
-      git(['stash', 'push', '--include-untracked', '-m', 'farmslot-update backup'], clone);
-    }
+    backupLocalChanges(clone, progress);
     git(['fetch', 'origin', '--quiet'], clone);
     if (state.source.mode === 'local') {
       branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], state.source.path);
