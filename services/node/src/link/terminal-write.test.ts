@@ -221,7 +221,10 @@ test('tmux control writer retries without -S when tmux rejects it and re-probes 
     `#!${process.execPath}
 const { spawn } = require('node:child_process');
 const { appendFileSync } = require('node:fs');
-const child = spawn('tmux', process.argv.slice(2), { stdio: ['pipe', 'inherit', 'inherit'] });
+const tmuxSandbox = ${JSON.stringify(tmuxSandbox)};
+const args = process.argv.slice(2);
+const forwardArgs = args[0] === '-S' && args[1] === tmuxSandbox ? args.slice(2) : args;
+const child = spawn('tmux', ['-S', tmuxSandbox, ...forwardArgs], { stdio: ['pipe', 'inherit', 'inherit'] });
 process.on('SIGTERM', () => child.kill());
 child.on('exit', (code) => process.exit(code ?? 1));
 let buf = '';
