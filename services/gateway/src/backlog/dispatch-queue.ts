@@ -103,6 +103,7 @@ import {
 } from '../security/work-originator.js';
 
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
+import { queuedCreatorSourcePlanning } from './queued-creator.js';
 import { mergePendingRestoreFields } from './restore-queue-helpers.js';
 import { migrateQueuedReviewQa } from './review-qa-migration.js';
 
@@ -1852,7 +1853,7 @@ async function selectQueuedReviewWorkspace(
       const proposed = { ...item, reviewWorkspaceTarget: { machine: choice.machine } };
       assertReviewWorkspacePlacement(proposed);
       const { queuedSourceCreationRequest, withSourceRequestPlanning } =
-        await import('../sources/runtime.js');
+        await queuedCreatorSourcePlanning(item, originator);
       const admission = await withSourceRequestPlanning(
         {
           ...queuedSourceCreationRequest(proposed),

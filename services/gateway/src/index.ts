@@ -42,6 +42,10 @@ import {
   refreshPRQueueAdmission,
 } from './backlog/pr-admission.js';
 import {
+  queuedCreatorSourcePlanning,
+  setQueuedCreatorAuthorizer,
+} from './backlog/queued-creator.js';
+import {
   initBacklogStore,
   loadBacklog,
   markBacklogRunObserved,
@@ -572,12 +576,13 @@ async function main(): Promise<void> {
     console.error(`[work-graph] startup reconciliation failed: ${(err as Error).message}`);
   });
 
+  setQueuedCreatorAuthorizer(gatewayAuthRuntime);
   initDispatchQueue(
     observedBroadcast,
     async (item, claim, callerRequest) => {
       const prDispatchSelection = item.prWork ? structuredClone(item) : item;
       const { withSourceRequestPlanning, queuedSourceCreationRequest } =
-        await import('./sources/runtime.js');
+        await queuedCreatorSourcePlanning(item, item.originator);
       const projectConfig = await withSourceRequestPlanning(
         queuedSourceCreationRequest(item),
         'queue',

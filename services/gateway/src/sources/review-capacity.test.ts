@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, mock, test } from 'node:test';
 
-import type { Principal, SourceLock } from '@farmslot/protocol';
+import type { SourceLock } from '@farmslot/protocol';
+
+import type { QueueRecord } from '../backlog/dispatch-queue.js';
 
 // Host probing is out of scope; the Sources planning refusal and its queue fallback are proven.
 mock.module('../runners/native/review-health.js', {
@@ -59,7 +61,6 @@ Object.assign(process.env, {
   FARMSLOT_RUNS_DIR: path.join(root, 'runs'),
   FARMSLOT_DISPATCH_QUEUE_FILE: path.join(root, 'queue.json'),
   FARMSLOT_SOURCES_CONFIG: path.join(root, 'sources.json'),
-  FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'owner',
   FARMSLOT_DISPATCH_PRESSURE_ADMISSION: 'off',
   NODE_TEST_CONTEXT: '1',
   FARMSLOT_DISABLE_RUN_ENGINE_START: '1',
@@ -69,22 +70,31 @@ const { SourceMaterializer, sourceLockDigest } = await import('@farmslot/slot-co
 const { SourceAuthority } = await import('./authority.js');
 const { initializeSources, stopSourceReconciliation } = await import('./runtime.js');
 const { sourceTestLock, sourceTestMaterialization } = await import('./source.test-support.js');
-const { createRun, deleteRun, updateRun } = await import('../runs/store.js');
+const { createRun, deleteRun, getAllRuns, updateRun } = await import('../runs/store.js');
 const { runCreate } = await import('../methods/run.js');
 const { dispatchQueueAdd } = await import('../methods/dispatch/queue.js');
 const queue = await import('../backlog/dispatch-queue.js');
-const { runWithSessionOriginator } = await import('../security/work-originator.js');
+const { queuedCreatorSourcePlanning, setQueuedCreatorAuthorizer } =
+  await import('../backlog/queued-creator.js');
+const { teardownReviewWorkspace } = await import('../review-workspaces/pipeline.js');
+const { createGatewayAuthRuntime } = await import('../security/auth.js');
+const { authorizeQueuedOriginator } = await import('../security/authorization.js');
+const { runWithSessionOriginator, runWithSystemOriginator } =
+  await import('../security/work-originator.js');
+const { loadProjectConfig } = await import('../fleet/state.js');
+// The real auth store resolves the queued creator at fire time, as the gateway does.
+const auth = createGatewayAuthRuntime({ FARMSLOT_HOME: path.join(root, 'home') });
+const owner = auth.writer.createPrincipal({ type: 'service', displayName: 'Queued creator' }, [
+  { role: 'admin', scope: { kind: 'global' } },
+]);
+process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = owner.id;
 after(async () => {
+  setQueuedCreatorAuthorizer(undefined);
   await queue.resetDispatchQueueForTests();
   await rm(root, { recursive: true, force: true });
 });
-const owner: Principal = {
-  id: 'owner',
-  subject: { type: 'service', displayName: 'Owner' },
-  roles: [{ role: 'admin', scope: { kind: 'global' } }],
-};
 
-test('a full machine under Sources keeps its typed capacity refusal and the review queues', async (t) => {
+test('a full machine under Sources refuses with its typed capacity error, queues, and starts as the stored creator', async (t) => {
   // Only the source backing IO is replaced; planning, admission and the queue are real.
   t.mock.method(SourceAuthority, 'open', async () => ({
     configuration: { packs: { demo: { sourceId: 'pack', entry: '.' } } },
@@ -99,6 +109,7 @@ test('a full machine under Sources keeps its typed capacity refusal and the revi
     },
     projectSelectionKey: () => 'fixture',
     withCurrentLock: async (_lock: SourceLock, create: () => Promise<unknown>) => create(),
+    completeRunCreation: async () => {},
     recoverRunCreations: async () => {},
     startReconciliation: () => () => {},
     observe: () => () => {},
@@ -123,7 +134,7 @@ test('a full machine under Sources keeps its typed capacity refusal and the revi
   };
   const busy = createRun(
     { ...review, ticketOrPr: 'example/app#1' },
-    { nativeOwnerPrincipalId: 'owner', deferBackgroundPersist: true },
+    { nativeOwnerPrincipalId: owner.id, deferBackgroundPersist: true },
   );
   t.after(async () => {
     updateRun(busy.id, { status: 'cancelled' });
@@ -139,6 +150,45 @@ test('a full machine under Sources keeps its typed capacity refusal and the revi
     dispatchQueueAdd({ ...review, ticketOrPr: 'example/app#2' }),
   );
   t.after(() => queue.removeQueueItemInternalNow(queued.item.id, 'test-cleanup'));
-  assert.equal(queued.item.reviewWorkspaceTarget?.machine, 'one');
   assert.equal(queued.item.publishReview, false);
+
+  // The gateway's queue handoff, reduced to its order: preflight as the stored creator,
+  // then re-authorize and create the Run, then drop the queue row.
+  setQueuedCreatorAuthorizer(auth);
+  queue.initDispatchQueue(
+    () => {},
+    async (item: QueueRecord) => {
+      const planning = await queuedCreatorSourcePlanning(item, item.originator);
+      await planning.withSourceRequestPlanning(
+        planning.queuedSourceCreationRequest(item),
+        'queue',
+        () => loadProjectConfig(item.project),
+      );
+      const creator = authorizeQueuedOriginator(auth, item.originator, item.id, undefined);
+      await runWithSessionOriginator(creator, () =>
+        runCreate(queue.queuedRunCreateParams(item, undefined), () => {}, { awaitPersist: true }),
+      );
+      await queue.removeQueueItemInternalNow(item.id, 'dispatch-created');
+    },
+  );
+  await runWithSystemOriginator(() => queue.tryDispatchNext());
+  assert.equal(queue.listItems().length, 1, 'capacity is still full');
+
+  // Real release: the cancelled, never-allocated reviewer wakes the queue on teardown.
+  updateRun(busy.id, { status: 'cancelled' });
+  await teardownReviewWorkspace(busy.id);
+  const created = () => getAllRuns().find((run) => run.ticketOrPr === 'example/app#2');
+  const deadline = Date.now() + 3_000;
+  while ((!created() || queue.listItems().length) && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  const run = created();
+  assert(run, `queued review did not start: ${queue.listItems()[0]?.waitingReason}`);
+  t.after(async () => {
+    updateRun(run.id, { status: 'cancelled' });
+    await deleteRun(run.id);
+  });
+  assert.equal(queue.listItems().length, 0, 'the queue row is removed after the Run exists');
+  assert.equal(run.nativeOwnerPrincipalId, owner.id);
+  assert.equal(run.reviewWorkspaceTarget?.machine, 'one');
+  assert.equal(run.reviewPublication?.direct?.requested, false);
 });

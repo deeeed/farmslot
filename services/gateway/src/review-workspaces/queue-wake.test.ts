@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, mock, test } from 'node:test';
 
-import type { Principal, RunReviewResult } from '@farmslot/protocol';
+import type { Principal, PRTeamProfile, RunReviewResult } from '@farmslot/protocol';
 
 import '../runtime/mock-pty.test-support.js';
 
@@ -66,6 +66,37 @@ const { hasEngineDecisionWaiter, resolveEngineDecision } =
   await import('../run-engine/engine-decisions.js');
 const queue = await import('../backlog/dispatch-queue.js');
 const { holdWorkspaceReview } = await import('./gate.js');
+const { runCreate } = await import('../methods/run.js');
+const { setDirectPublicationAuthority } = await import('../review-publication/direct.js');
+// Two owned teams both match example/app, so only an explicit reviewTeamId selects one.
+const team = (id: string, login: string): PRTeamProfile => ({
+  id,
+  ownerId: 'owner',
+  revision: 1,
+  createdAt: '2026-12-01T00:00:00.000Z',
+  updatedAt: '2026-12-01T00:00:00.000Z',
+  config: {
+    name: id,
+    account: { host: 'github.com', login },
+    sources: [{ kind: 'repository', repo: 'example/app' }],
+    predicate: { kind: 'compare', field: 'state', operator: 'equals', value: 'open' },
+    repositories: [
+      { repo: 'example/app', project: 'farm', reviewProfile: 'standard', excludedLabels: [] },
+    ],
+    execution: {
+      workspacePolicy: { kind: 'exact', machine: 'one' },
+      transport: 'native',
+      models: [{ runner: 'codex', model: 'gpt-6-astra', effort: 'high', mode: 'cold' }],
+    },
+    githubTeams: [],
+    notificationPrincipalIds: [],
+  },
+});
+setDirectPublicationAuthority({
+  teams: (ownerId) =>
+    ownerId === 'owner' ? [team('team-a', 'a-bot'), team('team-b', 'b-bot')] : [],
+  authorize: () => {},
+});
 const owner: Principal = {
   id: 'owner',
   subject: { type: 'service', displayName: 'Owner' },
@@ -82,7 +113,7 @@ const review = {
   transport: 'native' as const,
 };
 
-test('a reviewer idle at its posting decision starts the review queued behind it', async (t) => {
+test('a reviewer idle at its posting decision starts the queued review with its selected team', async (t) => {
   const busy = createRun(
     { ...review, ticketOrPr: 'example/app#1' },
     { nativeOwnerPrincipalId: 'owner', deferBackgroundPersist: true },
@@ -93,15 +124,24 @@ test('a reviewer idle at its posting decision starts the review queued behind it
   });
   updateRun(busy.id, { status: 'reviewing' });
   const dispatched: string[] = [];
+  // Real Run creation from the queued record, then the row drop, as the gateway hands off.
   queue.initDispatchQueue(
     () => {},
     async (item) => {
-      dispatched.push(item.ticketOrPr);
-      await queue.removeQueueItemInternalNow(item.id, 'queue-wake-proof');
+      const { run } = await runWithSessionOriginator(owner, () =>
+        runCreate(queue.queuedRunCreateParams(item, undefined), () => {}, { awaitPersist: true }),
+      );
+      dispatched.push(run.id);
+      await queue.removeQueueItemInternalNow(item.id, 'dispatch-created');
     },
   );
   const queued = await runWithSessionOriginator(owner, () =>
-    dispatchQueueAdd({ ...review, ticketOrPr: 'example/app#2' }),
+    dispatchQueueAdd({
+      ...review,
+      ticketOrPr: 'example/app#2',
+      publishReview: true,
+      reviewTeamId: 'team-b',
+    }),
   );
   t.after(() => queue.removeQueueItemInternalNow(queued.item.id, 'test-cleanup'));
   await queue.tryDispatchNext();
@@ -141,10 +181,19 @@ test('a reviewer idle at its posting decision starts the review queued behind it
   });
   // No explicit dispatch call follows: the posting gate's wait must wake the queue itself.
   const gate = holdWorkspaceReview(busy.id);
-  const deadline = Date.now() + 4_000;
+  const deadline = Date.now() + 3_000;
   while (!dispatched.length && Date.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.deepEqual(dispatched, ['example/app#2']);
+  assert.equal(dispatched.length, 1);
+  assert.equal(queue.listItems().length, 0, 'the queue row is dropped after the Run exists');
+  const started = getRun(dispatched[0])!;
+  t.after(async () => {
+    updateRun(started.id, { status: 'cancelled' });
+    await deleteRun(started.id);
+  });
+  assert.equal(started.ticketOrPr, 'example/app#2');
+  assert.equal(started.reviewPublication?.direct?.policy.teamId, 'team-b');
+  assert.equal(started.reviewPublication?.direct?.policy.account?.login, 'b-bot');
   assert.equal(getRun(busy.id)!.status, 'human-gating');
   const decision = getRun(busy.id)!.decisions.find((entry) => !entry.resolvedAt)!;
   assert(hasEngineDecisionWaiter(decision.id));
