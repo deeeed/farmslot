@@ -72,8 +72,8 @@ import {
 } from './paths.js';
 import { parseProjectInvocation, type ProjectCommandInvocation } from './project-command.js';
 import {
+  assertProviderPackageName,
   providerEnvironmentRoot,
-  providerPackageNames,
   resolveProviderModule,
 } from './provider-root.js';
 import { checkRevision } from './revision-floor.js';
@@ -1614,14 +1614,7 @@ function resolveProvider(
         version?: string;
       })
     : undefined;
-  const allowedPackages = providerPackageNames(declaration);
-  if (metadata && !allowedPackages.includes(metadata.name ?? '')) {
-    throw new ProjectBindingError(
-      'PROVIDER_SOURCE_MISMATCH',
-      `Module ${declaration.module} belongs to ${metadata.name}, not ${allowedPackages.join(' or ')}.`,
-      'use a module exported by the declared provider package or list its name in recipe.provider.packageAliases',
-    );
-  }
+  if (metadata) assertProviderPackageName(declaration, metadata.name);
   const identity = providerSourceSnapshot(packageRoot, file, excludedRoots);
   if (attestedCommit)
     Object.assign(identity, { head: attestedCommit, status: '', dirtyDigest: null });

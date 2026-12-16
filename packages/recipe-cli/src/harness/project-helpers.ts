@@ -29,7 +29,7 @@ import {
   type ProjectRecipeHostOptions,
   withProjectRecipeHostContext,
 } from './project-host.js';
-import { providerEnvironmentRoot } from './provider-root.js';
+import { providerEnvironmentRoot, providerPackageFields } from './provider-root.js';
 import {
   createTaskLibraryResolver,
   retainedPinnedPath,
@@ -630,12 +630,7 @@ export async function withTaskProjectHost<T>(
                 root: { projectPath: retained(provider.root) },
                 export: provider.export,
                 ...((poolProviderRoot || fallback) && config.recipe.provider.package
-                  ? {
-                      package: config.recipe.provider.package,
-                      ...(config.recipe.provider.packageAliases
-                        ? { packageAliases: config.recipe.provider.packageAliases }
-                        : {}),
-                    }
+                  ? providerPackageFields(config.recipe.provider)
                   : {}),
               },
               libraries: libraries.recipeLibraries(),

@@ -86,21 +86,12 @@
               "minLength": 1,
               "pattern": "\\S"
             },
-            "export": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S"
-            },
-            "package": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "\\S"
-            },
+            "export": { "type": "string", "minLength": 1, "pattern": "\\S" },
+            "package": { "type": "string", "minLength": 1, "pattern": "\\S" },
             "packageAliases": {
               "type": "array",
               "items": { "type": "string", "minLength": 1, "pattern": "\\S" },
-              "uniqueItems": true,
-              "description": "Other package names that publish the same provider. Requires package; the provider root may carry any of these names."
+              "uniqueItems": true
             },
             "revision": {
               "type": "string",

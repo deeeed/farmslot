@@ -23,6 +23,28 @@ export function providerPackageNames(declaration: ProviderDeclaration): string[]
   return declaration.package ? [declaration.package, ...(declaration.packageAliases ?? [])] : [];
 }
 
+/** Refuse a provider package whose name is neither the declared package nor an alias. */
+export function assertProviderPackageName(
+  declaration: ProviderDeclaration,
+  name: string | undefined,
+): void {
+  const allowed = providerPackageNames(declaration);
+  if (name !== undefined && allowed.includes(name)) return;
+  throw new ProjectBindingError(
+    'PROVIDER_SOURCE_MISMATCH',
+    `Module ${declaration.module} belongs to ${name}, not ${allowed.join(' or ')}.`,
+    'use a module exported by the declared provider package or list its name in recipe.provider.packageAliases',
+  );
+}
+
+/** The package identity a reopened task carries forward to its retained provider root. */
+export function providerPackageFields({
+  package: name,
+  packageAliases,
+}: ProviderDeclaration): Pick<ProviderDeclaration, 'package' | 'packageAliases'> {
+  return { package: name, ...(packageAliases ? { packageAliases } : {}) };
+}
+
 /**
  * Specifiers to try for a package provider. A root that is itself one of the allowed packages
  * resolves its own checkout first (package self-reference), so a stale ancestor or global

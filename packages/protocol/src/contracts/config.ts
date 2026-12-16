@@ -15,6 +15,7 @@ import type {
 } from './pr-monitoring.js';
 import type { PRReviewOptions } from './pr-rules.js';
 import {
+  assertProviderPackages,
   assertRevisionPin,
   type ProjectRecipeLibrary,
   type ProjectRecipeProvider,
@@ -305,19 +306,7 @@ export function validateProjectRecipeConfig(value: unknown): asserts value is Pr
   if (!record(value)) return fail('declaration');
   if (!record(value.provider) || !string(value.provider.module)) return fail('provider.module');
   if (value.provider.root !== undefined && !root(value.provider.root)) fail('provider.root');
-  for (const field of ['export', 'package']) {
-    if (value.provider[field] !== undefined && !string(value.provider[field]))
-      fail(`provider.${field}`);
-  }
-  const aliases = value.provider.packageAliases;
-  if (
-    aliases !== undefined &&
-    (!Array.isArray(aliases) ||
-      !aliases.every(string) ||
-      new Set(aliases).size !== aliases.length ||
-      value.provider.package === undefined)
-  )
-    fail('provider.packageAliases');
+  assertProviderPackages(value.provider, fail);
   assertRevisionPin(value.provider, 'provider', fail);
   for (const field of ['adapter', 'app', 'domain', 'template', 'manifest', 'recordingCapability']) {
     if (value[field] !== undefined && !string(value[field])) fail(field);
