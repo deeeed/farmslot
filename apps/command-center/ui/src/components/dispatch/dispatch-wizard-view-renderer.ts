@@ -48,6 +48,7 @@ export interface DispatchWizardViewContext {
   hasCustomOptions: boolean;
   toggleAdvanced: () => void;
   summaryParts: readonly string[];
+  summaryEngine: { runner: string; model: string };
   projectFilter: string;
   setProjectFilter: (value: string) => void;
   hydrating: boolean;
@@ -283,6 +284,7 @@ function renderDispatchMainColumn(ctx: DispatchWizardViewContext) {
               hasCustomOptions: ctx.hasCustomOptions,
               toggleAdvanced: ctx.toggleAdvanced,
               summaryParts: ctx.summaryParts,
+              summaryEngine: ctx.summaryEngine,
               projectFilter: ctx.projectFilter,
               setProjectFilter: ctx.setProjectFilter,
               ticketId: ctx.ticketId,

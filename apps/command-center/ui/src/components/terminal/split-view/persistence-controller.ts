@@ -126,6 +126,8 @@ export function loadSavedSplitView(host: TerminalSplitViewHost): void {
     host._sessionsCatalogExpanded = loaded.sessionsCatalogExpanded;
   }
   if (loaded.layout !== undefined) host._layout = loaded.layout;
+  host._paneOrder = loaded.paneOrder;
+  host._sessionTints = loaded.sessionTints;
   if (!loaded.reset && host._selectedNativeSessions.length > 0) {
     host._layout = ensureLayoutFitsPanes(host._layout, host._selectedNativeSessions.length);
   }

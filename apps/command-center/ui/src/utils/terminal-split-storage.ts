@@ -1,5 +1,11 @@
 import type { TmuxWorkerRef, TmuxWorkerWatchItem } from '@farmslot/protocol';
 
+import { parsePaneOrder } from '../components/terminal/split-view/pane-order.js';
+import {
+  parseSessionTints,
+  type SessionTintId,
+  type SessionTints,
+} from '../components/terminal/split-view/session-tint.js';
 import {
   isSessionTransportFilter,
   isWorkerPaneFilter,
@@ -25,6 +31,8 @@ import { safeLsGet, safeLsRemove, safeLsSet } from './storage.js';
 const VALID_LAYOUTS: readonly LayoutMode[] = ['auto', '1x1', '2x1', '2x2', '3x2', '4x2'];
 
 export const SESSIONS_CATALOG_EXPANDED_KEY = 'farmslot:split-view:sessions-catalog-expanded';
+export const PANE_ORDER_KEY = 'farmslot:split-view:pane-order';
+export const SESSION_TINTS_KEY = 'farmslot:split-view:session-tints:v1';
 
 export interface LoadedTerminalSplitPreferences {
   reset: boolean;
@@ -37,6 +45,8 @@ export interface LoadedTerminalSplitPreferences {
   transportFilter?: SessionTransportFilter;
   layout?: LayoutMode;
   sessionsCatalogExpanded?: boolean;
+  paneOrder: string[];
+  sessionTints: Record<string, SessionTintId>;
 }
 
 export interface TerminalSplitPreferencesSnapshot {
@@ -58,6 +68,8 @@ export function resetTerminalSplitStorage(): void {
   safeLsRemove(WORKER_FILTER_KEY);
   safeLsRemove(SESSION_TRANSPORT_FILTER_KEY);
   safeLsRemove(SESSIONS_CATALOG_EXPANDED_KEY);
+  safeLsRemove(PANE_ORDER_KEY);
+  safeLsRemove(SESSION_TINTS_KEY);
 }
 
 export function loadTerminalSplitPreferences(options: {
@@ -99,6 +111,8 @@ export function loadTerminalSplitPreferences(options: {
         ? { layout: layout as LayoutMode }
         : {}),
       ...(sessionsCatalogExpanded !== undefined ? { sessionsCatalogExpanded } : {}),
+      paneOrder: parsePaneOrder(safeLsGet(PANE_ORDER_KEY)),
+      sessionTints: parseSessionTints(safeLsGet(SESSION_TINTS_KEY)),
     };
   } catch (err) {
     // Local terminal layout preferences are recoverable. Clear only the
@@ -113,6 +127,8 @@ export function loadTerminalSplitPreferences(options: {
       ...(options.includeNativePanes ? { selectedNativeSessions: [] } : {}),
       workerWatchItems: [],
       transportFilter: 'all',
+      paneOrder: [],
+      sessionTints: {},
     };
   }
 }
@@ -145,4 +161,12 @@ export function saveTerminalTransportFilter(filter: SessionTransportFilter): boo
 
 export function saveTerminalSessionsCatalogExpanded(expanded: boolean): boolean {
   return safeLsSet(SESSIONS_CATALOG_EXPANDED_KEY, String(expanded));
+}
+
+export function saveTerminalPaneOrder(order: readonly string[]): boolean {
+  return safeLsSet(PANE_ORDER_KEY, JSON.stringify(order));
+}
+
+export function saveTerminalSessionTints(tints: SessionTints): boolean {
+  return safeLsSet(SESSION_TINTS_KEY, JSON.stringify(tints));
 }

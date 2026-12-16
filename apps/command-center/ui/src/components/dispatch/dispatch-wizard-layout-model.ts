@@ -318,6 +318,8 @@ export interface DispatchAdvancedViewState {
   expanded: boolean;
   hasCustomOptions: boolean;
   summaryParts: string[];
+  /** Runner/model shown as the shared badge ahead of the remaining summary parts. */
+  summaryEngine: { runner: string; model: string };
   transportPreferenceHint: string;
 }
 
@@ -360,6 +362,7 @@ export function deriveDispatchAdvancedViewState(
       explicitSlot: input.explicitSlot,
       reviewCount: input.reviewSequenceLength,
     }),
+    summaryEngine: { runner: input.runner, model: input.model },
     transportPreferenceHint: formatTransportHint(input.transportSource),
   };
 }

@@ -147,6 +147,7 @@ function makeViewContext(
     hasCustomOptions: false,
     toggleAdvanced: () => undefined,
     summaryParts: ['Claude', 'default model', 'Chat', 'Full Prepare'],
+    summaryEngine: { runner: 'claude', model: '' },
     projectFilter: '',
     setProjectFilter: () => undefined,
     hydrating: false,

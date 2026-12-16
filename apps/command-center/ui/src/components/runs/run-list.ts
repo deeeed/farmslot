@@ -23,7 +23,6 @@ import {
   resolveRunSlotId,
   runDisplayStatus,
   runElapsedTimeView,
-  runEngineLabel,
   type RunFamilyGroup,
   runListEvidenceSummary,
   runWorkerEffort,
@@ -57,6 +56,7 @@ import { flowBadgeStyles, renderFlowBadge } from '../shared/flow-badge.js';
 import { readCurrent } from '../shared/read-current.js';
 import { canActOn, ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderRunTitle } from '../shared/run-title.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge.js';
 import {
   focusWorkInventoryRow,
   inventoryShowsDetail,
@@ -918,7 +918,7 @@ export class RunList extends RunListState {
       (run.status === 'failed' &&
         !run.autoRecoveryDisabled &&
         (hasAutoRecoveryAttempt || Boolean(run.recoveryProposal)));
-    const runnerLabel = runEngineLabel({ ...engine, effort: runWorkerEffort(run, engine) }) ?? '—';
+    const runnerBadge = renderRunnerModelBadge({ ...engine, effort: runWorkerEffort(run, engine) });
     const progress = runProgressSummary(run);
     // Beside the title when the row has one, otherwise first in the footer: never an extra line.
     const evalBadge = renderEvalRunBadge(run, isEvalCandidateRun(run));
@@ -968,7 +968,7 @@ export class RunList extends RunListState {
       html`<span class="slot-id" data-testid="runs-slot" title=${slotId ?? 'unassigned'}
         >${slotId ?? '—'}</span
       >`,
-      html`<span data-testid="runs-runner" title=${runnerLabel}>${runnerLabel}</span>`,
+      html`<span data-testid="runs-runner">${runnerBadge}</span>`,
       html`<span class="updated-cell" data-testid="runs-updated" title=${run.updatedAt}
         >${run.updatedAt.slice(0, 10)}</span
       >`,

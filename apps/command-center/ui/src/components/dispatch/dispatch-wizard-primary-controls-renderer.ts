@@ -9,6 +9,7 @@ import '../shared/slot-prepare-options.js';
 import { colors } from '../../styles/theme-tokens.js';
 import type { EffortLevel } from '../../utils/runner-options.js';
 import { renderChatGlyph } from '../shared/chat-icon.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge.js';
 import type { SlotPrepareOptionsChangeDetail } from '../shared/slot-prepare-options.js';
 
 import type { PrepareProfileOption } from './dispatch-wizard-draft.js';
@@ -48,6 +49,7 @@ export interface DispatchWizardPrimaryControlsRenderContext {
   hasCustomOptions?: boolean;
   toggleAdvanced?: () => void;
   summaryParts?: readonly string[];
+  summaryEngine?: { runner: string; model: string };
   projectFilter?: string;
   setProjectFilter?: (value: string) => void;
   ticketId: string;
@@ -89,6 +91,10 @@ export function renderDispatchWizardPrimaryControls(
 ) {
   const advancedExpanded = ctx.advancedExpanded === true;
   const selection = ctx.executionPicker.selection;
+  const engine = ctx.summaryEngine ?? {
+    runner: selection?.runner ?? 'claude',
+    model: selection?.model ?? '',
+  };
   const summaryParts =
     ctx.summaryParts ??
     buildExecutionSummaryParts({
@@ -114,14 +120,13 @@ export function renderDispatchWizardPrimaryControls(
       <div class="execution-summary-bar">
         <div class="execution-summary-text" data-testid="dispatch-execution-summary">
           <span class="execution-summary-label">Execution</span>
-          ${summaryParts.map(
-            (part, idx) => html`
-              <span
-                class="execution-summary-chip ${idx === 0 ? 'execution-summary-chip--accent' : ''}"
-                >${part}</span
-              >
-            `,
-          )}
+          ${renderRunnerModelBadge({
+            runner: engine.runner || 'default runner',
+            model: engine.model || 'default model',
+          })}
+          ${summaryParts
+            .slice(2)
+            .map((part) => html`<span class="execution-summary-chip">${part}</span>`)}
         </div>
         <button
           type="button"

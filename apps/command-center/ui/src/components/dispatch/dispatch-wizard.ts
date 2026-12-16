@@ -2121,6 +2121,7 @@ export class DispatchWizard extends DispatchWizardState {
       hasCustomOptions: advanced.hasCustomOptions,
       toggleAdvanced: () => this._toggleAdvanced(),
       summaryParts: advanced.summaryParts,
+      summaryEngine: advanced.summaryEngine,
       projectFilter: this._projectFilter,
       setProjectFilter: (value) => {
         this._projectFilter = value;
