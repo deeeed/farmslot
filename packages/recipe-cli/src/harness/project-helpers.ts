@@ -7,7 +7,6 @@ import {
   legacyTaskCheck,
   repinTask,
   resumeTaskRepin,
-  retainedSourceFor,
   type TaskExecutionInput,
   type TaskExecutionProvenance,
   type TaskRecipeBindingIdentity,
@@ -31,7 +30,11 @@ import {
   withProjectRecipeHostContext,
 } from './project-host.js';
 import { providerEnvironmentRoot } from './provider-root.js';
-import { createTaskLibraryResolver, retainedPinnedPath } from './task-library-selection.js';
+import {
+  createTaskLibraryResolver,
+  retainedPinnedPath,
+  retainedSource,
+} from './task-library-selection.js';
 
 interface TaskProjectSelection {
   identity: TaskRecipeBindingIdentity | null;
@@ -415,11 +418,6 @@ export async function repinSelectedTask(
       return { previous, receipt: repinTask(taskDir, execution, previous, checkout) };
     },
   );
-}
-
-/** The source a retained copy was taken from; any other path is its own source. */
-function retainedSource(receipt: TaskExecutionProvenance, file: string): string {
-  return retainedSourceFor(receipt.retainedInputs, file) ?? file;
 }
 
 /**

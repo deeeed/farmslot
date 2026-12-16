@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import {
   retainedPathFor,
   retainedSourceFor,
@@ -8,6 +10,17 @@ import {
 import { isPathWithin } from './paths.js';
 
 type RetainedLibrary = TaskRecipeBindingIdentity['libraries'][number];
+
+/** The source a retained copy was taken from; any other path is its own source. */
+export function retainedSource(receipt: TaskExecutionProvenance, file: string): string {
+  return retainedSourceFor(receipt.retainedInputs, file) ?? file;
+}
+
+// Recorded paths are already canonicalized; lexical containment avoids live filesystem lookups.
+function isRecordedPathWithin(outer: string, inner: string): boolean {
+  const relative = path.relative(path.resolve(outer), path.resolve(inner));
+  return !(relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative));
+}
 
 export function retainedPinnedPath(receipt: TaskExecutionProvenance, file: string): string {
   // A selection pinned at task init already names the retained copy.
@@ -31,8 +44,10 @@ export function createTaskLibraryResolver(params: {
   const isBundled = (library: RetainedLibrary): boolean => {
     if (!library.path) return false;
     if (params.bundledLibrary !== undefined) return library.name === params.bundledLibrary;
+    // Fallback only for legacy receipts created before bundledLibrary existed.
     return (
-      isPathWithin(params.providerRoot, library.path) &&
+      (isRecordedPathWithin(params.providerRoot, library.path) ||
+        isRecordedPathWithin(params.providerRoot, retainedSource(params.receipt, library.path))) &&
       !Object.hasOwn(owned, library.name) &&
       !declared.has(library.name)
     );
@@ -45,7 +60,7 @@ export function createTaskLibraryResolver(params: {
     requestedRoot: string,
   ): boolean => {
     const resolved = resolveLibraryPath(library, file);
-    const source = retainedSourceFor(params.receipt.retainedInputs, file) ?? file;
+    const source = retainedSource(params.receipt, file);
     return (
       requestedRoot === file ||
       requestedRoot === resolved ||

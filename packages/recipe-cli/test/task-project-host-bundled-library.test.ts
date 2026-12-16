@@ -5,311 +5,210 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 
-import type { TaskExecutionInput } from '@farmslot/agent-runtime';
 import { loadRecipeLibraries } from '@farmslot/recipe-runner';
 
 import { retainTaskExecution } from '../../agent-runtime/src/task-init/execution-provenance.js';
 import { readProject } from '../src/harness/context.js';
 import { isPathWithin } from '../src/harness/paths.js';
 import { projectTaskExecution, withTaskProjectHost } from '../src/harness/project-helpers.js';
-import { withProjectRecipeHost } from '../src/harness/project-host.js';
+import { type ProjectRecipeHost, withProjectRecipeHost } from '../src/harness/project-host.js';
 
-function git(cwd: string, ...args: string[]) {
-  return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
-}
+const PROVIDER_MJS =
+  "export const createProvider = () => ({ runtime: { id: 'headless', sdkVersion: 1, headless: true, packageRoot: import.meta.dirname, runtimeStatus: async () => ({ decision: 'ready', reasons: [] }), resolveSlotPorts() {}, logSources: () => [], appLogSource: () => null, devServer: { portEnv: [] }, hints: {}, runtimeContext: {}, harness: { verify: async () => ({ ok: true }) }, launch: async () => { throw new Error('unexpected launch'); }, actions: { manifestPath: () => '', semantic: [], cdpTarget: { transport: 'none' } } } });\n";
+
+const writeFile = (file: string, text: string) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+};
+const writeJson = (file: string, value: unknown) => writeFile(file, JSON.stringify(value));
+const parseBundled = (json: string) =>
+  (JSON.parse(json) as { bundledLibrary?: string }).bundledLibrary;
 
 function initGitRepo(dir: string, message: string) {
-  git(dir, 'init', '-q', '-b', 'main');
-  git(dir, 'config', 'user.name', 'Probe');
-  git(dir, 'config', 'user.email', 'probe@example.com');
-  git(dir, 'config', 'commit.gpgsign', 'false');
-  git(dir, 'add', '.');
-  git(dir, 'commit', '-qm', message);
-  return git(dir, 'rev-parse', 'HEAD');
+  const g = (...a: string[]) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' }).trim();
+  'init -q -b main|config user.name P|config user.email p@x|config commit.gpgsign false|add .'
+    .split('|')
+    .forEach((c) => g(...c.split(' ')));
+  g('commit', '-qm', message);
+  return g('rev-parse', 'HEAD');
 }
 
-function stripBundledLibrary(selectedJson: string): string {
-  const parsed = JSON.parse(selectedJson) as Record<string, unknown>;
+function stripBundled<T extends { selectedConfiguration?: string }>(v: T): T {
+  if (!v.selectedConfiguration) return v;
+  const parsed = JSON.parse(v.selectedConfiguration) as Record<string, unknown>;
   delete parsed.bundledLibrary;
-  return JSON.stringify(parsed);
+  return { ...v, selectedConfiguration: JSON.stringify(parsed) };
 }
 
-function withoutBundledLibrary(execution: TaskExecutionInput): TaskExecutionInput {
-  const pinSelection = execution.pinSelection;
-  return {
-    ...execution,
-    ...(execution.selectedConfiguration
-      ? { selectedConfiguration: stripBundledLibrary(execution.selectedConfiguration) }
-      : {}),
-    ...(pinSelection
-      ? {
-          pinSelection: (copy) => {
-            const pinned = pinSelection(copy);
-            return {
-              ...pinned,
-              ...(pinned.selectedConfiguration
-                ? { selectedConfiguration: stripBundledLibrary(pinned.selectedConfiguration) }
-                : {}),
-            };
-          },
-        }
-      : {}),
-  };
+function writeProvider(dir: string, gitProvider: boolean, nestedHealth: boolean) {
+  fs.mkdirSync(path.join(dir, 'library/actions'), { recursive: true });
+  writeJson(path.join(dir, 'package.json'), { name: 'probe', version: '1.0.0', type: 'module' });
+  writeFile(path.join(dir, 'provider.mjs'), PROVIDER_MJS);
+  writeJson(path.join(dir, 'library/package.json'), { name: 'probe-mobile', version: '1.0.0' });
+  if (nestedHealth) {
+    writeJson(path.join(dir, 'nested-health/package.json'), { name: 'health', version: '1.0.0' });
+    writeFile(
+      path.join(dir, 'nested-health/recipes/headless/health/check.recipe.json'),
+      '{"$schema":"https://farmslot.io/schemas/recipe-v1.schema.json","title":"Check","workflow":{"entry":"done","nodes":{"done":{"action":"end","status":"pass"}}}}',
+    );
+  }
+  return gitProvider ? initGitRepo(dir, 'init provider') : undefined;
 }
 
-async function createFixture(
-  t: TestContext,
-  options: { gitProvider: boolean; nestedHealth: boolean },
-) {
+async function createFixture(t: TestContext, gitProvider: boolean, nestedHealth: boolean) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'task-bundled-lib-')));
-  const previousFarmHome = process.env.FARMSLOT_HOME;
-  const previousProviderRoot = process.env.FIXTURE_TEST_PROVIDER_ROOT;
+  const prevHome = process.env.FARMSLOT_HOME;
+  const prevRoot = process.env.FIXTURE_TEST_PROVIDER_ROOT;
   t.after(() => {
-    if (previousFarmHome === undefined) delete process.env.FARMSLOT_HOME;
-    else process.env.FARMSLOT_HOME = previousFarmHome;
-    if (previousProviderRoot === undefined) delete process.env.FIXTURE_TEST_PROVIDER_ROOT;
-    else process.env.FIXTURE_TEST_PROVIDER_ROOT = previousProviderRoot;
+    if (prevHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = prevHome;
+    if (prevRoot === undefined) delete process.env.FIXTURE_TEST_PROVIDER_ROOT;
+    else process.env.FIXTURE_TEST_PROVIDER_ROOT = prevRoot;
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  const [homeDir, checkoutDir, providerDir, packDir, poolDir, distDir] = [
-    'home',
-    'checkout',
-    'provider-root',
-    'pack',
-    'pool',
-    'dist',
-  ].map((name) => path.join(root, name));
-  const nestedHealthDir = path.join(providerDir, 'nested-health');
-  for (const dir of [
-    homeDir,
-    checkoutDir,
-    path.join(providerDir, 'library', 'actions'),
-    packDir,
-    poolDir,
-    distDir,
-  ]) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  process.env.FARMSLOT_HOME = homeDir;
+  const sub = (n: string) => path.join(root, n);
+  fs.mkdirSync(sub('home'));
+  const checkout = sub('checkout');
+  const provider = sub('provider-root');
+  const nested = path.join(provider, 'nested-health');
+  process.env.FARMSLOT_HOME = sub('home');
+  writeFile(path.join(checkout, '.gitignore'), '.runtime\nartifacts\ntemp\n');
+  writeFile(path.join(checkout, 'README.md'), 'product checkout\n');
+  initGitRepo(checkout, 'init product');
+  const head = writeProvider(provider, gitProvider, nestedHealth);
 
-  fs.writeFileSync(path.join(checkoutDir, '.gitignore'), '.runtime\nartifacts\ntemp\n');
-  fs.writeFileSync(path.join(checkoutDir, 'README.md'), 'product checkout\n');
-  initGitRepo(checkoutDir, 'init product');
+  const dist = sub('dist');
+  writeJson(path.join(dist, 'package.json'), { name: '@farmslot/cli', version: '1.0.0' });
+  writeFile(path.join(dist, 'farmslot'), '#!/usr/bin/env node\n');
 
-  fs.writeFileSync(
-    path.join(providerDir, 'package.json'),
-    JSON.stringify({ name: 'probe-provider', version: '1.0.0', type: 'module' }),
-  );
-  fs.writeFileSync(
-    path.join(providerDir, 'provider.mjs'),
-    `export function createProvider() {
-  return {
-    runtime: {
-      id: 'headless', sdkVersion: 1, headless: true, packageRoot: import.meta.dirname,
-      runtimeStatus: async () => ({ decision: 'ready', reasons: [] }), resolveSlotPorts() {},
-      logSources: () => [], appLogSource: () => null, devServer: { portEnv: [] }, hints: {}, runtimeContext: {},
-      harness: { verify: async () => ({ ok: true }) },
-      launch: async () => { throw new Error('unexpected launch'); },
-      actions: { manifestPath: () => '', semantic: [], cdpTarget: { transport: 'none' } },
-    },
-  };
-}
-`,
-  );
-  fs.writeFileSync(
-    path.join(providerDir, 'library', 'package.json'),
-    JSON.stringify({ name: 'probe-mobile', version: '1.0.0' }),
-  );
-  if (options.nestedHealth) {
-    fs.mkdirSync(path.join(nestedHealthDir, 'recipes', 'headless', 'health'), { recursive: true });
-    fs.writeFileSync(
-      path.join(nestedHealthDir, 'package.json'),
-      JSON.stringify({ name: 'health', version: '1.0.0' }),
-    );
-    fs.writeFileSync(
-      path.join(nestedHealthDir, 'recipes', 'headless', 'health', 'check.recipe.json'),
-      JSON.stringify({
-        $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
-        title: 'Nested health check',
-        workflow: { entry: 'done', nodes: { done: { action: 'end', status: 'pass' } } },
-      }),
-    );
-  }
-  const providerHead = options.gitProvider ? initGitRepo(providerDir, 'init provider') : undefined;
-
-  fs.writeFileSync(
-    path.join(distDir, 'package.json'),
-    JSON.stringify({ name: '@farmslot/cli', version: '1.0.0' }),
-  );
-  const cliExec = path.join(distDir, 'farmslot');
-  fs.writeFileSync(cliExec, '#!/usr/bin/env node\n');
-
-  const configPath = path.join(packDir, 'project.json');
-  fs.writeFileSync(
-    configPath,
-    JSON.stringify({
-      name: 'probe-mobile',
-      repoUrl: '',
-      paths: { runtimeDir: '.runtime', artifactDir: 'artifacts' },
-      recipe: {
-        adapter: 'headless',
-        provider: { module: 'provider.mjs', root: { env: 'FIXTURE_TEST_PROVIDER_ROOT' } },
-        ...(options.nestedHealth
-          ? {
-              libraries: [
-                {
-                  name: 'health',
-                  owner: 'health-team',
-                  source: nestedHealthDir,
-                  ...(providerHead ? { revision: providerHead } : {}),
-                },
-              ],
-            }
-          : {}),
-      },
-    }),
-  );
-  const config = readProject(configPath);
-  fs.writeFileSync(
-    path.join(poolDir, 'local.json'),
-    JSON.stringify({
+  const cfgPath = path.join(sub('pack'), 'project.json');
+  const lib = { name: 'health', owner: 'health', source: nested, ...(head && { revision: head }) };
+  const provCfg = { module: 'provider.mjs', root: { env: 'FIXTURE_TEST_PROVIDER_ROOT' } };
+  writeJson(cfgPath, {
+    name: 'probe-mobile',
+    repoUrl: '',
+    paths: { runtimeDir: '.runtime', artifactDir: 'artifacts' },
+    recipe: { adapter: 'headless', provider: provCfg, ...(nestedHealth && { libraries: [lib] }) },
+  });
+  const poolFile = path.join(sub('pool'), 'local.json');
+  const setPool = (r: string) =>
+    writeJson(poolFile, {
       host: 'localhost',
       project: 'probe-mobile',
-      env: { FIXTURE_TEST_PROVIDER_ROOT: providerDir },
-      slots: [{ id: 'slot-1', repo: checkoutDir }],
-    }),
-  );
+      env: { FIXTURE_TEST_PROVIDER_ROOT: r },
+      slots: [{ id: 'slot-1', repo: checkout }],
+    });
+  setPool(provider);
 
-  const execution = await withProjectRecipeHost(
+  const exec = await withProjectRecipeHost(
     {
       command: 'task',
-      cwd: checkoutDir,
-      tokens: ['--project', 'probe-mobile', '--target', checkoutDir],
-      projects: [{ root: packDir, config }],
-      slotPoolDir: poolDir,
-      load: { env: { ...process.env, FIXTURE_TEST_PROVIDER_ROOT: providerDir } },
+      cwd: checkout,
+      tokens: ['--project', 'probe-mobile', '--target', checkout],
+      projects: [{ root: sub('pack'), config: readProject(cfgPath) }],
+      slotPoolDir: sub('pool'),
+      load: { env: { ...process.env, FIXTURE_TEST_PROVIDER_ROOT: provider } },
     },
-    (host) =>
-      projectTaskExecution(host, {
-        distributionRoot: distDir,
-        packageRoot: distDir,
-        executable: cliExec,
+    (h) =>
+      projectTaskExecution(h, {
+        distributionRoot: dist,
+        packageRoot: dist,
+        executable: path.join(dist, 'farmslot'),
       }),
   );
-
   const retain = (name: string, legacy: boolean) => {
-    const dir = path.join(root, name);
+    const dir = sub(name);
     fs.mkdirSync(dir, { recursive: true });
-    const receipt = retainTaskExecution(dir, legacy ? withoutBundledLibrary(execution) : execution);
-    if (legacy) {
-      const binding = JSON.parse(
-        fs.readFileSync(path.join(dir, 'inputs/recipe-binding.json'), 'utf8'),
-      ) as Record<string, unknown>;
-      assert.equal(binding.bundledLibrary, undefined);
-    }
+    const pin = exec.pinSelection;
+    const pinSelection: typeof exec.pinSelection = pin ? (c) => stripBundled(pin(c)) : undefined;
+    const receipt = retainTaskExecution(
+      dir,
+      legacy ? stripBundled({ ...exec, pinSelection }) : exec,
+    );
+    const bPath = path.join(dir, 'inputs/recipe-binding.json');
+    if (legacy) assert.equal(parseBundled(fs.readFileSync(bPath, 'utf8')), undefined);
     return { dir, receipt };
   };
-
-  return {
-    homeDir,
-    checkoutDir,
-    providerReal: fs.realpathSync(providerDir),
-    providerHead,
-    poolDir,
-    execution,
-    retain,
-  };
+  const reopen = (
+    dir: string,
+    invoke: (h: ProjectRecipeHost) => Promise<void>,
+    o: { tokens?: string[]; env?: Record<string, string>; authorizedProviders?: string[] } = {},
+  ) =>
+    withTaskProjectHost(
+      {
+        command: 'mark',
+        cwd: checkout,
+        tokens: o.tokens ?? [],
+        projects: [],
+        slotPoolDir: sub('pool'),
+        authorizedProviders: o.authorizedProviders,
+        load: { env: { ...process.env, FARMSLOT_HOME: sub('home'), ...o.env } },
+      },
+      dir,
+      invoke,
+    );
+  return { root, provider, nested, head, exec, retain, reopen, setPool };
 }
 
 test('re-attaches a provider-bundled library from a git pool checkout and retained pin without SOURCE_REVISION_MISSING', async (t) => {
-  const f = await createFixture(t, { gitProvider: true, nestedHealth: false });
-  assert.equal(f.execution.bindingIdentity?.libraries[0]?.name, 'probe-mobile');
-  assert.equal(f.execution.bindingIdentity?.libraries[0]?.head, f.providerHead);
-  assert.equal(
-    isPathWithin(f.providerReal, f.execution.bindingIdentity?.libraries[0]?.path ?? ''),
-    true,
+  const f = await createFixture(t, true, false);
+  const real = fs.realpathSync(f.provider);
+  const lib = f.exec.bindingIdentity?.libraries[0];
+  assert.ok(
+    lib?.name === 'probe-mobile' && lib.head === f.head && isPathWithin(real, lib.path ?? ''),
   );
 
   const { dir: taskDir, receipt } = f.retain('task-current', false);
-  const retainedProvider = receipt.retainedInputs.find(
-    (entry) => path.resolve(entry.source) === f.providerReal,
-  );
+  const retainedProvider = receipt.retainedInputs.find((e) => path.resolve(e.source) === real);
   assert.ok(retainedProvider);
   const { dir: legacyDir } = f.retain('task-legacy', true);
 
   delete process.env.FIXTURE_TEST_PROVIDER_ROOT;
-  for (const [dir, overrideEnv, authorized, expectedRoot] of [
-    [taskDir, undefined, undefined, f.providerReal],
-    [
-      taskDir,
-      { FIXTURE_TEST_PROVIDER_ROOT: retainedProvider.path },
-      ['provider.mjs'],
-      fs.realpathSync(retainedProvider.path),
-    ],
-    [legacyDir, undefined, undefined, f.providerReal],
-  ] as const) {
-    const result = await withTaskProjectHost(
-      {
-        command: 'mark',
-        cwd: f.checkoutDir,
-        tokens: [],
-        projects: [],
-        slotPoolDir: f.poolDir,
-        ...(authorized ? { authorizedProviders: [...authorized] } : {}),
-        load: { env: { ...process.env, FARMSLOT_HOME: f.homeDir, ...(overrideEnv ?? {}) } },
-      },
-      dir,
-      async (host) => ({
-        providerRoot: host.context.project?.provider.root,
-        bundled: host.librarySources.find((lib) => lib.name === 'probe-mobile'),
-      }),
-    );
-    assert.equal(result.providerRoot, expectedRoot);
-    assert.equal(result.bundled?.provenance?.kind, 'bundled');
-    assert.equal(result.bundled?.provenance?.trust, 'trusted');
-  }
+  const expectBundled = (expected: string) => async (h: ProjectRecipeHost) => {
+    const b = h.librarySources.find((l) => l.name === 'probe-mobile');
+    assert.equal(h.context.project?.provider.root, expected);
+    assert.deepEqual([b?.provenance?.kind, b?.provenance?.trust], ['bundled', 'trusted']);
+  };
+  await f.reopen(taskDir, expectBundled(real));
+  await f.reopen(taskDir, expectBundled(fs.realpathSync(retainedProvider.path)), {
+    env: { FIXTURE_TEST_PROVIDER_ROOT: retainedProvider.path },
+    authorizedProviders: ['provider.mjs'],
+  });
+  await f.reopen(legacyDir, expectBundled(real));
+
+  // Pruned-provider rollout: replacement in pool while original provider-root is deleted.
+  const v2 = path.join(f.root, 'provider-v2');
+  writeProvider(v2, true, false);
+  f.setPool(v2);
+  fs.rmSync(f.provider, { recursive: true, force: true });
+  await f.reopen(taskDir, expectBundled(fs.realpathSync(v2)));
+  await f.reopen(legacyDir, expectBundled(fs.realpathSync(v2)));
 });
+
+async function checkNested(h: ProjectRecipeHost, pin: string, hasCli: boolean) {
+  const b = h.librarySources.find((l) => l.name === 'probe-mobile');
+  const n = h.librarySources.find((l) => l.name === 'health');
+  assert.deepEqual([b?.provenance?.kind, b?.provenance?.trust], ['bundled', 'trusted']);
+  assert.deepEqual([n?.provenance?.kind, n?.provenance?.trust], ['library', 'unknown']);
+  assert.equal(isPathWithin(pin, n?.root ?? ''), true);
+  const loaded = await loadRecipeLibraries(h.librarySources, { adapter: 'headless' });
+  assert.ok(loaded.recipes.has('health.check'));
+  if (!hasCli) return;
+  const entry = Array.isArray(h.cli.library) && h.cli.library.find((v) => v.startsWith('health='));
+  assert.ok(entry && isPathWithin(pin, entry.slice(7)));
+}
 
 for (const gitProvider of [true, false]) {
   test(`preserves separately registered nested libraries inside provider.root (gitProvider=${gitProvider})`, async (t) => {
-    const f = await createFixture(t, { gitProvider, nestedHealth: true });
-    const selected = JSON.parse(f.execution.selectedConfiguration ?? '{}') as Record<
-      string,
-      unknown
-    >;
-    assert.equal(selected.bundledLibrary, 'probe-mobile');
-
+    const f = await createFixture(t, gitProvider, true);
+    assert.equal(parseBundled(f.exec.selectedConfiguration ?? '{}'), 'probe-mobile');
     const current = f.retain('task-new-nested', false);
     const legacy = f.retain('task-legacy-nested', true);
 
     delete process.env.FIXTURE_TEST_PROVIDER_ROOT;
-    for (const { dir, receipt } of [current, legacy]) {
-      const result = await withTaskProjectHost(
-        {
-          command: 'mark',
-          cwd: f.checkoutDir,
-          tokens: [],
-          projects: [],
-          slotPoolDir: f.poolDir,
-          load: { env: { ...process.env, FARMSLOT_HOME: f.homeDir } },
-        },
-        dir,
-        async (host) => {
-          const loaded = await loadRecipeLibraries(host.librarySources, { adapter: 'headless' });
-          return {
-            bundled: host.librarySources.find((lib) => lib.name === 'probe-mobile'),
-            nested: host.librarySources.find((lib) => lib.name === 'health'),
-            recipeNames: [...loaded.recipes.keys()],
-          };
-        },
-      );
-      assert.equal(result.bundled?.provenance?.kind, 'bundled');
-      assert.equal(result.bundled?.provenance?.trust, 'trusted');
-      assert.equal(result.nested?.provenance?.kind, 'library');
-      assert.equal(result.nested?.provenance?.trust, 'unknown');
-      assert.equal(isPathWithin(receipt.pin, result.nested?.root ?? ''), true);
-      assert.ok(result.recipeNames.includes('health.check'));
-    }
+    for (const { dir, receipt } of [current, legacy])
+      for (const tokens of [[], ['--library', `health=${f.nested}`]])
+        await f.reopen(dir, (h) => checkNested(h, receipt.pin, tokens.length > 0), { tokens });
   });
 }
