@@ -5,6 +5,7 @@ const { spawnSync } = require('node:child_process');
 const { existsSync } = require('node:fs');
 const { constants, homedir } = require('node:os');
 const { delimiter, join } = require('node:path');
+const { stripSecrets } = require('./secret-env.cjs');
 
 // Project-pinned tools win over a runner's own directory (a runner installed under one Node, or
 // bundling one) and over machine-global installs such as Homebrew's node, as in tmux worker shells
@@ -27,11 +28,8 @@ function nativeWorkerProcessEnvironment(environment, base = process.env) {
   ]);
   env.DISABLE_OMC = '1';
   env.DISABLE_OMX = '1';
-  delete env.CLAUDECODE;
-  // Workers do not need control-plane credentials, including configured overrides.
-  delete env.FARMSLOT_NODE_TOKEN;
-  delete env.FARMSLOT_GATEWAY_TOKEN;
-  delete env.FARMSLOT_GATEWAY_PASSWORD;
+  // Workers do not need control-plane or installer credentials, including configured overrides.
+  stripSecrets(env);
   // A profile may move HOME (Cursor's does). Keep the asdf root this worker resolves its tools from,
   // so its shims stay first and still find their installs under the profile's HOME.
   if (!env.ASDF_DATA_DIR) {

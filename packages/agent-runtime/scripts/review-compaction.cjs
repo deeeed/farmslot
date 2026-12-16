@@ -5,6 +5,7 @@ const path = require('node:path');
 const cp = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const { sandbox } = require('./review-filesystem.cjs');
+const { stripSecrets } = require('./secret-env.cjs');
 const { claudeCompactionBoundary } = require('./context-compaction.cjs');
 
 async function main(input) {
@@ -46,14 +47,8 @@ async function main(input) {
     if (input.protocol !== 'claude-stream-json')
       throw new Error('Unsupported structured compaction protocol');
     const env = { ...process.env, ...input.environment.set, DISABLE_OMX: '1', DISABLE_OMC: '1' };
-    for (const key of [
-      ...input.environment.unset,
-      'FARMSLOT_NODE_TOKEN',
-      'FARMSLOT_GATEWAY_TOKEN',
-      'FARMSLOT_GATEWAY_PASSWORD',
-      'CLAUDECODE',
-    ])
-      delete env[key];
+    for (const key of input.environment.unset) delete env[key];
+    stripSecrets(env);
     const {
       reviewRuntimeRootsByRunner,
       reviewConfigurationRootsByRunner,

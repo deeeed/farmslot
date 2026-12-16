@@ -15,6 +15,8 @@ import {
 import { shellQuote } from '../core/tmux.js';
 import { flowDir } from '../intelligence/engine.js';
 
+import { PY_REMOVE } from './temp-scrub.js';
+
 const DEFAULT_RETENTION_HOURS = 7 * 24;
 const CLEANUP_TIMEOUT_MS = 120_000;
 
@@ -140,15 +142,13 @@ export function buildSlotStorageCleanupCommand(input: SlotStorageCleanupCommandI
   return [
     `__fs_config=${shellQuote(JSON.stringify(config))}`,
     'python3 - "$__fs_config" <<\'PY\'',
-    'import fnmatch',
-    'import json',
-    'import os',
-    'import shutil',
-    'import sys',
-    'import time',
+    'import fnmatch, json, os, shutil, stat, sys, time',
     '',
     'cfg = json.loads(sys.argv[1])',
     'repo = os.path.abspath(cfg["repo"])',
+    '# retry_removal pins each directory from the repo down (read-only parents, nested files).',
+    'temp = repo',
+    ...PY_REMOVE,
     'active_tasks = {os.path.abspath(path) for path in cfg.get("activeTaskPaths", [])}',
     'kept = {os.path.realpath(path) for path in cfg.get("keepPaths", [])}',
     '# Kept scratch and every directory above it, indexed once.',
@@ -186,7 +186,7 @@ export function buildSlotStorageCleanupCommand(input: SlotStorageCleanupCommandI
     '        print_skipped(label, path, "outside repo")',
     '        return',
     '    print(f"deleted\\t{label}\\t{path}")',
-    '    shutil.rmtree(path)',
+    '    remove_tree(path)',
     '',
     'def is_dir(path):',
     '    return os.path.isdir(path) and not os.path.islink(path)',

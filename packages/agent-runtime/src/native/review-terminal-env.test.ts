@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,14 +9,11 @@ import { fileURLToPath } from 'node:url';
 
 const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url));
 
-const SECRETS = {
-  FARMSLOT_NODE_TOKEN: 'secret-node-token',
-  FARMSLOT_GATEWAY_TOKEN: 'secret-gateway-token',
-  FARMSLOT_GATEWAY_PASSWORD: 'secret-gateway-password',
-  METAMASK_FARM_SRP: 'secret-srp-words',
-  METAMASK_FARM_INFURA_PROJECT_ID: 'secret-infura-id',
-  CLAUDECODE: '1',
+// Every name the sibling launchers strip, so the terminal's inline list cannot drift from them.
+const { STRIPPED_SECRET_KEYS } = createRequire(import.meta.url)('../../scripts/secret-env.cjs') as {
+  STRIPPED_SECRET_KEYS: readonly string[];
 };
+const SECRETS = Object.fromEntries(STRIPPED_SECRET_KEYS.map((key) => [key, `secret-${key}`]));
 const REVIEW_KEY = 'review-api-key-value';
 
 /**
@@ -101,7 +99,7 @@ test('review terminal argv carries no environment and the review still receives 
   );
   assert.equal(argv.includes('-e'), false);
   assert.match(helper, /review-terminal\.cjs/);
-  for (const value of [...Object.values(SECRETS).filter((v) => v !== '1'), REVIEW_KEY]) {
+  for (const value of [...Object.values(SECRETS), REVIEW_KEY]) {
     assert.equal(
       argv.some((arg) => arg.includes(value)),
       false,
