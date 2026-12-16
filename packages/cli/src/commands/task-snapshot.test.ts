@@ -12,7 +12,7 @@ const helper = fileURLToPath(new URL('../../../../scripts/lib/cli-snapshot.sh', 
 const taskModule = (packageRoot: string) =>
   pathToFileURL(path.join(packageRoot, 'src/commands/task.ts')).href;
 
-test('the standalone CLI snapshot passes task pinning while its mutable checkout is refused', (t) => {
+test('standalone CLI snapshots pass task pinning, prune old revisions and refuse the checkout', (t) => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cli-snapshot-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const checkout = path.join(root, 'checkout');
@@ -25,36 +25,43 @@ test('the standalone CLI snapshot passes task pinning while its mutable checkout
     fs.mkdirSync(path.dirname(path.join(checkout, file)), { recursive: true });
     fs.writeFileSync(path.join(checkout, file), text);
   }
-  const git = [
-    '-c',
-    'user.name=fixture',
-    '-c',
-    'user.email=fixture@example.invalid',
-    '-c',
-    'commit.gpgsign=false',
-  ];
   execFileSync('git', ['init', '-q', checkout]);
-  execFileSync('git', [...git, '-C', checkout, 'add', '.']);
-  execFileSync('git', [...git, '-C', checkout, 'commit', '-qm', 'fixture']);
-  // The focused install is out of scope here: a recording yarn keeps the layout check fast.
+  // The focused install itself is out of scope here: this yarn reports a Yarn 4 and installs nothing.
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
-  fs.writeFileSync(
-    path.join(bin, 'yarn'),
-    `#!/bin/sh\necho "$YARN_ENABLE_IMMUTABLE_INSTALLS $*" >> ${JSON.stringify(path.join(root, 'yarn.log'))}\n`,
-    { mode: 0o755 },
-  );
+  fs.writeFileSync(path.join(bin, 'yarn'), '#!/bin/sh\n[ "$1" != --version ] || echo 4.5.3\n', {
+    mode: 0o755,
+  });
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
   const home = path.join(root, 'home');
-  execFileSync(
-    'bash',
-    ['-c', 'source "$1" && farmslot_cli_snapshot "$2" "$3"', '_', helper, checkout, home],
-    { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root }, encoding: 'utf8' },
-  );
-
-  const sha = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {
-    encoding: 'utf8',
-  }).trim();
-  const snapshot = path.join(home, 'code/cli', sha);
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      [
+        ...['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid'],
+        ...['-c', 'commit.gpgsign=false', '-C', checkout],
+        ...args,
+      ],
+      { encoding: 'utf8' },
+    ).trim();
+  const install = (revision: string) => {
+    fs.writeFileSync(path.join(checkout, 'revision'), revision);
+    git('add', '.');
+    git('commit', '-qm', `revision ${revision}`);
+    execFileSync(
+      'bash',
+      ['-c', 'source "$1" && farmslot_cli_snapshot "$2" "$3"', '_', helper, checkout, home],
+      { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root }, encoding: 'utf8' },
+    );
+    return git('rev-parse', 'HEAD');
+  };
+  const previous = install('1');
+  // A snapshot no link names any more, left by an older install.
+  const stale = path.join(home, 'code/cli', 'c'.repeat(40));
+  fs.mkdirSync(stale);
+  fs.writeFileSync(path.join(stale, 'DEPLOYED-REVISION.json'), '{}');
+  const current = install('2');
+  const snapshot = path.join(home, 'code/cli', current);
   assert.equal(
     fs.realpathSync(path.join(home, 'code/bin/farmslot')),
     path.join(snapshot, 'packages/cli/bin/farmslot.mjs'),
@@ -63,10 +70,8 @@ test('the standalone CLI snapshot passes task pinning while its mutable checkout
     fs.realpathSync(path.join(home, 'code/bin/farmslot-agent')),
     path.join(snapshot, 'packages/agent-runtime/bin/farmslot-agent.mjs'),
   );
-  assert.deepEqual(fs.readFileSync(path.join(root, 'yarn.log'), 'utf8').trim().split('\n'), [
-    '1 workspaces focus @farmslot/cli',
-    ' workspace @farmslot/recipe-cli build',
-  ]);
+  // The previous target stays for rollback; the stale one is pruned and the lock released.
+  assert.deepEqual(fs.readdirSync(path.join(home, 'code/cli')).sort(), [previous, current].sort());
   const installation = cliInstallation(taskModule(path.join(snapshot, 'packages/cli')));
   assert.equal(installation.distributionRoot, snapshot);
   assert.equal(installation.executable, path.join(snapshot, 'packages/cli/bin/farmslot.mjs'));

@@ -28,6 +28,7 @@ import {
   resolvePackSource,
   syncPackProjects,
 } from './add.js';
+import { refreshTaskCliSnapshot } from './cli-snapshot.js';
 import { applyMigrations, loadMigrations } from './migrations.js';
 import { hashPackDir, projectName, validatePackDir } from './pack.js';
 import { readPool, writePool } from './pool-config.js';
@@ -368,6 +369,8 @@ async function updateLocked(
     sh('yarn', ['install'], clone, {}, stdio);
     buildCliDependencies(clone, stdio);
     progress.step('dependencies installed and CLI workspace dependencies built');
+
+    refreshTaskCliSnapshot(clone, state.home_dir, stdio, progress);
   }
 
   // 3. Pool schema migrations (versioned, preserve user edits).

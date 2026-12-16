@@ -44,9 +44,10 @@ function setupWithoutMkcert(t: test.TestContext, json: boolean) {
   return captured;
 }
 
-test('certs setup tells the operator why local/LAN certs were skipped without mkcert', (t) => {
+test('certs setup tells the operator why local cert issuance was skipped without mkcert', (t) => {
   const { stdout, stderr } = setupWithoutMkcert(t, false);
-  assert.match(stdout, /local\/LAN cert skipped.*mkcert is not installed/);
+  assert.match(stdout, /local cert issuance skipped.*mkcert is not installed/);
+  assert.doesNotMatch(stdout, /unavailable/);
   assert.match(stdout, /brew install mkcert.*farmslot certs setup/);
   assert.match(stdout, /gateway TLS certs ready/);
   assert.equal(stderr, '');
@@ -54,7 +55,7 @@ test('certs setup tells the operator why local/LAN certs were skipped without mk
 
 test('certs setup --json keeps the skip notice on stderr and stdout one JSON document', (t) => {
   const { stdout, stderr } = setupWithoutMkcert(t, true);
-  assert.match(stderr, /local\/LAN cert skipped.*brew install mkcert/);
+  assert.match(stderr, /local cert issuance skipped.*brew install mkcert/);
   const document: unknown = JSON.parse(stdout);
   assert.ok(typeof document === 'object' && document !== null && 'certs' in document);
   assert.ok(Array.isArray(document.certs));

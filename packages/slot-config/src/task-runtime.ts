@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -363,6 +364,24 @@ export function killExitedLeaderGroup(
 }
 
 /**
+ * The instance's immutable CLI snapshot (`<home>/code/bin/farmslot`, which install.sh and
+ * `farmslot update` link) wins over the layout's user bin: on a layout-1 standalone install that
+ * bin is the operator's mutable checkout, which task pinning refuses. Layout 2 already names it.
+ */
+async function defaultTaskCli(selected: FarmPaths): Promise<string> {
+  const instance = path.join(selected.home, 'code', 'bin', 'farmslot');
+  try {
+    await access(instance, constants.X_OK);
+    return instance;
+  } catch (error) {
+    // No instance snapshot here (a fleet node): its user bin is the deployed snapshot.
+    if (!isRecord(error) || !['ENOENT', 'ENOTDIR', 'EACCES'].includes(String(error.code)))
+      throw error;
+    return path.join(selected.code.bin, 'farmslot');
+  }
+}
+
+/**
  * Same installation, pool, pack and machine environment as the CLI transport.
  * Provider initializers use their explicit checkout context and absolute paths;
  * the task process keeps its node's cwd.
@@ -402,7 +421,7 @@ export async function runTaskRuntime(
     selected.layout === 2
       ? selected.projects
       : resolveFarmPaths({ role: 'node', env, checkoutRoot: support }).projects;
-  env.FARMSLOT_CLI ||= path.join(selected.code.bin, 'farmslot');
+  env.FARMSLOT_CLI ||= await defaultTaskCli(selected);
   const executable = await realpath(env.FARMSLOT_CLI);
   // Fail closed: without the node's group id a task could name it and have the node signal
   // its own group. A failed read fails this task and is retried on the next one.

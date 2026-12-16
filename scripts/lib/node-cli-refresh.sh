@@ -254,7 +254,11 @@ resolve_path() {
 # gone and whose snapshot link does not exist yet - no working farmslot-agent
 # at all. The failure is remembered, the links are written, and the
 # verification at the end fails the deploy naming the package.
-if command -v npm > /dev/null 2>&1; then
+if [[ "$layout" == standalone ]]; then
+  # A standalone install (scripts/lib/cli-snapshot.sh) adds the snapshot beside whatever the
+  # operator installed; it never removes their packages.
+  npm_root=""
+elif command -v npm > /dev/null 2>&1; then
   npm_root=$(npm root -g 2> /dev/null || true)
 else
   # No npm to ask, and none to uninstall with. The conventional prefix is still
@@ -284,7 +288,12 @@ fi
 shared="$HOME/.local/share/farmslot-cli"
 shim="$shared/farmslot-shim"
 agent_shim="$shared/farmslot-agent-shim"
-if [[ "$layout" != 2 && ! -f "$shim" ]]; then
+if [[ "$layout" == standalone ]]; then
+  # Only the instance bin moves: the user bin stays on the operator's checkout, which
+  # serves farmslot up, and task init resolves this instance bin first.
+  link_entry "$instance_bin/farmslot" "$entry"
+  link_entry "$instance_bin/farmslot-agent" "$agent_entry"
+elif [[ "$layout" != 2 && ! -f "$shim" ]]; then
   # Unmigrated machines keep their original direct snapshot links byte for byte.
   for bin in "${user_bins[@]}"; do
     link="$bin/farmslot"

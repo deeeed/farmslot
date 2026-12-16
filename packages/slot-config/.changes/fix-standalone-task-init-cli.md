@@ -1,0 +1,1 @@
+- fix(task-runtime): a node without an explicit `FARMSLOT_CLI` now runs tasks through the instance snapshot at `<FARMSLOT_HOME>/code/bin/farmslot` when it exists, before the layout user bin, so a standalone layout-1 install no longer fails task init with `TASK_INSTALL_UNSUPPORTED`.

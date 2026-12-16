@@ -1,2 +1,2 @@
-- fix(certs): `farmslot certs setup` now explains when local/LAN certs are skipped because mkcert is missing and prints `brew install mkcert`; `--json` stdout stays one JSON document.
-- fix(install): standalone installs now build an immutable task CLI snapshot under `<FARMSLOT_HOME>/code/cli/<sha>` and link `<FARMSLOT_HOME>/code/bin/farmslot` to it, so fix-bug and dev tasks no longer fail with `TASK_INSTALL_UNSUPPORTED`.
+- fix(certs): `farmslot certs setup` now says when local cert issuance is skipped because mkcert is not installed and how to add a local/LAN cert; `--json` stdout stays one JSON document.
+- fix(install): standalone installs and `farmslot update` now build the immutable task CLI snapshot under `<FARMSLOT_HOME>/code/cli/<sha>` with the node deploy refresh and link `<FARMSLOT_HOME>/code/bin/farmslot` to it, so fix-bug and dev tasks no longer fail with `TASK_INSTALL_UNSUPPORTED`. Installs pinned to a revision without the snapshot helper are unchanged.
