@@ -68,14 +68,16 @@ async function draw(source: string): Promise<Outcome> {
   // Checked before mermaid loads: rendering such a source fetches before anything sanitizes it.
   if (guard.mermaidLoadsResources(source)) return { error: guard.EXTERNAL_RESOURCES_ERROR };
   const api = await loadMermaid();
-  // Invalid syntax is expected from a model: it shows as the block's status, not as a throw.
-  const parsed = await api.mermaidAPI.getDiagramFromText(source).then(
-    (diagram) => ({ diagram }),
-    (error: unknown) => ({ error: message(error) }),
-  );
-  if ('error' in parsed) return parsed;
+  // Invalid syntax is expected from a model: it shows as the block's status, not as a throw. Bad
+  // front matter throws synchronously, so the call itself sits inside the try.
+  let diagram: unknown;
+  try {
+    diagram = await api.mermaidAPI.getDiagramFromText(source);
+  } catch (error) {
+    return { error: message(error) };
+  }
   // Parsed, not drawn: shape data and actor properties as mermaid read them, before any fetch.
-  if (guard.diagramLoadsResources(parsed.diagram)) return { error: guard.EXTERNAL_RESOURCES_ERROR };
+  if (guard.diagramLoadsResources(diagram)) return { error: guard.EXTERNAL_RESOURCES_ERROR };
   const id = `cm-mermaid-${++renders}`;
   try {
     const { svg } = await api.render(id, source);

@@ -1,10 +1,7 @@
-// Mermaid that makes the browser load a resource while mermaid 12.4.1 renders, before anything
-// sanitizes the output. Text checks run before mermaid loads; image and icon keys are read from
-// the parsed diagram, so mermaid's own YAML and JSON parsing decides what a key is.
+// Mermaid that loads a resource while mermaid 12.4.1 renders, before anything sanitizes it. Text
+// checks run before mermaid loads; image keys come from the parsed diagram (mermaid's own parse).
 
 const LOADING_SYNTAX: readonly RegExp[] = [
-  // A `properties` statement, also after `;`: its JSON can spell any key with a backslash escape.
-  /(?:^|;)\s*properties\b[^\n]*(?:\\|\bicon\b|\bimg\b)/im,
   /\burl\s*\(/i,
   /@import\b/i,
   /<\s*(?:img|image|use|svg|iframe|frame|object|embed|link|style|script|video|audio|source|picture|input|track|feimage)\b/i,
@@ -38,7 +35,8 @@ function itemLoads(item: unknown): boolean {
   const shape = typeof item.shape === 'string' ? item.shape : '';
   const properties = isRecord(item.properties) ? item.properties : {};
   return (
-    Boolean(item.img || item.icon || item.sprite || properties.icon || properties.img) ||
+    // A plain `icon` (mindmap, kanban) draws from registered icon packs, none here: no fetch.
+    Boolean(item.img || item.sprite || properties.icon || properties.img) ||
     /^(?:image|icon)/i.test(shape)
   );
 }

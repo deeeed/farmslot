@@ -22,7 +22,15 @@ export const mermaidCss = `
   }
   cm-mermaid-diagram .cmm-lang,
   cm-mermaid-diagram .cmm-actions { flex-shrink: 0; }
-  cm-mermaid-diagram .cmm-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border: 1px solid ${colors.bgCardHover}; border-radius: ${radii.sm}; }
+  cm-mermaid-diagram .cmm-status {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0 6px;
+    border: 1px solid ${colors.bgCardHover};
+    border-radius: ${radii.sm};
+  }
   cm-mermaid-diagram .cmm-status[data-status='error'] {
     color: ${colors.statusFail};
     border-color: ${colors.statusFail}66;
@@ -46,11 +54,35 @@ export const mermaidCss = `
   cm-mermaid-diagram .cmm-actions button:disabled { opacity: 0.4; cursor: default; }
   cm-mermaid-diagram .cmm-actions button:focus-visible,
   .cmm-dialog-bar button:focus-visible { outline: 2px solid ${colors.accent}; }
-  cm-mermaid-diagram .cmm-diagram { padding: ${spacing.md}; overflow-x: auto; text-align: center; }
+  cm-mermaid-diagram .cmm-diagram {
+    padding: ${spacing.md};
+    overflow-x: auto;
+    text-align: center;
+  }
   cm-mermaid-diagram .cmm-diagram svg { max-width: 100% !important; height: auto; }
-  cm-mermaid-diagram pre.cmm-source { margin: 0; padding: ${spacing.md}; background: transparent; white-space: pre; overflow-x: auto; }
+  cm-mermaid-diagram pre.cmm-source {
+    margin: 0;
+    padding: ${spacing.md};
+    background: transparent;
+    white-space: pre;
+    overflow-x: auto;
+  }
   cm-mermaid-diagram[data-wrap='true'] pre.cmm-source { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .cmm-dialog { width: 90vw; height: 85vh; max-width: none; max-height: none; margin: auto; padding: 0; display: flex; flex-direction: column; border: 1px solid ${colors.bgCardHover}; border-radius: ${radii.md}; background: ${colors.bgSidebar}; color: ${colors.textPrimary}; font-family: ${fonts.mono}; }
+  .cmm-dialog {
+    width: 90vw;
+    height: 85vh;
+    max-width: none;
+    max-height: none;
+    margin: auto;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid ${colors.bgCardHover};
+    border-radius: ${radii.md};
+    background: ${colors.bgSidebar};
+    color: ${colors.textPrimary};
+    font-family: ${fonts.mono};
+  }
   .cmm-dialog:not([open]) { display: none; }
   .cmm-dialog::backdrop { background: rgb(0 0 0 / 60%); }
   .cmm-dialog-bar { margin: 0; padding: ${spacing.sm}; justify-content: flex-end; border-bottom: 1px solid ${colors.bgCardHover}; }

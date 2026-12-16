@@ -36,7 +36,6 @@ const mermaidMessage = (id: string, content: string): ChatMessage => ({
 });
 
 const PROBE = 'http://127.0.0.1:8871/probe.png';
-/** Fenced Mermaid blocks: one that draws, one mermaid rejects, one still streaming. */
 const MOCK_MERMAID = [
   mermaidMessage(
     'mermaid-valid',
@@ -51,19 +50,21 @@ const MOCK_MERMAID = [
       `\`\`\`mermaid\nflowchart LR\n  A@{ ${data} }\n\`\`\``,
     ),
   ),
-  mermaidMessage(
-    'mermaid-external-properties',
-    `\`\`\`mermaid\nsequenceDiagram\n  participant a; properties a: {"icon": "${PROBE}"}\n\`\`\``,
+  ...['icon', '\\u0069con'].map((key, i) =>
+    mermaidMessage(
+      `mermaid-external-properties-${i}`,
+      `\`\`\`mermaid\nsequenceDiagram\n  participant a; properties a: {"${key}": "${PROBE}"}\n\`\`\``,
+    ),
   ),
+  // Drawn, except the last: unfinished front matter shows mermaid's syntax error.
+  ...[
+    'sequenceDiagram\n  A->>B: Start PowerShell hashtable with @{',
+    'flowchart LR\n  A@{ shape: rect, label: "Clear icon cache" }\n  %% C:\\temp\\foo\n  %% Start PowerShell hashtable with @{',
+    'mindmap\n  root((farm))\n    slots\n      ::icon(fa fa-book)',
+    'flowchart LR\n  A["Update theme; properties: icon, color, and label"]\n  %% Update theme; properties: icon, color, and label',
+    '---\ntitle: [unfinished\n---\nflowchart LR\n  A --> B',
+  ].map((source, i) => mermaidMessage(`mermaid-more-${i}`, `\`\`\`mermaid\n${source}\n\`\`\``)),
   mermaidMessage('mermaid-nested-fence', '````mermaid\nflowchart LR\n  A --> B\n```'),
-  mermaidMessage(
-    'mermaid-literal-brace',
-    '```mermaid\nsequenceDiagram\n  A->>B: Start PowerShell hashtable with @{\n```',
-  ),
-  mermaidMessage(
-    'mermaid-label-icon',
-    '```mermaid\nflowchart LR\n  A@{ shape: rect, label: "Clear icon cache" }\n  %% C:\\temp\\foo\n  %% Start PowerShell hashtable with @{\n```',
-  ),
 ];
 
 const MOCK_MESSAGES: ChatMessage[] = [
