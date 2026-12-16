@@ -13,8 +13,11 @@ import { tmuxWorkerRefsMatch } from '@farmslot/protocol';
 import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { defaultNativeSessionPinLabel } from '../../../utils/pinned-slots.js';
+import { resolveRunEngine } from '../../runs/run-utils.js';
 import { renderChatGlyph } from '../../shared/chat-icon.js';
+import { renderRunnerModelBadge } from '../../shared/runner-model-badge-render.js';
 import {
+  encodeNativePaneKey,
   nativeSessionHref,
   type NativeSessionPaneRef,
   nativeSessionTitle,
@@ -36,6 +39,9 @@ import {
   toggleNativePane,
   toggleWorkerWatch,
 } from './pane-actions-controller.js';
+import { renderSessionTintPicker } from './pane-arrange.js';
+import { cwdFolder, nativeSessionIdentity, runTintKey, tmuxTintKey } from './session-identity.js';
+import { type SessionTintId, sessionTintStyle } from './session-tint.js';
 import type { TerminalSplitViewHost } from './types.js';
 
 function cardAttentionClass(attention?: SessionAttentionStatus): string {
@@ -43,6 +49,12 @@ function cardAttentionClass(attention?: SessionAttentionStatus): string {
   if (attention.kind === 'needs-input') return 'needs-attention';
   if (attention.kind === 'stalled') return 'attention-stalled';
   return '';
+}
+
+/** Tint attributes shared by every session card; the same key tints the tiled pane. */
+function cardTint(host: TerminalSplitViewHost, key: string) {
+  const tint: SessionTintId | undefined = host._sessionTints[key];
+  return { attr: tint ?? nothing, style: sessionTintStyle(tint) };
 }
 
 function renderCardAttentionBadge(attention?: SessionAttentionStatus) {
@@ -62,7 +74,6 @@ export function renderPinnedCopilotCard(
   copilot: CopilotRuntimeSession,
   attention?: SessionAttentionStatus,
 ) {
-  const modelLine = [copilot.runner, copilot.model, copilot.effort].filter(Boolean).join(' · ');
   const target = copilot.nativeSession?.sessionId
     ? {
         sessionId: copilot.nativeSession.sessionId,
@@ -74,15 +85,21 @@ export function renderPinnedCopilotCard(
   const tiled = Boolean(
     target && host._selectedNativeSessions.some((item) => sameNativeSessionPane(item, target)),
   );
+  const tint = target ? cardTint(host, encodeNativePaneKey(target)) : undefined;
   return html`<div
     class="worker-chip live copilot-pinned ${cardAttentionClass(attention)}"
     data-testid="sessions-pinned-copilot"
+    data-session-tint=${tint?.attr ?? nothing}
+    style=${tint?.style ?? ''}
   >
     <span class="session-kind-badge copilot">Co-Pilot</span>
     <div class="worker-chip-title">
-      Co-Pilot · ${copilot.status} ${renderCardAttentionBadge(attention)}
+      <span class="session-name">Co-Pilot</span> ${renderCardAttentionBadge(attention)}
     </div>
-    <div class="worker-chip-meta">${modelLine || 'Pinned operator Co-Pilot'}</div>
+    <div class="session-identity">
+      ${renderRunnerModelBadge(copilot, '')}
+      <span class="session-state">${copilot.status}</span>
+    </div>
     <div class="worker-chip-actions">
       ${target
         ? html`<button
@@ -101,6 +118,9 @@ export function renderPinnedCopilotCard(
             ></workspace-pin>`
         : nothing}
       <a class="worker-chip-btn ${target ? '' : 'active'}" href="#copilot">Open full</a>
+      ${target
+        ? renderSessionTintPicker(host, encodeNativePaneKey(target), 'Co-Pilot', 'card')
+        : nothing}
     </div>
   </div>`;
 }
@@ -119,16 +139,26 @@ export function renderNativeSessionCard(
     label: pinLabel,
   };
   const tiled = host._selectedNativeSessions.some((item) => sameNativeSessionPane(item, paneRef));
+  const identity = nativeSessionIdentity(session);
+  const tintKey = encodeNativePaneKey(paneRef);
+  const tint = cardTint(host, tintKey);
   return html`<div
     class="worker-chip ${live ? 'live' : 'stale'} ${cardAttentionClass(attention)}"
     data-native-session=${session.id}
+    data-session-tint=${tint.attr}
+    style=${tint.style}
   >
     <span class="session-kind-badge native">${renderChatGlyph(10)}Chat</span>
     <div class="worker-chip-title" title=${title}>
-      ${title} ${renderCardAttentionBadge(attention)}
+      <span class="session-name" data-testid="session-card-name">${identity.name}</span>
+      ${renderCardAttentionBadge(attention)}
+    </div>
+    <div class="session-identity">
+      ${renderRunnerModelBadge(identity, '')}
+      <span class="session-state">${session.state}</span>
     </div>
     <div class="worker-chip-meta" title=${session.cwd}>
-      ${session.executionNodeId} · ${session.state} · ${session.cwd}
+      ${session.executionNodeId} · ${session.cwd}
     </div>
     <div class="worker-chip-actions">
       <button
@@ -146,6 +176,7 @@ export function renderNativeSessionCard(
         .label=${pinLabel}
       ></workspace-pin>
       <a class="worker-chip-btn" href=${nativeSessionHref(session)}>Open full</a>
+      ${renderSessionTintPicker(host, tintKey, identity.name, 'card')}
     </div>
   </div>`;
 }
@@ -161,14 +192,20 @@ export function renderAttentionRunCard(
     host._selectedRuns.includes(run.id) ||
     Boolean(run.slotId && host._selectedSlots.includes(run.slotId));
   const title = run.slotId ? `${run.slotId} · ${run.ticketOrPr}` : run.ticketOrPr;
+  const engine = resolveRunEngine(run);
+  const tintKey = runTintKey(run.id);
+  const tint = cardTint(host, tintKey);
   return html`<div
     class="worker-chip live ${cardAttentionClass(attention)}"
     data-attention-run=${run.id}
+    data-session-tint=${tint.attr}
+    style=${tint.style}
   >
     <span class="session-kind-badge run">Run</span>
     <div class="worker-chip-title" title=${title}>
-      ${title} ${renderCardAttentionBadge(attention)}
+      <span class="session-name">${title}</span> ${renderCardAttentionBadge(attention)}
     </div>
+    <div class="session-identity">${renderRunnerModelBadge(engine, '')}</div>
     <div class="worker-chip-meta" title=${attention.detail ?? run.status}>
       ${run.project} · ${run.status}${attention.detail ? ` · ${attention.detail}` : ''}
     </div>
@@ -186,6 +223,7 @@ export function renderAttentionRunCard(
           </button>`
         : nothing}
       <a class="worker-chip-btn" href=${`#run/${encodeURIComponent(run.id)}`}>Open run</a>
+      ${renderSessionTintPicker(host, tintKey, title, 'card')}
     </div>
   </div>`;
 }
@@ -206,9 +244,13 @@ function renderSessionCard(
   // A paced reread still blocks the action, but native disabling would drop focus.
   const endDisabled = cannotEnd || !host._workerInventoryVerified || !host.workerQuery.actable;
   const attention = classifyTmuxWorkerAttention(worker);
+  const tintKey = tmuxTintKey(ref);
+  const tint = cardTint(host, tintKey);
   return html`<div
     data-session=${ref.session}
     class="worker-chip ${worker ? 'live' : 'stale'} ${cardAttentionClass(attention)}"
+    data-session-tint=${tint.attr}
+    style=${tint.style}
   >
     <button
       class="worker-chip-btn ${watched ? 'pinned' : ''}"
@@ -218,10 +260,14 @@ function renderSessionCard(
       ${watched ? '★' : '☆'}
     </button>
     <div class="worker-chip-title" title=${title}>
-      ${title} ${renderCardAttentionBadge(attention)}
+      <span class="session-name">${title}</span> ${renderCardAttentionBadge(attention)}
+    </div>
+    <div class="session-identity">
+      ${renderRunnerModelBadge({ runner: worker?.linkedRunner }, '')}
+      <span class="session-state">${worker?.status.label ?? 'Unavailable'}</span>
     </div>
     <div class="worker-chip-meta" title=${description}>
-      ${ref.nodeId} · ${worker?.status.label ?? 'Unavailable'} · ${worker?.cwd ?? ''}
+      ${ref.nodeId}${worker?.cwd ? ` · ${cwdFolder(worker.cwd)}` : ''}
     </div>
     <div class="worker-chip-actions">
       <button
@@ -253,6 +299,7 @@ function renderSessionCard(
             >
               ${ending ? 'Ending…' : 'End session'}
             </button>`}
+      ${renderSessionTintPicker(host, tintKey, title, 'card')}
     </div>
   </div>`;
 }

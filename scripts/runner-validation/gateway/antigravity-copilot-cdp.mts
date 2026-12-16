@@ -555,14 +555,14 @@ try {
     `Expected model picker display name "${expectedLabel}", got "${modelButtonText}"`,
   );
   await clickStable(modelButtonSelector);
-  // Verify unsupported controls are disabled/absent in Dispatch Wizard
   const dispatchControlState = await page.evaluate<{
     summary: string;
     tmuxDisabled: boolean;
     nativePressed: string | null;
     effortAllDisabledOrAbsent: boolean;
-  }>(`(() => {
-    const summary = ${findInShadow('[data-testid=dispatch-execution-summary]')}?.textContent?.trim() ?? '';
+  }>(`(async () => { /* Dispatch controls; runner and model render in the lazy badge's shadow root. */
+    for (let i = 0; i < 150 && !${findInShadow('[data-testid=dispatch-execution-summary] runner-model-badge')}?.shadowRoot; i++) await new Promise((r) => setTimeout(r, 100));
+    const summary = [${findInShadow('[data-testid=dispatch-execution-summary]')}, ${findInShadow('[data-testid=dispatch-execution-summary] runner-model-badge')}?.shadowRoot].map((n) => n?.textContent?.replace(/\\s+/g, ' ').trim() ?? '').join(' ');
     const tmux = ${findInShadow('[data-testid=dispatch-transport] button[data-transport="tmux"]')};
     const nativeBtn = ${findInShadow('[data-testid=dispatch-transport] button[data-transport="native"]')};
     const effort = ${findInShadow('[data-testid=review-dispatch-effort]')};

@@ -21,6 +21,7 @@ import {
 } from './ipc-decoders.js';
 import { nativeParamString as string, NativeSessionMethodError } from './method-error.js';
 import { NATIVE_PROFILE_METHODS, routeNativeProfile } from './profile-service.js';
+import { nativeSubagentRead } from './subagent-read.js';
 import { NATIVE_SESSION_LIST_WAITS } from './supervision.js';
 import { nativeWorkspaceMethod } from './workspace-method.js';
 
@@ -236,6 +237,8 @@ export async function routeNativeSession(
     if (QUEUED_OR_LIFECYCLE_METHODS.has(method))
       return await routeQueuedOrLifecycleMethod(client, principal, method, p, requester);
     switch (method) {
+      case Methods.NATIVE_SESSION_SUBAGENT_READ:
+        return await nativeSubagentRead(client, principal, p);
       case Methods.NATIVE_SESSION_WORKSPACE_LIST:
       case Methods.NATIVE_SESSION_WORKSPACE_READ:
       case Methods.NATIVE_SESSION_WORKSPACE_CHANGES:

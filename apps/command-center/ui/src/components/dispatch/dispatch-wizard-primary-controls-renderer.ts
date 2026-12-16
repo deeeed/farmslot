@@ -9,12 +9,14 @@ import '../shared/slot-prepare-options.js';
 import { colors } from '../../styles/theme-tokens.js';
 import type { EffortLevel } from '../../utils/runner-options.js';
 import { renderChatGlyph } from '../shared/chat-icon.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 import type { SlotPrepareOptionsChangeDetail } from '../shared/slot-prepare-options.js';
 
 import type { PrepareProfileOption } from './dispatch-wizard-draft.js';
 import { DISPATCH_HELP } from './dispatch-wizard-help.js';
 import {
-  buildExecutionSummaryParts,
+  buildExecutionSummary,
+  type ExecutionSummary,
   filterDispatchProjects,
 } from './dispatch-wizard-layout-model.js';
 
@@ -47,7 +49,8 @@ export interface DispatchWizardPrimaryControlsRenderContext {
   advancedExpanded?: boolean;
   hasCustomOptions?: boolean;
   toggleAdvanced?: () => void;
-  summaryParts?: readonly string[];
+  summaryEngine?: ExecutionSummary['engine'];
+  summaryDetails?: readonly string[];
   projectFilter?: string;
   setProjectFilter?: (value: string) => void;
   ticketId: string;
@@ -84,26 +87,36 @@ export interface DispatchWizardPrimaryControlsRenderContext {
   setDevInteractiveProfile: (profile: DevInteractiveProfile) => void;
 }
 
+/** Standalone renders (no wizard state) derive the summary from the picker selection. */
+function fallbackExecutionSummary(ctx: DispatchWizardPrimaryControlsRenderContext) {
+  const selection = ctx.executionPicker.selection;
+  const summary = buildExecutionSummary({
+    runner: selection?.runner ?? 'claude',
+    model: selection?.model ?? '',
+    effort: (selection?.effort ?? '') as EffortLevel,
+    transport: ctx.transport,
+    flowType: ctx.flowType,
+    skipPrepare: ctx.skipPrepare,
+    prepareProfile: ctx.prepareProfile,
+    domain: '',
+    selectedSlotOverride: '',
+    explicitSlot: false,
+    reviewCount: 0,
+  });
+  return {
+    engine: ctx.summaryEngine ?? summary.engine,
+    details: ctx.summaryDetails ?? summary.details,
+  };
+}
+
 export function renderDispatchWizardPrimaryControls(
   ctx: DispatchWizardPrimaryControlsRenderContext,
 ) {
   const advancedExpanded = ctx.advancedExpanded === true;
-  const selection = ctx.executionPicker.selection;
-  const summaryParts =
-    ctx.summaryParts ??
-    buildExecutionSummaryParts({
-      runner: selection?.runner ?? 'claude',
-      model: selection?.model ?? '',
-      effort: (selection?.effort ?? '') as EffortLevel,
-      transport: ctx.transport,
-      flowType: ctx.flowType,
-      skipPrepare: ctx.skipPrepare,
-      prepareProfile: ctx.prepareProfile,
-      domain: '',
-      selectedSlotOverride: '',
-      explicitSlot: false,
-      reviewCount: 0,
-    });
+  const { engine, details } =
+    ctx.summaryEngine && ctx.summaryDetails
+      ? { engine: ctx.summaryEngine, details: ctx.summaryDetails }
+      : fallbackExecutionSummary(ctx);
 
   return html`
     <div class="dispatch-card" data-testid="dispatch-work-target">
@@ -114,14 +127,11 @@ export function renderDispatchWizardPrimaryControls(
       <div class="execution-summary-bar">
         <div class="execution-summary-text" data-testid="dispatch-execution-summary">
           <span class="execution-summary-label">Execution</span>
-          ${summaryParts.map(
-            (part, idx) => html`
-              <span
-                class="execution-summary-chip ${idx === 0 ? 'execution-summary-chip--accent' : ''}"
-                >${part}</span
-              >
-            `,
-          )}
+          ${renderRunnerModelBadge({
+            runner: engine.runner || 'default runner',
+            model: engine.model || 'default model',
+          })}
+          ${details.map((part) => html`<span class="execution-summary-chip">${part}</span>`)}
         </div>
         <button
           type="button"

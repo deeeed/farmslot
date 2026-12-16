@@ -22,6 +22,7 @@ import type {
 } from '../split-view-model.js';
 
 import type { SessionAttentionFilter } from './attention-model.js';
+import type { SessionTintId } from './session-tint.js';
 
 export const waitForCurrentWorkerInventory = () => false;
 
@@ -36,6 +37,12 @@ export interface TerminalSplitViewHost {
   _selectedWorkers: TmuxWorkerRef[];
   _selectedNativeSessions: NativeSessionPaneRef[];
   _layout: LayoutMode;
+  _draggingPane: string | null;
+  /** Render cache: first-render order of live panes, so a reorder never moves their DOM. */
+  _paneMountOrder: string[];
+  /** Per-session tint keyed by pane key (`native:<node>:<id>`, `run:<id>`, ...). */
+  _sessionTints: Record<string, SessionTintId>;
+  _tintPickerOpen: string | null;
   _expandedPane: string | null;
   _hydrating: boolean;
   _tmuxWorkers: TmuxWorkerSummary[];

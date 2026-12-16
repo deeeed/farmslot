@@ -91,6 +91,7 @@ export function startNewSessionHere(
 
   host.contextPopoverOpen = false;
   host.subagentsPopoverOpen = false;
+  host.subagentView = undefined;
   host.sessionName = '';
   host.selectRouted('');
 
@@ -197,7 +198,11 @@ export function handleOpenFile(
   );
 }
 
-function isActiveShortcutTarget(host: NativeSessionViewState, event: KeyboardEvent): boolean {
+/** Whether a window shortcut belongs to this visible, full chat view. */
+export function isActiveShortcutTarget(
+  host: NativeSessionViewState,
+  event: KeyboardEvent,
+): boolean {
   if (!host.isConnected || host.hidden || (host.compact && !host.worker)) return false;
   const composedTarget =
     typeof event.composedPath === 'function' ? event.composedPath()[0] : event.target;

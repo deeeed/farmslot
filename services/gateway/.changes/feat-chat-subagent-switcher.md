@@ -1,0 +1,1 @@
+- Route `native.session.subagent.read` as a native-owner read, including pinned worker sessions and their released attempts, after the same owner and lease checks as `native.session.read`.

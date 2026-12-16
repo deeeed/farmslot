@@ -98,31 +98,6 @@ export const terminalViewStyles = css`
     color: ${unsafeCSS(colors.accent)};
   }
 
-  .runner-badge {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 4px;
-    font-family: ${unsafeCSS(fonts.mono)};
-    font-size: ${unsafeCSS(fonts.sizeXs)};
-    padding: 1px 6px;
-    border-radius: 3px;
-    background: transparent;
-    color: var(--runner-accent, ${unsafeCSS(colors.textSecondary)});
-    border: 1px solid var(--runner-accent, #2a2a44);
-    text-transform: lowercase;
-    letter-spacing: 0.3px;
-    cursor: help;
-  }
-
-  .runner-badge.dim {
-    opacity: 0.55;
-  }
-
-  .runner-badge .runner-model {
-    color: ${unsafeCSS(colors.textMuted)};
-    font-size: ${unsafeCSS(fonts.sizeXs)};
-  }
-
   .agent-state {
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
