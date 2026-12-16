@@ -117,8 +117,13 @@ function startRenderer(): Renderer {
 
 async function renderInFrame(source: string): Promise<FrameReply> {
   const owner = (renderer ??= startRenderer());
-  const port = await owner.port.catch(() => undefined);
-  if (!port) return { error: 'Mermaid renderer did not start', transient: true };
+  let port: MessagePort;
+  try {
+    port = await owner.port;
+  } catch (error) {
+    // The frame is already torn down; the block shows why, and a later mount starts a new frame.
+    return { error: message(error), transient: true };
+  }
   return new Promise<FrameReply>((resolve) => {
     const id = ++requests;
     const timer = setTimeout(
