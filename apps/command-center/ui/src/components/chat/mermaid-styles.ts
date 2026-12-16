@@ -19,9 +19,11 @@ export const mermaidCss = `
     font-size: ${fonts.sizeXs};
     white-space: nowrap;
     user-select: none;
+    flex-wrap: wrap;
   }
-  cm-mermaid-diagram .cmm-lang,
-  cm-mermaid-diagram .cmm-actions { flex-shrink: 0; }
+  cm-mermaid-diagram .cmm-lang { flex-shrink: 0; }
+  /* A narrow pane wraps the buttons onto more lines rather than clipping them. */
+  cm-mermaid-diagram .cmm-actions { flex-wrap: wrap; max-width: 100%; }
   cm-mermaid-diagram .cmm-status {
     min-width: 0;
     overflow: hidden;
@@ -59,7 +61,7 @@ export const mermaidCss = `
     overflow-x: auto;
     text-align: center;
   }
-  cm-mermaid-diagram .cmm-diagram svg { max-width: 100% !important; height: auto; }
+  cm-mermaid-diagram .cmm-diagram img { max-width: 100%; height: auto; }
   cm-mermaid-diagram pre.cmm-source {
     margin: 0;
     padding: ${spacing.md};
@@ -89,4 +91,5 @@ export const mermaidCss = `
   .cmm-dialog-viewport { position: relative; flex: 1; overflow: hidden; cursor: grab; touch-action: none; }
   .cmm-dialog-viewport:active { cursor: grabbing; }
   .cmm-dialog-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  .cmm-dialog-stage img { display: block; max-width: none; }
 `;

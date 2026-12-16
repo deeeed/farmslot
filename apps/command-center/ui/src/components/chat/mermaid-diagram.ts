@@ -1,125 +1,136 @@
 // A fenced `mermaid` block in a chat message, drawn as a diagram. Chat markdown renders the block as
-// <cm-mermaid-diagram> around its escaped source; this element reads the source on mount and only
-// then imports mermaid, so a page with no diagram never fetches it. A block whose fence has not
-// closed yet (still streaming) and a block mermaid rejects stay as source, with a short status.
+// <cm-mermaid-diagram> around its escaped source; this element reads the source on mount. Mermaid
+// runs in one hidden frame that may not use the network (mermaid-sandbox.ts), created on the first
+// diagram, so a page with no diagram never loads it. The SVG comes back and shows as an image.
+// A block whose fence has not closed and a block mermaid rejects stay as source, with a status.
 import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
-import { colors, fonts } from '../../styles/theme-tokens.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
 import { putCapped } from '../../utils/markdown.js';
-import { renderSanitizedHtml, type SafeHtml, sanitizeHtml } from '../../utils/safe-html.js';
 
-import { openMermaidDialog } from './mermaid-dialog.js';
-import * as guard from './mermaid-guard.js';
+import { type MermaidImage, openMermaidDialog } from './mermaid-dialog.js';
+import type { FrameReply } from './mermaid-renderer-frame.js';
+// Built as a separate bundle: the frame loads it by URL, and it shares no chunk with this page.
+import frameModuleUrl from './mermaid-renderer-frame.ts?worker&url';
+import {
+  buildRendererSrcdoc,
+  parseSvgDimensions,
+  rememberViewState,
+  svgToImageDataUrl,
+  viewStateFor,
+} from './mermaid-sandbox.js';
 import { mermaidCss } from './mermaid-styles.js';
 
-type Mermaid = (typeof import('mermaid'))['default'];
-type Outcome = { svg: SafeHtml } | { error: string };
+type Outcome = MermaidImage | { error: string };
 
 const COPIED_MS = 1200;
 const OUTCOME_LIMIT = 100;
-const LOCKED_KEYS = ['theme', 'themeCSS', 'themeVariables', 'darkMode', 'fontFamily', 'htmlLabels'];
+const FRAME_START_MS = 15_000;
+const RENDER_TIMEOUT_MS = 30_000;
 
-let mermaid: Promise<Mermaid> | undefined;
 /** Rendered diagrams by source: a streamed message re-creates its blocks on every delta. */
 const outcomes = new Map<string, Promise<Outcome>>();
-let renders = 0;
-
-function loadMermaid(): Promise<Mermaid> {
-  if (mermaid) return mermaid;
-  const loading = import('mermaid').then(({ default: api }) => {
-    api.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      // An init directive or front matter in the source may not loosen these.
-      secure: [...(api.mermaidAPI.getConfig().secure ?? []), ...LOCKED_KEYS],
-      theme: 'dark',
-      htmlLabels: false,
-      fontFamily: fonts.mono,
-      themeVariables: {
-        darkMode: true,
-        background: colors.bgSidebar,
-        mainBkg: colors.bgCard,
-        primaryColor: colors.bgCard,
-        primaryTextColor: colors.textPrimary,
-        primaryBorderColor: colors.accent,
-        secondaryColor: colors.bgCardHover,
-        tertiaryColor: colors.bgSurface,
-        lineColor: colors.textSecondary,
-        textColor: colors.textPrimary,
-        fontFamily: fonts.mono,
-        fontSize: '12px',
-      },
-    });
-    return api;
-  });
-  // A failed chunk load is forgotten, so the next diagram that mounts imports again. Attached once,
-  // when this attempt starts, and it clears only this attempt, never a later retry.
-  loading.catch(() => {
-    if (mermaid === loading) mermaid = undefined;
-  });
-  mermaid = loading;
-  return loading;
-}
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
 
-let queue: Promise<unknown> = Promise.resolve();
+let framePort: Promise<MessagePort> | undefined;
+let frameElement: HTMLIFrameElement | undefined;
+const pending = new Map<number, (reply: FrameReply) => void>();
+let requests = 0;
 
-/**
- * Runs `task` after every task queued before it. Mermaid keeps one database per diagram type (C4
- * shares one across renders), so a parse must not interleave with another block's render.
- */
-export function serialized<T>(task: () => Promise<T>): Promise<T> {
-  const run = queue.then(task);
-  // The queue only orders tasks: each caller still gets its own task's rejection from `run`.
-  queue = run.then(
-    () => undefined,
-    () => undefined,
+/** Drops the frame (it failed to start or stopped answering); the next diagram starts a new one. */
+function forgetFrame() {
+  frameElement?.remove();
+  frameElement = undefined;
+  framePort = undefined;
+}
+
+function toReply(data: Record<string, unknown>): FrameReply {
+  const { svg, width, height, error } = data;
+  if (typeof svg === 'string' && typeof width === 'number' && typeof height === 'number')
+    return { svg, width, height };
+  return { error: typeof error === 'string' ? error : 'Mermaid renderer sent an unknown reply' };
+}
+
+function startFrame(): Promise<MessagePort> {
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.tabIndex = -1;
+  iframe.style.cssText =
+    'position:fixed;left:-99999px;top:0;width:1200px;height:800px;border:0;visibility:hidden;pointer-events:none';
+  iframe.srcdoc = buildRendererSrcdoc(new URL(frameModuleUrl, location.href).href, nonce);
+  frameElement = iframe;
+  return new Promise<MessagePort>((resolve, reject) => {
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener('message', onReady);
+    };
+    const timer = setTimeout(() => {
+      done();
+      reject(new Error('Mermaid renderer did not start'));
+    }, FRAME_START_MS);
+    const onReady = (event: MessageEvent<unknown>) => {
+      if (event.source !== iframe.contentWindow || event.origin !== location.origin) return;
+      if (!isRecord(event.data) || event.data.type !== 'cm-mermaid-ready') return;
+      done();
+      const channel = new MessageChannel();
+      channel.port1.onmessage = ({ data }: MessageEvent<unknown>) => {
+        if (!isRecord(data) || typeof data.id !== 'number') return;
+        pending.get(data.id)?.(toReply(data));
+        pending.delete(data.id);
+      };
+      iframe.contentWindow?.postMessage({ type: 'cm-mermaid-port' }, location.origin, [
+        channel.port2,
+      ]);
+      resolve(channel.port1);
+    };
+    window.addEventListener('message', onReady);
+    document.body.append(iframe);
+  });
+}
+
+function renderInFrame(source: string): Promise<FrameReply> {
+  if (!framePort) {
+    const starting = startFrame();
+    // A frame that fails to start is forgotten, so a later diagram tries again.
+    starting.catch(() => {
+      if (framePort === starting) forgetFrame();
+    });
+    framePort = starting;
+  }
+  return framePort.then(
+    (port) =>
+      new Promise<FrameReply>((resolve) => {
+        const id = ++requests;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          forgetFrame();
+          resolve({ error: 'Mermaid renderer stopped answering' });
+        }, RENDER_TIMEOUT_MS);
+        pending.set(id, (reply) => {
+          clearTimeout(timer);
+          resolve(reply);
+        });
+        port.postMessage({ id, source });
+      }),
   );
-  return run;
 }
 
-type ViewState = { view: 'diagram' | 'source'; wrap: boolean };
-/** The reader's Diagram/Source and Wrap choice by source: a streamed message re-creates blocks. */
-const viewStates = new Map<string, ViewState>();
-export const viewStateFor = (source: string) => viewStates.get(source);
-export const rememberViewState = (source: string, state: ViewState) =>
-  putCapped(viewStates, source, state, OUTCOME_LIMIT);
-
-export async function draw(source: string): Promise<Outcome> {
-  // Checked before mermaid loads: rendering such a source fetches before anything sanitizes it.
-  if (guard.mermaidLoadsResources(source)) return { error: guard.EXTERNAL_RESOURCES_ERROR };
-  const api = await loadMermaid();
-  // Mermaid only applies its size limit in render: check it before parsing too.
-  const limit = api.mermaidAPI.getConfig().maxTextSize ?? 50_000;
-  if (source.length > limit)
-    return { error: `Mermaid diagram is too large: ${source.length} of ${limit} characters` };
-  return serialized(() => parseAndRender(api, source));
-}
-
-async function parseAndRender(api: Mermaid, source: string): Promise<Outcome> {
-  // Invalid syntax is expected from a model: it shows as the block's status, not as a throw. Bad
-  // front matter throws synchronously, so the call itself sits inside the try.
-  try {
-    const diagram = await api.mermaidAPI.getDiagramFromText(source);
-    // Parsed, not drawn: shapes, actors and styles as mermaid read them, before any fetch.
-    if (guard.diagramLoadsResources(diagram)) return { error: guard.EXTERNAL_RESOURCES_ERROR };
-  } catch (error) {
-    return { error: message(error) };
-  }
-  const id = `cm-mermaid-${++renders}`;
-  try {
-    const { svg } = await api.render(id, source);
-    // securityLevel 'strict' already escapes labels; DOMPurify drops anything else active. Its SVG
-    // allowlist keeps <image> and <feImage>, which load their href: a diagram never needs one.
-    return { svg: sanitizeHtml(svg, { forbidTags: ['image', 'feimage'] }) };
-  } catch (error) {
-    // A diagram that parses can still fail to lay out; mermaid leaves its scratch node behind.
-    document.getElementById(`d${id}`)?.remove();
-    return { error: message(error) };
-  }
+async function draw(source: string): Promise<Outcome> {
+  const reply = await renderInFrame(source);
+  if ('error' in reply) return reply;
+  const size =
+    reply.width > 0 && reply.height > 0
+      ? { width: reply.width, height: reply.height }
+      : parseSvgDimensions(reply.svg);
+  if (!size) return { error: 'Mermaid returned an SVG without a size' };
+  return { imageUrl: svgToImageDataUrl(reply.svg), ...size };
 }
 
 function outcomeFor(source: string): Promise<Outcome> {
@@ -151,7 +162,7 @@ export class MermaidDiagramElement extends LitElement {
   private source = '';
   @state() private status: 'streaming' | 'rendering' | 'rendered' | 'error' = 'rendering';
   @state() private view: 'diagram' | 'source' = 'diagram';
-  @state() private svg = '' as SafeHtml;
+  @state() private image?: MermaidImage;
   @state() private error = '';
   /** Source lines wrap, as in a chat code block, until the reader turns it off. */
   @state() private wrap = true;
@@ -179,8 +190,8 @@ export class MermaidDiagramElement extends LitElement {
     const outcome = await outcomeFor(this.source).catch((error: unknown) => ({
       error: `Could not load the diagram renderer: ${message(error)}`,
     }));
-    if ('svg' in outcome) {
-      this.svg = outcome.svg;
+    if ('imageUrl' in outcome) {
+      this.image = outcome;
       this.status = 'rendered';
     } else {
       this.error = outcome.error;
@@ -207,7 +218,7 @@ export class MermaidDiagramElement extends LitElement {
   }
 
   private statusLabel() {
-    if (this.status === 'streaming') return 'waiting for the block to finish';
+    if (this.status === 'streaming') return 'incomplete mermaid block';
     if (this.status === 'rendering') return 'rendering';
     if (this.status === 'error') {
       const first = this.error.split('\n')[0].replace(/:\s*$/, '');
@@ -216,17 +227,14 @@ export class MermaidDiagramElement extends LitElement {
     return '';
   }
 
-  /** Mermaid sizes its SVG to 100% of a message bubble that shrinks to fit: give it its own width. */
   protected override updated() {
     this.dataset.wrap = String(this.wrap);
     rememberViewState(this.source, { view: this.view, wrap: this.wrap });
-    const svg = this.querySelector<SVGSVGElement>('.cmm-diagram svg');
-    const width = svg?.viewBox.baseVal.width;
-    if (svg && width) svg.setAttribute('width', String(width));
   }
 
   render() {
-    const drawn = this.status === 'rendered';
+    const image = this.status === 'rendered' ? this.image : undefined;
+    const drawn = image !== undefined;
     const showDiagram = drawn && this.view === 'diagram';
     const label = this.statusLabel();
     return html`<div class="cmm-head">
@@ -273,7 +281,7 @@ export class MermaidDiagramElement extends LitElement {
             data-mermaid-action="expand"
             title="Open in a zoomable view"
             ?disabled=${!drawn}
-            @click=${() => openMermaidDialog(this.svg)}
+            @click=${() => image && openMermaidDialog(image)}
           >
             Expand
           </button>
@@ -289,8 +297,17 @@ export class MermaidDiagramElement extends LitElement {
           </button>
         </span>
       </div>
-      ${showDiagram
-        ? html`<div class="cmm-diagram">${renderSanitizedHtml(this.svg)}</div>`
+      ${showDiagram && image
+        ? html`<div class="cmm-diagram">
+            <img
+              class="cmm-img"
+              src=${image.imageUrl}
+              width=${image.width}
+              height=${image.height}
+              draggable="false"
+              alt="Mermaid diagram"
+            />
+          </div>`
         : html`<pre class="cmm-source"><code>${this.source}</code></pre>`}`;
   }
 }

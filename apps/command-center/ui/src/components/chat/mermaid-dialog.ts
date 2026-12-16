@@ -1,22 +1,25 @@
 // The Expand view of a chat Mermaid diagram: a modal over the page that zooms (buttons, wheel),
 // pans (drag) and fits the diagram, and closes on Escape, the Close button or a backdrop click.
 
-import type { SafeHtml } from '../../utils/safe-html.js';
+/** A rendered diagram: an SVG image URL and its natural size. */
+export type MermaidImage = { imageUrl: string; width: number; height: number };
 
 const ZOOM_STEP = 1.25;
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 8;
 const FIT_MARGIN = 0.95;
 
-/** The scale that fits a diagram in a viewport, within the bounds Zoom in and Zoom out keep. */
+/** The scale that shows the whole diagram, up to the zoom-in bound; 1 for an unmeasured box. */
 export const fitScale = (viewWidth: number, viewHeight: number, width: number, height: number) =>
-  Math.min(
-    MAX_SCALE,
-    Math.max(MIN_SCALE, Math.min(viewWidth / width, viewHeight / height) * FIT_MARGIN),
-  );
+  viewWidth > 0 && viewHeight > 0 && width > 0 && height > 0
+    ? Math.min(MAX_SCALE, Math.min(viewWidth / width, viewHeight / height) * FIT_MARGIN)
+    : 1;
 
-/** Opens `svg` (already sanitized) in a modal dialog; the dialog removes itself once closed. */
-export function openMermaidDialog(svg: SafeHtml): HTMLDialogElement {
+/** Zoom out stops at the usual floor, or lower when Fit needed less to show a huge diagram. */
+export const zoomFloor = (fitted: number) => Math.min(MIN_SCALE, fitted);
+
+/** Opens `image` in a modal dialog; the dialog removes itself once closed. */
+export function openMermaidDialog({ imageUrl, width, height }: MermaidImage): HTMLDialogElement {
   const dialog = document.createElement('dialog');
   dialog.className = 'cmm-dialog';
   dialog.setAttribute('aria-label', 'Mermaid diagram');
@@ -26,31 +29,28 @@ export function openMermaidDialog(svg: SafeHtml): HTMLDialogElement {
   viewport.className = 'cmm-dialog-viewport';
   const stage = document.createElement('div');
   stage.className = 'cmm-dialog-stage';
+  // Drawn at its natural size as an image (no scripts, no network); the stage transform zooms it.
+  const diagram = document.createElement('img');
+  Object.assign(diagram, {
+    src: imageUrl,
+    width,
+    height,
+    draggable: false,
+    alt: 'Mermaid diagram',
+  });
+  stage.append(diagram);
   viewport.append(stage);
   dialog.append(bar, viewport);
 
-  // DOMPurify serialized the SVG as HTML, so it parses back as HTML; scripts never run in a parse.
-  const parsed = new DOMParser().parseFromString(svg, 'text/html').querySelector('svg');
-  const diagram = parsed ? document.importNode(parsed, true) : null;
-  if (diagram) stage.append(diagram);
-  const box = diagram?.viewBox.baseVal;
-  const width = box?.width || diagram?.getBoundingClientRect().width || 1;
-  const height = box?.height || diagram?.getBoundingClientRect().height || 1;
-  if (diagram) {
-    // Drawn at its own size; the stage transform does the zooming.
-    diagram.removeAttribute('style');
-    diagram.setAttribute('width', String(width));
-    diagram.setAttribute('height', String(height));
-  }
-
   let scale = 1;
+  let floor = MIN_SCALE;
   let x = 0;
   let y = 0;
   const apply = () => {
     stage.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
   };
   const zoomAt = (factor: number, cx: number, cy: number) => {
-    const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
+    const next = Math.min(MAX_SCALE, Math.max(floor, scale * factor));
     x = cx - ((cx - x) * next) / scale;
     y = cy - ((cy - y) * next) / scale;
     scale = next;
@@ -60,6 +60,7 @@ export function openMermaidDialog(svg: SafeHtml): HTMLDialogElement {
     zoomAt(factor, viewport.clientWidth / 2, viewport.clientHeight / 2);
   const fit = () => {
     scale = fitScale(viewport.clientWidth, viewport.clientHeight, width, height);
+    floor = zoomFloor(scale);
     x = (viewport.clientWidth - width * scale) / 2;
     y = (viewport.clientHeight - height * scale) / 2;
     apply();

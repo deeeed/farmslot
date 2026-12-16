@@ -1,3 +1,3 @@
 - Chat messages draw fenced `mermaid` blocks as dark-mode diagrams, with Diagram/Source toggle, an Expand view that zooms and pans, Copy, and a Wrap toggle on the source. Mermaid loads only when a diagram appears; an unfinished or invalid block stays as source with a short status.
-- A Mermaid block that would load an external image or stylesheet while drawing (image nodes with bare, quoted or escaped keys, actor icons, CSS that loads anything: only colour functions are allowed in styles) is shown as source with "Mermaid external images are disabled" instead of fetching it.
+- Mermaid draws in a hidden frame whose content security policy allows no network, and the diagram shows as an image, so nothing in a diagram (image nodes, actor icons, CSS from any diagram type) can make the browser fetch a URL. Image nodes show as source with an error.
 - The streaming cursor no longer shows as raw `<span>` text inside a streaming chat message.

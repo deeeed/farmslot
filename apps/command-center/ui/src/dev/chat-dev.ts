@@ -65,6 +65,21 @@ const MOCK_MERMAID = [
   ].map((body, i) =>
     mermaidMessage(`mermaid-css-${i}`, `\`\`\`mermaid\nclassDiagram\n  ${body}\n\`\`\``),
   ),
+  // Would fetch the probe port if the render frame allowed any network: gantt, @import.
+  ...[
+    `gantt\n  dateFormat YYYY-MM-DD\n  todayMarker stroke:#0f0,mask-image:u\\72l(${PROBE})\n  section A\n  Task :a1, 2020-01-01, 9000d`,
+    `gantt\n  dateFormat YYYY-MM-DD\n  todayMarker stroke:#0f0,background-image:image-set("${PROBE}" 1x)\n  section A\n  Task :a1, 2020-01-01, 9000d`,
+    `%%{init: {"themeCSS": "@import url(${PROBE});"}}%%\nflowchart LR\n  A --> B`,
+  ].map((source, i) => mermaidMessage(`mermaid-network-${i}`, `\`\`\`mermaid\n${source}\n\`\`\``)),
+  // Drawn: one of each common diagram type, and a 200-node chain far wider than the Expand view.
+  ...[
+    'sequenceDiagram\n  A->>B: hello\n  B-->>A: done',
+    'classDiagram\n  class Slot {\n    +string id\n  }\n  Slot <|-- Lane',
+    'stateDiagram-v2\n  [*] --> Idle\n  Idle --> Busy',
+    'erDiagram\n  RUN ||--o{ SLOT : uses',
+    'gantt\n  dateFormat YYYY-MM-DD\n  section A\n  Task :a1, 2026-01-01, 3d',
+    `flowchart LR\n${Array.from({ length: 200 }, (_, i) => `  N${i} --> N${i + 1}`).join('\n')}`,
+  ].map((source, i) => mermaidMessage(`mermaid-types-${i}`, `\`\`\`mermaid\n${source}\n\`\`\``)),
   // Drawn, except the last: unfinished front matter shows mermaid's syntax error.
   ...[
     'sequenceDiagram\n  A->>B: Start PowerShell hashtable with @{',

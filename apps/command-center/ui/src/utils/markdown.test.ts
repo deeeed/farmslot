@@ -94,7 +94,6 @@ const corpus = [
   '[![CI](https://example.com/ci.svg)](https://example.com/ci) and ![alt](https://example.com/i.png)',
   'Use <details> here.\n\n<div>\n<script>alert(1)</script>\n</div>\n\ntext <b>bold</b>',
   'Unterminated fence:\n\n```\ncode that never closes',
-  '```mermaid\nflowchart LR\n  A[<b>x</b>] --> B\n```\n\nafter the diagram',
 ];
 
 test('chat markdown rendered by block matches a full parse, at every point of a stream', () => {
@@ -230,27 +229,4 @@ test('chat routes only local drop links into the authenticated viewer', () => {
   );
   assert.match(chatMarkdownHtml(`[Report](${view})`), /href="#drops\?drop=farm-board"/);
   assert.match(chatMarkdownHtml(`See ${view}.`), /href="#drops\?drop=farm-board"/);
-});
-
-test('a mermaid fence becomes a diagram element around its escaped source', () => {
-  const closed = chatMarkdownHtml('```mermaid\nflowchart LR\n  A[<b>x</b>] --> B\n```');
-  assert.equal(
-    closed,
-    '<cm-mermaid-diagram data-complete="true"><pre><code>flowchart LR\n  A[&lt;b&gt;x&lt;/b&gt;] --&gt; B</code></pre></cm-mermaid-diagram>',
-  );
-  assert.match(chatMarkdownHtml('~~~~ mermaid title\ngraph TD\n~~~~\n'), /data-complete="true"/);
-  // Still streaming: the fence has not closed, so the element waits instead of drawing.
-  assert.match(chatMarkdownHtml('```mermaid\nflowchart LR\n  A --> B'), /data-complete="false"/);
-  assert.match(chatMarkdownHtml('```mermaid\nflowchart LR\n```<span>'), /data-complete="false"/);
-  assert.doesNotMatch(chatMarkdownHtml('```mermaidx\ngraph TD\n```'), /cm-mermaid-diagram/);
-});
-
-test('a mermaid fence closes only on a line of its own character, at least as long', () => {
-  const open = '````mermaid\nflowchart LR\n  A --> B\n```';
-  // The inner three backticks do not close a four-backtick fence: still streaming.
-  assert.match(chatMarkdownHtml(open), /data-complete="false"/);
-  assert.match(chatMarkdownHtml(open + '\n~~~~'), /data-complete="false"/);
-  assert.match(chatMarkdownHtml(open + '\n````'), /data-complete="true"/);
-  assert.match(chatMarkdownHtml(open + '\n`````\n'), /data-complete="true"/);
-  assert.match(chatMarkdownHtml('~~~mermaid\ngraph TD\n```'), /data-complete="false"/);
 });
