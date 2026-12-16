@@ -275,7 +275,7 @@ function quickState() {
   return hash(JSON.stringify({head,branch:branch(),status:hash(status),flags:hash(flags),refs:hash(refs),contents:hash(contents.join('\n'))}));
 }
 function runCommand() {
-  waitForIndex(text(['rev-parse','--git-path','index']));
+  if(!input.allowStaleIndexLock) waitForIndex(text(['rev-parse','--git-path','index']));
   const commandEnv={...env,GIT_CONFIG_PARAMETERS:(env.GIT_CONFIG_PARAMETERS?env.GIT_CONFIG_PARAMETERS+' ':'')+"'core.hooksPath=/dev/null' 'submodule.recurse=false'"};
   const r=cp.spawnSync('bash',['-c',input.command],{cwd:repo,env:commandEnv,encoding:'utf8',maxBuffer:64*1024*1024});
   finishing();

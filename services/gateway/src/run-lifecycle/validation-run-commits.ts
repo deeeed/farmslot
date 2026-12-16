@@ -44,6 +44,7 @@ interface SlotWorkOptions {
 }
 interface SlotMutationOptions extends SlotWorkOptions {
   verifyWork?: () => Promise<void>;
+  allowStaleIndexLock?: boolean;
 }
 
 interface SlotWorkCapture extends ParkedCapture {
@@ -153,14 +154,8 @@ export async function mutateSlotGit(
   command: string,
   exec: typeof execOnSlot,
 ): Promise<import('@farmslot/protocol').ExecResult> {
-  const { stdout, stderr, exitCode } = await captureAndMutate(
-    vars,
-    project,
-    options,
-    command,
-    exec,
-  );
-  return { stdout, stderr, exitCode };
+  const r = await captureAndMutate(vars, project, options, command, exec);
+  return { stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode };
 }
 
 async function captureAndMutate(
@@ -182,6 +177,7 @@ async function captureAndMutate(
       extraRefs: (options.targetBranches ?? []).map((branch) => `refs/heads/${branch}`),
       targetTrees: options.targetTrees,
       stateTrees,
+      allowStaleIndexLock: options.allowStaleIndexLock,
     },
     capture,
     command,

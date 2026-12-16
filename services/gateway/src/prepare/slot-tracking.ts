@@ -347,6 +347,8 @@ export async function resetSlotRepoToIdle(
           targetBranches: [target],
           targetTrees: [baseRef],
           verifyWork: options?.verifyWork,
+          // Idle reset clears old unowned index locks inside its own script.
+          allowStaleIndexLock: true,
         },
         script,
         execSlotGitCommand,

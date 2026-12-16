@@ -311,7 +311,7 @@ function mutationResult(value: unknown): ParkedMutationResult {
 export async function executeParkedGitMutation(
   vars: SlotVars,
   options: Pick<ParkedCaptureOptions, 'slotId' | 'extraRefs' | 'targetTrees' | 'repoKey'> &
-    StateTrees,
+    StateTrees & { allowStaleIndexLock?: boolean },
   capture: ParkedCapture,
   command: string,
   exec: Executor = execOnSlot,
