@@ -1,0 +1,1 @@
+- Export `validateMachineEnv` so callers can validate a pool `env` map the same way slot loading does.
