@@ -1,4 +1,4 @@
 - Sessions cards and tiled pane headers lead with a bold session name, with runner/model and machine/folder as secondary details.
-- Give any session a background tint from a curated dark palette (or reset it) from its card or tiled pane header. The tint belongs to that exact chat, run or tmux session and is saved across reloads.
-- Reorder tiled panes by dragging their header grip, or with the move buttons and arrow keys. Chat pane order is part of the Sessions link, so copied links and Back/Forward keep it, and live panes never reconnect when moved.
+- Give any session a background tint from a curated dark palette (or reset it) from its card or tiled pane header. The tint belongs to that exact chat, run, tmux session or idle slot shell and is saved across reloads.
+- Reorder tiled chat panes by dragging their header grip, or with the move buttons and arrow keys. Reordering is offered only when every tiled pane is a chat, because the chat order is the Sessions link: copied links and Back/Forward keep it, and live panes never reconnect when moved. Grids that include terminal panes keep their fixed order.
 - One shared color-coded runner/model badge now appears on Sessions, tiled panes, the full chat header, Runs, Fleet slot cards and Dispatch. Runs keeps the `default` and `off` effort labels.

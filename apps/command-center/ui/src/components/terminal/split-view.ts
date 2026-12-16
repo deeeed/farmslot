@@ -76,7 +76,6 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   @state() _selectedWorkers: TmuxWorkerRef[] = [];
   @state() _selectedNativeSessions: NativeSessionPaneRef[] = [];
   @state() _layout: LayoutMode = 'auto';
-  @state() _paneOrder: string[] = [];
   @state() _draggingPane: string | null = null;
   @state() _sessionTints: Record<string, SessionTintId> = {};
   @state() _tintPickerOpen: string | null = null;

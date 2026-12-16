@@ -87,12 +87,10 @@ export interface DispatchWizardPrimaryControlsRenderContext {
   setDevInteractiveProfile: (profile: DevInteractiveProfile) => void;
 }
 
-export function renderDispatchWizardPrimaryControls(
-  ctx: DispatchWizardPrimaryControlsRenderContext,
-) {
-  const advancedExpanded = ctx.advancedExpanded === true;
+/** Standalone renders (no wizard state) derive the summary from the picker selection. */
+function fallbackExecutionSummary(ctx: DispatchWizardPrimaryControlsRenderContext) {
   const selection = ctx.executionPicker.selection;
-  const fallback = buildExecutionSummary({
+  const summary = buildExecutionSummary({
     runner: selection?.runner ?? 'claude',
     model: selection?.model ?? '',
     effort: (selection?.effort ?? '') as EffortLevel,
@@ -105,8 +103,20 @@ export function renderDispatchWizardPrimaryControls(
     explicitSlot: false,
     reviewCount: 0,
   });
-  const engine = ctx.summaryEngine ?? fallback.engine;
-  const details = ctx.summaryDetails ?? fallback.details;
+  return {
+    engine: ctx.summaryEngine ?? summary.engine,
+    details: ctx.summaryDetails ?? summary.details,
+  };
+}
+
+export function renderDispatchWizardPrimaryControls(
+  ctx: DispatchWizardPrimaryControlsRenderContext,
+) {
+  const advancedExpanded = ctx.advancedExpanded === true;
+  const { engine, details } =
+    ctx.summaryEngine && ctx.summaryDetails
+      ? { engine: ctx.summaryEngine, details: ctx.summaryDetails }
+      : fallbackExecutionSummary(ctx);
 
   return html`
     <div class="dispatch-card" data-testid="dispatch-work-target">

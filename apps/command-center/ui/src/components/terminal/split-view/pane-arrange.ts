@@ -2,7 +2,6 @@ import { html, nothing } from 'lit';
 
 import {
   saveTerminalNativePanes,
-  saveTerminalPaneOrder,
   saveTerminalSessionTints,
 } from '../../../utils/terminal-split-storage.js';
 import { encodeNativePaneKey } from '../split-view-model.js';
@@ -18,24 +17,17 @@ import type { TerminalSplitViewHost } from './types.js';
 
 const PANE_DRAG_TYPE = 'application/x-farmslot-pane';
 
-/** Displayed pane keys in visual order, plus every selected pane (some may exceed capacity). */
+/** Displayed pane keys in visual order, and whether this grid may be reordered. */
 export interface PaneKeys {
   visible: readonly string[];
-  all: readonly string[];
+  reorderable: boolean;
 }
 
-/**
- * Reorders touch displayed panes only; panes beyond layout capacity keep their place after them.
- * Chat panes are also reordered in the canonical selection, which the Sessions URL
- * (\`nativePanes\`) records as a new history entry, so copied links and Back/Forward keep it.
- */
-function commitPaneOrder(host: TerminalSplitViewHost, keys: PaneKeys, visible: string[]): void {
-  const next = [...visible, ...keys.all.filter((key) => !visible.includes(key))];
-  host._paneOrder = next;
-  saveTerminalPaneOrder(next);
+/** Panes beyond layout capacity keep their relative order after the displayed ones. */
+function commitPaneOrder(host: TerminalSplitViewHost, visible: string[]): void {
   host._selectedNativeSessions = sortByKeys(
     host._selectedNativeSessions,
-    next,
+    visible,
     encodeNativePaneKey,
   );
   saveTerminalNativePanes(host._selectedNativeSessions);
@@ -119,8 +111,8 @@ export function renderPaneMoveControls(
 ) {
   const keys = paneKeys.visible;
   const index = keys.indexOf(key);
-  if (keys.length < 2 || index < 0) return nothing;
-  const shift = (delta: -1 | 1) => commitPaneOrder(host, paneKeys, shiftPaneKey(keys, key, delta));
+  if (!paneKeys.reorderable || index < 0) return nothing;
+  const shift = (delta: -1 | 1) => commitPaneOrder(host, shiftPaneKey(keys, key, delta));
   return html`<span class="pane-move">
     <span
       class="pane-grip"
@@ -181,30 +173,28 @@ export function renderPaneMoveControls(
 export function paneDropHandlers(host: TerminalSplitViewHost, key: string, keys: PaneKeys) {
   return {
     dragover: (event: DragEvent) => {
-      if (!host._draggingPane || host._draggingPane === key) return;
+      if (!keys.reorderable || !host._draggingPane || host._draggingPane === key) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
     },
     drop: (event: DragEvent) => {
       const from = event.dataTransfer?.getData(PANE_DRAG_TYPE) || host._draggingPane;
       host._draggingPane = null;
-      if (!from || from === key) return;
+      if (!keys.reorderable || !from || from === key) return;
       event.preventDefault();
-      commitPaneOrder(host, keys, movePaneKey(keys.visible, from, key));
+      commitPaneOrder(host, movePaneKey(keys.visible, from, key));
     },
   };
 }
 
-/** Reorder and tint strip above terminal panes (chat panes carry these in their own header). */
+/** Name and tint strip above terminal panes (chat panes carry these in their own header). */
 export function renderPaneArrangeBar(
   host: TerminalSplitViewHost,
   key: string,
   tintKey: string | null,
-  keys: PaneKeys,
   name: string,
 ) {
   return html`<div class="pane-arrange-bar" data-pane-arrange=${key}>
-    ${renderPaneMoveControls(host, key, keys, name)}
     <span class="pane-arrange-name session-name" title=${name}>${name}</span>
     ${tintKey ? renderSessionTintPicker(host, tintKey, name, 'pane') : nothing}
   </div>`;

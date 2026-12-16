@@ -2,6 +2,7 @@ import type {
   CopilotRuntimeSession,
   NativeSessionInfo,
   RunListRow,
+  SlotStatus,
   TmuxWorkerRef,
 } from '@farmslot/protocol';
 
@@ -91,13 +92,24 @@ export function tmuxTintKey(ref: Pick<TmuxWorkerRef, 'nodeId' | 'session' | 'tar
   return `tmux:${ref.nodeId}:${ref.session}:${ref.target}`;
 }
 
+export type SlotTintSource = Pick<SlotStatus, 'slot' | 'machine' | 'session' | 'currentRunId'>;
+
+/**
+ * A slot shell with no run is its canonical tmux session; it never shares a key with a run or
+ * chat, so its tint stays off the next run started on that slot.
+ */
+export function slotIdleTintKey(slot: SlotTintSource): string {
+  return `slot-idle:${slot.machine}:${slot.session || slot.slot}`;
+}
+
 /**
  * Tint identity for a tiled pane: the chat session, run or tmux session it shows, never the
- * slot or pane container. A slot pane with no current run has no tint.
+ * pane container. A slot pane follows its current run, else its idle shell.
  */
-export function paneTintKey(pane: TerminalPane, slotRunId: string): string | null {
+export function paneTintKey(pane: TerminalPane, slot?: SlotTintSource): string | null {
   if (pane.type === 'native') return encodeNativePaneKey(pane.ref);
   if (pane.type === 'run') return runTintKey(pane.runId);
   if (pane.type === 'worker') return tmuxTintKey(pane.ref);
-  return slotRunId ? runTintKey(slotRunId) : null;
+  if (!slot) return null;
+  return slot.currentRunId ? runTintKey(slot.currentRunId) : slotIdleTintKey(slot);
 }

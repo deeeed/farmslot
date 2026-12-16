@@ -139,8 +139,6 @@ export function workerFilterCounts(host: TerminalSplitViewHost): Record<WorkerPa
   };
 }
 
-export { splitPaneKey } from './session-identity.js';
-
 export function readCachedNativeActivity(
   ref: Pick<NativeSessionPaneRef, 'sessionId' | 'executionNodeId'>,
 ): NativeSessionActivityHint | undefined {

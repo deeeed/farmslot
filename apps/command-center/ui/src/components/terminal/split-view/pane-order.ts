@@ -1,26 +1,3 @@
-/**
- * Apply the saved pane order. Panes without a saved position keep their natural
- * order and come first, so a newly opened pane is never pushed past layout capacity.
- * Items for which `fixedSequence` is true keep their relative natural order (the
- * Sessions URL owns the order of chat panes); the saved order only places them
- * among the other panes.
- */
-export function orderPaneItems<T>(
-  items: readonly T[],
-  order: readonly string[],
-  key: (item: T) => string,
-  fixedSequence: (item: T) => boolean = () => false,
-): T[] {
-  const rank = new Map(order.map((k, index) => [k, index]));
-  const ranked = items
-    .map((item, index) => ({ item, index, rank: rank.get(key(item)) ?? -1 }))
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .map(({ item }) => item);
-  const sequence = items.filter(fixedSequence);
-  let next = 0;
-  return ranked.map((item) => (fixedSequence(item) ? sequence[next++] : item));
-}
-
 /** Sort `items` by their key's position in `keys`; unknown keys keep their order at the end. */
 export function sortByKeys<T>(
   items: readonly T[],
@@ -63,9 +40,11 @@ export function shiftPaneKey(keys: readonly string[], key: string, delta: -1 | 1
   return index < 0 || target === undefined ? [...keys] : movePaneKey(keys, key, target);
 }
 
-export function parsePaneOrder(raw: string | null): string[] {
-  if (!raw) return [];
-  const parsed: unknown = JSON.parse(raw);
-  if (!Array.isArray(parsed)) return [];
-  return [...new Set(parsed.filter((k): k is string => typeof k === 'string' && k.length > 0))];
+/**
+ * Only a chat-only grid reorders: its order is the canonical \`nativePanes\` Sessions URL
+ * order, so a move is a new history entry and copied links and Back/Forward keep it.
+ * Terminal panes are not in the URL, so a mixed grid would drift from the shared link.
+ */
+export function chatOnlyReorderable(paneTypes: readonly string[]): boolean {
+  return paneTypes.length > 1 && paneTypes.every((type) => type === 'native');
 }

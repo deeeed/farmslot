@@ -49,16 +49,20 @@ import {
   renderPaneMoveControls,
   renderSessionTintPicker,
 } from './pane-arrange.js';
-import { orderPaneItems, sortByKeys, stableMountOrder } from './pane-order.js';
+import { chatOnlyReorderable, sortByKeys, stableMountOrder } from './pane-order.js';
 import { saveSplitViewPreferences } from './persistence-controller.js';
 import {
   buildAttentionLookupContext,
   currentRunIdForSlot,
   maxSplitSlots,
   splitGridStyle,
-  splitPaneKey,
 } from './selectors.js';
-import { nativePaneIdentity, paneTintKey, terminalPaneName } from './session-identity.js';
+import {
+  nativePaneIdentity,
+  paneTintKey,
+  splitPaneKey,
+  terminalPaneName,
+} from './session-identity.js';
 import { sessionTintStyle } from './session-tint.js';
 import { type TerminalSplitViewHost, waitForCurrentWorkerInventory } from './types.js';
 
@@ -391,24 +395,19 @@ function renderPaneContent(
 export function buildSplitViewPanes(host: TerminalSplitViewHost) {
   const max = maxSplitSlots(host);
   const slotsToShow = host._selectedSlots.slice(0, max);
+  // Chat panes first in canonical URL order; only chat-only grids reorder (see pane-arrange).
   const naturalPanes: TerminalPane[] = [
     ...host._selectedNativeSessions.map((ref) => ({ type: 'native' as const, ref })),
     ...host._selectedRuns.map((runId) => ({ type: 'run' as const, runId })),
     ...host._selectedWorkers.map((ref) => ({ type: 'worker' as const, ref })),
     ...slotsToShow.map((slotId, index) => ({ type: 'slot' as const, slotId, index })),
   ];
-  const allPanes = orderPaneItems(
-    naturalPanes,
-    host._paneOrder,
-    splitPaneKey,
-    (pane) => pane.type === 'native',
-  );
-  return { max, slotsToShow, allPanes, panes: allPanes.slice(0, max) };
+  return { max, slotsToShow, allPanes: naturalPanes, panes: naturalPanes.slice(0, max) };
 }
 
 export function renderSplitViewGrid(
   host: TerminalSplitViewHost,
-  { panes, allPanes }: Pick<ReturnType<typeof buildSplitViewPanes>, 'panes' | 'allPanes'>,
+  { panes }: Pick<ReturnType<typeof buildSplitViewPanes>, 'panes'>,
 ) {
   const activeExpandedPane =
     host._expandedPane && panes.some((pane) => splitPaneKey(pane) === host._expandedPane)
@@ -447,7 +446,7 @@ export function renderSplitViewGrid(
   const attentionCtx = buildAttentionLookupContext(host);
   const paneKeys: PaneKeys = {
     visible: panes.map(splitPaneKey),
-    all: allPanes.map(splitPaneKey),
+    reorderable: chatOnlyReorderable(panes.map((pane) => pane.type)),
   };
   host._paneMountOrder = stableMountOrder(host._paneMountOrder, paneKeys.visible);
 
@@ -461,7 +460,9 @@ export function renderSplitViewGrid(
       const drop = paneDropHandlers(host, key, paneKeys);
       const tintKey = paneTintKey(
         pane,
-        pane.type === 'slot' && pane.slotId ? currentRunIdForSlot(pane.slotId) : '',
+        pane.type === 'slot'
+          ? attentionCtx.slots.find((slot) => slot.slot === pane.slotId)
+          : undefined,
       );
       const tint = tintKey ? host._sessionTints[tintKey] : undefined;
       return html`<div
@@ -477,7 +478,7 @@ export function renderSplitViewGrid(
       >
         ${pane.type === 'native'
           ? nothing
-          : renderPaneArrangeBar(host, key, tintKey, paneKeys, terminalPaneName(pane, host._runs))}
+          : renderPaneArrangeBar(host, key, tintKey, terminalPaneName(pane, host._runs))}
         ${renderPaneContent(host, pane, attention, workerScope, mountedWorkers, paneKeys)}
       </div>`;
     })}

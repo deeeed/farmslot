@@ -37,8 +37,6 @@ export interface TerminalSplitViewHost {
   _selectedWorkers: TmuxWorkerRef[];
   _selectedNativeSessions: NativeSessionPaneRef[];
   _layout: LayoutMode;
-  /** Saved visual pane order (pane keys); panes not listed keep natural order first. */
-  _paneOrder: string[];
   _draggingPane: string | null;
   /** Render cache: first-render order of live panes, so a reorder never moves their DOM. */
   _paneMountOrder: string[];
