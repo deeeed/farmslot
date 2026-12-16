@@ -1,0 +1,1 @@
+- Render `.html` and `.htm` files opened from chat as a sandboxed page with a Rendered / Raw toggle: no scripts, no file access, the shared artifact CSP, and only tapped web, `farmslot://` and file links leave the page.

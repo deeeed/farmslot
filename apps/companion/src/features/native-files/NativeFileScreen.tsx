@@ -1,7 +1,9 @@
 import { Stack, useRouter } from 'expo-router';
-import { Alert, Linking, Pressable, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, Text, View } from 'react-native';
+import WebView from 'react-native-webview';
 
 import { dropRoute } from '../../lib/clip-link';
+import { nativeHtmlNavigation, REPORT_DOCUMENT_BASE, webViewTapped } from '../../lib/document-html';
 import { nativeFileRouteParams, nativeLinkedFileLocation } from '../../lib/native-workspace-target';
 import { useConnectionStore } from '../../store/connection';
 import { FileMarkdownPreview } from '../../t3/features/files/FileMarkdownPreview';
@@ -15,7 +17,7 @@ import type { useNativeFileController } from './use-native-file-controller';
 
 type Screen = ReturnType<typeof useNativeFileController>;
 
-/** One file of a native session's folder: highlighted source at a line, or rendered markdown. */
+/** One file of a native session's folder: highlighted source at a line, or rendered Markdown or HTML. */
 export function NativeFileScreen({ viewModel: vm, actions }: Screen) {
   const router = useRouter();
   const title = vm.path ? fileLinkLabel({ path: vm.path, line: vm.line }, new Map()) : 'File';
@@ -46,7 +48,7 @@ export function NativeFileScreen({ viewModel: vm, actions }: Screen) {
           {vm.path}
           {vm.line ? `:${vm.line}` : ''}
         </Text>
-        {vm.markdown ? (
+        {vm.previewKind !== 'source' ? (
           <Pressable
             testID="companion-native-file-markdown-toggle"
             accessibilityRole="button"
@@ -72,6 +74,22 @@ export function NativeFileScreen({ viewModel: vm, actions }: Screen) {
         <Text style={vm.status === 'error' ? styles.error : styles.muted}>
           {vm.status === 'error' ? (vm.error ?? 'Could not read the file.') : 'Loading file…'}
         </Text>
+      ) : vm.mode === 'rendered' && vm.previewKind === 'html' ? (
+        <WebView
+          testID="companion-native-file-html"
+          source={{ html: vm.htmlPage, baseUrl: REPORT_DOCUMENT_BASE }}
+          // Every URL reaches the decision below; none falls through to the system opener.
+          originWhitelist={['*']}
+          javaScriptEnabled={false}
+          allowFileAccess={false}
+          setSupportMultipleWindows={false}
+          onShouldStartLoadWithRequest={(request) => {
+            const next = nativeHtmlNavigation(request.url, webViewTapped(request, Platform.OS));
+            if (next.kind === 'open') openLink(next.href);
+            return next.kind === 'document';
+          }}
+          style={styles.htmlPage}
+        />
       ) : vm.mode === 'rendered' ? (
         <FileMarkdownPreview
           markdown={vm.content}

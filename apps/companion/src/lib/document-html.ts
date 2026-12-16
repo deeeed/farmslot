@@ -47,6 +47,18 @@ export function reportArtifactResolver(
   return buildArtifactUrlResolver(artifactPaths, (path) => path, reportPath);
 }
 
+/**
+ * Whether a WebView navigation came from a tap. Android passes neither the frame nor the
+ * navigation type; with scripts off and authored meta tags removed, a page navigation there
+ * comes from a tap.
+ */
+export function webViewTapped(
+  request: { isTopFrame?: boolean; navigationType?: string },
+  os: string,
+): boolean {
+  return request.isTopFrame !== false && (os === 'android' || request.navigationType === 'click');
+}
+
 export type ReportNavigation =
   | { kind: 'document' }
   | { kind: 'artifact'; path: string }
@@ -68,5 +80,30 @@ export function reportNavigation(
     return path ? { kind: 'artifact', path } : { kind: 'blocked' };
   }
   if (!url.startsWith(REPORT_ORIGIN) && isExternalWebLink(url)) return { kind: 'external', url };
+  return { kind: 'blocked' };
+}
+
+export type NativeHtmlNavigation =
+  | { kind: 'document' }
+  | { kind: 'open'; href: string }
+  | { kind: 'blocked' };
+
+/**
+ * A session HTML file in the native file viewer, behind the same isolation as a report. A tap
+ * on a `farmslot://`, web, `file://` or relative link hands back the href for the screen's link
+ * opener; relative links arrive under the document base and return as written. Anything not
+ * tapped, and any other scheme, stays blocked.
+ */
+export function nativeHtmlNavigation(url: string, userInitiated: boolean): NativeHtmlNavigation {
+  const [target] = url.split('#');
+  if (target === REPORT_DOCUMENT_BASE || target === 'about:blank') return { kind: 'document' };
+  if (!userInitiated) return { kind: 'blocked' };
+  if (url.startsWith(REPORT_DOCUMENT_BASE)) {
+    const href = decodeArtifactLink(url.slice(REPORT_DOCUMENT_BASE.length));
+    return href ? { kind: 'open', href } : { kind: 'blocked' };
+  }
+  if (url.startsWith(REPORT_ORIGIN)) return { kind: 'blocked' };
+  if (/^(?:farmslot|file):\/\//i.test(url) || isExternalWebLink(url))
+    return { kind: 'open', href: url };
   return { kind: 'blocked' };
 }

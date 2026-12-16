@@ -20,7 +20,12 @@ import { RecipeHudContext } from '../farmslot/RecipeBridgeProvider';
 import { RecipeHud } from '../farmslot/RecipeHud';
 import { QuickActionsModal as Modal } from '../features/quick-actions/QuickActionsModal';
 import { formatDocument } from '../lib/document-format';
-import { isolatedReportHtml, REPORT_DOCUMENT_BASE, reportNavigation } from '../lib/document-html';
+import {
+  isolatedReportHtml,
+  REPORT_DOCUMENT_BASE,
+  reportNavigation,
+  webViewTapped,
+} from '../lib/document-html';
 import { colors, fonts, radii, spacing } from '../lib/theme';
 
 import { FormattedDocument } from './FormattedDocument';
@@ -116,12 +121,11 @@ export function DocumentViewer({
               setSupportMultipleWindows={false}
               nestedScrollEnabled
               onShouldStartLoadWithRequest={(request) => {
-                // Android passes neither the frame nor the navigation type. With scripts
-                // off and authored meta tags removed, a page navigation there comes from a tap.
-                const tapped =
-                  request.isTopFrame !== false &&
-                  (Platform.OS === 'android' || request.navigationType === 'click');
-                const next = reportNavigation(request.url, html.resolveArtifact, tapped);
+                const next = reportNavigation(
+                  request.url,
+                  html.resolveArtifact,
+                  webViewTapped(request, Platform.OS),
+                );
                 if (next.kind === 'document') return true;
                 if (next.kind === 'artifact') html.openArtifact(next.path);
                 if (next.kind === 'external')

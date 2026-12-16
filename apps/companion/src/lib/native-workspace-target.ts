@@ -7,6 +7,7 @@ import type {
 
 import {
   isAbsolutePath,
+  isMarkdownPreviewFile,
   resolveFileLinkPath,
   resolveWorkspaceRelativeFilePath,
 } from '../t3/features/files/filePath';
@@ -69,6 +70,15 @@ export function nativeLinkedFileLocation(
   return path ? { path: prefix + path, ...(link.line ? { line: link.line } : {}) } : null;
 }
 
+/** Markdown and HTML files share the Rendered / Raw toggle; any other file shows its source. */
+export type NativeFilePreviewKind = 'markdown' | 'html' | 'source';
+
+export function nativeFilePreviewKind(path: string): NativeFilePreviewKind {
+  if (isMarkdownPreviewFile(path)) return 'markdown';
+  return /\.html?$/i.test(path.split(/[?#]/, 1)[0] ?? '') ? 'html' : 'source';
+}
+
+/** A file opened at a line starts in the raw viewer, which can position by line. */
 export function nativeMarkdownDefaultView(initialLine?: number): 'rendered' | 'raw' {
   return initialLine === undefined ? 'rendered' : 'raw';
 }

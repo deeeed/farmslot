@@ -5,9 +5,11 @@ import { ARTIFACT_HTML_CSP } from '@farmslot/review-dispatch';
 
 import {
   isolatedReportHtml,
+  nativeHtmlNavigation,
   REPORT_DOCUMENT_BASE,
   reportArtifactResolver,
   reportNavigation,
+  webViewTapped,
 } from './document-html';
 
 // Paths and links taken from QA run 9c211c1e's retained report.
@@ -115,4 +117,52 @@ test('web links open outside only on a tap; everything else is refused', () => {
     'file:///etc/hosts',
   ])
     assert.deepEqual(reportNavigation(url, resolve, true), { kind: 'blocked' }, url);
+});
+
+test('a session HTML file renders behind the artifact CSP with its meta tags removed', () => {
+  const html = isolatedReportHtml(
+    '<html><head><meta http-equiv="refresh" content="0;url=https://evil.test"><title>T</title></head><body>hi</body></html>',
+  );
+  assert.doesNotMatch(html, /refresh|evil\.test/);
+  assert.ok(html.includes(`content="${ARTIFACT_HTML_CSP}"`));
+  assert.match(html, /^<html><head><meta charset="utf-8">/);
+});
+
+test('session HTML navigation keeps the page, hands taps to the link opener and blocks the rest', () => {
+  const cases: [string, boolean, ReturnType<typeof nativeHtmlNavigation>][] = [
+    [REPORT_DOCUMENT_BASE, false, { kind: 'document' }],
+    ['about:blank', false, { kind: 'document' }],
+    [`${REPORT_DOCUMENT_BASE}#results`, true, { kind: 'document' }],
+    ['https://example.com/a?b=1', true, { kind: 'open', href: 'https://example.com/a?b=1' }],
+    ['farmslot://drops/abc', true, { kind: 'open', href: 'farmslot://drops/abc' }],
+    [
+      'file:///Users/me/repo/a.ts#L3',
+      true,
+      { kind: 'open', href: 'file:///Users/me/repo/a.ts#L3' },
+    ],
+    [
+      `${REPORT_DOCUMENT_BASE}sub/other%20page.html#L2`,
+      true,
+      { kind: 'open', href: 'sub/other page.html#L2' },
+    ],
+    [`${REPORT_DOCUMENT_BASE}bad%E0`, true, { kind: 'blocked' }],
+    ['https://farmslot-report.invalid/escaped.html', true, { kind: 'blocked' }],
+    ['javascript:alert(1)', true, { kind: 'blocked' }],
+    ['data:text/html,<b>x</b>', true, { kind: 'blocked' }],
+    ['intent://scan#Intent;end', true, { kind: 'blocked' }],
+    ['https://user@example.com/', true, { kind: 'blocked' }],
+    ['https://example.com/redirect', false, { kind: 'blocked' }],
+    ['farmslot://drops/abc', false, { kind: 'blocked' }],
+    [`${REPORT_DOCUMENT_BASE}other.html`, false, { kind: 'blocked' }],
+  ];
+  for (const [url, tapped, expected] of cases)
+    assert.deepEqual(nativeHtmlNavigation(url, tapped), expected, `${url} tapped=${tapped}`);
+});
+
+test('a tap is a top-frame click on iOS and any top-frame navigation on Android', () => {
+  assert.equal(webViewTapped({ isTopFrame: true, navigationType: 'click' }, 'ios'), true);
+  assert.equal(webViewTapped({ isTopFrame: true, navigationType: 'other' }, 'ios'), false);
+  assert.equal(webViewTapped({ isTopFrame: false, navigationType: 'click' }, 'ios'), false);
+  assert.equal(webViewTapped({ navigationType: 'other' }, 'android'), true);
+  assert.equal(webViewTapped({ isTopFrame: false }, 'android'), false);
 });
