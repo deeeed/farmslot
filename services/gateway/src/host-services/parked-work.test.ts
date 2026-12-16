@@ -35,6 +35,7 @@ import { makeVars } from '../runners/test-fixtures.js';
 import {
   executeParkedGitMutation,
   executeSavedGitMutation,
+  ParkedWorkError,
   parkGitWork,
   pruneParkedGitWork,
   readParkedGitWork,
@@ -43,14 +44,22 @@ import {
 } from './parked-work.js';
 import { PARKED_WORK_PROGRAM } from './parked-work-program.js';
 
+function execResultFromError(error: unknown) {
+  if (!(error instanceof Error) || !('stdout' in error) || !('stderr' in error)) throw error;
+  return {
+    stdout: String(error.stdout),
+    stderr: String(error.stderr),
+    exitCode: 'code' in error && typeof error.code === 'number' ? error.code : 1,
+  };
+}
+
 const execute = promisify(execFile);
 const localExec: typeof execOnSlot = async (_vars, command) => {
   try {
     const result = await execute('bash', ['-c', command]);
     return { ...result, exitCode: 0 };
   } catch (error) {
-    if (!(error instanceof Error) || !('stdout' in error) || !('stderr' in error)) throw error;
-    return { stdout: String(error.stdout), stderr: String(error.stderr), exitCode: 1 };
+    return execResultFromError(error);
   }
 };
 async function fixture(t: test.TestContext) {
@@ -662,15 +671,16 @@ test('parked-work mutate fails closed with GIT_BUSY if index.lock stays held', a
 test('parked-work mutate and mutateSaved re-verify after waiting and reject WORK_CHANGED when the writer stages changes', async (t) => {
   const { vars, repo, git, options } = await fixture(t);
   const capture = await parkGitWork(vars, options, localExec);
-  const blobSha = execFileSync('git', ['-C', repo, 'hash-object', '-w', '--stdin'], {
-    input: 'staged while locked\n',
-    encoding: 'utf8',
-  }).trim();
   const indexLock = path.join(repo, '.git/index.lock');
 
   const expectRejectedWriteDuringWait = async (
+    stagedContent: string,
     action: (waitingExec: typeof execOnSlot) => Promise<unknown>,
   ) => {
+    const blobSha = execFileSync('git', ['-C', repo, 'hash-object', '-w', '--stdin'], {
+      input: stagedContent,
+      encoding: 'utf8',
+    }).trim();
     const holder = spawn('git', ['-C', repo, 'update-index', '--index-info']);
     const closed = new Promise<void>((resolve) => holder.once('close', () => resolve()));
     t.after(async () => {
@@ -699,11 +709,19 @@ test('parked-work mutate and mutateSaved re-verify after waiting and reject WORK
           holder.stdin.end(`100644 ${blobSha}\ttracked\n`);
         }
       });
-      const result = await pending;
-      return { ...result, exitCode: 0 };
+      try {
+        const result = await pending;
+        return { ...result, exitCode: 0 };
+      } catch (error) {
+        return execResultFromError(error);
+      }
     };
     try {
-      await assert.rejects(action(waitingExec), /Local work changed/);
+      await assert.rejects(
+        action(waitingExec),
+        (error: unknown) =>
+          error instanceof ParkedWorkError && error.code === 'PARKED_WORK_WORK_CHANGED',
+      );
     } finally {
       if (!holder.stdin.writableEnded) holder.stdin.end();
       await closed;
@@ -711,7 +729,7 @@ test('parked-work mutate and mutateSaved re-verify after waiting and reject WORK
     assert.ok(observedWait, 'waited for live index writer before verifying state');
   };
 
-  await expectRejectedWriteDuringWait((exec) =>
+  await expectRejectedWriteDuringWait('staged while locked\n', (exec) =>
     executeParkedGitMutation(vars, { slotId: 'proof' }, capture, 'git checkout -q main', exec),
   );
   assert.equal(git('branch', '--show-current'), 'ticket');
@@ -729,69 +747,68 @@ test('parked-work mutate and mutateSaved re-verify after waiting and reject WORK
     'git checkout -q main',
     localExec,
   );
-  const nextBlob = execFileSync('git', ['-C', repo, 'hash-object', '-w', '--stdin'], {
-    input: 'staged during mutateSaved\n',
-    encoding: 'utf8',
-  }).trim();
-  const holder = spawn('git', ['-C', repo, 'update-index', '--index-info']);
-  const closed = new Promise<void>((resolve) => holder.once('close', () => resolve()));
-  t.after(async () => {
-    if (!holder.stdin.writableEnded) holder.stdin.end();
-    await closed;
-  });
-  await new Promise<void>((resolve, reject) => {
-    const watcher = watch(path.dirname(indexLock), () => {
-      if (existsSync(indexLock)) resolve();
-    });
-    watcher.once('error', reject);
-    t.after(() => watcher.close());
-    holder.once('error', reject);
-    holder.once('close', () => reject(new Error('Git exited before its index lock was observed')));
-    if (existsSync(indexLock)) resolve();
-    else if (holder.exitCode !== null) reject(new Error('Git index writer already exited'));
-  });
-  let observedSavedWait = false;
-  const waitingSavedExec: typeof execOnSlot = async (_vars, command) => {
-    const pending = execute('bash', ['-c', command]);
-    pending.child.stderr?.on('data', (chunk) => {
-      if (!observedSavedWait && String(chunk).includes('Waiting for Git index lock')) {
-        observedSavedWait = true;
-        holder.stdin.end(`100644 ${nextBlob}\ttracked\n`);
-      }
-    });
-    const result = await pending;
-    return { ...result, exitCode: 0 };
-  };
-  try {
-    await assert.rejects(
-      executeSavedGitMutation(
-        vars,
-        { slotId: 'proof' },
-        savedCapture,
-        first.state,
-        'git checkout -q ticket',
-        waitingSavedExec,
-      ),
-      /Local work changed/,
-    );
-  } finally {
-    if (!holder.stdin.writableEnded) holder.stdin.end();
-    await closed;
-  }
-  assert.ok(observedSavedWait, 'mutateSaved waited before verifying expectedState');
+  await expectRejectedWriteDuringWait('staged during mutateSaved\n', (exec) =>
+    executeSavedGitMutation(
+      vars,
+      { slotId: 'proof' },
+      savedCapture,
+      first.state,
+      'git checkout -q ticket',
+      exec,
+    ),
+  );
   assert.equal(git('branch', '--show-current'), 'main');
+  assert.match(git('diff', '--cached', '--', 'tracked'), /staged during mutateSaved/);
 });
 
-test('parked-work mutate passes through a stale unowned index.lock older than 30s', async (t) => {
+test('stale unowned index.lock passthrough requires opt-in and never unblocks restore, waitIndex, or default mutate', async (t) => {
   const { vars, repo, git, options } = await fixture(t);
   const capture = await parkGitWork(vars, options, localExec);
   const lock = path.join(repo, '.git/index.lock');
   await writeFile(lock, 'stale-owner');
   const staleAt = new Date(Date.now() - 60_000);
   await utimes(lock, staleAt, staleAt);
+
+  const untrackedFile = path.join(repo, 'untracked-keep');
+  await writeFile(untrackedFile, 'keep me\n');
+  for (const requestInput of [
+    {
+      op: 'mutate',
+      repo,
+      slotId: 'proof',
+      expectedFingerprint: capture.fingerprint,
+      saved: capture.receipts,
+      command: 'true',
+      allowStaleIndexLock: false,
+      lockWaitMs: 150,
+    },
+    {
+      op: 'restore',
+      repo,
+      slotId: 'proof',
+      expectedFingerprint: capture.fingerprint,
+      saved: capture.receipts,
+      receipt: capture.receipts[0],
+      lockWaitMs: 150,
+    },
+    {
+      op: 'waitIndex',
+      repo,
+      slotId: 'proof',
+      lockWaitMs: 150,
+    },
+  ]) {
+    const envelope = await runProgram(requestInput);
+    assert.equal(envelope.ok, false, String(requestInput.op));
+    assert.equal(envelope.code, 'GIT_BUSY', String(requestInput.op));
+  }
+  assert.equal(existsSync(untrackedFile), true, 'restore must not clean before lock clears');
+  assert.equal(await readFile(lock, 'utf8'), 'stale-owner');
+  await rm(untrackedFile, { force: true });
+
   const result = await executeParkedGitMutation(
     vars,
-    { slotId: 'proof' },
+    { slotId: 'proof', allowStaleIndexLock: true },
     capture,
     `${REFRESH_INDEX_AND_UNLOCK_COMMAND}; git checkout -q main`,
     localExec,

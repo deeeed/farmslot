@@ -88,10 +88,10 @@ import { runFixtureSync } from './fixtures.js';
 import {
   CLEAR_INDEX_FLAGS_COMMAND,
   CLEAR_INDEX_FLAGS_THEN_REFRESH_COMMAND,
+  createUnlockReset,
   FETCH_MAINTENANCE_COMMAND,
   gitMaintenanceNotes,
   recreateBranchCommand,
-  REFRESH_INDEX_AND_UNLOCK_COMMAND,
 } from './git-cleanup-commands.js';
 import {
   checkCommitSigning,
@@ -1013,8 +1013,13 @@ async function slotPrepareInner(
     ],
     execOnSlot,
   );
-  const mutateGit = (operation: string, command: string, targetTrees: string[] = []) =>
-    timeGit(operation, () => guardedGit(command, targetTrees), 'guarded-mutation');
+  const mutateGit = (
+    op: string,
+    cmd: string,
+    trees: string[] = [],
+    opts?: { allowStaleIndexLock?: boolean },
+  ) => timeGit(op, () => guardedGit(cmd, trees, opts), 'guarded-mutation');
+  const unlockReset = createUnlockReset(mutateGit, shellQuote(vars.remoteRepo));
 
   // A requested start ref must resolve to structured provenance on every branch
   // path: a slot already on the work branch, a preserved replay branch, or a
@@ -1213,9 +1218,9 @@ async function slotPrepareInner(
     // The same index refresh every other reset --hard in this file runs first,
     // so a stale index.lock cannot fail it (the flag sweep runs as its own
     // command on the paths that need it: it ends with exit).
-    const resetR = await mutateGit(
+    const resetR = await unlockReset(
       'reset-start-ref',
-      `cd ${shellQuote(vars.remoteRepo)} && { ${REFRESH_INDEX_AND_UNLOCK_COMMAND}; git reset --hard ${shellQuote(resolvedStartRef.resolvedSha)} && git clean -fd; }`,
+      `git reset --hard ${shellQuote(resolvedStartRef.resolvedSha)} && git clean -fd`,
       [resolvedStartRef.resolvedSha],
     );
     if (resetR.exitCode !== 0) {
@@ -1529,10 +1534,7 @@ async function slotPrepareInner(
       // Same prefix detects + clears a stale `.git/index.lock` left by a crashed
       // prior git invocation — without this, every retry within ~5min hits
       // "Could not reset index file" until the lock ages out.
-      const resetR = await mutateGit(
-        'reset-head',
-        `cd ${shellQuote(vars.remoteRepo)} && { ${REFRESH_INDEX_AND_UNLOCK_COMMAND}; git reset --hard HEAD; }`,
-      );
+      const resetR = await unlockReset('reset-head', 'git reset --hard HEAD');
       if (resetR.exitCode !== 0)
         throw new Error(
           `reset --hard HEAD failed on ${vars.slotId} (${vars.remoteRepo}): ${resetR.stderr.slice(-200) || resetR.stdout.slice(-200)}`,
@@ -1552,9 +1554,9 @@ async function slotPrepareInner(
         // Git worktrees cannot checkout `main` when it is active in the primary clone.
         // Reset the current worktree branch directly to the resolved base commit instead.
         await keepUnpushedBranch({ name: null, target: baseResetRef });
-        const ffR = await mutateGit(
+        const ffR = await unlockReset(
           'reset-linked-base',
-          `cd ${shellQuote(vars.remoteRepo)} && { ${REFRESH_INDEX_AND_UNLOCK_COMMAND}; git reset --hard ${shellQuote(baseResetRef)}; }`,
+          `git reset --hard ${shellQuote(baseResetRef)}`,
           [baseResetRef],
         );
         if (ffR.exitCode !== 0)
@@ -1583,11 +1585,9 @@ async function slotPrepareInner(
           throw new Error(
             `checkout ${defaultBranch} failed on ${vars.slotId} (${vars.remoteRepo}): ${coDefaultR.stderr.slice(-200) || coDefaultR.stdout.slice(-200)}`,
           );
-        const ffR = await mutateGit(
-          'reset-default',
-          `cd ${shellQuote(vars.remoteRepo)} && { ${REFRESH_INDEX_AND_UNLOCK_COMMAND}; git reset --hard origin/${defaultBranch}; }`,
-          [`origin/${defaultBranch}`],
-        );
+        const ffR = await unlockReset('reset-default', `git reset --hard origin/${defaultBranch}`, [
+          `origin/${defaultBranch}`,
+        ]);
         if (ffR.exitCode !== 0)
           throw new Error(
             `fast-forward to origin/${defaultBranch} failed on ${vars.slotId} (${vars.remoteRepo}): ${ffR.stderr.slice(-200) || ffR.stdout.slice(-200)}`,

@@ -123,3 +123,22 @@ export function recreateBranchCommand(
 ): string {
   return `git branch -D ${quote(branch)} && git checkout -b ${quote(branch)} ${quote(base)}`;
 }
+
+/** Build an unlock-prefixed `git` mutation runner with stale-lock passthrough enabled. */
+export function createUnlockReset(
+  mutateGit: (
+    operation: string,
+    command: string,
+    targetTrees?: string[],
+    options?: { allowStaleIndexLock?: boolean },
+  ) => Promise<import('@farmslot/protocol').ExecResult>,
+  quotedRepo: string,
+) {
+  return (operation: string, resetCommand: string, targetTrees: string[] = []) =>
+    mutateGit(
+      operation,
+      `cd ${quotedRepo} && { ${REFRESH_INDEX_AND_UNLOCK_COMMAND}; ${resetCommand}; }`,
+      targetTrees,
+      { allowStaleIndexLock: true },
+    );
+}
