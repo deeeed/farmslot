@@ -1,0 +1,1 @@
+- Add `deriveGatewayTlsPort` (`port + 1`) for the gateway's default TLS port.

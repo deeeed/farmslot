@@ -9,3 +9,11 @@
  * can coexist on one daemon. Overridable via FARMSLOT_GATEWAY_TLS_PORT.
  */
 export const DEFAULT_GATEWAY_TLS_PORT = 7778;
+
+/**
+ * TLS port derived from the plaintext gateway port: `port + 1` (7777 keeps 7778), so a
+ * gateway on `--port 17890` serves wss:// on 17891 instead of colliding on a fixed 7778.
+ */
+export function deriveGatewayTlsPort(port: number): number {
+  return port + 1;
+}

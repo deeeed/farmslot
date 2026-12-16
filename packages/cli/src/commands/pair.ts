@@ -13,6 +13,7 @@ import * as QRCode from 'qrcode';
 
 import {
   buildGatewayPairingQrPayload,
+  isTailnetGatewayUrl,
   MAX_PAIRING_PROFILES,
   type PairingAuthority,
   type PairingCandidate,
@@ -119,9 +120,14 @@ export function registerPairCommand(program: Command): void {
       if (commandCenterUrl) {
         output.write(`\n  ${bold('Command Center')}  ${cyan(commandCenterUrl)}\n`);
       }
-      if (!opts.plaintext && qrCandidates.some((candidate) => candidate.directTls)) {
+      const directTls = opts.plaintext ? [] : qrCandidates.filter((c) => c.directTls);
+      if (directTls.length > 0) {
+        output.write(`  ${dim('TLS port')}  ${new URL(directTls[0]!.gatewayUrl).port}\n`);
+      }
+      // A `<host>.ts.net` cert from `tailscale cert` is publicly trusted; LAN/IP TLS uses mkcert's CA.
+      if (directTls.some((c) => !isTailnetGatewayUrl(c.gatewayUrl))) {
         output.write(
-          `${dim('  Direct TLS requires trusting this Mac’s local CA on your phone; re-run with `farmslot pair --plaintext` for LAN-only ws://.')}\n`,
+          `${dim('  LAN TLS requires trusting this Mac’s local CA on your phone; re-run with `farmslot pair --plaintext` for LAN-only ws://.')}\n`,
         );
       }
       const hasTailscale = profiles.some(

@@ -1,0 +1,40 @@
+// gateway-status-message.ts: the disconnected-state copy the Command Center shows,
+// one message per distinct cause (gateway down, mixed content). Local Network Access
+// has its own actionable prompt (components/shared/local-network-access-prompt.ts).
+
+/**
+ * Copy shown while the UI is waiting to reach a genuinely-down gateway (http origin, or a
+ * reachable wss endpoint). Names the endpoint and teaches the escape so an install-time
+ * connection race is not mistaken for a failure.
+ */
+export function gatewayWaitingMessage(gatewayUrl: string): string {
+  return `Waiting for gateway on ${gatewayUrl}; if this persists: run \`farmslot up\`, then check ~/.farmslot/gateway.log`;
+}
+
+/**
+ * Copy shown when the browser itself is blocking the local gateway as mixed content (an
+ * insecure ws:// endpoint reached from an https origin). Chrome 150's per-site "Insecure
+ * content = Allow" setting does NOT unblock this (verified: ws:// still closes 1006). The
+ * easy escape is now a locally-trusted TLS cert so the gateway serves wss:// (`farmslot certs
+ * setup`); serving the UI from a local http origin remains a fallback.
+ */
+export function gatewayInsecureBlockedMessage(): string {
+  return [
+    "This page can't reach a local ws:// gateway (browser policy). One-time fix: run `farmslot certs setup` (installs a local TLS cert), then `farmslot up`, then reload this page; the gateway will be reachable over wss://. (mkcert required: `brew install mkcert`.)",
+    'Fallback: serve the UI from a local http origin instead (build the ui, serve dist over http) with the same #connect payload.',
+  ].join('\n');
+}
+
+/**
+ * Pick the disconnected-state copy: the mixed-content explanation when the browser is blocking
+ * every candidate, otherwise the "gateway is genuinely down" teaching. These are different
+ * states with different fixes.
+ */
+export function gatewayStatusMessage(client: {
+  gatewayUrl: string;
+  insecureContentBlocked: boolean;
+}): string {
+  return client.insecureContentBlocked
+    ? gatewayInsecureBlockedMessage()
+    : gatewayWaitingMessage(client.gatewayUrl);
+}

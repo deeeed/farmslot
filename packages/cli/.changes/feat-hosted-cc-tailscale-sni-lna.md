@@ -1,0 +1,4 @@
+- `farmslot certs setup` mints a publicly trusted `tailscale cert` for this machine's MagicDNS name when Tailscale is signed in, plus the mkcert cert for localhost and LAN/VPN addresses; repeatable `--name` and `--ip` add extra names, `--no-tailscale` skips the Tailscale cert.
+- `farmslot up` derives the TLS port from `--port` (`port + 1`, so 7777 keeps 7778 and `--port 17890` uses 17891), accepts `--tls-port`, and prints the TLS port plus the Tailscale `wss://` URL.
+- The hosted Command Center connect link leads with the Tailscale `wss://` URL when its cert is present and also lists VPN addresses.
+- `farmslot pair` prints the TLS port and only asks to trust the local CA for LAN TLS addresses.

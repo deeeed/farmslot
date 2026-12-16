@@ -3,16 +3,26 @@ import { customElement, state } from 'lit/decorators.js';
 
 import type {
   GatewayDoctorResult,
-  GatewayDoctorSectionDefinition,
   GatewayDoctorSectionId,
   GatewayDoctorSectionReport,
 } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
 import { type PerformanceSnapshot, slowestActions } from '@farmslot/protocol/performance';
 
-import { gateway, gatewayStatusMessage } from '../../gateway-client.js';
+import '../shared/local-network-access-prompt.js';
+
+import { gateway } from '../../gateway-client.js';
+import { gatewayStatusMessage } from '../../gateway-status-message.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { navigateHash, readViewChoice, viewChoiceHash } from '../../utils/url-state.js';
+
+import {
+  doctorSummary,
+  initialSectionStates,
+  sectionPlaceholder,
+  sectionStatusClass,
+  sectionStatusLabel,
+} from './doctor-sections.js';
 
 const performanceView = { route: 'doctor', param: 'slowest', defaultValue: 'closed' };
 
@@ -215,8 +225,10 @@ export class GatewayDoctor extends LitElement {
     window.addEventListener('hashchange', this.restoreView);
     window.addEventListener('popstate', this.restoreView);
     this.unsubscribeConnection = gateway.onConnectionChange((state) => {
-      if (state === 'connected' && !this.hasCompletedSection())
-        void this.loadCatalogAndRefreshAll();
+      // Disconnected copy names the cause (gateway down vs mixed content).
+      if (state !== 'connected') this.error = gatewayStatusMessage(gateway);
+      else if (!this.hasCompletedSection()) void this.loadCatalogAndRefreshAll();
+      else this.error = '';
     });
     if (gateway.connectionState === 'connected') void this.loadCatalogAndRefreshAll();
     else this.error = gatewayStatusMessage(gateway);
@@ -359,6 +371,7 @@ export class GatewayDoctor extends LitElement {
         </button>
       </div>
       ${this.error ? html`<div class="error">${this.error}</div>` : nothing}
+      <local-network-access-prompt></local-network-access-prompt>
       <details
         class="section"
         ?open=${this.performanceOpen}
@@ -504,55 +517,4 @@ export class GatewayDoctor extends LitElement {
       </section>
     `;
   }
-}
-
-function initialSectionStates(
-  definitions: GatewayDoctorSectionDefinition[],
-): GatewayDoctorSectionReport[] {
-  return definitions.map((section) => ({
-    id: section.id,
-    label: section.label,
-    description: section.description,
-    status: 'pending',
-    section: null,
-    error: '',
-    checkedAt: null,
-  }));
-}
-
-function doctorSummary(sections: GatewayDoctorSectionReport[]) {
-  const checks = sections.flatMap((section) => section.section?.checks ?? []);
-  return {
-    ok: checks.filter((check) => check.ok && !check.warn).length,
-    warn: checks.filter((check) => check.ok && check.warn).length,
-    fail:
-      checks.filter((check) => !check.ok).length +
-      sections.filter((section) => section.status === 'error').length,
-    running: sections.filter((section) => section.status === 'running').length,
-    pending: sections.filter((section) => section.status === 'pending').length,
-  };
-}
-
-function sectionStatusLabel(section: GatewayDoctorSectionReport): string {
-  if (section.status === 'complete' && section.section) {
-    const checks = section.section.checks;
-    if (checks.some((check) => !check.ok)) return 'fail';
-    if (checks.some((check) => check.warn)) return 'warn';
-    return 'ok';
-  }
-  return section.status;
-}
-
-function sectionStatusClass(section: GatewayDoctorSectionReport): string {
-  const label = sectionStatusLabel(section);
-  if (label === 'ok') return 'ok';
-  if (label === 'warn' || label === 'running') return 'warn';
-  if (label === 'fail' || label === 'error') return 'fail';
-  return 'muted';
-}
-
-function sectionPlaceholder(section: GatewayDoctorSectionReport): string {
-  if (section.status === 'running') return 'Running checks for this section…';
-  if (section.status === 'error') return 'Section failed before checks were returned.';
-  return 'Pending — this section will run independently.';
 }

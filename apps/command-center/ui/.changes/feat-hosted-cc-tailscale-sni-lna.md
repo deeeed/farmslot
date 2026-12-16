@@ -1,0 +1,1 @@
+- The hosted Command Center checks Chrome's Local Network Access permission before opening a socket to a LAN, loopback or Tailscale gateway, and shows an "Allow local network access" button (or site-settings guidance when denied) instead of failing silently.

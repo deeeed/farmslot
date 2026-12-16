@@ -71,11 +71,13 @@ Open [http://localhost:7777](http://localhost:7777) to use Command Center with t
 The hosted Command Center at [https://farmslot.io/cc](https://farmslot.io/cc) is served over HTTPS. Since Chrome 150, an HTTPS page cannot open a plaintext `ws://` websocket to a local gateway — it is blocked as mixed content, and the per-site "Insecure content" toggle does not override it. `wss://` is not blocked, so the gateway can serve a locally-trusted TLS websocket instead:
 
 ```bash
-farmslot certs setup   # one-time: mkcert issues a trusted cert into ~/.farmslot/certs
-farmslot up            # detects the cert, serves wss:// on :7778, and hands the hosted CC a wss:// URL
+farmslot certs setup   # one-time: Tailscale cert (when signed in) + mkcert cert into ~/.farmslot/certs
+farmslot up            # serves wss:// on --port + 1 (7778 by default) and hands the hosted CC wss:// URLs
 ```
 
-`certs setup` requires [mkcert](https://github.com/FiloSottile/mkcert) (`brew install mkcert` on macOS); it installs the local CA so the browser already trusts the cert. After it runs, the hosted Command Center connects to the local gateway again. Without a cert, the gateway stays `ws://`-only and nothing changes (the hosted CC then needs the printed `http://localhost:7777` local UI fallback).
+`certs setup` mints up to two certs. When Tailscale is signed in, `tailscale cert` issues a publicly trusted cert for this machine's MagicDNS name (`<host>.<tailnet>.ts.net`); enable HTTPS certificates in the Tailscale admin console first. When [mkcert](https://github.com/FiloSottile/mkcert) is installed (`brew install mkcert` on macOS), it issues a locally trusted cert for `localhost` plus this machine's LAN and VPN addresses; add more names with repeatable `--name <host>` and `--ip <addr>`. The gateway serves both on one TLS port and picks the cert by SNI, so `wss://<host>.ts.net:7778` and `wss://<lan-ip>:7778` both validate. The hosted connect link and `farmslot pair` lead with the Tailscale URL when its cert is present. Use `farmslot up --tls-port <port>` (or `FARMSLOT_GATEWAY_TLS_PORT`) to pick another TLS port. Without a cert, the gateway stays `ws://`-only (the hosted CC then needs the printed `http://localhost:7777` local UI fallback).
+
+Chrome asks for Local Network Access permission before a public page can reach a LAN, loopback or Tailscale address. The hosted Command Center holds the connection and shows an "Allow local network access" button; click it and accept the browser prompt. If it was denied, allow "Local network access" in the site settings and click "Check again".
 
 ## Learn more
 

@@ -22,7 +22,7 @@ import {
   type ServiceHost,
   systemServiceHost,
 } from '../gateway-service.js';
-import { resolveGatewayTls } from '../gateway-tls.js';
+import { gatewayTlsEnv, resolveGatewayTls } from '../gateway-tls.js';
 import { repoRoot } from '../onboarding/workspace.js';
 import { isStdoutClosed, onStdoutClosed, OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
@@ -311,25 +311,20 @@ export function registerServiceSubcommands(
       ),
   ).action(
     action('installed', (service, opts) => {
-      const tls = resolveGatewayTls({ ...process.env, FARMSLOT_HOME: service.home });
+      const port = installPort(service, opts);
+      const tls = resolveGatewayTls(port, null, { ...process.env, FARMSLOT_HOME: service.home });
       const activated = isGatewayHomeActivated(service.home);
       const bindHost = resolveInstallHost(service, opts, activated);
       return service.install({
         instance: service.instance,
         root: root(),
         home: service.home,
-        port: installPort(service, opts),
+        port,
         host: bindHost,
         nodeBinary: process.execPath,
         env: {
           ...farmPathOverrides(process.env),
-          ...(tls
-            ? {
-                FARMSLOT_GATEWAY_TLS_CERT: resolve(tls.certPath),
-                FARMSLOT_GATEWAY_TLS_KEY: resolve(tls.keyPath),
-                FARMSLOT_GATEWAY_TLS_PORT: String(tls.port),
-              }
-            : {}),
+          ...gatewayTlsEnv(tls),
         },
       });
     }),

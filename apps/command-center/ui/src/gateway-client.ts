@@ -80,6 +80,7 @@ import {
   resolveGatewayWebSocketUrls,
   setGatewayMemoryAuth,
 } from './gateway-url.js';
+import { LocalNetworkAccessGate } from './local-network-access.js';
 import {
   CommandCenterPersonSessionStorage,
   retainedImplicitPersonGatewayUrls,
@@ -127,43 +128,6 @@ export class GatewayRequestError extends Error {
     super(message);
     this.name = 'GatewayRequestError';
   }
-}
-
-/**
- * Copy shown while the UI is waiting to reach a genuinely-down gateway (http origin, or a
- * reachable wss endpoint). Names the endpoint and teaches the escape so an install-time
- * connection race is not mistaken for a failure.
- */
-export function gatewayWaitingMessage(gatewayUrl: string): string {
-  return `Waiting for gateway on ${gatewayUrl} — if this persists: run \`farmslot up\`, then check ~/.farmslot/gateway.log`;
-}
-
-/**
- * Copy shown when the browser itself is blocking the local gateway as mixed content (an
- * insecure ws:// endpoint reached from an https origin). Chrome 150's per-site "Insecure
- * content = Allow" setting does NOT unblock this (verified: ws:// still closes 1006). The
- * easy escape is now a locally-trusted TLS cert so the gateway serves wss:// (`farmslot certs
- * setup`); serving the UI from a local http origin remains a fallback.
- */
-export function gatewayInsecureBlockedMessage(): string {
-  return [
-    "This page can't reach a local ws:// gateway (browser policy). One-time fix: run `farmslot certs setup` (installs a local TLS cert), then `farmslot up`, then reload this page — the gateway will be reachable over wss://. (mkcert required: `brew install mkcert`.)",
-    'Fallback: serve the UI from a local http origin instead (build the ui, serve dist over http) with the same #connect payload.',
-  ].join('\n');
-}
-
-/**
- * Pick the disconnected-state copy: the mixed-content explanation when the browser is blocking
- * every candidate, otherwise the "gateway is genuinely down" teaching. These are different
- * states with different fixes.
- */
-export function gatewayStatusMessage(client: {
-  gatewayUrl: string;
-  insecureContentBlocked: boolean;
-}): string {
-  return client.insecureContentBlocked
-    ? gatewayInsecureBlockedMessage()
-    : gatewayWaitingMessage(client.gatewayUrl);
 }
 
 /**
@@ -428,6 +392,7 @@ export class GatewayClient {
       !this.disposed &&
       !this.authBlocked &&
       !this.insecureBlocked &&
+      !this.localNetwork.blocked &&
       this.activeExplicitSignInTargetUrl === null &&
       Boolean(this.url)
     );
@@ -558,6 +523,8 @@ export class GatewayClient {
   }
 
   private insecureBlocked = false;
+  // Chrome Local Network Access: holds the socket until the user allows private-network access.
+  private readonly localNetwork = new LocalNetworkAccessGate(() => this.connect());
   private lastAuthError: GatewayRequestError | null = null;
 
   constructor(url?: string, auth?: GatewayAuthCredentials) {
@@ -699,6 +666,16 @@ export class GatewayClient {
     return this.insecureBlocked;
   }
 
+  /** 'prompt'/'denied' while Local Network Access permission holds the socket back, else null. */
+  get localNetworkAccess(): 'prompt' | 'denied' | null {
+    return this.localNetwork.blocked;
+  }
+
+  /** From a click: raise the browser's Local Network Access prompt, then reconnect if allowed. */
+  requestLocalNetworkAccess(): Promise<void> {
+    return this.localNetwork.request(this.url);
+  }
+
   /** What the gateway accepts, from its last unauthenticated refusal; null before one. */
   get signInMethods(): GatewaySignInMethods | null {
     return this.signInHint;
@@ -801,18 +778,27 @@ export class GatewayClient {
     });
   }
 
+  /** True when connect() must not open a socket yet; sets the state that explains why. */
+  private heldBeforeSocket(): boolean {
+    // No reachable candidate from this https origin: don't open a doomed socket or spin a
+    // retry loop; stay disconnected so the UI can surface the mixed-content explanation.
+    if (this.insecureBlocked) {
+      this.setState('disconnected');
+      return true;
+    }
+    // Public https page to private gateway: wait for the LNA permission (it resumes connect()).
+    if (this.localNetwork.allows(this.url)) return false;
+    this.setState(this.localNetwork.blocked ? 'disconnected' : 'connecting');
+    return true;
+  }
+
   connect(): void {
     if (this.disposed) return;
     if (this.authBlocked) {
       this.setState('auth_required', this.resourceReason);
       return;
     }
-    // No reachable candidate from this https origin — don't open a doomed socket or spin a
-    // retry loop; stay disconnected so the UI can surface the mixed-content explanation.
-    if (this.insecureBlocked) {
-      this.setState('disconnected');
-      return;
-    }
+    if (this.heldBeforeSocket()) return;
     if (
       this.ws &&
       (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)

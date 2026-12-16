@@ -2,6 +2,8 @@ import { html, nothing } from 'lit';
 
 import { SIGN_IN_FIELD_PLACEHOLDER } from '@farmslot/protocol';
 
+import '../shared/local-network-access-prompt.js';
+
 import { isDesktopClient } from '../../desktop-connection.js';
 import { gateway } from '../../gateway-client.js';
 import { reloadWindow } from '../../utils/app-shell-routing.js';
@@ -44,6 +46,7 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
             No saved gateway connection was found in this browser. Start a local gateway, paste a
             generated connect URL, or continue manually if you already know where your gateway runs.
           </p>
+          <local-network-access-prompt></local-network-access-prompt>
         </div>
 
         <div class="onboarding-grid">
