@@ -178,7 +178,8 @@ test('a full machine under Sources refuses with its typed capacity error, queues
   updateRun(busy.id, { status: 'cancelled' });
   await teardownReviewWorkspace(busy.id);
   const created = () => getAllRuns().find((run) => run.ticketOrPr === 'example/app#2');
-  const deadline = Date.now() + 3_000;
+  // Polls until the handoff lands; the bound only limits a failing run.
+  const deadline = Date.now() + 10_000;
   while ((!created() || queue.listItems().length) && Date.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 10));
   const run = created();

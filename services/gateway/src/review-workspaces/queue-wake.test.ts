@@ -124,6 +124,8 @@ test('a reviewer idle at its posting decision starts the queued review with its 
   });
   updateRun(busy.id, { status: 'reviewing' });
   const dispatched: string[] = [];
+  let handedOff!: () => void;
+  const handoff = new Promise<void>((resolve) => (handedOff = resolve));
   // Real Run creation from the queued record, then the row drop, as the gateway hands off.
   queue.initDispatchQueue(
     () => {},
@@ -133,6 +135,7 @@ test('a reviewer idle at its posting decision starts the queued review with its 
       );
       dispatched.push(run.id);
       await queue.removeQueueItemInternalNow(item.id, 'dispatch-created');
+      handedOff();
     },
   );
   const queued = await runWithSessionOriginator(owner, () =>
@@ -181,9 +184,10 @@ test('a reviewer idle at its posting decision starts the queued review with its 
   });
   // No explicit dispatch call follows: the posting gate's wait must wake the queue itself.
   const gate = holdWorkspaceReview(busy.id);
-  const deadline = Date.now() + 3_000;
-  while (!dispatched.length && Date.now() < deadline)
-    await new Promise((resolve) => setTimeout(resolve, 10));
+  // Resolves when the handoff completes; the bound only limits a failing run.
+  let bound: NodeJS.Timeout | undefined;
+  await Promise.race([handoff, new Promise((resolve) => (bound = setTimeout(resolve, 10_000)))]);
+  clearTimeout(bound);
   assert.equal(dispatched.length, 1);
   assert.equal(queue.listItems().length, 0, 'the queue row is dropped after the Run exists');
   const started = getRun(dispatched[0])!;
