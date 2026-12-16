@@ -72,6 +72,23 @@ test('exactRevision is an optional boolean on the provider and each library', ()
   );
 });
 
+test('packageAliases lists other unique package names for a package provider', () => {
+  const provider = { module: '@a/provider/entry', package: '@a/provider' };
+  validateProjectRecipeConfig({ provider: { ...provider, packageAliases: ['@b/provider'] } });
+  for (const packageAliases of ['@b/provider', [''], [' '], [2], ['@b/p', '@b/p']])
+    assert.throws(
+      () => validateProjectRecipeConfig({ provider: { ...provider, packageAliases } }),
+      /provider.packageAliases/,
+    );
+  assert.throws(
+    () =>
+      validateProjectRecipeConfig({
+        provider: { module: './provider.mjs', packageAliases: ['@b/provider'] },
+      }),
+    /provider.packageAliases/,
+  );
+});
+
 test('the run evidence viewer config accepts its link switch and a template module', () => {
   const provider = { module: './provider.mjs' };
   validateProjectRecipeConfig({ provider, viewer: { link: false, template: './viewer.mjs' } });

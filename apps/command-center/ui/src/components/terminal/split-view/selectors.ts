@@ -10,7 +10,6 @@ import { getResourceCache } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { parseHashRoute } from '../../../utils/url-state.js';
 import {
-  encodeNativePaneKey,
   filterSlotsByGlobalFilters,
   isFarmslotWatchEntry,
   isFarmslotWorker,
@@ -20,7 +19,6 @@ import {
   type NativeSessionPaneRef,
   reconcileTerminalWatchlist,
   selectWorkspaceRuns,
-  type TerminalPane,
   watchEntryDescription,
   watchEntryTitle,
   workerDescription,
@@ -139,13 +137,6 @@ export function workerFilterCounts(host: TerminalSplitViewHost): Record<WorkerPa
     all: workers.length,
     farmslot,
   };
-}
-
-export function splitPaneKey(pane: TerminalPane): string {
-  if (pane.type === 'native') return encodeNativePaneKey(pane.ref);
-  if (pane.type === 'run') return `run:${pane.runId}`;
-  if (pane.type === 'worker') return `worker:${pane.ref.nodeId}:${pane.ref.target}`;
-  return `slot:${pane.slotId || pane.index}`;
 }
 
 export function readCachedNativeActivity(

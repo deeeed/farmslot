@@ -59,7 +59,7 @@ Define a shared protocol module (`packages/protocol/src/interactive-cards.ts`, e
   - Every card transitions cleanly through `open` → `queued` | `submitted` | `dispatched` | `dismissed` | `replaced`.
   - Queued card replies (`queued: true, submitted: false`) stay distinct from `submitted` and reconcile automatically when submitted (promoting to `submitted`) or cancelled/dropped (unlocking back to `open`).
   - Every open card exposes a non-destructive local **`Dismiss`** action (records a `dismissed` receipt locally without forcing an LLM turn).
-  - Unsubmitted cards are automatically derived as **`replaced`** (`resolveSupersededCardEntryKeys`) whenever a later user message or a newer interactive card appears in the conversation, preventing scrollback from accumulating multiple stale interactive forms.
+  - An unsubmitted card is derived as **`replaced`** (`resolveSupersededInteractiveCards`) only when a later assistant message carries a card with the same identity (its `id`, else its kind and title). Replacement is per card: other cards in the same message stay open. Incoming user messages, including free-text replies and queued worker notifications (`farmslot chat send --queue`), never replace an open card; it stays clickable until it is submitted, dismissed, or asked again.
 - **Proposal vs. Decision Receipt Separation:**
   - Cards are strictly proposals; rendering a card never executes a side effect.
   - Operator clicks produce explicit receipts (`submitted` reply sent through the session's normal command delivery path, `dispatched` with a gateway `runId` and clickable `#runs?run=<id>` link, or local `dismissed`) and lock the card against double-submission.

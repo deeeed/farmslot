@@ -62,6 +62,17 @@ test('node argv exec preserves shell metacharacters as one literal argument', as
   assert.deepEqual(JSON.parse(result.stdout), [payload]);
 });
 
+test('node argv exec hands stdin to the command without putting it on argv', async () => {
+  const payload = JSON.stringify({ environment: { set: { KEY: 'dummy-secret-value' } } });
+  const read = `process.stdout.write(JSON.stringify({argv:process.argv.slice(1),stdin:require('node:fs').readFileSync(0,'utf8')}))`;
+  const result = await exec({ argv: [process.execPath, '-e', read], stdin: payload });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { argv: [], stdin: payload });
+  // A command that never reads its stdin still completes.
+  const ignored = await exec({ argv: [process.execPath, '-e', ''], stdin: payload });
+  assert.equal(ignored.exitCode, 0, ignored.stderr);
+});
+
 test('node argv exec reports a missing executable as a structured spawn error', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'node-exec-missing-'));
   try {

@@ -1,0 +1,25 @@
+import type { Methods } from '@farmslot/protocol';
+
+/** Commands and live subagent tails a native view sends; other reads use the resource cache. */
+export type NativeSessionCommand =
+  | typeof Methods.NATIVE_SESSION_CREATE
+  | typeof Methods.NATIVE_SESSION_SET_APPROVAL_MODE
+  | typeof Methods.NATIVE_SESSION_RENAME
+  | typeof Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD
+  | typeof Methods.NATIVE_SESSION_SEND
+  | typeof Methods.NATIVE_SESSION_RESPOND
+  | typeof Methods.NATIVE_SESSION_INTERRUPT
+  | typeof Methods.NATIVE_SESSION_CANCEL
+  | typeof Methods.NATIVE_SESSION_EDIT_QUEUED
+  | typeof Methods.NATIVE_SESSION_STEER_ALL_QUEUED
+  | typeof Methods.NATIVE_SESSION_TURN_DIFF
+  | typeof Methods.NATIVE_SESSION_SUBAGENT_READ
+  | typeof Methods.NATIVE_SESSION_WORKSPACE_RESOLVE
+  | typeof Methods.NATIVE_SESSION_CLOSE
+  | typeof Methods.NATIVE_PROFILE_ADD
+  | typeof Methods.NATIVE_PROFILE_REMOVE
+  | typeof Methods.SLOT_RELEASE_MANUAL;
+
+export interface NativeSessionApi {
+  request<T = unknown>(method: NativeSessionCommand, params?: unknown): Promise<T>;
+}

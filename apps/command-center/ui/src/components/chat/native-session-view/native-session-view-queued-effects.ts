@@ -11,6 +11,7 @@ import { safeLsSet } from '../../../utils/storage.js';
 import type { QueuedFollowUpEditState } from '../native-queued-controls-ui.js';
 import type { NativeSessionApi } from '../native-workspace.js';
 
+import { updateQueuedCommandText } from './native-session-view-sent-commands.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
 
@@ -24,6 +25,7 @@ export interface QueuedEffectsHost {
   revision: number;
   receipts: NativeCommandReceipt[];
   localCommand?: LocalCommand;
+  queuedCommands: LocalCommand[];
   worker?: NativeSessionViewState['worker'];
   workerControl?: NativeSessionViewState['workerControl'];
   queuedEdit?: NativeSessionViewState['queuedEdit'];
@@ -98,10 +100,12 @@ export async function saveQueuedEdit(host: QueuedEffectsHost): Promise<void> {
     );
     if (revision !== host.revision) return;
     if (host.localCommand?.commandId === current.commandId) {
-      const updatedLocal = { ...host.localCommand, text };
+      const { editedText: _previous, ...original } = host.localCommand;
+      const updatedLocal = { ...original, text };
       host.localCommand = updatedLocal;
       safeLsSet(host.sessionKey(`command:${updatedLocal.sessionId}`), JSON.stringify(updatedLocal));
     }
+    updateQueuedCommandText(host, current.commandId, text);
     if (result?.receipt) {
       host.receipts = host.receipts.map((entry) =>
         entry.commandId === result.receipt.commandId ? result.receipt : entry,

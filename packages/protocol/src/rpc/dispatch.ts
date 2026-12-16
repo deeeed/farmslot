@@ -220,6 +220,7 @@ export interface DispatchQueueAddParams {
   /** Explicitly finish static review without waiting for operator questions/publication. */
   reviewAutoFinish?: boolean;
   publishReview?: boolean;
+  reviewTeamId?: string;
   reviewMode?: import('../contracts/index.js').ReviewMode;
   reviewTier?: string;
   recipeStrategy?: string;

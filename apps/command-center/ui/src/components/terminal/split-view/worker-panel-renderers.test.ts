@@ -123,6 +123,10 @@ function makeHost(overrides: Partial<TerminalSplitViewHost> = {}): TerminalSplit
     _selectedWorkers: [],
     _selectedNativeSessions: [],
     _layout: 'auto',
+    _draggingPane: null,
+    _paneMountOrder: [],
+    _sessionTints: {},
+    _tintPickerOpen: null,
     _expandedPane: null,
     _hydrating: false,
     _tmuxWorkers: [],
@@ -377,7 +381,7 @@ test('toolbar slot selectors and tiled grid panes render attention dots, borders
   assert.match(toolbarHtml, /data-pane-attention-dot=needs-input[^>]*role="img"/);
   assert.match(toolbarHtml, /data-pane-attention-dot=working[^>]*role="img"/);
 
-  const gridHtml = renderText(renderSplitViewGrid(host, panes));
+  const gridHtml = renderText(renderSplitViewGrid(host, { panes }));
   assert.match(gridHtml, /class="pane-slot split-pane"[^>]*data-pane-attention=needs-input/);
   assert.match(gridHtml, /class="pane-slot split-pane"[^>]*data-pane-attention=working/);
   assert.match(gridHtml, /class="native-grid-pane"[^>]*data-pane-attention=needs-input/);

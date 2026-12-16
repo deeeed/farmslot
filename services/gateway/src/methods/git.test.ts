@@ -57,7 +57,7 @@ test('gitStatus keeps an unborn repository readable with an empty HEAD', async (
       resolveRepo: async () => '/repo',
       loadVars: async () => ({ host: 'localhost', machine: 'local', remoteRepo: '/repo' }) as any,
       runOnSlot: async (_vars, argv) => {
-        if (argv[1] === 'status') return { stdout: '?? README.md\n', stderr: '', exitCode: 0 };
+        if (argv.includes('status')) return { stdout: '?? README.md\n', stderr: '', exitCode: 0 };
         if (argv[1] === 'branch') return { stdout: 'main\n', stderr: '', exitCode: 0 };
         return { stdout: '', stderr: 'Needed a single revision', exitCode: 128 };
       },

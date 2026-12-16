@@ -45,6 +45,7 @@ import { readSavedPage } from './native-session-view-history-effects.js';
 import { toggleFullscreen } from './native-session-view-launch-effects.js';
 import { resolvedCopilotTarget } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
+import { selectSubagentView } from './native-session-view-subagent-effects.js';
 
 export const SAVED_PAGE_STYLE = html`<style>
   .saved-native-page {
@@ -241,6 +242,7 @@ export function renderActiveSubagentsStripIfPresent(
       host.contextPopoverOpen = false;
       host.artifactsDrawerOpen = false;
     }}
+    .onSelect=${(id: string) => selectSubagentView(host, id)}
   ></native-active-subagents-strip>`;
 }
 
@@ -257,6 +259,7 @@ export function renderSubagentsPopoverIfPresent(
     .onClose=${() => {
       host.subagentsPopoverOpen = false;
     }}
+    .onSelect=${(id: string) => selectSubagentView(host, id)}
   ></native-subagents-popover>`;
 }
 

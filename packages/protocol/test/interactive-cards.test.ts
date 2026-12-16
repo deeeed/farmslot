@@ -22,7 +22,7 @@ import {
   resolveCommandCenterCardTarget,
   resolveCompanionCardTarget,
   resolveConfirmCardLabels,
-  resolveSupersededCardEntryKeys,
+  resolveSupersededInteractiveCards,
   validateInteractiveCard,
   validateInteractiveCardTarget,
 } from '../src/interactive-cards.js';
@@ -425,7 +425,7 @@ test('derives card lifecycle phase and superseded/replaced entry keys', () => {
     '```',
   ].join('\n');
 
-  const superseded = resolveSupersededCardEntryKeys([
+  const superseded = resolveSupersededInteractiveCards([
     { key: 1, kind: 'assistant', text: cardText },
     { key: 2, kind: 'assistant', text: 'Plain commentary without a card' },
     { key: 3, kind: 'assistant', text: cardText },
@@ -433,9 +433,69 @@ test('derives card lifecycle phase and superseded/replaced entry keys', () => {
     { key: 5, kind: 'assistant', text: cardText },
   ]);
 
-  assert.equal(superseded.has(1), true);
-  assert.equal(superseded.has(3), true);
+  assert.deepEqual(superseded.get(1), new Set([0]));
+  assert.deepEqual(superseded.get(3), new Set([0]));
   assert.equal(superseded.has(5), false);
+});
+
+test('a later user message never supersedes an open card; only a card with the same identity does', () => {
+  const card = (body: Record<string, unknown>) =>
+    ['```farmslot-card', JSON.stringify(body), '```'].join('\n');
+  const choice = (title: string, id?: string) =>
+    card({
+      kind: 'choice',
+      title,
+      ...(id ? { id } : {}),
+      questions: [{ id: 'q', prompt: 'Pick', options: [{ label: 'A' }, { label: 'B' }] }],
+    });
+
+  const superseded = resolveSupersededInteractiveCards([
+    { key: 1, kind: 'assistant', text: choice('Pick a target', 'target') },
+    { key: 2, kind: 'assistant', text: choice('Pick a model') },
+    { key: 3, kind: 'user', text: '[worker] review finished, queued notification' },
+    { key: 4, kind: 'user', text: 'another queued message' },
+    { key: 5, kind: 'assistant', text: choice('Pick a target, revised', 'target') },
+  ]);
+
+  assert.deepEqual([...superseded], [[1, new Set([0])]]);
+});
+
+test('free-text user turns keep an open card clickable', () => {
+  const card = [
+    '```farmslot-card',
+    JSON.stringify({
+      kind: 'choice',
+      title: 'Pick a model',
+      questions: [{ id: 'q', prompt: 'Pick', options: [{ label: 'A' }, { label: 'B' }] }],
+    }),
+    '```',
+  ].join('\n');
+  const superseded = resolveSupersededInteractiveCards([
+    { key: 1, kind: 'assistant', text: card },
+    { key: 2, kind: 'user', text: 'farmslot chat send --queue notification' },
+    { key: 3, kind: 'user', text: 'Actually, which one is faster?' },
+    { key: 4, kind: 'assistant', text: 'The second one.' },
+  ]);
+  assert.equal(superseded.size, 0);
+});
+
+test('a later card replaces only the card it asks again, not the others in its message', () => {
+  const choice = (title: string) =>
+    [
+      '```farmslot-card',
+      JSON.stringify({
+        kind: 'choice',
+        title,
+        questions: [{ id: 'q', prompt: 'Pick', options: [{ label: 'A' }, { label: 'B' }] }],
+      }),
+      '```',
+    ].join('\n');
+  const superseded = resolveSupersededInteractiveCards([
+    { key: 1, kind: 'assistant', text: `${choice('Pick a target')}\n\n${choice('Pick a model')}` },
+    { key: 2, kind: 'assistant', text: choice('Pick a target') },
+  ]);
+  // Card 0 ("Pick a target") is replaced; card 1 ("Pick a model") stays open.
+  assert.deepEqual([...superseded], [[1, new Set([0])]]);
 });
 
 test('parses navigate cards and typed semantic deep links while rejecting raw URLs, unknown keys, or unsafe IDs', () => {

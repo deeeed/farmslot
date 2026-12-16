@@ -6,6 +6,8 @@ export interface ProjectRecipeProvider {
   root?: ExecutionTemplateSourceRoot;
   export?: string;
   package?: string;
+  /** Other package names that publish the same provider, accepted in place of `package`. */
+  packageAliases?: string[];
   /** Minimum commit; descendants pass unless `exactRevision` (or `RECIPE_EXACT_REVISION=1`). */
   revision?: string;
   exactRevision?: boolean;
@@ -36,4 +38,23 @@ export function assertRevisionPin(
     fail(`${field}.revision`);
   if (entry.exactRevision !== undefined && typeof entry.exactRevision !== 'boolean')
     fail(`${field}.exactRevision`);
+}
+
+/** Reject a malformed `export`, `package` or `packageAliases` on a provider entry. */
+export function assertProviderPackages(
+  provider: Record<string, unknown>,
+  fail: (field: string) => never,
+  named: (entry: unknown) => entry is string,
+): void {
+  for (const field of ['export', 'package'])
+    if (provider[field] !== undefined && !named(provider[field])) fail(`provider.${field}`);
+  const aliases = provider.packageAliases;
+  if (
+    aliases !== undefined &&
+    (!Array.isArray(aliases) ||
+      !aliases.every(named) ||
+      new Set(aliases).size !== aliases.length ||
+      provider.package === undefined)
+  )
+    fail('provider.packageAliases');
 }

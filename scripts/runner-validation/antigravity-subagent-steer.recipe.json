@@ -1,0 +1,17 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Antigravity steer while an async subagent runs",
+  "description": "Live proof against the installed agy acp: a queued message and a steer join the parent turn while it waits on an async subagent, the subagent keeps running and completes, and the turn ends once. Isolated state and repository; needs a signed-in agy.",
+  "workflow": {
+    "entry": "verify",
+    "nodes": {
+      "verify": {
+        "action": "command",
+        "cmd": "node --import tsx scripts/runner-validation/antigravity-subagent-steer.mts",
+        "intent": "Steer a live Antigravity parent mid-wait without cancelling its subagent.",
+        "next": "done"
+      },
+      "done": { "action": "end", "status": "pass" }
+    }
+  }
+}

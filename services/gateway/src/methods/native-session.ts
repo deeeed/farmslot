@@ -307,14 +307,17 @@ export async function nativeSessionRoute(
       if (validatedName !== undefined || isResumeWithoutExplicitName) {
         const targetSessionId = typeof params.sessionId === 'string' ? params.sessionId : undefined;
         const inventory = await listOwnedStandaloneSessions(actingPrincipal, delegated, principal);
-        if (inventory.unavailableExecutionNodes?.length) {
+        const targetUnavailable = inventory.unavailableExecutionNodes?.some(
+          (node) => node.executionNodeId === executionNodeId,
+        );
+        if (targetUnavailable) {
           if (validatedName !== undefined) {
             throw new GatewayMethodError(
               'NATIVE_SOURCE_UNAVAILABLE',
-              `Cannot verify session name "${validatedName}" uniqueness while execution node(s) are unavailable: ${inventory.unavailableExecutionNodes.map((n) => n.executionNodeId).join(', ')}`,
+              `Cannot verify session name "${validatedName}" uniqueness while target execution node "${executionNodeId}" is unavailable`,
             );
           }
-          // When resuming without an explicit name while another node is unreachable, drop any
+          // When resuming without an explicit name while the target node is unreachable, drop any
           // inherited alias so resuming cannot silently duplicate an active alias on that node.
           effectiveParams = { ...params, name: '' };
         } else if (validatedName !== undefined) {

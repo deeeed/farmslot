@@ -91,6 +91,27 @@ function reviewPool(machine: string, project = 'app-a'): PoolConfig {
   };
 }
 
+test('Review machines follow gateway eligibility: host-default pools shown, 0-capacity pools hidden', async () => {
+  const host = new ExecutionPickerFixture();
+  host.resource = 'workspace';
+  host.project = 'app-a';
+  host.pools = [
+    { ...reviewPool('mac-off'), reviewWorkspaces: { maxConcurrent: 0 } },
+    { ...reviewPool('mac-default'), reviewWorkspaces: undefined },
+    reviewPool('mac-1'),
+  ];
+  host.openProfile(newPRWorkspaceExecution());
+  const rendered = litText(host.render());
+  assert.doesNotMatch(rendered, /pr-review-machine-mac-off/);
+  assert.match(rendered, /mac-1 · up to 2 reviews/);
+  assert.match(rendered, /mac-default · host default/);
+  const { availableReviewMachines } = await import('../dispatch/dispatch-wizard-draft.js');
+  assert.deepEqual(
+    availableReviewMachines({ pools: host.pools, project: 'app-a', machineFilters: [] }),
+    ['mac-1', 'mac-default'],
+  );
+});
+
 test('hides redundant Review machines checklist when a single review-capable pool is selected', () => {
   const host = new ExecutionPickerFixture();
   host.resource = 'workspace';

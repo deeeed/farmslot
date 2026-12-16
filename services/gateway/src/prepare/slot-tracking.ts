@@ -347,6 +347,7 @@ export async function resetSlotRepoToIdle(
           targetBranches: [target],
           targetTrees: [baseRef],
           verifyWork: options?.verifyWork,
+          allowStaleIndexLock: true,
         },
         script,
         execSlotGitCommand,

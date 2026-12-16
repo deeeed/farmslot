@@ -116,11 +116,11 @@
     },
     "review_workspaces": {
       "type": "object",
-      "description": "Opt in to static reviews on this machine without occupying slots.",
+      "description": "Static review capacity on this machine without occupying slots. Omitted uses a host-memory default (1 up to 32 GB, otherwise 2); 0 disables reviews.",
       "additionalProperties": false,
       "required": ["max_concurrent"],
       "properties": {
-        "max_concurrent": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+        "max_concurrent": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
       }
     },
     "dispatch_priority": {

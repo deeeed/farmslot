@@ -208,6 +208,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'native.session.send': { classification: 'native-owner' },
   'native.session.setApprovalMode': { classification: 'native-owner' },
   'native.session.steerAllQueued': { classification: 'native-owner' },
+  'native.session.subagent.read': { classification: 'native-owner' },
   'native.session.subscribe': { classification: 'native-owner' },
   'native.session.turn.diff': { classification: 'native-owner' },
   'native.session.unsubscribe': { classification: 'native-owner' },

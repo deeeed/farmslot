@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 
 import { nodeLinkCapabilities } from '@farmslot/protocol';
 
@@ -102,12 +102,13 @@ const tmuxSandbox =
     ? process.env.FARMSLOT_TMUX_SANDBOX
     : null;
 
-test('tmux control writer keeps input pinned to the target pane and shares durable seq receipts across replacement and tmux.send', async (t) => {
+async function startTmuxSandbox(t: TestContext) {
   if (!tmuxSandbox) {
     t.skip('needs the test runner tmux sandbox (FARMSLOT_TMUX_SANDBOX)');
-    return;
+    return null;
   }
   const logDir = await mkdtemp(path.join(tmpdir(), 'nl-ctl-'));
+  t.after(() => rm(logDir, { recursive: true, force: true }));
   const tmuxEnv: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined && k !== 'TMUX' && k !== 'TMUX_PANE') tmuxEnv[k] = v;
@@ -139,14 +140,142 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       t.skip('tmux is not installed');
-      return;
+      return null;
     }
     throw error;
   }
+  return { logDir, tmuxEnv, runTmux };
+}
+
+/** Starts a pane whose raw-mode stdin goes byte-for-byte into `file` (no line discipline). */
+async function startRawPane(
+  t: TestContext,
+  runTmux: (args: string[]) => Promise<string>,
+  file: string,
+): Promise<string> {
+  const session = `farmslot_raw_${process.pid}_${Date.now()}`;
+  t.after(() => runTmux(['kill-session', '-t', session]).catch(() => undefined));
+  const pane = await runTmux([
+    'new-session',
+    '-d',
+    '-P',
+    '-F',
+    '#{pane_id}',
+    '-s',
+    session,
+    `sh -c 'stty raw -echo && exec cat > "${file}"'`,
+  ]);
+  for (let i = 0; i < 40 && !(await readFile(file).catch(() => null)); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return pane;
+}
+
+async function readUntil(file: string, length: number): Promise<string> {
+  let text = '';
+  for (let i = 0; i < 40 && text.length < length; i += 1) {
+    text = await readFile(file, 'utf8').catch(() => '');
+    if (text.length < length) await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return text;
+}
+
+const RAW_KEYS = ['\x7f', '\x1b[A', '\x03', '\x15'];
+const DIRTY_PASTE = '\x1b[200~a\x7f\x03b\x1b[201~';
+const EXPECTED_RAW = `${RAW_KEYS.join('')}\x1b[200~ab\x1b[201~`;
+
+test('tmux control writer delivers raw control keys unescaped and sanitizes bracketed paste', async (t) => {
+  const sandbox = await startTmuxSandbox(t);
+  if (!sandbox) return;
+  const file = path.join(sandbox.logDir, 'raw.log');
+  const pane = await startRawPane(t, sandbox.runTmux, file);
+  const session = (
+    await sandbox.runTmux(['display-message', '-p', '-t', pane, '#{session_name}'])
+  ).trim();
+  const writer = createTmuxControlWriter({
+    binary: 'tmux',
+    session,
+    target: pane,
+    explicitPaneId: pane,
+    env: sandbox.tmuxEnv,
+  });
+  t.after(() => writer.close());
+  for (const key of [...RAW_KEYS, DIRTY_PASTE]) assert.equal(await writer.write(key), true);
+  const got = await readUntil(file, EXPECTED_RAW.length);
+  assert.equal(JSON.stringify(got), JSON.stringify(EXPECTED_RAW));
+});
+
+test('tmux control writer retries without -S when tmux rejects it and re-probes after the TTL', async (t) => {
+  const sandbox = await startTmuxSandbox(t);
+  if (!sandbox) return;
+  const file = path.join(sandbox.logDir, 'legacy.log');
+  const pane = await startRawPane(t, sandbox.runTmux, file);
+  const session = (
+    await sandbox.runTmux(['display-message', '-p', '-t', pane, '#{session_name}'])
+  ).trim();
+  // Real tmux behind a stdin proxy that turns `-S` into an unknown flag, like tmux < 3.7.
+  const pasteLog = path.join(sandbox.logDir, 'paste.log');
+  const legacyTmux = path.join(sandbox.logDir, 'tmux');
+  await writeFile(
+    legacyTmux,
+    `#!${process.execPath}
+const { spawn } = require('node:child_process');
+const { appendFileSync } = require('node:fs');
+const tmuxSandbox = ${JSON.stringify(tmuxSandbox)};
+const args = process.argv.slice(2);
+const forwardArgs = args[0] === '-S' && args[1] === tmuxSandbox ? args.slice(2) : args;
+const child = spawn('tmux', ['-S', tmuxSandbox, ...forwardArgs], { stdio: ['pipe', 'inherit', 'inherit'] });
+process.on('SIGTERM', () => child.kill());
+child.on('exit', (code) => process.exit(code ?? 1));
+let buf = '';
+process.stdin.on('data', (chunk) => {
+  buf += chunk;
+  for (let i = buf.indexOf('\\n'); i >= 0; i = buf.indexOf('\\n')) {
+    const line = buf.slice(0, i);
+    buf = buf.slice(i + 1);
+    if (line.startsWith('paste-buffer')) appendFileSync(${JSON.stringify(pasteLog)}, line + '\\n');
+    child.stdin.write(line.replace(/^paste-buffer -d -r -S /, 'paste-buffer -d -r -Z ') + '\\n');
+  }
+});
+process.stdin.on('end', () => child.stdin.end());
+`,
+    { mode: 0o755 },
+  );
+  const pasteSupport = { checkedAt: 0 };
+  const writer = createTmuxControlWriter({
+    binary: legacyTmux,
+    session,
+    target: pane,
+    explicitPaneId: pane,
+    env: sandbox.tmuxEnv,
+    pasteSupport,
+  });
+  t.after(() => writer.close());
+  const attempts = async () =>
+    (await readFile(pasteLog, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => line.split(' -b ')[0]);
+
+  assert.equal(await writer.write('A'), true);
+  assert.deepEqual(await attempts(), ['paste-buffer -d -r -S', 'paste-buffer -d -r']);
+  assert.equal(await writer.write('B'), true);
+  assert.equal((await attempts()).length, 3, 'cached: no -S probe inside the TTL');
+  assert.equal((await attempts())[2], 'paste-buffer -d -r');
+  pasteSupport.checkedAt -= 60_000;
+  assert.equal(await writer.write('C'), true);
+  assert.deepEqual((await attempts()).slice(3), ['paste-buffer -d -r -S', 'paste-buffer -d -r']);
+  // Printable payloads: real tmux 3.7+ behind this proxy vis-escapes control bytes without -S.
+  assert.equal(await readUntil(file, 3), 'ABC');
+});
+
+test('tmux control writer keeps input pinned to the target pane and shares durable seq receipts across replacement and tmux.send', async (t) => {
+  const sandbox = await startTmuxSandbox(t);
+  if (!sandbox) return;
+  const { logDir, tmuxEnv, runTmux } = sandbox;
   const session = `farmslot_pin_${process.pid}_${Date.now()}`;
   t.after(async () => {
     await runTmux(['kill-session', '-t', session]).catch(() => undefined);
-    await rm(logDir, { recursive: true, force: true });
   });
 
   const pane0File = path.join(logDir, 'pane0.log');

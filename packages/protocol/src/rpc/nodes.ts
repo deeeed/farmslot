@@ -63,6 +63,8 @@ interface NodeExecCommonParams {
   maxBuffer?: number;
   /** Policy-selected exports; values never cross the control link. */
   environment?: 'service' | 'login';
+  /** Written to the command's stdin, then closed: keeps payloads off the process argv. */
+  stdin?: string;
 }
 
 export type NodeExecParams =

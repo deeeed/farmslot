@@ -12,6 +12,7 @@ import { fixtureCheckout } from '../prod-runtime.test-support.js';
 
 import { hashPackDir } from './pack.js';
 import {
+  backupLocalChanges,
   CLI_DEPENDENCY_BUILD_ARGS,
   farmslotUpdate,
   PROD_RUNTIME_PACKAGES,
@@ -154,6 +155,52 @@ test('update refuses an installed nonportable pack whose hash is unchanged', (t)
 });
 
 const quietProgress = { step: () => {}, info: () => {} };
+
+/** A real installer clone with a committed pool dir, as `farmslot update` sees it. */
+function lockClone(t: TestContext) {
+  const clone = mkdtempSync(path.join(tmpdir(), 'update-lock-'));
+  t.after(() => rmSync(clone, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-C', clone, '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', ...args],
+      {
+        encoding: 'utf8',
+      },
+    ).trim();
+  execFileSync('git', ['init', '--quiet', '--initial-branch=main', clone]);
+  mkdirSync(path.join(clone, 'pool'));
+  writeFileSync(path.join(clone, 'pool', 'example.json'), '{}');
+  git('add', '.');
+  git('commit', '--quiet', '-m', 'init');
+  // The lock `farmslot update` holds while it runs (workspace.ts ONBOARDING_LOCK_FILE).
+  writeFileSync(path.join(clone, 'pool', '.onboarding.lock'), `${process.pid}\n`);
+  return { clone, git };
+}
+
+test('update does not treat or stash its own pool onboarding lock as a local change', (t) => {
+  const { clone, git } = lockClone(t);
+  const infos: string[] = [];
+  backupLocalChanges(clone, { info: (line) => infos.push(line) });
+  assert.deepEqual(infos, []);
+  assert.equal(git('stash', 'list'), '');
+  assert.ok(readFileSync(path.join(clone, 'pool', '.onboarding.lock'), 'utf-8'));
+});
+
+test('update stashes real local edits but leaves its own onboarding lock in place', (t) => {
+  const { clone, git } = lockClone(t);
+  writeFileSync(path.join(clone, 'pool', 'example.json'), '{"edited":true}');
+  writeFileSync(path.join(clone, 'scratch.txt'), 'untracked');
+  const infos: string[] = [];
+  backupLocalChanges(clone, { info: (line) => infos.push(line) });
+  assert.equal(infos.length, 1);
+  assert.match(infos[0], /clone has local changes/);
+  assert.match(git('stash', 'list'), /farmslot-update backup/);
+  const stashed = git('stash', 'show', '--include-untracked', '--name-only', 'stash@{0}');
+  assert.deepEqual(stashed.split('\n').sort(), ['pool/example.json', 'scratch.txt']);
+  assert.equal(git('status', '--porcelain', '--', '.', ':(exclude)pool/.onboarding.lock'), '');
+  assert.ok(readFileSync(path.join(clone, 'pool', '.onboarding.lock'), 'utf-8'));
+});
 
 test("update leaves a FARMSLOT_HOME workspace's own checkout, commits and edits in place", async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'home-update-'));

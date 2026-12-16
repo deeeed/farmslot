@@ -176,6 +176,8 @@ export interface QueueItem {
   /** Explicitly finish static review without waiting for operator questions/publication. */
   reviewAutoFinish?: boolean;
   publishReview?: boolean;
+  /** PR team selected for publication; revalidated when the queued Run is created. */
+  reviewTeamId?: string;
   reviewMode?: ReviewMode;
   reviewValidationDepth?: ReviewValidationDepth;
   /** Ordered independent review loops to run before the first ready gate. */
@@ -252,4 +254,18 @@ export interface DispatchInheritedAcceptance {
   criteria: Pick<AcceptanceCriterionRef, 'id' | 'text'>[];
   /** Why the criteria can't be read; the dispatch then refuses at task writing. */
   unavailable?: string;
+}
+
+/**
+ * A static review's finish and publication choice, kept from enqueue to the created Run, where
+ * run creation captures and so revalidates it again.
+ */
+export function queuedPublicationChoice(
+  source: Pick<QueueItem, 'reviewAutoFinish' | 'publishReview' | 'reviewTeamId'>,
+): Pick<QueueItem, 'reviewAutoFinish' | 'publishReview' | 'reviewTeamId'> {
+  return {
+    ...(source.reviewAutoFinish !== undefined ? { reviewAutoFinish: source.reviewAutoFinish } : {}),
+    ...(source.publishReview !== undefined ? { publishReview: source.publishReview } : {}),
+    ...(source.reviewTeamId !== undefined ? { reviewTeamId: source.reviewTeamId } : {}),
+  };
 }

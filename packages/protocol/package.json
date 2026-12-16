@@ -550,6 +550,11 @@
       "import": "./dist/node/service-log.js",
       "default": "./dist/node/service-log.js"
     },
+    "./node/spawn-with-stdin": {
+      "types": "./dist/node/spawn-with-stdin.d.ts",
+      "import": "./dist/node/spawn-with-stdin.js",
+      "default": "./dist/node/spawn-with-stdin.js"
+    },
     "./node/spotlight-exclude": {
       "types": "./dist/node/spotlight-exclude.d.ts",
       "import": "./dist/node/spotlight-exclude.js",

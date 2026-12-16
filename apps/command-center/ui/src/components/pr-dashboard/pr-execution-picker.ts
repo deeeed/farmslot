@@ -2,6 +2,7 @@ import { html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
+  eligibleReviewWorkspacePools,
   isPRWorkspaceExecutionProfile,
   type PoolConfig,
   type PRExecutionModel,
@@ -12,6 +13,7 @@ import {
   type ReviewContinuationContext,
   type ReviewMode,
   type ReviewRequestContext,
+  reviewWorkspaceCapacityLabel,
   type SlotStatus,
   workspacePolicyMachines,
 } from '@farmslot/protocol';
@@ -187,12 +189,9 @@ export class PRExecutionPicker extends LitElement {
   }
   private renderWorkspaceExecution(value: PRWorkspaceExecutionProfile) {
     const policy = value.workspacePolicy;
-    const pools = this.pools.filter(
-      (pool) =>
-        pool.reviewWorkspaces &&
-        (this.allProjects ||
-          pool.project === this.project ||
-          pool.slots.some((slot) => slot.project === this.project)),
+    const pools = eligibleReviewWorkspacePools(
+      this.pools,
+      this.allProjects ? undefined : this.project,
     );
     const selected = workspacePolicyMachines(policy) ?? pools.map((pool) => pool.machine);
     const unavailable = selected.filter(
@@ -229,7 +228,7 @@ export class PRExecutionPicker extends LitElement {
                     .checked=${selected.includes(pool.machine)}
                     @change=${(event: Event) =>
                       toggle(pool.machine, (event.target as HTMLInputElement).checked)}
-                  />${pool.machine} · up to ${pool.reviewWorkspaces!.maxConcurrent} reviews</label
+                  />${pool.machine} · ${reviewWorkspaceCapacityLabel(pool)}</label
                 >`,
             )}
             ${unavailable.map(

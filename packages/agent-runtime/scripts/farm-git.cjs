@@ -112,7 +112,7 @@ git() (
       fi
     fi
     if [ "$variant" = ssh ]; then
-      export GIT_SSH_COMMAND="$ssh_command -o ServerAliveInterval=20 -o ServerAliveCountMax=30"
+      export GIT_SSH_COMMAND="$ssh_command -o ServerAliveInterval=20 -o ServerAliveCountMax=30 -o ControlMaster=no -o ControlPersist=no -S none"
     fi
   }
   farm_git_transport "$@" || exit "$?"

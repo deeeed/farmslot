@@ -6,6 +6,7 @@ import {
 
 import { isLocal, type loadSlotVars } from '../../core/index.js';
 import { getNode } from '../../fleet/machine-registry.js';
+import { localNativeOwner } from '../../security/native-owner.js';
 import {
   assertNativeRunOwner,
   resolveReviewWorkspaceOwner,
@@ -28,7 +29,7 @@ export function nativeReviewerOwner(
   // A gateway reload starts recovery before remote nodes reconnect. The node's issued assignment
   // still names the owner, and resolveNativeExecutionNode reads that offline node as a wait.
   const owner = local
-    ? process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID
+    ? localNativeOwner()
     : (getNode(vars.machine)?.nativeSessions?.ownerPrincipalId ??
       offlineAssignedNativeOwner(vars.machine));
   if (!owner) throw new Error('The review slot has no native execution owner');

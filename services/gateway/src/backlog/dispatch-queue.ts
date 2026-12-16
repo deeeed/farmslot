@@ -18,6 +18,7 @@ import {
   prExecutionChoices,
   type PRSlotExecutionChoice,
   type QueueClaim,
+  queuedPublicationChoice,
   type QueueItem,
   type QueuePendingDecisionResolution,
   type QueueRestoreTrigger,
@@ -102,6 +103,7 @@ import {
 } from '../security/work-originator.js';
 
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
+import { queuedCreatorSourcePlanning } from './queued-creator.js';
 import { mergePendingRestoreFields } from './restore-queue-helpers.js';
 import { migrateQueuedReviewQa } from './review-qa-migration.js';
 
@@ -879,8 +881,7 @@ export function addItem(
     reviewPolicy: params.reviewPolicy,
     reviewMode: params.reviewMode,
     reviewValidationDepth: params.reviewValidationDepth,
-    reviewAutoFinish: params.reviewAutoFinish,
-    publishReview: params.publishReview,
+    ...queuedPublicationChoice(params),
     reviewSequence: params.reviewSequence,
     reviewSequenceContext: params.reviewSequenceContext,
     reviewContext: params.reviewContext,
@@ -1489,6 +1490,7 @@ export function queuedRunCreateParams(
     reviewPolicy: item.reviewPolicy,
     reviewMode: item.reviewMode,
     reviewValidationDepth: item.reviewValidationDepth,
+    ...queuedPublicationChoice(item),
     qaProfileId: item.qaProfileId,
     qaInputs: item.qaInputs,
     reviewSequence: item.reviewSequence,
@@ -1521,8 +1523,7 @@ export function buildQueuePreviewParams(item: QueueItem) {
     project: item.project,
     flowType: item.flowType,
     reviewValidationDepth: item.reviewValidationDepth,
-    ...(item.reviewAutoFinish !== undefined ? { reviewAutoFinish: item.reviewAutoFinish } : {}),
-    ...(item.publishReview !== undefined ? { publishReview: item.publishReview } : {}),
+    ...queuedPublicationChoice(item),
     ticketOrPr: item.ticketOrPr,
     familyId: item.familyId,
     lane: item.lane,
@@ -1852,7 +1853,7 @@ async function selectQueuedReviewWorkspace(
       const proposed = { ...item, reviewWorkspaceTarget: { machine: choice.machine } };
       assertReviewWorkspacePlacement(proposed);
       const { queuedSourceCreationRequest, withSourceRequestPlanning } =
-        await import('../sources/runtime.js');
+        await queuedCreatorSourcePlanning(item, originator);
       const admission = await withSourceRequestPlanning(
         {
           ...queuedSourceCreationRequest(proposed),

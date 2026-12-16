@@ -210,7 +210,7 @@ export function writeState(ws: Workspace, state: WorkspaceState): void {
 
 export class WorkspaceLockedError extends Error {}
 
-const LOCK_FILE = '.onboarding.lock';
+export const ONBOARDING_LOCK_FILE = '.onboarding.lock';
 
 export interface WorkspaceLockOptions {
   source?: WorkspaceState['source'];
@@ -256,7 +256,7 @@ function acquireWorkspaceLocks(ws: Workspace, opts: WorkspaceLockOptions = {}): 
   const env = opts.env ?? process.env;
   const guardWaitMs = opts.guardWaitMs ?? GUARD_WAIT_MS;
   mkdirSync(ws.root, { recursive: true });
-  const releaseRoot = acquireLock(join(ws.root, LOCK_FILE), ws.root, guardWaitMs);
+  const releaseRoot = acquireLock(join(ws.root, ONBOARDING_LOCK_FILE), ws.root, guardWaitMs);
   try {
     const state = readState(ws);
     let poolDir: string;
@@ -279,7 +279,7 @@ function acquireWorkspaceLocks(ws: Workspace, opts: WorkspaceLockOptions = {}): 
     // so a home naming that target directly must meet the same lock.
     const lockDir = existsSync(poolFile) ? dirname(realpathSync(poolFile)) : realpathSync(poolDir);
     if (lockDir === realpathSync(ws.root)) return releaseRoot;
-    const releasePool = acquireLock(join(lockDir, LOCK_FILE), lockDir, guardWaitMs);
+    const releasePool = acquireLock(join(lockDir, ONBOARDING_LOCK_FILE), lockDir, guardWaitMs);
     return () => {
       try {
         releasePool();

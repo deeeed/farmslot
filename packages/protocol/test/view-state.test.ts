@@ -8,6 +8,7 @@ import {
   viewChoiceField,
   viewListField,
   viewScopedIntegerField,
+  viewScopedTextField,
   type ViewStateHistory,
   viewStateRoutePatch,
   viewStateSearchParams,
@@ -168,4 +169,18 @@ test('checklist step disclosures travel with shared display state', () => {
   assert.deepEqual(selectedViewStateParams({ stepDetails: value, unrelated: 'omitted' }), {
     stepDetails: value,
   });
+});
+
+test('a scoped subagent selection belongs to the attempt it was made in', () => {
+  const f = fixture('sessionId=s');
+  const attempt = (key: string) => viewScopedTextField('subagent', 'subagentScope', key);
+  f.state.set(attempt('lease-a'), 'child-1');
+  assert.equal(f.state.get(attempt('lease-a')), 'child-1');
+  // Another worker attempt on the same page opens on its Parent.
+  assert.equal(f.state.get(attempt('lease-b')), '');
+  // Reload and Back/Forward keep the selection for its own attempt.
+  f.navigate(f.history.at(-1)!.query);
+  assert.equal(f.state.get(attempt('lease-a')), 'child-1');
+  f.state.set(attempt('lease-a'), '');
+  assert.equal(f.history.at(-1)!.query, 'sessionId=s');
 });

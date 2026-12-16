@@ -7,6 +7,7 @@ import {
 } from '@farmslot/protocol';
 import { nativeSubagentIdFromToolCallId } from '@farmslot/protocol/client-cache';
 
+import { acpPromptSettledEvents, createAcpPromptChain } from './acp-prompt-chain.js';
 import {
   type AcpPendingRequest,
   acpPermission,
@@ -24,7 +25,6 @@ import {
   type AcpObject,
   acpObject,
   AcpRpc,
-  AcpRpcError,
   acpSessionConfigOptions,
   acpString,
   selectAcpAuthMethod,
@@ -38,14 +38,19 @@ import {
 } from './acp-subagents.js';
 import {
   type AcpExtensionNotificationHandler,
-  acpTurnTokens,
   acpUsageUpdate,
   applyAcpExtensionUsage,
 } from './acp-usage.js';
 import { type AcpPromptCapabilities, buildAcpPromptBlocks } from './attachment-delivery.js';
 import { extractAcpCommands, optionalCommandsField } from './commands.js';
 import { nativeChecklist } from './plan.js';
-import type { NativeAdapter, NativeAdapterOptions, NativeEventInput } from './types.js';
+import { NativeRequestRefused } from './process.js';
+import type {
+  NativeAdapter,
+  NativeAdapterAttachment,
+  NativeAdapterOptions,
+  NativeEventInput,
+} from './types.js';
 
 function isAcpObject(value: unknown): value is AcpObject {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -80,17 +85,11 @@ export interface AcpAdapterConfig {
   subagentPollIntervalMs?: number;
   /** Optional override for allowed root directories when reading child transcripts. */
   allowedTranscriptRoots?: readonly string[];
-}
-
-function acpPromptErrorData(error: unknown): Record<string, unknown> | undefined {
-  if (!(error instanceof AcpRpcError)) return undefined;
-  return {
-    error: {
-      code: error.code,
-      message: error.message,
-      ...(error.data !== undefined ? { data: error.data } : {}),
-    },
-  };
+  /**
+   * A `session/prompt` sent during a running turn joins that turn without cancelling it or its
+   * subagents (see `createAcpPromptChain`). Enables native steer.
+   */
+  promptSteer?: boolean;
 }
 
 function resolveAcpSessionCurrentModel(session: AcpObject): string | undefined {
@@ -131,9 +130,8 @@ interface AcpTurn {
   usage: NativeTurnUsage;
 }
 
-/** Common ACP v1 flow, confirmed against the installed Cursor and Grok servers. */
-export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
-  const capabilities: NativeSessionCapabilities = {
+function acpCapabilities(config: AcpAdapterConfig): NativeSessionCapabilities {
+  return {
     contextCompaction: false,
     modes: config.modes,
     approvalModes: ['ask', 'bypass'],
@@ -143,7 +141,13 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
     questions: false,
     interrupt: true,
     resume: true,
+    ...(config.promptSteer ? { steer: true } : {}),
   };
+}
+
+/** Common ACP v1 flow, confirmed against the installed Cursor and Grok servers. */
+export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
+  const capabilities = acpCapabilities(config);
   return {
     capabilities,
     async start(options, emit) {
@@ -365,6 +369,40 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           });
         },
       );
+      const prompts = createAcpPromptChain({
+        prompt: (prompt) =>
+          rpc.request('session/prompt', { sessionId: nativeSessionId, prompt }, null),
+        closed: () => closed || closing,
+        taken: (commandId) => publish({ type: 'command.accepted', commandId }),
+        report: publish,
+        finish(outcome, tokens) {
+          const usage = { ...command?.usage, ...(tokens ? { tokens } : {}) };
+          // Checked before acceptance: a malformed reply proves nothing was taken.
+          const settled = acpPromptSettledEvents(outcome, usage);
+          if ('result' in outcome) {
+            skillHint = undefined;
+            accept();
+          }
+          for (const event of settled) publish(event);
+          endTurn();
+        },
+        protocolFailure(error) {
+          // A malformed terminal response invalidates the process, not just this turn.
+          protocolFailure = error instanceof Error ? error.message : String(error);
+          publish({ type: 'error', status: 'failed', text: protocolFailure });
+          closing = true;
+          return rpc.close().catch((cleanupError) => {
+            publish({
+              type: 'session.closed',
+              status: 'failed',
+              data: {
+                processStopped: false,
+                error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
+              },
+            });
+          });
+        },
+      });
       let sessionCapabilities = { ...capabilities };
       let promptCapabilities: AcpPromptCapabilities | undefined;
       try {
@@ -532,73 +570,28 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             };
             // ACP has no separate prompt acknowledgement. Only native activity or its final
             // response proves acceptance; writing stdin does not. Keep send non-blocking.
-            void rpc
-              .request('session/prompt', { sessionId: nativeSessionId, prompt: promptBlocks }, null)
-              .then(
-                (result) => {
-                  if (closed || closing) return;
-                  const response = acpObject(result);
-                  const stopReason = acpString(response.stopReason);
-                  skillHint = undefined;
-                  const tokens = acpTurnTokens(response);
-                  const usage = { ...command?.usage, ...(tokens ? { tokens } : {}) };
-                  accept();
-                  publish({
-                    type: 'turn.completed',
-                    status:
-                      stopReason === 'cancelled'
-                        ? 'interrupted'
-                        : stopReason === 'end_turn'
-                          ? 'completed'
-                          : 'failed',
-                    ...(Object.keys(usage).length ? { usage } : {}),
-                    data: { stopReason },
-                  });
-                  endTurn();
-                },
-                (error) => {
-                  if (closed || closing) return;
-                  const errorText = error instanceof Error ? error.message : String(error);
-                  const errorData = acpPromptErrorData(error);
-                  publish({
-                    type: 'error',
-                    text: errorText,
-                    ...(errorData ? { data: errorData } : {}),
-                  });
-                  publish({
-                    type: 'turn.completed',
-                    status: 'failed',
-                    data: errorData ?? { error: errorText },
-                  });
-                  endTurn();
-                },
-              )
-              .catch((error) => {
-                // A malformed terminal response invalidates the process, not just this turn.
-                protocolFailure = error instanceof Error ? error.message : String(error);
-                publish({
-                  type: 'error',
-                  status: 'failed',
-                  text: error instanceof Error ? error.message : String(error),
-                });
-                closing = true;
-                return rpc.close().catch((cleanupError) => {
-                  publish({
-                    type: 'session.closed',
-                    status: 'failed',
-                    data: {
-                      processStopped: false,
-                      error:
-                        cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
-                    },
-                  });
-                });
-              });
+            prompts.start(promptBlocks);
           };
           // It started one while this prompt was prepared: the prompt follows it, like a queued one.
           if (selfTurn) selfTurn.afterwards(deliver);
           else deliver();
         },
+        ...(config.promptSteer && {
+          steerAcceptance: 'consumption' as const,
+          canSteer: () => prompts.active() && !closed && !closing,
+          /** Joins the running prompt turn; `command.accepted` follows once the agent takes it. */
+          async steer(text: string, id: string, attachments?: NativeAdapterAttachment[]) {
+            if (closed || closing) throw new NativeRequestRefused('ACP session is closed');
+            if (!prompts.active())
+              throw new NativeRequestRefused(
+                'ACP agent has no running prompt to add the message to',
+              );
+            if (!text && !attachments?.length)
+              throw new NativeRequestRefused('ACP prompt must not be empty');
+            prompts.steer(id, buildAcpPromptBlocks(text, attachments, promptCapabilities));
+          },
+        }),
+        hasRunningSubagents: () => subagents.hasRunningChildren(),
         async respond(requestId, response) {
           if (closed || closing) throw new Error('ACP session is closed');
           const pending = requests.get(requestId);

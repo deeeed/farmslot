@@ -1638,16 +1638,16 @@
       "complexity": 33
     },
     "packages/agent-runtime/src/native/acp.ts::createAcpAdapter": {
-      "lines": 506,
+      "lines": 485,
       "complexity": 1
     },
     "packages/agent-runtime/src/native/acp.ts::createAcpAdapter.start": {
-      "lines": 490,
-      "complexity": 49
+      "lines": 479,
+      "complexity": 45
     },
     "packages/agent-runtime/src/native/acp.ts::createAcpAdapter.start.<anon:1>": {
-      "lines": 169,
-      "complexity": 64
+      "lines": 130,
+      "complexity": 47
     },
     "packages/agent-runtime/src/native/claude.ts::start": {
       "lines": 580,

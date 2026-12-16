@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import type { PoolConfig, Run } from '@farmslot/protocol';
 
-import type { ProjectVars } from '../core/config.js';
+import type { ProjectVars, RawPoolJson } from '../core/config.js';
 import { execFileArgv } from '../core/exec.js';
 import {
   ORCHESTRATOR_LOCALITY,
@@ -83,6 +83,7 @@ async function fixture(t: test.TestContext) {
       await writeFile(path.join(root, `${run.id}.json`), JSON.stringify(run));
     },
     loadProjectVars: async () => project,
+    readPools: () => [],
     loadPoolConfigs: async () => [
       reviewPool({
         machine: 'local',
@@ -169,6 +170,72 @@ for (const project of ['canary', 'fixture']) {
     assert.equal(f.counts.publish, 1);
   });
 }
+
+const POOL_ROOT_ENV = 'FIXTURE_SUPPORT_POOL_ROOT';
+function rawPool(host: string, root: string): RawPoolJson {
+  return {
+    machine: host === 'localhost' ? 'local' : 'far',
+    project: 'fixture',
+    platform: 'cli',
+    os: 'linux',
+    host,
+    ssh_user: 'fixture',
+    env: { [POOL_ROOT_ENV]: root },
+    slots: [],
+  };
+}
+async function poolEnvFixture(t: test.TestContext) {
+  const f = await fixture(t);
+  const previous = process.env[POOL_ROOT_ENV];
+  delete process.env[POOL_ROOT_ENV];
+  t.after(() => {
+    if (previous === undefined) delete process.env[POOL_ROOT_ENV];
+    else process.env[POOL_ROOT_ENV] = previous;
+  });
+  f.project.projectJson.static_review!.support!.skills = [
+    { name: 'pool-skill', root: { env: POOL_ROOT_ENV }, entry: 'skill.md' },
+  ];
+  const skillRoot = async (name: string, body: string) => {
+    const directory = path.join(f.root, name);
+    await mkdir(directory, { recursive: true });
+    await writeFile(path.join(directory, 'skill.md'), body);
+    return directory;
+  };
+  return { ...f, skillRoot };
+}
+
+test('support resolves a source root set only in the gateway-host pool.env', async (t) => {
+  const f = await poolEnvFixture(t);
+  const root = await f.skillRoot('pool-root', '# From pool\n');
+  f.deps.readPools = () => [rawPool('localhost', root), rawPool('far.example', '/x')];
+  const run = await f.addRun('pool-env-only');
+  const binding = await ensureReviewWorkspaceSupport(run.id, () => {}, f.deps);
+  assert.equal(await readFile(binding!.skills[0].path, 'utf8'), '# From pool\n');
+});
+
+test('support reports missing-environment when the root is in neither env', async (t) => {
+  const f = await poolEnvFixture(t);
+  f.deps.readPools = () => [rawPool('far.example', '/x')];
+  const run = await f.addRun('pool-env-missing');
+  await assert.rejects(
+    ensureReviewWorkspaceSupport(run.id, () => {}, f.deps),
+    {
+      message: /pool-skill \(missing-environment\)/,
+    },
+  );
+  assert.equal(f.counts.collect, 0);
+});
+
+test('an explicit process env root overrides the pool.env root', async (t) => {
+  const f = await poolEnvFixture(t);
+  const pooled = await f.skillRoot('pool-root', '# From pool\n');
+  const explicit = await f.skillRoot('process-root', '# From process\n');
+  process.env[POOL_ROOT_ENV] = explicit;
+  f.deps.readPools = () => [rawPool('localhost', pooled)];
+  const run = await f.addRun('pool-env-override');
+  const binding = await ensureReviewWorkspaceSupport(run.id, () => {}, f.deps);
+  assert.equal(await readFile(binding!.skills[0].path, 'utf8'), '# From process\n');
+});
 
 test('support refuses two review-enabled pools for the same machine', async (t) => {
   const f = await fixture(t);

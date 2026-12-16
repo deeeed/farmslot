@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createNodeExecCloseout, type ExecResult, observeNodeExecAbort } from '@farmslot/protocol';
+import { spawnWithStdin } from '@farmslot/protocol/node/spawn-with-stdin';
 import { currentProjectSources, sourceExecutionEnvironment } from '@farmslot/slot-config';
 
 import { commandIncludesFarmPath, currentFarmPaths } from '../fleet/farm-paths.js';
@@ -19,6 +20,7 @@ import { executionKind, measureManagedOperation } from '../observability/perform
 import { androidPlatformToolsDirs, resolveAdbBinary } from './adb-path.js';
 import { assertCleanupCurrent, cleanupSignal, trackCleanupCommand } from './cleanup-scope.js';
 import type { SlotVars } from './config.js';
+import type { ExecOptions } from './exec-options.js';
 import { currentSlotCommandExecutor, slotCommandCwd } from './exec-scope.js';
 import { lazyImport } from './lazy-import.js';
 import { isLocal } from './locality.js';
@@ -121,18 +123,7 @@ export function isDisconnectedRemote(vars: Pick<SlotVars, 'host' | 'machine'>): 
  */
 export const EXEC_TIMEOUT_EXIT_CODE = 124;
 
-export interface ExecOptions {
-  cwd?: string;
-  env?: Record<string, string>;
-  timeout?: number;
-  onOutput?: (stream: string, data: string) => void;
-  onSpawn?: () => void;
-  signal?: AbortSignal;
-  closeoutTimeoutMs?: number;
-  maxBuffer?: number;
-  /** Remote only: fail instead of resending a command whose reply was lost. */
-  noRetry?: boolean;
-}
+export type { ExecOptions } from './exec-options.js';
 
 // ─── Process groups ───
 
@@ -286,12 +277,12 @@ function spawnLocalProcess(
       const env = opts?.env
         ? { ...localCommandEnvironment(), ...opts.env }
         : localCommandEnvironment();
-      const proc = spawn(executable, argv, {
-        cwd: opts?.cwd,
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: useProcessGroup,
-      });
+      const proc = spawnWithStdin(
+        executable,
+        argv,
+        { cwd: opts?.cwd, env, detached: useProcessGroup },
+        opts?.stdin,
+      );
       if (opts?.onSpawn) proc.once('spawn', opts.onSpawn);
       if (proc.pid !== undefined && owner) {
         owner.started(proc);

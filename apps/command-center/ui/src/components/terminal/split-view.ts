@@ -35,6 +35,7 @@ import {
   renderWorktreeReviewsPanel,
 } from './split-view/grid-renderers.js';
 import { handleSplitViewKeyDown } from './split-view/pane-actions-controller.js';
+import { splitViewArrangeStyles } from './split-view/pane-arrange-styles.js';
 import {
   applyRouteWorker,
   createSplitViewDisplayBindings,
@@ -46,6 +47,7 @@ import {
   syncSplitViewRuns,
 } from './split-view/persistence-controller.js';
 import { applySlotFilters, isOnSessionsRoute, maxSplitSlots } from './split-view/selectors.js';
+import type { SessionTintId } from './split-view/session-tint.js';
 import { splitViewLayoutStyles } from './split-view/styles-layout.js';
 import { splitViewWorkerStyles } from './split-view/styles-workers.js';
 import type { TerminalSplitViewHost } from './split-view/types.js';
@@ -74,6 +76,10 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   @state() _selectedWorkers: TmuxWorkerRef[] = [];
   @state() _selectedNativeSessions: NativeSessionPaneRef[] = [];
   @state() _layout: LayoutMode = 'auto';
+  @state() _draggingPane: string | null = null;
+  @state() _sessionTints: Record<string, SessionTintId> = {};
+  @state() _tintPickerOpen: string | null = null;
+  _paneMountOrder: string[] = [];
   @state() _expandedPane: string | null = null;
   @state() _hydrating = false;
   @state() _tmuxWorkers: TmuxWorkerSummary[] = [];
@@ -137,7 +143,7 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   );
   _globalFilters: AppState['globalFilters'] = { projects: [], machines: [] };
 
-  static styles = [splitViewLayoutStyles, splitViewWorkerStyles];
+  static styles = [splitViewLayoutStyles, splitViewWorkerStyles, splitViewArrangeStyles];
 
   protected override willUpdate(): void {
     const focused = this.shadowRoot?.activeElement;
@@ -237,11 +243,12 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   }
 
   render() {
-    const { max, slotsToShow, allPanes, panes } = buildSplitViewPanes(this);
+    const built = buildSplitViewPanes(this);
+    const { max, slotsToShow, allPanes } = built;
     return html`
       ${renderSplitViewToolbar(this, slotsToShow, allPanes.length, max)}
       ${renderWorktreeReviewsPanel(this)} ${renderWorkerPanel(this)}
-      ${renderSplitViewGrid(this, panes)}
+      ${renderSplitViewGrid(this, built)}
     `;
   }
 }
