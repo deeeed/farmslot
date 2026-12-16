@@ -1414,8 +1414,8 @@ export class GatewayClient {
     this.recovery.update(s === 'auth_required' ? 'disconnected' : s);
     // Publish a changed LNA permission action even when the state is not (still disconnected).
     const lna = this.localNetwork.held();
-    const same = this.state === s && this.resourceReason === reason && lna === this.lna;
-    if (same && !authorityChanged) return;
+    if (this.state === s && this.resourceReason === reason && lna === this.lna && !authorityChanged)
+      return;
     this.lna = lna;
     this.resourceReason = reason;
     this.state = s;

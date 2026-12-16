@@ -26,8 +26,8 @@ export type HeldState = 'prompt' | 'denied';
 export class LocalNetworkAccessGate {
   /** The loaded gate (https pages only); the client records failures on it directly. */
   gate?: CandidateGate;
-  private loading?: Promise<CandidateGate | undefined>;
-  private broken = false;
+  private loading?: Promise<CandidateGate | void>;
+  private broken?: boolean;
 
   constructor(
     private readonly resume: () => void,
@@ -39,7 +39,7 @@ export class LocalNetworkAccessGate {
   choose(current: string, failover = true): string | null {
     if (this.page.protocol !== 'https:' || this.broken) return current;
     if (this.gate) return this.gate.choose(current, failover);
-    void this.load().then(() => this.resume());
+    void this.load().then(this.resume);
     return null;
   }
 
@@ -49,14 +49,13 @@ export class LocalNetworkAccessGate {
   }
 
   /** Loads the gate once (without resuming). A failed chunk load disables gating for good. */
-  load(): Promise<CandidateGate | undefined> {
+  load(): Promise<CandidateGate | void> {
     this.loading ??= import('./local-network-access-check.js').then(
       (check) => (this.gate = new check.CandidateGate(this.resume, this.candidates, this.page)),
       (error: unknown) => {
         // Connect as before this gate existed and let the socket report any real failure.
         console.warn('[lna]', error);
         this.broken = true;
-        return undefined;
       },
     );
     return this.loading;
