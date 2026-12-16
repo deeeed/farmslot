@@ -52,8 +52,11 @@ export function cliTaskInputExclusions(distributionRoot: string): string[] {
   );
 }
 
-export function cliInstallation(): Omit<TaskExecutionInput, 'bindingIdentity' | 'inputs'> {
-  const packageRoot = fs.realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
+/** `moduleUrl` names this module inside the installation to check; the default is this CLI. */
+export function cliInstallation(
+  moduleUrl: string = import.meta.url,
+): Omit<TaskExecutionInput, 'bindingIdentity' | 'inputs'> {
+  const packageRoot = fs.realpathSync(fileURLToPath(new URL('../..', moduleUrl)));
   const workspace = path.resolve(packageRoot, '../..');
   const workspaceInstall = fs.existsSync(path.join(workspace, 'yarn.lock'));
   if (workspaceInstall && !fs.existsSync(path.join(workspace, 'DEPLOYED-REVISION.json'))) {

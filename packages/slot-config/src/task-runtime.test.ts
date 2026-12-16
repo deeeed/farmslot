@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 
+import { withoutPreloads } from './task-env.js';
 import {
   cachedOnSuccess,
   censusPs,
   killExitedLeaderGroup,
   parseTaskMessage,
   runTaskRuntime,
-  withoutPreloads,
 } from './task-runtime.js';
 import {
   alive,
@@ -754,3 +754,41 @@ test(
     await pipe.closed();
   },
 );
+
+test('a layout-1 standalone task runs the instance snapshot CLI, not the mutable user bin', async (t) => {
+  const snapshot = await cliFixture(
+    t,
+    "import { fileURLToPath } from 'node:url'; export async function runHostedTaskInit() { return { cli: fileURLToPath(new URL('../..', import.meta.url)) }; }",
+  );
+  // install.sh leaves the user bin on the operator's checkout, which task pinning refuses.
+  const checkout = await cliFixture(
+    t,
+    "export async function runHostedTaskInit() { throw Object.assign(new Error('mutable checkout'), { code: 'TASK_INSTALL_UNSUPPORTED' }); }",
+  );
+  const home = path.join(snapshot.root, 'home');
+  const farmHome = path.join(home, '.farmslot');
+  for (const [cli, link] of [
+    [checkout.cli, path.join(home, '.local/bin/farmslot')],
+    [snapshot.cli, path.join(farmHome, 'code/bin/farmslot')],
+  ] as const) {
+    await chmod(path.join(cli, 'bin/farmslot.mjs'), 0o755);
+    await mkdir(path.dirname(link), { recursive: true });
+    await symlink(path.join(cli, 'bin/farmslot.mjs'), link);
+  }
+  const inherited: NodeJS.ProcessEnv = { ...process.env, HOME: home, FARMSLOT_HOME: farmHome };
+  delete inherited.FARMSLOT_CLI;
+  const run = () =>
+    runTaskRuntime(
+      { action: 'init', taskPath: path.join(home, 'task.json'), supportDir: home, env: {} },
+      snapshot.root,
+      inherited,
+    );
+  const result = await run();
+  assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+  assert.equal(JSON.parse(result.stdout).data.cli, `${snapshot.cli}/`);
+  // A fleet node has no instance snapshot: its user bin stays the CLI it runs.
+  await rm(path.join(farmHome, 'code'), { recursive: true });
+  const fleet = await run();
+  assert.notEqual(fleet.exitCode, 0);
+  assert.match(fleet.stdout + fleet.stderr, /TASK_INSTALL_UNSUPPORTED/);
+});

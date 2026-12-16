@@ -12,6 +12,8 @@ import {
 } from '@farmslot/protocol';
 import { type FarmPaths, resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import { defaultTaskCli, withoutPreloads } from './task-env.js';
+
 export type TaskRuntimeRequest = NodeLinkTaskRuntimeInput;
 
 // Loaded-node task initialization samples reached 265s retaining CLI/provider
@@ -254,25 +256,6 @@ type TaskMessage =
   | { type: 'task-child' | 'task-child-exit' | 'task-child-reaped'; pid: number }
   | { type: 'task-stopping' };
 
-const PRELOAD_FLAGS = new Set(['--import', '--require', '-r', '--loader', '--experimental-loader']);
-/**
- * NODE_OPTIONS without its module preloads: the flags above, as `--flag value` or
- * `--flag=value`, tokenized as node reads NODE_OPTIONS.
- */
-export function withoutPreloads(options: string): string {
-  const kept: string[] = [];
-  // As node splits it: on spaces only, with backslash escapes only inside double quotes.
-  const tokens = options.match(/(?:[^ "]|"(?:[^"\\]|\\.)*")+/g) ?? [];
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]!;
-    // Node reads a flag name without its quotes and with _ for -.
-    const flag = (name: string) => name.replace(/"/g, '').replace(/_/g, '-');
-    if (PRELOAD_FLAGS.has(flag(token))) i++;
-    else if (!PRELOAD_FLAGS.has(flag(token.split('=')[0]!))) kept.push(token);
-  }
-  return kept.join(' ');
-}
-
 /** The ps the post-close census runs; a test points it elsewhere to make the census fail. */
 export const censusPs = { path: '/bin/ps' };
 
@@ -402,7 +385,7 @@ export async function runTaskRuntime(
     selected.layout === 2
       ? selected.projects
       : resolveFarmPaths({ role: 'node', env, checkoutRoot: support }).projects;
-  env.FARMSLOT_CLI ||= path.join(selected.code.bin, 'farmslot');
+  env.FARMSLOT_CLI ||= await defaultTaskCli(selected);
   const executable = await realpath(env.FARMSLOT_CLI);
   // Fail closed: without the node's group id a task could name it and have the node signal
   // its own group. A failed read fails this task and is retried on the next one.

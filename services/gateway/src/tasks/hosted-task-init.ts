@@ -205,7 +205,11 @@ export async function hostedTaskCommand(
     (args[0] === 'internal' && args[1] === 'task-init'
       ? ' export FARMSLOT_TASK_SUPPORT_DIR="$support";'
       : '') +
-    ' export FARMSLOT_CLI="${FARMSLOT_CLI:-$HOME/.local/bin/farmslot}"; source "$support/scripts/lib/resolve-farmslot-cli.sh" && exec "$FARMSLOT_CLI" --json "$@"';
+    // An explicit CLI wins, then this instance's installed bin (FARMSLOT_HOME defaults as in
+    // farm-paths), its bin dir and the user bin; the checkout resolver runs last, so an older
+    // user-bin snapshot never preempts the instance's own CLI.
+    ' if [ -z "${FARMSLOT_CLI:-}" ]; then for cli in "${FARMSLOT_HOME:-$HOME/.farmslot}/code/bin/farmslot" ${FARMSLOT_BIN_DIR:+"$FARMSLOT_BIN_DIR/farmslot"} "$HOME/.local/bin/farmslot"; do if [ -x "$cli" ]; then export FARMSLOT_CLI="$cli"; break; fi; done; fi;' +
+    ' source "$support/scripts/lib/resolve-farmslot-cli.sh" && exec "$FARMSLOT_CLI" --json "$@"';
   return withMachineEnv(
     `bash -c ${shellQuote(script)} hosted-task ${shellQuote(farm)} ${supportArg} ${args.map(shellQuote).join(' ')}`,
     slot,

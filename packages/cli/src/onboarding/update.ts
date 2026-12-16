@@ -10,8 +10,6 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
-
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import {
   type GatewayInstance,
@@ -28,6 +26,7 @@ import {
   resolvePackSource,
   syncPackProjects,
 } from './add.js';
+import { refreshTaskCliSnapshot, updateHome } from './cli-snapshot.js';
 import { applyMigrations, loadMigrations } from './migrations.js';
 import { hashPackDir, projectName, validatePackDir } from './pack.js';
 import { readPool, writePool } from './pool-config.js';
@@ -320,6 +319,7 @@ async function updateLocked(
     throw new AddError(`workspace state not found at ${ws.statePath} — run install.sh first`);
   }
   const clone = ws.farmslotDir;
+  const home = updateHome(state.home_dir);
 
   const stdio: 'inherit' | [number, number, number] = progress.childOutputToStderr
     ? [0, 2, 2]
@@ -368,6 +368,8 @@ async function updateLocked(
     sh('yarn', ['install'], clone, {}, stdio);
     buildCliDependencies(clone, stdio);
     progress.step('dependencies installed and CLI workspace dependencies built');
+
+    refreshTaskCliSnapshot(clone, home, stdio, progress);
   }
 
   // 3. Pool schema migrations (versioned, preserve user edits).
@@ -483,7 +485,7 @@ async function updateLocked(
       run: (cmd, args, cwd, env = {}) => sh(cmd, args, cwd, env, stdio),
       capture: (cmd, args, cwd, env = {}) => capture(cmd, args, cwd, env),
       host,
-      home: farmslotHome(),
+      home,
       machine: hostname().split('.')[0],
     },
     progress,
