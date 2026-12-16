@@ -229,19 +229,6 @@ def tmux_socket_rules(sockets):
             + '(allow network-outbound ' + ' '.join(resolver) + ')')
 
 
-def capture_helper_socket_rules():
-    # ScreenCaptureKit / replayd tracks unbundled capture-helper clients by
-    # executable path, so concurrent blind trials on one Mac must share the
-    # single host-owned capture-helper broker at /tmp/capture-helper-<uid>.sock.
-    # Grant connect-only access to that exact socket; /tmp writes, unlinks,
-    # links, lock creation, and all other /tmp sockets stay denied.
-    quote = lambda value: json.dumps(value, ensure_ascii=False)
-    socket = Path('/tmp') / ('capture-helper-' + str(os.getuid()) + '.sock')
-    return '(allow network-outbound ' + ' '.join(
-        '(remote unix-socket (literal %s))' % quote(p) for p in path_aliases(socket)
-    ) + ')'
-
-
 def rename_guard_rules(values):
     # A path-based read denial must survive moving any of its ancestor dirs.
     parents = {str(parent) for value in values for alias in path_aliases(value)
@@ -721,7 +708,7 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
     # Instance pool, runs and projects stay read-only, even through worker-created links.
     rules += ['(deny file-write* (subpath %s))' % quote(Path(os.path.expanduser(p)).resolve())
               for p in spec.get('farmConfigRoots', [])]
-    rules += [tmux_socket_rules(tmux_sockets or []), capture_helper_socket_rules(), gateway_network_rules(spec, network_ports)]
+    rules += [tmux_socket_rules(tmux_sockets or []), gateway_network_rules(spec, network_ports)]
     if temporary.exists():
         rules += ['(allow file-write* (subpath %s))' % quote(p) for p in path_aliases(temporary)]
         broker = worker_temp(capsule) / 'broker'

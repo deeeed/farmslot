@@ -99,7 +99,13 @@ function exposedIgnoredPaths(targets) {
 }
 function waitForIndex(indexPath) {
   const lock = path.resolve(repo,indexPath)+'.lock';
-  if(!exists(lock)) return;
+  let stat = exists(lock);
+  if(!stat) return;
+  if(Date.now()-stat.mtimeMs > 30000) {
+    const probe = cp.spawnSync('lsof', ['--', lock], { stdio: 'ignore' });
+    const after = exists(lock);
+    if(!probe.error && probe.status === 1 && (!after || (after.ino === stat.ino && after.mtimeMs === stat.mtimeMs))) return;
+  }
   process.stderr.write('Waiting for Git index lock '+lock+'\n');
   const until=Date.now()+60000, sleeper=new Int32Array(new SharedArrayBuffer(4));
   while(exists(lock)) {
@@ -275,19 +281,20 @@ function quickState() {
   return hash(JSON.stringify({head,branch:branch(),status:hash(status),flags:hash(flags),refs:hash(refs),contents:hash(contents.join('\n'))}));
 }
 function runCommand() {
-  if(!input.allowStaleIndexLock) waitForIndex(text(['rev-parse','--git-path','index']));
   const commandEnv={...env,GIT_CONFIG_PARAMETERS:(env.GIT_CONFIG_PARAMETERS?env.GIT_CONFIG_PARAMETERS+' ':'')+"'core.hooksPath=/dev/null' 'submodule.recurse=false'"};
   const r=cp.spawnSync('bash',['-c',input.command],{cwd:repo,env:commandEnv,encoding:'utf8',maxBuffer:64*1024*1024});
   finishing();
   return {stdout:r.stdout||'',stderr:r.stderr||'',exitCode:r.status === null?1:r.status,state:quickState()};
 }
 function mutate() {
+  waitForIndex(text(['rev-parse','--git-path','index']));
   verify();
   return runCommand();
 }
 // A later step under the same capture: the saved snapshots still exist, and the checkout is as the
 // previous step left it. Anything else wrote in between: the caller parks again.
 function mutateSaved() {
+  waitForIndex(text(['rev-parse','--git-path','index']));
   for(const saved of input.saved || []) {
     if(refSha(saved.ref) !== saved.headSha || !refSha(metadataRef(saved.ref))) fail('SNAPSHOT_MISSING','A required parked snapshot is missing');
   }
@@ -299,6 +306,7 @@ function mutateSaved() {
   return runCommand();
 }
 function restore() {
+  waitForIndex(text(['rev-parse','--git-path','index']));
   verify();
   const saved=input.receipt;
   if(refSha(saved.ref) !== saved.headSha) fail('SNAPSHOT_MISSING','The selected parked snapshot is missing');
@@ -306,7 +314,6 @@ function restore() {
   let name=input.restoreBranch || 'restored/parked-'+hash(saved.ref).slice(0,12);
   if(input.restoreBranch && refSha('refs/heads/'+name)) fail('BRANCH_EXISTS','The replay branch already exists');
   if(!input.restoreBranch && refSha('refs/heads/'+name)) name+='-'+crypto.randomBytes(4).toString('hex');
-  waitForIndex(text(['rev-parse','--git-path','index']));
   git(['clean','-fd']);
   git(['reset','--hard','--no-recurse-submodules','HEAD']);
   git(['checkout','-b',name,original]);
