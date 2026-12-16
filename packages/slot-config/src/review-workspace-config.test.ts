@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const root = await mkdtemp(path.join(tmpdir(), 'review-workspace-config-'));
 process.env.FARMSLOT_PROJECTS_DIR = root;
@@ -30,8 +32,11 @@ test('review inactivity minutes are configurable and require a positive finite v
   }
 });
 
-test('machine reviewer capacity requires an explicit positive integer limit', () => {
+test('machine reviewer capacity accepts a non-negative integer limit, 0 disabling it', () => {
   assert.equal(normalizeRawReviewWorkspaces(undefined, 'machine.json'), undefined);
+  assert.deepEqual(normalizeRawReviewWorkspaces({ max_concurrent: 0 }, 'machine.json'), {
+    maxConcurrent: 0,
+  });
   assert.deepEqual(normalizeRawReviewWorkspaces({ max_concurrent: 3 }, 'machine.json'), {
     maxConcurrent: 3,
   });
@@ -40,7 +45,6 @@ test('machine reviewer capacity requires an explicit positive integer limit', ()
     [],
     true,
     {},
-    { max_concurrent: 0 },
     { max_concurrent: -1 },
     { max_concurrent: 1.5 },
     { max_concurrent: '3' },
@@ -53,6 +57,21 @@ test('machine reviewer capacity requires an explicit positive integer limit', ()
       () => normalizeRawReviewWorkspaces(raw, 'machine.json'),
       /machine.json: review_workspaces/,
     );
+  }
+});
+
+test('pool.schema.json accepts exactly the review capacities the runtime reader accepts', () => {
+  const schema = JSON.parse(
+    readFileSync(
+      fileURLToPath(new URL('../../../schemas/pool.schema.json', import.meta.url)),
+      'utf8',
+    ),
+  );
+  const rule = schema.properties.review_workspaces.properties.max_concurrent;
+  for (const value of [-1, 0, 1, 3]) {
+    const read = () => normalizeRawReviewWorkspaces({ max_concurrent: value }, 'machine.json');
+    if (value >= rule.minimum && value <= rule.maximum) assert.doesNotThrow(read, `value ${value}`);
+    else assert.throws(read, /machine.json: review_workspaces/, `value ${value}`);
   }
 });
 

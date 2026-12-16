@@ -3,8 +3,10 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  isReviewCapacityRefusal,
   type QueueItem,
   ReviewQaConfigurationError,
+  reviewWorkspaceCandidateMachines,
   type Run,
   type RunCreateParams,
   type SlotStatus,
@@ -161,8 +163,7 @@ export async function initializeSources(): Promise<void> {
     Boolean(getRun(runId)?.sourcePlan || getRun(runId)?.sourceProvenance),
   );
   gateway = new ObservedSourceMaterializer('gateway', path.join(paths.state.sources, 'gateway'));
-  // Configure fail-closed reads immediately; each closure becomes available as
-  // its own sources finish, without waiting for an unrelated repository.
+  // Fail-closed reads now; each closure opens when its own sources finish, not unrelated ones.
   configureProjectSources(
     projectContext,
     () => Object.keys(configuration.packs),
@@ -409,15 +410,16 @@ export async function planSourceRequestSlots(
 export type SourceCreationSeal = <T>(create: () => T) => Promise<T>;
 type SourceCreationCandidate = Pick<ProspectiveSlotSourcePlan, 'sources' | 'creationPlan'>;
 
-/** Preview and queue planning reuse the creation producer without calling its publication seal. */
+/** Preview/queue planning without the publication seal; queue preflight adds its stored trust. */
 export function withSourceRequestPlanning<T>(
   params: RunCreateParams,
   purpose: 'preview' | 'queue',
   read: (plan?: RunCreationPlan, planning?: RunCreateInternalOptions) => Promise<T>,
+  trusted: Pick<RunCreateInternalOptions, 'reviewDelegation' | 'prWork'> = {},
 ): Promise<T> {
   return withSourceCreationPlan(
     params,
-    { sourcePlanningPurpose: purpose, priorQaResolver: priorQaResolver() },
+    { ...trusted, sourcePlanningPurpose: purpose, priorQaResolver: priorQaResolver() },
     (plan, _seal, _runId, planning) => read(plan, planning),
   );
 }
@@ -494,19 +496,16 @@ export async function withSourceCreationPlan<T>(
     (params.flowType === 'review-pr' && params.reviewValidationDepth !== 'full-live')
   ) {
     const { planRunCreation } = await import('../methods/run.js');
-    for (const pool of await loadPoolConfigs()) {
-      if (params.reviewWorkspaceTarget && pool.machine !== params.reviewWorkspaceTarget.machine)
-        continue;
-      if (!pool.reviewWorkspaces) continue;
+    for (const machine of reviewWorkspaceCandidateMachines(await loadPoolConfigs(), params)) {
       try {
         const sources = await projectContext(
           params.project,
-          { nodeId: pool.machine, ...(runId ? { runId } : {}) },
+          { nodeId: machine, ...(runId ? { runId } : {}) },
           prepared,
         );
         const creationPlan = await withProjectSources(sources, () =>
           planRunCreation(
-            { ...structuredClone(params), reviewWorkspaceTarget: { machine: pool.machine } },
+            { ...structuredClone(params), reviewWorkspaceTarget: { machine } },
             { ...options, beforeCreateAsync: undefined, sourceCreationSeal: undefined },
           ),
         );
@@ -514,8 +513,9 @@ export async function withSourceCreationPlan<T>(
         break;
       } catch (error) {
         // A scoped node refusal must not hide another eligible workspace's complete inputs.
-        reasons.push(`${pool.machine}: ${(error as Error).message}`);
-        if (error instanceof ReviewQaConfigurationError) configurationError ??= error;
+        reasons.push(`${machine}: ${(error as Error).message}`);
+        if (error instanceof ReviewQaConfigurationError || isReviewCapacityRefusal(error))
+          configurationError ??= error;
       }
     }
   } else {

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { ReviewWorkspaceSubject, Run } from '@farmslot/protocol';
+import type { PRTeamProfile, ReviewWorkspaceSubject, Run } from '@farmslot/protocol';
 
 import type { ProjectVars } from '../core/config.js';
 import { loadPoolConfigs } from '../fleet/state.js';
@@ -156,4 +156,38 @@ export async function withReviewWorkspaceTaskFixture(
     if (previousOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
     else process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = previousOwner;
   }
+}
+
+/** An owned PR team mapped to `project`/example/app, publishing as `login` when asked. */
+export function reviewTeamFixture(
+  id: string,
+  login: string,
+  ownerId: string,
+  project: string,
+  publishReview?: boolean,
+): PRTeamProfile {
+  return {
+    id,
+    ownerId,
+    revision: 1,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    config: {
+      name: id,
+      account: { host: 'github.com', login },
+      sources: [{ kind: 'repository', repo: 'example/app' }],
+      predicate: { kind: 'compare', field: 'state', operator: 'equals', value: 'open' },
+      repositories: [
+        { repo: 'example/app', project, reviewProfile: 'standard', excludedLabels: [] },
+      ],
+      ...(publishReview ? { review: { mode: 'cold' as const, publishReview } } : {}),
+      execution: {
+        workspacePolicy: { kind: 'exact', machine: 'one' },
+        transport: 'native',
+        models: [{ runner: 'codex', model: 'gpt-6-astra', effort: 'high', mode: 'cold' }],
+      },
+      githubTeams: [],
+      notificationPrincipalIds: [],
+    },
+  };
 }

@@ -59,7 +59,7 @@ export interface PoolConfig {
   host: string;
   sshUser: string;
   tmuxWorkers?: TmuxWorkerFilterConfig;
-  /** Machine-owned opt-in capacity for static reviews without slots. */
+  /** Static review capacity without slots; omitted uses a host-memory default, 0 disables. */
   reviewWorkspaces?: { maxConcurrent: number };
   allowedRoots?: string[];
   /** Automatic slot selection policy; omitted keeps priority 0 and no run cap. */

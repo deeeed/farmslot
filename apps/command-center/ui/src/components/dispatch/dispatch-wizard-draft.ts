@@ -7,6 +7,7 @@ import type {
   WorkerTemplateOption,
 } from '@farmslot/protocol';
 import {
+  eligibleReviewWorkspacePools,
   interactiveWorkerTemplateOption,
   modeForFlow as sharedModeForFlow,
   resolvePRWorkflowDefaults,
@@ -191,19 +192,10 @@ export function availableReviewMachines(input: {
   project: string;
   machineFilters: ReadonlyArray<string>;
 }): string[] {
-  return [
-    ...new Set(
-      input.pools
-        .filter(
-          (pool) =>
-            pool.reviewWorkspaces &&
-            (pool.project === input.project ||
-              pool.slots.some((slot) => slot.project === input.project)) &&
-            (!input.machineFilters.length || input.machineFilters.includes(pool.machine)),
-        )
-        .map((pool) => pool.machine),
-    ),
-  ];
+  // The gateway's admission rule: host-default pools included, `max_concurrent: 0` excluded.
+  return eligibleReviewWorkspacePools(input.pools, input.project)
+    .map((pool) => pool.machine)
+    .filter((machine) => !input.machineFilters.length || input.machineFilters.includes(machine));
 }
 
 export function resolveReviewWorkspaceMachine(input: {

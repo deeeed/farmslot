@@ -84,7 +84,7 @@ const admissionInput = {
   transport: 'native' as const,
 };
 
-test('workspace admission requires machine opt-in and valid explicit runner/model/effort', async (t) => {
+test('workspace admission refuses explicit 0 capacity and invalid explicit runner/model/effort', async (t) => {
   await inspectReviewWorkspaceTarget({ ...admissionInput, transport: 'tmux' }, 'review-owner');
   for (const change of [
     { runner: 'claude', model: 'sonnet' },
@@ -109,7 +109,13 @@ test('workspace admission requires machine opt-in and valid explicit runner/mode
   const noCapacity = path.join(root, 'pool/no-capacity.json');
   writeFileSync(
     noCapacity,
-    JSON.stringify({ machine: 'no-capacity', project: 'review', host: 'localhost', slots: [] }),
+    JSON.stringify({
+      machine: 'no-capacity',
+      project: 'review',
+      host: 'localhost',
+      slots: [],
+      review_workspaces: { max_concurrent: 0 },
+    }),
   );
   t.after(() => rmSync(noCapacity));
   await assert.rejects(

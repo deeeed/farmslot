@@ -33,7 +33,7 @@ export interface RawPoolJson {
    * example a project harness binary), never in project.json.
    */
   env?: Record<string, string>;
-  /** Opt in to static reviews on this machine without occupying slots. */
+  /** Static review capacity without slots; omitted uses a host-memory default, 0 disables. */
   review_workspaces?: { max_concurrent: number };
   /** Optional explicit directory roots authorized for native folder browsing on this machine. */
   allowed_roots?: string[];

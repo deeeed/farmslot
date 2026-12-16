@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { closeSync, openSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { tmpdir, totalmem } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -109,6 +109,7 @@ const poolFiles: string[] = [];
 for (const [machine, capacity] of [
   ['review-node', 3],
   ['no-capacity', 0],
+  ['defaulted', undefined],
 ] as const) {
   const file = path.join(fixture, 'pool', `${machine}.json`);
   poolFiles.push(file);
@@ -119,7 +120,7 @@ for (const [machine, capacity] of [
     platform: 'cli',
     os: process.platform,
     slots: [],
-    ...(capacity ? { review_workspaces: { max_concurrent: capacity } } : {}),
+    ...(capacity === undefined ? {} : { review_workspaces: { max_concurrent: capacity } }),
   });
 }
 const originalPools = await Promise.all(poolFiles.map((file) => readFile(file, 'utf8')));
@@ -203,6 +204,17 @@ try {
     assert.equal(result.preview.runner, base.runner);
     assert.equal(result.preview.model, base.model);
     assert.equal(result.preview.executionTemplate?.id, 'review-pr/shared');
+    // A pool without review_workspaces admits with the host-memory default: 1 up to 32 GB, else 2.
+    const defaulted = await connection.call<DispatchPreviewResult>('dispatch.preview', {
+      ...base,
+      reviewWorkspaceTarget: { machine: 'defaulted' },
+    });
+    assert.deepEqual(defaulted.preview.reviewWorkspace, {
+      machine: 'defaulted',
+      executionNodeId: 'local',
+      active: 0,
+      limit: totalmem() / 1024 ** 3 > 32 ? 2 : 1,
+    });
     const canonical = await readFile(path.join(project, 'shared/review-pr/shared.md'));
     assert.equal(
       result.preview.executionTemplate?.sha256,
