@@ -353,33 +353,29 @@ test('standalone chats discover bundled skills after workspace skills and skip r
   );
 });
 
-/** Runs `script` in a fresh process with tsx; `blockSkills` makes `@farmslot/skills` unresolvable. */
-async function runIsolated(
-  script: string,
-  blockSkills: boolean,
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
+test('importing native commands needs no @farmslot/skills; bundled discovery then fails loudly', async (t) => {
   const { spawn } = await import('node:child_process');
   const { fileURLToPath } = await import('node:url');
+  const cwd = await mkdtemp(join(tmpdir(), 'bundled-skills-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  // Plain node on the built module (CI builds every package dist; locally run the package build
+  // first): a tsx child's cold start alone exceeds the per-test budget on a loaded host.
+  const commands = JSON.stringify(new URL('../../dist/native/commands.js', import.meta.url).href);
   // `createRequire().resolve` goes through Module._resolveFilename on every supported Node.
-  const hook = blockSkills
-    ? `import Module from 'node:module';
+  const script = `import Module from 'node:module';
 const resolveFilename = Module._resolveFilename;
 Module._resolveFilename = function (request, ...rest) {
   if (request.startsWith('@farmslot/skills'))
     throw Object.assign(new Error("Cannot find module '" + request + "'"), { code: 'MODULE_NOT_FOUND' });
   return resolveFilename.call(this, request, ...rest);
 };
-`
-    : '';
-  const child = spawn(
-    process.execPath,
-    ['--import', 'tsx', '--input-type=module', '--eval', hook + script],
-    {
-      cwd: fileURLToPath(new URL('../..', import.meta.url)),
-      env: { ...process.env, TSX_TSCONFIG_PATH: 'tsconfig.json' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
+const m = await import(${commands});
+console.log('imported');
+m.discoverWorkspaceSkillCommands(${JSON.stringify(cwd)}, { HOME: ${JSON.stringify(cwd)} }, undefined, true);`;
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', script], {
+    cwd: fileURLToPath(new URL('../..', import.meta.url)),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (chunk: Buffer) => (stdout += chunk));
@@ -388,27 +384,8 @@ Module._resolveFilename = function (request, ...rest) {
     child.once('error', reject);
     child.once('close', resolve);
   });
-  return { code, stdout, stderr };
-}
-
-test('importing native commands needs no @farmslot/skills; bundled discovery resolves it or fails loudly', async (t) => {
-  const cwd = await mkdtemp(join(tmpdir(), 'bundled-skills-'));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
-  const commands = JSON.stringify(new URL('./commands.ts', import.meta.url).href);
-  const discover = `const m = await import(${commands});
-console.log('imported');
-const found = m.discoverWorkspaceSkillCommands(${JSON.stringify(cwd)}, { HOME: ${JSON.stringify(cwd)} }, undefined, true);
-console.log(JSON.stringify(found.filter((skill) => skill.bundled).map((skill) => skill.name)));`;
-
-  // Installed: discovery finds the real bundled skills directory.
-  const installed = await runIsolated(discover, false);
-  assert.equal(installed.code, 0, installed.stderr);
-  const names: unknown = JSON.parse(installed.stdout.trim().split('\n').at(-1) ?? '[]');
-  assert.ok(Array.isArray(names) && names.includes('farmslot-session'), installed.stdout);
-
-  // Missing: the import succeeds, and only bundled discovery fails, naming the module.
-  const missing = await runIsolated(discover, true);
-  assert.notEqual(missing.code, 0);
-  assert.equal(missing.stdout.trim(), 'imported');
-  assert.match(missing.stderr, /Cannot find module '@farmslot\/skills\/package\.json'/);
+  // The import succeeds; only bundled discovery fails, naming the missing module.
+  assert.equal(stdout.trim(), 'imported', stderr);
+  assert.notEqual(code, 0);
+  assert.match(stderr, /Cannot find module '@farmslot\/skills\/package\.json'/);
 });
