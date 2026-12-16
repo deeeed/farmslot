@@ -50,13 +50,14 @@ function sanitizeWithoutDom(
   allowBlobUrls: boolean,
   forbidTags: readonly string[] = [],
 ): string {
-  const withoutForbidden = forbidTags.reduce(
-    (html, tag) =>
-      html
-        .replace(new RegExp(`<\\s*${tag}\\b[^>]*>[\\s\\S]*?<\\s*\\/\\s*${tag}\\s*>`, 'gi'), '')
-        .replace(new RegExp(`<\\s*${tag}\\b[^>]*\\/?>`, 'gi'), ''),
-    raw,
-  );
+  // Self-closing first, so an earlier `<image/>` never pairs with a later `</image>`.
+  const withoutForbidden = forbidTags.reduce((html, tag) => {
+    const open = `<\\s*${tag}\\b[^>]*`;
+    return html.replace(
+      new RegExp(`${open}\\/\\s*>|${open}>[\\s\\S]*?<\\s*\\/\\s*${tag}\\s*>|${open}>`, 'gi'),
+      '',
+    );
+  }, raw);
   const withoutDangerousTags = withoutForbidden
     .replace(
       /<\s*(script|iframe|object|embed|applet|base|meta)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,

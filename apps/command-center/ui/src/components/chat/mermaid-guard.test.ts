@@ -24,6 +24,12 @@ test('mermaid sources that would load a resource while drawing are refused', () 
     'flowchart LR\n  A@{ icon: "fa:user", label: "x" }',
     'sequenceDiagram\n  participant a\n  properties a: {"\\u0069con": "https://example.com/i.png"}',
     'sequenceDiagram\n  participant a\n  properties a: {"class": "x", "icon": "https://example.com/i.png"}',
+    'flowchart LR\n  A@{ label: &k img, *k : "http://127.0.0.1:8871/probe.png" }',
+    'flowchart LR\n  A@{ [img]: "http://127.0.0.1:8871/probe.png" }',
+    'flowchart LR\n  A@{ ? img : "http://127.0.0.1:8871/probe.png" }',
+    'flowchart LR\n  A@{ label: "a } b", "\\x69mg": "http://127.0.0.1:8871/probe.png" }',
+    'flowchart LR\n  A@{ shape: rect, label: "x"',
+    'flowchart LR\n  A@{ shape: rect }\n  B@{ "img" : "http://127.0.0.1:8871/probe.png" }',
   ])
     assert.equal(mermaidLoadsResources(source), true, source);
 });
@@ -40,16 +46,20 @@ test('ordinary diagrams, links included, are drawn', () => {
     'mindmap\n  root((farm))\n    slots\n      ::icon(fa fa-book)',
     'flowchart LR\n  A --> B\n  classDef hot fill:#f96,stroke:#333',
     'sequenceDiagram\n  A->>B: Set icon: refresh',
+    'flowchart LR\n  A@{ shape: rect, label: "Clear icon cache" }',
+    'flowchart LR\n  A@{ shape: rect }\n  %% C:\\temp\\foo',
+    'flowchart LR\n  A@{ label: "a } b" }\n  %% C:\\temp\\img: x',
+    'flowchart LR\n  A@{ shape: rect, label: "2 * 3 & img: y" }',
   ])
     assert.equal(mermaidLoadsResources(source), false, source);
 });
 
-test('the SVG policy a diagram is sanitized with drops image and feImage', () => {
+test('the SVG policy a diagram is sanitized with drops image and feImage, and nothing else', () => {
   // Node has no DOM, so this is safe-html's headless path; the browser path maps to FORBID_TAGS.
   const svg =
-    '<svg><rect width="1"/><image href="http://127.0.0.1:8871/p.png"/><filter><feImage href="http://x/y"></feImage></filter></svg>';
+    '<svg><image href="x"/><rect width="10"/><image>bad</image><filter><feImage href="http://x/y"></feImage></filter></svg>';
   const kept = sanitizeHtml(svg, { forbidTags: ['image', 'feimage'] });
-  assert.doesNotMatch(kept, /<image|<feimage|8871/i);
-  assert.match(kept, /<rect width="1"\/>/);
+  assert.match(kept, /<rect width="10"\/>/);
+  assert.doesNotMatch(kept, /<image|<feimage|bad|http/i);
   assert.match(sanitizeHtml(svg), /<image/);
 });
