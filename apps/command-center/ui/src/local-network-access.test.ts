@@ -54,15 +54,16 @@ function gateWith(states: Record<string, LocalNetworkAccessState>) {
   return gate;
 }
 
-test('a second tailnet device: unreachable loopback surfaces the prompt for MagicDNS', () => {
+test('a failed loopback keeps retrying while the permission action surfaces for MagicDNS', () => {
   const gate = gateWith({ [TAILNET]: 'prompt', [LOOPBACK]: 'granted' });
   assert.equal(gate.choose(TAILNET), LOOPBACK);
   assert.equal(gate.held(), null);
-  // Loopback is granted but the gateway runs on another host: the socket fails.
+  // The loopback socket fails: a second tailnet device, or this machine's gateway restarting.
   gate.failed(LOOPBACK);
-  assert.equal(gate.choose(LOOPBACK), null);
-  assert.equal(gate.held(), 'prompt');
-  // The user allows the MagicDNS scope: the socket goes there.
+  assert.equal(gate.choose(LOOPBACK), LOOPBACK, 'retry stays on the permitted candidate');
+  assert.notEqual(gate.choose(TAILNET), null, 'recovery stays enabled');
+  assert.equal(gate.held(), 'prompt', 'the UI offers the MagicDNS permission');
+  // The user allows the MagicDNS scope: an unfailed permitted candidate wins.
   gate.settle(TAILNET, 'granted');
   assert.equal(gate.choose(LOOPBACK), TAILNET);
   assert.equal(gate.held(), null);
@@ -72,11 +73,15 @@ test('denied MagicDNS next to a reachable localhost connects via localhost', () 
   const gate = gateWith({ [TAILNET]: 'denied', [LOOPBACK]: 'granted' });
   assert.equal(gate.choose(TAILNET), LOOPBACK);
   assert.equal(gate.held(), null);
-  gate.failures.clear();
-  assert.equal(gate.choose(LOOPBACK), LOOPBACK);
 });
 
-test('when every candidate is permitted but failing, the gate keeps retrying instead of holding', () => {
+test('with no permitted candidate the gate holds the socket and recovery stops', () => {
+  const gate = gateWith({ [TAILNET]: 'prompt', [LOOPBACK]: 'denied' });
+  assert.equal(gate.choose(TAILNET), null);
+  assert.equal(gate.held(), 'prompt');
+});
+
+test('when every candidate is permitted but failing, the gate keeps retrying without an action', () => {
   const gate = gateWith({ [TAILNET]: 'granted', [LOOPBACK]: 'unsupported' });
   gate.failed(TAILNET);
   gate.failed(LOOPBACK);

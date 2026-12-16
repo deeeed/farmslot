@@ -8,7 +8,7 @@ import { colors } from '../../styles/theme-tokens.js';
 
 @customElement('gateway-connection-indicator')
 export class GatewayConnectionIndicator extends LitElement {
-  private saved = false;
+  private saved?: boolean;
   /**
    * Set by the shell (property binding `.savedWorkspace=`) while it shows a saved workspace
    * instead of onboarding. A plain setter, not a decorated reactive property: no attribute

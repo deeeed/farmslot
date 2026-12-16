@@ -104,7 +104,7 @@ test(
 );
 
 test(
-  'a cert that expires while the gateway runs drops out of /health and pairing without a restart',
+  'an expired cert drops out of the listen snapshot /health serves and of pairing, without a restart',
   { skip: !opensslAvailable },
   async (t) => {
     const dir = mkdtempSync(path.join(tmpdir(), 'fs-tls-expiry-'));

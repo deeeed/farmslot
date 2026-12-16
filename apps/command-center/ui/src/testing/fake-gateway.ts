@@ -4,8 +4,6 @@
  * restores the real globals when the test ends. Other requests stay unanswered.
  */
 
-import type { TestContext } from 'node:test';
-
 import type { RequestFrame } from '@farmslot/protocol';
 
 export interface FakeGatewaySocket {
@@ -60,7 +58,12 @@ const GLOBAL_KEYS = [
   'BroadcastChannel',
 ] as const;
 
-export function installFakeGateway(t: TestContext, principalId = 'operator'): FakeGateway {
+/** A test (or suite-level shim) that runs `fn` once the fake is no longer needed. */
+export interface AfterHookHost {
+  after(fn: () => Promise<void> | void): void;
+}
+
+export function installFakeGateway(t: AfterHookHost, principalId = 'operator'): FakeGateway {
   const descriptors = GLOBAL_KEYS.map(
     (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
   );

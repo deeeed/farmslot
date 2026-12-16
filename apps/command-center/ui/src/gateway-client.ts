@@ -392,7 +392,7 @@ export class GatewayClient {
       !this.disposed &&
       !this.authBlocked &&
       !this.insecureBlocked &&
-      !this.localNetwork.held() &&
+      this.localNetwork.choose(this.url) !== null &&
       this.activeExplicitSignInTargetUrl === null &&
       Boolean(this.url)
     );
@@ -524,6 +524,7 @@ export class GatewayClient {
 
   private insecureBlocked = false;
   /** Chrome Local Network Access: holds the socket until the user allows private-network access. */
+  private lna?: 'prompt' | 'denied' | null;
   readonly localNetwork = new LocalNetworkAccessGate(
     () => this.connect(),
     () => this.urls,
@@ -771,16 +772,13 @@ export class GatewayClient {
     });
   }
 
-  /** True when connect() must not open a socket yet (mixed content, or LNA holding it). */
+  /** True when connect() must not open a socket: mixed content, or no LNA-permitted candidate. */
   private heldBeforeSocket(): boolean {
     const failover = this.activeExplicitSignInTargetUrl === null;
     const target = this.insecureBlocked ? null : this.localNetwork.choose(this.url, failover);
     if (target !== null && target !== this.url) this.advanceGatewayCandidate(target);
-    if (target === null) {
-      // Mixed content or LNA: stay disconnected so the UI explains it (LNA resumes connect()).
-      const held = this.insecureBlocked || this.localNetwork.held();
-      this.setState(held ? 'disconnected' : 'connecting');
-    }
+    const held = target === null && (this.insecureBlocked || this.localNetwork.held());
+    if (target === null) this.setState(held ? 'disconnected' : 'connecting');
     return target === null;
   }
 
@@ -1413,7 +1411,13 @@ export class GatewayClient {
     authorityChanged = false,
   ): void {
     this.recovery.update(s === 'auth_required' ? 'disconnected' : s);
-    if (this.state === s && this.resourceReason === reason && !authorityChanged) return;
+    // Record a dropped socket's candidate before listeners read the LNA permission action, and
+    // publish a changed action even when the state is not (still disconnected).
+    if (s === 'disconnected') this.localNetwork.failed(this.url);
+    const lna = this.localNetwork.held();
+    const same = this.state === s && this.resourceReason === reason && lna === this.lna;
+    if (same && !authorityChanged) return;
+    this.lna = lna;
     this.resourceReason = reason;
     this.state = s;
     if (s === 'connected') this.localNetwork.failures.clear();
@@ -1440,7 +1444,6 @@ export class GatewayClient {
 
   /** Next candidate after a failure, or `target` (an LNA failover from heldBeforeSocket). */
   private advanceGatewayCandidate(target?: string): void {
-    if (target === undefined) this.localNetwork.failed(this.url);
     if (this.urls.length <= 1 || this.activeExplicitSignInTargetUrl !== null) return;
     const previousUrl = this.url;
     this.urlIndex =

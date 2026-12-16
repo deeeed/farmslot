@@ -19,6 +19,8 @@ import { applyOnboardingConnection, submitGatewayAuth } from './auth-controller.
 import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
 
+// `<local-network-access-prompt>` below registers lazily (local-network-access-check.ts) once a
+// socket is held for the user's permission.
 export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
   if (isDesktopClient()) {
     return html`
@@ -44,7 +46,6 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
             No saved gateway connection was found in this browser. Start a local gateway, paste a
             generated connect URL, or continue manually if you already know where your gateway runs.
           </p>
-          <!-- Registered lazily by local-network-access-check.ts when a socket is held. -->
           <local-network-access-prompt></local-network-access-prompt>
         </div>
 

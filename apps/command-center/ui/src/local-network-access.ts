@@ -48,41 +48,40 @@ export class LocalNetworkAccessGate {
     return !HOLDING.includes(state);
   }
 
-  /** A permitted candidate failed to connect (e.g. loopback on another tailnet device). */
+  /** A permitted candidate's socket failed (e.g. loopback on another tailnet device). */
   failed(wsUrl: string): void {
-    this.failures.add(wsUrl);
+    // Only a gated (https) page tracks failures; elsewhere candidate order stays as before.
+    if (this.page.protocol === 'https:') this.failures.add(wsUrl);
   }
 
   /**
    * The candidate to open now: `current` when permitted and not failed, else the first such
    * candidate (Chrome scopes LNA per address space, so a denied MagicDNS URL must not hide a
-   * granted localhost one). When every permitted candidate failed, wait (null) for the user
-   * while one still awaits permission; otherwise retry `current` as before.
+   * granted localhost one). Failed permitted candidates are still retried (a gateway restart
+   * must reconnect on its own); null only while no candidate is permitted at all, which is
+   * also when auto-reconnect stops.
    */
   choose(current: string, failover = true, candidates = this.candidates()): string | null {
-    const open = (url: string) => this.allows(url) && !this.failures.has(url);
-    const next = open(current) ? current : failover ? candidates.find(open) : undefined;
-    if (next) return next;
-    return this.held(candidates) || !this.allows(current) ? null : current;
+    let retry: string | null = null;
+    for (const url of [current, ...(failover ? candidates : [])]) {
+      if (!this.allows(url)) continue;
+      if (!this.failures.has(url)) return url;
+      retry ??= url;
+    }
+    return retry;
   }
 
   /**
-   * 'prompt'/'denied' when no candidate may connect and one awaits the user's decision (the
-   * socket is held for it); null while a candidate is open or still being checked.
+   * The permission action for the UI, separate from retrying: 'prompt'/'denied' when a
+   * candidate awaits the user's decision and every permitted candidate has failed (or none
+   * exists); null while a candidate is open or still being checked.
    */
   held(wsUrls = this.candidates()): HeldState | null {
-    let held: HeldState | null = null;
-    for (const url of wsUrls) {
-      const state = this.allows(url)
-        ? this.failures.has(url)
-          ? 'failed'
-          : 'open'
-        : this.states.get(url);
-      if (state === 'open' || state === 'checking') return null;
-      if (state === 'prompt') held = 'prompt';
-      else if (state === 'denied') held ??= 'denied';
-    }
-    return held;
+    const states = wsUrls.map((url) =>
+      this.allows(url) ? (this.failures.has(url) ? 'failed' : 'open') : this.states.get(url),
+    );
+    if (states.some((state) => state === 'open' || state === 'checking')) return null;
+    return states.includes('prompt') ? 'prompt' : states.includes('denied') ? 'denied' : null;
   }
 
   /** Check `wsUrl` (after a user-gesture probe when `probe`); settles and resumes either way. */
@@ -92,7 +91,7 @@ export class LocalNetworkAccessGate {
     } catch (error) {
       // A failed chunk load or permission query must not hold the socket forever: connect as
       // before this gate existed and let the socket report any real failure.
-      console.warn(error);
+      console.warn('[lna]', error);
       this.settle(wsUrl, 'unsupported');
     }
   }
