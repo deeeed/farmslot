@@ -6,17 +6,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { WORKSPACE_DIRECTORY_ENTRY_LIMIT } from '@farmslot/agent-runtime/native/workspace-files';
+import {
+  WORKSPACE_DIRECTORY_ENTRY_LIMIT,
+  WORKSPACE_PDF_LIMIT,
+} from '@farmslot/agent-runtime/native/workspace-files';
 import { DEFAULT_PI_MODEL, type NodeFsPathParams, type Principal } from '@farmslot/protocol';
 
 import { fsList, fsReadChunk, fsRealpath, fsStat } from '../../../node/src/commands/fs.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import {
-  readWorkspaceText,
-  WORKSPACE_PDF_LIMIT,
-  WORKSPACE_TEXT_LIMIT,
-  workspacePath,
-} from '../core/workspace-files.js';
+import { readWorkspaceText, WORKSPACE_TEXT_LIMIT, workspacePath } from '../core/workspace-files.js';
 import { nodeModelCatalogs } from '../runners/model-catalog.js';
 import { getRunnerDefinition } from '../runners/registry.js';
 import { createGatewayAuthRuntime } from '../security/auth.js';

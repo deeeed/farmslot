@@ -5,6 +5,7 @@ import { open } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 
+import { WORKSPACE_PDF_LIMIT } from '@farmslot/agent-runtime/native/workspace-files';
 import {
   FILE_TRANSFER_CHUNK_MAX_BYTES,
   FILE_TRANSFER_CHUNK_RPC_TIMEOUT_MS,
@@ -17,7 +18,7 @@ import {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
-import { WORKSPACE_PDF_LIMIT, workspacePath } from '../core/workspace-files.js';
+import { workspacePath } from '../core/workspace-files.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
 import { routeNativeExecution } from '../runners/native/node.js';
