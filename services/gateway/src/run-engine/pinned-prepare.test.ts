@@ -32,7 +32,7 @@ const comparison: Pick<Run, 'lane' | 'startRef' | 'flowType' | 'engineState'> = 
 const mobile: RawProjectJson = { name: 'mobile', hooks: { artifact_check: 'probe' } };
 const extension: RawProjectJson = { name: 'extension' };
 
-test('pinned runs are comparison dev or fix-bug runs with a start, outside capsules', () => {
+test('pinned runs are comparison dev or fix-bug runs with a start, including capsules', () => {
   assert.equal(isPinnedPrepareRun(comparison), true);
   assert.equal(isPinnedPrepareRun({ ...comparison, flowType: 'fix-bug' }), true);
   assert.equal(
@@ -74,7 +74,12 @@ test('pinned runs are comparison dev or fix-bug runs with a start, outside capsu
     true,
     'a normal-slot trial is pinned like any comparison run',
   );
-  assert.equal(isPinnedPrepareRun(capsule), false, 'a capsule trial keeps its isolated base');
+  assert.equal(isPinnedPrepareRun(capsule), true, 'a capsule trial also pins its build');
+  assert.equal(
+    isPinnedPrepareRun({ ...capsule, flowType: 'qa' }),
+    false,
+    'a capsule QA trial stays unpinned',
+  );
 });
 
 test('only a project that takes part pins its runs; an unreadable one refuses', () => {

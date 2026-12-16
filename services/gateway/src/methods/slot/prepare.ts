@@ -102,6 +102,7 @@ import {
   syncGitIdentity,
 } from './git-identity.js';
 import {
+  blindHistoryGitDirExports,
   checkPrepareArtifactReceipt,
   deleteStaleReceipt,
   parseJsonObject,
@@ -2122,6 +2123,7 @@ async function slotPrepareInner(
     const varExports: string[] = [
       ...prepareHookEnvExports(profileName(), params.flowType),
       ...(pinned ? [`export FARMSLOT_PREPARE_BASE_SHA=${shellQuote(pinnedBaseSha())}`] : []),
+      ...(await blindHistoryGitDirExports(vars, opts, slotReadFileIfExists)),
     ];
     for (const [rawKey, rawValue] of Object.entries(params.vars ?? {})) {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(rawKey)) {

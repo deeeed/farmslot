@@ -55,6 +55,8 @@ export interface SlotPrepareInternalOptions {
   blindBaseSha?: string;
   /** Original repository identity retained in the gateway before blind isolation. */
   blindRepoKey?: string;
+  /** Verified blind trial capsule directory whose state.json names original git history. */
+  blindCapsulePath?: string;
   /** Only with durable evidence that this run has not started branch setup. */
   allowMissingReplayBranch?: boolean;
   beforeBranchSetup?: () => Promise<void>;

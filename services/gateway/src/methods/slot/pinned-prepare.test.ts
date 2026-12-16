@@ -4,7 +4,12 @@ import { test } from 'node:test';
 import type { RawProjectJson } from '../../core/index.js';
 import { projectPinsPrepare } from '../../projects/pinned-prepare-policy.js';
 
-import { checkPrepareArtifactReceipt, resolvePinnedProfile } from './pinned-prepare.js';
+import {
+  blindHistoryGitDirExports,
+  checkPrepareArtifactReceipt,
+  resolveBlindHistoryGitDir,
+  resolvePinnedProfile,
+} from './pinned-prepare.js';
 
 const BASE = '260bd3a5b20c3f9126510b7b71d0e5527f395b5d';
 const REVISION = 'a'.repeat(40);
@@ -177,5 +182,55 @@ test('compatibility names the compatibility profile before the list is checked',
         'compatibility',
       ),
     /profile 'runtime': it is not in prepare\.pinned_profiles/,
+  );
+});
+
+test('blind capsule history git dir resolves standard and worktree state files', async () => {
+  assert.equal(
+    resolveBlindHistoryGitDir(JSON.stringify({ originalIsDirectory: true }), '/cap/trial-1'),
+    '/cap/trial-1/original.entry',
+  );
+  assert.equal(
+    resolveBlindHistoryGitDir(
+      JSON.stringify({
+        originalIsDirectory: false,
+        originalDirectory: ' /repo/.git/worktrees/slot ',
+      }),
+      '/cap/trial-2',
+    ),
+    '/repo/.git/worktrees/slot',
+  );
+  assert.throws(
+    () => resolveBlindHistoryGitDir(null, '/cap/missing'),
+    /Blind capsule state\.json is missing or not a JSON object/,
+  );
+  assert.throws(
+    () => resolveBlindHistoryGitDir(JSON.stringify({ originalIsDirectory: false }), '/cap/no-dir'),
+    /missing originalDirectory/,
+  );
+  assert.throws(
+    () => resolveBlindHistoryGitDir(JSON.stringify({}), '/cap/bad-flag'),
+    /must declare boolean originalIsDirectory/,
+  );
+
+  const localVars = {
+    slotId: 's1',
+    machine: 'local',
+    host: 'localhost',
+    sshUser: 'u',
+    sshTarget: 'localhost',
+    remoteRepo: '/repo',
+  };
+  assert.deepEqual(await blindHistoryGitDirExports(localVars, undefined, async () => null), []);
+  assert.deepEqual(
+    await blindHistoryGitDirExports(
+      localVars,
+      { blindCapsulePath: '/cap/trial-1' },
+      async (_ctx, filePath) => {
+        assert.equal(filePath, '/cap/trial-1/state.json');
+        return JSON.stringify({ originalIsDirectory: true });
+      },
+    ),
+    ["export FARMSLOT_PREPARE_HISTORY_GIT_DIR='/cap/trial-1/original.entry'"],
   );
 });
