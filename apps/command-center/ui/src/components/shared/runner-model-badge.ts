@@ -3,10 +3,7 @@ import { customElement, property } from 'lit/decorators.js';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
 
-import {
-  type RunnerModelBadgeInput,
-  runnerModelBadgePresentation,
-} from './runner-model-badge-model.js';
+import { runnerModelBadgePresentation } from './runner-model-badge-model.js';
 
 /** One runner/model badge shared by Sessions, panes, chat, Runs, Fleet and Dispatch. */
 @customElement('runner-model-badge')
@@ -78,17 +75,6 @@ export class RunnerModelBadge extends LitElement {
         : nothing}</span
     >`;
   }
-}
-
-/** Badge for a runner/model pair, or a plain placeholder when neither is known. */
-export function renderRunnerModelBadge(input: RunnerModelBadgeInput, empty = '-') {
-  if (!runnerModelBadgePresentation(input)) return empty;
-  return html`<runner-model-badge
-    .runner=${input.runner ?? ''}
-    .model=${input.model ?? ''}
-    .effort=${input.effort ?? ''}
-    ?idle=${Boolean(input.idle)}
-  ></runner-model-badge>`;
 }
 
 declare global {

@@ -16,9 +16,9 @@ import type {
 import './native-read-status-view.js';
 import './native-session-liveness-ui.js';
 import '../shared/workspace-pin.js';
-import '../shared/runner-model-badge.js';
 
 import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 
 import type { NativeDisplayMode } from './native-display-mode.js';
 import { nativeDisplayModeDescription, nativeDisplayModeLabel } from './native-display-mode.js';
@@ -369,11 +369,10 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
     <div class="bar">
       ${renderHeaderTargetControls(ctx)}
       ${session && !ctx.compact
-        ? html`<runner-model-badge
-            data-testid="native-session-runner-badge"
-            .runner=${session.runner}
-            .model=${session.observedModel || session.model || ''}
-          ></runner-model-badge>`
+        ? renderRunnerModelBadge({
+            runner: session.runner,
+            model: session.observedModel || session.model,
+          })
         : nothing}
       ${renderHeaderRenameControl(ctx, session)}
       ${renderSessionCwdChip({

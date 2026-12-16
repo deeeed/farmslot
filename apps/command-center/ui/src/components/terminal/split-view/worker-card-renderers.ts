@@ -10,13 +10,12 @@ import type {
 } from '@farmslot/protocol';
 import { tmuxWorkerRefsMatch } from '@farmslot/protocol';
 
-import '../../shared/runner-model-badge.js';
-
 import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { defaultNativeSessionPinLabel } from '../../../utils/pinned-slots.js';
 import { resolveRunEngine } from '../../runs/run-utils.js';
 import { renderChatGlyph } from '../../shared/chat-icon.js';
+import { renderRunnerModelBadge } from '../../shared/runner-model-badge-render.js';
 import {
   encodeNativePaneKey,
   nativeSessionHref,
@@ -99,11 +98,7 @@ export function renderPinnedCopilotCard(
       <span class="session-name">Co-Pilot</span> ${renderCardAttentionBadge(attention)}
     </div>
     <div class="session-identity">
-      <runner-model-badge
-        .runner=${copilot.runner ?? ''}
-        .model=${copilot.model ?? ''}
-        .effort=${copilot.effort ?? ''}
-      ></runner-model-badge>
+      ${renderRunnerModelBadge(copilot, '')}
       <span class="session-state">${copilot.status}</span>
     </div>
     <div class="worker-chip-actions">
@@ -160,7 +155,7 @@ export function renderNativeSessionCard(
       ${renderCardAttentionBadge(attention)}
     </div>
     <div class="session-identity">
-      <runner-model-badge .runner=${identity.runner} .model=${identity.model}></runner-model-badge>
+      ${renderRunnerModelBadge(identity, '')}
       <span class="session-state">${session.state}</span>
     </div>
     <div class="worker-chip-meta" title=${session.cwd}>
@@ -215,12 +210,7 @@ export function renderAttentionRunCard(
     <div class="worker-chip-title" title=${title}>
       <span class="session-name">${title}</span> ${renderCardAttentionBadge(attention)}
     </div>
-    <div class="session-identity">
-      <runner-model-badge
-        .runner=${engine.runner ?? ''}
-        .model=${engine.model ?? ''}
-      ></runner-model-badge>
-    </div>
+    <div class="session-identity">${renderRunnerModelBadge(engine, '')}</div>
     <div class="worker-chip-meta" title=${attention.detail ?? run.status}>
       ${run.project} · ${run.status}${attention.detail ? ` · ${attention.detail}` : ''}
     </div>
@@ -278,9 +268,7 @@ function renderSessionCard(
       <span class="session-name">${title}</span> ${renderCardAttentionBadge(attention)}
     </div>
     <div class="session-identity">
-      ${worker?.linkedRunner
-        ? html`<runner-model-badge .runner=${worker.linkedRunner}></runner-model-badge>`
-        : nothing}
+      ${renderRunnerModelBadge({ runner: worker?.linkedRunner }, '')}
       <span class="session-state">${worker?.status.label ?? 'Unavailable'}</span>
     </div>
     <div class="worker-chip-meta" title=${description}>

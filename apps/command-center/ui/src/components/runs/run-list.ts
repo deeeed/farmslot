@@ -56,7 +56,7 @@ import { flowBadgeStyles, renderFlowBadge } from '../shared/flow-badge.js';
 import { readCurrent } from '../shared/read-current.js';
 import { canActOn, ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderRunTitle } from '../shared/run-title.js';
-import { renderRunnerModelBadge } from '../shared/runner-model-badge.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 import {
   focusWorkInventoryRow,
   inventoryShowsDetail,

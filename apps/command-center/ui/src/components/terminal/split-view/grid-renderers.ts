@@ -4,14 +4,13 @@ import { repeat } from 'lit/directives/repeat.js';
 
 import { sourceObservationAge } from '@farmslot/protocol';
 
-import '../../shared/runner-model-badge.js';
-
 import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { hashParams } from '../../../utils/url-state.js';
 import { renderChatGlyph } from '../../shared/chat-icon.js';
 import { heldDataIsSaved } from '../../shared/resource-query-controller.js';
+import { renderRunnerModelBadge } from '../../shared/runner-model-badge-render.js';
 import { resolveSplitViewContextSelection } from '../split-view-context-model.js';
 import {
   encodeNativePaneKey,
@@ -92,7 +91,7 @@ function renderNativeGridPane(
       <span class="native-pane-title" title=${info.title}
         ><span class="session-name" data-testid="pane-session-name">${identity.name}</span></span
       >
-      <runner-model-badge .runner=${identity.runner} .model=${identity.model}></runner-model-badge>
+      ${renderRunnerModelBadge(identity, '')}
       ${showAttentionBadge
         ? html`<span
             class="pane-attention-badge ${attention.kind}"

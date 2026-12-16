@@ -25,7 +25,7 @@ import { navigateHash } from '../../utils/url-state.js';
 import { dispatchLazySlotCopilotHandoff, isSlotUnhealthy } from '../chat/copilot-handoff-health.js';
 import { runStatusColor } from '../runs/run-display-primitives.js';
 import { renderRunTitle } from '../shared/run-title.js';
-import { renderRunnerModelBadge } from '../shared/runner-model-badge.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
 
 import { slotBranchDisplay } from './slot-branch-display.js';

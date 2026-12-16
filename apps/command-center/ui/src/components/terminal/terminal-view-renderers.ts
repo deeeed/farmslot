@@ -6,7 +6,7 @@ import { type nativeWorkerTabs, nativeWorkerTargetLive } from '@farmslot/review-
 import '../shared/workspace-pin.js';
 
 import { renderRunTitle } from '../shared/run-title.js';
-import { renderRunnerModelBadge } from '../shared/runner-model-badge.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 
 import {
   terminalAttachOverlay,

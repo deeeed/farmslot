@@ -9,7 +9,7 @@ import '../shared/slot-prepare-options.js';
 import { colors } from '../../styles/theme-tokens.js';
 import type { EffortLevel } from '../../utils/runner-options.js';
 import { renderChatGlyph } from '../shared/chat-icon.js';
-import { renderRunnerModelBadge } from '../shared/runner-model-badge.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 import type { SlotPrepareOptionsChangeDetail } from '../shared/slot-prepare-options.js';
 
 import type { PrepareProfileOption } from './dispatch-wizard-draft.js';
