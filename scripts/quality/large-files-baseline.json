@@ -139,7 +139,7 @@
     "apps/command-center/ui/src/dev/mock-data.ts": 3760,
     "apps/command-center/ui/src/dev/mock-work-graph-data.ts": 537,
     "apps/command-center/ui/src/dev/native-interactive-cards-dev.ts": 681,
-    "apps/command-center/ui/src/gateway-client.ts": 1485,
+    "apps/command-center/ui/src/gateway-client.ts": 1473,
     "apps/command-center/ui/src/state.ts": 1144,
     "apps/companion/scripts/agentic/backlog-review-proof.mjs": 2063,
     "apps/companion/scripts/agentic/d05-fixture.mjs": 553,

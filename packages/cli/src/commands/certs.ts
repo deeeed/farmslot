@@ -58,7 +58,7 @@ function localCertSans(extraNames: readonly string[], extraIps: readonly string[
 
 /** Child tool output: the terminal normally; stderr under --json so stdout stays one JSON document. */
 function childStdio(output: OutputContext): StdioOptions {
-  return output.json ? ['ignore', 'pipe', 'inherit'] : 'inherit';
+  return output.json ? ['ignore', process.stderr.fd, 'inherit'] : 'inherit';
 }
 
 function fail(output: OutputContext, message: string): never {

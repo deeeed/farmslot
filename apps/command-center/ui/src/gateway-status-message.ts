@@ -35,8 +35,8 @@ export function gatewayInsecureBlockedMessage(): string {
 export function gatewayStatusMessage(client: {
   gatewayUrl: string;
   insecureContentBlocked: boolean;
-  localNetworkAccess: 'prompt' | 'denied' | null;
+  localNetwork: { held(): 'prompt' | 'denied' | null };
 }): string {
   if (client.insecureContentBlocked) return gatewayInsecureBlockedMessage();
-  return client.localNetworkAccess ? '' : gatewayWaitingMessage(client.gatewayUrl);
+  return client.localNetwork.held() ? '' : gatewayWaitingMessage(client.gatewayUrl);
 }

@@ -392,7 +392,7 @@ export class GatewayClient {
       !this.disposed &&
       !this.authBlocked &&
       !this.insecureBlocked &&
-      this.localNetwork.held(this.urls) === null &&
+      !this.localNetwork.held() &&
       this.activeExplicitSignInTargetUrl === null &&
       Boolean(this.url)
     );
@@ -523,8 +523,11 @@ export class GatewayClient {
   }
 
   private insecureBlocked = false;
-  // Chrome Local Network Access: holds the socket until the user allows private-network access.
-  private readonly localNetwork = new LocalNetworkAccessGate(() => this.connect());
+  /** Chrome Local Network Access: holds the socket until the user allows private-network access. */
+  readonly localNetwork = new LocalNetworkAccessGate(
+    () => this.connect(),
+    () => this.urls,
+  );
   private lastAuthError: GatewayRequestError | null = null;
 
   constructor(url?: string, auth?: GatewayAuthCredentials) {
@@ -666,16 +669,6 @@ export class GatewayClient {
     return this.insecureBlocked;
   }
 
-  /** 'prompt'/'denied' while Local Network Access permission holds the socket back, else null. */
-  get localNetworkAccess(): 'prompt' | 'denied' | null {
-    return this.localNetwork.held(this.urls);
-  }
-
-  /** From a click: raise the browser's Local Network Access prompt, then reconnect if allowed. */
-  requestLocalNetworkAccess(): Promise<void> {
-    return this.localNetwork.request(this.urls);
-  }
-
   /** What the gateway accepts, from its last unauthenticated refusal; null before one. */
   get signInMethods(): GatewaySignInMethods | null {
     return this.signInHint;
@@ -778,22 +771,17 @@ export class GatewayClient {
     });
   }
 
-  /** True when connect() must not open a socket yet; sets the state that explains why. */
+  /** True when connect() must not open a socket yet (mixed content, or LNA holding it). */
   private heldBeforeSocket(): boolean {
-    // No reachable candidate from this https origin: don't open a doomed socket or spin a
-    // retry loop; stay disconnected so the UI can surface the mixed-content explanation.
-    if (this.insecureBlocked) {
-      this.setState('disconnected');
-      return true;
+    const failover = this.activeExplicitSignInTargetUrl === null;
+    const target = this.insecureBlocked ? null : this.localNetwork.choose(this.url, failover);
+    if (target !== null && target !== this.url) this.advanceGatewayCandidate(target);
+    if (target === null) {
+      // Mixed content or LNA: stay disconnected so the UI explains it (LNA resumes connect()).
+      const held = this.insecureBlocked || this.localNetwork.held();
+      this.setState(held ? 'disconnected' : 'connecting');
     }
-    // Public https page to private gateway: wait for the LNA permission (it resumes connect()),
-    // failing over first to any candidate the browser may already reach.
-    const failover = this.activeExplicitSignInTargetUrl === null ? this.urls : [];
-    const target = this.localNetwork.choose(this.url, failover);
-    if (target !== null && target !== this.url) this.selectGatewayCandidate(target);
-    if (target !== null) return false;
-    this.setState(this.localNetwork.held(this.urls) ? 'disconnected' : 'connecting');
-    return true;
+    return target === null;
   }
 
   connect(): void {
@@ -1428,6 +1416,7 @@ export class GatewayClient {
     if (this.state === s && this.resourceReason === reason && !authorityChanged) return;
     this.resourceReason = reason;
     this.state = s;
+    if (s === 'connected') this.localNetwork.failures.clear();
     for (const cb of this.connSubs) {
       try {
         cb(s);
@@ -1449,15 +1438,14 @@ export class GatewayClient {
     this.person = this.createPersonClient();
   }
 
-  private advanceGatewayCandidate(): void {
+  /** Next candidate after a failure, or `target` (an LNA failover from heldBeforeSocket). */
+  private advanceGatewayCandidate(target?: string): void {
+    if (target === undefined) this.localNetwork.failed(this.url);
     if (this.urls.length <= 1 || this.activeExplicitSignInTargetUrl !== null) return;
-    this.selectGatewayCandidate(this.urls[(this.urlIndex + 1) % this.urls.length]);
-  }
-
-  private selectGatewayCandidate(url: string): void {
     const previousUrl = this.url;
-    this.urlIndex = this.urls.indexOf(url);
-    this.url = url;
+    this.urlIndex =
+      target === undefined ? (this.urlIndex + 1) % this.urls.length : this.urls.indexOf(target);
+    this.url = this.urls[this.urlIndex];
     if (this.url !== previousUrl) {
       this.rebindPersonSessionForCurrentUrl();
     }

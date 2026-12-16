@@ -2,6 +2,8 @@ import net from 'node:net';
 
 import type { TlsCertSans } from '@farmslot/protocol';
 
+import { coveredTlsCertSans, type TlsCertCoverage } from './gateway-tls.js';
+
 export interface GatewayListenSnapshot {
   host: string;
   port: number;
@@ -76,6 +78,8 @@ export function isConfiguredTrustedProxyPeer(
 }
 
 let listenSnapshot: GatewayListenSnapshot | null = null;
+// Served certs behind the TLS listener; SAN coverage is derived from them on every read.
+let tlsCertCoverage: readonly TlsCertCoverage[] | null = null;
 
 export function setGatewayListenAddress(host: string | undefined, port: number): void {
   const normalizedHost = normalizeListenHost(host);
@@ -86,26 +90,30 @@ export function setGatewayListenAddress(host: string | undefined, port: number):
   };
 }
 
-export function setGatewayTlsListenPort(port: number | undefined, certSans?: TlsCertSans): void {
+export function setGatewayTlsListenPort(
+  port: number | undefined,
+  certs?: readonly TlsCertCoverage[],
+): void {
   if (!listenSnapshot) return;
-  if (port === undefined) {
-    const { tlsPort: _removedPort, tlsCertSans: _removedSans, ...rest } = listenSnapshot;
-    listenSnapshot = rest;
-    return;
-  }
-  listenSnapshot = {
-    ...listenSnapshot,
-    tlsPort: port,
-    ...(certSans ? { tlsCertSans: certSans } : {}),
-  };
+  const { tlsPort: _removedPort, tlsCertSans: _removedSans, ...rest } = listenSnapshot;
+  tlsCertCoverage = port === undefined ? null : (certs ?? null);
+  listenSnapshot = port === undefined ? rest : { ...rest, tlsPort: port };
 }
 
-export function getGatewayListenSnapshot(): GatewayListenSnapshot | null {
-  return listenSnapshot;
+/**
+ * The bind snapshot /health and pairing read. TLS SAN coverage is computed from the served
+ * certs' validity at `now`, so an expired cert drops out of what is advertised while running.
+ */
+export function getGatewayListenSnapshot(now = Date.now()): GatewayListenSnapshot | null {
+  if (!listenSnapshot || listenSnapshot.tlsPort === undefined || !tlsCertCoverage) {
+    return listenSnapshot;
+  }
+  return { ...listenSnapshot, tlsCertSans: coveredTlsCertSans(tlsCertCoverage, now) };
 }
 
 export function clearGatewayListenAddressForTests(): void {
   listenSnapshot = null;
+  tlsCertCoverage = null;
 }
 
 export function shouldTrustProxyHeaders(env: NodeJS.ProcessEnv = process.env): boolean {

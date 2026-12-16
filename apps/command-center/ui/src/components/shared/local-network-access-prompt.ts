@@ -5,13 +5,14 @@ import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import { gateway } from '../../gateway-client.js';
+import { requestLocalNetworkAccess } from '../../local-network-access-check.js';
 import { colors, radii, spacing } from '../../styles/theme-tokens.js';
 
 @customElement('local-network-access-prompt')
 export class LocalNetworkAccessPrompt extends LitElement {
   /** Button only (the shell's connection pill over a saved workspace). */
   @property({ type: Boolean }) compact = false;
-  @state() private access = gateway.localNetworkAccess;
+  @state() private access = gateway.localNetwork.held();
   @state() private requesting = false;
   private unsubscribe: (() => void) | null = null;
 
@@ -62,9 +63,9 @@ export class LocalNetworkAccessPrompt extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     this.unsubscribe = gateway.onConnectionChange(() => {
-      this.access = gateway.localNetworkAccess;
+      this.access = gateway.localNetwork.held();
     });
-    this.access = gateway.localNetworkAccess;
+    this.access = gateway.localNetwork.held();
   }
 
   disconnectedCallback(): void {
@@ -76,10 +77,10 @@ export class LocalNetworkAccessPrompt extends LitElement {
   private async allow(): Promise<void> {
     this.requesting = true;
     try {
-      await gateway.requestLocalNetworkAccess();
+      await requestLocalNetworkAccess(gateway.localNetwork);
     } finally {
       this.requesting = false;
-      this.access = gateway.localNetworkAccess;
+      this.access = gateway.localNetwork.held();
     }
   }
 

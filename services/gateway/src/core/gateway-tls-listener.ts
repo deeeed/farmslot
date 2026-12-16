@@ -7,7 +7,7 @@ import type { RequestListener } from 'node:http';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 
 import {
-  gatewayTlsCertSans,
+  gatewayTlsCertCoverage,
   gatewayTlsServerOptions,
   loadGatewayTlsMaterial,
 } from './gateway-tls.js';
@@ -37,7 +37,7 @@ export async function startGatewayTlsListener(
     });
     const bound = httpsServer.address();
     const boundTlsPort = bound && typeof bound === 'object' ? bound.port : tls.port;
-    setGatewayTlsListenPort(boundTlsPort, gatewayTlsCertSans(tls));
+    setGatewayTlsListenPort(boundTlsPort, gatewayTlsCertCoverage(tls));
     console.log(`Gateway TLS listening on wss://${host ?? '0.0.0.0'}:${boundTlsPort}`);
     console.log(`Health check (TLS): https://localhost:${boundTlsPort}/health`);
     if (tls.sni) console.log(`[tls] SNI cert ${tls.sni.certPath} serves its own names`);

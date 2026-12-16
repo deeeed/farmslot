@@ -140,29 +140,47 @@ export function gatewayTlsServerOptions(material: GatewayTlsMaterial): ServerOpt
   };
 }
 
-/**
- * Union of DNS/IP SANs across the unexpired primary and SNI certs: every host the listener
- * can serve. An expired cert (e.g. a 90-day `tailscale cert` never renewed) still answers
- * handshakes but is left out, so no client is handed a wss:// URL that fails validation.
- */
-export function gatewayTlsCertSans(material: GatewayTlsMaterial, now = Date.now()): TlsCertSans {
-  const sans = [material.cert, material.sni?.cert]
-    .filter((cert): cert is Buffer => cert !== undefined && certIsCurrent(cert, now))
-    .map((cert) => extractCertSanEntries(cert));
-  return {
-    dnsNames: [...new Set(sans.flatMap((san) => san.dnsNames))],
-    ipAddresses: [...new Set(sans.flatMap((san) => san.ipAddresses))],
-  };
+/** One served cert's coverage and validity window, kept so readers filter expiry at read time. */
+export interface TlsCertCoverage {
+  sans: TlsCertSans;
+  validFromMs: number;
+  validToMs: number;
 }
 
-function certIsCurrent(certPem: Buffer, now: number): boolean {
-  try {
-    const x509 = new X509Certificate(certPem);
-    return Date.parse(x509.validFrom) <= now && now < Date.parse(x509.validTo);
-  } catch {
-    // Unparseable PEM: the TLS server already refused it at startup; it covers nothing.
-    return false;
+/** Coverage of every cert the listener serves (primary, then SNI); unparseable PEMs cover nothing. */
+export function gatewayTlsCertCoverage(material: GatewayTlsMaterial): TlsCertCoverage[] {
+  const coverage: TlsCertCoverage[] = [];
+  for (const cert of [material.cert, material.sni?.cert]) {
+    if (!cert) continue;
+    try {
+      const x509 = new X509Certificate(cert);
+      coverage.push({
+        sans: parseSubjectAltName(x509.subjectAltName ?? ''),
+        validFromMs: Date.parse(x509.validFrom),
+        validToMs: Date.parse(x509.validTo),
+      });
+    } catch {
+      // The TLS server already refused an unparseable PEM at startup; it covers nothing.
+      continue;
+    }
   }
+  return coverage;
+}
+
+/**
+ * Union of DNS/IP SANs across the certs valid at `now`: every host the listener can serve.
+ * Evaluated on each read, so a cert that expires while the gateway runs (e.g. a 90-day
+ * `tailscale cert` never renewed) stops being advertised without a restart.
+ */
+export function coveredTlsCertSans(
+  certs: readonly TlsCertCoverage[],
+  now = Date.now(),
+): TlsCertSans {
+  const current = certs.filter((cert) => cert.validFromMs <= now && now < cert.validToMs);
+  return {
+    dnsNames: [...new Set(current.flatMap((cert) => cert.sans.dnsNames))],
+    ipAddresses: [...new Set(current.flatMap((cert) => cert.sans.ipAddresses))],
+  };
 }
 
 /** Extract DNS and IP Subject Alternative Names from a PEM-encoded X.509 certificate. */

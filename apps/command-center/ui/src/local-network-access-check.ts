@@ -76,6 +76,8 @@ interface LocalNetworkRequestInit extends RequestInit {
  * private address). `onChange` fires once when the user later changes the permission.
  * `probed`: a probe already reached the gateway, so a browser without the API is 'granted'.
  */
+const watchedPermissions = new Set<PermissionStatus>();
+
 export async function localNetworkAccessState(
   wsUrl: string,
   page: PageLocation,
@@ -85,7 +87,19 @@ export async function localNetworkAccessState(
   const space = localNetworkTarget(wsUrl, page);
   if (!space) return 'not-needed';
   const permission = await queryPermission(space);
-  permission?.addEventListener('change', onChange, { once: true });
+  if (permission) {
+    // Keep the status referenced until it fires: an unreferenced PermissionStatus can be
+    // collected and its change listener lost, leaving a held socket that never resumes.
+    watchedPermissions.add(permission);
+    permission.addEventListener(
+      'change',
+      () => {
+        watchedPermissions.delete(permission);
+        onChange();
+      },
+      { once: true },
+    );
+  }
   const state = stateOf(permission);
   return probed && state === 'unsupported' ? 'granted' : state;
 }
@@ -133,10 +147,13 @@ export async function checkLocalNetworkAccess(
   gate.settle(wsUrl, state);
 }
 
-/** Probe a candidate still awaiting the user's answer (else the first) and re-check it. */
+/**
+ * From a click: probe a candidate still awaiting the user's answer (else the first) so Chrome
+ * raises its LNA prompt for that address space, then re-check it.
+ */
 export function requestLocalNetworkAccess(
   gate: LocalNetworkAccessGate,
-  wsUrls: readonly string[],
+  wsUrls: readonly string[] = gate.candidates(),
 ): Promise<void> {
   const target = wsUrls.find((url) => gate.states.get(url) === 'prompt') ?? wsUrls[0];
   return target ? gate.check(target, true) : Promise.resolve();

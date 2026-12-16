@@ -13,11 +13,20 @@ import { connect } from 'node:tls';
 
 import { certSanCoversHost } from '@farmslot/protocol/node/tls-cert-sans';
 
+import { pairingCandidates, type TailscaleExec } from '../fleet/pairing.js';
+
 import {
-  gatewayTlsCertSans,
+  coveredTlsCertSans,
+  gatewayTlsCertCoverage,
   gatewayTlsServerOptions,
   loadGatewayTlsMaterial,
 } from './gateway-tls.js';
+import {
+  clearGatewayListenAddressForTests,
+  getGatewayListenSnapshot,
+  setGatewayListenAddress,
+  setGatewayTlsListenPort,
+} from './listen-address.js';
 
 const opensslAvailable = spawnSync('openssl', ['version'], { stdio: 'ignore' }).status === 0;
 const TAILNET_HOST = 'mini.tail1234.ts.net';
@@ -85,14 +94,66 @@ test(
       }
 
       // Pairing advertises direct TLS candidates covered by either cert.
-      const sans = gatewayTlsCertSans(material);
+      const sans = coveredTlsCertSans(gatewayTlsCertCoverage(material));
       assert.equal(certSanCoversHost(sans, TAILNET_HOST), true);
       assert.equal(certSanCoversHost(sans, '127.0.0.1'), true);
-      // Once both 1-day certs expire, nothing is advertised (no wss:// URL that fails validation).
-      const expired = gatewayTlsCertSans(material, Date.now() + 2 * 24 * 60 * 60 * 1000);
-      assert.deepEqual(expired, { dnsNames: [], ipAddresses: [] });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  },
+);
+
+test(
+  'a cert that expires while the gateway runs drops out of /health and pairing without a restart',
+  { skip: !opensslAvailable },
+  async (t) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'fs-tls-expiry-'));
+    t.after(() => {
+      clearGatewayListenAddressForTests();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const local = selfSigned(dir, 'local', 'DNS:localhost,IP:127.0.0.1');
+    const tailnet = selfSigned(dir, 'tailnet', `DNS:${TAILNET_HOST}`);
+    const material = loadGatewayTlsMaterial({
+      FARMSLOT_GATEWAY_TLS_CERT: local.cert,
+      FARMSLOT_GATEWAY_TLS_KEY: local.key,
+      FARMSLOT_GATEWAY_TLS_SNI_CERT: tailnet.cert,
+      FARMSLOT_GATEWAY_TLS_SNI_KEY: tailnet.key,
+    });
+    assert.ok(material);
+    // What the listener records once bound; /health and pairing both read this snapshot.
+    setGatewayListenAddress('0.0.0.0', 7777);
+    setGatewayTlsListenPort(7778, gatewayTlsCertCoverage(material));
+    const later = Date.now() + 2 * 24 * 60 * 60 * 1000; // both test certs are valid for 1 day
+    assert.deepEqual(getGatewayListenSnapshot()?.tlsCertSans?.dnsNames.sort(), [
+      'localhost',
+      TAILNET_HOST,
+    ]);
+    assert.deepEqual(getGatewayListenSnapshot(later)?.tlsCertSans, {
+      dnsNames: [],
+      ipAddresses: [],
+    });
+
+    const execTailscale: TailscaleExec = async (_command, args) =>
+      args[0] === 'status'
+        ? { stdout: JSON.stringify({ Self: { DNSName: `${TAILNET_HOST}.` } }) }
+        : { stdout: '{}' };
+    const directTls = async (now: number) =>
+      (
+        await pairingCandidates(
+          {},
+          {
+            listenSnapshot: getGatewayListenSnapshot(now),
+            interfaces: {},
+            host: 'mini',
+            env: {},
+            execTailscale,
+          },
+        )
+      ).candidates
+        .filter((candidate) => candidate.directTls)
+        .map((candidate) => candidate.gatewayUrl);
+    assert.deepEqual(await directTls(Date.now()), [`wss://${TAILNET_HOST}:7778/ws`]);
+    assert.deepEqual(await directTls(later), []);
   },
 );
