@@ -1,2 +1,6 @@
-- Serve `native.session.subagent.read`: project an Antigravity child `transcript.jsonl` or a Claude Code `subagents/agent-<id>.jsonl` into session events after verifying the file sits in the runner's transcript root for that child, and fall back to the parent journal's subagent-scoped events.
+- Serve `native.session.subagent.read`: project an Antigravity child `transcript.jsonl` or a Claude Code `subagents/agent-<id>.jsonl` into session events after verifying the file sits in the runner's transcript root for that child, and fall back to the parent journal's events for the subagent.
+- Claude Code child transcripts resolve under the session's named profile config directory; a replaced profile falls back to the parent journal.
+- Codex subagents, and Antigravity spawns that do not report their child conversation, read as the lifecycle and launch the parent recorded.
+- Pinned workers read their subagents within the recorded lease, including released attempts.
+- Pages stop at a row still being written, restart when the child transcript is replaced, and continue across long journals instead of refusing the read.
 - Record the child agent id on synchronous Claude Code subagent tool results, so their transcripts can be opened.

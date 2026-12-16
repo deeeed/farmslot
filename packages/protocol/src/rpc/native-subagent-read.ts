@@ -29,20 +29,24 @@ export interface NativeSessionSubagentReadResult {
   events: NativeSessionEvent[];
   /** Pass back to read only what arrived after this page. */
   cursor: string;
-  /** More is already available: read again at once. */
+  /** Another read now advances: read again at once. False while waiting on a row being written. */
   hasMore: boolean;
-  /** The cursor did not match this source (file replaced, source changed): drop earlier pages. */
+  /**
+   * Earlier pages no longer apply: the child transcript was replaced (another file, or one shorter
+   * than the cursor) or the source changed. Drop them and keep this page.
+   */
   reset?: boolean;
 }
 
 export type NativeSubagentReadCursor =
-  | { source: 'transcript'; offset: number; sequence: number }
+  /** `file` tags the transcript's identity, so a replaced file reads again from its start. */
+  | { source: 'transcript'; offset: number; sequence: number; file: number }
   | { source: 'parent'; after: number };
 
 /** Encode a subagent page cursor. Clients treat it as opaque. */
 export function encodeNativeSubagentCursor(cursor: NativeSubagentReadCursor): string {
   return cursor.source === 'transcript'
-    ? `t1.${cursor.offset}.${cursor.sequence}`
+    ? `t1.${cursor.offset}.${cursor.sequence}.${cursor.file}`
     : `p1.${cursor.after}`;
 }
 
@@ -52,8 +56,8 @@ export function decodeNativeSubagentCursor(value: unknown): NativeSubagentReadCu
   const parts = value.split('.');
   const numbers = parts.slice(1).map(Number);
   if (!numbers.every((n) => Number.isSafeInteger(n) && n >= 0)) return undefined;
-  if (parts[0] === 't1' && numbers.length === 2)
-    return { source: 'transcript', offset: numbers[0]!, sequence: numbers[1]! };
+  if (parts[0] === 't1' && numbers.length === 3)
+    return { source: 'transcript', offset: numbers[0]!, sequence: numbers[1]!, file: numbers[2]! };
   if (parts[0] === 'p1' && numbers.length === 1) return { source: 'parent', after: numbers[0]! };
   return undefined;
 }

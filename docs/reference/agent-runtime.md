@@ -438,6 +438,19 @@ between them; a pinned worker reads the event within its lease. A session keeps 
 restart (a failed deletion is an `error` event; closing again retries); a diff whose
 checkpoints are no longer under the session's refs is refused as no longer retained.
 
+`native.session.subagent.read` returns one bounded page of a subagent the session reported,
+found in the session's own journal by its `id`, `<generation>:<id>` or `childSessionId`. An
+Antigravity child's `transcript.jsonl` is read only inside the default transcript root and
+bound to the child id; a Claude Code child's `subagents/agent-<id>.jsonl` only under the
+session's own config directory, its named profile's when it has one. Otherwise the page holds
+what the parent journal recorded for the subagent: its spawn tool, the child tool events an
+ACP runner tags with `data.subagentId`, and its lifecycle as the task given and how it ended.
+Codex records only lifecycle for a child thread, and Antigravity versions that complete
+`invoke_subagent` without its conversation id record only the spawn. A pinned worker,
+including a released attempt, reads within its recorded lease. Pages are cursor-based: a row
+still being written is read once complete, a replaced transcript restarts with `reset`, and
+an empty page with `hasMore` on a long journal asks the reader to continue.
+
 After runner or host failure, reads expose failure and recovery instructions.
 Explicit `create` with the recorded `resumeSessionId` retains the Farmslot session
 ID and command history, and starts a new generation only after confirmed cleanup

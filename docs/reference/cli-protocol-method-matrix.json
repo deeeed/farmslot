@@ -9,7 +9,10 @@
       "surface": "rpc-only",
       "note": "Read-only criterion evidence and assessment preview via farmslot rpc acceptance.evidence.get."
     },
-    "analytics.backfill": { "surface": "typed-command", "command": "farmslot analytics" },
+    "analytics.backfill": {
+      "surface": "typed-command",
+      "command": "farmslot analytics"
+    },
     "analytics.query": {
       "surface": "typed-command",
       "command": "farmslot analytics"

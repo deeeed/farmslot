@@ -92,6 +92,38 @@ export function nativeWorkerHistoryBinding(
   };
 }
 
+/** History reads that touch no workspace, so a released or recovered attempt still answers them. */
+const NATIVE_RETAINED_HISTORY_READS: readonly string[] = [
+  Methods.NATIVE_SESSION_READ,
+  Methods.NATIVE_SESSION_SUBAGENT_READ,
+];
+
+/** The recorded binding a pinned read may use, after owner, lease and method checks. */
+export function resolveNativeWorkerHistoryRead(
+  run: Run,
+  target: NativeWorkerControlTarget,
+  method: string,
+  params: Record<string, unknown>,
+) {
+  const selected = nativeWorkerHistoryBinding(run, target);
+  const binding = selected?.binding;
+  if (
+    !selected ||
+    !binding ||
+    (run.nativeOwnerPrincipalId !== undefined &&
+      binding.ownerPrincipalId !== run.nativeOwnerPrincipalId) ||
+    binding.sessionId !== params.sessionId ||
+    binding.executionNodeId !== (params.executionNodeId ?? 'local')
+  )
+    throw new GatewayMethodError('NOT_FOUND', 'Worker history target is unavailable or stale');
+  if (!NATIVE_RETAINED_HISTORY_READS.includes(method) && (selected.readOnly || binding.recovery))
+    throw new GatewayMethodError(
+      'NATIVE_SESSION_ERROR',
+      'Current workspace is unavailable for task history',
+    );
+  return selected;
+}
+
 export async function authorizeNativeWorkerHistory(
   method: string,
   params: Record<string, unknown>,
@@ -104,23 +136,8 @@ export async function authorizeNativeWorkerHistory(
     const run = getRun(target.runId) ?? archived;
     if (!run) throw new GatewayMethodError('NOT_FOUND', 'Native worker run is unavailable');
     assertNativeRunOwner(run);
-    const selected = nativeWorkerHistoryBinding(run, target);
-    const binding = selected?.binding;
-    if (
-      !selected ||
-      !binding ||
-      (run.nativeOwnerPrincipalId !== undefined &&
-        binding.ownerPrincipalId !== run.nativeOwnerPrincipalId) ||
-      binding.sessionId !== params.sessionId ||
-      binding.executionNodeId !== (params.executionNodeId ?? 'local')
-    )
-      throw new GatewayMethodError('NOT_FOUND', 'Worker history target is unavailable or stale');
-    if (method !== Methods.NATIVE_SESSION_READ && (selected.readOnly || binding.recovery))
-      throw new GatewayMethodError(
-        'NATIVE_SESSION_ERROR',
-        'Current workspace is unavailable for task history',
-      );
-    if (run.transport !== 'native') resolveReviewWorkspaceOwner(binding.ownerPrincipalId);
+    const selected = resolveNativeWorkerHistoryRead(run, target, method, params);
+    if (run.transport !== 'native') resolveReviewWorkspaceOwner(selected.binding.ownerPrincipalId);
     return { ...selected, run };
   };
   return { ...current(), revalidate: current };

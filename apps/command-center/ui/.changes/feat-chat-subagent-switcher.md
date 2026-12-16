@@ -1,1 +1,3 @@
-- Switch the chat view between the parent conversation and any running or finished subagent, with a Parent/subagent switcher bar, a Back to Parent button and Alt+[ / Alt+] to cycle. Clicking a subagent in the live strip or the subagents popover opens its live timeline. The parent keeps its scroll position and the composer keeps its draft.
+- Switch the chat view between the parent conversation and any running or finished subagent, with a Parent/subagent switcher bar, a Back to Parent button, Escape, and Alt+[ / Alt+] to cycle. Clicking a subagent in the live strip or the subagents popover opens its live timeline. The parent keeps its scroll position and the composer keeps its draft.
+- The selected subagent is kept in the URL (`subagent`), so reload, Back/Forward and copied links reopen it.
+- A finished subagent loads its whole history in bounded batches, and a view says when the runner recorded only what the parent saw.

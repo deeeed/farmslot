@@ -8,34 +8,41 @@ import '../native-subagent-timeline.js';
 
 import { isEditableShortcutTarget } from '../native-session-steer-model.js';
 import { orderSwitcherSubagents } from '../native-subagent-switcher.js';
+import { nativeWorkerViewPin } from '../native-worker-target.js';
 
 import { isActiveShortcutTarget } from './native-session-view-launch-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
 function parentTimeline(host: NativeSessionViewState): HTMLElement | null {
+  // Nothing is rendered yet when a URL restores the selection on connect.
+  if (!host.hasUpdated) return null;
   return host.renderRoot.querySelector<HTMLElement>('.timeline[data-parent-timeline]');
 }
 
 /**
  * Show one subagent's timeline in place of the parent's, or the parent again (`undefined`). The
- * parent keeps its scroll position and the composer keeps its draft across the switch.
+ * parent keeps its scroll position, or keeps following the latest output when it was at the end
+ * (or the selection came from the URL); the composer keeps its draft across the switch.
  */
 export function selectSubagentView(host: NativeSessionViewState, id: string | undefined): void {
   host.subagentsPopoverOpen = false;
   const current = host.subagentView;
-  if ((current?.id ?? undefined) === id) return;
+  if (current?.id === id) return;
   if (!id) {
-    const restore = current?.parentScrollTop ?? 0;
+    const restore = current?.parentScrollTop;
     host.subagentView = undefined;
     void host.updateComplete.then(() => {
       const timeline = parentTimeline(host);
-      if (timeline) timeline.scrollTop = restore;
+      if (timeline) timeline.scrollTop = restore ?? timeline.scrollHeight;
     });
     return;
   }
+  const timeline = current ? undefined : parentTimeline(host);
   host.subagentView = {
     id,
-    parentScrollTop: current?.parentScrollTop ?? parentTimeline(host)?.scrollTop ?? 0,
+    parentScrollTop:
+      current?.parentScrollTop ??
+      (timeline && !host.follow.following ? timeline.scrollTop : undefined),
   };
 }
 
@@ -104,7 +111,8 @@ export function renderSubagentTimeline(
     .target=${{
       sessionId: session.id,
       executionNodeId: session.executionNodeId,
-      ...(host.worker && host.workerControl ? { worker: host.workerControl } : {}),
+      // The retained history pin also reads a released attempt's subagents.
+      ...(host.worker ? { worker: nativeWorkerViewPin(host.worker) } : {}),
     }}
     .subagentId=${id}
     .live=${live}

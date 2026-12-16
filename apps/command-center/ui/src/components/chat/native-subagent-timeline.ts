@@ -6,6 +6,7 @@ import {
   Methods,
   type NativeSessionEvent,
   type NativeSessionSubagentReadResult,
+  type NativeSubagentReadSource,
   type NativeWorkerControlTarget,
 } from '@farmslot/protocol';
 import { nativeTimeline, type NativeTimelineEntry } from '@farmslot/protocol/client-cache';
@@ -14,7 +15,7 @@ import type { NativeSessionApi } from './native-workspace.js';
 
 /** How often a running subagent's transcript is read again while its view is open. */
 export const NATIVE_SUBAGENT_POLL_MS = 1_500;
-/** Pages read back to back when the host reports more already available. */
+/** Pages read back to back per batch; further batches follow at once while more is available. */
 const MAX_PAGES_PER_READ = 8;
 /** Projected events a view keeps; older activity stays in the child transcript. */
 const MAX_VIEW_EVENTS = 4_000;
@@ -28,7 +29,8 @@ export interface NativeSubagentTimelineTarget {
 
 /**
  * One subagent's activity, read page by page through `native.session.subagent.read` and drawn
- * with the parent's own entry renderer. It reads again only while the subagent runs.
+ * with the parent's own entry renderer. It reads every page the host has, in bounded batches, and
+ * polls for new rows only while the subagent runs.
  */
 @customElement('native-subagent-timeline')
 export class NativeSubagentTimelineView extends LitElement {
@@ -43,6 +45,7 @@ export class NativeSubagentTimelineView extends LitElement {
   @state() private events: NativeSessionEvent[] = [];
   @state() private loaded = false;
   @state() private error = '';
+  @state() private source?: NativeSubagentReadSource;
   private cursor?: string;
   private entries: NativeTimelineEntry[] = [];
   private timer?: ReturnType<typeof setTimeout>;
@@ -86,6 +89,7 @@ export class NativeSubagentTimelineView extends LitElement {
       this.entries = [];
       this.loaded = false;
       this.error = '';
+      this.source = undefined;
       this.follow = true;
       this.restart = true;
     }
@@ -113,6 +117,7 @@ export class NativeSubagentTimelineView extends LitElement {
     clearTimeout(this.timer);
     this.reading = true;
     const revision = this.revision;
+    let more = false;
     try {
       let events = this.events;
       for (let page = 0; page < MAX_PAGES_PER_READ; page += 1) {
@@ -123,7 +128,9 @@ export class NativeSubagentTimelineView extends LitElement {
         if (revision !== this.revision) return;
         events = result.reset ? result.events : events.concat(result.events);
         this.cursor = result.cursor;
-        if (!result.hasMore) break;
+        this.source = result.source;
+        more = result.hasMore;
+        if (!more) break;
       }
       if (events.length > MAX_VIEW_EVENTS) events = events.slice(-MAX_VIEW_EVENTS);
       if (events !== this.events) this.events = events;
@@ -134,10 +141,11 @@ export class NativeSubagentTimelineView extends LitElement {
     } finally {
       if (revision === this.revision) {
         this.reading = false;
-        this.loaded = true;
-        if (this.again && this.isConnected) {
+        if (!more || this.error) this.loaded = true;
+        if ((this.again || (more && !this.error)) && this.isConnected) {
           this.again = false;
-          void this.read();
+          // The next batch yields to rendering first, so a long history paints as it arrives.
+          this.timer = setTimeout(() => void this.read(), 0);
         } else if (this.live && this.isConnected)
           this.timer = setTimeout(() => void this.read(), NATIVE_SUBAGENT_POLL_MS);
       }
@@ -156,6 +164,12 @@ export class NativeSubagentTimelineView extends LitElement {
         this.follow = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_SLACK_PX;
       }}
     >
+      ${this.source === 'parent'
+        ? html`<p class="meta" data-testid="native-subagent-parent-source">
+            This runner did not report the subagent's own conversation. Showing what the parent
+            recorded for it.
+          </p>`
+        : nothing}
       ${repeat(
         entries,
         (entry) => entry.key,

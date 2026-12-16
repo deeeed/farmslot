@@ -237,13 +237,14 @@ export async function routeNativeSession(
     if (QUEUED_OR_LIFECYCLE_METHODS.has(method))
       return await routeQueuedOrLifecycleMethod(client, principal, method, p, requester);
     switch (method) {
+      case Methods.NATIVE_SESSION_SUBAGENT_READ:
+        return await nativeSubagentRead(client, principal, p);
       case Methods.NATIVE_SESSION_WORKSPACE_LIST:
       case Methods.NATIVE_SESSION_WORKSPACE_READ:
       case Methods.NATIVE_SESSION_WORKSPACE_CHANGES:
       case Methods.NATIVE_SESSION_WORKSPACE_DIFF:
       case Methods.NATIVE_SESSION_WORKSPACE_RESOLVE:
-      case Methods.NATIVE_SESSION_TURN_DIFF:
-      case Methods.NATIVE_SESSION_SUBAGENT_READ: {
+      case Methods.NATIVE_SESSION_TURN_DIFF: {
         const sessionId = string(p, 'sessionId');
         const inspect = async () => {
           const { session } = await client.read(principal, sessionId, undefined, 1);
@@ -265,10 +266,7 @@ export async function routeNativeSession(
           return session;
         };
         const session = await inspect();
-        const result =
-          method === Methods.NATIVE_SESSION_SUBAGENT_READ
-            ? await nativeSubagentRead(client, principal, session, p)
-            : await nativeWorkspaceMethod(client, principal, method, p, session);
+        const result = await nativeWorkspaceMethod(client, principal, method, p, session);
         // File reads await the OS. Refuse their result if a handoff won during that await.
         if (session.workerManaged) await inspect();
         return result;

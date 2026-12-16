@@ -56,7 +56,6 @@ function resetStorageScope(host: NativeSessionViewState, scope: string): void {
   host.artifactsDrawerOpen = false;
   host.contextPopoverOpen = false;
   host.subagentsPopoverOpen = false;
-  host.subagentView = undefined;
   host.renameOpen = false;
   host.renameDraft = '';
   host.renameSaving = false;
@@ -357,7 +356,9 @@ export function selectSession(
   host.artifactsDrawerOpen = false;
   host.contextPopoverOpen = false;
   host.subagentsPopoverOpen = false;
-  host.subagentView = undefined;
+  // A copied or reloaded link opens on its subagent; the parent then follows its latest output.
+  const subagent = addressed ? browserViewState.get(disclosureFields.subagent) : '';
+  host.subagentView = subagent ? { id: subagent } : undefined;
   host.renameOpen = false;
   host.renameDraft = '';
   host.renameSaving = false;

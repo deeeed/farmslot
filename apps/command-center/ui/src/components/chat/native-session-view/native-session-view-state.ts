@@ -52,7 +52,6 @@ import { getState } from '../../../state.js';
 import { loadPersistedCardReceipts } from '../../../utils/native-session-card-receipts.js';
 import { getQuickAskConfig } from '../../../utils/quick-asks.js';
 import type { ComposerDelivery, ComposerShortcut } from '../../../utils/ui-preferences-storage.js';
-import { browserViewState, viewBinding, ViewStateBindings } from '../../../utils/view-state.js';
 import { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
 import { ResourceQueryController } from '../../shared/resource-query-controller.js';
 import type { UnifiedLauncherMode } from '../../shared/unified-session-launcher-model.js';
@@ -81,7 +80,7 @@ import type {
   RecoveredFirstPrompt,
   RunStripMemoEntry,
 } from './native-session-view-types.js';
-import { disclosureFields, restoredFolds } from './native-session-view-types.js';
+import { nativeSessionViewBindings } from './native-session-view-url-bindings.js';
 
 export abstract class NativeSessionViewState extends LitElement {
   @property({ attribute: false }) api: NativeSessionApi = gateway;
@@ -227,7 +226,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() contextPopoverOpen = false;
   /** Subagents popover, and the subagent shown in place of the parent timeline (none: Parent). */
   @state() subagentsPopoverOpen = false;
-  @state() subagentView?: { id: string; parentScrollTop: number };
+  @state() subagentView?: { id: string; parentScrollTop?: number };
   /** Inline header rename editor state for standalone native sessions. */
   @state() renameOpen = false;
   @state() renameDraft = '';
@@ -293,42 +292,8 @@ export abstract class NativeSessionViewState extends LitElement {
   /** Each entry's message, the same object while its text is unchanged, so Lit skips it. */
   readonly chatMessages = new WeakMap<NativeTimelineEntry, ChatMessage>();
 
-  private get suppressUrlDisclosures(): boolean {
-    return this.compact && !this.worker;
-  }
-
-  readonly displayChoices = new ViewStateBindings(this, [
-    viewBinding(
-      disclosureFields.folds,
-      () =>
-        this.suppressUrlDisclosures
-          ? browserViewState.get(disclosureFields.folds)
-          : Object.fromEntries(this.foldOpen),
-      (values) => {
-        if (!this.suppressUrlDisclosures) this.foldOpen = restoredFolds(values);
-      },
-    ),
-    viewBinding(
-      disclosureFields.messages,
-      () =>
-        this.suppressUrlDisclosures
-          ? browserViewState.get(disclosureFields.messages)
-          : [...this.expandedMessages],
-      (value) => {
-        if (!this.suppressUrlDisclosures) this.expandedMessages = new Set(value);
-      },
-    ),
-    viewBinding(
-      disclosureFields.files,
-      () =>
-        this.suppressUrlDisclosures
-          ? browserViewState.get(disclosureFields.files)
-          : [...this.openTurnFiles],
-      (value) => {
-        if (!this.suppressUrlDisclosures) this.openTurnFiles = new Set(value);
-      },
-    ),
-  ]);
+  /** URL-backed disclosures and the selected subagent, restored before first paint. */
+  readonly displayChoices = nativeSessionViewBindings(this);
 
   get runner(): string {
     return this.executionPicker.selection!.runner;

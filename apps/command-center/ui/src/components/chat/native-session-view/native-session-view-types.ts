@@ -11,6 +11,7 @@ import {
   type RunListRow,
   type TaskProgressStructured,
   viewListField,
+  viewTextField,
   viewToggleMapField,
 } from '@farmslot/protocol';
 import type { NativeConversationCache, NativeTimelineEntry } from '@farmslot/protocol/client-cache';
@@ -102,6 +103,8 @@ export const disclosureFields = {
   messages: viewListField('messages'),
   files: viewListField('turnFiles'),
   folds: viewToggleMapField('folds'),
+  /** The subagent shown in place of the parent timeline; omitted for Parent. */
+  subagent: viewTextField('subagent'),
 };
 
 export function restoredFolds(values: Readonly<Record<string, boolean>>): Map<number, boolean> {
