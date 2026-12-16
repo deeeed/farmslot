@@ -42,8 +42,8 @@ export function gatewayStatusMessage(client: {
   };
 }): string {
   if (client.insecureContentBlocked) return gatewayInsecureBlockedMessage();
-  const nothingToRetry = client.localNetwork.choose(client.gatewayUrl) === null;
-  return client.localNetwork.held() && nothingToRetry
+  const retryUrl = client.localNetwork.choose(client.gatewayUrl);
+  return client.localNetwork.held() && retryUrl === null
     ? ''
-    : gatewayWaitingMessage(client.gatewayUrl);
+    : gatewayWaitingMessage(retryUrl ?? client.gatewayUrl);
 }

@@ -98,7 +98,9 @@ test('Doctor keeps the gateway-down copy while a permitted candidate retries nex
   const retrying = gateWith({ [TAILNET]: 'prompt', [LOOPBACK]: 'granted' });
   retrying.failed(LOOPBACK); // this machine's gateway is stopped
   assert.equal(retrying.held(), 'prompt');
-  const client = { gatewayUrl: LOOPBACK, insecureContentBlocked: false, localNetwork: retrying };
+  // After the loopback socket fails, gatewayUrl has already rotated to MagicDNS; the copy
+  // must name the endpoint actually being retried.
+  const client = { gatewayUrl: TAILNET, insecureContentBlocked: false, localNetwork: retrying };
   assert.equal(gatewayStatusMessage(client), gatewayWaitingMessage(LOOPBACK));
   // Nothing permitted to retry: the permission prompt alone carries the action.
   const held = gateWith({ [TAILNET]: 'prompt', [LOOPBACK]: 'denied' });
