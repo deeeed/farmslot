@@ -130,9 +130,8 @@ interface AcpTurn {
   usage: NativeTurnUsage;
 }
 
-/** Common ACP v1 flow, confirmed against the installed Cursor and Grok servers. */
-export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
-  const capabilities: NativeSessionCapabilities = {
+function acpCapabilities(config: AcpAdapterConfig): NativeSessionCapabilities {
+  return {
     contextCompaction: false,
     modes: config.modes,
     approvalModes: ['ask', 'bypass'],
@@ -144,6 +143,11 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
     resume: true,
     ...(config.promptSteer ? { steer: true } : {}),
   };
+}
+
+/** Common ACP v1 flow, confirmed against the installed Cursor and Grok servers. */
+export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
+  const capabilities = acpCapabilities(config);
   return {
     capabilities,
     async start(options, emit) {
