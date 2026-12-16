@@ -71,6 +71,7 @@ export function streamedWorkspaceMediaResult(
 export function workspaceDirectoryResult(
   displayPath: string,
   children: Array<{ name: string; directory: boolean }>,
+  truncated = false,
 ): NativeWorkspaceReadResult {
   const base = displayPath === '.' ? '' : displayPath.replace(/\/+$/, '');
   const visible = children.filter((child) => child.name.toLowerCase() !== '.git');
@@ -85,7 +86,7 @@ export function workspaceDirectoryResult(
   return {
     path: displayPath,
     content: '',
-    directory: { entries, truncated: visible.length > entries.length },
+    directory: { entries, truncated: truncated || visible.length > entries.length },
   };
 }
 

@@ -14,6 +14,7 @@ import {
   resolveReleaseState,
   retryVersionReadErrors,
   updateFreshnessLabel,
+  whatsNewHasContent,
 } from './modals-controller.js';
 import type { AppShellHost } from './types.js';
 
@@ -267,14 +268,16 @@ export function renderVersionDetailsModalContent(host: AppShellHost): TemplateRe
             ${host.versionDetailsCopied ? 'Copied' : 'Copy diagnostics JSON'}
           </button>
           <a href="#doctor" @click=${() => (host.versionDetailsOpen = false)}>Open Doctor</a>
-          <button
-            @click=${() => {
-              host.versionDetailsOpen = false;
-              maybeOpenWhatsNew(host, true);
-            }}
-          >
-            What's new
-          </button>
+          ${whatsNewHasContent()
+            ? html`<button
+                @click=${() => {
+                  host.versionDetailsOpen = false;
+                  maybeOpenWhatsNew(host, true);
+                }}
+              >
+                What's new
+              </button>`
+            : nothing}
         </div>
         ${renderVersionDetailsAlerts(host)}
         <div class="fa-version-grid">

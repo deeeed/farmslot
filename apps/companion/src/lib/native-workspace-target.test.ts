@@ -6,6 +6,7 @@ import {
   nativeFileReadParams,
   nativeFileRouteParams,
   nativeFileRouteTarget,
+  nativeFileUnsupportedPreview,
   nativeLinkedFileLocation,
   nativeMarkdownDefaultView,
 } from './native-workspace-target';
@@ -128,4 +129,16 @@ test('links inside an opened markdown file resolve like message links', () => {
   assert.deepEqual(nativeLinkedFileLocation('/docs/x.ts', 'notes/plan.md', undefined), {
     path: '/docs/x.ts',
   });
+});
+
+test('folder and PDF reads explain themselves instead of showing a blank source file', () => {
+  const folder = {
+    entries: [{ path: 'docs/a.md', name: 'a.md', directory: false }],
+    truncated: false,
+  };
+  assert.match(String(nativeFileUnsupportedPreview({ directory: folder })), /folder/);
+  assert.match(String(nativeFileUnsupportedPreview({ mediaKind: 'pdf' })), /PDF preview/);
+  assert.equal(nativeFileUnsupportedPreview({ mediaKind: 'image' }), undefined);
+  assert.equal(nativeFileUnsupportedPreview({}), undefined);
+  assert.equal(nativeFileUnsupportedPreview(undefined), undefined);
 });

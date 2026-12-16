@@ -1,0 +1,1 @@
+- Folder and PDF links show a short "open it in Command Center" message instead of a blank file.

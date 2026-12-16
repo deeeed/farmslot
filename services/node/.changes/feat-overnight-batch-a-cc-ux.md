@@ -1,0 +1,1 @@
+- `fs.list` accepts `noSymlinks` and `maxEntries`: preview listings skip symlinks, special files and `.git`, and stop at the cap on the node with `truncated: true`.

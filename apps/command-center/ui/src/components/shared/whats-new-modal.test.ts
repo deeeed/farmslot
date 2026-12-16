@@ -12,7 +12,11 @@ const COMMITS: Array<[string, string]> = [
   ['999999999999', 'chore: ancient'],
 ];
 // Vite `define` globals for the reloaded build.
-Object.assign(globalThis, { __FARMSLOT_BUILD_SHA__: NEW, __FARMSLOT_UI_COMMITS__: COMMITS });
+Object.assign(globalThis, {
+  __FARMSLOT_BUILD_SHA__: NEW,
+  __FARMSLOT_UI_COMMITS__: COMMITS,
+  __FARMSLOT_RELEASE_NOTE_COUNT__: 3,
+});
 
 const store = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -25,7 +29,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 });
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
 
-const { dismissWhatsNew, maybeOpenWhatsNew, readWhatsNewSeenBuild } =
+const { dismissWhatsNew, maybeOpenWhatsNew, readWhatsNewSeenBuild, whatsNewHasContent } =
   await import('../app-shell/modals-controller.js');
 const { COMMAND_CENTER_RELEASE_NOTES, computeUiUpdateDelta, WhatsNewModal } =
   await import('./whats-new-modal.js');
@@ -85,4 +89,22 @@ test('modal shows the build delta first and keeps the full release notes collaps
   const plain = litText(modal.render());
   assert.doesNotMatch(plain, /whats-new-delta|<details/);
   assert.match(plain, new RegExp(`Command Center v${COMMAND_CENTER_RELEASE_NOTES.version}`));
+});
+
+test('with no release notes and no build delta the modal never opens, even when forced', () => {
+  Object.assign(globalThis, { __FARMSLOT_RELEASE_NOTE_COUNT__: 0 });
+  try {
+    store.clear();
+    store.set('farmslot:whats-new-seen-build', NEW);
+    assert.equal(whatsNewHasContent(), false);
+    const host = { whatsNewOpen: false };
+    maybeOpenWhatsNew(host, true);
+    assert.equal(host.whatsNewOpen, false, 'nothing to render, so Escape is not swallowed');
+    store.set('farmslot:whats-new-seen-build', OLD);
+    assert.equal(whatsNewHasContent(), true, 'a build delta alone is content');
+    maybeOpenWhatsNew(host, true);
+    assert.equal(host.whatsNewOpen, true);
+  } finally {
+    Object.assign(globalThis, { __FARMSLOT_RELEASE_NOTE_COUNT__: 3 });
+  }
 });

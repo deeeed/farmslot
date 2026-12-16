@@ -38,6 +38,13 @@ function readUiCommits(): Array<[string, string]> {
   }
 }
 const uiCommits = readUiCommits();
+// The eager shell only needs to know whether the lazy release notes have anything to show.
+const releaseNotes = JSON.parse(
+  readFileSync(resolve(__dirname, 'src/generated/release-notes.json'), 'utf8'),
+) as { items?: unknown[] };
+const releaseNoteCount = (releaseNotes.items ?? []).filter(
+  (item) => typeof item === 'string' && item.length > 0,
+).length;
 
 const gatewayPort = Number(process.env.GATEWAY_PORT) || 7777;
 const gatewayHost = process.env.GATEWAY_PROXY_HOST || process.env.GATEWAY_HOST || '127.0.0.1';
@@ -67,6 +74,7 @@ export default defineConfig({
     __FARMSLOT_APP_VERSION__: JSON.stringify(appVersion),
     __FARMSLOT_BUILD_SHA__: JSON.stringify(uiCommits[0]?.[0] ?? ''),
     __FARMSLOT_UI_COMMITS__: JSON.stringify(uiCommits),
+    __FARMSLOT_RELEASE_NOTE_COUNT__: JSON.stringify(releaseNoteCount),
     'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify(
       devGatewayPortDefine(process.env),
     ),

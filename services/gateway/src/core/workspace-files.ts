@@ -4,6 +4,7 @@ export {
   readWorkspaceText,
   WORKSPACE_IMAGE_LIMIT,
   WORKSPACE_INLINE_IMAGE_LIMIT,
+  WORKSPACE_PDF_LIMIT,
   WORKSPACE_TEXT_LIMIT,
   workspaceMediaInfo,
   workspacePath,

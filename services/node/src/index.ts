@@ -713,7 +713,16 @@ async function handleRequest(
       case 'fs.list': {
         const root = requireString(params, 'root');
         const relPath = requireString(params, 'relPath');
-        const result = await fsList({ root, relPath });
+        const maxEntries =
+          typeof params.maxEntries === 'number' && params.maxEntries > 0
+            ? Math.floor(params.maxEntries)
+            : undefined;
+        const result = await fsList({
+          root,
+          relPath,
+          noSymlinks: params.noSymlinks === true,
+          maxEntries,
+        });
         sendResponse(frame.id, true, result);
         break;
       }

@@ -101,15 +101,19 @@ async function readRemoteExternalFile(
       noSymlinks: true,
     })) as { size: number; isFile?: boolean; isDirectory?: boolean };
     if (info.isDirectory) {
-      const { entries } = (await request('fs.list', {
+      // The node skips symlinks and special files and stops at the cap before returning.
+      const listing = (await request('fs.list', {
         root: remoteFile.root,
         relPath: remoteFile.relPath,
-      })) as { entries: Array<{ name: string; type: string }> };
+        noSymlinks: true,
+        maxEntries: WORKSPACE_DIRECTORY_ENTRY_LIMIT,
+      })) as { entries: Array<{ name: string; type: string }>; truncated?: boolean };
       return workspaceDirectoryResult(
         displayPath,
-        entries
+        listing.entries
           .slice(0, WORKSPACE_DIRECTORY_ENTRY_LIMIT + 1)
           .map((entry) => ({ name: entry.name, directory: entry.type === 'directory' })),
+        listing.truncated === true,
       );
     }
   } catch (error) {

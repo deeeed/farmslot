@@ -54,15 +54,30 @@ export function readWhatsNewSeenBuild(): string {
   return safeLsGet(WHATS_NEW_SEEN_BUILD_KEY) ?? '';
 }
 
+declare const __FARMSLOT_RELEASE_NOTE_COUNT__: number;
+
+function buildAdvanced(seenBuild: string): boolean {
+  return Boolean(seenBuild && COMMAND_CENTER_BUILD_SHA && seenBuild !== COMMAND_CENTER_BUILD_SHA);
+}
+
+/** Whether What's new has anything to render: release notes or a build-to-build delta. */
+export function whatsNewHasContent(): boolean {
+  const notes =
+    typeof __FARMSLOT_RELEASE_NOTE_COUNT__ !== 'undefined' ? __FARMSLOT_RELEASE_NOTE_COUNT__ : 0;
+  return notes > 0 || buildAdvanced(readWhatsNewSeenBuild());
+}
+
 export function maybeOpenWhatsNew(host: Pick<AppShellHost, 'whatsNewOpen'>, force = false): void {
   // Dev harness routes must stay unobstructed for recipe/CDP proof screenshots.
   if (!force && isDevRouteHash()) return;
   const seenBuild = readWhatsNewSeenBuild();
   // First boot records the loaded build so the next build reload can show its delta.
   if (!seenBuild) safeLsSet(WHATS_NEW_SEEN_BUILD_KEY, COMMAND_CENTER_BUILD_SHA);
+  // An open modal with nothing to render would still swallow Escape.
+  if (!whatsNewHasContent()) return;
   if (
     force ||
-    (seenBuild && COMMAND_CENTER_BUILD_SHA && seenBuild !== COMMAND_CENTER_BUILD_SHA) ||
+    buildAdvanced(seenBuild) ||
     isVersionNewer(COMMAND_CENTER_APP_VERSION, readWhatsNewSeenVersion())
   )
     host.whatsNewOpen = true;
