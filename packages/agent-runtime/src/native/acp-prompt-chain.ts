@@ -6,11 +6,6 @@ import type { NativeEventInput } from './types.js';
 
 export type AcpPromptOutcome = { result: unknown } | { error: unknown };
 
-interface PendingSteer {
-  seq: number;
-  commandId: string;
-}
-
 function addTokens(a: NativeTurnTokens | undefined, b: NativeTurnTokens | undefined) {
   if (!a || !b) return a ?? b;
   const optional = (key: 'cachedReadTokens' | 'cachedWriteTokens' | 'thoughtTokens') =>
@@ -77,12 +72,6 @@ function acpSteerRefusedEvent(commandId: string, error: unknown): NativeEventInp
   };
 }
 
-/** The turn goes on with the next prompt; an error the earlier one reported still shows. */
-function acpSupersededEvents(outcome: AcpPromptOutcome): NativeEventInput[] {
-  const [first] = acpPromptSettledEvents(outcome, {});
-  return 'error' in outcome ? [first!] : [];
-}
-
 const resultTokens = (outcome: AcpPromptOutcome) =>
   'result' in outcome ? acpTurnTokens(acpObject(outcome.result)) : undefined;
 
@@ -106,7 +95,7 @@ export function createAcpPromptChain(options: {
   let seq = 0;
   let live: number | undefined;
   let earlierTokens: NativeTurnTokens | undefined;
-  const steers: PendingSteer[] = [];
+  const steers: { seq: number; commandId: string }[] = [];
   const send = (blocks: AcpObject[]) => {
     const mine = ++seq;
     void options
@@ -133,7 +122,9 @@ export function createAcpPromptChain(options: {
     const tokens = addTokens(earlierTokens, resultTokens(outcome));
     const next = steers.shift();
     if (next) {
-      for (const event of acpSupersededEvents(outcome)) options.report(event);
+      // The turn goes on with the next prompt; an error the earlier one reported still shows.
+      const [failure] = acpPromptSettledEvents(outcome, {});
+      if ('error' in outcome) options.report(failure!);
       earlierTokens = tokens;
       live = next.seq;
       return options.taken(next.commandId);

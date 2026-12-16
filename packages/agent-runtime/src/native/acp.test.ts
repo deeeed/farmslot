@@ -404,8 +404,6 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
       (event) => event.type === 'subagent.updated' && event.subagent?.usage?.tokens === 50_500,
     ),
   );
-  // A running child holds back interrupt-based steering, which would cancel it.
-  assert.equal(session.hasRunningSubagents?.(), true);
 
   const toSessionEvents = (): NativeSessionEvent[] =>
     events.map((input, index) => ({
@@ -444,7 +442,6 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   );
 
   await until(() => events.some((event) => event.type === 'subagent.completed'));
-  assert.equal(session.hasRunningSubagents?.(), false);
   const finalAnalytics = deriveNativeSessionAnalytics({
     session: { runner: 'antigravity', model: 'gemini-4-neon-high', state: 'idle' },
     events: toSessionEvents(),

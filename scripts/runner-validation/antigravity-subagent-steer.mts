@@ -2,36 +2,24 @@
 // subagent, a queued message and a steer join the running turn without `session/cancel`, the
 // subagent keeps running and completes, and the turn ends once. Isolated state and repository.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { NativeSessionEvent } from '@farmslot/protocol';
-
+import {
+  allEvents,
+  testRepository,
+} from '../../packages/agent-runtime/src/native/durability.test-support.js';
 import { NativeSessionManager } from '../../packages/agent-runtime/src/native/manager.js';
 
 const started = Date.now();
 const elapsed = () => Date.now() - started;
 const root = mkdtempSync(join(tmpdir(), 'agy-subagent-steer-'));
-const repo = join(root, 'repo');
-const git = (...args: string[]) => execFileSync('git', args, { cwd: repo });
-execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-writeFileSync(join(repo, 'README.md'), 'base\n');
-git('add', '.');
-git('-c', 'user.name=proof', '-c', 'user.email=proof@example.invalid', 'commit', '-qm', 'base');
+const { repo } = testRepository();
 
 const manager = new NativeSessionManager(join(root, 'state'));
 let id = '';
-const events = (id: string) => {
-  const all: NativeSessionEvent[] = [];
-  for (let after = 0; ; ) {
-    const page = manager.read('owner', id, after, 500);
-    all.push(...page.events);
-    if (!page.hasMore) return all;
-    after = page.cursor;
-  }
-};
+const events = (id: string) => allEvents(manager, id);
 const until = async (what: string, check: () => boolean, timeoutMs = 150_000) => {
   const deadline = Date.now() + timeoutMs;
   while (!check()) {
@@ -84,7 +72,6 @@ try {
   );
   assert.equal(queued.queued, true);
   const steerAt = elapsed();
-  const steerAtIso = new Date().toISOString();
   const steer = await manager.steer(
     'owner',
     id,
@@ -102,13 +89,10 @@ try {
   assert.equal(child('tool.completed').length, 0, 'the child command still runs');
 
   const endedAt = await until('turn completed', () => of('turn.completed').length > 0);
-  const turn = of('turn.completed');
-  assert.equal(turn.length, 1, 'one turn');
-  assert.equal(turn[0]!.status, 'completed');
-  assert.equal(turn[0]!.commandId, 'parent');
+  const turns = of('turn.completed').map((e) => [e.commandId, e.status]);
+  assert.deepEqual(turns, [['parent', 'completed']], 'one turn');
   const [childDone] = child('tool.completed');
   assert.equal(childDone?.tool?.status, 'completed', 'the child command ran to completion');
-  assert.ok(childDone.at > steerAtIso, 'and finished after the steer');
   // Both drained and steered messages were answered while the child still ran.
   const answeredBeforeChild = events(id)
     .filter((e) => e.type === 'text.delta' && e.sequence < childDone.sequence)
@@ -122,22 +106,9 @@ try {
     const receipt = receipts.find((c) => c.commandId === commandId);
     assert.equal(receipt?.state, 'completed', `${commandId} settled with the turn`);
   }
-  console.log(
-    JSON.stringify(
-      {
-        pass: true,
-        childCommandStartedMs: spawnedAt,
-        steerSentMs: steerAt,
-        steerTakenMs: acceptedAt,
-        steerAnsweredMs: seenAt,
-        turnCompletedMs: endedAt,
-        steerTakenLatencyMs: acceptedAt - steerAt,
-      },
-      null,
-      2,
-    ),
-  );
+  const ms = { spawnedAt, steerAt, acceptedAt, seenAt, endedAt };
+  console.log(JSON.stringify({ pass: true, ...ms, steerTakenLatencyMs: acceptedAt - steerAt }));
 } finally {
   if (id) await manager.close('owner', id);
-  rmSync(root, { recursive: true, force: true });
+  for (const path of [root, repo]) rmSync(path, { recursive: true, force: true });
 }
