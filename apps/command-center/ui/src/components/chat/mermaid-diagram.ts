@@ -11,8 +11,6 @@ import { putCapped } from '../../utils/markdown.js';
 
 import { type MermaidImage, openMermaidDialog } from './mermaid-dialog.js';
 import type { FrameReply } from './mermaid-renderer-frame.js';
-// Built as a separate bundle: the frame loads it by URL, and it shares no chunk with this page.
-import frameModuleUrl from './mermaid-renderer-frame.ts?worker&url';
 import {
   buildRendererSrcdoc,
   parseSvgDimensions,
@@ -22,7 +20,7 @@ import {
 } from './mermaid-sandbox.js';
 import { mermaidCss } from './mermaid-styles.js';
 
-type Outcome = MermaidImage | { error: string };
+type Outcome = MermaidImage | { error: string; transient?: boolean };
 
 const COPIED_MS = 1200;
 const OUTCOME_LIMIT = 100;
@@ -36,36 +34,43 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
-let framePort: Promise<MessagePort> | undefined;
-let frameElement: HTMLIFrameElement | undefined;
-const pending = new Map<number, (reply: FrameReply) => void>();
+/** One render frame with the requests it owns; tearing it down fails only its own requests. */
+type Pending = Map<
+  number,
+  { resolve: (reply: FrameReply) => void; timer: ReturnType<typeof setTimeout> }
+>;
+type Renderer = { iframe: HTMLIFrameElement; port: Promise<MessagePort>; pending: Pending };
+let renderer: Renderer | undefined;
 let requests = 0;
 
-/** Drops the frame (it failed to start or stopped answering); the next diagram starts a new one. */
-function forgetFrame() {
-  frameElement?.remove();
-  frameElement = undefined;
-  framePort = undefined;
+/** Drops `owner` (it failed to start or stopped answering); the next diagram starts a new frame. */
+function teardown(owner: Renderer, error: string) {
+  if (renderer === owner) renderer = undefined;
+  owner.iframe.remove();
+  for (const { resolve, timer } of owner.pending.values()) {
+    clearTimeout(timer);
+    resolve({ error, transient: true });
+  }
+  owner.pending.clear();
 }
 
 function toReply(data: Record<string, unknown>): FrameReply {
-  const { svg, width, height, error } = data;
+  const { svg, width, height, error, transient } = data;
   if (typeof svg === 'string' && typeof width === 'number' && typeof height === 'number')
     return { svg, width, height };
-  return { error: typeof error === 'string' ? error : 'Mermaid renderer sent an unknown reply' };
+  return {
+    error: typeof error === 'string' ? error : 'Mermaid renderer sent an unknown reply',
+    transient: transient === true,
+  };
 }
 
-function startFrame(): Promise<MessagePort> {
+async function connect(iframe: HTMLIFrameElement, pending: Pending): Promise<MessagePort> {
+  // Resolved here, not at module load: only a browser that draws a diagram needs the frame bundle.
+  const { default: frameModuleUrl } = await import('./mermaid-renderer-frame.ts?worker&url');
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, '0'),
   ).join('');
-  const iframe = document.createElement('iframe');
-  iframe.setAttribute('aria-hidden', 'true');
-  iframe.tabIndex = -1;
-  iframe.style.cssText =
-    'position:fixed;left:-99999px;top:0;width:1200px;height:800px;border:0;visibility:hidden;pointer-events:none';
   iframe.srcdoc = buildRendererSrcdoc(new URL(frameModuleUrl, location.href).href, nonce);
-  frameElement = iframe;
   return new Promise<MessagePort>((resolve, reject) => {
     const done = () => {
       clearTimeout(timer);
@@ -82,8 +87,10 @@ function startFrame(): Promise<MessagePort> {
       const channel = new MessageChannel();
       channel.port1.onmessage = ({ data }: MessageEvent<unknown>) => {
         if (!isRecord(data) || typeof data.id !== 'number') return;
-        pending.get(data.id)?.(toReply(data));
+        const entry = pending.get(data.id);
         pending.delete(data.id);
+        if (entry) clearTimeout(entry.timer);
+        entry?.resolve(toReply(data));
       };
       iframe.contentWindow?.postMessage({ type: 'cm-mermaid-port' }, location.origin, [
         channel.port2,
@@ -95,31 +102,32 @@ function startFrame(): Promise<MessagePort> {
   });
 }
 
-function renderInFrame(source: string): Promise<FrameReply> {
-  if (!framePort) {
-    const starting = startFrame();
-    // A frame that fails to start is forgotten, so a later diagram tries again.
-    starting.catch(() => {
-      if (framePort === starting) forgetFrame();
-    });
-    framePort = starting;
-  }
-  return framePort.then(
-    (port) =>
-      new Promise<FrameReply>((resolve) => {
-        const id = ++requests;
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          forgetFrame();
-          resolve({ error: 'Mermaid renderer stopped answering' });
-        }, RENDER_TIMEOUT_MS);
-        pending.set(id, (reply) => {
-          clearTimeout(timer);
-          resolve(reply);
-        });
-        port.postMessage({ id, source });
-      }),
-  );
+function startRenderer(): Renderer {
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.tabIndex = -1;
+  iframe.style.cssText =
+    'position:fixed;left:-99999px;top:0;width:1200px;height:800px;border:0;visibility:hidden;pointer-events:none';
+  const pending: Pending = new Map();
+  const owner: Renderer = { iframe, pending, port: connect(iframe, pending) };
+  // A frame that fails to start is dropped, so a later diagram tries again.
+  owner.port.catch((error: unknown) => teardown(owner, message(error)));
+  return owner;
+}
+
+async function renderInFrame(source: string): Promise<FrameReply> {
+  const owner = (renderer ??= startRenderer());
+  const port = await owner.port.catch(() => undefined);
+  if (!port) return { error: 'Mermaid renderer did not start', transient: true };
+  return new Promise<FrameReply>((resolve) => {
+    const id = ++requests;
+    const timer = setTimeout(
+      () => teardown(owner, 'Mermaid renderer stopped answering'),
+      RENDER_TIMEOUT_MS,
+    );
+    owner.pending.set(id, { resolve, timer });
+    port.postMessage({ id, source });
+  });
 }
 
 async function draw(source: string): Promise<Outcome> {
@@ -137,8 +145,11 @@ function outcomeFor(source: string): Promise<Outcome> {
   let outcome = outcomes.get(source);
   if (outcome) return outcome;
   outcome = draw(source);
-  // A failed chunk load is not cached, so the next mount tries again.
-  outcome.catch(() => outcomes.delete(source));
+  // A renderer failure (not the diagram's) is not kept, so the next mount tries again.
+  void outcome.then(
+    (result) => 'transient' in result && result.transient && outcomes.delete(source),
+    () => outcomes.delete(source),
+  );
   putCapped(outcomes, source, outcome, OUTCOME_LIMIT);
   return outcome;
 }

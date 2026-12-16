@@ -19,13 +19,17 @@ export const MERMAID_RENDERER_CSP = (nonce: string) =>
   `script-src 'self' 'nonce-${checkedNonce(nonce)}'; style-src 'unsafe-inline'; ` +
   'img-src data:; font-src data:;';
 
-/** The frame document: the policy first, then one nonced module that loads the renderer. */
+const attribute = (value: string) =>
+  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * The frame document: the policy first, then the renderer as an external same-origin module. A
+ * srcdoc frame also inherits the page's policy, and the desktop app's allows no inline script.
+ */
 export function buildRendererSrcdoc(moduleUrl: string, nonce: string): string {
-  // JSON keeps the URL a string literal; `<` escaped keeps `</script>` from closing the element.
-  const url = JSON.stringify(moduleUrl).replace(/</g, '\\u003c');
   return (
     `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${MERMAID_RENDERER_CSP(nonce)}" />` +
-    `<script type="module" nonce="${nonce}">import ${url};</script>` +
+    `<script type="module" nonce="${nonce}" src="${attribute(moduleUrl)}"></script>` +
     '</head><body></body></html>'
   );
 }

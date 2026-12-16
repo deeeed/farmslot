@@ -26,15 +26,15 @@ test('the render frame policy allows no network and only its nonced module scrip
     assert.throws(() => MERMAID_RENDERER_CSP(nonce), /nonce/, nonce);
 });
 
-test('the frame document puts the policy first and keeps the module URL a string literal', () => {
-  const srcdoc = buildRendererSrcdoc('https://cc.test/assets/frame.js?</script><b>', NONCE);
+test('the frame document puts the policy first and loads the renderer as an attribute URL', () => {
+  const srcdoc = buildRendererSrcdoc('https://cc.test/assets/frame.js?a=1&b="><script>x', NONCE);
   assert.ok(srcdoc.indexOf('Content-Security-Policy') < srcdoc.indexOf('<script'));
-  assert.match(srcdoc, new RegExp(`<script type="module" nonce="${NONCE}">`));
-  assert.match(
-    srcdoc,
-    /import "https:\/\/cc\.test\/assets\/frame\.js\?\\u003c\/script>\\u003cb>";/,
+  assert.ok(
+    srcdoc.includes(
+      `<script type="module" nonce="${NONCE}" src="https://cc.test/assets/frame.js?a=1&amp;b=&quot;&gt;&lt;script&gt;x"></script>`,
+    ),
   );
-  assert.equal(srcdoc.match(/<\/script>/g)?.length, 1);
+  assert.equal(srcdoc.match(/<script/g)?.length, 1);
   assert.throws(() => buildRendererSrcdoc('/frame.js', 'x"><script>'), /nonce/);
 });
 

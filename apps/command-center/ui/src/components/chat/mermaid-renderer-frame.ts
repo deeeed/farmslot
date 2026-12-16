@@ -7,7 +7,10 @@ import { sanitizeHtml } from '../../utils/safe-html.js';
 
 import { parseSvgDimensions, serialized } from './mermaid-sandbox.js';
 
-export type FrameReply = { svg: string; width: number; height: number } | { error: string };
+/** `transient`: the renderer failed, not the diagram, so the page may try again later. */
+export type FrameReply =
+  | { svg: string; width: number; height: number }
+  | { error: string; transient?: boolean };
 
 type Mermaid = (typeof import('mermaid'))['default'];
 
@@ -86,7 +89,10 @@ async function render(source: string): Promise<FrameReply> {
   // throws synchronously, so the call itself sits inside the try.
   try {
     const { svg } = await api.render(id, source);
-    // DOMPurify's SVG allowlist keeps <image> and <feImage>: a diagram never needs one.
+    // DOMPurify's SVG allowlist keeps <image> and <feImage>. Dropping them would leave a diagram
+    // with holes, so a diagram that has one shows as source instead.
+    if (/<(?:image|feimage)\b/i.test(svg))
+      return { error: 'Mermaid image nodes are not supported' };
     return standalone(sanitizeHtml(svg, { forbidTags: ['image', 'feimage'] }));
   } catch (error) {
     document.getElementById(`d${id}`)?.remove();
@@ -108,7 +114,7 @@ export function bootMermaidFrame(): void {
       const { id, source } = data;
       void serialized(() => render(source)).then(
         (reply) => port.postMessage({ id, ...reply }),
-        (error: unknown) => port.postMessage({ id, error: message(error) }),
+        (error: unknown) => port.postMessage({ id, error: message(error), transient: true }),
       );
     };
   });
