@@ -477,6 +477,8 @@ export class NativeWorkspace extends LitElement {
       dimensions: media.dimensions,
       loadError: media.loadError || undefined,
       resolveSrc: () => media.resolveSrc(target, source),
+      onOpenEntry: (path) =>
+        void (/^~?\//.test(path) ? this.openExternalPath(path) : this.openPath(path)),
       onSelectBg: (bg) => (this.mediaBg = bg),
       onSelectZoom: (zoom) => (this.mediaZoom = zoom),
       onSelectHtmlView: (mode) => (this.htmlView = mode),

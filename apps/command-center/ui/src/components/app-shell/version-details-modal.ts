@@ -2,7 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 
 import { type NodeInfo, sourceObservationAge } from '@farmslot/protocol';
 
-import { COMMAND_CENTER_APP_VERSION, COMMAND_CENTER_RELEASE_NOTES } from '../../build-info.js';
+import { COMMAND_CENTER_APP_VERSION } from '../../build-info.js';
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { heldDataIsSaved } from '../shared/resource-query-controller.js';
@@ -14,6 +14,7 @@ import {
   resolveReleaseState,
   retryVersionReadErrors,
   updateFreshnessLabel,
+  whatsNewHasContent,
 } from './modals-controller.js';
 import type { AppShellHost } from './types.js';
 
@@ -267,7 +268,7 @@ export function renderVersionDetailsModalContent(host: AppShellHost): TemplateRe
             ${host.versionDetailsCopied ? 'Copied' : 'Copy diagnostics JSON'}
           </button>
           <a href="#doctor" @click=${() => (host.versionDetailsOpen = false)}>Open Doctor</a>
-          ${COMMAND_CENTER_RELEASE_NOTES.items.length
+          ${whatsNewHasContent()
             ? html`<button
                 @click=${() => {
                   host.versionDetailsOpen = false;

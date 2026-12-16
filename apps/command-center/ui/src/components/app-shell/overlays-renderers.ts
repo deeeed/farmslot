@@ -2,7 +2,6 @@ import { html, nothing } from 'lit';
 
 import { sourceObservationAge } from '@farmslot/protocol';
 
-import { COMMAND_CENTER_RELEASE_NOTES } from '../../build-info.js';
 import { isUpdateNoticeOpen } from '../../utils/notification-tray.js';
 import type { CommandPaletteItem } from '../shared/command-palette-model.js';
 import {
@@ -44,14 +43,13 @@ export function renderUpdateBanner(host: AppShellHost) {
 }
 
 export function renderWhatsNewModal(host: AppShellHost) {
-  if (!host.whatsNewOpen || !COMMAND_CENTER_RELEASE_NOTES.items.length) return nothing;
+  if (!host.whatsNewOpen) return nothing;
   return renderLazyOverlay(
     shellLazyPanels,
     'whats-new',
     () => html`
       <whats-new-modal
         .open=${host.whatsNewOpen}
-        .notes=${COMMAND_CENTER_RELEASE_NOTES}
         @dismiss=${() => dismissWhatsNew(host)}
       ></whats-new-modal>
     `,

@@ -15,6 +15,7 @@ import {
   nativeFileReadParams,
   type NativeFileRouteParams,
   nativeFileRouteTarget,
+  nativeFileUnsupportedPreview,
   nativeMarkdownDefaultView,
 } from '../../lib/native-workspace-target';
 import { getResourceNativeOwnerId } from '../../lib/resource-cache';
@@ -105,6 +106,7 @@ export function useNativeFileController(
     },
     [sessionId, path],
   );
+  const unsupported = nativeFileUnsupportedPreview(observation.data);
   return {
     viewModel: {
       route,
@@ -114,9 +116,11 @@ export function useNativeFileController(
       markdown,
       mode,
       selectable,
-      content: observation.data?.content,
-      status: route ? observation.status : ('error' as const),
-      error: route ? observation.error?.message : 'This file link is missing its session or path.',
+      content: unsupported ? undefined : observation.data?.content,
+      status: route && !unsupported ? observation.status : ('error' as const),
+      error: route
+        ? (unsupported ?? observation.error?.message)
+        : 'This file link is missing its session or path.',
     },
     actions: {
       setMode: (next: 'rendered' | 'raw') => setView(next),

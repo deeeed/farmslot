@@ -1,0 +1,2 @@
+- External, slot and exact-root folder links (including an allowlisted root or a slot root itself) return a bounded listing on local and remote nodes; remote listings come from the node with symlinks skipped and the 500-entry cap applied there.
+- Allowlisted PDFs stream through the authenticated media route with `nosniff`, and the route refuses PDFs over 32 MB with HTTP 413 on local and remote nodes.

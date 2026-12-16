@@ -2,6 +2,7 @@ import type {
   NativeSessionTargetParams,
   NativeWorkerControlTarget,
   NativeWorkspacePathParams,
+  NativeWorkspaceReadResult,
 } from '@farmslot/protocol';
 
 import {
@@ -125,4 +126,17 @@ export function nativeFileReadParams(
     path,
     ...(isExternalNativeFilePath(path) ? { allowExternal: true } : {}),
   };
+}
+
+/**
+ * Why a read has no source to show here: a folder listing or a PDF reads as empty `content`,
+ * which the source viewer would render as a blank file.
+ */
+export function nativeFileUnsupportedPreview(
+  result: Pick<NativeWorkspaceReadResult, 'directory' | 'mediaKind'> | undefined,
+): string | undefined {
+  if (result?.directory) return 'This link is a folder. Open it in Command Center to browse it.';
+  if (result?.mediaKind === 'pdf')
+    return 'PDF preview is not available here. Open it in Command Center.';
+  return undefined;
 }

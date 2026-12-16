@@ -2,6 +2,11 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 
 import {
+  streamedWorkspaceMediaResult,
+  WORKSPACE_DIRECTORY_ENTRY_LIMIT,
+  workspaceDirectoryResult,
+} from '@farmslot/agent-runtime/native/workspace-files';
+import {
   FILE_TRANSFER_CHUNK_MAX_BYTES,
   Methods,
   type NativeSessionReadResult,
@@ -88,13 +93,29 @@ async function readRemoteExternalFile(
   remoteRequest?: (machine: string, method: string, params: unknown) => Promise<unknown>,
 ): Promise<NativeWorkspaceReadResult> {
   const request = createExternalRemoteRequester(remoteFile.machine, remoteRequest);
-  let info: { size: number; isFile?: boolean };
+  let info: { size: number; isFile?: boolean; isDirectory?: boolean };
   try {
     info = (await request('fs.stat', {
       root: remoteFile.root,
       relPath: remoteFile.relPath,
       noSymlinks: true,
-    })) as { size: number; isFile?: boolean };
+    })) as { size: number; isFile?: boolean; isDirectory?: boolean };
+    if (info.isDirectory) {
+      // The node skips symlinks and special files and stops at the cap before returning.
+      const listing = (await request('fs.list', {
+        root: remoteFile.root,
+        relPath: remoteFile.relPath,
+        noSymlinks: true,
+        maxEntries: WORKSPACE_DIRECTORY_ENTRY_LIMIT,
+      })) as { entries: Array<{ name: string; type: string }>; truncated?: boolean };
+      return workspaceDirectoryResult(
+        displayPath,
+        listing.entries
+          .slice(0, WORKSPACE_DIRECTORY_ENTRY_LIMIT + 1)
+          .map((entry) => ({ name: entry.name, directory: entry.type === 'directory' })),
+        listing.truncated === true,
+      );
+    }
   } catch (error) {
     return mapExternalFsError(error);
   }
@@ -102,16 +123,12 @@ async function readRemoteExternalFile(
     throw new GatewayMethodError('INVALID_PARAMS', 'Select a regular file');
   }
   const media = workspaceMediaInfo(displayPath);
-  if (media?.mediaKind === 'audio' || media?.mediaKind === 'video') {
-    return {
-      path: displayPath,
-      content: '',
-      mimeType: media.mimeType,
-      mediaKind: media.mediaKind,
-      sizeBytes: info.size,
-      truncated: false,
-      totalLines: 0,
-    };
+  if (media?.mediaKind === 'audio' || media?.mediaKind === 'video' || media?.mediaKind === 'pdf') {
+    try {
+      return streamedWorkspaceMediaResult(displayPath, media, info.size);
+    } catch (error) {
+      return mapExternalFsError(error);
+    }
   }
   if (media?.mediaKind === 'image') {
     if (info.size > WORKSPACE_IMAGE_LIMIT) {
@@ -173,7 +190,7 @@ async function readLocalExternalFile(
       localTarget,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
-    return await readWorkspaceFileHandle(handle, displayPath);
+    return await readWorkspaceFileHandle(handle, displayPath, localTarget);
   } catch (error) {
     return mapExternalFsError(error);
   } finally {

@@ -1,6 +1,17 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, lstat, mkdir, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import {
+  access,
+  lstat,
+  mkdir,
+  open,
+  opendir,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+} from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import {
@@ -98,7 +109,25 @@ async function assertDestinationAbsent(target: string, relPath: string) {
   throw conflictError('destination-exists', await currentFileHash(target, relPath));
 }
 
-export async function fsList(params: NodeFsPathParams): Promise<{ entries: FsEntry[] }> {
+/** Preview listings: no symlinks, special files or `.git`, capped on the node before any stat. */
+async function listWithoutSymlinks(
+  target: string,
+  maxEntries = Number.POSITIVE_INFINITY,
+): Promise<{ entries: FsEntry[]; truncated: boolean }> {
+  const entries: FsEntry[] = [];
+  for await (const entry of await opendir(target)) {
+    if (entry.name.toLowerCase() === '.git' || (!entry.isFile() && !entry.isDirectory())) continue;
+    if (entries.length >= maxEntries) return { entries, truncated: true };
+    entries.push({ name: entry.name, type: entry.isDirectory() ? 'directory' : 'file' });
+  }
+  return { entries, truncated: false };
+}
+
+export async function fsList(
+  params: NodeFsPathParams & { noSymlinks?: boolean; maxEntries?: number },
+): Promise<{ entries: FsEntry[]; truncated?: boolean }> {
+  if (params.noSymlinks)
+    return listWithoutSymlinks(await assertNoSymlinks(params), params.maxEntries);
   const { target } = confinedPath(params);
   const dirEntries = await readdir(target, { withFileTypes: true });
   const entries: FsEntry[] = [];

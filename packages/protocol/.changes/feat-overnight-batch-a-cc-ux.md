@@ -1,0 +1,1 @@
+- Native workspace reads accept `mediaKind: 'pdf'` and return a bounded `directory` listing when the path is a folder.

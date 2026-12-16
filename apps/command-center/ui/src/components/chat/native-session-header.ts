@@ -146,6 +146,18 @@ interface NativeSessionHeaderContext {
   onCopyCwd?: () => void;
 }
 
+/** Compact badge naming the node that hosts the session, kept apart from the CWD chip. */
+export function renderSessionNodeBadge(executionNodeId?: string) {
+  const node = executionNodeId?.trim();
+  if (!node) return nothing;
+  return html`<span
+    class="node-badge"
+    data-testid="native-session-node-badge"
+    title=${`Session runs on node ${node}`}
+    ><span class="node-badge-label">node</span>${node}</span
+  >`;
+}
+
 function renderHeaderTargetControls(ctx: NativeSessionHeaderContext) {
   if (ctx.fixedTarget) {
     return html`<strong>Co-Pilot</strong><a href="#native">Launch another agent</a>`;
@@ -320,6 +332,7 @@ function renderCompactWorkerHeader(
         <strong class="worker-role-chip" data-testid="native-worker-label"
           >${ctx.worker!.label}</strong
         >
+        ${renderSessionNodeBadge(session?.executionNodeId)}
         ${session && ctx.connected && ctx.caughtUp && ctx.livenessSummary
           ? html`<native-session-liveness-pill
               .sessionState=${session.state}
@@ -367,37 +380,42 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
       : '';
   return html`
     <div class="bar">
-      ${renderHeaderTargetControls(ctx)}
-      ${session && !ctx.compact
-        ? renderRunnerModelBadge({
-            runner: session.runner,
-            model: session.observedModel || session.model,
-          })
-        : nothing}
-      ${renderHeaderRenameControl(ctx, session)}
-      ${renderSessionCwdChip({
-        cwd: session?.cwd,
-        homeDirectory: ctx.cwdHomeDirectory,
-        copied: ctx.cwdCopied,
-        onCopy: ctx.onCopyCwd,
-      })}
-      ${session && ctx.connected && ctx.caughtUp && ctx.livenessSummary
-        ? html`<native-session-liveness-pill
-            .sessionState=${session.state}
-            .summary=${ctx.livenessSummary}
-            .active=${ctx.connected && ctx.caughtUp}
-          ></native-session-liveness-pill>`
-        : nothing}
-      ${session && !ctx.worker && ctx.pinAllowed !== false
-        ? html`<workspace-pin
-            data-testid="native-session-pin"
-            .nativeSessionId=${session.id}
-            .executionNodeId=${session.executionNodeId}
-            .workspaceScope=${ctx.workspaceScope ?? ''}
-            .label=${pinLabel}
-          ></workspace-pin>`
-        : nothing}
-      ${renderSavedJournalButton(ctx)} ${renderHeaderUtilityButtons(ctx, session)}
+      <div class="bar-group bar-group--identity">
+        ${renderHeaderTargetControls(ctx)}
+        ${session && !ctx.compact
+          ? renderRunnerModelBadge({
+              runner: session.runner,
+              model: session.observedModel || session.model,
+            })
+          : nothing}
+        ${renderSessionNodeBadge(session?.executionNodeId)}
+        ${renderHeaderRenameControl(ctx, session)}
+        ${renderSessionCwdChip({
+          cwd: session?.cwd,
+          homeDirectory: ctx.cwdHomeDirectory,
+          copied: ctx.cwdCopied,
+          onCopy: ctx.onCopyCwd,
+        })}
+        ${session && ctx.connected && ctx.caughtUp && ctx.livenessSummary
+          ? html`<native-session-liveness-pill
+              .sessionState=${session.state}
+              .summary=${ctx.livenessSummary}
+              .active=${ctx.connected && ctx.caughtUp}
+            ></native-session-liveness-pill>`
+          : nothing}
+        ${session && !ctx.worker && ctx.pinAllowed !== false
+          ? html`<workspace-pin
+              data-testid="native-session-pin"
+              .nativeSessionId=${session.id}
+              .executionNodeId=${session.executionNodeId}
+              .workspaceScope=${ctx.workspaceScope ?? ''}
+              .label=${pinLabel}
+            ></workspace-pin>`
+          : nothing}
+      </div>
+      <div class="bar-group bar-group--actions">
+        ${renderSavedJournalButton(ctx)} ${renderHeaderUtilityButtons(ctx, session)}
+      </div>
     </div>
     <native-read-status .context=${status}></native-read-status>
     ${renderHostUpdatePendingNotice(ctx.hostUpdatePending)}

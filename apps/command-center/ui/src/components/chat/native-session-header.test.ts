@@ -952,3 +952,47 @@ test('only the native-only shell gets the session switcher', () => {
   assert.equal(headerSessionSwitcher(host({ worker: {} })), undefined);
   assert.equal(headerSessionSwitcher(host({ fixedTarget: true })), undefined);
 });
+
+test('header shows the execution node badge apart from the CWD chip and follows session switches', () => {
+  const header = (session: NativeSessionInfo, compact = false) =>
+    litText(
+      renderNativeSessionHeader({
+        compact,
+        worker: compact ? makeWorkerTarget(session) : undefined,
+        selectedId: session.id,
+        selectedNodeId: session.executionNodeId,
+        session,
+        connected: true,
+        caughtUp: true,
+        busy: false,
+        workspace: false,
+        workspaceAllowed: true,
+        taskHistory: false,
+        fullscreen: false,
+        requestCount: 0,
+        toggleFullscreen() {},
+        refresh() {},
+        toggleWorkspace() {},
+      }),
+    );
+  const nodeBadge = (text: string) =>
+    /data-testid="native-session-node-badge"[\s\S]*?node<\/span>([^<]*)<\/span/.exec(text)?.[1];
+
+  const macwork = header(makeNativeSession('sess-a', { executionNodeId: 'macwork' }));
+  assert.equal(nodeBadge(macwork), 'macwork');
+  assert.match(
+    macwork,
+    /bar-group--identity[\s\S]*native-session-node-badge[\s\S]*bar-group--actions/,
+  );
+  assert.ok(
+    macwork.indexOf('native-session-node-badge') < macwork.indexOf('native-session-cwd-chip'),
+  );
+  assert.equal(
+    nodeBadge(header(makeNativeSession('sess-b', { executionNodeId: 'biggy' }))),
+    'biggy',
+  );
+  assert.equal(
+    nodeBadge(header(makeNativeSession('sess-w', { executionNodeId: 'mini' }), true)),
+    'mini',
+  );
+});

@@ -177,6 +177,11 @@ function relativeInsideRoot(root: string, target: string): string | null {
   return rel;
 }
 
+/** Like `relativeInsideRoot`, but the root itself is `.`: a link to a root lists that folder. */
+function relativeWithinRoot(root: string, target: string): string | null {
+  return target === root ? '.' : relativeInsideRoot(root, target);
+}
+
 async function tryResolveLocalSlotMatch(
   normalizedPath: string,
   slots: readonly RegisteredSlotRoot[],
@@ -189,8 +194,8 @@ async function tryResolveLocalSlotMatch(
       continue;
     }
     const rel =
-      relativeInsideRoot(slot.root, normalizedPath) ??
-      relativeInsideRoot(canonicalRoot, normalizedPath);
+      relativeWithinRoot(slot.root, normalizedPath) ??
+      relativeWithinRoot(canonicalRoot, normalizedPath);
     if (!rel) continue;
     try {
       const target = await workspacePath(canonicalRoot, rel);
@@ -212,18 +217,15 @@ function tryResolveRemoteSlotMatch(
   slots: readonly RegisteredSlotRoot[],
 ): ExternalWorkspaceResolution | null {
   for (const slot of slots) {
-    const rel = relativeInsideRoot(slot.root, normalizedPath);
+    const rel = relativeWithinRoot(slot.root, normalizedPath);
     if (!rel) continue;
     const parts = rel.split('/').filter((part) => part && part !== '.');
-    if (
-      parts.length === 0 ||
-      parts.some((part) => part === '..' || part.toLowerCase() === '.git')
-    ) {
+    if (parts.some((part) => part === '..' || part.toLowerCase() === '.git')) {
       throw new GatewayMethodError('AUTH_FORBIDDEN', 'Path outside slot workspace is not allowed');
     }
     return {
       displayPath: normalizedPath,
-      remoteFile: { machine, root: slot.root, relPath: parts.join('/') },
+      remoteFile: { machine, root: slot.root, relPath: parts.join('/') || '.' },
       externalSource: { kind: 'slot', label: slot.slotId, root: slot.root },
     };
   }
@@ -365,7 +367,7 @@ async function resolveLayer2ExternalTarget(params: {
     );
   }
   if (
-    !roots.some((root) => !root.blockedReason && relativeInsideRoot(root.canonical, canonicalPath))
+    !roots.some((root) => !root.blockedReason && relativeWithinRoot(root.canonical, canonicalPath))
   ) {
     throw new GatewayMethodError('AUTH_FORBIDDEN', OUTSIDE_ALLOWLIST_MSG);
   }

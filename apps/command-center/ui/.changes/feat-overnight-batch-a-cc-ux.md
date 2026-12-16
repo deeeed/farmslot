@@ -1,0 +1,3 @@
+- Chat header shows a node badge for the session's execution node and wraps its controls into identity and action groups on narrow panes.
+- Directory links in chat open a clickable folder listing, and PDF links render in the embedded viewer.
+- After a UI build reload, What's new lists only the commits between the previous and current build, with full release notes collapsed below.

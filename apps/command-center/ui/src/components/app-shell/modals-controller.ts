@@ -8,7 +8,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import {
   COMMAND_CENTER_APP_VERSION,
-  COMMAND_CENTER_RELEASE_NOTES,
+  COMMAND_CENTER_BUILD_SHA,
   isVersionNewer,
 } from '../../build-info.js';
 import { gateway } from '../../gateway-client.js';
@@ -20,6 +20,7 @@ import {
   writeWhatsNewSeenVersion,
 } from '../../utils/app-shell-storage.js';
 import { publishUpdateNotice, updateNoticeKey } from '../../utils/notification-tray.js';
+import { safeLsGet, safeLsSet } from '../../utils/storage.js';
 
 import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
@@ -46,18 +47,45 @@ export function updateFreshnessLabel(update: GatewayUpdateStatus | null | undefi
     : 'up to date';
 }
 
-export function maybeOpenWhatsNew(host: AppShellHost, force = false): void {
-  // Dev harness routes must stay unobstructed for recipe/CDP proof screenshots.
-  if (!force && isDevRouteHash()) return;
-  const notes = COMMAND_CENTER_RELEASE_NOTES;
-  if (!notes.items.length) return;
-  const seenVersion = readWhatsNewSeenVersion();
-  if (!force && !isVersionNewer(notes.version, seenVersion)) return;
-  host.whatsNewOpen = true;
+const WHATS_NEW_SEEN_BUILD_KEY = 'farmslot:whats-new-seen-build';
+
+/** The UI build the operator last acknowledged: the `oldSha` of a reload's `oldSha..newSha` delta. */
+export function readWhatsNewSeenBuild(): string {
+  return safeLsGet(WHATS_NEW_SEEN_BUILD_KEY) ?? '';
 }
 
-export function dismissWhatsNew(host: AppShellHost): void {
-  writeWhatsNewSeenVersion(COMMAND_CENTER_RELEASE_NOTES.version);
+declare const __FARMSLOT_RELEASE_NOTE_COUNT__: number;
+
+function buildAdvanced(seenBuild: string): boolean {
+  return Boolean(seenBuild && COMMAND_CENTER_BUILD_SHA && seenBuild !== COMMAND_CENTER_BUILD_SHA);
+}
+
+/** Whether What's new has anything to render: release notes or a build-to-build delta. */
+export function whatsNewHasContent(): boolean {
+  const notes =
+    typeof __FARMSLOT_RELEASE_NOTE_COUNT__ !== 'undefined' ? __FARMSLOT_RELEASE_NOTE_COUNT__ : 0;
+  return notes > 0 || buildAdvanced(readWhatsNewSeenBuild());
+}
+
+export function maybeOpenWhatsNew(host: Pick<AppShellHost, 'whatsNewOpen'>, force = false): void {
+  // Dev harness routes must stay unobstructed for recipe/CDP proof screenshots.
+  if (!force && isDevRouteHash()) return;
+  const seenBuild = readWhatsNewSeenBuild();
+  // First boot records the loaded build so the next build reload can show its delta.
+  if (!seenBuild) safeLsSet(WHATS_NEW_SEEN_BUILD_KEY, COMMAND_CENTER_BUILD_SHA);
+  // An open modal with nothing to render would still swallow Escape.
+  if (!whatsNewHasContent()) return;
+  if (
+    force ||
+    buildAdvanced(seenBuild) ||
+    isVersionNewer(COMMAND_CENTER_APP_VERSION, readWhatsNewSeenVersion())
+  )
+    host.whatsNewOpen = true;
+}
+
+export function dismissWhatsNew(host: Pick<AppShellHost, 'whatsNewOpen'>): void {
+  writeWhatsNewSeenVersion(COMMAND_CENTER_APP_VERSION);
+  safeLsSet(WHATS_NEW_SEEN_BUILD_KEY, COMMAND_CENTER_BUILD_SHA);
   host.whatsNewOpen = false;
 }
 

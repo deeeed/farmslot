@@ -1,16 +1,23 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { DEFAULT_PI_MODEL, type Principal } from '@farmslot/protocol';
+import {
+  WORKSPACE_DIRECTORY_ENTRY_LIMIT,
+  WORKSPACE_PDF_LIMIT,
+} from '@farmslot/agent-runtime/native/workspace-files';
+import { DEFAULT_PI_MODEL, type NodeFsPathParams, type Principal } from '@farmslot/protocol';
 
+import { fsList, fsReadChunk, fsRealpath, fsStat } from '../../../node/src/commands/fs.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { readWorkspaceText, WORKSPACE_TEXT_LIMIT, workspacePath } from '../core/workspace-files.js';
 import { nodeModelCatalogs } from '../runners/model-catalog.js';
 import { getRunnerDefinition } from '../runners/registry.js';
+import { createGatewayAuthRuntime } from '../security/auth.js';
 
 import {
   nativeModelPreferences,
@@ -19,7 +26,14 @@ import {
   nativeWorkspaceDiff,
   nativeWorkspaceList,
 } from './native-workspace.js';
-import { readExternalNativeWorkspaceFile } from './native-workspace-external.js';
+import {
+  type ExternalWorkspaceDeps,
+  readExternalNativeWorkspaceFile,
+} from './native-workspace-external.js';
+import {
+  isAllowedNativeWorkspaceMediaMime,
+  serveNativeWorkspaceFileRequest,
+} from './native-workspace-file.js';
 
 test('workspace reads reject traversal, symlinks, directories, binary and oversized files', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'native-files-'));
@@ -586,4 +600,182 @@ test('external workspace read on remote node checks realpath denylist before rea
     /sensitive-file protection/,
   );
   assert.equal(remoteReadAttempted, false);
+});
+
+test('external directory links list allowlisted folders and PDFs stream as media', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'native-ext-dir-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sessionCwd = path.join(root, 'workspace');
+  const perps = path.join(root, 'dev', '11-us-perps');
+  await mkdir(path.join(perps, 'notes'), { recursive: true });
+  await mkdir(sessionCwd, { recursive: true });
+  await mkdir(path.join(root, 'private'));
+  await writeFile(path.join(perps, 'adr-0071-explainer.pdf'), '%PDF-1.4\n');
+  await symlink(path.join(root, 'private'), path.join(perps, 'linked'));
+  await symlink(path.join(root, 'private'), path.join(root, 'dev', 'escape'));
+  const deps: ExternalWorkspaceDeps = {
+    resolveHomeDir: async () => root,
+    listSlotRoots: async () => [],
+    readExternalFileSettings: async () => ({ externalFileAllowlistRoots: ['~/dev'] }),
+    resolveSession: async () => ({
+      session: { id: 's', cwd: sessionCwd, executionNodeId: 'local', approvalMode: 'bypass' },
+      owner: ADMIN_PRINCIPAL.id,
+    }),
+  };
+  const read = (target: string) =>
+    readExternalNativeWorkspaceFile(ADMIN_PRINCIPAL, { sessionId: 's', path: target }, true, deps);
+
+  const listing = await read('~/dev/11-us-perps');
+  assert.deepEqual(listing.directory?.entries, [
+    { path: `${perps}/notes`, name: 'notes', directory: true },
+    { path: `${perps}/adr-0071-explainer.pdf`, name: 'adr-0071-explainer.pdf', directory: false },
+  ]);
+  const pdf = await read(`${perps}/adr-0071-explainer.pdf`);
+  assert.equal(pdf.mediaKind, 'pdf');
+  assert.equal(pdf.content, '');
+  for (const denied of [path.join(root, 'private'), '~/dev/escape', `${perps}/linked`])
+    await assert.rejects(read(denied), { code: 'AUTH_FORBIDDEN' });
+  assert.equal(isAllowedNativeWorkspaceMediaMime('application/pdf'), true);
+  assert.equal(isAllowedNativeWorkspaceMediaMime('application/zip'), false);
+});
+
+test('remote folder listings come from the node already filtered and capped', async (t) => {
+  const home = await realpath(await mkdtemp(path.join(tmpdir(), 'native-ext-remote-dir-')));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const perps = path.join(home, 'dev', '11-us-perps');
+  const big = path.join(home, 'dev', 'big');
+  await mkdir(path.join(perps, 'notes'), { recursive: true });
+  await mkdir(big, { recursive: true });
+  await mkdir(path.join(home, 'private'));
+  await writeFile(path.join(perps, 'deck.pdf'), '%PDF-1.4\n');
+  await symlink(path.join(home, 'private'), path.join(perps, 'outside'));
+  await symlink(path.join(perps, 'deck.pdf'), path.join(perps, 'alias.pdf'));
+  await Promise.all(
+    Array.from({ length: WORKSPACE_DIRECTORY_ENTRY_LIMIT + 1 }, (_, index) =>
+      writeFile(path.join(big, `f${index}.txt`), ''),
+    ),
+  );
+  const listed: number[] = [];
+  const deps: ExternalWorkspaceDeps = {
+    resolveHomeDir: async () => home,
+    listSlotRoots: async () => [],
+    readExternalFileSettings: async () => ({
+      externalFileAllowlistRoots: ['~/dev/11-us-perps', '~/dev/big'],
+    }),
+    resolveSession: async () => ({
+      session: {
+        id: 'r',
+        cwd: path.join(home, 'w'),
+        executionNodeId: 'worker-mac',
+        approvalMode: 'bypass',
+      },
+      owner: ADMIN_PRINCIPAL.id,
+    }),
+    remoteRequest: async (_machine, method, params) => {
+      if (method === 'fs.realpath') return fsRealpath(params as NodeFsPathParams);
+      if (method === 'fs.stat') return fsStat(params as NodeFsPathParams);
+      if (method === 'fs.list') {
+        const result = await fsList(params as Parameters<typeof fsList>[0]);
+        listed.push(result.entries.length);
+        return result;
+      }
+      throw new Error(`Unexpected remote method ${method}`);
+    },
+  };
+  const read = (target: string) =>
+    readExternalNativeWorkspaceFile(ADMIN_PRINCIPAL, { sessionId: 'r', path: target }, true, deps);
+
+  // ~/dev/11-us-perps is itself the allowlisted root: an exact root link lists that folder.
+  const listing = await read('~/dev/11-us-perps');
+  assert.deepEqual(
+    listing.directory?.entries.map((entry) => entry.name),
+    ['notes', 'deck.pdf'],
+    'symlinked folders and files never reach the gateway',
+  );
+  const capped = await read('~/dev/big');
+  assert.equal(capped.directory?.entries.length, WORKSPACE_DIRECTORY_ENTRY_LIMIT);
+  assert.equal(capped.directory?.truncated, true);
+  assert.deepEqual(listed, [2, WORKSPACE_DIRECTORY_ENTRY_LIMIT], 'the node stops at the cap');
+  await assert.rejects(read('~/dev'), { code: 'AUTH_FORBIDDEN' });
+  await assert.rejects(read('~/private'), { code: 'AUTH_FORBIDDEN' });
+});
+
+test('exact allowlisted and registered slot roots open as folder listings', async (t) => {
+  const home = await realpath(await mkdtemp(path.join(tmpdir(), 'native-ext-roots-')));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const slot = path.join(home, 'slots', 'slot-a');
+  await mkdir(path.join(home, 'dev', 'repo'), { recursive: true });
+  await mkdir(path.join(slot, 'src'), { recursive: true });
+  await mkdir(path.join(home, 'devious'));
+  const deps: ExternalWorkspaceDeps = {
+    resolveHomeDir: async () => home,
+    listSlotRoots: async () => [{ slotId: 'slot-a', root: slot }],
+    readExternalFileSettings: async () => ({ externalFileAllowlistRoots: ['~/dev'] }),
+    resolveSession: async () => ({
+      session: {
+        id: 's',
+        cwd: path.join(home, 'w'),
+        executionNodeId: 'local',
+        approvalMode: 'bypass',
+      },
+      owner: ADMIN_PRINCIPAL.id,
+    }),
+  };
+  const read = (target: string) =>
+    readExternalNativeWorkspaceFile(ADMIN_PRINCIPAL, { sessionId: 's', path: target }, true, deps);
+  assert.deepEqual(
+    (await read('~/dev')).directory?.entries.map((entry) => entry.name),
+    ['repo'],
+  );
+  const slotRoot = await read(slot);
+  assert.deepEqual(
+    slotRoot.directory?.entries.map((entry) => entry.name),
+    ['src'],
+  );
+  assert.equal(slotRoot.externalSource?.kind, 'slot');
+  for (const sibling of ['~/devious', path.join(home, 'slots')])
+    await assert.rejects(read(sibling), { code: 'AUTH_FORBIDDEN' });
+});
+
+test('the media route refuses PDFs over the preview cap with 413 on local and remote nodes', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'native-ws-pdf-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = path.join(root, 'repo');
+  await mkdir(cwd, { recursive: true });
+  await writeFile(path.join(cwd, 'ok.pdf'), '%PDF-1.4\n');
+  await writeFile(path.join(cwd, 'huge.pdf'), '');
+  await truncate(path.join(cwd, 'huge.pdf'), WORKSPACE_PDF_LIMIT + 1);
+  const runtime = createGatewayAuthRuntime({
+    FARMSLOT_HOME: path.join(root, 'home'),
+    GATEWAY_HOST: '127.0.0.1',
+  });
+  let node = 'local';
+  const server = http.createServer((req, res) => {
+    void serveNativeWorkspaceFileRequest(req, res, runtime, {
+      resolveSession: async () => ({ id: 's', cwd, executionNodeId: node }),
+      remoteRequest: async (_machine, method, params) => {
+        if (method === 'fs.stat') return fsStat(params as NodeFsPathParams);
+        if (method === 'fs.readChunk')
+          return fsReadChunk(params as Parameters<typeof fsReadChunk>[0]);
+        throw new Error(`Unexpected remote method ${method}`);
+      },
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  for (node of ['local', 'worker-mac']) {
+    const url = (file: string) =>
+      `http://127.0.0.1:${address.port}/api/native-workspace-file?sessionId=s&executionNodeId=${node}&path=${file}`;
+    const ok = await fetch(url('ok.pdf'));
+    assert.equal(ok.status, 200, node);
+    assert.equal(ok.headers.get('content-type'), 'application/pdf');
+    assert.equal(ok.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(await ok.text(), '%PDF-1.4\n');
+    const huge = await fetch(url('huge.pdf'));
+    assert.equal(huge.status, 413, node);
+    assert.equal(huge.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(await huge.text(), 'PDF exceeds 32 MB preview limit');
+  }
 });

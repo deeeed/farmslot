@@ -5,6 +5,7 @@ import { open } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 
+import { WORKSPACE_PDF_LIMIT } from '@farmslot/agent-runtime/native/workspace-files';
 import {
   FILE_TRANSFER_CHUNK_MAX_BYTES,
   FILE_TRANSFER_CHUNK_RPC_TIMEOUT_MS,
@@ -67,7 +68,17 @@ const MEDIA_SECURITY_HEADERS: Record<string, string> = {
 
 export function isAllowedNativeWorkspaceMediaMime(mime: string): boolean {
   if (mime === 'image/svg+xml') return false;
+  if (mime === 'application/pdf') return true;
   return mime.startsWith('image/') || mime.startsWith('audio/') || mime.startsWith('video/');
+}
+
+/** Refuses a non-file, or a PDF over the preview cap, before any byte streams. */
+function refuseUnservable(res: ServerResponse, isFile: boolean, mime: string, size: number) {
+  const tooLarge = mime === 'application/pdf' && size > WORKSPACE_PDF_LIMIT;
+  if (isFile && !tooLarge) return false;
+  res.writeHead(tooLarge ? 413 : 400, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });
+  res.end(tooLarge ? 'PDF exceeds 32 MB preview limit' : 'Select a regular file');
+  return true;
 }
 
 function validateRelativeMediaPath(rawPath: string): string {
@@ -254,11 +265,7 @@ async function serveRemoteMedia(
     relPath: file.relPath,
     noSymlinks: true,
   })) as { size: number; isFile?: boolean };
-  if (statInfo.isFile === false) {
-    res.writeHead(400, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });
-    res.end('Select a regular file');
-    return;
-  }
+  if (refuseUnservable(res, statInfo.isFile !== false, mime, statInfo.size)) return;
   const size = statInfo.size;
   const range = parseRequestByteRange(req, size);
   if (range === 'unsatisfiable') {
@@ -343,12 +350,7 @@ async function serveLocalMediaTarget(
     await handle.close();
     throw statError;
   }
-  if (!stats.isFile()) {
-    await handle.close();
-    res.writeHead(400, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });
-    res.end('Select a regular file');
-    return;
-  }
+  if (refuseUnservable(res, stats.isFile(), mime, stats.size)) return await handle.close();
   serveLocalFileWithRange(req, res, handle, mime, stats.size, 'private, no-store', {
     'X-Content-Type-Options': 'nosniff',
   });
