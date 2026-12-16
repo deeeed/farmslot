@@ -62,6 +62,7 @@ export const mermaidCss = `
     text-align: center;
   }
   cm-mermaid-diagram .cmm-diagram img { max-width: 100%; height: auto; }
+  cm-mermaid-diagram .cmm-pending { min-height: 48px; }
   cm-mermaid-diagram pre.cmm-source {
     margin: 0;
     padding: ${spacing.md};

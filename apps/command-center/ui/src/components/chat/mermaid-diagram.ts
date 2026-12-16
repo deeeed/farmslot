@@ -15,6 +15,7 @@ import {
   buildRendererSrcdoc,
   parseSvgDimensions,
   rememberViewState,
+  serialized,
   svgToImageDataUrl,
   viewStateFor,
 } from './mermaid-sandbox.js';
@@ -124,15 +125,19 @@ async function renderInFrame(source: string): Promise<FrameReply> {
     // The frame is already torn down; the block shows why, and a later mount starts a new frame.
     return { error: message(error), transient: true };
   }
-  return new Promise<FrameReply>((resolve) => {
-    const id = ++requests;
-    const timer = setTimeout(
-      () => teardown(owner, 'Mermaid renderer stopped answering'),
-      RENDER_TIMEOUT_MS,
-    );
-    owner.pending.set(id, { resolve, timer });
-    port.postMessage({ id, source });
-  });
+  // One request in flight at a time, so each deadline covers only the render it waits for.
+  return serialized(
+    () =>
+      new Promise<FrameReply>((resolve) => {
+        const id = ++requests;
+        const timer = setTimeout(
+          () => teardown(owner, 'Mermaid renderer stopped answering'),
+          RENDER_TIMEOUT_MS,
+        );
+        owner.pending.set(id, { resolve, timer });
+        port.postMessage({ id, source });
+      }),
+  );
 }
 
 async function draw(source: string): Promise<Outcome> {
@@ -324,7 +329,10 @@ export class MermaidDiagramElement extends LitElement {
               alt="Mermaid diagram"
             />
           </div>`
-        : html`<pre class="cmm-source"><code>${this.source}</code></pre>`}`;
+        : this.status === 'rendering' && this.view === 'diagram'
+          ? // A small box while drawing: the full source, then a shorter image, would jump the chat.
+            html`<div class="cmm-diagram cmm-pending"></div>`
+          : html`<pre class="cmm-source"><code>${this.source}</code></pre>`}`;
   }
 }
 

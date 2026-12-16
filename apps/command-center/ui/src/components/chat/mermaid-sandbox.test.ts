@@ -110,4 +110,6 @@ test('a mermaid fence closes only on a line of its own character, at least as lo
   assert.match(chatMarkdownHtml(open + '\n````'), /data-complete="true"/);
   assert.match(chatMarkdownHtml(open + '\n`````\n'), /data-complete="true"/);
   assert.match(chatMarkdownHtml('~~~mermaid\ngraph TD\n```'), /data-complete="false"/);
+  // marked keeps a closing line that ends in a tab inside the code: the block is not closed.
+  assert.match(chatMarkdownHtml('```mermaid\ngraph TD\n```\t'), /data-complete="false"/);
 });

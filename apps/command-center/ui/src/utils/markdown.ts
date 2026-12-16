@@ -122,10 +122,11 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/;
  * least as many of them, and nothing else. Until then the block is still streaming.
  */
 function fenceClosed(raw: string): boolean {
-  const lines = raw.trimEnd().split('\n');
+  const lines = raw.replace(/\n+$/, '').split('\n');
   const opener = FENCE.exec(lines[0])?.[1];
   const last = lines.length > 1 ? lines[lines.length - 1] : '';
-  const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(last)?.[1];
+  // Spaces only after the closer: marked keeps a line ending in a tab inside the code.
+  const closer = /^ {0,3}(`{3,}|~{3,}) *$/.exec(last)?.[1];
   return Boolean(opener && closer && closer[0] === opener[0] && closer.length >= opener.length);
 }
 
