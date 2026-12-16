@@ -1,0 +1,1 @@
+- Add `native.session.subagent.read` (`NativeSessionSubagentReadParams`, `NativeSessionSubagentReadResult`) to read one subagent's activity as bounded, cursor-paged session events.

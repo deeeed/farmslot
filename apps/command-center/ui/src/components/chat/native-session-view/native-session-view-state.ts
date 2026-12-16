@@ -225,8 +225,9 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() artifactsDrawerOpen = false;
   /** Whether the context window fill popover is open. */
   @state() contextPopoverOpen = false;
-  /** Whether the session subagents popover is open. */
+  /** Subagents popover, and the subagent shown in place of the parent timeline (none: Parent). */
   @state() subagentsPopoverOpen = false;
+  @state() subagentView?: { id: string; parentScrollTop: number };
   /** Inline header rename editor state for standalone native sessions. */
   @state() renameOpen = false;
   @state() renameDraft = '';

@@ -200,6 +200,7 @@ const nativeOwnerMethods = new Set([
   'native.session.close',
   ...['list', 'read', 'changes', 'diff', 'resolve'].map((op) => `native.session.workspace.${op}`),
   'native.session.turn.diff',
+  'native.session.subagent.read',
 ]);
 for (const method of nativeOwnerMethods) {
   if (!registrySet.has(method) || !routed.has(method))

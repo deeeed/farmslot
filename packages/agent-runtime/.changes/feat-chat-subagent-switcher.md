@@ -1,0 +1,2 @@
+- Serve `native.session.subagent.read`: project an Antigravity child `transcript.jsonl` or a Claude Code `subagents/agent-<id>.jsonl` into session events after verifying the file sits in the runner's transcript root for that child, and fall back to the parent journal's subagent-scoped events.
+- Record the child agent id on synchronous Claude Code subagent tool results, so their transcripts can be opened.

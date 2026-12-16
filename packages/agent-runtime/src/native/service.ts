@@ -21,6 +21,7 @@ import {
 } from './ipc-decoders.js';
 import { nativeParamString as string, NativeSessionMethodError } from './method-error.js';
 import { NATIVE_PROFILE_METHODS, routeNativeProfile } from './profile-service.js';
+import { nativeSubagentRead } from './subagent-read.js';
 import { NATIVE_SESSION_LIST_WAITS } from './supervision.js';
 import { nativeWorkspaceMethod } from './workspace-method.js';
 
@@ -241,7 +242,8 @@ export async function routeNativeSession(
       case Methods.NATIVE_SESSION_WORKSPACE_CHANGES:
       case Methods.NATIVE_SESSION_WORKSPACE_DIFF:
       case Methods.NATIVE_SESSION_WORKSPACE_RESOLVE:
-      case Methods.NATIVE_SESSION_TURN_DIFF: {
+      case Methods.NATIVE_SESSION_TURN_DIFF:
+      case Methods.NATIVE_SESSION_SUBAGENT_READ: {
         const sessionId = string(p, 'sessionId');
         const inspect = async () => {
           const { session } = await client.read(principal, sessionId, undefined, 1);
@@ -263,7 +265,10 @@ export async function routeNativeSession(
           return session;
         };
         const session = await inspect();
-        const result = await nativeWorkspaceMethod(client, principal, method, p, session);
+        const result =
+          method === Methods.NATIVE_SESSION_SUBAGENT_READ
+            ? await nativeSubagentRead(client, principal, session, p)
+            : await nativeWorkspaceMethod(client, principal, method, p, session);
         // File reads await the OS. Refuse their result if a handoff won during that await.
         if (session.workerManaged) await inspect();
         return result;

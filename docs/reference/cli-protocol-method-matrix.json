@@ -763,6 +763,10 @@
       "surface": "rpc-only",
       "note": "Change an idle standalone session tool policy through farmslot rpc native.session.setApprovalMode."
     },
+    "native.session.subagent.read": {
+      "surface": "rpc-only",
+      "note": "Read one subagent's projected activity page in Command Center chat or farmslot rpc."
+    },
     "native.session.subscribe": {
       "surface": "typed-command",
       "command": "farmslot chat wait <target>",

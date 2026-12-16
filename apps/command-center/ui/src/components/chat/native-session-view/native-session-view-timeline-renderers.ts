@@ -78,6 +78,10 @@ import {
 } from './native-session-view-model.js';
 import { scrollTimelineToEnd, scrollToArtifact } from './native-session-view-run-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
+import {
+  renderSubagentSwitcher,
+  renderSubagentTimeline,
+} from './native-session-view-subagent-effects.js';
 import { timelineDistance } from './native-session-view-types.js';
 
 type DisplayRowItem = ReturnType<typeof buildNativeDisplayRowsForMode>[number];
@@ -264,8 +268,11 @@ function renderActiveSessionBody(
         : 'conversation-only'}"
     >
       <section class="conversation">
+        ${renderSubagentSwitcher(host, session, sessionAnalytics)}
         <div
           class="timeline"
+          data-parent-timeline
+          ?hidden=${Boolean(host.subagentView)}
           aria-label="Agent conversation"
           @scroll=${(event: Event) => {
             host.follow = nativeFollowScrolled(
@@ -306,6 +313,7 @@ function renderActiveSessionBody(
             : nothing}
           <div class="jump-anchor">${renderJumpLatestButton(host)}</div>
         </div>
+        ${renderSubagentTimeline(host, session, sessionAnalytics)}
         ${renderActiveSubagentsStripIfPresent(host, session, sessionAnalytics)}
         ${renderSessionComposer(host, {
           session,

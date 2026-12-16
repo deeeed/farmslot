@@ -173,6 +173,7 @@ export const Methods = {
   NATIVE_SESSION_WORKSPACE_DIFF: 'native.session.workspace.diff',
   NATIVE_SESSION_WORKSPACE_RESOLVE: 'native.session.workspace.resolve',
   NATIVE_SESSION_TURN_DIFF: 'native.session.turn.diff',
+  NATIVE_SESSION_SUBAGENT_READ: 'native.session.subagent.read',
   WORKER_SESSION_HISTORY_GET: 'worker.session.history.get', // read-only transcript projection
   WORKER_SESSION_HISTORY_SUBSCRIBE: 'worker.session.history.subscribe',
   WORKER_SESSION_HISTORY_UNSUBSCRIBE: 'worker.session.history.unsubscribe',
