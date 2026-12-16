@@ -41,6 +41,7 @@ export * from './resources.js';
 export * from './review-publication.js';
 export * from './review-rules.js';
 export * from './review-workspace.js';
+export * from './review-workspace-pools.js';
 export * from './reviews.js';
 export * from './roadmap.js';
 export * from './run-bundles.js';

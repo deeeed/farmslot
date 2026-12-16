@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const root = await mkdtemp(path.join(tmpdir(), 'review-workspace-config-'));
 process.env.FARMSLOT_PROJECTS_DIR = root;
@@ -55,6 +57,21 @@ test('machine reviewer capacity accepts a non-negative integer limit, 0 disablin
       () => normalizeRawReviewWorkspaces(raw, 'machine.json'),
       /machine.json: review_workspaces/,
     );
+  }
+});
+
+test('pool.schema.json accepts exactly the review capacities the runtime reader accepts', () => {
+  const schema = JSON.parse(
+    readFileSync(
+      fileURLToPath(new URL('../../../schemas/pool.schema.json', import.meta.url)),
+      'utf8',
+    ),
+  );
+  const rule = schema.properties.review_workspaces.properties.max_concurrent;
+  for (const value of [-1, 0, 1, 3]) {
+    const read = () => normalizeRawReviewWorkspaces({ max_concurrent: value }, 'machine.json');
+    if (value >= rule.minimum && value <= rule.maximum) assert.doesNotThrow(read, `value ${value}`);
+    else assert.throws(read, /machine.json: review_workspaces/, `value ${value}`);
   }
 });
 

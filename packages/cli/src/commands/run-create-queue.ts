@@ -1,6 +1,7 @@
 import {
   type DispatchQueueAddResult,
   type EventFrame,
+  isReviewCapacityRefusal,
   Methods,
   type Run,
 } from '@farmslot/protocol';
@@ -41,7 +42,7 @@ export async function createRunOrQueueReview(
     // A full review machine is a wait, not a refusal: the gateway queue starts it once a slot frees.
     if (
       !(error instanceof GatewayRpcError) ||
-      error.code !== 'REVIEW_WORKSPACE_CAPACITY' ||
+      !isReviewCapacityRefusal(error) ||
       params.flowType !== 'review-pr'
     )
       throw error;

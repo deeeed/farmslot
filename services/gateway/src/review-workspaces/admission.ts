@@ -39,7 +39,7 @@ import { ownsLocalNativeProfile } from '../security/native-owner.js';
 import { assertNativeRunOwner } from '../security/native-worker-owner.js';
 import { resolveConfiguredExecutionTemplateForSlot } from '../tasks/execution-template-catalog.js';
 
-import { resolveReviewWorkspacePool } from './pool.js';
+import { admittedReviewWorkspacePool, resolveReviewWorkspacePool } from './pool.js';
 import { retainedWorkspaceIsIdle } from './retention-policy.js';
 import { configuresReviewSkill } from './skills.js';
 
@@ -331,7 +331,7 @@ export async function inspectReviewWorkspaceTarget(
   excludingRunId?: string,
 ): Promise<ReviewWorkspaceAdmission> {
   const [pools, project] = await Promise.all([loadPoolConfigs(), loadProjectConfig(input.project)]);
-  const pool = resolveReviewWorkspacePool(pools, input.machine, input.project);
+  const pool = admittedReviewWorkspacePool(pools, input.machine, input.project);
   if (
     !project?.repoUrl ||
     !(

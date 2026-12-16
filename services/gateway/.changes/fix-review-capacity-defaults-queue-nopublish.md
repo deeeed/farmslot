@@ -1,1 +1,4 @@
-- Static review capacity defaults to 1 review on hosts with up to 32 GB of memory and 2 above when a pool omits `review_workspaces`; a queued review starts as soon as a review slot is released; a `--no-publish-review` run finishes without the publication gate and frees its slot.
+- Static review capacity defaults to 1 review on hosts with up to 32 GB of memory and 2 above when a pool omits `review_workspaces`; `max_concurrent: 0` refuses new reviews while already admitted reviews stay readable.
+- A queued review starts as soon as a review slot frees, including when the earlier reviewer reaches its posting decision; queued reviews keep their `publishReview` and `reviewTeamId` choices.
+- A `--no-publish-review` run finishes without the publication gate and frees its slot.
+- Source-enabled farms keep the `REVIEW_WORKSPACE_CAPACITY` refusal for a full machine and only plan reviews on the project's eligible machines.

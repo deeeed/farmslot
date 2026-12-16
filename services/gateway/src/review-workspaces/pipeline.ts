@@ -87,6 +87,7 @@ import {
 import { holdWorkspaceReview, waitingAtReviewGate } from './gate.js';
 import { resolveWorkspaceDispatchRound } from './native-continuity.js';
 import { createReviewWorkspaceProgressPublisher } from './progress.js';
+import { wakeQueuedReviews } from './queue-wake.js';
 import { executeRetainedReviewDispatch, incompleteSavedReviewMessage } from './retained-replay.js';
 import { ensureReviewWorkspaceSupport } from './support.js';
 import {
@@ -103,20 +104,6 @@ import {
 
 // The retention module reaches this one through the orchestrator (a cycle).
 const loadRetention = lazyImport(() => import('./retention.js'));
-// The dispatch queue imports admission, which this module shares (a cycle).
-const loadDispatchQueue = lazyImport(() => import('../backlog/dispatch-queue.js'));
-
-/** Released capacity starts a review queued behind it without waiting for a fleet change. */
-function dispatchQueuedReviews(): void {
-  loadDispatchQueue()
-    .then(({ tryDispatchNext }) => tryDispatchNext())
-    .catch((error: unknown) => {
-      // The queue keeps the item and retries on its next trigger; this only reports the miss.
-      console.error(
-        `[review-workspace] queued dispatch after release failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    });
-}
 
 /** How long a tmux reviewer's runner-state reading stays current in the monitor loop. */
 export const REVIEW_RUNNER_STATE_INTERVAL_MS = 10_000;
@@ -500,12 +487,7 @@ async function releaseNeverLaunchedContinuation(run: Run): Promise<boolean> {
 /** A durable capacity release, then a dispatch round for reviews queued behind it. */
 async function persistReleasedReview(run: Run, reason: string): Promise<void> {
   await persistRunNow(run, reason);
-  dispatchQueuedReviews();
-}
-
-/** An admitted review stopped before allocation frees its slot with nothing to stop. */
-function releaseUnallocatedReview(run: Run | undefined): void {
-  if (run?.reviewWorkspaceTarget) dispatchQueuedReviews();
+  wakeQueuedReviews(run);
 }
 
 export async function teardownReviewWorkspace(
@@ -513,7 +495,7 @@ export async function teardownReviewWorkspace(
   options: { preserveInvalidOutput?: boolean } = {},
 ): Promise<void> {
   const run = getRun(runId);
-  if (!run?.reviewWorkspace) return releaseUnallocatedReview(run);
+  if (!run?.reviewWorkspace) return wakeQueuedReviews(run);
   if (await releaseNeverLaunchedContinuation(run)) return;
   if (
     !run.reviewWorkspace.cleanedAt &&

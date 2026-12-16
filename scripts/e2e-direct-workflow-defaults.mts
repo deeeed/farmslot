@@ -481,6 +481,9 @@ try {
   } while (!released && Date.now() < releaseDeadline);
   assert(released, 'The queued CLI review must start once review-node frees its slot');
   assert.equal(released.reviewWorkspaceTarget?.machine, 'review-node');
+  // The queued --no-publish-review choice reaches the created Run, so its gate is skipped.
+  assert.equal(released.reviewPublication?.direct?.requested, false);
+  assert.equal(released.reviewPublication?.direct?.policy.enabled, false);
   for (const run of [released, second.run]) await connection.call('run.cancel', { runId: run.id });
   assert.equal(
     (await connection.call<DispatchQueueListResult>('dispatch.queue.list')).items.length,

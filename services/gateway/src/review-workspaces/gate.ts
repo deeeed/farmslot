@@ -30,6 +30,7 @@ import {
   samePrincipalOwner,
 } from '../security/work-originator.js';
 
+import { wakeQueuedReviews } from './queue-wake.js';
 import { readReviewWorkspaceCompletion } from './task.js';
 
 function policyOwnerForRun(run: Run): PrincipalOwner | undefined {
@@ -208,6 +209,8 @@ export async function holdWorkspaceReview(runId: string) {
         generation,
         onWaiting: (decisionId) => {
           explicitDecisionId = decisionId;
+          // An idle reviewer at its posting decision no longer holds capacity (retention-policy).
+          wakeQueuedReviews(getRun(runId));
         },
         canReplay: (decision) =>
           !retryError &&

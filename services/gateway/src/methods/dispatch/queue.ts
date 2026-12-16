@@ -31,6 +31,8 @@ import {
 import { removeOrphanBacklogQueueItem } from '../../backlog/store.js';
 import { normalizeRawStaticReview } from '../../core/config.js';
 import { loadProjectVars, loadSlotVars } from '../../core/index.js';
+import { loadProjectConfig } from '../../fleet/state.js';
+import { captureDirectReviewPublication } from '../../review-publication/direct.js';
 import {
   assertReviewWorkspacePlacement,
   inspectReviewWorkspaceTarget,
@@ -61,6 +63,22 @@ import { normalizeTicketRef, resolvePrRef, validateTicketRef } from './ticket-re
 // ─── Queue Handlers ───
 
 // Store broadcasts QUEUE_UPDATED to all clients internally
+
+/** Refuse an invalid publication choice at enqueue; queued run creation captures it again. */
+async function withValidPublicationChoice(
+  params: DispatchQueueAddParams,
+  staticReviewOwnerId: string | undefined,
+): Promise<DispatchQueueAddParams> {
+  if (staticReviewOwnerId)
+    captureDirectReviewPublication(
+      params,
+      await loadProjectConfig(params.project),
+      staticReviewOwnerId,
+    );
+  else if (params.publishReview === true || params.reviewTeamId)
+    throw new Error('Publication flags require static review-pr');
+  return params;
+}
 
 export async function dispatchQueueAdd(
   params: DispatchQueueAddParams,
@@ -141,7 +159,7 @@ export async function dispatchQueueAdd(
       ...(staticReviewOwner ? { ownerId: staticReviewOwner.ownerId } : {}),
     },
   );
-  params = workflowDefaults.params;
+  params = await withValidPublicationChoice(workflowDefaults.params, staticReviewOwner?.ownerId);
   const normalizedRunner = params.runner ? normalizeRunner(params.runner) : undefined;
   const explicitTransport =
     params.transport ?? (params.parentRunId ? getRun(params.parentRunId)?.transport : undefined);

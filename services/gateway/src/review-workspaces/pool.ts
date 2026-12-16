@@ -1,6 +1,6 @@
 import os from 'node:os';
 
-import type { PoolConfig } from '@farmslot/protocol';
+import { type PoolConfig, reviewWorkspaceMachinePools } from '@farmslot/protocol';
 
 import { isLocal } from '../core/locality.js';
 import { GatewayMethodError } from '../core/method-error.js';
@@ -27,19 +27,16 @@ function hostMemoryGb(pool: PoolConfig): number | undefined {
   return getMachineHealth(pool.machine)?.system?.memoryTotalGb;
 }
 
+/**
+ * The pool and effective capacity a review on this machine belongs to. Reads of existing reviews
+ * resolve a disabled (`max_concurrent: 0`) pool too; only new admission refuses it.
+ */
 export function resolveReviewWorkspacePool(
   pools: readonly PoolConfig[],
   machine: string,
   project: string,
 ): ReviewEnabledPool {
-  const members = pools.filter(
-    (pool) =>
-      pool.machine === machine &&
-      (pool.project === project || pool.slots.some((slot) => slot.project === project)),
-  );
-  // Explicit capacity keeps its exact selection; otherwise the project pool gets a host default.
-  const explicit = members.filter((pool) => pool.reviewWorkspaces);
-  const matches = explicit.length ? explicit : members;
+  const matches = reviewWorkspaceMachinePools(pools, machine, project);
   if (matches.length === 0) {
     throw new GatewayMethodError(
       'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
@@ -53,12 +50,6 @@ export function resolveReviewWorkspacePool(
     );
   }
   const pool = matches[0];
-  if (pool.reviewWorkspaces?.maxConcurrent === 0) {
-    throw new GatewayMethodError(
-      'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
-      `Review workspace capacity is disabled on ${machine} for project ${project}`,
-    );
-  }
   if (hasReviewWorkspaces(pool)) return pool;
   return {
     ...pool,
@@ -66,9 +57,17 @@ export function resolveReviewWorkspacePool(
   };
 }
 
-/** Review candidates: explicit capacity before host-default capacity; 0 disables a machine. */
-export function reviewPoolsByPreference(pools: PoolConfig[]): PoolConfig[] {
-  return pools
-    .filter((pool) => pool.reviewWorkspaces?.maxConcurrent !== 0)
-    .sort((left, right) => Number(!left.reviewWorkspaces) - Number(!right.reviewWorkspaces));
+/** The pool new review work is admitted to: an explicit `max_concurrent: 0` refuses it. */
+export function admittedReviewWorkspacePool(
+  pools: readonly PoolConfig[],
+  machine: string,
+  project: string,
+): ReviewEnabledPool {
+  const pool = resolveReviewWorkspacePool(pools, machine, project);
+  if (pool.reviewWorkspaces.maxConcurrent === 0)
+    throw new GatewayMethodError(
+      'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
+      `Review workspace capacity is disabled on ${machine} for project ${project}`,
+    );
+  return pool;
 }

@@ -3,8 +3,10 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  isReviewCapacityRefusal,
   type QueueItem,
   ReviewQaConfigurationError,
+  reviewWorkspaceCandidateMachines,
   type Run,
   type RunCreateParams,
   type SlotStatus,
@@ -37,7 +39,6 @@ import { assertNodeReconnectCurrent, sendNodeRequest, waitForNode } from '../fle
 import { loadFleetStatus, loadPoolConfigs, loadProjectConfig } from '../fleet/state.js';
 import type { RunCreateInternalOptions, RunCreationPlan } from '../methods/run.js';
 import { priorQaResolver } from '../qa/lineage.js';
-import { reviewPoolsByPreference } from '../review-workspaces/pool.js';
 import { RunTransitionCoordinator } from '../run-lifecycle/transition-coordinator.js';
 import { requestedRunSlotId } from '../runs/slot-pin.js';
 import { buildRunRecord, getAllRuns, getRun, persistRunNow, updateRun } from '../runs/store.js';
@@ -495,18 +496,16 @@ export async function withSourceCreationPlan<T>(
     (params.flowType === 'review-pr' && params.reviewValidationDepth !== 'full-live')
   ) {
     const { planRunCreation } = await import('../methods/run.js');
-    for (const pool of reviewPoolsByPreference(await loadPoolConfigs())) {
-      if (params.reviewWorkspaceTarget && pool.machine !== params.reviewWorkspaceTarget.machine)
-        continue;
+    for (const machine of reviewWorkspaceCandidateMachines(await loadPoolConfigs(), params)) {
       try {
         const sources = await projectContext(
           params.project,
-          { nodeId: pool.machine, ...(runId ? { runId } : {}) },
+          { nodeId: machine, ...(runId ? { runId } : {}) },
           prepared,
         );
         const creationPlan = await withProjectSources(sources, () =>
           planRunCreation(
-            { ...structuredClone(params), reviewWorkspaceTarget: { machine: pool.machine } },
+            { ...structuredClone(params), reviewWorkspaceTarget: { machine } },
             { ...options, beforeCreateAsync: undefined, sourceCreationSeal: undefined },
           ),
         );
@@ -514,8 +513,9 @@ export async function withSourceCreationPlan<T>(
         break;
       } catch (error) {
         // A scoped node refusal must not hide another eligible workspace's complete inputs.
-        reasons.push(`${pool.machine}: ${(error as Error).message}`);
-        if (error instanceof ReviewQaConfigurationError) configurationError ??= error;
+        reasons.push(`${machine}: ${(error as Error).message}`);
+        if (error instanceof ReviewQaConfigurationError || isReviewCapacityRefusal(error))
+          configurationError ??= error;
       }
     }
   } else {

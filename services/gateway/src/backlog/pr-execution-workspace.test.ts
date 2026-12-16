@@ -84,7 +84,7 @@ const admissionInput = {
   transport: 'native' as const,
 };
 
-test('workspace admission requires machine opt-in and valid explicit runner/model/effort', async (t) => {
+test('workspace admission refuses explicit 0 capacity and invalid explicit runner/model/effort', async (t) => {
   await inspectReviewWorkspaceTarget({ ...admissionInput, transport: 'tmux' }, 'review-owner');
   for (const change of [
     { runner: 'claude', model: 'sonnet' },
