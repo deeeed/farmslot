@@ -12,15 +12,10 @@ let stopped = false;
 let hostSettled = false;
 let observedOwner: string | undefined;
 
-/** The owner local observation last started for; exposed for credential-change proofs. */
-export function localObservationOwner(): string | undefined {
-  return observedOwner;
-}
-
 /**
  * Starts local observation for the current effective owner, and restarts it when credential
- * changes move ownership (activation, a second person retired). A former owner keeps no access:
- * every local read and control re-checks `ownsLocalNativeProfile`.
+ * changes move ownership (activation, a second person retired), and stops it when no principal
+ * owns the local node. Every local read and control also re-checks `ownsLocalNativeProfile`.
  */
 export function reconcileLocalNativeObservation(): void {
   if (!hostSettled || stopped) return;
@@ -28,7 +23,8 @@ export function reconcileLocalNativeObservation(): void {
   const owner = configured && ownsLocalNativeProfile(configured) ? configured : undefined;
   if (owner === observedOwner) return;
   observedOwner = owner;
-  if (!owner) return;
+  // No owner can read the source any more: stop its watchers and polling.
+  if (!owner) return nativeObservations.stopLocal();
   nativeObservations.startLocal(owner).catch((error) => {
     if (!(error instanceof NativeSourceUnavailable)) throw error;
     // Source failure is published and marked reads expose error/Retry; reads start no host.

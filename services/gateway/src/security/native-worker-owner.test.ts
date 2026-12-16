@@ -714,11 +714,20 @@ test('single-person gateway owns the local node by default on any bind; multi-pe
   assert.equal(check('bob', {}, [...solo, bob]), false);
   // Proxy trust: strict fail-closed.
   assert.equal(check('arthur', { FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS: '1' }), false);
-  // Explicit single-operator-local keeps its loopback-only bind restriction.
+  // Explicit single-operator-local grants no implicit default owner on any bind, loopback included.
   const singleOperator = { FARMSLOT_NATIVE_OWNER_POSTURE: 'single-operator-local' };
   assert.equal(check('arthur', singleOperator), false);
   assert.equal(check('arthur', singleOperator, solo, '192.168.1.10'), false);
-  assert.equal(check('arthur', singleOperator, solo, '127.0.0.1'), true);
+  assert.equal(check('arthur', singleOperator, solo, '127.0.0.1'), false);
+  assert.equal(
+    ownsLocalNativeProfile('local-admin', {
+      env: singleOperator,
+      principals: [],
+      isActivated: false,
+      listenHost: '127.0.0.1',
+    }),
+    false,
+  );
   // Explicit strict posture: fail-closed even with one person.
   assert.equal(check('arthur', { FARMSLOT_NATIVE_OWNER_POSTURE: 'strict' }), false);
   // Explicit owner binding wins over the default.
@@ -781,11 +790,14 @@ test('standalone wait targets reuse the cached snapshot owner without rescanning
   const savedHome = process.env.FARMSLOT_HOME;
   const savedOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
   const savedPosture = process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  const savedHost = process.env.GATEWAY_HOST;
   t.after(() => {
+    clearGatewayListenAddressForTests();
     for (const [key, value] of [
       ['FARMSLOT_HOME', savedHome],
       ['FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID', savedOwner],
       ['FARMSLOT_NATIVE_OWNER_POSTURE', savedPosture],
+      ['GATEWAY_HOST', savedHost],
     ] as const) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -793,8 +805,10 @@ test('standalone wait targets reuse the cached snapshot owner without rescanning
     rmSync(home, { recursive: true, force: true });
   });
   process.env.FARMSLOT_HOME = home;
+  process.env.GATEWAY_HOST = '0.0.0.0';
   delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
   delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  clearGatewayListenAddressForTests();
   const runtime = new CredentialStoreRuntime({ FARMSLOT_HOME: home });
   new CredentialStoreWriter(runtime).createPrincipal(
     { type: 'person', displayName: 'Arthur' },
@@ -817,6 +831,11 @@ test('standalone wait targets reuse the cached snapshot owner without rescanning
   const scansAfterMiss = scans;
   assert.equal(standaloneWaitTargets(store), first);
   assert.equal(scans, scansAfterMiss, 'a cache hit scans no principals');
+  // Binding the listener changes the bind classification, so the pre-bind entry misses.
+  setGatewayListenAddress('127.0.0.1', 7777);
+  const bound = standaloneWaitTargets(store);
+  assert.notEqual(bound, first);
+  assert.deepEqual(bound.get('local'), { owner: 'arthur', issuance: 'arthur' });
   // A changed owner policy misses the cache instead of reusing a stale owner.
   process.env.FARMSLOT_NATIVE_OWNER_POSTURE = 'strict';
   assert.equal(standaloneWaitTargets(store).get('local'), undefined);

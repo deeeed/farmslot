@@ -76,8 +76,8 @@ function resolveEffectiveListenHost(
  * Single-person default: with no explicit native owner, the sole admin person of an activated
  * gateway owns the local node on any bind address (authentication guards remote callers). An
  * unactivated gateway has no authentication, so its virtual `local-admin` qualifies only on
- * loopback. Explicit `single-operator-local` keeps its loopback-only bind restriction. Explicit
- * `strict` posture, proxy trust, or a second person disables the default.
+ * loopback. Only the unset `single-person` posture has a default: explicit `strict` or
+ * `single-operator-local` posture, proxy trust, or a second person disables it.
  */
 export function defaultLocalNativeOwner(
   principals: readonly Principal[],
@@ -85,26 +85,27 @@ export function defaultLocalNativeOwner(
   env: NodeJS.ProcessEnv = process.env,
   context?: Pick<NativeOwnerPolicyContext, 'env' | 'listenHost'>,
 ): string | undefined {
-  const posture = resolveNativeOwnerPosture(env);
-  if (posture === 'strict' || shouldTrustProxyHeaders(env)) return undefined;
-  const unactivated = !isActivated && principals.length === 0;
-  if (
-    (unactivated || posture === 'single-operator-local') &&
-    !isLoopbackGatewayHost(resolveEffectiveListenHost(env, !unactivated, context))
-  )
+  if (resolveNativeOwnerPosture(env) !== 'single-person' || shouldTrustProxyHeaders(env))
     return undefined;
-  if (unactivated) return 'local-admin';
+  if (!isActivated && principals.length === 0) {
+    const listenHost = resolveEffectiveListenHost(env, false, context);
+    return isLoopbackGatewayHost(listenHost) ? 'local-admin' : undefined;
+  }
   const [sole, ...others] = principals.filter((principal) => principal.subject.type === 'person');
   if (!sole || others.length > 0 || !nativeOwnerCanUseWorkers(sole)) return undefined;
   return isGenerationZeroPrincipal(principals, sole.id) ? sole.id : undefined;
 }
 
-/** Env inputs of the local owner besides the credential store; caches key on them. */
+/**
+ * Inputs of the local owner besides the credential store; caches key on them. The bind
+ * classification changes once the listener binds, so pre-bind entries miss afterwards.
+ */
 export function localNativeOwnerEnvKey(env: NodeJS.ProcessEnv = process.env): string {
   return [
     configuredLocalNativeOwner(env) ?? '',
     env[NATIVE_OWNER_POSTURE_ENV] ?? '',
     shouldTrustProxyHeaders(env),
+    isLoopbackGatewayHost(resolveEffectiveListenHost(env, false)),
   ].join('\n');
 }
 
