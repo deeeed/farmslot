@@ -115,15 +115,26 @@ function codeBlock(text: string, fence: string | undefined): string {
   )}</span><span class="cm-code-actions" role="toolbar" aria-label="Code block actions"><button type="button" data-code-action="wrap" aria-pressed="true" title="Wrap lines">Wrap</button><button type="button" data-code-action="copy" title="Copy code">Copy</button></span></div>${body}</div>`;
 }
 
-/** A fence closed by a line of three or more of its backticks or tildes; still open while streaming. */
-const CLOSED_FENCE = /\n {0,3}(`{3,}|~{3,})[ \t]*\n*$/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * Whether a fenced block's closing line has arrived: the same character as its opening fence, at
+ * least as many of them, and nothing else. Until then the block is still streaming.
+ */
+function fenceClosed(raw: string): boolean {
+  const lines = raw.trimEnd().split('\n');
+  const opener = FENCE.exec(lines[0])?.[1];
+  const last = lines.length > 1 ? lines[lines.length - 1] : '';
+  const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(last)?.[1];
+  return Boolean(opener && closer && closer[0] === opener[0] && closer.length >= opener.length);
+}
 
 /**
  * A fenced `mermaid` block: its source, escaped, inside the element that draws it once mounted
  * (`components/chat/mermaid-diagram.ts`). An unclosed fence is still streaming, so it waits.
  */
 function mermaidBlock(text: string, raw: string): string {
-  const complete = CLOSED_FENCE.test(raw);
+  const complete = fenceClosed(raw);
   return `<cm-mermaid-diagram data-complete="${complete}"><pre><code>${escapeText(text)}</code></pre></cm-mermaid-diagram>`;
 }
 

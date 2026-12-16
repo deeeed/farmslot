@@ -64,9 +64,10 @@ export const mermaidCss = `
     margin: 0;
     padding: ${spacing.md};
     background: transparent;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+    white-space: pre;
+    overflow-x: auto;
   }
+  cm-mermaid-diagram[data-wrap='true'] pre.cmm-source { white-space: pre-wrap; overflow-wrap: anywhere; }
   .cmm-dialog {
     width: 90vw;
     height: 85vh;

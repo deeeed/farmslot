@@ -244,3 +244,13 @@ test('a mermaid fence becomes a diagram element around its escaped source', () =
   assert.match(chatMarkdownHtml('```mermaid\nflowchart LR\n```<span>'), /data-complete="false"/);
   assert.doesNotMatch(chatMarkdownHtml('```mermaidx\ngraph TD\n```'), /cm-mermaid-diagram/);
 });
+
+test('a mermaid fence closes only on a line of its own character, at least as long', () => {
+  const open = '````mermaid\nflowchart LR\n  A --> B\n```';
+  // The inner three backticks do not close a four-backtick fence: still streaming.
+  assert.match(chatMarkdownHtml(open), /data-complete="false"/);
+  assert.match(chatMarkdownHtml(open + '\n~~~~'), /data-complete="false"/);
+  assert.match(chatMarkdownHtml(open + '\n````'), /data-complete="true"/);
+  assert.match(chatMarkdownHtml(open + '\n`````\n'), /data-complete="true"/);
+  assert.match(chatMarkdownHtml('~~~mermaid\ngraph TD\n```'), /data-complete="false"/);
+});

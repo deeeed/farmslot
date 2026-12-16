@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { mermaidLoadsResources } from './mermaid-guard.js';
+
+test('mermaid sources that would load a resource while drawing are refused', () => {
+  for (const source of [
+    'flowchart LR\n  A@{ img: "http://127.0.0.1:9/probe.png", label: "logo" }',
+    'flowchart LR\n  A@{ shape: image, label: "x" }',
+    'sequenceDiagram\n  participant a\n  properties a: {"icon": "https://example.com/i.png"}',
+    'flowchart LR\n  A --> B\n  style A fill:url(https://example.com/x.svg#p)',
+    '%%{init: {"themeCSS": "* { background: url(//example.com/p) }"}}%%\nflowchart LR\n  A --> B',
+    'flowchart LR\n  A["<img src=https://example.com/p.png>"]',
+    'flowchart LR\n  A["<svg><image href=x></image></svg>"]',
+    'flowchart LR\n  A["<IMG SRC=x>"]',
+    '%%{init: {"themeCSS": "@import \'https://example.com/a.css\';"}}%%\ngraph TD\n  A',
+  ])
+    assert.equal(mermaidLoadsResources(source), true, source);
+});
+
+test('ordinary diagrams, links included, are drawn', () => {
+  for (const source of [
+    'flowchart LR\n  Q[Queue] --> S{Slot free?}\n  S -- yes --> R[Run]',
+    'sequenceDiagram\n  A->>B: hello\n  link A: Dashboard @ https://example.com/dash',
+    'flowchart LR\n  A --> B\n  click A href "https://example.com" _blank',
+    'stateDiagram-v2\n  [*] --> Idle\n  Idle --> Busy',
+    'classDiagram\n  class Slot {\n    +string id\n  }',
+    'erDiagram\n  RUN ||--o{ SLOT : uses',
+    'gantt\n  title Plan\n  section A\n  Task :a1, 2026-01-01, 3d',
+    'mindmap\n  root((farm))\n    slots\n      ::icon(fa fa-book)',
+    'flowchart LR\n  A --> B\n  classDef hot fill:#f96,stroke:#333',
+  ])
+    assert.equal(mermaidLoadsResources(source), false, source);
+});

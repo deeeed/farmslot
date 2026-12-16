@@ -43,6 +43,13 @@ const MOCK_MERMAID = [
   ),
   mermaidMessage('mermaid-invalid', '```mermaid\nflowchart LR\n  A --> -->\n```'),
   mermaidMessage('mermaid-streaming', '```mermaid\nsequenceDiagram\n  A->>B: hello'),
+  // Refused before mermaid loads: drawing it would fetch the image (the local probe port).
+  mermaidMessage(
+    'mermaid-external-image',
+    '```mermaid\nflowchart LR\n  A@{ img: "http://127.0.0.1:8871/probe.png", label: "logo" }\n```',
+  ),
+  // A four-backtick fence holding a three-backtick line: still open until four backticks close it.
+  mermaidMessage('mermaid-nested-fence', '````mermaid\nflowchart LR\n  A --> B\n```'),
 ];
 
 const MOCK_MESSAGES: ChatMessage[] = [
@@ -270,7 +277,7 @@ export class ChatDevHarness extends LitElement {
           (m) =>
             html`<chat-message
               .message=${m}
-              ?isStreaming=${m.id === 'mermaid-streaming'}
+              ?isStreaming=${m.id === 'mermaid-streaming' || m.id === 'mermaid-nested-fence'}
             ></chat-message>`,
         )}
       </div>
