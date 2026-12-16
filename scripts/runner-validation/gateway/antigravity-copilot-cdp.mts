@@ -1063,7 +1063,7 @@ try {
   assert.equal((await readFile(bypassPath, 'utf8')).trim(), 'COPILOT_BYPASS_OK');
   await setApprovalModeViaUi('ask');
 
-  // 5) Cancel / stop active turn via UI Stop button (and confirm unsupported Steer button is absent)
+  // 5) A draft during the running turn offers native Steer; then stop the turn via UI Stop
   after = await sendViaUi(
     'Write a comprehensive 3000-word treatise on compiler optimization passes with full examples. Do not use any tools.',
   );
@@ -1073,14 +1073,13 @@ try {
     'active turn streaming before stop',
   );
   await page.waitForSelector('[data-testid=native-stop]', { timeoutMs: 30_000 });
-  const steerVisibleDuringTurn = await page.evaluate<boolean>(
-    `Boolean(${findInShadow('[data-testid=native-steer]')})`,
+  await page.setInput('[data-testid=native-message]', 'draft for the running turn');
+  await page.waitForSelector('[data-testid=native-steer]', { timeoutMs: 10_000 });
+  const steerTitle = await page.evaluate<string | null>(
+    `(${findInShadow('[data-testid=native-steer]')})?.getAttribute('title') ?? null`,
   );
-  assert.equal(
-    steerVisibleDuringTurn,
-    false,
-    'Unsupported steer control must be absent for Antigravity',
-  );
+  assert.equal(steerTitle, 'Add this message to the running turn', 'Antigravity steers natively');
+  await page.setInput('[data-testid=native-message]', '');
   await page.click('[data-testid=native-stop]');
   await until(
     async () =>

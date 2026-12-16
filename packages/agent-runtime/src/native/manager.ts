@@ -351,9 +351,9 @@ export class NativeSessionManager {
    * Steers a running turn. Runners with native mid-turn steer (`capabilities.steer`) receive the
    * message directly into the running turn; runners that support interruption only
    * (`capabilities.interrupt`) durably queue the message with `steered: true` (drained ahead of
-   * ordinary queued input) and interrupt the active turn so it runs next. Otherwise it is an
-   * ordinary send. The intent is journaled before the runner write, like any submission; a
-   * refusal fails the command and nothing is resent.
+   * ordinary queued input) and interrupt the active turn so it runs next, unless async subagents
+   * are running. Otherwise it is an ordinary send. The intent is journaled before the runner
+   * write, like any submission; a refusal fails the command and nothing is resent.
    */
   steer(
     owner: string,

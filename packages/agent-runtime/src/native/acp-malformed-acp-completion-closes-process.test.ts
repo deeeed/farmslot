@@ -17,6 +17,11 @@ test('malformed ACP completion closes its process without manufacturing success'
       events.some((e) => e.type === 'turn.completed' && e.status === 'completed'),
       false,
     );
+    assert.equal(
+      events.some((e) => e.type === 'command.accepted' || e.type === 'turn.started'),
+      false,
+      'a malformed reply acknowledges nothing',
+    );
     assert.equal(events.at(-1)?.data?.processStopped, true);
     assert.equal(events.at(-1)?.status, 'failed');
   } finally {
