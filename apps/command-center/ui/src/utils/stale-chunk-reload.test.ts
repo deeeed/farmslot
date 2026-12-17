@@ -39,6 +39,30 @@ test('reloads once when a newer build is live, then never again for that build',
   assert.equal(reloads(), 1);
 });
 
+test('the document loaded after the reload reads the stamp and refuses a second reload', async () => {
+  // sessionStorage outlives the reload; each document builds its own handler.
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+  };
+  let reloads = 0;
+  const documentHandler = () =>
+    createStaleChunkReloadHandler({
+      currentAsset: OLD_ASSET,
+      getStorage: () => storage,
+      reload: () => {
+        reloads += 1;
+      },
+      fetchImpl: served('/cc/assets/index-NEW222.js'),
+      indexUrl: '/cc/index.html',
+    });
+  assert.equal(await documentHandler()?.(), true);
+  // The reload landed back on build OLD (stale cache): a fresh document, same stamp.
+  assert.equal(await documentHandler()?.(), false);
+  assert.equal(reloads, 1);
+});
+
 test('keeps the error UI when the served build is the loaded one', async () => {
   const { handler, store, reloads } = setup(OLD_ASSET);
   assert.equal(await handler(), false);
