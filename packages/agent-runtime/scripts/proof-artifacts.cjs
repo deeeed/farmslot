@@ -18,6 +18,7 @@ const path = require('node:path');
 const { enumerateChecklistCheckboxes, signalFileForChecklist } = require('./checklist-target.cjs');
 const { readJson, writeSignal } = require('./mark-io.cjs');
 const checklistOrder = require('./checklist-order.cjs');
+const { deterministicChecks } = require('./worker-terminal-contract.cjs');
 
 /** How an absent declared path reads in a refusal. */
 const EVIDENCE_ABSENCE = {
@@ -218,6 +219,51 @@ function restateRecordedClaim(signalPath, stepNumber, now = new Date().toISOStri
 }
 
 /**
+ * `mark N` on a terminal signal, for both entry points (the CLI and `./mark`). The
+ * verdict stays put: a stale proof's claim is restated in place, and on `complete` a
+ * deterministic step revalidates its receipt. A blocked run resumes only through
+ * `start`, so any other `mark N` on it is refused with that command, never ignored
+ * with a success exit as if the step had been marked. `resume` names that command.
+ */
+function remarkTerminalStep({
+  taskDir,
+  checklist,
+  signalFile,
+  stepNumber,
+  status,
+  contract,
+  resume,
+}) {
+  const said = (ok, outcome) => ({
+    ok,
+    message: `signal already terminal: status=${status}; ${outcome}`,
+  });
+  try {
+    const validated =
+      status === 'complete' && deterministicChecks.execute(taskDir, checklist, stepNumber);
+    const signalPath = path.join(taskDir, signalFile);
+    if (
+      claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signalFile) &&
+      restateRecordedClaim(signalPath, stepNumber)
+    ) {
+      const next =
+        status === 'blocked' ? `${resume} resumes the run` : 'mark complete publishes it';
+      return said(true, `re-marked step ${stepNumber} over its rewritten proof; ${next}`);
+    }
+    if (validated)
+      return said(true, `validated deterministic step ${stepNumber} for the current tree`);
+    if (status === 'blocked')
+      return said(
+        false,
+        `step ${stepNumber} was not marked. Resume the run with ${resume}, then mark it.`,
+      );
+    return said(true, `ignoring non-terminal mark ${stepNumber}`);
+  } catch (error) {
+    return said(false, error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
  * Completion issues for declared steps: a ticked step needs its evidence, and
  * evidence written after the step's last mark means the claim came first. An
  * unticked step is simply unfinished work and not an issue here.
@@ -280,5 +326,6 @@ module.exports = {
   issues: proofArtifactIssues,
   claimOlderThanEvidence,
   restateRecordedClaim,
+  remarkTerminalStep,
   outOfOrderMarks,
 };

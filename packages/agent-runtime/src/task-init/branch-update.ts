@@ -90,10 +90,10 @@ export class BranchMaintenanceRefusal extends Error {
   }
 }
 
-function refuse(code: string): never {
+export function refuse(code: string): never {
   throw new BranchMaintenanceRefusal(code);
 }
-const sha = (value: string): string =>
+export const sha = (value: string): string =>
   /^[a-f0-9]{40}$/i.test(value) ? value : refuse('INVALID_COMMIT');
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 const quote = (value: string): string => "'" + value.replaceAll("'", "'\"'\"'") + "'";
@@ -102,7 +102,12 @@ export function normalizeMaintenanceBranch(value: string): string {
   return value.replace(/^(?:refs\/remotes\/origin\/|refs\/heads\/|origin\/)/, '');
 }
 
-function git(repo: string, args: string[], input?: string, authorEnv?: NodeJS.ProcessEnv): string {
+export function git(
+  repo: string,
+  args: string[],
+  input?: string,
+  authorEnv?: NodeJS.ProcessEnv,
+): string {
   const push = args[0] === 'push';
   const timeout = push ? gitPushTimeoutMs(process.env[GIT_PUSH_TIMEOUT_SETTING]) : 0;
   const argv = push
@@ -129,7 +134,7 @@ function git(repo: string, args: string[], input?: string, authorEnv?: NodeJS.Pr
   }
 }
 
-function ancestor(repo: string, left: string, right: string): boolean {
+export function ancestor(repo: string, left: string, right: string): boolean {
   try {
     git(repo, ['merge-base', '--is-ancestor', sha(left), sha(right)]);
     return true;
@@ -139,7 +144,7 @@ function ancestor(repo: string, left: string, right: string): boolean {
   }
 }
 
-function fetchHeads(repo: string, branch: string, base: string): void {
+export function fetchHeads(repo: string, branch: string, base: string): void {
   for (const value of [branch, base]) git(repo, ['check-ref-format', `refs/heads/${value}`]);
   try {
     git(repo, [
@@ -154,7 +159,7 @@ function fetchHeads(repo: string, branch: string, base: string): void {
   }
 }
 
-function ref(repo: string, branch: string): string {
+export function ref(repo: string, branch: string): string {
   return sha(git(repo, ['rev-parse', `refs/remotes/origin/${branch}`]).trim());
 }
 
@@ -960,13 +965,8 @@ export function executeOrdinaryBranchMaintenance(
     if (published) {
       retainReceiptHeads(saved.operation, saved);
       if (!ancestor(request.repo, remote, head)) refuse('REMOTE_CHILD_COMMITS_MISSING');
-      if (
-        remote === saved.resultHeadSha &&
-        head === remote &&
-        ref(request.repo, saved.operation.baseRef) === saved.operation.targetSha
-      )
-        return executeBranchMaintenance(saved.operation);
-      // A completed published attempt no longer binds a later child's lease.
+      // A published attempt never binds a later lease: its remoteHeadSha predates its own
+      // push, so reusing it refuses the next push. Rebind below to the current remote.
     } else if (saved.phase !== 'retired') {
       const validation = validateBranchMaintenance(saved.operation);
       if (

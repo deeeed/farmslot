@@ -7,6 +7,9 @@ if (!existsSync(fileURLToPath(compiled))) {
   throw new Error('Build the supplying agent runtime before branch maintenance.');
 }
 const sdk = await import(compiled.href);
+const modes = await import(
+  new URL('../dist/task-init/branch-update-push-modes.js', import.meta.url)
+);
 const [phase, encoded, scopeEncoded] = process.argv.slice(2);
 try {
   const value = JSON.parse(encoded);
@@ -19,10 +22,13 @@ try {
         ? sdk.executeOrdinaryBranchMaintenance(value)
         : sdk.executeBranchMaintenance(value);
   else if (phase === 'push')
+    // An operator-directed `mode` publishes without a guarded execute receipt.
     result =
-      value.kind === 'ordinary'
-        ? sdk.pushOrdinaryBranchMaintenance(value, scope)
-        : sdk.pushBranchMaintenance(value, scope);
+      value.kind === 'ordinary' && value.mode !== undefined
+        ? modes.pushDirectedBranch(value, scope)
+        : value.kind === 'ordinary'
+          ? sdk.pushOrdinaryBranchMaintenance(value, scope)
+          : sdk.pushBranchMaintenance(value, scope);
   else if (phase === 'capture-ci-fix') result = sdk.captureCIFixScope(value);
   else if (phase === 'verify-ci-fix') result = sdk.verifyCIFixScope(value);
   else if (phase === 'verify') result = sdk.verifyBranchMaintenance(value);

@@ -1,0 +1,4 @@
+- `./mark N` no longer refuses while an earlier step is held open by a registered, unsettled child checklist, so a domain review can stay open past CI. `mark complete` still refuses while any child is open, and a gap with no child still refuses.
+- `./mark N` on a `blocked` signal re-stamps a stale proof claim in place and keeps the run blocked. Any other numbered mark on a blocked run now exits 1 and names `./mark start`, instead of reopening the run.
+- Ordinary `branch-update.mjs execute` rebinds a previous run's published receipt to the current remote, so the next `push` after a fix commit no longer refuses `REMOTE_CHILD_CHANGED`.
+- Ordinary `branch-update.mjs push` accepts an operator-directed `"mode"`: `fast-forward`, `merge` (merge commits may only bring in the publication base) or `new-branch` (refuses when the branch already exists on origin). Each push is leased to the remote head it checked.

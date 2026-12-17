@@ -1,0 +1,1 @@
+- `farmslot task mark <task> <N>` on a blocked run no longer exits 0 without marking anything: a stale proof claim is re-stamped in place, and any other step exits 1 naming `farmslot task mark <task> start`. Both this command and `./mark` now share one rule.

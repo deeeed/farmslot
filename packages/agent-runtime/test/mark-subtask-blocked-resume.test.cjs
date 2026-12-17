@@ -1,3 +1,4 @@
+const { test } = require('node:test');
 const {
   makeTask,
   assert,
@@ -68,3 +69,25 @@ const {
   assert.equal(childSignal(dir, 'perps-review').status, 'complete');
   assert.equal(childSignal(dir, 'perps-review').evidence, undefined);
 }
+
+// ---------------------------------------------------------------------------
+// 3. An open registered child holds its step open without blocking the next one
+// (a domain review stays open past CI), and completion still waits on it.
+test('an open registered child lets the next step be marked; complete still refuses', () => {
+  const dir = makeTask();
+  assert.equal(mark(dir, '1').status, 0);
+  assert.equal(mark(dir, 'sub', 'start', 'review', '--step', '2', '--from', 'skill.md').status, 0);
+  const next = mark(dir, '3');
+  assert.equal(next.status, 0, next.stderr);
+  const refused = mark(dir, 'complete');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /cannot complete while a subtask is open: review \(running\)/);
+});
+
+test('a gap without an open child still refuses the next step', () => {
+  const dir = makeTask();
+  assert.equal(mark(dir, '1').status, 0);
+  const refused = mark(dir, '3');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /step 3 cannot be marked while step 2 .* is unchecked/);
+});
