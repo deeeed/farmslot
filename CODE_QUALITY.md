@@ -49,7 +49,7 @@ All baseline-backed checks pass `--strict-stale` with zero stale or unpruned shr
 `yarn quality:bundle-budget` (`scripts/quality/check-bundle-budget.mjs`) inspects the Vite manifest and `index.html` entry graph in `apps/command-center/ui/dist` against `scripts/quality/bundle-budget.json`:
 
 - **Measured cold-start graph (3 chunks):** `820.73 kB` raw (`820,727` B) / `246.42 kB` gzip (`246,418` B) total across `assets/start-*.js` (`500.68 kB` raw / `142.61 kB` gzip), `assets/protocol-cache-*.js` (`288.14 kB` raw / `92.32 kB` gzip), and `assets/index-*.js` (`31.91 kB` raw / `11.49 kB` gzip).
-- **Blocking ceilings:** Total cold-start `<= 895.00 kB` raw / `<= 270.00 kB` gzip; max single cold-start chunk `<= 560.00 kB` raw / `<= 160.00 kB` gzip.
+- **Blocking ceilings:** Total cold-start `<= 915.00 kB` raw / `<= 276.00 kB` gzip; max single cold-start chunk `<= 560.00 kB` raw / `<= 160.00 kB` gzip.
 - **Forbidden eager vendors (0 allowed):** `monaco`, `mermaid`, `xterm`, `diff2html`, `shiki`, `qrcode`, plus eager content signatures (`MonacoEnvironment`, `mermaidAPI`, `xterm-rows`, `d2h-wrapper`, `DOMPurify`). Heavy editors, diagram renderers, terminals, and diff viewers must stay lazily loaded.
 
 ### GitHub Actions workflows
