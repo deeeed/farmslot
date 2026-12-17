@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   NATIVE_WORKER_ENSURE,
+  NATIVE_WORKER_INTERRUPT,
   NATIVE_WORKER_READ,
   NATIVE_WORKER_SEND,
-  NATIVE_WORKER_STATE,
   type NativeWorkerLaunch,
 } from '@farmslot/agent-runtime/native';
+import { decodeNativeWorkerLaunch } from '@farmslot/agent-runtime/native/worker-launch';
 import {
   Events,
+  type NativeSessionInfo,
   type NativeSessionReadResult,
   PipelineSteps,
   type PRMonitor,
@@ -24,15 +25,11 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
-import { loadSlotVars } from '../core/config.js';
-import { shellQuote } from '../core/tmux.js';
-import { loadFleetStatus, loadProjectConfig } from '../fleet/state.js';
-import { readLocalCommand } from '../host-services/read-command.js';
+import { loadProjectConfig } from '../fleet/state.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 import { runWithPrincipalOwner } from '../security/work-originator.js';
 
-import { ghCliEnvForAccount, resolvePRSourceAccount } from './github-account.js';
 import {
   buildTierRepairInstructions,
   countActiveLightRepairsOnMachine,
@@ -44,10 +41,11 @@ import {
   setRepairWorkspacePressureProvider,
 } from './repair-admission.js';
 import {
-  markRepairWorktreeIdle,
-  materializeRepairWorktree,
-  pushDetachedRepairHead,
-} from './repair-workspace.js';
+  assertGatewayLocalRepairMachine,
+  commitAndPushRepairChanges,
+  resolveLocalRepairSourceRepo,
+} from './repair-git.js';
+import { markRepairWorktreeIdle, materializeRepairWorktree } from './repair-workspace.js';
 import { getActivePRMonitoringService, type PRMonitoringService } from './service.js';
 
 export {
@@ -72,6 +70,12 @@ export type RepairWorkspaceWorkerExecutor = (
   ctx: RepairWorkspaceWorkerContext,
 ) => Promise<{ summary?: string }>;
 
+export type RepairNativeRouter = (
+  owner: string,
+  method: string,
+  params: Record<string, unknown>,
+) => Promise<unknown>;
+
 interface RepairWorkspaceStepState {
   workspaceId: string;
   checkoutPath: string;
@@ -82,24 +86,31 @@ interface RepairWorkspaceStepState {
   remoteName: string;
   taskFile?: string;
   sessionId?: string;
+  sessionGeneration?: string;
+  commandId?: string;
   leaseId?: string;
   executionNodeId?: string;
 }
 
 let testWorkerExecutor: RepairWorkspaceWorkerExecutor | undefined;
 let testSourceRepoResolver: ((project: string, machine: string) => Promise<string>) | undefined;
-
-export function setRepairWorkspaceWorkerExecutor(
-  executor: RepairWorkspaceWorkerExecutor | undefined,
-): void {
-  testWorkerExecutor = executor;
-}
-
-export function setRepairWorkspaceSourceRepoResolver(
-  resolver: ((project: string, machine: string) => Promise<string>) | undefined,
-): void {
-  testSourceRepoResolver = resolver;
-}
+let nativeRouterOverride: RepairNativeRouter | undefined;
+let pollIntervalOverrideMs: number | undefined;
+export const setRepairWorkspaceWorkerExecutor = (fn: RepairWorkspaceWorkerExecutor | undefined) => {
+  testWorkerExecutor = fn;
+};
+export const setRepairWorkspaceSourceRepoResolver = (
+  fn: ((project: string, machine: string) => Promise<string>) | undefined,
+) => {
+  testSourceRepoResolver = fn;
+};
+export const setRepairNativeRouter = (fn: RepairNativeRouter | undefined) => {
+  nativeRouterOverride = fn;
+};
+export const setRepairPollIntervalMs = (ms: number | undefined) => {
+  pollIntervalOverrideMs = ms;
+};
+const activeNativeRouter = (): RepairNativeRouter => nativeRouterOverride ?? routeNativeExecution;
 
 function assertCurrentGeneration(runId: string, generation: number): Run {
   const run = getRun(runId);
@@ -124,66 +135,32 @@ function resolveMonitorAndRepair(
 }
 
 function readStepState(run: Run): RepairWorkspaceStepState {
-  const findOut = run.steps.find((step) => step.name === PipelineSteps.FIND_SLOT)?.outputs;
-  const writeOut = run.steps.find((step) => step.name === PipelineSteps.WRITE_TASK)?.outputs;
-  const dispatchOut = run.steps.find((step) => step.name === PipelineSteps.DISPATCH)?.outputs;
-  if (
-    !findOut ||
-    typeof findOut.workspaceId !== 'string' ||
-    typeof findOut.checkoutPath !== 'string' ||
-    typeof findOut.headBranch !== 'string' ||
-    typeof findOut.expectedRemoteHeadSha !== 'string' ||
-    typeof findOut.machine !== 'string'
-  ) {
+  const f = run.steps.find((step) => step.name === PipelineSteps.FIND_SLOT)?.outputs;
+  const w = run.steps.find((step) => step.name === PipelineSteps.WRITE_TASK)?.outputs;
+  const d = run.steps.find((step) => step.name === PipelineSteps.DISPATCH)?.outputs;
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+  const workspaceId = str(f?.workspaceId),
+    checkoutPath = str(f?.checkoutPath),
+    headBranch = str(f?.headBranch),
+    expectedRemoteHeadSha = str(f?.expectedRemoteHeadSha),
+    machine = str(f?.machine);
+  if (!workspaceId || !checkoutPath || !headBranch || !expectedRemoteHeadSha || !machine)
     throw new Error('Off-slot repair workspace metadata is missing from FIND_SLOT step');
-  }
   return {
-    workspaceId: findOut.workspaceId,
-    checkoutPath: findOut.checkoutPath,
-    headBranch: findOut.headBranch,
-    expectedRemoteHeadSha: findOut.expectedRemoteHeadSha,
-    tier: findOut.tier === 'tier-b' ? 'tier-b' : 'tier-a',
-    machine: findOut.machine,
-    remoteName: typeof findOut.remoteName === 'string' ? findOut.remoteName : 'origin',
-    taskFile:
-      typeof writeOut?.taskFile === 'string' ? writeOut.taskFile : (run.taskFile ?? undefined),
-    sessionId: typeof dispatchOut?.sessionId === 'string' ? dispatchOut.sessionId : undefined,
-    leaseId: typeof dispatchOut?.leaseId === 'string' ? dispatchOut.leaseId : undefined,
-    executionNodeId:
-      typeof dispatchOut?.executionNodeId === 'string' ? dispatchOut.executionNodeId : undefined,
+    workspaceId,
+    checkoutPath,
+    headBranch,
+    expectedRemoteHeadSha,
+    tier: f?.tier === 'tier-b' ? 'tier-b' : 'tier-a',
+    machine,
+    remoteName: str(f?.remoteName) ?? 'origin',
+    taskFile: str(w?.taskFile) ?? run.taskFile ?? undefined,
+    sessionId: str(d?.sessionId),
+    sessionGeneration: str(d?.sessionGeneration),
+    commandId: str(d?.commandId),
+    leaseId: str(d?.leaseId),
+    executionNodeId: str(d?.executionNodeId),
   };
-}
-
-async function resolveSourceRepoPath(
-  project: string,
-  machine: string,
-  repoUrl: string,
-): Promise<{ repoPath: string; skipFetch: boolean }> {
-  if (testSourceRepoResolver)
-    return { repoPath: await testSourceRepoResolver(project, machine), skipFetch: false };
-  if (repoUrl && existsSync(repoUrl)) return { repoPath: repoUrl, skipFetch: true };
-  const fleet = await loadFleetStatus();
-  const projectSlot = fleet.slots.find(
-    (slot) => slot.project === project && slot.machine === machine && slot.enabled !== false,
-  );
-  if (projectSlot) {
-    const vars = await loadSlotVars(projectSlot.slot);
-    if (vars.remoteRepo && existsSync(vars.remoteRepo))
-      return { repoPath: vars.remoteRepo, skipFetch: false };
-  }
-  throw new Error(
-    `No local git object store available for project "${project}" on machine "${machine}"`,
-  );
-}
-
-async function readGitValue(cwd: string, args: string[]): Promise<string> {
-  const cmd = ['git', '-c', 'core.hooksPath=/dev/null', '-C', cwd, ...args]
-    .map(shellQuote)
-    .join(' ');
-  const res = await readLocalCommand(cmd, { cwd, timeout: 30_000 });
-  if (res.exitCode !== 0)
-    throw new Error(res.stderr.trim() || res.stdout.trim() || `git ${args[0]} failed`);
-  return res.stdout.trim();
 }
 
 async function settleWorkspaceIdle(
@@ -203,25 +180,47 @@ async function settleWorkspaceIdle(
   return idle;
 }
 
+export function buildNativeRepairWorkerLaunch(params: {
+  leaseId: string;
+  taskDir: string;
+  checkoutPath: string;
+  effort?: string;
+}): NativeWorkerLaunch {
+  // Sibling taskDir (read-only) and checkoutPath (writable) satisfy non-empty, non-overlapping roots.
+  return decodeNativeWorkerLaunch({
+    leaseId: params.leaseId,
+    environment: { set: { FARMSLOT_TASK_DIR: params.taskDir }, unset: [] },
+    safetyTier: 'sandboxed',
+    approvalPolicy: 'never',
+    modelQuestions: 'off',
+    ...(params.effort ? { effort: params.effort } : {}),
+    filesystemPolicy: { readOnlyRoots: [params.taskDir], writableRoots: [params.checkoutPath] },
+  });
+}
+
 async function launchNativeRepairWorker(
   run: Run,
   monitor: PRMonitor,
   state: RepairWorkspaceStepState,
   prompt: string,
-): Promise<{ sessionId: string; leaseId: string; executionNodeId: string }> {
+) {
   const executionNodeId = resolveExecutionNodeIdForMachine(state.machine);
-  const sessionId = `pr-repair-${run.id}`;
+  const sessionId = randomUUID();
   const leaseId = randomUUID();
-  const wrapperDir = path.dirname(state.checkoutPath);
-  const launch: NativeWorkerLaunch = {
+  const taskDir = state.taskFile
+    ? path.dirname(state.taskFile)
+    : path.join(path.dirname(state.checkoutPath), 'task');
+  await mkdir(taskDir, { recursive: true });
+  const launch = buildNativeRepairWorkerLaunch({
     leaseId,
-    environment: { set: { FARMSLOT_TASK_DIR: wrapperDir }, unset: [] },
-    safetyTier: 'sandboxed',
-    ...(run.effort ? { effort: run.effort } : {}),
-    filesystemPolicy: { readOnlyRoots: [], writableRoots: [state.checkoutPath, wrapperDir] },
-  };
-  await runWithPrincipalOwner(monitor, async () => {
-    await routeNativeExecution(monitor.ownerId, NATIVE_WORKER_ENSURE, {
+    taskDir,
+    checkoutPath: state.checkoutPath,
+    effort: run.effort ?? undefined,
+  });
+  const commandId = `repair-dispatch-${run.id}-${run.engineState?.generation ?? 0}`;
+  const router = activeNativeRouter();
+  const sessionGeneration = await runWithPrincipalOwner(monitor, async () => {
+    const ensured = (await router(monitor.ownerId, NATIVE_WORKER_ENSURE, {
       executionNodeId,
       sessionId,
       leaseId,
@@ -229,16 +228,38 @@ async function launchNativeRepairWorker(
       model: run.metrics.model,
       cwd: state.checkoutPath,
       launch,
-    });
-    await routeNativeExecution(monitor.ownerId, NATIVE_WORKER_SEND, {
+    })) as { session?: NativeSessionInfo } | undefined;
+    const gen = ensured?.session?.generation;
+    if (typeof gen !== 'string' || !gen.trim())
+      throw new Error('Native worker ensure did not return a valid session generation');
+    await router(monitor.ownerId, NATIVE_WORKER_SEND, {
       executionNodeId,
       sessionId,
+      generation: gen,
       leaseId,
-      commandId: `repair-dispatch-${run.id}-${run.engineState?.generation ?? 0}`,
+      commandId,
       text: prompt,
     });
+    return gen;
   });
-  return { sessionId, leaseId, executionNodeId };
+  return { sessionId, sessionGeneration, commandId, leaseId, executionNodeId };
+}
+
+async function interruptNativeRepairWorker(monitor: PRMonitor, state: RepairWorkspaceStepState) {
+  if (!state.sessionId || !state.leaseId || !state.executionNodeId || !state.sessionGeneration)
+    return;
+  try {
+    await runWithPrincipalOwner(monitor, () =>
+      activeNativeRouter()(monitor.ownerId, NATIVE_WORKER_INTERRUPT, {
+        executionNodeId: state.executionNodeId,
+        sessionId: state.sessionId,
+        generation: state.sessionGeneration,
+        leaseId: state.leaseId,
+      }),
+    );
+  } catch (err) {
+    console.warn('[pr-repair-pipeline] native worker interrupt failed:', err);
+  }
 }
 
 async function awaitNativeRepairWorker(
@@ -248,62 +269,51 @@ async function awaitNativeRepairWorker(
   state: RepairWorkspaceStepState,
 ): Promise<void> {
   if (!state.sessionId || !state.leaseId || !state.executionNodeId) return;
+  if (!state.sessionGeneration || !state.commandId) {
+    throw new Error('Off-slot native repair state is missing sessionGeneration or commandId');
+  }
+  const router = activeNativeRouter();
+  const pollMs = pollIntervalOverrideMs ?? 500;
   const deadline = Date.now() + 30 * 60_000;
   for (;;) {
     assertCurrentGeneration(runId, generation);
     const snapshot = (await runWithPrincipalOwner(monitor, () =>
-      routeNativeExecution(monitor.ownerId, NATIVE_WORKER_READ, {
+      router(monitor.ownerId, NATIVE_WORKER_READ, {
         executionNodeId: state.executionNodeId,
         sessionId: state.sessionId,
+        generation: state.sessionGeneration,
         leaseId: state.leaseId,
       }),
     )) as NativeSessionReadResult;
-    const sessionState = snapshot.session?.state;
-    if (sessionState === 'idle' || sessionState === 'closed') return;
-    if (sessionState === 'failed') {
-      const info = (await runWithPrincipalOwner(monitor, () =>
-        routeNativeExecution(monitor.ownerId, NATIVE_WORKER_STATE, {
-          executionNodeId: state.executionNodeId,
-          sessionId: state.sessionId,
-          leaseId: state.leaseId,
-        }),
-      )) as { error?: string };
-      throw new Error(info?.error || 'Off-slot native repair worker failed');
+    const receipt = snapshot.commands?.find((entry) => entry.commandId === state.commandId);
+    if (receipt?.outcome === 'completed') return;
+    if (
+      receipt?.outcome === 'failed' ||
+      receipt?.outcome === 'interrupted' ||
+      receipt?.outcome === 'cancelled'
+    ) {
+      throw new Error(
+        `Off-slot native repair command ${state.commandId} ended with outcome=${receipt.outcome}`,
+      );
     }
-    if (Date.now() >= deadline) throw new Error('Timed out waiting for off-slot native repair');
-    await delay(1000);
-  }
-}
-
-async function pushIfHeadAdvanced(
-  monitor: PRMonitor,
-  state: RepairWorkspaceStepState,
-): Promise<{ headSha: string; pushedSha?: string }> {
-  const headSha = await readGitValue(state.checkoutPath, ['rev-parse', 'HEAD']);
-  if (headSha === state.expectedRemoteHeadSha) return { headSha };
-  const remoteUrl = await readGitValue(state.checkoutPath, ['remote', 'get-url', state.remoteName]);
-  let env: Record<string, string> | undefined;
-  let credentialToken: string | undefined;
-  if (/^https?:\/\//i.test(remoteUrl)) {
-    const binding = await runWithPrincipalOwner(monitor, () =>
-      resolvePRSourceAccount(monitor.config.account, monitor.ownerId),
-    );
-    env = Object.fromEntries(
-      Object.entries(ghCliEnvForAccount(process.env, binding)).filter(
-        (entry): entry is [string, string] => entry[1] !== undefined,
+    const turnCompleted = Boolean(
+      snapshot.events?.some(
+        (ev) => ev.commandId === state.commandId && ev.type === 'turn.completed',
       ),
     );
-    credentialToken = binding.token;
+    const sessionState = snapshot.session?.state;
+    if (turnCompleted && (sessionState === 'idle' || sessionState === 'closed')) return;
+    if (sessionState === 'failed' || sessionState === 'closed') {
+      throw new Error(
+        `Off-slot native repair worker exited (${sessionState}) before completing command ${state.commandId}`,
+      );
+    }
+    if (Date.now() >= deadline) {
+      await interruptNativeRepairWorker(monitor, state);
+      throw new Error('Timed out waiting for off-slot native repair turn completion');
+    }
+    await delay(pollMs);
   }
-  const pushed = await pushDetachedRepairHead({
-    checkoutPath: state.checkoutPath,
-    headBranch: state.headBranch,
-    expectedRemoteHeadSha: state.expectedRemoteHeadSha,
-    remoteName: state.remoteName,
-    env,
-    credentialToken,
-  });
-  return { headSha, pushedSha: pushed.pushedSha };
 }
 
 async function runFindSlotStep(
@@ -314,6 +324,7 @@ async function runFindSlotStep(
   machine: string,
   projectConfig: Awaited<ReturnType<typeof loadProjectConfig>>,
 ) {
+  await assertGatewayLocalRepairMachine(machine);
   const tier = repair ? resolveRepairTier(repair) : 'tier-a';
   if (tier === 'tier-c')
     throw new Error('Tier C repair requires a full slot and cannot run off-slot');
@@ -321,10 +332,11 @@ async function runFindSlotStep(
   if (!headBranch) throw new Error('PR head branch must be known before off-slot repair');
   const expectedRemoteHeadSha = run.prWork?.headSha || monitor.observation?.headSha;
   if (!expectedRemoteHeadSha) throw new Error('PR expected remote head SHA must be known');
-  const { repoPath, skipFetch } = await resolveSourceRepoPath(
+  const { repoPath, skipFetch } = await resolveLocalRepairSourceRepo(
     run.project,
     machine,
     projectConfig?.repoUrl ?? '',
+    testSourceRepoResolver,
   );
   const snapshot = await materializeRepairWorktree({
     rootDir: monitoring.repairWorkspacesRoot,
@@ -369,6 +381,24 @@ async function runFindSlotStep(
   };
 }
 
+async function runWriteTaskStep(
+  run: Run,
+  monitor: PRMonitor,
+  emit: (event: string, payload: unknown) => void,
+) {
+  const state = readStepState(run);
+  const prompt =
+    run.engineState?.interactiveDev?.initialContext?.trim() ||
+    buildTierRepairInstructions(monitor, run.prWork?.incidentIds ?? [], state.tier);
+  const taskDir = path.join(path.dirname(state.checkoutPath), 'task');
+  await mkdir(taskDir, { recursive: true });
+  const taskFile = path.join(taskDir, 'TASK.md');
+  await writeFile(taskFile, `${prompt}\n`, 'utf8');
+  await persistRunNow(updateRun(run.id, { taskFile }), 'off-slot repair task file');
+  emit(Events.RUN_UPDATED, { run: getRun(run.id) });
+  return { outputs: { taskFile, tier: state.tier, checkoutPath: state.checkoutPath } };
+}
+
 async function runDispatchStep(
   run: Run,
   monitoring: PRMonitoringService,
@@ -385,7 +415,7 @@ async function runDispatchStep(
         run,
         monitor,
         checkoutPath: state.checkoutPath,
-        taskFile: state.taskFile ?? path.join(path.dirname(state.checkoutPath), 'TASK.md'),
+        taskFile: state.taskFile ?? path.join(path.dirname(state.checkoutPath), 'task', 'TASK.md'),
         headBranch: state.headBranch,
         expectedRemoteHeadSha: state.expectedRemoteHeadSha,
         tier: state.tier,
@@ -411,9 +441,7 @@ async function runDispatchStep(
   }
 }
 
-/**
- * Execute a pipeline step for an off-slot `pr-complete` repair run without allocating a device slot.
- */
+/** Execute a pipeline step for an off-slot `pr-complete` repair run without allocating a device slot. */
 export async function executeRepairWorkspaceStep(
   runId: string,
   step: string,
@@ -430,17 +458,8 @@ export async function executeRepairWorkspaceStep(
   switch (step) {
     case PipelineSteps.FIND_SLOT:
       return runFindSlotStep(run, monitoring, monitor, repair, machine, projectConfig);
-    case PipelineSteps.WRITE_TASK: {
-      const state = readStepState(run);
-      const prompt =
-        run.engineState?.interactiveDev?.initialContext?.trim() ||
-        buildTierRepairInstructions(monitor, run.prWork?.incidentIds ?? [], state.tier);
-      const taskFile = path.join(path.dirname(state.checkoutPath), 'TASK.md');
-      await writeFile(taskFile, `${prompt}\n`, 'utf8');
-      await persistRunNow(updateRun(runId, { taskFile }), 'off-slot repair task file');
-      emit(Events.RUN_UPDATED, { run: getRun(runId) });
-      return { outputs: { taskFile, tier: state.tier, checkoutPath: state.checkoutPath } };
-    }
+    case PipelineSteps.WRITE_TASK:
+      return runWriteTaskStep(run, monitor, emit);
     case PipelineSteps.PREPARE:
       return {
         outputs: { skipped: true, reason: 'off-slot-repair-workspace', appPrepared: false },
@@ -451,13 +470,15 @@ export async function executeRepairWorkspaceStep(
       const state = readStepState(run);
       try {
         await awaitNativeRepairWorker(runId, generation, monitor, state);
-        const pushResult = await pushIfHeadAdvanced(monitor, state);
+        const pushResult = await commitAndPushRepairChanges({ monitor, ...state });
         return {
           outputs: {
             slotId: null,
             checkoutPath: state.checkoutPath,
             headSha: pushResult.headSha,
+            committedByPipeline: pushResult.committed,
             ...(pushResult.pushedSha ? { pushedSha: pushResult.pushedSha } : {}),
+            ...(pushResult.porcelainFlag ? { porcelainFlag: pushResult.porcelainFlag } : {}),
             offSlotRepair: true,
           },
         };

@@ -7,17 +7,40 @@ import {
   type PRMonitor,
   type PRRepairTier,
   type PRRepairWorkspaceSnapshot,
+  type Run,
 } from '@farmslot/protocol';
 
 import { shellQuote } from '../core/tmux.js';
 import { readLocalCommand } from '../host-services/read-command.js';
 
 import {
+  type ActiveRepairOwnership,
+  commitRepairWorkingTreeDiff,
+  findActiveRepairOwnership,
+  parseGitPushPorcelain,
+  parseGitRemoteHostAndRepo,
+  pushDetachedRepairHead,
+  type PushDetachedRepairHeadInput,
+  runRepairGit,
+  verifyRepairPushRemote,
+} from './repair-git.js';
+import {
   DEFAULT_REPAIR_IDLE_TTL_MS,
   evaluateLightRepairAdmission,
   type LightRepairAdmissionInput,
   type ResolvedPRRepairGuardrails,
 } from './repair-plan.js';
+
+export {
+  type ActiveRepairOwnership,
+  commitRepairWorkingTreeDiff,
+  findActiveRepairOwnership,
+  parseGitPushPorcelain,
+  parseGitRemoteHostAndRepo,
+  pushDetachedRepairHead,
+  type PushDetachedRepairHeadInput,
+  verifyRepairPushRemote,
+};
 
 export const REPAIR_WORKSPACE_META_FILE = 'repair-workspace.meta.json';
 
@@ -52,15 +75,6 @@ export interface MaterializeRepairWorktreeInput {
   >;
 }
 
-export interface PushDetachedRepairHeadInput {
-  checkoutPath: string;
-  headBranch: string;
-  expectedRemoteHeadSha?: string;
-  remoteName?: string;
-  env?: Record<string, string>;
-  credentialToken?: string;
-}
-
 export interface MarkRepairWorktreeIdleInput {
   snapshot: PRRepairWorkspaceSnapshot;
   idleTtlMs?: number;
@@ -70,6 +84,7 @@ export interface MarkRepairWorktreeIdleInput {
 export interface SweepRepairWorktreesInput {
   rootDir: string;
   monitors: readonly PRMonitor[];
+  runs?: readonly Run[];
   now?: number;
   idleTtlMs?: number;
 }
@@ -79,51 +94,6 @@ export interface SweepRepairWorktreesResult {
   prunedMonitorIds: string[];
   reclaimedBytes: number;
   orphanCount: number;
-}
-
-async function runGit(
-  repoOrCwd: string,
-  args: string[],
-  options: { env?: Record<string, string>; credentialToken?: string } = {},
-): Promise<string> {
-  const credentialArgs = options.credentialToken
-    ? [
-        '-c',
-        'credential.helper=',
-        '-c',
-        'credential.helper=!f() { test "$1" = get && printf "username=x-access-token\\npassword=%s\\n" "$FARMSLOT_GIT_TOKEN"; }; f',
-      ]
-    : [];
-  const command = [
-    'git',
-    '-c',
-    'core.hooksPath=/dev/null',
-    '-c',
-    'core.fsmonitor=false',
-    ...credentialArgs,
-    '-C',
-    repoOrCwd,
-    ...args,
-  ]
-    .map(shellQuote)
-    .join(' ');
-  const env =
-    options.env || options.credentialToken
-      ? {
-          ...(options.env ?? {}),
-          GIT_TERMINAL_PROMPT: '0',
-          ...(options.credentialToken ? { FARMSLOT_GIT_TOKEN: options.credentialToken } : {}),
-        }
-      : undefined;
-  const result = await readLocalCommand(command, {
-    cwd: repoOrCwd,
-    timeout: 60_000,
-    ...(env ? { env } : {}),
-  });
-  if (result.exitCode !== 0) {
-    throw new Error(result.stderr.trim() || result.stdout.trim() || `git ${args[0]} failed`);
-  }
-  return result.stdout.trim();
 }
 
 export async function measureDirectoryBytes(dirPath: string): Promise<number> {
@@ -145,8 +115,10 @@ export async function measureDirectoryBytes(dirPath: string): Promise<number> {
 
 export async function listRepairWorkspacesOnDisk(
   rootDir: string,
+  options: { measureBytes?: boolean } = {},
 ): Promise<Array<{ dir: string; meta: RepairWorkspaceMetadata | null; diskBytes: number }>> {
   if (!existsSync(rootDir)) return [];
+  const measure = options.measureBytes ?? true;
   const entries = await readdir(rootDir, { withFileTypes: true });
   const results: Array<{ dir: string; meta: RepairWorkspaceMetadata | null; diskBytes: number }> =
     [];
@@ -159,11 +131,10 @@ export async function listRepairWorkspacesOnDisk(
       try {
         meta = JSON.parse(await readFile(metaPath, 'utf8')) as RepairWorkspaceMetadata;
       } catch {
-        // Corrupt or incomplete metadata is treated as an orphan during sweep.
         meta = null;
       }
     }
-    const diskBytes = await measureDirectoryBytes(dir);
+    const diskBytes = measure ? await measureDirectoryBytes(dir) : 0;
     results.push({ dir, meta, diskBytes });
   }
   return results;
@@ -219,7 +190,7 @@ export async function materializeRepairWorktree(
 
   const remoteName = input.remoteName ?? 'origin';
   if (!input.skipFetch) {
-    await runGit(input.repoPath, ['fetch', remoteName, input.headBranch]);
+    await runRepairGit(input.repoPath, ['fetch', remoteName, input.headBranch]);
   }
 
   const targetRef = input.headSha || `${remoteName}/${input.headBranch}`;
@@ -229,8 +200,8 @@ export async function materializeRepairWorktree(
   await mkdir(wrapperDir, { recursive: true });
 
   try {
-    await runGit(input.repoPath, ['worktree', 'add', '--detach', checkoutPath, targetRef]);
-    const resolvedSha = await runGit(checkoutPath, ['rev-parse', 'HEAD']);
+    await runRepairGit(input.repoPath, ['worktree', 'add', '--detach', checkoutPath, targetRef]);
+    const resolvedSha = await runRepairGit(checkoutPath, ['rev-parse', 'HEAD']);
     if (input.tier === 'tier-b' && guardrails) {
       await attachTierBDependencies(checkoutPath, guardrails);
     }
@@ -285,40 +256,6 @@ export async function materializeRepairWorktree(
   }
 }
 
-/**
- * Push a detached-HEAD repair commit to the PR's remote branch using `HEAD:refs/heads/<branch>`.
- * Uses atomic `--force-with-lease=refs/heads/<branch>:<expectedRemoteHeadSha>` whenever an
- * expected remote head SHA is supplied so concurrent human pushes are never overwritten.
- */
-export async function pushDetachedRepairHead(
-  input: PushDetachedRepairHeadInput,
-): Promise<{ pushedSha: string }> {
-  const remoteName = input.remoteName ?? 'origin';
-  const pushedSha = await runGit(input.checkoutPath, ['rev-parse', 'HEAD']);
-  const pushArgs = ['push', remoteName, `HEAD:refs/heads/${input.headBranch}`];
-  if (input.expectedRemoteHeadSha) {
-    pushArgs.push(
-      `--force-with-lease=refs/heads/${input.headBranch}:${input.expectedRemoteHeadSha}`,
-    );
-  }
-  try {
-    await runGit(input.checkoutPath, pushArgs, {
-      env: input.env,
-      credentialToken: input.credentialToken,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (input.expectedRemoteHeadSha && /stale info|rejected|fetch first/i.test(message)) {
-      throw new Error(
-        `Remote branch ${input.headBranch} moved from expected ${input.expectedRemoteHeadSha}; refusing to overwrite concurrent commits (${message})`,
-        { cause: error },
-      );
-    }
-    throw error;
-  }
-  return { pushedSha };
-}
-
 /** Refresh disk usage and idle TTL after a repair run finishes or fails. */
 export async function markRepairWorktreeIdle(
   input: MarkRepairWorktreeIdleInput,
@@ -328,7 +265,7 @@ export async function markRepairWorktreeIdle(
   let headSha = input.snapshot.headSha;
   if (existsSync(input.snapshot.checkoutPath)) {
     try {
-      headSha = await runGit(input.snapshot.checkoutPath, ['rev-parse', 'HEAD']);
+      headSha = await runRepairGit(input.snapshot.checkoutPath, ['rev-parse', 'HEAD']);
     } catch (headError) {
       // Retain last known headSha if the worktree checkout was interrupted before git initialized.
       console.warn('[pr-repair-workspace] rev-parse HEAD warning during idle settle:', headError);
@@ -388,14 +325,14 @@ export async function pruneRepairWorktree(params: {
   if (repoPath && existsSync(repoPath)) {
     if (existsSync(params.checkoutPath)) {
       try {
-        await runGit(repoPath, ['worktree', 'remove', '--force', params.checkoutPath]);
+        await runRepairGit(repoPath, ['worktree', 'remove', '--force', params.checkoutPath]);
       } catch (removeError) {
         // Safe fallback: detached or unregistered worktree directory is deleted via rm() below.
         console.warn('[pr-repair-workspace] git worktree remove fell back to rm:', removeError);
       }
     }
     try {
-      await runGit(repoPath, ['worktree', 'prune']);
+      await runRepairGit(repoPath, ['worktree', 'prune']);
     } catch (pruneError) {
       // Safe fallback: stale git admin entry will be pruned on next repo worktree command.
       console.warn('[pr-repair-workspace] git worktree prune warning:', pruneError);
@@ -407,18 +344,13 @@ export async function pruneRepairWorktree(params: {
   return { pruned: existed, reclaimedBytes };
 }
 
-/**
- * Deterministic lifecycle cleanup:
- * 1. Prunes workspaces whose monitor is merged, closed, stopped, or finished.
- * 2. Prunes idle workspaces past their idle TTL after a green repair.
- * 3. Sweeps orphan directories on gateway startup (missing monitor or corrupt metadata).
- */
 export async function sweepRepairWorktrees(
   input: SweepRepairWorktreesInput,
 ): Promise<SweepRepairWorktreesResult> {
   const now = input.now ?? Date.now();
-  const entries = await listRepairWorkspacesOnDisk(input.rootDir);
+  const entries = await listRepairWorkspacesOnDisk(input.rootDir, { measureBytes: false });
   const monitorById = new Map(input.monitors.map((monitor) => [monitor.id, monitor]));
+  const runs = input.runs ?? [];
   const prunedWorkspaceIds: string[] = [];
   const prunedMonitorIds: string[] = [];
   let reclaimedBytes = 0;
@@ -428,12 +360,13 @@ export async function sweepRepairWorktrees(
     const meta = entry.meta;
     if (!meta) {
       orphanCount += 1;
-      reclaimedBytes += entry.diskBytes;
+      reclaimedBytes += await measureDirectoryBytes(entry.dir);
       await rm(entry.dir, { recursive: true, force: true });
       prunedWorkspaceIds.push(path.basename(entry.dir));
       continue;
     }
     const monitor = monitorById.get(meta.monitorId);
+    if (monitor && findActiveRepairOwnership(monitor, runs, meta.workspaceId).blocked) continue;
     const prTerminal =
       !monitor ||
       monitor.lifecycle === 'stopped' ||
@@ -443,21 +376,13 @@ export async function sweepRepairWorktrees(
     const isOrphan =
       !monitor ||
       (monitor.repairWorkspace && monitor.repairWorkspace.workspaceId !== meta.workspaceId);
-    const hasOpenRepair = Boolean(
-      monitor?.repairs?.some(
-        (repair) =>
-          repair.state !== 'finished' &&
-          repair.state !== 'cancelled' &&
-          repair.workspaceId === meta.workspaceId,
-      ),
-    );
     const expiresAt =
       monitor?.repairWorkspace?.idleExpiresAt ??
       meta.idleExpiresAt ??
       new Date(
         Date.parse(meta.lastUsedAt) + (input.idleTtlMs ?? DEFAULT_REPAIR_IDLE_TTL_MS),
       ).toISOString();
-    const idleExpired = !hasOpenRepair && now >= Date.parse(expiresAt);
+    const idleExpired = now >= Date.parse(expiresAt);
 
     if (prTerminal || isOrphan || idleExpired) {
       if (isOrphan) orphanCount += 1;

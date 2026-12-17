@@ -168,7 +168,12 @@ function PRMonitorCardActions({
       />
       <PRButton
         label="Stop monitoring"
-        disabled={vm.disabled || ['stopped', 'finished'].includes(monitor.lifecycle)}
+        testID={`companion-pr-monitor-stop-${monitor.id}`}
+        disabled={
+          vm.disabled ||
+          ['stopped', 'finished'].includes(monitor.lifecycle) ||
+          prMonitorZeroSlotSummary(monitor).hasActiveRepair
+        }
         onPress={() => actions.monitorLifecycle(monitor, 'stopped')}
       />
       <PRButton

@@ -11,6 +11,8 @@ import {
   type DetachedWatchDelta,
   isSchedulerAuthoritativeGraph,
   isStackedPrEdge,
+  monitoredPRKey,
+  parseGitHubPullUrl,
   type QueueRestoreTrigger,
   type Run,
   type StackedRestackContext,
@@ -70,6 +72,9 @@ export interface ParentPrObservation {
   parentRunId?: string;
   project: string;
   prNumber: number;
+  /** Canonical repo-qualified identity (e.g. `github.com/owner/repo#42`) preventing cross-repo collisions. */
+  prKey?: string;
+  repo?: string;
   headBranch?: string;
   headSha?: string;
   previousHeadSha?: string;
@@ -238,6 +243,56 @@ export async function applyStackedChildRestacks(
   return results;
 }
 
+function runExplicitPRReposAndKeys(run: Run): { keys: string[]; repos: string[] } {
+  const keys = new Set<string>();
+  const repos = new Set<string>();
+  const add = (host: string, repo: string, number: number) => {
+    keys.add(monitoredPRKey({ host, repo, number }));
+    repos.add(repo.toLowerCase());
+  };
+  for (const pub of run.prPublications ?? []) add(pub.pr.host, pub.pr.repo, pub.pr.number);
+  if (run.prWork?.pr) add(run.prWork.pr.host, run.prWork.pr.repo, run.prWork.pr.number);
+  if (run.park?.detachedCiRepo && run.park.detachedCiPrNumber)
+    add('github.com', run.park.detachedCiRepo, run.park.detachedCiPrNumber);
+  for (const link of run.links ?? []) {
+    const parsed = parseGitHubPullUrl(link.url);
+    if (parsed) add('github.com', parsed.repo, parsed.number);
+  }
+  return { keys: [...keys], repos: [...repos] };
+}
+
+function runMatchesObservationRepo(run: Run, observation: ParentPrObservation): boolean {
+  if (!observation.prKey && !observation.repo) return true;
+  const { keys, repos } = runExplicitPRReposAndKeys(run);
+  if (observation.prKey && keys.length > 0) return keys.includes(observation.prKey.toLowerCase());
+  if (observation.repo && repos.length > 0) return repos.includes(observation.repo.toLowerCase());
+  return true;
+}
+
+function nodeConflictsWithObservationRepo(
+  node: WorkGraphSnapshot['nodes'][number],
+  observation: ParentPrObservation,
+  runs: readonly Run[],
+): boolean {
+  if (!observation.prKey && !observation.repo) return false;
+  if (node.reference?.kind === 'github-pr' && node.reference.ref && observation.repo) {
+    const [refRepo] = node.reference.ref.split('#');
+    if (
+      refRepo &&
+      refRepo.includes('/') &&
+      refRepo.toLowerCase() !== observation.repo.toLowerCase()
+    )
+      return true;
+  }
+  const linked = runs.filter(
+    (run) =>
+      run.id === node.latestRunId ||
+      (node.currentFamilyId &&
+        (run.id === node.currentFamilyId || run.familyId === node.currentFamilyId)),
+  );
+  return linked.length > 0 && linked.every((run) => !runMatchesObservationRepo(run, observation));
+}
+
 function matchingParentNodeIds(
   snapshot: WorkGraphSnapshot,
   observation: ParentPrObservation,
@@ -256,8 +311,10 @@ function matchingParentNodeIds(
     if (!isStackedPrEdge(edge)) continue;
     const node = snapshot.nodes.find((candidate) => candidate.id === edge.fromNodeId);
     if (!node) continue;
+    if (nodeConflictsWithObservationRepo(node, observation, runs)) continue;
     const byNodeLink =
       parentRun &&
+      runMatchesObservationRepo(parentRun, observation) &&
       ((parentRun.workGraphId === snapshot.graph.id && parentRun.workNodeId === node.id) ||
         node.latestRunId === parentRun.id ||
         node.currentFamilyId === parentRun.familyId ||
@@ -269,6 +326,7 @@ function matchingParentNodeIds(
         (run) =>
           run.project === observation.project &&
           run.prNumber === observation.prNumber &&
+          runMatchesObservationRepo(run, observation) &&
           (run.id === node.latestRunId ||
             run.id === node.currentFamilyId ||
             run.familyId === node.currentFamilyId),

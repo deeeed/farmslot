@@ -5,6 +5,7 @@ import {
   type BacklogItem,
   buildMultiGraphOverview,
   collectMonitoredPRsForPlan,
+  evaluateRunLongTermHandoffEligibility,
   Methods,
   type PRMonitor,
   prMonitorZeroSlotSummary,
@@ -28,6 +29,7 @@ import {
   eligibleActiveHandoffRunForMonitor,
   findHandoffCandidateRunForPR,
 } from './pr-automation-cards.js';
+import { buildPRAutomationUrl, parsePRAutomationUrl } from './pr-automation-url-state.js';
 
 const NOW = '2026-12-17T10:00:00.000Z';
 const WS_EXEC = {
@@ -166,6 +168,7 @@ test('Command Center #prs actions bind prune ownership, open repair form on work
   assert.equal(activeSummary.isZeroSlot, true);
   assert.equal(activeSummary.activeTier, 'tier-a');
   assert.equal(activeSummary.workspaceFootprintLabel, '4.0 MB (Tier A)');
+  assert.equal(activeSummary.hasActiveRepair, true);
   assert.equal(activeSummary.canPrune, false);
   assert.equal(activeSummary.canEscalate, true);
 
@@ -175,7 +178,10 @@ test('Command Center #prs actions bind prune ownership, open repair form on work
   });
   const idleSummary = prMonitorZeroSlotSummary(idleMonitor);
   assert.equal(idleSummary.workspaceFootprintLabel, '4.0 MB (Tier A, idle)');
+  assert.equal(idleSummary.hasActiveRepair, false);
   assert.equal(idleSummary.canPrune, true);
+  assert.equal(evaluateRunLongTermHandoffEligibility({ status: 'monitoring' }).eligible, false);
+  assert.equal(evaluateRunLongTermHandoffEligibility({ status: 'ci-watching' }).eligible, true);
 
   const zeroSummary = prMonitorZeroSlotSummary(
     makeMonitor({ repairWorkspace: undefined, repairs: [] }),
@@ -383,5 +389,9 @@ test('Command Center #plan gates 0-slot pills strictly on active zero-slot monit
     assert.match(shared.route, /prSection=automation/);
     assert.match(shared.route, /monitorId=mon-42/);
     assert.equal(companionRouteFromViewRoute(shared.route), '/pr-automation?monitorId=mon-42');
+    const parsedCC = parsePRAutomationUrl(shared.route);
+    assert.equal(parsedCC?.monitorId, 'mon-42');
+    const rebuilt = buildPRAutomationUrl(parsedCC!, shared.route);
+    assert.match(rebuilt ?? '', /monitorId=mon-42/);
   }
 });

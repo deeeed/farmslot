@@ -593,11 +593,12 @@ export class PRBoard extends LitElement {
     const next = prBoardUrlStateFromHash(this._entries.map((entry) => entry.key));
     if (!next) return;
     const navigation = prWorkspaceNavigation(location.hash);
-    this._section = navigation.section;
+    const hashParams = parseHashRoute().params;
+    this._section = hashParams.get('monitorId') ? 'automation' : navigation.section;
     this._scope = navigation.scope;
     this._pane = navigation.pane;
     this._showHistory = navigation.history;
-    const sort = parseHashRoute().params.get('prSort');
+    const sort = hashParams.get('prSort');
     this._sortMode = sort === 'date' ? 'date' : 'group';
     this._layout = next.layout ?? 'list';
     if (!prKeyEqual(this._selectedPr, next.selectedPr)) this._selectedPr = next.selectedPr;

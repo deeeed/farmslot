@@ -334,6 +334,7 @@ export interface PRMonitorZeroSlotSummary {
   workspaceFootprintLabel: string;
   workspaceBytes: number;
   hasMaterializedWorkspace: boolean;
+  hasActiveRepair: boolean;
   canEscalate: boolean;
   canPrune: boolean;
 }
@@ -404,4 +405,41 @@ export function monitoredPRKey(pr: MonitoredPRIdentity): string {
 export function monitoredPRUrl(pr: MonitoredPRIdentity): string {
   assertMonitoredPRIdentity(pr);
   return `https://${pr.host.toLowerCase()}/${pr.repo}/pull/${pr.number}`;
+}
+
+export interface LongTermHandoffEligibility {
+  eligible: boolean;
+  reason?: string;
+  mode?: 'done' | 'detached-parked' | 'active-ci-watching';
+}
+
+/**
+ * Shared long-term PR monitoring handoff eligibility predicate used across gateway,
+ * Command Center, and Companion.
+ */
+export function evaluateRunLongTermHandoffEligibility(run: {
+  status: string;
+  decisions?: readonly { resolvedAt?: string }[];
+  park?: { detachedCiWatch?: boolean; slotFreedAt?: string } | null;
+}): LongTermHandoffEligibility {
+  if ((run.decisions ?? []).some((decision) => !decision.resolvedAt)) {
+    return {
+      eligible: false,
+      reason:
+        'Run has unresolved operator decisions; resolve them before moving to long-term monitoring',
+    };
+  }
+  if (run.status === 'done') return { eligible: true, mode: 'done' };
+  if (
+    run.park?.detachedCiWatch &&
+    run.park.slotFreedAt &&
+    (run.status === 'paused' || run.status === 'ci-watching')
+  ) {
+    return { eligible: true, mode: 'detached-parked' };
+  }
+  if (run.status === 'ci-watching') return { eligible: true, mode: 'active-ci-watching' };
+  return {
+    eligible: false,
+    reason: `Run in status "${run.status}" is not eligible for long-term monitoring handoff; wait until CI watching or completion`,
+  };
 }

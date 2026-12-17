@@ -26,11 +26,11 @@ import {
 import { workerModelFromSelection } from '@farmslot/review-dispatch';
 
 import { GatewayMethodError } from '../core/method-error.js';
-import { getAllNodes } from '../fleet/machine-registry.js';
 import { farmslotRoot, loadPoolConfigs, loadProjectConfig } from '../fleet/state.js';
 import { isKnownRunner, runnerSupportsEffort, runnerSupportsModel } from '../runners/registry.js';
 import { getAllRuns } from '../runs/store.js';
 
+import { isGatewayLocalMachine } from './repair-git.js';
 import {
   evaluateLightRepairAdmission,
   type ResolvedPRRepairGuardrails,
@@ -55,24 +55,12 @@ export function buildTierRepairInstructions(
     .filter((incident) => incidentIds.includes(incident.id))
     .map((incident) => `${incident.id}: ${incident.signal.summary}\n${incident.signal.url}`)
     .join('\n');
+  const common = `The Farmslot host pipeline will inspect, commit, and atomically push your working-tree diff to ${headBranch}.\nHandle these observed PR incidents without changing monitoring policy:\n${incidentLines}`;
   if (tier === 'tier-a') {
-    return [
-      'Repair tier: Tier A (zero-install detached-HEAD worktree).',
-      'Constraints: Do NOT run yarn install, npm ci, pod install, gradle builds, simulators, or dev servers.',
-      `Push changes via: git push origin HEAD:refs/heads/${headBranch} after verifying expected remote HEAD.`,
-      'Rely on remote CI for full verification. If runtime/UI proof is required, stop and escalate to Tier C.',
-      'Handle these observed PR incidents without changing monitoring policy:',
-      incidentLines,
-    ].join('\n');
+    return `Repair tier: Tier A (zero-install detached-HEAD worktree).\nConstraints: Edit files inside the checkout only. Do NOT run yarn install, npm ci, pod install, gradle builds, simulators, dev servers, git commit, or git push.\nRely on remote CI for full verification. If runtime/UI proof is required, stop and escalate to Tier C.\n${common}`;
   }
   if (tier === 'tier-b') {
-    return [
-      'Repair tier: Tier B (shared-cache / CoW detached-HEAD worktree).',
-      'Constraints: Use pre-linked shared cache or CoW dependencies for fast lint/typecheck/unit checks only. Do NOT boot simulators, emulators, or Metro dev servers.',
-      `Push changes via: git push origin HEAD:refs/heads/${headBranch} after verifying expected remote HEAD.`,
-      'Handle these observed PR incidents without changing monitoring policy:',
-      incidentLines,
-    ].join('\n');
+    return `Repair tier: Tier B (shared-cache / CoW detached-HEAD worktree).\nConstraints: Edit files inside the checkout and use pre-linked shared cache or CoW dependencies for fast lint/typecheck/unit checks only. Do NOT boot simulators, emulators, Metro dev servers, git commit, or git push.\n${common}`;
   }
   return `Repair tier: Tier C (full-slot escalation).\nHandle these observed PR incidents without changing monitoring policy:\n${incidentLines}`;
 }
@@ -135,19 +123,16 @@ export interface OffSlotPRRepairAdmissionInput {
   rootDir?: string;
   pressure?: PressureAdmissionDecision;
 }
-
 export interface OffSlotPRRepairAdmission {
   machine: string;
-  executionNodeId: string;
+  executionNodeId: 'local';
   project: NonNullable<Awaited<ReturnType<typeof loadProjectConfig>>>;
   tier: Extract<PRRepairTier, 'tier-a' | 'tier-b'>;
   guardrails: ResolvedPRRepairGuardrails;
   pressure: PressureAdmissionDecision;
 }
-
-export function resolveExecutionNodeIdForMachine(machine: string): string {
-  return getAllNodes().find((entry) => entry.machine === machine)?.machine ?? 'local';
-}
+export { isGatewayLocalMachine };
+export const resolveExecutionNodeIdForMachine = (_machine: string): 'local' => 'local';
 
 export function countActiveLightRepairsOnMachine(machine: string, excludingRunId?: string): number {
   return getAllRuns().filter(
@@ -171,6 +156,12 @@ export async function inspectOffSlotPRRepairTarget(
     throw new GatewayMethodError(
       'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
       `${input.machine}: machine is not in the configured pool registry`,
+    );
+  }
+  if (!isGatewayLocalMachine(pool)) {
+    throw new GatewayMethodError(
+      'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
+      `${input.machine}: off-slot Tier A/B repair is only supported on the gateway host (local); escalate to full-slot placement for remote machines`,
     );
   }
   const project = await loadProjectConfig(input.project);
@@ -277,8 +268,15 @@ export async function resolveWorkspaceRepairExecution(
   const errors: string[] = [];
   for (const choice of choices) {
     if (!isPRWorkspaceExecutionChoice(choice)) continue;
-    if (!pools.some((entry) => entry.machine === choice.machine)) {
+    const pool = pools.find((entry) => entry.machine === choice.machine);
+    if (!pool) {
       errors.push(`${choice.machine}: machine is not in the configured pool registry`);
+      continue;
+    }
+    if (!isGatewayLocalMachine(pool)) {
+      errors.push(
+        `${choice.machine}: off-slot Tier A/B repair requires the gateway host (local); use full-slot placement for remote machines`,
+      );
       continue;
     }
     const model = workerModelFromSelection(choice);

@@ -15,6 +15,7 @@ import {
   type FleetPoolReadError,
   type FleetStatus,
   isScriptedCommandRuntime,
+  normalizeProjectPRRepairGuardrails,
   normalizeProjectWorkflowDefaults,
   parseProjectVisualClaimReviewPolicy,
   type PoolConfig,
@@ -1522,6 +1523,15 @@ export function observedProjectRuntimeSettings(project: string): SourceRuntimeSe
  * readJsonFile hands back another version of its project.json or runtime settings. The array is
  * new on each call.
  */
+/** Decode optional `prRepair` / `pr_repair` guardrails into a ProjectConfig spread without branching in loadProjectConfigs. */
+function extractProjectPRRepairField(
+  raw: { prRepair?: unknown; pr_repair?: unknown },
+  configPath: string,
+): { prRepair?: import('@farmslot/protocol').PRRepairResourceGuardrails } {
+  const prRepair = normalizeProjectPRRepairGuardrails(raw.prRepair ?? raw.pr_repair, configPath);
+  return prRepair ? { prRepair } : {};
+}
+
 export async function loadProjectConfigs(strictRead = false): Promise<ProjectConfig[]> {
   const projects: ProjectConfig[] = [];
   try {
@@ -1710,6 +1720,7 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
           ...(recipeRunSupportsPlaybackSlow ? { recipeRunSupportsPlaybackSlow: true } : {}),
           ...(recipeRunSupportsVideoRecording ? { recipeRunSupportsVideoRecording: true } : {}),
           ...(runtimeCapabilities ? { runtimeCapabilities } : {}),
+          ...extractProjectPRRepairField(raw, configPath),
           ...(staticReview ? { staticReview } : {}),
           ...(raw.traces ? { traces: { enabled: raw.traces.enabled !== false } } : {}),
           ...(raw.qa ? { qa: raw.qa } : {}),

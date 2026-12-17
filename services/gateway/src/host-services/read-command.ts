@@ -23,6 +23,11 @@ export interface LocalReadCommandOptions extends Pick<
 }
 
 /** Local read probes use the same host and in-process validation path as slot reads. */
+/**
+ * Run a local host command. When `options.env` is provided, execution stays in-process via
+ * `execLocal` rather than crossing IPC to the background host so ephemeral credentials
+ * (for example host-scoped git push tokens) never leave the gateway process.
+ */
 export function readLocalCommand(
   command: string,
   options: LocalReadCommandOptions,

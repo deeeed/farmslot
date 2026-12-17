@@ -4,6 +4,7 @@ import {
   assertPRReviewRequest,
   assertPRSlotExecutionProfile,
   DEFAULT_PR_REVIEW_OPTIONS,
+  evaluateRunLongTermHandoffEligibility,
   isPRWorkspaceExecutionProfile,
   Methods,
   monitoredPRKey,
@@ -369,7 +370,9 @@ export function eligibleCompanionHandoffRun(
 ): NonNullable<PRMonitor['activeRuns']>[number] | undefined {
   const work = monitor.activeRuns ?? [];
   if (!work.length) return undefined;
-  if (work.some((run) => run.status !== 'ci-watching')) return undefined;
+  if (work.some((run) => !evaluateRunLongTermHandoffEligibility({ status: run.status }).eligible)) {
+    return undefined;
+  }
   return work[0];
 }
 

@@ -1,6 +1,7 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
 import {
+  evaluateRunLongTermHandoffEligibility,
   formatRepairTierLabel,
   isPRWorkspaceExecutionProfile,
   Methods,
@@ -24,10 +25,13 @@ export function findHandoffCandidateRunForPR(
     (run) =>
       run.prNumber === prNumber &&
       (!project || run.project === project) &&
-      !run.decisions.some((decision) => !decision.resolvedAt) &&
-      (run.status === 'done' ||
-        run.status === 'ci-watching' ||
-        (run.detachedCiWatch === true && run.status === 'paused')),
+      evaluateRunLongTermHandoffEligibility({
+        status: run.status,
+        decisions: run.decisions,
+        park: run.detachedCiWatch
+          ? { detachedCiWatch: true, slotFreedAt: run.updatedAt }
+          : undefined,
+      }).eligible,
   );
 }
 
@@ -73,7 +77,9 @@ export function eligibleActiveHandoffRunForMonitor(
   const work = monitor.activeRuns ?? [];
   if (!work.length) return undefined;
   // Never offer handoff while any active worker, review, fix, or gate run is active.
-  if (work.some((run) => run.status !== 'ci-watching')) return undefined;
+  if (work.some((run) => !evaluateRunLongTermHandoffEligibility({ status: run.status }).eligible)) {
+    return undefined;
+  }
   return work[0];
 }
 
@@ -417,7 +423,10 @@ export function monitorCard(
           ${monitor.lifecycle === 'active' ? 'Pause' : 'Resume'}
         </button>
         <button
-          ?disabled=${disabled || monitor.lifecycle === 'stopped'}
+          data-testid="pr-monitor-stop"
+          ?disabled=${disabled ||
+          monitor.lifecycle === 'stopped' ||
+          prMonitorZeroSlotSummary(monitor).hasActiveRepair}
           @click=${() => act('stop', monitor)}
         >
           Stop monitoring
@@ -439,4 +448,18 @@ export function monitorCard(
       </p>
     </div>
   </details>`;
+}
+
+export function renderFocusedMonitorCard(
+  monitors: readonly PRMonitor[],
+  focusedMonitorId: string | undefined,
+  disabled: boolean,
+  act: (action: string, monitor: PRMonitor, incident?: string) => void,
+): TemplateResult | typeof nothing {
+  if (!focusedMonitorId) return nothing;
+  const monitor = monitors.find((m) => m.id === focusedMonitorId);
+  if (!monitor) return nothing;
+  return html`<div data-testid="pr-focused-monitor" data-monitor-id=${monitor.id}>
+    ${monitorCard(monitor, disabled, act, true, true)}
+  </div>`;
 }

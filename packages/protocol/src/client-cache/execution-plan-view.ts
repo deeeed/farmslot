@@ -19,13 +19,9 @@ import type { ParkedRunCategory } from './execution-plan.js';
 export type { PlanMonitoredPRProjection, PRMonitorZeroSlotSummary };
 
 export function formatRepairTierLabel(tier: PRRepairTier | null | undefined): string {
-  return tier === 'tier-a'
-    ? 'Tier A (zero-install)'
-    : tier === 'tier-b'
-      ? 'Tier B (shared-cache)'
-      : tier === 'tier-c'
-        ? 'Tier C (full slot)'
-        : '';
+  if (tier === 'tier-a') return 'Tier A (zero-install)';
+  if (tier === 'tier-b') return 'Tier B (shared-cache)';
+  return tier === 'tier-c' ? 'Tier C (full slot)' : '';
 }
 
 export function repairTierShortCode(tier: PRRepairTier | null | undefined): 'A' | 'B' | 'C' | null {
@@ -64,6 +60,7 @@ export function prMonitorZeroSlotSummary(monitor: PRMonitor): PRMonitorZeroSlotS
       ? ws.tier
       : null;
   const isZeroSlot = monitor.lifecycle === 'active' && !hasHeavySlotRun;
+  const hasActiveRepair = Boolean(ws?.state === 'active' || activeRepair?.state === 'running');
   return {
     isZeroSlot,
     isLongTermMonitored: Boolean(monitor.longTermMonitoring) || isZeroSlot,
@@ -74,12 +71,13 @@ export function prMonitorZeroSlotSummary(monitor: PRMonitor): PRMonitorZeroSlotS
     workspaceFootprintLabel: formatRepairWorkspaceFootprint(ws),
     workspaceBytes: hasMaterializedWorkspace ? (ws?.diskBytes ?? 0) : 0,
     hasMaterializedWorkspace,
+    hasActiveRepair,
     canEscalate:
       isZeroSlot && (openIncidentCount > 0 || activeTier === 'tier-a' || activeTier === 'tier-b'),
     canPrune:
       hasMaterializedWorkspace &&
       ws?.state !== 'pruning' &&
-      ws?.state !== 'active' &&
+      !hasActiveRepair &&
       !activeRepair?.runId,
   };
 }

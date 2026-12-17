@@ -1,4 +1,5 @@
 import {
+  evaluateRunLongTermHandoffEligibility,
   Events,
   isTerminalRunStatus,
   type MonitoredPRIdentity,
@@ -21,16 +22,8 @@ import { runWithPrincipalOwner } from '../security/work-originator.js';
 import { reconcileStackedChildrenForParentPr, schedulerTick } from '../work-graph/store.js';
 
 import { resolveDefaultPublicationAccount, verifyPRSourceAccountChange } from './github-account.js';
+import { runMatchesMonitoredPR } from './repair-git.js';
 import type { PRMonitoringService } from './service.js';
-
-export {
-  buildRepairQueueItemParams,
-  checkLightRepairGuardrailsForChoices,
-  choiceSelectionKey,
-  repairFingerprint,
-  repairRunRevisionsFor,
-  repairSelectionKey,
-} from './repair-admission.js';
 
 export interface LongTermHandoffParams {
   runId: string;
@@ -62,6 +55,17 @@ export interface LongTermHandoffDeps {
     originatingRunId: string,
     ownerGeneration?: number,
   ): Promise<PRMonitor>;
+  reactivateMonitor?(
+    monitorId: string,
+    ownerId: string,
+    revision: number,
+    ownerGeneration?: number,
+  ): Promise<PRMonitor>;
+  verifyPrAccessible?(
+    config: PRMonitorConfig,
+    ownerId: string,
+    ownerGeneration?: number,
+  ): Promise<PRMonitorObservation>;
   markMonitorLongTerm(
     monitorId: string,
     ownerId: string,
@@ -95,6 +99,8 @@ export interface MonitoredPRWorkGraphReconcileDeps {
     parentRunId?: string;
     project: string;
     prNumber: number;
+    prKey?: string;
+    repo?: string;
     headBranch?: string;
     headSha?: string;
     previousHeadSha?: string;
@@ -128,32 +134,7 @@ export function shouldAutoHandoffToLongTermMonitoring(
   return policy?.config.autoHandoffToLongTermMonitoring === true;
 }
 
-export function isRunEligibleForLongTermHandoff(run: Pick<Run, 'status' | 'decisions' | 'park'>): {
-  eligible: boolean;
-  reason?: string;
-  mode?: 'done' | 'detached-parked' | 'active-ci-watching';
-} {
-  if (run.decisions.some((decision) => !decision.resolvedAt)) {
-    return {
-      eligible: false,
-      reason:
-        'Run has unresolved operator decisions; resolve them before moving to long-term monitoring',
-    };
-  }
-  if (run.status === 'done') return { eligible: true, mode: 'done' };
-  if (
-    run.park?.detachedCiWatch &&
-    run.park.slotFreedAt &&
-    (run.status === 'paused' || run.status === 'ci-watching')
-  ) {
-    return { eligible: true, mode: 'detached-parked' };
-  }
-  if (run.status === 'ci-watching') return { eligible: true, mode: 'active-ci-watching' };
-  return {
-    eligible: false,
-    reason: `Run in status "${run.status}" is not eligible for long-term monitoring handoff; only completed runs, cleanly parked detached-CI runs, or active ci-watching runs may hand off`,
-  };
-}
+export const isRunEligibleForLongTermHandoff = evaluateRunLongTermHandoffEligibility;
 
 function resolveHeldSlotForHandoff(
   run: Run,
@@ -233,31 +214,14 @@ async function confirmHandoffSlotRelease(
   return heldSlotId;
 }
 
-/**
- * ADR-078 transition: Guarded Eligibility + Account Verification -> Monitor Enrollment ->
- * Confirmed Slot Release -> Run Settlement -> WorkGraph Advancement.
- */
-export async function handoffRunToLongTermMonitoring(
+async function enrollActiveAccessibleMonitor(
   params: LongTermHandoffParams,
+  run: Run,
+  pr: MonitoredPRIdentity,
+  account: PRSourceAccount,
   deps: LongTermHandoffDeps,
-): Promise<LongTermHandoffResult> {
-  const run = deps.getRun(params.runId);
-  if (!run) throw new Error(`Run not found: ${params.runId}`);
-  const eligibility = isRunEligibleForLongTermHandoff(run);
-  if (!eligibility.eligible || !eligibility.mode) {
-    throw new Error(eligibility.reason ?? 'Run is not eligible for long-term monitoring handoff');
-  }
-  const fallbackRepo = deps.resolveProjectRepo
-    ? await deps.resolveProjectRepo(run.project)
-    : undefined;
-  const pr = resolvePrIdentityFromRun(run, fallbackRepo);
-  const account = await resolveVerifiedHandoffAccount(params, run, pr, deps);
-  const now = deps.now ? deps.now() : new Date().toISOString();
-  const heldSlotId = resolveHeldSlotForHandoff(run, eligibility.mode);
-
-  // Enroll monitoring BEFORE releasing the slot or clearing detachedCiWatch so transient
-  // enrollment errors never orphan a settled run without monitoring.
-  const enrolled = await deps.subscribeMonitor(
+): Promise<PRMonitor> {
+  let enrolled = await deps.subscribeMonitor(
     params.ownerId,
     {
       pr,
@@ -272,7 +236,61 @@ export async function handoffRunToLongTermMonitoring(
     run.id,
     params.ownerGeneration,
   );
+  if (enrolled.lifecycle !== 'active') {
+    if (deps.reactivateMonitor && enrolled.lifecycle !== 'finished') {
+      enrolled = await deps.reactivateMonitor(
+        enrolled.id,
+        params.ownerId,
+        enrolled.revision,
+        params.ownerGeneration,
+      );
+    }
+    if (enrolled.lifecycle !== 'active') {
+      throw new Error(
+        `Monitor ${enrolled.id} is ${enrolled.lifecycle} and cannot accept long-term handoff until active`,
+      );
+    }
+  }
+  if (enrolled.observationError) {
+    throw new Error(
+      `Cannot hand off ${monitoredPRKey(pr)} to long-term monitoring: PR is not readable (${enrolled.observationError})`,
+    );
+  }
+  if (!enrolled.observation) {
+    if (!deps.verifyPrAccessible) {
+      throw new Error(
+        `Cannot hand off ${monitoredPRKey(pr)} to long-term monitoring: PR is not readable (no observation)`,
+      );
+    }
+    try {
+      await deps.verifyPrAccessible(enrolled.config, params.ownerId, params.ownerGeneration);
+    } catch (error) {
+      throw new Error(
+        `Cannot hand off ${monitoredPRKey(pr)} to long-term monitoring: PR is not readable (${error instanceof Error ? error.message : String(error)})`,
+        { cause: error },
+      );
+    }
+  }
+  return enrolled;
+}
 
+export async function handoffRunToLongTermMonitoring(
+  params: LongTermHandoffParams,
+  deps: LongTermHandoffDeps,
+): Promise<LongTermHandoffResult> {
+  const run = deps.getRun(params.runId);
+  if (!run) throw new Error(`Run not found: ${params.runId}`);
+  const eligibility = isRunEligibleForLongTermHandoff(run);
+  if (!eligibility.eligible || !eligibility.mode)
+    throw new Error(eligibility.reason ?? 'Run is not eligible for long-term monitoring handoff');
+  const fallbackRepo = deps.resolveProjectRepo
+    ? await deps.resolveProjectRepo(run.project)
+    : undefined;
+  const pr = resolvePrIdentityFromRun(run, fallbackRepo);
+  const account = await resolveVerifiedHandoffAccount(params, run, pr, deps);
+  const now = deps.now ? deps.now() : new Date().toISOString();
+  const heldSlotId = resolveHeldSlotForHandoff(run, eligibility.mode);
+  const enrolled = await enrollActiveAccessibleMonitor(params, run, pr, account, deps);
   const releasedSlotId = await confirmHandoffSlotRelease(run, heldSlotId, deps);
   const monitor = await deps.markMonitorLongTerm(
     enrolled.id,
@@ -285,7 +303,6 @@ export async function handoffRunToLongTermMonitoring(
     },
     params.ownerGeneration,
   );
-
   const updatedRun = deps.updateRun(
     run.id,
     buildHandoffRunPatch(deps.getRun(run.id) ?? run, pr, now),
@@ -302,50 +319,6 @@ export async function handoffRunToLongTermMonitoring(
     ...(releasedSlotId ? { releasedSlotId } : {}),
     advancedGraphIds,
   };
-}
-
-function explicitRunPRKeys(run: Run): string[] {
-  const keys = new Set<string>();
-  for (const pub of run.prPublications ?? []) keys.add(monitoredPRKey(pub.pr));
-  if (run.prWork?.pr) keys.add(monitoredPRKey(run.prWork.pr));
-  if (run.park?.detachedCiRepo && run.park.detachedCiPrNumber) {
-    keys.add(
-      monitoredPRKey({
-        host: 'github.com',
-        repo: run.park.detachedCiRepo,
-        number: run.park.detachedCiPrNumber,
-      }),
-    );
-  }
-  for (const link of run.links ?? []) {
-    const parsed = parseGitHubPullUrl(link.url);
-    if (parsed)
-      keys.add(monitoredPRKey({ host: 'github.com', repo: parsed.repo, number: parsed.number }));
-  }
-  return [...keys];
-}
-
-function runMatchesMonitoredPR(
-  run: Run,
-  monitorPr: MonitoredPRIdentity,
-  originatingIds: ReadonlySet<string>,
-  project: string | undefined,
-  projectRepo: string | undefined,
-): boolean {
-  const targetKey = monitoredPRKey(monitorPr);
-  const explicitKeys = explicitRunPRKeys(run);
-  if (explicitKeys.length > 0) return explicitKeys.includes(targetKey);
-  if (originatingIds.has(run.id)) return true;
-  if (
-    project &&
-    run.project === project &&
-    run.prNumber === monitorPr.number &&
-    projectRepo &&
-    projectRepo.toLowerCase() === monitorPr.repo.toLowerCase()
-  ) {
-    return true;
-  }
-  return false;
 }
 
 /**
@@ -403,6 +376,8 @@ export async function reconcileMonitoredPRWithWorkGraph(
       parentRunId: linkedRuns[0]?.id,
       project,
       prNumber,
+      prKey: monitoredPRKey(monitor.config.pr),
+      repo: monitor.config.pr.repo,
       headBranch,
       headSha: observation.headSha,
       previousHeadSha: previousObservation?.headSha,
@@ -430,12 +405,17 @@ export function defaultReconcileDeps(
       ? {
           pruneWorkspace: async (monitor: PRMonitor) => {
             if (!monitor.repairWorkspace) return;
-            await runWithPrincipalOwner(monitor, () =>
-              monitoring.pruneWorkspace(monitor.id, monitor.ownerId, undefined, {
-                machine: monitor.repairWorkspace!.machine,
-                workspaceId: monitor.repairWorkspace!.workspaceId,
-              }),
-            );
+            try {
+              await runWithPrincipalOwner(monitor, () =>
+                monitoring.pruneWorkspace(monitor.id, monitor.ownerId, undefined, {
+                  machine: monitor.repairWorkspace!.machine,
+                  workspaceId: monitor.repairWorkspace!.workspaceId,
+                }),
+              );
+            } catch (pruneError) {
+              // Active repair ownership defers deletion until the repair exits and sweep runs.
+              console.warn('[pr-monitoring] deferred terminal worktree prune:', pruneError);
+            }
           },
         }
       : {}),
@@ -481,6 +461,13 @@ export function defaultLongTermHandoffDeps(monitoring: PRMonitoringService): Lon
     },
     subscribeMonitor: (ownerId, config, originatingRunId, ownerGeneration) =>
       monitoring.subscribe(ownerId, config, originatingRunId, ownerGeneration),
+    reactivateMonitor: (monitorId, ownerId, revision, ownerGeneration) =>
+      runWithPrincipalOwner({ ownerId, ownerGeneration }, async () => {
+        await monitoring.lifecycle(monitorId, ownerId, revision, 'active');
+        return monitoring.refresh(monitorId, ownerId);
+      }),
+    verifyPrAccessible: (config, ownerId, ownerGeneration) =>
+      monitoring.verifyPRReadable(config, ownerId, ownerGeneration),
     markMonitorLongTerm: (monitorId, ownerId, handoff, ownerGeneration) =>
       monitoring.markLongTermMonitoring(monitorId, ownerId, handoff, ownerGeneration),
     onSlotFreed: async () => {

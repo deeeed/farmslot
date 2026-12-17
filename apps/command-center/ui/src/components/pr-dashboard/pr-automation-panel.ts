@@ -36,7 +36,11 @@ import { getState } from '../../state.js';
 import { navigateHash } from '../../utils/url-state.js';
 import type { ChoicePicker } from '../shared/choice-picker.js';
 
-import { dispatchMonitorCardMutation, monitorCard } from './pr-automation-cards.js';
+import {
+  dispatchMonitorCardMutation,
+  monitorCard,
+  renderFocusedMonitorCard,
+} from './pr-automation-cards.js';
 import { PRAutomationController } from './pr-automation-controller.js';
 import {
   createPRDraftId,
@@ -83,6 +87,7 @@ export class PRAutomationPanel extends LitElement {
   @state() private tab: 'monitors' | 'reviews' | 'rules' | 'policies' | 'attention' = 'monitors';
   @property({ type: Boolean }) showHistory = false;
   @state() private editor?: 'monitor' | 'request' | 'repair' | 'policy' | 'team' | 'rule';
+  @state() private focusedMonitorId?: string;
   @state() private selectedTeam?: PRTeamProfile;
   @state() private selectedRule?: PRTriggerRule;
   @state() private selectedMonitor?: PRMonitor;
@@ -184,7 +189,12 @@ export class PRAutomationPanel extends LitElement {
       return;
     }
     if (this.pendingRoute) return;
-    if (['tab', 'editor', 'showHistory', 'draftId'].some((key) => changes.has(key))) this.syncUrl();
+    if (
+      ['tab', 'editor', 'showHistory', 'draftId', 'focusedMonitorId'].some((key) =>
+        changes.has(key),
+      )
+    )
+      this.syncUrl();
     if (changes.has('editor') && (this.editor === 'team' || this.editor === 'rule')) {
       const form = this.renderRoot.querySelector<
         { snapshotDraft(): PRFormDraft; updateComplete: Promise<boolean> } & Element
@@ -200,8 +210,9 @@ export class PRAutomationPanel extends LitElement {
     if (this.editor === 'team') return this.selectedTeam?.id;
     if (this.editor === 'rule') return this.selectedRule?.id;
     if (this.editor === 'policy') return this.selectedPolicy?.project;
-    if (this.editor === 'monitor' || this.editor === 'repair') return this.selectedMonitor?.id;
-    return undefined;
+    return this.editor === 'monitor' || this.editor === 'repair'
+      ? this.selectedMonitor?.id
+      : undefined;
   }
   private syncUrl(replace = false) {
     const next = buildPRAutomationUrl(
@@ -210,13 +221,13 @@ export class PRAutomationPanel extends LitElement {
         editor: this.editor,
         target: this.target(),
         draft: this.draftId,
+        monitorId: this.focusedMonitorId,
         history: this.showHistory,
       },
       location.hash,
     );
     if (next && next !== location.hash) {
-      if (replace) navigateHash(next, 'replace');
-      else navigateHash(next, 'push');
+      navigateHash(next, replace ? 'replace' : 'push');
       this.dispatchEvent(
         new CustomEvent('pr-automation-navigation', { bubbles: true, composed: true }),
       );
@@ -224,26 +235,23 @@ export class PRAutomationPanel extends LitElement {
   }
   private openEditor(editor: NonNullable<PRAutomationUrlState['editor']>) {
     this.editorVersion++;
-    this.pendingRoute = undefined;
-    this.navigationError = '';
-    this.draftNotice = '';
-    this.restoredDraft = undefined;
-    this.lastDraft = '';
+    this.pendingRoute = this.restoredDraft = undefined;
+    this.navigationError = this.draftNotice = this.lastDraft = '';
     this.editorScope = prDraftScope(gateway.gatewayUrl, gateway.authenticatedPrincipalId);
     this.draftId = editor === 'team' || editor === 'rule' ? createPRDraftId() : undefined;
     this.editor = editor;
   }
   closeEditor() {
     this.editorVersion++;
-    this.editorScope = undefined;
-    this.pendingRoute = undefined;
-    this.editor = undefined;
+    this.editorScope =
+      this.pendingRoute =
+      this.editor =
+      this.sourceReviewRunId =
+      this.draftId =
+      this.restoredDraft =
+        undefined;
     this.requestWorkflow = 'review';
-    this.sourceReviewRunId = undefined;
-    this.draftId = undefined;
-    this.restoredDraft = undefined;
-    this.lastDraft = '';
-    this.draftNotice = '';
+    this.lastDraft = this.draftNotice = '';
   }
   private finishEditor() {
     const scope = this.editorScope;
@@ -300,16 +308,12 @@ export class PRAutomationPanel extends LitElement {
     this.editorScope = prDraftScope(gateway.gatewayUrl, gateway.authenticatedPrincipalId);
     this.tab = route.tab;
     this.showHistory = route.history;
+    this.focusedMonitorId = route.monitorId;
     this.editor = route.editor;
     this.draftId = route.draft;
-    this.restoredDraft = undefined;
-    this.selectedTeam = undefined;
-    this.selectedRule = undefined;
-    this.selectedMonitor = undefined;
-    this.selectedPolicy = undefined;
-    this.initialConfig = undefined;
-    this.navigationError = '';
-    this.lastDraft = '';
+    this.restoredDraft = this.selectedTeam = this.selectedRule = this.selectedMonitor = undefined;
+    this.selectedPolicy = this.initialConfig = undefined;
+    this.navigationError = this.lastDraft = '';
     if (!route.editor) return;
     const target = route.target;
     if (target) {
@@ -1077,6 +1081,14 @@ export class PRAutomationPanel extends LitElement {
       this.preview.teamRevision === team?.revision
     );
   }
+  private focusedMonitor(disabled: boolean) {
+    return renderFocusedMonitorCard(
+      this.controller.monitors.monitors,
+      this.focusedMonitorId,
+      disabled,
+      (action, item, inc) => void this.actOnMonitor(action, item, inc),
+    );
+  }
   render() {
     const controller = this.controller;
     const disabled = controller.busy || !controller.connected;
@@ -1193,7 +1205,7 @@ export class PRAutomationPanel extends LitElement {
           />Show history</label
         >
       </div>
-      ${feedback}
+      ${feedback}${this.focusedMonitor(disabled)}
       <div role="tabpanel">
         ${this.tab === 'rules'
           ? this.renderRules(disabled)

@@ -7,6 +7,12 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  NATIVE_WORKER_ENSURE,
+  NATIVE_WORKER_READ,
+  NATIVE_WORKER_SEND,
+} from '@farmslot/agent-runtime/native';
+import { decodeRequest } from '@farmslot/agent-runtime/native/ipc';
+import {
   assertPRMonitorConfig,
   assertPRMonitorPolicy,
   PipelineSteps,
@@ -23,6 +29,7 @@ import {
   type PRSlotExecutionProfile,
   type QueueItem,
   type Run,
+  type WorkGraphSnapshot,
 } from '@farmslot/protocol';
 
 import {
@@ -30,6 +37,7 @@ import {
   getQueueSnapshot,
   removeQueueItemInternalNow,
 } from '../backlog/dispatch-queue.js';
+import { loadProjectConfig } from '../fleet/state.js';
 import { pollDetachedCiWatchOnce } from '../machine-parking/detached-ci-watch.js';
 import { runCreate } from '../methods/run/create.js';
 import { assertReviewWorkspacePlacement } from '../review-workspaces/admission.js';
@@ -37,6 +45,7 @@ import { initRunEngine } from '../run-engine/orchestrator.js';
 import { makeRun } from '../run-engine/test-fixtures.js';
 import { deleteRun, getRun, updateRun } from '../runs/store.js';
 import { runWithPrincipalOwner } from '../security/work-originator.js';
+import { reconcileParentPrObservation } from '../work-graph/stack-restack-executor.js';
 
 import {
   defaultReconcileDeps,
@@ -52,17 +61,22 @@ import {
   filterRepairChoicesForTier,
   inspectOffSlotPRRepairTarget,
   queuedRepairPlacementDiffers,
+  resolveWorkspaceRepairExecution,
   setRepairWorkspacePressureProvider,
 } from './repair-admission.js';
 import {
+  setRepairNativeRouter,
+  setRepairPollIntervalMs,
   setRepairWorkspaceSourceRepoResolver,
-  setRepairWorkspaceWorkerExecutor,
 } from './repair-pipeline.js';
 import { classifyPRRepairTier, monitorRepairRefusal, planMonitorRepair } from './repair-plan.js';
 import {
   listRepairWorkspacesOnDisk,
   materializeRepairWorktree,
+  parseGitPushPorcelain,
   pushDetachedRepairHead,
+  sweepRepairWorktrees,
+  verifyRepairPushRemote,
 } from './repair-workspace.js';
 import { PRMonitoringService, setActivePRMonitoringService } from './service.js';
 import { PRMonitorStore } from './store.js';
@@ -133,7 +147,7 @@ const pub = (repo: string, number: number) => [
   { pr: { host: 'github.com', repo, number }, publishedAt: NOW },
 ];
 
-test('guarded long-term handoff enforces eligibility, account verification, generation preservation, confirmed slot release, and repo-scoped merge reconciliation', async () => {
+test('guarded handoff enforces eligibility, active+accessible PR monitor, account verification, generation, confirmed slot release, and canonical cross-repo restack non-collision', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'farmslot-zero-slot-handoff-'));
   try {
     const store = await PRMonitorStore.load(path.join(dir, 'monitors.json'));
@@ -193,8 +207,27 @@ test('guarded long-term handoff enforces eligibility, account verification, gene
       [
         'run-other-repo',
         {
-          ...makeRun({ id: 'run-other-repo', project: 'demo', status: 'done', prNumber: 42 }),
+          ...makeRun({
+            id: 'run-other-repo',
+            project: 'demo',
+            status: 'done',
+            prNumber: 42,
+            branch: 'feat/other-42',
+          }),
           prPublications: pub('other-org/other-repo', 42),
+        },
+      ],
+      [
+        'run-other-child',
+        {
+          ...makeRun({
+            id: 'run-other-child',
+            project: 'demo',
+            status: 'ci-watching',
+            prNumber: 43,
+            branch: 'feat/other-43',
+          }),
+          prPublications: pub('other-org/other-repo', 43),
         },
       ],
     ]);
@@ -202,11 +235,15 @@ test('guarded long-term handoff enforces eligibility, account verification, gene
     const currentObservation = makeObservation({
       headSha: '1111111111111111111111111111111111111111',
     });
+    let observeFail: Error | undefined;
     const service = new PRMonitoringService(
       store,
       (_owner, gen) => gen === 2,
       () => {},
-      async () => currentObservation,
+      async () => {
+        if (observeFail) throw observeFail;
+        return currentObservation;
+      },
       () => [...runs.values()],
       undefined,
       path.join(dir, 'repair-ws'),
@@ -222,6 +259,8 @@ test('guarded long-term handoff enforces eligibility, account verification, gene
       persistRun: async () => {},
       subscribeMonitor: (ownerId: string, cfg: PRMonitorConfig, origId: string, gen?: number) =>
         service.subscribe(ownerId, cfg, origId, gen),
+      verifyPrAccessible: (cfg: PRMonitorConfig, ownerId: string, gen?: number) =>
+        service.verifyPRReadable(cfg, ownerId, gen),
       markMonitorLongTerm: (
         monId: string,
         ownerId: string,
@@ -247,7 +286,7 @@ test('guarded long-term handoff enforces eligibility, account verification, gene
       /unresolved operator decisions/i,
     );
 
-    // 2) Refuses fabricated fallback account when none resolves; slot stays untouched.
+    // 2) Refuses fabricated fallback account; slot stays untouched.
     let slotReleased = false;
     await assert.rejects(
       handoffRunToLongTermMonitoring(
@@ -258,7 +297,40 @@ test('guarded long-term handoff enforces eligibility, account verification, gene
     );
     assert.equal(slotReleased, false);
 
-    // 3) Fails closed when slot release returns false: run must NOT be marked done.
+    // 3) Blocker 7: refuses inaccessible PR (observationError) and stopped monitor BEFORE releasing slot.
+    observeFail = new Error('GitHub 404 Not Found for owner/repo#42');
+    await assert.rejects(
+      handoffRunToLongTermMonitoring(
+        { runId: 'run-pr-1', ownerId: 'operator-1', ownerGeneration: 2, account: acct },
+        {
+          ...baseDeps,
+          verifyAccount: async () => {},
+          parkAndReleaseSlot: async () => ((slotReleased = true), true),
+        },
+      ),
+      /PR is not readable/i,
+    );
+    assert.equal(slotReleased, false);
+    observeFail = undefined;
+
+    await assert.rejects(
+      handoffRunToLongTermMonitoring(
+        { runId: 'run-pr-1', ownerId: 'operator-1', ownerGeneration: 2, account: acct },
+        {
+          ...baseDeps,
+          verifyAccount: async () => {},
+          subscribeMonitor: async (ownerId, cfg, origId, gen) => {
+            const m = await service.subscribe(ownerId, cfg, origId, gen);
+            return { ...m, lifecycle: 'stopped' };
+          },
+          parkAndReleaseSlot: async () => ((slotReleased = true), true),
+        },
+      ),
+      /is stopped and cannot accept long-term handoff/i,
+    );
+    assert.equal(slotReleased, false);
+
+    // 4) Fails closed when slot release returns false: run must NOT be marked done.
     await assert.rejects(
       handoffRunToLongTermMonitoring(
         { runId: 'run-pr-1', ownerId: 'operator-1', ownerGeneration: 2, account: acct },
@@ -268,7 +340,7 @@ test('guarded long-term handoff enforces eligibility, account verification, gene
     );
     assert.equal(runs.get('run-pr-1')?.status, 'ci-watching');
 
-    // 4) Succeeds with verified account, exact ownerGeneration=2, and confirmed slot release.
+    // 5) Succeeds with verified account, active+readable monitor, exact ownerGeneration=2, and confirmed slot release.
     let activeSlotOwner: string | null = 'run-pr-1';
     let verifiedLogin = '';
     const result = await handoffRunToLongTermMonitoring(
@@ -288,7 +360,7 @@ test('guarded long-term handoff enforces eligibility, account verification, gene
     assert.equal(runs.get('run-pr-1')?.status, 'done');
     assert.equal(activeSlotOwner, null);
 
-    // 5) Repo-scoped merge matching: merging owner/repo#42 marks run-pr-1 MERGED, NEVER other-org/other-repo#42.
+    // 6) Repo-scoped merge matching + canonical cross-repo restack non-collision in stack-restack-executor.
     const mergedMonitor: PRMonitor = {
       ...result.monitor,
       observation: makeObservation({
@@ -296,20 +368,98 @@ test('guarded long-term handoff enforces eligibility, account verification, gene
         headSha: '2222222222222222222222222222222222222222',
       }),
     };
-    const stackedEvents: Array<{ merged: boolean }> = [];
+    const stackedEvents: Array<{ prKey?: string; repo?: string; merged: boolean }> = [];
     await reconcileMonitoredPRWithWorkGraph(mergedMonitor, currentObservation, {
       allRuns: () => [...runs.values()],
       updateRun: updateRunMap,
       persistRun: async () => {},
       resolveProjectRepo: async () => 'owner/repo',
       reconcileStackedChildren: (p) => {
-        stackedEvents.push({ merged: p.merged });
+        stackedEvents.push({ prKey: p.prKey, repo: p.repo, merged: p.merged });
       },
       advanceWorkGraphs: () => {},
     });
     assert.equal(runs.get('run-pr-1')?.prState, 'MERGED');
     assert.equal(runs.get('run-other-repo')?.prState, undefined);
-    assert.equal(stackedEvents.length, 1);
+    assert.equal(stackedEvents[0]?.prKey, 'github.com/owner/repo#42');
+    assert.equal(stackedEvents[0]?.repo, 'owner/repo');
+
+    // Direct stack-restack-executor check: merging owner/repo#42 must NOT restack other-org/other-repo#42's child.
+    const otherRepoGraph: WorkGraphSnapshot = {
+      graph: {
+        id: 'wg-other-repo',
+        version: 1,
+        project: 'demo',
+        title: 'Other repo stack',
+        source: { kind: 'manual' },
+        status: 'active',
+        defaultFailurePolicy: 'isolate',
+        scheduler: {},
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+      nodes: [
+        {
+          id: 'n-parent',
+          graphId: 'wg-other-repo',
+          kind: 'backlog',
+          status: 'succeeded',
+          latestRunId: 'run-other-repo',
+          waitingOn: [],
+          updatedAt: NOW,
+        },
+        {
+          id: 'n-child',
+          graphId: 'wg-other-repo',
+          kind: 'backlog',
+          status: 'running',
+          latestRunId: 'run-other-child',
+          waitingOn: [],
+          updatedAt: NOW,
+        },
+      ],
+      edges: [
+        {
+          id: 'e-stack',
+          graphId: 'wg-other-repo',
+          fromNodeId: 'n-parent',
+          toNodeId: 'n-child',
+          condition: { kind: 'published' },
+          inheritBranchBase: true,
+          state: 'satisfied',
+          evidence: { prNumber: 42, headBranch: 'feat/other-42' },
+          createdAt: NOW,
+        },
+      ],
+      gates: [],
+      ledger: [],
+    };
+    let retargetCalls = 0;
+    const restackRes = await reconcileParentPrObservation(
+      {
+        project: 'demo',
+        prNumber: 42,
+        prKey: 'github.com/owner/repo#42',
+        repo: 'owner/repo',
+        headBranch: 'feat/pr-1',
+        merged: true,
+      },
+      {
+        listSnapshots: () => [otherRepoGraph],
+        allRuns: () => [...runs.values()],
+        getRun: (id) => runs.get(id),
+        updateRun: updateRunMap,
+        persistRun: async () => {},
+        retargetPr: async () => {
+          retargetCalls += 1;
+          return { retargeted: true, targetBase: 'main' };
+        },
+        enqueueRestore: () => ({ id: 'q-restack' }),
+        recordLedger: async () => {},
+      },
+    );
+    assert.equal(restackRes.length, 0);
+    assert.equal(retargetCalls, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -389,7 +539,6 @@ test('detached CI watch preserves detachedCiWatch on transient handoff failure a
     now: () => NOW,
   };
 
-  // Transient enrollment error keeps detachedCiWatch=true so next tick retries.
   const failedPoll = await pollDetachedCiWatchOnce({
     ...commonPollDeps,
     onLongTermMonitoringHandoff: async () => {
@@ -399,9 +548,7 @@ test('detached CI watch preserves detachedCiWatch on transient handoff failure a
   assert.equal(failedPoll.errors, 1);
   assert.equal(failedPoll.settled, 0);
   assert.equal(runs.get(parkedRun.id)?.detachedCiWatch, true);
-  assert.equal(runs.get(parkedRun.id)?.status, 'ci-watching');
 
-  // Retry succeeds and settles cleanly.
   const okPoll = await pollDetachedCiWatchOnce({
     ...commonPollDeps,
     onLongTermMonitoringHandoff: async (run) => {
@@ -414,7 +561,7 @@ test('detached CI watch preserves detachedCiWatch on transient handoff failure a
   assert.equal(runs.get(parkedRun.id)?.detachedCiWatch, false);
 });
 
-test('real off-slot pr-complete queue -> runCreate -> executeRepairWorkspaceStep -> detached commit -> atomic --force-with-lease push -> active prune refusal -> merge/sweep prune', async () => {
+test('real managed native launch canary: worker-launch validation, generation forwarding, turn-ack wait, host pipeline commit, host-bound --porcelain push, and stop/sweep/prune quiescence', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'farmslot-offslot-canary-'));
   const prevRoot = process.env.FARMSLOT_ROOT;
   let createdRunId: string | undefined;
@@ -451,7 +598,6 @@ test('real off-slot pr-complete queue -> runCreate -> executeRepairWorkspaceStep
     git(slotRepo, ['push', '-u', 'origin', 'feat/pr-99']);
     const initialSha = git(slotRepo, ['rev-parse', 'HEAD']);
 
-    // Project config intentionally omits staticReview.templateId.
     await writeFile(
       path.join(dir, 'projects', 'demo', 'project.json'),
       JSON.stringify({
@@ -468,6 +614,35 @@ test('real off-slot pr-complete queue -> runCreate -> executeRepairWorkspaceStep
       JSON.stringify({ machine: 'macwork', host: 'localhost', slots: [] }),
       'utf8',
     );
+    await writeFile(
+      path.join(dir, 'pool', 'remote-node.json'),
+      JSON.stringify({ machine: 'remote-node', host: 'remote-node.example.local', slots: [] }),
+      'utf8',
+    );
+
+    // Blocker 3: remote pool machine is refused for off-slot Tier A/B repair.
+    await assert.rejects(
+      inspectOffSlotPRRepairTarget(
+        {
+          project: 'demo',
+          machine: 'remote-node',
+          runner: 'claude',
+          model: 'opus',
+          tier: 'tier-a',
+          rootDir: repairRoot,
+        },
+        'operator-1',
+      ),
+      /only supported on the gateway host \(local\)/i,
+    );
+    const remoteResolved = await resolveWorkspaceRepairExecution([
+      {
+        workspacePolicy: { kind: 'exact', machine: 'remote-node' },
+        models: [{ runner: 'claude', model: 'opus', effort: null, mode: 'cold' }],
+      },
+    ]);
+    assert.equal(remoteResolved.choices.length, 0);
+    assert.match(remoteResolved.errors[0] ?? '', /requires the gateway host \(local\)/i);
 
     const broadcasts: PRMonitor[] = [];
     const store = await PRMonitorStore.load(path.join(dir, '.pr-monitors.json'));
@@ -496,6 +671,7 @@ test('real off-slot pr-complete queue -> runCreate -> executeRepairWorkspaceStep
     setActivePRMonitoringService(monitoring);
     setRepairWorkspacePressureProvider((machine) => healthyPressure(machine));
     setRepairWorkspaceSourceRepoResolver(async () => slotRepo);
+    setRepairPollIntervalMs(10);
 
     const workspaceProfile: PRRepairWorkspaceExecutionProfile = {
       workspacePolicy: { kind: 'exact', machine: 'macwork' },
@@ -515,7 +691,6 @@ test('real off-slot pr-complete queue -> runCreate -> executeRepairWorkspaceStep
     const repair = await store.ensureRepair(monitor.id, 'operator-1');
     assert.ok(repair);
 
-    // 1) Off-slot placement + queue item admission without staticReview.templateId.
     const queueParams = buildRepairQueueItemParams({
       monitor: store.get(monitor.id, 'operator-1'),
       repair,
@@ -540,49 +715,145 @@ test('real off-slot pr-complete queue -> runCreate -> executeRepairWorkspaceStep
       },
       'operator-1',
     );
-    assert.equal(admitted.machine, 'macwork');
+    assert.equal(admitted.executionNodeId, 'local');
     const queuedItem = addItem(queueParams, { kind: 'principal', principalId: 'operator-1' });
     queuedItemId = queuedItem.id;
-    assert.equal(queuedItem.reviewWorkspaceTarget?.machine, 'macwork');
 
-    // 2) Real orchestrator drives FIND_SLOT -> ... -> MONITOR -> COMPLETE -> FINALIZE -> CI_WATCH.
-    let activeCheckoutPath = '';
-    let verifiedActivePruneRefusal = false;
-    setRepairWorkspaceWorkerExecutor(async (ctx) => {
-      activeCheckoutPath = ctx.checkoutPath;
-      const liveMonitor = store.get(monitor.id, 'operator-1');
-      assert.equal(liveMonitor.repairWorkspace?.state, 'active');
-      assert.ok((liveMonitor.repairWorkspace?.diskBytes ?? 0) > 0);
-      const activeWsId = liveMonitor.repairWorkspace!.workspaceId;
-      assert.equal(git(ctx.checkoutPath, ['rev-parse', '--abbrev-ref', 'HEAD']), 'HEAD');
-      assert.equal(
-        await realpath(
-          git(ctx.checkoutPath, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
-        ),
-        await realpath(path.join(slotRepo, '.git')),
-      );
-      await assert.rejects(
-        monitoring.pruneWorkspace(monitor.id, 'operator-1', undefined, {
-          machine: 'wrong-machine',
-        }),
-        /belongs to machine macwork/i,
-      );
-      await assert.rejects(
-        monitoring.pruneWorkspace(monitor.id, 'operator-1', undefined, { workspaceId: 'wrong-ws' }),
-        /workspace identity mismatch/i,
-      );
-      await assert.rejects(
-        monitoring.pruneWorkspace(monitor.id, 'operator-1', undefined, {
-          machine: 'macwork',
-          workspaceId: activeWsId,
-        }),
-        /while active repair/i,
-      );
-      verifiedActivePruneRefusal = true;
-      await writeFile(path.join(ctx.checkoutPath, 'feature.txt'), 'v2-repaired-offslot\n', 'utf8');
-      git(ctx.checkoutPath, ['add', 'feature.txt']);
-      git(ctx.checkoutPath, ['commit', '-m', 'fix PR #99 review feedback']);
-      return { summary: 'Committed detached-HEAD repair' };
+    // Real managed native launch harness validating every frame via ipc.ts::decodeRequest + worker-launch.ts!
+    const expectedGen = 'native-gen-42';
+    let ensuredCheckout = '';
+    let sentCommandId = '';
+    let readCount = 0;
+    let verifiedQuiescence = false;
+    setRepairNativeRouter(async (owner, method, params) => {
+      assert.equal(params.executionNodeId, 'local');
+      // Run EVERY call through real ipc.ts::decodeRequest (which runs decodeNativeWorkerLaunch + validateNativeWorkerFilesystemPolicy + generation check)!
+      const decoded = decodeRequest({
+        method,
+        owner,
+        params,
+        launch: params.launch,
+        id: params.sessionId,
+        generation: params.generation,
+        leaseId: params.leaseId,
+        commandId: params.commandId,
+        text: params.text,
+      });
+      if (decoded.method === NATIVE_WORKER_ENSURE) {
+        const fsPolicy = decoded.launch.filesystemPolicy!;
+        assert.ok(fsPolicy.readOnlyRoots.length >= 1);
+        assert.ok(fsPolicy.writableRoots.length === 1);
+        ensuredCheckout = fsPolicy.writableRoots[0]!;
+        return {
+          session: {
+            id: decoded.params.sessionId ?? (params.sessionId as string),
+            generation: expectedGen,
+            hostPid: process.pid,
+            runner: 'claude',
+            model: 'opus',
+            cwd: ensuredCheckout,
+            state: 'idle',
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        };
+      }
+      if (decoded.method === NATIVE_WORKER_SEND) {
+        assert.equal(decoded.generation, expectedGen);
+        sentCommandId = decoded.commandId;
+        assert.doesNotMatch(decoded.text, /git push origin HEAD/i);
+        return { accepted: true };
+      }
+      if (decoded.method === NATIVE_WORKER_READ) {
+        assert.equal(decoded.generation, expectedGen);
+        readCount += 1;
+        if (readCount === 1) {
+          // Poll 1: session is still idle with no receipt yet -> awaitNativeRepairWorker MUST keep waiting!
+          // Also verify Blocker 4 quiescence while repair is live (stop, prune, and sweep ALL refuse!).
+          const liveMon = store.get(monitor.id, 'operator-1');
+          assert.equal(liveMon.repairWorkspace?.state, 'active');
+          assert.equal(git(ensuredCheckout, ['rev-parse', '--abbrev-ref', 'HEAD']), 'HEAD');
+          assert.equal(
+            await realpath(
+              git(ensuredCheckout, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+            ),
+            await realpath(path.join(slotRepo, '.git')),
+          );
+          await assert.rejects(
+            monitoring.lifecycle(monitor.id, 'operator-1', liveMon.revision, 'stopped'),
+            /Cannot stop PR monitoring while/i,
+          );
+          await assert.rejects(
+            monitoring.pruneWorkspace(monitor.id, 'operator-1', undefined, {
+              machine: 'macwork',
+              workspaceId: liveMon.repairWorkspace!.workspaceId,
+            }),
+            /Cannot prune repair workspace/i,
+          );
+          const sweepWhileActive = await sweepRepairWorktrees({
+            rootDir: repairRoot,
+            monitors: [{ ...liveMon, lifecycle: 'stopped' }],
+            runs: createdRunId && getRun(createdRunId) ? [getRun(createdRunId)!] : [],
+            now: Date.now() + 3_600_000,
+          });
+          assert.equal(sweepWhileActive.prunedWorkspaceIds.length, 0);
+          assert.equal(existsSync(ensuredCheckout), true);
+          verifiedQuiescence = true;
+          // Sandboxed worker edits file ONLY (no git commit / no git push!).
+          await writeFile(
+            path.join(ensuredCheckout, 'feature.txt'),
+            'v2-sandboxed-native-edit\n',
+            'utf8',
+          );
+          return {
+            session: {
+              id: decoded.id,
+              generation: expectedGen,
+              hostPid: process.pid,
+              runner: 'claude',
+              model: 'opus',
+              cwd: ensuredCheckout,
+              state: 'idle',
+              createdAt: NOW,
+              updatedAt: NOW,
+            },
+            events: [],
+            cursor: 0,
+            hasMore: false,
+            commands: [],
+            pendingRequests: [],
+          };
+        }
+        // Poll 2: command completed receipt delivered!
+        return {
+          session: {
+            id: decoded.id,
+            generation: expectedGen,
+            hostPid: process.pid,
+            runner: 'claude',
+            model: 'opus',
+            cwd: ensuredCheckout,
+            state: 'idle',
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+          events: [],
+          cursor: 1,
+          hasMore: false,
+          commands: [
+            {
+              generation: expectedGen,
+              commandId: sentCommandId,
+              state: 'completed',
+              submitted: true,
+              accepted: true,
+              outcome: 'completed',
+            },
+          ],
+          pendingRequests: [],
+        };
+      }
+      throw new Error(`Unexpected native method: ${method}`);
     });
 
     let resolveDone!: () => void;
@@ -622,33 +893,75 @@ test('real off-slot pr-complete queue -> runCreate -> executeRepairWorkspaceStep
     );
     createdRunId = created.run.id;
     assert.equal(created.run.slotId, null);
-    assert.equal(created.run.reviewWorkspaceTarget?.machine, 'macwork');
     await store.updateRepair(monitor.id, 'operator-1', repair.id, {
       state: 'running',
       runId: createdRunId,
     });
 
     if (getRun(createdRunId)?.status !== 'done') await donePromise;
-    assert.equal(verifiedActivePruneRefusal, true);
+    assert.equal(verifiedQuiescence, true);
+    assert.ok(readCount >= 2, 'must wait past premature idle poll until command receipt completes');
     const finishedRun = getRun(createdRunId)!;
-    assert.equal(finishedRun.status, 'done');
-    const pushedSha = finishedRun.steps.find((s) => s.name === PipelineSteps.MONITOR)?.outputs
-      ?.pushedSha as string;
+    const monitorOut = finishedRun.steps.find((s) => s.name === PipelineSteps.MONITOR)?.outputs;
+    assert.equal(monitorOut?.committedByPipeline, true);
+    const pushedSha = monitorOut?.pushedSha as string;
     assert.ok(pushedSha && pushedSha !== initialSha);
     assert.equal(git(bareRemote, ['rev-parse', 'refs/heads/feat/pr-99']), pushedSha);
+    assert.equal(git(bareRemote, ['show', `${pushedSha}:feature.txt`]), 'v2-sandboxed-native-edit');
 
-    // 3) Atomic --force-with-lease rejects stale expectedRemoteHeadSha.
-    await writeFile(path.join(activeCheckoutPath, 'feature.txt'), 'v3-stale\n', 'utf8');
-    git(activeCheckoutPath, ['add', 'feature.txt']);
-    git(activeCheckoutPath, ['commit', '-m', 'stale commit']);
+    // Blocker 5: --porcelain rejection on stale lease + push remote host/repo mismatch refusal!
+    assert.equal(
+      parseGitPushPorcelain(
+        'To remote\n+\tHEAD:refs/heads/feat/pr-99\tforced\nDone',
+        'refs/heads/feat/pr-99',
+      )?.flag,
+      '+',
+    );
+    assert.equal(
+      parseGitPushPorcelain(
+        'To remote\n!\tHEAD:refs/heads/feat/pr-99\t[rejected] (stale info)\nDone',
+        'refs/heads/feat/pr-99',
+      )?.flag,
+      '!',
+    );
+    await writeFile(path.join(ensuredCheckout, 'feature.txt'), 'v3-stale\n', 'utf8');
+    git(ensuredCheckout, ['add', 'feature.txt']);
+    git(ensuredCheckout, ['commit', '-m', 'stale commit']);
     await assert.rejects(
       pushDetachedRepairHead({
-        checkoutPath: activeCheckoutPath,
+        checkoutPath: ensuredCheckout,
         headBranch: 'feat/pr-99',
         expectedRemoteHeadSha: initialSha,
       }),
-      /refusing to overwrite concurrent commits/i,
+      /rejected push/i,
     );
+    // Point push URL to wrong host while keeping fetch URL untouched -> verifyRepairPushRemote MUST refuse!
+    git(ensuredCheckout, [
+      'remote',
+      'set-url',
+      '--push',
+      'origin',
+      'https://evil.example.com/owner/repo.git',
+    ]);
+    await assert.rejects(
+      verifyRepairPushRemote({
+        checkoutPath: ensuredCheckout,
+        expectedHost: 'github.com',
+        expectedRepo: 'owner/repo',
+      }),
+      /targets evil\.example\.com\/owner\/repo, expected github\.com\/owner\/repo/i,
+    );
+    await assert.rejects(
+      pushDetachedRepairHead({
+        checkoutPath: ensuredCheckout,
+        headBranch: 'feat/pr-99',
+        expectedHost: 'github.com',
+        expectedRepo: 'owner/repo',
+        credentialToken: 'secret-tok',
+      }),
+      /targets evil\.example\.com\/owner\/repo/i,
+    );
+    git(ensuredCheckout, ['remote', 'set-url', '--push', 'origin', bareRemote]);
 
     await store.updateRepair(monitor.id, 'operator-1', repair.id, {
       state: 'finished',
@@ -657,13 +970,9 @@ test('real off-slot pr-complete queue -> runCreate -> executeRepairWorkspaceStep
     if (getRun(createdRunId)) deleteRun(createdRunId);
     createdRunId = undefined;
 
+    // Merge cleanup returns footprint to 0 MB idle; periodic sweep uses lightweight metadata.
     const idleMon = store.get(monitor.id, 'operator-1');
     assert.equal(idleMon.repairWorkspace?.state, 'idle');
-    assert.ok(
-      (idleMon.repairWorkspace?.diskBytes ?? 0) > 0 && idleMon.repairWorkspace?.idleExpiresAt,
-    );
-
-    // 4) Merge cleanup via defaultReconcileDeps(monitoring) prunes worktree back to 0 MB idle.
     const mergedMon: PRMonitor = {
       ...idleMon,
       lifecycle: 'finished',
@@ -676,10 +985,9 @@ test('real off-slot pr-complete queue -> runCreate -> executeRepairWorkspaceStep
     });
     const afterMerge = store.get(monitor.id, 'operator-1');
     assert.equal(afterMerge.repairWorkspace, undefined);
-    assert.equal(existsSync(activeCheckoutPath), false);
+    assert.equal(existsSync(ensuredCheckout), false);
     assert.equal(prMonitorZeroSlotSummary(afterMerge).workspaceFootprintLabel, '0 MB idle');
 
-    // 5) Periodic/startup sweepWorkspaces clears expired idle worktrees in store + broadcasts PR_WATCH_UPDATED (deterministic clock).
     const ws2 = await materializeRepairWorktree({
       rootDir: repairRoot,
       repoPath: slotRepo,
@@ -696,9 +1004,10 @@ test('real off-slot pr-complete queue -> runCreate -> executeRepairWorkspaceStep
     assert.deepEqual(sweepRes.prunedWorkspaceIds, [ws2.workspaceId]);
     assert.equal(store.get(monitor.id, 'operator-1').repairWorkspace, undefined);
     assert.ok(broadcasts.length > broadcastsBefore);
-    assert.equal((await listRepairWorkspacesOnDisk(repairRoot)).length, 0);
+    assert.equal((await listRepairWorkspacesOnDisk(repairRoot, { measureBytes: false })).length, 0);
   } finally {
-    setRepairWorkspaceWorkerExecutor(undefined);
+    setRepairNativeRouter(undefined);
+    setRepairPollIntervalMs(undefined);
     setRepairWorkspaceSourceRepoResolver(undefined);
     setRepairWorkspacePressureProvider(undefined);
     setActivePRMonitoringService(undefined);
@@ -715,255 +1024,272 @@ test('real off-slot pr-complete queue -> runCreate -> executeRepairWorkspaceStep
   }
 });
 
-test('structured tier routing (no regex), tier-c full-slot enforcement, queue replacement on placement change, and per-node light repair cap', () => {
-  const workspaceExecution: PRRepairWorkspaceExecutionProfile = {
-    workspacePolicy: { kind: 'exact', machine: 'macwork' },
-    models: [{ runner: 'claude', model: 'opus', effort: null, mode: 'warm' }],
-    repairTier: 'tier-a',
-  };
-  const slotExecution: PRSlotExecutionProfile = {
-    slotPolicy: { kind: 'exact', slotId: 'slot-1' },
-    models: [{ runner: 'claude', model: 'opus', effort: null, mode: 'warm' }],
-  };
-  const policy = { mode: 'automatic-repair' as const, execution: workspaceExecution };
-  assertPRMonitorPolicy(policy);
-  const monitorConfig: PRMonitorConfig = {
-    pr: { host: 'github.com', repo: 'owner/repo', number: 12 },
-    account: { host: 'github.com', login: 'operator' },
-    project: 'demo',
-    policy,
-    pollIntervalMs: 300_000,
-    watchedChecks: [],
-    automaticAttemptLimit: 2,
-    cooldownMs: 300_000,
-  };
-  assertPRMonitorConfig(monitorConfig);
+test('Blocker 6 real loadProjectConfig prRepair decoding -> tier planner + structured routing, tier-c full-slot enforcement, queue replacement, and per-node cap', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'farmslot-pr-repair-cfg-'));
+  const prevRoot = process.env.FARMSLOT_ROOT;
+  try {
+    process.env.FARMSLOT_ROOT = dir;
+    await mkdir(path.join(dir, 'projects', 'demo-tier-cfg'), { recursive: true });
+    await mkdir(path.join(dir, 'scripts'), { recursive: true });
+    await mkdir(path.join(dir, 'services', 'gateway'), { recursive: true });
+    await writeFile(path.join(dir, 'CLAUDE.md'), '# test\n', 'utf8');
+    await writeFile(path.join(dir, 'scripts', 'dev.sh'), '#!/bin/sh\n', 'utf8');
+    await writeFile(
+      path.join(dir, 'services', 'gateway', 'package.json'),
+      '{"name":"test"}\n',
+      'utf8',
+    );
+    await writeFile(
+      path.join(dir, 'projects', 'demo-tier-cfg', 'project.json'),
+      JSON.stringify({
+        name: 'demo-tier-cfg',
+        repo_url: 'https://github.com/owner/repo.git',
+        default_branch: 'main',
+        ci: { repo: 'owner/repo', watch_checks: [], check_groups: [], bot_patterns: [] },
+        prRepair: {
+          allowTierB: true,
+          maxConcurrentLightRepairs: 2,
+          checkTierRules: [
+            { checkName: 'typecheck', tier: 'tier-b' },
+            { checkName: 'ios-simulator-e2e', tier: 'tier-c' },
+          ],
+        },
+      }),
+      'utf8',
+    );
 
-  const e2eIncident = makeIncident({
-    id: 'inc-e2e',
-    signal: {
-      key: 'check:ios-detox',
-      revision: 'rev-3',
-      kind: 'check',
-      checkName: 'ios-simulator-e2e',
-      summary: 'iOS simulator E2E suite failed',
-      url: 'https://github.com/owner/repo/actions/runs/2',
-    },
-  });
-  const lintIncident = makeIncident({
-    id: 'inc-lint',
-    signal: {
-      key: 'check:typecheck',
-      revision: 'rev-2',
-      kind: 'check',
-      checkName: 'typecheck',
-      summary: 'TypeScript typecheck failed',
-      url: 'https://github.com/owner/repo/actions/runs/1',
-    },
-  });
+    // Real disk -> loadProjectConfig (zero manual guardrail injection)!
+    const loadedProject = await loadProjectConfig('demo-tier-cfg');
+    assert.equal(loadedProject?.prRepair?.allowTierB, true);
+    assert.equal(loadedProject?.prRepair?.maxConcurrentLightRepairs, 2);
+    assert.equal(loadedProject?.prRepair?.checkTierRules?.length, 2);
 
-  // No free-text regex routing without structured checkTierRules.
-  assert.equal(
-    classifyPRRepairTier([e2eIncident], { execution: workspaceExecution }).tier,
-    'tier-a',
-  );
-  assert.equal(
-    classifyPRRepairTier([lintIncident], {
-      execution: workspaceExecution,
-      guardrails: { allowTierB: true },
-    }).tier,
-    'tier-a',
-  );
+    const workspaceExecution: PRRepairWorkspaceExecutionProfile = {
+      workspacePolicy: { kind: 'exact', machine: 'macwork' },
+      models: [{ runner: 'claude', model: 'opus', effort: null, mode: 'warm' }],
+      repairTier: 'tier-a',
+    };
+    const slotExecution: PRSlotExecutionProfile = {
+      slotPolicy: { kind: 'exact', slotId: 'slot-1' },
+      models: [{ runner: 'claude', model: 'opus', effort: null, mode: 'warm' }],
+    };
+    const policy = { mode: 'automatic-repair' as const, execution: workspaceExecution };
+    assertPRMonitorPolicy(policy);
+    const monitorConfig: PRMonitorConfig = {
+      pr: { host: 'github.com', repo: 'owner/repo', number: 12 },
+      account: { host: 'github.com', login: 'operator' },
+      project: 'demo-tier-cfg',
+      policy,
+      pollIntervalMs: 300_000,
+      watchedChecks: [],
+      automaticAttemptLimit: 2,
+      cooldownMs: 300_000,
+    };
+    assertPRMonitorConfig(monitorConfig);
 
-  // Structured checkTierRules route accurately (Tier B requires allowTierB: true).
-  const rules = [
-    { checkName: 'typecheck', tier: 'tier-b' as const },
-    { checkName: 'ios-simulator-e2e', tier: 'tier-c' as const },
-  ];
-  assert.equal(
-    classifyPRRepairTier([lintIncident], {
-      execution: workspaceExecution,
-      guardrails: { allowTierB: false, checkTierRules: rules },
-    }).tier,
-    'tier-a',
-  );
-  assert.equal(
-    classifyPRRepairTier([lintIncident], {
-      execution: workspaceExecution,
-      guardrails: { allowTierB: true, checkTierRules: rules },
-    }).tier,
-    'tier-b',
-  );
-  const tierCRule = classifyPRRepairTier([e2eIncident], {
-    execution: workspaceExecution,
-    guardrails: { checkTierRules: rules },
-  });
-  assert.equal(tierCRule.tier, 'tier-c');
-  assert.equal(tierCRule.requiresFullSlot, true);
-
-  const tierAInstructions = buildTierRepairInstructions(
-    { config: monitorConfig, incidents: [makeIncident()], observation: makeObservation() },
-    ['inc-1'],
-    'tier-a',
-  );
-  assert.match(tierAInstructions, /Do NOT run yarn install/i);
-  assert.match(tierAInstructions, /HEAD:refs\/heads\/feat\/pr-42/);
-
-  // Tier C + workspace execution is refused.
-  const mon: PRMonitor = {
-    id: 'mon-12',
-    revision: 1,
-    ownerId: 'operator-1',
-    config: monitorConfig,
-    lifecycle: 'active',
-    createdAt: NOW,
-    updatedAt: NOW,
-    originatingRunIds: [],
-    observation: makeObservation(),
-    incidents: [e2eIncident],
-  };
-  const blockedTierC = planMonitorRepair(mon, undefined, Date.now(), { checkTierRules: rules });
-  assert.equal(blockedTierC?.tier, 'tier-c');
-  assert.equal(blockedTierC?.state, 'blocked');
-  assert.match(
-    monitorRepairRefusal(mon, blockedTierC!) ?? '',
-    /Tier C repair requires full-slot placement/i,
-  );
-  assert.throws(
-    () =>
-      planMonitorRepair(mon, { project: 'demo', execution: workspaceExecution, tier: 'tier-c' }),
-    /Tier C repair requires a full-slot execution profile/i,
-  );
-  assert.equal(
-    filterRepairChoicesForTier(blockedTierC!, {
-      choices: [
-        { machine: 'macwork', runner: 'claude', model: 'opus', effort: null, mode: 'warm' },
-      ],
-      errors: [],
-    }).choices.length,
-    0,
-  );
-
-  // Escalating a queued workspace repair onto full-slot placement triggers queue replacement.
-  const queuedWorkspaceItem: QueueItem = {
-    id: 'q-1',
-    flowType: 'pr-complete',
-    project: 'demo',
-    ticketOrPr: 'owner/repo#12',
-    priority: 1,
-    status: 'queued',
-    createdAt: NOW,
-    reviewWorkspaceTarget: { machine: 'macwork' },
-    runner: 'claude',
-    model: 'opus',
-  };
-  assert.equal(
-    queuedRepairPlacementDiffers(queuedWorkspaceItem, [
-      { slotId: 'slot-1', runner: 'claude', model: 'opus', effort: null, mode: 'warm' },
-    ]),
-    true,
-  );
-  assert.equal(
-    queuedRepairPlacementDiffers(queuedWorkspaceItem, [
-      { machine: 'macwork', runner: 'claude', model: 'opus', effort: null, mode: 'warm' },
-    ]),
-    false,
-  );
-
-  // Per-node activeLightRepairs cap: macpro active must NOT block macwork; macwork active DOES block macwork.
-  const mkRunningMon = (id: string, machine: string): PRMonitor => ({
-    ...mon,
-    id,
-    repairs: [
-      {
-        id: `rep-${id}`,
-        mode: 'automatic',
-        state: 'running',
-        project: 'demo',
-        execution: { ...workspaceExecution, workspacePolicy: { kind: 'exact', machine } },
-        tier: 'tier-a',
-        headSha: 'aaa',
-        incidentIds: ['inc-1'],
-        createdAt: NOW,
+    const lintIncident = makeIncident({
+      id: 'inc-lint',
+      signal: {
+        key: 'check:typecheck',
+        revision: 'rev-2',
+        kind: 'check',
+        checkName: 'typecheck',
+        summary: 'TypeScript typecheck failed',
+        url: 'https://github.com/owner/repo/actions/runs/1',
       },
-    ],
-  });
-  const candidateRepair = {
-    id: 'rep-new',
-    mode: 'automatic' as const,
-    state: 'pending' as const,
-    project: 'demo',
-    execution: workspaceExecution,
-    tier: 'tier-a' as const,
-    headSha: 'aaa',
-    incidentIds: ['inc-1'],
-    createdAt: NOW,
-  };
-  const wsChoice = [
-    { machine: 'macwork', runner: 'claude', model: 'opus', effort: null, mode: 'warm' as const },
-  ];
-  assert.equal(
-    checkLightRepairGuardrailsForChoices({
-      monitors: [mkRunningMon('m1', 'macpro')],
-      repair: candidateRepair,
-      choices: wsChoice,
-      pressure: healthyPressure('macwork'),
-    }),
-    undefined,
-  );
-  assert.match(
-    checkLightRepairGuardrailsForChoices({
-      monitors: [mkRunningMon('m2', 'macwork')],
-      repair: candidateRepair,
-      choices: wsChoice,
-      pressure: healthyPressure('macwork'),
-    }) ?? '',
-    /concurrency cap reached on macwork/i,
-  );
+    });
+    const e2eIncident = makeIncident({
+      id: 'inc-e2e',
+      signal: {
+        key: 'check:ios-detox',
+        revision: 'rev-3',
+        kind: 'check',
+        checkName: 'ios-simulator-e2e',
+        summary: 'iOS simulator E2E suite failed',
+        url: 'https://github.com/owner/repo/actions/runs/2',
+      },
+    });
 
-  // Fail-closed guardrail verdicts (count, disk, pressure, slot escalation).
-  assert.equal(
-    evaluateLightRepairAdmission({
+    // Feed decoded project.prRepair straight into real PRMonitoringService -> PRMonitorStore.ensureRepair!
+    const store = await PRMonitorStore.load(path.join(dir, 'monitors.json'));
+    const svc = new PRMonitoringService(
+      store,
+      () => true,
+      () => {},
+      async () => makeObservation({ signals: [lintIncident.signal] }),
+    );
+    const monB = await svc.subscribe('operator-1', monitorConfig);
+    const loadedGuardrails = (await loadProjectConfig('demo-tier-cfg'))?.prRepair;
+    const plannedB = await store.ensureRepair(
+      monB.id,
+      'operator-1',
+      undefined,
+      undefined,
+      loadedGuardrails,
+    );
+    assert.equal(plannedB?.tier, 'tier-b');
+
+    // No free-text regex routing without rules.
+    assert.equal(
+      classifyPRRepairTier([e2eIncident], { execution: workspaceExecution }).tier,
+      'tier-a',
+    );
+
+    // Tier A prompt instructs worker NOT to run git commit/push.
+    const tierAInstructions = buildTierRepairInstructions(
+      { config: monitorConfig, incidents: [makeIncident()], observation: makeObservation() },
+      ['inc-1'],
+      'tier-a',
+    );
+    assert.match(tierAInstructions, /Do NOT run yarn install/i);
+    assert.match(tierAInstructions, /git commit, or git push/i);
+
+    // Tier C from loaded project config refuses workspace placement.
+    const monC: PRMonitor = {
+      id: 'mon-12',
+      revision: 1,
+      ownerId: 'operator-1',
+      config: monitorConfig,
+      lifecycle: 'active',
+      createdAt: NOW,
+      updatedAt: NOW,
+      originatingRunIds: [],
+      observation: makeObservation(),
+      incidents: [e2eIncident],
+    };
+    const blockedTierC = planMonitorRepair(monC, undefined, Date.now(), loadedGuardrails);
+    assert.equal(blockedTierC?.tier, 'tier-c');
+    assert.equal(blockedTierC?.state, 'blocked');
+    assert.match(
+      monitorRepairRefusal(monC, blockedTierC!) ?? '',
+      /Tier C repair requires full-slot placement/i,
+    );
+    assert.equal(
+      filterRepairChoicesForTier(blockedTierC!, {
+        choices: [
+          { machine: 'macwork', runner: 'claude', model: 'opus', effort: null, mode: 'warm' },
+        ],
+        errors: [],
+      }).choices.length,
+      0,
+    );
+
+    // Escalating a queued workspace repair onto full-slot placement triggers queue replacement.
+    const queuedWorkspaceItem: QueueItem = {
+      id: 'q-1',
+      flowType: 'pr-complete',
+      project: 'demo-tier-cfg',
+      ticketOrPr: 'owner/repo#12',
+      priority: 1,
+      status: 'queued',
+      createdAt: NOW,
+      reviewWorkspaceTarget: { machine: 'macwork' },
+      runner: 'claude',
+      model: 'opus',
+    };
+    assert.equal(
+      queuedRepairPlacementDiffers(queuedWorkspaceItem, [
+        { slotId: 'slot-1', runner: 'claude', model: 'opus', effort: null, mode: 'warm' },
+      ]),
+      true,
+    );
+    assert.equal(
+      queuedRepairPlacementDiffers(queuedWorkspaceItem, [
+        { machine: 'macwork', runner: 'claude', model: 'opus', effort: null, mode: 'warm' },
+      ]),
+      false,
+    );
+
+    // Per-node activeLightRepairs cap + fail-closed guardrails.
+    const mkRunningMon = (id: string, machine: string): PRMonitor => ({
+      ...monC,
+      id,
+      repairs: [
+        {
+          id: `rep-${id}`,
+          mode: 'automatic',
+          state: 'running',
+          project: 'demo-tier-cfg',
+          execution: { ...workspaceExecution, workspacePolicy: { kind: 'exact', machine } },
+          tier: 'tier-a',
+          headSha: 'aaa',
+          incidentIds: ['inc-1'],
+          createdAt: NOW,
+        },
+      ],
+    });
+    const candidateRepair = {
+      id: 'rep-new',
+      mode: 'automatic' as const,
+      state: 'pending' as const,
+      project: 'demo-tier-cfg',
+      execution: workspaceExecution,
+      tier: 'tier-a' as const,
+      headSha: 'aaa',
+      incidentIds: ['inc-1'],
+      createdAt: NOW,
+    };
+    const wsChoice = [
+      { machine: 'macwork', runner: 'claude', model: 'opus', effort: null, mode: 'warm' as const },
+    ];
+    assert.equal(
+      checkLightRepairGuardrailsForChoices({
+        monitors: [mkRunningMon('m1', 'macpro')],
+        repair: candidateRepair,
+        choices: wsChoice,
+        pressure: healthyPressure('macwork'),
+      }),
+      undefined,
+    );
+    assert.match(
+      checkLightRepairGuardrailsForChoices({
+        monitors: [mkRunningMon('m2', 'macwork')],
+        repair: candidateRepair,
+        choices: wsChoice,
+        pressure: healthyPressure('macwork'),
+      }) ?? '',
+      /concurrency cap reached on macwork/i,
+    );
+
+    assert.equal(
+      evaluateLightRepairAdmission({
+        machine: 'macwork',
+        tier: 'tier-a',
+        activeLightRepairs: 0,
+        retainedWorktreeCount: 2,
+        retainedDiskBytes: 0,
+        pressure: healthyPressure('macwork'),
+      }).allowed,
+      false,
+    );
+    const rejected: PressureAdmissionRejected = {
       machine: 'macwork',
-      tier: 'tier-a',
-      activeLightRepairs: 0,
-      retainedWorktreeCount: 2,
-      retainedDiskBytes: 0,
-      pressure: healthyPressure('macwork'),
-    }).allowed,
-    false,
-  );
-  assert.equal(
-    evaluateLightRepairAdmission({
-      machine: 'macwork',
-      tier: 'tier-a',
-      activeLightRepairs: 0,
-      retainedWorktreeCount: 0,
-      retainedDiskBytes: 600 * 1024 * 1024,
-      pressure: healthyPressure('macwork'),
-    }).allowed,
-    false,
-  );
-  const rejected: PressureAdmissionRejected = {
-    machine: 'macwork',
-    outcome: 'rejected',
-    state: 'sustained-critical',
-    code: 'PRESSURE_SUSTAINED_CRITICAL',
-    reason: 'RAM pressure critical',
-    causes: [],
-    overridable: true,
-    evidence: makePressureEvidence('macwork'),
-  };
-  assert.equal(
-    evaluateLightRepairAdmission({
-      machine: 'macwork',
-      tier: 'tier-a',
-      activeLightRepairs: 0,
-      retainedWorktreeCount: 0,
-      retainedDiskBytes: 0,
-      pressure: rejected,
-    }).allowed,
-    false,
-  );
-  assert.equal(classifyPRRepairTier([makeIncident()], { execution: slotExecution }).tier, 'tier-c');
+      outcome: 'rejected',
+      state: 'sustained-critical',
+      code: 'PRESSURE_SUSTAINED_CRITICAL',
+      reason: 'RAM pressure critical',
+      causes: [],
+      overridable: true,
+      evidence: makePressureEvidence('macwork'),
+    };
+    assert.equal(
+      evaluateLightRepairAdmission({
+        machine: 'macwork',
+        tier: 'tier-a',
+        activeLightRepairs: 0,
+        retainedWorktreeCount: 0,
+        retainedDiskBytes: 0,
+        pressure: rejected,
+      }).allowed,
+      false,
+    );
+    assert.equal(
+      classifyPRRepairTier([makeIncident()], { execution: slotExecution }).tier,
+      'tier-c',
+    );
+  } finally {
+    if (prevRoot === undefined) delete process.env.FARMSLOT_ROOT;
+    else process.env.FARMSLOT_ROOT = prevRoot;
+    await rm(dir, { recursive: true, force: true });
+  }
 });

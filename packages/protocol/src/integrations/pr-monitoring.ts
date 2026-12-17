@@ -6,7 +6,9 @@ import {
   type PRExecutionProfile,
   type PRMonitorConfig,
   type PRMonitorPolicy,
+  type PRRepairCheckRule,
   type PRRepairExecutionProfile,
+  type PRRepairResourceGuardrails,
   type PRSlotExecutionChoice,
   type PRSlotExecutionProfile,
   type PRSourceAccount,
@@ -339,4 +341,89 @@ export function isPRWorkspaceExecutionChoice(
   choice: PRExecutionChoice,
 ): choice is PRWorkspaceExecutionChoice {
   return choice.machine !== undefined;
+}
+
+function positiveGuardrailInt(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`${field} must be a positive integer`);
+  }
+  return value;
+}
+
+function parseCheckTierRule(entry: unknown, field: string): PRRepairCheckRule {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    throw new Error(`${field} must be an object`);
+  }
+  const r = entry as Record<string, unknown>;
+  const tier = r.tier;
+  if (tier !== 'tier-a' && tier !== 'tier-b' && tier !== 'tier-c') {
+    throw new Error(`${field}.tier must be tier-a, tier-b, or tier-c`);
+  }
+  const checkName = r.checkName ?? r.check_name;
+  if (typeof checkName !== 'string' || !checkName.trim()) {
+    throw new Error(`${field}.checkName must be a non-empty string`);
+  }
+  return { checkName: checkName.trim(), tier };
+}
+
+/** Decode and validate project `prRepair` / `pr_repair` guardrails and structured check-tier rules. */
+export function normalizeProjectPRRepairGuardrails(
+  raw: unknown,
+  sourcePath = 'prRepair',
+): PRRepairResourceGuardrails | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`${sourcePath}: prRepair must be an object`);
+  }
+  const obj = raw as Record<string, unknown>;
+  const out: PRRepairResourceGuardrails = {};
+  const maxConcurrent = obj.maxConcurrentLightRepairs ?? obj.max_concurrent_light_repairs;
+  if (maxConcurrent !== undefined) {
+    out.maxConcurrentLightRepairs = positiveGuardrailInt(
+      maxConcurrent,
+      `${sourcePath}.prRepair.maxConcurrentLightRepairs`,
+    );
+  }
+  const maxRetained = obj.maxRetainedWorktrees ?? obj.max_retained_worktrees;
+  if (maxRetained !== undefined) {
+    out.maxRetainedWorktrees = positiveGuardrailInt(
+      maxRetained,
+      `${sourcePath}.prRepair.maxRetainedWorktrees`,
+    );
+  }
+  const maxDisk = obj.maxDiskBudgetBytes ?? obj.max_disk_budget_bytes;
+  if (maxDisk !== undefined) {
+    out.maxDiskBudgetBytes = positiveGuardrailInt(
+      maxDisk,
+      `${sourcePath}.prRepair.maxDiskBudgetBytes`,
+    );
+  }
+  const idleTtl = obj.idleTtlMs ?? obj.idle_ttl_ms;
+  if (idleTtl !== undefined) {
+    out.idleTtlMs = positiveGuardrailInt(idleTtl, `${sourcePath}.prRepair.idleTtlMs`);
+  }
+  const allowTierB = obj.allowTierB ?? obj.allow_tier_b;
+  if (allowTierB !== undefined) {
+    if (typeof allowTierB !== 'boolean') {
+      throw new Error(`${sourcePath}.prRepair.allowTierB must be a boolean`);
+    }
+    out.allowTierB = allowTierB;
+  }
+  const sharedCache = obj.tierBSharedCachePath ?? obj.tier_b_shared_cache_path;
+  if (sharedCache !== undefined) {
+    if (typeof sharedCache !== 'string' || !sharedCache.trim()) {
+      throw new Error(`${sourcePath}.prRepair.tierBSharedCachePath must be a non-empty string`);
+    }
+    out.tierBSharedCachePath = sharedCache.trim();
+  }
+  const rawRules = obj.checkTierRules ?? obj.check_tier_rules;
+  if (rawRules !== undefined) {
+    if (!Array.isArray(rawRules)) {
+      throw new Error(`${sourcePath}.prRepair.checkTierRules must be an array`);
+    }
+    out.checkTierRules = rawRules.map((entry, idx) =>
+      parseCheckTierRule(entry, `${sourcePath}.prRepair.checkTierRules[${idx}]`),
+    );
+  }
+  return out;
 }
