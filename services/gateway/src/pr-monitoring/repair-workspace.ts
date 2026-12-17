@@ -22,7 +22,7 @@ import {
 } from './repair-plan.js';
 import type { PRMonitorStoreData } from './store.js';
 
-export const REPAIR_WORKSPACE_META_FILE = '.farmslot-repair-workspace.json';
+export const REPAIR_WORKSPACE_META_FILE = 'repair-workspace.meta.json';
 
 export interface RepairWorkspaceMetadata {
   workspaceId: string;

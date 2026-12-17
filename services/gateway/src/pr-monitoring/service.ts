@@ -1,6 +1,8 @@
 import {
+  bindPRExecutionProfileToPool,
   intersectPRExecutionProfiles,
   isPRWorkspaceExecutionChoice,
+  isUnboundWorkspacePool,
   type PRExecutionChoice,
   type PRExecutionProfile,
   type PRLongTermMonitoringState,
@@ -14,11 +16,9 @@ import {
 import { workerModelFromSelection } from '@farmslot/review-dispatch';
 
 import { getQueueSnapshot } from '../backlog/dispatch-queue.js';
-import { GatewayMethodError } from '../core/method-error.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import { capturePressureAdmissionDecisionsLightweight } from '../methods/dispatch/pressure-admission.js';
 import { publishPRAutomationResources } from '../resources/pr-automation-changes.js';
-import { bindPRExecutionProfilesToPool } from '../review-workspaces/pool-policy.js';
 import { isKnownRunner, runnerSupportsEffort, runnerSupportsModel } from '../runners/registry.js';
 import { getAllRuns } from '../runs/store.js';
 import { runWithPrincipalOwner, runWithSystemOriginator } from '../security/work-originator.js';
@@ -368,12 +368,18 @@ export async function resolveWorkspaceRepairExecution(
   profiles: PRExecutionProfile[],
 ): Promise<{ choices: PRExecutionChoice[]; errors: string[]; pinnedSlotSelection?: boolean }> {
   const pools = await loadPoolConfigs();
+  const machines = pools.map((entry) => entry.machine);
   let boundProfiles: PRExecutionProfile[];
   try {
-    boundProfiles = await bindPRExecutionProfilesToPool(profiles);
+    boundProfiles = profiles.some(isUnboundWorkspacePool)
+      ? profiles.map((profile) => bindPRExecutionProfileToPool(profile, machines))
+      : profiles;
   } catch (error) {
-    if (!(error instanceof GatewayMethodError)) throw error;
-    return { choices: [], errors: [error.message], pinnedSlotSelection: false };
+    return {
+      choices: [],
+      errors: [error instanceof Error ? error.message : String(error)],
+      pinnedSlotSelection: false,
+    };
   }
   const choices = intersectPRExecutionProfiles(boundProfiles);
   const supported: PRExecutionChoice[] = [];
