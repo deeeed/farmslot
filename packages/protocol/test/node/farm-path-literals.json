@@ -54,6 +54,12 @@
     "count": 1
   },
   {
+    "file": "services/gateway/src/llm/litellm.ts",
+    "literal": "../host-services/pool-env.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
+  },
+  {
     "file": "services/gateway/src/node-support/activation.ts",
     "literal": ": farmslot-node-support-activate\npython3 -c ",
     "reason": "Support activation command identification marker, not a path.",
