@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { hostname, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -456,53 +456,4 @@ test('a worker GW_URL naming another host on the same port names that profile, n
     },
   );
   assert.equal(otherHostProfilesNote('ws://gw.local:9999', profiles), '');
-});
-
-test('a worker URL under another name of this machine reuses that profile, never another port or host', () => {
-  const own = hostname()
-    .toLowerCase()
-    .replace(/\.local$/u, '')
-    .split('.')[0];
-  const tailnet = `ws://${own}.tail73dab7.ts.net:7801`;
-  const profiles: GatewayProfilesFile = {
-    gateways: {
-      mesh: { url: tailnet, authMode: 'token', secret: 'mesh-secret' },
-      loop: { url: 'ws://127.0.0.1:7802', authMode: 'token', secret: 'loop-secret' },
-    },
-  };
-  const matched = (url: string, name: string, secret: string) => ({
-    url,
-    credential: { token: secret },
-    profileName: name,
-    source: 'env',
-  });
-  // The tailnet alias, loopback and its other spellings are one listener on this machine.
-  for (const GW_URL of ['ws://localhost:7801', 'ws://127.0.0.1:7801', 'ws://[::1]:7801/']) {
-    assert.deepEqual(
-      resolveGatewayTarget({}, { GW_URL }, profiles),
-      matched(GW_URL, 'mesh', 'mesh-secret'),
-    );
-  }
-  assert.deepEqual(
-    resolveGatewayTarget({}, { FARMSLOT_URL: 'ws://localhost:7802' }, profiles),
-    matched('ws://localhost:7802', 'loop', 'loop-secret'),
-  );
-  assert.deepEqual(
-    resolveGatewayTarget({}, { GW_URL: `ws://${own}.local:7802` }, profiles),
-    matched(`ws://${own}.local:7802`, 'loop', 'loop-secret'),
-  );
-  // Another port, scheme, path or machine is another gateway.
-  for (const GW_URL of [
-    'ws://localhost:7803',
-    'wss://localhost:7801',
-    'ws://localhost:7801/other',
-    `ws://not-${own}.tail73dab7.ts.net:7801`,
-    `ws://${own}.example.com:7801`,
-  ]) {
-    assert.throws(
-      () => resolveGatewayTarget({}, { GW_URL }, profiles),
-      /No stored gateway profile matches GW_URL/,
-      GW_URL,
-    );
-  }
 });

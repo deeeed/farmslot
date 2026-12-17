@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto';
 // plus the pairing/auth credential obtained via `farmslot login`. Workspace
 // state stays untouched — profiles follow the operator, not the checkout.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { hostname, networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { withCredentialLock } from '@farmslot/credential-store';
@@ -297,58 +296,13 @@ export function otherHostProfilesNote(url: string, profiles: GatewayProfilesFile
   return ` Profile ${listed} uses the same port on another host; if it is the same gateway, use one address for both: point the node's gateway URL at that host, or add a profile for ${shownGatewayUrl(url)}.`;
 }
 
-/**
- * True for a host that names this machine: loopback, one of its interface addresses, or its
- * own host name bare, under `.local`, or as its Tailscale MagicDNS name (`<host>.<tailnet>.ts.net`).
- */
-function isThisMachineHost(raw: string): boolean {
-  const host = raw.toLowerCase().replace(/^\[|\]$/gu, '');
-  if (isLoopbackHost(host)) return true;
-  const own = hostname()
-    .toLowerCase()
-    .replace(/\.local$/u, '')
-    .split('.')[0];
-  const [label, ...domain] = host.split('.');
-  const suffix = domain.join('.');
-  if (label === own && (suffix === '' || suffix === 'local' || suffix.endsWith('ts.net')))
-    return true;
-  return Object.values(networkInterfaces()).some((list) =>
-    list?.some((iface) => iface.address.toLowerCase() === host),
-  );
-}
-
-/**
- * The stored profile for `url` reached under another name of this machine (`localhost` vs
- * `127.0.0.1` vs its tailnet name): one listener, so one gateway. Scheme, port, path and query
- * still match exactly, so another port or another host never borrows a credential.
- */
-function sameMachineProfile(
-  url: string,
-  profiles: GatewayProfilesFile,
-): { name: string; profile: GatewayProfile } | undefined {
-  const place = (raw: string): string | undefined => {
-    if (!URL.canParse(raw)) return undefined;
-    const u = new URL(raw);
-    if (!isThisMachineHost(u.hostname)) return undefined;
-    return `${u.protocol}${u.port || (u.protocol === 'wss:' ? '443' : '80')}${u.pathname}${u.search}`;
-  };
-  const target = place(url);
-  if (!target) return undefined;
-  const names = Object.keys(profiles.gateways).sort(
-    (a, b) => Number(b === profiles.active) - Number(a === profiles.active),
-  );
-  const name = names.find((n) => place(profiles.gateways[n].url) === target);
-  return name ? { name, profile: profiles.gateways[name] } : undefined;
-}
-
 function targetForMatchedUrl(
   url: string,
   source: GatewayTarget['source'],
   profiles: GatewayProfilesFile,
   credentialFor: (name: string, profile: GatewayProfile) => GatewayCredential | undefined,
 ): GatewayTarget | undefined {
-  const match =
-    profileForUrl(url, profiles, { exactOnly: true }) ?? sameMachineProfile(url, profiles);
+  const match = profileForUrl(url, profiles, { exactOnly: true });
   return match
     ? {
         url,

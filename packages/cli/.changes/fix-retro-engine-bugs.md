@@ -1,1 +1,0 @@
-- `GW_URL`, `FARMSLOT_URL` and `--url` now match a stored gateway profile that names the same machine under another address (`localhost`, `127.0.0.1`, `[::1]`, its `.local` or Tailscale MagicDNS name, or one of its interface IPs). Scheme, port, path and query must still match exactly, so a different port or host never receives the profile's credential.
