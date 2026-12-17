@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
-import fsPromises, { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import fsPromises, { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { buildRunResolveDecisionParams, type RunOutput } from '@farmslot/protocol';
+import {
+  type ArtifactRef,
+  buildRunResolveDecisionParams,
+  type RunOutput,
+} from '@farmslot/protocol';
 import { withRunBundleLockWaitBudget } from '@farmslot/run-bundle';
+
+import { ORCHESTRATOR_LOCALITY } from '../core/slot-io.js';
+import { farmslotRoot } from '../projects/repo-root.js';
 
 import type { RunArtifactAcquisition } from './retained-artifacts.js';
 
@@ -22,8 +31,12 @@ const {
   verifyRunOutputReview,
 } = await import('./output.js');
 const { closeRunOutput } = await import('./output-close.js');
-const { createRunArtifactAcquisition, readRetainedRunText, retainedRunTaskDirectory } =
-  await import('./retained-artifacts.js');
+const {
+  createRunArtifactAcquisition,
+  readRetainedRunText,
+  retainCapturedRunArtifacts,
+  retainedRunTaskDirectory,
+} = await import('./retained-artifacts.js');
 const { createRetrospectiveForRun } = await import('./retrospective.js');
 
 /**
@@ -957,4 +970,144 @@ test('publication capture expires behind an unbudgeted predecessor without runni
   }
   assert.equal(expiredCaptureReads, 0, 'the refused capture never executes after release');
   assert.equal(laterSettled, true, 'unscoped capture succeeds after the original holder');
+});
+
+// TAT-5058: the gateway mirror still held the older video when the slot re-recorded it. Completion
+// then refused every media file as changed and kept the stale mirror copy.
+for (const stale of ['older baseline video bytes, longer than the re-record', 'short']) {
+  test(`a stale ${stale.length}-byte mirror video is retained from the slot and released`, async (t) => {
+    const run = createRun({ flowType: 'dev', project: 'generic-project', ticketOrPr: 'TAT-5058' });
+    const dir = path.join(farmslotRoot(), '.sandbox/farmslot-farm/tasks/test', run.id);
+    const slot = await mkdtemp(path.join(os.tmpdir(), 'stale-mirror-slot-'));
+    t.after(async () => {
+      updateRun(run.id, { status: 'failed' });
+      await deleteRun(run.id);
+      await rm(dir, { recursive: true, force: true });
+      await rm(slot, { recursive: true, force: true });
+    });
+    const mirrored = path.join(dir, 'artifacts/capture.mp4');
+    await mkdir(path.dirname(mirrored), { recursive: true });
+    await writeFile(path.join(dir, 'artifacts/report.md'), '# Report\nDone.\n');
+    await writeFile(mirrored, stale);
+    const fresh = 'fresh re-recorded slot video';
+    await writeFile(path.join(slot, 'capture.mp4'), fresh);
+    updateRun(run.id, { taskFile: path.join(dir, 'TASK.md'), completionPolicy: 'artifact-only' });
+    const acquisition = createRunArtifactAcquisition(getRun(run.id)!);
+    // The mirror inventories slot media through this hook instead of copying it.
+    const copy = acquisition.beforeCopy(ORCHESTRATOR_LOCALITY);
+    assert.equal(await copy(path.join(slot, 'capture.mp4'), mirrored), false);
+    await captureRunOutput(run.id, false, true, { acquisition });
+    const captured = getRun(run.id)!;
+    assert.deepEqual(captured.output?.retentionMissingData, []);
+    const retained = await retainedRunTaskDirectory(captured);
+    assert.equal(await readFile(path.join(retained, 'artifacts/capture.mp4'), 'utf8'), fresh);
+    assert.equal(existsSync(mirrored), false, 'the regenerable mirror copy is released');
+  });
+}
+
+test('media read in place from the gateway task refuses a link out of the task', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'in-place-media-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(path.join(dir, 'task/artifacts'), { recursive: true });
+  await writeFile(path.join(dir, 'outside.mp4'), 'outside bytes');
+  await symlink(path.join(dir, 'outside.mp4'), path.join(dir, 'task/artifacts/capture.mp4'));
+  const run = createRun({ flowType: 'dev', project: 'generic-project', ticketOrPr: 'in-place' });
+  t.after(async () => {
+    updateRun(run.id, { status: 'failed' });
+    await deleteRun(run.id);
+  });
+  const acquisition = createRunArtifactAcquisition(
+    updateRun(run.id, { taskFile: path.join(dir, 'task/TASK.md') }),
+  );
+  const artifact = { path: 'artifacts/capture.mp4', purpose: 'video' as const };
+  await assert.rejects(
+    acquisition.acquireMedia(artifact, path.join(dir, 'acquired.mp4'), 1_000),
+    /Artifact is redirected: artifacts\/capture.mp4/,
+  );
+  assert.equal(existsSync(path.join(dir, 'acquired.mp4')), false);
+});
+
+// TAT-5058 retry: the capture before the staging fix kept the slot digest with the stale mirror
+// size. Completion retried with unchanged slot output resumed that bundle and failed again.
+test('a completion retry recaptures media an earlier capture stored with a stale size', async (t) => {
+  const run = createRun({ flowType: 'dev', project: 'generic-project', ticketOrPr: 'TAT-5058' });
+  const dir = path.join(farmslotRoot(), '.sandbox/farmslot-farm/tasks/test', run.id);
+  const slot = await mkdtemp(path.join(os.tmpdir(), 'stale-size-retry-slot-'));
+  t.after(async () => {
+    updateRun(run.id, { status: 'failed' });
+    await deleteRun(run.id);
+    await rm(dir, { recursive: true, force: true });
+    await rm(slot, { recursive: true, force: true });
+  });
+  const report = '# Report\nDone.\n';
+  const stale = 'older baseline video bytes, longer than the re-record';
+  const fresh = 'fresh re-recorded slot video';
+  const mirrored = path.join(dir, 'artifacts/capture.mp4');
+  await mkdir(path.dirname(mirrored), { recursive: true });
+  await writeFile(path.join(dir, 'artifacts/report.md'), report);
+  await writeFile(mirrored, stale);
+  await writeFile(path.join(slot, 'capture.mp4'), fresh);
+  updateRun(run.id, { taskFile: path.join(dir, 'TASK.md'), completionPolicy: 'artifact-only' });
+  const acquisition = createRunArtifactAcquisition(getRun(run.id)!);
+  assert.equal(
+    await acquisition.beforeCopy(ORCHESTRATOR_LOCALITY)(path.join(slot, 'capture.mp4'), mirrored),
+    false,
+  );
+  const identity = (path: string, purpose: ArtifactRef['purpose'], body: string) => ({
+    path,
+    purpose,
+    sha256: createHash('sha256').update(body).digest('hex'),
+    sizeBytes: Buffer.byteLength(body),
+  });
+  const video = identity('artifacts/capture.mp4', 'video', fresh);
+  const artifacts = [identity('artifacts/report.md', 'report', report), video];
+  const poisoned = await retainCapturedRunArtifacts({
+    run: getRun(run.id)!,
+    artifacts: [artifacts[0]!, { ...video, sizeBytes: stale.length }],
+    manifestDigest: outputManifestDigest(artifacts),
+    acquireMedia: acquisition.acquireMedia,
+    commit: async (ref, missingData) => {
+      const output: RunOutput = {
+        workerFinished: true,
+        capturedAt: new Date().toISOString(),
+        artifactManifest: artifacts,
+        manifestDigest: outputManifestDigest(artifacts),
+        reportPath: 'artifacts/report.md',
+        artifactBundle: ref,
+        retentionMissingData: missingData,
+      };
+      const latest = getRun(run.id)!;
+      updateRun(run.id, {
+        artifactBundle: ref,
+        output,
+        decisions: outputReviewDecisions(latest, output),
+      });
+    },
+  });
+  assert.deepEqual(poisoned.missingData, ['changed:artifacts/capture.mp4']);
+  const stalled = getRun(run.id)!.decisions.find((decision) => !decision.resolvedAt)!;
+  assert.deepEqual(
+    stalled.payload?.kind === 'output-review' && stalled.payload.artifactBundle,
+    poisoned.ref,
+  );
+  await captureRunOutput(run.id, false, true, { acquisition });
+  const captured = getRun(run.id)!;
+  assert.equal(captured.output?.manifestDigest, outputManifestDigest(artifacts));
+  assert.deepEqual(captured.output?.retentionMissingData, []);
+  assert.notEqual(captured.output?.artifactBundle?.bundleDigest, poisoned.ref.bundleDigest);
+  const retained = await retainedRunTaskDirectory(captured);
+  assert.equal(await readFile(path.join(retained, 'artifacts/capture.mp4'), 'utf8'), fresh);
+  assert.equal(await readRetainedRunText(captured, 'artifacts/report.md', poisoned.ref), report);
+  assert.equal(existsSync(mirrored), false, 'the regenerable mirror copy is released');
+  // The pending review read the bundle without its video; it is renewed for the recovered one.
+  const renewed = captured.decisions.find((decision) => decision.id === stalled.id)!;
+  assert.equal(renewed.resolvedAction, 'superseded');
+  const pending = captured.decisions.filter((decision) => !decision.resolvedAt);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0]!.type, 'engine_output_review');
+  assert.deepEqual(
+    pending[0]!.payload?.kind === 'output-review' && pending[0]!.payload.artifactBundle,
+    captured.output?.artifactBundle,
+  );
+  await verifyRunOutputReview(run.id, pending[0]!.id);
 });

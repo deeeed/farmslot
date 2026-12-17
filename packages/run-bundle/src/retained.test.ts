@@ -1921,3 +1921,104 @@ test('housekeeping yields during gated run reads and preserves bundle selection 
     'a record moved after its stamp cannot leave a stale inventory entry',
   );
 });
+
+// TAT-5058: an earlier mirror left an older video in the gateway task while the slot re-recorded
+// it. Payload completion fetches media from the slot, so the manifest must pair the slot's
+// digest with the slot's size, whatever size the stale staging copy has.
+for (const [label, stale] of [
+  ['larger', Buffer.alloc(150_000, 7)],
+  ['smaller', Buffer.alloc(10, 7)],
+] as const) {
+  test(`a ${label} stale staging copy of acquired media does not replace its size`, async (t) => {
+    const f = await fixture(t);
+    await writeFile(path.join(f.taskDir, 'artifacts/capture.mp4'), stale);
+    const video = Buffer.alloc(120_000, 8);
+    const digest = createHash('sha256').update(video).digest('hex');
+    const result = await materializeRunBundle({
+      ...f.request,
+      artifacts: [
+        f.artifacts[0]!,
+        {
+          path: 'artifacts/capture.mp4',
+          purpose: 'video',
+          sha256: digest,
+          sizeBytes: video.length,
+        },
+      ],
+      acquireMedia: async (_artifact, destination) => {
+        await writeFile(destination, video);
+        return { sha256: digest, bytes: video.length };
+      },
+    });
+    assert.deepEqual(result.missingData, []);
+    const key = Object.keys(result.manifest.entries).find((entry) =>
+      entry.endsWith('/artifacts/capture.mp4'),
+    )!;
+    assert.deepEqual(result.manifest.entries[key], {
+      path: key,
+      sha256: digest,
+      bytes: video.length,
+    });
+    const retained = await resolveRunBundleEntry({
+      store: f.store,
+      ref: result.ref,
+      runId: f.run.id,
+      path: 'artifacts/capture.mp4',
+    });
+    assert.deepEqual(await readFile(retained.path), video);
+  });
+}
+
+// TAT-5058 retry: the capture before the staging fix persisted the slot digest with the stale
+// mirror size. Resuming that bundle fails the same media every time, so a retry recaptures it.
+for (const via of ['saved capture intent', 'existing bundle reference'] as const) {
+  test(`a stale-size media capture is recaptured on retry through its ${via}`, async (t) => {
+    const f = await fixture(t);
+    const video = Buffer.alloc(120_000, 9);
+    const digest = createHash('sha256').update(video).digest('hex');
+    const fresh: ArtifactRef = {
+      path: 'artifacts/capture.mp4',
+      purpose: 'video',
+      sha256: digest,
+      sizeBytes: video.length,
+    };
+    const request: MaterializeRunBundleRequest = {
+      ...f.request,
+      artifacts: [f.artifacts[0]!, fresh],
+      acquireMedia: async (_artifact, destination) => {
+        await writeFile(destination, video);
+        return { sha256: digest, bytes: video.length };
+      },
+    };
+    const poisoned = await materializeRunBundle({
+      ...request,
+      artifacts: [f.artifacts[0]!, { ...fresh, sizeBytes: 150_000 }],
+    });
+    assert.deepEqual(poisoned.missingData, ['changed:artifacts/capture.mp4']);
+    const retry: MaterializeRunBundleRequest =
+      via === 'saved capture intent'
+        ? request
+        : { ...request, captureKey: 'generation-2:original-inventory', existingRef: poisoned.ref };
+    const recovered = await materializeRunBundle(retry);
+    assert.notEqual(recovered.ref.bundleDigest, poisoned.ref.bundleDigest);
+    assert.deepEqual(recovered.missingData, []);
+    const key = `tasks/${f.run.id}/artifacts/capture.mp4`;
+    assert.deepEqual(recovered.manifest.entries[key], {
+      path: key,
+      sha256: digest,
+      bytes: video.length,
+    });
+    const retained = await resolveRunBundleEntry({
+      store: f.store,
+      ref: recovered.ref,
+      runId: f.run.id,
+      path: 'artifacts/capture.mp4',
+    });
+    assert.deepEqual(await readFile(retained.path), video);
+    const earlier = await readRetainedRunBundle(f.store, poisoned.ref, f.run.id);
+    assert.equal(earlier.manifest.entries[key]?.bytes, 150_000, 'the earlier bundle is preserved');
+    const again = await materializeRunBundle(retry);
+    assert.deepEqual(again.ref, recovered.ref);
+    assert.deepEqual(again.missingData, []);
+  });
+}

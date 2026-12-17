@@ -6,6 +6,7 @@ import {
   open,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -152,10 +153,15 @@ export function createRunArtifactAcquisition(run: Run): RunArtifactAcquisition {
     },
     acquireMedia: async (artifact, destination, maxBytes) => {
       assertCurrent();
+      const inPlace = !sources.has(artifact.path);
       const source = sources.get(artifact.path) ?? {
         locality: ORCHESTRATOR_LOCALITY,
-        source: path.join(taskDir, artifact.path),
+        source: path.join(await realpath(taskDir), artifact.path),
       };
+      // Read in place, task media must be a regular file and never a link out of the task.
+      const { source: file } = source;
+      if (inPlace && ((await realpath(file)) !== file || !(await lstat(file)).isFile()))
+        throw new Error(`Artifact is redirected: ${artifact.path}`);
       await mkdir(path.dirname(destination), { recursive: true });
       await slotCopyFile(source.locality, source.source, destination, {
         maxBytes,

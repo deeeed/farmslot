@@ -104,6 +104,16 @@ async function resolveArtifactSourceSize(
     gatewayRoot && gatewayPaths.has(artifact.path) ? gatewayRoot : taskRoot,
     artifact.path,
   );
+  // Payload completion fetches identified media through acquireMedia, never from this tree,
+  // so the manifest pairs the digest with the acquired size even when a stale staging copy
+  // of another size is still here.
+  if (
+    request.acquireMedia &&
+    isRunBundleMedia(artifact.path) &&
+    artifact.sha256 &&
+    artifact.sizeBytes !== undefined
+  )
+    return { source, size: artifact.sizeBytes };
   try {
     if ((await realpath(source)) !== source || !(await lstat(source)).isFile())
       throw new Error(`Artifact is redirected: ${artifact.path}`);
@@ -111,14 +121,6 @@ async function resolveArtifactSourceSize(
   } catch (error) {
     if (!hasCode(error, 'ENOENT')) throw error;
     recordExpectedArtifact(manifest, taskKey, artifact);
-    if (
-      request.acquireMedia &&
-      isRunBundleMedia(artifact.path) &&
-      artifact.sha256 &&
-      artifact.sizeBytes !== undefined
-    ) {
-      return { source, size: artifact.sizeBytes };
-    }
     missingData.push(`missing:${artifact.path}`);
     return undefined;
   }
