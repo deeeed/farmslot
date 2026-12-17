@@ -1,0 +1,1 @@
+- Document pairing Companion from a deep link with `farmslot pair --link --open`.

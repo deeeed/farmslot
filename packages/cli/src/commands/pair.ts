@@ -28,6 +28,8 @@ import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
 import { withProgress } from '../progress.js';
 
+import { deliverPairLink, parsePairLinkOptions } from './pair-link.js';
+
 const HOSTED_COMMAND_CENTER_BASE = 'https://farmslot.io/cc';
 
 export interface PairOptions {
@@ -35,6 +37,11 @@ export interface PairOptions {
   newService?: string;
   role?: Array<'admin' | 'operator'>;
   plaintext?: boolean;
+  lan?: boolean;
+  link?: boolean;
+  scheme?: string;
+  open?: string;
+  ttl?: string;
 }
 
 export function registerPairCommand(program: Command): void {
@@ -48,11 +55,17 @@ export function registerPairCommand(program: Command): void {
       '--plaintext',
       'generate a plaintext ws://-only QR invitation (for LAN devices without local TLS CA trust)',
     )
+    .option('--lan', 'invite LAN addresses only (no Tailscale)')
+    .option('--link', 'print a Companion pair link instead of a QR (the link holds the code)')
+    .option('--scheme <scheme>', 'farmslot (default), farmslot-preview or farmslot-development')
+    .option('--open <target>', 'booted, ios-sim:<udid>, ios-device:<id> or android:<serial>')
+    .option('--ttl <seconds>', 'code lifetime in seconds (gateway clamps to 30-600)')
     .action(async (opts: PairOptions, cmd: Command) => {
       const { client, output, target } = resolveContext(cmd);
       const emit = createEmitter(output, cmd);
-      let authority: PairingAuthority;
+      let authority: PairingAuthority, linkOptions: ReturnType<typeof parsePairLinkOptions>;
       try {
+        linkOptions = parsePairLinkOptions(opts);
         authority = await resolvePairingAuthority(opts, () =>
           withProgress(
             'Resolving pairing principal',
@@ -70,21 +83,9 @@ export function registerPairCommand(program: Command): void {
         () => client.call<PairingCandidatesResult>('pairing.candidates', candidateParams),
         !emit.machine,
       );
-      const qrCandidates = selectQrPairingCandidates(addresses, { plaintext: opts.plaintext });
+      const qrCandidates = selectQrPairingCandidates(addresses, opts);
       if (qrCandidates.length === 0) {
-        emit.fail(
-          opts.plaintext
-            ? Object.assign(new Error('No reachable plaintext ws:// address found.'), {
-                code: 'NO_PAIRING_ADDRESS',
-                userAction:
-                  'Re-run without --plaintext to use the available secure wss:// address, or bind the gateway on a reachable LAN/Tailscale interface.',
-              })
-            : Object.assign(new Error('No reachable LAN or Tailscale address found.'), {
-                code: 'NO_PAIRING_ADDRESS',
-                userAction:
-                  'Connect to a network, or install and sign in to Tailscale for away-from-LAN pairing, then re-run `farmslot pair`.',
-              }),
-        );
+        emit.fail(noPairingAddressError(opts));
         return;
       }
 
@@ -96,11 +97,17 @@ export function registerPairCommand(program: Command): void {
             gatewayUrl: primaryAddress.gatewayUrl,
             profileName: primaryAddress.profileName,
             authority,
+            ...(linkOptions.ttlSeconds !== undefined ? { ttlSeconds: linkOptions.ttlSeconds } : {}),
           }),
         !emit.machine,
       );
       const payload = buildGatewayPairingQrPayload(pairing, qrCandidates);
       const profiles = payload.profiles;
+
+      if (linkOptions.link) {
+        await deliverPairLink(payload, linkOptions, emit, output);
+        return;
+      }
 
       const qr = await QRCode.toString(JSON.stringify(payload), { type: 'terminal', small: true });
       if (emit.machine) {
@@ -169,16 +176,39 @@ export function pairingCandidatesParamsForTarget(targetUrl: string): PairingCand
  */
 export function selectQrPairingCandidates(
   candidates: readonly PairingCandidate[],
-  options: { plaintext?: boolean } = {},
+  options: { plaintext?: boolean; lan?: boolean } = {},
 ): PairingCandidate[] {
-  if (options.plaintext) {
-    return candidates
-      .filter((candidate) => candidate.gatewayUrl.startsWith('ws://'))
-      .slice(0, MAX_PAIRING_PROFILES);
-  }
   const secure = candidates.filter((candidate) => candidate.gatewayUrl.startsWith('wss://'));
-  const chosen = secure.length > 0 ? secure : candidates;
+  const transport = options.plaintext
+    ? candidates.filter((candidate) => candidate.gatewayUrl.startsWith('ws://'))
+    : secure.length > 0
+      ? secure
+      : candidates;
+  // --lan narrows the transport choice; it never trades a wss:// invitation for ws://.
+  const chosen = options.lan
+    ? transport.filter((candidate) => candidate.kind === 'lan')
+    : transport;
   return chosen.slice(0, MAX_PAIRING_PROFILES);
+}
+
+function noPairingAddressError(opts: PairOptions): Error {
+  const [message, userAction] = opts.lan
+    ? [
+        `No ${opts.plaintext ? 'plaintext ws://' : 'secure'} LAN address found.`,
+        opts.plaintext
+          ? 'Bind the gateway on a reachable LAN interface, or re-run without --lan.'
+          : 'Re-run with --lan --plaintext for a LAN-only ws:// invitation (the code then crosses the LAN unencrypted), or without --lan.',
+      ]
+    : opts.plaintext
+      ? [
+          'No reachable plaintext ws:// address found.',
+          'Re-run without --plaintext to use the available secure wss:// address, or bind the gateway on a reachable LAN/Tailscale interface.',
+        ]
+      : [
+          'No reachable LAN or Tailscale address found.',
+          'Connect to a network, or install and sign in to Tailscale for away-from-LAN pairing, then re-run `farmslot pair`.',
+        ];
+  return Object.assign(new Error(message), { code: 'NO_PAIRING_ADDRESS', userAction });
 }
 
 export function commandCenterUrlForCandidates(

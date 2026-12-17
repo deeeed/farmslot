@@ -1,0 +1,221 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Pair Companion from a deep link with no QR scan",
+  "description": "Starts on a running Companion dev client. Against an authenticated sandbox gateway with a Tailscale TLS listener, mints fresh single-use codes with `farmslot pair --link --open`, confirms the pairing prompt and proves the app connects over the Tailscale wss:// profile, then re-pairs with a fresh LAN-only (`--lan --plaintext`) ws:// invitation and asserts the app connected over a LAN address, each time as a new paired principal that reads the gateway's slots. A reused and an expired code are refused with a clear message and pair nobody. Links and codes stay out of logs and artifacts.",
+  "paramsSchema": {
+    "type": "object",
+    "required": ["gateway_port", "fleet_text"],
+    "properties": {
+      "gateway_port": {
+        "type": "integer"
+      },
+      "fleet_text": {
+        "type": "string",
+        "description": "Text Fleet shows for the gateway's slots: a slot name, or 'Disabled slots (N)' when they are disabled."
+      }
+    },
+    "additionalProperties": false
+  },
+  "workflow": {
+    "entry": "tailscale-mint",
+    "nodes": {
+      "tailscale-mint": {
+        "action": "command",
+        "cmd": "node scripts/agentic/pair-deeplink-proof.mjs mint --port {{params.gateway_port}} --profile tailscale --service 'pair-deeplink tailscale'",
+        "intent": "Open a fresh tailscale pair link with `farmslot pair --link --open`.",
+        "next": "tailscale-prompt"
+      },
+      "tailscale-prompt": {
+        "action": "ui.wait_for",
+        "text_contains": ["Pair with this gateway?"],
+        "timeout_ms": 30000,
+        "intent": "Companion asks before pairing from a link.",
+        "next": "tailscale-prompt-shot"
+      },
+      "tailscale-prompt-shot": {
+        "action": "ui.screenshot",
+        "path": "screenshots/tailscale-prompt.png",
+        "intent": "Record the pairing prompt.",
+        "next": "tailscale-confirm"
+      },
+      "tailscale-confirm": {
+        "action": "ui.press",
+        "text": "Pair",
+        "intent": "Confirm the pairing prompt.",
+        "next": "tailscale-paired"
+      },
+      "tailscale-paired": {
+        "action": "ui.wait_for",
+        "text_contains": ["Companion paired"],
+        "timeout_ms": 60000,
+        "intent": "Companion reports the pairing finished.",
+        "next": "tailscale-dismiss"
+      },
+      "tailscale-dismiss": {
+        "action": "ui.press",
+        "text": "OK",
+        "intent": "Dismiss the pairing result.",
+        "next": "tailscale-assert"
+      },
+      "tailscale-assert": {
+        "action": "command",
+        "cmd": "node scripts/agentic/pair-deeplink-proof.mjs assert-paired --port {{params.gateway_port}} --profile tailscale --service 'pair-deeplink tailscale'",
+        "intent": "New paired principal on the gateway; app uses it over tailscale, reads slots.",
+        "next": "tailscale-slots"
+      },
+      "tailscale-slots": {
+        "action": "ui.wait_for",
+        "test_id": "companion-screen-fleet",
+        "text_contains": ["{{params.fleet_text}}"],
+        "timeout_ms": 30000,
+        "intent": "Fleet lists the gateway's slot.",
+        "next": "tailscale-shot"
+      },
+      "tailscale-shot": {
+        "action": "ui.screenshot",
+        "path": "screenshots/tailscale-connected-slots.png",
+        "intent": "Record the tailscale pairing connected with its slot list.",
+        "next": "reused-open"
+      },
+      "reused-open": {
+        "action": "command",
+        "cmd": "node scripts/agentic/pair-deeplink-proof.mjs reopen --port {{params.gateway_port}}",
+        "intent": "Relaunch Companion, then open the spent Tailscale pair link again.",
+        "next": "reused-prompt"
+      },
+      "reused-prompt": {
+        "action": "ui.wait_for",
+        "text_contains": ["Pair with this gateway?"],
+        "timeout_ms": 30000,
+        "intent": "Companion asks before pairing from a link.",
+        "next": "reused-confirm"
+      },
+      "reused-confirm": {
+        "action": "ui.press",
+        "text": "Pair",
+        "intent": "Confirm the pairing prompt.",
+        "next": "reused-failed"
+      },
+      "reused-failed": {
+        "action": "ui.wait_for",
+        "text_contains": ["Pairing failed", "invalid or expired"],
+        "timeout_ms": 60000,
+        "intent": "Companion refuses the dead code with a clear message.",
+        "next": "reused-shot"
+      },
+      "reused-shot": {
+        "action": "ui.screenshot",
+        "path": "screenshots/reused-refused.png",
+        "intent": "Record the refusal.",
+        "next": "reused-dismiss"
+      },
+      "reused-dismiss": {
+        "action": "ui.press",
+        "text": "OK",
+        "intent": "Dismiss the refusal.",
+        "next": "reused-assert"
+      },
+      "reused-assert": {
+        "action": "command",
+        "cmd": "node scripts/agentic/pair-deeplink-proof.mjs assert-refused --port {{params.gateway_port}}",
+        "intent": "The gateway paired nobody from the dead code.",
+        "next": "lan-mint"
+      },
+      "lan-mint": {
+        "action": "command",
+        "cmd": "node scripts/agentic/pair-deeplink-proof.mjs mint --port {{params.gateway_port}} --profile lan --service 'pair-deeplink lan'",
+        "intent": "Open a fresh lan pair link with `farmslot pair --link --open`.",
+        "next": "lan-prompt"
+      },
+      "lan-prompt": {
+        "action": "ui.wait_for",
+        "text_contains": ["Pair with this gateway?"],
+        "timeout_ms": 30000,
+        "intent": "Companion asks before pairing from a link.",
+        "next": "lan-confirm"
+      },
+      "lan-confirm": {
+        "action": "ui.press",
+        "text": "Pair",
+        "intent": "Confirm the pairing prompt.",
+        "next": "lan-paired"
+      },
+      "lan-paired": {
+        "action": "ui.wait_for",
+        "text_contains": ["Companion paired"],
+        "timeout_ms": 60000,
+        "intent": "Companion reports the pairing finished.",
+        "next": "lan-dismiss"
+      },
+      "lan-dismiss": {
+        "action": "ui.press",
+        "text": "OK",
+        "intent": "Dismiss the pairing result.",
+        "next": "lan-assert"
+      },
+      "lan-assert": {
+        "action": "command",
+        "cmd": "node scripts/agentic/pair-deeplink-proof.mjs assert-paired --port {{params.gateway_port}} --profile lan --service 'pair-deeplink lan'",
+        "intent": "New paired principal on the gateway; app uses it over lan, reads slots.",
+        "next": "lan-slots"
+      },
+      "lan-slots": {
+        "action": "ui.wait_for",
+        "test_id": "companion-screen-fleet",
+        "text_contains": ["{{params.fleet_text}}"],
+        "timeout_ms": 30000,
+        "intent": "Fleet lists the gateway's slot.",
+        "next": "lan-shot"
+      },
+      "lan-shot": {
+        "action": "ui.screenshot",
+        "path": "screenshots/lan-connected-slots.png",
+        "intent": "Record the lan pairing connected with its slot list.",
+        "next": "expired-open"
+      },
+      "expired-open": {
+        "action": "command",
+        "cmd": "node scripts/agentic/pair-deeplink-proof.mjs mint --port {{params.gateway_port}} --profile tailscale --service 'pair-deeplink expired' --ttl 30",
+        "intent": "Open a 30-second pair link and wait, prompt open, until it expires.",
+        "timeout_ms": 90000,
+        "next": "expired-prompt"
+      },
+      "expired-prompt": {
+        "action": "ui.wait_for",
+        "text_contains": ["Pair with this gateway?"],
+        "timeout_ms": 30000,
+        "intent": "Companion asks before pairing from a link.",
+        "next": "expired-confirm"
+      },
+      "expired-confirm": {
+        "action": "ui.press",
+        "text": "Pair",
+        "intent": "Confirm the pairing prompt.",
+        "next": "expired-failed"
+      },
+      "expired-failed": {
+        "action": "ui.wait_for",
+        "text_contains": ["Pairing failed", "invalid or expired"],
+        "timeout_ms": 60000,
+        "intent": "Companion refuses the dead code with a clear message.",
+        "next": "expired-shot"
+      },
+      "expired-shot": {
+        "action": "ui.screenshot",
+        "path": "screenshots/expired-refused.png",
+        "intent": "Record the refusal.",
+        "next": "expired-assert"
+      },
+      "expired-assert": {
+        "action": "command",
+        "cmd": "node scripts/agentic/pair-deeplink-proof.mjs assert-refused --port {{params.gateway_port}}",
+        "intent": "The gateway paired nobody from the dead code.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}

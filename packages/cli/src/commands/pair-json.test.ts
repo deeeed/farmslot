@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mock, test } from 'node:test';
+import { mock, test, type TestContext } from 'node:test';
 
 import { Command } from 'commander';
 import * as QRCode from 'qrcode';
@@ -41,7 +41,7 @@ mock.module('../context.js', {
 });
 const { registerPairCommand } = await import('./pair.js');
 
-test('JSON pairing uses gateway-owned addresses, emits one envelope and a scannable stderr QR', async (t) => {
+async function runPair(t: TestContext, args: string[]) {
   let stdout = '';
   let stderr = '';
   const out = t.mock.method(process.stdout, 'write', (chunk: string | Uint8Array) => {
@@ -54,9 +54,14 @@ test('JSON pairing uses gateway-owned addresses, emits one envelope and a scanna
   });
   const program = new Command().name('farmslot').option('--json');
   registerPairCommand(program);
-  await program.parseAsync(['node', 'farmslot', '--json', 'pair', '--principal', 'owner']);
+  await program.parseAsync(['node', 'farmslot', '--json', 'pair', '--principal', 'owner', ...args]);
   out.mock.restore();
   err.mock.restore();
+  return { stdout, stderr };
+}
+
+test('JSON pairing uses gateway-owned addresses, emits one envelope and a scannable stderr QR', async (t) => {
+  const { stdout, stderr } = await runPair(t, []);
   const envelope = JSON.parse(stdout);
   assert.equal(envelope.status, 'ok');
   assert.equal(envelope.command, 'pair');
@@ -80,4 +85,19 @@ test('JSON pairing uses gateway-owned addresses, emits one envelope and a scanna
   });
   assert.equal(stderr, `\n${expected}\n`);
   assert.doesNotMatch(stdout, /\u001b/);
+});
+
+test('--link returns the deep link in the envelope and writes no QR, link or code to stderr', async (t) => {
+  calls.length = 0;
+  const args = '--link --scheme farmslot-development --ttl 45'.split(' ');
+  const { stdout, stderr } = await runPair(t, args);
+  const envelope = JSON.parse(stdout);
+  assert.equal(envelope.status, 'ok');
+  assert.equal(envelope.data.scheme, 'farmslot-development');
+  assert.equal(envelope.data.opened, null);
+  const link = new URL(envelope.data.link);
+  assert.equal(link.protocol, 'farmslot-development:');
+  assert.deepEqual(JSON.parse(link.searchParams.get('payload') ?? ''), envelope.data.payload);
+  assert.equal((calls[1]?.params as { ttlSeconds?: number }).ttlSeconds, 45);
+  assert.equal(stderr, '');
 });
