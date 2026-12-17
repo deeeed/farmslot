@@ -287,22 +287,22 @@ function parseJournalLine(
 
 export interface JournalInfoReadOptions extends JournalTailLineOptions {
   /**
-   * Resolve a command catalog the latest info left out (`sameAvailableCommands`) from the whole
-   * info before it, scanning further back. `false` reads only the tail entry: enough for host and
-   * process metadata. Default `true`.
+   * Also resolve a command catalog the latest info left out (`sameAvailableCommands`) from the
+   * whole info before it, scanning further back: up to most of a long journal. Default `false`:
+   * only the tail entry is read, which is all host and process metadata needs.
    */
   resolveCommands?: boolean;
 }
 
 /**
  * The most recent `entry.info` in a journal, found by scanning backwards from EOF, and whether it
- * still leaves out its catalog (`sameAvailableCommands`, only with `resolveCommands: false`). An
- * entry appended from such an info keeps the marker so replay still finds the catalog.
+ * still leaves out its catalog (`sameAvailableCommands`, unless `resolveCommands`). An entry
+ * appended from such an info keeps the marker so replay still finds the catalog.
  * Truncates an incomplete trailing write by default to match `readJournal` recovery semantics.
  */
 export function readLastJournalInfoEntrySync(
   path: string,
-  { resolveCommands = true, ...options }: JournalInfoReadOptions = {},
+  { resolveCommands = false, ...options }: JournalInfoReadOptions = {},
 ): { info: NativeSessionInfo; sameAvailableCommands?: true } | undefined {
   let found: { info: NativeSessionInfo; sameAvailableCommands?: true } | undefined;
   forEachJournalLineReverseSync(

@@ -268,8 +268,7 @@ async function cleanup(): Promise<void> {
     for (const name of readdirSync(sessions).filter((name) => name.endsWith('.journal'))) {
       attempt(() => {
         const path = join(sessions, name);
-        // Cleanup needs only host and process metadata: the tail entry, never the whole journal.
-        const latest = readLastJournalInfoEntrySync(path, { resolveCommands: false });
+        const latest = readLastJournalInfoEntrySync(path);
         const info = latest?.info;
         if (info && info.hostPid === child.pid && info.processPid && !info.processStopped) {
           records.push({ path, ...latest });

@@ -16,7 +16,7 @@ function recordedRunners(root: string, hostPid: number): RecordedProcess[] {
     .filter((name) => name.endsWith('.journal'))
     .flatMap((name) => {
       const path = join(sessions, name);
-      const info = readLastJournalInfoSync(path, { resolveCommands: false });
+      const info = readLastJournalInfoSync(path);
       if (info?.hostPid !== hostPid || !info.processPid || info.processStopped) return [];
       // Read only: whoever takes the home over next drops an incomplete last line.
       const lines = readFileSync(path, 'utf8').split('\n').slice(0, -1).filter(Boolean);

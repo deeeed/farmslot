@@ -371,7 +371,7 @@ test('afterSeq early stop spans multiple session generations monotonically', asy
   );
 });
 
-test('cleanup reads only the tail info, and its stop record keeps the compact catalog', async (t) => {
+test('the latest info reads only the tail by default, and a stop record keeps the compact catalog', async (t) => {
   const state = makeState();
   t.after(() => fs.rmSync(state.root, { recursive: true, force: true }));
   const catalog = Array.from({ length: 40 }, (_, index) => ({
@@ -402,12 +402,17 @@ test('cleanup reads only the tail info, and its stop record keeps the compact ca
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const latest = readLastJournalInfoEntrySync(file, { resolveCommands: false })!;
+  // The default reads only the tail entry.
+  const latest = readLastJournalInfoEntrySync(file)!;
   assert.ok(bytesRead <= 128 * 1024, `tail-only read ${bytesRead} of ${fileBytes} bytes`);
   assert.equal(latest.sameAvailableCommands, true);
   assert.equal(latest.info.availableCommands, undefined);
   // Resolving the catalog is what walks back to the whole info.
-  assert.deepEqual(readLastJournalInfoSync(file)?.availableCommands, catalog);
+  assert.deepEqual(readLastJournalInfoSync(file)?.availableCommands, undefined);
+  assert.deepEqual(
+    readLastJournalInfoSync(file, { resolveCommands: true })?.availableCommands,
+    catalog,
+  );
 
   // The supervisor's stop record keeps the marker: replay restores the original catalog.
   appendDurable(file, {
