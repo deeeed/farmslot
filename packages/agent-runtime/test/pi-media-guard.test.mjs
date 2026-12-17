@@ -791,3 +791,35 @@ test('native pi-bash-timeout extension enforces media caps and wraps fetch with 
     Object.assign(process.env, savedEnv);
   }
 });
+
+// The cap can drop an image before the model ever sees it, so the note must not claim it did.
+function firstRequestOmission(images) {
+  const events = new Map();
+  piBashTimeout({ on: (name, handler) => events.set(name, handler), appendEntry: () => {} });
+  const messages = [
+    { role: 'user', content: 'review the evidence screenshots' },
+    ...images.map((png, n) => ({
+      role: 'toolResult',
+      toolCallId: `r${n}`,
+      content: [{ type: 'image', data: png.toString('base64'), mimeType: 'image/png' }],
+    })),
+  ];
+  const { messages: sent } = events.get('context_with_system')(
+    { type: 'context_with_system', messages },
+    { model: { provider: 'acme', id: 'vision-model' }, hasUI: true },
+  );
+  assert.deepEqual(sent.slice(2), messages.slice(2));
+  const text = sent[1].content[0].text;
+  assert.equal(text, IMAGE_OMITTED);
+  assert.doesNotMatch(text, /already (?:inspected|seen)|earlier in this conversation|previously/i);
+  assert.match(text, /Do not re-read unchanged images in a loop/);
+  assert.match(text, /read fewer or smaller images at once/);
+}
+
+test('first request: a batch of 5 screenshots drops the first with an honest note', () => {
+  firstRequestOmission([1, 2, 3, 4, 5].map((n) => buildPngBytes({ metadataPadBytes: n })));
+});
+
+test('first request: one screenshot over the byte cap is dropped with an honest note', () => {
+  firstRequestOmission([buildPngBytes({ metadataPadBytes: DEFAULT_MAX_IMAGE_BYTES })]);
+});
