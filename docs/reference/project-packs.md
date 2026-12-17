@@ -221,12 +221,21 @@ All hooks run with cwd = the pack directory and env:
 Hook commands run through `bash -c` and the slot lifecycle shell — avoid single
 quotes in workspace, repo, and hook paths.
 
-| Hook       | When                                                              |
-| ---------- | ----------------------------------------------------------------- |
-| `pre_add`  | Before product repos are cloned (e.g. seed a local fixture repo). |
-| `post_add` | After slots are created and validated.                            |
-| `sync`     | During `farmslot update`, when the pack content hash changed.     |
-| `smoke`    | Last step of `project add`; non-zero exit fails the add.          |
+| Hook          | When                                                                         |
+| ------------- | ---------------------------------------------------------------------------- |
+| `pre_add`     | Before product repos are cloned (e.g. seed a local fixture repo).            |
+| `post_add`    | After slots are created and validated.                                       |
+| `sync`        | During `farmslot update`, when the pack content hash changed.                |
+| `smoke`       | Last step of `project add`; non-zero exit fails the add.                     |
+| `auto_update` | Run by the gateway when idle to update the pack and workspace automatically. |
+
+### `auto_update` hook contract
+
+Packs declare `hooks.auto_update` (e.g. `"bash scripts/auto-update.sh run"`). When idle, the gateway runs it from the registered pack checkout in a detached process group with `FARMSLOT_WORKSPACE`, secrets stripped, and `--json --min-hours <N>` appended (`auto-update.json` sets `auto_update: { enabled, interval_hours, timeout_minutes }`, defaults `true / 12 / 45`).
+
+- Exit codes: `0` updated, `10` skipped, `1` failed, `2` usage error; other exits or timeout record failure.
+- stdout is one JSON line (`enabled`, `lastResult`, `reason`, `exitCode`, `lastCheck`, `lastUpdate`, `lastFailure`, `before`, `after`, `log`); unknown fields and stderr are ignored.
+- A persisted maintenance guard holds dispatch admission across gateway restarts and adopts the outcome when the process group exits.
 
 ## Proof evidence: transcript or visual
 

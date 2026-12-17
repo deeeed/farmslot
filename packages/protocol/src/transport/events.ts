@@ -149,9 +149,9 @@ export const Events = {
 
   // LLM auth (browser-based login progress)
   LLM_AUTH_LOGIN_PROGRESS: 'llm.auth.login.progress',
-
   // Large remote file transfer progress (node ↔ gateway ↔ CC)
   FILE_TRANSFER_PROGRESS: 'file.transfer.progress',
+  PACKS_AUTO_UPDATE_UPDATED: 'packs.autoUpdate.updated',
 } as const;
 
 // ─── Event payload types ───

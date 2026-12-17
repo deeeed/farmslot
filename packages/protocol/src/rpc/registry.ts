@@ -497,4 +497,5 @@ export const Methods = {
   DROP_LIST: 'drop.list',
   CLIP_PUSH: 'clip.push',
   CLIP_LIST: 'clip.list',
+  PACKS_AUTO_UPDATE_STATUS: 'packs.autoUpdate.status',
 } as const;

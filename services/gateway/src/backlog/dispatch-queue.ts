@@ -50,6 +50,7 @@ import {
   type NodeTransportUnavailableError,
 } from '../fleet/node-rpc.js';
 import { loadFleetStatus, loadProjectConfig } from '../fleet/state.js';
+import { isPackAutoUpdateMaintenanceActive } from '../host-services/pack-auto-update.js';
 import {
   capturePressureAdmissionDecisionsLightweight,
   findAffinitySlot,
@@ -1930,7 +1931,7 @@ export function canDispatchQueuedItemToSlot(slot: SlotStatus): boolean {
 }
 
 export async function tryDispatchNext(): Promise<void> {
-  if (dispatchInFlight) return dispatchInFlight;
+  if (dispatchInFlight || isPackAutoUpdateMaintenanceActive()) return dispatchInFlight ?? undefined;
   dispatchInFlight = withoutCleanupSignal(() =>
     runWithSystemOriginator(tryDispatchNextOnce).finally(() => {
       dispatchInFlight = null;
