@@ -2,10 +2,10 @@ import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
-  type ClipListResult,
   type DropArtifactGrant,
   type DropItem,
   dropLinkTarget,
+  type DropListResult,
   Methods,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -28,8 +28,7 @@ import {
 } from './clipboard-panel-model.js';
 import { DropsSearchUrlController } from './clipboard-panel-url-state.js';
 
-// Keep querying clip.list on the wire for zero-downtime rolling deploys against older gateways.
-const dropsQuery = resourceQuery<ClipListResult>(Methods.CLIP_LIST, {});
+const dropsQuery = resourceQuery<DropListResult>(Methods.DROP_LIST, {});
 
 @customElement('clipboard-panel')
 export class ClipboardPanel extends LitElement {
@@ -309,7 +308,7 @@ export class ClipboardPanel extends LitElement {
     }
   `;
 
-  private readonly dropsController = new ResourceQueryController<ClipListResult>(this);
+  private readonly dropsController = new ResourceQueryController<DropListResult>(this);
   private readonly searchUrl = new DropsSearchUrlController(this, (q, drop, restore) => {
     this.searchQuery = q;
     this.selectedId = drop;
@@ -370,7 +369,7 @@ export class ClipboardPanel extends LitElement {
 
   private resolveViewState() {
     return dropsViewState(
-      this.dropsController.state.data?.clips ?? [],
+      this.dropsController.state.data?.drops ?? [],
       this.kindFilter,
       this.sourceFilter,
       this.searchQuery,

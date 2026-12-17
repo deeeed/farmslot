@@ -26,6 +26,17 @@ test('resolveUiIndexUrl supports custom FARMSLOT_CC_BASE paths and falls back cl
   assert.equal(resolveUiIndexUrl('   '), FALLBACK_UI_INDEX_URL);
 });
 
+test('resolveUiIndexUrl reads a Desktop-synced root-base bundle from /cc/index.html', () => {
+  // Desktop serves the synced document at /cc/ and returns 404 for /index.html.
+  assert.equal(resolveUiIndexUrl('/', '/cc/'), '/cc/index.html');
+  assert.equal(resolveUiIndexUrl('/', '/cc'), '/cc/index.html');
+  assert.equal(resolveUiIndexUrl('./', '/cc/index.html'), '/cc/index.html');
+  // A gateway-served root document and the hosted /cc/ build are unchanged.
+  assert.equal(resolveUiIndexUrl('/', '/'), '/index.html');
+  assert.equal(resolveUiIndexUrl('/', '/ccx/'), '/index.html');
+  assert.equal(resolveUiIndexUrl('/cc/', '/cc/'), '/cc/index.html');
+});
+
 test('extractIndexEntryAsset parses built Vite module entry scripts and ignores dev mode', () => {
   assert.equal(
     extractIndexEntryAsset(

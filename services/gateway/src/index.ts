@@ -841,8 +841,7 @@ async function main(): Promise<void> {
       );
       return;
     }
-    // Serve sandboxed Drops artifacts: /api/drops/:idOrSlug/(content|grant), /drops/:idOrSlug,
-    // and backwards-compatible /api/clips/:idOrSlug/(content|grant), /clips/:idOrSlug
+    // Serve sandboxed Drops artifacts: /api/drops/:idOrSlug/(content|grant), /drops/:idOrSlug
     if (isDropHttpRoute(req.url)) {
       recordGatewayHttpRoute('http.clip');
       serveHttpResource(res, 'clip', () => serveDropHttpRequest(req, res, gatewayAuthRuntime));
@@ -902,8 +901,9 @@ async function main(): Promise<void> {
       });
       return;
     }
-    // Fall through: serve the built Command Center UI bundle for GET, else 404.
-    if (req.method === 'GET' && serveStaticUi(req, res)) {
+    // Fall through: serve the built Command Center UI bundle for GET, else 404. An unknown or
+    // removed API route (such as `/api/clips/*`) is a 404, never the SPA document.
+    if (req.method === 'GET' && !req.url?.startsWith('/api/') && serveStaticUi(req, res)) {
       recordGatewayHttpRoute('http.ui');
       return;
     }

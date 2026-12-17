@@ -1,0 +1,1 @@
+- **Breaking:** remove the `clip.push` and `clip.list` RPC aliases and the `/clips/*` and `/api/clips/*` HTTP routes; they now answer as unknown. Drops stored with an `/api/clips/` artifact path read back on `/api/drops/`.

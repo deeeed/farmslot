@@ -4,7 +4,7 @@ import test, { mock } from 'node:test';
 import React, { type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import type { Clip } from '@farmslot/protocol';
+import type { DropItem } from '@farmslot/protocol';
 
 interface PrimitiveProps {
   children?: ReactNode;
@@ -61,14 +61,12 @@ mock.module('react-native-safe-area-context', {
 
 mock.module('./use-clips', {
   namedExports: {
-    useDrops: () => ({ status: 'ready', data: { clips: [] } }),
-    useClips: () => ({ status: 'ready', data: { clips: [] } }),
+    useDrops: () => ({ status: 'ready', data: { drops: [] } }),
     useDropOpenContext: () => ({ workspaceKey: 'ws-key', authorityEpoch: 1 }),
-    useClipOpenContext: () => ({ workspaceKey: 'ws-key', authorityEpoch: 1 }),
   },
 });
 
-function makeClip(overrides: Partial<Clip>): Clip {
+function makeClip(overrides: Partial<DropItem>): DropItem {
   return {
     id: 'clip-1',
     kind: 'link',
@@ -81,10 +79,10 @@ function makeClip(overrides: Partial<Clip>): Clip {
 
 test('ClipBannerCard shows direct Open action for web links and Go action for Farmslot deep links', async () => {
   const {
-    CLIP_BANNER_ACTIONABLE_SHOWN_MS,
-    CLIP_BANNER_SHOWN_MS,
+    DROP_BANNER_ACTIONABLE_SHOWN_MS,
+    DROP_BANNER_SHOWN_MS,
     ClipBannerCard,
-    clipBannerDurationMs,
+    dropBannerDurationMs,
   } = await import('./ClipBanner');
 
   const openedLinks: string[] = [];
@@ -96,7 +94,7 @@ test('ClipBannerCard shows direct Open action for web links and Go action for Fa
     label: 'Play Store build',
     text: 'https://play.google.com/store/apps/details?id=net.siteed',
   });
-  assert.equal(clipBannerDurationMs(webClip), CLIP_BANNER_ACTIONABLE_SHOWN_MS);
+  assert.equal(dropBannerDurationMs(webClip), DROP_BANNER_ACTIONABLE_SHOWN_MS);
   const webMarkup = renderToStaticMarkup(
     React.createElement(ClipBannerCard, {
       clip: webClip,
@@ -123,7 +121,7 @@ test('ClipBannerCard shows direct Open action for web links and Go action for Fa
     label: 'Audiolab slot',
     text: 'farmslot-dev://view/#slot/macpro-audiolab-1?runId=run-7',
   });
-  assert.equal(clipBannerDurationMs(deepClip), CLIP_BANNER_ACTIONABLE_SHOWN_MS);
+  assert.equal(dropBannerDurationMs(deepClip), DROP_BANNER_ACTIONABLE_SHOWN_MS);
   const deepMarkup = renderToStaticMarkup(
     React.createElement(ClipBannerCard, {
       clip: deepClip,
@@ -147,7 +145,7 @@ test('ClipBannerCard shows direct Open action for web links and Go action for Fa
     makeClip({ kind: 'text', text: 'yarn farmslot fleet', label: 'Command' }),
     makeClip({ kind: 'link', text: 'farmslot://unknown/screen', label: 'Unknown' }),
   ]) {
-    assert.equal(clipBannerDurationMs(nonActionable), CLIP_BANNER_SHOWN_MS);
+    assert.equal(dropBannerDurationMs(nonActionable), DROP_BANNER_SHOWN_MS);
     const markup = renderToStaticMarkup(
       React.createElement(ClipBannerCard, {
         clip: nonActionable,

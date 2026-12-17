@@ -9,8 +9,21 @@ export const DISPATCH_UNCERTAIN_MESSAGE = 'Dispatch status unknown — check Run
 
 export const activeDispatchReceipts = new Map<string, InteractiveCardReceipt>();
 const cardReceiptListeners = new Set<() => void>();
+let cachedReceipts: ReadonlyMap<string, InteractiveCardReceipt> | undefined;
+let storageWatched = false;
+
+function watchOtherTabs(): void {
+  if (storageWatched || typeof window === 'undefined') return;
+  storageWatched = true;
+  // A receipt written in another tab (Dismiss, Send) changes what this tab must show.
+  window.addEventListener('storage', (event) => {
+    if (event.key === INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY || event.key === null)
+      notifyCardReceiptListeners();
+  });
+}
 
 export function subscribeCardReceiptListeners(listener: () => void): () => void {
+  watchOtherTabs();
   cardReceiptListeners.add(listener);
   return () => {
     cardReceiptListeners.delete(listener);
@@ -18,9 +31,19 @@ export function subscribeCardReceiptListeners(listener: () => void): () => void 
 }
 
 export function notifyCardReceiptListeners(): void {
+  cachedReceipts = undefined;
   for (const listener of cardReceiptListeners) {
     listener();
   }
+}
+
+/**
+ * The receipts `loadPersistedCardReceipts` returns, read from storage once and kept until a write
+ * or a listener notification changes them, so callers on every streamed chunk never re-parse it.
+ * The same map is returned until then, which lets callers memoize on its identity.
+ */
+export function cachedPersistedCardReceipts(): ReadonlyMap<string, InteractiveCardReceipt> {
+  return (cachedReceipts ??= loadPersistedCardReceipts());
 }
 
 const CONFIRMED_PRE_ADMISSION_ERROR_CODES = new Set([
@@ -133,6 +156,7 @@ function isPinnedDispatchLock(receipt: InteractiveCardReceipt): boolean {
 }
 
 function writePersistedCardReceipts(persisted: Map<string, InteractiveCardReceipt>): boolean {
+  cachedReceipts = undefined;
   if (typeof localStorage === 'undefined') return true;
   try {
     if (persisted.size > MAX_PERSISTED_CARD_RECEIPTS) {

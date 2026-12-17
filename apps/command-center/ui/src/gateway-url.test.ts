@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  canDialImplicitGateway,
   filterConnectableGatewayUrls,
   gatewayWebSocketToHttpOrigin,
   parseHostedGatewayConnection,
@@ -189,4 +190,15 @@ test('gateway connection source distinguishes explicit setup from implicit fallb
     resolveGatewayConnectionSource(undefined, { ...location, hash: `#doctor?connect=${payload}` }),
     'hosted',
   );
+});
+
+test('a gateway-served bundle dials its own /ws; a hosted sub-path bundle does not', () => {
+  // The gateway serves the production bundle at its origin root.
+  assert.equal(canDialImplicitGateway('/', false), true);
+  assert.equal(canDialImplicitGateway(undefined, false), true);
+  // farmslot.io/cc is a static host built with FARMSLOT_CC_BASE=/cc/ and has no /ws.
+  assert.equal(canDialImplicitGateway('/cc/', false), false);
+  assert.equal(canDialImplicitGateway('/team/cc/', false), false);
+  // The Vite dev server proxies /ws whatever base it runs under.
+  assert.equal(canDialImplicitGateway('/cc/', true), true);
 });

@@ -24,6 +24,7 @@ import {
 import { GatewayMethodError } from '../../core/method-error.js';
 import { manualReservationFromRow } from '../../fleet/manual-reservation.js';
 import { loadFleetStatus, loadProjectConfig, statusRowLifecycle } from '../../fleet/state.js';
+import { assertPackAutoUpdateAdmissionOpen } from '../../host-services/pack-auto-update.js';
 import { nativeSessionRoute } from '../native-session.js';
 
 import {
@@ -305,6 +306,7 @@ export async function slotClaimManual(
 ): Promise<SlotClaimManualResult> {
   const slotId = typeof params?.slotId === 'string' ? params.slotId.trim() : '';
   if (!slotId) throw new GatewayMethodError('INVALID_PARAMS', 'slotId is required');
+  assertPackAutoUpdateAdmissionOpen();
 
   const deps: SlotManualReservationDeps = { ...defaultDeps(), ...overrides };
   let vars: SlotVars;
@@ -336,11 +338,18 @@ export async function slotClaimManual(
     ...(note ? { note } : {}),
   };
 
-  const { claimed, epoch } = await deps.claimSlotStatusIf(slotId, canClaimSlotRowManually, {
-    lifecycle: SLOT_LIFECYCLE.held,
-    phase: null,
-    manual_reservation: pendingReservation,
-  });
+  const { claimed, epoch } = await deps.claimSlotStatusIf(
+    slotId,
+    (row) => {
+      assertPackAutoUpdateAdmissionOpen();
+      return canClaimSlotRowManually(row);
+    },
+    {
+      lifecycle: SLOT_LIFECYCLE.held,
+      phase: null,
+      manual_reservation: pendingReservation,
+    },
+  );
 
   if (!claimed) {
     const currentRow = await deps.readSlotRow(slotId).catch((err) => {

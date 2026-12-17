@@ -1,0 +1,1 @@
+- Remove `clip.list` and `clip.push` from the generated gateway API reference.

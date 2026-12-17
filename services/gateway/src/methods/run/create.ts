@@ -3,6 +3,7 @@ import { Events, type Run, type RunCreateParams, type RunCreateResult } from '@f
 
 import { linkDirectRunToMatchingBacklog } from '../../backlog/store.js';
 import { assertGatewayStorageAvailable } from '../../core/storage-volume.js';
+import { assertPackAutoUpdateAdmissionOpen } from '../../host-services/pack-auto-update.js';
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
 import { assertReviewWorkspaceAdmitted } from '../../review-workspaces/admission.js';
 import {
@@ -61,6 +62,7 @@ function recordOptions(
 
 /** Raises every refusal `createRun` would on these inputs, registering and persisting nothing. */
 function assertRunCreatable(params: RunCreateParams, options: RunRecordBuildOptions): void {
+  assertPackAutoUpdateAdmissionOpen();
   assertGatewayStorageAvailable();
   if (params.flowType === 'review-pr') assertReviewWorkspaceAdmissionOpen(params);
   buildRunRecord(params, options);
@@ -240,6 +242,7 @@ export async function runCreate(
 ): Promise<RunCreateResult> {
   assertValidTicketData(params.ticketData);
   if ('sourceProvenance' in params) throw new Error('Source provenance is gateway-owned');
+  assertPackAutoUpdateAdmissionOpen();
   assertGatewayStorageAvailable();
   return useReviewWorkspaceStorage(
     () =>

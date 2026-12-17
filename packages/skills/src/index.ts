@@ -9,7 +9,6 @@ export const FARMSLOT_SKILL_NAMES = [
   'packet',
   'farmslot-session',
   'farmslot-drop',
-  'farmslot-clip',
   'task-resume',
   'retro-bulk',
   'worker-template-quality',

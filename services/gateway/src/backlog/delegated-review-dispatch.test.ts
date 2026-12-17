@@ -154,3 +154,70 @@ test('a live static review request from an admin replacement plans under the nat
     /arthur is a replacement identity/,
   );
 });
+
+test('one dispatch pass shares one session transport read across monitored review rows', async () => {
+  const { currentFarmPaths } = await import('@farmslot/protocol/node/farm-paths');
+  const { initPRQueueAdmission } = await import('./pr-admission.js');
+  const { readReviewDefaultTransport } = await import('../review-workspaces/default-transport.js');
+  const settings = await import('../methods/session-transport-settings.js');
+  const file = path.join(currentFarmPaths('gateway').config, 'session-transport.json');
+  const implicit = {
+    workspacePolicy: { kind: 'exact' as const, machine: 'review-node' },
+    models: [{ mode: 'cold' as const, runner: 'codex', model: 'gpt-6-astra', effort: 'high' }],
+  };
+  await settings.writeSessionTransportSettings({ defaultTransport: 'tmux' });
+  const seen: unknown[] = [];
+  initDispatchQueue(
+    () => {},
+    async () => {},
+  );
+  // Stands in for the PR-rule prepare hook, which resolves through this same reader call.
+  initPRQueueAdmission('review', {
+    prepare: async () => {
+      seen.push(
+        await readReviewDefaultTransport([implicit]).then(
+          (resolve) => resolve?.('codex'),
+          (error: { code?: string }) => error.code,
+        ),
+      );
+      writeFileSync(file, '{ not json'); // A second read in this pass would now fail.
+      return { ready: false, reason: 'held by the test' };
+    },
+    refreshBeforeCreate: async () => {},
+    assertCurrent: () => {},
+    created: async () => {},
+  });
+  const rows = [5, 6].map((number) =>
+    addItem(
+      {
+        flowType: 'review-pr',
+        project: 'review',
+        ticketOrPr: `owner/repo#${number}`,
+        prWork: {
+          kind: 'review',
+          id: `review:intent-${number}`,
+          sourceId: `intent-${number}`,
+          pr: { host: 'github.com', repo: 'owner/repo', number },
+          headSha: 'a'.repeat(40),
+          review: { profile: 'standard', ownerId: 'farm-automation', options: { mode: 'cold' } },
+        },
+        completionPolicy: 'artifact-only',
+        reviewMode: 'cold',
+        autoDispatch: false, // Both rows must exist before the counted pass starts.
+      },
+      { kind: 'principal', principalId: 'farm-automation' },
+    ),
+  );
+  try {
+    await tryDispatchNext();
+    assert.deepEqual(seen, ['tmux', 'tmux'], 'the second row reused the pass read');
+    // Outside the pass, the next read is fresh and fails closed on the corrupt file.
+    await assert.rejects(readReviewDefaultTransport([implicit]), {
+      code: 'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
+    });
+  } finally {
+    for (const row of rows)
+      if (getQueueSnapshot().some((item) => item.id === row.id)) removeItem(row.id);
+    rmSync(file, { force: true });
+  }
+});

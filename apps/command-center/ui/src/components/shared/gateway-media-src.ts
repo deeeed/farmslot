@@ -3,7 +3,6 @@ import { AsyncDirective } from 'lit/async-directive.js';
 import { directive, type Part, PartType } from 'lit/directive.js';
 
 import {
-  CLIP_GRANT_PARAM,
   DROP_GRANT_PARAM,
   type DropArtifactGrant,
   dropContentPath,
@@ -152,9 +151,8 @@ async function loadContentMedia(url: string, sha256: string, signal: AbortSignal
 
 /**
  * Issue short-lived signed gateway URLs for sandboxed drop artifact iframe preview
- * and "Open in new tab" without putting long-lived gateway tokens in the URL.
- * Tries canonical `POST /api/drops/:id/grant` first and falls back to legacy
- * `POST /api/clips/:id/grant` on HTTP 404 for rolling deploys against older gateways.
+ * and "Open in new tab" without putting long-lived gateway tokens in the URL
+ * (`POST /api/drops/:id/grant`).
  */
 export async function loadDropArtifactGrant(
   drop: Pick<DropItem, 'id' | 'slug' | 'artifact'>,
@@ -162,11 +160,11 @@ export async function loadDropArtifactGrant(
 ): Promise<DropArtifactGrant> {
   const origin = gatewayHttpOrigin();
   const rawContentPath = dropContentPath(drop);
-  const rawViewerPath = drop.artifact?.path?.startsWith('/api/clips/')
-    ? `/clips/${encodeURIComponent(drop.slug ?? drop.id)}`
-    : dropViewerPath(drop);
-  const encodedId = encodeURIComponent(drop.id);
-  const dropGrantEndpoint = new URL(`/api/drops/${encodedId}/grant`, origin).toString();
+  const rawViewerPath = dropViewerPath(drop);
+  const dropGrantEndpoint = new URL(
+    `/api/drops/${encodeURIComponent(drop.id)}/grant`,
+    origin,
+  ).toString();
   await waitForGatewayMediaAuth(dropGrantEndpoint, signal);
   if (!hasGatewayMediaAuth()) {
     return {
@@ -174,12 +172,7 @@ export async function loadDropArtifactGrant(
       viewerUrl: sameOriginGatewayHttpUrl(new URL(rawViewerPath, origin).toString()),
     };
   }
-  let response = await gatewayHttpFetch(dropGrantEndpoint, { method: 'POST', signal });
-  if (response.status === 404) {
-    await response.body?.cancel();
-    const legacyGrantEndpoint = new URL(`/api/clips/${encodedId}/grant`, origin).toString();
-    response = await gatewayHttpFetch(legacyGrantEndpoint, { method: 'POST', signal });
-  }
+  const response = await gatewayHttpFetch(dropGrantEndpoint, { method: 'POST', signal });
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error(`Could not open drop artifact (${response.status}).`);
@@ -188,21 +181,13 @@ export async function loadDropArtifactGrant(
   signal.throwIfAborted();
   const content = new URL(grant.contentUrl, origin);
   const viewer = new URL(grant.viewerUrl, origin);
-  const validContentPath =
-    content.pathname.startsWith('/api/drops/') || content.pathname.startsWith('/api/clips/');
-  const validViewerPath =
-    viewer.pathname.startsWith('/drops/') || viewer.pathname.startsWith('/clips/');
-  const hasContentGrant =
-    content.searchParams.has(DROP_GRANT_PARAM) || content.searchParams.has(CLIP_GRANT_PARAM);
-  const hasViewerGrant =
-    viewer.searchParams.has(DROP_GRANT_PARAM) || viewer.searchParams.has(CLIP_GRANT_PARAM);
   if (
     content.origin !== origin ||
     viewer.origin !== origin ||
-    !validContentPath ||
-    !validViewerPath ||
-    !hasContentGrant ||
-    !hasViewerGrant ||
+    !content.pathname.startsWith('/api/drops/') ||
+    !viewer.pathname.startsWith('/drops/') ||
+    !content.searchParams.has(DROP_GRANT_PARAM) ||
+    !viewer.searchParams.has(DROP_GRANT_PARAM) ||
     content.searchParams.has('token') ||
     viewer.searchParams.has('token')
   ) {
@@ -213,7 +198,6 @@ export async function loadDropArtifactGrant(
     viewerUrl: sameOriginGatewayHttpUrl(viewer.toString()),
   };
 }
-export const loadClipArtifactGrant = loadDropArtifactGrant;
 
 /** The owner releases the object URL when its view closes or changes source. */
 export async function loadGatewayMedia(

@@ -88,13 +88,6 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `chat.context`            | na       |             |     | Command Center chat surface (web UI).                                      |
 | `chat.sessionContext`     | na       |             |     | Command Center chat surface (web UI).                                      |
 
-## clip.\*
-
-| Method      | Surface       | CLI command     | TUI | Note                                                                                |
-| ----------- | ------------- | --------------- | --- | ----------------------------------------------------------------------------------- |
-| `clip.push` | typed-command | `farmslot clip` |     | Backwards-compatible alias for drop.push (`farmslot drop`).                         |
-| `clip.list` | na            |                 |     | Backwards-compatible alias for drop.list (Command Center and Companion Drops list). |
-
 ## config.\*
 
 | Method                               | Surface       | CLI command                          | TUI | Note                                                                                                 |
@@ -361,6 +354,12 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | Method              | Surface  | CLI command | TUI | Note                                                                                           |
 | ------------------- | -------- | ----------- | --- | ---------------------------------------------------------------------------------------------- |
 | `operator.snapshot` | rpc-only |             |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
+
+## packs.\*
+
+| Method                    | Surface  | CLI command | TUI | Note                     |
+| ------------------------- | -------- | ----------- | --- | ------------------------ |
+| `packs.autoUpdate.status` | rpc-only |             |     | Pack auto-update status. |
 
 ## pairing.\*
 
