@@ -1136,31 +1136,59 @@ async function prepareCompletionPackageWithStorageBudget(
 }
 
 /**
- * Run the full completion pipeline. Called from run-engine's `complete` step.
- * Returns enriched result with boolean flags for each sub-action.
+ * Publishes all of the run's current package evidence to its PR, then rewrites the PR body from
+ * the same verified manifest, so the body never re-admits evidence without the comparison the
+ * upload used. Without a task directory there is no evidence and the body reads none.
  */
-/** All of the run's current package evidence, selected and published to its PR. */
-async function publishCompletionEvidence(
+export async function publishCompletionEvidenceAndBody(
   run: Run,
+  ciRepo: string | null,
   prNumber: number,
   publishedHeadSha: string | undefined,
   comparison: ReviewDiffSnapshot | undefined,
-) {
-  const { manifest, inventory } = await readCurrentPackageEvidence(run, comparison);
-  return publishSelectedEvidence(
-    run,
-    prNumber,
-    {
-      selectedEvidenceKeys: allSelectedEvidenceKeysForPublication(inventory),
-      evidenceManifest: inventory,
-      trustedEvidenceManifest: manifest,
-    },
-    undefined,
-    publishedHeadSha ?? (await snapshotHeadSha(run)),
-    comparison,
+  assertAcceptanceCurrent: () => Promise<void>,
+): Promise<void> {
+  const published = run.taskFile
+    ? await assertAcceptanceCurrent().then(() =>
+        timeCompletePhase('evidenceUpload', async () => {
+          const { manifest, inventory } = await readCurrentPackageEvidence(run, comparison);
+          const uploaded = await publishSelectedEvidence(
+            run,
+            prNumber,
+            {
+              selectedEvidenceKeys: allSelectedEvidenceKeysForPublication(inventory),
+              evidenceManifest: inventory,
+              trustedEvidenceManifest: manifest,
+            },
+            undefined,
+            publishedHeadSha ?? (await snapshotHeadSha(run)),
+            comparison,
+          );
+          return { ...uploaded, manifest };
+        }),
+      )
+    : undefined;
+  if (!ciRepo) return;
+  await assertAcceptanceCurrent();
+  // Replace local artifact paths with uploaded URLs; template checkboxes stay as authored.
+  // Fail-closed and ordered before markPRReady: a sanitization failure must leave the
+  // PR in draft rather than publish a body that still exposes local-only paths.
+  await timeCompletePhase('prBody', () =>
+    postProcessPRBody(
+      run,
+      ciRepo,
+      prNumber,
+      published?.artifactUrls ?? new Map(),
+      published?.selectedEvidenceKeys,
+      { failOnError: true, evidenceManifest: published?.manifest },
+    ),
   );
 }
 
+/**
+ * Run the full completion pipeline. Called from run-engine's `complete` step.
+ * Returns enriched result with boolean flags for each sub-action.
+ */
 export async function runCompletionPipeline(
   runId: string,
   options?: {
@@ -1202,11 +1230,7 @@ export async function runCompletionPipeline(
   const isReviewPR = run.flowType === 'review-pr';
   const pv = await loadProjectVars(run.project).catch(() => null);
   // Without it a direct completion refuses before evidence on the proven merge base.
-  const publicationComparison = await completionPublicationComparison(
-    run,
-    options?.publicationComparison,
-    pv,
-  );
+  const publicationComparison = await completionPublicationComparison(run, options, pv);
 
   // 0. Copy artifacts from worker repo FIRST (skip for review-pr — already done in review-gate).
   //    Best-effort: completion proceeds even if the mirror copy fails so the
@@ -1394,34 +1418,19 @@ export async function runCompletionPipeline(
     }
   }
 
-  // 5. Upload artifacts (screenshots, videos) to artifacts repo
-  let artifactUrls = new Map<string, string>();
-  let completionEvidenceSelection: string[] | undefined;
-  if (!isReviewPR && prNumber && run.taskFile) {
-    await assertAcceptanceCurrent();
-    const published = await timeCompletePhase('evidenceUpload', () =>
-      publishCompletionEvidence(
-        updatedRun,
-        prNumber,
-        flags.publishedHeadSha,
-        publicationComparison,
-      ),
+  // 5. Upload artifacts (screenshots, videos) to artifacts repo, then rewrite the PR body.
+  if (!isReviewPR && prNumber)
+    await publishCompletionEvidenceAndBody(
+      updatedRun,
+      ciRepo,
+      prNumber,
+      flags.publishedHeadSha,
+      publicationComparison,
+      assertAcceptanceCurrent,
     );
-    artifactUrls = published.artifactUrls;
-    completionEvidenceSelection = published.selectedEvidenceKeys;
-  }
 
-  // 6. For flows with ci-watch: rewrite PR body, then mark ready.
+  // 6. For flows with ci-watch: mark ready after the body.
   if (!isReviewPR && ciRepo && prNumber) {
-    await assertAcceptanceCurrent();
-    // Replace local artifact paths with uploaded URLs; template checkboxes stay as authored.
-    // Fail-closed and ordered before markPRReady: a sanitization failure must leave the
-    // PR in draft rather than publish a body that still exposes local-only paths.
-    await timeCompletePhase('prBody', () =>
-      postProcessPRBody(updatedRun, ciRepo, prNumber, artifactUrls, completionEvidenceSelection, {
-        failOnError: true,
-      }),
-    );
     if (shouldMarkReadyAfterCompletion(updatedRun)) {
       await assertAcceptanceCurrent();
       try {

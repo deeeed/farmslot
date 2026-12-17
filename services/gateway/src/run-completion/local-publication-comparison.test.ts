@@ -1,33 +1,56 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { mock, type TestContext } from 'node:test';
+
+import type { ReviewDiffSnapshot } from '@farmslot/protocol';
 
 import '../core/private-pool.test-support.js';
 
 import { poolDirectory } from '../core/config.js';
+import { startGitHubFixture } from '../integrations/github-test-fixtures.js';
 import { createRun, deleteRun, getRun, updateRun } from '../runs/store.js';
 
-import { localPublicationComparison } from './local-publication-comparison.js';
-import { runCompletionPipeline } from './orchestrator.js';
-import { captureRunOutput } from './output.js';
-import { readCurrentPackageEvidence } from './package-evidence-manifest.js';
 import { baselineFixture } from './recorded-publication-evidence.test-support.js';
 
-test('a direct PR completion admits before evidence on the proven merge base', async (t) => {
-  // A pr-complete run on an existing PR dispatches on the PR head, so it records no base
-  // under it, and the direct complete step freezes no package comparison.
+// The one stand-in: media upload to an artifacts repo and CDN no test can reach. It records the
+// comparison it got and answers with URLs; every other stage is production code.
+const artifacts = await import('./publication-artifacts.js');
+const uploads: Array<{ comparison: ReviewDiffSnapshot | undefined; keys: string[] }> = [];
+mock.module('./publication-artifacts.js', {
+  namedExports: {
+    ...artifacts,
+    publishSelectedEvidence: async (
+      ...[, , selection, , , comparison]: Parameters<typeof artifacts.publishSelectedEvidence>
+    ) => {
+      const keys = artifacts.expandPublicationEvidenceSelection(selection);
+      uploads.push({ comparison, keys });
+      return {
+        selectedEvidenceKeys: keys,
+        artifactUrls: new Map(
+          keys.map((key) => [key.replace(/^artifacts\//u, ''), `https://media.invalid/${key}`]),
+        ),
+      };
+    },
+  },
+});
+const { completionPublicationComparison } = await import('./local-publication-comparison.js');
+const { publishCompletionEvidenceAndBody, runCompletionPipeline } =
+  await import('./orchestrator.js');
+const { captureRunOutput } = await import('./output.js');
+const { readCurrentPackageEvidence } = await import('./package-evidence-manifest.js');
+
+const IDENTITY = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com'];
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', [...IDENTITY, ...args], { cwd, encoding: 'utf8' }).trim();
+
+/** Run 5e9b8d9f: `pr-complete` on the PR head, before capture on the clean merge base. */
+async function directCompletion(t: TestContext) {
   const f = await baselineFixture(t, undefined, 'detached');
   const root = await mkdtemp(path.join(os.tmpdir(), 'direct-completion-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const git = (cwd: string, ...args: string[]) =>
-    execFileSync(
-      'git',
-      ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args],
-      { cwd, encoding: 'utf8' },
-    ).trim();
   const origin = path.join(root, 'origin.git');
   const repo = path.join(root, 'slot');
   git(root, 'init', '-q', '--bare', '-b', 'main', origin);
@@ -61,21 +84,15 @@ test('a direct PR completion admits before evidence on the proven merge base', a
     path.join(f.taskDir, 'artifacts', f.baselineRoot, 'product-provenance.json'),
     JSON.stringify({ ...f.provenance, git_ref: mergeBase }),
   );
-  // The selected attempt ran on the clean PR head, as 5e9b8d9f's did.
   const headDir = path.join(f.taskDir, 'artifacts', f.headRoot);
   await writeFile(
     path.join(headDir, 'product-provenance.json'),
     JSON.stringify({ ...f.provenance, git_ref: prHead, branch: f.run.branch }),
   );
-  const headManifest = JSON.parse(
-    await readFile(path.join(headDir, 'artifact-manifest.json'), 'utf8'),
-  );
-  headManifest.artifacts.push({
-    path: 'product-provenance.json',
-    type: 'json',
-    category: 'system',
-  });
-  await writeFile(path.join(headDir, 'artifact-manifest.json'), JSON.stringify(headManifest));
+  const manifestFile = path.join(headDir, 'artifact-manifest.json');
+  const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+  manifest.artifacts.push({ path: 'product-provenance.json', type: 'json', category: 'system' });
+  await writeFile(manifestFile, JSON.stringify(manifest));
   const run = createRun({ flowType: 'pr-complete', project: 'baseline-proof', ticketOrPr: '440' });
   t.after(async () => {
     updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
@@ -96,37 +113,121 @@ test('a direct PR completion admits before evidence on the proven merge base', a
     /failed git_ref validation/,
     'no record of the run names the merge base',
   );
+  return { f, root, origin, repo, mergeBase, prHead, runId: run.id };
+}
+
+/** The local GitHub API fixture, and a `gh` on PATH that only answers the token read. */
+async function githubPr(t: TestContext, body: string) {
+  const edits: string[] = [];
+  const github = await startGitHubFixture(async (request) => {
+    const query = String((request.json as { query?: unknown } | undefined)?.query);
+    if (request.path === '/graphql' && query.includes('PullRequestByNumber'))
+      return { body: { data: { repository: { pullRequest: { id: 'PR_4242', body } } } } };
+    if (request.path === '/repos/owner/repo/pulls/4242' && request.method === 'PATCH') {
+      edits.push(String((request.json as { body?: unknown }).body));
+      return { body: { html_url: 'https://github.com/owner/repo/pull/4242' } };
+    }
+    return { status: 500, body: { message: `Fixture refuses ${request.method} ${request.url}` } };
+  });
+  const bin = await mkdtemp(path.join(os.tmpdir(), 'direct-completion-gh-'));
+  await writeFile(
+    path.join(bin, 'gh'),
+    '#!/bin/sh\nif [ "$1" = auth ] && [ "$2" = token ]; then printf fixture-token; exit 0; fi\nexit 97\n',
+  );
+  await chmod(path.join(bin, 'gh'), 0o700);
+  const previous = { path: process.env.PATH, api: process.env.FARMSLOT_GITHUB_API_URL };
+  process.env.PATH = `${bin}:${previous.path}`;
+  process.env.FARMSLOT_GITHUB_API_URL = github.origin;
+  t.after(async () => {
+    process.env.PATH = previous.path;
+    if (previous.api === undefined) delete process.env.FARMSLOT_GITHUB_API_URL;
+    else process.env.FARMSLOT_GITHUB_API_URL = previous.api;
+    await github.close();
+    await rm(bin, { recursive: true, force: true });
+  });
+  return edits;
+}
+
+test('a direct completion freezes the before capture on the proven merge base', async (t) => {
+  const d = await directCompletion(t);
+  // A project config the completion can load; it names no CI repository, so no PR.
+  const projects = path.join(d.root, 'projects');
+  await mkdir(path.join(projects, 'baseline-proof'), { recursive: true });
+  await writeFile(
+    path.join(projects, 'baseline-proof', 'project.json'),
+    '{"default_branch":"main"}',
+  );
+  const previous = process.env.FARMSLOT_PROJECTS_DIR;
+  process.env.FARMSLOT_PROJECTS_DIR = projects;
+  t.after(() => {
+    if (previous === undefined) delete process.env.FARMSLOT_PROJECTS_DIR;
+    else process.env.FARMSLOT_PROJECTS_DIR = previous;
+  });
   const selections = () =>
-    (getRun(run.id)!.output?.artifactManifest ?? [])
+    (getRun(d.runId)!.output?.artifactManifest ?? [])
       .map((artifact) => artifact.path)
       .filter((file) => file.startsWith('artifacts/pr-package-evidence/'));
   assert.deepEqual(selections(), [], 'capture without the comparison freezes no selection');
 
-  // The complete step passes no comparison; the pipeline resolves it, so capture admits the
-  // before evidence and freezes its publication selection.
-  await runCompletionPipeline(run.id, { skipRetrospective: true, suppressPrMutation: true });
+  // The complete step passes no comparison; the pipeline resolves one for capture.
+  await runCompletionPipeline(d.runId, { skipRetrospective: true });
   const [selection] = selections();
   assert.ok(selection, 'the direct completion froze a publication selection');
   assert.match(
-    await readFile(path.join(f.taskDir, selection), 'utf8'),
-    new RegExp(`"before":"${f.baselineRoot}/proof\\.png"`),
-  );
-
-  const { snapshot } = await localPublicationComparison(getRun(run.id)!, 'main');
-  assert.equal(snapshot.source, 'local-git');
-  assert.equal(snapshot.baseSha, mergeBase);
-  assert.equal(snapshot.headSha, prHead);
-  assert.equal(snapshot.mergeBaseProven, true);
-  const current = await readCurrentPackageEvidence(getRun(run.id)!, snapshot);
-  assert.equal(current.manifest?.before_after_pairs?.[0]?.before, `${f.baselineRoot}/proof.png`);
-  assert.ok(
-    current.inventory.some((entry) => entry.path === `artifacts/${f.baselineRoot}/proof.png`),
+    await readFile(path.join(d.f.taskDir, selection), 'utf8'),
+    new RegExp(`"before":"${d.f.baselineRoot}/proof\\.png"`),
   );
 });
 
-test('a run without a slot resolves an unavailable comparison that admits nothing', async () => {
-  const { snapshot, diffText } = await localPublicationComparison({ slotId: null }, 'main');
-  assert.equal(snapshot.source, 'unavailable');
-  assert.equal(snapshot.baseRef, 'origin/main');
-  assert.equal(diffText, undefined);
+test('the PR body is written from the manifest the upload verified', async (t) => {
+  const d = await directCompletion(t);
+  const comparison = await completionPublicationComparison(getRun(d.runId)!, {}, null);
+  // As the pipeline does first: capture with the comparison freezes the publication selection.
+  await captureRunOutput(d.runId, false, true, { publicationComparison: comparison });
+  const edits = await githubPr(t, 'Fix the stale account.\n');
+  uploads.length = 0;
+  await publishCompletionEvidenceAndBody(
+    getRun(d.runId)!,
+    'owner/repo',
+    4242,
+    d.prHead,
+    comparison,
+    async () => {},
+  );
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].comparison?.baseSha, d.mergeBase);
+  const before = `artifacts/${d.f.baselineRoot}/proof.png`;
+  assert.ok(uploads[0].keys.includes(before), 'the before capture was published');
+  assert.equal(edits.length, 1, 'the body was posted');
+  assert.match(edits[0], new RegExp(`https://media\\.invalid/${before.replace('.', '\\.')}`));
+});
+
+test('a direct completion resolves only the merge base identity, and none when it changes no PR', async (t) => {
+  const d = await directCompletion(t);
+  const run = getRun(d.runId)!;
+  assert.equal(
+    await completionPublicationComparison(run, { suppressPrMutation: true }, null),
+    undefined,
+  );
+
+  // main moves on at the remote; a fetch would move the slot's origin/main with it.
+  const other = path.join(d.root, 'other');
+  git(d.root, 'clone', '-q', d.origin, other);
+  git(other, 'config', 'commit.gpgsign', 'false');
+  git(other, 'commit', '-q', '--allow-empty', '-m', 'later');
+  git(other, 'push', '-q', 'origin', 'HEAD:main');
+  const identity = await completionPublicationComparison(run, {}, null);
+  assert.deepEqual(
+    { ...identity, capturedAt: undefined },
+    {
+      source: 'local-git',
+      baseRef: 'origin/main',
+      baseSha: d.mergeBase,
+      mergeBaseProven: true,
+      headSha: d.prHead,
+      capturedAt: undefined,
+    },
+    'head and merge base only: no diff, hash or stats',
+  );
+  assert.equal(git(d.repo, 'rev-parse', 'origin/main'), d.mergeBase, 'nothing was fetched');
 });

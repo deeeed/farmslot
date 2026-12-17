@@ -348,37 +348,17 @@ test('publication and refresh disclose skipped code review without duplicating p
 test('publication leaves PR template checkboxes as authored', async (t) => {
   const f = await fixture(t);
   const template = [
-    '## **Description**',
-    '',
-    'Change.',
-    '',
-    '## **Type of change**',
-    '',
-    '- [ ] Breaking change',
-    '- [x] Bug fix',
-    '- [ ] New feature',
-    '',
-    '## **Pre-merge author checklist**',
-    '',
-    '- [ ] I ran the security checklist',
-    '',
-    '## **Pre-merge reviewer checklist**',
-    '',
-    '- [ ] I manually tested the PR',
-  ].join('\n');
+    '## **Type of change**\n\n- [ ] Breaking change\n- [x] Bug fix\n- [ ] New feature',
+    '## **Pre-merge author checklist**\n\n- [ ] I ran the security checklist',
+    '## **Pre-merge reviewer checklist**\n\n- [ ] I manually tested the PR',
+  ].join('\n\n');
   const body = await postProcessPRBody(f.run, 'example/repo', 42, new Map(), [], {
     failOnError: true,
     baseBody: template,
     evidenceManifest: null,
   });
   assert.equal(postedBodies.at(-1), body);
-  for (const line of [
-    '- [ ] Breaking change',
-    '- [x] Bug fix',
-    '- [ ] New feature',
-    '- [ ] I ran the security checklist',
-    '- [ ] I manually tested the PR',
-  ])
+  for (const line of template.split('\n').filter((entry) => entry.startsWith('- [')))
     assert.ok(body?.includes(line), `kept "${line}"`);
 });
 

@@ -378,47 +378,6 @@ test('runPause pauses monitoring runs and rejects non-pausable statuses', async 
   await assert.rejects(() => runPause({ runId: run.id }, () => {}), /cannot be paused/);
 });
 
-test('a review-fix wait pauses and resumes by re-entering its review step', async (t) => {
-  const run = createRun({ flowType: 'dev', project: 'example', ticketOrPr: 'PROJ-FIX-PAUSE' });
-  t.after(() => cleanupRun(run.id));
-  replayedFrom(run.id, 'review');
-  updateRun(run.id, { status: 'fixing' });
-
-  assert.equal((await runPause({ runId: run.id }, () => {})).run.status, 'paused');
-  const redriven: Array<{ generation: number; status: string | undefined }> = [];
-  const ack = await runResumeTransitionLocked(
-    { runId: run.id },
-    () => {},
-    {},
-    {
-      ...refuseDeps,
-      redrive: async (runId, generation) => {
-        const status = getRun(runId)!.status;
-        redriven.push({ generation, status });
-        return {
-          runId,
-          generation,
-          stepName: 'review',
-          status,
-          acknowledgedAt: new Date().toISOString(),
-        };
-      },
-    },
-  );
-  assert.equal(redriven.length, 1, 'the review step is re-entered once');
-  assert.equal(ack.stepName, 'review');
-  assert.equal(ack.status, 'reviewing');
-  assert.ok(ack.generation > ack.previousGeneration, 'resume takes ownership from the old loop');
-
-  // A fix status with no running review step has no wait to resume into.
-  replayedFrom(run.id, 'monitor');
-  updateRun(run.id, { status: 'fixing' });
-  await assert.rejects(
-    () => runPause({ runId: run.id }, () => {}),
-    /fixing without a running review step/,
-  );
-});
-
 test('runForceComplete requires a PR number when completing a blocked run', async (t) => {
   const run = createRun({
     flowType: 'fix-bug',

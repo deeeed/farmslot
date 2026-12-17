@@ -1,4 +1,4 @@
-- Resolve the local comparison on a direct completion as package preparation does, so a `pr-complete` run on an existing PR no longer refuses `before_after_pairs[].before` taken on its clean merge base.
+- A direct completion checks before evidence against the slot's proven merge base with its publication base, and writes the PR body from the manifest its upload verified, so a `pr-complete` run on an existing PR no longer refuses `before_after_pairs[].before` taken on that merge base. Runs that change no PR skip the lookup.
 - Leave PR template checkboxes as authored on publish instead of ticking every `- [ ]`.
 - Drop gates left open on a finished run from `decision.list` and its 48-hour deadline; no action could resolve them.
 - Allow `run pause` and an orchestration-mode `machine pause` on a run in `fixing`; resume re-enters the review step that waits on the fix.

@@ -5,33 +5,42 @@ import {
   loadSlotVars,
   type ProjectVars,
   SlotConfigError,
+  type SlotVars,
 } from '../core/config.js';
+import { shellQuote } from '../core/tmux.js';
+import { execSlotGitCommand } from '../host-services/branch-slot-ops.js';
 import { captureCurrentReviewSnapshot, unavailableReviewSnapshot } from '../review/snapshots.js';
 import { publicationBaseForRun } from '../run-engine/stack-base.js';
 
+const FULL_SHA = /^[a-f0-9]{40}$/iu;
+
+/** The run's slot, or the unavailable snapshot that admits nothing when it has none. */
+async function slotOrUnavailable(
+  run: Pick<Run, 'slotId'>,
+): Promise<{ vars: SlotVars } | { unavailable: ReviewDiffSnapshot }> {
+  if (!run.slotId) return { unavailable: unavailableReviewSnapshot('missing-slot') };
+  try {
+    return { vars: await loadSlotVars(run.slotId) };
+  } catch (error) {
+    if (!(error instanceof SlotConfigError) || error.code !== 'SLOT_NOT_FOUND') throw error;
+    // A removed slot must not make the package impossible to inspect.
+    return { unavailable: unavailableReviewSnapshot('slot-load-error', (error as Error).message) };
+  }
+}
+
 /**
- * The slot HEAD compared with its publication base. Evidence admission reads its proven merge
- * base as an unchanged baseline, so package preparation and a direct completion resolve it the
- * same way. Without a slot it is unavailable, which admits nothing.
+ * The slot HEAD compared with its publication base, with its diff. Package preparation retains
+ * the diff and freezes the comparison. Without a slot it is unavailable, which admits nothing.
  */
 export async function localPublicationComparison(
   run: Pick<Run, 'slotId'>,
   baseBranch: string,
 ): Promise<{ snapshot: ReviewDiffSnapshot; diffText?: string }> {
-  let snapshot = unavailableReviewSnapshot('missing-slot');
-  let diffText: string | undefined;
-  if (run.slotId) {
-    let vars: Awaited<ReturnType<typeof loadSlotVars>> | null = null;
-    try {
-      vars = await loadSlotVars(run.slotId);
-    } catch (error) {
-      if (!(error instanceof SlotConfigError) || error.code !== 'SLOT_NOT_FOUND') throw error;
-      // A removed slot must not make the package impossible to inspect.
-      snapshot = unavailableReviewSnapshot('slot-load-error', (error as Error).message);
-    }
-    if (vars)
-      ({ snapshot, diffText } = await captureCurrentReviewSnapshot(vars, { baseRef: baseBranch }));
-  }
+  const slot = await slotOrUnavailable(run);
+  let { snapshot, diffText }: { snapshot: ReviewDiffSnapshot; diffText?: string } =
+    'unavailable' in slot
+      ? { snapshot: slot.unavailable }
+      : await captureCurrentReviewSnapshot(slot.vars, { baseRef: baseBranch });
   // The target is captured even when Git cannot supply a diff. This does not
   // make the unavailable snapshot a passing review or bypass its explicit override.
   if (snapshot.source === 'unavailable')
@@ -40,17 +49,57 @@ export async function localPublicationComparison(
 }
 
 /**
+ * Only the identity before-evidence admission reads: the slot HEAD and its merge base with the
+ * remote-tracking publication base, as `git merge-base` proves it. No fetch and no diff.
+ */
+async function mergeBaseIdentity(
+  run: Pick<Run, 'slotId'>,
+  baseBranch: string,
+): Promise<ReviewDiffSnapshot> {
+  const baseRef = `origin/${baseBranch}`;
+  const unavailable = (reason: string, error: string) => ({
+    ...unavailableReviewSnapshot(reason, error),
+    baseRef,
+  });
+  const slot = await slotOrUnavailable(run);
+  if ('unavailable' in slot) return { ...slot.unavailable, baseRef };
+  let result: Awaited<ReturnType<typeof execSlotGitCommand>>;
+  try {
+    result = await execSlotGitCommand(
+      slot.vars,
+      `git rev-parse HEAD && git --no-replace-objects merge-base ${shellQuote(baseRef)} HEAD`,
+      { timeout: 10_000 },
+    );
+  } catch (error) {
+    // An unreachable slot proves no merge base. Admission then refuses the before evidence
+    // exactly as it did without this lookup, so the completion does not fail here instead.
+    return unavailable('slot-exec-error', (error as Error).message);
+  }
+  const [headSha = '', baseSha = ''] = result.stdout.trim().split('\n');
+  if (result.exitCode !== 0 || !FULL_SHA.test(headSha) || !FULL_SHA.test(baseSha))
+    return unavailable('base-ref-unavailable', result.stderr || result.stdout);
+  return {
+    source: 'local-git',
+    baseRef,
+    baseSha,
+    mergeBaseProven: true,
+    headSha,
+    capturedAt: new Date().toISOString(),
+  };
+}
+
+/**
  * The comparison a completion admits evidence against: the package's frozen one, else the
- * slot's own, so a direct completion admits what package preparation would. A review run
- * publishes no evidence of its own.
+ * slot's merge base identity, so a direct completion admits the before evidence package
+ * preparation would. A review run, or one that changes no PR, publishes no evidence.
  */
 export async function completionPublicationComparison(
   run: Pick<Run, 'flowType' | 'slotId' | 'stack' | 'parentRunId'>,
-  frozen: ReviewDiffSnapshot | undefined,
+  options: { publicationComparison?: ReviewDiffSnapshot; suppressPrMutation?: boolean } = {},
   projectVars: Pick<ProjectVars, 'projectJson'> | null,
 ): Promise<ReviewDiffSnapshot | undefined> {
-  if (frozen || run.flowType === 'review-pr') return frozen;
+  if (options.publicationComparison || options.suppressPrMutation || run.flowType === 'review-pr')
+    return options.publicationComparison;
   const defaultBranch = projectVars && getProjectField(projectVars.projectJson, 'default_branch');
-  return (await localPublicationComparison(run, await publicationBaseForRun(run, defaultBranch)))
-    .snapshot;
+  return mergeBaseIdentity(run, await publicationBaseForRun(run, defaultBranch));
 }
