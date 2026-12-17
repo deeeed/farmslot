@@ -20,12 +20,16 @@ const rollout = {
 /**
  * `#dev/native-session?replay=chat-ux`: a running turn inside a long Bash call, a choice card
  * reissued with the same id whose reply waits in the queue behind another client's message, a
- * steered message not yet confirmed, and running, finished and failed subagents on a node that
+ * steered message the runner has not accepted yet (Runner accepts steer plays the acceptance), and running, finished and failed subagents on a node that
  * predates subagent reads. Seeds only the dev fixture namespace. No live gateway calls.
  */
-export function createNativeChatUxFixture(
-  base: NativeSessionInfo,
-): NativeSessionApi & NativeSessionFixture {
+export type NativeChatUxFixture = NativeSessionApi &
+  NativeSessionFixture & {
+    /** Plays the runner taking the steered message in, as `command.accepted` reports it. */
+    acceptSteer(): void;
+  };
+
+export function createNativeChatUxFixture(base: NativeSessionInfo): NativeChatUxFixture {
   const session: NativeSessionInfo = {
     ...base,
     id: 'fixture-chat-ux',
@@ -70,6 +74,11 @@ export function createNativeChatUxFixture(
       nativeId: 'sleep',
       tool: { name: 'Bash', input: { command: 'sleep 590' } },
     }),
+    event('command.submitted', {
+      commandId: 'steered',
+      text: 'Also check the logs.',
+      data: { directSteer: true },
+    }),
   ];
   const receipt = (commandId: string, extra: Partial<NativeCommandReceipt>) => ({
     generation: session.generation,
@@ -82,9 +91,13 @@ export function createNativeChatUxFixture(
   const commands: NativeCommandReceipt[] = [
     receipt('other-client', { queued: true, text: 'Follow-up from another client' }),
     receipt('card-reply', { queued: true, text: reply }),
-    receipt('steered', { state: 'unknown', steered: true }),
+    receipt('steered', { state: 'unknown', submitted: true, steered: true }),
   ];
   return {
+    acceptSteer() {
+      commands[2] = { ...commands[2]!, accepted: true, state: 'accepted' };
+      events.push(event('command.accepted', { commandId: 'steered' }));
+    },
     async catalog() {
       return {
         runners: [

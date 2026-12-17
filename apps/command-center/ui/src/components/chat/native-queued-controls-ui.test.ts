@@ -308,7 +308,7 @@ test('a steered message waiting on a running tool call renders the waiting note'
     generation: session.generation,
     commandId: 'steer-1',
     state: 'unknown',
-    submitted: false,
+    submitted: true,
     accepted: false,
     steered: true,
   };

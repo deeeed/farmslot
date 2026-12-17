@@ -380,26 +380,32 @@ export function inferredCardReceipts(
   return inferred;
 }
 
+type QueuedReplyCommand = Pick<
+  NativeCommandReceipt,
+  'commandId' | 'queued' | 'submitted' | 'state' | 'text'
+>;
+
 /**
  * Queued receipts for cards whose reply still waits in the host queue, so a card answered while
  * the session was busy reads as queued on every client, across other queued arrivals and a reissue
- * of the same card id. A queued reply whose text matches exactly one open card marks that card; a
- * queued receipt recorded on a replaced card moves to its latest same-id reissue while the reply
- * is still queued.
+ * of the same card id. A queued receipt recorded on a replaced card moves to its latest same-id
+ * reissue while the reply is still queued. Any other queued reply whose text matches exactly one
+ * open card marks that card; a reply already bound to a card by its receipt never marks another.
  */
 export function queuedCardReplyReceipts(
   items: readonly ConversationArtifactItem[],
-  commands: readonly Pick<
-    NativeCommandReceipt,
-    'commandId' | 'queued' | 'submitted' | 'state' | 'text'
-  >[],
+  commands: readonly QueuedReplyCommand[],
 ): Record<string, InteractiveCardReceipt> {
   const result: Record<string, InteractiveCardReceipt> = {};
   const queued = commands.filter(isNativeReceiptActivelyQueued);
   if (!queued.length) return result;
   const queuedIds = new Set(queued.map((command) => command.commandId));
+  const bound = new Set<string>();
   const latestById = new Map<string, ConversationArtifactItem>();
-  for (const item of items) if (item.card.id) latestById.set(item.card.id, item);
+  for (const item of items) {
+    if (item.card.id) latestById.set(item.card.id, item);
+    if (item.receipt?.phase === 'queued') bound.add(item.receipt.commandId);
+  }
   for (const item of items) {
     const latest = item.card.id ? latestById.get(item.card.id) : undefined;
     const receipt = item.receipt;
@@ -407,10 +413,10 @@ export function queuedCardReplyReceipts(
     if (receipt?.phase === 'queued' && queuedIds.has(receipt.commandId))
       result[latest.cardKey] = receipt;
   }
-  const open = items.filter((item) => item.decisionState === 'open');
+  const open = items.filter((item) => item.decisionState === 'open' && !result[item.cardKey]);
   for (const command of queued) {
     const text = command.text;
-    if (!text) continue;
+    if (!text || bound.has(command.commandId)) continue;
     const matches = open.flatMap((item) => {
       const summary = matchCardReplySummary(item.card, text);
       return summary === undefined ? [] : [{ item, summary }];
@@ -424,4 +430,29 @@ export function queuedCardReplyReceipts(
       };
   }
   return result;
+}
+
+/**
+ * The cards with replies still waiting in the host queue applied, so every surface (timeline,
+ * header counts, Cards drawer) reads one state: those cards are pending with a queued receipt.
+ * Returns `items` itself when no queued reply applies.
+ */
+export function applyQueuedCardReplies(
+  items: readonly ConversationArtifactItem[],
+  commands: readonly QueuedReplyCommand[],
+): readonly ConversationArtifactItem[] {
+  const queued = queuedCardReplyReceipts(items, commands);
+  if (!Object.keys(queued).length) return items;
+  return items.map((item) => {
+    const receipt = queued[item.cardKey];
+    if (!receipt) return item;
+    return {
+      ...item,
+      receipt,
+      receiptPhase: receipt.phase,
+      receiptLabel: receiptLabelFor(receipt, false),
+      receiptSummary: 'summary' in receipt ? receipt.summary || undefined : undefined,
+      decisionState: 'pending',
+    };
+  });
 }

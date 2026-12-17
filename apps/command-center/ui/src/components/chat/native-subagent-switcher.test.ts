@@ -46,13 +46,18 @@ test('switcher bar counts running subagents and marks each chip running, failed 
 });
 
 test('subagent read on a node without the method names the node redeploy', () => {
-  for (const raw of [
-    'Unknown native session method',
-    `Unknown method: ${Methods.NATIVE_SESSION_SUBAGENT_READ}`,
+  const coded = Object.assign(new Error('Method not available'), { code: 'METHOD_NOT_FOUND' });
+  for (const error of [
+    new Error('Unknown native session method'),
+    new Error(`Unknown method: ${Methods.NATIVE_SESSION_SUBAGENT_READ}`),
+    coded,
   ]) {
-    const message = describeSubagentReadError(raw, 'macwork');
+    const message = describeSubagentReadError(error, 'macwork');
     assert.match(message, /farmslot node deploy macwork/);
-    assert.doesNotMatch(message, /Unknown/);
+    assert.ok(message.endsWith(`(${error.message})`));
   }
-  assert.equal(describeSubagentReadError('Session not found', 'macwork'), 'Session not found');
+  assert.equal(
+    describeSubagentReadError(new Error('Session not found'), 'macwork'),
+    'Session not found',
+  );
 });
