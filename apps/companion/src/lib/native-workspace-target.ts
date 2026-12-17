@@ -4,6 +4,7 @@ import type {
   NativeWorkspacePathParams,
   NativeWorkspaceReadResult,
 } from '@farmslot/protocol';
+import { isHtmlArtifactPath } from '@farmslot/review-dispatch';
 
 import {
   isAbsolutePath,
@@ -75,7 +76,7 @@ export type NativeFilePreviewKind = 'markdown' | 'html' | 'source';
 
 export function nativeFilePreviewKind(path: string): NativeFilePreviewKind {
   if (isMarkdownPreviewFile(path)) return 'markdown';
-  return /\.html?$/i.test(path.split(/[?#]/, 1)[0] ?? '') ? 'html' : 'source';
+  return isHtmlArtifactPath(path.split(/[?#]/, 1)[0] ?? '') ? 'html' : 'source';
 }
 
 /** A file opened at a line starts in the raw viewer, which can position by line. */

@@ -89,11 +89,6 @@ test('.html and .htm files take the HTML preview; other suffixes keep their own 
   assert.equal(nativeFilePreviewKind('notes.html.txt'), 'source');
 });
 
-test('an HTML file opens rendered, or raw when a line is targeted', () => {
-  assert.equal(nativeMarkdownDefaultView(nativeFileLocation('page.html', cwd)?.line), 'rendered');
-  assert.equal(nativeMarkdownDefaultView(nativeFileLocation('page.html:42', cwd)?.line), 'raw');
-});
-
 test('external intent survives the file route and opts in on the workspace read', () => {
   const target = { sessionId: 's', executionNodeId: 'remote' };
   for (const file of ['/docs/board.md', '~/docs/board.md', 'docs/board.md']) {

@@ -11,7 +11,7 @@ import { nativeObservationQuery } from '@farmslot/protocol/client-cache';
 import { useViewChoice } from '../../components/view-state';
 import { recordNativeFile } from '../../farmslot/native-render-proof';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
-import { isolatedReportHtml } from '../../lib/document-html';
+import { isolatedReportHtml, nativeHtmlDocumentBase } from '../../lib/document-html';
 import {
   nativeFilePreviewKind,
   nativeFileReadParams,
@@ -107,6 +107,9 @@ export function useNativeFileController(
     },
     [sessionId, path],
   );
+  const onHtmlRendered = useCallback(() => {
+    if (sessionId && path) recordNativeFile(sessionId, { path, mode: 'rendered', surface: 'html' });
+  }, [sessionId, path]);
   const unsupported = nativeFileUnsupportedPreview(observation.data);
   const content = unsupported ? undefined : observation.data?.content;
   const htmlPage = useMemo(
@@ -124,6 +127,7 @@ export function useNativeFileController(
       selectable,
       content,
       htmlPage,
+      htmlBaseUrl: nativeHtmlDocumentBase(path ?? ''),
       status: route && !unsupported ? observation.status : ('error' as const),
       error: route
         ? (unsupported ?? observation.error?.message)
@@ -134,6 +138,7 @@ export function useNativeFileController(
       setSelectable,
       onSourceRendered,
       onMarkdownRendered,
+      onHtmlRendered,
       onSourceDebug,
     },
   };

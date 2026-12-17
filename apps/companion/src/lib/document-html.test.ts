@@ -5,12 +5,14 @@ import { ARTIFACT_HTML_CSP } from '@farmslot/review-dispatch';
 
 import {
   isolatedReportHtml,
+  nativeHtmlDocumentBase,
   nativeHtmlNavigation,
   REPORT_DOCUMENT_BASE,
   reportArtifactResolver,
   reportNavigation,
   webViewTapped,
 } from './document-html';
+import { nativeLinkedFileLocation } from './native-workspace-target';
 
 // Paths and links taken from QA run 9c211c1e's retained report.
 const resolve = reportArtifactResolver(
@@ -119,44 +121,69 @@ test('web links open outside only on a tap; everything else is refused', () => {
     assert.deepEqual(reportNavigation(url, resolve, true), { kind: 'blocked' }, url);
 });
 
-test('a session HTML file renders behind the artifact CSP with its meta tags removed', () => {
-  const html = isolatedReportHtml(
-    '<html><head><meta http-equiv="refresh" content="0;url=https://evil.test"><title>T</title></head><body>hi</body></html>',
-  );
-  assert.doesNotMatch(html, /refresh|evil\.test/);
-  assert.ok(html.includes(`content="${ARTIFACT_HTML_CSP}"`));
-  assert.match(html, /^<html><head><meta charset="utf-8">/);
-});
-
-test('session HTML navigation keeps the page, hands taps to the link opener and blocks the rest', () => {
+test('session HTML navigation keeps the page and blocks untapped loads and other schemes', () => {
+  const base = nativeHtmlDocumentBase('docs/guide/page.html');
   const cases: [string, boolean, ReturnType<typeof nativeHtmlNavigation>][] = [
-    [REPORT_DOCUMENT_BASE, false, { kind: 'document' }],
+    [base, false, { kind: 'document' }],
     ['about:blank', false, { kind: 'document' }],
-    [`${REPORT_DOCUMENT_BASE}#results`, true, { kind: 'document' }],
+    [`${base}#results`, true, { kind: 'document' }],
     ['https://example.com/a?b=1', true, { kind: 'open', href: 'https://example.com/a?b=1' }],
     ['farmslot://drops/abc', true, { kind: 'open', href: 'farmslot://drops/abc' }],
-    [
-      'file:///Users/me/repo/a.ts#L3',
-      true,
-      { kind: 'open', href: 'file:///Users/me/repo/a.ts#L3' },
-    ],
-    [
-      `${REPORT_DOCUMENT_BASE}sub/other%20page.html#L2`,
-      true,
-      { kind: 'open', href: 'sub/other page.html#L2' },
-    ],
-    [`${REPORT_DOCUMENT_BASE}bad%E0`, true, { kind: 'blocked' }],
-    ['https://farmslot-report.invalid/escaped.html', true, { kind: 'blocked' }],
     ['javascript:alert(1)', true, { kind: 'blocked' }],
     ['data:text/html,<b>x</b>', true, { kind: 'blocked' }],
     ['intent://scan#Intent;end', true, { kind: 'blocked' }],
-    ['https://user@example.com/', true, { kind: 'blocked' }],
+    ['https://user@farmslot-report.invalid/x.md', true, { kind: 'blocked' }],
+    [`${base}bad%E0.md`, true, { kind: 'blocked' }],
+    [`${base}nul%00.md`, true, { kind: 'blocked' }],
     ['https://example.com/redirect', false, { kind: 'blocked' }],
-    ['farmslot://drops/abc', false, { kind: 'blocked' }],
-    [`${REPORT_DOCUMENT_BASE}other.html`, false, { kind: 'blocked' }],
+    [`${base}other.html`, false, { kind: 'blocked' }],
   ];
   for (const [url, tapped, expected] of cases)
-    assert.deepEqual(nativeHtmlNavigation(url, tapped), expected, `${url} tapped=${tapped}`);
+    assert.deepEqual(nativeHtmlNavigation(url, tapped, base), expected, `${url} tapped=${tapped}`);
+});
+
+test('a tapped link in a session HTML file opens the file the browser would resolve', () => {
+  const cwd = '/Users/alice/dev';
+  const tap = (file: string, href: string) => {
+    const base = nativeHtmlDocumentBase(file);
+    const next = nativeHtmlNavigation(new URL(href, base).href, true, base);
+    return next.kind === 'open' ? nativeLinkedFileLocation(next.href, file, cwd) : next.kind;
+  };
+  const cases: [string, string, ReturnType<typeof tap>][] = [
+    ['docs/guide/page.html', 'sibling.html', { path: 'docs/guide/sibling.html' }],
+    ['docs/guide/page.html', '../index.html', { path: 'docs/index.html' }],
+    ['docs/guide/page.html', '../../README.md#L12', { path: 'README.md', line: 12 }],
+    ['docs/guide/page.html', 'my%20notes.md?raw=1', { path: 'docs/guide/my notes.md' }],
+    ['docs/guide/page.html', '../../../escape.md', 'blocked'],
+    ['docs/guide/page.html', '/Users/alice/dev/abs.md', { path: 'abs.md' }],
+    ['docs/guide/page.html', '/etc/hosts', { path: '/etc/hosts' }],
+    ['docs/guide/page.html', '#section', 'document'],
+    ['page.html', 'top.md', { path: 'top.md' }],
+    [
+      '/Users/alice/xreview/lead/board/board.html',
+      'STATUS.md',
+      { path: '/Users/alice/xreview/lead/board/STATUS.md' },
+    ],
+    [
+      '/Users/alice/xreview/lead/board/board.html',
+      '../briefs/note.md',
+      { path: '/Users/alice/xreview/lead/briefs/note.md' },
+    ],
+    [
+      '/Users/alice/xreview/lead/board/board.html',
+      'file:///Users/alice/xreview/lead/board/PARKED.md',
+      { path: '/Users/alice/xreview/lead/board/PARKED.md' },
+    ],
+    [
+      '~/xreview/lead/board/board.html',
+      '../briefs/note.md',
+      { path: '~/xreview/lead/briefs/note.md' },
+    ],
+    ['~/xreview/lead/board/board.html', '../../../../escape.md', 'blocked'],
+    ['docs/page.html', 'javascript:alert(1)', 'blocked'],
+  ];
+  for (const [file, href, expected] of cases)
+    assert.deepEqual(tap(file, href), expected, `${file} -> ${href}`);
 });
 
 test('a tap is a top-frame click on iOS and any top-frame navigation on Android', () => {

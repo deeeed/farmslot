@@ -3,7 +3,7 @@ import { Alert, Linking, Platform, Pressable, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
 
 import { dropRoute } from '../../lib/clip-link';
-import { nativeHtmlNavigation, REPORT_DOCUMENT_BASE, webViewTapped } from '../../lib/document-html';
+import { nativeHtmlNavigation, webViewTapped } from '../../lib/document-html';
 import { nativeFileRouteParams, nativeLinkedFileLocation } from '../../lib/native-workspace-target';
 import { useConnectionStore } from '../../store/connection';
 import { FileMarkdownPreview } from '../../t3/features/files/FileMarkdownPreview';
@@ -77,17 +77,19 @@ export function NativeFileScreen({ viewModel: vm, actions }: Screen) {
       ) : vm.mode === 'rendered' && vm.previewKind === 'html' ? (
         <WebView
           testID="companion-native-file-html"
-          source={{ html: vm.htmlPage, baseUrl: REPORT_DOCUMENT_BASE }}
+          source={{ html: vm.htmlPage, baseUrl: vm.htmlBaseUrl }}
           // Every URL reaches the decision below; none falls through to the system opener.
           originWhitelist={['*']}
           javaScriptEnabled={false}
           allowFileAccess={false}
           setSupportMultipleWindows={false}
           onShouldStartLoadWithRequest={(request) => {
-            const next = nativeHtmlNavigation(request.url, webViewTapped(request, Platform.OS));
+            const tapped = webViewTapped(request, Platform.OS);
+            const next = nativeHtmlNavigation(request.url, tapped, vm.htmlBaseUrl);
             if (next.kind === 'open') openLink(next.href);
             return next.kind === 'document';
           }}
+          onLoadEnd={actions.onHtmlRendered}
           style={styles.htmlPage}
         />
       ) : vm.mode === 'rendered' ? (
