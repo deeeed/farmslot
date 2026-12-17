@@ -276,6 +276,12 @@ function loadTerminalContract(taskDir, taskPath) {
   return flowType ? resolveWorkerTerminalContract(null, flowType) : null;
 }
 
+function staleClaim(step) {
+  const contract = loadTerminalContract(taskDir, taskPath);
+  const [checklist, signalFile] = [path.basename(taskPath), path.basename(signalPath)];
+  return proofArtifacts.claimOlderThanEvidence(taskDir, checklist, step, contract, signalFile);
+}
+
 function taskFileExists(taskDir, storedPath) {
   try {
     return fs.statSync(path.join(taskDir, storedPath)).isFile();
@@ -967,10 +973,10 @@ if (
   // still tolerates the row it is about to tick itself.
   assertChecklistComplete(taskPath, { allowOneUnchecked: opts['mark-last'] === true });
 }
-// A successful verdict (no-change writes `complete` too) stays put: `./mark N` on
-// a declared deterministic step validates its receipt against the current tree,
-// executing only when needed, and leaves the box and signal as they are.
-if (stepNumber != null && readJson(signalPath).status === 'complete') {
+// A successful verdict (no-change writes `complete` too) stays put: `./mark N` on a declared
+// deterministic step validates its receipt against the current tree, executing only when
+// needed, and leaves the box and signal as they are. A re-mark of a stale proof reopens it.
+if (stepNumber != null && readJson(signalPath).status === 'complete' && !staleClaim(stepNumber)) {
   try {
     if (deterministicChecks.execute(taskDir, path.basename(taskPath), stepNumber)) {
       console.log(
@@ -1101,13 +1107,7 @@ if (!isStartCommand && target.stepNumber != null && recordedEvent === -1) {
   // tick. Completion refuses evidence newer than the claim, and this is how the
   // worker re-states the claim over the repaired proof — the sanctioned repair
   // path, not a second tick.
-  const stale = proofArtifacts.claimOlderThanEvidence(
-    taskDir,
-    path.basename(taskPath),
-    target.stepNumber,
-    loadTerminalContract(taskDir, taskPath),
-    path.basename(signalPath),
-  );
+  const stale = staleClaim(target.stepNumber);
   // A re-mark restates the claim, so a new note replaces the old one rather
   // than leaving rationale from a statement the worker has moved past. A
   // waiver's own reason is never touched: a step skipped and then rechecked

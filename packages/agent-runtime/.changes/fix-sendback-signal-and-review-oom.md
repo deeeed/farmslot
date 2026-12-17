@@ -1,0 +1,2 @@
+- A completed task whose declared proof was rewritten after its step was marked now reopens its signal when that step is marked again, so a completion send-back no longer needs a hand-edited `SIGNAL.json`.
+- Transcript and native journal readers stream line by line, so accounting no longer fails with `Invalid string length` on transcripts larger than about 512 MB.

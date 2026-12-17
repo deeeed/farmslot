@@ -10,7 +10,7 @@ import {
   type ToolUsageAdapter,
 } from '../stream.js';
 
-import { count, isRecord, readJsonLines, text, tokensBefore } from './jsonl.js';
+import { count, isRecord, jsonLines, text, tokensBefore } from './jsonl.js';
 
 function piParser(): StreamParser {
   const calls: ToolCallEvent[] = [];
@@ -71,7 +71,7 @@ export const piToolUsage: ToolUsageAdapter = {
   parser: piParser,
   async read(sessionPath) {
     const parser = piParser();
-    for (const record of await readJsonLines(sessionPath)) parser.push(record);
+    for await (const record of jsonLines(sessionPath)) parser.push(record);
     return parser.stream();
   },
 };

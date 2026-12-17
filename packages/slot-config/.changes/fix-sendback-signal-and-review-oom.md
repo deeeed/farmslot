@@ -1,0 +1,1 @@
+- Session usage streams transcripts instead of reading them as one string, so a reviewer transcript over about 512 MB no longer fails the review with `Invalid string length`.

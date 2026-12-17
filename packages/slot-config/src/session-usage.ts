@@ -28,6 +28,8 @@ import {
   claudeLongCacheWrites,
   type ClaudeTokens,
   countToolUsage,
+  fileLines,
+  jsonLines,
   measureToolUsage,
   type NativeJournal,
   openaiCostUsd,
@@ -124,8 +126,6 @@ interface SnapshotData {
   totals: SessionTotals;
 }
 
-// ─── JSONL safe iteration ─────────────────────────────────────────────────────
-
 // python urllib.parse.quote(value, safe='') — encodeURIComponent leaves
 // !'()* unescaped; percent-encode them too so path keys match the files the
 // runner wrote with python semantics.
@@ -134,24 +134,6 @@ function pythonQuote(value: string): string {
     /[!'()*]/g,
     (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
   );
-}
-
-async function* safeJsonLines(filePath: string): AsyncGenerator<Record<string, unknown>> {
-  // Read failures propagate (a missing forced transcript must fail loudly, as
-  // the python original did); only malformed individual lines are tolerated.
-  const content = await readFile(filePath, 'utf-8');
-  for (const line of content.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const obj = JSON.parse(line) as unknown;
-      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-        yield obj as Record<string, unknown>;
-      }
-    } catch {
-      // Runner transcript files may contain partial/truncated JSONL when the
-      // process is still writing. Ignore malformed lines and use complete records.
-    }
-  }
 }
 
 // ─── Repo path matching helpers ───────────────────────────────────────────────
@@ -423,7 +405,7 @@ async function summarizeClaude(
   let lastModel: string | undefined;
   let pending: ClaudeTokens | null = null;
   const seen = new Set<string>();
-  for await (const obj of safeJsonLines(filePath)) {
+  for await (const obj of jsonLines(filePath)) {
     const message = obj.message;
     const messageModel =
       obj.type === 'assistant' &&
@@ -552,7 +534,7 @@ async function summarizeCodex(
   let baseline: Record<string, unknown> | null = null;
   let previousCumulative: Record<string, unknown> | null = null;
 
-  for await (const obj of safeJsonLines(filePath)) {
+  for await (const obj of jsonLines(filePath)) {
     const typ = obj.type as string;
     const payload = (obj.payload as Record<string, unknown>) ?? {};
 
@@ -1109,7 +1091,7 @@ async function summarizePi(
   const staticLiteLlmEndpointId = resolveRouteStaticEndpointId(liteLlmRoute, environment);
   const seen = new Set<string>();
   const piParser = captureToolStream ? toolUsageAdapter('pi')?.parser?.() : undefined;
-  for await (const record of safeJsonLines(filePath)) {
+  for await (const record of jsonLines(filePath)) {
     const quote = piRequestCost(record);
     if (quote) {
       prices.set(quote.key, quote.cost);
@@ -1411,21 +1393,24 @@ async function sessionName(sessionPath: string): Promise<string> {
   }
 }
 
+// Streamed: a transcript can outgrow the longest string a whole-file read can build.
+async function nonEmptyLineCount(file: string): Promise<number> {
+  let count = 0;
+  for await (const line of fileLines(file)) if (line.length > 0) count += 1;
+  return count;
+}
+
 async function sessionLineCount(sessionPath: string): Promise<number> {
   try {
     const s = await stat(sessionPath);
-    if (s.isFile()) {
-      const content = await readFile(sessionPath, 'utf-8');
-      return content.split('\n').filter((line) => line.length > 0).length;
-    }
+    if (s.isFile()) return await nonEmptyLineCount(sessionPath);
     // Directory: count lines across all contained JSONL files.
     let total = 0;
     const entries = await readdir(sessionPath);
     for (const entry of entries) {
       if (!entry.endsWith('.jsonl')) continue;
       try {
-        const content = await readFile(path.join(sessionPath, entry), 'utf-8');
-        total += content.split('\n').filter((line) => line.length > 0).length;
+        total += await nonEmptyLineCount(path.join(sessionPath, entry));
       } catch {
         // Unreadable file — skip without aborting the count.
       }

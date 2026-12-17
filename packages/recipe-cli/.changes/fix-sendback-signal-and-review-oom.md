@@ -1,0 +1,1 @@
+- `task mark <step>` on a completed task records the re-mark completion asks for when the step's proof is newer than its claim, reopening the signal instead of ignoring it.

@@ -47,6 +47,22 @@ const { resolveChecklistTargetWithOverrides } =
     };
   };
 
+const { readFrozenTerminalContract } =
+  require('@farmslot/agent-runtime/scripts/checklist-target.cjs') as {
+    readFrozenTerminalContract: (taskDir: string, checklist: string) => unknown;
+  };
+// The one "evidence is newer than the claim" rule completion enforces.
+const { claimOlderThanEvidence } =
+  require('@farmslot/agent-runtime/scripts/proof-artifacts.cjs') as {
+    claimOlderThanEvidence: (
+      taskDir: string,
+      checklist: string,
+      stepNumber: number,
+      contract: unknown,
+      signalFile: string,
+    ) => object | null;
+  };
+
 interface ChecklistTargetOverrides {
   checklist?: string;
   signal?: string;
@@ -238,7 +254,14 @@ function preserveTerminalSignal(
   if (step === 'start' && status === 'blocked') return null;
 
   if (status === 'complete' && stepNumber !== null) {
-    const { checklist } = resolveChecklistTargetWithOverrides(taskDir, overrides);
+    const { checklist, signal } = resolveChecklistTargetWithOverrides(taskDir, overrides);
+    // Completion refuses a proof rewritten after its step was marked and asks for
+    // the step again. After a completion send-back that re-mark is the repair, so
+    // it goes to the mark script, which records it and reopens the signal to
+    // `running` for the same attempt. Ignoring it here left run 31e59732 unable
+    // to complete without a hand-edited SIGNAL.json.
+    const contract = readFrozenTerminalContract(taskDir, checklist);
+    if (claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signal)) return null;
     try {
       if (deterministicChecks.execute(taskDir, checklist, stepNumber)) {
         console.log(
