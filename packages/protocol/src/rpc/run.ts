@@ -159,7 +159,6 @@ export interface RunCreateParams {
    * run-family and review surfaces link the PR before completion or CI watch learns any PR.
    */
   prNumber?: number;
-  /** Advisory caller session; the gateway verifies it against current native ownership. */
   nativeSession?: import('./native-session-links.js').NativeSessionAttributionClaim;
   model?: string;
   runner?: string;
