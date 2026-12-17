@@ -51,13 +51,20 @@ function saveBaseline() {
   writeFileSync(statePath, JSON.stringify(baseline));
 }
 
-const LAN = /^ws:\/\/(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./u;
-const PROFILE_URL = { lan: LAN, tailscale: /^wss:\/\/[^/:]+\.ts\.net[:/]/u };
+// A profile URL must be one the gateway advertises with that kind: lan is a kind 'lan' ws:// URL
+// (never a .ts.net name), tailscale a kind 'tailnet' wss:// URL.
 function expectProfile(profile, urls) {
-  if (!urls.length || !urls.every((url) => PROFILE_URL[profile].test(url)))
-    throw new Error(`Expected ${profile} URLs, got ${urls}.`);
+  const [kind, scheme] = profile === 'lan' ? ['lan', 'ws:'] : ['tailnet', 'wss:'];
+  const allowed = farmslot('rpc', 'pairing.candidates').candidates.filter(
+    (c) =>
+      c.kind === kind &&
+      c.gatewayUrl.startsWith(scheme) &&
+      /\.ts\.net[:/]/u.test(c.gatewayUrl) === (kind === 'tailnet'),
+  );
+  const known = new Set(allowed.map((c) => c.gatewayUrl));
+  if (!urls.length || !urls.every((url) => known.has(url)))
+    throw new Error(`Expected ${profile} (kind ${kind}) URLs, got ${urls}.`);
 }
-
 async function mint() {
   saveBaseline();
   const profile = option('profile');

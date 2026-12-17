@@ -16,7 +16,7 @@ test('each --open target delivers the link with its platform tool', () => {
     const { file, args } = pairOpenCommand(opened, link, parseCompanionScheme(scheme));
     return [file, ...args].join(' ');
   };
-  assert.equal(command('booted'), `xcrun simctl openurl booted ${link}`);
+  assert.equal(command(' booted '), `xcrun simctl openurl booted ${link}`);
   assert.equal(
     command('ios-device:00008', 'farmslot-preview'),
     `xcrun devicectl device process launch --device 00008 --payload-url ${link} net.siteed.farmslot.preview`,
