@@ -1,4 +1,4 @@
-import type { NativeToolDiff } from '@farmslot/protocol';
+import { type NativeToolDiff, truncateUtf8Text } from '@farmslot/protocol';
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
 import type { NativeEventInput } from '../types.js';
@@ -79,9 +79,50 @@ function compactOversizedTool(
   };
 }
 
+/** A tool event's retained size: its input, output and diffs are cut to fit. */
+const MAX_TOOL_EVENT_BYTES = 32 * 1024;
+const MAX_TOOL_INPUT_BYTES = 8 * 1024;
+const MAX_TOOL_OUTPUT_BYTES = 12 * 1024;
+const MAX_RETAINED_TOOL_DIFFS_BYTES = 12 * 1024;
+
+function boundToolField(value: unknown, maxBytes: number): unknown {
+  const json = JSON.stringify(value);
+  const bytes = json === undefined ? 0 : Buffer.byteLength(json);
+  if (bytes <= maxBytes) return value;
+  if (typeof value !== 'string') return `[native event payload omitted: ${bytes} bytes]`;
+  const kept = truncateUtf8Text(value, maxBytes).text;
+  return `${kept}\n[native tool payload truncated: ${bytes} bytes]`;
+}
+
+/** Tool events are most of a long session's history; keep each one small. */
+function compactToolEvent(event: NativeEventInput): NativeEventInput {
+  if (!event.tool || !event.type.startsWith('tool.')) return event;
+  if (Buffer.byteLength(JSON.stringify(event)) <= MAX_TOOL_EVENT_BYTES) return event;
+  const diffsResult = event.tool.diffs?.length
+    ? compactToolDiffs(event.tool.diffs, MAX_RETAINED_TOOL_DIFFS_BYTES)
+    : undefined;
+  const { diffs: _diffs, ...tool } = event.tool;
+  const output = appendOmittedNotice(
+    boundToolField(tool.output, MAX_TOOL_OUTPUT_BYTES),
+    diffsResult?.notice,
+  );
+  return {
+    ...event,
+    tool: {
+      ...tool,
+      ...(tool.input !== undefined
+        ? { input: boundToolField(tool.input, MAX_TOOL_INPUT_BYTES) }
+        : {}),
+      ...(output !== undefined ? { output } : {}),
+      ...(diffsResult?.diffs ? { diffs: diffsResult.diffs } : {}),
+    },
+    ...(diffsResult?.notice ? { data: { ...event.data, diffsOmitted: diffsResult.notice } } : {}),
+  };
+}
+
 /** Bound observations without changing command acceptance or authoritative results. */
 export function compactEventDiagnostics(event: NativeEventInput): NativeEventInput {
-  const bounded = compactInitialToolDiffs(event);
+  const bounded = compactToolEvent(compactInitialToolDiffs(event));
   if (Buffer.byteLength(JSON.stringify(bounded)) <= MAX_DIAGNOSTIC_EVENT_BYTES) return bounded;
   const diffsResult = bounded.tool?.diffs?.length
     ? compactToolDiffs(bounded.tool.diffs, 64 * 1024)

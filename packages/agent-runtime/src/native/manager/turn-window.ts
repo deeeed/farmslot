@@ -7,6 +7,7 @@ import type {
 import { forEachJournalLineReverseSync } from '../journal-tail.js';
 
 import { toPassiveCommandReceipt, toPublicCommandReceipt } from './command-receipts.js';
+import { eventCount, eventPage, eventsBetween, forEachEvent } from './event-window.js';
 import { isActivelyQueuedForGeneration } from './queued-controls.js';
 import type { JournalEntry, SessionRecord } from './types.js';
 
@@ -90,13 +91,18 @@ export class TurnIndex {
 
 const indexes = new WeakMap<NativeSessionEvent[], TurnIndex>();
 
-function eventIndex({ events, commands }: Pick<SessionRecord, 'events' | 'commands'>) {
+type IndexedRecord = Pick<SessionRecord, 'events' | 'eventWindow' | 'commands'>;
+
+// Indexes each event once as it arrives; earlier ones no longer retained are read from the journal.
+function eventIndex(record: IndexedRecord) {
+  const { events, commands } = record;
   let index = indexes.get(events);
   if (!index || index.needsReplay(commands)) {
     index = new TurnIndex();
     indexes.set(events, index);
   }
-  while (index.length < events.length) index.add(events[index.length]!, commands);
+  const indexed = index;
+  forEachEvent(record, indexed.length, eventCount(record), (event) => indexed.add(event, commands));
   return index;
 }
 
@@ -132,7 +138,7 @@ export interface SavedWindow {
 }
 
 export function savedWindow(
-  record: ReceiptSource & Pick<SessionRecord, 'analytics' | 'events'>,
+  record: ReceiptSource & Pick<SessionRecord, 'analytics' | 'events' | 'eventWindow'>,
   index = eventIndex(record),
 ): SavedWindow {
   return {
@@ -140,7 +146,7 @@ export function savedWindow(
     ...windowReceipts(record),
     starts: index.starts,
     length: index.length,
-    first: record.events[0],
+    first: record.eventWindow?.before ? eventsBetween(record, 0, 1)[0] : record.events[0],
     pending: [...index.pending.values()],
     late: index.late,
     analytics: record.analytics,
@@ -187,7 +193,12 @@ export function turnPage(
       hasMore: length > 1,
     };
   const start = after || (starts.at(-last) ?? starts[0] ?? 1) - 1;
-  const source = file ? dormantEvents(file, window, start + 1) : record.events;
+  // A live session's earlier turns can be older than its retained events.
+  const source = file
+    ? dormantEvents(file, window, start + 1)
+    : start < (record.eventWindow?.before ?? 0)
+      ? eventPage(record, start, length, 500)
+      : record.events;
   const events: NativeSessionEvent[] = [];
   const prior = after ? [] : window.pending.filter((event) => event.sequence <= start);
   if (!after)

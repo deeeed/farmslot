@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
+import { test } from 'node:test';
+
+import { NativeWorkerHistory } from '../worker-history.js';
+
+import { openConversation } from './conversation-view.js';
+import { eventCount, RETAINED_EVENT_BYTES, RETAINED_EVENTS } from './event-window.js';
+import { appendSessionEvent } from './events.js';
+import { loadPersistedSessions, persistRecord } from './journal.js';
+import { readSession } from './session-control.js';
+import { HYDRATED_SETTLED_SESSIONS } from './session-hydration.js';
+import {
+  makeInfo,
+  makeState,
+  OWNER,
+  textEvent,
+  writeJournal,
+} from './session-state.test-support.js';
+import { NativeCommandReceipts, type SessionRecord } from './types.js';
+
+const TOTAL = 5_000;
+
+function sequences(state: ReturnType<typeof makeState>, id: string, after: number, limit: number) {
+  return readSession(state, OWNER, id, after, limit).events.map((event) => event.sequence);
+}
+
+const range = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, index) => from + index);
+
+test('a replayed journal keeps a bounded event window and pages its history from disk', () => {
+  const state = makeState();
+  try {
+    const info = makeInfo('long');
+    writeJournal(state, info, TOTAL, (sequence) =>
+      sequence === 1
+        ? { ...textEvent(info.id, 1), type: 'turn.started', text: undefined }
+        : textEvent(info.id, sequence),
+    );
+    loadPersistedSessions(state, () => {});
+    const record = state.sessions.get(info.id)!;
+    assert.ok(record.events.length <= RETAINED_EVENTS, `${record.events.length} retained`);
+    assert.equal(eventCount(record), TOTAL);
+    assert.equal(record.events[0]!.sequence, record.eventWindow!.before + 1);
+    assert.equal(record.events.at(-1)!.sequence, TOTAL);
+
+    // Every cursor page continues exactly where the previous one ended.
+    const seen: number[] = [];
+    let after = 0;
+    for (;;) {
+      const page = readSession(state, OWNER, info.id, after, 500);
+      seen.push(...page.events.map((event) => event.sequence));
+      assert.equal(page.cursor, after + page.events.length);
+      after = page.cursor;
+      if (!page.hasMore) break;
+    }
+    assert.deepEqual(seen, range(1, TOTAL));
+    // Old pages read from either end of the journal, and the newest from memory.
+    assert.deepEqual(sequences(state, info.id, 1_000, 7), range(1_001, 1_007));
+    assert.deepEqual(sequences(state, info.id, 3_500, 7), range(3_501, 3_507));
+    const before = record.eventWindow!.before;
+    assert.deepEqual(sequences(state, info.id, before - 2, 5), range(before - 1, before + 3));
+    assert.deepEqual(sequences(state, info.id, TOTAL - 3, 500), range(TOTAL - 2, TOTAL));
+    assert.throws(() => readSession(state, OWNER, info.id, TOTAL + 1, 1), /cursor/);
+
+    // The latest turn starts before the retained window: its first page comes from disk.
+    const turn = readSession(state, OWNER, info.id, 0, -1);
+    assert.deepEqual(
+      turn.events.map((event) => event.sequence),
+      range(1, 500),
+    );
+    assert.equal(turn.hasMore, true);
+    // Reads never grow the retained window.
+    assert.ok(record.events.length <= RETAINED_EVENTS);
+  } finally {
+    rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
+test('live events past the byte bound are trimmed and stay readable by sequence', () => {
+  const state = makeState();
+  try {
+    const record: SessionRecord = {
+      workerHistory: new NativeWorkerHistory(),
+      conversations: new Map(),
+      info: makeInfo('live', { state: 'running' }),
+      events: [],
+      commands: new NativeCommandReceipts(),
+      pendingRequests: new Map(),
+      context: {},
+      sending: false,
+    };
+    state.sessions.set(record.info.id, record);
+    persistRecord(state, record);
+    const big = (index: number) => `${index}:${'x'.repeat(40 * 1024)}`;
+    for (let index = 1; index <= 130; index++)
+      appendSessionEvent(state, record, { type: 'text.delta', text: big(index) });
+    assert.ok(record.eventWindow!.bytes <= RETAINED_EVENT_BYTES);
+    assert.ok(record.eventWindow!.before > 0, 'older events left memory');
+    assert.equal(eventCount(record), 130);
+    const first = readSession(state, OWNER, record.info.id, 0, 3).events;
+    assert.deepEqual(
+      first.map((event) => [event.sequence, event.text]),
+      [1, 2, 3].map((index) => [index, big(index)]),
+    );
+    appendSessionEvent(state, record, { type: 'text.delta', text: 'tail' });
+    assert.equal(record.events.at(-1)!.sequence, 131);
+  } finally {
+    rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
+test('settled sessions read after startup go back to dormant once more recent ones are read', () => {
+  const state = makeState();
+  try {
+    const ids = Array.from({ length: HYDRATED_SETTLED_SESSIONS + 4 }, (_, index) => `s${index}`);
+    for (const id of ids)
+      writeJournal(state, makeInfo(id, { state: 'closed', processStopped: true }), 30);
+    loadPersistedSessions(state, () => {});
+    const records = ids.map((id) => state.sessions.get(id)!);
+    assert.ok(records.every((record) => state.dormant.has(record)));
+
+    // An open conversation holds its session replayed.
+    readSession(state, OWNER, 's1', 5, 10);
+    openConversation(state, records[1]!).listen(() => {});
+    const expected = sequences(state, 's0', 5, 10);
+    assert.deepEqual(expected, range(6, 15));
+    for (const id of ids.slice(2)) sequences(state, id, 5, 10);
+
+    const replayed = records.filter((record) => !state.dormant.has(record));
+    assert.ok(
+      replayed.length <= HYDRATED_SETTLED_SESSIONS + 1,
+      `${replayed.length} sessions stay replayed`,
+    );
+    assert.equal(state.dormant.has(records[0]!), true, 'least recently read is dormant again');
+    assert.deepEqual(records[0]!.events, []);
+    assert.equal(state.dormant.has(records[1]!), false, 'a watched session stays replayed');
+    // A dormant session reads the same again.
+    assert.deepEqual(sequences(state, 's0', 5, 10), expected);
+    assert.equal(records[0]!.info.state, 'closed');
+  } finally {
+    rmSync(state.root, { recursive: true, force: true });
+  }
+});

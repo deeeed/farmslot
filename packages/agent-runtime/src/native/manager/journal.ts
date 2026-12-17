@@ -14,23 +14,19 @@ import { basename, dirname, join } from 'node:path';
 
 import {
   foldNativeSessionAnalyticsEvent,
-  hasNativeSessionAnalyticsAccumulatorData,
   type NativeSessionAnalyticsAccumulator,
   type NativeSessionArchiveReceipt,
   type NativeSessionEvent,
   type NativeSessionInfo,
 } from '@farmslot/protocol';
 
-import type { NativeConversationJournal } from '../conversation.js';
-import { journalProcesses, type ProcessJournalEntry } from '../process-tree.js';
+import type { ProcessIdentity } from '../process-tree.js';
 import { durableWrite, forEachJournalLineSync, privateDirectory, readJson } from '../storage.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 
-import {
-  attachSessionLiveUsage,
-  hydrateReplayedConversation,
-  updateConversation,
-} from './conversation-view.js';
+import { attachSessionLiveUsage, updateConversation } from './conversation-view.js';
+import { hydrateRecord, replayJournal, restoreJournalInfo } from './journal-replay.js';
+import { keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
 import { dormantWindows, type SavedWindow, savedWindow, TurnIndex } from './turn-window.js';
 import {
@@ -39,6 +35,7 @@ import {
   type JournalEntry,
   type ManagerState,
   NativeCommandReceipts,
+  type PersistedSessionState,
   type SessionRecord,
 } from './types.js';
 
@@ -151,7 +148,7 @@ export function scanSettledJournalSummary(state: ManagerState, path: string): Jo
   let analytics: NativeSessionAnalyticsAccumulator | undefined;
   const lines = forEachJournalLineSync(path, (line) => {
     const entry = JSON.parse(line) as JournalEntry;
-    if (entry.info !== undefined) info = entry.info;
+    if (entry.info !== undefined) info = restoreJournalInfo(entry.info, info);
     if (entry.context !== undefined) context = entry.context;
     if (entry.pending !== undefined) pending = entry.pending;
     if (!info?.workerManaged)
@@ -200,82 +197,60 @@ export function ensureWindow(state: ManagerState, record: SessionRecord, file: s
   dormantWindows.set(record, window);
 }
 
-/** Replay a dormant session's journal into its record, the first time anything reads it. */
-export function hydrateRecord(state: ManagerState, record: SessionRecord): SessionRecord {
-  const journal = state.dormant.get(record);
-  if (!journal) return record;
-  const replayed = replayJournal(state, journal);
-  if (!replayed || replayed.info.id !== record.info.id)
-    throw new Error('Native session journal changed since its summary');
-  state.dormant.delete(record);
-  dormantWindows.delete(record);
-  Object.assign(record, replayed);
-  state.persisted.set(record, state.persisted.get(replayed)!);
-  return record;
+/** The info to journal: its command catalog only when that changed (see `restoreJournalInfo`). */
+function journalInfo(
+  info: NativeSessionInfo,
+  availableCommands: string | undefined,
+  previous: string | undefined,
+): NativeSessionInfo {
+  if (availableCommands !== previous && !info.availableCommands)
+    return { ...info, availableCommands: [] };
+  if (availableCommands !== previous) return info;
+  const { availableCommands: _unchanged, ...rest } = info;
+  return rest;
 }
 
-/** Replay one journal into a record, recording what was persisted; undefined for an empty one. */
-export function replayJournal(state: ManagerState, path: string): SessionRecord | undefined {
-  let info: NativeSessionInfo | undefined;
-  let context: Record<string, string> | undefined;
-  const processEntries: ProcessJournalEntry[] = [];
-  let pending: NativeSessionEvent[] = [];
-  const commands = new NativeCommandReceipts();
-  const events: NativeSessionEvent[] = [];
-  let analytics: NativeSessionAnalyticsAccumulator | undefined;
-  const workerHistory = new NativeWorkerHistory();
-  const conversations = new Map<string, NativeConversationJournal>();
-  let gracefulHostStop = false;
-  const lines = forEachJournalLineSync(path, (line) => {
-    const entry = JSON.parse(line) as JournalEntry;
-    if (entry.info || entry.processes !== undefined || entry.processesAdded) {
-      processEntries.push({
-        ...(entry.info ? { info: { generation: entry.info.generation } } : {}),
-        ...(entry.processes !== undefined ? { processes: entry.processes } : {}),
-        ...(entry.processesAdded ? { processesAdded: entry.processesAdded } : {}),
-      });
-    }
-    workerHistory.observe(entry);
-    info = entry.info ?? info;
-    context = entry.context ?? context;
-    pending = entry.pending ?? pending;
-    for (const command of entry.commands ?? []) commands.set(command.commandId, command);
-    if (entry.event) {
-      events.push(entry.event);
-      const next = foldNativeSessionAnalyticsEvent(analytics, entry.event);
-      if (hasNativeSessionAnalyticsAccumulatorData(next)) analytics = next;
-    }
-    if (entry.gracefulHostStop === true) gracefulHostStop = true;
-    else if (entry.info !== undefined || entry.event !== undefined) gracefulHostStop = false;
-  });
-  if (!lines) return undefined;
-  if (!info || !context) throw new Error('Native journal has no durable session identity');
-  if (info.executionNodeId !== state.executionNodeId)
-    throw new Error('Native journal belongs to another execution node');
-  const processes = journalProcesses(processEntries);
-  const pendingRequests = new Map(pending.map((event) => [event.request!.id, event]));
-  const record: SessionRecord = {
-    workerHistory,
-    conversations,
-    info,
-    context,
-    processes,
-    commands,
-    events,
-    ...(analytics ? { analytics } : {}),
-    pendingRequests,
-    sending: false,
-    ...(gracefulHostStop ? { gracefulHostStop: true } : {}),
+/** New processes as a delta, or the whole list once exited ones were pruned from it. */
+function journalProcessChange(
+  previous: ProcessIdentity[] | undefined,
+  processes: ProcessIdentity[],
+): Pick<JournalEntry, 'processes' | 'processesAdded'> {
+  const appended = !previous || previous.every((process, index) => processes[index] === process);
+  return appended ? { processesAdded: processes.slice(previous?.length ?? 0) } : { processes };
+}
+
+/** What changed since the last persisted entry, and the encodings to remember for next time. */
+function journalChange(
+  record: SessionRecord,
+  previous: PersistedSessionState,
+  event: NativeSessionEvent | undefined,
+) {
+  const encoded = {
+    info: JSON.stringify(record.info),
+    context: JSON.stringify(record.context),
+    pending: JSON.stringify([...record.pendingRequests.values()]),
+    processes: record.processes,
+    availableCommands: JSON.stringify(record.info.availableCommands),
   };
-  hydrateReplayedConversation(state, record);
-  state.persisted.set(record, {
-    info: JSON.stringify(info),
-    context: JSON.stringify(context),
-    processes,
-    pending: JSON.stringify(pending),
-    commands: new Map([...commands].map(([id, command]) => [id, JSON.stringify(command)])),
-  });
-  return record;
+  const commands = [...record.commands.values()].filter(
+    (command) => previous.commands.get(command.commandId) !== JSON.stringify(command),
+  );
+  const { processes } = encoded;
+  const entry: JournalEntry = {
+    ...(processes !== previous.processes && processes
+      ? journalProcessChange(previous.processes, processes)
+      : {}),
+    ...(encoded.info !== previous.info
+      ? { info: journalInfo(record.info, encoded.availableCommands, previous.availableCommands) }
+      : {}),
+    ...(encoded.context !== previous.context ? { context: record.context } : {}),
+    ...(encoded.pending !== previous.pending
+      ? { pending: [...record.pendingRequests.values()] }
+      : {}),
+    ...(commands.length ? { commands } : {}),
+    event,
+  };
+  return { entry, encoded, commands };
 }
 
 export function persistRecord(
@@ -285,33 +260,12 @@ export function persistRecord(
 ): void {
   // A late event from an archived session's stopped adapter must not recreate its journal.
   if (state.archived.has(record)) return;
+  // A write to an evicted session continues its journal from the replayed record.
+  hydrateRecord(state, record);
   const previous = state.persisted.get(record) ?? { commands: new Map<string, string>() };
-  const info = JSON.stringify(record.info);
-  const context = JSON.stringify(record.context);
-  const pending = JSON.stringify([...record.pendingRequests.values()]);
-  const processes = record.processes;
-  const commands = [...record.commands.values()].filter(
-    (command) => previous.commands.get(command.commandId) !== JSON.stringify(command),
-  );
-  const entry: JournalEntry = {
-    ...(processes !== previous.processes && processes
-      ? { processesAdded: processes.slice(previous.processes?.length ?? 0) }
-      : {}),
-    ...(info !== previous.info ? { info: record.info } : {}),
-    ...(context !== previous.context ? { context: record.context } : {}),
-    ...(pending !== previous.pending ? { pending: [...record.pendingRequests.values()] } : {}),
-    ...(commands.length ? { commands } : {}),
-    event,
-  };
-  if (
-    !event &&
-    !entry.info &&
-    !entry.context &&
-    !entry.pending &&
-    !entry.commands &&
-    !entry.processesAdded
-  )
-    return;
+  const { entry, encoded, commands } = journalChange(record, previous, event);
+  if (Object.keys(entry).length === 1 && !event) return;
+  const { info, context, pending, processes, availableCommands } = encoded;
   const journal = join(state.root, `${record.info.id}.journal`);
   const fd = openSync(journal, 'a', 0o600);
   try {
@@ -326,8 +280,15 @@ export function persistRecord(
     record.commands.updateQueue(command);
   }
   indexSessionWait(state, record);
-  state.persisted.set(record, { info, context, pending, processes, commands: previous.commands });
-  record.workerHistory.observe(entry);
+  state.persisted.set(record, {
+    info,
+    context,
+    pending,
+    processes,
+    commands: previous.commands,
+    availableCommands,
+  });
+  record.workerHistory.observe(entry.info ? { ...entry, info: record.info } : entry);
   if (entry.info || entry.commands || entry.pending)
     durableWrite(join(state.root, 'metadata.json'), { revision: randomUUID() });
   updateConversation(state, record, event, Boolean(entry.info || entry.commands || entry.pending));
@@ -344,7 +305,9 @@ export function sessionRecord(state: ManagerState, owner: string, id: string): S
     throw Object.assign(new Error('Native session not found for this principal'), {
       code: 'NOT_FOUND',
     });
-  return hydrateRecord(state, record);
+  hydrateRecord(state, record);
+  keepHydrated(state, record);
+  return record;
 }
 
 export function loadPersistedSessions(
@@ -442,6 +405,7 @@ export function archiveSessions(
     state.sessions.delete(sessionId);
     state.waitingSessions.delete(record);
     state.dormant.delete(record);
+    state.hydrated.delete(record);
     state.persisted.delete(record);
     rmSync(summaryPath(state, journal), { force: true });
     state.attachments.cleanupSession(sessionId);

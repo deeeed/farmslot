@@ -82,12 +82,24 @@ export interface JournalEntry {
   gracefulHostStop?: boolean;
 }
 
+export interface EventWindow {
+  /** Events before `events[0]`, no longer retained. */
+  before: number;
+  journal: string;
+  /** Encoded size of each retained event, and their total. */
+  sizes: number[];
+  bytes: number;
+}
+
 export interface SessionRecord {
   processes?: ProcessIdentity[];
   workerHistory: NativeWorkerHistory;
   conversations: Map<string, NativeConversationJournal>;
   info: NativeSessionInfo;
+  /** The most recent events; `eventWindow.before` earlier ones are only in the journal. */
   events: NativeSessionEvent[];
+  /** Absent until the first event is retained through `retainEvent`. */
+  eventWindow?: EventWindow;
   analytics?: NativeSessionAnalyticsAccumulator;
   adapter?: NativeAdapterSession;
   startup?: Promise<NativeAdapterSession>;
@@ -125,6 +137,8 @@ export interface PersistedSessionState {
   pending?: string;
   processes?: ProcessIdentity[];
   commands: Map<string, string>;
+  /** The last journaled `availableCommands`, encoded. */
+  availableCommands?: string;
 }
 
 export interface ManagerState {
@@ -142,6 +156,8 @@ export interface ManagerState {
   readonly archived: WeakSet<SessionRecord>;
   /** Journals of settled sessions not yet replayed in this host, by record. */
   readonly dormant: WeakMap<SessionRecord, string>;
+  /** Settled sessions replayed for a read, least recently read first; see `keepHydrated`. */
+  readonly hydrated: Set<SessionRecord>;
   upgradePrepared: boolean;
   /** Lifts the idle-runner fence; cleared when another fence replaces it, so it lifts only its own. */
   idleRunnerFence?: ReturnType<typeof setTimeout>;

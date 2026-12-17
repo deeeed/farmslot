@@ -71,6 +71,7 @@ export function reconcileMissingProcess(
   state: ManagerState,
   record: SessionRecord,
   observations?: ProcessMetadataCache,
+  { idle = false }: { idle?: boolean } = {},
 ): void {
   const pid = record.info.processPid;
   // A live adapter owns descendant cleanup. A recovered journal has no
@@ -100,6 +101,13 @@ export function reconcileMissingProcess(
   )
     return;
   record.info.processStopped = true;
+  if (idle) {
+    appendSessionEvent(state, record, {
+      type: 'session.closed',
+      data: { processStopped: true, processStopReason: 'process-missing' },
+    });
+    return;
+  }
   record.info.error ??= 'Native worker process is missing; its exit was not observed.';
   appendSessionEvent(state, record, {
     type: 'session.closed',

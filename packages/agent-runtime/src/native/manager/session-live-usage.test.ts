@@ -27,6 +27,7 @@ function makeState(root: string): ManagerState {
     persisted: new WeakMap(),
     archived: new WeakSet(),
     dormant: new WeakMap(),
+    hydrated: new Set(),
     upgradePrepared: false,
     pendingAdmissions: 0,
     scheduleQueuedInput: () => {},

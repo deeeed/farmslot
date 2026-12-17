@@ -10,7 +10,7 @@ import {
 import { acpTurnTokens, acpUsageUpdate } from './acp-usage.js';
 import { ClaudeTurnUsageTracker } from './claude-usage.js';
 import { CodexSessionUsageTracker } from './codex-usage.js';
-import { NativeWorkerHistory } from './worker-history.js';
+import { NativeWorkerHistory, noWorkerEvents } from './worker-history.js';
 
 function sessionInfo(runner: string, model: string): NativeSessionInfo {
   return {
@@ -63,7 +63,7 @@ function observeEvents(
       },
     });
   });
-  return history.read('lease-1', [], [], undefined, 10, 'gen-1');
+  return history.read('lease-1', noWorkerEvents, [], undefined, 10, 'gen-1');
 }
 
 test('Claude tracker adapts multi-block assistant deltas and result total_cost_usd into standardized LiveSessionUsage without double-counting', () => {

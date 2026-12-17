@@ -59,29 +59,31 @@ function truncateIncompleteJournalTailSync(fd: number, fileSize: number): number
   return 0;
 }
 
+/** One line, or none for an empty segment; `false` from the visitor ends the scan. */
 function flushJournalLine(
   carry: Buffer[],
   segment: Buffer,
-  visitor: (line: string) => void,
-): number {
+  visitor: JournalLineVisitor,
+): number | false {
   if (!carry.length) {
     if (!segment.length) return 0;
-    visitor(segment.toString('utf8'));
-    return 1;
+    return visitor(segment.toString('utf8')) === false ? false : 1;
   }
   if (segment.length) carry.push(segment);
   const raw = carry.length === 1 ? carry[0]! : Buffer.concat(carry);
   carry.length = 0;
   if (!raw.length) return 0;
-  visitor(raw.toString('utf8'));
-  return 1;
+  return visitor(raw.toString('utf8')) === false ? false : 1;
 }
+
+/** Returning `false` stops the scan after this line. */
+export type JournalLineVisitor = (line: string) => unknown;
 
 /**
  * Drop only an incomplete final write and stream every non-empty JSONL line in order using bounded
  * chunk reads, avoiding materializing large journals into a single string/array.
  */
-export function forEachJournalLineSync(path: string, visitor: (line: string) => void): number {
+export function forEachJournalLineSync(path: string, visitor: JournalLineVisitor): number {
   const fd = openSync(path, 'r+');
   try {
     const validEnd = truncateIncompleteJournalTailSync(fd, fstatSync(fd).size);
@@ -101,7 +103,9 @@ export function forEachJournalLineSync(path: string, visitor: (line: string) => 
           carry.push(Buffer.from(chunk.subarray(start, bytesRead)));
           break;
         }
-        count += flushJournalLine(carry, chunk.subarray(start, newline), visitor);
+        const flushed = flushJournalLine(carry, chunk.subarray(start, newline), visitor);
+        if (flushed === false) return count + 1;
+        count += flushed;
         start = newline + 1;
       }
     }

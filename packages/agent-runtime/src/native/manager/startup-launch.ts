@@ -28,18 +28,26 @@ import { persistRecord } from './journal.js';
 import type { NativeRunnerTransport, resolveFilesystemProtection } from './startup-validation.js';
 import type { ManagerState, SessionRecord } from './types.js';
 
-function recordProcessSnapshot(
+const processKey = (process: ProcessIdentity) => `${process.pid}:${process.identity}`;
+
+/**
+ * Record the runner's live process tree. A snapshot is the whole owned tree, so a recorded child
+ * missing from it has exited and is dropped; the leader stays for cleanup evidence.
+ */
+export function recordProcessSnapshot(
   state: ManagerState,
   record: SessionRecord,
   snapshot: ProcessIdentity[],
 ): void {
-  const known = new Map(
-    (record.processes ?? []).map((process) => [`${process.pid}:${process.identity}`, process]),
+  const live = new Set(snapshot.map(processKey));
+  const recorded = record.processes ?? [];
+  const kept = recorded.filter(
+    (process) => live.has(processKey(process)) || process.pid === record.info.processPid,
   );
-  const count = known.size;
-  for (const process of snapshot) known.set(`${process.pid}:${process.identity}`, process);
-  if (record.processes === undefined || known.size !== count) {
-    record.processes = [...known.values()];
+  const known = new Set(kept.map(processKey));
+  const added = snapshot.filter((process) => !known.has(processKey(process)));
+  if (record.processes === undefined || added.length || kept.length !== recorded.length) {
+    record.processes = [...kept, ...added];
     persistRecord(state, record);
   }
 }

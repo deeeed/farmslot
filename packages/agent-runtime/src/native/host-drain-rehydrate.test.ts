@@ -117,7 +117,7 @@ test('drain-on-idle retires stale host without host-identity-invalid and re-hydr
   }
 });
 
-test('graceful idle retirement removes host.json on supervisor exit while a host crash still marks sessions failed', async () => {
+test('graceful idle retirement removes host.json on supervisor exit and a host crash closes an idle session without failing it', async () => {
   const fixture = setup({ manualTurns: true });
   const client = new NativeSessionClient(fixture.root);
   client.setRefreshPolicy(async () => new Map());
@@ -142,7 +142,7 @@ test('graceful idle retirement removes host.json on supervisor exit while a host
     assert.equal(retired.state, 'closed');
     assert.equal(retired.error, undefined);
 
-    // Contrast with an unplanned host crash (SIGKILL): session must still be marked failed.
+    // An unplanned host crash (SIGKILL) while idle lost no input: the session closes, not fails.
     const crashed = await client.create('owner', { runner: 'codex', cwd: fixture.cwd });
     await client.send('owner', crashed.id, 't2', 'first');
     await fixture.completeTurn();
@@ -154,8 +154,9 @@ test('graceful idle retirement removes host.json on supervisor exit while a host
 
     await client.warm();
     const afterCrash = await client.inspect('owner', crashed.id);
-    assert.equal(afterCrash.state, 'failed');
-    assert.match(afterCrash.recovery ?? '', /Native host stopped/);
+    assert.equal(afterCrash.state, 'closed');
+    assert.equal(afterCrash.error, undefined);
+    assert.match(afterCrash.recovery ?? '', /Native host stopped while this session was idle/);
   } finally {
     await stopNativeStack(fixture);
   }
