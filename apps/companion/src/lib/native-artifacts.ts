@@ -1,4 +1,5 @@
 export {
+  applyQueuedCardReplies,
   artifactKindLabel,
   type CardReceiptLookup,
   type ConversationArtifactCard,
@@ -7,6 +8,7 @@ export {
   countConversationArtifactDecisions,
   extractConversationArtifacts,
   inferredCardReceipts,
+  queuedCardReplyReceipts,
   splitConversationArtifacts,
   summarizeArtifactCard,
 } from '@farmslot/protocol/native-session-models/artifacts';

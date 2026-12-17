@@ -3,7 +3,13 @@ import test from 'node:test';
 
 import { chatMarkdownHtml } from '../../utils/markdown.js';
 
-import { fitScale, zoomFloor } from './mermaid-dialog.js';
+import {
+  ARROW_PAN_SHIFT_MULTIPLIER,
+  ARROW_PAN_STEP_PX,
+  arrowPanDelta,
+  fitScale,
+  zoomFloor,
+} from './mermaid-dialog.js';
 import {
   buildRendererSrcdoc,
   MERMAID_RENDERER_CSP,
@@ -112,4 +118,17 @@ test('a mermaid fence closes only on a line of its own character, at least as lo
   assert.match(chatMarkdownHtml('~~~mermaid\ngraph TD\n```'), /data-complete="false"/);
   // marked keeps a closing line that ends in a tab inside the code: the block is not closed.
   assert.match(chatMarkdownHtml('```mermaid\ngraph TD\n```\t'), /data-complete="false"/);
+});
+
+test('arrowPanDelta maps arrow keys to viewport pan steps and ignores other keys', () => {
+  assert.deepEqual(arrowPanDelta('ArrowLeft'), { dx: ARROW_PAN_STEP_PX, dy: 0 });
+  assert.deepEqual(arrowPanDelta('ArrowRight'), { dx: -ARROW_PAN_STEP_PX, dy: 0 });
+  assert.deepEqual(arrowPanDelta('ArrowUp'), { dx: 0, dy: ARROW_PAN_STEP_PX });
+  assert.deepEqual(arrowPanDelta('ArrowDown'), { dx: 0, dy: -ARROW_PAN_STEP_PX });
+  assert.deepEqual(arrowPanDelta('ArrowRight', true), {
+    dx: -ARROW_PAN_STEP_PX * ARROW_PAN_SHIFT_MULTIPLIER,
+    dy: 0,
+  });
+  assert.equal(arrowPanDelta('Enter'), null);
+  assert.equal(arrowPanDelta('Escape'), null);
 });

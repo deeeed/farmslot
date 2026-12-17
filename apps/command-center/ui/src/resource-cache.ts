@@ -22,7 +22,7 @@ import {
   resourceStoreScopeId,
 } from '@farmslot/protocol/client-cache';
 
-import { createOwnerContentPrefetch, fetchRunArtifactBytes } from './content-prefetch.js';
+import type { OwnerContentPrefetch } from './content-prefetch.js';
 import { retireDraftScope } from './draft-scopes.js';
 import { gateway } from './gateway-client.js';
 
@@ -79,33 +79,68 @@ function connectionInputs(): ResourceConnectionInputs {
   };
 }
 
-const contentPrefetch = createOwnerContentPrefetch({
-  transport: createResourceCacheTransport(
-    {
-      get resourceConnectionReason() {
-        return gateway.resourceConnectionReason;
-      },
-      requestResource: (method, params, signal) => gateway.requestResource(method, params, signal),
-      subscribe: (event, listener) => gateway.subscribe(event, listener),
-      reconnect: () => gateway.reconnect(),
-      onConnectionChange(listener) {
-        // A hidden tab pauses prefetch, so visibility counts as a connection change.
-        const stop = gateway.onConnectionChange(() => listener());
-        document.addEventListener('visibilitychange', listener);
-        return () => {
-          stop();
-          document.removeEventListener('visibilitychange', listener);
-        };
-      },
-    },
-    connectionInputs,
-  ),
-  request: (method, params, signal) => gateway.request(method, params, { signal }),
-  readArtifact: fetchRunArtifactBytes,
-  defaultBranch: (run) => defaultBranch?.(run),
-});
+let contentPrefetch: OwnerContentPrefetch | undefined;
+let contentPrefetchLoad: Promise<OwnerContentPrefetch> | undefined;
+let contentPrefetchTargetsSnapshot: readonly ContentPrefetchTarget[] = [];
+
+function loadContentPrefetch(): Promise<OwnerContentPrefetch> {
+  if (contentPrefetch) return Promise.resolve(contentPrefetch);
+  contentPrefetchLoad ??= import('./content-prefetch.js')
+    .then(({ createOwnerContentPrefetch, fetchRunArtifactBytes }) => {
+      contentPrefetch = createOwnerContentPrefetch({
+        transport: createResourceCacheTransport(
+          {
+            get resourceConnectionReason() {
+              return gateway.resourceConnectionReason;
+            },
+            requestResource: (method, params, signal) =>
+              gateway.requestResource(method, params, signal),
+            subscribe: (event, listener) => gateway.subscribe(event, listener),
+            reconnect: () => gateway.reconnect(),
+            onConnectionChange(listener) {
+              // A hidden tab pauses prefetch, so visibility counts as a connection change.
+              const stop = gateway.onConnectionChange(() => listener());
+              document.addEventListener('visibilitychange', listener);
+              return () => {
+                stop();
+                document.removeEventListener('visibilitychange', listener);
+              };
+            },
+          },
+          connectionInputs,
+        ),
+        request: (method, params, signal) => gateway.request(method, params, { signal }),
+        readArtifact: fetchRunArtifactBytes,
+        defaultBranch: (run) => defaultBranch?.(run),
+      });
+      contentPrefetch.setTargets(contentPrefetchTargetsSnapshot);
+      return contentPrefetch;
+    })
+    .catch((error: unknown) => {
+      contentPrefetchLoad = undefined;
+      throw error;
+    });
+  return contentPrefetchLoad;
+}
+
 function syncContentPrefetch(): void {
-  contentPrefetch.sync(owner.cache, owner.cache !== undefined && owner.cache === persistentCache);
+  const active = owner.cache !== undefined && owner.cache === persistentCache;
+  if (!active) {
+    contentPrefetch?.sync(owner.cache, false);
+    return;
+  }
+  if (contentPrefetch) {
+    contentPrefetch.sync(owner.cache, true);
+    return;
+  }
+  void loadContentPrefetch()
+    .then((prefetch) => {
+      prefetch.sync(owner.cache, owner.cache !== undefined && owner.cache === persistentCache);
+    })
+    .catch((error: unknown) => {
+      // Background artifact prefetch is optional; direct view reads still fetch on demand.
+      console.warn('[resource-cache] failed to load content prefetcher:', error);
+    });
 }
 let draftStorage: Promise<DraftStorage> | undefined;
 let drafts: Promise<DraftStore> | undefined;
@@ -256,7 +291,8 @@ export function setContentPrefetchTargets(
   runDefaultBranch?: (run: Run) => string | undefined,
 ): void {
   defaultBranch = runDefaultBranch;
-  contentPrefetch.setTargets(targets);
+  contentPrefetchTargetsSnapshot = targets;
+  contentPrefetch?.setTargets(targets);
 }
 export function subscribeResourceCache(listener: () => void): () => void {
   listeners.add(listener);

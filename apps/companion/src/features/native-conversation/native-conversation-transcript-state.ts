@@ -10,7 +10,11 @@ import {
 import { nativeDeliveryLabel, type NativeTimelineRow } from '@farmslot/protocol/client-cache';
 
 import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
-import { extractConversationArtifacts, inferredCardReceipts } from '../../lib/native-artifacts';
+import {
+  extractConversationArtifacts,
+  inferredCardReceipts,
+  queuedCardReplyReceipts,
+} from '../../lib/native-artifacts';
 import {
   type NativeTranscriptItem,
   nativeTranscriptListForMode,
@@ -297,25 +301,48 @@ function useTranscriptListExtraData(params: {
   );
 }
 
+/**
+ * Combines local receipts with replies inferred from later transcript turns and replies still
+ * waiting in the host queue (including same-id card reissues), matching Command Center.
+ */
+export function resolveEffectiveCardReceipts(
+  entries: Controller['viewModel']['entries'],
+  sessionScope: string,
+  local: Controller['viewModel']['cardReceipts'],
+  commands: Controller['viewModel']['commands'],
+): Controller['viewModel']['cardReceipts'] {
+  const extracted = extractConversationArtifacts(entries, {
+    sessionScope,
+    cardReceipts: local,
+  });
+  const fromReplies = inferredCardReceipts(extracted);
+  const fromQueue = queuedCardReplyReceipts(extracted, commands);
+  if (!Object.keys(fromReplies).length && !Object.keys(fromQueue).length) return local;
+  return { ...fromReplies, ...fromQueue, ...local };
+}
+
 function useEffectiveCardReceipts(
   entries: Controller['viewModel']['entries'],
   sessionScope: string,
   local: Controller['viewModel']['cardReceipts'],
+  commands: Controller['viewModel']['commands'],
 ): Controller['viewModel']['cardReceipts'] {
-  const inferred = useMemo(
-    () =>
-      inferredCardReceipts(
-        extractConversationArtifacts(entries, { sessionScope, cardReceipts: local }),
-      ),
-    [entries, sessionScope, local],
-  );
-  const signature = JSON.stringify(inferred);
+  const derived = useMemo(() => {
+    const extracted = extractConversationArtifacts(entries, {
+      sessionScope,
+      cardReceipts: local,
+    });
+    const fromReplies = inferredCardReceipts(extracted);
+    const fromQueue = queuedCardReplyReceipts(extracted, commands);
+    return Object.keys(fromQueue).length ? { ...fromReplies, ...fromQueue } : fromReplies;
+  }, [entries, sessionScope, local, commands]);
+  const signature = JSON.stringify(derived);
   const kept = useRef<{ signature: string; local: typeof local; value: typeof local }>(undefined);
   if (kept.current?.signature !== signature || kept.current.local !== local)
     kept.current = {
       signature,
       local,
-      value: signature === '{}' ? local : { ...local, ...inferred },
+      value: signature === '{}' ? local : { ...derived, ...local },
     };
   return kept.current.value;
 }
@@ -365,11 +392,12 @@ export function useTranscriptDerivedState(params: UseTranscriptDerivedStateParam
 
   const signatures = useMemo(() => buildTranscriptSignatures(derived), [derived]);
   const delivery = nativeDeliveryLabel(vm.receipt);
-  // Cards answered on another device lock here too, like the cards sheet shows them.
+  // Cards answered on another device or waiting in the host queue lock here too, like the cards sheet shows them.
   const cardReceipts = useEffectiveCardReceipts(
     vm.entries,
     params.cardSessionScope,
     vm.cardReceipts,
+    vm.commands,
   );
   const input =
     cardReceipts === vm.cardReceipts ? params : { ...params, vm: { ...vm, cardReceipts } };

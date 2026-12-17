@@ -5,6 +5,8 @@ import React, { type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import {
+  formatChoiceCardReply,
+  formatConfirmCardReply,
   NATIVE_ATTACHMENT_MAX_COUNT,
   type NativeProfileInfo,
   type NativeSessionInfo,
@@ -811,6 +813,141 @@ test('header leads with open decisions and the cards sheet splits Open and Past 
   pressHandlers.get('companion-native-artifact-item-2-0-handle')?.();
   assert.deepEqual(dismissed, ['local:conversation:2:0']);
   assert.deepEqual(selected, ['local:conversation:2:0']);
+});
+
+test('queued host card replies mark reissued and remote-replied cards pending in header, transcript, and sheet', async () => {
+  const fence = (card: Record<string, unknown>) =>
+    ['```farmslot-card', JSON.stringify(card), '```'].join('\n');
+  const reissuedCard = {
+    version: 1 as const,
+    id: 'deploy-env',
+    kind: 'choice' as const,
+    title: 'Deploy target',
+    questions: [{ id: 'q', prompt: 'Target', options: [{ label: 'Canary' }, { label: 'Prod' }] }],
+  };
+  const remoteCard = {
+    version: 1 as const,
+    kind: 'confirm' as const,
+    title: 'Run migration?',
+  };
+  const entries = [
+    {
+      key: 2,
+      kind: 'assistant' as const,
+      text: fence(reissuedCard),
+      event: {
+        sessionId: 'conversation',
+        generation: 'generation',
+        sequence: 2,
+        at: '2026-01-01T00:00:02.000Z',
+        type: 'text.delta' as const,
+        text: fence(reissuedCard),
+      },
+    },
+    {
+      key: 3,
+      kind: 'assistant' as const,
+      text: [fence(reissuedCard), fence(remoteCard)].join('\n\n'),
+      event: {
+        sessionId: 'conversation',
+        generation: 'generation',
+        sequence: 3,
+        at: '2026-01-01T00:00:03.000Z',
+        type: 'text.delta' as const,
+        text: [fence(reissuedCard), fence(remoteCard)].join('\n\n'),
+      },
+    },
+  ];
+  const commands = [
+    {
+      commandId: 'other-client-msg',
+      generation: 'generation',
+      accepted: true,
+      state: 'accepted' as const,
+      queued: true,
+      submitted: false,
+      text: 'Hold on a second',
+    },
+    {
+      commandId: 'card-reply-1',
+      generation: 'generation',
+      accepted: true,
+      state: 'accepted' as const,
+      queued: true,
+      submitted: false,
+      text: formatChoiceCardReply(reissuedCard, { q: ['Canary'] }),
+    },
+    {
+      commandId: 'card-reply-2',
+      generation: 'generation',
+      accepted: true,
+      state: 'accepted' as const,
+      queued: true,
+      submitted: false,
+      text: formatConfirmCardReply(remoteCard, { decision: 'confirm' }),
+    },
+  ];
+  const localCardReceipts = {
+    'local:conversation:2:0': {
+      phase: 'queued' as const,
+      commandId: 'card-reply-1',
+      summary: 'Canary',
+    },
+  };
+
+  // Header reflects 0 open decisions (Cards (3), never "Cards: N open") when all replies are queued.
+  const header = await renderConversation('running', {
+    entries,
+    commands,
+    cardReceipts: localCardReceipts,
+  });
+  assert.match(header, /Cards \(3\)/);
+  assert.doesNotMatch(header, /Cards: \d+ open/);
+
+  // Transcript effective receipts propagate the queued reply to the reissued card and remote card.
+  const { resolveEffectiveCardReceipts } = await import('./native-conversation-transcript-state');
+  const effective = resolveEffectiveCardReceipts(
+    entries,
+    'local:conversation',
+    localCardReceipts,
+    commands,
+  );
+  assert.deepEqual(effective['local:conversation:3:0'], {
+    phase: 'queued',
+    commandId: 'card-reply-1',
+    summary: 'Canary',
+  });
+  assert.deepEqual(effective['local:conversation:3:1'], {
+    phase: 'queued',
+    commandId: 'card-reply-2',
+    summary: 'Confirmed (Confirm)',
+  });
+
+  // Cards sheet lists 0 Open (0 Dismiss buttons) and 3 Past items with Queued status.
+  const { NativeArtifactsSheet } = await import('./components/NativeArtifactsSheet');
+  const { applyQueuedCardReplies, extractConversationArtifacts } =
+    await import('../../lib/native-artifacts');
+  const items = applyQueuedCardReplies(
+    extractConversationArtifacts(entries, {
+      sessionScope: 'local:conversation',
+      cardReceipts: localCardReceipts,
+    }),
+    commands,
+  );
+  const modal = NativeArtifactsSheet.type({
+    visible: true,
+    items,
+    onClose: () => {},
+    onSelect: () => {},
+    onDismiss: () => {},
+  });
+  const sheet = renderToStaticMarkup(
+    React.createElement(React.Fragment, null, modal.props.children),
+  );
+  assert.match(sheet, /Open \(0\)/);
+  assert.match(sheet, /Past \(3\)/);
+  assert.match(sheet, /Queued/);
+  assert.doesNotMatch(sheet, /-dismiss"/);
 });
 
 test('header renders live context fill pill only when real usage exists on session events', async () => {

@@ -27,7 +27,7 @@ export interface NativeConversationModalsProps {
   vm: Screen['viewModel'];
   actions: Screen['actions'];
   artifactsOpen: boolean;
-  artifacts: ConversationArtifactItem[];
+  artifacts: readonly ConversationArtifactItem[];
   onCloseArtifacts: () => void;
   onSelectArtifact: (item: ConversationArtifactItem) => void;
   contextMeterOpen: boolean;

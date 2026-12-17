@@ -1,5 +1,11 @@
-import { viewChoiceField, viewIntegerField, viewTextField } from '@farmslot/protocol';
+import {
+  type NativeWorkspaceReadResult,
+  viewChoiceField,
+  viewIntegerField,
+  viewTextField,
+} from '@farmslot/protocol';
 
+import { buildEditorUrl, type EditorId } from '../../../utils/editor-links.js';
 import {
   clampNativeWorkspaceNavWidth,
   writeNativeWorkspaceNavWidth,
@@ -163,4 +169,28 @@ export class HoverPrefetchScheduler {
     }
     this.pendingKey = '';
   }
+}
+
+/** Resolves the editor URL for the current workspace selection, or null when no valid target exists. */
+export function resolveWorkspaceEditorUrl(params: {
+  editor?: EditorId;
+  cwd?: string;
+  host?: string;
+  externalPath?: string;
+  selected?: string;
+  source?: Pick<NativeWorkspaceReadResult, 'path' | 'externalSource'>;
+  line?: number;
+}): string | null {
+  const activeExternal = params.externalPath?.trim() || '';
+  const confinedPath = activeExternal && !params.source?.externalSource && params.source?.path;
+  const absolutePath = !confinedPath && activeExternal.startsWith('/') ? activeExternal : undefined;
+  if (activeExternal && !confinedPath && !absolutePath) return null;
+  return buildEditorUrl({
+    editor: params.editor ?? 'cursor',
+    cwd: params.cwd ?? '',
+    absolutePath,
+    relativePath: confinedPath || params.selected || undefined,
+    line: params.line && params.line > 0 ? params.line : undefined,
+    host: params.host || undefined,
+  });
 }

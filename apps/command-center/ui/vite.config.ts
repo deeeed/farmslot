@@ -158,6 +158,24 @@ export default defineConfig({
           if (id.includes('/packages/protocol/src/client-cache/execution-plan-view.ts')) {
             return 'execution-plan-view';
           }
+          // Never pin the barrel `index.ts` or non-cold-start client-cache modules (plan summary,
+          // diffs, context meter, profile issues, stored artifact response readers, background
+          // prefetch, conformance) to `protocol-cache`; otherwise Rollup pulls their dependencies
+          // (such as `diff`) into the cold-start graph.
+          if (
+            id.includes('/packages/protocol/src/client-cache/index.ts') ||
+            id.includes('/packages/protocol/src/client-cache/execution-plan.ts') ||
+            id.includes('/packages/protocol/src/client-cache/text-diff.ts') ||
+            id.includes('/packages/protocol/src/client-cache/native-context-meter.ts') ||
+            id.includes('/packages/protocol/src/client-cache/native-profile-read-issue.ts') ||
+            id.includes('/packages/protocol/src/client-cache/artifact-response.ts') ||
+            id.includes('/packages/protocol/src/client-cache/prefetch.ts') ||
+            id.includes('/packages/protocol/src/client-cache/prefetch-state.ts') ||
+            id.includes('/packages/protocol/src/client-cache/diff-apply.ts') ||
+            id.includes('/packages/protocol/src/client-cache/conformance.ts')
+          ) {
+            return undefined;
+          }
           if (
             id.includes('/packages/protocol/src/surfaces/view-links-schema.ts') ||
             id.includes('/packages/protocol/src/client-cache/') ||
