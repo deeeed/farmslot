@@ -50,15 +50,8 @@ const escalationCommandId = (node: string, sessionId: string, requestId: string)
 
 function isConfirmedNonAdmitted(receipt: unknown): boolean {
   if (!receipt || typeof receipt !== 'object') return false;
-  const r = receipt as {
-    admitted?: unknown;
-    state?: unknown;
-    queued?: unknown;
-    submitted?: unknown;
-    accepted?: unknown;
-  };
-  if (r.admitted === false) return true;
-  return r.state === 'failed' && !r.queued && !r.submitted && !r.accepted;
+  const r = receipt as Record<string, unknown>;
+  return r.admitted === false || (r.state === 'failed' && !r.queued && !r.submitted && !r.accepted);
 }
 
 function summarizePendingRequest({ request }: OpenPendingRequestEvent): string {
@@ -118,19 +111,14 @@ const DEFAULT_PORTS: WaitingEscalationPorts = {
   subscribeChanges: onNativeSessionChange,
 };
 
-interface NodeGroup {
-  owner: string;
-  node: string;
-  records: SessionLinksRecord[];
-}
-
 export class NativeWaitingEscalationMonitor {
   private readonly notifiedByChild = new Map<string, Set<string>>();
+  private readonly notifiedChildrenByGroup = new Map<string, Set<string>>();
   private readonly subscriptions = new Map<string, () => void>();
   private readonly failedNodes = new Set<string>();
+  private readonly inFlightByGroup = new Map<string, Promise<void>>();
+  private readonly rerunByGroup = new Set<string>();
   private sweepTimer?: ReturnType<typeof setInterval>;
-  private inFlight?: Promise<void>;
-  private rerunRequested = false;
   private active = false;
   private epoch = 0;
 
@@ -153,14 +141,35 @@ export class NativeWaitingEscalationMonitor {
     for (const unsubscribe of this.subscriptions.values()) unsubscribe();
     this.subscriptions.clear();
     this.notifiedByChild.clear();
+    this.notifiedChildrenByGroup.clear();
     this.failedNodes.clear();
-    this.rerunRequested = false;
+    this.inFlightByGroup.clear();
+    this.rerunByGroup.clear();
   }
 
-  notifyNode(executionNodeId: string, ownerPrincipalId: string): void {
+  notifyNode(executionNodeId: string, ownerPrincipalId?: string): void {
     if (!this.active) return;
-    this.ensureSubscription(executionNodeId, ownerPrincipalId);
-    this.triggerSweep();
+    if (ownerPrincipalId) {
+      this.ensureSubscription(executionNodeId, ownerPrincipalId);
+      this.triggerGroupSweep(executionNodeId, ownerPrincipalId);
+      return;
+    }
+    const owners = new Set<string>();
+    const prefix = `${executionNodeId}\u0000`;
+    for (const key of this.subscriptions.keys()) {
+      if (key.startsWith(prefix)) owners.add(key.slice(prefix.length));
+    }
+    if (owners.size === 0) {
+      for (const record of this.ports.getRecords()) {
+        if (record.executionNodeId === executionNodeId && record.hierarchy?.parentSessionId) {
+          owners.add(record.ownerPrincipalId);
+        }
+      }
+    }
+    for (const owner of owners) {
+      this.ensureSubscription(executionNodeId, owner);
+      this.triggerGroupSweep(executionNodeId, owner);
+    }
   }
 
   trackedRequestCount(executionNodeId: string, sessionId: string): number {
@@ -169,63 +178,92 @@ export class NativeWaitingEscalationMonitor {
 
   triggerSweep(): void {
     if (!this.active) return;
-    if (this.inFlight) {
-      this.rerunRequested = true;
-      return;
+    const groups = this.discoverLinkedGroups();
+    this.syncSubscriptions(groups);
+    for (const [node, owner] of groups.values()) {
+      this.triggerGroupSweep(node, owner);
     }
-    this.inFlight = this.sweep()
-      .catch((error: unknown) => {
-        // Sweep errors are logged; the next change event or periodic tick retries safely.
-        console.warn('[waiting-escalation] sweep failed:', error);
-      })
-      .finally(() => {
-        this.inFlight = undefined;
-        if (this.rerunRequested && this.active) {
-          this.rerunRequested = false;
-          this.triggerSweep();
-        }
-      });
+  }
+
+  triggerGroupSweep(node: string, owner: string): void {
+    if (!this.active) return;
+    void this.runGroup(node, owner, this.epoch, true);
   }
 
   async sweep(): Promise<void> {
     const epoch = this.epoch;
-    const childRecords = this.ports
-      .getRecords()
-      .filter((r) => Boolean(r.hierarchy?.parentSessionId));
-    this.syncSubscriptions(childRecords);
-    const activeKeys = new Set(childRecords.map((r) => pairKey(r.executionNodeId, r.sessionId)));
-    for (const key of this.notifiedByChild.keys()) {
-      if (!activeKeys.has(key)) this.notifiedByChild.delete(key);
-    }
-    if (childRecords.length === 0) return;
-
-    const groups = new Map<string, NodeGroup>();
-    for (const record of childRecords) {
-      const key = pairKey(record.executionNodeId, record.ownerPrincipalId);
-      let group = groups.get(key);
-      if (!group) {
-        group = { owner: record.ownerPrincipalId, node: record.executionNodeId, records: [] };
-        groups.set(key, group);
-      }
-      group.records.push(record);
-    }
-
+    const groups = this.discoverLinkedGroups();
+    this.syncSubscriptions(groups);
+    if (groups.size === 0) return;
     await Promise.allSettled(
-      [...groups.values()].map((group) => this.sweepNodeGroup(group, epoch)),
+      [...groups.values()].map(([node, owner]) => this.runGroup(node, owner, epoch, false)),
     );
   }
 
-  private async sweepNodeGroup(group: NodeGroup, epoch: number): Promise<void> {
-    const nodeKey = pairKey(group.node, group.owner);
+  private runGroup(
+    node: string,
+    owner: string,
+    epoch: number,
+    catchErrors: boolean,
+  ): Promise<void> {
+    const key = pairKey(node, owner);
+    const existing = this.inFlightByGroup.get(key);
+    if (existing) {
+      this.rerunByGroup.add(key);
+      return existing;
+    }
+    const base = this.sweepNodeGroup(node, owner, epoch);
+    const handled = catchErrors
+      ? base.catch((error: unknown) => {
+          // Group sweep errors are logged; the next change event or periodic tick retries safely.
+          console.warn(`[waiting-escalation] sweep failed for ${node}:`, error);
+        })
+      : base;
+    const work = handled.finally(() => {
+      if (this.inFlightByGroup.get(key) === work) this.inFlightByGroup.delete(key);
+      if (this.rerunByGroup.delete(key) && this.active && epoch === this.epoch) {
+        this.triggerGroupSweep(node, owner);
+      }
+    });
+    this.inFlightByGroup.set(key, work);
+    return work;
+  }
+
+  private discoverLinkedGroups(): Map<string, readonly [string, string]> {
+    const groups = new Map<string, readonly [string, string]>();
+    const activeChildKeys = new Set<string>();
+    for (const r of this.ports.getRecords()) {
+      if (!r.hierarchy?.parentSessionId) continue;
+      groups.set(pairKey(r.executionNodeId, r.ownerPrincipalId), [
+        r.executionNodeId,
+        r.ownerPrincipalId,
+      ]);
+      activeChildKeys.add(pairKey(r.executionNodeId, r.sessionId));
+    }
+    for (const key of this.notifiedByChild.keys()) {
+      if (!activeChildKeys.has(key)) this.notifiedByChild.delete(key);
+    }
+    for (const [groupKey, childIds] of this.notifiedChildrenByGroup) {
+      const node = groupKey.split('\u0000', 1)[0] ?? '';
+      for (const sessionId of childIds) {
+        if (!activeChildKeys.has(pairKey(node, sessionId))) childIds.delete(sessionId);
+      }
+      if (childIds.size === 0) this.notifiedChildrenByGroup.delete(groupKey);
+    }
+    return groups;
+  }
+
+  private async sweepNodeGroup(node: string, owner: string, epoch: number): Promise<void> {
+    const groupKey = pairKey(node, owner);
     let waits: readonly NativeSessionWait[];
     try {
-      waits = await this.ports.listWaits(group.owner, group.node);
-      this.failedNodes.delete(nodeKey);
+      waits = await this.ports.listWaits(owner, node);
+      this.failedNodes.delete(groupKey);
     } catch (error) {
-      if (!this.failedNodes.has(nodeKey)) {
-        this.failedNodes.add(nodeKey);
+      if (!this.failedNodes.has(groupKey)) {
+        this.failedNodes.add(groupKey);
         // Keep dedup entries intact while node is unreachable so reconnects do not drop state.
-        console.warn(`[waiting-escalation] listWaits failed for ${group.node}:`, error);
+        console.warn(`[waiting-escalation] listWaits failed for ${node}:`, error);
       }
       return;
     }
@@ -236,14 +274,22 @@ export class NativeWaitingEscalationMonitor {
       if (wait.pendingRequestSince) pendingById.set(wait.id, wait);
     }
 
-    for (const record of group.records) {
-      if (epoch !== this.epoch) return;
-      const cKey = pairKey(record.executionNodeId, record.sessionId);
-      if (!pendingById.has(record.sessionId)) {
-        this.notifiedByChild.delete(cKey);
-        continue;
+    // Clear dedup for previously notified children in this group that no longer have pending waits.
+    const trackedInGroup = this.notifiedChildrenByGroup.get(groupKey);
+    if (trackedInGroup) {
+      for (const sessionId of trackedInGroup) {
+        if (!pendingById.has(sessionId)) {
+          this.clearChildDedup(groupKey, pairKey(node, sessionId), sessionId);
+        }
       }
-      await this.evaluateWaitingChild(record, cKey, epoch);
+    }
+
+    // Look up linked child records by ID directly from active waits without scanning history.
+    for (const wait of pendingById.values()) {
+      if (epoch !== this.epoch) return;
+      const record = this.ports.getRecord({ executionNodeId: node, sessionId: wait.id });
+      if (!record?.hierarchy?.parentSessionId || record.ownerPrincipalId !== owner) continue;
+      await this.evaluateWaitingChild(record, groupKey, pairKey(node, record.sessionId), epoch);
     }
   }
 
@@ -278,24 +324,64 @@ export class NativeWaitingEscalationMonitor {
     }
   }
 
-  private reconcileDedup(cKey: string, activeRequestIds: ReadonlySet<string>): void {
+  private recordReservation(
+    groupKey: string,
+    cKey: string,
+    sessionId: string,
+    requestId: string,
+  ): void {
+    let notified = this.notifiedByChild.get(cKey);
+    if (!notified) {
+      notified = new Set<string>();
+      this.notifiedByChild.set(cKey, notified);
+    }
+    notified.add(requestId);
+    let tracked = this.notifiedChildrenByGroup.get(groupKey);
+    if (!tracked) {
+      tracked = new Set<string>();
+      this.notifiedChildrenByGroup.set(groupKey, tracked);
+    }
+    tracked.add(sessionId);
+  }
+
+  private clearChildDedup(groupKey: string, cKey: string, sessionId: string): void {
+    this.notifiedByChild.delete(cKey);
+    const tracked = this.notifiedChildrenByGroup.get(groupKey);
+    if (tracked) {
+      tracked.delete(sessionId);
+      if (tracked.size === 0) this.notifiedChildrenByGroup.delete(groupKey);
+    }
+  }
+
+  private reconcileDedup(
+    groupKey: string,
+    cKey: string,
+    sessionId: string,
+    activeRequestIds: ReadonlySet<string>,
+  ): void {
     const notified = this.notifiedByChild.get(cKey);
     if (!notified) return;
     for (const reqId of notified) {
       if (!activeRequestIds.has(reqId)) notified.delete(reqId);
     }
-    if (notified.size === 0) this.notifiedByChild.delete(cKey);
+    if (notified.size === 0) this.clearChildDedup(groupKey, cKey, sessionId);
   }
 
-  private releaseReservation(cKey: string, requestId: string): void {
+  private releaseReservation(
+    groupKey: string,
+    cKey: string,
+    sessionId: string,
+    requestId: string,
+  ): void {
     const notified = this.notifiedByChild.get(cKey);
     if (!notified) return;
     notified.delete(requestId);
-    if (notified.size === 0) this.notifiedByChild.delete(cKey);
+    if (notified.size === 0) this.clearChildDedup(groupKey, cKey, sessionId);
   }
 
   private async evaluateWaitingChild(
     record: SessionLinksRecord,
+    groupKey: string,
     cKey: string,
     epoch: number,
   ): Promise<void> {
@@ -321,30 +407,31 @@ export class NativeWaitingEscalationMonitor {
       child.state === 'closed' ||
       child.state === 'failed'
     ) {
-      this.notifiedByChild.delete(cKey);
+      this.clearChildDedup(groupKey, cKey, record.sessionId);
       return;
     }
 
     const openRequests = extractOpenPendingRequests(snapshot.pendingRequests);
-    this.reconcileDedup(cKey, new Set(openRequests.map((event) => event.request.id)));
-    const existing = this.notifiedByChild.get(cKey);
-    const pendingToSend = openRequests.filter((event) => !existing?.has(event.request.id));
+    this.reconcileDedup(
+      groupKey,
+      cKey,
+      record.sessionId,
+      new Set(openRequests.map((event) => event.request.id)),
+    );
+    const pendingToSend = openRequests.filter(
+      (event) => !this.notifiedByChild.get(cKey)?.has(event.request.id),
+    );
     if (pendingToSend.length === 0) return;
 
     const parentTarget = await this.resolveLiveParent(record);
     if (!parentTarget || epoch !== this.epoch) return;
 
-    let childNotified = this.notifiedByChild.get(cKey);
-    if (!childNotified) {
-      childNotified = new Set<string>();
-      this.notifiedByChild.set(cKey, childNotified);
-    }
     for (const event of pendingToSend) {
       const requestId = event.request.id;
-      if (childNotified.has(requestId)) continue;
-      // Reserve while send is in flight; release on error or confirmed non-admission so sweeps retry
-      // with the same deterministic commandId (host record.commands idempotency prevents duplicates).
-      childNotified.add(requestId);
+      if (this.notifiedByChild.get(cKey)?.has(requestId)) continue;
+      // Re-fetch/insert live Set per request so an earlier failure clearing an empty set
+      // can never detach a concurrent send's reservation; release on error or non-admission.
+      this.recordReservation(groupKey, cKey, record.sessionId, requestId);
       try {
         const receipt = await this.ports.sendToSession(record.ownerPrincipalId, {
           executionNodeId: parentTarget.parentNode,
@@ -353,10 +440,10 @@ export class NativeWaitingEscalationMonitor {
           text: formatWaitingEscalationMessage(child, event),
         });
         if (isConfirmedNonAdmitted(receipt)) {
-          this.releaseReservation(cKey, requestId);
+          this.releaseReservation(groupKey, cKey, record.sessionId, requestId);
         }
       } catch (error) {
-        this.releaseReservation(cKey, requestId);
+        this.releaseReservation(groupKey, cKey, record.sessionId, requestId);
         console.warn(
           `[waiting-escalation] send failed for ${record.sessionId}:${requestId}:`,
           error,
@@ -371,19 +458,16 @@ export class NativeWaitingEscalationMonitor {
     if (!this.subscriptions.has(key)) {
       this.subscriptions.set(
         key,
-        this.ports.subscribeChanges(node, owner, () => this.triggerSweep()),
+        this.ports.subscribeChanges(node, owner, () => this.triggerGroupSweep(node, owner)),
       );
     }
   }
 
-  private syncSubscriptions(records?: readonly SessionLinksRecord[]): void {
+  private syncSubscriptions(groups?: Map<string, readonly [string, string]>): void {
     if (!this.ports.subscribeChanges || !this.sweepTimer) return;
-    const list =
-      records ?? this.ports.getRecords().filter((r) => Boolean(r.hierarchy?.parentSessionId));
-    const wanted = new Set<string>();
-    for (const r of list) {
-      wanted.add(pairKey(r.executionNodeId, r.ownerPrincipalId));
-      this.ensureSubscription(r.executionNodeId, r.ownerPrincipalId);
+    const wanted = groups ?? this.discoverLinkedGroups();
+    for (const [node, owner] of wanted.values()) {
+      this.ensureSubscription(node, owner);
     }
     for (const [key, unsubscribe] of this.subscriptions) {
       if (!wanted.has(key)) {
@@ -402,6 +486,6 @@ export function initNativeWaitingEscalation(enabled: boolean): void {
   activeMonitor?.start();
 }
 
-export function notifyWaitingEscalationNode(node: string, owner: string): void {
+export function notifyWaitingEscalationNode(node: string, owner?: string): void {
   activeMonitor?.notifyNode(node, owner);
 }

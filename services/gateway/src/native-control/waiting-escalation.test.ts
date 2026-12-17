@@ -19,6 +19,7 @@ Object.assign(process.env, {
   FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: '',
 });
 
+const { NodeRequestNotAcceptedError } = await import('../fleet/node-transport-errors.js');
 const { createGatewayAuthRuntime } = await import('../security/auth.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
 const { ensureSessionLinksRecord, setSessionLinksDirForTests } = await import('./session-links.js');
@@ -277,7 +278,7 @@ test('retries failed/non-admitted sends with same commandId, excludes starting/c
   await mon.sweep();
   assert.deepEqual(sent, [startingParentId]);
 
-  // Transient error + admitted:false release reservation and retry with identical commandId.
+  // Transient compaction error + real NodeRequestNotAcceptedError both release reservation and retry with identical commandId.
   const retryCmds: string[] = [];
   let attempt = 0;
   const retrying = mkMonitor({
@@ -291,7 +292,7 @@ test('retries failed/non-admitted sends with same commandId, excludes starting/c
       attempt += 1;
       retryCmds.push(p.commandId);
       if (attempt === 1) throw new Error('Context compaction is unconfirmed');
-      if (attempt === 2) return { commandId: p.commandId, admitted: false };
+      if (attempt === 2) throw new NodeRequestNotAcceptedError('macpro', 'draining');
       return {
         commandId: p.commandId,
         queued: true,
@@ -311,46 +312,68 @@ test('retries failed/non-admitted sends with same commandId, excludes starting/c
   assert.equal(attempt, 3);
   assert.equal(new Set(retryCmds).size, 1);
 
-  // Concurrent per-node sweep: slow remote node does not block healthy local node.
-  const localChild = '88888888-8888-4888-8888-888888888888';
+  // Per-group inFlight + targeted notifyNode: while remote macpro RPC is held pending,
+  // a fresh local approval arriving AFTER the initial local pass escalates immediately on notifyNode('local').
+  const localChild1 = '88888888-8888-4888-8888-888888888888';
+  const localChild2 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const remoteChild = '99999999-9999-4999-8999-999999999999';
   let releaseRemote!: () => void;
   const remoteWait = new Promise<readonly NativeSessionWait[]>((resolve) => {
     releaseRemote = () => resolve([]);
   });
-  let localSent = false;
-  const concurrent = mkMonitor({
-    records: [
-      mkRecord({ sessionId: remoteChild, executionNodeId: 'macpro' }),
-      mkRecord({ sessionId: localChild }),
-    ],
-    getSessions: () => [
-      mkSummary({ id: PARENT_ID, state: 'idle' }),
-      mkSummary({ id: localChild, state: 'waiting', pendingRequestSince: TS }),
-    ],
-    getPending: () => [mkReq('req-local')],
-    listWaits: async (o, n) =>
-      n === 'macpro'
-        ? remoteWait
-        : [
-            mkWait(
-              mkSummary({
-                id: localChild,
-                ownerPrincipalId: o,
-                state: 'waiting',
-                pendingRequestSince: TS,
-              }),
-            ),
-          ],
-    onSend: () => {
-      localSent = true;
+  let localWaits: NativeSessionWait[] = [
+    mkWait(mkSummary({ id: localChild1, state: 'waiting', pendingRequestSince: TS })),
+  ];
+  const localRecords = [
+    mkRecord({ sessionId: remoteChild, executionNodeId: 'macpro' }),
+    mkRecord({ sessionId: localChild1 }),
+    mkRecord({ sessionId: localChild2 }),
+  ];
+  const escalatedIds: string[] = [];
+  let recordListScans = 0;
+  const concurrent = new NativeWaitingEscalationMonitor({
+    getRecords: () => {
+      recordListScans += 1;
+      return localRecords;
+    },
+    getRecord: (ref) =>
+      localRecords.find(
+        (r) => r.executionNodeId === ref.executionNodeId && r.sessionId === ref.sessionId,
+      ),
+    listWaits: async (_o, n) => (n === 'macpro' ? remoteWait : localWaits),
+    readSession: async (_o, _n, id) => {
+      const s =
+        id === PARENT_ID
+          ? mkSummary({ id: PARENT_ID, state: 'idle' })
+          : mkSummary({ id, state: 'waiting', pendingRequestSince: TS });
+      return { session: s, pendingRequests: [mkReq(`req-${id.slice(0, 4)}`)] };
+    },
+    sendToSession: async (_o, p) => {
+      escalatedIds.push(p.text);
     },
   });
-  const sweepPromise = concurrent.sweep();
-  for (let i = 0; i < 20 && !localSent; i += 1) await new Promise((r) => setTimeout(r, 5));
-  assert.equal(localSent, true);
+  concurrent.start();
+  for (let i = 0; i < 40 && escalatedIds.length < 1; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.equal(escalatedIds.length, 1);
+
+  // Remote RPC is still held pending; fresh local child approval + notifyNode('local') escalates immediately
+  // without waiting for macpro or re-scanning all historical records.
+  const scansBeforeNotify = recordListScans;
+  localWaits = [
+    ...localWaits,
+    mkWait(mkSummary({ id: localChild2, state: 'waiting', pendingRequestSince: TS })),
+  ];
+  concurrent.notifyNode('local', 'owner-a');
+  for (let i = 0; i < 40 && escalatedIds.length < 2; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.equal(escalatedIds.length, 2);
+  assert.match(escalatedIds[1]!, /aaaaaaaa/u);
+  assert.equal(recordListScans, scansBeforeNotify);
   releaseRemote();
-  await sweepPromise;
+  concurrent.stop();
 
   const fallback = formatWaitingEscalationMessage(
     { id: CHILD_ID, executionNodeId: 'macpro' },
@@ -382,7 +405,7 @@ test('notifyNode is a no-op when orchestration is disabled (unstarted or stopped
     },
   });
   inactive.notifyNode('local', 'owner-a');
-  await new Promise((r) => setTimeout(r, 20));
+  await Promise.resolve();
   assert.equal(calls, 0);
 });
 

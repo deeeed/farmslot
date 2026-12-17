@@ -10,7 +10,6 @@ import {
   type NativeSessionReadResult,
   normalizeNativeSessionHierarchy,
   normalizeNativeSessionWorkLinks,
-  parseNativeSessionAttributionClaim,
   type Principal,
 } from '@farmslot/protocol';
 
@@ -27,6 +26,7 @@ import {
   noteSessionTitle,
   saveSessionLinks,
   sessionLinks,
+  takeClaim,
   verifySessionClaim,
 } from './session-links.js';
 import { notifyWaitingEscalationNode } from './waiting-escalation.js';
@@ -131,14 +131,10 @@ const EXISTING_FROM_PREFIX_RE = /^\s*\[from:/iu;
 const LEADING_SLASH_RE = /^\s*\//u;
 
 export function prepareNativeSendWithSender(value: unknown, actingPrincipal: Principal): unknown {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !('nativeSession' in value)) {
-    return value;
-  }
-  const { nativeSession, ...rest } = value as Record<string, unknown>;
-  const parsed = parseNativeSessionAttributionClaim(nativeSession);
-  if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
-  if (!parsed.value) return rest;
-  const { verified } = verifySessionClaim(actingPrincipal, parsed.value);
+  const { params, claim } = takeClaim(value);
+  if (!claim) return params;
+  const { verified } = verifySessionClaim(actingPrincipal, claim);
+  const rest = params as Record<string, unknown>;
   if (
     verified &&
     rest.delivery !== 'steer' &&
@@ -146,11 +142,11 @@ export function prepareNativeSendWithSender(value: unknown, actingPrincipal: Pri
     !EXISTING_FROM_PREFIX_RE.test(rest.text) &&
     !LEADING_SLASH_RE.test(rest.text)
   ) {
-    const senderRecord = sessionLinks().store.get(parsed.value);
-    const label = senderRecord?.title?.trim() || parsed.value.sessionId.slice(0, 8);
+    const senderRecord = sessionLinks().store.get(claim);
+    const label = senderRecord?.title?.trim() || claim.sessionId.slice(0, 8);
     return { ...rest, text: `[from: ${label}] ${rest.text}` };
   }
-  return rest;
+  return params;
 }
 
 export async function nativeSessionLinksRoute(

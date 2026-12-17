@@ -9,12 +9,22 @@ interface PrimitiveProps {
   testID?: string;
   accessible?: boolean;
   accessibilityActions?: Array<{ name: string; label?: string }>;
+  onPress?: () => void;
 }
+
+const openedExternalUrls: string[] = [];
+const pushedRoutes: unknown[] = [];
+let lastLinkPress: (() => void) | undefined;
 
 mock.module('react-native', {
   namedExports: {
     Alert: { alert: () => {} },
-    Linking: { openURL: async () => true },
+    Linking: {
+      openURL: async (url: string) => {
+        openedExternalUrls.push(url);
+        return true;
+      },
+    },
     Pressable: ({ children, testID, accessible, accessibilityActions }: PrimitiveProps) =>
       React.createElement(
         'div',
@@ -27,10 +37,30 @@ mock.module('react-native', {
         children,
       ),
     StyleSheet: { create: (styles: unknown) => styles },
-    Text: ({ children, testID }: PrimitiveProps) =>
-      React.createElement('span', { 'data-testid': testID }, children),
+    Text: ({ children, testID, onPress }: PrimitiveProps) => {
+      if (testID === 'companion-native-link' && onPress) lastLinkPress = onPress;
+      return React.createElement('span', { 'data-testid': testID }, children);
+    },
     View: ({ children, testID }: PrimitiveProps) =>
       React.createElement('div', { 'data-testid': testID }, children),
+  },
+});
+
+mock.module('expo-router', {
+  namedExports: {
+    router: {
+      push: (route: unknown) => {
+        pushedRoutes.push(route);
+      },
+    },
+  },
+});
+
+mock.module('../../../store/connection', {
+  namedExports: {
+    useConnectionStore: {
+      getState: () => ({ gatewayUrl: 'wss://gateway.test/ws' }),
+    },
   },
 });
 
@@ -68,4 +98,39 @@ test('NativeCopyableCard exposes copy accessibility action on header without tra
   assert.match(markup, /data-pressable="1" data-accessible="false"><span>Hello world<\/span>/);
   assert.match(markup, /data-testid="nested-show-all"/);
   assert.match(markup, /data-testid="nested-edit"/);
+});
+
+test('NativeLinkedText resolves farmslot://view/#native?... in-app via router.push and never calls Linking.openURL', async () => {
+  const { NativeLinkedText } = await import('./NativeMessageActions');
+  openedExternalUrls.length = 0;
+  pushedRoutes.length = 0;
+  lastLinkPress = undefined;
+
+  const href =
+    'farmslot://view/#native?sessionId=22222222-2222-4222-8222-222222222222&executionNodeId=macpro';
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeLinkedText, {
+      text: `[from: worker-w2 | waiting] Open: ${href}`,
+      style: {},
+    }),
+  );
+
+  assert.match(markup, /data-testid="companion-native-link"/);
+  assert.equal(typeof lastLinkPress, 'function');
+  lastLinkPress!();
+  // Allow dynamic import microtasks inside openMessageLink to settle.
+  for (let i = 0; i < 10 && pushedRoutes.length === 0; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  assert.deepEqual(pushedRoutes, [
+    {
+      pathname: '/native',
+      params: {
+        sessionId: '22222222-2222-4222-8222-222222222222',
+        executionNodeId: 'macpro',
+      },
+    },
+  ]);
+  assert.deepEqual(openedExternalUrls, []);
 });
