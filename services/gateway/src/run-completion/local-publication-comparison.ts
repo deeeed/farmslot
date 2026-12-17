@@ -9,6 +9,7 @@ import {
 } from '../core/config.js';
 import { shellQuote } from '../core/tmux.js';
 import { execSlotGitCommand } from '../host-services/branch-slot-ops.js';
+import { refreshRemoteBaseRef } from '../methods/git.js';
 import { captureCurrentReviewSnapshot, unavailableReviewSnapshot } from '../review/snapshots.js';
 import { publicationBaseForRun } from '../run-engine/stack-base.js';
 
@@ -50,7 +51,7 @@ export async function localPublicationComparison(
 
 /**
  * Only the identity before-evidence admission reads: the slot HEAD and its merge base with the
- * remote-tracking publication base, as `git merge-base` proves it. No fetch and no diff.
+ * publication base, refreshed from the remote first, as `git merge-base` proves it. No diff.
  */
 async function mergeBaseIdentity(
   run: Pick<Run, 'slotId'>,
@@ -63,6 +64,13 @@ async function mergeBaseIdentity(
   });
   const slot = await slotOrUnavailable(run);
   if ('unavailable' in slot) return { ...slot.unavailable, baseRef };
+  try {
+    // A reused checkout's tracking ref can predate base commits the PR head already contains.
+    await refreshRemoteBaseRef(slot.vars.slotId, baseRef);
+  } catch (error) {
+    // Without the current base nothing is proven, so admission refuses, as before this lookup.
+    return unavailable('base-ref-refresh-failed', (error as Error).message);
+  }
   let result: Awaited<ReturnType<typeof execSlotGitCommand>>;
   try {
     result = await execSlotGitCommand(

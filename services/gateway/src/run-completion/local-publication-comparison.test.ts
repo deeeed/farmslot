@@ -202,32 +202,53 @@ test('the PR body is written from the manifest the upload verified', async (t) =
   assert.match(edits[0], new RegExp(`https://media\\.invalid/${before.replace('.', '\\.')}`));
 });
 
-test('a direct completion resolves only the merge base identity, and none when it changes no PR', async (t) => {
+test('a direct completion refreshes the base, resolves only its identity, and none without a PR', async (t) => {
   const d = await directCompletion(t);
+  // main gains a commit the PR head then merges, but the reused slot's origin/main never saw it.
+  git(d.repo, 'checkout', '-q', '-b', 'next', d.mergeBase);
+  git(d.repo, 'commit', '-q', '--allow-empty', '-m', 'next');
+  const newBase = git(d.repo, 'rev-parse', 'HEAD');
+  git(d.repo, 'push', '-q', 'origin', 'next:main');
+  git(d.repo, 'update-ref', 'refs/remotes/origin/main', d.mergeBase);
+  git(d.repo, 'checkout', '-q', d.f.run.branch!);
+  git(d.repo, 'merge', '-q', '--no-edit', 'next');
+  const head = git(d.repo, 'rev-parse', 'HEAD');
   const run = getRun(d.runId)!;
+
   assert.equal(
     await completionPublicationComparison(run, { suppressPrMutation: true }, null),
     undefined,
   );
-
-  // main moves on at the remote; a fetch would move the slot's origin/main with it.
-  const other = path.join(d.root, 'other');
-  git(d.root, 'clone', '-q', d.origin, other);
-  git(other, 'config', 'commit.gpgsign', 'false');
-  git(other, 'commit', '-q', '--allow-empty', '-m', 'later');
-  git(other, 'push', '-q', 'origin', 'HEAD:main');
+  assert.equal(git(d.repo, 'rev-parse', 'origin/main'), d.mergeBase, 'no PR, no fetch');
   const identity = await completionPublicationComparison(run, {}, null);
   assert.deepEqual(
     { ...identity, capturedAt: undefined },
     {
       source: 'local-git',
       baseRef: 'origin/main',
-      baseSha: d.mergeBase,
+      baseSha: newBase,
       mergeBaseProven: true,
-      headSha: d.prHead,
+      headSha: head,
       capturedAt: undefined,
     },
-    'head and merge base only: no diff, hash or stats',
+    'the refreshed base, head and merge base only: no diff, hash or stats',
   );
-  assert.equal(git(d.repo, 'rev-parse', 'origin/main'), d.mergeBase, 'nothing was fetched');
+  assert.equal(git(d.repo, 'rev-parse', 'origin/main'), newBase, 'the base was refreshed');
+
+  const provenance = (root: string, gitRef: string) =>
+    writeFile(
+      path.join(d.f.taskDir, 'artifacts', root, 'product-provenance.json'),
+      JSON.stringify({ ...d.f.provenance, git_ref: gitRef, branch: 'detached' }),
+    );
+  await provenance(d.f.headRoot, head);
+  for (const [base, admitted] of [
+    [newBase, true],
+    [d.mergeBase, false],
+  ] as const) {
+    await provenance(d.f.baselineRoot, base);
+    await captureRunOutput(d.runId, false, true, { publicationComparison: identity });
+    const read = readCurrentPackageEvidence(getRun(d.runId)!, identity);
+    if (admitted) await read;
+    else await assert.rejects(read, /failed git_ref validation/, 'the stale base is refused');
+  }
 });
