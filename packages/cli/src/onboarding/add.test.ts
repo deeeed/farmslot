@@ -29,6 +29,7 @@ import {
   projectAdd,
   registerProject,
   repairRegisteredProjectLinks,
+  syncPackProjects,
 } from './add.js';
 import type { PackJson, PackProject } from './pack.js';
 import type { PoolConfig } from './pool-config.js';
@@ -245,26 +246,40 @@ test('registerProject re-add preserves operator secrets, refreshes pack files', 
     synced.join(', '),
   );
 
+  // The operator overrides a worker default; the pack ships none.
+  const installedJson = join(ws.farmslotDir, 'projects', 'app-farm', 'project.json');
+  const operator = { 'fix-bug': { runner: 'local', model: 'operator-model' } };
+  const withOperator = { ...JSON.parse(readFileSync(installedJson, 'utf-8')), defaults: operator };
+  writeFileSync(installedJson, JSON.stringify(withOperator));
+
   // A sync interrupted after the tree is deleted still has the operator's bytes on disk.
   const unreadable = join(projSrc, 'fixtures', 'unreadable.sh');
   writeFileSync(unreadable, 'echo\n', { mode: 0o000 });
   assert.throws(() => registerProject(proj, packDir, ws, state, 'p', noop), /EACCES/);
-  const [staged, ...more] = readdirSync(backups).filter((entry) => !synced.includes(entry));
+  // The hand-edited project.json is also backed up as usual; the stage is the recovery point.
+  const [staged, ...more] = readdirSync(backups).filter(
+    (entry) => !synced.includes(entry) && entry.endsWith('-preserved'),
+  );
   assert.deepEqual(more, []);
   assert.match(staged, /-preserved$/);
   const kept = join(backups, staged, 'fixtures', '.js.env');
   assert.equal(readFileSync(kept, 'utf-8'), 'KEY=filled-by-operator\n');
   assert.equal(statSync(kept).mode & 0o777, 0o600);
+  const stagedJson = JSON.parse(readFileSync(join(backups, staged, 'project.json'), 'utf-8'));
+  assert.deepEqual(stagedJson.defaults, operator);
 
-  // The retry replays that stage before reading the tree, even over a default left at the path,
+  // The retry replays that stage before reading the tree, even over defaults left at the paths,
   // and drops the stage once the sync completes.
   writeFileSync(secret, 'KEY=\n');
+  cpSync(join(projSrc, 'project.json'), installedJson);
   rmSync(unreadable);
   const infos: string[] = [];
-  registerProject(proj, packDir, ws, state, 'p', { step: () => {}, info: (m) => infos.push(m) });
+  const pack: PackJson = { name: 'p', projects: [proj] };
+  syncPackProjects(pack, packDir, ws, state, { step: () => {}, info: (m) => infos.push(m) });
   assert.equal(readFileSync(secret, 'utf-8'), 'KEY=filled-by-operator\n');
   assert.equal(statSync(secret).mode & 0o777, 0o600);
-  assert.ok(infos.some((m) => m.startsWith('restored 1 operator file(s) in projects/app-farm')));
+  assert.deepEqual(JSON.parse(readFileSync(installedJson, 'utf-8')).defaults, operator);
+  assert.ok(infos.some((m) => m.startsWith('restored 2 operator file(s) in projects/app-farm')));
   assert.deepEqual(
     readdirSync(backups).filter((entry) => entry.endsWith('-preserved')),
     [],
@@ -551,8 +566,107 @@ function resyncFixture(t: { after: (fn: () => void) => void }, prefix: string) {
   const state = stateWith({ p: { source: packDir, hash: '', projects: ['app-farm'], slots: [] } });
   const sync = () =>
     registerProject(proj, packDir, ws, state, 'p', { step: () => {}, info: (m) => infos.push(m) });
-  return { root, ws, src, dest: join(ws.farmslotDir, 'projects', 'app-farm'), infos, sync };
+  const dest = join(ws.farmslotDir, 'projects', 'app-farm');
+  return { root, ws, src, dest, infos, sync, proj, packDir, state };
 }
+
+test('a pack re-sync keeps operator project.defaults and merges new pack flows', (t) => {
+  const f = resyncFixture(t, 'fs-defaults-');
+  const packDefaults = { 'fix-bug': { runner: 'pack-runner', model: 'pack-model' } };
+  writeFileSync(
+    join(f.src, 'project.json'),
+    JSON.stringify({ name: 'app-farm', defaults: packDefaults }),
+  );
+  f.sync();
+  const installed = () => JSON.parse(readFileSync(join(f.dest, 'project.json'), 'utf-8'));
+  // Untouched defaults install as the pack ships them, a re-sync backs nothing up and keeps
+  // nothing worth reporting.
+  f.sync();
+  assert.deepEqual(installed().defaults, packDefaults);
+  assert.equal(existsSync(join(f.ws.farmslotDir, PACK_SYNC_BACKUPS)), false);
+  assert.equal(f.infos.filter((m) => m.startsWith('kept operator defaults')).length, 0);
+
+  const operator = { runner: 'local', model: 'operator-model' };
+  writeFileSync(
+    join(f.dest, 'project.json'),
+    JSON.stringify({ ...installed(), defaults: { 'fix-bug': operator } }),
+  );
+  // The pack ships a new flow, a changed pack-owned key and a changed template.
+  writeFileSync(
+    join(f.src, 'project.json'),
+    JSON.stringify({
+      name: 'app-farm',
+      default_branch: 'next',
+      defaults: { ...packDefaults, review: { runner: 'pack-runner', model: 'pack-model' } },
+    }),
+  );
+  writeFileSync(join(f.src, 'templates', 'worker.md'), 'v2\n');
+  const pack: PackJson = { name: 'p', projects: [f.proj] };
+  const infos: string[] = [];
+  syncPackProjects(pack, f.packDir, f.ws, f.state, { step: () => {}, info: (m) => infos.push(m) });
+  // The kept override is named, so a model the pack has since retired stays visible.
+  assert.ok(
+    infos.includes(
+      'kept operator defaults for fix-bug in projects/app-farm/project.json: the pack ships different or no defaults',
+    ),
+    infos.join('\n'),
+  );
+
+  const after = installed();
+  assert.deepEqual(after.defaults, {
+    'fix-bug': operator,
+    review: { runner: 'pack-runner', model: 'pack-model' },
+  });
+  assert.equal(after.default_branch, 'next');
+  assert.equal(after.repo_url, 'https://example.invalid/app.git');
+  assert.equal(readFileSync(join(f.dest, 'templates', 'worker.md'), 'utf-8'), 'v2\n');
+  // Idempotent: a second sync changes nothing and backs nothing more up.
+  const before = readFileSync(join(f.dest, 'project.json'), 'utf-8');
+  const backups = readdirSync(join(f.ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm'));
+  f.sync();
+  assert.equal(readFileSync(join(f.dest, 'project.json'), 'utf-8'), before);
+  assert.deepEqual(readdirSync(join(f.ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm')), backups);
+});
+
+test('a pack that ships project.json as a link is refused before anything is replaced', (t) => {
+  const f = resyncFixture(t, 'fs-json-link-');
+  f.sync();
+  // The installed copy carries the pack repo_url and an operator default.
+  const installedPath = join(f.dest, 'project.json');
+  const operator = { 'fix-bug': { runner: 'local', model: 'operator-model' } };
+  const installed = { ...JSON.parse(readFileSync(installedPath, 'utf-8')), defaults: operator };
+  writeFileSync(installedPath, JSON.stringify(installed));
+  const before = readFileSync(installedPath);
+  const target = join(f.root, 'shared.json');
+  writeFileSync(target, JSON.stringify({ name: 'app-farm' }));
+  rmSync(join(f.src, 'project.json'));
+  symlinkSync(target, join(f.src, 'project.json'));
+  writeFileSync(join(f.src, 'templates', 'worker.md'), 'v2\n');
+  const pack: PackJson = { name: 'p', projects: [f.proj] };
+  const sync = () =>
+    syncPackProjects(pack, f.packDir, f.ws, f.state, { step: () => {}, info: () => {} });
+  assert.throws(sync, /ships .*project\.json as a link/);
+  // Nothing was staged, deleted or copied: the installed tree and the link target are untouched.
+  assert.deepEqual(readFileSync(installedPath), before);
+  assert.equal(readFileSync(join(f.dest, 'templates', 'worker.md'), 'utf-8'), 'v1\n');
+  assert.equal(readFileSync(target, 'utf-8'), JSON.stringify({ name: 'app-farm' }));
+  assert.equal(existsSync(join(f.ws.farmslotDir, PACK_SYNC_BACKUPS)), false);
+
+  // A corrected pack syncs cleanly and keeps the operator default.
+  rmSync(join(f.src, 'project.json'));
+  writeFileSync(join(f.src, 'project.json'), JSON.stringify({ name: 'app-farm' }));
+  sync();
+  const after = JSON.parse(readFileSync(installedPath, 'utf-8'));
+  assert.deepEqual(after.defaults, operator);
+  assert.equal(after.repo_url, 'https://example.invalid/app.git');
+  assert.equal(readFileSync(join(f.dest, 'templates', 'worker.md'), 'utf-8'), 'v2\n');
+  assert.deepEqual(
+    readdirSync(join(f.ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm')).filter((e) =>
+      e.endsWith('-preserved'),
+    ),
+    [],
+  );
+});
 
 test('a pack re-sync keeps curated learnings', (t) => {
   const f = resyncFixture(t, 'fs-learnings-');

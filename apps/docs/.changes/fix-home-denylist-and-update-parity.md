@@ -1,0 +1,1 @@
+- docs(guides): the getting-started `farmslot update` section notes that re-syncs keep the installed `project.json` per-flow `defaults`.

@@ -318,7 +318,9 @@ Ownership rules:
   `farmslot/.pack-sync-backups/<name>/<stamp>/`. Backlog, auto-recovery and
   visual-claim-review policy for a pack-copied project lives in
   `$FARMSLOT_HOME/sources/runtime-settings/<name>.json`, not its `project.json`.
-  (Pool files are the opposite: user edits are always preserved.)
+  The installed `project.json` `defaults` (per-flow worker runner/model) is the
+  exception: each flow it names keeps its entry, and flows only the pack names
+  are added. (Pool files are the opposite: user edits are always preserved.)
 - **Nothing is deleted on removal.** Slots/projects removed from a pack stay in
   the pool and `projects/` until removed manually — repair only adds or
   verifies. State ownership (`state.json`) always reflects the pack's current

@@ -54,6 +54,17 @@ const IMPLICIT_RUN_MODES: readonly ExecutionTemplateRunMode[] = ['autonomous', '
 /** Stands for a platform no template names: only `*` templates are compatible with it. */
 const ANY_OTHER_PLATFORM = '*';
 
+/**
+ * The platforms a pack declares in `platforms`; undefined when it declares none. A shared source
+ * may name platforms the pack never dispatches on (android templates in a desktop pack).
+ */
+function declaredPlatforms(projectJson: Record<string, unknown>): Set<string> | undefined {
+  const platforms = projectJson.platforms;
+  if (!platforms || typeof platforms !== 'object' || Array.isArray(platforms)) return undefined;
+  const names = Object.keys(platforms);
+  return names.length > 0 ? new Set(names) : undefined;
+}
+
 /** Resolves a configured source bound to a source entry, from a verified materialization. */
 export type PackSourceBindingResolver =
   ResolveConfiguredExecutionTemplateSourcesOptions['resolveSourceBinding'];
@@ -101,12 +112,15 @@ export function templateAmbiguities(
     }
   }
   const entries = listExecutionTemplates({ sources, includeShadowed: false });
+  const declared = declaredPlatforms(projectJson);
   const ambiguities: PackTemplateAmbiguity[] = [];
   for (const flow of [...new Set(entries.map((entry) => entry.flow))].sort()) {
     const named = entries
       .filter((entry) => entry.flow === flow)
       .flatMap((entry) => entry.platforms)
-      .filter((platform) => platform !== ANY_OTHER_PLATFORM);
+      .filter(
+        (platform) => platform !== ANY_OTHER_PLATFORM && (!declared || declared.has(platform)),
+      );
     for (const platform of [ANY_OTHER_PLATFORM, ...[...new Set(named)].sort()]) {
       for (const runMode of IMPLICIT_RUN_MODES) {
         try {

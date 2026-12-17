@@ -62,6 +62,7 @@ import {
   registerSlot,
   writePool,
 } from './pool-config.js';
+import { planProjectJson } from './project-defaults.js';
 import { resolveProjectSlotSizing } from './slot-sizing.js';
 import {
   initWorkspaceState,
@@ -366,15 +367,6 @@ function keepsFarmDirs(dest: string): boolean {
   return lstatSync(dest, { throwIfNoEntry: false })?.isDirectory() ?? false;
 }
 
-/** project.json as registration installs it: the pack's, with pack.json's repo_url filled in. */
-function installedProjectJson(proj: PackProject, src: string, ws: Workspace): Buffer {
-  const content = readFileSync(join(src, 'project.json'));
-  if (!proj.repo_url) return content;
-  const projectJson = JSON.parse(content.toString('utf-8')) as { repo_url?: string };
-  projectJson.repo_url = expandPackVars(proj.repo_url, { workspace: ws.root });
-  return Buffer.from(JSON.stringify(projectJson, null, 2) + '\n');
-}
-
 /**
  * Files a pack replace of a real project dir would lose: ones the pack does not ship, or whose
  * content (or link target) differs from what registration installs. Farm-owned dirs stay in
@@ -523,6 +515,16 @@ function pathCollision(root: string, rel: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Refuse a project.json the pack ships as a link: checked on the pack copy before any stage, delete
+ * or copy, and on the installed copy, which `content` then replaces instead of writing through.
+ */
+function guardProjectJson(path: string, packName: string, content?: Buffer): void {
+  const shipped = lstatSync(path);
+  if (shipped.isSymbolicLink()) throw new AddError(`pack ${packName} ships ${path} as a link`);
+  if (content) writeFileAtomic(path, content, shipped.mode);
+}
+
 /** Copy every file of each `*-preserved` stage into `dest`, oldest first; returns the stages. */
 function replayInterruptedStages(
   backups: string,
@@ -593,6 +595,7 @@ export function registerProject(
   // A sync interrupted after deleting the tree left the installed copy at pack defaults and the
   // operator's files only in its stage: put them back before anything below reads the tree.
   const interrupted = replayInterruptedStages(backups, dest, name, progress);
+  const installedJson = planProjectJson(proj, src, dest, ws, progress.info);
   // Snapshot operator-added files (filled fixture secrets etc.) — the pack
   // ships only .sample templates, so the real files exist only here and would
   // be lost by the full-replace. Capture content + mode (secrets are 0600).
@@ -610,6 +613,7 @@ export function registerProject(
       );
     }
   }
+  guardProjectJson(join(src, 'project.json'), packName);
   // Full replace: packs own their project dirs — files deleted from the pack
   // must disappear here too, not survive as stale hooks/fixtures. Farm-owned
   // dirs are not pack content: the run task root holds every run's retained
@@ -626,14 +630,15 @@ export function registerProject(
   let staging: string | undefined;
   if (keepFarmDirs) {
     let stagingTmp: string | undefined;
-    if (preserved.length > 0) {
+    const staged = [...preserved, ...installedJson.stage];
+    if (staged.length > 0) {
       mkdirSync(backups, { recursive: true, mode: 0o700 });
       stagingTmp = join(backups, `.${stamp}-${randomUUID()}-staging`);
       mkdirSync(stagingTmp, { mode: 0o700 });
     }
     try {
       if (stagingTmp) {
-        for (const file of preserved) {
+        for (const file of staged) {
           const to = join(stagingTmp, file.rel);
           mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
           writeFileAtomic(to, file.content, file.mode);
@@ -644,10 +649,7 @@ export function registerProject(
       const lost = filesPackReplaces(
         dest,
         src,
-        (rel) =>
-          rel === 'project.json'
-            ? installedProjectJson(proj, src, ws)
-            : readFileSync(join(src, rel)),
+        (rel) => (rel === 'project.json' ? installedJson.content : readFileSync(join(src, rel))),
         new Set(preserved.map((file) => file.rel)),
       );
       if (lost.length > 0) {
@@ -704,6 +706,8 @@ export function registerProject(
     mkdirSync(dirname(target), { recursive: true });
     writeFileAtomic(target, file.content, file.mode);
   }
+  const projectJsonPath = join(dest, 'project.json');
+  guardProjectJson(projectJsonPath, packName, installedJson.content);
   for (const stage of [...(staging ? [staging] : []), ...interrupted]) {
     retirePreservedStage(stage);
   }
@@ -711,8 +715,6 @@ export function registerProject(
     progress.info(`preserved ${preserved.length} operator file(s) in projects/${name}`);
   }
 
-  const projectJsonPath = join(dest, 'project.json');
-  if (proj.repo_url) writeFileSync(projectJsonPath, installedProjectJson(proj, src, ws));
   const projectJson = JSON.parse(readFileSync(projectJsonPath, 'utf-8')) as {
     repo_url?: string;
     default_branch?: string;

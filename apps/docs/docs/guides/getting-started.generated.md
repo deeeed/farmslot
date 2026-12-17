@@ -188,7 +188,8 @@ farmslot update
   is first saved under `farmslot/.pack-sync-backups/<project>/<stamp>/`, and the
   count is printed. Backlog and auto-recovery edits made through the gateway live
   in `$FARMSLOT_HOME/sources/runtime-settings/<project>.json`, so a re-copy keeps
-  them.
+  them. The installed `project.json` keeps its per-flow `defaults` (worker
+  runner/model); flows only the pack names are added.
 - ends with doctor
 
 Note: the update engine itself runs from the pre-update code — when an update
