@@ -425,10 +425,11 @@ test('guarded handoff enforces eligibility, active+accessible PR monitor, accoun
           fromNodeId: 'n-parent',
           toNodeId: 'n-child',
           condition: { kind: 'published' },
+          required: true,
           inheritBranchBase: true,
-          state: 'satisfied',
-          evidence: { prNumber: 42, headBranch: 'feat/other-42' },
-          createdAt: NOW,
+          status: 'satisfied',
+          unlock: { kind: 'enqueue' },
+          evidence: { prNumber: 42, headBranch: 'feat/other-42', observedAt: NOW },
         },
       ],
       gates: [],
@@ -452,7 +453,7 @@ test('guarded handoff enforces eligibility, active+accessible PR monitor, accoun
         persistRun: async () => {},
         retargetPr: async () => {
           retargetCalls += 1;
-          return { retargeted: true, targetBase: 'main' };
+          return { base: 'main', result: 'retargeted to main' };
         },
         enqueueRestore: () => ({ id: 'q-restack' }),
         recordLedger: async () => {},

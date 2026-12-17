@@ -26,7 +26,10 @@ export interface PRAutomationUrlState {
 export function parsePRAutomationUrl(hash: string): PRAutomationUrlState | null {
   const { route, params } = parseHashRoute(hash);
   if (route !== 'prs') return null;
-  const monitorId = params.get('monitorId') ?? '';
+  const rawMonitorId = params.get('monitorId') ?? '';
+  const monitorId = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(rawMonitorId)
+    ? rawMonitorId
+    : undefined;
   return {
     tab: PR_AUTOMATION_TABS.find((tab) => tab === params.get('prTab')) ?? 'monitors',
     editor: PR_AUTOMATION_EDITORS.find((editor) => editor === params.get('prEditor')),
@@ -34,7 +37,7 @@ export function parsePRAutomationUrl(hash: string): PRAutomationUrlState | null 
     draft: /^[a-zA-Z0-9-]{1,80}$/.test(params.get('prDraft') ?? '')
       ? params.get('prDraft')!
       : undefined,
-    monitorId: /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(monitorId) ? monitorId : undefined,
+    ...(monitorId ? { monitorId } : {}),
     history: params.get('prHistory') === '1',
   };
 }
