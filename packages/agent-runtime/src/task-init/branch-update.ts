@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   closeSync,
@@ -10,18 +9,23 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import type { BranchMaintenanceOperation } from '@farmslot/protocol';
 
+import { GitPushTimeoutError } from '../../scripts/farm-git.cjs';
+
 import {
-  GIT_PUSH_TIMEOUT_SETTING,
-  GitPushTimeoutError,
-  gitPushTimeoutError,
-  gitPushTimeoutMs,
-  withFarmGitArgv,
-} from '../../scripts/farm-git.cjs';
-import { gitDiffArgs } from '../../scripts/git-diff.cjs';
+  ancestor,
+  BranchMaintenanceRefusal,
+  fetchHeads,
+  git,
+  normalizeMaintenanceBranch,
+  ref,
+  refuse,
+  sha,
+} from './branch-update-git.js';
+
+export { BranchMaintenanceRefusal, normalizeMaintenanceBranch } from './branch-update-git.js';
 
 export interface BranchMaintenanceRequest {
   id: string;
@@ -78,85 +82,8 @@ interface BranchUpdateReceipt {
   pushedHeadSha?: string;
 }
 
-export class BranchMaintenanceRefusal extends Error {
-  constructor(
-    public readonly code: string,
-    cause?: unknown,
-    paths?: string[],
-  ) {
-    super(`Branch maintenance refused: ${code}${paths?.length ? `: ${paths.join(', ')}` : ''}`, {
-      cause,
-    });
-  }
-}
-
-function refuse(code: string): never {
-  throw new BranchMaintenanceRefusal(code);
-}
-const sha = (value: string): string =>
-  /^[a-f0-9]{40}$/i.test(value) ? value : refuse('INVALID_COMMIT');
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 const quote = (value: string): string => "'" + value.replaceAll("'", "'\"'\"'") + "'";
-
-export function normalizeMaintenanceBranch(value: string): string {
-  return value.replace(/^(?:refs\/remotes\/origin\/|refs\/heads\/|origin\/)/, '');
-}
-
-function git(repo: string, args: string[], input?: string, authorEnv?: NodeJS.ProcessEnv): string {
-  const push = args[0] === 'push';
-  const timeout = push ? gitPushTimeoutMs(process.env[GIT_PUSH_TIMEOUT_SETTING]) : 0;
-  const argv = push
-    ? [
-        process.execPath,
-        fileURLToPath(new URL('../../scripts/farm-git.cjs', import.meta.url)),
-        ...args,
-      ]
-    : args[0] === 'fetch'
-      ? withFarmGitArgv(['git', ...args])
-      : ['git', ...(args[0] === 'diff' ? gitDiffArgs(args.slice(1)) : args)];
-  try {
-    return execFileSync(argv[0], argv.slice(1), {
-      cwd: repo,
-      ...(authorEnv ? { env: { ...process.env, ...authorEnv } } : {}),
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-      input,
-      maxBuffer: 16 * 1024 * 1024,
-    }).trimEnd();
-  } catch (error) {
-    if (push && (error as { status?: number }).status === 124) throw gitPushTimeoutError(timeout);
-    throw error;
-  }
-}
-
-function ancestor(repo: string, left: string, right: string): boolean {
-  try {
-    git(repo, ['merge-base', '--is-ancestor', sha(left), sha(right)]);
-    return true;
-  } catch (error) {
-    if ((error as { status?: number }).status === 1) return false;
-    throw error;
-  }
-}
-
-function fetchHeads(repo: string, branch: string, base: string): void {
-  for (const value of [branch, base]) git(repo, ['check-ref-format', `refs/heads/${value}`]);
-  try {
-    git(repo, [
-      'fetch',
-      'origin',
-      ...new Set(
-        [branch, base].map((value) => `+refs/heads/${value}:refs/remotes/origin/${value}`),
-      ),
-    ]);
-  } catch (error) {
-    throw new BranchMaintenanceRefusal('FETCH_FAILED', error);
-  }
-}
-
-function ref(repo: string, branch: string): string {
-  return sha(git(repo, ['rev-parse', `refs/remotes/origin/${branch}`]).trim());
-}
 
 function assertSource(operation: BranchMaintenanceOperation, source: string): void {
   if (!ancestor(operation.repo, operation.authorityHeadSha, source))
@@ -960,13 +887,8 @@ export function executeOrdinaryBranchMaintenance(
     if (published) {
       retainReceiptHeads(saved.operation, saved);
       if (!ancestor(request.repo, remote, head)) refuse('REMOTE_CHILD_COMMITS_MISSING');
-      if (
-        remote === saved.resultHeadSha &&
-        head === remote &&
-        ref(request.repo, saved.operation.baseRef) === saved.operation.targetSha
-      )
-        return executeBranchMaintenance(saved.operation);
-      // A completed published attempt no longer binds a later child's lease.
+      // A published attempt never binds a later lease: its remoteHeadSha predates its own
+      // push, so reusing it refuses the next push. Rebind below to the current remote.
     } else if (saved.phase !== 'retired') {
       const validation = validateBranchMaintenance(saved.operation);
       if (

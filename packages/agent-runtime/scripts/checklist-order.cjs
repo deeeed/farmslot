@@ -116,10 +116,51 @@ function checklistItems(taskDir, checklist) {
 
 /**
  * The first step before `stepNumber` that is still unchecked, or null. A skipped
- * step is checked, so it does not hold the next one back.
+ * step is checked, so it does not hold the next one back. Neither does a step an
+ * open registered child of `held.checklist` owns (`held.open` from `openSubtaskUnits`):
+ * the work reached it, the child keeps it open (a domain review stays open past CI),
+ * and completion still refuses while that child is unsettled. A blocked child holds
+ * nothing: the run is stopped on it. `./mark N` and `./mark sub start` both ask here.
  */
-function firstUnmarkedEarlierStep(items, stepNumber) {
-  return items.find((item) => item.stepNumber < stepNumber && !item.checked) ?? null;
+function firstUnmarkedEarlierStep(items, stepNumber, held = { open: [], checklist: undefined }) {
+  const owned = new Set(
+    held.open
+      .filter((entry) => entry.unit.parent?.checklist === held.checklist)
+      .filter((entry) => entry.status !== 'blocked')
+      .map((entry) => entry.unit.parent.stepNumber),
+  );
+  return (
+    items.find(
+      (item) => item.stepNumber < stepNumber && !item.checked && !owned.has(item.stepNumber),
+    ) ?? null
+  );
+}
+
+/** True while a child of `checklist` other than `excludeId` is blocked (`open` from `openSubtaskUnits`). */
+function hasBlockedSiblingSubtask(open, checklist, excludeId) {
+  return open.some(
+    (entry) =>
+      entry.status === 'blocked' &&
+      entry.unit.id !== excludeId &&
+      entry.unit.parent?.checklist === checklist,
+  );
+}
+
+/**
+ * The parent signal's status block after child `unit` writes `status`. A child that runs
+ * or completes cannot clear a block a blocked sibling still holds: the parent stays
+ * blocked with that sibling's recorded reason (`previousReason`).
+ */
+function parentStatusBlock(open, unit, status, reason, previousReason) {
+  const held =
+    status === 'running' && hasBlockedSiblingSubtask(open, unit.parent.checklist, unit.id);
+  const next = held ? 'blocked' : status;
+  const why = held ? previousReason : reason;
+  return {
+    status: next,
+    ...(next === 'blocked' ? { outcome: 'partial', disposition: 'blocked' } : {}),
+    ...(why ? { reason: why } : {}),
+  };
 }
 
 /**
@@ -161,5 +202,7 @@ module.exports = {
   skipped: skippedSteps,
   items: checklistItems,
   firstUnmarkedEarlierStep,
+  hasBlockedSiblingSubtask,
+  parentStatusBlock,
   issues: orderIssues,
 };

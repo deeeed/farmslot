@@ -51,31 +51,23 @@ const { readFrozenTerminalContract } =
   require('@farmslot/agent-runtime/scripts/checklist-target.cjs') as {
     readFrozenTerminalContract: (taskDir: string, checklist: string) => unknown;
   };
-// The one "evidence is newer than the claim" rule completion enforces, and its restate.
-const { claimOlderThanEvidence, restateRecordedClaim } =
-  require('@farmslot/agent-runtime/scripts/proof-artifacts.cjs') as {
-    claimOlderThanEvidence: (
-      taskDir: string,
-      checklist: string,
-      stepNumber: number,
-      contract: unknown,
-      signalFile: string,
-    ) => object | null;
-    // Shared with the direct `./mark` script, so both entry points restate alike.
-    restateRecordedClaim: (signalPath: string, stepNumber: number) => boolean;
-  };
+// `mark N` on a terminal signal, shared with the direct `./mark` script so both entry points agree.
+const { remarkTerminalStep } = require('@farmslot/agent-runtime/scripts/proof-artifacts.cjs') as {
+  remarkTerminalStep: (terminal: {
+    taskDir: string;
+    checklist: string;
+    signalFile: string;
+    stepNumber: number;
+    status: string;
+    contract: unknown;
+    resume: string;
+  }) => { ok: boolean; message: string };
+};
 
 interface ChecklistTargetOverrides {
   checklist?: string;
   signal?: string;
 }
-const { deterministicChecks } =
-  require('@farmslot/agent-runtime/scripts/worker-terminal-contract.cjs') as {
-    deterministicChecks: {
-      // False when the step declares no deterministic check; throws when the check fails.
-      execute: (taskDir: string, checklist: string, stepNumber: number) => boolean;
-    };
-  };
 const { readSubtaskIndex, SubtaskRefusal } =
   require('@farmslot/agent-runtime/scripts/subtask-unit.cjs') as {
     readSubtaskIndex: (taskDir: string) => SubtaskIndex | null;
@@ -157,6 +149,11 @@ function parseChecklistArgv(argv: string[]): {
   };
 }
 
+function markCommand(): string {
+  const host = harnessHost();
+  return host.markCommand ?? `${host.name} checklist mark`;
+}
+
 function closeoutCommand(): string {
   const host = harnessHost();
   return host.closeoutCommand ?? `${host.name} checklist closeout`;
@@ -235,9 +232,8 @@ function terminalSignalStatus(taskDir: string, overrides: ChecklistTargetOverrid
   return isTerminalWorkerSignalStatus(signal.status) ? (signal.status ?? null) : null;
 }
 
-// The exit code when the mark stops here, or null to forward it. On a successful
-// verdict (no-change writes `complete` too), a declared deterministic step validates
-// its receipt against the current tree, executing only when needed; the signal stays put.
+// The exit code when the mark stops here, or null to forward it. A numbered mark on a
+// complete or blocked verdict goes through remarkTerminalStep; the signal stays put.
 function preserveTerminalSignal(
   taskDir: string,
   step: string | undefined,
@@ -248,44 +244,28 @@ function preserveTerminalSignal(
 
   const status = terminalSignalStatus(taskDir, overrides);
   if (!status) return null;
-  // A blocked run resumes through the mark script, which keeps its boxes. A
-  // start on a successful verdict is ignored here and never reaches the mark
+  // A blocked run resumes through `start` in the mark script, which keeps its boxes.
+  // A start on a successful verdict is ignored here and never reaches the mark
   // script, so this path already leaves a finished run's signal intact — two
   // tests pin that. The mark script refuses the same case for the direct
   // `./mark` path, which used to fall through and overwrite the signal.
   if (step === 'start' && status === 'blocked') return null;
 
-  if (status === 'complete' && stepNumber !== null) {
+  if ((status === 'complete' || status === 'blocked') && stepNumber !== null) {
+    // Run 31e59732: a stale proof's claim is restated in place and the verdict
+    // stays put; a blocked run is told to resume rather than ignored (shared rule).
     const { checklist, signal } = resolveChecklistTargetWithOverrides(taskDir, overrides);
-    try {
-      const validated = deterministicChecks.execute(taskDir, checklist, stepNumber);
-      // Completion refuses a proof rewritten after its step was marked and asks for
-      // the step again. Ignoring that re-mark left run 31e59732 unable to complete
-      // without a hand-edited SIGNAL.json; reopening the signal would erase the
-      // verdict of a worker that stops here. So the claim is restated in place and
-      // only the next `mark complete` publishes a newer terminal signal.
-      const contract = readFrozenTerminalContract(taskDir, checklist);
-      if (
-        claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signal) &&
-        restateRecordedClaim(path.join(taskDir, signal), stepNumber)
-      ) {
-        console.log(
-          `signal already terminal: status=complete; re-marked step ${step} over its rewritten proof; mark complete publishes it`,
-        );
-        return EXIT.ok;
-      }
-      if (validated) {
-        console.log(
-          `signal already terminal: status=complete; validated deterministic step ${step} for the current tree`,
-        );
-        return EXIT.ok;
-      }
-    } catch (error) {
-      console.error(
-        `signal already terminal: status=complete; ${error instanceof Error ? error.message : String(error)}`,
-      );
-      return EXIT.runtime;
-    }
+    const result = remarkTerminalStep({
+      taskDir,
+      checklist,
+      signalFile: signal,
+      stepNumber,
+      status,
+      contract: readFrozenTerminalContract(taskDir, checklist),
+      resume: `${markCommand()} ${shellQuoteArg(taskDir)} start`,
+    });
+    (result.ok ? console.log : console.error)(result.message);
+    return result.ok ? EXIT.ok : EXIT.runtime;
   }
 
   console.log(`signal already terminal: status=${status}; ignoring non-terminal mark ${step}`);

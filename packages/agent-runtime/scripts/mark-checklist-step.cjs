@@ -44,7 +44,6 @@ const {
   openSubtaskRefusal,
   openSubtaskUnits,
   runSubtaskCommand,
-  subtaskOwningStep,
 } = require('./subtask-unit.cjs');
 
 const START_COMMANDS = new Set(['start']);
@@ -649,10 +648,10 @@ function resolveTarget(taskPath, stepNumber, markLast) {
     const checklist = path.basename(taskPath);
     const contract = loadTerminalContract(dir, taskPath);
     if (!item.checked) {
-      // Steps are claimed in order. An earlier step still open means this claim
-      // would stand on work that has not been done, which is how a trial ends up
-      // running changed-file CI before it has a baseline.
-      const earlier = checklistOrder.firstUnmarkedEarlierStep(parsed.items, item.stepNumber);
+      // Steps are claimed in order: a claim past an open step stands on undone work (CI before
+      // a baseline). A step an open registered child holds was reached; completion gates it.
+      const held = { open: openSubtaskUnits(taskDir), checklist };
+      const earlier = checklistOrder.firstUnmarkedEarlierStep(parsed.items, item.stepNumber, held);
       if (earlier) {
         const optional = checklistOrder.declared(dir, checklist, contract);
         const when = optional.get(earlier.stepNumber);
@@ -916,13 +915,9 @@ function assertStepNotOwnedBySubtask(stepNumber) {
     console.error('Complete the derive-acceptance child on step 1 before marking task steps.');
     process.exit(1);
   }
-  const owner = subtaskOwningStep(taskDir, path.basename(taskPath), stepNumber);
-  if (!owner) return;
-  const open = openSubtaskUnits(taskDir).find((entry) => entry.unit.id === owner.id);
-  if (!open) return;
-  console.error(
-    `step ${stepNumber} is owned by subtask ${owner.id}; finish it with ./mark sub ${owner.id} complete`,
-  );
+  const refusal = proofArtifacts.subtaskOwnerRefusal(taskDir, path.basename(taskPath), stepNumber);
+  if (!refusal) return;
+  console.error(refusal);
   process.exit(1);
 }
 
@@ -973,23 +968,21 @@ if (
   // still tolerates the row it is about to tick itself.
   assertChecklistComplete(taskPath, { allowOneUnchecked: opts['mark-last'] === true });
 }
-// A successful verdict (no-change writes `complete` too) stays put on `./mark N`: a deterministic
-// step revalidates its receipt, a stale proof's claim is restated, anything else is ignored.
-if (stepNumber != null && readJson(signalPath).status === 'complete') {
-  try {
-    const validated = deterministicChecks.execute(taskDir, path.basename(taskPath), stepNumber);
-    const outcome =
-      staleClaim(stepNumber) && proofArtifacts.restateRecordedClaim(signalPath, stepNumber)
-        ? `re-marked step ${stepNumber} over its rewritten proof; mark complete publishes it`
-        : validated
-          ? `validated deterministic step ${stepNumber} for the current tree`
-          : `ignoring non-terminal mark ${stepNumber}`;
-    console.log(`signal already terminal: status=complete; ${outcome}`);
-    process.exit(0);
-  } catch (error) {
-    console.error(`signal already terminal: status=complete; ${error.message}`);
-    process.exit(1);
-  }
+// A terminal verdict (no-change writes `complete` too) stays put on `./mark N`: see
+// proofArtifacts.remarkTerminalStep, shared with the CLI (a child owning the step answers first).
+const terminalStatus = stepNumber != null ? readJson(signalPath).status : null;
+if (terminalStatus === 'complete' || terminalStatus === 'blocked') {
+  const remark = proofArtifacts.remarkTerminalStep({
+    taskDir,
+    checklist: path.basename(taskPath),
+    signalFile: path.basename(signalPath),
+    stepNumber,
+    status: terminalStatus,
+    contract: loadTerminalContract(taskDir, taskPath),
+    resume: `${path.join(taskDir, 'mark')} start`,
+  });
+  (remark.ok ? console.log : console.error)(remark.message);
+  process.exit(remark.ok ? 0 : 1);
 }
 // `start` must not re-open a run that already ended. GLM eval 4cba5c2f marked a
 // terminal blocked signal and then called start, which reset it to running with

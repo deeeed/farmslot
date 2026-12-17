@@ -18,6 +18,8 @@ const path = require('node:path');
 const { enumerateChecklistCheckboxes, signalFileForChecklist } = require('./checklist-target.cjs');
 const { readJson, writeSignal } = require('./mark-io.cjs');
 const checklistOrder = require('./checklist-order.cjs');
+const { deterministicChecks } = require('./worker-terminal-contract.cjs');
+const { openSubtaskUnits, subtaskOwningStep } = require('./subtask-unit.cjs');
 
 /** How an absent declared path reads in a refusal. */
 const EVIDENCE_ABSENCE = {
@@ -218,6 +220,65 @@ function restateRecordedClaim(signalPath, stepNumber, now = new Date().toISOStri
 }
 
 /**
+ * The refusal while an unsettled child owns `checklist` step `stepNumber`, or null. A
+ * blocked child keeps ownership; its own `./mark sub <id>` resumes it, not the parent.
+ */
+function subtaskOwnerRefusal(taskDir, checklist, stepNumber) {
+  const owner = subtaskOwningStep(taskDir, checklist, stepNumber);
+  if (!owner || !openSubtaskUnits(taskDir).some((entry) => entry.unit.id === owner.id)) return null;
+  return `step ${stepNumber} is owned by subtask ${owner.id}; finish it with ./mark sub ${owner.id} complete`;
+}
+
+/**
+ * `mark N` on a terminal signal, for both entry points (the CLI and `./mark`). A step an
+ * open child owns names that child first. Otherwise the verdict stays put: a stale proof's
+ * claim is restated in place, and on `complete` a deterministic step revalidates its
+ * receipt. A blocked run resumes only through `start`, so any other `mark N` on it is
+ * refused with that command (`resume`, bound to this checklist and signal), never
+ * ignored with a success exit as if the step had been marked.
+ */
+function remarkTerminalStep({
+  taskDir,
+  checklist,
+  signalFile,
+  stepNumber,
+  status,
+  contract,
+  resume,
+}) {
+  const said = (ok, outcome) => ({
+    ok,
+    message: `signal already terminal: status=${status}; ${outcome}`,
+  });
+  try {
+    const owned = subtaskOwnerRefusal(taskDir, checklist, stepNumber);
+    if (owned) return said(false, owned);
+    // Bound to this exact pair: a role switch can repoint the task's default before it runs.
+    const start = `${resume} --checklist ${checklist} --signal ${signalFile}`;
+    const validated =
+      status === 'complete' && deterministicChecks.execute(taskDir, checklist, stepNumber);
+    const signalPath = path.join(taskDir, signalFile);
+    if (
+      claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signalFile) &&
+      restateRecordedClaim(signalPath, stepNumber)
+    ) {
+      const next = status === 'blocked' ? `${start} resumes the run` : 'mark complete publishes it';
+      return said(true, `re-marked step ${stepNumber} over its rewritten proof; ${next}`);
+    }
+    if (validated)
+      return said(true, `validated deterministic step ${stepNumber} for the current tree`);
+    if (status === 'blocked')
+      return said(
+        false,
+        `step ${stepNumber} was not marked. Resume the run with ${start}, then mark it.`,
+      );
+    return said(true, `ignoring non-terminal mark ${stepNumber}`);
+  } catch (error) {
+    return said(false, error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
  * Completion issues for declared steps: a ticked step needs its evidence, and
  * evidence written after the step's last mark means the claim came first. An
  * unticked step is simply unfinished work and not an issue here.
@@ -280,5 +341,7 @@ module.exports = {
   issues: proofArtifactIssues,
   claimOlderThanEvidence,
   restateRecordedClaim,
+  remarkTerminalStep,
+  subtaskOwnerRefusal,
   outOfOrderMarks,
 };

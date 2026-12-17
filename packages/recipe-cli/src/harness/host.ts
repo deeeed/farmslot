@@ -53,6 +53,8 @@ export interface HarnessHost {
   taskRunCliArgs?: readonly string[];
   /** The command that stages a task's learnings; default `<name> checklist closeout`. */
   closeoutCommand?: string;
+  /** The command that marks a task's checklist; default `<name> checklist mark`. */
+  markCommand?: string;
   /** The command a run's end prints to open its evidence page; none is printed without one. */
   viewCommand?: string;
   /**
@@ -72,6 +74,7 @@ const defaultHost: HarnessHost = {
   // The default host journals nothing; a host lists the commands it journals.
   journaledCommands: [],
   closeoutCommand: 'farmslot task closeout',
+  markCommand: 'farmslot task mark',
   viewCommand: 'farmslot recipe view',
 };
 

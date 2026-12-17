@@ -115,7 +115,11 @@ test('./mark on a re-mark whose declared proof is current leaves the signal byte
 type CompletedTask = Awaited<ReturnType<typeof completedTask>>;
 
 // A completed task whose step 1 declares its proof at artifacts/baseline.
-async function completedTask(t: TestContext, deterministic: boolean) {
+async function completedTask(
+  t: TestContext,
+  deterministic: boolean,
+  marks: string[][] = [['start'], ['1'], ['2'], ['complete']],
+) {
   const root = mkdtempSync(path.join(tmpdir(), 'host-send-back-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   // The deterministic check fingerprints the checkout around the task.
@@ -167,10 +171,10 @@ async function completedTask(t: TestContext, deterministic: boolean) {
   const logs = t.mock.method(console, 'log', () => {});
   const errors = t.mock.method(console, 'error', () => {});
 
-  for (const step of ['start', '1', '2', 'complete'])
-    assert.equal(await handleChecklist(['mark', dir, step]), 0);
+  for (const step of marks) assert.equal(await handleChecklist(['mark', dir, ...step]), 0);
   const recorded = signal();
-  assert.equal(recorded.status, 'complete');
+  const last = marks.at(-1)?.[0];
+  if (last === 'complete' || last === 'blocked') assert.equal(recorded.status, last);
   const claimed = Date.parse(recorded.checklistTiming.events[0]!.checkedAt);
   return { dir, proof, signalPath, signal, recorded, claimed, logs, errors };
 }
@@ -194,6 +198,104 @@ function assertVerdictKept(task: CompletedTask) {
     task.recorded,
   );
 }
+
+// A blocked run: step 1 claimed, then `mark blocked`. Numbered marks on it are never a silent no-op.
+const blockedTask = (t: TestContext) =>
+  completedTask(t, false, [['start'], ['1'], ['blocked', '--reason', 'waiting']]);
+
+test('a stale re-mark on a blocked run restates the claim and names start', async (t) => {
+  const task = await blockedTask(t);
+  rewriteProofAfterClaim(task);
+  assert.equal(await handleChecklist(['mark', task.dir, '1']), 0);
+  assertVerdictKept(task);
+  assert.match(
+    String(task.logs.mock.calls.at(-1)?.arguments[0]),
+    /farmslot task mark .* start --checklist CHECKLIST\.md --signal SIGNAL\.json resumes the run/,
+  );
+  const direct = await blockedTask(t);
+  rewriteProofAfterClaim(direct);
+  const remark = runShim(direct.dir, '1');
+  assert.equal(remark.status, 0, remark.stderr);
+  assert.match(remark.stdout, /status=blocked; re-marked step 1 over its rewritten proof/);
+  assertVerdictKept(direct);
+});
+
+test('a numbered mark on a blocked run refuses with start, then start reopens it', async (t) => {
+  const task = await blockedTask(t);
+  const before = new Date(task.claimed - 1000);
+  utimesSync(task.proof, before, before);
+  const bytes = readFileSync(task.signalPath, 'utf8');
+  assert.equal(await handleChecklist(['mark', task.dir, '2']), 1);
+  assert.match(
+    String(task.errors.mock.calls.at(-1)?.arguments[0]),
+    /status=blocked; step 2 was not marked\. Resume the run with farmslot task mark .* start/,
+  );
+  const direct = runShim(task.dir, '2');
+  assert.equal(direct.status, 1);
+  assert.match(direct.stderr, /step 2 was not marked\. Resume the run with .*mark start/);
+  assert.equal(readFileSync(task.signalPath, 'utf8'), bytes);
+
+  assert.equal(await handleChecklist(['mark', task.dir, 'start']), 0);
+  assert.equal(await handleChecklist(['mark', task.dir, '2']), 0);
+  const resumed = task.signal();
+  assert.equal(resumed.status, 'running');
+  assert.deepEqual(
+    resumed.checklistTiming.events.map((event) => event.stepNumber),
+    [1, 2],
+  );
+});
+
+test('a numbered mark on a step a blocked child owns names that child', async (t) => {
+  const task = await completedTask(t, false, [['start'], ['1']]);
+  const child = ['sub', 'start', 'review', '--step', '2', '--from', 'inline:- [ ] one\n'];
+  assert.equal(await handleChecklist(['mark', task.dir, ...child]), 0);
+  const blocked = ['sub', 'review', 'blocked', '--reason', 'needs the diff'];
+  assert.equal(await handleChecklist(['mark', task.dir, ...blocked]), 0);
+  assert.equal(task.signal().status, 'blocked');
+  const bytes = readFileSync(task.signalPath, 'utf8');
+  assert.equal(await handleChecklist(['mark', task.dir, '2']), 1);
+  assert.match(
+    String(task.errors.mock.calls.at(-1)?.arguments[0]),
+    /step 2 is owned by subtask review; finish it with \.\/mark sub review complete/,
+  );
+  assert.equal(readFileSync(task.signalPath, 'utf8'), bytes);
+});
+
+test('the printed resume stays bound to its checklist when a role switch repoints the task', async (t) => {
+  const task = await completedTask(t, false, [['start'], ['1'], ['blocked', '--reason', 'parent']]);
+  const write = (name: string, value: string) => writeFileSync(path.join(task.dir, name), value);
+  const manifest = (checklist: string, signal: string) =>
+    write('checklist-target.json', JSON.stringify({ checklist, signal }));
+  write('REVIEW-FIX.md', '## Steps\n- [ ] 1. Fix\n- [ ] 2. Push\n');
+  manifest('REVIEW-FIX.md', 'REVIEW-FIX-SIGNAL.json');
+  for (const step of [['start'], ['1'], ['blocked', '--reason', 'review fix']])
+    assert.equal(await handleChecklist(['mark', task.dir, ...step]), 0);
+  // Another role's checklist, blocked too, that a wrongly bound resume would reopen.
+  write('REVIEW.md', '## Steps\n- [ ] 1. Review\n');
+  write('REVIEW-SIGNAL.json', `${JSON.stringify({ status: 'blocked', reason: 'review' })}\n`);
+  const untouched = ['SIGNAL.json', 'REVIEW-SIGNAL.json'].map((name) => [
+    name,
+    readFileSync(path.join(task.dir, name), 'utf8'),
+  ]);
+  const bound = 'start --checklist REVIEW-FIX\\.md --signal REVIEW-FIX-SIGNAL\\.json';
+  assert.equal(await handleChecklist(['mark', task.dir, '2']), 1);
+  assert.match(
+    String(task.errors.mock.calls.at(-1)?.arguments[0]),
+    new RegExp(`Resume the run with farmslot task mark \\S+ ${bound},`),
+  );
+  // The direct entry point prints its own command; the role switch lands before it runs.
+  const refused = spawnSync(path.join(task.dir, 'mark'), ['2'], { encoding: 'utf8' });
+  assert.equal(refused.status, 1);
+  const resume = /Resume the run with (.+), then mark it\./.exec(refused.stderr)?.[1];
+  assert.match(resume ?? '', new RegExp(`mark ${bound}$`));
+  manifest('REVIEW.md', 'REVIEW-SIGNAL.json');
+  const resumed = spawnSync('sh', ['-c', resume ?? 'false'], { encoding: 'utf8' });
+  assert.equal(resumed.status, 0, resumed.stderr);
+  const reviewFix = readFileSync(path.join(task.dir, 'REVIEW-FIX-SIGNAL.json'), 'utf8');
+  assert.equal((JSON.parse(reviewFix) as Signal).status, 'running');
+  for (const [name, bytes] of untouched)
+    assert.equal(readFileSync(path.join(task.dir, name), 'utf8'), bytes, name);
+});
 
 function spawnMark(dir: string, step: string) {
   const script = createRequire(import.meta.url).resolve(
