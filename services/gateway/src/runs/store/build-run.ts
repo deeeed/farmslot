@@ -334,13 +334,6 @@ export function buildRunRecord(inputParams: RunCreateParams, options?: RunRecord
   return run;
 }
 
-/** Raises every refusal `createRun` would, registering and persisting nothing. */
-export function assertRunCreatable(params: RunCreateParams, options?: RunRecordBuildOptions): void {
-  assertGatewayStorageAvailable();
-  if (params.flowType === 'review-pr') assertReviewWorkspaceAdmissionOpen(params);
-  buildRunRecord(params, options);
-}
-
 export function createRun(params: RunCreateParams, options?: RunRecordBuildOptions): Run {
   assertGatewayStorageAvailable();
   if (params.flowType === 'review-pr') assertReviewWorkspaceAdmissionOpen(params);

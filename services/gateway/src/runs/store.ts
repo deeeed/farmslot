@@ -9,7 +9,7 @@ export {
   getRunWithArchived,
   runRecordAbsent,
 } from './store/archive-cache.js';
-export { assertRunCreatable, buildRunRecord, createRun } from './store/build-run.js';
+export { buildRunRecord, createRun } from './store/build-run.js';
 export {
   backfillLegacySafetyTier,
   normalizeRunClassification,

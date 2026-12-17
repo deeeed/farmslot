@@ -5,11 +5,14 @@ import { linkDirectRunToMatchingBacklog } from '../../backlog/store.js';
 import { assertGatewayStorageAvailable } from '../../core/storage-volume.js';
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
 import { assertReviewWorkspaceAdmitted } from '../../review-workspaces/admission.js';
-import { useReviewWorkspaceStorage } from '../../review-workspaces/storage-use.js';
+import {
+  assertReviewWorkspaceAdmissionOpen,
+  useReviewWorkspaceStorage,
+} from '../../review-workspaces/storage-use.js';
 import { setRunFlags, startRun } from '../../run-engine/orchestrator.js';
 import { refreshRunLinks } from '../../run-engine/run-links.js';
 import {
-  assertRunCreatable,
+  buildRunRecord,
   createRun,
   getRun,
   listRuns,
@@ -54,6 +57,13 @@ function recordOptions(
       ? { delegatedReviewOwner: plan.staticReviewOwner.ownerId }
       : {}),
   };
+}
+
+/** Raises every refusal `createRun` would on these inputs, registering and persisting nothing. */
+function assertRunCreatable(params: RunCreateParams, options: RunRecordBuildOptions): void {
+  assertGatewayStorageAvailable();
+  if (params.flowType === 'review-pr') assertReviewWorkspaceAdmissionOpen(params);
+  buildRunRecord(params, options);
 }
 
 function createRunRecordFromPlan(
