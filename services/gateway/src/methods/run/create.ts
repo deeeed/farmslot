@@ -19,11 +19,12 @@ import {
 import { captureRunCreationRequest } from '../../sources/creation-request.js';
 import { withSourceCreationPlan } from '../../sources/runtime.js';
 
+import { runArchive } from './admin.js';
 import { planRunCreation } from './create-plan.js';
-import { archiveFailedRunsForReplace } from './create-replace.js';
 import {
   assertDuplicateRunAllowed,
   assertExpectedQaSelection,
+  failedRunsToReplace,
   type QueuedQaExpectation,
   type RunCreateInternalOptions,
   type RunCreationPlan,
@@ -81,6 +82,14 @@ function createRunRecordFromPlan(
   // that create already succeeded (claim re-validation alone is not enough).
   options.afterCreateSync?.(run);
   return run;
+}
+
+/** `--replace`: archive, through the ordinary run archive, each failed run blocking this create. */
+async function archiveFailedRunsForReplace(params: RunCreateParams, emit: RunEmit): Promise<void> {
+  for (const run of failedRunsToReplace(params, listRuns({ active: true }).runs)) {
+    await runArchive({ runId: run.id }, emit);
+    console.log(`[run-create] replaced failed run ${run.id.slice(0, 8)} on ${params.ticketOrPr}`);
+  }
 }
 
 async function softLinkDirectRunToBacklog(
