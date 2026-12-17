@@ -1,5 +1,6 @@
-// Real WebSocket canary for ADR-079 links: gateway routing, authentication, a live local native
-// host on the fake codex runner, run creation, and PR publication readback.
+// Live-tier WebSocket canary for ADR-079 links, run explicitly because it boots a cold native
+// host: gateway routing, authentication, a local native host on a fake runner fixture, run
+// creation, and PR publication readback.
 process.env.NODE_TEST_CONTEXT = '1';
 
 import assert from 'node:assert/strict';

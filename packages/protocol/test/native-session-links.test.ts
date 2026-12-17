@@ -91,6 +91,25 @@ test('auto overflow is durable, deduped, promoted into free room, and dropped on
   assert.ok(freed.value.dismissedAutoLinks.includes(`dropIds:${parked[1]}`));
 });
 
+test('one update can replace a listed link while overflow waits for leftover room', () => {
+  const dropIds = Array.from({ length: NATIVE_SESSION_LINK_CAPS.dropIds + 1 }, (_, i) => `d${i}`);
+  const full = mergeNativeSessionAutoLinks(
+    { workLinks: emptyNativeSessionWorkLinks(), dismissedAutoLinks: [] },
+    { dropIds },
+    AT,
+  );
+  assert.deepEqual(full.autoOverflow.dropIds, [`d${NATIVE_SESSION_LINK_CAPS.dropIds}`]);
+  const replaced = applyNativeSessionLinksUpdate(
+    full,
+    { remove: { dropIds: ['d0'] }, add: { dropIds: ['manual-drop'] } },
+    AT,
+  );
+  assert.ok(replaced.ok, replaced.ok ? '' : replaced.error);
+  assert.equal(replaced.value.workLinks.dropIds.length, NATIVE_SESSION_LINK_CAPS.dropIds);
+  assert.equal(replaced.value.workLinks.dropIds.at(-1), 'manual-drop');
+  assert.deepEqual(replaced.value.autoOverflow.dropIds, [`d${NATIVE_SESSION_LINK_CAPS.dropIds}`]);
+});
+
 test('removing an auto link dismisses it; a manual re-add clears the dismissal', () => {
   const auto = mergeNativeSessionAutoLinks(
     { workLinks: emptyNativeSessionWorkLinks(), dismissedAutoLinks: [] },

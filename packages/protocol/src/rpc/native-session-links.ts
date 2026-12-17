@@ -91,8 +91,6 @@ export interface NativeSessionAttributionClaim {
 }
 
 export const NATIVE_SESSION_LINK_CAPS = { prs: 20, tickets: 20, runIds: 50, dropIds: 50 } as const;
-/** Auto links past a cap are kept in a bounded overflow; the oldest beyond this falls off. */
-export const NATIVE_SESSION_AUTO_OVERFLOW_CAP = 200;
 export const NATIVE_SESSION_OPENING_PROMPT_SNIPPET_MAX = 512;
 const TEXT_MAX = 200;
 const URL_MAX = 512;
@@ -230,7 +228,10 @@ export function emptyNativeSessionWorkLinks(): NativeSessionWorkLinks {
   return { prs: [], tickets: [], runIds: [], dropIds: [] };
 }
 
-/** Auto links that did not fit under a cap. Durable, so the index rebuilds them. */
+/**
+ * Auto links that did not fit under a cap. Never evicted: projections stay capped while every
+ * attributed link stays in the record, so an index rebuild keeps all of them reachable.
+ */
 export type NativeSessionAutoOverflow = Pick<NativeSessionWorkLinks, LinkList>;
 
 export interface NativeSessionLinksState {
@@ -276,7 +277,7 @@ function promote(state: NativeSessionLinksState): void {
 
 /**
  * Merge links by canonical identity across the capped list and the overflow. Manual overflow is
- * an explicit error, never a silent cut; auto overflow goes to the bounded overflow list. Auto links
+ * an explicit error, never a silent cut; auto overflow goes to the durable overflow list. Auto links
  * never resurrect a dismissed identity; a manual add of a dismissed identity clears the dismissal.
  */
 function mergeLinks(
@@ -313,7 +314,7 @@ function mergeLinks(
       if (list.length < NATIVE_SESSION_LINK_CAPS[kind]) list.push(item);
       else if (source === 'manual')
         fail(`${kind} exceeds the per-session cap of ${NATIVE_SESSION_LINK_CAPS[kind]}`);
-      else if (overflow.push(item) > NATIVE_SESSION_AUTO_OVERFLOW_CAP) overflow.shift();
+      else overflow.push(item);
     }
   }
   state.dismissedAutoLinks = [...dismissed];
@@ -346,7 +347,6 @@ function removeLinks(
     Object.assign(state.autoOverflow, { [kind]: parked.filter(keep) });
   }
   state.dismissedAutoLinks = [...dismissed];
-  promote(state);
   return state;
 }
 
@@ -395,9 +395,13 @@ export function applyNativeSessionLinksUpdate(
       input.remove === undefined
         ? cloneState(current)
         : removeLinks(current, parseInput(input.remove, 'remove'));
-    return input.add === undefined
-      ? removed
-      : mergeLinks(removed, parseInput(input.add, 'add'), 'manual', at);
+    // Explicit edits take freed room first; parked auto links fill whatever is left.
+    const edited =
+      input.add === undefined
+        ? removed
+        : mergeLinks(removed, parseInput(input.add, 'add'), 'manual', at);
+    promote(edited);
+    return edited;
   });
 }
 

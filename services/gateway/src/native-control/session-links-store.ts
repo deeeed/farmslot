@@ -38,7 +38,7 @@ export interface SessionLinksRecord extends SessionRef {
   hierarchy?: NativeSessionHierarchy;
   workLinks: NativeSessionWorkLinks;
   dismissedAutoLinks: string[];
-  /** Auto links past a cap, bounded, so an index rebuild restores them. */
+  /** Auto links past a cap, never evicted, so an index rebuild restores all of them. */
   autoOverflow: NativeSessionAutoOverflow;
   title?: string;
   openingPromptSnippet?: string;
@@ -262,8 +262,9 @@ export class SessionLinksIndex {
           insert.run(id, row.key, row.url ?? null, row.role ?? null, row.source, overflow);
     }
     if (!this.ftsEnabled) return;
+    // Every listed and parked link is searchable, so overflow attribution stays reachable.
     const labels = [listed, parked].flatMap((rows) =>
-      [...rows.session_prs, ...rows.session_tickets].map((row) => row.key),
+      LINK_TABLES.flatMap((table) => rows[table].map((row) => row.key)),
     );
     this.db.prepare('DELETE FROM sessions_fts WHERE rowid = ?').run(id);
     this.db
@@ -327,7 +328,7 @@ export class SessionLinksIndex {
     // Without FTS5 the same fields are scanned with LIKE over the normalized tables.
     const like = `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
     const fields = SEARCH_COLUMNS.map((column) => `m.${column} LIKE $like ESCAPE '\\'`);
-    const linked = ['session_prs', 'session_tickets'].map(
+    const linked = LINK_TABLES.map(
       (table) =>
         `EXISTS (SELECT 1 FROM ${table} l WHERE l.meta_id = m.id AND l.link_key LIKE $like ESCAPE '\\')`,
     );

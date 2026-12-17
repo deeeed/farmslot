@@ -23,6 +23,22 @@ const { runWithSessionOriginator } = await import('../security/work-originator.j
 const links = await import('./session-links.js');
 const { SessionLinksIndex, SessionLinksStore } = await import('./session-links-store.js');
 
+/** Node 22.14 and 22.15 ship SQLite without FTS5; the index must fall back there. */
+const FTS5 = (() => {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE VIRTUAL TABLE probe USING fts5(x)');
+    return true;
+  } catch (error) {
+    if (!/no such module: fts5/.test(String(error))) throw error;
+    return false;
+  } finally {
+    db.close();
+  }
+})();
+const FTS_FALLBACK = '[session-links] SQLite has no FTS5; session search falls back to LIKE';
+
 const auth = createGatewayAuthRuntime({ FARMSLOT_HOME: process.env.FARMSLOT_HOME });
 // Retirement needs a surviving admin credential.
 const farm = auth.writer.createPrincipal({ type: 'service', displayName: 'Automation' }, [
@@ -118,7 +134,8 @@ test('records are atomic JSON files and a rebuild keeps manual links and dismiss
   } finally {
     console.warn = warn;
   }
-  assert.deepEqual(warnings, []);
+  // The only allowed warning is the expected LIKE fallback on a SQLite without FTS5.
+  assert.deepEqual(warnings, FTS5 ? [] : [[FTS_FALLBACK]]);
 });
 
 test('two nodes that reserve the same session id keep separate records, links, and owners', () => {
@@ -197,11 +214,32 @@ test('a 51st auto drop parks durably, is promoted, then dismissed, and rebuilds 
   assert.deepEqual(index.sessionsLinkedTo('session_drops', 'd52'), [local(PARENT)]);
 });
 
-test('without FTS5 the index keeps normalized rows and searches with LIKE', () => {
+test('255 attributed drops keep the projection capped and every drop reachable after rebuild', () => {
+  links.ensureSessionLinksRecord(session(PARENT, 'alice'));
+  const id = (n: number) => `d${String(n).padStart(3, '0')}`;
+  for (let n = 1; n <= 255; n++) links.attachAutoLinks(local(PARENT), { dropIds: [id(n)] });
+  const { store, index } = links.sessionLinks();
+  assert.ok(index);
+  const projected = links.decorateNativeSession(session(PARENT, 'alice')).workLinks;
+  assert.equal(projected?.dropIds.length, 50);
+  assert.equal(store.get(local(PARENT))?.autoOverflow.dropIds.length, 205);
+  const reachable = () => {
+    for (const drop of [id(1), id(51), id(251), id(255)]) {
+      assert.deepEqual(index.search(drop), [local(PARENT)], drop);
+      assert.deepEqual(index.sessionsLinkedTo('session_drops', drop), [local(PARENT)], drop);
+    }
+    assert.equal(index.linkKeys('session_drops', local(PARENT)).length, 255);
+  };
+  reachable();
+  index.rebuild(new SessionLinksStore(path.join(dir, 'records')).all());
+  reachable();
+});
+
+test('search uses FTS5 where SQLite has it and LIKE over normalized rows everywhere else', () => {
   for (const fts of [false, true]) {
     const file = path.join(dir, `index-${fts}.sqlite`);
     const { index } = SessionLinksIndex.open(file, { fts });
-    assert.equal(index.ftsEnabled, fts);
+    assert.equal(index.ftsEnabled, fts && FTS5, `fts=${fts} sqliteFts5=${FTS5}`);
     const record = links.ensureSessionLinksRecord(session(PARENT, 'alice'));
     const titled = {
       ...record,
@@ -222,7 +260,7 @@ test('without FTS5 the index keeps normalized rows and searches with LIKE', () =
     assert.deepEqual(index.search('renamed'), [local(PARENT)], `fts=${fts}`);
     assert.deepEqual(index.search('lane'), [local(PARENT)], `fts=${fts}`);
     assert.deepEqual(index.search('MM-7'), [local(CHILD)], `fts=${fts}`);
-    if (!fts) assert.deepEqual(index.search('0%'), [], 'LIKE wildcards are escaped');
+    if (!index.ftsEnabled) assert.deepEqual(index.search('0%'), [], 'LIKE wildcards are escaped');
     index.close();
   }
 });
@@ -272,7 +310,7 @@ test('drop.push rejects a claim on another principal session and links an owned 
   assert.equal(links.sessionLinks().store.get(local(OTHER)), undefined);
 });
 
-test('a claimed run links to its session and its PR publication follows', async () => {
+test('a cross-principal run claim is refused before the run exists', async () => {
   links.ensureSessionLinksRecord(session(PARENT, 'alice'));
   await assert.rejects(
     as(mallory, () =>
@@ -281,29 +319,5 @@ test('a claimed run links to its session and its PR publication follows', async 
       ),
     ),
     rejectsWith('AUTH_FORBIDDEN'),
-  );
-  let created: unknown;
-  await as(alice, () =>
-    links.withRunSessionAttribution(
-      alice,
-      { taskFile: 't.md', nativeSession: { sessionId: PARENT } },
-      async (params) => {
-        created = params;
-        return { run: { id: 'run-1', project: 'farmslot', familyId: 'fam-1', branch: 'feat/x' } };
-      },
-    ),
-  );
-  assert.deepEqual(created, { taskFile: 't.md' });
-  links.attachRunPublication('run-1', { host: 'github.com', repo: 'deeeed/farmslot', number: 9 });
-  const work = links.sessionLinks().store.get(local(PARENT))?.workLinks;
-  assert.deepEqual(work?.runIds, ['run-1']);
-  assert.equal(work?.branch, 'feat/x');
-  assert.deepEqual(
-    work?.prs.map((link) => [link.number, link.role, link.source]),
-    [[9, 'created', 'auto']],
-  );
-  assert.deepEqual(
-    links.sessionLinks().index?.sessionsLinkedTo('session_prs', 'github.com/deeeed/farmslot#9'),
-    [local(PARENT)],
   );
 });
