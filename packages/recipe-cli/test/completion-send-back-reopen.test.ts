@@ -93,7 +93,8 @@ async function sendBackRoundTrip(t: TestContext, deterministic: boolean) {
   // The send-back repair rewrites the proof after step 1 was claimed.
   const claimed = Date.parse(recorded.checklistTiming.events[0]!.checkedAt);
   writeFileSync(proof, '{"run":2}\n');
-  utimesSync(proof, new Date(claimed + 1), new Date(claimed + 1));
+  // A few ms past the claim: utimes stores seconds as a double, so +1 ms can floor back onto it.
+  utimesSync(proof, new Date(claimed + 5), new Date(claimed + 5));
   const refused = spawnMark(dir, 'complete');
   assert.notEqual(refused.status, 0, 'completion refuses the stale claim');
   assert.match(refused.stderr, /mark the step again now the evidence is current/);
