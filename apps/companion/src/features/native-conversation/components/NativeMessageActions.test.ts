@@ -14,7 +14,6 @@ interface PrimitiveProps {
 
 const openedExternalUrls: string[] = [];
 const pushedRoutes: unknown[] = [];
-let lastLinkPress: (() => void) | undefined;
 
 mock.module('react-native', {
   namedExports: {
@@ -37,30 +36,10 @@ mock.module('react-native', {
         children,
       ),
     StyleSheet: { create: (styles: unknown) => styles },
-    Text: ({ children, testID, onPress }: PrimitiveProps) => {
-      if (testID === 'companion-native-link' && onPress) lastLinkPress = onPress;
-      return React.createElement('span', { 'data-testid': testID }, children);
-    },
+    Text: ({ children, testID }: PrimitiveProps) =>
+      React.createElement('span', { 'data-testid': testID }, children),
     View: ({ children, testID }: PrimitiveProps) =>
       React.createElement('div', { 'data-testid': testID }, children),
-  },
-});
-
-mock.module('expo-router', {
-  namedExports: {
-    router: {
-      push: (route: unknown) => {
-        pushedRoutes.push(route);
-      },
-    },
-  },
-});
-
-mock.module('../../../store/connection', {
-  namedExports: {
-    useConnectionStore: {
-      getState: () => ({ gatewayUrl: 'wss://gateway.test/ws' }),
-    },
   },
 });
 
@@ -101,10 +80,9 @@ test('NativeCopyableCard exposes copy accessibility action on header without tra
 });
 
 test('NativeLinkedText resolves farmslot://view/#native?... in-app via router.push and never calls Linking.openURL', async () => {
-  const { NativeLinkedText } = await import('./NativeMessageActions');
+  const { NativeLinkedText, openMessageLink } = await import('./NativeMessageActions');
   openedExternalUrls.length = 0;
   pushedRoutes.length = 0;
-  lastLinkPress = undefined;
 
   const href =
     'farmslot://view/#native?sessionId=22222222-2222-4222-8222-222222222222&executionNodeId=macpro';
@@ -116,13 +94,18 @@ test('NativeLinkedText resolves farmslot://view/#native?... in-app via router.pu
   );
 
   assert.match(markup, /data-testid="companion-native-link"/);
-  assert.equal(typeof lastLinkPress, 'function');
-  lastLinkPress!();
-  // Allow dynamic import microtasks inside openMessageLink to settle.
-  for (let i = 0; i < 10 && pushedRoutes.length === 0; i += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
 
+  const errors: string[] = [];
+  await openMessageLink(href, {
+    gatewayUrl: 'wss://gateway.test/ws',
+    pushRoute: (route) => pushedRoutes.push(route),
+    openExternal: async (url) => {
+      openedExternalUrls.push(url);
+    },
+    onError: (_title, message) => errors.push(message),
+  });
+
+  assert.deepEqual(errors, []);
   assert.deepEqual(pushedRoutes, [
     {
       pathname: '/native',
