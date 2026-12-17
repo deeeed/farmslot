@@ -45,6 +45,7 @@ import {
   withoutNodeReconnectWait,
 } from '../fleet/node-rpc.js';
 import { loadFleetStatus, setPrHealthOverlay } from '../fleet/state.js';
+import { executeRepairWorkspaceStep } from '../pr-monitoring/repair-pipeline.js';
 import { prepareIdentityPath } from '../prepare/prepare-identity.js';
 import type { PrepareCommandError } from '../prepare/shared.js';
 import {
@@ -53,6 +54,7 @@ import {
   isRecoverableReviewStartupError,
   isReviewerCapacityError,
 } from '../review/terminal-result.js';
+import { isWorkspaceExecutionRun } from '../review-workspaces/admission.js';
 import {
   executeReviewWorkspaceStep,
   reconcileReviewWorkspaceCleanup,
@@ -1941,14 +1943,20 @@ async function executeStepWithUsage(
   throw new SourceAdmissionRefusal('Source placement kept changing before any slot claim');
 }
 
+function executeWorkspacePipelineStep(run: Run, step: string, generation: number): Promise<StepIO> {
+  return run.flowType === 'review-pr'
+    ? executeReviewWorkspaceStep(run.id, step, generation, broadcastFn)
+    : executeRepairWorkspaceStep(run.id, step, generation, broadcastFn);
+}
+
 async function executeSourcedStep(
   runId: string,
   step: string,
   generation: number,
 ): Promise<StepIO> {
   const run = getRun(runId)!;
-  if (run.reviewWorkspaceTarget && run.flowType === 'review-pr') {
-    return executeReviewWorkspaceStep(runId, step, generation, broadcastFn);
+  if (isWorkspaceExecutionRun(run)) {
+    return executeWorkspacePipelineStep(run, step, generation);
   }
 
   switch (step) {

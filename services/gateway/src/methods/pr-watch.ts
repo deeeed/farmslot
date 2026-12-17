@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 
 import {
   assertPRMonitorConfig,
+  assertPRRepairExecutionProfile,
   assertPRSlotExecutionProfile,
   Events,
   Methods,
@@ -9,7 +10,10 @@ import {
   monitoredPRKey,
   type PRMonitor,
   type PRMonitorConfig,
+  type PRMonitorPolicy,
   type PRProjectMonitorPolicy,
+  type PRRepairTier,
+  type PRSourceAccount,
 } from '@farmslot/protocol';
 
 import { initPRQueueAdmission } from '../backlog/pr-admission.js';
@@ -17,20 +21,34 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { farmslotRoot, loadProjectConfig } from '../fleet/state.js';
 import { PRRepairDispatcher } from '../pr-monitoring/dispatch.js';
 import { verifyPRSourceAccountChange } from '../pr-monitoring/github-account.js';
+import {
+  defaultLongTermHandoffDeps,
+  defaultReconcileDeps,
+  handoffRunToLongTermMonitoring,
+  reconcileMonitoredPRWithWorkGraph,
+  shouldAutoHandoffToLongTermMonitoring,
+} from '../pr-monitoring/long-term-handoff.js';
 import { PRPublicationEnrollment } from '../pr-monitoring/publication.js';
-import { PRMonitoringService } from '../pr-monitoring/service.js';
+import {
+  PRMonitoringService,
+  registerAutoLongTermHandoffHandler,
+  setActivePRMonitoringService,
+} from '../pr-monitoring/service.js';
 import { PRMonitorStore } from '../pr-monitoring/store.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
 import { ownerAdminAuthority } from '../security/authorization.js';
 import {
   assertNoClientOwnerFields,
   currentSessionOriginator,
+  principalOwnerGeneration,
+  runPrincipalOwner,
   runWithPrincipalOwner,
 } from '../security/work-originator.js';
 
 let service: PRMonitoringService | undefined;
 let dispatcher: PRRepairDispatcher | undefined;
 let enrollment: PRPublicationEnrollment | undefined;
+let authRuntime: GatewayAuthRuntime | undefined;
 let publishPolicy: ((ownerId: string, policy: PRProjectMonitorPolicy) => void) | undefined;
 
 export function initPRMonitorDispatch(
@@ -63,8 +81,10 @@ export async function initPRMonitoring(
   poll: boolean,
 ): Promise<PRMonitoringService> {
   publishPolicy = (ownerId, policy) => publish(ownerId, Events.PR_WATCH_POLICY_UPDATED, { policy });
+  authRuntime = auth;
   service?.stop();
   const store = await PRMonitorStore.load(resolve(farmslotRoot(), '.pr-monitors.json'));
+  const repairWorkspacesRoot = resolve(farmslotRoot(), '.pr-repair-workspaces');
   const monitoring = new PRMonitoringService(
     store,
     ownerAdminAuthority(auth),
@@ -74,8 +94,28 @@ export async function initPRMonitoring(
       );
       if (poll) dispatcher?.wake();
     },
+    undefined,
+    undefined,
+    async (monitor, previousObservation) => {
+      await reconcileMonitoredPRWithWorkGraph(
+        monitor,
+        previousObservation,
+        defaultReconcileDeps(monitoring),
+      );
+    },
+    repairWorkspacesRoot,
   );
   service = monitoring;
+  setActivePRMonitoringService(monitoring);
+  registerAutoLongTermHandoffHandler(maybeAutoHandoffRunToLongTermMonitoring);
+  // Deterministic gateway startup orphan sweep for lazy off-slot PR repair worktrees.
+  await monitoring.sweepWorkspaces().catch((error: unknown) => {
+    console.warn(
+      `[pr-monitoring] startup repair-workspace orphan sweep failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  });
   if (poll) service.start();
   return service;
 }
@@ -109,6 +149,49 @@ export function monitorsSnapshot(targetKey?: string): PRMonitor[] {
     : [];
 }
 
+/** Opt-in ADR-078 auto-handoff from detached CI watch into 0-slot long-term PR monitoring. */
+export async function maybeAutoHandoffRunToLongTermMonitoring(
+  run: import('@farmslot/protocol').Run,
+): Promise<PRMonitor | undefined> {
+  if (!service) return undefined;
+  const policies = service.store.snapshot().projectPolicies ?? [];
+  if (!shouldAutoHandoffToLongTermMonitoring(run, policies)) {
+    return undefined;
+  }
+  const runOwner = runPrincipalOwner(run);
+  const matchingPolicy = policies.find(
+    (policy) =>
+      policy.enabled &&
+      policy.project === run.project &&
+      (!runOwner ||
+        (policy.ownerId === runOwner.ownerId &&
+          (policy.ownerGeneration ?? 0) === (runOwner.ownerGeneration ?? 0))),
+  );
+  const owner =
+    runOwner ??
+    (matchingPolicy
+      ? { ownerId: matchingPolicy.ownerId, ownerGeneration: matchingPolicy.ownerGeneration }
+      : undefined);
+  if (!owner) return undefined;
+  const authorized = authRuntime
+    ? ownerAdminAuthority(authRuntime)(owner.ownerId, owner.ownerGeneration ?? 0)
+    : true;
+  if (!authorized) return undefined;
+  const activeService = service;
+  const result = await runWithPrincipalOwner(owner, () =>
+    handoffRunToLongTermMonitoring(
+      {
+        runId: run.id,
+        ownerId: owner.ownerId,
+        ownerGeneration: owner.ownerGeneration ?? 0,
+        autoTransition: true,
+      },
+      defaultLongTermHandoffDeps(activeService),
+    ),
+  );
+  return result.monitor;
+}
+
 /** PRs with an active monitor across every owner, for the dashboard list. */
 export function listActiveMonitoredPRs(): MonitoredPRIdentity[] {
   if (!service) return [];
@@ -116,6 +199,169 @@ export function listActiveMonitoredPRs(): MonitoredPRIdentity[] {
     .snapshot()
     .monitors.filter((monitor) => monitor.lifecycle === 'active')
     .map((monitor) => monitor.config.pr);
+}
+
+async function handlePRWatchHandoff(
+  monitoring: PRMonitoringService,
+  ownerId: string,
+  p: Record<string, unknown>,
+) {
+  const ownerGeneration = principalOwnerGeneration(ownerId);
+  const handoff = await handoffRunToLongTermMonitoring(
+    {
+      runId: string(p.runId, 'runId'),
+      ownerId,
+      ownerGeneration,
+      ...(p.policy !== undefined ? { policy: p.policy as PRMonitorPolicy } : {}),
+      ...(p.account !== undefined ? { account: p.account as PRSourceAccount } : {}),
+      ...(typeof p.pollIntervalMs === 'number' ? { pollIntervalMs: p.pollIntervalMs } : {}),
+      ...(Array.isArray(p.watchedChecks) ? { watchedChecks: p.watchedChecks as string[] } : {}),
+      ...(typeof p.automaticAttemptLimit === 'number'
+        ? { automaticAttemptLimit: p.automaticAttemptLimit }
+        : {}),
+      ...(typeof p.cooldownMs === 'number' ? { cooldownMs: p.cooldownMs } : {}),
+      ...(p.autoTransition === true ? { autoTransition: true } : {}),
+    },
+    defaultLongTermHandoffDeps(monitoring),
+  );
+  return {
+    handled: true as const,
+    value: {
+      monitor: monitoring.present(handoff.monitor),
+      ...(handoff.releasedSlotId ? { releasedSlotId: handoff.releasedSlotId } : {}),
+      advancedGraphIds: handoff.advancedGraphIds,
+    },
+  };
+}
+
+async function handlePRWatchPruneWorkspace(
+  monitoring: PRMonitoringService,
+  id: string,
+  ownerId: string,
+  p: Record<string, unknown>,
+) {
+  if (
+    p.revision !== undefined &&
+    (typeof p.revision !== 'number' || !Number.isSafeInteger(p.revision) || p.revision < 1)
+  )
+    throw new Error('revision must be a positive integer');
+  const machine = typeof p.machine === 'string' && p.machine.trim() ? p.machine.trim() : undefined;
+  const workspaceId =
+    typeof p.workspaceId === 'string' && p.workspaceId.trim() ? p.workspaceId.trim() : undefined;
+  const result = await monitoring.pruneWorkspace(
+    id,
+    ownerId,
+    p.revision as number | undefined,
+    machine || workspaceId
+      ? { ...(machine ? { machine } : {}), ...(workspaceId ? { workspaceId } : {}) }
+      : undefined,
+  );
+  return {
+    handled: true as const,
+    value: {
+      monitor: monitoring.present(result.monitor),
+      pruned: result.pruned,
+      reclaimedBytes: result.reclaimedBytes,
+    },
+  };
+}
+
+async function handlePRWatchRepairOrEscalate(
+  monitoring: PRMonitoringService,
+  method: string,
+  id: string,
+  ownerId: string,
+  revision: number,
+  p: Record<string, unknown>,
+): Promise<PRMonitor> {
+  const current = monitoring.store.get(id, ownerId);
+  if (method === Methods.PR_WATCH_ESCALATE) {
+    assertPRSlotExecutionProfile(p.execution);
+    const monitor = await monitoring.requestRepair(id, ownerId, revision, {
+      project: string(p.project ?? current.config.project, 'project'),
+      execution: p.execution,
+      tier: 'tier-c',
+      escalationReason:
+        typeof p.reason === 'string' && p.reason.trim()
+          ? p.reason.trim()
+          : 'Escalated to full slot by operator',
+    });
+    dispatcher?.wake();
+    return monitor;
+  }
+  const execution =
+    p.execution ??
+    (current.config.policy.mode === 'automatic-repair'
+      ? current.config.policy.execution
+      : undefined);
+  assertPRRepairExecutionProfile(execution);
+  const tier =
+    p.tier === 'tier-a' || p.tier === 'tier-b' || p.tier === 'tier-c'
+      ? (p.tier as PRRepairTier)
+      : undefined;
+  const monitor = await monitoring.requestRepair(id, ownerId, revision, {
+    project: string(p.project ?? current.config.project, 'project'),
+    execution,
+    ...(tier ? { tier } : {}),
+    ...(typeof p.escalationReason === 'string' && p.escalationReason.trim()
+      ? { escalationReason: p.escalationReason.trim() }
+      : {}),
+  });
+  dispatcher?.wake();
+  return monitor;
+}
+
+async function handlePRWatchProjectPolicySet(
+  activeService: PRMonitoringService,
+  ownerId: string,
+  p: Record<string, unknown>,
+) {
+  const project = string(p.project, 'project');
+  if (typeof p.enabled !== 'boolean') throw new Error('enabled must be explicit');
+  if (p.enabled && !(await loadProjectConfig(project))?.ci.repo)
+    throw new Error('Project has no configured PR repository');
+  if (
+    p.revision !== undefined &&
+    (typeof p.revision !== 'number' || !Number.isSafeInteger(p.revision) || p.revision < 1)
+  )
+    throw new Error('revision must be a positive integer');
+  const config = params(p.config);
+  if (['pr', 'project', 'teamId'].some((key) => key in config))
+    throw new Error('Project policy config cannot override publication identity');
+  const autoHandoff = config.autoHandoffToLongTermMonitoring;
+  if (autoHandoff !== undefined && typeof autoHandoff !== 'boolean')
+    throw new Error('autoHandoffToLongTermMonitoring must be a boolean');
+  const { autoHandoffToLongTermMonitoring: _auto, ...monitorConfig } = config;
+  const account = params(monitorConfig.account);
+  const full = {
+    ...monitorConfig,
+    project,
+    pr: { host: account.host, repo: 'validation/validation', number: 1 },
+  };
+  assertPRMonitorConfig(full);
+  const policyConfig: PRProjectMonitorPolicy['config'] = {
+    account: full.account,
+    policy: full.policy,
+    pollIntervalMs: full.pollIntervalMs,
+    watchedChecks: full.watchedChecks,
+    automaticAttemptLimit: full.automaticAttemptLimit,
+    cooldownMs: full.cooldownMs,
+    ...(autoHandoff !== undefined ? { autoHandoffToLongTermMonitoring: autoHandoff } : {}),
+  };
+  const previousAccount = activeService.store
+    .projectPolicies(ownerId)
+    .find((policy) => policy.project === project)?.config.account;
+  await verifyPRSourceAccountChange(policyConfig.account, ownerId, previousAccount);
+  const policy = await activeService.store.saveProjectPolicy(
+    ownerId,
+    project,
+    p.enabled,
+    policyConfig,
+    p.revision as number | undefined,
+  );
+  publishPolicy?.(ownerId, policy);
+  void enrollment?.reconcile();
+  return { handled: true, value: { policy } };
 }
 
 export async function routePRWatchMethod(
@@ -132,6 +378,9 @@ export async function routePRWatchMethod(
       Methods.PR_WATCH_ACKNOWLEDGE,
       Methods.PR_WATCH_REFRESH,
       Methods.PR_WATCH_REPAIR,
+      Methods.PR_WATCH_HANDOFF,
+      Methods.PR_WATCH_ESCALATE,
+      Methods.PR_WATCH_PRUNE_WORKSPACE,
       Methods.PR_WATCH_PROJECT_POLICY_SET,
     ]).has(method)
   )
@@ -169,49 +418,9 @@ export async function routePRWatchMethod(
       value: { monitor: presentMonitor(await service.subscribe(ownerId, config)) },
     };
   }
-  if (method === Methods.PR_WATCH_PROJECT_POLICY_SET) {
-    const project = string(p.project, 'project');
-    if (typeof p.enabled !== 'boolean') throw new Error('enabled must be explicit');
-    if (p.enabled && !(await loadProjectConfig(project))?.ci.repo)
-      throw new Error('Project has no configured PR repository');
-    if (
-      p.revision !== undefined &&
-      (typeof p.revision !== 'number' || !Number.isSafeInteger(p.revision) || p.revision < 1)
-    )
-      throw new Error('revision must be a positive integer');
-    const config = params(p.config);
-    if (['pr', 'project', 'teamId'].some((key) => key in config))
-      throw new Error('Project policy config cannot override publication identity');
-    const account = params(config.account);
-    const full = {
-      ...config,
-      project,
-      pr: { host: account.host, repo: 'validation/validation', number: 1 },
-    };
-    assertPRMonitorConfig(full);
-    const policyConfig: PRProjectMonitorPolicy['config'] = {
-      account: full.account,
-      policy: full.policy,
-      pollIntervalMs: full.pollIntervalMs,
-      watchedChecks: full.watchedChecks,
-      automaticAttemptLimit: full.automaticAttemptLimit,
-      cooldownMs: full.cooldownMs,
-    };
-    const previousAccount = service.store
-      .projectPolicies(ownerId)
-      .find((policy) => policy.project === project)?.config.account;
-    await verifyPRSourceAccountChange(policyConfig.account, ownerId, previousAccount);
-    const policy = await service.store.saveProjectPolicy(
-      ownerId,
-      project,
-      p.enabled,
-      policyConfig,
-      p.revision as number | undefined,
-    );
-    publishPolicy?.(ownerId, policy);
-    void enrollment?.reconcile();
-    return { handled: true, value: { policy } };
-  }
+  if (method === Methods.PR_WATCH_HANDOFF) return handlePRWatchHandoff(service, ownerId, p);
+  if (method === Methods.PR_WATCH_PROJECT_POLICY_SET)
+    return handlePRWatchProjectPolicySet(service, ownerId, p);
   const id = string(p.id, 'id');
   if (method === Methods.PR_WATCH_GET) {
     try {
@@ -227,22 +436,13 @@ export async function routePRWatchMethod(
       handled: true,
       value: { monitor: presentMonitor(await service.refresh(id, ownerId)) },
     };
+  if (method === Methods.PR_WATCH_PRUNE_WORKSPACE)
+    return handlePRWatchPruneWorkspace(service, id, ownerId, p);
   if (typeof p.revision !== 'number' || !Number.isSafeInteger(p.revision) || p.revision < 1)
     throw new Error('revision must be a positive integer');
   let monitor;
-  if (method === Methods.PR_WATCH_REPAIR) {
-    const current = service.store.get(id, ownerId);
-    const execution =
-      p.execution ??
-      (current.config.policy.mode === 'automatic-repair'
-        ? current.config.policy.execution
-        : undefined);
-    assertPRSlotExecutionProfile(execution);
-    monitor = await service.requestRepair(id, ownerId, p.revision, {
-      project: string(p.project ?? current.config.project, 'project'),
-      execution,
-    });
-    dispatcher?.wake();
+  if (method === Methods.PR_WATCH_ESCALATE || method === Methods.PR_WATCH_REPAIR) {
+    monitor = await handlePRWatchRepairOrEscalate(service, method, id, ownerId, p.revision, p);
   } else if (method === Methods.PR_WATCH_CONFIGURE) {
     const config = configuration(p.config);
     await verifyPRSourceAccountChange(

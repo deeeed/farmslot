@@ -20,10 +20,12 @@ import {
   type RunSkillsSourceOverride,
   verifyResolvedSkillsSourceOverride,
 } from '../../host-services/skills-source-override.js';
+import { inspectOffSlotPRRepairTarget } from '../../pr-monitoring/repair-admission.js';
 import { captureDirectReviewPublication } from '../../review-publication/direct.js';
 import {
   assertReviewWorkspacePlacement,
   inspectReviewWorkspaceTarget,
+  isOffSlotPRRepairPlacement,
   resolveWorkspaceReviewTemplate,
   type ReviewWorkspaceAdmission,
 } from '../../review-workspaces/admission.js';
@@ -33,6 +35,7 @@ import {
   resolveStaticReviewOwner,
   type StaticReviewOwner,
 } from '../../security/native-worker-owner.js';
+import { currentSessionOriginator } from '../../security/work-originator.js';
 import { resolveConfiguredExecutionTemplateForRunSlot } from '../../tasks/execution-template-catalog.js';
 import { resolveWorkerTemplateSelectionForRun } from '../../tasks/worker-template-options.js';
 
@@ -64,6 +67,7 @@ export async function resolveWorkflowAndPublicationForCreate(
     purpose: options.sourcePlanningPurpose ?? 'run',
     execution: options.workflowExecution,
     excludingRunId: options.replanningRunId,
+    prWork: options.prWork,
     ...(staticReviewOwner ? { ownerId: staticReviewOwner.ownerId } : {}),
   });
   params = workflowDefaults.params;
@@ -79,7 +83,7 @@ export async function resolveWorkflowAndPublicationForCreate(
   const reviewQa = workflowDefaults.reviewQa;
   if (reviewQa && options.reviewQaContract)
     reviewQa.contract = structuredClone(options.reviewQaContract);
-  assertReviewWorkspacePlacement(params);
+  assertReviewWorkspacePlacement({ ...params, prWork: options.prWork });
   return {
     params,
     workflowDefaults,
@@ -101,8 +105,29 @@ export async function resolveWorkspaceAdmissionForCreate(
   if (!params.runner || !params.model)
     throw new GatewayMethodError(
       'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
-      'Workspace Review requires an explicit runner and model',
+      'Workspace execution requires an explicit runner and model',
     );
+  if (isOffSlotPRRepairPlacement({ ...params, prWork: options.prWork })) {
+    const originator = currentSessionOriginator();
+    if (originator.kind !== 'principal') {
+      throw new GatewayMethodError(
+        'AUTH_FORBIDDEN',
+        'Off-slot PR repair requires an authenticated principal',
+      );
+    }
+    await inspectOffSlotPRRepairTarget(
+      {
+        project: params.project,
+        machine: params.reviewWorkspaceTarget.machine,
+        runner: params.runner,
+        model: params.model,
+        effort: params.effort,
+      },
+      originator.principalId,
+      options.replanningRunId,
+    );
+    return undefined;
+  }
   const workspaceAdmission =
     workflowDefaults.admission ??
     (await inspectReviewWorkspaceTarget(
@@ -298,6 +323,28 @@ export async function finalizeCreateAdmissionChecks(
         domain: params.domain,
       },
       reviewOwner().ownerId,
+      options.replanningRunId,
+    );
+  } else if (
+    isOffSlotPRRepairPlacement({ ...params, prWork: options.prWork }) &&
+    params.reviewWorkspaceTarget
+  ) {
+    const originator = currentSessionOriginator();
+    if (originator.kind !== 'principal') {
+      throw new GatewayMethodError(
+        'AUTH_FORBIDDEN',
+        'Off-slot PR repair requires an authenticated principal',
+      );
+    }
+    await inspectOffSlotPRRepairTarget(
+      {
+        project: params.project,
+        machine: params.reviewWorkspaceTarget.machine,
+        runner: params.runner!,
+        model: params.model!,
+        effort: params.effort,
+      },
+      originator.principalId,
       options.replanningRunId,
     );
   }

@@ -1,0 +1,1 @@
+- Bridge detached CI watch and PR publication into 0-slot long-term PR monitoring with immediate slot release, 1-slot WorkGraph advancement, lazy detached-HEAD 3-tier repair worktrees, deterministic merge/TTL/startup cleanup, and fail-closed resource guardrails.

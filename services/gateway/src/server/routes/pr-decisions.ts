@@ -97,6 +97,9 @@ export const prDecisionsRoutes: DomainRouteTable = {
   [Methods.PR_WATCH_ACKNOWLEDGE]: delegatePrWatch,
   [Methods.PR_WATCH_REFRESH]: delegatePrWatch,
   [Methods.PR_WATCH_REPAIR]: delegatePrWatch,
+  [Methods.PR_WATCH_HANDOFF]: delegatePrWatch,
+  [Methods.PR_WATCH_ESCALATE]: delegatePrWatch,
+  [Methods.PR_WATCH_PRUNE_WORKSPACE]: delegatePrWatch,
   [Methods.PR_WATCH_PROJECT_POLICY_SET]: delegatePrWatch,
 
   // PR status, listing, comments, reviews

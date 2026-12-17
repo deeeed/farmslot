@@ -37,10 +37,9 @@ import { navigateHash } from '../../utils/url-state.js';
 import type { ChoicePicker } from '../shared/choice-picker.js';
 
 import {
+  dispatchMonitorCardMutation,
   monitorCard,
-  reviewCard,
-  ruleActionCard,
-  ruleNotificationCard,
+  renderFocusedMonitorCard,
 } from './pr-automation-cards.js';
 import { PRAutomationController } from './pr-automation-controller.js';
 import {
@@ -59,7 +58,12 @@ import {
 } from './pr-automation-url-state.js';
 import { type PRKey, prKeyEqual, prReviewDispatchHash } from './pr-board-url-state.js';
 import { newPRExecution } from './pr-execution-picker.js';
-import type { PRMonitorFormSave } from './pr-monitor-form.js';
+import {
+  type PRMonitorFormSave,
+  reviewCard,
+  ruleActionCard,
+  ruleNotificationCard,
+} from './pr-monitor-form.js';
 import { prPushPanel } from './pr-push-panel.js';
 import { sourceProgress } from './pr-source-progress.js';
 import type { PRProjectImportRequest, PRTeamForm } from './pr-team-form.js';
@@ -83,6 +87,7 @@ export class PRAutomationPanel extends LitElement {
   @state() private tab: 'monitors' | 'reviews' | 'rules' | 'policies' | 'attention' = 'monitors';
   @property({ type: Boolean }) showHistory = false;
   @state() private editor?: 'monitor' | 'request' | 'repair' | 'policy' | 'team' | 'rule';
+  @state() private focusedMonitorId?: string;
   @state() private selectedTeam?: PRTeamProfile;
   @state() private selectedRule?: PRTriggerRule;
   @state() private selectedMonitor?: PRMonitor;
@@ -184,7 +189,12 @@ export class PRAutomationPanel extends LitElement {
       return;
     }
     if (this.pendingRoute) return;
-    if (['tab', 'editor', 'showHistory', 'draftId'].some((key) => changes.has(key))) this.syncUrl();
+    if (
+      ['tab', 'editor', 'showHistory', 'draftId', 'focusedMonitorId'].some((key) =>
+        changes.has(key),
+      )
+    )
+      this.syncUrl();
     if (changes.has('editor') && (this.editor === 'team' || this.editor === 'rule')) {
       const form = this.renderRoot.querySelector<
         { snapshotDraft(): PRFormDraft; updateComplete: Promise<boolean> } & Element
@@ -200,8 +210,9 @@ export class PRAutomationPanel extends LitElement {
     if (this.editor === 'team') return this.selectedTeam?.id;
     if (this.editor === 'rule') return this.selectedRule?.id;
     if (this.editor === 'policy') return this.selectedPolicy?.project;
-    if (this.editor === 'monitor' || this.editor === 'repair') return this.selectedMonitor?.id;
-    return undefined;
+    return this.editor === 'monitor' || this.editor === 'repair'
+      ? this.selectedMonitor?.id
+      : undefined;
   }
   private syncUrl(replace = false) {
     const next = buildPRAutomationUrl(
@@ -210,13 +221,13 @@ export class PRAutomationPanel extends LitElement {
         editor: this.editor,
         target: this.target(),
         draft: this.draftId,
+        monitorId: this.focusedMonitorId,
         history: this.showHistory,
       },
       location.hash,
     );
     if (next && next !== location.hash) {
-      if (replace) navigateHash(next, 'replace');
-      else navigateHash(next, 'push');
+      navigateHash(next, replace ? 'replace' : 'push');
       this.dispatchEvent(
         new CustomEvent('pr-automation-navigation', { bubbles: true, composed: true }),
       );
@@ -224,26 +235,23 @@ export class PRAutomationPanel extends LitElement {
   }
   private openEditor(editor: NonNullable<PRAutomationUrlState['editor']>) {
     this.editorVersion++;
-    this.pendingRoute = undefined;
-    this.navigationError = '';
-    this.draftNotice = '';
-    this.restoredDraft = undefined;
-    this.lastDraft = '';
+    this.pendingRoute = this.restoredDraft = undefined;
+    this.navigationError = this.draftNotice = this.lastDraft = '';
     this.editorScope = prDraftScope(gateway.gatewayUrl, gateway.authenticatedPrincipalId);
     this.draftId = editor === 'team' || editor === 'rule' ? createPRDraftId() : undefined;
     this.editor = editor;
   }
   closeEditor() {
     this.editorVersion++;
-    this.editorScope = undefined;
-    this.pendingRoute = undefined;
-    this.editor = undefined;
+    this.editorScope =
+      this.pendingRoute =
+      this.editor =
+      this.sourceReviewRunId =
+      this.draftId =
+      this.restoredDraft =
+        undefined;
     this.requestWorkflow = 'review';
-    this.sourceReviewRunId = undefined;
-    this.draftId = undefined;
-    this.restoredDraft = undefined;
-    this.lastDraft = '';
-    this.draftNotice = '';
+    this.lastDraft = this.draftNotice = '';
   }
   private finishEditor() {
     const scope = this.editorScope;
@@ -287,6 +295,12 @@ export class PRAutomationPanel extends LitElement {
         'This browser could not save the draft. Save to the gateway before leaving.';
     }
   }
+  private slotRepairExecution(monitor?: PRMonitor) {
+    return monitor?.config.policy.mode === 'automatic-repair' &&
+      !isPRWorkspaceExecutionProfile(monitor.config.policy.execution)
+      ? structuredClone(monitor.config.policy.execution)
+      : newPRExecution();
+  }
   private restoreRoute() {
     const route = this.pendingRoute!;
     this.pendingRoute = undefined;
@@ -294,16 +308,12 @@ export class PRAutomationPanel extends LitElement {
     this.editorScope = prDraftScope(gateway.gatewayUrl, gateway.authenticatedPrincipalId);
     this.tab = route.tab;
     this.showHistory = route.history;
+    this.focusedMonitorId = route.monitorId;
     this.editor = route.editor;
     this.draftId = route.draft;
-    this.restoredDraft = undefined;
-    this.selectedTeam = undefined;
-    this.selectedRule = undefined;
-    this.selectedMonitor = undefined;
-    this.selectedPolicy = undefined;
-    this.initialConfig = undefined;
-    this.navigationError = '';
-    this.lastDraft = '';
+    this.restoredDraft = this.selectedTeam = this.selectedRule = this.selectedMonitor = undefined;
+    this.selectedPolicy = this.initialConfig = undefined;
+    this.navigationError = this.lastDraft = '';
     if (!route.editor) return;
     const target = route.target;
     if (target) {
@@ -320,10 +330,7 @@ export class PRAutomationPanel extends LitElement {
         this.selectedMonitor = this.controller.monitors.monitors.find((item) => item.id === target);
         this.initialConfig = this.selectedMonitor?.config;
         this.repairProject = this.selectedMonitor?.config.project ?? '';
-        this.repairExecution =
-          this.selectedMonitor?.config.policy.mode === 'automatic-repair'
-            ? structuredClone(this.selectedMonitor.config.policy.execution)
-            : newPRExecution();
+        this.repairExecution = this.slotRepairExecution(this.selectedMonitor);
       }
       if (!this.target()) {
         this.editor = undefined;
@@ -416,17 +423,17 @@ export class PRAutomationPanel extends LitElement {
         this.requestUpdate();
         return;
       }
+      const { pr: _pr, project, teamId: _team, ...policyConfig } = config;
+      const autoHandoff =
+        event.detail.autoHandoffToLongTermMonitoring ??
+        this.selectedPolicy?.config.autoHandoffToLongTermMonitoring;
       result = await this.mutateEditor(Methods.PR_WATCH_PROJECT_POLICY_SET, {
-        project: config.project,
+        project,
         enabled: event.detail.enabled,
         revision: this.selectedPolicy?.revision,
         config: {
-          account: config.account,
-          policy: config.policy,
-          pollIntervalMs: config.pollIntervalMs,
-          watchedChecks: config.watchedChecks,
-          automaticAttemptLimit: config.automaticAttemptLimit,
-          cooldownMs: config.cooldownMs,
+          ...policyConfig,
+          ...(autoHandoff !== undefined ? { autoHandoffToLongTermMonitoring: autoHandoff } : {}),
         },
       });
     } else
@@ -446,62 +453,44 @@ export class PRAutomationPanel extends LitElement {
     }
   }
   private async actOnMonitor(action: string, monitor: PRMonitor, incidentId?: string) {
-    if (action === 'edit') {
-      this.openMonitor(monitor);
-      return;
-    }
-    if (action === 'repair') {
-      this.selectedMonitor = monitor;
-      this.repairProject = monitor.config.project ?? '';
-      this.repairExecution =
-        monitor.config.policy.mode === 'automatic-repair'
-          ? structuredClone(monitor.config.policy.execution)
-          : newPRExecution();
-      this.openEditor('repair');
-      return;
-    }
-    const params = { id: monitor.id, revision: monitor.revision };
-    if (action === 'refresh')
-      await this.controller.mutate(Methods.PR_WATCH_REFRESH, { id: monitor.id });
-    else if (action === 'acknowledge' || action === 'snooze')
-      await this.controller.mutate(Methods.PR_WATCH_ACKNOWLEDGE, {
-        ...params,
-        incidentId,
-        ...(action === 'snooze'
-          ? { snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() }
-          : {}),
-      });
-    else
-      await this.controller.mutate(Methods.PR_WATCH_LIFECYCLE, {
-        ...params,
-        lifecycle: action === 'pause' ? 'paused' : action === 'resume' ? 'active' : 'stopped',
-      });
+    await dispatchMonitorCardMutation({
+      action,
+      monitor,
+      incidentOrRunId: incidentId,
+      slots: this.controller.slots,
+      mutate: (method, payload) => this.controller.mutate(method, payload),
+      openEdit: () => this.openMonitor(monitor),
+      openRepair: () => {
+        this.selectedMonitor = monitor;
+        this.repairProject = monitor.config.project ?? '';
+        this.repairExecution =
+          monitor.config.policy.mode === 'automatic-repair' &&
+          !isPRWorkspaceExecutionProfile(monitor.config.policy.execution)
+            ? structuredClone(monitor.config.policy.execution)
+            : newPRExecution();
+        this.openEditor('repair');
+      },
+    });
   }
   private renderEditor(disabled: boolean) {
     if (!this.editor) return nothing;
     const controller = this.controller;
+    const titles: Record<NonNullable<typeof this.editor>, string> = {
+      team: 'Team policy',
+      rule: 'Trigger rule',
+      request: 'Request PR review / QA',
+      policy: 'Project publication monitoring',
+      repair: 'Request PR repair',
+      monitor: 'PR monitoring',
+    };
     return html`<section aria-label="PR automation editor">
       <div class="row">
-        <h3>
-          ${this.editor === 'team'
-            ? 'Team policy'
-            : this.editor === 'rule'
-              ? 'Trigger rule'
-              : this.editor === 'request'
-                ? 'Request PR review / QA'
-                : this.editor === 'policy'
-                  ? 'Project publication monitoring'
-                  : this.editor === 'repair'
-                    ? 'Request PR repair'
-                    : 'PR monitoring'}
-        </h3>
-        <span class="spacer"></span
-        ><button
+        <h3>${titles[this.editor]}</h3>
+        <span class="spacer"></span>
+        <button
           data-testid="pr-automation-editor-close"
           ?disabled=${controller.busy}
-          @click=${() => {
-            this.closeEditor();
-          }}
+          @click=${() => this.closeEditor()}
         >
           Close editor
         </button>
@@ -611,6 +600,7 @@ export class PRAutomationPanel extends LitElement {
                     )
                   : controller.projects}
                 .slots=${controller.slots}
+                .initialAutoHandoff=${this.selectedPolicy?.config.autoHandoffToLongTermMonitoring}
                 .disabled=${disabled}
                 @monitor-save=${this.saveMonitor}
               ></pr-monitor-form>`
@@ -626,7 +616,9 @@ export class PRAutomationPanel extends LitElement {
                   .disabled=${disabled}
                   @review-request=${async (event: CustomEvent<PRReviewRequest>) => {
                     if (
-                      await this.mutateEditor(Methods.PR_REVIEW_REQUEST, { request: event.detail })
+                      await this.mutateEditor(Methods.PR_REVIEW_REQUEST, {
+                        request: event.detail,
+                      })
                     ) {
                       this.closeEditor();
                       this.selectPR(event.detail.pr, 'review');
@@ -1089,6 +1081,14 @@ export class PRAutomationPanel extends LitElement {
       this.preview.teamRevision === team?.revision
     );
   }
+  private focusedMonitor(disabled: boolean) {
+    return renderFocusedMonitorCard(
+      this.controller.monitors.monitors,
+      this.focusedMonitorId,
+      disabled,
+      (action, item, inc) => void this.actOnMonitor(action, item, inc),
+    );
+  }
   render() {
     const controller = this.controller;
     const disabled = controller.busy || !controller.connected;
@@ -1205,7 +1205,7 @@ export class PRAutomationPanel extends LitElement {
           />Show history</label
         >
       </div>
-      ${feedback}
+      ${feedback}${this.focusedMonitor(disabled)}
       <div role="tabpanel">
         ${this.tab === 'rules'
           ? this.renderRules(disabled)

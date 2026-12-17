@@ -43,6 +43,7 @@ import {
 } from '../dispatch/slot-scoring.js';
 import { onNodeConnected } from '../fleet/machine-registry.js';
 import { prepareIsPinned } from '../projects/pinned-prepare-policy.js';
+import { isWorkspaceExecutionRun } from '../review-workspaces/admission.js';
 import { STEP_TO_STATUS } from '../run-lifecycle/step-status.js';
 import {
   runnerNeedsPostLaunchPrompt,
@@ -699,7 +700,7 @@ export async function recoverActiveRuns(deps: RunRecoveryCollaborators): Promise
       run.steps.every((step) => step.status === 'done' || step.status === 'skipped')
     )
       continue;
-    if (run.reviewWorkspaceTarget && run.flowType === 'review-pr') {
+    if (isWorkspaceExecutionRun(run)) {
       if (run.status === 'blocked') continue;
       // Native command/lease identities and workspace manifests reconcile inside the
       // resource-specific pipeline. Slot watchers cannot observe this execution.

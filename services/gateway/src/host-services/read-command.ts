@@ -16,18 +16,23 @@ import { runBackgroundCommand } from './background-command.js';
 
 export interface LocalReadCommandOptions extends Pick<
   ExecOptions,
-  'maxBuffer' | 'signal' | 'closeoutTimeoutMs'
+  'env' | 'maxBuffer' | 'signal' | 'closeoutTimeoutMs'
 > {
   cwd: string;
   timeout: number;
 }
 
 /** Local read probes use the same host and in-process validation path as slot reads. */
+/**
+ * Run a local host command. When `options.env` is provided, execution stays in-process via
+ * `execLocal` rather than crossing IPC to the background host so ephemeral credentials
+ * (for example host-scoped git push tokens) never leave the gateway process.
+ */
 export function readLocalCommand(
   command: string,
   options: LocalReadCommandOptions,
 ): Promise<ExecResult> {
-  if (!backgroundHost.active()) return execLocal(command, options);
+  if (options.env || !backgroundHost.active()) return execLocal(command, options);
   const { signal, ...params } = options;
   return runBackgroundCommand(BACKGROUND_OPERATIONS.readCommand, { command, ...params }, signal);
 }

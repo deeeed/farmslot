@@ -1,0 +1,1 @@
+- Surface 0-slot PR monitoring badges, active repair tier, lazy worktree footprint with 1-click Prune, Move to Long-Term Monitoring, and Escalate to Full Slot controls in `#prs`, and project monitored PRs onto the `#plan` multi-graph canvas.

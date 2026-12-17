@@ -39,7 +39,9 @@ import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { readConfiguration } from '../../lib/configuration-resources';
 import type { GatewayClient, GatewayHttpAuthHeaders } from '../../lib/gateway-client';
 import {
+  buildCompanionZeroSlotActions,
   buildPRMonitorConfig,
+  buildPRProjectPolicyPayload,
   buildPRRequest,
   effectivePRRequest,
   newPRExecution,
@@ -451,13 +453,10 @@ export function usePRAutomationController(
             current?.watches.projectPolicies?.some((policy) => policy.project === config.project)
           )
             throw new Error('This project already has a policy. Reopen it before editing.');
-          const { pr: _pr, project, teamId: _team, ...settings } = config;
-          result = await mutate(Methods.PR_WATCH_PROJECT_POLICY_SET, {
-            project,
-            enabled: monitorDraft.enabled,
-            revision: editor.original?.revision,
-            config: settings,
-          });
+          result = await mutate(
+            Methods.PR_WATCH_PROJECT_POLICY_SET,
+            buildPRProjectPolicyPayload(config, monitorDraft, editor.original),
+          );
         } else
           result = await mutate(
             editor.original ? Methods.PR_WATCH_CONFIGURE : Methods.PR_WATCH_SUBSCRIBE,
@@ -636,6 +635,7 @@ export function usePRAutomationController(
       refreshMonitor: (monitor: PRMonitor) => {
         void mutate(Methods.PR_WATCH_REFRESH, { id: monitor.id });
       },
+      ...buildCompanionZeroSlotActions({ mutate, slots, openRepair }),
       acknowledgeIncident: (monitor: PRMonitor, incidentId: string, snooze: boolean) => {
         void mutate(Methods.PR_WATCH_ACKNOWLEDGE, {
           id: monitor.id,
