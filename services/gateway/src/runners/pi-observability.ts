@@ -7,17 +7,9 @@ import {
 
 import { loadSlotVars, type SlotVars } from '../core/config.js';
 import { execOnSlot } from '../core/exec.js';
-import { resolveTmuxPaneId } from '../core/tmux.js';
 
-import { claudeHookObservability, sessionPaneMoveIsSafe } from './claude-observability.js';
-import {
-  deriveRunnerSessionDeliveryState,
-  hookRecordMatchesRunnerSession,
-  hookRecordMatchesRunnerSessionIdentity,
-  readRunnerPaneObservabilityState,
-  readRunnerSessionObservabilityState,
-  runnerObservabilityDirForSlot,
-} from './observability-files.js';
+import { claudeHookObservability } from './claude-observability.js';
+import { runnerObservabilityDirForSlot } from './observability-files.js';
 import type { RunnerObservability } from './observability-types.js';
 import { reviewWorkspaceRunnerVars } from './review-workspace-context.js';
 import { runnerSessionIdForPath } from './session-path-resolution.js';
@@ -161,9 +153,8 @@ async function readPiSessionDeliveryState(
   sessionId: string,
   sessionPath: string,
 ) {
-  const paneId = await resolveTmuxPaneId(vars, target);
   const hookSessionId = runnerSessionIdForPath(sessionPath);
-  if (!paneId || !hookSessionId) return null;
+  if (!hookSessionId) return null;
   if (sessionId !== hookSessionId) {
     const result = await execOnSlot(vars, buildPiSessionIdentityCommand(sessionId, sessionPath), {
       timeout: 10_000,
@@ -174,21 +165,20 @@ async function readPiSessionDeliveryState(
     const identity: unknown = JSON.parse(result.stdout);
     if (!isRecord(identity) || identity.ok !== true) return null;
   }
-  const expected = { sessionId: hookSessionId, sessionPath, paneId };
-  const [sessionState, paneState] = await Promise.all([
-    readRunnerSessionObservabilityState(vars, hookSessionId),
-    readRunnerPaneObservabilityState(vars, paneId),
-  ]);
-  if (!hookRecordMatchesRunnerSessionIdentity(sessionState, expected)) return null;
-  if (!(await sessionPaneMoveIsSafe(vars, sessionState.tmuxPane, paneId))) return null;
-  if (paneState && !hookRecordMatchesRunnerSession(paneState, expected)) return null;
-  const reading = deriveRunnerSessionDeliveryState(sessionState, hookSessionId);
+  const reading = await claudeHookObservability.getSessionDeliveryState(
+    vars,
+    target,
+    hookSessionId,
+    sessionPath,
+  );
   if (!reading) return null;
   const { turnToken } = reading;
   return {
     ...reading,
     sessionId,
-    ...(turnToken ? { turnToken: sessionId + turnToken.slice(hookSessionId.length) } : {}),
+    ...(turnToken?.startsWith(`${hookSessionId}:`)
+      ? { turnToken: sessionId + turnToken.slice(hookSessionId.length) }
+      : {}),
   };
 }
 
