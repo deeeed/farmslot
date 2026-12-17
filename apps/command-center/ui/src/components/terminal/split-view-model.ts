@@ -577,27 +577,6 @@ export function nativeSessionTitle(
   return alias ? `${alias} (${base})` : base;
 }
 
-export function nativeSessionSearchText(
-  session: Pick<
-    NativeSessionInfo,
-    'id' | 'name' | 'runner' | 'model' | 'observedModel' | 'executionNodeId' | 'cwd' | 'state'
-  >,
-): string {
-  return [
-    'farmslot chat native',
-    session.name,
-    session.runner,
-    session.observedModel,
-    session.model,
-    session.executionNodeId,
-    session.state,
-    session.cwd,
-    session.id,
-  ]
-    .filter((part): part is string => Boolean(part))
-    .join(' ');
-}
-
 export function sessionsEmptyMessage(transport: SessionTransportFilter): string {
   if (transport === 'native') return 'No Farmslot Chat sessions match these filters.';
   if (transport === 'tmux') return 'No tmux sessions match these filters.';

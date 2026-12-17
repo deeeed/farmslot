@@ -264,6 +264,15 @@ test('session search keeps hits only for their own query and unions them with sh
     'lane-alpha',
     'lane-beta',
   ]);
+  // Transport aliases match ordinary chat rows on every client.
+  assert.deepEqual(names(filterSessionsBySearch(shown, all, 'farmslot chat', null)), [
+    'lane-alpha',
+    'lane-beta',
+  ]);
+  assert.deepEqual(names(filterSessionsBySearch(shown, all, 'native', null)), [
+    'lane-alpha',
+    'lane-beta',
+  ]);
   // Local text reaches cwd but never hidden closed sessions.
   assert.deepEqual(names(filterSessionsBySearch(shown, all, 'alpha', null)), ['lane-alpha']);
   assert.deepEqual(

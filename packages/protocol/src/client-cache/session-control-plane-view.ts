@@ -282,6 +282,8 @@ export type SessionSearchCandidate = Pick<NativeSessionInfo, 'id' | 'executionNo
 export function sessionSearchText(session: SessionSearchCandidate): string {
   const links = session.workLinks;
   return [
+    // Transport aliases, so `farmslot chat` or `native` finds ordinary chat rows.
+    'farmslot chat native',
     session.name,
     session.id,
     session.executionNodeId,
