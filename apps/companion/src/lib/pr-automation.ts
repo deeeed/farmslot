@@ -30,7 +30,6 @@ import {
   selectQaProfile,
   type SlotStatus,
   workspacePolicyTargetLabel,
-  workspaceTransportLabel,
 } from '@farmslot/protocol';
 import type { CommandMethod } from '@farmslot/protocol/client-cache';
 import {
@@ -302,7 +301,7 @@ export function prExecutionText(profile?: PRExecutionProfile): string {
   if (!profile) return 'No execution profile configured';
   if (isPRWorkspaceExecutionProfile(profile)) {
     const machines = workspacePolicyTargetLabel(profile.workspacePolicy);
-    return `Review machines: ${machines} · ${workspaceTransportLabel(profile.transport)} · ${profile.models.map((model) => `${model.runner}/${model.model || 'default model'}/${model.effort || 'default effort'}`).join(' or ')}`;
+    return `Review machines: ${machines} · ${profile.models.map((model) => `${model.runner}/${model.model || 'default model'}/${model.effort || 'default effort'}`).join(' or ')}`;
   }
   return `${profile.slotPolicy.kind === 'exact' ? profile.slotPolicy.slotId : profile.slotPolicy.allowedSlots.join(', ')} · ${profile.models.map((model) => `${model.runner}/${model.model || 'default model'}/${model.effort || 'default effort'}${model.allowedSlots?.length ? ` on ${model.allowedSlots.join(', ')}` : ''}`).join(' or ')}`;
 }
