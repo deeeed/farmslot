@@ -197,6 +197,8 @@ export function reserveSessionRecord(
     conversations: previous?.conversations ?? new Map(),
     info,
     events: previous?.events ?? [],
+    // The window continues the previous generation's sequences.
+    ...(previous?.eventWindow ? { eventWindow: previous.eventWindow } : {}),
     commands: previous?.commands ?? new NativeCommandReceipts(),
     pendingRequests: new Map(),
     context,

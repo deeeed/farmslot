@@ -294,13 +294,19 @@ export function readLastJournalInfoSync(
   options?: JournalTailLineOptions,
 ): NativeSessionInfo | undefined {
   let found: NativeSessionInfo | undefined;
+  // An info that left out its unchanged command catalog takes it from the whole one before it.
   forEachJournalLineReverseSync(
     path,
     (line) => {
-      const entry = JSON.parse(line) as { info?: NativeSessionInfo };
+      const entry = JSON.parse(line) as {
+        info?: NativeSessionInfo;
+        sameAvailableCommands?: true;
+      };
       if (!entry.info) return true;
-      found = entry.info;
-      return false;
+      if (!found) found = entry.info;
+      else if (entry.info.availableCommands)
+        found = { ...found, availableCommands: entry.info.availableCommands };
+      return entry.sameAvailableCommands === true;
     },
     { truncateIncompleteTail: true, ...options },
   );

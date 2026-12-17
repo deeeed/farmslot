@@ -25,9 +25,14 @@ import {
 } from './types.js';
 
 /** Replay a dormant session's journal into its record, the first time anything reads it. */
-export function hydrateRecord(state: ManagerState, record: SessionRecord): SessionRecord {
-  // A caller that replays a session itself holds it; it is evictable again once read plainly.
-  state.hydrated.delete(record);
+export function hydrateRecord(
+  state: ManagerState,
+  record: SessionRecord,
+  { pin = true }: { pin?: boolean } = {},
+): SessionRecord {
+  // A caller that replays a session itself holds it across its own awaits; it is evictable again
+  // once read plainly. A write replays an evicted session without holding it.
+  if (pin) state.hydrated.delete(record);
   const journal = state.dormant.get(record);
   if (!journal) return record;
   const replayed = replayJournal(state, journal);
@@ -41,20 +46,17 @@ export function hydrateRecord(state: ManagerState, record: SessionRecord): Sessi
 }
 
 /**
- * The journal leaves `availableCommands` out of an info that kept them (an explicit `[]` clears
- * them), so a long session doesn't repeat its whole command catalog in every snapshot.
+ * An entry marked `sameAvailableCommands` leaves out the command catalog its session kept, so a
+ * long session doesn't repeat it in every snapshot. Any other info is whole, as older hosts wrote
+ * every one: there a missing catalog means none.
  */
 export function restoreJournalInfo(
-  info: NativeSessionInfo,
+  entry: Pick<JournalEntry, 'info' | 'sameAvailableCommands'> & { info: NativeSessionInfo },
   previous: NativeSessionInfo | undefined,
 ): NativeSessionInfo {
-  if (info.availableCommands === undefined)
-    return previous?.availableCommands
-      ? { ...info, availableCommands: previous.availableCommands }
-      : info;
-  if (info.availableCommands.length) return info;
-  const { availableCommands: _cleared, ...rest } = info;
-  return rest;
+  return entry.sameAvailableCommands && previous?.availableCommands
+    ? { ...entry.info, availableCommands: previous.availableCommands }
+    : entry.info;
 }
 
 /** What the trimmed part of the current conversation scope contributes to its journal. */
@@ -100,7 +102,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
   const lines = forEachJournalLineSync(path, (line) => {
     const entry = JSON.parse(line) as JournalEntry;
     if (entry.info) {
-      entry.info = restoreJournalInfo(entry.info, info);
+      entry.info = restoreJournalInfo({ ...entry, info: entry.info }, info);
       observeScope(scope, entry.info, eventCount(retained));
     }
     if (entry.info || entry.processes !== undefined || entry.processesAdded) {
@@ -116,7 +118,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
     pending = entry.pending ?? pending;
     for (const command of entry.commands ?? []) commands.set(command.commandId, command);
     if (entry.event) {
-      foldTrimmed(scope, retainEvent(retained, path, entry.event, line.length));
+      foldTrimmed(scope, retainEvent(retained, path, entry.event, Buffer.byteLength(line)));
       const next = foldNativeSessionAnalyticsEvent(analytics, entry.event);
       if (hasNativeSessionAnalyticsAccumulatorData(next)) analytics = next;
     }

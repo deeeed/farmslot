@@ -4,12 +4,16 @@ import type {
   NativeSessionEvent,
 } from '@farmslot/protocol';
 
-import { forEachJournalLineReverseSync } from '../journal-tail.js';
-
 import { toPassiveCommandReceipt, toPublicCommandReceipt } from './command-receipts.js';
-import { eventCount, eventPage, eventsBetween, forEachEvent } from './event-window.js';
+import {
+  eventCount,
+  eventPage,
+  eventsBetween,
+  forEachEvent,
+  journalWindow,
+} from './event-window.js';
 import { isActivelyQueuedForGeneration } from './queued-controls.js';
-import type { JournalEntry, SessionRecord } from './types.js';
+import type { SessionRecord } from './types.js';
 
 export const dormantWindows = new WeakMap<SessionRecord, SavedWindow>();
 
@@ -153,24 +157,6 @@ export function savedWindow(
   };
 }
 
-// Settled sessions have no active adapter. Read the suffix once, even across multiple RPC pages.
-const suffixes = new WeakMap<SavedWindow, WeakRef<NativeSessionEvent[]>>();
-function dormantEvents(file: string, window: SavedWindow, start: number) {
-  const cached = suffixes.get(window)?.deref();
-  if (cached && (cached[0]?.sequence ?? Infinity) <= start) return cached;
-  const events: NativeSessionEvent[] = [];
-  forEachJournalLineReverseSync(file, (line, meta) => {
-    if (meta.trailingFragment) return;
-    const { event } = JSON.parse(line) as JournalEntry;
-    if (!event) return;
-    events.push(event);
-    return event.sequence > start;
-  });
-  events.reverse();
-  if (events.length > 500) suffixes.set(window, new WeakRef(events));
-  return events;
-}
-
 // Use absolute cursors for subsequent pages so new turns cannot shift an in-progress read.
 export function turnPage(
   record: SessionRecord,
@@ -194,8 +180,9 @@ export function turnPage(
     };
   const start = after || (starts.at(-last) ?? starts[0] ?? 1) - 1;
   // A live session's earlier turns can be older than its retained events.
+  // Earlier events than the retained ones, or all of a dormant session's, are read a page at a time.
   const source = file
-    ? dormantEvents(file, window, start + 1)
+    ? eventPage({ events: [], eventWindow: journalWindow(file, length) }, start, length, 500)
     : start < (record.eventWindow?.before ?? 0)
       ? eventPage(record, start, length, 500)
       : record.events;
@@ -214,7 +201,6 @@ export function turnPage(
     events.push(event);
     cursor = event.sequence;
   }
-  if (cursor === length) suffixes.delete(window);
   return {
     events,
     commands,

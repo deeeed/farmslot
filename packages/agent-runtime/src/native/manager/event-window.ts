@@ -4,7 +4,7 @@ import type { NativeSessionEvent } from '@farmslot/protocol';
 import { forEachJournalLineReverseSync } from '../journal-tail.js';
 import { forEachJournalLineSync } from '../storage.js';
 
-import type { JournalEntry, SessionRecord } from './types.js';
+import type { EventWindow, JournalEntry, SessionRecord } from './types.js';
 
 /** Enough for the live tail and the active conversation projection (128 events, 832 KiB). */
 export const RETAINED_EVENTS = 1_000;
@@ -14,23 +14,32 @@ const TRIM_TO = 0.75;
 
 type EventRecord = Pick<SessionRecord, 'events' | 'eventWindow'>;
 
+/** A window over a journal none of whose `count` events are retained, as for a dormant session. */
+export function journalWindow(journal: string, count: number): EventWindow {
+  return { before: count, journal, sizes: [], bytes: 0 };
+}
+
+/** UTF-8 bytes of an event's journal encoding. */
+const encodedBytes = (event: NativeSessionEvent) => Buffer.byteLength(JSON.stringify(event));
+
 /** Events of the session so far, retained or not; also the sequence of the latest one. */
 export function eventCount(record: EventRecord): number {
   return (record.eventWindow?.before ?? 0) + record.events.length;
 }
 
 /**
- * Retain the session's next event, dropping the oldest retained ones past the limits. Returns
- * what was dropped: those are only in `journal` from now on.
+ * Retain the session's next event, dropping the oldest retained ones past the limits. `bytes` is
+ * its UTF-8 size in the journal (replay passes its whole line, an upper bound). Returns what was
+ * dropped: those are only in `journal` from now on.
  */
 export function retainEvent(
   record: EventRecord,
   journal: string,
   event: NativeSessionEvent,
-  bytes = JSON.stringify(event).length,
+  bytes = encodedBytes(event),
 ): NativeSessionEvent[] {
   if (!record.eventWindow) {
-    const sizes = record.events.map((retained) => JSON.stringify(retained).length);
+    const sizes = record.events.map(encodedBytes);
     record.eventWindow = { before: 0, journal, sizes, bytes: sizes.reduce((a, b) => a + b, 0) };
   }
   const window = record.eventWindow;

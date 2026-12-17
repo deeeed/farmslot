@@ -268,7 +268,7 @@ export function appendSessionEvent(
   event: NativeEventInput,
 ): void {
   // An evicted session continues from its replayed journal.
-  hydrateRecord(state, record);
+  hydrateRecord(state, record, { pin: false });
   if (
     (event.type === 'text.delta' || event.type === 'thinking.delta') &&
     event.text &&

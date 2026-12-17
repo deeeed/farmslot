@@ -14,7 +14,8 @@ import type {
 import type { NativeSessionClient } from './client.js';
 import { NativeSessionManager } from './manager.js';
 import { routeNativeSession } from './service.js';
-import { NativeWorkerHistory, noWorkerEvents, workerEventArray } from './worker-history.js';
+import { NativeWorkerHistory, noWorkerEvents } from './worker-history.js';
+import { workerEventArray } from './worker-history.test-support.js';
 import { type NativeWorkerLaunch, nativeWorkerLaunchDigest } from './worker-launch.js';
 
 const info: NativeSessionInfo = {

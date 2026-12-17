@@ -78,6 +78,8 @@ export interface JournalEntry {
   commands?: StoredCommand[];
   pending?: NativeSessionEvent[];
   event?: NativeSessionEvent;
+  /** `info` leaves out the unchanged command catalog of the info before it. */
+  sameAvailableCommands?: true;
   /** Set by the supervisor when it stopped the runner cleanly with its host. */
   gracefulHostStop?: boolean;
 }

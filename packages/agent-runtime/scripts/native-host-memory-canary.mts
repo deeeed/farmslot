@@ -116,6 +116,7 @@ if (process.env.CANARY_HOST_HEAP_MIB)
   process.env.NODE_OPTIONS = `--max-old-space-size=${process.env.CANARY_HOST_HEAP_MIB}`;
 const client = new NativeSessionClient(root);
 const samples: Record<string, number> = {};
+const latencyMs: Record<string, number> = {};
 let hostPid = 0;
 try {
   const warmStart = Date.now();
@@ -133,15 +134,24 @@ try {
     for (const after of [0, 500, Math.floor(longEvents / 2), longEvents - 400].filter(
       (after) => after >= 0 && after < longEvents,
     )) {
+      const readStart = Date.now();
       const page = await client.read('owner', 'orchestrator', after, 200);
       if (page.events[0]?.sequence !== after + 1) throw new Error(`page after ${after} is wrong`);
+      if (cycle === 1) latencyMs[`page after ${after}`] = Date.now() - readStart;
     }
     for (const id of settled) await client.read('owner', id, 10, 50);
+    // The default chat read: the latest turn of each, also of ones evicted back to dormant.
+    const turnStart = Date.now();
+    for (const id of ['orchestrator', ...settled]) {
+      const turn = await client.read('owner', id, 0, -1);
+      if (turn.events[0]?.sequence !== 1) throw new Error(`latest turn of ${id} is wrong`);
+    }
+    if (cycle === 1) latencyMs['latest turn of all 21'] = Date.now() - turnStart;
     samples[`afterCycle${cycle}`] = rss(hostPid);
   }
   await new Promise((resolve) => setTimeout(resolve, 30_000));
   samples.steady = rss(hostPid);
-  console.log(JSON.stringify({ rssMiB: samples }, null, 2));
+  console.log(JSON.stringify({ rssMiB: samples, latencyMs }, null, 2));
   // With NODE_OPTIONS=--trace-gc the host log shows the live heap after each full collection.
   const marks = readFileSync(join(root, 'host.log'), 'utf8')
     .split('\n')

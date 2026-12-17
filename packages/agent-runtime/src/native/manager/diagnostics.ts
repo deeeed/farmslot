@@ -90,8 +90,15 @@ function boundToolField(value: unknown, maxBytes: number): unknown {
   const bytes = json === undefined ? 0 : Buffer.byteLength(json);
   if (bytes <= maxBytes) return value;
   if (typeof value !== 'string') return `[native event payload omitted: ${bytes} bytes]`;
-  const kept = truncateUtf8Text(value, maxBytes).text;
-  return `${kept}\n[native tool payload truncated: ${bytes} bytes]`;
+  // The cap holds for the stored field: JSON escaping and the notice count against it.
+  const notice = `\n[native tool payload truncated: ${bytes} bytes]`;
+  let budget = maxBytes - Buffer.byteLength(JSON.stringify(notice));
+  for (;;) {
+    const bounded = `${truncateUtf8Text(value, Math.max(0, budget)).text}${notice}`;
+    const over = Buffer.byteLength(JSON.stringify(bounded)) - maxBytes;
+    if (over <= 0 || budget <= 0) return bounded;
+    budget -= over;
+  }
 }
 
 /** Tool events are most of a long session's history; keep each one small. */

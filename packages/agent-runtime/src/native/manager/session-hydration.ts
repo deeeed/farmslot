@@ -57,9 +57,17 @@ export function keepHydrated(state: ManagerState, record: SessionRecord): void {
   state.hydrated.delete(record);
   if (!isSettledState(record.info, record.pendingRequests.size)) return;
   state.hydrated.add(record);
-  for (const candidate of state.hydrated) {
+  for (const candidate of [...state.hydrated]) {
     if (state.hydrated.size <= HYDRATED_SETTLED_SESSIONS) break;
-    state.hydrated.delete(candidate);
-    if (evictable(state, candidate)) evictRecord(state, candidate);
+    if (candidate === record) continue;
+    const current =
+      state.sessions.get(candidate.info.id) === candidate &&
+      isSettledState(candidate.info, candidate.pendingRequests.size);
+    if (!current) state.hydrated.delete(candidate);
+    // One held open (say, by a viewer) stays listed, so a later read reconsiders it.
+    else if (evictable(state, candidate)) {
+      state.hydrated.delete(candidate);
+      evictRecord(state, candidate);
+    }
   }
 }

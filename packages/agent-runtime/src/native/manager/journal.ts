@@ -148,7 +148,7 @@ export function scanSettledJournalSummary(state: ManagerState, path: string): Jo
   let analytics: NativeSessionAnalyticsAccumulator | undefined;
   const lines = forEachJournalLineSync(path, (line) => {
     const entry = JSON.parse(line) as JournalEntry;
-    if (entry.info !== undefined) info = restoreJournalInfo(entry.info, info);
+    if (entry.info !== undefined) info = restoreJournalInfo({ ...entry, info: entry.info }, info);
     if (entry.context !== undefined) context = entry.context;
     if (entry.pending !== undefined) pending = entry.pending;
     if (!info?.workerManaged)
@@ -202,12 +202,10 @@ function journalInfo(
   info: NativeSessionInfo,
   availableCommands: string | undefined,
   previous: string | undefined,
-): NativeSessionInfo {
-  if (availableCommands !== previous && !info.availableCommands)
-    return { ...info, availableCommands: [] };
-  if (availableCommands !== previous) return info;
+): Pick<JournalEntry, 'info' | 'sameAvailableCommands'> {
+  if (availableCommands !== previous || !info.availableCommands) return { info };
   const { availableCommands: _unchanged, ...rest } = info;
-  return rest;
+  return { info: rest, sameAvailableCommands: true };
 }
 
 /** New processes as a delta, or the whole list once exited ones were pruned from it. */
@@ -241,7 +239,7 @@ function journalChange(
       ? journalProcessChange(previous.processes, processes)
       : {}),
     ...(encoded.info !== previous.info
-      ? { info: journalInfo(record.info, encoded.availableCommands, previous.availableCommands) }
+      ? journalInfo(record.info, encoded.availableCommands, previous.availableCommands)
       : {}),
     ...(encoded.context !== previous.context ? { context: record.context } : {}),
     ...(encoded.pending !== previous.pending
@@ -261,7 +259,7 @@ export function persistRecord(
   // A late event from an archived session's stopped adapter must not recreate its journal.
   if (state.archived.has(record)) return;
   // A write to an evicted session continues its journal from the replayed record.
-  hydrateRecord(state, record);
+  hydrateRecord(state, record, { pin: false });
   const previous = state.persisted.get(record) ?? { commands: new Map<string, string>() };
   const { entry, encoded, commands } = journalChange(record, previous, event);
   if (Object.keys(entry).length === 1 && !event) return;

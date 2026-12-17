@@ -13,12 +13,6 @@ export type WorkerEventSource = (after: number, end: number, limit: number) => N
 /** For reads that need a window's scope and receipts, not its events. */
 export const noWorkerEvents: WorkerEventSource = () => [];
 
-/** Events held in one array, by position. */
-export const workerEventArray =
-  (events: readonly NativeSessionEvent[]): WorkerEventSource =>
-  (after, end, limit) =>
-    events.slice(after, Math.min(after + limit, end));
-
 interface WorkerWindow {
   leaseId: string;
   startAfter: number;
@@ -135,7 +129,7 @@ export class NativeWorkerHistory {
 
   read(
     leaseId: string,
-    /** The session's events at positions `(after, end]`, at most `limit` of them. */
+    /** The session's events at positions `(after, end]`: at most `limit`, one page of bytes. */
     events: WorkerEventSource,
     pending: NativeSessionEvent[],
     after?: number,
@@ -152,14 +146,7 @@ export class NativeWorkerHistory {
       throw new Error('Invalid native worker history cursor');
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)
       throw new Error('Invalid native event limit');
-    const page: NativeSessionEvent[] = [];
-    let bytes = 0;
-    for (const event of events(cursor, endAt, limit)) {
-      const size = Buffer.byteLength(JSON.stringify(event));
-      if (page.length && bytes + size > 2 * 1024 * 1024) break;
-      page.push(event);
-      bytes += size;
-    }
+    const page = events(cursor, endAt, limit);
     const released = window.endAt !== undefined;
     return {
       session: structuredClone(window.info),
