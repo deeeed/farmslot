@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 
 import {
-  COPILOT_PIN_LABEL,
   defaultNativeSessionPinLabel,
   isCopilotNativePin,
   isSlotPinned,
@@ -209,27 +208,28 @@ test('native session pins stay isolated per signed-in workspace scope', () => {
   );
 });
 
-test('isCopilotNativePin matches the live Co-Pilot target and legacy Co-Pilot-labelled pins only', () => {
+test('isCopilotNativePin matches Co-Pilot session identity, never a chat merely named Co-Pilot', () => {
   const base = { createdAt: 'now', updatedAt: 'now' };
-  const live = { sessionId: 'sess-new', executionNodeId: 'node-a' };
+  const copilot = {
+    nativeSession: { sessionId: 'sess-new', executionNodeId: 'node-a' },
+    previousSessionId: 'sess-old',
+  };
+  const native = (nativeSessionId: string, executionNodeId = 'node-a', label?: string) => ({
+    ...base,
+    nativeSessionId,
+    executionNodeId,
+    ...(label ? { label } : {}),
+  });
+  assert.equal(isCopilotNativePin(native('sess-new'), copilot), true);
+  // The session the latest rollover replaced is still Co-Pilot's.
+  assert.equal(isCopilotNativePin(native('sess-old'), copilot), true);
+  assert.equal(isCopilotNativePin(native('sess-new', 'node-b'), copilot), false);
+  // A standalone chat whose saved label is Co-Pilot stays a normal pin.
+  assert.equal(isCopilotNativePin(native('sess-chat', 'node-a', 'Co-Pilot'), copilot), false);
+  assert.equal(isCopilotNativePin(native('sess-new'), null), false);
+  assert.equal(isCopilotNativePin(native('sess-new'), { previousSessionId: 'sess-new' }), false);
   assert.equal(
-    isCopilotNativePin({ ...base, nativeSessionId: 'sess-new', executionNodeId: 'node-a' }, live),
-    true,
-  );
-  assert.equal(
-    isCopilotNativePin({ ...base, nativeSessionId: 'sess-new', executionNodeId: 'node-b' }, live),
+    isCopilotNativePin({ ...base, slotId: 'slot-1', label: 'Co-Pilot' }, copilot),
     false,
   );
-  assert.equal(
-    isCopilotNativePin(
-      { ...base, nativeSessionId: 'sess-old', executionNodeId: 'node-a', label: COPILOT_PIN_LABEL },
-      live,
-    ),
-    true,
-  );
-  assert.equal(
-    isCopilotNativePin({ ...base, nativeSessionId: 'sess-x', executionNodeId: 'local' }, null),
-    false,
-  );
-  assert.equal(isCopilotNativePin({ ...base, slotId: 'slot-1', label: COPILOT_PIN_LABEL }), false);
 });

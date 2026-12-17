@@ -1,1 +1,0 @@
-- Added a test proving `farmslot chat send copilot --queue` reaches the live Co-Pilot session after a session rollover.

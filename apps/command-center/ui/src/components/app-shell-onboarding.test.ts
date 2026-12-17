@@ -218,6 +218,8 @@ test('connected sidebar renders Fleet first and separates Co-Pilot and Dispatch 
     pinnedSlots: [],
     pinnedNativeSessionsByKey: new Map(),
     pinnedCopilotSession: null,
+    pinnedCopilotQuery: { state: { status: 'ready' } },
+    copilotNeedsAttention: false,
     tmuxWorkers: [],
     globalFilters: { projects: [], machines: [] },
     workerObservation: { status: 'ready' },

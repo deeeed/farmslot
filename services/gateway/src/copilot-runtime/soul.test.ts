@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -12,10 +12,11 @@ import {
   DEFAULT_COPILOT_SOUL,
   formatCopilotSoulForBootstrap,
   formatCopilotSoulSections,
+  LEGACY_DEFAULT_COPILOT_SOUL,
   readCopilotSoul,
   writeCopilotSoul,
 } from './soul.js';
-import { testController } from './test-helpers.js';
+import { testCheckout, testController } from './test-helpers.js';
 
 test('readCopilotSoul returns an empty custom layer plus the bundled playbook when no SOUL.md exists', async (t) => {
   const home = await mkdtemp(path.join(tmpdir(), 'copilot-soul-default-'));
@@ -232,4 +233,46 @@ test('controller setSoul serializes overlapping saves, enforces queued authoriza
   assert.equal(native.requests.length, 1);
   assert.ok(native.requests[0]?.environment?.FARMSLOT_HOME);
   assert.match(native.requests[0]?.environment?.FARMSLOT_URL ?? '', /^ws:\/\//);
+});
+
+test('upgraded homes drop an exact leading copy of the legacy default from SOUL.md', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-soul-legacy-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const store = new CopilotRuntimeStore(home);
+  const brief = (soul: string) =>
+    buildCopilotBootstrapBrief({
+      generatedAt: '2026-12-17T00:00:00.000Z',
+      soul,
+      runtime: { runner: 'pi', model: 'example/model', safetyTier: 'sandboxed' },
+      checkout: { ...testCheckout(''), path: '' },
+      savedMemory: '',
+    });
+
+  // The old editor saved the full legacy default, then the operator's own lines.
+  await store.ensure();
+  await writeFile(
+    store.soulPath,
+    `${LEGACY_DEFAULT_COPILOT_SOUL}\n- Prefer macpro for canaries.\n`,
+  );
+  const upgraded = await readCopilotSoul(store);
+  assert.equal(upgraded.isCustom, true);
+  assert.equal(upgraded.content, '- Prefer macpro for canaries.\n');
+  const layered = brief(upgraded.content);
+  assert.doesNotMatch(layered, /# Farmslot Co-Pilot Soul/);
+  assert.equal(layered.split('## Bundled Co-Pilot Playbook').length, 2);
+  assert.match(layered, /## Operator Custom Instructions \(SOUL\.md\)[\s\S]*Prefer macpro/);
+
+  // An untouched legacy copy leaves only the bundled playbook.
+  await writeFile(store.soulPath, LEGACY_DEFAULT_COPILOT_SOUL.replace(/\n/g, '\r\n'));
+  const untouched = await readCopilotSoul(store);
+  assert.equal(untouched.isCustom, false);
+  assert.doesNotMatch(
+    brief(untouched.content),
+    /## Operator Custom Instructions|Farmslot Co-Pilot Soul/,
+  );
+
+  // An edited legacy copy is the operator's text and stays as written.
+  const edited = LEGACY_DEFAULT_COPILOT_SOUL.replace('Be concise', 'Be verbose');
+  await writeFile(store.soulPath, edited);
+  assert.equal((await readCopilotSoul(store)).content, edited);
 });

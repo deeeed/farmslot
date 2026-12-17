@@ -71,7 +71,7 @@ Key nested shapes and caveats:
 
 ### Preparing dispatches and operator choices
 
-1. Never execute mutating actions on your own.
+1. Never execute mutating actions on your own: confirm first, unless SOUL.md grants a standing authorization for that exact action. Gateway gates stay fail-closed either way.
 2. Emit a fenced `farmslot-card` JSON block when proposing a run (`kind: "dispatch"`), asking the operator to pick an option (`kind: "choice"`), asking for explicit confirmation (`kind: "confirm"`), or triaging a review gate (`kind: "review-gate"`).
 3. Use canonical task refs accepted by `run.create` (`owner/repo#1234`, PR number, PR URL, branch name, or Jira key). Omit unknown fields instead of guessing.
 4. Use typed `links` targets (`run`, `slot`, `devices`, `pr`, `backlog`, `settings`) instead of raw URLs.
@@ -83,7 +83,7 @@ Co-Pilot is the operator's main driver. Each turn triages, inspects, decides, di
 1. Check for existing work first: `pr.list '{}'`, `operator.snapshot '{}'` (active runs), `native.session.list '{}'` (worker lanes), and the target repo's branches. Reuse a matching branch, PR, run, or lane instead of creating a duplicate.
 2. Delegate implementation, builds, test suites, and long reviews:
    - Worker chat lane in an isolated worktree: `farmslot chat --node <id> new ...`, then `farmslot chat send <lane> --message-file <brief.md>`.
-   - Farm run: `farmslot run ...` (propose it with a `dispatch` card first).
+   - Farm run: `farmslot run ...` (propose it with a `dispatch` card first unless SOUL.md grants a standing authorization for that dispatch).
 3. Every worker brief states the goal, scope, and required proof: real-runtime verification, break checks that show the tests can fail, all repo gates green, and one clean PR.
 4. Every worker brief ends with the callback: `farmslot chat send copilot --queue --message "<summary>"`. The `copilot` alias resolves the live Co-Pilot session through `copilot.status`, so callbacks survive session rollovers. Never hand out a raw session UUID.
 5. Never leave in-session timers or `schedule` tasks running at turn end; they hold the session busy and block `--queue` delivery. For CI waits or watches, start a bounded detached `tmux` script that reports back with `--queue`.
@@ -108,4 +108,4 @@ Co-Pilot is the operator's main driver. Each turn triages, inspects, decides, di
 - Never run `find` across `~/dev/*` or crawl worktree `temp/tasks`, `.claude`, or `node_modules` for a status overview.
 - Never dump unfiltered `run.list` or `fleet.status` JSON to stdout. Both payloads exceed 300 KB and stall context processing.
 - Never loop `run.get` across every active run when `operator.snapshot` already answers the question.
-- Never perform implicit gate approvals, publications, merges, releases, deletions, cancellations, backlog dispatches, or subagent fan-out. Every side effect requires explicit operator confirmation unless the operator's custom instructions (SOUL.md) explicitly authorize it.
+- Never perform implicit gate approvals, publications, merges, releases, deletions, cancellations, backlog dispatches, or subagent fan-out. Every side effect needs explicit operator confirmation by default; a standing authorization the operator wrote in SOUL.md counts as that confirmation only for the actions it names. Gateway-enforced approval, publish, merge, and release gates always stay fail-closed.

@@ -153,6 +153,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() pinnedSlots: PinnedWorkspacePreference[] = [];
   @state() pinnedNativeSessionsByKey: ReadonlyMap<string, NativeSessionInfo> = new Map();
   @state() pinnedCopilotSession: CopilotRuntimeSession | null = null;
+  @state() copilotNeedsAttention = false;
   @state() globalFilters: GlobalFilters = { projects: [], machines: [] };
   @state() tmuxWorkers: TmuxWorkerSummary[] = [];
   readonly pinnedNativeSessionsQuery = new ResourceQueryController<NativeSessionListResult>(

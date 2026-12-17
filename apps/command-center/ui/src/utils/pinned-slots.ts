@@ -1,3 +1,5 @@
+import type { CopilotRuntimeSession } from '@farmslot/protocol';
+
 import { safeLsGet, safeLsSet } from './storage.js';
 
 export const PINNED_SLOTS_CHANGED = 'farmslot-pinned-slots-changed';
@@ -36,14 +38,11 @@ export type WorkspacePinTarget =
   | { runId: string }
   | { nativeSessionId: string; executionNodeId: string; workspaceScope?: string };
 
-/** Label stored on native pins created for the Co-Pilot session before it had a dedicated shortcut. */
-export const COPILOT_PIN_LABEL = 'Co-Pilot';
-
 export function defaultNativeSessionPinLabel(
   session: { id: string; runner: string; cwd?: string; name?: string },
   isCopilot = false,
 ): string {
-  if (isCopilot) return COPILOT_PIN_LABEL;
+  if (isCopilot) return 'Co-Pilot';
   const alias = session.name?.trim();
   if (alias) return alias;
   const folder = session.cwd?.split('/').filter(Boolean).at(-1) || session.id.slice(0, 8);
@@ -62,19 +61,19 @@ export function matchesPinWorkspaceScope(
 }
 
 /**
- * True for a native pin that points at Co-Pilot: the live Co-Pilot target, or a legacy pin saved
- * with the Co-Pilot label whose session ID went stale after a rollover.
+ * True for a native pin of the Co-Pilot runtime's session, or of the session its most recent
+ * rollover replaced. Matches structured identity only; a chat merely named Co-Pilot never matches.
  */
 export function isCopilotNativePin(
   pin: PinnedWorkspacePreference,
-  copilotTarget?: { sessionId: string; executionNodeId?: string } | null,
+  copilot: Pick<CopilotRuntimeSession, 'nativeSession' | 'previousSessionId'> | null,
 ): boolean {
-  if (!('nativeSessionId' in pin)) return false;
-  if (pin.label?.trim() === COPILOT_PIN_LABEL) return true;
-  return Boolean(
-    copilotTarget &&
-    copilotTarget.sessionId === pin.nativeSessionId &&
-    (copilotTarget.executionNodeId ?? 'local') === pin.executionNodeId,
+  const target = copilot?.nativeSession;
+  return (
+    !!target &&
+    'nativeSessionId' in pin &&
+    pin.executionNodeId === (target.executionNodeId ?? 'local') &&
+    (pin.nativeSessionId === target.sessionId || pin.nativeSessionId === copilot.previousSessionId)
   );
 }
 

@@ -211,6 +211,7 @@ function copilotRuntime(
     runtimeId: 'gateway-copilot',
     status,
     nativeSession: { sessionId: 'sess-copilot-new', executionNodeId: 'node-a' },
+    previousSessionId: 'sess-copilot-old',
     runner: 'pi',
     model: 'example/model',
     effort: 'high',
@@ -263,13 +264,19 @@ function copilotRuntime(
   };
 }
 
-function navHost(route: 'copilot' | 'fleet', copilot: CopilotRuntimeSession | null) {
+function navHost(
+  route: 'copilot' | 'fleet',
+  copilot: CopilotRuntimeSession | null,
+  copilotNeedsAttention = false,
+) {
   return {
     pinnedSlots: [
-      // Legacy manual pin of an older Co-Pilot session (rolled over since).
-      { ...pin('sess-copilot-old'), label: 'Co-Pilot' },
-      // Manual pin of the live Co-Pilot session without the default label.
+      // Pin of the session the latest rollover replaced.
+      pin('sess-copilot-old'),
+      // Pin of the live Co-Pilot session.
       pin('sess-copilot-new'),
+      // A standalone chat whose saved label happens to be Co-Pilot.
+      { ...pin('sess-named-copilot'), label: 'Co-Pilot' },
       pin('sess-waiting'),
     ],
     pinnedCopilotSession: copilot,
@@ -278,30 +285,64 @@ function navHost(route: 'copilot' | 'fleet', copilot: CopilotRuntimeSession | nu
     runs: [],
     featureFlags: FLAGS,
     shownWorkspaceAccess: 'farm' as const,
+    connection: 'connected' as const,
+    copilotNeedsAttention,
     route,
     nativeSessionParam: '',
   };
 }
 
-test('Co-Pilot is pinned #1 and legacy or live Co-Pilot pins never render a second time', () => {
+const pinIds = (nav: { pins: readonly object[] }) =>
+  nav.pins.map((entry) => ('nativeSessionId' in entry ? entry.nativeSessionId : ''));
+
+test('Co-Pilot is pinned #1 and its own saved pins render only through the shortcut', () => {
   const nav = resolvePinnedWorkspacesNav(navHost('fleet', copilotRuntime()));
   assert.ok(nav.copilot, 'Co-Pilot shortcut present');
-  assert.deepEqual(
-    nav.pins.map((entry) => ('nativeSessionId' in entry ? entry.nativeSessionId : '')),
-    ['sess-waiting'],
-  );
-  assert.equal(nav.countLabel, '2');
+  assert.deepEqual(pinIds(nav), ['sess-named-copilot', 'sess-waiting']);
+  assert.equal(nav.countLabel, '3');
   assert.equal(nav.emptyLabel, null);
   assert.equal(nav.copilot.summary, 'pi · example/model · high');
   assert.equal(nav.copilot.href, '#copilot');
 
-  // Flag off or non-farm workspace: no shortcut, saved pins unchanged.
-  const off = resolvePinnedWorkspacesNav({
-    ...navHost('fleet', copilotRuntime()),
-    featureFlags: { ...FLAGS, copilot: false },
-  });
-  assert.equal(off.copilot, null);
-  assert.equal(off.countLabel, '1');
+  // Flag off or non-farm workspace: no shortcut, so every saved pin stays visible and unpinnable.
+  for (const hidden of [
+    { ...navHost('fleet', copilotRuntime()), featureFlags: { ...FLAGS, copilot: false } },
+    { ...navHost('fleet', copilotRuntime()), shownWorkspaceAccess: 'native' as const },
+  ]) {
+    const off = resolvePinnedWorkspacesNav(hidden);
+    assert.equal(off.copilot, null);
+    assert.deepEqual(pinIds(off), [
+      'sess-copilot-old',
+      'sess-copilot-new',
+      'sess-named-copilot',
+      'sess-waiting',
+    ]);
+    assert.equal(off.countLabel, '4');
+  }
+});
+
+test('Co-Pilot shortcut status: attention for failed runtimes or a waiting conversation, pending vs offline reads', () => {
+  const running = resolvePinnedWorkspacesNav(navHost('fleet', copilotRuntime())).copilot!;
+  assert.equal(running.statusLabel, 'running');
+  assert.equal(running.needsAttention, false);
+
+  // Waiting on an approval, a question, or an unanswered card (from the conversation observer).
+  const waiting = resolvePinnedWorkspacesNav(navHost('fleet', copilotRuntime(), true)).copilot!;
+  assert.equal(waiting.statusLabel, 'running · needs attention');
+  assert.equal(waiting.statusColor, '#ffcc00');
+
+  const host = navHost('fleet', null);
+  assert.equal(resolvePinnedWorkspacesNav(host, true).copilot!.statusLabel, 'checking');
+  assert.equal(resolvePinnedWorkspacesNav(host).copilot!.statusLabel, 'unavailable');
+  // A pending first read while the gateway connects is checking, not offline.
+  assert.equal(
+    resolvePinnedWorkspacesNav({ ...host, connection: 'connecting' }, true).copilot!.statusLabel,
+    'checking',
+  );
+  assert.equal(
+    resolvePinnedWorkspacesNav({ ...host, connection: 'disconnected' }).copilot!.statusLabel,
+    'offline',
+  );
 });
 
 test('Co-Pilot shortcut links to #copilot with aria-current=page only on the full-pane route', () => {
@@ -327,8 +368,4 @@ test('Co-Pilot shortcut links to #copilot with aria-current=page only on the ful
   assert.match(failedText, /provider offline/);
   // The runtime shortcut is not a saved pin, so it offers no unpin button.
   assert.doesNotMatch(failedText, /fa-active-run-unpin/);
-
-  // Unknown runtime still renders a rollover-safe shortcut instead of disappearing.
-  const unknown = resolvePinnedWorkspacesNav(navHost('fleet', null)).copilot!;
-  assert.equal(unknown.statusLabel, 'offline');
 });

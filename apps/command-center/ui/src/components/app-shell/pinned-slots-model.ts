@@ -23,12 +23,13 @@ import { runStatusColor } from '../runs/run-display-primitives.js';
 
 import type { AppShellHost } from './types.js';
 
-/** Saved pins minus any Co-Pilot native pin, which the dedicated #1 shortcut already covers. */
+/** Saved pins, minus Co-Pilot's own pins while the #1 Co-Pilot shortcut stands in for them. */
 export function nonCopilotPinnedWorkspaces(
   host: Pick<AppShellHost, 'pinnedSlots' | 'pinnedCopilotSession'>,
+  shortcutShown: boolean,
 ): PinnedWorkspacePreference[] {
-  const target = host.pinnedCopilotSession?.nativeSession;
-  return host.pinnedSlots.filter((pin) => !isCopilotNativePin(pin, target));
+  if (!shortcutShown) return host.pinnedSlots;
+  return host.pinnedSlots.filter((pin) => !isCopilotNativePin(pin, host.pinnedCopilotSession));
 }
 
 export function filteredPinnedSlots(
@@ -36,8 +37,9 @@ export function filteredPinnedSlots(
     AppShellHost,
     'pinnedSlots' | 'pinnedCopilotSession' | 'globalFilters' | 'fleetSlots' | 'runs'
   >,
+  shortcutShown: boolean,
 ): PinnedWorkspacePreference[] {
-  const pins = nonCopilotPinnedWorkspaces(host);
+  const pins = nonCopilotPinnedWorkspaces(host, shortcutShown);
   const { projects, machines } = host.globalFilters;
   if (projects.length === 0 && machines.length === 0) return pins;
   const localGatewayMachine = resolveLocalGatewayMachine(host.fleetSlots);
@@ -264,17 +266,30 @@ export function resolvePinnedSlotShortcutView(
   };
 }
 
-/** Rollover-safe Co-Pilot shortcut: keyed to the runtime, never to one native session ID. */
+/**
+ * Rollover-safe Co-Pilot shortcut: keyed to the runtime, never to one native session ID. Attention
+ * covers a failed runtime and a conversation waiting on the operator (approval, question, or an
+ * unanswered card), as observed by the Co-Pilot alert stream.
+ */
 export function resolveCopilotPinnedShortcutView(
   host: Pick<
     AppShellHost,
-    'featureFlags' | 'shownWorkspaceAccess' | 'route' | 'nativeSessionParam'
+    | 'featureFlags'
+    | 'shownWorkspaceAccess'
+    | 'route'
+    | 'nativeSessionParam'
+    | 'connection'
+    | 'copilotNeedsAttention'
   > & { pinnedCopilotSession: CopilotRuntimeSession | null },
+  statusLoading = false,
 ): PinnedNativeSessionDisplay | null {
   if (!host.featureFlags.copilot || host.shownWorkspaceAccess !== 'farm') return null;
   const copilot = host.pinnedCopilotSession;
-  const status = copilot?.status ?? 'offline';
-  const needsAttention = status === 'failed' || status === 'ambiguous';
+  const status =
+    copilot?.status ??
+    (statusLoading ? 'checking' : host.connection === 'connected' ? 'unavailable' : 'offline');
+  const needsAttention =
+    status === 'failed' || status === 'ambiguous' || host.copilotNeedsAttention;
   return {
     displayLabel: 'Co-Pilot',
     summary: copilot
@@ -287,7 +302,7 @@ export function resolveCopilotPinnedShortcutView(
     href: '#copilot',
     selected: host.route === 'copilot' && !host.nativeSessionParam,
     isCopilot: true,
-    title: ['Co-Pilot', status, copilot?.terminalReason].filter(Boolean).join(' · '),
+    title: copilot?.terminalReason || status,
     executionNodeId: copilot?.nativeSession?.executionNodeId ?? 'local',
   };
 }
@@ -303,11 +318,14 @@ export interface PinnedWorkspacesNavView {
   emptyLabel: string | null;
 }
 
-export function resolvePinnedWorkspacesNav(host: PinnedWorkspacesNavHost): PinnedWorkspacesNavView {
-  const copilot = resolveCopilotPinnedShortcutView(host);
-  const pins = filteredPinnedSlots(host);
+export function resolvePinnedWorkspacesNav(
+  host: PinnedWorkspacesNavHost,
+  statusLoading = false,
+): PinnedWorkspacesNavView {
+  const copilot = resolveCopilotPinnedShortcutView(host, statusLoading);
+  const pins = filteredPinnedSlots(host, !!copilot);
   const extra = copilot ? 1 : 0;
-  const saved = nonCopilotPinnedWorkspaces(host).length;
+  const saved = nonCopilotPinnedWorkspaces(host, !!copilot).length;
   const hidden = saved - pins.length;
   return {
     copilot,

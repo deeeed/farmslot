@@ -1,3 +1,4 @@
-- Co-Pilot is pinned first in the sidebar's Pinned workspaces with its live status, runner and model, and a needs-attention badge when it fails. Clicking it opens the full Co-Pilot view, and older Co-Pilot pins no longer show up twice.
+- Co-Pilot is pinned first in the sidebar's Pinned workspaces with its live status, runner and model. It shows needs attention when the runtime fails or when Co-Pilot waits on you for an approval, a question or an unanswered card. Its status reads checking while the first read is pending and offline only when the gateway is disconnected. Clicking it opens the full Co-Pilot view.
+- Your saved pins of the Co-Pilot session, including the one its last rollover replaced, show only through that shortcut. A chat you named Co-Pilot stays a normal pin, and with Co-Pilot turned off every saved pin stays visible.
 - The Cmd+J Co-Pilot overlay header has an Open full view button that closes the overlay and opens the full Co-Pilot view.
 - The Co-Pilot Soul tab shows the bundled playbook read-only and edits only your custom operating procedures, which now add to the bundled playbook instead of replacing it.

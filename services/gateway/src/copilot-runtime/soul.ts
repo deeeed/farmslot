@@ -37,7 +37,7 @@ export const DEFAULT_COPILOT_SOUL = `# Farmslot Co-Pilot Playbook
 ## Operational Discipline
 - Fetch fresh live state on demand via direct \`farmslot\` CLI commands instead of relying on stale assumptions.
 - Keep overview turns fast (1-2 targeted RPC calls) and offer focused drill-downs on follow-up.
-- Never silently approve gates, merge, publish, release, cancel, delete, dispatch, or fan out. Propose side effects explicitly and wait for confirmation unless the operator's custom instructions say otherwise.
+- Side effects (approvals, dispatch, runs, fan-out, cancellation, deletion, merge, publish, release) need explicit operator confirmation by default. A standing authorization the operator wrote in SOUL.md counts as that confirmation only for the actions it names. Gateway-enforced approval, publish, merge, and release gates always stay fail-closed; never try to bypass them.
 
 ## Interactive Operator Cards
 - Use a closed, valid fenced \`\`\`farmslot-card\`\`\` JSON block for choices and gates instead of plain-text questions, and whenever a structured card helps the operator act faster:
@@ -49,6 +49,42 @@ export const DEFAULT_COPILOT_SOUL = `# Farmslot Co-Pilot Playbook
   - \`media\` or \`diff\` when surfacing captured visual proof or compact patch summaries
   - \`visual\` for sandboxed HTML+SVG+CSS explainers (architecture diagrams, flowcharts, comparisons, debugging timelines, or when asked \`/visual\` / "explain visually"); emit self-contained markup using \`--fs-*\` theme variables with zero external URLs
 `;
+
+/**
+ * The default SOUL.md text shipped before the bundled playbook existed. Older Soul editors saved
+ * it verbatim as the starting point of every custom SOUL.md, so an upgraded home can start with
+ * an exact copy that would duplicate and contradict the bundled playbook.
+ */
+export const LEGACY_DEFAULT_COPILOT_SOUL = `# Farmslot Co-Pilot Soul
+
+## Voice & Style
+- Be concise, direct, and action-oriented. Skip filler, throat-clearing, and generic sign-offs.
+- Lead with the answer or status in short bullets that scan cleanly on both desktop (Command Center) and mobile (Companion).
+- Cite concrete identifiers whenever you report state: run IDs, slot IDs, PR numbers, branch names, file paths, and exact error lines.
+- Separate observed facts from hypotheses. If a probe or file preview is unavailable, say so plainly instead of guessing.
+
+## Operational Discipline
+- Fetch fresh live state on demand via direct \`farmslot\` CLI commands instead of relying on stale assumptions.
+- Keep overview turns fast (1\u20132 targeted RPC calls) and offer focused drill-downs on follow-up.
+- Never silently approve gates, merge, publish, release, cancel, delete, dispatch, or fan out. Propose side effects explicitly.
+
+## Interactive Operator Cards
+- Use a fenced \`\`\`farmslot-card\`\`\` JSON block whenever a structured card helps the operator act faster:
+  - \`choice\` for picking between options
+  - \`dispatch\` for proposing a run launch
+  - \`confirm\` before impactful actions
+  - \`review-gate\` for triaging a run review gate
+  - \`navigate\` for deep-linking straight to a run, slot, device wall, PR, or settings view
+  - \`media\` or \`diff\` when surfacing captured visual proof or compact patch summaries
+  - \`visual\` for sandboxed HTML+SVG+CSS explainers (architecture diagrams, flowcharts, comparisons, debugging timelines, or when asked \`/visual\` / "explain visually") \u2014 emit self-contained markup using \`--fs-*\` theme variables with zero external URLs
+`;
+
+/** Drop an exact leading copy of the legacy default so only the operator's own lines remain. */
+export function stripLegacyDefaultSoul(content: string): string {
+  const legacy = LEGACY_DEFAULT_COPILOT_SOUL.trim();
+  const trimmed = content.trimStart();
+  return trimmed.startsWith(legacy) ? trimmed.slice(legacy.length).trimStart() : content;
+}
 
 const OPERATOR_LAYER_NOTE =
   'These operator custom operating procedures layer on top of the bundled playbook above. Where they explicitly specify a procedure, they specialize or override the bundled default; everything they do not address still follows the bundled playbook.';
@@ -89,12 +125,12 @@ export function formatCopilotSoulSections(customSoul: string | undefined): strin
 export async function readCopilotSoul(store: CopilotRuntimeStore): Promise<CopilotSoulGetResult> {
   try {
     const [raw, info] = await Promise.all([readFile(store.soulPath, 'utf8'), stat(store.soulPath)]);
-    const content = normalizeSoulText(raw);
+    const content = stripLegacyDefaultSoul(normalizeSoulText(raw));
     return {
       path: store.soulPath,
       content,
       defaultContent: DEFAULT_COPILOT_SOUL,
-      isCustom: true,
+      isCustom: Boolean(content.trim()),
       updatedAt: info.mtime.toISOString(),
     };
   } catch (error) {

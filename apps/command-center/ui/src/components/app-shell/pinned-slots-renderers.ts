@@ -254,7 +254,7 @@ export function renderPinnedSlotShortcut(
 
 export function renderPinnedSlotsNav(host: AppShellHost) {
   if (!host._sidebarExpanded) return nothing;
-  const nav = resolvePinnedWorkspacesNav(host);
+  const nav = resolvePinnedWorkspacesNav(host, host.pinnedCopilotQuery.state.status === 'loading');
   return html`
     <div class="fa-active-runs" aria-label="Pinned workspaces">
       <div class="fa-active-runs-head">

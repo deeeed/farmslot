@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { setImmediate as yieldIO } from 'node:timers/promises';
 
+import { NativeSessionManager } from '@farmslot/agent-runtime/native/manager';
 import {
   type CopilotRuntimeSession,
   Methods,
-  type NativeSessionInfo,
   type NativeSessionSendParams,
 } from '@farmslot/protocol';
 
@@ -12,43 +16,29 @@ import type { GatewayClient } from '../gateway-client.js';
 
 import { sendChatMessage } from './chat.js';
 
-const OLD_ID = 'cccccccc-0000-4000-8000-00000000000a';
-const NEW_ID = 'cccccccc-0000-4000-8000-00000000000b';
+// A runner stand-in whose first turn never ends; it records every prompt it receives.
+const busyRunner = (promptLog: string) => `#!${process.execPath}
+if (process.argv.includes('--version')) { console.log('2.1.341'); process.exit(0); }
+const session_id = process.argv[process.argv.indexOf('--session-id') + 1];
+const send = (m) => process.stdout.write(JSON.stringify({ ...m, session_id }) + '\\n');
+let started = false;
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.type === 'control_request')
+    send({ type: 'control_response', response: { request_id: m.request_id, subtype: 'success', response: {} } });
+  if (m.type !== 'user' || started) return;
+  started = true;
+  require('node:fs').appendFileSync(${JSON.stringify(promptLog)}, session_id + ' ' + JSON.stringify(m.message) + '\\n');
+  send({ ...m, isReplay: true });
+  send({ type: 'stream_event', event: { type: 'message_start', message: { id: 'turn-1' } } });
+});
+`;
 
-function nativeSession(id: string, state: NativeSessionInfo['state']): NativeSessionInfo {
-  return {
-    id,
-    generation: `gen-${id.slice(-1)}`,
-    hostPid: 100,
-    runner: 'pi',
-    nativeSessionId: `ns-${id}`,
-    ownerPrincipalId: 'operator',
-    executionNodeId: 'node-b',
-    accountContextId: 'native-local:operator',
-    cwd: '/dev/farmslot',
-    executable: 'pi',
-    version: '1.0.0',
-    mode: 'default',
-    accountMode: 'native',
-    state,
-    capabilities: {
-      modes: ['default'],
-      streaming: true,
-      tools: true,
-      approvals: true,
-      questions: true,
-      interrupt: true,
-      resume: true,
-      steer: true,
-    },
-  };
-}
-
-function copilotOn(sessionId: string): CopilotRuntimeSession {
+function copilotOn(sessionId: string, executionNodeId: string): CopilotRuntimeSession {
   return {
     runtimeId: 'gateway-copilot',
     status: 'running',
-    nativeSession: { sessionId, executionNodeId: 'node-b' },
+    nativeSession: { sessionId, executionNodeId },
     runner: 'pi',
     model: 'example/model',
     autostart: true,
@@ -99,25 +89,37 @@ function copilotOn(sessionId: string): CopilotRuntimeSession {
   };
 }
 
-test('worker callback `chat send copilot --queue` follows the live Co-Pilot across a session rollover', async () => {
-  // Gateway state before and after a rollover: the old session is closed, a new one is live,
-  // and a decoy standalone session is literally named `copilot`.
-  let copilot = copilotOn(OLD_ID);
-  let sessions = [nativeSession(OLD_ID, 'running')];
-  const decoy = {
-    ...nativeSession('dddddddd-0000-4000-8000-000000000001', 'idle'),
-    name: 'copilot',
-  };
-  const sends: NativeSessionSendParams[] = [];
+test('worker callback `chat send copilot --queue` reaches the live Co-Pilot across a session rollover', async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'chat-copilot-rollover-'));
+  const executable = join(cwd, 'claude');
+  const promptLog = join(cwd, 'prompts.log');
+  writeFileSync(executable, busyRunner(promptLog), { mode: 0o700 });
+  const manager = new NativeSessionManager(join(cwd, 'state'));
+  const create = () =>
+    manager.create('owner', { runner: 'claude', cwd }, undefined, undefined, executable);
+  const old = await create();
+  t.after(async () => {
+    for (const item of manager.list('owner')) await manager.close('owner', item.id);
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  // The predecessor is mid-turn, so a callback must queue instead of steering into it.
+  await manager.send('owner', old.id, 'busy', 'Long running turn');
+  const deadline = performance.now() + 30_000; // A hang guard, not a timing assertion.
+  while (!manager.read('owner', old.id).events.some((event) => event.type === 'turn.started')) {
+    assert.ok(performance.now() < deadline, 'Fixture never started its turn');
+    await yieldIO();
+  }
+
+  let copilot = copilotOn(old.id, old.executionNodeId);
   const client: Pick<GatewayClient, 'call' | 'connect'> = {
-    call: async <T>(method: string, params?: unknown): Promise<T> => {
+    async call<T>(method: string, params?: unknown): Promise<T> {
       if (method === Methods.COPILOT_STATUS) return { session: copilot } as T;
-      if (method === Methods.NATIVE_SESSION_LIST) return { sessions: [...sessions, decoy] } as T;
+      if (method === Methods.NATIVE_SESSION_LIST) return { sessions: manager.list('owner') } as T;
       if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
       if (method === Methods.NATIVE_SESSION_SEND) {
         const send = params as NativeSessionSendParams;
-        sends.push(send);
-        return { commandId: send.commandId, submitted: true, queued: true, state: 'queued' } as T;
+        assert.equal(send.delivery, undefined, '--queue never steers');
+        return (await manager.send('owner', send.sessionId, send.commandId, send.text)) as T;
       }
       throw new Error(`Unexpected RPC: ${method}`);
     },
@@ -127,19 +129,42 @@ test('worker callback `chat send copilot --queue` follows the live Co-Pilot acro
   };
 
   const before = await sendChatMessage(client, 'copilot', 'worker A done', { queue: true });
-  assert.equal(before.session.id, OLD_ID);
-  assert.equal(sends[0]?.sessionId, OLD_ID);
-  assert.equal(sends[0]?.executionNodeId, 'node-b');
-  // --queue never steers into a busy Co-Pilot turn.
-  assert.equal(sends[0]?.delivery, undefined);
+  assert.equal(before.session.id, old.id);
+  assert.deepEqual(
+    [before.receipt.queued, before.receipt.state, before.receipt.submitted],
+    [true, 'pending', false],
+  );
+  const queued = manager
+    .read('owner', old.id)
+    .commands.find((c) => c.commandId === before.commandId);
+  assert.equal(queued?.text, 'worker A done');
 
-  copilot = copilotOn(NEW_ID);
-  sessions = [nativeSession(OLD_ID, 'closed'), nativeSession(NEW_ID, 'idle')];
+  // Rollover: the predecessor closes and the gateway points Co-Pilot at a fresh session.
+  await manager.close('owner', old.id);
+  const successor = await create();
+  copilot = copilotOn(successor.id, successor.executionNodeId);
 
   const after = await sendChatMessage(client, 'copilot', 'worker B done', { queue: true });
-  assert.equal(after.session.id, NEW_ID);
+  assert.equal(after.session.id, successor.id);
   assert.equal(after.session.isCopilot, true);
-  assert.equal(sends[1]?.sessionId, NEW_ID);
-  assert.equal(sends[1]?.delivery, undefined);
-  assert.ok(!sends.some((send) => send.sessionId === decoy.id), 'never routes to the decoy');
+  assert.equal(after.receipt.submitted, true);
+  while (
+    !manager
+      .read('owner', successor.id)
+      .events.some(
+        (event) => event.type === 'command.submitted' && event.commandId === after.commandId,
+      )
+  ) {
+    assert.ok(performance.now() < deadline, 'Successor never recorded the callback');
+    await yieldIO();
+  }
+  // The predecessor's runner only ever saw its own turn; the successor's runner got the callback.
+  const prompts = () => readFileSync(promptLog, 'utf8').trim().split('\n');
+  while (prompts().length < 2) {
+    assert.ok(performance.now() < deadline, 'Successor runner never received the callback');
+    await yieldIO();
+  }
+  assert.equal(prompts().length, 2);
+  assert.doesNotMatch(prompts()[0]!, /worker/);
+  assert.match(prompts()[1]!, /worker B done/);
 });

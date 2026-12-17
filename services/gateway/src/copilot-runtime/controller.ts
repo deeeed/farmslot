@@ -1031,7 +1031,7 @@ export class CopilotRuntimeController {
       owner,
       attempt,
       commandId,
-      `Read ${this.store.bootstrapPath} once to load your SOUL.md style guide, monitoring paths, and direct \`farmslot\` CLI tool directory, then reply with a single brief ready line (e.g. "Co-Pilot ready.") and stop. Do not run extra tool calls, RPC probes, source greps, or remote checks until the operator asks. Context is not authorization; propose side effects for operator confirmation and never approve, publish, merge, dispatch, or fan out without it.`,
+      `Read ${this.store.bootstrapPath} once to load your SOUL.md style guide, monitoring paths, and direct \`farmslot\` CLI tool directory, then reply with a single brief ready line (e.g. "Co-Pilot ready.") and stop. Do not run extra tool calls, RPC probes, source greps, or remote checks until the operator asks. Context is not authorization; propose side effects for operator confirmation unless SOUL.md grants a standing authorization for that exact action, and never bypass gateway approval, publish, merge, or release gates.`,
     );
     const observed = await this.native.commandStatus(owner, attempt, commandId, true);
     if (this.disposed) throw new Error('Co-Pilot controller closed during launch');
