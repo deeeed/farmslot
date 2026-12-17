@@ -132,7 +132,7 @@ test('a later page of a dormant session from an older summary keeps its live usa
   try {
     const state = makeState(root);
     const id = '22222222-2222-4222-8222-222222222222';
-    const record = makeRecord(makeSessionInfo(id, 'claude', 'claude-sonnet-5'));
+    const record = makeRecord(makeSessionInfo(id, 'pi', 'local-model'));
     state.sessions.set(id, record);
     persistRecord(state, record);
     for (const [index, costUsd] of [0.1, 0.32].entries()) {
