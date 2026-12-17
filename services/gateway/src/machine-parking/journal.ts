@@ -3,9 +3,11 @@ import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/pro
 import path from 'node:path';
 
 import {
+  ACTIVE_RUN_STATUSES,
   isNativeProfileReference,
   MACHINE_PARK_RESTORE_STAGES,
   type MachineParkRecord,
+  TERMINAL_RUN_STATUSES,
 } from '@farmslot/protocol';
 
 /**
@@ -198,23 +200,13 @@ const PARK_PHASES = new Set([
   'failed',
   'cancelled',
 ]);
-const RUN_STATUSES = new Set([
+const RUN_STATUSES = new Set<string>([
   'created',
-  'grading',
-  'writing-task',
-  'slot-finding',
-  'preparing',
-  'dispatching',
-  'monitoring',
-  'reviewing',
-  'completing',
+  ...ACTIVE_RUN_STATUSES,
   'human-gating',
-  'ci-watching',
   'paused',
-  'done',
   'blocked',
-  'failed',
-  'cancelled',
+  ...TERMINAL_RUN_STATUSES,
 ]);
 const STEP_STATUSES = new Set(['pending', 'running', 'done', 'failed', 'skipped']);
 const RESOURCE_TYPES = new Set(['device', 'browser', 'dev-server', 'service']);

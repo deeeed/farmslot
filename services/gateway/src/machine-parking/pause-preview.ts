@@ -74,6 +74,35 @@ export async function buildPausePreview(
   };
 }
 
+/**
+ * Why the run's status or step cannot be parked in `mode`, or undefined. A `held` run (a gate
+ * hold or a release-mode operator wait) parks as it stands. A review step waiting on its worker's fix
+ * resumes by re-entering that step; release would stop the fix worker, and nothing re-prompts
+ * it on restore, so it parks in orchestration mode only.
+ */
+function pauseStatusRejection(
+  run: Run,
+  currentStep: ReturnType<typeof currentRunStep>,
+  mode: MachinePauseMode,
+  held: boolean,
+): { code: string; reason: string } | undefined {
+  const reviewFixWait = run.status === 'fixing' && currentStep?.name === PipelineSteps.REVIEW;
+  if (reviewFixWait && mode === 'release')
+    return {
+      code: 'STATUS_NOT_ELIGIBLE',
+      reason: "a review-fix wait can only be parked in 'orchestration' mode",
+    };
+  if (held || reviewFixWait) return undefined;
+  if (run.status !== 'monitoring' && run.status !== 'ci-watching')
+    return {
+      code: 'STATUS_NOT_ELIGIBLE',
+      reason: `status '${run.status}' is not monitoring or ci-watching`,
+    };
+  if (!currentStep || (currentStep.name !== 'monitor' && currentStep.name !== 'ci-watch'))
+    return { code: 'STEP_NOT_IDEMPOTENT', reason: 'run has no active monitor or ci-watch step' };
+  return undefined;
+}
+
 async function previewPauseRun(
   ctx: ParkingContext,
   run: Run,
@@ -133,17 +162,13 @@ async function previewPauseRun(
   }
   const operatorWaitHold =
     mode === 'release' && (run.status === 'needs-decision' || run.status === 'blocked');
-  if (!gateHeld && !operatorWaitHold) {
-    if (run.status !== 'monitoring' && run.status !== 'ci-watching') {
-      return reject(
-        'STATUS_NOT_ELIGIBLE',
-        `status '${run.status}' is not monitoring or ci-watching`,
-      );
-    }
-    if (!currentStep || (currentStep.name !== 'monitor' && currentStep.name !== 'ci-watch')) {
-      return reject('STEP_NOT_IDEMPOTENT', 'run has no active monitor or ci-watch step');
-    }
-  }
+  const statusRejection = pauseStatusRejection(
+    run,
+    currentStep,
+    mode,
+    gateHeld || operatorWaitHold,
+  );
+  if (statusRejection) return reject(statusRejection.code, statusRejection.reason);
   if (mode === 'orchestration') {
     if (gateHeld) {
       // An orchestration pause would move the run off its gate without

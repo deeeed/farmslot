@@ -243,6 +243,8 @@ const { createRun, getRun, updateRun } = await import('../runs/store.js');
 const { rewriteStatusFile } = await import('../core/state.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
 const { recoverActiveRuns } = await import('../run-engine/recovery.js');
+const { runPause, runResumeTransitionLocked } = await import('../methods/run/lifecycle-control.js');
+const { runPauseRefusal } = await import('../run-lifecycle/step-status.js');
 // The native and capability readers can preload the facade before their mocks exist.
 const { reloadReviewOrchestratorForTest } = await import('./orchestrator-reload.test-support.js');
 const {
@@ -439,6 +441,49 @@ test('restart adopts the finished fix of the live attempt past an open output re
     getRun(run.id)?.decisions.find((decision) => decision.id === 'output-review')?.resolvedAt,
     undefined,
     'the output review stays open for the operator',
+  );
+});
+
+test('a paused review-fix wait resumes into review and consumes the retained fix signal', async (t) => {
+  // TAT-5046 cc6b3916: pause landed while the review step waited on the worker's fix.
+  const run = await reviewFixRunAtReload(t, 'tmux');
+  updateRun(run.id, { status: 'fixing' });
+  assert.equal((await runPause({ runId: run.id }, () => {})).run.status, 'paused');
+
+  let reviewing: ReturnType<typeof executeReview> | undefined;
+  const refuse = (name: string) => (): never => assert.fail(`resume called ${name}`);
+  const ack = await runResumeTransitionLocked(
+    { runId: run.id },
+    () => {},
+    {},
+    {
+      prepareIdleDevServers: async () => {},
+      nudgeMonitor: refuse('nudgeMonitor'),
+      replayGate: refuse('replayGate'),
+      // The engine's REVIEW re-entry, as restart recovery's startRun runs it.
+      redrive: async (runId, generation) => {
+        reviewing = executeReview(runId, vars.slotId, { validationDepth: 'static-code' });
+        return {
+          runId,
+          generation,
+          stepName: 'review',
+          status: getRun(runId)!.status,
+          acknowledgedAt: new Date().toISOString(),
+        };
+      },
+    },
+  );
+  assert.equal(ack.status, 'reviewing');
+  assert.ok(ack.generation > ack.previousGeneration, 'resume takes ownership from the old loop');
+  assert.ok(reviewing, 'resume re-entered the review step');
+  assert.equal((await reviewing).verdict, 'pass');
+  assert.deepEqual(reReviewLoops, [2], 'the retained fix goes to its re-review');
+  assert.equal(fixContext(run.id)?.status, 'complete');
+  assert.equal(fixContext(run.id)?.signalAttemptId, CURRENT_ATTEMPT);
+  // A fix status with no running review step has no wait to resume into.
+  assert.match(
+    runPauseRefusal({ status: 'fixing', steps: [{ name: 'review', status: 'done' }] }) ?? '',
+    /fixing without a running review step/,
   );
 });
 

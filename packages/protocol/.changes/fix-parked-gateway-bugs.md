@@ -1,0 +1,1 @@
+- `NodeDeployParams` gains optional `instance` and `nodeTokenFile`.

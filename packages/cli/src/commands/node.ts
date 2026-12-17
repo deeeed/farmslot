@@ -1,6 +1,6 @@
 import type { Command } from 'commander';
 
-import type { NodeDeployResult, NodesListResult } from '@farmslot/protocol';
+import type { NodeDeployParams, NodeDeployResult, NodesListResult } from '@farmslot/protocol';
 
 import { bold, dim, green, red, yellow } from '../colors.js';
 import { resolveContext } from '../context.js';
@@ -151,12 +151,22 @@ export function registerNodeCommand(program: Command): void {
   node
     .command('deploy <machine>')
     .description('Deploy/update node on a machine (rsync + restart service)')
-    .action(async (machine: string, _: any, cmd: Command) => {
+    .option('--instance <instance>', "target instance: 'dev' or 'prod' (default prod)")
+    .option(
+      '--node-token-file <path>',
+      'absolute path on the gateway host to an owner-only (chmod 600) node token file',
+    )
+    .action(async (machine: string, opts: Omit<NodeDeployParams, 'machine'>, cmd: Command) => {
       const { client, output } = resolveContext(cmd);
+      const params: NodeDeployParams = {
+        machine,
+        ...(opts.instance !== undefined ? { instance: opts.instance } : {}),
+        ...(opts.nodeTokenFile !== undefined ? { nodeTokenFile: opts.nodeTokenFile } : {}),
+      };
       try {
         const result = await withProgress(
           `Deploying node to ${machine}`,
-          () => client.call<NodeDeployResult>('nodes.deploy', { machine }),
+          () => client.call<NodeDeployResult>('nodes.deploy', params),
           !isMachineMode(output),
         );
         if (output.json) {

@@ -1622,7 +1622,6 @@ export async function postProcessPRBody(
     baseBody?: string;
     evidenceManifest?: EvidenceManifest | null;
     validateBody?: (body: string) => void | Promise<void>;
-    checkAuthorChecklist?: boolean;
     adoptedEvidence?: AdoptedEvidenceBody;
     /** The package's bound attestations; without a package, the captured inventory decides. */
     beforeAttemptAttestationIds?: readonly string[];
@@ -1718,22 +1717,8 @@ export async function postProcessPRBody(
     body = sanitizePRBody(body);
     if (options.failOnError) assertNoLocalPrBodyPathResidues(body);
 
-    // Auto-check author checklist boxes (CI may be gated on these)
-    if (
-      !options.adoptedEvidence &&
-      options.checkAuthorChecklist !== false &&
-      body.includes('- [ ]')
-    ) {
-      const reviewerMarker = 'reviewer checklist';
-      const markerIdx = body.toLowerCase().indexOf(reviewerMarker);
-      if (markerIdx > 0) {
-        const headingStart = body.lastIndexOf('\n', markerIdx);
-        const authorPart = body.substring(0, headingStart).replace(/- \[ \]/g, '- [x]');
-        body = authorPart + body.substring(headingStart);
-      } else {
-        body = body.replace(/- \[ \]/g, '- [x]');
-      }
-    }
+    // Template checkboxes are left as authored: ticking every `- [ ]` would claim
+    // checks nobody ran (breaking changes, security items, unrun tests).
     // The gateway-owned explanation is literal provenance, not a local media
     // reference. Restore it after body rewrites so they cannot drop its text.
     body = withPublicationProvenance(run, body);
@@ -1742,7 +1727,7 @@ export async function postProcessPRBody(
     await assertPublicationTextSafe(body);
     await options.validateBody?.(body);
     await github.prEdit(ciRepo, prNumber, { body }, { force: true });
-    console.log(`[run-completion] post-processed PR #${prNumber} body (sanitized + checklist)`);
+    console.log(`[run-completion] post-processed PR #${prNumber} body (sanitized)`);
     return body;
   } catch (err) {
     if (err instanceof PublicationSecretError) throw err;
