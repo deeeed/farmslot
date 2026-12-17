@@ -20,6 +20,7 @@ import { captureRunCreationRequest } from '../../sources/creation-request.js';
 import { withSourceCreationPlan } from '../../sources/runtime.js';
 
 import { planRunCreation } from './create-plan.js';
+import { archiveFailedRunsForReplace } from './create-replace.js';
 import {
   assertDuplicateRunAllowed,
   assertExpectedQaSelection,
@@ -203,6 +204,7 @@ export async function runCreate(
   assertValidTicketData(params.ticketData);
   if ('sourceProvenance' in params) throw new Error('Source provenance is gateway-owned');
   assertGatewayStorageAvailable();
+  await archiveFailedRunsForReplace(params, emit);
   return useReviewWorkspaceStorage(
     () =>
       withTaskAdmission(params.taskFile, () =>

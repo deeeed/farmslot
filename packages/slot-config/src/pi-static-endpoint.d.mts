@@ -5,6 +5,19 @@ export interface StaticPiRouteCheck {
   staticEndpointId?: string;
 }
 
+export interface StaticPiLiteLlmConfig {
+  baseUrl?: string;
+  apiKey?: string;
+  /** Pi's raw `providers.litellm.models` entries. */
+  models: unknown[];
+  defaultModel?: string;
+}
+
+export function readStaticPiLiteLlmConfig(environment: NodeJS.ProcessEnv): StaticPiLiteLlmConfig;
+export function resolveLiteLlmEndpoint(environment: NodeJS.ProcessEnv): {
+  baseUrl?: string;
+  apiKey?: string;
+};
 export function readStaticPiLiteLlmEndpointId(environment: NodeJS.ProcessEnv): string | undefined;
 export function resolveRouteStaticEndpointId(
   liteLlmRoute: unknown,

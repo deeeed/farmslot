@@ -4,16 +4,22 @@ import path from 'node:path';
 
 import { liteLlmEndpointId } from '@farmslot/agent-runtime/scripts/litellm-endpoint.cjs';
 
+function readAgentJson(agentDir, file) {
+  try {
+    return JSON.parse(readFileSync(path.join(agentDir, file), 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Resolve the cryptographic endpoint digest of Pi's configured LiteLLM endpoint on this node:
- * explicit `LITELLM_URL`/`LITELLM_BASE_URL` when set, otherwise static `models.json`
- * `providers.litellm.baseUrl` under `PI_CODING_AGENT_DIR` or `$HOME/.pi/agent`.
+ * Pi's static LiteLLM provider on this node: `models.json` `providers.litellm` (and the
+ * `settings.json` default model when its provider is litellm) under `PI_CODING_AGENT_DIR` or
+ * `$HOME/.pi/agent`. Its `apiKey` is a literal or, as Pi reads it, an env variable name.
  */
-export function readStaticPiLiteLlmEndpointId(environment) {
-  const envUrl = (environment.LITELLM_URL || environment.LITELLM_BASE_URL)?.trim();
-  if (envUrl) return liteLlmEndpointId(envUrl);
+export function readStaticPiLiteLlmConfig(environment) {
   const configuredDir = environment.PI_CODING_AGENT_DIR;
-  if (configuredDir === '') return undefined;
+  if (configuredDir === '') return { models: [] };
   let agentDir;
   if (configuredDir) {
     const home = environment.HOME || os.homedir();
@@ -21,14 +27,42 @@ export function readStaticPiLiteLlmEndpointId(environment) {
   } else if (environment.HOME) {
     agentDir = path.join(environment.HOME, '.pi', 'agent');
   }
-  if (!agentDir) return undefined;
-  try {
-    const parsed = JSON.parse(readFileSync(path.join(agentDir, 'models.json'), 'utf8'));
-    const baseUrl = parsed?.providers?.litellm?.baseUrl;
-    return typeof baseUrl === 'string' ? liteLlmEndpointId(baseUrl) : undefined;
-  } catch {
-    return undefined;
-  }
+  if (!agentDir) return { models: [] };
+  const provider = readAgentJson(agentDir, 'models.json')?.providers?.litellm;
+  const settings = readAgentJson(agentDir, 'settings.json');
+  const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+  const key = text(provider?.apiKey);
+  return {
+    baseUrl: text(provider?.baseUrl),
+    apiKey: key && /^[A-Z][A-Z0-9_]*$/.test(key) ? text(environment[key]) : key,
+    models: Array.isArray(provider?.models) ? provider.models : [],
+    defaultModel: settings?.defaultProvider === 'litellm' ? text(settings.defaultModel) : undefined,
+  };
+}
+
+/**
+ * The LiteLLM endpoint this node uses: `LITELLM_URL`/`LITELLM_BASE_URL` with `LITELLM_API_KEY`,
+ * else Pi's static provider with its own key (or `LITELLM_API_KEY` when it names none, as Pi's
+ * `apiKey: "LITELLM_API_KEY"` does).
+ */
+export function resolveLiteLlmEndpoint(environment) {
+  const envUrl = (environment.LITELLM_URL || environment.LITELLM_BASE_URL)?.trim();
+  const pi = envUrl ? undefined : readStaticPiLiteLlmConfig(environment);
+  const baseUrl = envUrl ?? pi?.baseUrl;
+  const apiKey = pi?.apiKey ?? environment.LITELLM_API_KEY;
+  return {
+    baseUrl: baseUrl?.trim().replace(/\/+$/, '') || undefined,
+    apiKey: apiKey?.trim() || undefined,
+  };
+}
+
+/**
+ * Resolve the cryptographic endpoint digest of Pi's configured LiteLLM endpoint on this node:
+ * explicit `LITELLM_URL`/`LITELLM_BASE_URL` when set, otherwise Pi's static `models.json` one.
+ */
+export function readStaticPiLiteLlmEndpointId(environment) {
+  const { baseUrl } = resolveLiteLlmEndpoint(environment);
+  return baseUrl ? liteLlmEndpointId(baseUrl) : undefined;
 }
 
 export function resolveRouteStaticEndpointId(liteLlmRoute, environment) {

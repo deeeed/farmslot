@@ -1,0 +1,2 @@
+- The pair-via-deeplink recipe opens the dev client on Metro first, reaches the gateway at its `localhost` profile, and checks the app connected over an exact invited URL.
+- Interrupted iOS recipe runs stop the agent-device daemon and XCTest runner they started, and the next run recovers a lease a killed run left behind.

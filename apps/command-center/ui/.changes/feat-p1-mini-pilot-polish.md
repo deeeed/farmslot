@@ -1,0 +1,1 @@
+- Hosted Command Center shows "TLS missing: open gateway UI or run `farmslot certs setup`" with a gateway UI link when its only gateway candidates are `ws://`, instead of the generic first-connection screen.

@@ -49,6 +49,7 @@ const REQUEST_FIELDS = {
   branchUpdateStrategy: true,
   nudgeReuse: true,
   freshReuse: true,
+  replaceFailed: true,
   reviewTier: true,
   publishReview: true,
   reviewTeamId: true,

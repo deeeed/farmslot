@@ -110,6 +110,32 @@ function sameTicketOrPr(a: string, b: string): boolean {
   );
 }
 
+/**
+ * The runs a `replaceFailed` create archives first: every production run on the same ticket/PR
+ * that would block it, all settled `failed`. Any other blocking run refuses the replace.
+ */
+export function failedRunsToReplace(
+  params: Pick<RunCreateParams, 'ticketOrPr' | 'project' | 'flowType' | 'lane'>,
+  existing: Run[],
+): Run[] {
+  if (params.lane === 'comparison') {
+    throw new Error('replaceFailed applies to production runs, not comparison lanes.');
+  }
+  const blocking = existing.filter(
+    (r) =>
+      sameTicketOrPr(r.ticketOrPr, params.ticketOrPr) &&
+      r.project === params.project &&
+      !canRunConcurrentlyOnSameTicket(params.flowType, r.flowType),
+  );
+  const kept = blocking.find((r) => r.status !== 'failed');
+  if (kept) {
+    throw new Error(
+      `Cannot replace ${kept.id.slice(0, 8)} for ${params.ticketOrPr}: only failed runs are replaced, and it is ${kept.status}. ${isTerminalRunStatus(kept.status) ? 'Archive it first.' : 'Cancel it first.'}`,
+    );
+  }
+  return blocking;
+}
+
 export function assertDuplicateRunAllowed(
   params: Pick<
     RunCreateParams,

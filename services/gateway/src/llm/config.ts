@@ -12,6 +12,7 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { publishConfigurationResources } from '../resources/configuration-changes.js';
 
 import { CODEX_ASTRA_MODEL } from './codex-astra.js';
+import { LITELLM_PROVIDER, readLiteLlmRoute } from './litellm.js';
 import { LLM_TIERS, tierProviders } from './tiers.js';
 
 export interface LLMConfig {
@@ -87,12 +88,16 @@ export function getLLMConfig(): LLMConfig {
     // fall through
   }
 
-  // 2. Env var fallback
-  const defaults = llmDefaultsForProvider(process.env.COPILOT_PROVIDER ?? DEFAULTS.defaultProvider);
+  // 2. Env var fallback. With no provider chosen, a configured LiteLLM route (the one this
+  // host's pi workers use) wins over the operator's personal Codex login.
+  const liteLlm = process.env.COPILOT_PROVIDER ? null : readLiteLlmRoute();
+  const defaults = liteLlm
+    ? { ...DEFAULTS, defaultProvider: LITELLM_PROVIDER, copilotModel: liteLlm.defaultModel }
+    : llmDefaultsForProvider(process.env.COPILOT_PROVIDER ?? DEFAULTS.defaultProvider);
   _cache = {
     defaultProvider: defaults.defaultProvider,
     copilotModel: process.env.COPILOT_MODEL ?? defaults.copilotModel,
-    intelligenceModel: defaults.intelligenceModel,
+    intelligenceModel: liteLlm?.defaultModel ?? defaults.intelligenceModel,
     improvementModel: DEFAULTS.improvementModel,
     copilotEffort: DEFAULTS.copilotEffort,
     intelligenceEffort: DEFAULTS.intelligenceEffort,

@@ -26,4 +26,24 @@ export AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS=100
 export AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS=10000
 
 RECIPE_BIN="${COMPANION_ADAPTER_RN_BIN:-farmslot-adapter-rn}"
-exec "${RECIPE_BIN}" "$@"
+if [[ "${1:-}" != "run" || -z "${IOS_SIMULATOR:-}" ]]; then
+  exec "${RECIPE_BIN}" "$@"
+fi
+
+# A simulator run releases its agent-device daemon and XCTest runner even when interrupted,
+# and first recovers a lease a killed earlier run left behind.
+LEASE="${SCRIPT_DIR}/recipe-device-lease.mjs"
+node "${LEASE}" begin "$$" >&2
+"${RECIPE_BIN}" "$@" &
+recipe_pid=$!
+trap 'kill -TERM "${recipe_pid}" 2>/dev/null || true' INT TERM
+# A trapped signal ends `wait` early: keep waiting until the recipe has really exited.
+status=0
+wait "${recipe_pid}" || status=$?
+while kill -0 "${recipe_pid}" 2>/dev/null; do
+  status=0
+  wait "${recipe_pid}" || status=$?
+done
+trap - INT TERM
+node "${LEASE}" release >&2
+exit "${status}"

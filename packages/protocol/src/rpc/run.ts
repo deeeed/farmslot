@@ -149,9 +149,8 @@ export interface RunCreateParams {
   /** `none` skips the pipeline review; only for an artifact-only dev or fix-bug run. */
   pipelineReview?: import('../contracts/index.js').RunPipelineReviewPolicy;
   /**
-   * Artifact-only comparison replay base. V1 accepts this only for
-   * flowType='dev' or 'fix-bug' + lane='comparison' + explicit variant +
-   * completionPolicy='artifact-only'.
+   * Artifact-only comparison replay base. V1 accepts this only for flowType='dev' or 'fix-bug'
+   * + lane='comparison' + explicit variant + completionPolicy='artifact-only'.
    */
   startRef?: string;
   startRefSource?: import('../contracts/index.js').RunStartRefSource;
@@ -177,10 +176,9 @@ export interface RunCreateParams {
   effort?: string;
   app?: string;
   /**
-   * Named domain overlay for this run. Free-form and project-defined — the
-   * framework only threads it through prepare/fixture sync as the `DOMAIN`
-   * compose variable and the `{{domain}}` template placeholder. Unset = no
-   * domain overlay (existing single-domain behavior).
+   * Named domain overlay for this run. Free-form and project-defined: the framework only threads
+   * it through prepare/fixture sync as the `DOMAIN` compose variable and the `{{domain}}` template
+   * placeholder. Unset = no domain overlay (existing single-domain behavior).
    */
   domain?: string;
   mode?: 'interactive' | 'autonomous' | 'validation';
@@ -213,6 +211,8 @@ export interface RunCreateParams {
    * proceeds with normal PREPARE + DISPATCH. Requires `slotId`; mutually exclusive with
    * `nudgeReuse`. */
   freshReuse?: boolean;
+  /** Archive the failed runs blocking this ticket/PR first; any other blocking run refuses. */
+  replaceFailed?: boolean;
   /** Force a review tier for review-pr flow. '' or omitted = auto (LLM picks strategy).
    * light → smoke; standard → smoke|targeted; full → targeted|full-qa. */
   reviewTier?: string;

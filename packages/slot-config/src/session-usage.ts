@@ -52,7 +52,11 @@ import {
   type PiModelCostMetadata,
   type PiModelCostRates,
 } from './litellm-model-info.mjs';
-import { matchesPiRouteEndpoint, resolveRouteStaticEndpointId } from './pi-static-endpoint.mjs';
+import {
+  matchesPiRouteEndpoint,
+  resolveLiteLlmEndpoint,
+  resolveRouteStaticEndpointId,
+} from './pi-static-endpoint.mjs';
 export type { PiModelCostMetadata, PiModelCostRates } from './litellm-model-info.mjs';
 
 export type SessionAction = 'snapshot' | 'report' | 'total';
@@ -684,14 +688,16 @@ function errorCode(error: unknown): string {
   return object(error) && typeof error.code === 'string' ? error.code : 'UNKNOWN';
 }
 
+/** Explicit options win; otherwise the node's LiteLLM endpoint (env, else Pi's `models.json`). */
 function explicitLiteLlmConfig(
   environment: NodeJS.ProcessEnv,
   options: Pick<LiteLlmPricingOptions, 'baseUrl' | 'apiKey'> = {},
 ): { baseUrl?: string; apiKey?: string } {
-  const baseUrl = (options.baseUrl ?? (environment.LITELLM_URL || environment.LITELLM_BASE_URL))
-    ?.trim()
-    .replace(/\/+$/, '');
-  const apiKey = (options.apiKey ?? environment.LITELLM_API_KEY)?.trim();
+  const source = options.baseUrl
+    ? { baseUrl: options.baseUrl, apiKey: environment.LITELLM_API_KEY }
+    : resolveLiteLlmEndpoint(environment);
+  const baseUrl = source.baseUrl?.trim().replace(/\/+$/, '');
+  const apiKey = (options.apiKey ?? source.apiKey)?.trim();
   return { baseUrl: baseUrl || undefined, apiKey: apiKey || undefined };
 }
 

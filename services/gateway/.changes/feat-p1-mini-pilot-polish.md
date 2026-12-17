@@ -1,0 +1,2 @@
+- Ticket grading and task summaries use the LiteLLM endpoint and model a standalone install configures for pi (env, pool.env or pi `models.json`/`settings.json`) when no gateway LLM provider is chosen, instead of the operator's personal Codex login.
+- `run.create` accepts `replaceFailed`: it archives the settled `failed` runs blocking the same ticket/PR first, and refuses while any other run (active, reviewing, at a human gate) holds it.

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // pair-deeplink-proof.mjs <step> --port <gateway port>: steps of the pair-via-deeplink recipe.
 //
+//   launch         open the dev client on Metro and wait until its JS bundle answers, so the
+//                  pairing prompt can show (a booted simulator otherwise sits on the launcher)
 //   mint --profile tailscale|lan --service <name> [--ttl <s>]
 //                  `farmslot pair --link --open` a fresh code onto the leased device; with --ttl
 //                  it returns only once the code has expired (its prompt stays open)
@@ -18,6 +20,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { assertInvitedUrl, proofGatewayUrl } from './pair-deeplink-checks.mjs';
+import { prepareDevClient } from './prepare-dev-client.mjs';
 import { openCompanionRoute, relaunchCompanionApp } from './verify-password-session-proof.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -35,7 +39,7 @@ if (!simulator) throw new Error('Set IOS_SIMULATOR to the leased simulator.');
 
 const cli = resolve(scriptDir, '../../../../packages/cli/bin/farmslot.mjs');
 function farmslot(...args) {
-  const argv = [cli, '--json', '--url', `ws://127.0.0.1:${port}`, ...args];
+  const argv = [cli, '--json', '--url', proofGatewayUrl(port), ...args];
   return JSON.parse(execFileSync(process.execPath, argv, { encoding: 'utf8', timeout: 60_000 }));
 }
 
@@ -47,8 +51,21 @@ const identities = () => ({
 function saveBaseline() {
   const { principals, credentials } = identities();
   const ids = (entries) => entries.map((entry) => entry.id);
-  const baseline = { principals: ids(principals), credentials: ids(credentials) };
+  const baseline = { principals: ids(principals), credentials: ids(credentials), minted: [] };
   writeFileSync(statePath, JSON.stringify(baseline));
+  return baseline;
+}
+
+const cdp = [join(scriptDir, 'cdp-eval.mjs'), '--stdin'];
+async function launch() {
+  const bundleId = process.env.FARMSLOT_RECIPE_APP_ID ?? 'net.siteed.farmslot.development';
+  await prepareDevClient('ios', simulator, bundleId);
+  for (let attempt = 0; attempt < 240; attempt += 1) {
+    const probe = spawnSync(process.execPath, cdp, { input: 'return true', encoding: 'utf8' });
+    if (probe.status === 0 && probe.stdout.trim() === 'true') return { bundleLoaded: bundleId };
+    await sleep(500);
+  }
+  throw new Error(`The dev client ${bundleId} never loaded its JS bundle from Metro.`);
 }
 
 // A profile URL must be one the gateway advertises with that kind: lan is a kind 'lan' ws:// URL
@@ -66,7 +83,7 @@ function expectProfile(profile, urls) {
     throw new Error(`Expected ${profile} (kind ${kind}) URLs, got ${urls}.`);
 }
 async function mint() {
-  saveBaseline();
+  const baseline = saveBaseline();
   const profile = option('profile');
   const args = ['pair', '--new-service', option('service'), '--role', 'admin'];
   args.push('--scheme', process.env.APP_SCHEME ?? 'farmslot-development');
@@ -78,6 +95,7 @@ async function mint() {
   const { link, opened, payload } = envelope.data;
   const urls = payload.profiles.map((entry) => entry.url);
   expectProfile(profile, urls);
+  writeFileSync(statePath, JSON.stringify({ ...baseline, minted: urls }));
   writeFileSync(linkPath, link, { mode: 0o600 });
   const expiresAt = payload.profiles[0].expiresAt;
   if (ttl) await sleep(Date.parse(expiresAt) - Date.now() + 1500);
@@ -110,7 +128,6 @@ async function assertPaired() {
   const gatewaySlots = farmslot('rpc', 'fleet.status')
     .fleet.slots.map((s) => s.slot)
     .sort();
-  const cdp = [join(scriptDir, 'cdp-eval.mjs'), '--stdin'];
   let app;
   for (let attempt = 0; attempt < 60; attempt += 1) {
     app = JSON.parse(execFileSync(process.execPath, cdp, { encoding: 'utf8', input: appProbe }));
@@ -119,6 +136,7 @@ async function assertPaired() {
   }
   if (app.principalId !== principal.id) throw new Error(`App is ${app.status}: ${app.principalId}`);
   expectProfile(option('profile'), [app.url]);
+  assertInvitedUrl(baseline.minted, app.url);
   if (!gatewaySlots.length || app.slots.join() !== gatewaySlots.join()) {
     throw new Error(`App slots [${app.slots}] differ from gateway slots [${gatewaySlots}].`);
   }
@@ -146,7 +164,13 @@ function assertRefused() {
   return { refused: true };
 }
 
-const steps = { mint, 'assert-paired': assertPaired, reopen, 'assert-refused': assertRefused };
+const steps = {
+  launch,
+  mint,
+  'assert-paired': assertPaired,
+  reopen,
+  'assert-refused': assertRefused,
+};
 const step = steps[process.argv[2]];
 if (!step || !port) throw new Error(`Usage: pair-deeplink-proof.mjs <step> --port <port>`);
 console.log(JSON.stringify(await step()));

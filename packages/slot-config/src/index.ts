@@ -11,6 +11,11 @@ export {
 export * from './owned-paths.js';
 export * from './pack-requires.js';
 export {
+  readStaticPiLiteLlmConfig,
+  resolveLiteLlmEndpoint,
+  type StaticPiLiteLlmConfig,
+} from './pi-static-endpoint.mjs';
+export {
   farmslotRoot,
   readWorkspaceState,
   resolveFarmslotRoot,
