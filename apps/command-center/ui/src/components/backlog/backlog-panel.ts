@@ -15,6 +15,8 @@ import type {
   ResourcePostureWaitPolicy,
   Run,
   RunListRow,
+  SessionTransport,
+  SessionTransportSettings,
   SlotStatus,
   WorkerTemplateOption,
   WorkGraphListResult,
@@ -33,6 +35,7 @@ import '../shared/linked-run-summary.js';
 import '../shared/slot-choice-list.js';
 import '../shared/slot-selector-modal.js';
 
+import { gateway } from '../../gateway-client.js';
 import {
   backlogQuery,
   getState,
@@ -41,6 +44,7 @@ import {
   workGraphsQuery,
 } from '../../state.js';
 import { watchVisibleModels } from '../../utils/runner-visible-models-loader.js';
+import { SESSION_TRANSPORT_QUERY } from '../../utils/ui-preferences-storage.js';
 import { ConfirmActionTimer } from '../shared/confirm-action-model.js';
 import { flowBadgeStyles } from '../shared/flow-badge.js';
 import { planningBadgeStyles } from '../shared/planning-badges.js';
@@ -173,6 +177,12 @@ export class BacklogPanel extends LitElement implements BacklogPanelHost {
   });
   @state() _refineCommand = '';
   @state() _refineSafetyTier = '';
+  @state() _refineTransport: SessionTransport | '' = '';
+  readonly _sessionTransportQuery = new ResourceQueryController<SessionTransportSettings>(
+    this,
+    undefined,
+    () => gateway.isGlobalAdmin,
+  );
   @state() _refineSafetyCustom = false;
   @state() _runnerPickerOpen = false;
   @state() _refinementSessionLoading = '';
@@ -218,6 +228,7 @@ export class BacklogPanel extends LitElement implements BacklogPanelHost {
     super.connectedCallback();
     this._backlogQuery.setQuery(backlogQuery);
     this._graphsQuery.setQuery(workGraphsQuery);
+    this._sessionTransportQuery.setQuery(SESSION_TRANSPORT_QUERY);
     syncBacklogState(this, getState());
     applyHashRoute(this);
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {

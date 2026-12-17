@@ -19,6 +19,7 @@ export {
   runnerDefaultModel,
   runnerDefaultSafetyTier,
   runnerFlagsForTier,
+  runnerHasNativeTransport,
   runnerIdsMatchingPaneCommand,
   runnerIdsRequiringExplicitTerminationIdentity,
   runnerIdsSafeForUnattributedTermination,

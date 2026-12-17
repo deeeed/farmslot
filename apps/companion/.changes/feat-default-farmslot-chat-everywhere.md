@@ -1,0 +1,1 @@
+- Settings: choose the Default Session Interface (Farmslot Chat or CLI Terminal) shared with Command Center and the CLI.

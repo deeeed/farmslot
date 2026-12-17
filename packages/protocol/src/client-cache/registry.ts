@@ -862,6 +862,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   },
   [Methods.CONFIG_POOLS]: configurationDefinition,
   [Methods.CONFIG_EXTERNAL_FILES_GET]: { ...configurationDefinition, persisted: false },
+  [Methods.CONFIG_SESSION_TRANSPORT_GET]: configurationDefinition,
   [Methods.CONFIG_POOL]: {
     ...configurationDefinition,
     normalizeParams: (params: unknown) => configurationParams(params, ['machine'], ['machine']),

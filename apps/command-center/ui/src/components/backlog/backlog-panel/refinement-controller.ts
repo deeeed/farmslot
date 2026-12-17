@@ -10,8 +10,12 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { gateway } from '../../../gateway-client.js';
 import { buildHash, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
 import { readStored } from '../../shared/read-current.js';
+import {
+  openRefinementSession,
+  refinementResultMessage,
+  refineTransportParam,
+} from '../../shared/refinement-session.js';
 import { encodeWorkerRouteParam } from '../../terminal/split-view-model.js';
-import { backlogRefineResultMessage } from '../backlog-panel-model.js';
 
 import { getSelectedItem } from './query-selectors.js';
 import { refreshItemAfterRefinement } from './spec-controller.js';
@@ -67,6 +71,7 @@ export function setRunnerPickerOpen(host: BacklogPanelHost, open: boolean): void
     host._refinementSessionLoading = '';
     host._existingRefinementSession = null;
     host._refineSafetyCustom = false;
+    host._refineTransport = '';
   }
   writeUrlState(host);
 }
@@ -88,11 +93,12 @@ export async function refineSelected(host: BacklogPanelHost, launch: boolean): P
       effort: selection.effort ?? undefined,
       ...(host._refineCommand.trim() ? { runnerCommand: host._refineCommand.trim() } : {}),
       ...(host._refineSafetyTier ? { safetyTier: host._refineSafetyTier as SafetyTier } : {}),
+      ...refineTransportParam(host),
     });
-    host._message = backlogRefineResultMessage(result, launch);
+    host._message = refinementResultMessage(result, launch);
     await refreshItemAfterRefinement(host, result.item);
     if (launch) setRunnerPickerOpen(host, false);
-    if (launch && result.tmuxWorker) navigateToWorkerTerminal(result.tmuxWorker);
+    if (launch) openRefinementSession(result, navigateToWorkerTerminal);
   } catch (err) {
     host._error = (err as Error).message;
   } finally {
@@ -103,10 +109,12 @@ export async function refineSelected(host: BacklogPanelHost, launch: boolean): P
 export async function continueExistingRefinementSession(host: BacklogPanelHost): Promise<void> {
   const session = host._existingRefinementSession;
   if (!session?.exists) return;
-  if (session.tmuxWorker) {
+  if (openRefinementSession(session, navigateToWorkerTerminal)) {
     setRunnerPickerOpen(host, false);
-    host._message = `Refinement terminal reopened: ${session.attachCommand}`;
-    navigateToWorkerTerminal(session.tmuxWorker);
+    host._message =
+      session.transport === 'native'
+        ? 'Refinement chat reopened'
+        : `Refinement terminal reopened: ${session.attachCommand}`;
     return;
   }
   await refineSelected(host, true);

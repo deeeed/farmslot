@@ -224,7 +224,7 @@ test('resolveEffectiveDispatchTransport enforces precedence and falls back safel
   });
   assert.equal(preferred.transport, 'tmux');
   assert.equal(preferred.source, 'preference');
-  assert.equal(formatTransportHint(preferred.source), 'Saved default for this client');
+  assert.equal(formatTransportHint(preferred.source), 'Saved session default');
 
   // 5. Sensible default prefers native when available and no preference/workflow default exists.
   const autoNative = resolveEffectiveDispatchTransport({

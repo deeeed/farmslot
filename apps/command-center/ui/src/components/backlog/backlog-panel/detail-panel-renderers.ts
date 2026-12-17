@@ -96,7 +96,7 @@ function renderRefineButton(host: BacklogPanelHost, item: BacklogItem) {
     class="secondary"
     data-testid="backlog-refine-open-picker"
     type="button"
-    title="Choose a runner/model, then launch or attach the tmux refinement session for this backlog item."
+    title="Choose a runner/model, then launch or reopen the refinement session (Farmslot Chat or CLI Terminal) for this backlog item."
     ?disabled=${!host._backlogQuery.ready || item.status === 'archived' || itemBusy}
     @click=${() => setRunnerPickerOpen(host, true)}
   >

@@ -33,6 +33,7 @@ import type { GlobalFilters } from '../../../state.js';
 import { visibleReviewDispatchCatalog } from '../../../utils/runner-visible-models.js';
 import type { ConfirmActionTimer } from '../../shared/confirm-action-model.js';
 import type { DispatchConfigEditorControls } from '../../shared/dispatch-config-editor.js';
+import type { RefinementTransportHost } from '../../shared/refinement-session.js';
 import type { ResourceQueryController } from '../../shared/resource-query-controller.js';
 import type { WorkInventoryColumnDef } from '../../shared/work-inventory-table.js';
 import {
@@ -243,7 +244,7 @@ export function specMarkdownBody(content: string): string {
   return content.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
 }
 
-export interface BacklogPanelHost extends ReactiveControllerHost {
+export interface BacklogPanelHost extends ReactiveControllerHost, RefinementTransportHost {
   items: BacklogItem[] | null;
   slots: SlotStatus[] | null;
   demoRuns: Run[] | null;

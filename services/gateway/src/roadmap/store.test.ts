@@ -5,6 +5,8 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 
+import type { Principal } from '@farmslot/protocol';
+
 import { farmslotRoot } from '../projects/repo-root.js';
 
 const roadmapRoot = path.join(farmslotRoot(), '.sandbox', `roadmap-store-test-${process.pid}`);
@@ -25,6 +27,11 @@ process.env.FARMSLOT_BACKLOG_SPEC_DIR = backlogSpecRoot;
 process.env.FARMSLOT_ROADMAP_REFINEMENT_PROMPT_DIR = promptRoot;
 
 const storePromise = import('./store.js');
+const operator: Principal = {
+  id: 'refinement-test',
+  subject: { type: 'person', displayName: 'Refinement test' },
+  roles: [],
+};
 
 test.beforeEach(async () => {
   const backlog = await import('../backlog/store.js');
@@ -427,14 +434,17 @@ test('roadmap store prepares a tmux refinement prompt without a session database
     },
   });
 
-  const refined = await startRoadmapRefinement({
-    itemId: created.item.id,
-    expectedHash: created.item.fileHash,
-    launch: false,
-    runner: 'codex',
-    model: 'gpt-5',
-    runnerCommand: '{{runner}} --model {{model}} refine {{prompt_path}} --item {{item_file}}',
-  });
+  const refined = await startRoadmapRefinement(
+    {
+      itemId: created.item.id,
+      expectedHash: created.item.fileHash,
+      launch: false,
+      runner: 'codex',
+      model: 'gpt-5',
+      runnerCommand: '{{runner}} --model {{model}} refine {{prompt_path}} --item {{item_file}}',
+    },
+    operator,
+  );
 
   assert.equal(refined.item.stage, 'refining');
   assert.equal(refined.launched, false);
@@ -547,11 +557,14 @@ test('global roadmap refinement resolves the project-neutral built-in policy', a
     },
   });
 
-  const refined = await startRoadmapRefinement({
-    itemId: created.item.id,
-    expectedHash: created.item.fileHash,
-    launch: false,
-  });
+  const refined = await startRoadmapRefinement(
+    {
+      itemId: created.item.id,
+      expectedHash: created.item.fileHash,
+      launch: false,
+    },
+    operator,
+  );
   const prompt = await readFile(path.join(farmslotRoot(), refined.promptPath), 'utf-8');
 
   assert.match(prompt, /draft count follows deployable objectives/);

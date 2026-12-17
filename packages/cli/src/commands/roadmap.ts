@@ -39,6 +39,14 @@ import { repoRoot } from '../onboarding/workspace.js';
 import { withProgress } from '../progress.js';
 import { TableRenderer } from '../table.js';
 
+import {
+  describeRefinementSession,
+  describeRefineOutput,
+  REFINE_LAUNCH_OPTION,
+  REFINE_TRANSPORT_OPTION,
+  type RefineCliOptions,
+  refineRpcParams,
+} from './refinement-cli.js';
 import { createRoadmapPromotionRequest } from './roadmap-promotion-request.js';
 
 interface RequestPromotionOptions {
@@ -664,20 +672,14 @@ export function registerRoadmapCommand(program: Command): void {
     .option('--runner <name>', 'Runner override')
     .option('--model <name>', 'Model override')
     .option('--runner-command <template>', 'Shell command template for refinement')
-    .option('--launch', 'Create or attach the tmux refinement session')
+    .option(...REFINE_TRANSPORT_OPTION)
+    .option(...REFINE_LAUNCH_OPTION)
     .option('--no-mark-refining', 'Do not move the item into refining stage')
     .option('--expected-hash <hash>', 'Optimistic concurrency hash')
     .action(
       async (
         id: string,
-        opts: {
-          runner?: string;
-          model?: string;
-          runnerCommand?: string;
-          launch?: boolean;
-          markRefining?: boolean;
-          expectedHash?: string;
-        },
+        opts: RefineCliOptions & { markRefining?: boolean; expectedHash?: string },
         cmd: Command,
       ) => {
         const ctx = resolveContext(cmd);
@@ -689,13 +691,8 @@ export function registerRoadmapCommand(program: Command): void {
               const item = await resolveRoadmapItem(ctx, id);
               return ctx.client.call<RoadmapRefineResult>('roadmap.refine', {
                 itemId: item.id,
-                ...(opts.expectedHash
-                  ? { expectedHash: opts.expectedHash }
-                  : { expectedHash: item.fileHash }),
-                ...(opts.runner ? { runner: opts.runner } : {}),
-                ...(opts.model ? { model: opts.model } : {}),
-                ...(opts.runnerCommand ? { runnerCommand: opts.runnerCommand } : {}),
-                ...(opts.launch ? { launch: true } : {}),
+                expectedHash: opts.expectedHash || item.fileHash,
+                ...refineRpcParams(opts),
                 ...(opts.markRefining === false ? { markRefining: false } : {}),
               });
             },
@@ -703,11 +700,10 @@ export function registerRoadmapCommand(program: Command): void {
           );
           if (emit.machine) emit.ok(result);
           else {
-            ctx.output.write(
-              `${green(result.launched ? 'Launched' : 'Prepared')} refinement for ${cyan(result.item.id)}\n`,
-            );
-            ctx.output.write(`${dim(`prompt: ${result.promptPath}`)}\n`);
-            ctx.output.write(`${dim(`attach: ${result.attachCommand}`)}\n`);
+            const lines = describeRefineOutput(result);
+            ctx.output.write(`${green(lines.verb)} refinement for ${cyan(result.item.id)}\n`);
+            ctx.output.write(`${dim(lines.promptLine)}\n`);
+            ctx.output.write(`${dim(lines.attachLine)}\n`);
           }
         } catch (err) {
           emit.fail(err);
@@ -717,7 +713,7 @@ export function registerRoadmapCommand(program: Command): void {
 
   roadmap
     .command('refinement-session <id>')
-    .description('Show refinement tmux session status for an item')
+    .description('Show refinement session status (Farmslot Chat or tmux) for an item')
     .action(async (id: string, _opts: unknown, cmd: Command) => {
       const ctx = resolveContext(cmd);
       const emit = createEmitter(ctx.output, cmd);
@@ -735,10 +731,11 @@ export function registerRoadmapCommand(program: Command): void {
         );
         if (emit.machine) emit.ok(result);
         else {
+          const session = describeRefinementSession(result);
           ctx.output.write(
-            `${result.exists ? green('running') : yellow('absent')}  ${result.tmuxSession}\n`,
+            `${session.running ? green('running') : yellow('absent')}  ${session.label}\n`,
           );
-          ctx.output.write(`${dim(result.attachCommand)}\n`);
+          ctx.output.write(`${dim(session.attachLine)}\n`);
         }
       } catch (err) {
         emit.fail(err);

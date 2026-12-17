@@ -4,7 +4,7 @@ import type { RoadmapItem } from '@farmslot/protocol';
 import { ROADMAP_ITEM_STAGES } from '@farmslot/protocol';
 
 import { renderPlanningBadge, renderTagChips } from '../../shared/planning-badges.js';
-import { renderChoiceButtons } from '../../shared/planning-controls.js';
+import { renderChoiceButtons } from '../../shared/planning-choice-buttons.js';
 import { roadmapDeliveryBacklinks } from '../roadmap-panel-model.js';
 
 import { renderProjectPicker, renderTargetProjectPicker } from './filters-and-create-renderers.js';
@@ -123,7 +123,7 @@ function renderViewEditor(host: RoadmapPanelHost, item: RoadmapItem) {
           <button
             data-testid="roadmap-refine-runner"
             ?disabled=${!host._listQuery.ready}
-            title="Choose a runner/model, then launch or attach the tmux refinement session for this roadmap item."
+            title="Choose a runner/model, then launch or reopen the refinement session (Farmslot Chat or CLI Terminal) for this roadmap item."
             @click=${() => openRunnerPicker(host)}
           >
             Refine with runner
@@ -211,7 +211,7 @@ function renderEditHeaderActions(host: RoadmapPanelHost, item: RoadmapItem) {
     <button
       data-testid="roadmap-refine-runner"
       ?disabled=${!host._listQuery.ready}
-      title="Choose a runner/model, then launch or attach the tmux refinement session for this roadmap item."
+      title="Choose a runner/model, then launch or reopen the refinement session (Farmslot Chat or CLI Terminal) for this roadmap item."
       @click=${() => openRunnerPicker(host)}
     >
       Refine with runner

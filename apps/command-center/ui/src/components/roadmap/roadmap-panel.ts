@@ -11,6 +11,8 @@ import type {
   RoadmapItemStage,
   RoadmapListResult,
   RoadmapRefinementSessionGetResult,
+  SessionTransport,
+  SessionTransportSettings,
   SlotStatus,
   WorkGraphProjection,
 } from '@farmslot/protocol';
@@ -19,8 +21,10 @@ import { ROADMAP_UNASSIGNED_PROJECT } from '@farmslot/protocol';
 import './roadmap-graph-composer.js';
 import '../shared/review-dispatch-picker.js';
 
+import { gateway } from '../../gateway-client.js';
 import { getState, type GlobalFilters, subscribe } from '../../state.js';
 import { watchVisibleModels } from '../../utils/runner-visible-models-loader.js';
+import { SESSION_TRANSPORT_QUERY } from '../../utils/ui-preferences-storage.js';
 import { planningBadgeStyles } from '../shared/planning-badges.js';
 import { planningChoiceStyles } from '../shared/planning-controls.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -149,6 +153,12 @@ export class RoadmapPanel extends LitElement implements RoadmapPanelHost {
   _refinementPicker = createRefinementPicker();
   @state() _refineCommand = '';
   @state() _refineSafetyTier = '';
+  @state() _refineTransport: SessionTransport | '' = '';
+  readonly _sessionTransportQuery = new ResourceQueryController<SessionTransportSettings>(
+    this,
+    undefined,
+    () => gateway.isGlobalAdmin,
+  );
   @state() _runnerPickerOpen = false;
   @state() _refinementSessionLoading = '';
   @state() _existingRefinementSession: RoadmapRefinementSessionGetResult | null = null;
@@ -181,6 +191,7 @@ export class RoadmapPanel extends LitElement implements RoadmapPanelHost {
   connectedCallback() {
     super.connectedCallback();
     applyRoadmapUrlState(this);
+    this._sessionTransportQuery.setQuery(SESSION_TRANSPORT_QUERY);
     syncRoadmapState(this, getState());
     this._unsubscribeState = subscribe((s) => syncRoadmapState(this, s));
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {

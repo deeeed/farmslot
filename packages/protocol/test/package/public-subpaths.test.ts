@@ -169,6 +169,8 @@ for (const [name, actual, expected] of [
       poolUpdate: Methods.CONFIG_POOL_UPDATE,
       externalFilesGet: Methods.CONFIG_EXTERNAL_FILES_GET,
       externalFilesSet: Methods.CONFIG_EXTERNAL_FILES_SET,
+      sessionTransportGet: Methods.CONFIG_SESSION_TRANSPORT_GET,
+      sessionTransportSet: Methods.CONFIG_SESSION_TRANSPORT_SET,
       projectAutoRecoveryUpdate: Methods.CONFIG_PROJECT_AUTO_RECOVERY_UPDATE,
       projectBacklogUpdate: Methods.CONFIG_PROJECT_BACKLOG_UPDATE,
     },

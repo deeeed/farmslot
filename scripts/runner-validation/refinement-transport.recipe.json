@@ -1,0 +1,21 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Roadmap and backlog refinement follow the gateway session transport default",
+  "description": "Isolated: a synthetic `claude` runner peer behind the real native host, an in-process gateway (temp FARMSLOT_HOME/root, own port) and a private tmux socket, never the operator gateway. An unset default reads Farmslot Chat; roadmap.refine starts a Farmslot Chat session seeded with the prompt file, and refining again or reading refinementSession.get returns the same live chat without reseeding; a tmux default saved by one client is read by another; backlog.refine then starts the tmux terminal; back on the Farmslot Chat default, the live tmux refinement is reopened instead of a chat. Evidence goes to FARMSLOT_REFINEMENT_PROOF_OUTPUT.",
+  "workflow": {
+    "entry": "transport",
+    "nodes": {
+      "transport": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/refinement-transport.mts --out \"${FARMSLOT_REFINEMENT_PROOF_OUTPUT:-${TMPDIR:-/tmp}/refinement-transport-proof}\"",
+        "intent": "default, roadmap-native, roadmap-resume, persisted, backlog-tmux and tmux-kept all pass in one isolated stack.",
+        "timeout_ms": 600000,
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}

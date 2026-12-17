@@ -71,6 +71,8 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'config.project.autoRecovery.update': { classification: 'admin' },
   'config.project.backlog.update': { classification: 'admin' },
   'config.projects': { classification: 'admin' },
+  'config.sessionTransport.get': { classification: 'admin' },
+  'config.sessionTransport.set': { classification: 'admin' },
   'config.slot.update': { classification: 'admin' },
   'config.templateOptions': { classification: 'admin' },
   'config.templatePreview': { classification: 'admin' },

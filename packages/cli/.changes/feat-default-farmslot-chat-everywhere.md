@@ -1,0 +1,2 @@
+- `farmslot config session-transport [native|tmux]` shows or sets the default for new interactive sessions.
+- `farmslot roadmap refine` and `farmslot backlog refine` take `--transport native|tmux` and print the Farmslot Chat session to open when the refinement runs there.

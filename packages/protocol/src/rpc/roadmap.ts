@@ -12,6 +12,11 @@ import type {
 import { DEFAULT_CODEX_MODEL } from '../contracts/runs.js';
 
 import { Methods } from './registry.js';
+import type {
+  RefinementSessionTransportStatus,
+  RefinementTransportParams,
+  RefinementTransportResult,
+} from './session-transport.js';
 import type { TmuxWorkerRef } from './tmux.js';
 
 export const RoadmapMethods = {
@@ -76,7 +81,7 @@ export interface RoadmapDeleteParams {
 }
 export type RoadmapDeleteResult = OkResult;
 
-export interface RoadmapRefineParams {
+export interface RoadmapRefineParams extends RefinementTransportParams {
   itemId: string;
   expectedHash?: string;
   /** Optional runner override for this refinement session. */
@@ -88,13 +93,13 @@ export interface RoadmapRefineParams {
   runnerCommand?: string;
   /** Optional runner safety tier for the refinement launch. Defaults to sandboxed runner behavior. */
   safetyTier?: SafetyTier;
-  /** Default false for API safety; true creates or attaches the tmux session. */
+  /** Default false for API safety; true creates or attaches the refinement session. */
   launch?: boolean;
   /** Default true: move rough/refined items into refining when preparing the prompt. */
   markRefining?: boolean;
 }
 
-export interface RoadmapRefineResult {
+export interface RoadmapRefineResult extends RefinementTransportResult {
   item: RoadmapItem;
   promptPath: string;
   tmuxSession: string;
@@ -115,7 +120,7 @@ export interface RoadmapRefinementSessionGetParams {
   itemId: string;
 }
 
-export interface RoadmapRefinementSessionGetResult {
+export interface RoadmapRefinementSessionGetResult extends RefinementSessionTransportStatus {
   itemId: string;
   tmuxSession: string;
   tmuxTarget: string;

@@ -1,10 +1,15 @@
+import {
+  DEFAULT_SESSION_TRANSPORT,
+  Methods,
+  type SessionTransport,
+  type SessionTransportSettings,
+} from '@farmslot/protocol';
+import { resourceQuery } from '@farmslot/protocol/client-cache';
+
 import { safeLsGet, safeLsSet } from './storage.js';
 
 export const PREFERRED_EDITOR_IDS = ['cursor', 'vscode'] as const;
 export type PreferredEditorId = (typeof PREFERRED_EDITOR_IDS)[number];
-
-export const PREFERRED_DISPATCH_TRANSPORTS = ['native', 'tmux'] as const;
-export type PreferredDispatchTransport = (typeof PREFERRED_DISPATCH_TRANSPORTS)[number];
 
 export interface PreferredEditorOption {
   id: PreferredEditorId;
@@ -18,8 +23,6 @@ export const PREFERRED_EDITORS: readonly PreferredEditorOption[] = [
 ];
 
 export const EDITOR_PREF_KEY = 'farmslot:preferred-editor';
-export const DISPATCH_TRANSPORT_PREF_KEY = 'farmslot:preferred-dispatch-transport';
-export const DISPATCH_TRANSPORT_PREF_CHANGED = 'farmslot:preferred-dispatch-transport-changed';
 export const DISPATCH_ADVANCED_OPEN_PREF_KEY = 'farmslot:dispatch-advanced-open';
 export const ACCOUNT_PROFILES_PREF_KEY = 'farmslot:show-account-profiles';
 export const ACCOUNT_PROFILES_PREF_CHANGED = 'farmslot-account-profiles-pref-changed';
@@ -29,7 +32,6 @@ export const NATIVE_WORKSPACE_NAV_WIDTH_KEY = 'farmslot:native-workspace-nav-wid
 const DEFAULT_REVIEW_NAV_WIDTH = 340;
 const DEFAULT_NATIVE_WORKSPACE_NAV_WIDTH = 240;
 const VALID_EDITOR_IDS = new Set<string>(PREFERRED_EDITOR_IDS);
-const VALID_DISPATCH_TRANSPORTS = new Set<string>(PREFERRED_DISPATCH_TRANSPORTS);
 
 function scopedStorageKey(baseKey: string, scopeKey?: string): string {
   const normalized = scopeKey?.trim();
@@ -61,54 +63,11 @@ export function writeComposerPreference(
   return saved;
 }
 
-export function dispatchTransportStorageKey(scopeKey?: string): string {
-  return scopedStorageKey(DISPATCH_TRANSPORT_PREF_KEY, scopeKey);
-}
-
 export function resolveDispatchPreferenceScope(
   principalId?: string,
   workspaceKey?: string,
 ): string | undefined {
   return principalId?.trim() || workspaceKey?.trim() || undefined;
-}
-
-export function readPreferredDispatchTransportSource(scopeKey?: string): {
-  transport: PreferredDispatchTransport | null;
-  scope: 'scoped' | 'client' | 'none';
-} {
-  const scoped = scopeKey?.trim()
-    ? safeLsGet(scopedStorageKey(DISPATCH_TRANSPORT_PREF_KEY, scopeKey))
-    : null;
-  if (scoped && VALID_DISPATCH_TRANSPORTS.has(scoped)) {
-    return { transport: scoped as PreferredDispatchTransport, scope: 'scoped' };
-  }
-  const fallback = safeLsGet(DISPATCH_TRANSPORT_PREF_KEY);
-  if (fallback && VALID_DISPATCH_TRANSPORTS.has(fallback)) {
-    return { transport: fallback as PreferredDispatchTransport, scope: 'client' };
-  }
-  return { transport: null, scope: 'none' };
-}
-
-export function readPreferredDispatchTransport(
-  scopeKey?: string,
-): PreferredDispatchTransport | null {
-  return readPreferredDispatchTransportSource(scopeKey).transport;
-}
-
-export function writePreferredDispatchTransport(
-  transport: PreferredDispatchTransport,
-  scopeKey?: string,
-): boolean {
-  if (!VALID_DISPATCH_TRANSPORTS.has(transport)) return false;
-  const saved = safeLsSet(scopedStorageKey(DISPATCH_TRANSPORT_PREF_KEY, scopeKey), transport);
-  if (saved && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    window.dispatchEvent(
-      new CustomEvent(DISPATCH_TRANSPORT_PREF_CHANGED, {
-        detail: { transport, scopeKey: scopeKey?.trim() || undefined },
-      }),
-    );
-  }
-  return saved;
 }
 
 export function readDispatchAdvancedOpen(scopeKey?: string): boolean | null {
@@ -191,4 +150,23 @@ export function readNativeWorkspaceNavWidth(): number {
 
 export function writeNativeWorkspaceNavWidth(width: number): boolean {
   return safeLsSet(NATIVE_WORKSPACE_NAV_WIDTH_KEY, String(clampNativeWorkspaceNavWidth(width)));
+}
+
+// Gateway-saved default for new interactive sessions (Farmslot Chat or tmux), shared by every
+// client and by the gateway's own launchers (roadmap and backlog refinement).
+export const SESSION_TRANSPORT_QUERY = resourceQuery<SessionTransportSettings>(
+  Methods.CONFIG_SESSION_TRANSPORT_GET,
+);
+
+/** The operator's saved choice; null while unset or unread, so callers apply their own default. */
+export function savedSessionTransport(
+  settings: SessionTransportSettings | undefined,
+): SessionTransport | null {
+  return settings?.configured ? settings.defaultTransport : null;
+}
+
+export function effectiveSessionTransport(
+  settings: SessionTransportSettings | undefined,
+): SessionTransport {
+  return settings?.defaultTransport ?? DEFAULT_SESSION_TRANSPORT;
 }

@@ -1,6 +1,6 @@
 // types.ts — Shared dispatch context and authorization helpers for gateway RPC route modules
 
-import { type EventFrame, Methods } from '@farmslot/protocol';
+import { type EventFrame, Methods, type Principal } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../../core/method-error.js';
 import type { SourceMutationCaller } from '../../methods/sources.js';
@@ -29,6 +29,11 @@ export interface DomainRouteContext extends RouteMethodContext {
   method: string;
   rawParams: unknown;
   authorizeInteractiveCommand: () => void;
+}
+
+/** The authorized caller, for routes that act as it (for example on its native sessions). */
+export function routePrincipal(ctx: DomainRouteContext): Principal {
+  return authorizeGatewayMethod(ctx.authRuntime, ctx.state, ctx.method);
 }
 
 export type DomainRouteHandler = (p: unknown, ctx: DomainRouteContext) => unknown;

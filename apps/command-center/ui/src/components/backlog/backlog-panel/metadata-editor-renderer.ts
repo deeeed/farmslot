@@ -1,7 +1,7 @@
 import { html, nothing } from 'lit';
 
 import { renderPlanningBadge } from '../../shared/planning-badges.js';
-import { renderChoiceButtons } from '../../shared/planning-controls.js';
+import { renderChoiceButtons } from '../../shared/planning-choice-buttons.js';
 
 import { getAvailableProjects } from './query-selectors.js';
 import {

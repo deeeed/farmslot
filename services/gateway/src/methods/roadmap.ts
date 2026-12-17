@@ -1,4 +1,5 @@
 import type {
+  Principal,
   RoadmapDeleteParams,
   RoadmapGetParams,
   RoadmapListParams,
@@ -12,6 +13,7 @@ import type {
   RoadmapSaveParams,
 } from '@farmslot/protocol';
 
+import { withRefinementNativeStatus } from '../refinement/transport.js';
 import {
   deleteRoadmapItem,
   getRoadmapItem,
@@ -31,9 +33,12 @@ export const roadmapList = (params: RoadmapListParams = {}) => listRoadmapItems(
 export const roadmapGet = (params: RoadmapGetParams) => getRoadmapItem(params);
 export const roadmapSave = (params: RoadmapSaveParams) => saveRoadmapItem(params);
 export const roadmapDelete = (params: RoadmapDeleteParams) => deleteRoadmapItem(params);
-export const roadmapRefine = (params: RoadmapRefineParams) => startRoadmapRefinement(params);
-export const roadmapRefinementSessionGet = (params: RoadmapRefinementSessionGetParams) =>
-  getRoadmapRefinementSession(params);
+export const roadmapRefine = (params: RoadmapRefineParams, principal: Principal) =>
+  startRoadmapRefinement(params, principal);
+export const roadmapRefinementSessionGet = async (
+  params: RoadmapRefinementSessionGetParams,
+  principal: Principal,
+) => withRefinementNativeStatus(await getRoadmapRefinementSession(params), principal);
 export const roadmapPromptGet = (params: RoadmapPromptGetParams) => getRoadmapPrompt(params);
 export const roadmapPromotionDraftList = (params: RoadmapPromotionDraftListParams) =>
   listRoadmapPromotionDrafts(params);

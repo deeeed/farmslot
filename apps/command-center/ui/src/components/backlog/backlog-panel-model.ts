@@ -4,7 +4,6 @@ import {
   type BacklogItem,
   type BacklogLaunchCandidate,
   type BacklogRefinementSessionGetResult,
-  type BacklogRefineResult,
   type BacklogStatus,
   EDITABLE_BACKLOG_STATUSES,
   isTerminalRunStatus,
@@ -267,15 +266,6 @@ export function backlogRefinementPickerView(state: {
 }
 
 /** Message shown after a refine RPC returns (launch vs resume vs prompt-only). */
-export function backlogRefineResultMessage(result: BacklogRefineResult, launch: boolean): string {
-  const selectedRunner = [result.runner, result.model, result.safetyTier].filter(Boolean).join(' ');
-  const runnerSuffix = selectedRunner ? ` (${selectedRunner})` : '';
-  if (!launch) return `Refinement prompt ready${runnerSuffix}: ${result.promptPath}`;
-  if (result.launched)
-    return `Refinement terminal launched${runnerSuffix}: ${result.attachCommand}`;
-  return `Refinement terminal reopened${runnerSuffix}: ${result.attachCommand}`;
-}
-
 /** Merge refine RPC item into local inventory (identity-preserving refresh). */
 export function applyBacklogRefineItemRefresh(
   items: readonly BacklogItem[],

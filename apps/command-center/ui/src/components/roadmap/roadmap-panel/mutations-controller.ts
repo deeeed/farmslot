@@ -14,6 +14,11 @@ import {
   concretePlanningProjects,
   syncedDraftTargetProjects,
 } from '../../shared/planning-projects.js';
+import {
+  openRefinementSession,
+  refinementResultMessage,
+  refineTransportParam,
+} from '../../shared/refinement-session.js';
 import { defaultSpecBody, type PromotionDraft } from '../roadmap-panel-model.js';
 
 import {
@@ -128,22 +133,13 @@ export async function refineSelectedRoadmapItem(
       effort: selection.effort ?? undefined,
       ...(host._refineCommand.trim() ? { runnerCommand: host._refineCommand.trim() } : {}),
       ...(host._refineSafetyTier ? { safetyTier: host._refineSafetyTier as SafetyTier } : {}),
+      ...refineTransportParam(host),
     });
     if (workspace !== getResourceWorkspaceKey() || epoch !== gateway.connectionEpoch) return;
-    const selectedRunner = [result.runner, result.model, result.safetyTier]
-      .filter(Boolean)
-      .join(' ');
-    const runnerSuffix = selectedRunner ? ` (${selectedRunner})` : '';
-    host._message = launch
-      ? result.launched
-        ? `Refinement terminal launched${runnerSuffix}: ${result.attachCommand}`
-        : `Refinement terminal reopened${runnerSuffix}: ${result.attachCommand}`
-      : `Refinement prompt ready${runnerSuffix}: ${result.promptPath}`;
+    host._message = refinementResultMessage(result, launch);
     if (launch) setRunnerPickerOpen(host, false);
     followRoadmapMutation(host, result.item, selectionGeneration);
-    if (launch && result.tmuxWorker) {
-      navigateToWorkerTerminal(result.tmuxWorker);
-    }
+    if (launch) openRefinementSession(result, navigateToWorkerTerminal);
   } catch (err) {
     host._error = (err as Error).message;
   } finally {
@@ -154,10 +150,12 @@ export async function refineSelectedRoadmapItem(
 export async function continueExistingRefinementSession(host: RoadmapPanelHost): Promise<void> {
   const session = host._existingRefinementSession;
   if (!session?.exists) return;
-  if (session.tmuxWorker) {
+  if (openRefinementSession(session, navigateToWorkerTerminal)) {
     setRunnerPickerOpen(host, false);
-    host._message = `Refinement terminal reopened: ${session.attachCommand}`;
-    navigateToWorkerTerminal(session.tmuxWorker);
+    host._message =
+      session.transport === 'native'
+        ? 'Refinement chat reopened'
+        : `Refinement terminal reopened: ${session.attachCommand}`;
     return;
   }
   await refineSelectedRoadmapItem(host, true);

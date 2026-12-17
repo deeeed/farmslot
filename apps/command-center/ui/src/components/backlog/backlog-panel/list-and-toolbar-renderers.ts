@@ -5,7 +5,8 @@ import { BACKLOG_STATUSES, isTerminalRunStatus } from '@farmslot/protocol';
 
 import { renderFlowBadge } from '../../shared/flow-badge.js';
 import { renderPlanningBadge, statusTone } from '../../shared/planning-badges.js';
-import { renderChoiceButtons, renderToggleChips } from '../../shared/planning-controls.js';
+import { renderChoiceButtons } from '../../shared/planning-choice-buttons.js';
+import { renderToggleChips } from '../../shared/planning-controls.js';
 import {
   renderWorkInventoryRow,
   renderWorkInventoryTableHead,

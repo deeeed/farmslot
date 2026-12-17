@@ -104,6 +104,7 @@ export function syncRoadmapEditor(host: RoadmapPanelHost, item: RoadmapItem | nu
     host._refinementPicker = createRefinementPicker();
     host._refineCommand = '';
     host._refineSafetyTier = '';
+    host._refineTransport = '';
     host._refinementSessionLoading = '';
     host._existingRefinementSession = null;
     host._promotionDrafts = [];
@@ -126,6 +127,7 @@ export function syncRoadmapEditor(host: RoadmapPanelHost, item: RoadmapItem | nu
   host._refinementPicker = createRefinementPicker();
   host._refineCommand = '';
   host._refineSafetyTier = '';
+  host._refineTransport = '';
   host._refinementSessionLoading = '';
   host._existingRefinementSession = null;
   host._promotionDrafts = promotionDraftsFromRoadmapItem(item);

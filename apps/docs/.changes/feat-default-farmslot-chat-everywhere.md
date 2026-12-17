@@ -1,0 +1,1 @@
+- Gateway API reference lists `config.sessionTransport.get` and `config.sessionTransport.set`.

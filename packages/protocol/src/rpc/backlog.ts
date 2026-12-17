@@ -11,6 +11,11 @@ import type { OkResult } from '../contracts/index.js';
 import { DEFAULT_CODEX_MODEL, type Run } from '../contracts/runs.js';
 
 import { Methods } from './registry.js';
+import type {
+  RefinementSessionTransportStatus,
+  RefinementTransportParams,
+  RefinementTransportResult,
+} from './session-transport.js';
 import type { TmuxWorkerRef } from './tmux.js';
 
 export const BacklogMethods = {
@@ -136,7 +141,7 @@ export interface BacklogReconcileRunResult {
   run: Run;
 }
 
-export interface BacklogRefineParams {
+export interface BacklogRefineParams extends RefinementTransportParams {
   itemId: string;
   /** Optional runner override for this refinement session. */
   runner?: string;
@@ -146,11 +151,11 @@ export interface BacklogRefineParams {
   runnerCommand?: string;
   /** Optional runner safety tier for the refinement launch. */
   safetyTier?: SafetyTier;
-  /** Default false for API safety; true creates or attaches the tmux session. */
+  /** Default false for API safety; true creates or attaches the refinement session. */
   launch?: boolean;
 }
 
-export interface BacklogRefineResult {
+export interface BacklogRefineResult extends RefinementTransportResult {
   item: BacklogItem;
   promptPath: string;
   tmuxSession: string;
@@ -170,7 +175,7 @@ export interface BacklogRefinementSessionGetParams {
   itemId: string;
 }
 
-export interface BacklogRefinementSessionGetResult {
+export interface BacklogRefinementSessionGetResult extends RefinementSessionTransportStatus {
   itemId: string;
   tmuxSession: string;
   tmuxTarget: string;

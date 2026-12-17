@@ -12,6 +12,7 @@ import {
   normalizeRunTags,
   type PlanningContextProjection,
   type PoolConfig,
+  type Principal,
   ROADMAP_GLOBAL_PROJECT,
   ROADMAP_ITEM_STAGES,
   ROADMAP_SOURCE_KINDS,
@@ -72,6 +73,7 @@ import {
   shellQuote,
   tmuxSessionExists,
 } from '../refinement/session.js';
+import { launchRefinement } from '../refinement/transport.js';
 import { publishPlanningResources } from '../resources/planning-changes.js';
 import { runnerDefaultModel } from '../runners/registry.js';
 import { getAllRunsWithArchived } from '../runs/store.js';
@@ -1195,12 +1197,10 @@ function buildRefinementShellCommand(
   safetyTier?: SafetyTier,
   effort?: string,
 ): string {
-  const commandTemplate =
-    runnerCommand?.trim() || process.env.FARMSLOT_ROADMAP_REFINER_COMMAND?.trim();
   return buildSharedRefinementShellCommand({
     promptPath,
     itemFile: item.filePath,
-    ...(commandTemplate ? { runnerCommand: commandTemplate } : {}),
+    ...(runnerCommand?.trim() ? { runnerCommand: runnerCommand.trim() } : {}),
     ...(runner ? { runner } : {}),
     ...(model ? { model } : {}),
     ...(safetyTier ? { safetyTier } : {}),
@@ -1310,6 +1310,7 @@ export async function deleteRoadmapItem(params: RoadmapDeleteParams): Promise<Ro
 
 export async function startRoadmapRefinement(
   params: RoadmapRefineParams,
+  principal: Principal,
 ): Promise<RoadmapRefineResult> {
   if (!params.itemId?.trim()) throw new Error('roadmap.refine requires itemId');
   const current = (await getRoadmapItem({ itemId: params.itemId.trim() })).item;
@@ -1353,42 +1354,41 @@ export async function startRoadmapRefinement(
     // default model, not the Codex roadmap default the constant carries.
     runnerDefaultModel(runner) ||
     DEFAULT_ROADMAP_REFINEMENT_MODEL;
-  const runnerCommand = params.runnerCommand?.trim() || projectConfig.runnerCommand;
+  const runnerCommand =
+    params.runnerCommand?.trim() ||
+    projectConfig.runnerCommand ||
+    process.env.FARMSLOT_ROADMAP_REFINER_COMMAND?.trim();
   const safetyTier = params.safetyTier;
   const session = refinementSessionName(item);
-  const existingSession = params.launch === true && (await tmuxSessionExists(session));
   const prompt = await resolveRoadmapRefinementPrompt(item, projectConfig, runner, model);
   const absolutePromptPath = await allocateRefinementPromptPath(item);
   await writeRoadmapFile(absolutePromptPath, prompt);
   publishPlanningResources('roadmap', item.id);
   const promptPath = repoRelative(absolutePromptPath);
-  const launched =
-    params.launch === true && !existingSession
-      ? await launchRefinementTmux(
-          item,
-          promptPath,
-          runnerCommand,
-          runner,
-          model,
-          safetyTier,
-          params.effort ?? undefined,
-        )
-      : false;
-  const tmuxWorker =
-    params.launch === true && (launched || existingSession)
-      ? await resolveTmuxSessionWorker(session)
-      : undefined;
+  const effort = params.effort ?? undefined;
+  const opened = await launchRefinement({
+    principal,
+    requested: params.transport,
+    launch: params.launch === true,
+    sessionKey: session,
+    runner,
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(runnerCommand ? { runnerCommand } : {}),
+    ...(safetyTier ? { safetyTier } : {}),
+    env: { FARMSLOT_ROADMAP_REFINEMENT: '1', FARMSLOT_RUNNER_SCOPE: 'roadmap-refinement' },
+    prompt,
+    promptPath,
+    itemFile: item.filePath,
+    launchTmux: () =>
+      launchRefinementTmux(item, promptPath, runnerCommand, runner, model, safetyTier, effort),
+  });
   return {
-    item: {
-      ...item,
-      refinementPromptPath: promptPath,
-    },
+    ...opened,
+    item: { ...item, refinementPromptPath: promptPath },
     promptPath,
     tmuxSession: session,
-    tmuxTarget: tmuxWorker?.target ?? session,
-    ...(tmuxWorker ? { tmuxWorker } : {}),
-    launched,
-    ...(existingSession ? { attachedExisting: true } : {}),
+    tmuxTarget: opened.tmuxWorker?.target ?? session,
     attachCommand: attachCommandForSession(session),
     ...(runner ? { runner } : {}),
     ...(model ? { model } : {}),

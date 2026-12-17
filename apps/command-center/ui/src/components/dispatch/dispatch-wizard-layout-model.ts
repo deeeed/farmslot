@@ -1,7 +1,11 @@
-import type { DispatchCandidatesResult, FlowType, SlotStatus } from '@farmslot/protocol';
+import type {
+  DispatchCandidatesResult,
+  FlowType,
+  SessionTransport,
+  SlotStatus,
+} from '@farmslot/protocol';
 
 import type { EffortLevel } from '../../utils/runner-options.js';
-import type { PreferredDispatchTransport } from '../../utils/ui-preferences-storage.js';
 
 export const PROJECT_FILTER_THRESHOLD = 6;
 
@@ -142,7 +146,7 @@ export function shouldAutoExpandDispatchAdvanced(input: {
 export interface ResolveEffectiveDispatchTransportInput {
   sessionOverride?: 'tmux' | 'native';
   pinnedTransport?: 'tmux' | 'native';
-  preferredTransport: PreferredDispatchTransport | null;
+  preferredTransport: SessionTransport | null;
   workflowDefaultTransport?: 'tmux' | 'native';
   nativeCatalogReady: boolean;
   nativeWorkerAvailable: boolean;
@@ -172,11 +176,11 @@ export function formatTransportHint(source: EffectiveDispatchTransportSource): s
     case 'workflow':
       return 'Project workflow default';
     case 'preference':
-      return 'Saved default for this client';
+      return 'Saved session default';
     case 'fallback':
       return 'Fallback for selected runner';
     default:
-      return 'Default for this client';
+      return 'Default';
   }
 }
 

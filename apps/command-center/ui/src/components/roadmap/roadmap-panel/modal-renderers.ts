@@ -8,7 +8,11 @@ import {
 
 import { renderMarkdown } from '../../../utils/markdown.js';
 import { gatewayMediaHtml } from '../../shared/gateway-media-src.js';
-import { renderChoiceButtons } from '../../shared/planning-controls.js';
+import { renderChoiceButtons } from '../../shared/planning-choice-buttons.js';
+import {
+  existingRefinementSessionCopy,
+  renderRefinementTransportField,
+} from '../../shared/refinement-session.js';
 import type { PromotionDraft } from '../roadmap-panel-model.js';
 
 import {
@@ -240,13 +244,12 @@ function renderExistingSessionCard(
   loadingSession: boolean,
 ) {
   if (existingSession) {
+    const copy = existingRefinementSessionCopy(existingSession, 'roadmap item');
     return html`<section class="session-card" data-testid="roadmap-existing-refinement-session">
       <header>
         <div>
           <h3>Existing refinement session</h3>
-          <p class="muted">
-            This roadmap item already has a tmux runner. Continuing keeps the conversation context.
-          </p>
+          <p class="muted">${copy.detail}</p>
         </div>
         <button
           data-testid="roadmap-refine-continue-existing"
@@ -257,7 +260,7 @@ function renderExistingSessionCard(
           Continue
         </button>
       </header>
-      <code>${existingSession.tmuxSession} · ${existingSession.tmuxTarget}</code>
+      <code>${copy.code}</code>
     </section>`;
   }
   return loadingSession
@@ -283,7 +286,7 @@ export function renderRunnerPicker(host: RoadmapPanelHost) {
       <header>
         <div>
           <h2>Refine with runner</h2>
-          <p class="muted">Launch a tmux refinement session for ${selected.title}.</p>
+          <p class="muted">Launch a refinement session for ${selected.title}.</p>
           <p class="muted">
             Default: ${DEFAULT_ROADMAP_REFINEMENT_RUNNER} / ${DEFAULT_ROADMAP_REFINEMENT_MODEL}
           </p>
@@ -294,6 +297,9 @@ export function renderRunnerPicker(host: RoadmapPanelHost) {
       </header>
       ${renderExistingSessionCard(host, existingSession, loadingSession)}
       <div class="grid">
+        ${existingSession
+          ? nothing
+          : renderRefinementTransportField(host, 'roadmap-refine-transport')}
         <div class="full">
           <review-dispatch-picker
             .viewModel=${host._refinementPicker}
@@ -332,8 +338,8 @@ export function renderRunnerPicker(host: RoadmapPanelHost) {
         <p class="muted">
           Escape closes this dialog.
           ${existingSession
-            ? 'This action continues the existing tmux session.'
-            : 'Launch creates or attaches the tmux session.'}
+            ? 'This action continues the existing session.'
+            : 'Launch creates or reopens the refinement session.'}
         </p>
         <div class="actions">
           <button class="secondary" type="button" @click=${() => setRunnerPickerOpen(host, false)}>

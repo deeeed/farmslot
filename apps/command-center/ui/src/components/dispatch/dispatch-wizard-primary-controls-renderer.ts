@@ -164,7 +164,7 @@ function renderInterfaceControls(ctx: DispatchWizardPrimaryControlsRenderContext
           Interface
         </div>
         <span class="interface-client-hint" data-testid="dispatch-interface-hint">
-          ${ctx.transportPreferenceHint || 'Default for this client'}
+          ${ctx.transportPreferenceHint || 'Default'}
         </span>
       </div>
       <div
