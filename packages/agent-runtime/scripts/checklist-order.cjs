@@ -116,25 +116,22 @@ function checklistItems(taskDir, checklist) {
 
 /**
  * The first step before `stepNumber` that is still unchecked, or null. A skipped
- * step is checked, so it does not hold the next one back. Neither does a step in
- * `heldOpen`, one an open registered child owns: the work reached it, the child
- * keeps it open (a domain review stays open past CI), and completion still
- * refuses while that child is unsettled.
+ * step is checked, so it does not hold the next one back. Neither does a step an
+ * open registered child of `held.checklist` owns (`held.open` from `openSubtaskUnits`):
+ * the work reached it, the child keeps it open (a domain review stays open past CI),
+ * and completion still refuses while that child is unsettled. `./mark N` and
+ * `./mark sub start` both ask here.
  */
-function firstUnmarkedEarlierStep(items, stepNumber, heldOpen = new Set()) {
+function firstUnmarkedEarlierStep(items, stepNumber, held = { open: [], checklist: undefined }) {
+  const owned = new Set(
+    held.open
+      .filter((entry) => entry.unit.parent?.checklist === held.checklist)
+      .map((entry) => entry.unit.parent.stepNumber),
+  );
   return (
     items.find(
-      (item) => item.stepNumber < stepNumber && !item.checked && !heldOpen.has(item.stepNumber),
+      (item) => item.stepNumber < stepNumber && !item.checked && !owned.has(item.stepNumber),
     ) ?? null
-  );
-}
-
-/** Steps of `checklist` an open registered child holds, from `openSubtaskUnits`. */
-function heldOpenSteps(openUnits, checklist) {
-  return new Set(
-    openUnits
-      .filter((entry) => entry.unit.parent?.checklist === checklist)
-      .map((entry) => entry.unit.parent.stepNumber),
   );
 }
 
@@ -177,6 +174,5 @@ module.exports = {
   skipped: skippedSteps,
   items: checklistItems,
   firstUnmarkedEarlierStep,
-  heldOpenSteps,
   issues: orderIssues,
 };

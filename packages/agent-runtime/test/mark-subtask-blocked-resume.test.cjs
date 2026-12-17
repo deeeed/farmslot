@@ -91,3 +91,11 @@ test('a gap without an open child still refuses the next step', () => {
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /step 3 cannot be marked while step 2 .* is unchecked/);
 });
+
+test('an open registered child lets a later step take its own child', () => {
+  const dir = makeTask();
+  assert.equal(mark(dir, '1').status, 0);
+  assert.equal(mark(dir, 'sub', 'start', 'review', '--step', '2', '--from', 'skill.md').status, 0);
+  const nested = mark(dir, 'sub', 'start', 'ship', '--step', '3', '--from', 'inline:- [ ] one\n');
+  assert.equal(nested.status, 0, nested.stderr);
+});

@@ -15,10 +15,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { enumerateChecklistCheckboxes, signalFileForChecklist } = require('./checklist-target.cjs');
+const {
+  enumerateChecklistCheckboxes,
+  resolveChecklistTargetWithOverrides,
+  signalFileForChecklist,
+} = require('./checklist-target.cjs');
 const { readJson, writeSignal } = require('./mark-io.cjs');
 const checklistOrder = require('./checklist-order.cjs');
 const { deterministicChecks } = require('./worker-terminal-contract.cjs');
+const { openSubtaskUnits, subtaskOwningStep } = require('./subtask-unit.cjs');
 
 /** How an absent declared path reads in a refusal. */
 const EVIDENCE_ABSENCE = {
@@ -219,11 +224,29 @@ function restateRecordedClaim(signalPath, stepNumber, now = new Date().toISOStri
 }
 
 /**
- * `mark N` on a terminal signal, for both entry points (the CLI and `./mark`). The
- * verdict stays put: a stale proof's claim is restated in place, and on `complete` a
- * deterministic step revalidates its receipt. A blocked run resumes only through
- * `start`, so any other `mark N` on it is refused with that command, never ignored
- * with a success exit as if the step had been marked. `resume` names that command.
+ * The refusal while an unsettled child owns `checklist` step `stepNumber`, or null. A
+ * blocked child keeps ownership; its own `./mark sub <id>` resumes it, not the parent.
+ */
+function subtaskOwnerRefusal(taskDir, checklist, stepNumber) {
+  const owner = subtaskOwningStep(taskDir, checklist, stepNumber);
+  if (!owner || !openSubtaskUnits(taskDir).some((entry) => entry.unit.id === owner.id)) return null;
+  return `step ${stepNumber} is owned by subtask ${owner.id}; finish it with ./mark sub ${owner.id} complete`;
+}
+
+/** `command` naming this checklist and signal when they are not the task's default target. */
+function withTarget(command, taskDir, checklist, signalFile) {
+  const fallback = resolveChecklistTargetWithOverrides(taskDir, {});
+  if (fallback.checklist === checklist && fallback.signal === signalFile) return command;
+  return `${command} --checklist ${checklist} --signal ${signalFile}`;
+}
+
+/**
+ * `mark N` on a terminal signal, for both entry points (the CLI and `./mark`). A step an
+ * open child owns names that child first. Otherwise the verdict stays put: a stale proof's
+ * claim is restated in place, and on `complete` a deterministic step revalidates its
+ * receipt. A blocked run resumes only through `start`, so any other `mark N` on it is
+ * refused with that command (`resume`, plus the target when it is not the default), never
+ * ignored with a success exit as if the step had been marked.
  */
 function remarkTerminalStep({
   taskDir,
@@ -239,6 +262,9 @@ function remarkTerminalStep({
     message: `signal already terminal: status=${status}; ${outcome}`,
   });
   try {
+    const owned = subtaskOwnerRefusal(taskDir, checklist, stepNumber);
+    if (owned) return said(false, owned);
+    const start = withTarget(resume, taskDir, checklist, signalFile);
     const validated =
       status === 'complete' && deterministicChecks.execute(taskDir, checklist, stepNumber);
     const signalPath = path.join(taskDir, signalFile);
@@ -246,8 +272,7 @@ function remarkTerminalStep({
       claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signalFile) &&
       restateRecordedClaim(signalPath, stepNumber)
     ) {
-      const next =
-        status === 'blocked' ? `${resume} resumes the run` : 'mark complete publishes it';
+      const next = status === 'blocked' ? `${start} resumes the run` : 'mark complete publishes it';
       return said(true, `re-marked step ${stepNumber} over its rewritten proof; ${next}`);
     }
     if (validated)
@@ -255,7 +280,7 @@ function remarkTerminalStep({
     if (status === 'blocked')
       return said(
         false,
-        `step ${stepNumber} was not marked. Resume the run with ${resume}, then mark it.`,
+        `step ${stepNumber} was not marked. Resume the run with ${start}, then mark it.`,
       );
     return said(true, `ignoring non-terminal mark ${stepNumber}`);
   } catch (error) {
@@ -327,5 +352,6 @@ module.exports = {
   claimOlderThanEvidence,
   restateRecordedClaim,
   remarkTerminalStep,
+  subtaskOwnerRefusal,
   outOfOrderMarks,
 };

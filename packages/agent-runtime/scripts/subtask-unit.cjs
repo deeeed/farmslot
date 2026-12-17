@@ -543,20 +543,19 @@ function registerSubtask(taskDir, id, stepNumber, flags) {
   // Registering a child on a step claims the work has reached it, and the child's
   // own completion ticks that box. Order is therefore enforced here rather than at
   // the child's tick (ADR-064 Amendment 7).
-  if (!parentRow.checked) {
-    const earlier = checklistOrder.firstUnmarkedEarlierStep(parent.items, stepNumber);
-    if (earlier) {
-      const when = checklistOrder
-        .declared(taskDir, target.checklist, readFrozenTerminalContract(taskDir, target.checklist))
-        .get(earlier.stepNumber);
-      throw new SubtaskRefusal(
-        `step ${stepNumber} cannot take a child while step ${earlier.stepNumber} ` +
-          `(${earlier.label}) is unchecked. ` +
-          (when
-            ? `That step is optional (${when}); skip it with ./mark ${earlier.stepNumber} --skip "<reason>"`
-            : 'Do that step first.'),
-      );
-    }
+  const held = { open: openSubtaskUnits(taskDir), checklist: target.checklist };
+  const earlier = checklistOrder.firstUnmarkedEarlierStep(parent.items, stepNumber, held);
+  if (earlier) {
+    const when = checklistOrder
+      .declared(taskDir, target.checklist, readFrozenTerminalContract(taskDir, target.checklist))
+      .get(earlier.stepNumber);
+    throw new SubtaskRefusal(
+      `step ${stepNumber} cannot take a child while step ${earlier.stepNumber} ` +
+        `(${earlier.label}) is unchecked. ` +
+        (when
+          ? `That step is optional (${when}); skip it with ./mark ${earlier.stepNumber} --skip "<reason>"`
+          : 'Do that step first.'),
+    );
   }
 
   const { source, label, rendered } = renderSubtaskSource(taskDir, id, flags);

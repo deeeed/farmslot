@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test, { type TestContext } from 'node:test';
+import test, { before, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
   assertCIFixScope,
   BranchMaintenanceRefusal,
   executeOrdinaryBranchMaintenance,
+  inspectBranchMaintenance,
   normalizeMaintenanceBranch,
   pushBranchMaintenance,
   pushOrdinaryBranchMaintenance,
@@ -94,39 +96,53 @@ test('scope rejects a reverted unrelated edit and an unpublished completion', (t
   });
 });
 
-// A clone with `main` and a pushed `child` one commit ahead of it.
-function ordinaryFixture(t: TestContext) {
-  const root = mkdtempSync(path.join(tmpdir(), 'branch-push-modes-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const repo = path.join(root, 'repo');
-  const remote = path.join(root, 'remote.git');
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' }).trim();
-  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
-  execFileSync('git', ['clone', '-q', remote, repo], { stdio: 'pipe' });
+// A clone with `main` and a pushed `child` one commit ahead of it. Git builds it once per
+// file before the cases; each case gets an in-process copy (origin is `../remote.git`).
+const run = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+let template = '';
+before(() => {
+  const built = mkdtempSync(path.join(tmpdir(), 'branch-push-template-'));
+  process.once('exit', () => rmSync(built, { recursive: true, force: true }));
+  const seed = path.join(built, 'repo');
+  run(built, 'init', '-q', '--bare', '-b', 'main', 'remote.git');
+  run(built, 'init', '-q', '-b', 'main', 'repo');
   for (const [key, value] of [
     ['user.name', 'Fixture'],
     ['user.email', 'fixture@example.test'],
     ['commit.gpgsign', 'false'],
     ['core.hooksPath', '/dev/null'],
+    ['remote.origin.url', '../remote.git'],
+    ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'],
   ])
-    git('config', key, value);
+    run(seed, 'config', key, value);
+  writeFileSync(path.join(seed, 'base'), 'base\n');
+  run(seed, 'add', '.');
+  run(seed, 'commit', '-qm', 'base');
+  run(seed, 'checkout', '-qb', 'child');
+  writeFileSync(path.join(seed, 'child'), 'child\n');
+  run(seed, 'add', '.');
+  run(seed, 'commit', '-qm', 'child');
+  run(seed, 'push', '-q', 'origin', 'main', 'child');
+  run(seed, 'fetch', '-q', 'origin');
+  template = built;
+});
+
+function ordinaryFixture(t: TestContext) {
+  const root = mkdtempSync(path.join(tmpdir(), 'branch-push-modes-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cpSync(template, root, { recursive: true });
+  const repo = path.join(root, 'repo');
+  const remote = path.join(root, 'remote.git');
+  const git = (...args: string[]) => run(repo, ...args);
   const commit = (name: string) => {
     writeFileSync(path.join(repo, name), `${name}\n`);
     git('add', '--', name);
     git('commit', '-qm', name);
     return git('rev-parse', 'HEAD');
   };
-  git('checkout', '-qb', 'main');
-  commit('base');
-  git('push', '-q', 'origin', 'main');
-  git('checkout', '-qb', 'child');
-  commit('child');
-  git('push', '-q', 'origin', 'child');
   const remoteHead = (branch: string) =>
-    execFileSync('git', ['--git-dir', remote, 'rev-parse', `refs/heads/${branch}`], {
-      encoding: 'utf8',
-    }).trim();
+    run(root, '--git-dir', remote, 'rev-parse', `refs/heads/${branch}`);
   const advanceMain = () => {
     git('checkout', '-q', 'main');
     const next = commit(`main-${Date.now()}`);
@@ -140,16 +156,57 @@ function ordinaryFixture(t: TestContext) {
 
 test('ordinary execute rebinds a published receipt so the next fix push takes a fresh lease', (t) => {
   const f = ordinaryFixture(t);
-  f.advanceMain();
-  executeOrdinaryBranchMaintenance(f.request);
-  pushOrdinaryBranchMaintenance(f.request);
-  const published = f.remoteHead('child');
-  assert.equal(published, f.git('rev-parse', 'HEAD'));
-  // A later run's guard meets the receipt the previous run already pushed.
+  // The receipt a previous run left: its push published a worker commit, so the remote
+  // moved past the lease (`remoteHeadSha`) its operation was inspected with.
+  const source = f.git('rev-parse', 'HEAD');
+  const base = f.git('rev-parse', 'main');
+  const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+  const operation = inspectBranchMaintenance({
+    id: `ordinary-${digest(JSON.stringify([path.resolve(f.repo), 'child', 'main']))}`,
+    ownerRunId: 'ordinary',
+    project: '',
+    repo: f.repo,
+    branch: 'child',
+    baseRef: 'main',
+    kind: 'rebase',
+    authority: { headSha: source, comparisonBaseSha: base, replayBoundarySha: base },
+  });
+  const published = f.commit('first-fix');
+  f.git('push', '-q', 'origin', 'child');
+  writeFileSync(
+    path.join(f.repo, '.git', `farmslot-branch-${digest(operation.id)}.json`),
+    JSON.stringify({
+      operationHash: digest(JSON.stringify(operation)),
+      operation,
+      sourceHeadSha: source,
+      replayHeadSha: source,
+      boundarySha: base,
+      phase: 'completed',
+      rebaseResultSha: source,
+      resultHeadSha: published,
+      pushedHeadSha: published,
+    }),
+  );
+  // This run's guard meets that receipt; the fix it then pushes needs a fresh lease.
   assert.equal(executeOrdinaryBranchMaintenance(f.request), published);
   const fix = f.commit('fix');
   pushOrdinaryBranchMaintenance(f.request);
   assert.equal(f.remoteHead('child'), fix);
+});
+
+test('a directed push refuses an unknown mode before touching the checkout', () => {
+  assert.throws(
+    () =>
+      pushDirectedBranch({
+        kind: 'ordinary',
+        repo: path.join(tmpdir(), 'no-such-checkout'),
+        branch: 'child',
+        baseRef: 'main',
+        // @ts-expect-error 'rebase' is not a BranchPushMode
+        mode: 'rebase',
+      }),
+    { code: 'PUSH_MODE_INVALID' },
+  );
 });
 
 test('directed fast-forward and merge pushes accept only what they name', (t) => {
@@ -158,7 +215,7 @@ test('directed fast-forward and merge pushes accept only what they name', (t) =>
   // A plain fast-forward needs no guarded execute receipt.
   const fix = f.commit('fix');
   assert.equal(directed('fast-forward'), fix);
-  assert.equal(f.remoteHead('child'), f.git('rev-parse', 'HEAD'));
+  assert.equal(f.remoteHead('child'), fix);
   // An operator-directed merge of the publication base.
   f.advanceMain();
   f.git('merge', '-q', '--no-edit', 'origin/main');
@@ -174,29 +231,23 @@ test('directed fast-forward and merge pushes accept only what they name', (t) =>
   f.git('reset', '-q', '--hard', 'HEAD~2');
   f.commit('rewritten');
   assert.throws(() => directed('fast-forward'), { code: 'PUSH_NOT_FAST_FORWARD' });
-  assert.throws(() => pushDirectedBranch({ ...f.request, mode: 'rebase' as 'merge' }), {
-    code: 'PUSH_MODE_INVALID',
-  });
 });
 
-test('branch-update.mjs push forwards a new-branch mode that never replaces a remote branch', (t) => {
+test('branch-update.mjs push forwards a new-branch mode that never claims an existing branch', (t) => {
   const f = ordinaryFixture(t);
   const script = fileURLToPath(new URL('../../scripts/branch-update.mjs', import.meta.url));
-  const push = (branch: string) =>
-    spawnSync(
-      process.execPath,
-      [script, 'push', JSON.stringify({ ...f.request, branch, mode: 'new-branch' })],
-      { encoding: 'utf8' },
-    );
+  const request = { ...f.request, branch: 'follow/up', mode: 'new-branch' as const };
   f.git('checkout', '-qb', 'follow/up');
   const head = f.commit('follow-up');
-  const created = push('follow/up');
+  const created = spawnSync(process.execPath, [script, 'push', JSON.stringify(request)], {
+    encoding: 'utf8',
+  });
   assert.equal(created.status, 0, created.stderr);
   assert.equal(JSON.parse(created.stdout), head);
   assert.equal(f.remoteHead('follow/up'), head);
+  // A retry at the same commit finds the branch up to date: that is not a creation.
+  assert.throws(() => pushDirectedBranch(request), { code: 'PUSH_REFUSED' });
   f.commit('again');
-  const refused = push('follow/up');
-  assert.equal(refused.status, 2);
-  assert.equal(JSON.parse(refused.stderr).code, 'PUSH_REFUSED');
+  assert.throws(() => pushDirectedBranch(request), { code: 'PUSH_REFUSED' });
   assert.equal(f.remoteHead('follow/up'), head);
 });

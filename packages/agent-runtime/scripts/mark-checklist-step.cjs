@@ -44,7 +44,6 @@ const {
   openSubtaskRefusal,
   openSubtaskUnits,
   runSubtaskCommand,
-  subtaskOwningStep,
 } = require('./subtask-unit.cjs');
 
 const START_COMMANDS = new Set(['start']);
@@ -651,7 +650,7 @@ function resolveTarget(taskPath, stepNumber, markLast) {
     if (!item.checked) {
       // Steps are claimed in order: a claim past an open step stands on undone work (CI before
       // a baseline). A step an open registered child holds was reached; completion gates it.
-      const held = checklistOrder.heldOpenSteps(openSubtaskUnits(taskDir), checklist);
+      const held = { open: openSubtaskUnits(taskDir), checklist };
       const earlier = checklistOrder.firstUnmarkedEarlierStep(parsed.items, item.stepNumber, held);
       if (earlier) {
         const optional = checklistOrder.declared(dir, checklist, contract);
@@ -916,13 +915,9 @@ function assertStepNotOwnedBySubtask(stepNumber) {
     console.error('Complete the derive-acceptance child on step 1 before marking task steps.');
     process.exit(1);
   }
-  const owner = subtaskOwningStep(taskDir, path.basename(taskPath), stepNumber);
-  if (!owner) return;
-  const open = openSubtaskUnits(taskDir).find((entry) => entry.unit.id === owner.id);
-  if (!open) return;
-  console.error(
-    `step ${stepNumber} is owned by subtask ${owner.id}; finish it with ./mark sub ${owner.id} complete`,
-  );
+  const refusal = proofArtifacts.subtaskOwnerRefusal(taskDir, path.basename(taskPath), stepNumber);
+  if (!refusal) return;
+  console.error(refusal);
   process.exit(1);
 }
 
@@ -974,10 +969,9 @@ if (
   assertChecklistComplete(taskPath, { allowOneUnchecked: opts['mark-last'] === true });
 }
 // A terminal verdict (no-change writes `complete` too) stays put on `./mark N`: see
-// proofArtifacts.remarkTerminalStep, shared with the CLI. A child owning the step answers first.
+// proofArtifacts.remarkTerminalStep, shared with the CLI (a child owning the step answers first).
 const terminalStatus = stepNumber != null ? readJson(signalPath).status : null;
 if (terminalStatus === 'complete' || terminalStatus === 'blocked') {
-  assertStepNotOwnedBySubtask(stepNumber);
   const remark = proofArtifacts.remarkTerminalStep({
     taskDir,
     checklist: path.basename(taskPath),
