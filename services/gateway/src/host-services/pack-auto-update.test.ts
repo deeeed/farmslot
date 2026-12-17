@@ -12,12 +12,15 @@ import test from 'node:test';
 import WebSocket from 'ws';
 
 import * as proto from '@farmslot/protocol';
-import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { currentFarmPaths, forgetFarmInstanceMarkers } from '@farmslot/protocol/node/farm-paths';
 import { packAutoUpdateStatePaths } from '@farmslot/protocol/node/farmslot-home';
 
-// Pin disposable FARMSLOT_HOME + FARMSLOT_ROOT before importing any gateway module.
+// Pin disposable FARMSLOT_HOME (real layout 2 marker) + FARMSLOT_ROOT before importing gateway modules.
 const isolatedHome = fs.mkdtempSync(path.join(tmpdir(), 'fs-pack-au-home-'));
-const isolatedRoot = path.join(isolatedHome, 'root');
+const isolatedRoot = path.join(isolatedHome, 'code', 'node');
+fs.mkdirSync(path.join(isolatedHome, 'config'), { recursive: true });
+fs.mkdirSync(path.join(isolatedHome, 'state'), { recursive: true });
+fs.writeFileSync(path.join(isolatedHome, 'config', 'instance.json'), '{"layout":2}\n');
 for (const m of ['CLAUDE.md', 'scripts/dev.sh', 'services/gateway/package.json']) {
   const f = path.join(isolatedRoot, m);
   (fs.mkdirSync(path.dirname(f), { recursive: true }), fs.writeFileSync(f, ''));
@@ -209,9 +212,9 @@ test('hook exit codes 0, 10, 1, 2, shared secret stripping, and opaque-field str
 
 test('timeout holds admission until SIGTERM-trapping process group exits (ESRCH)', async (t) => {
   const fx = createFixture(
-    `trap '' TERM\nsleep 30 &\necho $! > "$FARMSLOT_WORKSPACE/child.pid"\nwait`,
+    `trap 'echo sig > "$FARMSLOT_WORKSPACE/got-term"' TERM\n(trap '' TERM; exec sleep 30) &\necho $! > "$FARMSLOT_WORKSPACE/child.pid"\nwhile true; do sleep 1; done`,
   );
-  const pidFile = path.join(fx.root, 'child.pid');
+  const [pidFile, termFile] = [path.join(fx.root, 'child.pid'), path.join(fx.root, 'got-term')];
   fs.mkdirSync(path.dirname(fx.configFile), { recursive: true });
   fs.writeFileSync(
     fx.configFile,
@@ -232,7 +235,7 @@ test('timeout holds admission until SIGTERM-trapping process group exits (ESRCH)
   await waitFor(() => fs.existsSync(pidFile));
   bgPid = Number(fs.readFileSync(pidFile, 'utf-8').trim());
   assert.ok(bgPid > 0 && pidAlive(bgPid));
-  await new Promise((r) => setTimeout(r, 160));
+  await waitFor(() => fs.existsSync(termFile));
   assert.equal(pidAlive(bgPid), true);
   assert.equal(mgr.isMaintenanceActive(), true);
   assert.throws(() => mgr.assertAdmissionOpen(), /Updating farm/);
@@ -263,17 +266,13 @@ test('idle gating, single-read capability leases, and non-due / lease-blocked wa
   ];
   for (const b of blockers) {
     const m = new au.PackAutoUpdateManager(() => {}, fx.opts(b));
-    m.start();
-    assert.equal(await m.checkNow(), false);
-    m.stop();
+    (m.start(), assert.equal(await m.checkNow(), false), m.stop());
   }
   assert.equal(leaseWakeCount, 1);
 
   const reg = new capReg.RuntimeCapabilityRegistry({
     store: new capStore.RuntimeCapabilityStore(path.join(fx.root, 'cap-store.json')),
-    catalogForSlot: async () => {
-      throw new Error('SLOT_NOT_FOUND');
-    },
+    catalogForSlot: async () => Promise.reject(new Error('SLOT_NOT_FOUND')),
     runAction: async () => ({ ok: true }),
   });
   assert.equal(await reg.hasHeldLeases(), false);
@@ -318,25 +317,41 @@ printf '{"enabled":true,"lastResult":"updated","exitCode":0,"lastCheck":"2026-12
     () => (au.stopPackAutoUpdate(), fx.cleanup()),
   );
 
-  const queuePath = currentFarmPaths('gateway').state.dispatchQueue;
-  assert.ok(queuePath.startsWith(isolatedHome + path.sep), `unexpected queue path: ${queuePath}`);
+  const farmPaths = currentFarmPaths('gateway');
+  assert.equal(farmPaths.layout, 2);
+  assert.equal(
+    farmPaths.state.dispatchQueue,
+    path.join(isolatedHome, 'state', 'dispatch-queue.json'),
+  );
 
   let now = Date.parse('2026-12-17T10:00:00Z');
   const opts = fx.opts({ timing: { watchMs: 30, killGraceMs: 100 }, now: () => now });
   const mgr1 = (activeMgr = au.initPackAutoUpdate(() => {}, opts));
+  const principal: proto.Principal = {
+    id: 'local',
+    subject: { type: 'person', displayName: 'test' },
+    roles: [{ role: 'admin', scope: { kind: 'global' } }],
+  };
+  let releaseVars!: () => void;
+  const inFlightClaim = mr.slotClaimManual({ slotId: 'test-1' }, principal, () => {}, {
+    loadSlotVars: async () => {
+      await new Promise<void>((r) => (releaseVars = r));
+      return JSON.parse(JSON.stringify({ repo: fx.root, host: 'local', machine: 'test-host' }));
+    },
+  });
 
   assert.equal(await mgr1.checkNow(), true);
+  releaseVars();
+  await assert.rejects(
+    () => inFlightClaim,
+    (e: unknown) => (e as { code?: string }).code === 'FARM_UPDATING',
+  );
   assert.equal(au.isPackAutoUpdateMaintenanceActive(), true);
   assert.equal(await mgr1.checkNow({ force: true }), false);
   assert.equal(mgr1.getDoctorChecks()[0]?.detail, 'Updating farm');
   const req = { project: 'app-farm', ticketOrPr: 'T-1', flowType: 'dev' as const };
   await assert.rejects(() => rc.runCreate(req, () => {}), /Updating farm/);
   await assert.rejects(() => sp.slotPrepare({ slotId: 'test-1' }, () => {}), /Updating farm/);
-  const principal: proto.Principal = {
-    id: 'local',
-    subject: { type: 'person', displayName: 'test' },
-    roles: [{ role: 'admin', scope: { kind: 'global' } }],
-  };
   await assert.rejects(
     () => mr.slotClaimManual({ slotId: 'test-1' }, principal),
     (e: unknown) => (e as { code?: string }).code === 'FARM_UPDATING',
@@ -346,16 +361,9 @@ printf '{"enabled":true,"lastResult":"updated","exitCode":0,"lastCheck":"2026-12
   const readySlot = JSON.parse(
     '{"slot":"test-1","machine":"test-host","platform":"cli","project":"app-farm","health":{"ssh":"LOCAL","device":"-","devserver":"OK","cdp":"-","fixtures":"OK"},"branch":"main","agent":"idle","enabled":true,"dispatchable":true,"lifecycle":"ready","phase":null,"warm":false,"taskId":null,"taskFile":null,"dispatchedAt":null,"completedAt":null,"runner":null,"model":null,"deviceName":null,"taskPhase":null,"taskStepProgress":null,"currentRunId":null}',
   ) as proto.SlotStatus;
-  const summary = {
-    total: 1,
-    ready: 1,
-    busy: 0,
-    held: 0,
-    manual: 0,
-    disabled: 0,
-    blocked: 0,
-    warmCount: 0,
-  };
+  const summary = JSON.parse(
+    '{"total":1,"ready":1,"busy":0,"held":0,"manual":0,"disabled":0,"blocked":0,"warmCount":0}',
+  ) as proto.FleetStatus['summary'];
   fl.setCachedFleetForTests({ checkedAt: '2026-12-17T10:00:00Z', slots: [readySlot], summary });
   t.after(() => fl.setCachedFleetForTests(null));
   dq.initDispatchQueue(
@@ -364,6 +372,7 @@ printf '{"enabled":true,"lastResult":"updated","exitCode":0,"lastCheck":"2026-12
   );
   const q = dq.addItem({ ...req, ticketOrPr: 'T-2' }, { kind: 'system' });
   t.after(() => dq.getQueueSnapshot().some((i) => i.id === q.id) && dq.removeItem(q.id));
+  await waitFor(() => fs.existsSync(farmPaths.state.dispatchQueue));
   await dq.tryDispatchNext();
   assert.equal(queueAttempts, 0);
   assert.equal(dq.getQueueSnapshot().find((i) => i.id === q.id)?.status, 'queued');
@@ -402,29 +411,32 @@ printf '{"enabled":true,"lastResult":"updated","exitCode":0,"lastCheck":"2026-12
 });
 
 test('layout-invariant state path, 2-pack isolation, WS RPCs (status + gateway.doctor), and CLI config', async (t) => {
-  const l1 = packAutoUpdateStatePaths({ FARMSLOT_HOME: isolatedHome, FARMSLOT_LAYOUT: 'legacy' });
-  const l2 = packAutoUpdateStatePaths({ FARMSLOT_HOME: isolatedHome, FARMSLOT_LAYOUT: '2' });
-  assert.deepEqual([l1.stateFile, l1.stdoutDir], [l2.stateFile, l2.stdoutDir]);
-
   const fx = createFixture(
-    `printf '{"enabled":true,"lastResult":"updated","exitCode":0,"lastCheck":"2026-12-17T10:00:00Z","lastUpdate":"2026-12-17T10:00:00Z","log":"%s/logs/auto-update.log"}\\n' "$FARMSLOT_WORKSPACE"`,
+    `mkdir -p "$FARMSLOT_WORKSPACE/logs"\nif [ "$(basename "$PWD")" = "sample-pack" ]; then\n  line=$(printf '{"enabled":true,"lastResult":"updated","exitCode":0,"lastCheck":"2026-12-17T10:00:00Z","lastUpdate":"2026-12-17T10:00:00Z","log":"%s/logs/auto-update.log"}' "$FARMSLOT_WORKSPACE")\n  printf '%s\\n' "$line" | tee "$FARMSLOT_WORKSPACE/logs/auto-update.json"\nelse\n  line=$(printf '{"enabled":true,"lastResult":"failed","reason":"dependency install failed","exitCode":1,"lastCheck":"2026-12-17T10:05:00Z","lastFailure":"2026-12-17T10:05:00Z","log":"%s/logs/auto-update.log"}' "$FARMSLOT_WORKSPACE")\n  printf '%s\\n' "$line" | tee "$FARMSLOT_WORKSPACE/logs/auto-update.json"\n  exit 1\nfi`,
     ['second-pack'],
   );
   t.after(fx.cleanup);
+  const migHome = path.join(fx.root, 'mig-home');
+  const migEnv = { FARMSLOT_HOME: migHome, FARMSLOT_ROOT: isolatedRoot };
+  const [legFarm, l1] = [currentFarmPaths('gateway', migEnv), packAutoUpdateStatePaths(migEnv)];
+  fs.mkdirSync(path.join(migHome, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(migHome, 'config', 'instance.json'), '{"layout":2}\n');
+  forgetFarmInstanceMarkers();
+  const [homeFarm, l2] = [currentFarmPaths('gateway', migEnv), packAutoUpdateStatePaths(migEnv)];
+  assert.deepEqual([legFarm.layout, homeFarm.layout], ['legacy', 2]);
+  assert.deepEqual([l1.stateFile, l1.stdoutDir], [l2.stateFile, l2.stdoutDir]);
+
   const now = Date.parse('2026-12-17T12:00:00Z');
   const mgr = au.initPackAutoUpdate(() => {}, fx.opts({ now: () => now }));
   t.after(() => au.stopPackAutoUpdate());
   assert.equal(await mgr.checkNow({ pack: 'sample-pack' }), true);
   await waitFor(() => !mgr.isMaintenanceActive());
+  assert.equal(await mgr.checkNow({ pack: 'second-pack' }), true);
+  await waitFor(() => !mgr.isMaintenanceActive());
 
-  fs.mkdirSync(path.dirname(fx.logPath), { recursive: true });
-  fs.writeFileSync(
-    fx.logPath.replace(/\.log$/, '.json'),
-    `{"enabled":true,"lastResult":"updated","exitCode":0,"lastCheck":"2026-12-17T10:05:00Z","lastUpdate":"2026-12-17T10:05:00Z","log":${JSON.stringify(fx.logPath)}}\n`,
-  );
   const two = mgr.getStatus().packs;
   assert.equal(two.find((p) => p.pack === 'sample-pack')?.lastResult, 'updated');
-  assert.equal(two.find((p) => p.pack === 'second-pack')?.lastResult, null);
+  assert.equal(two.find((p) => p.pack === 'second-pack')?.reason, 'dependency install failed');
 
   const authHome = path.join(fx.root, 'auth');
   fs.mkdirSync(authHome, { recursive: true });
@@ -463,7 +475,8 @@ test('layout-invariant state path, 2-pack isolation, WS RPCs (status + gateway.d
   assert.ok(
     statusRes.ok &&
       !spay.updating &&
-      spay.packs.find((x) => x.pack === 'sample-pack')?.lastResult === 'updated',
+      spay.packs.find((x) => x.pack === 'sample-pack')?.lastResult === 'updated' &&
+      spay.packs.find((x) => x.pack === 'second-pack')?.reason === 'dependency install failed',
   );
 
   const docRes = await rpc(proto.Methods.GATEWAY_DOCTOR, { sectionId: 'gateway' }, 5_000);
@@ -476,20 +489,20 @@ test('layout-invariant state path, 2-pack isolation, WS RPCs (status + gateway.d
       gwChecks.some((c) => c.id === 'pack-auto-update-second-pack' && c.warn),
   );
 
+  const docOpts = { stateFile: fx.stateFile, configFile: fx.configFile };
   const cliChecks = cli.packAutoUpdateDoctorChecks(fx.root, fx.packs, {
-    stateFile: fx.stateFile,
-    configFile: fx.configFile,
+    ...docOpts,
     nowMs: Date.parse('2026-12-18T10:00:00Z'),
   });
-  assert.equal(cliChecks.find((c) => c.name === 'sample-pack auto-update')?.warn, undefined);
-  assert.equal(cliChecks.find((c) => c.name === 'second-pack auto-update')?.warn, true);
+  const c1 = cliChecks.find((c) => c.name === 'sample-pack auto-update');
+  const c2 = cliChecks.find((c) => c.name === 'second-pack auto-update');
+  assert.ok(c1?.ok && c1.warn === undefined && /updated/.test(c1.detail ?? ''));
+  assert.ok(c2?.warn === true && (c2.detail ?? '').includes('dependency install failed'));
 
   fs.mkdirSync(path.dirname(fx.configFile), { recursive: true });
   fs.writeFileSync(fx.configFile, '{"auto_update":{"enabled":false}}');
-  const offChecks = cli.packAutoUpdateDoctorChecks(fx.root, fx.packs, {
-    stateFile: fx.stateFile,
-    configFile: fx.configFile,
-    nowMs: now,
-  });
-  assert.ok(offChecks.every((c) => c.ok && c.warn === undefined && c.detail === 'off'));
+  const offChecks = cli.packAutoUpdateDoctorChecks(fx.root, fx.packs, { ...docOpts, nowMs: now });
+  assert.ok(
+    offChecks.every((c) => c.ok && c.warn === undefined && (c.detail ?? '').startsWith('off')),
+  );
 });

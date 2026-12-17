@@ -5,7 +5,7 @@
 // and one or more project dirs in the standard projects/<name>/ layout.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import {
   buildPackAutoUpdateStatus,
@@ -280,14 +280,16 @@ export function packAutoUpdateDoctorChecks(
     )?.hooks?.auto_update;
     return typeof hook === 'string' && hook.trim().length > 0;
   });
-  const sharedLog = join(workspaceRoot, 'logs', 'auto-update.log');
+  const sharedLog = resolve(workspaceRoot, 'logs', 'auto-update.log');
   return enabledPacks.map(([name]) => {
     const saved = stored.packs?.[name];
-    const claimedByOther = Object.entries(stored.packs ?? {}).some(
-      ([other, rec]) => other !== name && rec?.log === sharedLog,
-    );
-    const sibPath = resolvePackAutoUpdateStatusFile(workspaceRoot, name, saved?.log, {
-      allowWorkspaceFallback: enabledPacks.length === 1 && !claimedByOther,
+    const otherLogs = Object.entries(stored.packs ?? {})
+      .filter(([o]) => o !== name)
+      .map(([, rec]) => (rec?.log ? resolve(rec.log) : null));
+    const savedLog = saved?.log ? resolve(saved.log) : null;
+    const sibPath = resolvePackAutoUpdateStatusFile(workspaceRoot, saved?.log, {
+      allowWorkspaceFallback: enabledPacks.length === 1 && !otherLogs.includes(sharedLog),
+      sharedWithOtherPack: Boolean(savedLog && otherLogs.includes(savedLog)),
     });
     const rawSib = sibPath && existsSync(sibPath) ? readFileSync(sibPath, 'utf-8') : null;
     const status = buildPackAutoUpdateStatus(

@@ -51,23 +51,23 @@ export function packAutoUpdateStdoutFile(packName: string, stateFile: string): s
 
 /**
  * Resolve a pack-bound sibling JSON status file without cross-pack attribution.
- * Only allows the workspace-wide `<ws>/logs/auto-update.json` fallback when `allowWorkspaceFallback`
- * is explicitly true (single auto_update pack and not owned by another pack's recorded log).
+ * Never resolves the workspace-shared `<ws>/logs/auto-update.json` (even via a saved
+ * `logs/auto-update.log` path) unless `allowWorkspaceFallback` is explicitly true
+ * (single auto_update pack and not shared with another pack).
  */
 export function resolvePackAutoUpdateStatusFile(
   workspaceRoot: string,
-  packName: string,
   savedLog?: string | null,
-  options: { allowWorkspaceFallback?: boolean } = {},
+  options: { allowWorkspaceFallback?: boolean; sharedWithOtherPack?: boolean } = {},
 ): string | null {
+  const sharedStatus = path.resolve(workspaceRoot, 'logs', 'auto-update.json');
   if (typeof savedLog === 'string' && savedLog.endsWith('.log')) {
-    return savedLog.replace(/\.log$/, '.json');
+    const candidate = path.resolve(savedLog.replace(/\.log$/, '.json'));
+    if (options.sharedWithOtherPack) return null;
+    if (candidate !== sharedStatus || options.allowWorkspaceFallback) return candidate;
+    return null;
   }
-  const perPack = path.join(workspaceRoot, 'logs', `auto-update-${safePackSlug(packName)}.json`);
-  if (existsSync(perPack)) return perPack;
-  return options.allowWorkspaceFallback
-    ? path.join(workspaceRoot, 'logs', 'auto-update.json')
-    : null;
+  return options.allowWorkspaceFallback ? sharedStatus : null;
 }
 
 export function readPackAutoUpdateJson<T>(

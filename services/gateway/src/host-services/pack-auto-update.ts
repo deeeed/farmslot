@@ -22,13 +22,12 @@ import { RuntimeCapabilityStore } from '../runtime-capabilities/store.js';
 type BroadcastFn = (event: string, payload: unknown) => void;
 const TIMING = { firstMs: 600_000, checkMs: 3_600_000, watchMs: 2_000, killGraceMs: 1_500 };
 const reqCjs = createRequire(import.meta.url);
-const secretEnvMod = path.join(
-  path.dirname(reqCjs.resolve('@farmslot/agent-runtime/scripts/native-worker-env.cjs')),
-  'secret-env.cjs',
-);
-const { stripSecrets } = reqCjs(secretEnvMod) as {
-  stripSecrets: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
-};
+const { stripSecrets } = reqCjs(
+  path.join(
+    path.dirname(reqCjs.resolve('@farmslot/agent-runtime/scripts/native-worker-env.cjs')),
+    'secret-env.cjs',
+  ),
+) as { stripSecrets: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv };
 const EXTRA_SECRETS =
   'FARMSLOT_TOKEN,FARMSLOT_NODE_SECRET,FARMSLOT_ADMIN_TOKEN,FARMSLOT_API_TOKEN'.split(',');
 type Guard = {
@@ -364,12 +363,14 @@ export class PackAutoUpdateManager {
     savedLog: string | null | undefined,
     packCount: number,
   ) {
-    const sharedLog = path.join(ws, 'logs', 'auto-update.log');
-    const claimed = Object.entries(this.state.packs).some(
-      ([o, r]) => o !== pack && r?.log === sharedLog,
-    );
-    return fh.resolvePackAutoUpdateStatusFile(ws, pack, savedLog, {
-      allowWorkspaceFallback: packCount === 1 && !claimed,
+    const sharedLog = path.resolve(ws, 'logs', 'auto-update.log');
+    const saved = savedLog ? path.resolve(savedLog) : null;
+    const otherLogs = Object.entries(this.state.packs)
+      .filter(([o]) => o !== pack)
+      .map(([, r]) => (r?.log ? path.resolve(r.log) : null));
+    return fh.resolvePackAutoUpdateStatusFile(ws, savedLog, {
+      allowWorkspaceFallback: packCount === 1 && !otherLogs.includes(sharedLog),
+      sharedWithOtherPack: Boolean(saved && otherLogs.includes(saved)),
     });
   }
 
