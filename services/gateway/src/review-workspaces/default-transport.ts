@@ -17,8 +17,6 @@ import {
   runnerSupportsNativeTaskReuse,
 } from '../runners/registry.js';
 
-import { bindPRExecutionProfilesToPool } from './pool-policy.js';
-
 /**
  * The operator default when the runner can review on it: tmux for a runner without native task
  * reuse, Farmslot Chat for one that refuses terminal review or runs only natively.
@@ -71,14 +69,10 @@ export function readReviewDefaultTransport(
   return reviewDefaultTransportReader()(profiles);
 }
 
-/** A queued workflow policy's choices, bound to the pool registry with omitted transports filled. */
-export async function boundReviewExecutionChoices(
-  profile: PRExecutionProfile,
-  readDefault: ReviewDefaultTransportReader = reviewDefaultTransportReader(),
-): Promise<PRExecutionChoice[]> {
-  const [[bound], defaultTransport] = await Promise.all([
-    bindPRExecutionProfilesToPool([profile]),
-    readDefault([profile]),
-  ]);
-  return prExecutionChoices(bound, defaultTransport);
+/** One dispatch pass: choices of bound workflow policies, sharing one lazy settings read. */
+export function reviewChoicesForPass(): (
+  bound: PRExecutionProfile,
+) => Promise<PRExecutionChoice[]> {
+  const readDefault = reviewDefaultTransportReader();
+  return async (bound) => prExecutionChoices(bound, await readDefault([bound]));
 }

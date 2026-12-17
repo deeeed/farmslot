@@ -76,11 +76,9 @@ import {
   inspectReviewWorkspaceTarget,
   isOffSlotPRRepairPlacement,
 } from '../review-workspaces/admission.js';
-import {
-  boundReviewExecutionChoices,
-  reviewDefaultTransportReader,
-} from '../review-workspaces/default-transport.js';
+import { reviewChoicesForPass } from '../review-workspaces/default-transport.js';
 import { constrainDirectWorkflowExecution } from '../review-workspaces/direct-defaults.js';
+import { bindPRExecutionProfilesToPool } from '../review-workspaces/pool-policy.js';
 import { reviewPR } from '../review-workspaces/retention-policy.js';
 import {
   assertReviewWorkspaceAdmissionOpen,
@@ -2139,7 +2137,7 @@ async function tryProcessRestoreQueueItem(
   }
 }
 
-async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader()): Promise<void> {
+async function tryDispatchNextOnce(choicesFor = reviewChoicesForPass()): Promise<void> {
   if (!_broadcast || (!_createAndStartRun && !_restoreParkedRun)) return;
 
   // Expired claims leave status=dispatching but are no longer held — reset so
@@ -2192,9 +2190,9 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
     let prPinned = false;
     if (item.workflowExecution) {
       try {
-        const choices = await boundReviewExecutionChoices(item.workflowExecution, readDefault);
+        const [bound] = await bindPRExecutionProfilesToPool([item.workflowExecution]);
+        prChoices = await choicesFor(bound);
         if (liveQueuedItem(item.id) !== item) continue;
-        prChoices = choices;
         prPinned = isPinnedPRExecution(prChoices);
       } catch (error) {
         if (!(error instanceof GatewayMethodError)) throw error;
