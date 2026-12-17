@@ -269,6 +269,10 @@ function renderActiveSessionBody(
               timelineDistance(event.currentTarget as Element),
             );
           }}
+          @cm-mermaid-layout=${(event: Event) => {
+            const timeline = event.currentTarget as Element | null;
+            if (host.follow.following && timeline) timeline.scrollTop = timeline.scrollHeight;
+          }}
         >
           ${renderTimelineOpeningPrompt(host, historyWindow)}
           ${keyed(

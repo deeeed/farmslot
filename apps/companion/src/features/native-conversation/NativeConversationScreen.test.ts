@@ -5,10 +5,15 @@ import React, { type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import {
+  deriveInteractiveCardPhase,
+  formatChoiceCardReply,
+  formatConfirmCardReply,
+  type InteractiveCardReceipt,
   NATIVE_ATTACHMENT_MAX_COUNT,
   type NativeProfileInfo,
   type NativeSessionInfo,
 } from '@farmslot/protocol';
+import { nativeTimelineRows } from '@farmslot/protocol/client-cache';
 
 import type { NativeConversationScreen } from './NativeConversationScreen';
 
@@ -56,7 +61,8 @@ mock.module('react-native', {
     ActivityIndicator: () => React.createElement('span', { 'data-testid': 'activity-indicator' }),
     KeyboardAvoidingView: primitive('main'),
     Linking: { openSettings: async () => undefined },
-    Modal: () => null,
+    Modal: ({ visible, children }: PrimitiveProps & { visible?: boolean }) =>
+      visible ? React.createElement('div', { 'data-testid': 'mock-modal' }, children) : null,
     Platform: { OS: 'ios' },
     Pressable: primitive('button'),
     ScrollView: primitive('div'),
@@ -92,13 +98,39 @@ mock.module('../../lib/haptics', {
 mock.module('react-native-safe-area-context', {
   namedExports: { useSafeAreaInsets: () => ({ bottom: 0 }) },
 });
+const capturedTimelineCards: Array<{
+  entry: { key: number; kind: string };
+  cardSessionScope?: string;
+  cardReceipts?: Record<string, InteractiveCardReceipt>;
+  supersededCards?: ReadonlySet<number>;
+}> = [];
+
 mock.module('@shopify/flash-list', {
   namedExports: {
     FlashList: ({
       testID,
       ListHeaderComponent,
-    }: PrimitiveProps & { ListHeaderComponent?: ReactNode }) =>
-      React.createElement('section', { 'data-testid': testID }, ListHeaderComponent),
+      data,
+      renderItem,
+    }: PrimitiveProps & {
+      ListHeaderComponent?: ReactNode;
+      data?: readonly unknown[];
+      renderItem?: (info: { item: unknown; index: number; target: 'Cell' }) => ReactNode;
+    }) =>
+      React.createElement(
+        'section',
+        { 'data-testid': testID },
+        ListHeaderComponent,
+        renderItem && Array.isArray(data)
+          ? data.map((item, index) =>
+              React.createElement(
+                React.Fragment,
+                { key: index },
+                renderItem({ item, index, target: 'Cell' }),
+              ),
+            )
+          : null,
+      ),
   },
 });
 mock.module('../../components/ResourceReadStatus', {
@@ -111,7 +143,18 @@ mock.module('./components/NativeSessionSetup', {
   namedExports: { NativeSessionSetup: () => null },
 });
 mock.module('./components/NativeTimelineCard', {
-  namedExports: { NativePendingMessageCard: () => null, NativeTimelineCard: () => null },
+  namedExports: {
+    NativePendingMessageCard: () => null,
+    NativeTimelineCard: (props: {
+      entry: { key: number; kind: string };
+      cardSessionScope?: string;
+      cardReceipts?: Record<string, InteractiveCardReceipt>;
+      supersededCards?: ReadonlySet<number>;
+    }) => {
+      capturedTimelineCards.push(props);
+      return null;
+    },
+  },
 });
 const capturedAnnotatorState: {
   attachmentStripProps: {
@@ -213,6 +256,31 @@ mock.module('./use-local-voice-dictation', {
   },
 });
 
+let capturedModalsProps:
+  | import('./components/NativeConversationModals').NativeConversationModalsProps
+  | null = null;
+let realNativeConversationModals:
+  | typeof import('./components/NativeConversationModals').NativeConversationModals
+  | null = null;
+let modalsMockInstalled = false;
+
+async function ensureModalsSpy(): Promise<void> {
+  if (modalsMockInstalled) return;
+  modalsMockInstalled = true;
+  const mod = await import('./components/NativeConversationModals');
+  realNativeConversationModals = mod.NativeConversationModals;
+  mock.module('./components/NativeConversationModals', {
+    namedExports: {
+      NativeConversationModals: (
+        props: import('./components/NativeConversationModals').NativeConversationModalsProps,
+      ) => {
+        capturedModalsProps = props;
+        return React.createElement(mod.NativeConversationModals, props);
+      },
+    },
+  });
+}
+
 type ScreenProps = ComponentProps<typeof NativeConversationScreen>;
 
 const noAction = () => undefined;
@@ -259,6 +327,9 @@ async function renderConversation(
   },
 ) {
   pressHandlers.clear();
+  capturedTimelineCards.length = 0;
+  capturedModalsProps = null;
+  await ensureModalsSpy();
   const { NativeConversationScreen } = await import('./NativeConversationScreen');
   const closed = state === 'closed';
   const session: NativeSessionInfo = {
@@ -811,6 +882,136 @@ test('header leads with open decisions and the cards sheet splits Open and Past 
   pressHandlers.get('companion-native-artifact-item-2-0-handle')?.();
   assert.deepEqual(dismissed, ['local:conversation:2:0']);
   assert.deepEqual(selected, ['local:conversation:2:0']);
+});
+
+test('queued host card replies mark reissued and remote-replied cards pending in header, transcript, and sheet', async () => {
+  const fence = (card: Record<string, unknown>) =>
+    ['```farmslot-card', JSON.stringify(card), '```'].join('\n');
+  const reissuedCard = {
+    version: 1 as const,
+    id: 'deploy-env',
+    kind: 'choice' as const,
+    title: 'Deploy target',
+    questions: [{ id: 'q', prompt: 'Target', options: [{ label: 'Canary' }, { label: 'Prod' }] }],
+  };
+  const remoteCard = {
+    version: 1 as const,
+    kind: 'confirm' as const,
+    title: 'Run migration?',
+  };
+  const entries = [
+    {
+      key: 2,
+      kind: 'assistant' as const,
+      text: fence(reissuedCard),
+      event: {
+        sessionId: 'conversation',
+        generation: 'generation',
+        sequence: 2,
+        at: '2026-01-01T00:00:02.000Z',
+        type: 'text.delta' as const,
+        text: fence(reissuedCard),
+      },
+    },
+    {
+      key: 3,
+      kind: 'assistant' as const,
+      text: [fence(reissuedCard), fence(remoteCard)].join('\n\n'),
+      event: {
+        sessionId: 'conversation',
+        generation: 'generation',
+        sequence: 3,
+        at: '2026-01-01T00:00:03.000Z',
+        type: 'text.delta' as const,
+        text: [fence(reissuedCard), fence(remoteCard)].join('\n\n'),
+      },
+    },
+  ];
+  const commands = [
+    {
+      commandId: 'other-client-msg',
+      generation: 'generation',
+      accepted: true,
+      state: 'accepted' as const,
+      queued: true,
+      submitted: false,
+      text: 'Hold on a second',
+    },
+    {
+      commandId: 'card-reply-1',
+      generation: 'generation',
+      accepted: true,
+      state: 'accepted' as const,
+      queued: true,
+      submitted: false,
+      text: formatChoiceCardReply(reissuedCard, { q: ['Canary'] }),
+    },
+    {
+      commandId: 'card-reply-2',
+      generation: 'generation',
+      accepted: true,
+      state: 'accepted' as const,
+      queued: true,
+      submitted: false,
+      text: formatConfirmCardReply(remoteCard, { decision: 'confirm' }),
+    },
+  ];
+  const localCardReceipts = {
+    'local:conversation:2:0': {
+      phase: 'queued' as const,
+      commandId: 'card-reply-1',
+      summary: 'Canary',
+    },
+  };
+
+  // Render the full screen with real timeline rows so header, transcript cells, and modals all run.
+  const rows = nativeTimelineRows(entries);
+  const header = await renderConversation('running', {
+    entries,
+    rows,
+    commands,
+    cardReceipts: localCardReceipts,
+  });
+  assert.match(header, /Cards \(3\)/);
+  assert.doesNotMatch(header, /Cards: \d+ open/);
+
+  // Real transcript cell wiring (`useEffectiveCardReceipts` -> `FlashList` -> `NativeTimelineCard`).
+  const entry3Cell = capturedTimelineCards.find((cell) => cell.entry.key === 3);
+  assert.ok(entry3Cell, 'Expected entry 3 timeline cell to render via FlashList');
+  assert.equal(entry3Cell.cardSessionScope, 'local:conversation');
+  assert.deepEqual(entry3Cell.cardReceipts?.['local:conversation:3:0'], {
+    phase: 'queued',
+    commandId: 'card-reply-1',
+    summary: 'Canary',
+  });
+  assert.deepEqual(entry3Cell.cardReceipts?.['local:conversation:3:1'], {
+    phase: 'queued',
+    commandId: 'card-reply-2',
+    summary: 'Confirmed (Confirm)',
+  });
+  assert.equal(
+    deriveInteractiveCardPhase({ receipt: entry3Cell.cardReceipts?.['local:conversation:3:0'] }),
+    'queued',
+  );
+  assert.equal(
+    deriveInteractiveCardPhase({ receipt: entry3Cell.cardReceipts?.['local:conversation:3:1'] }),
+    'queued',
+  );
+
+  // Real Cards sheet wiring using the exact `artifacts` array passed from `useConversationScreenMeta`.
+  assert.ok(capturedModalsProps, 'Expected NativeConversationModals to receive screen props');
+  assert.ok(realNativeConversationModals, 'Expected real NativeConversationModals to load');
+  assert.equal(capturedModalsProps.artifacts.length, 3);
+  const sheet = renderToStaticMarkup(
+    React.createElement(realNativeConversationModals, {
+      ...capturedModalsProps,
+      artifactsOpen: true,
+    }),
+  );
+  assert.match(sheet, /Open \(0\)/);
+  assert.match(sheet, /Past \(3\)/);
+  assert.match(sheet, /Queued/);
+  assert.doesNotMatch(sheet, /-dismiss"/);
 });
 
 test('header renders live context fill pill only when real usage exists on session events', async () => {

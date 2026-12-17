@@ -17,7 +17,6 @@ import { copyTextToClipboard } from '../../utils/clipboard.js';
 import { onHighlighterReady } from '../../utils/code-highlight.js';
 import { diffSelectionHandOff } from '../../utils/diff-test-filter.js';
 import {
-  buildEditorUrl,
   type EditorId,
   getEditorOption,
   isLocalEditorHost,
@@ -43,6 +42,7 @@ import {
   createWorkspaceBindings,
   HoverPrefetchScheduler,
   nextNavWidthForKey,
+  resolveWorkspaceEditorUrl,
   type SplitResizeSession,
   startSplitResize,
 } from './native-workspace/workspace-effects.js';
@@ -382,20 +382,20 @@ export class NativeWorkspace extends LitElement {
     void this.refresh();
   }
 
-  private openInEditor() {
-    const activeExternal = this.externalPath?.trim() || '';
-    const confinedPath = activeExternal && !this.source?.externalSource && this.source?.path;
-    const absolutePath =
-      !confinedPath && activeExternal.startsWith('/') ? activeExternal : undefined;
-    if (activeExternal && !confinedPath && !absolutePath) return;
-    const url = buildEditorUrl({
-      editor: this.editor ?? 'cursor',
-      cwd: this.sessionCwd ?? '',
-      absolutePath,
-      relativePath: confinedPath || this.selected || undefined,
-      line: this.line > 0 ? this.line : undefined,
-      host: this.sessionHost || undefined,
+  private resolveEditorUrl(): string | null {
+    return resolveWorkspaceEditorUrl({
+      editor: this.editor,
+      cwd: this.sessionCwd,
+      host: this.sessionHost,
+      externalPath: this.externalPath,
+      selected: this.selected,
+      source: this.source,
+      line: this.line,
     });
+  }
+
+  private openInEditor() {
+    const url = this.resolveEditorUrl();
     if (url) openEditorUrl(url);
   }
 
@@ -584,7 +584,7 @@ export class NativeWorkspace extends LitElement {
       isRemoteHost,
       activePath,
       isExternal,
-      canOpenEditor: Boolean(activeExternal || this.sessionCwd),
+      canOpenEditor: Boolean(this.resolveEditorUrl()),
       editorLabel: activeEditor.label,
       editorTargetTitle: isRemoteHost
         ? `Open ${target} via SSH remote (${this.sessionHost})`

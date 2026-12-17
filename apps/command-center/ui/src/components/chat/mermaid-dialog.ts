@@ -8,6 +8,25 @@ const ZOOM_STEP = 1.25;
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 8;
 const FIT_MARGIN = 0.95;
+export const ARROW_PAN_STEP_PX = 60;
+export const ARROW_PAN_SHIFT_MULTIPLIER = 3;
+
+/** Stage translation delta for arrow-key panning inside the Expand dialog, or null for other keys. */
+export function arrowPanDelta(key: string, shiftKey = false): { dx: number; dy: number } | null {
+  const step = ARROW_PAN_STEP_PX * (shiftKey ? ARROW_PAN_SHIFT_MULTIPLIER : 1);
+  switch (key) {
+    case 'ArrowLeft':
+      return { dx: step, dy: 0 };
+    case 'ArrowRight':
+      return { dx: -step, dy: 0 };
+    case 'ArrowUp':
+      return { dx: 0, dy: step };
+    case 'ArrowDown':
+      return { dx: 0, dy: -step };
+    default:
+      return null;
+  }
+}
 
 /** The scale that shows the whole diagram, up to the zoom-in bound; 1 for an unmeasured box. */
 export const fitScale = (viewWidth: number, viewHeight: number, width: number, height: number) =>
@@ -110,6 +129,15 @@ export function openMermaidDialog({ imageUrl, width, height }: MermaidImage): HT
   };
   viewport.addEventListener('pointerup', endDrag);
   viewport.addEventListener('pointercancel', endDrag);
+  dialog.addEventListener('keydown', (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const delta = arrowPanDelta(event.key, event.shiftKey);
+    if (!delta) return;
+    event.preventDefault();
+    x += delta.dx;
+    y += delta.dy;
+    apply();
+  });
   // A click on the backdrop (outside the dialog box) closes it.
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) dialog.close();

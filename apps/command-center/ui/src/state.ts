@@ -45,7 +45,7 @@ import {
 } from './utils/notification-tray.js';
 import { isSlotPinned, isWorkspacePinned } from './utils/pinned-slots.js';
 import { RunOutcomeTracker } from './utils/run-outcome-notifications.js';
-import { contentPrefetchTargets } from './content-prefetch.js';
+import { contentPrefetchTargets } from './content-prefetch-targets.js';
 import { type ConnectionState, gateway } from './gateway-client.js';
 import {
   getResourceCache,

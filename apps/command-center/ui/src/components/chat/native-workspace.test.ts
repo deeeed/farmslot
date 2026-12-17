@@ -32,6 +32,7 @@ interface Workspace {
   openPath(path: string, line?: number): Promise<void>;
   openExternalPath(path: string, line?: number): Promise<void>;
   openInEditor(): void;
+  editorTargetMeta(): { canOpenEditor: boolean };
   refresh(options?: { background?: boolean; force?: boolean }): Promise<void>;
   directory: string;
   externalPath?: string;
@@ -676,11 +677,15 @@ test('editor links use the confined result path and preserve the original previe
 
   await view.openExternalPath(confined, 12);
   assert.equal(view.externalPath, confined);
+  assert.equal(view.editorTargetMeta().canOpenEditor, true);
   view.openInEditor();
 
   await view.openExternalPath(external, 12);
+  assert.equal(view.editorTargetMeta().canOpenEditor, true);
   view.openInEditor();
+
   await view.openExternalPath('~/elsewhere/missing.md', 12);
+  assert.equal(view.editorTargetMeta().canOpenEditor, false);
   view.openInEditor();
 
   assert.deepEqual(opened, [

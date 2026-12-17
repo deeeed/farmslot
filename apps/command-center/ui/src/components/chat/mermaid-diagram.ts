@@ -23,6 +23,8 @@ import { mermaidCss } from './mermaid-styles.js';
 
 type Outcome = MermaidImage | { error: string; transient?: boolean };
 
+export const MERMAID_LAYOUT_EVENT = 'cm-mermaid-layout';
+
 const COPIED_MS = 1200;
 const OUTCOME_LIMIT = 100;
 const FRAME_START_MS = 15_000;
@@ -208,6 +210,10 @@ export class MermaidDiagramElement extends LitElement {
     adoptStyles(document);
   }
 
+  private notifyLayout() {
+    this.dispatchEvent(new CustomEvent(MERMAID_LAYOUT_EVENT, { bubbles: true, composed: true }));
+  }
+
   private async draw() {
     const outcome = await outcomeFor(this.source).catch((error: unknown) => ({
       error: `Could not load the diagram renderer: ${message(error)}`,
@@ -219,6 +225,7 @@ export class MermaidDiagramElement extends LitElement {
       this.error = outcome.error;
       this.status = 'error';
     }
+    void this.updateComplete.then(() => this.notifyLayout());
   }
 
   private copy(button: HTMLButtonElement) {
@@ -328,6 +335,7 @@ export class MermaidDiagramElement extends LitElement {
               height=${image.height}
               draggable="false"
               alt="Mermaid diagram"
+              @load=${() => this.notifyLayout()}
             />
           </div>`
         : this.status === 'rendering' && this.view === 'diagram'

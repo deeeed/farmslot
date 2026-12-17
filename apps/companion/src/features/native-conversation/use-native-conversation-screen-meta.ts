@@ -9,12 +9,13 @@ import {
   type NativeContextFillMetrics,
   resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
+import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import {
   type ConversationArtifactCounts,
   type ConversationArtifactItem,
   countConversationArtifactDecisions,
-  extractConversationArtifacts,
+  getEffectiveConversationArtifacts,
 } from '../../lib/native-artifacts';
 import { buildSessionCompactPrompt } from '../../lib/native-slash-commands';
 import type { LabelledReadObservation } from '../../lib/resource-read-status';
@@ -40,7 +41,7 @@ export interface ConversationScreenMeta {
   setSlashNotice: (notice: string) => void;
   artifactCount: number;
   openDecisionCount: number;
-  artifacts: ConversationArtifactItem[];
+  artifacts: readonly ConversationArtifactItem[];
   contextFill: NativeContextFillMetrics | null;
   sessionAnalytics: NativeSessionAnalytics | null;
   livenessSummary: NativeSessionLivenessSummary | null;
@@ -172,13 +173,31 @@ function useRetainedSessionAnalytics(
   }, [session, events, cumulative]);
 }
 
-function conversationArtifactCounts(
-  entries: ScreenController['viewModel']['entries'],
-  scope: string,
-  cardReceipts: ScreenController['viewModel']['cardReceipts'],
-): ConversationArtifactCounts {
+function queuedCommandsSignature(commands: ScreenController['viewModel']['commands']): string {
+  let signature = '';
+  for (const command of commands) {
+    if (isNativeReceiptActivelyQueued(command)) {
+      signature += `${command.commandId}:${command.text ?? ''}\0`;
+    }
+  }
+  return signature;
+}
+
+interface ArtifactCountsInput {
+  scope: string;
+  entries: ScreenController['viewModel']['entries'];
+  cardReceipts: ScreenController['viewModel']['cardReceipts'];
+  commands: ScreenController['viewModel']['commands'];
+  queuedSig: string;
+}
+
+function conversationArtifactCounts(input: ArtifactCountsInput): ConversationArtifactCounts {
   return countConversationArtifactDecisions(
-    extractConversationArtifacts(entries, { sessionScope: scope, cardReceipts }),
+    getEffectiveConversationArtifacts(input.entries, {
+      sessionScope: input.scope,
+      cardReceipts: input.cardReceipts,
+      commands: input.commands,
+    }),
   );
 }
 
@@ -187,48 +206,39 @@ function useThrottledArtifactCounts(
   streaming: boolean,
   scope: string,
   cardReceipts: ScreenController['viewModel']['cardReceipts'],
+  commands: ScreenController['viewModel']['commands'],
 ): ConversationArtifactCounts {
-  const [counts, setCounts] = useState(() =>
-    conversationArtifactCounts(entries, scope, cardReceipts),
-  );
-  const stateRef = useRef<{
-    scope: string;
-    entries: ScreenController['viewModel']['entries'];
-    cardReceipts: ScreenController['viewModel']['cardReceipts'];
-    counts: ConversationArtifactCounts;
-    lastComputedAt: number;
-  }>({
+  const input: ArtifactCountsInput = {
     scope,
     entries,
     cardReceipts,
-    counts,
-    lastComputedAt: Date.now(),
-  });
-  const latestRef = useRef({ entries, cardReceipts });
-  latestRef.current = { entries, cardReceipts };
+    commands,
+    queuedSig: queuedCommandsSignature(commands),
+  };
+  const [counts, setCounts] = useState(() => conversationArtifactCounts(input));
+  const stateRef = useRef<
+    ArtifactCountsInput & { counts: ConversationArtifactCounts; lastComputedAt: number }
+  >({ ...input, counts, lastComputedAt: Date.now() });
+  const latestRef = useRef(input);
+  latestRef.current = input;
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const prev = stateRef.current;
   const changeKind =
     prev.scope !== scope ? 'structural' : classifyAssistantEntryChange(prev.entries, entries);
 
-  // A receipt (submit or dismiss) changes the open count at once, even mid-stream.
+  // A receipt (submit, queued host reply, or dismiss) changes the open count at once, even mid-stream.
   const needsImmediate =
     prev.scope !== scope ||
     prev.cardReceipts !== cardReceipts ||
+    prev.queuedSig !== input.queuedSig ||
     changeKind === 'structural' ||
     (!streaming && changeKind === 'in-place-assistant');
 
   let effectiveCounts = prev.counts;
   if (needsImmediate) {
-    effectiveCounts = conversationArtifactCounts(entries, scope, cardReceipts);
-    stateRef.current = {
-      scope,
-      entries,
-      cardReceipts,
-      counts: effectiveCounts,
-      lastComputedAt: Date.now(),
-    };
+    effectiveCounts = conversationArtifactCounts(input);
+    stateRef.current = { ...input, counts: effectiveCounts, lastComputedAt: Date.now() };
   } else if (changeKind === 'none') {
     prev.entries = entries;
   }
@@ -240,18 +250,9 @@ function useThrottledArtifactCounts(
         timerRef.current = undefined;
       }
     };
-    const recompute = (
-      nextEntries: ScreenController['viewModel']['entries'],
-      nextReceipts: ScreenController['viewModel']['cardReceipts'],
-    ) => {
-      const next = conversationArtifactCounts(nextEntries, scope, nextReceipts);
-      stateRef.current = {
-        scope,
-        entries: nextEntries,
-        cardReceipts: nextReceipts,
-        counts: next,
-        lastComputedAt: Date.now(),
-      };
+    const recompute = (nextInput: ArtifactCountsInput) => {
+      const next = conversationArtifactCounts(nextInput);
+      stateRef.current = { ...nextInput, counts: next, lastComputedAt: Date.now() };
       setCounts(next);
     };
 
@@ -265,17 +266,17 @@ function useThrottledArtifactCounts(
     const elapsed = Date.now() - stateRef.current.lastComputedAt;
     if (elapsed >= STREAMING_ARTIFACT_COUNT_THROTTLE_MS) {
       clearTimer();
-      recompute(entries, cardReceipts);
+      recompute(latestRef.current);
       return;
     }
 
     if (timerRef.current === undefined) {
       timerRef.current = setTimeout(() => {
         timerRef.current = undefined;
-        recompute(latestRef.current.entries, latestRef.current.cardReceipts);
+        recompute(latestRef.current);
       }, STREAMING_ARTIFACT_COUNT_THROTTLE_MS - elapsed);
     }
-  }, [cardReceipts, changeKind, counts, effectiveCounts, entries, needsImmediate, scope]);
+  }, [cardReceipts, changeKind, commands, counts, effectiveCounts, entries, needsImmediate, scope]);
 
   useEffect(
     () => () => {
@@ -356,16 +357,16 @@ export function useConversationScreenMeta(params: {
     isStreaming,
     cardSessionScope,
     vm.cardReceipts,
+    vm.commands,
   );
   const artifacts = useMemo(
     () =>
-      artifactsOpen
-        ? extractConversationArtifacts(vm.entries, {
-            sessionScope: cardSessionScope,
-            cardReceipts: vm.cardReceipts,
-          })
-        : [],
-    [artifactsOpen, vm.entries, cardSessionScope, vm.cardReceipts],
+      getEffectiveConversationArtifacts(vm.entries, {
+        sessionScope: cardSessionScope,
+        cardReceipts: vm.cardReceipts,
+        commands: vm.commands,
+      }),
+    [vm.entries, cardSessionScope, vm.cardReceipts, vm.commands],
   );
 
   const contextFill = useRetainedContextFill(vm.session, vm.events, cardSessionScope);

@@ -179,6 +179,10 @@ export class NativeSubagentTimelineView extends LitElement {
         const el = event.currentTarget as HTMLElement;
         this.follow = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_SLACK_PX;
       }}
+      @cm-mermaid-layout=${(event: Event) => {
+        const el = event.currentTarget as HTMLElement | null;
+        if (this.follow && el) el.scrollTop = el.scrollHeight;
+      }}
     >
       ${this.source === 'parent'
         ? html`<p class="meta" data-testid="native-subagent-parent-source">

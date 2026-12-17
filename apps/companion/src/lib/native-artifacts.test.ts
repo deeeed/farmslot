@@ -4,7 +4,13 @@ import test from 'node:test';
 import type { InteractiveCardReceipt, NativeSessionEvent } from '@farmslot/protocol';
 import { nativeTimeline } from '@farmslot/protocol/client-cache';
 
-import { extractConversationArtifacts } from './native-artifacts';
+import {
+  applyQueuedCardReplies,
+  extractConversationArtifacts,
+  getEffectiveConversationArtifacts,
+  queuedCardReplyReceipts,
+  splitConversationArtifacts,
+} from './native-artifacts';
 
 function cardFence(payload: Record<string, unknown>): string {
   return `\`\`\`farmslot-card\n${JSON.stringify(payload)}\n\`\`\``;
@@ -104,4 +110,100 @@ test('Companion extractConversationArtifacts derives all interactive card types 
   assert.equal(artifacts[6]!.summary, '1 file · +9 −2');
   assert.equal(artifacts[7]!.kindLabel, 'Visual');
   assert.equal(artifacts[7]!.summary, 'Build -> Test -> Deploy stages');
+});
+
+test('Companion applyQueuedCardReplies tracks host-queued replies across same-id reissues', () => {
+  const card = {
+    id: 'release-target',
+    kind: 'choice',
+    title: 'Release target',
+    questions: [{ id: 'q1', prompt: 'Target', options: [{ label: 'Canary' }, { label: 'Prod' }] }],
+  };
+  const events: NativeSessionEvent[] = [
+    {
+      sessionId: 'sess-q',
+      generation: '1',
+      sequence: 1,
+      commandId: 'c1',
+      at: new Date(1_700_000_001_000).toISOString(),
+      type: 'text.delta',
+      text: cardFence(card),
+    },
+    {
+      sessionId: 'sess-q',
+      generation: '1',
+      sequence: 2,
+      commandId: 'c2',
+      at: new Date(1_700_000_002_000).toISOString(),
+      type: 'text.delta',
+      text: cardFence(card),
+    },
+  ];
+  const entries = nativeTimeline(events, { includeThinking: true });
+  const localReceipts: Record<string, InteractiveCardReceipt> = {
+    'local:sess-q:1:0': { phase: 'queued', commandId: 'card-reply', summary: 'Canary' },
+  };
+  const extracted = extractConversationArtifacts(entries, {
+    sessionScope: 'local:sess-q',
+    cardReceipts: localReceipts,
+  });
+  const commands = [
+    { commandId: 'other-queued', queued: true, submitted: false, state: 'accepted', text: 'Wait' },
+    {
+      commandId: 'card-reply',
+      queued: true,
+      submitted: false,
+      state: 'accepted',
+      text: 'Card response: Release target\n- Target: Canary',
+    },
+  ] as const;
+
+  const queued = queuedCardReplyReceipts(extracted, commands);
+  assert.deepEqual(queued, {
+    'local:sess-q:2:0': { phase: 'queued', commandId: 'card-reply', summary: 'Canary' },
+  });
+
+  const projected = applyQueuedCardReplies(extracted, commands);
+  const { open, past } = splitConversationArtifacts(projected);
+  assert.equal(open.length, 0);
+  assert.equal(past.length, 2);
+  assert.equal(past[0]!.cardKey, 'local:sess-q:2:0');
+  assert.equal(past[0]!.decisionState, 'pending');
+  assert.equal(past[0]!.receiptLabel, 'Queued');
+  assert.equal(past[0]!.receiptSummary, 'Canary');
+
+  const first = getEffectiveConversationArtifacts(entries, {
+    sessionScope: 'local:sess-q',
+    cardReceipts: localReceipts,
+    commands: [],
+  });
+  const second = getEffectiveConversationArtifacts(entries, {
+    sessionScope: 'local:sess-q',
+    cardReceipts: localReceipts,
+    commands: [
+      {
+        commandId: 'plain-follow-up',
+        queued: true,
+        submitted: false,
+        state: 'accepted',
+        text: 'Note',
+      },
+    ],
+  });
+  // Receipt-only update with no matching card reply reuses the cached base extraction reference.
+  assert.equal(second, first);
+
+  const withQueuedReply = getEffectiveConversationArtifacts(entries, {
+    sessionScope: 'local:sess-q',
+    cardReceipts: localReceipts,
+    commands,
+  });
+  const repeated = getEffectiveConversationArtifacts(entries, {
+    sessionScope: 'local:sess-q',
+    cardReceipts: localReceipts,
+    commands,
+  });
+  assert.equal(repeated, withQueuedReply);
+  assert.equal(withQueuedReply[1]!.decisionState, 'pending');
+  assert.equal(withQueuedReply[1]!.receiptLabel, 'Queued');
 });

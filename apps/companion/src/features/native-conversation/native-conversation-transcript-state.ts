@@ -1,6 +1,7 @@
 import { type RefObject, useMemo, useRef } from 'react';
 
 import {
+  type InteractiveCardReceipt,
   type InteractiveCardTarget,
   type InteractiveMediaItem,
   type NativeSessionInfo,
@@ -10,7 +11,7 @@ import {
 import { nativeDeliveryLabel, type NativeTimelineRow } from '@farmslot/protocol/client-cache';
 
 import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
-import { extractConversationArtifacts, inferredCardReceipts } from '../../lib/native-artifacts';
+import { getEffectiveConversationArtifacts } from '../../lib/native-artifacts';
 import {
   type NativeTranscriptItem,
   nativeTranscriptListForMode,
@@ -301,21 +302,27 @@ function useEffectiveCardReceipts(
   entries: Controller['viewModel']['entries'],
   sessionScope: string,
   local: Controller['viewModel']['cardReceipts'],
+  commands: Controller['viewModel']['commands'],
 ): Controller['viewModel']['cardReceipts'] {
-  const inferred = useMemo(
-    () =>
-      inferredCardReceipts(
-        extractConversationArtifacts(entries, { sessionScope, cardReceipts: local }),
-      ),
-    [entries, sessionScope, local],
-  );
-  const signature = JSON.stringify(inferred);
+  const derived = useMemo(() => {
+    const effective = getEffectiveConversationArtifacts(entries, {
+      sessionScope,
+      cardReceipts: local,
+      commands,
+    });
+    const next: Record<string, InteractiveCardReceipt> = {};
+    for (const item of effective) {
+      if (item.receipt && !local[item.cardKey]) next[item.cardKey] = item.receipt;
+    }
+    return next;
+  }, [entries, sessionScope, local, commands]);
+  const signature = JSON.stringify(derived);
   const kept = useRef<{ signature: string; local: typeof local; value: typeof local }>(undefined);
   if (kept.current?.signature !== signature || kept.current.local !== local)
     kept.current = {
       signature,
       local,
-      value: signature === '{}' ? local : { ...local, ...inferred },
+      value: signature === '{}' ? local : { ...derived, ...local },
     };
   return kept.current.value;
 }
@@ -365,11 +372,12 @@ export function useTranscriptDerivedState(params: UseTranscriptDerivedStateParam
 
   const signatures = useMemo(() => buildTranscriptSignatures(derived), [derived]);
   const delivery = nativeDeliveryLabel(vm.receipt);
-  // Cards answered on another device lock here too, like the cards sheet shows them.
+  // Cards answered on another device or waiting in the host queue lock here too, like the cards sheet shows them.
   const cardReceipts = useEffectiveCardReceipts(
     vm.entries,
     params.cardSessionScope,
     vm.cardReceipts,
+    vm.commands,
   );
   const input =
     cardReceipts === vm.cardReceipts ? params : { ...params, vm: { ...vm, cardReceipts } };

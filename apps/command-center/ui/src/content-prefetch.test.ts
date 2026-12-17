@@ -12,11 +12,11 @@ import {
 } from '@farmslot/protocol/client-cache';
 
 import {
-  contentPrefetchTargets,
   createOwnerContentPrefetch,
   fetchRunArtifactBytes,
   onReviewHistoryPrefetched,
 } from './content-prefetch.js';
+import { contentPrefetchTargets } from './content-prefetch-targets.js';
 import { clearGatewayMemoryAuth, setGatewayMemoryAuth } from './gateway-url.js';
 
 Object.defineProperty(globalThis, 'location', {

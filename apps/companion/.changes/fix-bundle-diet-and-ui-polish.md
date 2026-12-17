@@ -1,0 +1,1 @@
+- Align Companion interactive card counts, Cards sheet, and transcript receipts with shared `queuedCardReplyReceipts` and `applyQueuedCardReplies` projections for host-queued replies and same-id reissues.
