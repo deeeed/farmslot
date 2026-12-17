@@ -1,0 +1,1 @@
+- A recorded command keeps its port, operator and what follows when a URL is directly before an unquoted shell operator (`https://host:8443||ALERT_TO=ops@example.net`). Passwords in quoted URLs, and in URLs pasted into Co-Pilot memory and ticket text, are still removed.
