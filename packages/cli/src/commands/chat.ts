@@ -215,9 +215,9 @@ async function resolveCopilotForAlias(
 }
 
 /**
- * Start or reconnect Co-Pilot using the gateway's safe default contract (`copilot.start({})`):
- * preserves an already-approved matching dangerous launch when valid, otherwise launches sandboxed,
- * and never fabricates or bypasses a dangerous typed-phrase confirmation.
+ * Start or reconnect Co-Pilot using the gateway's default contract (`copilot.start({})`):
+ * launches dangerous when host dangerous autostart is enabled and configured or a matching prior
+ * approval exists, otherwise launches sandboxed without fabricating a typed-phrase confirmation.
  */
 export async function startCopilotSession(
   client: Pick<GatewayClient, 'call'>,
@@ -1083,7 +1083,10 @@ export function registerChatCommand(program: Command): void {
     .description('Interactive Farmslot Chat TUI and structured session driver (ADR-074)')
     .argument('[target]', 'Session name, UUID, unique UUID prefix, or `copilot`')
     .option('--node <id>', 'Filter/target a specific execution node')
-    .option('--start', 'Start Co-Pilot in safe mode if stopped when targeting `copilot`')
+    .option(
+      '--start',
+      'Start Co-Pilot with gateway default tier if stopped when targeting `copilot`',
+    )
     .action(
       async (
         target: string | undefined,

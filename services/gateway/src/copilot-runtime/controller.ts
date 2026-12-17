@@ -96,6 +96,7 @@ import {
   sameCheckout,
   sameDirtyPaths,
 } from './resume.js';
+import { copilotSafeReadRoots, resolveCopilotStartSafetyTier } from './safety-tier-policy.js';
 import {
   type CopilotAuditRecord,
   CopilotRuntimeStore,
@@ -838,7 +839,6 @@ export class CopilotRuntimeController {
       model,
       effort,
     });
-    let preservedDangerous = false;
     const checkReusableDangerousApproval = async () => {
       if (
         !isMatchingDangerousConfirmation(
@@ -854,37 +854,22 @@ export class CopilotRuntimeController {
       const liveCheckout = await this.inspectCheckout(this.checkout);
       return sameCheckout(session.checkout, liveCheckout);
     };
-    if (
-      !continuation &&
-      !localAutostart &&
-      params.safetyTier === undefined &&
-      session.autostartSafetyTier === 'dangerous'
-    ) {
-      preservedDangerous = await checkReusableDangerousApproval();
-    }
-    let safetyTier: 'sandboxed' | 'dangerous' | 'full-auto';
-    if (continuation) {
-      safetyTier = session.safetyTier;
-    } else if (isRotate && localAutostart) {
-      // Automatic rollover NEVER escalates a sandboxed session, and revalidates dangerous approval
-      // against the effective target (including fallbacks) and fresh live checkout.
-      const priorTier = resumePendingRollover?.safetyTier ?? session.safetyTier;
-      if (priorTier !== 'dangerous') {
-        safetyTier = 'sandboxed';
-      } else if (autostartTier === 'dangerous') {
-        safetyTier = 'dangerous';
-      } else {
-        safetyTier = (await checkReusableDangerousApproval()) ? 'dangerous' : 'sandboxed';
-      }
-    } else {
-      safetyTier =
-        params.safetyTier ??
-        (localAutostart ? autostartTier : preservedDangerous ? 'dangerous' : 'sandboxed');
-    }
-    if (safetyTier === 'full-auto')
-      throw new Error('Co-Pilot supports sandboxed or explicitly confirmed dangerous starts');
+    const tierResolution = await resolveCopilotStartSafetyTier({
+      continuation: Boolean(continuation),
+      localAutostart,
+      isRotate,
+      rotateFromActive: Boolean(rotateFrom?.active),
+      requestedSafetyTier: params.safetyTier,
+      sessionSafetyTier: session.safetyTier,
+      autostartSafetyTier: session.autostartSafetyTier,
+      effectiveAutostartTier: autostartTier,
+      resumePendingRolloverSafetyTier: resumePendingRollover?.safetyTier,
+      dangerousAutostartEnabled: dangerousAutostartEnabled(),
+      checkReusableDangerousApproval,
+    });
+    let safetyTier = tierResolution.safetyTier;
     // Bind manual dangerous confirmation strictly to the runner/model that will actually launch.
-    if (safetyTier === 'dangerous' && !localAutostart && !continuation && !preservedDangerous)
+    if (tierResolution.requiresConfirmation)
       assertDangerousConfirmation(effectiveBinding, params.confirmation);
     if (this.disposed || this.stopSequence !== startStopSeq)
       throw new Error('Co-Pilot start was stopped');
@@ -907,10 +892,10 @@ export class CopilotRuntimeController {
       });
       // Revalidate live checkout immediately after async journal reads, handover write, and close
       // so a checkout mutation during retirement can never launch in dangerous bypass mode.
-      if (safetyTier === 'dangerous') {
+      if (safetyTier === 'dangerous' && tierResolution.postRetireCheckoutPolicy !== 'none') {
         const postRetireCheckout = await this.inspectCheckout(this.checkout);
         if (!sameCheckout(session.checkout, postRetireCheckout)) {
-          if (localAutostart) {
+          if (tierResolution.postRetireCheckoutPolicy === 'fallback-sandboxed') {
             safetyTier = 'sandboxed';
           } else {
             throw new Error(
@@ -999,6 +984,7 @@ export class CopilotRuntimeController {
           cwd: session.checkout.path,
           mode: 'default',
           approvalMode: safetyTier === 'dangerous' ? 'bypass' : 'ask',
+          safeReadRoots: copilotSafeReadRoots(this.store.dir),
         },
         requester,
         trustedExecutable,

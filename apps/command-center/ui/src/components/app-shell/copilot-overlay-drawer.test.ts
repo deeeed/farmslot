@@ -3,7 +3,7 @@ import { mock, test } from 'node:test';
 
 import { defaultQuickAskConfig, type FeatureFlagsMap } from '@farmslot/protocol';
 
-import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
+import { litBinding, litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 
 import type { AppShellHost } from './types.js';
 
@@ -16,6 +16,8 @@ const ALL_ENABLED_FLAGS: FeatureFlagsMap = {
 };
 
 const navigatedHashes: string[] = [];
+const gatewayRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
+let gatewayRequestError: Error | null = null;
 let mockLocationHash = '#fleet';
 
 mock.module('../../gateway-client.js', {
@@ -29,7 +31,11 @@ mock.module('../../gateway-client.js', {
       connect: () => undefined,
       disconnect: () => undefined,
       on: () => () => undefined,
-      request: async () => ({}),
+      request: async (method: string, params?: unknown) => {
+        gatewayRequests.push({ method, params: (params ?? {}) as Record<string, unknown> });
+        if (gatewayRequestError) throw gatewayRequestError;
+        return {};
+      },
     },
   },
 });
@@ -225,4 +231,65 @@ test('copilot overlay header offers a one-click Open full view that closes the d
   assert.equal(host.copilotOverlayOpen, false);
   assert.equal(host.route, 'copilot');
   assert.equal(navigatedHashes.at(-1), '#copilot?copilotTarget=copilot');
+});
+
+test('copilot overlay header renders New session, honors shared rotate-enabled state, and surfaces fallback errors visibly', async () => {
+  let panelRotates = 0;
+  const fakePanel = Object.assign(Object.create(null), {
+    rotateSession: async () => {
+      panelRotates += 1;
+    },
+  });
+  const hostWithPanel = makeHost({
+    route: 'fleet',
+    copilotOverlayOpen: true,
+    querySelector: ((selector: string) =>
+      selector === '.fa-copilot-overlay-drawer chat-panel'
+        ? fakePanel
+        : null) as AppShellHost['querySelector'],
+  });
+  const template = withLocation('#fleet', () => renderCopilotOverlayDrawer(hostWithPanel));
+  assert.match(litText(template), /data-testid="copilot-new-session"[^>]*>\s*New session\s*</);
+  const rotateClick = litButtonClick(template, 'copilot-new-session');
+  assert.equal(typeof rotateClick, 'function');
+  await rotateClick!();
+  assert.equal(panelRotates, 1);
+
+  // Starting/stopping runtime disables New session consistently via shared canRotateCopilotSession.
+  const startingHost = makeHost({
+    route: 'fleet',
+    copilotOverlayOpen: true,
+    pinnedCopilotSession: { status: 'starting' } as AppShellHost['pinnedCopilotSession'],
+  });
+  const startingTemplate = withLocation('#fleet', () => renderCopilotOverlayDrawer(startingHost));
+  const disabledBindings = litBindings(
+    startingTemplate,
+    /data-testid="copilot-new-session"[\s\S]*\?disabled=/,
+  );
+  assert.equal(disabledBindings[0], true);
+
+  // When no panel is mounted, falls back to copilot.start({ mode: 'rotate', reason: 'operator-requested' })
+  gatewayRequests.length = 0;
+  gatewayRequestError = null;
+  const bareHost = makeHost({ route: 'fleet', copilotOverlayOpen: true });
+  const bareTemplate = withLocation('#fleet', () => renderCopilotOverlayDrawer(bareHost));
+  const bareClick = litButtonClick(bareTemplate, 'copilot-new-session');
+  assert.equal(typeof bareClick, 'function');
+  await bareClick!();
+  assert.deepEqual(gatewayRequests, [
+    { method: 'copilot.start', params: { mode: 'rotate', reason: 'operator-requested' } },
+  ]);
+
+  // Fallback RPC errors render visibly inside the drawer (never console-only).
+  gatewayRequestError = new Error('Cannot rotate Co-Pilot while a turn is active');
+  try {
+    await bareClick!();
+  } finally {
+    gatewayRequestError = null;
+  }
+  const errorTemplate = withLocation('#fleet', () => renderCopilotOverlayDrawer(bareHost));
+  assert.match(
+    litText(errorTemplate),
+    /data-testid="copilot-overlay-error"[\s\S]*Cannot rotate Co-Pilot while a turn is active/,
+  );
 });

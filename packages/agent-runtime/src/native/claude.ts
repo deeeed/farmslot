@@ -15,11 +15,7 @@ import {
   PIPELINE_VISUAL_RESULT_SCHEMA,
 } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
-import {
-  bypassApprovalEvent,
-  claudeApprovalReply,
-  claudeDecisionReason,
-} from './bypass-approval.js';
+import { claudeApprovalReply, claudeDecisionReason } from './bypass-approval.js';
 import {
   claudeHeadlessDisallowedTools,
   claudeHeadlessEnvironment,
@@ -38,6 +34,7 @@ import {
 } from './commands.js';
 import { handleClaudeCompactBoundary } from './compaction-events.js';
 import { JsonLineProcess } from './process.js';
+import { resolveClaudeCanUseToolEvent } from './safe-read-approval.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
 
 const STREAM_FORMAT = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
@@ -389,24 +386,19 @@ export const claudeNativeAdapter: NativeAdapter = {
               data: { toolName, input, toolUseId },
             });
           } else {
-            const approvalRequest = {
-              id: requestId,
-              title: 'Allow runner action?',
-              detail: typeof input.command === 'string' ? input.command : toolName,
-            };
-            if (approvalMode === 'bypass') {
-              // Bypass still receives some tool checks from the runner (for example commands
-              // that leave the session cwd). Grant them here, but journal each grant first.
+            const resolved = resolveClaudeCanUseToolEvent(
+              approvalMode,
+              options,
+              requestId,
+              toolName,
+              input,
+              evidence,
+            );
+            publish(resolved.event);
+            if (resolved.auto) {
               pendingRequests.delete(requestId);
-              publish(bypassApprovalEvent(requestId, approvalRequest, evidence));
               return void process.write(claudeApprovalReply(requestId, true, request.input));
             }
-            publish({
-              type: 'approval.requested',
-              nativeId: requestId,
-              request: approvalRequest,
-              data: evidence,
-            });
           }
           return;
         }

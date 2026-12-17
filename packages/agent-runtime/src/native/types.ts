@@ -56,6 +56,8 @@ export interface NativeAdapterOptions {
   filesystemPolicy?: NativeWorkerFilesystemPolicy;
   /** Non-secret env variable names that read-only Codex tool shells must inherit. */
   shellEnvironmentNames?: string[];
+  /** Host-trusted directories readable without interactive prompts in sandboxed ask mode. */
+  safeReadRoots?: readonly string[];
   processSandbox?: NativeProcessSandbox;
 }
 export interface NativeAdapterSession {

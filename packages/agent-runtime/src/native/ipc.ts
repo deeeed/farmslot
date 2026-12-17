@@ -25,6 +25,7 @@ import {
   type WorkerContinuation,
 } from './ipc-decoders.js';
 import { parseNativeSessionRequester } from './requester.js';
+import { withEnsureSafeReadRoots } from './safe-read-approval.js';
 import {
   decodeNativeWorkerLaunch,
   NATIVE_WORKER_CANCEL,
@@ -381,7 +382,7 @@ export function decodeRequest(value: unknown): HostRequest {
       return {
         method,
         owner,
-        params: { ...params, sessionId: string(v, 'sessionId') },
+        params: withEnsureSafeReadRoots(params, string(v, 'sessionId'), v.safeReadRoots),
         requester: parseNativeSessionRequester(p.requester),
         ...(p.executable !== undefined ? { executable: string(p, 'executable') } : {}),
         ...(environment ? { environment } : {}),
