@@ -10,8 +10,6 @@ import {
 
 import { gatewayHttpFetch } from './utils/gateway-origin.js';
 
-export { contentPrefetchTargets } from './content-prefetch-targets.js';
-
 /**
  * Raw bytes of a retained run artifact. A refusal rejects with `AUTH_FORBIDDEN`, and an ended
  * person session with `AUTH_REQUIRED`.

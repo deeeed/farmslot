@@ -1,6 +1,7 @@
 import { type RefObject, useMemo, useRef } from 'react';
 
 import {
+  type InteractiveCardReceipt,
   type InteractiveCardTarget,
   type InteractiveMediaItem,
   type NativeSessionInfo,
@@ -10,11 +11,7 @@ import {
 import { nativeDeliveryLabel, type NativeTimelineRow } from '@farmslot/protocol/client-cache';
 
 import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
-import {
-  extractConversationArtifacts,
-  inferredCardReceipts,
-  queuedCardReplyReceipts,
-} from '../../lib/native-artifacts';
+import { getEffectiveConversationArtifacts } from '../../lib/native-artifacts';
 import {
   type NativeTranscriptItem,
   nativeTranscriptListForMode,
@@ -301,26 +298,6 @@ function useTranscriptListExtraData(params: {
   );
 }
 
-/**
- * Combines local receipts with replies inferred from later transcript turns and replies still
- * waiting in the host queue (including same-id card reissues), matching Command Center.
- */
-export function resolveEffectiveCardReceipts(
-  entries: Controller['viewModel']['entries'],
-  sessionScope: string,
-  local: Controller['viewModel']['cardReceipts'],
-  commands: Controller['viewModel']['commands'],
-): Controller['viewModel']['cardReceipts'] {
-  const extracted = extractConversationArtifacts(entries, {
-    sessionScope,
-    cardReceipts: local,
-  });
-  const fromReplies = inferredCardReceipts(extracted);
-  const fromQueue = queuedCardReplyReceipts(extracted, commands);
-  if (!Object.keys(fromReplies).length && !Object.keys(fromQueue).length) return local;
-  return { ...fromReplies, ...fromQueue, ...local };
-}
-
 function useEffectiveCardReceipts(
   entries: Controller['viewModel']['entries'],
   sessionScope: string,
@@ -328,13 +305,16 @@ function useEffectiveCardReceipts(
   commands: Controller['viewModel']['commands'],
 ): Controller['viewModel']['cardReceipts'] {
   const derived = useMemo(() => {
-    const extracted = extractConversationArtifacts(entries, {
+    const effective = getEffectiveConversationArtifacts(entries, {
       sessionScope,
       cardReceipts: local,
+      commands,
     });
-    const fromReplies = inferredCardReceipts(extracted);
-    const fromQueue = queuedCardReplyReceipts(extracted, commands);
-    return Object.keys(fromQueue).length ? { ...fromReplies, ...fromQueue } : fromReplies;
+    const next: Record<string, InteractiveCardReceipt> = {};
+    for (const item of effective) {
+      if (item.receipt && !local[item.cardKey]) next[item.cardKey] = item.receipt;
+    }
+    return next;
   }, [entries, sessionScope, local, commands]);
   const signature = JSON.stringify(derived);
   const kept = useRef<{ signature: string; local: typeof local; value: typeof local }>(undefined);

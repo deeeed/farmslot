@@ -7,6 +7,7 @@ import { nativeTimeline } from '@farmslot/protocol/client-cache';
 import {
   applyQueuedCardReplies,
   extractConversationArtifacts,
+  getEffectiveConversationArtifacts,
   queuedCardReplyReceipts,
   splitConversationArtifacts,
 } from './native-artifacts';
@@ -170,4 +171,39 @@ test('Companion applyQueuedCardReplies tracks host-queued replies across same-id
   assert.equal(past[0]!.decisionState, 'pending');
   assert.equal(past[0]!.receiptLabel, 'Queued');
   assert.equal(past[0]!.receiptSummary, 'Canary');
+
+  const first = getEffectiveConversationArtifacts(entries, {
+    sessionScope: 'local:sess-q',
+    cardReceipts: localReceipts,
+    commands: [],
+  });
+  const second = getEffectiveConversationArtifacts(entries, {
+    sessionScope: 'local:sess-q',
+    cardReceipts: localReceipts,
+    commands: [
+      {
+        commandId: 'plain-follow-up',
+        queued: true,
+        submitted: false,
+        state: 'accepted',
+        text: 'Note',
+      },
+    ],
+  });
+  // Receipt-only update with no matching card reply reuses the cached base extraction reference.
+  assert.equal(second, first);
+
+  const withQueuedReply = getEffectiveConversationArtifacts(entries, {
+    sessionScope: 'local:sess-q',
+    cardReceipts: localReceipts,
+    commands,
+  });
+  const repeated = getEffectiveConversationArtifacts(entries, {
+    sessionScope: 'local:sess-q',
+    cardReceipts: localReceipts,
+    commands,
+  });
+  assert.equal(repeated, withQueuedReply);
+  assert.equal(withQueuedReply[1]!.decisionState, 'pending');
+  assert.equal(withQueuedReply[1]!.receiptLabel, 'Queued');
 });

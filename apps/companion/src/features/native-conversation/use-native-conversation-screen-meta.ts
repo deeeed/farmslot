@@ -12,11 +12,10 @@ import {
 import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import {
-  applyQueuedCardReplies,
   type ConversationArtifactCounts,
   type ConversationArtifactItem,
   countConversationArtifactDecisions,
-  extractConversationArtifacts,
+  getEffectiveConversationArtifacts,
 } from '../../lib/native-artifacts';
 import { buildSessionCompactPrompt } from '../../lib/native-slash-commands';
 import type { LabelledReadObservation } from '../../lib/resource-read-status';
@@ -194,13 +193,11 @@ interface ArtifactCountsInput {
 
 function conversationArtifactCounts(input: ArtifactCountsInput): ConversationArtifactCounts {
   return countConversationArtifactDecisions(
-    applyQueuedCardReplies(
-      extractConversationArtifacts(input.entries, {
-        sessionScope: input.scope,
-        cardReceipts: input.cardReceipts,
-      }),
-      input.commands,
-    ),
+    getEffectiveConversationArtifacts(input.entries, {
+      sessionScope: input.scope,
+      cardReceipts: input.cardReceipts,
+      commands: input.commands,
+    }),
   );
 }
 
@@ -279,17 +276,7 @@ function useThrottledArtifactCounts(
         recompute(latestRef.current);
       }, STREAMING_ARTIFACT_COUNT_THROTTLE_MS - elapsed);
     }
-  }, [
-    cardReceipts,
-    changeKind,
-    commands,
-    counts,
-    effectiveCounts,
-    entries,
-    input.queuedSig,
-    needsImmediate,
-    scope,
-  ]);
+  }, [cardReceipts, changeKind, commands, counts, effectiveCounts, entries, needsImmediate, scope]);
 
   useEffect(
     () => () => {
@@ -374,16 +361,12 @@ export function useConversationScreenMeta(params: {
   );
   const artifacts = useMemo(
     () =>
-      artifactsOpen
-        ? applyQueuedCardReplies(
-            extractConversationArtifacts(vm.entries, {
-              sessionScope: cardSessionScope,
-              cardReceipts: vm.cardReceipts,
-            }),
-            vm.commands,
-          )
-        : [],
-    [artifactsOpen, vm.entries, cardSessionScope, vm.cardReceipts, vm.commands],
+      getEffectiveConversationArtifacts(vm.entries, {
+        sessionScope: cardSessionScope,
+        cardReceipts: vm.cardReceipts,
+        commands: vm.commands,
+      }),
+    [vm.entries, cardSessionScope, vm.cardReceipts, vm.commands],
   );
 
   const contextFill = useRetainedContextFill(vm.session, vm.events, cardSessionScope);

@@ -2,8 +2,14 @@ import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
 import type { PendingDecision } from '@farmslot/protocol';
-import { createMemoryResourceStore, type ResourceStore } from '@farmslot/protocol/client-cache';
-import { resourceQuery } from '@farmslot/protocol/client-cache';
+import {
+  createGatewayResourceCache,
+  createMemoryResourceStore,
+  type ResourceCacheConnection,
+  type ResourceCacheTransport,
+  resourceQuery,
+  type ResourceStore,
+} from '@farmslot/protocol/client-cache';
 
 import { storedRun } from '../../../../packages/protocol/test/fixtures/run.js';
 
@@ -105,21 +111,25 @@ test('a durable store prefetches pending gates and active runs from the shared o
 
   const { gateway } = await import('./gateway-client.js');
   const { initState } = await import('./state.js');
-  const { disposeResourceCache, getResourceCache, initializeResourceCache } =
-    await import('./resource-cache.js');
+  const {
+    createLazyContentPrefetch,
+    disposeResourceCache,
+    getResourceCache,
+    initializeResourceCache,
+    waitForContentPrefetchReady,
+  } = await import('./resource-cache.js');
   fakeGateway.beforeRestore = async () => {
     gateway.disconnect();
     await disposeResourceCache();
   };
-  const flush = async () => {
-    for (let i = 0; i < 30; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  const drain = async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
   };
-  const waitForPrefetchReads = async (expectedCount: number, timeoutMs = 2000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (prefetchReads().length < expectedCount && Date.now() < deadline) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 10));
-    }
-    await flush();
+  const settle = async () => {
+    await drain();
+    await waitForContentPrefetchReady();
+    await drain();
   };
   const prefetchReads = () =>
     fakeGateway.requests
@@ -131,7 +141,7 @@ test('a durable store prefetches pending gates and active runs from the shared o
   initState();
   await gateway.setAuthCredentials({ token: 'operator-secret' });
   gateway.connect();
-  await flush();
+  await settle();
   assert.equal(gateway.connectionState, 'connected');
   assert.ok(getResourceCache());
   assert.ok(fakeGateway.requests.some(({ method }) => method === 'decision.list'));
@@ -143,27 +153,27 @@ test('a durable store prefetches pending gates and active runs from the shared o
   fakeGateway.authPayload = authPayload(false);
   initializeResourceCache();
   gateway.reconnect();
-  await flush();
+  await settle();
   assert.equal(gateway.connectionState, 'connected');
+  assert.equal(await waitForContentPrefetchReady(), true);
   assert.deepEqual(prefetchReads(), ['gate-run', 'active-run']);
 
   // With the capability, the owner prefetches the pending gate first, then the active run.
   fakeGateway.requests.length = 0;
   fakeGateway.authPayload = authPayload(true);
   gateway.reconnect();
-  await flush();
+  await settle();
   assert.equal(gateway.connectionState, 'connected');
-  await waitForPrefetchReads(2);
   assert.deepEqual(prefetchReads(), ['gate-run', 'active-run']);
 
   // Disposing the cache disposes its prefetcher: a new connection starts nothing more.
   await disposeResourceCache();
   gateway.reconnect();
-  await flush();
+  await settle();
   assert.deepEqual(prefetchReads(), ['gate-run', 'active-run']);
 
   initializeResourceCache();
-  await flush();
+  await settle();
   assert.ok(getResourceCache());
   let releaseClose!: () => void;
   pendingStoreClose = new Promise((resolve) => {
@@ -171,7 +181,7 @@ test('a durable store prefetches pending gates and active runs from the shared o
   });
   const stops = browserWorkerStops;
   const retiring = disposeResourceCache();
-  await flush();
+  await drain();
   assert.equal(
     browserWorkerStops,
     stops,
@@ -181,4 +191,80 @@ test('a durable store prefetches pending gates and active runs from the shared o
   await retiring;
   pendingStoreClose = undefined;
   assert.equal(browserWorkerStops, stops + 1);
+
+  // A failed first dynamic import clears itself so the next active sync retries and prefetches.
+  const retryReads: string[] = [];
+  const retryConnection: ResourceCacheConnection = {
+    id: 1,
+    connected: true,
+    foreground: true,
+    authMode: 'none',
+    scope: { gatewayUrl: 'ws://retry.test' },
+    capabilities: {
+      httpBearerAuth: true,
+      voiceInstructionFormatting: false,
+      workspaceAccess: 'farm',
+      batchedContent: true,
+      resourceChanges: {
+        version: 1,
+        epoch: 'retry-epoch',
+        versionLists: false,
+        observedReads: 1,
+      },
+    },
+  };
+  const retryTransport: ResourceCacheTransport = {
+    getConnection: () => retryConnection,
+    onConnectionChange: () => () => undefined,
+    onResourceChanged: () => () => undefined,
+    resynchronize() {},
+    request<T>(method: string, params: unknown) {
+      const runId =
+        params && typeof params === 'object' ? String(Reflect.get(params, 'runId') ?? '') : '';
+      retryReads.push(`${method}:${runId}`);
+      return new Promise<T>(() => undefined);
+    },
+  };
+  const retryCache = createGatewayResourceCache({
+    store: createMemoryResourceStore(),
+    transport: retryTransport,
+  });
+  let loadAttempts = 0;
+  const originalWarn = console.warn;
+  console.warn = () => undefined;
+  try {
+    const lazy = createLazyContentPrefetch(
+      (readArtifact) => ({
+        transport: retryTransport,
+        request: async () => {
+          throw new Error('unexpected rpc');
+        },
+        readArtifact,
+      }),
+      () => ({ cache: retryCache, active: true }),
+      () => {
+        loadAttempts += 1;
+        if (loadAttempts === 1) return Promise.reject(new Error('transient chunk load failure'));
+        return import('./content-prefetch.js');
+      },
+    );
+    lazy.setTargets([{ runId: gateRun.id, gate: true }]);
+    lazy.sync(retryCache, true);
+    assert.equal(await lazy.ready(), false);
+    assert.equal(loadAttempts, 1);
+    assert.equal(lazy.loaded, false);
+    assert.equal(lazy.loading, false);
+    assert.deepEqual(retryReads, []);
+
+    lazy.sync(retryCache, true);
+    assert.equal(await lazy.ready(), true);
+    await drain();
+    assert.equal(loadAttempts, 2);
+    assert.equal(lazy.loaded, true);
+    assert.deepEqual(retryReads, ['run.get:gate-run']);
+    lazy.sync(undefined, false);
+  } finally {
+    console.warn = originalWarn;
+    await retryCache.dispose();
+  }
 });
