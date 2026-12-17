@@ -20,12 +20,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-  assertInvitedUrl,
-  COMPANION_READY_PROBE,
-  proofGatewayUrl,
-  selectCompanionCdpTarget,
-} from './pair-deeplink-checks.mjs';
 import { prepareDevClient } from './prepare-dev-client.mjs';
 import { openCompanionRoute, relaunchCompanionApp } from './verify-password-session-proof.mjs';
 
@@ -40,7 +34,27 @@ const statePath = join(artifacts ?? tmpdir(), `pair-deeplink-baseline-${port}.js
 const linkPath = join(tmpdir(), `farmslot-pair-deeplink-${process.getuid?.()}-${port}.link`);
 const sleep = (ms) => new Promise((done) => setTimeout(done, Math.max(0, ms)));
 const simulator = process.env.IOS_SIMULATOR;
-if (!simulator) throw new Error('Set IOS_SIMULATOR to the leased simulator.');
+
+/** localhost, not 127.0.0.1: the CLI finds its login by the profile URL a default install saves. */
+export const proofGatewayUrl = (port) => `ws://localhost:${port}`;
+
+/** The app must be connected over one of the exact URLs its code's invitation carried. */
+export function assertInvitedUrl(minted, url) {
+  if (!minted.includes(url))
+    throw new Error(`App connected over ${url}, not one of the invited [${minted}].`);
+}
+
+/** The Metro CDP target of this exact app: never another app's or a generic `node` target. */
+export function selectCompanionCdpTarget(targets, bundleId) {
+  return targets.find((entry) => entry.appId === bundleId) ?? null;
+}
+
+/** True once the app's own JS bundle runs: its connection store exists. */
+export const COMPANION_READY_PROBE = `
+const r = globalThis.__r;
+return Boolean(r?.getModules) && Boolean(Array.from(r.getModules().values())
+  .find((m) => m.verboseName?.endsWith('/store/connection.ts'))
+  ?.publicModule?.exports?.useConnectionStore?.getState());`;
 
 const cli = resolve(scriptDir, '../../../../packages/cli/bin/farmslot.mjs');
 function farmslot(...args) {
@@ -195,6 +209,9 @@ const steps = {
   reopen,
   'assert-refused': assertRefused,
 };
-const step = steps[process.argv[2]];
-if (!step || !port) throw new Error(`Usage: pair-deeplink-proof.mjs <step> --port <port>`);
-console.log(JSON.stringify(await step()));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (!simulator) throw new Error('Set IOS_SIMULATOR to the leased simulator.');
+  const step = steps[process.argv[2]];
+  if (!step || !port) throw new Error(`Usage: pair-deeplink-proof.mjs <step> --port <port>`);
+  console.log(JSON.stringify(await step()));
+}

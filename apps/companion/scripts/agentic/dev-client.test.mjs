@@ -10,7 +10,7 @@ import {
   assertInvitedUrl,
   proofGatewayUrl,
   selectCompanionCdpTarget,
-} from './pair-deeplink-checks.mjs';
+} from './pair-deeplink-proof.mjs';
 import { preparedDevMenuPreferences } from './prepare-dev-client.mjs';
 import { devClientUrl } from './simulator-dev-client.mjs';
 

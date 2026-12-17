@@ -6,24 +6,23 @@ import type { RunTicketData } from '@farmslot/protocol';
 let capturedSignal: AbortSignal | undefined;
 let neverRespond = false;
 let capturedCliFallback: boolean | undefined;
-mock.module('../llm/index.js', {
-  namedExports: {
-    callLLM: async (options: { signal?: AbortSignal; allowCliFallback?: boolean }) => {
-      capturedSignal = options.signal;
-      capturedCliFallback = options.allowCliFallback;
-      if (neverRespond) return new Promise(() => {});
-      return {
-        text: JSON.stringify({
-          difficulty: 'low',
-          rationale: 'A specified copy correction.',
-          modelRecommendation: 'opus',
-          score: 2,
-        }),
-        usage: { provider: 'fixture', model: 'fixture', durationMs: 1 },
-      };
-    },
-  },
-});
+const callLLM = async (options: { signal?: AbortSignal; allowCliFallback?: boolean }) => {
+  capturedSignal = options.signal;
+  capturedCliFallback = options.allowCliFallback;
+  if (neverRespond) return new Promise(() => {});
+  return {
+    text: JSON.stringify({
+      difficulty: 'low',
+      rationale: 'A specified copy correction.',
+      modelRecommendation: 'opus',
+      score: 2,
+    }),
+    usage: { provider: 'fixture', model: 'fixture', durationMs: 1 },
+  };
+};
+mock.module('../llm/index.js', { namedExports: { callLLM } });
+// Grading reaches the provider through its intelligence target; this host has no target to pick.
+mock.module('./intelligence-target.js', { namedExports: { callIntelligenceLLM: callLLM } });
 
 const { gradeTicket } = await import('./engine.js');
 const ticket = {
