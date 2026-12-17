@@ -94,8 +94,9 @@ const encodeFolder = (folder: string) => folder.split('/').map(encodeURIComponen
 
 /**
  * The page URL a session HTML file renders at: its own folder under the report origin, so
- * the WebView resolves `../` and `/` links the way a browser would against the real file.
- * Workspace and home files sit under a marker root; a link that climbs above it is blocked.
+ * the WebView resolves `../` links the way a browser would against the real file. Workspace
+ * and home files sit under a marker root; a link that leaves it, including a `/` path that
+ * cannot be told apart from a deep climb, is blocked.
  */
 export function nativeHtmlDocumentBase(filePath: string): string {
   const folder = filePath.slice(0, filePath.lastIndexOf('/') + 1);
@@ -112,11 +113,16 @@ function nativeHtmlFileHref(url: string, baseUrl: string): string | null {
   const suffix = end < 0 ? '' : rest.slice(end);
   const path = decodeArtifactLink(end < 0 ? rest : rest.slice(0, end));
   if (path === null || path.includes('\0')) return null;
-  if (path.startsWith('__home__/'))
-    return path.startsWith(HOME_ROOT) ? `~/${path.slice(HOME_ROOT.length)}${suffix}` : null;
-  if (!path.startsWith('__workspace__/')) return `/${path}${suffix}`;
+  // An authored `~/` link resolves under the page's folder; it names the home folder.
+  const home = `/${path}`.lastIndexOf('/~/');
+  if (home >= 0) return `${path.slice(home)}${suffix}`;
   const base = baseUrl.slice(REPORT_ORIGIN.length);
-  if (!path.startsWith(WORKSPACE_ROOT) || !base.startsWith(WORKSPACE_ROOT)) return null;
+  // From a workspace or home page, anything outside its marker root climbed out of it.
+  if (base.startsWith(HOME_ROOT))
+    return path.startsWith(HOME_ROOT) ? `~/${path.slice(HOME_ROOT.length)}${suffix}` : null;
+  if (!base.startsWith(WORKSPACE_ROOT))
+    return /^__(?:home|workspace)__\//.test(path) ? null : `/${path}${suffix}`;
+  if (!path.startsWith(WORKSPACE_ROOT)) return null;
   // Relative to the opened file's folder, as the opener resolves workspace links.
   const from = decodeURIComponent(base.slice(WORKSPACE_ROOT.length)).split('/').slice(0, -1);
   const to = path.slice(WORKSPACE_ROOT.length).split('/');

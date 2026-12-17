@@ -12,7 +12,7 @@ import {
   reportNavigation,
   webViewTapped,
 } from './document-html';
-import { nativeLinkedFileLocation } from './native-workspace-target';
+import { nativeLinkedFileLocation, nativeResolvedFilePath } from './native-workspace-target';
 
 // Paths and links taken from QA run 9c211c1e's retained report.
 const resolve = reportArtifactResolver(
@@ -155,8 +155,9 @@ test('a tapped link in a session HTML file opens the file the browser would reso
     ['docs/guide/page.html', '../../README.md#L12', { path: 'README.md', line: 12 }],
     ['docs/guide/page.html', 'my%20notes.md?raw=1', { path: 'docs/guide/my notes.md' }],
     ['docs/guide/page.html', '../../../escape.md', 'blocked'],
-    ['docs/guide/page.html', '/Users/alice/dev/abs.md', { path: 'abs.md' }],
-    ['docs/guide/page.html', '/etc/hosts', { path: '/etc/hosts' }],
+    ['docs/guide/page.html', '../../../../other/x.md', 'blocked'],
+    ['docs/guide/page.html', '/Users/alice/dev/abs.md', 'blocked'],
+    ['docs/guide/page.html', '~/docs/notes.md', { path: '~/docs/notes.md' }],
     ['docs/guide/page.html', '#section', 'document'],
     ['page.html', 'top.md', { path: 'top.md' }],
     [
@@ -180,10 +181,21 @@ test('a tapped link in a session HTML file opens the file the browser would reso
       { path: '~/xreview/lead/briefs/note.md' },
     ],
     ['~/xreview/lead/board/board.html', '../../../../escape.md', 'blocked'],
+    ['~/xreview/lead/board/board.html', '../../../../../other/x.md', 'blocked'],
+    ['~/xreview/lead/board/board.html', '~/docs/notes.md', { path: '~/docs/notes.md' }],
+    ['/Users/alice/xreview/lead/board/board.html', '/etc/hosts', { path: '/etc/hosts' }],
     ['docs/page.html', 'javascript:alert(1)', 'blocked'],
   ];
   for (const [file, href, expected] of cases)
     assert.deepEqual(tap(file, href), expected, `${file} -> ${href}`);
+  // An aliased external read resolves links against the file the gateway returned.
+  const read = {
+    path: '/private/tmp/reports/weekly/page.html',
+    externalSource: { kind: 'external' as const, label: 'tmp' },
+  };
+  assert.deepEqual(tap(nativeResolvedFilePath('/tmp/latest.html', read), 'summary.md'), {
+    path: '/private/tmp/reports/weekly/summary.md',
+  });
 });
 
 test('a tap is a top-frame click on iOS and any top-frame navigation on Android', () => {

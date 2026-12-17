@@ -89,7 +89,7 @@ export function NativeFileScreen({ viewModel: vm, actions }: Screen) {
             if (next.kind === 'open') openLink(next.href);
             return next.kind === 'document';
           }}
-          onLoadEnd={actions.onHtmlRendered}
+          onLoad={actions.onHtmlRendered}
           style={styles.htmlPage}
         />
       ) : vm.mode === 'rendered' ? (

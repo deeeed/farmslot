@@ -139,6 +139,14 @@ export function nativeFileReadParams(
   };
 }
 
+/** The file a read returned: an external alias resolves to the gateway's real path. */
+export function nativeResolvedFilePath(
+  path: string,
+  read: Pick<NativeWorkspaceReadResult, 'externalSource' | 'path'> | undefined,
+): string {
+  return read?.externalSource ? read.path : path;
+}
+
 /**
  * Why a read has no source to show here: a folder listing or a PDF reads as empty `content`,
  * which the source viewer would render as a blank file.

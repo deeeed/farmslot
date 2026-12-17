@@ -19,6 +19,7 @@ import {
   nativeFileRouteTarget,
   nativeFileUnsupportedPreview,
   nativeMarkdownDefaultView,
+  nativeResolvedFilePath,
 } from '../../lib/native-workspace-target';
 import { getResourceNativeOwnerId } from '../../lib/resource-cache';
 import type { NativeReviewDiffDebugEvent } from '../../t3/features/diffs/nativeReviewDiffSurface';
@@ -127,7 +128,7 @@ export function useNativeFileController(
       selectable,
       content,
       htmlPage,
-      htmlBaseUrl: nativeHtmlDocumentBase(path ?? ''),
+      htmlBaseUrl: nativeHtmlDocumentBase(nativeResolvedFilePath(path ?? '', observation.data)),
       status: route && !unsupported ? observation.status : ('error' as const),
       error: route
         ? (unsupported ?? observation.error?.message)
