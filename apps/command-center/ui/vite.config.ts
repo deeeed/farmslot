@@ -155,6 +155,9 @@ export default defineConfig({
         // start-*.js stays compact. Keep session-analytics derivation and UI
         // formatting out of protocol-cache so they load lazily with chat views.
         manualChunks(id) {
+          if (id.includes('/packages/protocol/src/client-cache/execution-plan-view.ts')) {
+            return 'execution-plan-view';
+          }
           if (
             id.includes('/packages/protocol/src/client-cache/') ||
             id.includes(

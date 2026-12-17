@@ -1,0 +1,2 @@
+- Remove stale Alpha `Roadmap`, `Backlog`, and `Graphs` navigation menus and collapse duplicate planning entries in the Command Palette while redirecting legacy hashes onto `#plan?tab=ideas|queue|graph` with zero Alpha banner.
+- Redesign `#plan` to land on the `Graph` tab in a visual Multi-Graph Canvas Overview with 1-click focus into DAG or Swimlanes, remove the fleet-wide `.slot-pills` wall from the Plan header, and collapse idle multiplexer notices.

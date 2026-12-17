@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
   type BacklogItem,
   buildAfkDigest,
   buildSlotMultiplexerSummary,
+  DEFAULT_EXECUTION_PLAN_TAB,
   type ParkedRunSummary,
   type QueueItem,
   type RoadmapItem,
@@ -84,10 +86,11 @@ function makeQueue(overrides: Partial<QueueItem> & { id: string }): QueueItem {
   };
 }
 
-test('Companion PlanScreen exposes Queue | Graph | Ideas segments and AFK storage contract', () => {
+test('Companion PlanScreen exposes Graph | Queue | Ideas segments, defaults to Graph, and removes slot-pill wall', () => {
+  assert.equal(DEFAULT_EXECUTION_PLAN_TAB, 'graph');
   assert.deepEqual(
     PLAN_SEGMENTS.map((segment) => segment.id),
-    ['queue', 'graph', 'ideas'],
+    ['graph', 'queue', 'ideas'],
   );
   assert.equal(COMPANION_AFK_MODE_KEY, '@farmslot:planAfkMode');
   assert.equal(parseCompanionAfkMode(null), false);
@@ -96,6 +99,20 @@ test('Companion PlanScreen exposes Queue | Graph | Ideas segments and AFK storag
   assert.equal(parseCompanionAfkMode('true'), true);
   assert.equal(serializeCompanionAfkMode(true), '1');
   assert.equal(serializeCompanionAfkMode(false), '0');
+
+  const planScreenSource = readFileSync(new URL('./PlanScreen.tsx', import.meta.url), 'utf8');
+  assert.equal(planScreenSource.includes('slotPillRow'), false);
+  assert.ok(planScreenSource.includes('Active Plans'));
+  assert.ok(planScreenSource.includes('nodePillRow'));
+
+  const advancedSource = readFileSync(
+    new URL('../../app/(tabs)/advanced.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(advancedSource.includes('companion-advanced-plan'));
+  assert.ok(advancedSource.includes('/backlog/create'));
+  assert.equal(advancedSource.includes('companion-advanced-backlog'), false);
+  assert.equal(advancedSource.includes('companion-advanced-roadmap'), false);
 });
 
 test('Companion PlanScreen filters project/machine scope and projects protocol summary and digest', () => {

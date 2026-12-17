@@ -497,7 +497,7 @@ test('refinement choice value highlights Custom when customMode is set', () => {
 
 test('backlog URL state reads and writes inside #plan queue tab without dropping tab param', (t) => {
   assert.equal(isBacklogUrlRoute('backlog', new URLSearchParams()), true);
-  assert.equal(isBacklogUrlRoute('plan', new URLSearchParams()), true);
+  assert.equal(isBacklogUrlRoute('plan', new URLSearchParams()), false);
   assert.equal(isBacklogUrlRoute('plan', new URLSearchParams('tab=queue')), true);
   assert.equal(isBacklogUrlRoute('plan', new URLSearchParams('tab=graph')), false);
   assert.equal(isBacklogUrlRoute('plan', new URLSearchParams('tab=ideas')), false);

@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { nothing } from 'lit';
 
-import type { QueueItem, RunListRow, SlotStatus } from '@farmslot/protocol';
+import type {
+  BacklogItem,
+  QueueItem,
+  RunListRow,
+  SlotStatus,
+  WorkGraphProjection,
+} from '@farmslot/protocol';
 
 import {
   nextPlanGuideOpenState,
@@ -14,10 +21,13 @@ import {
 } from './execution-plan-guide.js';
 import {
   AFK_MODE_STORAGE_KEY,
+  buildMultiGraphOverview,
+  DEFAULT_EXECUTION_PLAN_TAB,
   EXECUTION_PLAN_TABS,
   filterMultiplexerInputs,
   formatElapsedCompact,
   formatSpendUsd,
+  isLiveWorkGraphStatus,
   parkedCategoryLabel,
   parseAfkModePreference,
   resolveExecutionPlanTabFromRoute,
@@ -83,18 +93,122 @@ function makeQueue(overrides: Partial<QueueItem> & { id: string }): QueueItem {
   };
 }
 
-test('execution plan exposes Queue | Graph | Ideas tabs and resolves legacy and direct routes', () => {
+test('execution plan defaults to Graph tab and resolves legacy and direct routes', () => {
+  assert.equal(DEFAULT_EXECUTION_PLAN_TAB, 'graph');
   assert.deepEqual(
     EXECUTION_PLAN_TABS.map((tab) => tab.id),
-    ['queue', 'graph', 'ideas'],
+    ['graph', 'queue', 'ideas'],
   );
-  assert.equal(resolveExecutionPlanTabFromRoute('plan', ''), 'queue');
+  assert.equal(resolveExecutionPlanTabFromRoute('plan', ''), 'graph');
   assert.equal(resolveExecutionPlanTabFromRoute('plan', 'tab=graph'), 'graph');
+  assert.equal(resolveExecutionPlanTabFromRoute('plan', 'tab=queue'), 'queue');
   assert.equal(resolveExecutionPlanTabFromRoute('plan', 'tab=ideas'), 'ideas');
-  assert.equal(resolveExecutionPlanTabFromRoute('plan', 'tab=unknown'), 'queue');
+  assert.equal(resolveExecutionPlanTabFromRoute('plan', 'tab=unknown'), 'graph');
   assert.equal(resolveExecutionPlanTabFromRoute('backlog', ''), 'queue');
   assert.equal(resolveExecutionPlanTabFromRoute('work-graphs', ''), 'graph');
   assert.equal(resolveExecutionPlanTabFromRoute('roadmap', ''), 'ideas');
+});
+
+test('buildMultiGraphOverview groups active, planning, and settled graphs with live node pills', () => {
+  const mkGraph = (
+    id: string,
+    status: WorkGraphProjection['graph']['status'],
+    updatedAt: string,
+    nodes: WorkGraphProjection['nodes'],
+  ): WorkGraphProjection => ({
+    graph: {
+      id,
+      version: 1,
+      project: 'farmslot-farm',
+      title: `Plan ${id}`,
+      source: { kind: 'manual' },
+      status,
+      defaultFailurePolicy: 'isolate',
+      scheduler: {},
+      createdAt: updatedAt,
+      updatedAt,
+    },
+    nodes,
+    edges: [],
+    gates: [],
+    ledger: [],
+  });
+
+  const backlogItems: BacklogItem[] = [
+    {
+      id: 'bl-1',
+      project: 'farmslot-farm',
+      title: 'Canvas overview',
+      sourceKind: 'manual',
+      sourceRef: 'PLAN-1',
+      flowType: 'dev',
+      status: 'running',
+      priority: 10,
+      createdAt: '2026-12-17T01:00:00.000Z',
+      updatedAt: '2026-12-17T01:00:00.000Z',
+    },
+  ];
+  const graphs = [
+    mkGraph('wg_done', 'done', '2026-12-17T03:00:00.000Z', []),
+    mkGraph('wg_active_2', 'waiting', '2026-12-17T02:00:00.000Z', [
+      {
+        id: 'n-2',
+        graphId: 'wg_active_2',
+        kind: 'reference',
+        status: 'waiting',
+        waitingOn: [],
+        updatedAt: '2026-12-17T02:00:00.000Z',
+        reference: { kind: 'github-pr', ref: 'PR #42', title: 'Monitor PR #42', status: 'pending' },
+      },
+    ]),
+    mkGraph('wg_active_1', 'active', '2026-12-17T04:00:00.000Z', [
+      {
+        id: 'n-1',
+        graphId: 'wg_active_1',
+        kind: 'backlog',
+        backlogItemId: 'bl-1',
+        status: 'running',
+        waitingOn: [],
+        updatedAt: '2026-12-17T04:00:00.000Z',
+      },
+      {
+        id: 'n-done',
+        graphId: 'wg_active_1',
+        kind: 'reference',
+        status: 'succeeded',
+        waitingOn: [],
+        updatedAt: '2026-12-17T04:00:00.000Z',
+        reference: { kind: 'github-pr', ref: 'PR #40', title: 'Merged base', status: 'satisfied' },
+      },
+    ]),
+  ];
+
+  const overview = buildMultiGraphOverview({ graphs, backlogItems });
+  assert.equal(isLiveWorkGraphStatus('active'), true);
+  assert.equal(isLiveWorkGraphStatus('done'), false);
+  assert.equal(overview.activeCount, 2);
+  assert.equal(overview.settledCount, 1);
+  assert.deepEqual(
+    overview.groups.map((group) => group.kind),
+    ['active', 'settled'],
+  );
+  assert.deepEqual(
+    overview.groups[0]?.cards.map((card) => card.graph.graph.id),
+    ['wg_active_1', 'wg_active_2'],
+  );
+  const firstCard = overview.groups[0]?.cards[0];
+  assert.equal(firstCard?.progressPercent, 50);
+  assert.equal(firstCard?.nodePills[0]?.title, 'Canvas overview');
+  assert.equal(firstCard?.nodePills[0]?.tone, 'warn');
+  assert.equal(firstCard?.nodePills[1]?.tone, 'ok');
+});
+
+test('execution-plan-panel removes the fleet-wide .slot-pills wall and collapses idle multiplexer notices', () => {
+  const panelSource = readFileSync(new URL('./execution-plan-panel.ts', import.meta.url), 'utf8');
+  assert.equal(panelSource.includes('class="slot-pills"'), false);
+  assert.equal(panelSource.includes('plan-active-slot-'), false);
+  assert.ok(panelSource.includes('plan-active-plans-metric'));
+  assert.equal(panelSource.includes('No restores pending, queued dispatches'), false);
 });
 
 test('AFK mode preference round-trips cleanly via canonical localStorage key', () => {

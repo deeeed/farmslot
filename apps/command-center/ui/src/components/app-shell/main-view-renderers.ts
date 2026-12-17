@@ -65,7 +65,7 @@ const ROUTE_CONTENT_RENDERERS: Record<ShellRoute, (host: AppShellHost) => Templa
     renderLazyView(
       shellLazyPanels,
       'plan',
-      () => html`<execution-plan-panel .initialTab=${'queue'}></execution-plan-panel>`,
+      () => html`<execution-plan-panel .initialTab=${'graph'}></execution-plan-panel>`,
     ),
   roadmap: () =>
     renderLazyView(

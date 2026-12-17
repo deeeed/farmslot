@@ -3,6 +3,9 @@ import { test } from 'node:test';
 
 import type { WorkGraphProjection } from '@farmslot/protocol';
 
+import { litText } from '../../testing/lit-text.js';
+
+import { renderWorkGraphOverviewCanvas } from './work-graph-overview.js';
 import {
   resolveWorkGraphHashSelection,
   resolveWorkGraphSelection,
@@ -168,12 +171,15 @@ test('multi-graph opens directly onto best active graph without mandatory invent
   assert.equal(inventory.showInventoryTable, true);
 });
 
-test('work-graph URL state reads and writes inside #plan graph tab without dropping tab param', () => {
+test('work-graph URL state reads and writes inside #plan graph tab and defaults to overview', () => {
   assert.equal(isWorkGraphUrlRoute('work-graphs', new URLSearchParams()), true);
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=graph')), true);
-  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams()), false);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams()), true);
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=queue')), false);
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=ideas')), false);
+
+  assert.equal(readWorkGraphUrlState('#plan')?.viewMode, 'overview');
+  assert.equal(readWorkGraphUrlState('#plan?tab=graph')?.viewMode, 'overview');
 
   const parsed = readWorkGraphUrlState(
     '#plan?tab=graph&workGraphProject=alpha&graph=wg_1&node=n_2&wgSort=title&wgDirection=asc',
@@ -190,6 +196,19 @@ test('work-graph URL state reads and writes inside #plan graph tab without dropp
   assert.equal(readWorkGraphUrlState('#work-graphs')?.viewMode, 'dag');
   assert.equal(readWorkGraphUrlState('#work-graphs?view=swimlanes')?.viewMode, 'swimlanes');
   assert.equal(readWorkGraphUrlState('#plan?tab=ideas&graph=wg_1'), null);
+
+  const overviewHash = buildWorkGraphUrlHash(
+    {
+      selectedProject: '',
+      selectedGraphId: 'wg_2',
+      selectedNodeKey: 'wg_2:n_5',
+      viewMode: 'overview',
+      sortKey: 'updated',
+      sortDirection: 'desc',
+    },
+    '#plan?projects=demo&graph=wg_1',
+  );
+  assert.equal(overviewHash, '#plan?projects=demo');
 
   const next = buildWorkGraphUrlHash(
     {
@@ -225,4 +244,43 @@ test('work-graph URL state reads and writes inside #plan graph tab without dropp
     ),
     null,
   );
+});
+
+test('renderWorkGraphOverviewCanvas renders grouped active graphs with live node pills and 1-click focus actions', () => {
+  const g1 = makeGraph('wg_alpha', 'active', '2026-12-17T08:00:00.000Z');
+  g1.nodes.push({
+    id: 'n_alpha_1',
+    graphId: 'wg_alpha',
+    kind: 'reference',
+    status: 'running',
+    waitingOn: [],
+    updatedAt: '2026-12-17T08:00:00.000Z',
+    reference: { kind: 'github-pr', ref: 'PR #10', title: 'Alpha task', status: 'pending' },
+  });
+  const g2 = makeGraph('wg_beta', 'waiting', '2026-12-17T07:00:00.000Z');
+  g2.nodes.push({
+    id: 'n_beta_1',
+    graphId: 'wg_beta',
+    kind: 'reference',
+    status: 'waiting',
+    waitingOn: [],
+    updatedAt: '2026-12-17T07:00:00.000Z',
+    reference: { kind: 'github-pr', ref: 'PR #11', title: 'Beta monitor', status: 'pending' },
+  });
+
+  const markup = litText(
+    renderWorkGraphOverviewCanvas({
+      graphs: [g1, g2],
+      backlogItems: [],
+      onFocusGraph: () => undefined,
+      onFocusNode: () => undefined,
+    }),
+  );
+  assert.match(markup, /data-testid="?work-graph-multi-overview"?/);
+  assert.match(markup, /data-testid="?multi-graph-group-active"?/);
+  assert.match(markup, /data-testid="?multi-graph-card-wg_alpha"?/);
+  assert.match(markup, /data-testid="?multi-graph-card-wg_beta"?/);
+  assert.match(markup, /data-testid="?multi-graph-node-pill-n_alpha_1"?/);
+  assert.match(markup, /data-testid="?multi-graph-focus-wg_alpha"?/);
+  assert.match(markup, /data-testid="?multi-graph-swimlanes-wg_beta"?/);
 });

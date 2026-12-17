@@ -95,6 +95,7 @@ import {
   reorderWorkGraphLaneRpc,
   upsertWorkGraphEdgeRpc,
 } from './work-graph-mutations.js';
+import { renderWorkGraphOverviewCanvas, workGraphOverviewStyles } from './work-graph-overview.js';
 import {
   defaultWorkGraphSortDirection,
   resolveWorkGraphHashSelection,
@@ -162,7 +163,7 @@ export class WorkGraphPanel extends LitElement {
   @state() private selectedProject = '';
   @state() private selectedGraphId = '';
   @state() private selectedNodeKey = '';
-  @state() private viewMode: WorkGraphCanvasViewMode = 'dag';
+  @state() private viewMode: WorkGraphCanvasViewMode = 'overview';
   @state() private sortKey: WorkGraphSortKey = 'updated';
   @state() private sortDirection: WorkGraphSortDirection = 'desc';
   @state() private showInventoryList = false;
@@ -215,6 +216,7 @@ export class WorkGraphPanel extends LitElement {
     workGraphPanelStyles,
     workInventoryTableStyles,
     workGraphCanvasBarStyles,
+    workGraphOverviewStyles,
     workGraphSwimlanesStyles,
     workGraphQuickDropStyles,
     workGraphEdgeControlsStyles,
@@ -315,8 +317,10 @@ export class WorkGraphPanel extends LitElement {
     });
     this.selectedGraphId = resolved.selectedGraphId;
     this.selectedNodeKey = resolved.selectedNodeKey;
-    // Rewrite hash only when the URL carried a graph outside the filtered set.
-    if (resolved.changed) queueMicrotask(() => this.writeUrlState());
+    // Rewrite hash only when the URL carried a focused graph outside the filtered set.
+    if (this.viewMode !== 'overview' && resolved.changed) {
+      queueMicrotask(() => this.writeUrlState());
+    }
   }
 
   private writeUrlState() {
@@ -358,6 +362,20 @@ export class WorkGraphPanel extends LitElement {
     if (this.viewMode === mode) return;
     this.viewMode = mode;
     this.mutationError = '';
+    if (mode === 'overview') {
+      this.selectedNodeKey = '';
+    } else if (!this.selectedGraphId) {
+      const { selectedId } = resolveWorkGraphSelection(this.filteredActiveGraphs(), '');
+      this.selectedGraphId = selectedId;
+    }
+    this.writeUrlState();
+  }
+
+  private focusGraph(graphId: string, mode: 'dag' | 'swimlanes' = 'dag', nodeId = '') {
+    this.selectedGraphId = graphId;
+    this.showInventoryList = false;
+    this.viewMode = mode;
+    this.selectedNodeKey = nodeId ? `${graphId}:${nodeId}` : '';
     this.writeUrlState();
   }
 
@@ -375,6 +393,7 @@ export class WorkGraphPanel extends LitElement {
   private selectGraph(graphId: string) {
     this.selectedGraphId = graphId;
     this.showInventoryList = false;
+    if (this.viewMode === 'overview') this.viewMode = 'dag';
     if (!this.selectedNodeKey.startsWith(`${graphId}:`)) this.selectedNodeKey = '';
     this.writeUrlState();
   }
@@ -540,12 +559,13 @@ export class WorkGraphPanel extends LitElement {
   private backlogHash(item: BacklogItem): string {
     const { params: current } = parseHashRoute();
     const params = new URLSearchParams();
+    params.set('tab', 'queue');
     for (const key of ['projects', 'machines']) {
       const value = current.get(key);
       if (value) params.set(key, value);
     }
     params.set('item', item.id);
-    return buildHash('backlog', params);
+    return buildHash('plan', params);
   }
 
   private dispatchHash(item?: BacklogItem): string {
@@ -1225,8 +1245,41 @@ export class WorkGraphPanel extends LitElement {
     });
   }
 
+  private toggleQuickDrop(project: string) {
+    this.quickDropOpen = !this.quickDropOpen;
+    this.quickDropError = '';
+    if (this.quickDropOpen && !this.quickDropProject) this.quickDropProject = project;
+  }
+
   private renderGraph(graph: WorkGraphProjection, graphs: WorkGraphProjection[]) {
     const backlogById = this.backlogById();
+    const mutationsDisabled = this.demoGraphs === null && !this.commandsReady;
+    const isOverview = this.viewMode === 'overview';
+    const switcherBar = renderWorkGraphSwitcherBar({
+      graphs,
+      selectedGraph: isOverview ? null : graph,
+      viewMode: this.viewMode,
+      quickDropOpen: this.quickDropOpen,
+      onSelectGraph: (graphId) => this.focusGraph(graphId, 'dag'),
+      onSelectViewMode: (mode) => this.setViewMode(mode),
+      onToggleQuickDrop: () => this.toggleQuickDrop(graph.graph.project),
+      onOpenInventory: () => this.backToInventory(),
+    });
+    if (isOverview) {
+      return html`
+        <section class="graph">
+          <div>
+            ${switcherBar} ${this.renderQuickDropSection(graph, backlogById, mutationsDisabled)}
+          </div>
+          ${renderWorkGraphOverviewCanvas({
+            graphs,
+            backlogItems: this.activeBacklogItems(),
+            onFocusGraph: (graphId, mode) => this.focusGraph(graphId, mode),
+            onFocusNode: (graphId, nodeId) => this.focusGraph(graphId, 'dag', nodeId),
+          })}
+        </section>
+      `;
+    }
     const overlay = buildWorkGraphExecutionOverlay({
       graph,
       backlogItems: this.activeBacklogItems(),
@@ -1243,7 +1296,6 @@ export class WorkGraphPanel extends LitElement {
       slots: this.slots,
       globalFilters: this.globalFilters,
     });
-    const mutationsDisabled = this.demoGraphs === null && !this.commandsReady;
     const primaryCanvas =
       this.viewMode === 'swimlanes'
         ? this.renderSwimlanesCanvas(graph, board, mutationsDisabled)
@@ -1252,23 +1304,7 @@ export class WorkGraphPanel extends LitElement {
     return html`
       <section class="graph">
         <div>
-          ${renderWorkGraphSwitcherBar({
-            graphs,
-            selectedGraph: graph,
-            viewMode: this.viewMode,
-            quickDropOpen: this.quickDropOpen,
-            onSelectGraph: (graphId) => this.selectGraph(graphId),
-            onSelectViewMode: (mode) => this.setViewMode(mode),
-            onToggleQuickDrop: () => {
-              this.quickDropOpen = !this.quickDropOpen;
-              this.quickDropError = '';
-              if (this.quickDropOpen && !this.quickDropProject) {
-                this.quickDropProject = graph.graph.project;
-              }
-            },
-            onOpenInventory: () => this.backToInventory(),
-          })}
-          ${this.renderQuickDropSection(graph, backlogById, mutationsDisabled)}
+          ${switcherBar} ${this.renderQuickDropSection(graph, backlogById, mutationsDisabled)}
           <div class="graph-head">
             <div>
               <div class="title">${graph.graph.title}</div>
@@ -1370,10 +1406,9 @@ export class WorkGraphPanel extends LitElement {
     return html`
       <div class="header">
         <div>
-          <h1>Work Graphs</h1>
+          <h1>Execution Plan Canvas</h1>
           <div class="subtitle">
-            ADR-040 dependency DAGs that make multi-backlog implementations readable before they
-            dispatch.
+            Visual multi-graph overview with 1-click focus into dependency maps and slot swimlanes.
           </div>
         </div>
         <select

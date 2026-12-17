@@ -14,7 +14,10 @@ test('redirectSystemPath maps Desktop Copy link URLs to matching Companion route
       'farmslot://view/#copilot?projects=core&token=secret&draft=private',
       '/(tabs)/copilot?projects=core',
     ],
-    ['farmslot://view/#work-graphs?graph=wg_1&node=wn_2', '/work-graphs?graph=wg_1&node=wn_2'],
+    [
+      'farmslot://view/#work-graphs?graph=wg_1&node=wn_2',
+      '/(tabs)/plan?tab=graph&graph=wg_1&node=wn_2',
+    ],
     ['farmslot://view/#prs?prSection=automation&prTab=rules', '/pr-automation?prTab=rules'],
     ['farmslot://view/#terminal?machines=mini', '/(tabs)/workers?machines=mini'],
     [

@@ -161,7 +161,7 @@ export const workGraphCanvasBarStyles = css`
 
 export function renderWorkGraphSwitcherBar(options: {
   graphs: readonly WorkGraphProjection[];
-  selectedGraph: WorkGraphProjection;
+  selectedGraph: WorkGraphProjection | null;
   viewMode: WorkGraphCanvasViewMode;
   quickDropOpen: boolean;
   onSelectGraph: (graphId: string) => void;
@@ -170,26 +170,26 @@ export function renderWorkGraphSwitcherBar(options: {
   onOpenInventory: () => void;
 }): TemplateResult {
   const ordered = orderWorkGraphsForAutoOpen(options.graphs);
+  const selectedId = options.viewMode === 'overview' ? '' : (options.selectedGraph?.graph.id ?? '');
   return html`
     <div class="canvas-switcher-bar" data-testid="work-graph-switcher-bar">
       <div class="canvas-switcher-left">
-        <span class="canvas-switcher-label">Active plan</span>
+        <span class="canvas-switcher-label">Plan canvas</span>
         <select
           class="canvas-switcher-select"
           aria-label="Switch active work graph"
           data-testid="work-graph-switcher"
-          .value=${options.selectedGraph.graph.id}
+          .value=${selectedId}
           @change=${(event: Event) => {
             const nextId = (event.target as HTMLSelectElement).value;
-            if (nextId) options.onSelectGraph(nextId);
+            if (!nextId) options.onSelectViewMode('overview');
+            else options.onSelectGraph(nextId);
           }}
         >
+          <option value="" ?selected=${!selectedId}>All active plans (Overview)</option>
           ${ordered.map(
             (candidate) => html`
-              <option
-                value=${candidate.graph.id}
-                ?selected=${candidate.graph.id === options.selectedGraph.graph.id}
-              >
+              <option value=${candidate.graph.id} ?selected=${candidate.graph.id === selectedId}>
                 ${candidate.graph.title} (${candidate.graph.status} · ${candidate.nodes.length}
                 nodes)
               </option>
@@ -206,12 +206,22 @@ export function renderWorkGraphSwitcherBar(options: {
           <button
             type="button"
             role="tab"
+            class=${`canvas-view-btn ${options.viewMode === 'overview' ? 'active' : ''}`}
+            aria-selected=${options.viewMode === 'overview' ? 'true' : 'false'}
+            data-testid="work-graph-view-overview"
+            @click=${() => options.onSelectViewMode('overview')}
+          >
+            Overview
+          </button>
+          <button
+            type="button"
+            role="tab"
             class=${`canvas-view-btn ${options.viewMode === 'swimlanes' ? 'active' : ''}`}
             aria-selected=${options.viewMode === 'swimlanes' ? 'true' : 'false'}
             data-testid="work-graph-view-swimlanes"
             @click=${() => options.onSelectViewMode('swimlanes')}
           >
-            Swimlanes (Slots)
+            Swimlanes
           </button>
           <button
             type="button"
@@ -221,7 +231,7 @@ export function renderWorkGraphSwitcherBar(options: {
             data-testid="work-graph-view-dag"
             @click=${() => options.onSelectViewMode('dag')}
           >
-            Dependency Map (DAG)
+            DAG
           </button>
         </div>
       </div>

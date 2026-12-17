@@ -12,6 +12,8 @@ import type {
   RunListRow,
   SlotMultiplexerSummary,
   SlotStatus,
+  WorkGraphListResult,
+  WorkGraphProjection,
 } from '@farmslot/protocol';
 import {
   AFK_MODE_DEFAULTS,
@@ -29,9 +31,10 @@ import {
   queueQuery,
   runHistoryQuery,
   subscribe,
+  workGraphsQuery,
 } from '../../state.js';
 import { safeLsGet, safeLsSet } from '../../utils/storage.js';
-import { navigateHash, parseHashRoute } from '../../utils/url-state.js';
+import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
@@ -46,12 +49,13 @@ import {
 } from './execution-plan-lazy-tabs.js';
 import {
   AFK_MODE_STORAGE_KEY,
+  DEFAULT_EXECUTION_PLAN_TAB,
   EXECUTION_PLAN_TABS,
   type ExecutionPlanTab,
   filterMultiplexerInputs,
-  formatElapsedCompact,
   formatSpendUsd,
   isExecutionPlanTab,
+  isLiveWorkGraphStatus,
   parkedCategoryLabel,
   parseAfkModePreference,
   restoreTriggerLabel,
@@ -69,9 +73,9 @@ function writeStoredAfkMode(enabled: boolean): void {
 
 @customElement('execution-plan-panel')
 export class ExecutionPlanPanel extends LitElement {
-  @property({ type: String }) initialTab: ExecutionPlanTab = 'queue';
+  @property({ type: String }) initialTab: ExecutionPlanTab = DEFAULT_EXECUTION_PLAN_TAB;
 
-  @state() private _activeTab: ExecutionPlanTab = 'queue';
+  @state() private _activeTab: ExecutionPlanTab = DEFAULT_EXECUTION_PLAN_TAB;
   @state() private _afkMode = readStoredAfkMode();
   @state() private _guideOpen = false;
   @state() private _digestCollapsed = false;
@@ -79,6 +83,7 @@ export class ExecutionPlanPanel extends LitElement {
   @state() private _slots: SlotStatus[] = [];
   @state() private _runs: RunListRow[] = [];
   @state() private _queueItems: QueueItem[] = [];
+  @state() private _graphs: WorkGraphProjection[] = [];
   @state() private _globalFilters: GlobalFilters = { projects: [], machines: [] };
   @state() private _busyKey = '';
   @state() private _actionMessage = '';
@@ -91,6 +96,9 @@ export class ExecutionPlanPanel extends LitElement {
     this._syncState(getState()),
   );
   private readonly _runsQuery = new ResourceQueryController<RunListResult>(this, () =>
+    this._syncState(getState()),
+  );
+  private readonly _graphsQuery = new ResourceQueryController<WorkGraphListResult>(this, () =>
     this._syncState(getState()),
   );
   private _unsub?: () => void;
@@ -106,6 +114,7 @@ export class ExecutionPlanPanel extends LitElement {
     this._fleetQuery.setQuery(fleetQuery);
     this._queueQuery.setQuery(queueQuery);
     this._runsQuery.setQuery(runHistoryQuery);
+    this._graphsQuery.setQuery(workGraphsQuery);
     this._syncState(getState());
     this._unsub = subscribe((state) => this._syncState(state));
     this._unsubLazyTabs = executionPlanLazyTabs.subscribe(() => this.requestUpdate());
@@ -153,21 +162,23 @@ export class ExecutionPlanPanel extends LitElement {
     this._queueItems = this._queueQuery.state.data?.items ?? state.queueItems ?? [];
     const queryRuns = this._runsQuery.state.data?.runs;
     this._runs = queryRuns && queryRuns.length > 0 ? queryRuns : state.runs;
+    this._graphs = this._graphsQuery.state.data?.graphs ?? [];
     this._globalFilters = state.globalFilters;
   }
 
   private _selectTab(tab: ExecutionPlanTab): void {
     this._activeTab = tab;
-    const { route } = parseHashRoute();
-    if (route === 'plan') {
-      navigateHash(tab === 'queue' ? '#plan' : `#plan?tab=${tab}`, 'replace');
-    } else if (tab === 'graph') {
-      navigateHash('#plan?tab=graph');
-    } else if (tab === 'ideas') {
-      navigateHash('#plan?tab=ideas');
-    } else {
-      navigateHash('#plan');
+    void executionPlanLazyTabs.load(tab);
+    const { route, params } = parseHashRoute();
+    const next = new URLSearchParams();
+    for (const key of ['projects', 'machines'] as const) {
+      const val = params.get(key);
+      if (val) next.set(key, val);
     }
+    if (tab !== DEFAULT_EXECUTION_PLAN_TAB) {
+      next.set('tab', tab);
+    }
+    navigateHash(buildHash('plan', next), route === 'plan' ? 'replace' : 'push');
   }
 
   private _toggleAfkMode(): void {
@@ -241,16 +252,21 @@ export class ExecutionPlanPanel extends LitElement {
     }
   }
 
-  private _renderMultiplexerStrip(summary: SlotMultiplexerSummary) {
+  private _renderMultiplexerStrip(
+    summary: SlotMultiplexerSummary,
+    activePlansCount: number,
+    totalPlansCount: number,
+  ) {
     return html`
       <section class="strip" data-testid="plan-slot-multiplexer-strip">
         <div class="strip-top">
           <div class="strip-metrics">
-            <div class="metric-block" data-testid="plan-active-slots-metric">
-              <span class="metric-label">Active Slots</span>
-              <span class="metric-val ok"
-                >${summary.activeSlots.count}/${summary.totalEnabledSlots}</span
-              >
+            <div class="metric-block" data-testid="plan-active-plans-metric">
+              <span class="metric-label">Active Plans</span>
+              <span class="metric-val ok">${activePlansCount}</span>
+              ${totalPlansCount > activePlansCount
+                ? html`<span class="slot-pill-meta">/ ${totalPlansCount} total</span>`
+                : nothing}
               ${summary.offSlotReviewsCount > 0
                 ? html`<span class="slot-pill-meta"
                     >+${summary.offSlotReviewsCount} off-slot review</span
@@ -269,7 +285,7 @@ export class ExecutionPlanPanel extends LitElement {
               <span class="metric-label">Parked (0 slots)</span>
               <span class="metric-val">${summary.parkedRuns.total}</span>
               <span class="slot-pill-meta">
-                (${summary.parkedRuns.detachedCiWatch.length} CI ·
+                (${summary.parkedRuns.detachedCiWatch.length} monitored ·
                 ${summary.parkedRuns.needsDecision.length} decision ·
                 ${summary.parkedRuns.paused.length} paused)
               </span>
@@ -310,30 +326,6 @@ export class ExecutionPlanPanel extends LitElement {
               Auto-park ${AFK_MODE_DEFAULTS.waitPolicy} · onFailure: ${AFK_MODE_DEFAULTS.onFailure}
               · off-slot reviews
             </div>`
-          : nothing}
-        ${summary.activeSlots.items.length > 0
-          ? html`
-              <div class="slot-pills">
-                ${summary.activeSlots.items.map(
-                  (slot) => html`
-                    <button
-                      type="button"
-                      class="slot-pill"
-                      data-testid=${`plan-active-slot-${slot.slotId}`}
-                      @click=${() => navigateHash(`#slot/${encodeURIComponent(slot.slotId)}`)}
-                    >
-                      <span>${slot.slotId}</span>
-                      <span class="slot-pill-meta"
-                        >${slot.project} ·
-                        ${slot.title}${slot.elapsedMs !== null
-                          ? ` · ${formatElapsedCompact(slot.elapsedMs)}`
-                          : ''}</span
-                      >
-                    </button>
-                  `,
-                )}
-              </div>
-            `
           : nothing}
       </section>
     `;
@@ -448,15 +440,13 @@ export class ExecutionPlanPanel extends LitElement {
       summary.restorePending.length > 0 ||
       summary.queuedDispatches.length > 0 ||
       summary.parkedRuns.total > 0;
+    if (!hasAny && !this._actionMessage && !this._actionError) {
+      return html``;
+    }
     return html`
       <section class="multiplexer-panel" data-testid="plan-queue-multiplexer">
         ${this._actionMessage ? html`<div class="notice-ok">${this._actionMessage}</div>` : nothing}
         ${this._actionError ? html`<div class="notice-err">${this._actionError}</div>` : nothing}
-        ${!hasAny
-          ? html`<div class="empty-note">
-              No restores pending, queued dispatches, or 0-slot parked runs right now.
-            </div>`
-          : nothing}
         ${summary.restorePending.length > 0
           ? html`
               <div class="lane-title restore">
@@ -549,7 +539,7 @@ export class ExecutionPlanPanel extends LitElement {
           : nothing}
         ${summary.parkedRuns.total > 0
           ? html`
-              <div class="lane-title">Parked Runs — 0 Slots Held (${summary.parkedRuns.total})</div>
+              <div class="lane-title">Parked Runs (0 Slots Held · ${summary.parkedRuns.total})</div>
               <div class="lane-rows">
                 ${summary.parkedRuns.all.map((run) => this._renderParkedRunRow(run))}
               </div>
@@ -612,10 +602,17 @@ export class ExecutionPlanPanel extends LitElement {
     });
     const summary = buildSlotMultiplexerSummary(filtered);
     const digest = buildAfkDigest({ runs: filtered.runs });
+    const scopedGraphs =
+      this._globalFilters.projects.length > 0
+        ? this._graphs.filter((entry) => this._globalFilters.projects.includes(entry.graph.project))
+        : this._graphs;
+    const activePlansCount = scopedGraphs.filter((entry) =>
+      isLiveWorkGraphStatus(entry.graph.status),
+    ).length;
 
     return html`
       <div class="plan-shell" data-testid="execution-plan-panel">
-        ${this._renderMultiplexerStrip(summary)}
+        ${this._renderMultiplexerStrip(summary, activePlansCount, scopedGraphs.length)}
         ${renderExecutionPlanGuide({
           open: this._guideOpen,
           onClose: () => {

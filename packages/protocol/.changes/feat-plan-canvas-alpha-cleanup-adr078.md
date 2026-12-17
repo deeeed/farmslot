@@ -1,0 +1,2 @@
+- Normalize legacy `#roadmap`, `#backlog`, and `#work-graphs` planning routes onto canonical `#plan?tab=ideas|queue|graph` view links while retaining all query parameters and Companion entity mappings.
+- Default `EXECUTION_PLAN_TABS` (`DEFAULT_EXECUTION_PLAN_TAB`) to `graph` and add `buildMultiGraphOverview` / `isLiveWorkGraphStatus` shared projection helpers for Multi-Graph Canvas Overview.

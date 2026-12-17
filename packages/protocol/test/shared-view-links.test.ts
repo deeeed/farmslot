@@ -650,6 +650,26 @@ test('plan, drops, aliases and newly registered view parameters validate and san
   );
   assert.equal(sanitizeShareableViewRoute('#clipboard?drop=drop-1'), '#drops?drop=drop-1');
   assert.equal(sanitizeShareableViewRoute('#violations'), '#intelligence');
+  assert.equal(
+    sanitizeShareableViewRoute('#roadmap?projects=farmslot-farm&item=ri_test'),
+    '#plan?tab=ideas&projects=farmslot-farm&item=ri_test',
+  );
+  assert.equal(
+    sanitizeShareableViewRoute('#backlog?item=bl_1&mode=edit&machines=mini'),
+    '#plan?tab=queue&item=bl_1&mode=edit&machines=mini',
+  );
+  assert.equal(
+    sanitizeShareableViewRoute('#work-graphs?graph=wg_1&node=wn_2&projects=core'),
+    '#plan?tab=graph&graph=wg_1&node=wn_2&projects=core',
+  );
+  const sharedRoadmap = resolveSharedViewLink(
+    { route: '#roadmap?projects=farmslot-farm&item=ri_test' },
+    base,
+  );
+  assert.equal(sharedRoadmap.status, 'available');
+  if (sharedRoadmap.status === 'available') {
+    assert.equal(sharedRoadmap.route, '#plan?tab=ideas&projects=farmslot-farm&item=ri_test');
+  }
 });
 
 test('sanitizeShareableViewRoute strips private parameters and supports OTA-skew fallback safely', () => {
@@ -743,7 +763,7 @@ test('bidirectional route mappings cover plan, drops, copilot, work-graphs, pr-a
     },
     {
       companion: { pathname: '/work-graphs', params: { graph: 'wg_1', node: 'wn_2' } },
-      expectedRoute: '#work-graphs?graph=wg_1&node=wn_2',
+      expectedRoute: '#plan?tab=graph&graph=wg_1&node=wn_2',
       expectedNativePath: '/work-graphs',
     },
     {
@@ -872,7 +892,10 @@ test('Desktop view links round-trip into Companion Expo Router paths and strip p
       'farmslot://view/#copilot?projects=core&token=secret&draft=hi',
       '/(tabs)/copilot?projects=core',
     ],
-    ['farmslot://view/#work-graphs?graph=wg_1&node=wn_2', '/work-graphs?graph=wg_1&node=wn_2'],
+    [
+      'farmslot://view/#work-graphs?graph=wg_1&node=wn_2',
+      '/(tabs)/plan?tab=graph&graph=wg_1&node=wn_2',
+    ],
     ['farmslot://view/#prs?prSection=automation&prTab=rules', '/pr-automation?prTab=rules'],
     [
       'farmslot://view/#prs?pr=42&repo=deeeed%2Ffarmslot',

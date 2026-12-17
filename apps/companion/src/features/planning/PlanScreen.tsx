@@ -22,8 +22,6 @@ import {
 import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { ScrollJumpControls } from '../../components/ScrollJumpControls';
-import { LivePulseDot } from '../../components/ui/LivePulseDot';
-import { ScalePressable } from '../../components/ui/ScalePressable';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
@@ -246,7 +244,7 @@ const WorkGraphCard = React.memo(function WorkGraphCard({
   onSelect: (id: string) => void;
 }) {
   return (
-    <View style={styles.card}>
+    <View style={styles.card} testID={`companion-plan-graph-${projection.graph.id}`}>
       <Pressable onPress={() => onSelect(projection.graph.id)}>
         <View style={styles.rowBetween}>
           <Text style={styles.cardHeading}>{projection.graph.title}</Text>
@@ -256,6 +254,17 @@ const WorkGraphCard = React.memo(function WorkGraphCard({
           {projection.graph.project} · {projection.nodes.length} nodes · {projection.edges.length}{' '}
           edges
         </Text>
+        {projection.nodes.length > 0 ? (
+          <View style={styles.nodePillRow}>
+            {projection.nodes.slice(0, 4).map((node) => (
+              <View key={node.id} style={styles.nodePill}>
+                <Text style={styles.nodePillText} numberOfLines={1}>
+                  {node.reference?.title ?? node.backlogItemId ?? node.id} · {node.status}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
       </Pressable>
       {expanded ? (
         <View style={styles.graphNodes}>
@@ -364,14 +373,10 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
       <View style={styles.headerContent}>
         <CollapsibleLargeTitle title="Plan" scrollY={scrollY} />
 
-        {/* Slot Multiplexer Strip */}
+        {/* Plan Summary Strip */}
         <View style={styles.stripCard} testID="companion-plan-multiplexer-strip">
           <View style={styles.metricRow}>
-            <MetricChip
-              label="Active"
-              value={`${summary.activeSlots.count}/${summary.totalEnabledSlots}`}
-              tone="ok"
-            />
+            <MetricChip label="Active Plans" value={String(state.activePlansCount)} tone="ok" />
             <MetricChip
               label="Restore"
               value={String(summary.restorePending.length)}
@@ -400,25 +405,6 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
             <Text style={styles.constrainedHint}>
               Constrained pool (&lt;= 2 slots): automatic free-slot multiplexing active
             </Text>
-          ) : null}
-
-          {summary.activeSlots.items.length > 0 ? (
-            <View style={styles.slotPillRow}>
-              {summary.activeSlots.items.map((slot) => (
-                <ScalePressable
-                  key={slot.slotId}
-                  haptic="selection"
-                  style={styles.slotPill}
-                  onPress={() => actions.openSlot(slot.slotId)}
-                >
-                  <LivePulseDot color={colors.statusOk} active size={6} />
-                  <Text style={styles.slotPillName}>{slot.slotId}</Text>
-                  <Text style={styles.slotPillTitle} numberOfLines={1}>
-                    {slot.title}
-                  </Text>
-                </ScalePressable>
-              ))}
-            </View>
           ) : null}
         </View>
 
@@ -479,6 +465,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
       actions,
       digest,
       scrollY,
+      state.activePlansCount,
       state.afkMode,
       state.busyKey,
       state.digestDismissed,
@@ -747,26 +734,21 @@ const styles = StyleSheet.create({
     fontSize: fonts.sizeSm,
     fontWeight: '800',
   },
-  slotPillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-  slotPill: {
-    alignItems: 'center',
+  nodePillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: spacing.xs },
+  nodePill: {
     backgroundColor: colors.bgSurface,
-    borderColor: colors.statusOk + '99',
+    borderColor: colors.borderSubtle,
     borderRadius: radii.pill,
     borderWidth: 1,
-    flexDirection: 'row',
-    gap: spacing.xs + 2,
     maxWidth: '100%',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 5,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
   },
-  slotPillName: {
-    color: colors.statusOk,
+  nodePillText: {
+    color: colors.textSecondary,
     fontFamily: fonts.mono,
     fontSize: fonts.sizeXs,
-    fontWeight: '700',
   },
-  slotPillTitle: { color: colors.textSecondary, fontSize: fonts.sizeXs, maxWidth: 160 },
   digestCard: {
     backgroundColor: colors.bgCard,
     borderColor: colors.accent + '88',

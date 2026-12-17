@@ -1,4 +1,6 @@
 import {
+  buildMultiGraphOverview,
+  DEFAULT_EXECUTION_PLAN_TAB,
   EXECUTION_PLAN_TABS,
   type ExecutionPlanTab,
   type ExecutionPlanTabOption,
@@ -8,6 +10,7 @@ import {
   formatPlanSpendUsd,
   formatQueueRestoreTriggerLabel,
   isExecutionPlanTab,
+  isLiveWorkGraphStatus,
   parseAfkModePreference,
   type QueueItem,
   type RunListRow,
@@ -21,8 +24,11 @@ import type { ShellRoute } from '../app-shell-nav-model.js';
 export type { ExecutionPlanTab };
 export type ExecutionPlanTabItem = ExecutionPlanTabOption;
 export {
+  buildMultiGraphOverview,
+  DEFAULT_EXECUTION_PLAN_TAB,
   EXECUTION_PLAN_TABS,
   isExecutionPlanTab,
+  isLiveWorkGraphStatus,
   parseAfkModePreference,
   serializeAfkModePreference,
 };
@@ -38,7 +44,7 @@ export function resolveExecutionPlanTabFromRoute(
   if (route === 'backlog') return 'queue';
   const params = new URLSearchParams(hashQuery);
   const requested = params.get('tab');
-  return isExecutionPlanTab(requested) ? requested : 'queue';
+  return isExecutionPlanTab(requested) ? requested : DEFAULT_EXECUTION_PLAN_TAB;
 }
 
 export type FilteredMultiplexerInputs = FilteredPlanMultiplexerInputs;

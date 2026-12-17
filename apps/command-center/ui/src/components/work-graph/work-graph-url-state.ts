@@ -14,7 +14,7 @@ export const WORK_GRAPH_VIEW_PARAM = 'view';
 export const WORK_GRAPH_SORT_PARAM = 'wgSort';
 export const WORK_GRAPH_SORT_DIRECTION_PARAM = 'wgDirection';
 
-export type WorkGraphCanvasViewMode = 'swimlanes' | 'dag';
+export type WorkGraphCanvasViewMode = 'overview' | 'swimlanes' | 'dag';
 
 export const WORK_GRAPH_SORT_URL = {
   sortParam: WORK_GRAPH_SORT_PARAM,
@@ -42,20 +42,28 @@ export interface WorkGraphUrlWriteState {
   sortDirection: WorkGraphSortDirection;
 }
 
-export function defaultWorkGraphViewModeForRoute(route: string): WorkGraphCanvasViewMode {
-  return route === 'plan' ? 'swimlanes' : 'dag';
+export function defaultWorkGraphViewModeForRoute(
+  route: string,
+  hasExplicitGraph = false,
+): WorkGraphCanvasViewMode {
+  if (route === 'plan') return hasExplicitGraph ? 'swimlanes' : 'overview';
+  return 'dag';
 }
 
 export function parseWorkGraphViewMode(
   raw: string | null | undefined,
   route: string,
+  hasExplicitGraph = false,
 ): WorkGraphCanvasViewMode {
-  if (raw === 'swimlanes' || raw === 'dag') return raw;
-  return defaultWorkGraphViewModeForRoute(route);
+  if (raw === 'overview' || raw === 'swimlanes' || raw === 'dag') return raw;
+  return defaultWorkGraphViewModeForRoute(route, hasExplicitGraph);
 }
 
 export function isWorkGraphUrlRoute(route: string, params: URLSearchParams): boolean {
-  return route === 'work-graphs' || (route === 'plan' && params.get('tab') === 'graph');
+  if (route === 'work-graphs') return true;
+  if (route !== 'plan') return false;
+  const tab = params.get('tab');
+  return !tab || tab === 'graph';
 }
 
 export function readWorkGraphUrlState(
@@ -64,11 +72,12 @@ export function readWorkGraphUrlState(
   const { route, params } = parseHashRoute(hash);
   if (!isWorkGraphUrlRoute(route, params)) return null;
   const sort = parseWorkInventorySort(params, WORK_GRAPH_SORT_URL);
+  const rawGraphId = params.get(WORK_GRAPH_GRAPH_PARAM)?.trim() ?? '';
   return {
     selectedProject: params.get(WORK_GRAPH_PROJECT_PARAM)?.trim() ?? '',
-    rawGraphId: params.get(WORK_GRAPH_GRAPH_PARAM)?.trim() ?? '',
+    rawGraphId,
     rawNodeId: params.get(WORK_GRAPH_NODE_PARAM)?.trim() ?? '',
-    viewMode: parseWorkGraphViewMode(params.get(WORK_GRAPH_VIEW_PARAM), route),
+    viewMode: parseWorkGraphViewMode(params.get(WORK_GRAPH_VIEW_PARAM), route, Boolean(rawGraphId)),
     sortKey: sort.key,
     sortDirection: sort.direction,
   };
@@ -82,15 +91,17 @@ export function buildWorkGraphUrlHash(
   if (!isWorkGraphUrlRoute(route, params)) return null;
   if (state.selectedProject) params.set(WORK_GRAPH_PROJECT_PARAM, state.selectedProject);
   else params.delete(WORK_GRAPH_PROJECT_PARAM);
-  const graphId = state.selectedGraphId;
-  const nodeId = state.selectedNodeKey.startsWith(`${graphId}:`)
-    ? state.selectedNodeKey.slice(graphId.length + 1)
-    : '';
+  const isOverview = state.viewMode === 'overview';
+  const graphId = isOverview ? '' : state.selectedGraphId;
+  const nodeId =
+    !isOverview && state.selectedNodeKey.startsWith(`${graphId}:`)
+      ? state.selectedNodeKey.slice(graphId.length + 1)
+      : '';
   if (graphId) params.set(WORK_GRAPH_GRAPH_PARAM, graphId);
   else params.delete(WORK_GRAPH_GRAPH_PARAM);
   if (graphId && nodeId) params.set(WORK_GRAPH_NODE_PARAM, nodeId);
   else params.delete(WORK_GRAPH_NODE_PARAM);
-  const defaultView = defaultWorkGraphViewModeForRoute(route);
+  const defaultView = defaultWorkGraphViewModeForRoute(route, Boolean(graphId));
   if (state.viewMode && state.viewMode !== defaultView) {
     params.set(WORK_GRAPH_VIEW_PARAM, state.viewMode);
   } else {

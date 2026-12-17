@@ -189,13 +189,16 @@ test('Fleet is #1 in primary operational nav and Co-Pilot/Dispatch are demoted t
   assert.equal(disconnected.primary[0]?.route, 'onboarding');
   assert.equal(disconnected.primary[1]?.route, 'fleet');
 
-  // Enabling alpha features appends alpha routes in secondary without disturbing primary order.
+  // Enabling alpha features appends remaining alpha routes in secondary without restoring removed planning menus.
   const withAlpha = visibleShellNavSections('connected', { ...defaults, alphaFeatures: true });
   assert.deepEqual(
     withAlpha.primary.map((item) => item.route),
     ['fleet', 'terminal', 'plan', 'runs', 'prs', 'decisions', 'devices', 'drops'],
   );
-  assert.ok(withAlpha.secondary.some((item) => item.route === 'roadmap'));
+  assert.equal(
+    withAlpha.secondary.some((item) => ['roadmap', 'backlog', 'work-graphs'].includes(item.route)),
+    false,
+  );
   assert.ok(withAlpha.secondary.some((item) => item.route === 'evals'));
 });
 
@@ -208,6 +211,10 @@ test('isShellRouteEnabled gates copilot, devices, drops/clipboard, and alpha rou
   assert.equal(isShellRouteEnabled('fleet', defaults), true);
   assert.equal(isShellRouteEnabled('evals', defaults), false);
   assert.equal(isShellRouteEnabled('violations', defaults), false);
+  // Legacy planning alias routes remain reachable even with alphaFeatures disabled so they normalize to #plan.
+  assert.equal(isShellRouteEnabled('roadmap', defaults), true);
+  assert.equal(isShellRouteEnabled('backlog', defaults), true);
+  assert.equal(isShellRouteEnabled('work-graphs', defaults), true);
 
   assert.equal(isShellRouteEnabled('copilot', { ...defaults, copilot: false }), false);
   assert.equal(isShellRouteEnabled('devices', { ...defaults, devices: false }), false);

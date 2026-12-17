@@ -1,8 +1,6 @@
 import { createLazyViewRegistry } from '../../utils/lazy-views.js';
 import { hashParams } from '../../utils/url-state.js';
 import type { ShellRoute } from '../app-shell-nav-model.js';
-import { executionPlanLazyTabs } from '../plan/execution-plan-lazy-tabs.js';
-import { isExecutionPlanTab } from '../plan/execution-plan-model.js';
 
 import {
   setLoadedAccountMenuModule,
@@ -264,11 +262,26 @@ export function preloadShellRoutePanel(
   const key = lazyPanelKeyForRoute(host.route, host.terminalLaunchParam);
   if (!key) return;
   void shellLazyPanels.load(key);
-  if (host.route === 'roadmap') void executionPlanLazyTabs.load('ideas');
-  else if (host.route === 'work-graphs') void executionPlanLazyTabs.load('graph');
-  else if (host.route === 'backlog') void executionPlanLazyTabs.load('queue');
-  else if (host.route === 'plan') {
-    const requestedTab = hashParams().get('tab');
-    void executionPlanLazyTabs.load(isExecutionPlanTab(requestedTab) ? requestedTab : 'queue');
+  if (
+    host.route === 'roadmap' ||
+    host.route === 'work-graphs' ||
+    host.route === 'backlog' ||
+    host.route === 'plan'
+  ) {
+    const tab =
+      host.route === 'roadmap'
+        ? 'ideas'
+        : host.route === 'work-graphs'
+          ? 'graph'
+          : host.route === 'backlog'
+            ? 'queue'
+            : hashParams().get('tab') === 'queue'
+              ? 'queue'
+              : hashParams().get('tab') === 'ideas'
+                ? 'ideas'
+                : 'graph';
+    void import('../plan/execution-plan-lazy-tabs.js').then(({ executionPlanLazyTabs }) =>
+      executionPlanLazyTabs.load(tab),
+    );
   }
 }

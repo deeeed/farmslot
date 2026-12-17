@@ -34,8 +34,7 @@ function setOrDeleteParam(params: URLSearchParams, key: string, value: string | 
 export function isBacklogUrlRoute(route: string, params: URLSearchParams): boolean {
   if (route === 'backlog') return true;
   if (route !== 'plan') return false;
-  const tab = params.get('tab');
-  return !tab || tab === 'queue';
+  return params.get('tab') === 'queue';
 }
 
 export function applyUrlStateFromHash(host: BacklogPanelHost): boolean {

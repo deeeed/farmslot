@@ -7,7 +7,9 @@ import {
   type BacklogItem,
   type BacklogStatus,
   buildAfkDigest,
+  buildMultiGraphOverview,
   buildSlotMultiplexerSummary,
+  DEFAULT_EXECUTION_PLAN_TAB,
   isUnscopedGlobalRoadmapItem,
   type MachinePauseRestoreResult,
   Methods,
@@ -57,6 +59,17 @@ const BACKLOG_ORDER: Record<BacklogStatus, number> = {
   archived: 8,
 };
 
+function buildScopedGraphOverview(
+  graphs: Parameters<typeof buildMultiGraphOverview>[0]['graphs'],
+  selectedProjects: readonly string[],
+  backlogItems: readonly BacklogItem[],
+) {
+  const scoped = graphs.filter(
+    ({ graph }) => selectedProjects.length === 0 || selectedProjects.includes(graph.project),
+  );
+  return buildMultiGraphOverview({ graphs: scoped, backlogItems });
+}
+
 export function usePlanController() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -72,7 +85,7 @@ export function usePlanController() {
   const runs = useRunStore((state) => state.runs);
 
   const [segment, setSegment] = useViewChoice(
-    viewChoiceField<PlanSegment>('tab', 'queue', ['queue', 'graph', 'ideas']),
+    viewChoiceField<PlanSegment>('tab', DEFAULT_EXECUTION_PLAN_TAB, ['graph', 'queue', 'ideas']),
   );
   const [afkMode, setAfkMode] = useState(false);
   const [digestDismissed, setDigestDismissed] = useState(false);
@@ -156,13 +169,11 @@ export function usePlanController() {
     [backlogQuery.data?.items, selectedProjects],
   );
 
-  const workGraphs = useMemo(
-    () =>
-      (graphsQuery.data?.graphs ?? []).filter(
-        ({ graph }) => selectedProjects.length === 0 || selectedProjects.includes(graph.project),
-      ),
-    [graphsQuery.data?.graphs, selectedProjects],
+  const graphOverview = useMemo(
+    () => buildScopedGraphOverview(graphsQuery.data?.graphs ?? [], selectedProjects, backlogItems),
+    [backlogItems, graphsQuery.data?.graphs, selectedProjects],
   );
+  const workGraphs = useMemo(() => graphOverview.cards.map((card) => card.graph), [graphOverview]);
 
   const roadmapItems = useMemo(
     () =>
@@ -357,6 +368,7 @@ export function usePlanController() {
       digest,
       backlogItems,
       workGraphs,
+      activePlansCount: graphOverview.activeCount,
       roadmapItems,
       queueObservation: queueQuery,
       backlogObservation: backlogQuery,

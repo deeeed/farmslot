@@ -37,7 +37,6 @@ export interface CommandPaletteItem {
     | 'toggle-copilot-overlay'
     | 'new-chat-session'
     | 'switch-chat-session'
-    | 'open-afk'
     | 'open-drops'
     | 'open-config';
 }
@@ -81,10 +80,25 @@ const NAV_KEYWORDS: Partial<Record<ShellRoute, readonly string[]>> = {
   terminal: ['sessions', 'terminals', 'tmux', 'native', 'chat'],
   devices: ['devices', 'simulators', 'emulators', 'phones'],
   dispatch: ['dispatch', 'launch', 'new run', 'start'],
-  plan: ['plan', 'afk', 'execution', 'autonomous', 'queue'],
-  roadmap: ['roadmap', 'ideas', 'milestones'],
-  backlog: ['backlog', 'tasks', 'tickets'],
-  'work-graphs': ['graphs', 'work graphs', 'dag'],
+  plan: [
+    'plan',
+    'graph',
+    'graphs',
+    'work graphs',
+    'canvas',
+    'dag',
+    'swimlanes',
+    'queue',
+    'backlog',
+    'tasks',
+    'tickets',
+    'roadmap',
+    'ideas',
+    'milestones',
+    'afk',
+    'execution',
+    'autonomous',
+  ],
   prs: ['prs', 'pull requests', 'github', 'reviews'],
   decisions: ['decisions', 'review', 'inbox', 'gates', 'approve'],
   runs: ['runs', 'jobs', 'pipelines', 'history'],
@@ -104,10 +118,7 @@ const NAV_SUBTITLES: Partial<Record<ShellRoute, string>> = {
   terminal: 'Farmslot Chat and terminal agent sessions',
   devices: 'Connected phones and simulators',
   dispatch: 'Launch a new run onto a slot',
-  plan: 'AFK execution plan and autonomous queue',
-  roadmap: 'Planned ideas and initiatives',
-  backlog: 'Backlog items ready for dispatch',
-  'work-graphs': 'Multi-step dependency graphs',
+  plan: 'Visual multi-graph canvas, execution queue, and ideas',
   prs: 'Open pull requests across projects',
   decisions: 'Review inbox and pending approval gates',
   runs: 'Active and completed run pipelines',
@@ -213,16 +224,6 @@ function buildQuickActionItems(
       href: '#terminal',
       actionId: 'switch-chat-session',
     },
-    {
-      id: 'action:open-afk',
-      category: 'Quick Actions',
-      title: 'Open AFK Mode',
-      subtitle: 'Manage AFK execution plan and autonomous queue',
-      icon: '≡',
-      keywords: ['afk', 'plan', 'overnight', 'queue', 'autonomous', 'quick'],
-      href: '#plan',
-      actionId: 'open-afk',
-    },
     ...(flags.drops
       ? [
           {
@@ -291,12 +292,7 @@ export function buildCommandPaletteItems(input: CommandPaletteBuildInput): Comma
       badgeTone = 'muted';
     }
 
-    const displayTitle =
-      nav.route === 'decisions'
-        ? 'Review / Decisions'
-        : nav.route === 'plan'
-          ? 'AFK Plan'
-          : nav.label;
+    const displayTitle = nav.route === 'decisions' ? 'Review / Decisions' : nav.label;
 
     items.push({
       id: `nav:${nav.route}`,

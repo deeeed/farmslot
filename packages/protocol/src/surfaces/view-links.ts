@@ -15,7 +15,9 @@ import {
 import {
   ARTIFACT_BROWSER_PARAMS,
   CANONICAL_VIEW_ROUTES,
+  normalizePlanAliasRoute,
   normalizeViewRoutePath,
+  PLAN_ALIAS_ROUTE_TABS,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   sanitizeShareableViewRoute,
   type SanitizeViewRouteOptions,
@@ -32,7 +34,9 @@ export {
   CANONICAL_VIEW_ROUTES,
   COMPANION_NATIVE_QUERY_PARAMETERS,
   companionRouteFromViewRoute,
+  normalizePlanAliasRoute,
   normalizeViewRoutePath,
+  PLAN_ALIAS_ROUTE_TABS,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   sanitizeShareableViewRoute,
   type SanitizeViewRouteOptions,
@@ -134,6 +138,26 @@ function unavailable(
   reason: Extract<SharedViewLink, { status: 'unavailable' }>['reason'] = 'unsupported-view',
 ): SharedViewLink {
   return { status: 'unavailable', reason, message };
+}
+
+function mapCompanionPlanningEntityRoute(
+  path: string,
+  entity: (expression: RegExp, name: string, param: string) => string | null,
+  route: (name: string, values?: Readonly<Record<string, string>>) => string,
+): string | null {
+  const backlog = entity(/^\/backlog\/([^/]+)$/, 'backlog', 'id');
+  if (backlog && backlog !== 'backlog/create')
+    return route('plan', { tab: 'queue', item: backlog.slice('backlog/'.length) });
+  const backlogEdit = entity(/^\/backlog\/edit\/([^/]+)$/, 'backlog', 'id');
+  if (backlogEdit)
+    return route('plan', {
+      tab: 'queue',
+      item: backlogEdit.slice('backlog/'.length),
+      mode: 'edit',
+    });
+  if (path === '/backlog/create') return route('plan', { tab: 'queue', create: '1' });
+  const roadmap = entity(/^\/roadmap\/([^/]+)$/, 'roadmap', 'id');
+  return roadmap ? route('plan', { tab: 'ideas', item: roadmap.slice('roadmap/'.length) }) : null;
 }
 
 function companionViewRoute(location: CompanionViewLocation): string | null {
@@ -316,15 +340,8 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
   if (runTerminal) return null;
   const decision = entity(/^\/(?:decision|gate-review)\/([^/]+)$/, 'decision', 'id');
   if (decision) return route('decisions', { gate: decision.slice('decision/'.length) });
-  const backlog = entity(/^\/backlog\/([^/]+)$/, 'backlog', 'id');
-  if (backlog && backlog !== 'backlog/create')
-    return route('backlog', { item: backlog.slice('backlog/'.length) });
-  const backlogEdit = entity(/^\/backlog\/edit\/([^/]+)$/, 'backlog', 'id');
-  if (backlogEdit)
-    return route('backlog', { item: backlogEdit.slice('backlog/'.length), mode: 'edit' });
-  if (path === '/backlog/create') return route('backlog', { create: '1' });
-  const roadmap = entity(/^\/roadmap\/([^/]+)$/, 'roadmap', 'id');
-  if (roadmap) return route('roadmap', { item: roadmap.slice('roadmap/'.length) });
+  const planningEntity = mapCompanionPlanningEntityRoute(path, entity, route);
+  if (planningEntity) return planningEntity;
   if (path === '/native') {
     const sessionId = one('sessionId');
     const executionNodeId = one('executionNodeId');
@@ -344,7 +361,8 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
     });
   }
   if (path === '/backlog')
-    return route('backlog', {
+    return route('plan', {
+      tab: 'queue',
       backlogStatus: BACKLOG_STATUSES.filter(
         (status) => status !== 'done' && status !== 'archived',
       ).join(','),
@@ -557,7 +575,8 @@ export function resolveSharedViewLink(
   }
   if (!validViewRoute(candidate))
     return unavailable('Web link unavailable: invalid view selection.', 'invalid-view');
-  const [path = '', query = ''] = candidate.split('?');
+  const normalizedCandidate = normalizePlanAliasRoute(candidate);
+  const [path = '', query = ''] = normalizedCandidate.split('?');
   const params = new URLSearchParams(query);
   if (pinnedNativeFileView(path, params))
     return unavailable('Files in worker-managed conversations cannot be shared.');
@@ -583,7 +602,7 @@ export function resolveSharedViewLink(
       return unavailable('Web link unavailable: this selection cannot be shared.', 'invalid-view');
     seen.add(key);
   }
-  const route = withoutSharedViewMarker(candidate);
+  const route = withoutSharedViewMarker(normalizedCandidate);
   if (!base) return unavailable(noWebUrl, 'web-url-unset');
   params.set('sharedView', '1');
   base.hash = `${path}${params.toString() ? `?${params}` : ''}`;

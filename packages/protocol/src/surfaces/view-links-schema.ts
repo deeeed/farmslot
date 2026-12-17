@@ -21,9 +21,6 @@ export const CANONICAL_VIEW_ROUTES: ReadonlySet<string> = new Set([
   'devices',
   'dispatch',
   'plan',
-  'roadmap',
-  'backlog',
-  'work-graphs',
   'prs',
   'decisions',
   'runs',
@@ -36,6 +33,12 @@ export const CANONICAL_VIEW_ROUTES: ReadonlySet<string> = new Set([
   'config',
   'doctor',
 ]);
+
+export const PLAN_ALIAS_ROUTE_TABS: Readonly<Record<string, 'ideas' | 'queue' | 'graph'>> = {
+  roadmap: 'ideas',
+  backlog: 'queue',
+  'work-graphs': 'graph',
+};
 
 const ENTITY_ROUTE_RE =
   /^(run|family|slot|terminal|config)\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}(?:\/workspace)?$/;
@@ -56,7 +59,23 @@ export function normalizeViewRoutePath(path: string): string {
   if (path.startsWith('chat/')) return `native/${path.slice('chat/'.length)}`;
   if (path === 'clipboard') return 'drops';
   if (path === 'violations') return 'intelligence';
+  if (PLAN_ALIAS_ROUTE_TABS[path]) return 'plan';
   return path;
+}
+
+/** Normalize legacy planning aliases (`#roadmap`, `#backlog`, `#work-graphs`) onto `#plan?tab=...` while retaining all query parameters. */
+export function normalizePlanAliasRoute(route: string): string {
+  const parsed = parseRawViewRoute(route);
+  if (!parsed) return route;
+  const aliasTab = PLAN_ALIAS_ROUTE_TABS[parsed.path];
+  if (!aliasTab) return route;
+  const incoming = new URLSearchParams(parsed.query);
+  const next = new URLSearchParams();
+  next.set('tab', aliasTab);
+  for (const [key, value] of incoming) {
+    if (key !== 'tab') next.append(key, value);
+  }
+  return `#plan?${next.toString()}`;
 }
 
 function isKnownViewRoutePath(normalizedPath: string): boolean {
@@ -175,6 +194,8 @@ export function sanitizeShareableViewRoute(
 
   const incoming = new URLSearchParams(parsed.query);
   const sanitized = new URLSearchParams();
+  const aliasTab = PLAN_ALIAS_ROUTE_TABS[parsed.path];
+  if (aliasTab) sanitized.set('tab', aliasTab);
   let stripped = false;
   for (const [key, value] of incoming) {
     if (/[\u0000-\u001f]/.test(value)) return null;
@@ -184,6 +205,10 @@ export function sanitizeShareableViewRoute(
     }
     if (!VIEW_QUERY_PARAMETERS.has(key)) {
       if (!allowUnknown || !SAFE_VIEW_PARAM_KEY_RE.test(key)) return null;
+    }
+    if (aliasTab && key === 'tab') {
+      stripped = true;
+      continue;
     }
     sanitized.append(key, value);
   }
