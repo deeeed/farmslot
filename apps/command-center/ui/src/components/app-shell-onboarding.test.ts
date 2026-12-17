@@ -101,6 +101,7 @@ mock.module('../utils/pinned-slots.js', {
   namedExports: {
     PINNED_SLOTS_CHANGED: 'pinned-slots-changed',
     defaultNativeSessionPinLabel: () => 'Native',
+    isCopilotNativePin: () => false,
     listPinnedNativeSessions: () => [],
     listPinnedSlots: () => [],
     listPinnedWorkspaces: () => [],
