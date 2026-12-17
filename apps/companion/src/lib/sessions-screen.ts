@@ -1,10 +1,18 @@
-import type {
-  CopilotRuntimeSession,
-  NativeSessionInfo,
-  SlotStatus,
-  TmuxWorkerWatchEntry,
+import {
+  type CopilotRuntimeSession,
+  type CopilotStatusResult,
+  isStandaloneNativeSessionWaiting,
+  Methods,
+  type NativeSessionInfo,
+  type NativeSessionListResult,
+  type SlotStatus,
+  type TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
-import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
+import {
+  nativeObservationQuery,
+  resourceQuery,
+  type ResourceQueryState,
+} from '@farmslot/protocol/client-cache';
 
 import { copilotStatusLine, copilotTerminalNotice } from '../features/copilot/copilot-status';
 import { type GlobalFilters, normalizeFilters } from '../store/filters';
@@ -29,7 +37,7 @@ export interface CopilotCardModel {
 
 export type SessionListItem =
   | { type: 'copilot-pinned'; card: CopilotCardModel }
-  | { type: 'native-header'; count: number }
+  | { type: 'native-header'; count: number; waitingCount?: number }
   | { type: 'native-session'; session: NativeSessionInfo }
   | { type: 'watch-header'; count: number }
   | { type: 'orchestrator-watch'; entry: ResolvedWatchlistItem }
@@ -153,6 +161,62 @@ export function filterStandaloneNativeSessions(
     .reverse();
 }
 
+export const INBOX_COPILOT_STATUS_QUERY = resourceQuery<CopilotStatusResult>(
+  Methods.COPILOT_STATUS,
+  {},
+);
+
+const standaloneNativeListQueries = new Map<
+  string,
+  ReturnType<typeof nativeObservationQuery<NativeSessionListResult>>
+>();
+
+export function createStandaloneNativeListQuery(owner: string | null | undefined) {
+  if (!owner) return undefined;
+  let query = standaloneNativeListQueries.get(owner);
+  if (!query) {
+    query = nativeObservationQuery<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}, owner);
+    standaloneNativeListQueries.set(owner, query);
+  }
+  return query;
+}
+
+export function standaloneListQueryForPrincipal(
+  principalId: string | null | undefined,
+  resolveOwner: () => string | null | undefined,
+) {
+  return principalId !== undefined ? createStandaloneNativeListQuery(resolveOwner()) : undefined;
+}
+
+export function inboxWaitingSessions(
+  sessions: readonly NativeSessionInfo[] | undefined,
+  filters: GlobalFilters,
+  copilot?: Pick<CopilotRuntimeSession, 'nativeSession'> | null,
+  slots?: readonly Pick<SlotStatus, 'machine' | 'health'>[],
+): NativeSessionInfo[] {
+  return filterWaitingStandaloneNativeSessions(
+    sessions ?? [],
+    filters,
+    copilot,
+    resolveLocalGatewayMachine(slots),
+  );
+}
+
+export function nativeSessionHref(session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) {
+  return { pathname: '/native' as const, params: nativeSessionRouteParams(session) };
+}
+
+export function filterWaitingStandaloneNativeSessions(
+  sessions: readonly NativeSessionInfo[],
+  filters: GlobalFilters,
+  copilot?: Pick<CopilotRuntimeSession, 'nativeSession'> | null,
+  localGatewayMachine?: string,
+): NativeSessionInfo[] {
+  return filterStandaloneNativeSessions(sessions, filters, copilot, localGatewayMachine).filter(
+    (session) => isStandaloneNativeSessionWaiting(session, copilot?.nativeSession),
+  );
+}
+
 export function partitionStandaloneNativeSessions(
   sessions: readonly NativeSessionInfo[],
   filters: GlobalFilters,
@@ -267,7 +331,10 @@ export function buildSessionListItems(params: {
       (params.closedNativeCount ?? 0) > 0 ||
       params.transportFilter === 'native'
     ) {
-      items.push({ type: 'native-header', count: params.nativeSessions.length });
+      const waitingCount = params.nativeSessions.filter((session) =>
+        isStandaloneNativeSessionWaiting(session),
+      ).length;
+      items.push({ type: 'native-header', count: params.nativeSessions.length, waitingCount });
       for (const session of params.nativeSessions) {
         items.push({ type: 'native-session', session });
       }

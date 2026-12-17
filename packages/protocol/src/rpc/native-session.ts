@@ -67,7 +67,7 @@ import type {
   NativeProcessExitEvidence,
   NativeSessionWaiting,
 } from './native-session-supervision.js';
-export type { NativeProcessExitEvidence, NativeSessionWaiting };
+export * from './native-session-supervision.js';
 
 /** Server-derived audit metadata; never accepted as public launch parameters. */
 export interface NativeSessionRequester {
@@ -245,6 +245,10 @@ export interface NativeSessionSendParams extends NativeSessionTargetParams {
   delivery?: 'steer';
   /** Staged attachments uploaded via `native.session.attachment.upload` for this session. */
   attachments?: NativeChatAttachmentInput[];
+  /** Advisory sender session ID when sent from inside another native session. */
+  senderSessionId?: string;
+  /** Advisory sender execution node ID paired with `senderSessionId`. */
+  senderExecutionNodeId?: string;
 }
 export interface NativeSessionSendResult {
   commandId: string;

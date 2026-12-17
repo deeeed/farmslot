@@ -10,12 +10,14 @@ import { workersScreenStyles as styles } from '../styles/workers-screen.styles';
 
 export const NativeSectionHeader = React.memo(function NativeSectionHeader({
   count,
+  waitingCount = 0,
   closedNativeCount,
   showClosedNative,
   onToggleShowClosed,
   onNewNativeSession,
 }: {
   count: number;
+  waitingCount?: number;
   closedNativeCount: number;
   showClosedNative: boolean;
   onToggleShowClosed: () => void;
@@ -27,6 +29,21 @@ export const NativeSectionHeader = React.memo(function NativeSectionHeader({
         <View style={styles.watchTitleRow}>
           <Ionicons name="chatbubble-outline" size={14} color={colors.statusOk} />
           <Text style={styles.watchTitle}>Chat</Text>
+          {waitingCount > 0 ? (
+            <View
+              testID="sessions-native-waiting-badge"
+              style={{
+                backgroundColor: colors.statusWarn + '26',
+                borderRadius: 999,
+                paddingHorizontal: 7,
+                paddingVertical: 2,
+              }}
+            >
+              <Text style={{ color: colors.statusWarn, fontSize: 10, fontWeight: '800' }}>
+                {waitingCount} waiting
+              </Text>
+            </View>
+          ) : null}
         </View>
         <Text style={styles.watchHint}>
           {count === 0

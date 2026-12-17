@@ -1,0 +1,1 @@
+- Surface standalone native sessions waiting for approval or input in Companion Workers (`Chat` waiting badge) and Inbox (`Waiting Chat Sessions` banner) separate from Co-Pilot.

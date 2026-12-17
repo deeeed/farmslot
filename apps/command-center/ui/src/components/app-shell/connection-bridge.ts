@@ -84,17 +84,14 @@ export function bindPinnedNativeInventory(host: AppShellHost): void {
     observeCopilot ? resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}) : undefined,
   );
   if (!observeCopilot) host.pinnedCopilotSession = null;
-  const hasNativePins = host.pinnedSlots.some((pin) => 'nativeSessionId' in pin);
-  if (!hasNativePins) {
+  const owner = host.shownWorkspaceAccess !== 'none' ? getResourceNativeOwnerId() : null;
+  if (!owner) {
     host.pinnedNativeSessionsQuery.setQuery(undefined);
     host.pinnedNativeSessionsByKey = new Map();
     return;
   }
-  const owner = getResourceNativeOwnerId();
   host.pinnedNativeSessionsQuery.setQuery(
-    owner
-      ? nativeObservationQuery<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}, owner)
-      : undefined,
+    nativeObservationQuery<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}, owner),
   );
 }
 

@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { Events, Methods } from '@farmslot/protocol';
 
 import { farmslotRoot } from '../fleet/state.js';
+import { initNativeWaitingEscalation } from '../native-control/waiting-escalation.js';
 import { NativeStallMonitor } from '../observability/native-stalls.js';
 import type { PRMonitoringService } from '../pr-monitoring/service.js';
 import { PRPushService } from '../pr-push/service.js';
@@ -71,6 +72,7 @@ export async function initPRPush(
       }
     },
   );
+  initNativeWaitingEscalation(poll);
   if (!poll) return;
   service.start();
   stallMonitor.start();

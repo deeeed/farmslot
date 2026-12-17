@@ -92,6 +92,7 @@ function useWorkersRowRenderer(controller: WorkersController) {
           return (
             <NativeSectionHeader
               count={item.count}
+              waitingCount={item.waitingCount ?? 0}
               closedNativeCount={closedNativeCount}
               showClosedNative={showClosedNative}
               onToggleShowClosed={toggleShowClosedNative}

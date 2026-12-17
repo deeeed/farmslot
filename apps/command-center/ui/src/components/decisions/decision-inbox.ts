@@ -45,6 +45,12 @@ import { renderRunTitle } from '../shared/run-title.js';
 
 import { assertInboxDecisionReady, resolveInboxDecision } from './decision-inbox-actions.js';
 import { decisionInboxStyles } from './decision-inbox-styles.js';
+import {
+  inboxHeaderCount,
+  renderWaitingNativeSessionsSection,
+  WaitingNativeSessionsController,
+  waitingNativeSessionsStyles,
+} from './waiting-native-sessions.js';
 
 function toUnifiedDiff(change: ImprovementFileChange): string {
   return createTextDiff(change.filePath, change.filePath, change.before, change.after);
@@ -115,35 +121,29 @@ export class DecisionInbox extends LitElement {
   @state() private _observation: ResourceQueryState<DecisionListResult> = { status: 'loading' };
   @state() private _resolveErrors = new Map<string, string>();
   private readonly _testFilter = new DiffTestFilterController(this);
+  private readonly _waitingSessions = new WaitingNativeSessionsController(this);
   private _slotProjectMap = new Map<string, string>();
-
   private _unsubState?: () => void;
-
-  static styles = decisionInboxStyles;
-
+  static styles = [decisionInboxStyles, waitingNativeSessionsStyles];
   connectedCallback() {
     super.connectedCallback();
-    // Initialize from current state immediately
     this._syncFromState(getState());
-    // Subscribe for future updates
     this._unsubState = subscribeState((s) => {
       this._syncFromState(s);
     });
   }
-
   private _syncFromState(s: AppState) {
     this._filterProjects = s.globalFilters.projects;
     this._filterMachines = s.globalFilters.machines;
+    this._waitingSessions.syncContext(s.globalFilters.machines, s.fleet?.slots, s.workspaceAccess);
     this._hydrating = isHydrating(s, 'decisions');
     this._observation = s.decisionsObservation;
-    // Build slot→project map from fleet for accurate filtering
     if (s.fleet?.slots) {
       this._slotProjectMap = new Map(s.fleet.slots.map((sl) => [sl.slot, sl.project]));
     }
     const sorted = [...s.decisions].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     );
-    // Detect newly added decisions for highlight animation
     const oldIds = new Set(this._decisions.map((d) => d.id));
     for (const d of sorted) {
       if (!oldIds.has(d.id)) {
@@ -153,7 +153,6 @@ export class DecisionInbox extends LitElement {
         }, 2500);
       }
     }
-    // Remove resolved from resolving set
     const currentIds = new Set(sorted.map((d) => d.id));
     this._resolving = new Set([...this._resolving].filter((id) => currentIds.has(id)));
     this._decisions = sorted;
@@ -166,10 +165,6 @@ export class DecisionInbox extends LitElement {
 
   private get _canAct(): boolean {
     return canActOn(this._observation);
-  }
-
-  private _assertReady(decision: PendingDecision): Promise<void> {
-    return assertInboxDecisionReady(decision.id);
   }
 
   private get _filtered(): PendingDecision[] {
@@ -201,7 +196,7 @@ export class DecisionInbox extends LitElement {
     // The answer starts busy, since a paced inbox is reread before it is sent.
     this._resolving = new Set([...this._resolving, decisionId]);
     try {
-      await this._assertReady(decision);
+      await assertInboxDecisionReady(decisionId);
       if (this._handleRoadmapPromotionAction(decision, actionId)) return;
       if (decision.type === 'improvement' && actionId === 'apply') {
         await this._applyImprovement(decision);
@@ -272,7 +267,7 @@ export class DecisionInbox extends LitElement {
     const runId = decision.runMeta?.runId;
     this._resolving = new Set([...this._resolving, decisionId]);
     try {
-      await this._assertReady(decision);
+      await assertInboxDecisionReady(decisionId);
       if (!runId) throw new Error('Improvement decision is missing its run');
       const request = buildRunDecisionActionRequest({ runId, decision, actionId: 'apply' });
       const res = (await gateway.request(request.method, request.params)) as ImprovementApplyResult;
@@ -304,7 +299,7 @@ export class DecisionInbox extends LitElement {
     if (!message.trim()) return;
     this._chatSending = new Set([...this._chatSending, decisionId]);
     try {
-      await this._assertReady(decision);
+      await assertInboxDecisionReady(decisionId);
       const res = (await gateway.request(Methods.IMPROVEMENT_CHAT, {
         runId,
         decisionId,
@@ -718,12 +713,14 @@ export class DecisionInbox extends LitElement {
   }
 
   render() {
+    const waiting = this.selectedDecisionId ? [] : this._waitingSessions.waitingSessions;
     return html`
       <div class="inbox-header">
         <span class="inbox-title">Decisions</span>
-        <span class="inbox-count">${this._filtered.length} pending</span>
+        <span class="inbox-count">${inboxHeaderCount(this._filtered.length, waiting.length)}</span>
       </div>
       <div class="inbox-body">
+        ${renderWaitingNativeSessionsSection(waiting)}
         ${this._filtered.length === 0
           ? this._hydrating
             ? html`<farm-hydrating message="Loading decisions…"></farm-hydrating>`

@@ -1,0 +1,1 @@
+- Add shared standalone waiting native session helpers (`isStandaloneNativeSessionWaiting`, `selectWaitingStandaloneNativeSessions`) and optional advisory sender fields (`senderSessionId`, `senderExecutionNodeId`) on `NativeSessionSendParams`.

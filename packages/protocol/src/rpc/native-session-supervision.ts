@@ -17,3 +17,48 @@ export interface NativeSessionWaiting {
   /** Active inputs for this session generation on list and read responses. Absent on older hosts. */
   queuedCount?: number;
 }
+
+export interface WaitingNativeSessionCandidate {
+  id: string;
+  executionNodeId: string;
+  state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
+  workerManaged?: boolean;
+  pendingRequestSince?: string;
+}
+
+export interface NativeSessionTargetRef {
+  sessionId: string;
+  executionNodeId?: string;
+}
+
+/**
+ * True when a standalone native session (not worker-managed and not Co-Pilot's own session)
+ * is live and actively waiting on an open approval or question request.
+ */
+export function isStandaloneNativeSessionWaiting(
+  session: WaitingNativeSessionCandidate,
+  copilotNativeSession?: NativeSessionTargetRef | null,
+): boolean {
+  if (session.workerManaged) return false;
+  if (session.state === 'closed' || session.state === 'closing' || session.state === 'failed') {
+    return false;
+  }
+  if (
+    copilotNativeSession &&
+    session.id === copilotNativeSession.sessionId &&
+    (session.executionNodeId || 'local') === (copilotNativeSession.executionNodeId || 'local')
+  ) {
+    return false;
+  }
+  return session.state === 'waiting' || Boolean(session.pendingRequestSince);
+}
+
+/** Filters standalone native sessions that currently need operator input or approval. */
+export function selectWaitingStandaloneNativeSessions<T extends WaitingNativeSessionCandidate>(
+  sessions: readonly T[],
+  copilotNativeSession?: NativeSessionTargetRef | null,
+): T[] {
+  return sessions.filter((session) =>
+    isStandaloneNativeSessionWaiting(session, copilotNativeSession),
+  );
+}

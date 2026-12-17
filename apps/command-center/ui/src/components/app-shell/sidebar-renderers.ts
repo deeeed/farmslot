@@ -34,26 +34,35 @@ function renderVersionFooter(host: AppShellHost) {
   `;
 }
 
+type WaitingSidebarMod = typeof import('../decisions/waiting-native-sessions.js');
+let waitingMod: WaitingSidebarMod | undefined;
+let waitingLoad: Promise<WaitingSidebarMod> | undefined;
+
+export function loadSidebarWaitingModule(host?: Pick<AppShellHost, 'requestUpdate'>) {
+  waitingLoad ??= import('../decisions/waiting-native-sessions.js').then((m) => (waitingMod = m));
+  if (host && !waitingMod) void waitingLoad.then(() => host.requestUpdate());
+  return waitingLoad;
+}
+
 function renderNavItemBadge(
   host: AppShellHost,
   route: ShellNavItem['route'],
   activeRunCount: number,
 ) {
-  if (route === 'decisions' && host.decisionCount > 0) {
-    return html`<span class="fa-badge-count">${host.decisionCount}</span>`;
-  }
-  if (route === 'intelligence' && host.violationCount > 0) {
-    return html`<span class="fa-badge-count">${host.violationCount}</span>`;
-  }
-  if (route === 'runs' && activeRunCount > 0) {
-    return html`<span class="fa-badge-count">${activeRunCount}</span>`;
-  }
-  return '';
+  if (route === 'terminal' && waitingMod) return waitingMod.renderSidebarWaitingBadge(host, route);
+  const count =
+    route === 'decisions'
+      ? host.decisionCount
+      : route === 'intelligence'
+        ? host.violationCount
+        : route === 'runs'
+          ? activeRunCount
+          : 0;
+  return count > 0 ? html`<span class="fa-badge-count">${count}</span>` : '';
 }
 
 function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunCount: number) {
-  return html`
-    <a
+  return html`<a
       class="fa-nav-btn ${host.route === item.route ? 'active' : ''} ${item.maturity === 'alpha'
         ? 'fa-nav-btn--alpha'
         : ''} ${item.section === 'secondary' ? 'fa-nav-btn--secondary' : ''}"
@@ -61,73 +70,54 @@ function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunC
       data-sidebar-section=${item.route}
       data-sidebar-group=${item.section}
       title="${navItemTitle(item)}"
-    >
-      <span class="fa-nav-icon">${item.icon}</span>${host._sidebarExpanded
+      ><span class="fa-nav-icon">${item.icon}</span>${host._sidebarExpanded
         ? html`<span class="fa-nav-label">${item.label}</span>`
-        : ''}
-      ${item.shortcut && host._sidebarExpanded
+        : ''}${item.shortcut && host._sidebarExpanded
         ? html`<span class="fa-nav-shortcut">${item.shortcut}</span>`
-        : nothing}
-      ${item.maturity === 'alpha' && host._sidebarExpanded
+        : nothing}${item.maturity === 'alpha' && host._sidebarExpanded
         ? html`<span class="fa-alpha-badge" title=${ALPHA_COPY}>ALPHA</span>`
-        : nothing}
-      ${renderNavItemBadge(host, item.route, activeRunCount)}
-    </a>
-    ${item.route === 'runs' ? renderPinnedSlotsNav(host) : nothing}
-  `;
+        : nothing}${renderNavItemBadge(host, item.route, activeRunCount)}</a
+    >${item.route === 'runs'
+      ? html`${renderPinnedSlotsNav(host)}${waitingMod?.renderUnpinnedWaitingNav(host) ?? nothing}`
+      : nothing}`;
 }
 
-function renderSidebarSectionStyles(sidebarExpanded: boolean) {
+const SECONDARY_NAV_CSS =
+  'farm-app .fa-nav-btn--secondary{opacity:.85}farm-app .fa-nav-btn--secondary:hover,farm-app .fa-nav-btn--secondary.active{opacity:1}';
+const LOGO_STYLE =
+  'display:inline-flex;align-items:center;text-decoration:none;border-radius:8px;padding:2px';
+
+function renderSidebarSectionStyles(expanded: boolean) {
+  const divider = `farm-app .fa-nav-divider{height:1px;flex-shrink:0;background:${colors.bgCardHover};width:${expanded ? 'auto' : '24px'};margin:${expanded ? '4px 12px' : '4px 0'};opacity:.85}`;
   return html`<style>
-    farm-app .fa-nav-divider {
-      height: 1px;
-      flex-shrink: 0;
-      background: ${colors.bgCardHover};
-      width: ${sidebarExpanded ? 'auto' : '24px'};
-      margin: ${sidebarExpanded ? '4px 12px' : '4px 0'};
-      opacity: 0.85;
-    }
-    farm-app .fa-nav-btn--secondary {
-      opacity: 0.85;
-    }
-    farm-app .fa-nav-btn--secondary:hover,
-    farm-app .fa-nav-btn--secondary.active {
-      opacity: 1;
-    }
+    ${divider}${SECONDARY_NAV_CSS}
   </style>`;
 }
 
 export function renderShellSidebar(host: AppShellHost, activeRunCount: number) {
+  if (host.pinnedNativeSessionsByKey.size > 0 && !waitingMod) void loadSidebarWaitingModule(host);
   const { primary, secondary } = visibleShellNavSections(host.connection, host.featureFlags);
-  return html`
-    ${renderSidebarSectionStyles(host._sidebarExpanded)}
+  const exp = host._sidebarExpanded;
+  const headStyle = `display:flex;align-items:center;width:100%;flex-direction:${
+    exp
+      ? 'row;justify-content:space-between;gap:6px;padding:2px 8px 6px'
+      : 'column;justify-content:center;gap:4px;padding:2px 0 4px'
+  }`;
+  return html`${renderSidebarSectionStyles(exp)}
     <nav>
-      <div
-        style="display:flex;flex-direction:${host._sidebarExpanded
-          ? 'row'
-          : 'column'};align-items:center;justify-content:${host._sidebarExpanded
-          ? 'space-between'
-          : 'center'};gap:${host._sidebarExpanded ? '6px' : '4px'};padding:${host._sidebarExpanded
-          ? '2px 8px 6px'
-          : '2px 0 4px'};width:100%;"
-      >
-        <a
-          href="#fleet"
-          title="Farmslot Command Center"
-          style="display:inline-flex;align-items:center;text-decoration:none;border-radius:8px;padding:2px;"
-        >
-          ${host._sidebarExpanded
+      <div style=${headStyle}>
+        <a href="#fleet" title="Farmslot Command Center" style=${LOGO_STYLE}
+          >${exp
             ? renderFarmslotBrandLockup(22, 'fs-sidebar')
-            : renderFarmslotMarkSvg(26, 'fs-sidebar')}
-        </a>
-        <button
+            : renderFarmslotMarkSvg(26, 'fs-sidebar')}</a
+        ><button
           type="button"
           class="fa-nav-toggle"
-          style=${host._sidebarExpanded ? 'margin:0;padding:0 8px;' : 'margin:0;'}
-          title="${host._sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}"
+          style=${exp ? 'margin:0;padding:0 8px' : 'margin:0'}
+          title=${exp ? 'Collapse sidebar' : 'Expand sidebar'}
           @click=${() => host.toggleSidebar()}
         >
-          ${host._sidebarExpanded ? '«' : '»'}
+          ${exp ? '«' : '»'}
         </button>
       </div>
       <button
@@ -140,36 +130,30 @@ export function renderShellSidebar(host: AppShellHost, activeRunCount: number) {
           host.commandPaletteOpen = !host.commandPaletteOpen;
         }}
       >
-        <span class="fa-palette-trigger-icon" aria-hidden="true">⌘</span>
-        ${host._sidebarExpanded
-          ? html`<span class="fa-palette-trigger-label">Quick jump…</span>
-              <kbd class="fa-palette-trigger-kbd">⌘K</kbd>`
-          : html`<span class="fa-palette-trigger-compact-kbd">K</span>`}
-      </button>
-      ${primary.map((item) => renderSidebarNavItem(host, item, activeRunCount))}
-      ${primary.length > 0 && secondary.length > 0
+        <span class="fa-palette-trigger-icon" aria-hidden="true">⌘</span>${exp
+          ? html`<span class="fa-palette-trigger-label">Quick jump…</span
+              ><kbd class="fa-palette-trigger-kbd">⌘K</kbd>`
+          : html`<span class="fa-palette-trigger-compact-kbd">K</span>`}</button
+      >${primary.map((item) => renderSidebarNavItem(host, item, activeRunCount))}${primary.length >
+        0 && secondary.length > 0
         ? html`<div
             class="fa-nav-divider"
             role="separator"
             aria-orientation="horizontal"
             data-sidebar-divider="secondary"
           ></div>`
-        : nothing}
-      ${secondary.map((item) => renderSidebarNavItem(host, item, activeRunCount))}
+        : nothing}${secondary.map((item) => renderSidebarNavItem(host, item, activeRunCount))}
       <div class="fa-sidebar-resize" @pointerdown=${host.onSidebarResizeStart}></div>
       <div style="flex:1"></div>
-      ${renderAccountControl(host)} ${renderDraftNotice()} ${renderVersionFooter(host)}
-      ${isLocalhostOrigin()
-        ? html`
-            <a
-              class="fa-nav-btn ${host.route === 'dev' ? 'active' : ''}"
-              href="#dev"
-              title="Dev Harness"
-            >
-              ~
-            </a>
-          `
+      ${renderAccountControl(host)}${renderDraftNotice()}${renderVersionFooter(
+        host,
+      )}${isLocalhostOrigin()
+        ? html`<a
+            class="fa-nav-btn ${host.route === 'dev' ? 'active' : ''}"
+            href="#dev"
+            title="Dev Harness"
+            >~</a
+          >`
         : ''}
-    </nav>
-  `;
+    </nav>`;
 }
