@@ -9,7 +9,7 @@ import {
   EVAL_PACKAGE_HARNESS,
 } from './eval-view-state.js';
 import { RUN_VIEW_FIELDS } from './run-view-state.js';
-import { VIEW_STATE_PARAMETERS, viewChoiceField, viewTextField } from './view-state.js';
+import { VIEW_STATE_PARAMETERS } from './view-state.js';
 
 // Full-view links preserve navigation state without exposing the app's private
 // loopback origin or accepting connection credentials from an external link.
@@ -43,18 +43,6 @@ export const PLAN_ALIAS_ROUTE_TABS: Readonly<Record<string, PlanViewTab>> = {
   backlog: 'queue',
   'work-graphs': 'graph',
 };
-
-/** ADR-079 session list grouping; `hierarchy` is the default and is omitted from URLs. */
-export const SESSION_GROUP_MODES = ['hierarchy', 'project', 'work', 'flat'] as const;
-export type SessionGroupMode = (typeof SESSION_GROUP_MODES)[number];
-export const DEFAULT_SESSION_GROUP: SessionGroupMode = 'hierarchy';
-export const SESSION_GROUP_FIELD = viewChoiceField(
-  'sessionGroup',
-  DEFAULT_SESSION_GROUP,
-  SESSION_GROUP_MODES,
-);
-/** Server-side `native.session.search` query text; empty is omitted. */
-export const SESSION_SEARCH_FIELD = viewTextField('sessionQuery');
 
 const LEGACY_PLAN_BACKLOG_KEYS = [
   'backlogProject',
@@ -178,7 +166,7 @@ export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
     'layout lightboxIndex lightboxRecipeRunId machines modal mode model monitorId node panel parentRunId pr prDraft prEditor prHistory prHost project projects ' +
     'prPane prScope prSection prSort prTab prTarget publicationReviews q refresh qaInputs qaProfileId repo reviewMachine ' +
     'reviewValidationDepth round run runner runsTab slot slowest sort snapshotBundle snapshotDecision start_ref startRef state status step suggestion tab tag ticket tokens trajectory transport ' +
-    'validationDepth variant view window worker group promote runnerPicker slotSelector spec workGraphProject wgSort wgDirection sharedView sessionId executionNodeId'
+    'validationDepth variant view window worker group promote runnerPicker slotSelector spec workGraphProject wgSort wgDirection sharedView sessionId executionNodeId sessionGroup sessionQuery'
   ).split(' '),
   ...ARTIFACT_BROWSER_PARAMS,
   EVAL_BENCH_VIEW.key,
@@ -190,8 +178,6 @@ export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
   EVAL_BENCH_FILE.key,
   ...Object.values(EVAL_BENCH_FILTERS).map((field) => field.key),
   RUN_VIEW_FIELDS.panels.key,
-  SESSION_GROUP_FIELD.key,
-  SESSION_SEARCH_FIELD.key,
   ...VIEW_STATE_PARAMETERS,
 ]);
 

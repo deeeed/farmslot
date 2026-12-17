@@ -1,21 +1,23 @@
 // ADR-079 section 4: one pure, deterministic session tree and rollup model for every surface.
 import type { NativeSessionSummary } from '../rpc/native-session.js';
 import { nativeSessionPrKey, nativeSessionTicketKey } from '../rpc/native-session-links.js';
-import {
-  DEFAULT_SESSION_GROUP,
-  SESSION_GROUP_FIELD,
-  SESSION_GROUP_MODES,
-  SESSION_SEARCH_FIELD,
-  type SessionGroupMode,
-} from '../surfaces/view-links-schema.js';
+import { viewChoiceField, viewTextField } from '../surfaces/view-state.js';
 
-export {
+/** Session list grouping; `hierarchy` is the default. */
+export const SESSION_GROUP_MODES = ['hierarchy', 'project', 'work', 'flat'] as const;
+export type SessionGroupMode = (typeof SESSION_GROUP_MODES)[number];
+export const DEFAULT_SESSION_GROUP: SessionGroupMode = 'hierarchy';
+/**
+ * URL state for the session list, registered in `VIEW_QUERY_PARAMETERS`. Defined here rather than
+ * in the view-link schema so the cold-start bundle only carries the two key names.
+ */
+export const SESSION_GROUP_FIELD = viewChoiceField(
+  'sessionGroup',
   DEFAULT_SESSION_GROUP,
-  SESSION_GROUP_FIELD,
   SESSION_GROUP_MODES,
-  SESSION_SEARCH_FIELD,
-  type SessionGroupMode,
-};
+);
+/** `native.session.search` query text; empty is omitted. */
+export const SESSION_SEARCH_FIELD = viewTextField('sessionQuery');
 
 export const SESSION_GROUP_LABELS: Readonly<Record<SessionGroupMode, string>> = {
   hierarchy: 'Tree',
