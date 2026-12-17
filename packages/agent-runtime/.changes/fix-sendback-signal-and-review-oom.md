@@ -1,1 +1,2 @@
 - Transcript and native journal readers stream line by line, so accounting no longer fails with `Invalid string length` on transcripts larger than about 512 MB. Lines split on `\n` exactly as before, so CRLF rows and line counts are unchanged.
+- `./mark N` on a completed task keeps the verdict: a step whose declared proof is newer than its claim gets `remarkedAt` (shared `restateRecordedClaim`, also used by `farmslot task mark`), a deterministic step revalidates its receipt, and any other numbered mark is ignored. Only `mark complete` publishes a newer terminal signal.

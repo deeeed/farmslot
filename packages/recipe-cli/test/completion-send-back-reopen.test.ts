@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+
+import { buildMarkShim, defaultMarkCommand } from '@farmslot/agent-runtime';
 
 import { handleChecklist } from '../src/harness/commands/checklist.js';
 
@@ -24,8 +34,9 @@ interface Signal {
 // Run 31e59732: completion was refused and sent back, the worker repaired the
 // declared proof, and then `mark complete` asked for the step again while that
 // re-mark was ignored because SIGNAL.json still held the earlier `complete`.
-// A step that also declares a deterministic check takes the mark script's own
-// complete-signal shortcut, so both doors are exercised.
+// These cases drive `farmslot task mark` (handleChecklist); the `./mark` cases below
+// drive the task's generated shim, which runs the mark script directly. Each runs a
+// plain proof step and one that also declares a deterministic check.
 for (const deterministic of [false, true]) {
   const kind = deterministic ? 'a deterministic proof step' : 'a proof step';
   test(`a stale re-mark of ${kind} keeps the verdict and lets mark complete publish a newer one`, async (t) => {
@@ -67,6 +78,37 @@ test('a complete signal still ignores a re-mark whose declared proof is current'
   const bytes = readFileSync(task.signalPath, 'utf8');
   assert.equal(await handleChecklist(['mark', task.dir, '1']), 0);
   assert.match(String(task.logs.mock.calls.at(-1)?.arguments[0]), /ignoring non-terminal mark 1/);
+  assert.equal(readFileSync(task.signalPath, 'utf8'), bytes);
+});
+
+// The direct entry point: the `./mark` shim task init writes, running the mark script.
+for (const deterministic of [false, true]) {
+  const kind = deterministic ? 'a deterministic proof step' : 'a proof step';
+  test(`./mark on a stale re-mark of ${kind} keeps the verdict and ./mark complete publishes`, async (t) => {
+    const task = await completedTask(t, deterministic);
+    rewriteProofAfterClaim(task);
+    const remark = runShim(task.dir, '1');
+    assert.equal(remark.status, 0, remark.stderr);
+    assert.match(remark.stdout, /re-marked step 1 over its rewritten proof/);
+    assertVerdictKept(task);
+
+    const completed = runShim(task.dir, 'complete');
+    assert.equal(completed.status, 0, completed.stderr);
+    const signal = task.signal();
+    assert.equal(signal.status, 'complete');
+    assert.equal(signal.attemptId, task.recorded.attemptId);
+    assert.ok(Date.parse(signal.timestamp) > Date.parse(task.recorded.timestamp));
+  });
+}
+
+test('./mark on a re-mark whose declared proof is current leaves the signal byte-identical', async (t) => {
+  const task = await completedTask(t, false);
+  const before = new Date(task.claimed - 1000);
+  utimesSync(task.proof, before, before);
+  const bytes = readFileSync(task.signalPath, 'utf8');
+  const remark = runShim(task.dir, '1');
+  assert.equal(remark.status, 0, remark.stderr);
+  assert.match(remark.stdout, /ignoring non-terminal mark 1/);
   assert.equal(readFileSync(task.signalPath, 'utf8'), bytes);
 });
 
@@ -116,6 +158,8 @@ async function completedTask(t: TestContext, deterministic: boolean) {
   );
   writeFileSync(path.join(dir, 'artifacts', 'report.md'), '# Report\n\nDone.\n');
   writeFileSync(path.join(dir, 'artifacts', 'learnings.md'), '- Nothing relevant.\n');
+  writeFileSync(path.join(dir, 'mark'), buildMarkShim(defaultMarkCommand(), true));
+  chmodSync(path.join(dir, 'mark'), 0o755);
   const proof = path.join(dir, 'artifacts', 'baseline', 'run.json');
   writeFileSync(proof, '{"run":1}\n');
   const signalPath = path.join(dir, 'SIGNAL.json');
@@ -157,4 +201,9 @@ function spawnMark(dir: string, step: string) {
   );
   const result = spawnSync(process.execPath, [script, dir, step], { encoding: 'utf8' });
   return { status: result.status, stderr: result.stderr };
+}
+
+function runShim(dir: string, step: string) {
+  const result = spawnSync(path.join(dir, 'mark'), [step], { encoding: 'utf8' });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }

@@ -276,6 +276,12 @@ function loadTerminalContract(taskDir, taskPath) {
   return flowType ? resolveWorkerTerminalContract(null, flowType) : null;
 }
 
+function staleClaim(step) {
+  const [checklist, signalFile] = [path.basename(taskPath), path.basename(signalPath)];
+  const contract = loadTerminalContract(taskDir, taskPath);
+  return proofArtifacts.claimOlderThanEvidence(taskDir, checklist, step, contract, signalFile);
+}
+
 function taskFileExists(taskDir, storedPath) {
   try {
     return fs.statSync(path.join(taskDir, storedPath)).isFile();
@@ -967,17 +973,19 @@ if (
   // still tolerates the row it is about to tick itself.
   assertChecklistComplete(taskPath, { allowOneUnchecked: opts['mark-last'] === true });
 }
-// A successful verdict (no-change writes `complete` too) stays put: `./mark N` on
-// a declared deterministic step validates its receipt against the current tree,
-// executing only when needed, and leaves the box and signal as they are.
+// A successful verdict (no-change writes `complete` too) stays put on `./mark N`: a deterministic
+// step revalidates its receipt, a stale proof's claim is restated, anything else is ignored.
 if (stepNumber != null && readJson(signalPath).status === 'complete') {
   try {
-    if (deterministicChecks.execute(taskDir, path.basename(taskPath), stepNumber)) {
-      console.log(
-        `signal already terminal: status=complete; validated deterministic step ${stepNumber} for the current tree`,
-      );
-      process.exit(0);
-    }
+    const validated = deterministicChecks.execute(taskDir, path.basename(taskPath), stepNumber);
+    const outcome =
+      staleClaim(stepNumber) && proofArtifacts.restateRecordedClaim(signalPath, stepNumber)
+        ? `re-marked step ${stepNumber} over its rewritten proof; mark complete publishes it`
+        : validated
+          ? `validated deterministic step ${stepNumber} for the current tree`
+          : `ignoring non-terminal mark ${stepNumber}`;
+    console.log(`signal already terminal: status=complete; ${outcome}`);
+    process.exit(0);
   } catch (error) {
     console.error(`signal already terminal: status=complete; ${error.message}`);
     process.exit(1);
@@ -1096,18 +1104,10 @@ if (!isStartCommand && target.stepNumber != null && recordedEvent === -1) {
     ...(noteReason !== null ? { note: noteReason } : {}),
   });
 } else if (!isStartCommand && target.stepNumber != null) {
-  // Re-marking stays the no-op it has always been, with one exception: a step
-  // that declares its proof and whose evidence was rewritten after the first
-  // tick. Completion refuses evidence newer than the claim, and this is how the
-  // worker re-states the claim over the repaired proof — the sanctioned repair
-  // path, not a second tick.
-  const stale = proofArtifacts.claimOlderThanEvidence(
-    taskDir,
-    path.basename(taskPath),
-    target.stepNumber,
-    loadTerminalContract(taskDir, taskPath),
-    path.basename(signalPath),
-  );
+  // Re-marking stays a no-op, except for a declared proof rewritten after the first tick:
+  // completion refuses evidence newer than its claim, and this re-mark restates the claim
+  // over the repaired proof (the sanctioned repair path, not a second tick).
+  const stale = staleClaim(target.stepNumber);
   // A re-mark restates the claim, so a new note replaces the old one rather
   // than leaving rationale from a statement the worker has moved past. A
   // waiver's own reason is never touched: a step skipped and then rechecked
