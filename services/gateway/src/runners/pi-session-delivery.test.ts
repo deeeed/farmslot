@@ -18,58 +18,6 @@ const isolated =
   Boolean(process.env.TMUX_TMPDIR) &&
   tmuxSandbox === `${process.env.TMUX_TMPDIR}/tmux-${process.getuid?.() ?? 0}/default`;
 
-/** A real tmux pane, Pi transcript header and stem-keyed hook snapshots, as Pi hooks write them. */
-function piWorkspace(t: test.TestContext, headerCwd?: string) {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'pi-delivery-')));
-  const session = `pi-delivery-${process.pid}-${path.basename(root)}`;
-  const tmux = (...args: string[]) =>
-    execFileSync('tmux', ['-S', tmuxSandbox!, '-f', '/dev/null', ...args], {
-      encoding: 'utf8',
-      timeout: 3_000,
-    }).trim();
-  const sessionPath = path.join(root, `${stem}.jsonl`);
-  writeFileSync(
-    sessionPath,
-    JSON.stringify({ type: 'session', id: uuid, cwd: headerCwd ?? root }) + '\n',
-  );
-  tmux('new-session', '-d', '-s', session, '-x', '200', '-y', '50', 'sleep 30');
-  t.after(() => {
-    tmux('kill-session', '-t', `=${session}`);
-    rmSync(root, { recursive: true, force: true });
-  });
-  const paneId = tmux('list-panes', '-t', session, '-F', '#{pane_id}');
-  const obs = path.join(root, 'obs');
-  mkdirSync(path.join(obs, 'sessions'), { recursive: true });
-  mkdirSync(path.join(obs, 'panes'), { recursive: true });
-  const record = (sessionId = stem) =>
-    JSON.stringify({
-      hook_event_name: 'Stop',
-      session_id: sessionId,
-      transcript_path: sessionPath,
-      tmuxPane: paneId,
-      observedAt: Date.now(),
-      turnActive: false,
-      turnStartedAt,
-    });
-  const stop = (paneSession?: string) => {
-    writeFileSync(path.join(obs, 'sessions', `${encodeURIComponent(stem)}.json`), record());
-    writeFileSync(
-      path.join(obs, 'panes', `${encodeURIComponent(paneId)}.json`),
-      record(paneSession),
-    );
-  };
-  stop();
-  const vars = makeVars({
-    machine: 'local',
-    host: 'localhost',
-    remoteRepo: root,
-    repo: root,
-    session,
-    runnerObservabilityDir: obs,
-  });
-  return { session, sessionPath, vars, stop };
-}
-
 test('Pi transcript identity accepts only the header id of a regular session file', (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'pi-identity-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -93,9 +41,53 @@ test(
   'Pi delivery state resolves a retained header id to its stem-keyed hook snapshot',
   { skip: !isolated },
   async (t) => {
-    const { sessionPath, vars, session, stop } = piWorkspace(t, '/previous/owned/checkout');
-    const observer = createPiHookObservability();
-    const read = (id: string) => observer.getSessionDeliveryState(vars, session, id, sessionPath);
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'pi-delivery-')));
+    const session = `pi-delivery-${process.pid}`;
+    const tmux = (...args: string[]) =>
+      execFileSync('tmux', ['-S', tmuxSandbox!, '-f', '/dev/null', ...args], {
+        encoding: 'utf8',
+        timeout: 3_000,
+      }).trim();
+    tmux('new-session', '-d', '-s', session, 'sleep 30');
+    t.after(() => {
+      tmux('kill-session', '-t', `=${session}`);
+      rmSync(root, { recursive: true, force: true });
+    });
+    const paneId = tmux('list-panes', '-t', session, '-F', '#{pane_id}');
+    // A WARM workspace reuses a session created in an earlier checkout.
+    const header = { type: 'session', id: uuid, cwd: '/previous/owned/checkout' };
+    const sessionPath = path.join(root, `${stem}.jsonl`);
+    writeFileSync(sessionPath, JSON.stringify(header) + '\n');
+    const obs = path.join(root, 'obs');
+    const stop = (paneSession = stem) => {
+      for (const [dir, key, id] of [
+        ['sessions', stem, stem],
+        ['panes', paneId, paneSession],
+      ]) {
+        mkdirSync(path.join(obs, dir), { recursive: true });
+        const record = { hook_event_name: 'Stop', session_id: id, transcript_path: sessionPath };
+        writeFileSync(
+          path.join(obs, dir, `${encodeURIComponent(key)}.json`),
+          JSON.stringify({
+            ...record,
+            tmuxPane: paneId,
+            observedAt: Date.now(),
+            turnActive: false,
+            turnStartedAt,
+          }),
+        );
+      }
+    };
+    stop();
+    const vars = makeVars({
+      machine: 'local',
+      host: 'localhost',
+      remoteRepo: root,
+      session,
+      runnerObservabilityDir: obs,
+    });
+    const read = (id: string) =>
+      createPiHookObservability().getSessionDeliveryState(vars, session, id, sessionPath);
     const retained = await read(uuid);
     assert.equal(retained?.value, 'idle');
     assert.equal(retained?.confidence, 'high');
