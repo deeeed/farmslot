@@ -70,7 +70,7 @@ If Tailscale was not available during install, pair over LAN first and rerun
 
 `farmslot pair --link [--scheme farmslot-development] [--lan]` prints `farmslot://pair?payload=<payload>` (`--json`: `data.link`);
 `--open booted|ios-sim:<udid>|ios-device:<id>|android:<serial>` delivers it and Companion asks first. `--lan` invites LAN
-addresses only. The link holds the single-use code (`--ttl 30-600`): treat it as a password. Recipe: `pair-via-deeplink`.
+addresses only (secure ones; add `--plaintext` for LAN `ws://`). The link holds the single-use code (`--ttl 30-600`): treat it as a password. Recipe: `pair-via-deeplink`.
 
 ## Add a project pack
 
