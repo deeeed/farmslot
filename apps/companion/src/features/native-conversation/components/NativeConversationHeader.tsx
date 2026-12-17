@@ -36,6 +36,7 @@ export interface NativeConversationHeaderProps {
   hasRunError: boolean;
   displayMode: NativeDisplayMode;
   artifactCount: number;
+  openDecisionCount?: number;
   contextFill: NativeContextFillMetrics | null;
   sessionAnalytics?: NativeSessionAnalytics | null;
   watched: boolean;
@@ -56,6 +57,7 @@ interface SelectedHeaderControlsProps {
   livenessSummary: NativeSessionLivenessSummary | null;
   displayMode: NativeDisplayMode;
   artifactCount: number;
+  openDecisionCount?: number;
   contextFill: NativeContextFillMetrics | null;
   sessionAnalytics?: NativeSessionAnalytics | null;
   onCycleDisplayMode: () => void;
@@ -71,12 +73,16 @@ function SelectedHeaderControls({
   livenessSummary,
   displayMode,
   artifactCount,
+  openDecisionCount,
   contextFill,
   sessionAnalytics,
   onCycleDisplayMode,
   onOpenArtifacts,
   onOpenContextMeter,
 }: SelectedHeaderControlsProps) {
+  const cardsLabel = openDecisionCount
+    ? `Cards: ${openDecisionCount} open`
+    : `Cards (${artifactCount})`;
   return (
     <View style={styles.headerControlsRow}>
       {connected && livenessSummary ? (
@@ -106,11 +112,11 @@ function SelectedHeaderControls({
         <Pressable
           testID="companion-native-artifacts-toggle"
           accessibilityRole="button"
-          accessibilityLabel={`Artifacts (${artifactCount})`}
+          accessibilityLabel={cardsLabel}
           style={styles.artifactsBadge}
           onPress={onOpenArtifacts}
         >
-          <Text style={styles.artifactsBadgeText}>Artifacts ({artifactCount})</Text>
+          <Text style={styles.artifactsBadgeText}>{cardsLabel}</Text>
         </Pressable>
       ) : null}
       <NativeActiveSubagentsBadge
@@ -146,6 +152,7 @@ interface SelectedConversationHeaderProps {
   hasRunError: boolean;
   displayMode: NativeDisplayMode;
   artifactCount: number;
+  openDecisionCount?: number;
   contextFill: NativeContextFillMetrics | null;
   sessionAnalytics?: NativeSessionAnalytics | null;
   watched: boolean;
@@ -243,6 +250,7 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
           livenessSummary={props.livenessSummary ?? null}
           displayMode={props.displayMode}
           artifactCount={props.artifactCount}
+          openDecisionCount={props.openDecisionCount}
           contextFill={props.contextFill}
           sessionAnalytics={props.sessionAnalytics}
           onCycleDisplayMode={props.onCycleDisplayMode}
@@ -291,6 +299,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
   hasRunError,
   displayMode,
   artifactCount,
+  openDecisionCount,
   contextFill,
   sessionAnalytics,
   watched,
@@ -332,6 +341,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
           hasRunError={hasRunError}
           displayMode={displayMode}
           artifactCount={artifactCount}
+          openDecisionCount={openDecisionCount}
           contextFill={contextFill}
           sessionAnalytics={sessionAnalytics}
           watched={watched}

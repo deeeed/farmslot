@@ -1,0 +1,1 @@
+- A result `send-back` after a review stop adds the operator's note to the resumed review's findings, so the REVIEW-FIX task carries it.

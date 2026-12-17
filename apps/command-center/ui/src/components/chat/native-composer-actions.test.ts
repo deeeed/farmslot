@@ -231,8 +231,8 @@ test('active turn without steer capability renders primary Queue + icon-only Sto
   assert.equal(nonSteerable.secondaryAction, null);
 });
 
-test('interrupt-only running turn offers interrupt-backed Steer + secondary Queue with truthful title', () => {
-  const state = resolveCommandCenterComposerState({
+test('interrupt-only running turn keeps Queue first and labels Interrupt & send, confirming running work', () => {
+  const input = {
     session: makeSession({
       state: 'running',
       capabilities: {
@@ -246,13 +246,26 @@ test('interrupt-only running turn offers interrupt-backed Steer + secondary Queu
     canStop: true,
     steerAvailable: true,
     sendLabel: 'Queue message',
-  });
-  assert.equal(state.placeholder, 'Steer or queue message…');
-  assert.equal(state.primaryAction?.kind, 'steer');
-  assert.equal(state.primaryAction?.delivery, 'steer');
-  assert.equal(state.primaryAction?.title, 'Interrupts the current turn and sends this message');
-  assert.equal(state.secondaryAction?.kind, 'queue');
-  assert.equal(state.stopAction?.compactIconOnly, true);
+  };
+  const idleTools = resolveCommandCenterComposerState(input);
+  assert.equal(idleTools.placeholder, 'Steer or queue message…');
+  assert.equal(idleTools.primaryAction?.kind, 'queue');
+  assert.equal(idleTools.secondaryAction?.kind, 'steer');
+  assert.equal(idleTools.secondaryAction?.label, 'Interrupt & send');
+  assert.equal(idleTools.secondaryAction?.delivery, 'steer');
+  assert.equal(
+    idleTools.secondaryAction?.title,
+    'Cancels the running turn, then sends this message',
+  );
+  assert.equal(idleTools.secondaryAction?.confirm, undefined);
+  assert.equal(idleTools.stopAction?.compactIconOnly, true);
+
+  const busy = resolveCommandCenterComposerState({ ...input, runningWork: true });
+  assert.match(busy.secondaryAction?.title ?? '', /active tool calls and subagents/);
+  assert.match(busy.secondaryAction?.confirm ?? '', /Send anyway\?/);
+  // An explicit Steer preference does not put an interrupt first either.
+  const preferSteer = resolveCommandCenterComposerState({ ...input, delivery: 'steer' });
+  assert.equal(preferSteer.primaryAction?.kind, 'queue');
 });
 
 test('non-interruptible running session hides Stop and exposes interrupt unavailable note', () => {

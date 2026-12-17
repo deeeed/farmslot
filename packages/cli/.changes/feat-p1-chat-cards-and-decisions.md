@@ -1,0 +1,2 @@
+- `farmslot decision resolve` resolves a run's decision through `run.resolveDecision` with the run's current payload, so ready publish approvals bind to the prepared package instead of failing with "Package changed".
+- `farmslot run gate --action send-feedback --reason <text>` sends the text as operator feedback for the REVIEW-FIX task instead of failing as an evidence attestation reason.

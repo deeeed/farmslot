@@ -424,6 +424,13 @@ export function takeSendBackReview(runId: string): ReviewResult | undefined {
   return review;
 }
 
+/** The operator's note joins the resumed review's findings, so the REVIEW-FIX task carries it. */
+function withOperatorNote(review: ReviewResult, note: string | undefined): ReviewResult {
+  if (!note) return review;
+  const issues = [{ file: 'Operator feedback', description: note }, ...(review.issues ?? [])];
+  return { ...review, issues };
+}
+
 export interface ResolveResultDecisionParams {
   runId: string;
   decisionId: string;
@@ -579,7 +586,7 @@ export async function resolveResultDecision(
       if (actionId === 'send-back') {
         // REVIEW resumes its fix loop. Completion stays held until feedback
         // reaches its worker; only a new worker signal may advance it again.
-        if (resume) sendBackReviews.set(params.runId, resume);
+        if (resume) sendBackReviews.set(params.runId, withOperatorNote(resume, reason));
         const updated = updateRun(params.runId, {
           decisions: resolveDecisions(null),
           resultDecisionReceipt: receipt,

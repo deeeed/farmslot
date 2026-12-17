@@ -24,6 +24,8 @@ export interface CommandCenterComposerAction {
   testId: 'native-send' | 'native-steer';
   disabled: boolean;
   delivery?: 'steer';
+  /** Asked before sending: what the send cancels. */
+  confirm?: string;
 }
 
 export interface CommandCenterComposerStopAction {
@@ -58,6 +60,8 @@ export interface CommandCenterComposerInput {
   sendLabel?: string;
   shortcut?: ComposerShortcut;
   delivery?: ComposerDelivery;
+  /** A tool call or subagent is running: interrupting the turn cancels it. */
+  runningWork?: boolean;
 }
 
 export function isComposerSubmit(
@@ -181,18 +185,35 @@ function resolveRunningActions(
       disabled: (!input.canSend && !input.localSlashReady) || Boolean(input.uploadingAttachments),
     };
     if (steerable && input.steerAvailable && !input.localSlashReady) {
-      const steerAction: CommandCenterComposerAction = {
-        kind: 'steer',
-        label: 'Steer',
-        title: nativeMidTurnSteer
-          ? 'Add this message to the running turn'
-          : 'Interrupts the current turn and sends this message',
-        ariaLabel: 'Steer running turn',
-        testId: 'native-steer',
-        disabled: !input.canSend || Boolean(input.uploadingAttachments),
-        delivery: 'steer',
-      };
-      const queueFirst = input.delivery === 'queue';
+      // Without native mid-turn steering, Steer cancels the turn: say so, and keep Queue first.
+      const steerAction: CommandCenterComposerAction = nativeMidTurnSteer
+        ? {
+            kind: 'steer',
+            label: 'Steer',
+            title: 'Add this message to the running turn',
+            ariaLabel: 'Steer running turn',
+            testId: 'native-steer',
+            disabled: !input.canSend || Boolean(input.uploadingAttachments),
+            delivery: 'steer',
+          }
+        : {
+            kind: 'steer',
+            label: 'Interrupt & send',
+            title: input.runningWork
+              ? 'Cancels the running turn, its active tool calls and subagents, then sends this message'
+              : 'Cancels the running turn, then sends this message',
+            ariaLabel: 'Interrupt the running turn and send',
+            testId: 'native-steer',
+            disabled: !input.canSend || Boolean(input.uploadingAttachments),
+            delivery: 'steer',
+            ...(input.runningWork
+              ? {
+                  confirm:
+                    'Interrupt & send cancels the running turn, including its active tool calls and subagents. Send anyway? Queue waits for the turn instead.',
+                }
+              : {}),
+          };
+      const queueFirst = input.delivery === 'queue' || !nativeMidTurnSteer;
       primaryAction = queueFirst ? queueAction : steerAction;
       secondaryAction = queueFirst ? steerAction : queueAction;
     } else {
@@ -204,6 +225,11 @@ function resolveRunningActions(
   }
 
   return { primaryAction, secondaryAction, shortcutHint };
+}
+
+/** False when the operator declines what the action cancels. */
+export function confirmComposerAction(action: CommandCenterComposerAction): boolean {
+  return !action.confirm || globalThis.confirm(action.confirm);
 }
 
 export function renderComposerActionButton(
@@ -228,7 +254,9 @@ export function renderComposerActionButton(
       aria-label=${action.ariaLabel}
       data-testid="native-steer"
       ?disabled=${action.disabled}
-      @click=${() => options.onSend(action.delivery)}
+      @click=${() => {
+        if (confirmComposerAction(action)) options.onSend(action.delivery);
+      }}
     >
       ${action.label}
     </button>`;

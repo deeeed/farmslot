@@ -134,6 +134,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
         hasRunError={Boolean(vm.runObservation?.error)}
         displayMode={displayMode}
         artifactCount={meta.artifactCount}
+        openDecisionCount={meta.openDecisionCount}
         contextFill={meta.contextFill}
         sessionAnalytics={meta.sessionAnalytics}
         watched={screenProps.watched ?? false}

@@ -1,0 +1,2 @@
+- The chat header badge reads `Cards: N open` while decision cards wait for an answer, and the cards sheet splits **Open** decisions (Handle and inline Dismiss) from **Past** cards with what was chosen and its status.
+- Runners that steer only by interrupting show "Interrupt & send" as the secondary action, with Queue first.

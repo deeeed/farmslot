@@ -26,7 +26,10 @@ import {
 import '../../config/dispatch-preferences-section.js';
 import '../native-subagents-ui.js';
 
-import { renderConversationArtifactsDrawer } from '../native-artifacts-drawer.js';
+import {
+  countConversationArtifactDecisions,
+  renderConversationArtifactsDrawer,
+} from '../native-artifacts-drawer.js';
 import {
   resolveCommandCenterComposerState,
   resolveNativeQueuedFollowUps,
@@ -233,6 +236,7 @@ function renderActiveSessionBody(
     canResumeSend: computeCanResumeSend(host, session),
     canStop,
     steerAvailable: nativeSteerAvailable(session, host.requests),
+    runningWork: Boolean(host.work()?.tool) || (sessionAnalytics?.activeSubagentCount ?? 0) > 0,
     localSlashReady,
     sendLabel: nativeSendLabel(session.state),
   });
@@ -435,7 +439,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
   const headerContext = buildHeaderContext(
     host,
     session,
-    artifacts.length,
+    countConversationArtifactDecisions(artifacts),
     contextFill,
     readError,
     sessionAnalytics,
@@ -457,6 +461,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
         host.artifactsDrawerOpen = false;
       },
       onSelect: (item) => scrollToArtifact(host, item),
+      onDismiss: (item) => host.recordCardReceipt(item.cardKey, { phase: 'dismissed' }),
     })}
     ${renderContextFillPopover({
       open: host.contextPopoverOpen,

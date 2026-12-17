@@ -172,7 +172,11 @@ test('extractConversationArtifacts derives every supported interactive card kind
     }),
   );
   assert.match(drawerMarkup, /native-artifacts-drawer/);
-  assert.match(drawerMarkup, /Artifacts \(8\)/);
+  assert.match(drawerMarkup, /Cards \(8\)/);
+  // Unanswered diff/navigate/media/visual are info cards; the confirm and review gate stay open.
+  assert.match(drawerMarkup, /Open \(2\)/);
+  assert.match(drawerMarkup, /Past \(6\)/);
+  assert.match(drawerMarkup, /native-artifact-item-\d+-\d+-handle/);
   assert.match(drawerMarkup, /Fleet Architecture Map/);
   assert.match(drawerMarkup, /Dispatched/);
 });
@@ -216,7 +220,7 @@ test('visual card before another card shares canonical built-in segment indexes 
   assert.equal(artifacts[1]!.receiptLabel, 'Sent');
 });
 
-test('header renders display mode toggle and shows Artifacts (N) badge only when N > 0', () => {
+test('header renders display mode toggle and a Cards badge that leads with open decisions', () => {
   const session: NativeSessionInfo = {
     id: 'sess-1',
     executionNodeId: 'local',
@@ -271,5 +275,11 @@ test('header renders display mode toggle and shows Artifacts (N) badge only when
 
   const withArtifacts = litText(renderNativeSessionHeader({ ...baseContext, artifactCount: 3 }));
   assert.match(withArtifacts, /native-artifacts-toggle/);
-  assert.match(withArtifacts, /Artifacts \(3\)/);
+  assert.match(withArtifacts, /Cards \(3\)/);
+
+  const withOpen = litText(
+    renderNativeSessionHeader({ ...baseContext, artifactCount: 3, openDecisionCount: 2 }),
+  );
+  assert.match(withOpen, /Cards: 2 open/);
+  assert.doesNotMatch(withOpen, /Cards \(3\)/);
 });

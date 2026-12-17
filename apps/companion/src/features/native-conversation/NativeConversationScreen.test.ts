@@ -555,8 +555,10 @@ test('compact native header omits empty history notice and renders contextual co
     canStop: true,
   });
   assert.match(runningDraftMarkup, /companion-native-steer/);
-  assert.match(runningDraftMarkup, />Steer</);
-  // Queue stays reachable as a secondary action alongside Steer (ADR-057).
+  // This session steers only by interrupting the turn, so the action says so.
+  assert.match(runningDraftMarkup, />Interrupt &amp; send</);
+  assert.doesNotMatch(runningDraftMarkup, />Steer</);
+  // Queue stays reachable alongside it (ADR-057).
   assert.match(runningDraftMarkup, /companion-native-send/);
   assert.match(runningDraftMarkup, />Queue</);
   assert.match(runningDraftMarkup, /companion-native-stop/);
@@ -707,7 +709,7 @@ test('inline local voice dictation bar renders recording controls, inline downlo
   }
 });
 
-test('header renders display mode pill, Artifacts (N) badge when cards exist, and composer slash menu on `/`', async () => {
+test('header renders display mode pill, Cards badge when cards exist, and composer slash menu on `/`', async () => {
   const cardText = [
     'Review this diff:',
     '```farmslot-card',
@@ -745,11 +747,70 @@ test('header renders display mode pill, Artifacts (N) badge when cards exist, an
     ],
   });
   assert.match(withCardsAndSlash, /companion-native-artifacts-toggle/);
-  assert.match(withCardsAndSlash, /Artifacts \(1\)/);
+  assert.match(withCardsAndSlash, /Cards \(1\)/);
   assert.match(withCardsAndSlash, /companion-native-slash-menu/);
   assert.match(withCardsAndSlash, /companion-native-slash-item-quiet/);
   assert.match(withCardsAndSlash, /companion-native-slash-item-visual/);
   assert.match(withCardsAndSlash, /companion-native-slash-item-compact/);
+});
+
+test('header leads with open decisions and the cards sheet splits Open and Past with inline Dismiss', async () => {
+  const fence = (card: Record<string, unknown>) =>
+    ['```farmslot-card', JSON.stringify(card), '```'].join('\n');
+  const text = [
+    fence({
+      kind: 'choice',
+      title: 'Pick a target',
+      questions: [{ id: 'q', prompt: 'Target', options: [{ label: 'A' }, { label: 'B' }] }],
+    }),
+    fence({ kind: 'confirm', title: 'Ship it?' }),
+    fence({
+      kind: 'navigate',
+      title: 'Run links',
+      links: [{ label: 'Open run', target: { view: 'run', runId: 'r1' } }],
+    }),
+  ].join('\n\n');
+  const event = {
+    sessionId: 'conversation',
+    generation: 'generation',
+    sequence: 2,
+    at: '2026-01-01T00:00:02.000Z',
+    type: 'text.delta' as const,
+    text,
+  };
+  const entries = [{ key: 2, kind: 'assistant' as const, text, event }];
+  const header = await renderConversation('idle', {
+    entries,
+    cardReceipts: { 'local:conversation:2:1': { phase: 'submitted', summary: 'Ship' } },
+  });
+  assert.match(header, /Cards: 1 open/);
+
+  const { NativeArtifactsSheet } = await import('./components/NativeArtifactsSheet');
+  const { extractConversationArtifacts } = await import('../../lib/native-artifacts');
+  const items = extractConversationArtifacts(entries, {
+    sessionScope: 'local:conversation',
+    cardReceipts: { 'local:conversation:2:1': { phase: 'submitted', summary: 'Ship' } },
+  });
+  const dismissed: string[] = [];
+  const selected: string[] = [];
+  pressHandlers.clear();
+  const modal = NativeArtifactsSheet.type({
+    visible: true,
+    items,
+    onClose: () => {},
+    onSelect: (item) => selected.push(item.cardKey),
+    onDismiss: (item) => dismissed.push(item.cardKey),
+  });
+  const sheet = renderToStaticMarkup(
+    React.createElement(React.Fragment, null, modal.props.children),
+  );
+  assert.match(sheet, /Open \(1\)/);
+  assert.match(sheet, /Past \(2\)/);
+  assert.match(sheet, /Ship/);
+  pressHandlers.get('companion-native-artifact-item-2-0-dismiss')?.();
+  pressHandlers.get('companion-native-artifact-item-2-0-handle')?.();
+  assert.deepEqual(dismissed, ['local:conversation:2:0']);
+  assert.deepEqual(selected, ['local:conversation:2:0']);
 });
 
 test('header renders live context fill pill only when real usage exists on session events', async () => {

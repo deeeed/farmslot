@@ -1836,6 +1836,7 @@ test('interactive card segment cache preserves object identity, card drop preser
     '```farmslot-card',
     JSON.stringify({
       kind: 'choice',
+      id: 'strategy',
       title: 'Strategy',
       questions: [{ id: 's', prompt: 'Pick', options: [{ label: 'Canary' }] }],
     }),
@@ -3607,4 +3608,75 @@ test('fixedTarget (Co-Pilot) sessions expose Resume conversation and Resume & Se
   assert.equal(sentRequests[0]?.method, Methods.NATIVE_SESSION_SEND);
   assert.equal(sentRequests[0]?.params.sessionId, closedCopilot.id);
   assert.equal(sentRequests[0]?.params.text, 'Continue checking fleet health');
+});
+
+/** The composer textarea's @input handler, found by its data-testid in the rendered templates. */
+function composerInputHandler(rendered: unknown): (event: { target: { value: string } }) => void {
+  const stack: unknown[] = [rendered];
+  while (stack.length) {
+    const next = stack.pop();
+    if (Array.isArray(next)) stack.push(...next);
+    if (!next || typeof next !== 'object' || !('strings' in next) || !('values' in next)) continue;
+    const strings: unknown = Reflect.get(next, 'strings');
+    const values: unknown = Reflect.get(next, 'values');
+    if (!Array.isArray(strings) || !Array.isArray(values)) continue;
+    if (strings.join('').includes('data-testid="native-message"')) {
+      const index = strings.findIndex((chunk) => String(chunk).trimEnd().endsWith('@input='));
+      const handler = values[index];
+      assert.equal(typeof handler, 'function');
+      return (event) => Reflect.apply(handler as (event: unknown) => void, undefined, [event]);
+    }
+    stack.push(...values);
+  }
+  throw new Error('composer textarea not rendered');
+}
+
+test('typing plain text skips the view update and writes the draft once typing pauses', async () => {
+  const { flushDraftPersist } =
+    await import('./native-session-view/native-session-view-composer-renderers.js');
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const { view, disconnect } = approvalComposer('ask');
+  const shouldUpdate = (changed: Map<PropertyKey, unknown>): boolean =>
+    Reflect.get(view, 'shouldUpdate').call(view, changed);
+  const draftKey = view.sessionKey(`draft:${view.selectedId}`);
+  try {
+    stored.delete(draftKey);
+    const type = composerInputHandler(view.render());
+    type({ target: { value: 'h' } });
+    // Empty to text changes what renders: the send button and steer chips follow it.
+    assert.equal(shouldUpdate(new Map([['draft', '']])), true);
+    for (const value of ['he', 'hel', 'hello']) {
+      type({ target: { value } });
+      assert.equal(shouldUpdate(new Map([['draft', '']])), false, `no render for "${value}"`);
+      assert.equal(stored.has(draftKey), false, 'no localStorage write per keystroke');
+    }
+    // Another change in the same update still renders.
+    type({ target: { value: 'hello!' } });
+    assert.equal(
+      shouldUpdate(
+        new Map<PropertyKey, unknown>([
+          ['draft', ''],
+          ['busy', false],
+        ]),
+      ),
+      true,
+    );
+    // A slash command renders its menu on every keystroke.
+    type({ target: { value: '/' } });
+    assert.equal(shouldUpdate(new Map([['draft', '']])), true);
+    type({ target: { value: '/co' } });
+    assert.equal(shouldUpdate(new Map([['draft', '']])), true);
+    type({ target: { value: 'final words' } });
+    mock.timers.tick(299);
+    assert.equal(stored.has(draftKey), false);
+    mock.timers.tick(1);
+    assert.equal(stored.get(draftKey), 'final words');
+    // Teardown writes a draft still waiting on its pause.
+    type({ target: { value: 'final words, more' } });
+    flushDraftPersist(view);
+    assert.equal(stored.get(draftKey), 'final words, more');
+  } finally {
+    mock.timers.reset();
+    disconnect();
+  }
 });

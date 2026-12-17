@@ -13,9 +13,10 @@ import {
 } from '@farmslot/protocol/client-cache';
 import { canSteerAllQueuedFollowUps } from '@farmslot/protocol/native-session-models/queued-followups';
 
-import { safeLsSet } from '../../../utils/storage.js';
+import { safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 import { renderAttachButton, renderComposerAttachmentStrip } from '../native-attachments.js';
 import {
+  confirmComposerAction,
   isComposerSecondarySubmit,
   isComposerSubmit,
   type NativeQueuedFollowUp,
@@ -148,13 +149,15 @@ function handleComposerKeydown(
   if (isComposerSecondarySubmit(event) && composerState.secondaryAction) {
     event.preventDefault();
     const action = composerState.secondaryAction;
-    if (!action.disabled && !event.repeat) void host.send(action.delivery);
+    if (!action.disabled && !event.repeat && confirmComposerAction(action))
+      void host.send(action.delivery);
     return;
   }
   if (!selectingSlash && isComposerSubmit(event, host.composerShortcut)) {
     event.preventDefault();
     const action = composerState.primaryAction;
-    if (action && !action.disabled && !event.repeat) void host.send(action.delivery);
+    if (action && !action.disabled && !event.repeat && confirmComposerAction(action))
+      void host.send(action.delivery);
     return;
   }
   if (slashMatches.length === 0) return;
@@ -189,6 +192,57 @@ function syncCompactTextareaHeight(el: HTMLTextAreaElement): void {
   }
 }
 
+/**
+ * What of the draft the view renders: whether it is empty, blank or text, and the whole of a
+ * slash command. Typing that keeps it updates only the textarea, never the timeline.
+ */
+export function composerDraftRenderKey(draft: string): string {
+  if (/^\s*\//.test(draft)) return `slash:${draft}`;
+  return draft.trim() ? 'text' : draft ? 'blank' : 'empty';
+}
+
+/** Views whose only pending change is typed text with an unchanged render key. */
+const typedDraftOnly = new WeakSet<NativeSessionViewState>();
+
+/** Whether this update carries nothing but such typing, so the view can skip it. Always consumes. */
+export function isTypedDraftOnlyUpdate(
+  host: NativeSessionViewState,
+  changed: ReadonlyMap<PropertyKey, unknown>,
+): boolean {
+  const typed = typedDraftOnly.delete(host);
+  return typed && changed.size === 1 && changed.has('draft');
+}
+
+const DRAFT_PERSIST_MS = 300;
+const pendingDraftPersist = new WeakMap<
+  NativeSessionViewState,
+  { timer: ReturnType<typeof setTimeout>; flush: () => void }
+>();
+
+/** Write a typed draft once typing pauses, to the session it was typed in. */
+function scheduleDraftPersist(host: NativeSessionViewState): void {
+  const sessionId = host.selectedId;
+  const key = host.sessionKey(`draft:${sessionId}`);
+  const typed = host.draft;
+  const prior = pendingDraftPersist.get(host);
+  if (prior) clearTimeout(prior.timer);
+  const flush = () => {
+    clearTimeout(entry.timer);
+    if (pendingDraftPersist.get(host) === entry) pendingDraftPersist.delete(host);
+    // A send or clear since then owns the stored draft; write what the session holds now.
+    const value = host.selectedId === sessionId ? host.draft : typed;
+    if (value) safeLsSet(key, value);
+    else safeLsRemove(key);
+  };
+  const entry = { timer: setTimeout(flush, DRAFT_PERSIST_MS), flush };
+  pendingDraftPersist.set(host, entry);
+}
+
+/** Write a draft still waiting on its typing pause now (teardown, page hide). */
+export function flushDraftPersist(host: NativeSessionViewState): void {
+  pendingDraftPersist.get(host)?.flush();
+}
+
 function renderComposerTextarea(
   host: NativeSessionViewState,
   composerState: CommandCenterComposerState,
@@ -210,12 +264,14 @@ function renderComposerTextarea(
       @paste=${(e: ClipboardEvent) => handleComposerPaste(host, e, false)}
       @input=${(e: Event) => {
         const textarea = e.target as HTMLTextAreaElement;
+        const renderKey = composerDraftRenderKey(host.draft);
         host.draft = textarea.value;
+        if (composerDraftRenderKey(host.draft) === renderKey) typedDraftOnly.add(host);
         if (host.compact) syncCompactTextareaHeight(textarea);
         host.slashActiveIndex = 0;
         if (host.draft !== host.slashDismissedDraft) host.slashDismissedDraft = '';
         if (host.slashNotice) host.slashNotice = '';
-        safeLsSet(host.sessionKey(`draft:${host.selectedId}`), host.draft);
+        scheduleDraftPersist(host);
       }}
       @keydown=${(e: KeyboardEvent) => handleComposerKeydown(host, e, composerState, slashMatches)}
     ></textarea>

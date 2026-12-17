@@ -1,0 +1,4 @@
+- Breaking: `resolveSupersededInteractiveCards` replaces a card only when a later card carries the same explicit `id`; cards without an `id` are no longer replaced by a later card with the same kind and title.
+- Add `isInteractiveDecisionCardKind`, and give each `ConversationArtifactItem` a `decisionState` (`open`, `pending`, `handled`, `dismissed`, `superseded`, `info`) and `receiptSummary`. A decision card with no local receipt reads as handled once a later user turn carries its formatted reply, so a card answered on one device shows as handled on the others.
+- Add `countConversationArtifactDecisions`, `splitConversationArtifacts` and `matchCardReplySummary`; remove the unused `countConversationArtifacts`.
+- A send-back (`send-feedback`) now carries a written `reason` as `selectionData.feedback` when the client sent no note, and a result `send-back` carries a `selectionData.feedback` note as its reason.

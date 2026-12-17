@@ -115,7 +115,7 @@ test('running turn with typed draft and steer capability shows Steer + secondary
   });
 });
 
-test('running turn with interrupt-backed steer shows truthful interrupt accessibilityHint alongside Queue', () => {
+test('running turn with interrupt-backed steer keeps Queue primary and labels Interrupt & send', () => {
   const steering = resolveNativeComposerState({
     sessionState: 'running',
     draft: 'Focus on tests first',
@@ -127,16 +127,17 @@ test('running turn with interrupt-backed steer shows truthful interrupt accessib
     interruptible: true,
     sendLabel: 'Queue message',
   });
-  assert.deepEqual(steering.primaryAction, {
+  assert.equal(steering.primaryAction?.kind, 'queue');
+  assert.deepEqual(steering.secondaryAction, {
     kind: 'steer',
-    label: 'Steer',
-    accessibilityLabel: 'Steer',
-    accessibilityHint: 'Interrupts the current turn and sends this message',
+    label: 'Interrupt & send',
+    accessibilityLabel: 'Interrupt and send',
+    accessibilityHint:
+      'Cancels the running turn, including its active tool calls and subagents, then sends this message',
     testID: 'companion-native-steer',
     disabled: false,
     delivery: 'steer',
   });
-  assert.equal(steering.secondaryAction?.kind, 'queue');
   assert.equal(steering.stopAction?.compactIconOnly, true);
 });
 

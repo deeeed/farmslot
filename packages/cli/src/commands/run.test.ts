@@ -223,6 +223,23 @@ test('run gate pick on a slot picker sends the chosen slot', () => {
   assert.deepEqual(params.selectionData, { slotId: 'node-example-1' });
 });
 
+test('run gate send-feedback sends --reason as the operator feedback, not an attestation', () => {
+  const decision: RunDecision = {
+    id: 'gate',
+    type: 'engine_human_gate',
+    title: 'Ready to publish',
+    description: 'The package is ready.',
+    actions: [{ id: 'send-feedback', label: 'Send back', style: 'secondary' }],
+    createdAt: '2026-12-17T00:00:00.000Z',
+  };
+  const params = buildRunGateParams({ id: 'run' } as Run, decision, 'send-feedback', {
+    reason: ' Retake the home screenshot. ',
+  });
+  assert.deepEqual(params.selectionData, { feedback: 'Retake the home screenshot.' });
+  assert.equal(params.evidenceAttestationReason, undefined);
+  assert.equal(params.reason, undefined);
+});
+
 test('run gate allows continue on a timed-out interactive handoff', () => {
   const decision = {
     id: 'handoff-1',

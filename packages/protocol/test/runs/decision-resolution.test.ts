@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { ReadyGatePayload, SlotPickerPayload } from '../../src/contracts/runs.js';
+import type {
+  ReadyGatePayload,
+  ResultDecisionPayload,
+  SlotPickerPayload,
+} from '../../src/contracts/runs.js';
 import { SEND_BACK_TO_AGENT_ACTION } from '../../src/recipe/repair.js';
 import {
   buildRunDecisionActionRequest,
@@ -256,4 +260,49 @@ test('a result decision carries its written reason, trimmed, and only when given
     });
     assert.equal('reason' in params, false);
   }
+});
+
+test('Send back carries a written reason as the operator feedback when no note field is set', () => {
+  const fromReason = buildRunResolveDecisionParams({
+    runId: 'run-1',
+    decision: { id: 'decision-1', payload },
+    actionId: SEND_BACK_TO_AGENT_ACTION,
+    reason: '  Retake the home screenshot.  ',
+  });
+  assert.deepEqual(fromReason.selectionData, { feedback: 'Retake the home screenshot.' });
+  assert.equal('reason' in fromReason, false);
+  const noteWins = buildRunResolveDecisionParams({
+    runId: 'run-1',
+    decision: { id: 'decision-1', payload },
+    actionId: SEND_BACK_TO_AGENT_ACTION,
+    reason: 'from --reason',
+    selectionData: { feedback: 'from the card' },
+  });
+  assert.deepEqual(noteWins.selectionData, { feedback: 'from the card' });
+});
+
+test('a result send-back carries a feedback note as its reason, which reaches the worker', () => {
+  const resultPayload: ResultDecisionPayload = {
+    kind: 'result-decision',
+    stoppedAt: 'review',
+    reason: 'Two findings stayed open.',
+    delivered: { headSha: 'abc123' },
+    findingsDigest: 'digest',
+    actions: [],
+  };
+  const params = buildRunResolveDecisionParams({
+    runId: 'run-1',
+    decision: { id: 'result-1', payload: resultPayload },
+    actionId: 'send-back',
+    selectionData: { feedback: ' Keep the retry bounded. ' },
+  });
+  assert.equal(params.reason, 'Keep the retry bounded.');
+  const written = buildRunResolveDecisionParams({
+    runId: 'run-1',
+    decision: { id: 'result-1', payload: resultPayload },
+    actionId: 'send-back',
+    reason: 'Written reason',
+    selectionData: { feedback: 'card note' },
+  });
+  assert.equal(written.reason, 'Written reason');
 });
