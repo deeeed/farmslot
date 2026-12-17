@@ -1659,6 +1659,38 @@ test('ci-watching orchestration pause and restore do not require current slot ow
   assert.equal(ctx.runs.get('run-ci')?.park?.restoredGeneration, 4);
 });
 
+test('a review-fix wait parks in orchestration mode only', async () => {
+  const run = activeRun('run-fix', 'slot-fix');
+  run.status = 'fixing';
+  run.steps = [{ name: 'review', status: 'running' }];
+  const ctx = harness([run]);
+  const release = await ctx.service.preview({
+    machine: 'machine-a',
+    mode: 'release',
+    selector: { kind: 'all' },
+  });
+  assert.deepEqual(
+    [release.runs[0]?.eligibility.code, release.runs[0]?.eligibility.reason],
+    ['STATUS_NOT_ELIGIBLE', "a review-fix wait can only be parked in 'orchestration' mode"],
+  );
+  const preview = await ctx.service.preview({
+    machine: 'machine-a',
+    mode: 'orchestration',
+    selector: { kind: 'all' },
+  });
+  assert.equal(preview.runs[0]?.eligibility.code, 'ELIGIBLE_ORCHESTRATION_PAUSE');
+  const paused = await ctx.service.execute({
+    machine: 'machine-a',
+    mode: 'orchestration',
+    previewId: preview.previewId,
+    reviewedTargets: [{ runId: 'run-fix', generation: 3 }],
+    operationId: 'pause-fix',
+  });
+  assert.equal(paused.ok, true);
+  assert.equal(paused.records[0]?.prePauseStatus, 'fixing');
+  assert.equal(paused.records[0]?.prePauseCurrentStep?.name, 'review');
+});
+
 test('release pause still requires exact current slot ownership', async () => {
   const ctx = harness([activeRun('run-ci', 'slot-ci', 'ci-watching')]);
   const loadFleet = ctx.deps.loadFleet;

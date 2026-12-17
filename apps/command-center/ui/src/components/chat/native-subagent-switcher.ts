@@ -73,6 +73,9 @@ export class NativeSubagentSwitcherView extends LitElement {
     const selected = this.subagents.find((item) => item.id === this.selectedId);
     const chips = ordered.slice(0, MAX_SWITCHER_CHIPS);
     if (selected && !chips.includes(selected)) chips.push(selected);
+    const running = this.subagents.filter((item) =>
+      isSubagentActiveInSession(item, this.sessionState),
+    ).length;
     return html`<nav
       class="subagent-switcher"
       aria-label="Conversation agent"
@@ -89,6 +92,15 @@ export class NativeSubagentSwitcherView extends LitElement {
             Back to Parent
           </button>`
         : nothing}
+      <span
+        class="subagent-switcher-count"
+        data-testid="native-subagent-switcher-count"
+        data-running=${running ? 'true' : 'false'}
+        role="status"
+      >
+        ${running ? html`<span class="subagent-pulse-dot" aria-hidden="true"></span>` : nothing}
+        ${running ? `${running} running` : 'None running'}
+      </span>
       <div class="subagent-switcher-chips" role="tablist">
         <button
           type="button"
@@ -113,7 +125,7 @@ export class NativeSubagentSwitcherView extends LitElement {
             data-subagent-id=${child.id}
             data-status=${status}
             aria-selected=${child.id === this.selectedId ? 'true' : 'false'}
-            title=${[child.label, model, child.description].filter(Boolean).join(' · ')}
+            title=${[child.label, status, model, child.description].filter(Boolean).join(' · ')}
             @click=${() => this.onSelect(child.id)}
           >
             ${active ? html`<span class="subagent-pulse-dot" aria-hidden="true"></span>` : nothing}

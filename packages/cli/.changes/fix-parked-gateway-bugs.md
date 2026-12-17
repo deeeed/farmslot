@@ -1,0 +1,1 @@
+- `farmslot node deploy` accepts `--instance dev|prod` and `--node-token-file <path>`.

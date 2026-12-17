@@ -1,0 +1,1 @@
+- Add optional `safeReadRoots` to `NativeSessionEnsureParams` and persist it on `NativeSessionInfo` so host-trusted bootstrap directories survive stop/resume and host rehydration.

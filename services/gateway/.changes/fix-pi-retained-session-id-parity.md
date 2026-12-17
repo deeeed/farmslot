@@ -1,0 +1,1 @@
+- Fix Pi follow-up sends and review follow-up settling when the retained session id is the transcript header id rather than the filename stem the Pi hooks record.

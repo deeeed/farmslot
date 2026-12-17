@@ -3,6 +3,7 @@ import {
   type InteractiveCardReceipt,
   type InteractiveCardSegment,
   type NativeChatAttachmentRef,
+  type NativeCommandReceipt,
   type NativeSessionCatalogResult,
   type NativeSessionInfo,
   type NativeSessionListResult,
@@ -89,7 +90,10 @@ export interface ArtifactsCacheEntry {
   entries: readonly NativeTimelineEntry[];
   receipts: ReadonlyMap<string, InteractiveCardReceipt>;
   sessionScope: string;
-  items: ConversationArtifactItem[];
+  extracted: readonly ConversationArtifactItem[];
+  commands: readonly NativeCommandReceipt[];
+  /** `extracted` with replies still waiting in the host queue applied: what every surface reads. */
+  items: readonly ConversationArtifactItem[];
 }
 
 export interface RunStripMemoEntry {

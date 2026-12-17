@@ -556,7 +556,7 @@ test('a successful publication hands the posted body to the published-descriptio
     await rm(projectDir, { recursive: true, force: true });
     invalidateProjectVarsCache(project);
   });
-  // Publication ticks the author checklist, so what it posts is not the approved body.
+  // Publication appends its receipt, so what it posts is not the approved body.
   const reviewed = packageWith(
     'feat: fix the order form',
     '## **Description**\n\nFix the order form.\n\n- [ ] I tested this\n',
@@ -566,7 +566,8 @@ test('a successful publication hands the posted body to the published-descriptio
 
   const result = await publishCompletionPackage(run.id, reviewed, { publicationTarget: 'draft' });
   const sent = await readFile(capture, 'utf-8');
-  assert.match(sent, /- \[x\] I tested this/);
+  assert.match(sent, /- \[ \] I tested this/, 'the author checklist stays as authored');
+  assert.match(sent, /farmslot-publication-receipt:start/);
   assert.deepEqual(result.publishedDescription, {
     draftTitle: 'feat: fix the order form',
     draftBody: sent,

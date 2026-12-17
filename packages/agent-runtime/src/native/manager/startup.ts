@@ -173,6 +173,27 @@ function validateInitialSessionOptions(
   return { requestedName, requestedEnv, profile };
 }
 
+function prepareSessionLaunchParams(
+  info: NativeSessionInfo,
+  options: StartSessionOptions,
+  previous: SessionRecord | undefined,
+): NativeSessionCreateParams {
+  if (options.continuation) info.nativeSessionHasInput = options.continuation.nativeSessionHasInput;
+  if (options.workerLaunch) return options.params;
+  const requested =
+    'safeReadRoots' in options.params && Array.isArray(options.params.safeReadRoots)
+      ? options.params.safeReadRoots
+      : undefined;
+  const roots = requested?.length
+    ? [...requested]
+    : previous?.info.safeReadRoots?.length
+      ? [...previous.info.safeReadRoots]
+      : undefined;
+  if (!roots) return options.params;
+  info.safeReadRoots = roots;
+  return Object.assign({}, options.params, { safeReadRoots: roots });
+}
+
 async function startSession(options: StartSessionOptions): Promise<NativeSessionInfo> {
   const {
     state,
@@ -269,7 +290,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     workerLaunch,
     requester: options.requester,
   });
-  if (options.continuation) info.nativeSessionHasInput = options.continuation.nativeSessionHasInput;
+  const launchParams = prepareSessionLaunchParams(info, options, previous);
   const record = reserveSessionRecord(
     state,
     info,
@@ -280,7 +301,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
   return launchAdapter({
     state,
     record,
-    params,
+    params: launchParams,
     transport,
     resolved,
     mode,

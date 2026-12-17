@@ -1,0 +1,1 @@
+- Align stopped Co-Pilot `/start` banner and `chat --start` help text with the gateway's default safety-tier policy when host dangerous autostart is enabled.

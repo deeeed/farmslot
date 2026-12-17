@@ -42,6 +42,10 @@ export interface NodeRegistrationResult extends PeerVersionDeclaration {
 
 export interface NodeDeployParams {
   machine: string;
+  /** deploy-node.sh `--instance`; the script deploys `prod` when omitted. */
+  instance?: 'dev' | 'prod';
+  /** Absolute, owner-only token file on the gateway host; passed to the script by path only. */
+  nodeTokenFile?: string;
 }
 
 export interface NodeDeployResult {

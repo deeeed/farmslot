@@ -1340,11 +1340,11 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
         bannerLines.push(ansi.dim(sanitizeTerminalText(reason)));
       }
       if (canStartStoppedCopilot()) {
-        bannerLines.push(ansi.yellow('Run /start to start Co-Pilot (safe) · /sessions · /quit'));
+        bannerLines.push(ansi.yellow('Run /start to start Co-Pilot · /sessions · /quit'));
         if (copilotState.autostartSafetyTier === 'dangerous') {
           bannerLines.push(
             ansi.dim(
-              'Safe start uses sandboxed mode unless an approved dangerous launch matches; for explicit dangerous start use `farmslot rpc copilot.start` with confirmation.',
+              'Uses gateway default tier (dangerous if host dangerous autostart is enabled or prior approval matches, else sandboxed). Pass `{"safetyTier":"sandboxed"}` to `farmslot rpc copilot.start` to force sandboxed.',
             ),
           );
         }

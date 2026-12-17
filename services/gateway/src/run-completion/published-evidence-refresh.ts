@@ -210,7 +210,6 @@ async function refreshPublishedEvidenceLocked(
           },
         }
       : {}),
-    checkAuthorChecklist: false,
     evidenceManifest: manifest,
     beforeAttemptAttestationIds: prepared.beforeAttemptAttestationIds ?? [],
     validateBody: async () => {

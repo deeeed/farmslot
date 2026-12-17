@@ -42,9 +42,12 @@ import { runReviewRoundBudget } from '../review/review-round-budget.js';
 import { acceptedReviewFixPredecessor } from '../review/terminal-result.js';
 import { resolveSelectedEvidenceRef } from '../run-completion/evidence-paths.js';
 import { assertPublicationEvidenceSelection } from '../run-completion/publication-evidence-policy.js';
+import { isGateDecision } from '../runs/decision-inbox.js';
 import { isNoCodeTerminalDisposition } from '../tasks/worker-signals.js';
 
 import { publicationReviewPolicyForRun } from './publication-policy.js';
+
+export { isGateDecision };
 
 export {
   APPROVE_PUBLISH_EVIDENCE_REFRESH_ACTION,
@@ -507,11 +510,6 @@ const GATE_REENTRY = 'gate-reentry';
  * pending_publish). Resolves stale ones as superseded — kept for audit, never
  * silently deleted — and returns how many were superseded.
  */
-/** Human gates and review posting share one live-gate slot per run. */
-export function isGateDecision(decision: Pick<RunDecision, 'type'>): boolean {
-  return decision.type === 'engine_human_gate' || decision.type === 'engine_review_posting';
-}
-
 export function supersedeStaleHumanGateDecisions(
   decisions: RunDecision[],
   nowIso: string = new Date().toISOString(),

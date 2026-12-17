@@ -32,6 +32,7 @@ import { gatewayDrain, nodeDrain } from '../../methods/drain.js';
 import { gatewayDoctor } from '../../methods/gateway-doctor.js';
 import { gatewayStatus } from '../../methods/gateway-status.js';
 import { gatewayUpdate } from '../../methods/gateway-update.js';
+import { nodeDeployArgs } from '../../methods/node-deploy.js';
 import {
   credentialIssue,
   credentialList,
@@ -59,12 +60,13 @@ import { authorizeGatewayMethod } from '../../security/authorization.js';
 import { type DomainRouteTable, sourceRpcCaller } from './types.js';
 
 async function handleNodeDeploy(p: unknown): Promise<unknown> {
-  const { machine } = p as { machine: string };
+  const args = await nodeDeployArgs(p);
+  const machine = args[0];
   const { execFile } = await import('node:child_process');
   const { resolve } = await import('node:path');
   const scriptPath = resolve(farmslotRoot(), 'scripts/deploy-node.sh');
   return new Promise((res) => {
-    execFile('bash', [scriptPath, machine], { timeout: 120_000 }, (err, stdout, stderr) => {
+    execFile('bash', [scriptPath, ...args], { timeout: 120_000 }, (err, stdout, stderr) => {
       if (err) {
         res({ machine, success: false, output: (stderr || '') + '\n' + (err.message || '') });
       } else {

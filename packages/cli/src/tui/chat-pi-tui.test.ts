@@ -956,6 +956,8 @@ test('pi-tui stopped Co-Pilot view blocks plain send, shows saved history, and s
   assert.match(histScreen, /Co-Pilot is stopped/u);
   assert.match(histScreen, /gateway-restarted/u);
   assert.match(histScreen, /Run \/start to start Co-Pilot/u);
+  assert.match(histScreen, /Uses gateway default tier/u);
+  assert.match(histScreen, /"safetyTier":"sandboxed"/u);
 
   // Typing 'summarize' must NOT auto-start Co-Pilot and Enter must block plain send.
   terminal.type('summarize');
