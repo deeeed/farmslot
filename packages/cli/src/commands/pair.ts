@@ -12,6 +12,7 @@ import type { Command } from 'commander';
 import * as QRCode from 'qrcode';
 
 import {
+  buildGatewayPairingLink,
   buildGatewayPairingQrPayload,
   isTailnetGatewayUrl,
   MAX_PAIRING_PROFILES,
@@ -28,6 +29,14 @@ import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
 import { withProgress } from '../progress.js';
 
+import {
+  describePairOpenTarget,
+  invalidPairLinkOption,
+  openPairingLink,
+  parseCompanionScheme,
+  parsePairOpenTarget,
+} from './pair-link.js';
+
 const HOSTED_COMMAND_CENTER_BASE = 'https://farmslot.io/cc';
 
 export interface PairOptions {
@@ -35,6 +44,10 @@ export interface PairOptions {
   newService?: string;
   role?: Array<'admin' | 'operator'>;
   plaintext?: boolean;
+  link?: boolean;
+  scheme?: string;
+  open?: string;
+  ttl?: string;
 }
 
 export function registerPairCommand(program: Command): void {
@@ -48,11 +61,17 @@ export function registerPairCommand(program: Command): void {
       '--plaintext',
       'generate a plaintext ws://-only QR invitation (for LAN devices without local TLS CA trust)',
     )
+    .option('--link', 'print a Companion pair link instead of a QR (the link holds the code)')
+    .option('--scheme <scheme>', 'farmslot (default), farmslot-preview or farmslot-development')
+    .option('--open <target>', 'booted, ios-sim:<udid>, ios-device:<id> or android:<serial>')
+    .option('--ttl <seconds>', 'code lifetime in seconds (gateway clamps to 30-600)')
     .action(async (opts: PairOptions, cmd: Command) => {
       const { client, output, target } = resolveContext(cmd);
       const emit = createEmitter(output, cmd);
       let authority: PairingAuthority;
+      let linkOptions: ReturnType<typeof parsePairLinkOptions>;
       try {
+        linkOptions = parsePairLinkOptions(opts);
         authority = await resolvePairingAuthority(opts, () =>
           withProgress(
             'Resolving pairing principal',
@@ -96,11 +115,31 @@ export function registerPairCommand(program: Command): void {
             gatewayUrl: primaryAddress.gatewayUrl,
             profileName: primaryAddress.profileName,
             authority,
+            ...(linkOptions.ttlSeconds !== undefined ? { ttlSeconds: linkOptions.ttlSeconds } : {}),
           }),
         !emit.machine,
       );
       const payload = buildGatewayPairingQrPayload(pairing, qrCandidates);
       const profiles = payload.profiles;
+
+      if (linkOptions.link) {
+        const link = buildGatewayPairingLink(payload, linkOptions.scheme);
+        const { openTarget, scheme } = linkOptions;
+        const opened = openTarget ? describePairOpenTarget(openTarget) : null;
+        try {
+          if (openTarget) await openPairingLink(openTarget, link, scheme);
+        } catch (error) {
+          emit.fail(error);
+          return;
+        }
+        if (emit.machine) {
+          emit.ok({ link, scheme, opened, payload });
+          return;
+        }
+        const note = `${opened ? `opened on ${opened}; ` : ''}single-use, expires`;
+        output.write(`${link}\n${dim(`  ${note} ${profiles[0]?.expiresAt}`)}\n`);
+        return;
+      }
 
       const qr = await QRCode.toString(JSON.stringify(payload), { type: 'terminal', small: true });
       if (emit.machine) {
@@ -144,6 +183,19 @@ export function registerPairCommand(program: Command): void {
       }
       output.write(`${dim(`  codes expire ${profiles[0]?.expiresAt ?? 'unknown'}`)}\n`);
     });
+}
+
+export function parsePairLinkOptions(opts: PairOptions) {
+  const ttlSeconds = opts.ttl === undefined ? undefined : Number(opts.ttl);
+  if (ttlSeconds !== undefined && !(Number.isInteger(ttlSeconds) && ttlSeconds > 0)) {
+    throw invalidPairLinkOption(`--ttl must be a whole number of seconds, got '${opts.ttl}'`);
+  }
+  return {
+    link: Boolean(opts.link || opts.open || opts.scheme),
+    scheme: parseCompanionScheme(opts.scheme),
+    openTarget: opts.open ? parsePairOpenTarget(opts.open) : null,
+    ttlSeconds,
+  };
 }
 
 export function pairingCandidatesParamsForTarget(targetUrl: string): PairingCandidatesParams {

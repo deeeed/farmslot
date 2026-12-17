@@ -66,6 +66,14 @@ that are signed into the expected tailnet.
 If Tailscale was not available during install, pair over LAN first and rerun
 `farmslot pair` after installing/signing into Tailscale on both devices.
 
+### Pair without scanning (deep link)
+
+`farmslot pair --link [--scheme farmslot-development] [--open <target>]` prints (or
+`--json`: `data.link`) `farmslot://pair?payload=<payload>` and opens it on `booted`,
+`ios-sim:<udid>`, `ios-device:<id>` or `android:<serial>`; Companion asks before
+pairing. The link holds the single-use code (2 min, `--ttl 30-600`): treat it as a
+password. Companion recipe `pair-via-deeplink` proves the flow end to end.
+
 ## Add a project pack
 
 ```bash

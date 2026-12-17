@@ -1,0 +1,1 @@
+- Add the `pair-via-deeplink` recipe: pairs Companion from a deep link over Tailscale `wss://` and LAN `ws://` with no QR scan, and checks that reused and expired codes are refused.
