@@ -155,11 +155,11 @@ export interface RunCreateParams {
   startRef?: string;
   startRefSource?: import('../contracts/index.js').RunStartRefSource;
   /**
-   * Known PR number at dispatch time. PR-bound flows derive this from
-   * owner/repo#number input so run-family and review surfaces can link the
-   * PR before completion/CI-watch learns any produced PR.
+   * Known PR number at dispatch time. PR-bound flows derive it from owner/repo#number input so
+   * run-family and review surfaces link the PR before completion or CI watch learns any PR.
    */
   prNumber?: number;
+  nativeSession?: import('./native-session-links.js').NativeSessionAttributionClaim;
   model?: string;
   runner?: string;
   /**

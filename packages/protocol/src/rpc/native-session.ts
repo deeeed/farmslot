@@ -20,6 +20,11 @@ import type {
   NativeTurnUsage,
 } from './native-session-analytics.js';
 import type { NativeSessionAdvertisedCommand } from './native-session-commands.js';
+import type {
+  NativeSessionHierarchy,
+  NativeSessionWorkLinks,
+  NativeSessionWorkLinksInput,
+} from './native-session-links.js';
 import type { NativeSessionSummary } from './native-session-summary.js';
 
 export type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
@@ -52,6 +57,7 @@ export { nativeTurnTokens } from './native-session-analytics.js';
 export type { NativeSessionAdvertisedCommand };
 export type { NativeSessionCommandSource } from './native-session-commands.js';
 export * from './native-session-env.js';
+export * from './native-session-links.js';
 export {
   NATIVE_SESSION_NAME_MAX_LENGTH,
   normalizeNativeSessionName,
@@ -153,6 +159,10 @@ export interface NativeSessionCreateParams {
   name?: string;
   /** Optional operator-provided process environment overrides for standalone sessions. */
   env?: Record<string, string>;
+  /** ADR-079 parent link; an unknown or cross-principal parent rejects the launch. */
+  hierarchy?: NativeSessionHierarchy;
+  /** ADR-079 initial manual work links, validated against per-session caps. */
+  workLinks?: NativeSessionWorkLinksInput;
 }
 
 export interface NativeSessionRenameParams extends NativeSessionTargetParams {
@@ -337,6 +347,11 @@ export interface NativeSessionInfo
   /** Provisional cumulative live session usage and cost summary, when observed by the host. */
   liveUsage?: LiveSessionUsage;
   state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
+  /** ADR-079 gateway projection from the session-links record; never read from journals. */
+  hierarchy?: NativeSessionHierarchy;
+  workLinks?: NativeSessionWorkLinks;
+  /** First prompt captured at send time, capped at 512 characters. */
+  openingPromptSnippet?: string;
 }
 export const NativeSessionEventTypes = {
   SESSION_STARTED: 'session.started',

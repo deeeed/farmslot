@@ -32,6 +32,7 @@ const REQUEST_FIELDS = {
   startRef: true,
   startRefSource: true,
   prNumber: true,
+  nativeSession: true,
   model: true,
   runner: true,
   harnessProfile: true,

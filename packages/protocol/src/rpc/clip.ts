@@ -138,6 +138,8 @@ export interface DropPushParams {
   slug?: string;
   visibility?: DropVisibility;
   artifact?: DropArtifactPushInput;
+  /** Advisory session claim from the pushing process's environment (ADR-079). */
+  nativeSession?: import('./native-session-links.js').NativeSessionAttributionClaim;
 }
 export type ClipPushParams = DropPushParams;
 
@@ -148,6 +150,13 @@ export interface DropPushResult {
   drop: DropItem;
   /** Backwards-compatible alias for `drop`. */
   clip: DropItem;
+  /**
+   * Session attribution, kept apart from the authenticated `drop.principalId`. `verified` is false
+   * when the gateway holds no session-links record for the claimed session, so nothing was linked.
+   */
+  nativeSession?: import('./native-session-links.js').NativeSessionAttributionClaim & {
+    verified: boolean;
+  };
 }
 
 export interface ClipPushResult {

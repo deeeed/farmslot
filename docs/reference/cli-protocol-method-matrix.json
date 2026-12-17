@@ -741,6 +741,7 @@
       "command": "farmslot chat read <target>",
       "note": "Read structured recent turns, tool calls, and pending requests."
     },
+    "native.session.links.update": { "surface": "rpc-only", "note": "Edit owned session links." },
     "native.session.rename": {
       "surface": "typed-command",
       "command": "farmslot chat rename <target> <name>",

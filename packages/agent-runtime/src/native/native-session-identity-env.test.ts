@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { nativeSupervisorEnvironment } from './manager/startup-launch.js';
+import { setup } from './durability.test-support.js';
+import { NativeSessionManager } from './manager.js';
+
+test('a launched runner process receives its server-injected session and node identity', async () => {
+  const fixture = setup();
+  const inherited = process.env.FARMSLOT_NATIVE_SESSION_ID;
+  // A stale value inherited from the launching process must never reach the child.
+  process.env.FARMSLOT_NATIVE_SESSION_ID = '99999999-9999-4999-8999-999999999999';
+  const executable = join(fixture.cwd, 'codex');
+  const seen = join(fixture.cwd, 'identity.json');
+  writeFileSync(
+    executable,
+    readFileSync(executable, 'utf8').replace(
+      "const fs = require('node:fs');",
+      `const fs = require('node:fs');\nfs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ session: process.env.FARMSLOT_NATIVE_SESSION_ID, node: process.env.FARMSLOT_NATIVE_EXECUTION_NODE_ID }));`,
+    ),
+  );
+  const manager = new NativeSessionManager(fixture.root);
+  try {
+    const session = await manager.create('owner', { runner: 'codex', cwd: fixture.cwd });
+    assert.deepEqual(JSON.parse(readFileSync(seen, 'utf8')), {
+      session: session.id,
+      node: 'local',
+    });
+  } finally {
+    for (const session of manager.list('owner')) await manager.close('owner', session.id);
+    if (inherited === undefined) delete process.env.FARMSLOT_NATIVE_SESSION_ID;
+    else process.env.FARMSLOT_NATIVE_SESSION_ID = inherited;
+    fixture.restore();
+  }
+});
+
+test('the supervisor carries its node id and never an inherited session id', () => {
+  const environment = nativeSupervisorEnvironment(
+    {
+      PATH: '/bin',
+      FARMSLOT_NATIVE_SESSION_ID: '99999999-9999-4999-8999-999999999999',
+      FARMSLOT_NATIVE_EXECUTION_NODE_ID: 'stale',
+    },
+    'mini',
+  );
+  assert.deepEqual(environment, { PATH: '/bin', FARMSLOT_NATIVE_EXECUTION_NODE_ID: 'mini' });
+});

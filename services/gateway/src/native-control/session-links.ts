@@ -1,0 +1,318 @@
+// ADR-079 gateway owner of session hierarchy and work links: records, index, projection, hooks.
+import path from 'node:path';
+
+import {
+  type DropPushResult,
+  emptyNativeSessionWorkLinks,
+  mergeNativeSessionAutoLinks,
+  type MonitoredPRIdentity,
+  NATIVE_SESSION_OPENING_PROMPT_SNIPPET_MAX,
+  type NativeSessionAttributionClaim,
+  type NativeSessionHierarchy,
+  type NativeSessionInfo,
+  type NativeSessionSummary,
+  type NativeSessionWorkLinks,
+  type NativeSessionWorkLinksInput,
+  parseNativeSessionAttributionClaim,
+  type Principal,
+  type Run,
+} from '@farmslot/protocol';
+import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+
+import { isGatewayTestProcess, isolatedTestPath } from '../core/isolated-test-path.js';
+import { GatewayMethodError } from '../core/method-error.js';
+import { dropPush } from '../methods/clip.js';
+import { isStandaloneAdmin, nativeRouteOwner } from '../security/native-standalone.js';
+
+import {
+  SessionLinksIndex,
+  type SessionLinksRecord,
+  SessionLinksStore,
+  type SessionRef,
+} from './session-links-store.js';
+
+interface SessionLinksRuntime {
+  dir: string;
+  store: SessionLinksStore;
+  index: SessionLinksIndex | null;
+}
+
+let runtime: SessionLinksRuntime | undefined;
+let dirOverride: string | undefined;
+
+function resolveDir(): string {
+  if (dirOverride) return dirOverride;
+  if (isGatewayTestProcess(process.env, process.argv))
+    return isolatedTestPath('farmslot-native-session-links');
+  // Beside the native host state, never inside it: the host owns state/native-sessions.
+  const { nativeSessions } = currentFarmPaths('gateway').state;
+  return path.join(path.dirname(nativeSessions), 'native-session-links');
+}
+
+function openIndex(file: string, store: SessionLinksStore): SessionLinksIndex | null {
+  let opened: ReturnType<typeof SessionLinksIndex.open>;
+  try {
+    opened = SessionLinksIndex.open(file);
+  } catch (error) {
+    // node:sqlite is unflagged from Node 22.13. Records stay authoritative without the index.
+    console.warn(`[session-links] metadata index unavailable: ${String(error)}`);
+    return null;
+  }
+  if (opened.created) opened.index.rebuild(store.all());
+  return opened.index;
+}
+
+export function sessionLinks(): SessionLinksRuntime {
+  const dir = resolveDir();
+  if (runtime?.dir === dir) return runtime;
+  runtime?.index?.close();
+  const store = new SessionLinksStore(path.join(dir, 'records'));
+  runtime = { dir, store, index: openIndex(path.join(dir, 'index.sqlite'), store) };
+  return runtime;
+}
+
+export function setSessionLinksDirForTests(dir: string | undefined): void {
+  runtime?.index?.close();
+  runtime = undefined;
+  dirOverride = dir;
+}
+
+export function saveSessionLinks(record: SessionLinksRecord): void {
+  const { store, index } = sessionLinks();
+  store.put(record);
+  index?.upsert(record);
+}
+
+/** First writer wins, so an idempotent ensure or resume keeps the original parent and links. */
+export function ensureSessionLinksRecord(
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'ownerPrincipalId' | 'name'>,
+  init: {
+    hierarchy?: NativeSessionHierarchy;
+    workLinks?: NativeSessionWorkLinks;
+    requestedByPrincipalId?: string;
+  } = {},
+): SessionLinksRecord {
+  const existing = sessionLinks().store.get({
+    executionNodeId: session.executionNodeId,
+    sessionId: session.id,
+  });
+  if (existing) return existing;
+  const record: SessionLinksRecord = {
+    version: 1,
+    sessionId: session.id,
+    executionNodeId: session.executionNodeId,
+    ownerPrincipalId: session.ownerPrincipalId,
+    ...(init.requestedByPrincipalId && init.requestedByPrincipalId !== session.ownerPrincipalId
+      ? { requestedByPrincipalId: init.requestedByPrincipalId }
+      : {}),
+    ...(init.hierarchy ? { hierarchy: init.hierarchy } : {}),
+    workLinks: init.workLinks ?? emptyNativeSessionWorkLinks(),
+    dismissedAutoLinks: [],
+    autoOverflow: emptyNativeSessionWorkLinks(),
+    ...(session.name ? { title: session.name } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+  saveSessionLinks(record);
+  return record;
+}
+
+type SessionRow = { id: string; executionNodeId?: string; ownerPrincipalId?: string };
+
+/** The record for a session row, only when the row's node and owner both match it. */
+function ownedRecord(ref: SessionRef, owner: string | undefined): SessionLinksRecord | undefined {
+  const record = sessionLinks().store.get(ref);
+  return record && record.ownerPrincipalId === owner ? record : undefined;
+}
+
+/** Projects compact links onto a session row from the record map: O(1), no journal reads. */
+export function decorateNativeSession<T extends SessionRow>(
+  session: T,
+): T & Partial<Pick<NativeSessionInfo, 'hierarchy' | 'workLinks' | 'openingPromptSnippet'>> {
+  const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
+  const record = ownedRecord(ref, session.ownerPrincipalId);
+  if (!record) return session;
+  return {
+    ...session,
+    ...(record.hierarchy ? { hierarchy: record.hierarchy } : {}),
+    workLinks: record.workLinks,
+    ...(record.openingPromptSnippet ? { openingPromptSnippet: record.openingPromptSnippet } : {}),
+  };
+}
+
+export function decorateNativeResult(result: unknown): unknown {
+  if (!result || typeof result !== 'object') return result;
+  if ('session' in result && result.session && typeof result.session === 'object')
+    return { ...result, session: decorateNativeSession(result.session as SessionRow) };
+  if ('sessions' in result && Array.isArray(result.sessions))
+    return { ...result, sessions: result.sessions.map(decorateNativeSession) };
+  return result;
+}
+
+export function noteSessionTitle(
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'ownerPrincipalId' | 'name'>,
+): void {
+  const ref = { executionNodeId: session.executionNodeId, sessionId: session.id };
+  const record = ownedRecord(ref, session.ownerPrincipalId);
+  if (!record || record.title === session.name) return;
+  const { title: _previous, ...rest } = record;
+  saveSessionLinks({
+    ...rest,
+    ...(session.name ? { title: session.name } : {}),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+/** Captured once at the send site, capped; transcripts are never re-read to index it. */
+export function noteOpeningPrompt(ref: SessionRef, owner: string, text: unknown): void {
+  const record = ownedRecord(ref, owner);
+  if (!record || record.openingPromptSnippet || typeof text !== 'string' || !text.trim()) return;
+  saveSessionLinks({
+    ...record,
+    openingPromptSnippet: text.trim().slice(0, NATIVE_SESSION_OPENING_PROMPT_SNIPPET_MAX),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+/** Structured hook entry point; dismissed identities stay dismissed. Returns false if unknown. */
+export function attachAutoLinks(ref: SessionRef, add: NativeSessionWorkLinksInput): boolean {
+  const record = sessionLinks().store.get(ref);
+  if (!record) return false;
+  const at = new Date().toISOString();
+  saveSessionLinks({ ...record, ...mergeNativeSessionAutoLinks(record, add, at), updatedAt: at });
+  return true;
+}
+
+/** Post-commit hook: the work already exists durably, so a link failure only warns. */
+function attachAfterCommit(ref: SessionRef, add: NativeSessionWorkLinksInput): void {
+  try {
+    attachAutoLinks(ref, add);
+  } catch (error) {
+    // Links are a derived projection; the committed run or drop stays valid without them.
+    console.warn(`[session-links] could not link ${ref.sessionId}: ${String(error)}`);
+  }
+}
+
+/** PR publication hook: every session that started the run gains the PR as `created`. */
+export function attachRunPublication(runId: string, pr: MonitoredPRIdentity): void {
+  const { store, index } = sessionLinks();
+  const refs =
+    index?.sessionsLinkedTo('session_runs', runId) ??
+    store.all().filter((record) => record.workLinks.runIds.includes(runId));
+  const url = `https://${pr.host}/${pr.repo}/pull/${pr.number}`;
+  for (const ref of refs) attachAutoLinks(ref, { prs: [{ ...pr, url, role: 'created' }] });
+}
+
+/**
+ * ADR-051 check of an advisory `(sessionId, executionNodeId)` claim against the principal's
+ * current native ownership, as `native.session.links.update` resolves it (generation zero, or an
+ * admin's standalone owner). Who launched the session grants nothing. A claim on another scope
+ * fails closed; an unknown session is reported unverified and never linked.
+ */
+export function verifySessionClaim(
+  principal: Principal,
+  claim: NativeSessionAttributionClaim,
+): { verified: boolean } {
+  const record = sessionLinks().store.get(claim);
+  if (!record) return { verified: false };
+  const owner = nativeRouteOwner(principal, claim.executionNodeId);
+  if (
+    record.ownerPrincipalId !== owner ||
+    (!isStandaloneAdmin(principal) && owner !== principal.id)
+  )
+    throw new GatewayMethodError(
+      'AUTH_FORBIDDEN',
+      'Claimed native session does not belong to the authenticated principal',
+    );
+  return { verified: true };
+}
+
+/**
+ * Fails closed on an unknown parent or one outside the caller's principal scope (ADR-051). A
+ * parent without a record yet is checked against the owner's own session inventory.
+ */
+export async function assertParentInScope(
+  hierarchy: NativeSessionHierarchy,
+  ownerFor: (executionNodeId: string) => string,
+  listOwned: (executionNodeId: string) => Promise<readonly NativeSessionSummary[]>,
+  childSessionId?: unknown,
+): Promise<void> {
+  if (hierarchy.parentSessionId === childSessionId)
+    throw new GatewayMethodError('INVALID_PARAMS', 'A session cannot be its own parent');
+  const node = hierarchy.parentExecutionNodeId ?? 'local';
+  const owner = ownerFor(node);
+  const record = sessionLinks().store.get({
+    executionNodeId: node,
+    sessionId: hierarchy.parentSessionId,
+  });
+  if (record) {
+    if (record.ownerPrincipalId !== owner)
+      throw new GatewayMethodError(
+        'AUTH_FORBIDDEN',
+        'Parent session is outside the caller principal scope',
+      );
+    return;
+  }
+  const parent = (await listOwned(node)).find(
+    (session) => session.id === hierarchy.parentSessionId && session.executionNodeId === node,
+  );
+  if (!parent || parent.ownerPrincipalId !== owner)
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      `Unknown parent session ${hierarchy.parentSessionId} on ${node}`,
+    );
+  ensureSessionLinksRecord(parent);
+}
+
+// Principal-checked session attribution for `drop.push` and `run.create`.
+interface ClaimedParams {
+  params: unknown;
+  claim?: NativeSessionAttributionClaim;
+}
+
+/** Splits the advisory claim from the payload; the stored work never carries it. */
+function takeClaim(value: unknown): ClaimedParams {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !('nativeSession' in value))
+    return { params: value };
+  const { nativeSession, ...params } = value as Record<string, unknown>;
+  const claim = parseNativeSessionAttributionClaim(nativeSession);
+  if (!claim.ok) throw new GatewayMethodError('INVALID_PARAMS', claim.error);
+  return { params, ...(claim.value ? { claim: claim.value } : {}) };
+}
+
+/**
+ * The authenticated principal is resolved by the route before this runs and is the drop's
+ * `principalId`; the session claim is checked against it and only then linked to the session.
+ */
+export function attributedDropPush(principal: Principal, value: unknown): DropPushResult {
+  const { params, claim } = takeClaim(value);
+  const verified = claim ? verifySessionClaim(principal, claim).verified : false;
+  const result = dropPush(principal, params);
+  if (!claim) return result;
+  if (verified) attachAfterCommit(claim, { dropIds: [result.drop.id] });
+  return { ...result, nativeSession: { ...claim, verified } };
+}
+
+/** Wraps run creation: rejects a cross-principal claim before the run exists. */
+export async function withRunSessionAttribution(
+  principal: Principal | undefined,
+  value: unknown,
+  create: (params: unknown) => Promise<unknown>,
+): Promise<unknown> {
+  const { params, claim } = takeClaim(value);
+  if (claim && !principal)
+    throw new GatewayMethodError(
+      'AUTH_FORBIDDEN',
+      'Session attribution needs an authenticated caller',
+    );
+  const verified = claim && principal ? verifySessionClaim(principal, claim).verified : false;
+  const result = await create(params);
+  const run = (result as { run?: Run } | undefined)?.run;
+  if (claim && verified && run?.id)
+    attachAfterCommit(claim, {
+      runIds: [run.id],
+      project: run.project,
+      familyId: run.familyId,
+      ...(run.branch ? { branch: run.branch } : {}),
+    });
+  return result;
+}
