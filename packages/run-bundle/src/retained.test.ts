@@ -1921,3 +1921,50 @@ test('housekeeping yields during gated run reads and preserves bundle selection 
     'a record moved after its stamp cannot leave a stale inventory entry',
   );
 });
+
+// TAT-5058: an earlier mirror left an older video in the gateway task while the slot re-recorded
+// it. Payload completion fetches media from the slot, so the manifest must pair the slot's
+// digest with the slot's size, whatever size the stale staging copy has.
+for (const [label, stale] of [
+  ['larger', Buffer.alloc(150_000, 7)],
+  ['smaller', Buffer.alloc(10, 7)],
+] as const) {
+  test(`a ${label} stale staging copy of acquired media does not replace its size`, async (t) => {
+    const f = await fixture(t);
+    await writeFile(path.join(f.taskDir, 'artifacts/capture.mp4'), stale);
+    const video = Buffer.alloc(120_000, 8);
+    const digest = createHash('sha256').update(video).digest('hex');
+    const result = await materializeRunBundle({
+      ...f.request,
+      artifacts: [
+        f.artifacts[0]!,
+        {
+          path: 'artifacts/capture.mp4',
+          purpose: 'video',
+          sha256: digest,
+          sizeBytes: video.length,
+        },
+      ],
+      acquireMedia: async (_artifact, destination) => {
+        await writeFile(destination, video);
+        return { sha256: digest, bytes: video.length };
+      },
+    });
+    assert.deepEqual(result.missingData, []);
+    const key = Object.keys(result.manifest.entries).find((entry) =>
+      entry.endsWith('/artifacts/capture.mp4'),
+    )!;
+    assert.deepEqual(result.manifest.entries[key], {
+      path: key,
+      sha256: digest,
+      bytes: video.length,
+    });
+    const retained = await resolveRunBundleEntry({
+      store: f.store,
+      ref: result.ref,
+      runId: f.run.id,
+      path: 'artifacts/capture.mp4',
+    });
+    assert.deepEqual(await readFile(retained.path), video);
+  });
+}

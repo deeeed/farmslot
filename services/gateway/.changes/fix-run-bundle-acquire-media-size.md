@@ -1,0 +1,1 @@
+- Complete runs whose slot re-recorded a video after an earlier mirror, releasing the stale staging copy, and refuse task media read in place through a link out of the task.

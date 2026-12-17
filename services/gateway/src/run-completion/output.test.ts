@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import fsPromises, { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import fsPromises, { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +8,9 @@ import test from 'node:test';
 
 import { buildRunResolveDecisionParams, type RunOutput } from '@farmslot/protocol';
 import { withRunBundleLockWaitBudget } from '@farmslot/run-bundle';
+
+import { ORCHESTRATOR_LOCALITY } from '../core/slot-io.js';
+import { farmslotRoot } from '../projects/repo-root.js';
 
 import type { RunArtifactAcquisition } from './retained-artifacts.js';
 
@@ -957,4 +961,59 @@ test('publication capture expires behind an unbudgeted predecessor without runni
   }
   assert.equal(expiredCaptureReads, 0, 'the refused capture never executes after release');
   assert.equal(laterSettled, true, 'unscoped capture succeeds after the original holder');
+});
+
+// TAT-5058: the gateway mirror still held the older video when the slot re-recorded it. Completion
+// then refused every media file as changed and kept the stale mirror copy.
+for (const stale of ['older baseline video bytes, longer than the re-record', 'short']) {
+  test(`a stale ${stale.length}-byte mirror video is retained from the slot and released`, async (t) => {
+    const run = createRun({ flowType: 'dev', project: 'generic-project', ticketOrPr: 'TAT-5058' });
+    const dir = path.join(farmslotRoot(), '.sandbox/farmslot-farm/tasks/test', run.id);
+    const slot = await mkdtemp(path.join(os.tmpdir(), 'stale-mirror-slot-'));
+    t.after(async () => {
+      updateRun(run.id, { status: 'failed' });
+      await deleteRun(run.id);
+      await rm(dir, { recursive: true, force: true });
+      await rm(slot, { recursive: true, force: true });
+    });
+    const mirrored = path.join(dir, 'artifacts/capture.mp4');
+    await mkdir(path.dirname(mirrored), { recursive: true });
+    await writeFile(path.join(dir, 'artifacts/report.md'), '# Report\nDone.\n');
+    await writeFile(mirrored, stale);
+    const fresh = 'fresh re-recorded slot video';
+    await writeFile(path.join(slot, 'capture.mp4'), fresh);
+    updateRun(run.id, { taskFile: path.join(dir, 'TASK.md'), completionPolicy: 'artifact-only' });
+    const acquisition = createRunArtifactAcquisition(getRun(run.id)!);
+    // The mirror inventories slot media through this hook instead of copying it.
+    const copy = acquisition.beforeCopy(ORCHESTRATOR_LOCALITY);
+    assert.equal(await copy(path.join(slot, 'capture.mp4'), mirrored), false);
+    await captureRunOutput(run.id, false, true, { acquisition });
+    const captured = getRun(run.id)!;
+    assert.deepEqual(captured.output?.retentionMissingData, []);
+    const retained = await retainedRunTaskDirectory(captured);
+    assert.equal(await readFile(path.join(retained, 'artifacts/capture.mp4'), 'utf8'), fresh);
+    assert.equal(existsSync(mirrored), false, 'the regenerable mirror copy is released');
+  });
+}
+
+test('media read in place from the gateway task refuses a link out of the task', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'in-place-media-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(path.join(dir, 'task/artifacts'), { recursive: true });
+  await writeFile(path.join(dir, 'outside.mp4'), 'outside bytes');
+  await symlink(path.join(dir, 'outside.mp4'), path.join(dir, 'task/artifacts/capture.mp4'));
+  const run = createRun({ flowType: 'dev', project: 'generic-project', ticketOrPr: 'in-place' });
+  t.after(async () => {
+    updateRun(run.id, { status: 'failed' });
+    await deleteRun(run.id);
+  });
+  const acquisition = createRunArtifactAcquisition(
+    updateRun(run.id, { taskFile: path.join(dir, 'task/TASK.md') }),
+  );
+  const artifact = { path: 'artifacts/capture.mp4', purpose: 'video' as const };
+  await assert.rejects(
+    acquisition.acquireMedia(artifact, path.join(dir, 'acquired.mp4'), 1_000),
+    /Artifact is redirected: artifacts\/capture.mp4/,
+  );
+  assert.equal(existsSync(path.join(dir, 'acquired.mp4')), false);
 });

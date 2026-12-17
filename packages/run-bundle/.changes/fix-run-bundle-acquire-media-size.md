@@ -1,0 +1,1 @@
+- Retain re-recorded slot media when the gateway staging mirror still holds an older copy of a different size, instead of refusing it as changed.
