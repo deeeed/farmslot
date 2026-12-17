@@ -19,7 +19,8 @@ import { assertAdmissionOpen } from './admission.js';
 import { closeSession } from './close.js';
 import { snapshotSession } from './conversation-view.js';
 import { appendSessionEvent } from './events.js';
-import { hydrateRecord, persistRecord } from './journal.js';
+import { persistRecord } from './journal.js';
+import { hydrateRecord } from './journal-replay.js';
 import { ownedRecord, recordedGroupAlive, recordedLeaderAlive } from './process-liveness.js';
 import { type ManagerState, type SessionRecord, UUID_PATTERN } from './types.js';
 

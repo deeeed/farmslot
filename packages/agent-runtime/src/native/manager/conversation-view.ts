@@ -1,18 +1,22 @@
 import {
-  accumulateNativeSessionAnalytics,
+  buildOpeningPromptFromEvent,
   extractOpeningPromptFromEvents,
+  foldNativeSessionAnalyticsEvent,
   hasNativeSessionAnalyticsAccumulatorData,
   liveSessionUsageFromAnalytics,
   type NativeSessionAnalyticsAccumulator,
   type NativeSessionEvent,
   type NativeSessionInfo,
+  type NativeSessionOpeningPrompt,
   type NativeSessionReadResult,
 } from '@farmslot/protocol';
 
 import { NativeConversationJournal } from '../conversation.js';
 import { nativeRunnerDefinitions as adapters } from '../registry.js';
+import { noWorkerEvents } from '../worker-history.js';
 
 import { toPublicCommandReceipt } from './command-receipts.js';
+import { eventCount, eventPage, eventsBetween, forEachEvent } from './event-window.js';
 import type { ManagerState, SessionRecord } from './types.js';
 
 export function attachSessionLiveUsage(
@@ -62,7 +66,7 @@ export type ConversationRecordSlice = Pick<
   SessionRecord,
   'info' | 'events' | 'commands' | 'pendingRequests' | 'workerHistory' | 'conversations'
 > &
-  Partial<Pick<SessionRecord, 'analytics'>>;
+  Partial<Pick<SessionRecord, 'analytics' | 'eventWindow'>>;
 
 function createSeededConversationJournal(
   state: Pick<ManagerState, 'conversationGeneration'>,
@@ -70,16 +74,30 @@ function createSeededConversationJournal(
   lease: string,
 ): NativeConversationJournal {
   const scopeStart = lease
-    ? (record.workerHistory.read(lease, record.events, [], undefined, 1).scope?.startAfter ?? 0)
+    ? (record.workerHistory.read(lease, noWorkerEvents, [], undefined, 1).scope?.startAfter ?? 0)
     : 0;
-  const scopedEvents = scopeStart > 0 ? record.events.slice(scopeStart) : record.events;
-  const seededOpeningPrompt = extractOpeningPromptFromEvents(scopedEvents);
-  const seededAnalytics = accumulateNativeSessionAnalytics(scopedEvents);
+  const seeded = scopeSeeds(record, scopeStart, eventCount(record));
   return new NativeConversationJournal(
     state.conversationGeneration,
-    seededOpeningPrompt,
-    hasNativeSessionAnalyticsAccumulatorData(seededAnalytics) ? seededAnalytics : undefined,
+    seeded.openingPrompt,
+    seeded.analytics,
   );
+}
+
+/** The opening prompt and analytics of the events at `(start, end]`, streamed. */
+function scopeSeeds(
+  record: ConversationRecordSlice,
+  start: number,
+  end: number,
+): { openingPrompt?: NativeSessionOpeningPrompt; analytics?: NativeSessionAnalyticsAccumulator } {
+  let openingPrompt: NativeSessionOpeningPrompt | undefined;
+  let analytics: NativeSessionAnalyticsAccumulator | undefined;
+  forEachEvent(record, start, end, (event) => {
+    openingPrompt ??= buildOpeningPromptFromEvent(event);
+    const next = foldNativeSessionAnalyticsEvent(analytics, event);
+    if (hasNativeSessionAnalyticsAccumulatorData(next)) analytics = next;
+  });
+  return { openingPrompt, ...(analytics ? { analytics } : {}) };
 }
 
 export function updateConversation(
@@ -124,7 +142,7 @@ export function updateConversation(
     const page: NativeSessionReadResult = lease
       ? record.workerHistory.read(
           lease,
-          record.events,
+          noWorkerEvents,
           [...record.pendingRequests.values()],
           journal.sequence || undefined,
           1,
@@ -132,7 +150,7 @@ export function updateConversation(
       : {
           session: snapshotSession(record),
           events: [],
-          cursor: record.events.length,
+          cursor: eventCount(record),
           hasMore: false,
           commands: Array.from(record.commands.recentValues(), toPublicCommandReceipt),
           pendingRequests: [...record.pendingRequests.values()],
@@ -147,39 +165,41 @@ export function updateConversation(
       event.sequence <= (page.scope?.endAt ?? page.cursor)
         ? [event]
         : [];
-    page.cursor = page.scope?.endAt ?? record.events.length;
+    page.cursor = page.scope?.endAt ?? eventCount(record);
     page.hasMore = false;
     journal.commit(page);
   }
 }
 
-function eventsInScope(
+/** The retained events in `(scopeStart, scopeEnd]`; earlier ones are only in the journal. */
+function retainedInScope(
   events: NativeSessionEvent[],
   scopeStart: number,
   scopeEnd: number,
 ): NativeSessionEvent[] {
   if (!events.length || scopeEnd <= scopeStart) return [];
-  if (events[0]!.sequence === 1 && events[events.length - 1]!.sequence === events.length) {
-    return events.slice(scopeStart, scopeEnd);
-  }
   return events.filter((event) => event.sequence > scopeStart && event.sequence <= scopeEnd);
 }
 
 /**
  * Populate the single active conversation journal once after a linear journal replay. Earlier
  * worker lease/generation windows had zero listeners during replay and are built on demand by
- * `openConversation()`.
+ * `openConversation()`. `trimmed` carries what the scope's events no longer retained add to it.
  */
 export function hydrateReplayedConversation(
   state: Pick<ManagerState, 'conversationGeneration'>,
   record: ConversationRecordSlice,
+  trimmed: {
+    openingPrompt?: NativeSessionOpeningPrompt;
+    analytics?: NativeSessionAnalyticsAccumulator;
+  } = {},
 ): void {
   const lease = record.info.workerLeaseId ?? '';
   const key = lease ? JSON.stringify([lease, record.info.generation]) : '';
   const page: NativeSessionReadResult = lease
     ? record.workerHistory.read(
         lease,
-        record.events,
+        noWorkerEvents,
         [...record.pendingRequests.values()],
         undefined,
         1,
@@ -188,25 +208,30 @@ export function hydrateReplayedConversation(
     : {
         session: snapshotSession(record),
         events: [],
-        cursor: record.events.length,
+        cursor: eventCount(record),
         hasMore: false,
         commands: Array.from(record.commands.recentValues(), toPublicCommandReceipt),
         pendingRequests: [...record.pendingRequests.values()],
       };
   const scopeStart = page.scope?.startAfter ?? 0;
-  const scopeEnd = page.scope?.endAt ?? record.events.length;
-  const scopedEvents = eventsInScope(record.events, scopeStart, scopeEnd);
+  const scopeEnd = page.scope?.endAt ?? eventCount(record);
+  const scopedEvents = retainedInScope(record.events, scopeStart, scopeEnd);
   const seedOpeningPrompt =
-    scopedEvents.length > 0 && scopedEvents[0]!.sequence > scopeStart + 1
+    trimmed.openingPrompt ??
+    (scopedEvents.length > 0 && scopedEvents[0]!.sequence > scopeStart + 1
       ? extractOpeningPromptFromEvents(scopedEvents)
-      : undefined;
-  const journal = new NativeConversationJournal(state.conversationGeneration, seedOpeningPrompt);
+      : undefined);
+  const journal = new NativeConversationJournal(
+    state.conversationGeneration,
+    seedOpeningPrompt,
+    trimmed.analytics,
+  );
   page.session = snapshotSession({
     info: page.session,
     analytics: lease ? page.analytics : record.analytics,
   });
   page.events = scopedEvents;
-  page.cursor = page.scope?.endAt ?? record.events.length;
+  page.cursor = page.scope?.endAt ?? eventCount(record);
   page.hasMore = false;
   journal.commit(page);
   record.conversations.set(key, journal);
@@ -229,42 +254,40 @@ export function openConversation(
   if (!journal && leaseId && generation) {
     const metadata = record.workerHistory.read(
       leaseId,
-      record.events,
+      noWorkerEvents,
       [],
       undefined,
       1,
       generation,
     );
-    const end = metadata.scope!.endAt;
+    const { startAfter, endAt: end } = metadata.scope!;
+    // The last 128 events of the window, within 512 KiB.
+    const tail = eventsBetween(record, Math.max(startAfter, end - 128), end);
     let start = end;
     let bytes = 0;
-    while (start > metadata.scope!.startAfter && end - start < 128) {
-      const size = Buffer.byteLength(JSON.stringify(record.events[start - 1]));
+    for (let index = tail.length - 1; index >= 0; index--) {
+      const size = Buffer.byteLength(JSON.stringify(tail[index]));
       if (bytes + size > 512 * 1024) break;
       bytes += size;
       start--;
     }
     const page = record.workerHistory.read(
       leaseId,
-      record.events,
+      (after, last, limit) => eventPage(record, after, last, limit),
       [...record.pendingRequests.values()],
       start,
       128,
       generation,
     );
-    const scopedEvents = record.events.slice(metadata.scope!.startAfter, metadata.scope!.endAt);
-    const openingPrompt =
-      start > metadata.scope!.startAfter ? extractOpeningPromptFromEvents(scopedEvents) : undefined;
-    const accumulatedAnalytics = accumulateNativeSessionAnalytics(scopedEvents);
-    const analytics = hasNativeSessionAnalyticsAccumulatorData(accumulatedAnalytics)
-      ? accumulatedAnalytics
-      : undefined;
+    const seeds = scopeSeeds(record, startAfter, end);
+    const openingPrompt = start > startAfter ? seeds.openingPrompt : undefined;
+    const analytics = seeds.analytics;
     journal = new NativeConversationJournal(state.conversationGeneration);
     journal.reset({
       ...page,
       session: snapshotSession({ info: page.session, analytics }),
       historyBefore: start,
-      truncated: start > metadata.scope!.startAfter,
+      truncated: start > startAfter,
       ...(openingPrompt ? { openingPrompt } : {}),
       ...(analytics ? { analytics } : {}),
     });

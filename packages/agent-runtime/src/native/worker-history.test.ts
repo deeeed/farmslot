@@ -14,7 +14,14 @@ import type {
 import type { NativeSessionClient } from './client.js';
 import { NativeSessionManager } from './manager.js';
 import { routeNativeSession } from './service.js';
-import { NativeWorkerHistory } from './worker-history.js';
+import { NativeWorkerHistory, noWorkerEvents, type WorkerEventSource } from './worker-history.js';
+
+/** Events held in one array, by position. */
+const workerEventArray =
+  (events: readonly NativeSessionEvent[]): WorkerEventSource =>
+  (after, end, limit) =>
+    events.slice(after, Math.min(after + limit, end));
+
 import { type NativeWorkerLaunch, nativeWorkerLaunchDigest } from './worker-launch.js';
 
 const info: NativeSessionInfo = {
@@ -73,12 +80,12 @@ test('queued receipts remain visible only to their task lease before submission'
     text: 'private queued prompt',
   };
   history.observe({ info, commands: [pending] });
-  const before = history.read(info.workerLeaseId!, [], []);
+  const before = history.read(info.workerLeaseId!, noWorkerEvents, []);
   assert.equal(before.commands[0]?.queued, true);
   assert.ok(!JSON.stringify(before.commands).includes('private queued prompt'));
   history.observe({ info: { ...info, workerLeaseId: 'next-lease' } });
-  assert.equal(history.read('next-lease', [], []).commands.length, 0);
-  assert.equal(history.read(info.workerLeaseId!, [], []).commands[0]?.queued, true);
+  assert.equal(history.read('next-lease', noWorkerEvents, []).commands.length, 0);
+  assert.equal(history.read(info.workerLeaseId!, noWorkerEvents, []).commands[0]?.queued, true);
 });
 
 test('resume settles the prior lease receipt without assigning it to its successor', () => {
@@ -96,8 +103,8 @@ test('resume settles the prior lease receipt without assigning it to its success
     info: { ...info, workerLeaseId: 'successor' },
     commands: [{ ...command, queued: false, state: 'failed' }],
   });
-  assert.equal(history.read(info.workerLeaseId!, [], []).commands[0]?.state, 'failed');
-  assert.deepEqual(history.read('successor', [], []).commands, []);
+  assert.equal(history.read(info.workerLeaseId!, noWorkerEvents, []).commands[0]?.state, 'failed');
+  assert.deepEqual(history.read('successor', noWorkerEvents, []).commands, []);
 });
 
 test('handoff cancellation settles an old queued receipt after its lease window closes', () => {
@@ -115,8 +122,11 @@ test('handoff cancellation settles an old queued receipt after its lease window 
   history.observe({
     commands: [{ ...command, queued: false, state: 'failed', outcome: 'interrupted' }],
   });
-  assert.equal(history.read(info.workerLeaseId!, [], []).commands[0]?.outcome, 'interrupted');
-  assert.deepEqual(history.read('successor', [], []).commands, []);
+  assert.equal(
+    history.read(info.workerLeaseId!, noWorkerEvents, []).commands[0]?.outcome,
+    'interrupted',
+  );
+  assert.deepEqual(history.read('successor', noWorkerEvents, []).commands, []);
 });
 
 test('cancelled unsubmitted steering retains its receipt in the owning task history', () => {
@@ -146,10 +156,16 @@ test('cancelled unsubmitted steering retains its receipt in the owning task hist
       },
     ],
   });
-  assert.equal(history.read(info.workerLeaseId!, [], []).commands[0]?.outcome, 'interrupted');
+  assert.equal(
+    history.read(info.workerLeaseId!, noWorkerEvents, []).commands[0]?.outcome,
+    'interrupted',
+  );
   history.observe({ info: { ...info, workerLeaseId: 'next-lease' } });
-  assert.equal(history.read('next-lease', [], []).commands.length, 0);
-  assert.equal(history.read(info.workerLeaseId!, [], []).commands[0]?.outcome, 'interrupted');
+  assert.equal(history.read('next-lease', noWorkerEvents, []).commands.length, 0);
+  assert.equal(
+    history.read(info.workerLeaseId!, noWorkerEvents, []).commands[0]?.outcome,
+    'interrupted',
+  );
 });
 
 test('scoped task history preserves version-based recovery restrictions', () => {
@@ -189,7 +205,7 @@ test('lease windows freeze metadata and receipts, filter before last100, and kee
     events.push(event(sequence, `next-${sequence}`));
     history.observe({ event: events.at(-1), commands: [receipt(`next-${sequence}`)] });
   }
-  const prior = history.read(first, events, [events[104]]);
+  const prior = history.read(first, workerEventArray(events), [events[104]]);
   assert.deepEqual(prior.scope, { leaseId: first, startAfter: 0, endAt: 1, released: true });
   assert.equal(prior.session.state, 'idle', 'Task release is not process closure');
   assert.equal(prior.session.generation, 'generation');
@@ -198,7 +214,7 @@ test('lease windows freeze metadata and receipts, filter before last100, and kee
   ]);
   assert.deepEqual(prior.pendingRequests, []);
   assert.deepEqual(prior.events, [events[0]]);
-  const page = history.read(next, events, [], undefined, 2);
+  const page = history.read(next, workerEventArray(events), [], undefined, 2);
   assert.deepEqual(
     page.events.map((item) => item.sequence),
     [2, 3],
@@ -208,9 +224,9 @@ test('lease windows freeze metadata and receipts, filter before last100, and kee
   assert.equal(page.commands.length, 100);
   assert.equal(page.commands[0].commandId, 'next-6');
   assert.equal(page.session.generation, 'resumed');
-  assert.throws(() => history.read(next, events, [], 0), /cursor/);
-  assert.throws(() => history.read(first, events, [], 2), /cursor/);
-  assert.throws(() => history.read('unknown', events, []), /unknown/);
+  assert.throws(() => history.read(next, workerEventArray(events), [], 0), /cursor/);
+  assert.throws(() => history.read(first, workerEventArray(events), [], 2), /cursor/);
+  assert.throws(() => history.read('unknown', workerEventArray(events), []), /unknown/);
 });
 
 test('both worker transfer and cancellation lease claim retain the same history across host reload', async () => {
@@ -328,15 +344,15 @@ test('a completed structured result remains with its original task lease after h
   };
   history.observe({ info, commands: [bound] });
   assert.deepEqual(
-    history.read(info.workerLeaseId!, [], []).commands[0].structuredResult,
+    history.read(info.workerLeaseId!, noWorkerEvents, []).commands[0].structuredResult,
     bound.structuredResult,
   );
   history.observe({ info: { ...info, workerLeaseId: 'next-result-lease' } });
   assert.deepEqual(
-    history.read(info.workerLeaseId!, [], []).commands[0].structuredResult,
+    history.read(info.workerLeaseId!, noWorkerEvents, []).commands[0].structuredResult,
     bound.structuredResult,
   );
-  assert.equal(history.read('next-result-lease', [], []).commands.length, 0);
+  assert.equal(history.read('next-result-lease', noWorkerEvents, []).commands.length, 0);
 });
 
 test('a retained lease freezes each reviewed process generation before a successor appends', () => {
@@ -347,7 +363,7 @@ test('a retained lease freezes each reviewed process generation before a success
   history.observe({ info: { ...info, generation: 'successor' }, event: next });
   const previous = history.read(
     info.workerLeaseId!,
-    [first, next],
+    workerEventArray([first, next]),
     [],
     undefined,
     200,
@@ -357,7 +373,14 @@ test('a retained lease freezes each reviewed process generation before a success
   assert.deepEqual(previous.events, [first]);
   assert.equal(previous.scope?.endAt, 1);
   assert.equal(previous.scope?.released, true);
-  const current = history.read(info.workerLeaseId!, [first, next], [], undefined, 200, 'successor');
+  const current = history.read(
+    info.workerLeaseId!,
+    workerEventArray([first, next]),
+    [],
+    undefined,
+    200,
+    'successor',
+  );
   assert.deepEqual(current.events, [next]);
   assert.equal(current.scope?.startAfter, 1);
 });

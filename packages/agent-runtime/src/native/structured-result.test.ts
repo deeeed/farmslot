@@ -128,7 +128,7 @@ test('schema-bound native command results survive journal reads without acceptin
       assert.equal(tool.nativeId, 'large-tool');
       assert.equal(tool.tool?.status, 'completed');
       assert.ok(Buffer.byteLength(JSON.stringify(tool)) < 65536);
-      assert.match(String(tool.tool?.output), /omitted.*bytes/);
+      assert.match(String(tool.tool?.output), /truncated.*bytes/);
       const delta: NativeSessionEvent | undefined = manager
         .read('owner', id)
         .events.find((event) => event.type === 'text.delta');

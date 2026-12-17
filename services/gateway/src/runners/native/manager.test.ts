@@ -144,7 +144,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });
 
-test('close retains a failed terminal outcome instead of synthesizing success', async () => {
+test('close keeps a failed outcome on record and a second close closes the stopped session', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'native-manager-close-failure-'));
   const executable = join(cwd, 'codex');
   const oldPath = process.env.PATH;
@@ -161,8 +161,15 @@ test('close retains a failed terminal outcome instead of synthesizing success', 
       result.events.filter((event) => event.type === 'session.closed').map((event) => event.status),
       ['failed'],
     );
+    // Closing the stopped failed session closes it; its failure stays in its error and events.
     await manager.close('owner', session.id);
-    assert.equal(manager.read('owner', session.id).session.state, 'failed');
+    const closed = manager.read('owner', session.id);
+    assert.equal(closed.session.state, 'closed');
+    assert.equal(closed.session.error, result.session.error);
+    assert.deepEqual(
+      closed.events.filter((event) => event.type === 'session.closed').map((event) => event.status),
+      ['failed'],
+    );
   } finally {
     for (const session of manager.list('owner')) await manager.close('owner', session.id);
     if (oldPath === undefined) delete process.env.PATH;

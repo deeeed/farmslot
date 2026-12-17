@@ -11,6 +11,8 @@ import type {
   NativeSessionInfo,
 } from '@farmslot/protocol';
 
+import { eventCount, RETAINED_EVENTS } from './manager/event-window.js';
+import type { SessionRecord } from './manager/types.js';
 import { sessionRecordOf } from './durability.test-support.js';
 import { NativeSessionManager } from './manager.js';
 
@@ -195,7 +197,7 @@ test('large settled journal without summary loads dormant in <1s and hydrates ac
   const summaryFile = join(state, 'summaries', `${id}.json`);
   assert.equal(existsSync(summaryFile), true, 'cold startup must persist summaries/<id>.json');
 
-  const rawRecord = sessionRecordOf(manager, id) as { events: NativeSessionEvent[] };
+  const rawRecord = sessionRecordOf(manager, id) as Pick<SessionRecord, 'events' | 'eventWindow'>;
   assert.equal(
     rawRecord.events.length,
     0,
@@ -228,7 +230,9 @@ test('large settled journal without summary loads dormant in <1s and hydrates ac
   const hydrateMs = performance.now() - startHydrate;
   assert.ok(hydrateMs < 2_000, `expected hydration <2000ms, got ${Math.round(hydrateMs)}ms`);
 
-  assert.equal(rawRecord.events.length, built.totalEvents);
+  // Hydration keeps only a bounded recent window; the count still covers every event.
+  assert.equal(eventCount(rawRecord), built.totalEvents);
+  assert.ok(rawRecord.events.length <= RETAINED_EVENTS);
   assert.equal(page.events.length, 5);
   assert.equal(page.commands.length, 100);
   assert.equal(page.commands[0]?.commandId, 'cmd-20');
@@ -279,8 +283,9 @@ test('unsettled journals recover on startup and stopped-idle retirement writes a
     { mode: 0o600 },
   );
 
-  // Case B: idle session stopped by supervisor retirement (processStopped: true) recovers to
-  // failed and writes summaries/<id>.json so the next startup loads it dormant.
+  // Case B: idle session stopped by supervisor retirement (processStopped: true) closes without
+  // an error, as nothing was in flight, and writes summaries/<id>.json so the next startup loads
+  // it dormant.
   const retiredId = randomUUID();
   const retiredInfo = makeInfo(retiredId, root, { state: 'idle', processStopped: true });
   writeFileSync(
@@ -331,7 +336,8 @@ test('unsettled journals recover on startup and stopped-idle retirement writes a
   );
   assert.equal(existsSync(join(state, 'summaries', `${runningId}.json`)), false);
 
-  assert.equal(manager.inspect('owner', retiredId).state, 'failed');
+  assert.equal(manager.inspect('owner', retiredId).state, 'closed');
+  assert.equal(manager.inspect('owner', retiredId).error, undefined);
   assert.equal(
     existsSync(join(state, 'summaries', `${retiredId}.json`)),
     true,

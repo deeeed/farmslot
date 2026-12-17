@@ -27,7 +27,8 @@ import {
 
 import { snapshotSession } from './conversation-view.js';
 import { executionContext } from './environment.js';
-import { archiveDirectory, hydrateRecord } from './journal.js';
+import { archiveDirectory } from './journal.js';
+import { hydrateRecord } from './journal-replay.js';
 import { reconcileMissingProcess } from './process-liveness.js';
 import type { ManagerState, SessionRecord } from './types.js';
 import { upgradeWorkerLaunchDigest } from './worker-lifecycle.js';

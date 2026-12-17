@@ -17,6 +17,10 @@ import { createSession } from './startup.js';
 import { isEndedState, type ManagerState, type SessionRecord } from './types.js';
 
 const IDLE_RECOVERY = 'Native host refreshed while idle. Resume to continue this session.';
+const CRASHED_IDLE_RECOVERY =
+  'Native host stopped while this session was idle. Resume to continue this session.';
+const CRASHED_IDLE_UNCONFIRMED =
+  'Native host stopped while this session was idle. Verify its old process group is stopped, then resume to continue this session.';
 const STOPPED_RECOVERY =
   'Native host stopped. Verify the old process group is stopped, then explicitly resume the saved native identity.';
 
@@ -62,18 +66,24 @@ function hadNoInputInFlight(record: SessionRecord): boolean {
 function settle(
   state: ManagerState,
   record: SessionRecord,
-  { idle, resumes }: { idle: boolean; resumes: boolean },
+  { idle, clean = true, resumes }: { idle: boolean; clean?: boolean; resumes: boolean },
 ): void {
   if (!idle)
     for (const command of record.commands.values())
       if (command.state === 'pending' && !command.queued) command.state = 'unknown';
   record.info.state = idle ? 'closed' : 'failed';
-  record.info.recovery = idle ? IDLE_RECOVERY : STOPPED_RECOVERY;
+  record.info.recovery = idle ? (clean ? IDLE_RECOVERY : CRASHED_IDLE_RECOVERY) : STOPPED_RECOVERY;
   if (resumes) record.info.resumesOnInput = true;
   const event: NativeEventInput = { type: 'session.closed', text: record.info.recovery };
   appendSessionEvent(state, record, idle ? event : { ...event, status: 'failed' });
   // After a kill nobody confirmed the runner's stop, and the next supervisor needs that recorded.
-  reconcileMissingProcess(state, record);
+  // An idle runner lost nothing with it, so its missing process closes it without an error.
+  reconcileMissingProcess(state, record, undefined, { idle });
+  // A runner that may still be running needs its stop verified before a resume can start.
+  if (idle && !clean && record.info.processPid && !record.info.processStopped) {
+    record.info.recovery = CRASHED_IDLE_UNCONFIRMED;
+    persistRecord(state, record);
+  }
 }
 
 const settled = (work: Promise<unknown>): Promise<void> =>
@@ -108,7 +118,9 @@ export class HostStoppedSessions {
   /** Take in a session the previous host was still running. */
   add(record: SessionRecord, retiredHostPid: number | undefined): void {
     const clean = stoppedCleanly(record, retiredHostPid);
-    const idle = clean && hadNoInputInFlight(record);
+    // A standalone session with no turn, request or input in flight lost nothing with its host,
+    // crash or not. A crashed worker stays failed: its run decides what happens to it.
+    const idle = (clean || !record.info.workerManaged) && hadNoInputInFlight(record);
     const resumes =
       !record.info.workerManaged &&
       record.info.state !== 'closing' &&
@@ -116,7 +128,7 @@ export class HostStoppedSessions {
       // Only the digest of its environment was kept; whoever set the values must resume it.
       !record.context.sessionEnvDigest;
     if (resumes && clean) this.recoveries.set(record.info.id, { idle, unsettled: true });
-    else settle(this.state, record, { idle, resumes });
+    else settle(this.state, record, { idle, clean, resumes });
   }
 
   private waiting(id: string): boolean {

@@ -6,7 +6,6 @@ import {
   type NativeCommandObservation,
   type NativeContextCompactionRecord,
   type NativeContextCompactionRequest,
-  type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionReadResult,
   type NativeSessionSummary,
@@ -19,6 +18,7 @@ import { buildWorkerCompactionEvent } from '../compaction-events.js';
 import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
 import { toPassiveCommandReceipt, toPublicCommandReceipt } from './command-receipts.js';
 import { openConversation, snapshotSession } from './conversation-view.js';
+import { eventCount, eventPage } from './event-window.js';
 import { appendSessionEvent } from './events.js';
 import { ensureWindow, persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
@@ -185,23 +185,17 @@ export function readSession(
     };
   }
   const record = ownedRecord(state, owner, id, state.processObservations);
-  if (!Number.isSafeInteger(after) || after < 0 || after > record.events.length)
+  const count = eventCount(record);
+  if (!Number.isSafeInteger(after) || after < 0 || after > count)
     throw new Error('Invalid native event cursor');
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)
     throw new Error('Invalid native event limit');
-  const events: NativeSessionEvent[] = [];
-  let bytes = 0;
-  for (const event of record.events.slice(after, after + limit)) {
-    const size = Buffer.byteLength(JSON.stringify(event));
-    if (events.length && bytes + size > 2 * 1024 * 1024) break;
-    events.push(event);
-    bytes += size;
-  }
+  const events = eventPage(record, after, count, limit);
   return {
     session: { ...snapshotSession(record), queuedCount: queuedCount(record) },
     events,
     cursor: after + events.length,
-    hasMore: after + events.length < record.events.length,
+    hasMore: after + events.length < count,
     // Keep receipt history across leases. Only active standalone inputs expose previews.
     commands: Array.from(record.commands.recentValues(), (command) =>
       !record.info.workerManaged && isActivelyQueuedForGeneration(record, command)
@@ -228,7 +222,7 @@ export function readWorkerSession(
   if (record.workerLeaseError) throw record.workerLeaseError;
   const result = record.workerHistory.read(
     leaseId,
-    record.events,
+    (start, end, pageLimit) => eventPage(record, start, end, pageLimit),
     [...record.pendingRequests.values()],
     after,
     limit,

@@ -1,0 +1,1 @@
+- A native worker whose failed session was closed afterwards is still recorded as failed when its run ensures it again.

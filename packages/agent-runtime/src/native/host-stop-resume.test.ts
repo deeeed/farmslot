@@ -239,14 +239,15 @@ test('closing a session while it is being resumed leaves it closed, also for the
   const { session, nextHost } = await killedHome(t);
   const next = nextHost();
   const lost = next.inspect('owner', session.id);
-  assert.deepEqual([lost.state, lost.resumesOnInput], ['failed', true]);
+  // Idle when its host was killed: closed without an error, resumed by its next message.
+  assert.deepEqual([lost.state, lost.resumesOnInput, lost.error], ['closed', true, undefined]);
   const sent = next.send('owner', session.id, 'second', 'second');
   const refused = assert.rejects(sent, /closed before it was resumed/);
   await next.close('owner', session.id);
   await refused;
   for (const manager of [next, nextHost()]) {
     const closed = manager.inspect('owner', session.id);
-    assert.deepEqual([closed.state, closed.resumesOnInput], ['failed', undefined]);
+    assert.deepEqual([closed.state, closed.resumesOnInput], ['closed', undefined]);
     assert.equal(closed.generation, session.generation, 'no runner was started');
     await assert.rejects(
       manager.send('owner', session.id, 'third', 'third'),

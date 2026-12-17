@@ -8,6 +8,11 @@ import {
   type NativeSessionReadResult,
 } from '@farmslot/protocol';
 
+export type WorkerEventSource = (after: number, end: number, limit: number) => NativeSessionEvent[];
+
+/** For reads that need a window's scope and receipts, not its events. */
+export const noWorkerEvents: WorkerEventSource = () => [];
+
 interface WorkerWindow {
   leaseId: string;
   startAfter: number;
@@ -124,7 +129,8 @@ export class NativeWorkerHistory {
 
   read(
     leaseId: string,
-    allEvents: NativeSessionEvent[],
+    /** The session's events at positions `(after, end]`: at most `limit`, one page of bytes. */
+    events: WorkerEventSource,
     pending: NativeSessionEvent[],
     after?: number,
     limit = 200,
@@ -140,20 +146,13 @@ export class NativeWorkerHistory {
       throw new Error('Invalid native worker history cursor');
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)
       throw new Error('Invalid native event limit');
-    const events: NativeSessionEvent[] = [];
-    let bytes = 0;
-    for (const event of allEvents.slice(cursor, Math.min(cursor + limit, endAt))) {
-      const size = Buffer.byteLength(JSON.stringify(event));
-      if (events.length && bytes + size > 2 * 1024 * 1024) break;
-      events.push(event);
-      bytes += size;
-    }
+    const page = events(cursor, endAt, limit);
     const released = window.endAt !== undefined;
     return {
       session: structuredClone(window.info),
-      events,
-      cursor: cursor + events.length,
-      hasMore: cursor + events.length < endAt,
+      events: page,
+      cursor: cursor + page.length,
+      hasMore: cursor + page.length < endAt,
       commands: (window.commands ?? [...this.commands.values()])
         .filter(
           (command) =>

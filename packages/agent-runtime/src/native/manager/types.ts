@@ -78,8 +78,19 @@ export interface JournalEntry {
   commands?: StoredCommand[];
   pending?: NativeSessionEvent[];
   event?: NativeSessionEvent;
+  /** `info` leaves out the unchanged command catalog of the info before it. */
+  sameAvailableCommands?: true;
   /** Set by the supervisor when it stopped the runner cleanly with its host. */
   gracefulHostStop?: boolean;
+}
+
+export interface EventWindow {
+  /** Events before `events[0]`, no longer retained. */
+  before: number;
+  journal: string;
+  /** Encoded size of each retained event, and their total. */
+  sizes: number[];
+  bytes: number;
 }
 
 export interface SessionRecord {
@@ -87,7 +98,10 @@ export interface SessionRecord {
   workerHistory: NativeWorkerHistory;
   conversations: Map<string, NativeConversationJournal>;
   info: NativeSessionInfo;
+  /** The most recent events; `eventWindow.before` earlier ones are only in the journal. */
   events: NativeSessionEvent[];
+  /** Absent until the first event is retained through `retainEvent`. */
+  eventWindow?: EventWindow;
   analytics?: NativeSessionAnalyticsAccumulator;
   adapter?: NativeAdapterSession;
   startup?: Promise<NativeAdapterSession>;
@@ -125,6 +139,8 @@ export interface PersistedSessionState {
   pending?: string;
   processes?: ProcessIdentity[];
   commands: Map<string, string>;
+  /** The last journaled `availableCommands`, encoded. */
+  availableCommands?: string;
 }
 
 export interface ManagerState {

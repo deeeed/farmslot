@@ -13,7 +13,7 @@ import {
   NATIVE_HOST_PROTOCOL_VERSION,
 } from './host-runtime.js';
 import { socketDirectory } from './ipc.js';
-import { readLastJournalInfoSync } from './journal-tail.js';
+import { readLastJournalInfoEntrySync } from './journal-tail.js';
 import { NativeProcessTree } from './process-tree.js';
 import { currentRuntimeBuild, currentRuntimeEnvFingerprint } from './runtime-build.js';
 import {
@@ -258,15 +258,20 @@ async function cleanup(): Promise<void> {
     }
   } else if (hostReleased) errors.push(new Error('Released native host has no process census'));
   const sessions = join(root, 'sessions');
-  const records: Array<{ path: string; info: import('@farmslot/protocol').NativeSessionInfo }> = [];
+  const records: Array<{
+    path: string;
+    info: import('@farmslot/protocol').NativeSessionInfo;
+    sameAvailableCommands?: true;
+  }> = [];
   // A census failure must not skip the independently recorded runner groups.
   if (existsSync(sessions))
     for (const name of readdirSync(sessions).filter((name) => name.endsWith('.journal'))) {
       attempt(() => {
         const path = join(sessions, name);
-        const info = readLastJournalInfoSync(path);
+        const latest = readLastJournalInfoEntrySync(path);
+        const info = latest?.info;
         if (info && info.hostPid === child.pid && info.processPid && !info.processStopped) {
-          records.push({ path, info });
+          records.push({ path, ...latest });
         }
       });
     }
@@ -323,9 +328,11 @@ async function cleanup(): Promise<void> {
   // release a lock that is no longer ours.
   if (homeRemoved) return;
   const gracefulStop = stopping && !failure;
-  for (const { path, info } of records)
+  for (const { path, info, sameAvailableCommands } of records)
     appendDurable(path, {
       info: { ...info, processStopped: true },
+      // The stop record keeps pointing at the session's last whole command catalog.
+      ...(sameAvailableCommands ? { sameAvailableCommands } : {}),
       ...(gracefulStop ? { gracefulHostStop: true } : {}),
     });
   durableWrite(join(root, 'cleanup.json'), {

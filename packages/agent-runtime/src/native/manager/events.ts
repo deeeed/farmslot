@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 
 import {
   classifyContextTooLargeError,
@@ -18,7 +19,9 @@ import type { NativeEventInput } from '../types.js';
 
 import { checkpointAfter } from './checkpoints.js';
 import { compactEventDiagnostics } from './diagnostics.js';
+import { eventCount, retainEvent } from './event-window.js';
 import { persistRecord } from './journal.js';
+import { hydrateRecord } from './journal-replay.js';
 import type { ManagerState, SessionRecord, StoredCommand } from './types.js';
 
 function markSessionContextTooLarge(record: SessionRecord, detail: string): void {
@@ -264,6 +267,8 @@ export function appendSessionEvent(
   record: SessionRecord,
   event: NativeEventInput,
 ): void {
+  // An evicted session continues from its replayed journal.
+  hydrateRecord(state, record, { pin: false });
   if (
     (event.type === 'text.delta' || event.type === 'thinking.delta') &&
     event.text &&
@@ -295,7 +300,7 @@ export function appendSessionEvent(
     structuredResult,
     sessionId: record.info.id,
     generation: record.info.generation,
-    sequence: record.events.length + 1,
+    sequence: eventCount(record) + 1,
     at: new Date().toISOString(),
     ...(event.request
       ? { request: { ...event.request, id: `${record.info.generation}:${randomUUID()}` } }
@@ -303,7 +308,7 @@ export function appendSessionEvent(
   };
   if (event.type === 'command.submitted' || event.type === 'turn.started')
     record.info.nativeSessionHasInput = true;
-  record.events.push(enriched);
+  retainEvent(record, join(state.root, `${record.info.id}.journal`), enriched);
   const nextAnalytics = foldNativeSessionAnalyticsEvent(record.analytics, enriched);
   if (hasNativeSessionAnalyticsAccumulatorData(nextAnalytics)) {
     record.analytics = nextAnalytics;
