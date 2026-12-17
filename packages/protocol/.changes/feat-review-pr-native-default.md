@@ -1,0 +1,1 @@
+- `prExecutionChoices` and `intersectPRExecutionProfiles` take an optional per-runner `defaultTransport` for workspace profiles that omit `transport`. New helpers: `executionNeedsDefaultReviewTransport` and `workspaceTransportLabel` (Farmslot Chat, CLI Terminal or Gateway default transport).

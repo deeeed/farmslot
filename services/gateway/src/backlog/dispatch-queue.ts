@@ -15,7 +15,6 @@ import {
   parseNativeProfileReference,
   type PressureAdmissionDecision,
   type PRExecutionChoice,
-  prExecutionChoices,
   type PRSlotExecutionChoice,
   type QueueClaim,
   queuedPublicationChoice,
@@ -77,6 +76,11 @@ import {
   inspectReviewWorkspaceTarget,
   isOffSlotPRRepairPlacement,
 } from '../review-workspaces/admission.js';
+import {
+  reviewDefaultTransportReader,
+  reviewExecutionChoices,
+  withPassReviewDefault,
+} from '../review-workspaces/default-transport.js';
 import { constrainDirectWorkflowExecution } from '../review-workspaces/direct-defaults.js';
 import { bindPRExecutionProfilesToPool } from '../review-workspaces/pool-policy.js';
 import { reviewPR } from '../review-workspaces/retention-policy.js';
@@ -2137,7 +2141,7 @@ async function tryProcessRestoreQueueItem(
   }
 }
 
-async function tryDispatchNextOnce(): Promise<void> {
+async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader()): Promise<void> {
   if (!_broadcast || (!_createAndStartRun && !_restoreParkedRun)) return;
 
   // Expired claims leave status=dispatching but are no longer held — reset so
@@ -2191,8 +2195,8 @@ async function tryDispatchNextOnce(): Promise<void> {
     if (item.workflowExecution) {
       try {
         const [bound] = await bindPRExecutionProfilesToPool([item.workflowExecution]);
+        prChoices = await reviewExecutionChoices(bound, readDefault);
         if (liveQueuedItem(item.id) !== item) continue;
-        prChoices = prExecutionChoices(bound);
         prPinned = isPinnedPRExecution(prChoices);
       } catch (error) {
         if (!(error instanceof GatewayMethodError)) throw error;
@@ -2208,7 +2212,7 @@ async function tryDispatchNextOnce(): Promise<void> {
     if (item.prWork) {
       const admission = await runWithWorkOriginator(
         queueRecordOriginator(item.id) ?? { kind: 'system' },
-        () => preparePRQueueAdmission(item),
+        () => withPassReviewDefault(readDefault, () => preparePRQueueAdmission(item)),
       );
       if (!liveQueuedItem(item.id)) continue;
       if (!admission.ready) {

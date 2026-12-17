@@ -12,11 +12,13 @@ import {
   assertPRMonitorPolicy,
   assertPRSlotExecutionProfile,
   bindPRExecutionProfileToPool,
+  executionNeedsDefaultReviewTransport,
   intersectPRExecutionProfiles,
   isPRWorkspaceExecutionChoice,
   isPRWorkspaceExecutionProfile,
   monitoredPRKey,
   prExecutionChoices,
+  workspaceTransportLabel,
 } from '../../src/integrations/pr-monitoring.js';
 import { assertPRTriggerRuleConfig } from '../../src/integrations/pr-rule-config.js';
 
@@ -223,6 +225,35 @@ test('workspace transport and native profile remain explicit intersected authori
     () => assertPRExecutionProfile({ ...profile, transport: 'native' }),
     /not supported/,
   );
+});
+
+test('an omitted workspace transport takes the per-runner default; a declared one wins', () => {
+  const byRunner = (runner: string) => (runner === 'runner-a' ? 'native' : 'tmux');
+  assert.deepEqual(
+    prExecutionChoices(workspaceProfile, byRunner).map((choice) => choice.transport),
+    ['native', 'tmux', 'tmux'],
+  );
+  const declared: PRWorkspaceExecutionProfile = { ...workspaceProfile, transport: 'tmux' };
+  assert.deepEqual(
+    prExecutionChoices(declared, byRunner).map((choice) => choice.transport),
+    ['tmux', 'tmux', 'tmux'],
+  );
+  assert.deepEqual(
+    intersectPRExecutionProfiles([workspaceProfile, declared], byRunner).map(
+      (choice) => `${choice.runner}:${choice.transport}`,
+    ),
+    ['runner-b:tmux', 'runner-b:tmux'],
+  );
+  assert.ok(prExecutionChoices(profile, byRunner).every((choice) => !('transport' in choice)));
+  assert.deepEqual([undefined, 'native' as const, 'tmux' as const].map(workspaceTransportLabel), [
+    'Gateway default transport',
+    'Farmslot Chat',
+    'CLI Terminal',
+  ]);
+  assert.equal(executionNeedsDefaultReviewTransport([workspaceProfile]), true);
+  assert.equal(executionNeedsDefaultReviewTransport([profile, declared]), false);
+  assert.equal(executionNeedsDefaultReviewTransport([profile, workspaceProfile]), true);
+  assert.equal(executionNeedsDefaultReviewTransport([]), false);
 });
 
 test('execution intersections preserve preference and cannot expand slot/model/effort authority', () => {

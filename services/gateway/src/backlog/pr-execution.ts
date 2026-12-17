@@ -1,6 +1,7 @@
 import {
   intersectPRExecutionProfiles,
   isPRWorkspaceExecutionChoice,
+  type PRDefaultTransport,
   type PRExecutionChoice,
   type PRExecutionProfile,
   type PRSlotExecutionChoice,
@@ -16,6 +17,7 @@ import { shellQuote } from '../core/tmux.js';
 import { isNodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import { loadFleetStatus, loadProjectConfig } from '../fleet/state.js';
 import { inspectReviewWorkspaceTarget } from '../review-workspaces/admission.js';
+import { readReviewDefaultTransport } from '../review-workspaces/default-transport.js';
 import { bindPRExecutionProfilesToPool } from '../review-workspaces/pool-policy.js';
 import { assertReviewNativeRunnerHealthy } from '../runners/native/review-health.js';
 import { isKnownRunner, runnerSupportsEffort, runnerSupportsModel } from '../runners/registry.js';
@@ -49,13 +51,15 @@ export async function resolvePRExecution(
   if (!config || config.ci.repo.toLowerCase() !== repo.toLowerCase())
     return { choices: [], errors: ['Project does not map to the PR repository'] };
   let boundProfiles: PRExecutionProfile[];
+  let defaultTransport: PRDefaultTransport | undefined;
   try {
     boundProfiles = await bindPRExecutionProfilesToPool(profiles);
+    defaultTransport = await readReviewDefaultTransport(boundProfiles);
   } catch (error) {
     if (!(error instanceof GatewayMethodError)) throw error;
     return { choices: [], errors: [error.message] };
   }
-  const choices = intersectPRExecutionProfiles(boundProfiles);
+  const choices = intersectPRExecutionProfiles(boundProfiles, defaultTransport);
   if (!choices.length)
     return {
       choices: [],
