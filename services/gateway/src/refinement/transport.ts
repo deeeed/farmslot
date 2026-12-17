@@ -39,8 +39,13 @@ const REFINEMENT_EXECUTION_NODE = 'local';
  * native owner, anyone else as that owner. Without one, refinement stays on tmux.
  */
 export function canRunRefinementChat(principal: Principal): boolean {
-  const owner = isStandaloneAdmin(principal) ? localNativeOwner() : principal.id;
+  const owner = refinementChatOwner(principal);
   return Boolean(owner) && ownsLocalNativeProfile(owner ?? '');
+}
+
+/** The native owner the caller's local chats run under, as the native routes resolve it. */
+function refinementChatOwner(principal: Principal): string | undefined {
+  return isStandaloneAdmin(principal) ? localNativeOwner() : principal.id;
 }
 
 /**
@@ -88,8 +93,9 @@ function linksPath(): string {
   );
 }
 
+/** Keyed by the chat owner, so admins sharing the configured owner continue the same chat. */
 function linkKey(principal: Principal, sessionKey: string): string {
-  return `${principal.id}/${sessionKey}`;
+  return `${refinementChatOwner(principal)}/${sessionKey}`;
 }
 
 async function readLinks(): Promise<RefinementChatLinks> {

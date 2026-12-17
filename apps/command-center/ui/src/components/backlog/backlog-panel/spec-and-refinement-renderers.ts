@@ -260,7 +260,10 @@ export function renderRunnerPicker(host: BacklogPanelHost) {
           type="button"
           data-testid="backlog-refine-launch"
           ?disabled=${refineDisabled}
-          @click=${() => void refineSelected(host, true)}
+          @click=${() =>
+            void (existingSession
+              ? continueExistingRefinementSession(host)
+              : refineSelected(host, true))}
         >
           ${picker.primaryLaunchLabel}
         </button>
