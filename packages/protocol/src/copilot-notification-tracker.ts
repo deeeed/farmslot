@@ -1,4 +1,9 @@
-import { nativeTimeline, type NativeTimelineEntry } from './client-cache/native-history.js';
+import { conversationDeltaReader } from './client-cache/native-conversation.js';
+import {
+  findCoalesceSegmentIndex,
+  nativeTimeline,
+  type NativeTimelineEntry,
+} from './client-cache/native-history.js';
 import {
   type CardReceiptLookup,
   extractConversationArtifacts,
@@ -177,41 +182,50 @@ const CARDLESS_STREAM_EVENT_TYPES = new Set<string>([
   NativeSessionEventTypes.TOOL_OUTPUT_DELTA,
 ]);
 
-/** A streamed chunk that cannot complete a card: a card needs a backtick to close its fence. */
-function isCardlessChunk(event: NativeSessionEvent): boolean {
-  if (!CARDLESS_STREAM_EVENT_TYPES.has(event.type)) return false;
-  return event.type !== NativeSessionEventTypes.TEXT_DELTA || !event.text?.includes('`');
-}
-
-/** A retained row that only grew by streamed output that cannot complete a card. */
-function grewWithoutCard(before: NativeSessionEvent, after: NativeSessionEvent): boolean {
-  if (after.sequence !== before.sequence || after.type !== before.type) return false;
-  if (
-    after.type === NativeSessionEventTypes.THINKING_DELTA ||
-    after.type === NativeSessionEventTypes.TOOL_STARTED
-  )
-    return true;
-  if (after.type !== NativeSessionEventTypes.TEXT_DELTA) return false;
-  const prior = before.text ?? '';
-  const text = after.text ?? '';
-  return text.startsWith(prior) && !text.includes('`', prior.length);
-}
+type Rows = readonly NativeSessionEvent[];
+/** The rows of each delta that cannot change a card, linked to the rows it was applied to. */
+const cardlessDeltas = new WeakMap<Rows, { previous: Rows; depth: number }>();
 
 /**
- * True when `events` differs from `seen`, the rows last evaluated, only by streamed chunks that
- * cannot complete a card. The conversation reducer keeps each unchanged row's object and replaces
- * a row it merges a chunk into, at any position, so only replaced and appended rows are read.
- * Anything else, a row dropped from the front included, needs a full evaluation.
+ * Links a delta that evicted nothing, so it changed only appended rows, tool rows and the one text
+ * or thinking row it extends, and that cannot complete or break a card: no backtick, which every
+ * fence line needs, in its text or the last line it extends (a fence closed by `\r`, then `\n`).
+ * Links reach back at most 16 deltas, so they hold no more arrays.
  */
-function onlyCardlessChanges(
-  events: readonly NativeSessionEvent[],
-  seen: readonly NativeSessionEvent[] | undefined,
-): boolean {
-  if (!seen || events.length < seen.length) return false;
-  for (let i = 0; i < seen.length; i += 1)
-    if (events[i] !== seen[i] && !grewWithoutCard(seen[i]!, events[i]!)) return false;
-  for (let i = seen.length; i < events.length; i += 1)
-    if (!isCardlessChunk(events[i]!)) return false;
+const linkCardlessDelta: (typeof conversationDeltaReader)['read'] = (
+  previous,
+  update,
+  { events },
+) => {
+  const before = cardlessDeltas.get(previous.events);
+  if (before?.depth === 16) cardlessDeltas.delete(previous.events);
+  const chunks = update.page.events.filter((event) => event.sequence > previous.cursor);
+  const text = chunks.find((event) => event.type === NativeSessionEventTypes.TEXT_DELTA);
+  const parent = update.page.session?.nativeSessionId || previous.session?.nativeSessionId;
+  const index = text ? findCoalesceSegmentIndex(previous.events, text, (row) => row, parent) : -1;
+  const prior = previous.events[index]?.text ?? '';
+  if (
+    events[0]?.sequence === previous.events[0]?.sequence &&
+    !prior.includes('`', prior.lastIndexOf('\n') + 1) &&
+    chunks.every(
+      (chunk) =>
+        CARDLESS_STREAM_EVENT_TYPES.has(chunk.type) &&
+        (chunk.type !== NativeSessionEventTypes.TEXT_DELTA || !chunk.text?.includes('`')),
+    )
+  )
+    cardlessDeltas.set(events, {
+      previous: previous.events,
+      depth: ((before?.depth ?? 0) % 16) + 1,
+    });
+};
+
+/** True when `events` follows `seen`, the rows last evaluated, by linked deltas, reading no row. */
+function onlyCardlessChanges(events: Rows, seen: Rows | undefined): boolean {
+  for (let rows = events; rows !== seen; ) {
+    const link = cardlessDeltas.get(rows);
+    if (!link) return false;
+    rows = link.previous;
+  }
   return true;
 }
 
@@ -236,6 +250,10 @@ export class CopilotConversationAlertTracker {
     open: boolean;
   };
   private observed?: readonly NativeSessionEvent[];
+
+  constructor() {
+    conversationDeltaReader.read = linkCardlessDelta;
+  }
 
   reset(): void {
     this.sessionId = undefined;
@@ -263,15 +281,15 @@ export class CopilotConversationAlertTracker {
   /**
    * Like `copilotConversationNeedsAttention`, reusing the previous snapshot's timeline entries.
    * Streamed chunks that cannot complete a card keep the last answer without rebuilding the
-   * timeline, so pass the same `cardReceipts` object until the receipts change. A row edited in
-   * place, such as a card's closing fence merged into it, is always evaluated.
+   * timeline, so pass the conversation reducer's snapshots unchanged and the same `cardReceipts`
+   * object until the receipts change. A chunk that can close a card fence is always evaluated.
    */
   needsAttention(
     snapshot: CopilotConversationSnapshotInput,
     cardReceipts?: CardReceiptLookup,
   ): boolean {
     if (snapshot.session.state === 'waiting') return true;
-    const events = [...snapshot.events]; // Compared on the next call, whatever the caller does.
+    const { events } = snapshot;
     const scope = sessionScopeOf(snapshot);
     const last = this.attention;
     if (
@@ -294,17 +312,14 @@ export class CopilotConversationAlertTracker {
    */
   private streamedWithoutAlert({ session, events }: CopilotConversationSnapshotInput): boolean {
     const seen = this.observed;
-    this.observed = [...events]; // Compared on the next call, whatever the caller does.
-    if (
-      !this.hydrated ||
-      this.sessionId !== session.id ||
-      this.lastSessionState !== session.state ||
-      !onlyCardlessChanges(events, seen)
-    )
-      return false;
-    const newest = events.at(-1)?.sequence ?? 0;
-    if (newest > this.lastSeenSequence) this.lastSeenSequence = newest;
-    return true;
+    this.observed = events;
+    // Skipped chunks hold no turn.completed, the only event `lastSeenSequence` looks for.
+    return (
+      this.hydrated &&
+      this.sessionId === session.id &&
+      this.lastSessionState === session.state &&
+      onlyCardlessChanges(events, seen)
+    );
   }
 
   observe(snapshot: CopilotConversationSnapshotInput, ready: boolean): CopilotAlertEvent[] {

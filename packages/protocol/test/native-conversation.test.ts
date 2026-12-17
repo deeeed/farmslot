@@ -2180,6 +2180,19 @@ test('Co-Pilot attention opens when a card closing fence merges into its streame
   assert.equal(tracker.observe(snapshot, true)[0]?.kind, 'card');
 });
 
+test('Co-Pilot attention opens when a closing fence arrives split as CR then LF', () => {
+  const tracker = new CopilotConversationAlertTracker();
+  let snapshot = resetTo([row(1, 'turn.started'), row(2, 'text.delta', `Choose:\n${CARD}`)]);
+  assert.equal(tracker.needsAttention(snapshot), false);
+  assert.deepEqual(tracker.observe(snapshot, true), []);
+  snapshot = reduceNativeConversation(snapshot, delta(3, '```\r'));
+  assert.equal(tracker.needsAttention(snapshot), false, 'a fence line ending in CR is still open');
+  snapshot = reduceNativeConversation(snapshot, delta(4, '\n'));
+  assert.equal(snapshot.events.length, 2, 'both chunks merged into the card row');
+  assert.equal(tracker.needsAttention(snapshot), true);
+  assert.equal(tracker.observe(snapshot, true)[0]?.kind, 'card');
+});
+
 test('Co-Pilot attention evaluates an earlier retained row edited into a complete card', () => {
   const tracker = new CopilotConversationAlertTracker();
   const open = row(2, 'text.delta', `Choose:\n${CARD}`);
@@ -2197,19 +2210,18 @@ test('Co-Pilot observe and needsAttention read no retained row for streamed chun
   const receipts = new Map<string, InteractiveCardReceipt>();
   let reads = 0;
   let counting = false;
-  const counted = (event: NativeSessionEvent) =>
-    new Proxy(event, {
-      get(target, key, receiver) {
-        if (counting) reads += 1;
-        return Reflect.get(target, key, receiver) as unknown;
-      },
-    });
+  // Accessors count index reads and keep the reducer's array, so its delta links still apply.
+  const countReads = <T extends { events: NativeSessionEvent[] }>(snapshot: T) => {
+    for (const [i, event] of snapshot.events.entries())
+      Object.defineProperty(snapshot.events, i, { get: () => ((reads += +counting), event) });
+    return snapshot;
+  };
   const kinds: NativeSessionEvent['type'][] = ['turn.started', 'text.delta', 'turn.completed'];
   const rows = Array.from({ length: 300 }, (_, i) =>
     row(i + 1, kinds[i % 3]!, i % 3 !== 1 ? undefined : i === 1 ? `${CARD}\`\`\`` : 'Done.'),
   );
   rows.push(row(301, 'turn.started'), row(302, 'text.delta', 'Working'));
-  let snapshot = resetTo(rows.map(counted));
+  let snapshot = countReads(resetTo(rows));
   counting = true;
   assert.equal(tracker.needsAttention(snapshot, receipts), true);
   assert.deepEqual(tracker.observe(snapshot, true), []);
@@ -2218,8 +2230,13 @@ test('Co-Pilot observe and needsAttention read no retained row for streamed chun
 
   reads = 0;
   const started = performance.now();
-  for (let sequence = 303; sequence < 503; sequence += 1) {
-    snapshot = reduceNativeConversation(snapshot, delta(sequence, ' x'));
+  for (let sequence = 303; sequence < 503; sequence += 2) {
+    // Each page carries two chunks, as a live delivery window batches them.
+    const page = delta(sequence + 1, ' y');
+    const events = [...delta(sequence, ' x').page.events, ...page.page.events];
+    snapshot = countReads(
+      reduceNativeConversation(snapshot, { ...page, page: { ...page.page, events } }),
+    );
     counting = true;
     assert.deepEqual(tracker.observe(snapshot, true), []);
     assert.equal(tracker.needsAttention(snapshot, receipts), true);
@@ -2227,8 +2244,7 @@ test('Co-Pilot observe and needsAttention read no retained row for streamed chun
   }
   const elapsed = (performance.now() - started).toFixed(1);
   assert.equal(snapshot.events.length, 302, 'every chunk merged into the streamed row');
-  // Only the row each merge replaces is read; retained rows are compared by identity.
-  assert.ok(reads <= 20, `${reads} retained-row reads for 200 chunks in ${elapsed} ms`);
+  assert.equal(reads, 0, `${reads} retained-row reads for 200 chunks in ${elapsed} ms`);
   const dismissed = new Map<string, InteractiveCardReceipt>([
     ['mini:session:2:0', { phase: 'dismissed' }],
   ]);

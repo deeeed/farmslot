@@ -1,1 +1,1 @@
-- **Breaking:** remove the `farmslot clip` alias and its `clip.push` fallback. Use `farmslot drop`; `--json` output carries `drop` only, even from an older gateway, and artifact links point at `/drops/<slug-or-id>`.
+- **Breaking:** remove the `farmslot clip` alias and its `clip.push` fallback. Use `farmslot drop`. `--json` output never includes `clip`, even from an older gateway: it carries `drop`, plus `nativeSession` when the drop is attributed and `url` / `viewUrl` for artifacts, whose links point at `/drops/<slug-or-id>`.
