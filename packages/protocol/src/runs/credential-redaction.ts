@@ -130,9 +130,10 @@ function shellWords(source: string, boundary: RegExp): ShellWord[] {
     return i + 1;
   };
   let i = 0;
+  let paramDepth = 0;
   while (i < source.length) {
     const char = source[i];
-    if (boundary.test(char)) {
+    if ((paramDepth > 0 ? PROSE_BOUNDARY : boundary).test(char)) {
       if (word.text) words.push(word);
       word = { text: '', start: [], end: [], quoting: [], expands: [] };
       i += 1;
@@ -142,7 +143,16 @@ function shellWords(source: string, boundary: RegExp): ShellWord[] {
     } else if (char === "'") i = quoted(i + 1, 'single');
     else if (char === '"') i = quoted(i + 1, 'double');
     else if (char === '$' && source[i + 1] === "'") i = quoted(i + 2, 'ansi');
-    else {
+    else if (char === '$' && source[i + 1] === '{') {
+      paramDepth += 1;
+      add(char, i, i + 1, 'none', true);
+      add('{', i + 1, i + 2, 'none');
+      i += 2;
+    } else if (char === '}' && paramDepth > 0) {
+      paramDepth -= 1;
+      add(char, i, i + 1, 'none');
+      i += 1;
+    } else {
       add(char, i, i + 1, 'none', char === '$');
       i += 1;
     }
@@ -165,8 +175,7 @@ function wordEdit(source: string, word: ShellWord, from: number, to: number) {
   return { start, end, text };
 }
 
-/** Where an unquoted word ends. Prose has no operators: there `&`, `;`, `(` and `)` are ordinary
- * characters of a URL password. */
+/** Where an unquoted word ends. Prose (and unquoted `${...}` expansions) only end at whitespace. */
 const PROSE_BOUNDARY = /\s/;
 const COMMAND_BOUNDARY = /[\s;&|()<>]/;
 
