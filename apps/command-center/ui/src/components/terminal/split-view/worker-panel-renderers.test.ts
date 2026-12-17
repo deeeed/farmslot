@@ -7,7 +7,7 @@ import type {
   SlotStatus,
   TmuxWorkerSummary,
 } from '@farmslot/protocol';
-import { NATIVE_LIVENESS_QUIET_MAX_MS } from '@farmslot/protocol';
+import { NATIVE_LIVENESS_QUIET_MAX_MS, type ViewStateField } from '@farmslot/protocol';
 
 import { litBindings, litText } from '../../../testing/lit-text.js';
 import { SESSIONS_CATALOG_EXPANDED_KEY } from '../../../utils/terminal-split-storage.js';
@@ -100,6 +100,8 @@ const renderBindings = (tpl: unknown, binding: string | RegExp) =>
   litBindings(expandRepeat(tpl), binding);
 
 const { renderWorkerPanel } = await import('./worker-panel-renderers.js');
+const { SessionSearchController, sessionListViewBindings } =
+  await import('./session-tree-renderers.js');
 const { buildSplitViewPanes, renderSplitViewGrid, renderSplitViewToolbar } =
   await import('./grid-renderers.js');
 const { loadSavedSplitView } = await import('./persistence-controller.js');
@@ -133,6 +135,10 @@ function makeHost(overrides: Partial<TerminalSplitViewHost> = {}): TerminalSplit
     _workerWatchItems: [],
     _workerListError: '',
     _workerSearch: '',
+    _sessionGroup: 'hierarchy',
+    _sessionSearch: new SessionSearchController({ requestUpdate: () => undefined }, () =>
+      Promise.reject(new Error('search not stubbed')),
+    ),
     _endingSession: null,
     _endSessionError: '',
     _workerPaneFilter: 'adhoc',
@@ -587,4 +593,117 @@ test('toolbar Close all button and Alt+Shift+W shortcut clear all displayed pane
 
   // Second press with 0 panes is a no-op.
   assert.equal(handleSplitViewKeyDown(host, macOptionShiftW), false);
+});
+
+test('#sessions renders the shared session tree with lane rollups, orphan promotion, and grouping modes', () => {
+  stored.clear();
+  mockSlots = [];
+  mockNativeSnapshots.clear();
+  const parentId = '11111111-1111-4111-8111-111111111111';
+  const pr = {
+    host: 'github.com',
+    repo: 'deeeed/farmslot',
+    number: 3012,
+    url: 'https://github.com/deeeed/farmslot/pull/3012',
+    source: 'auto' as const,
+    attachedAt: '2026-12-17T00:00:00.000Z',
+  };
+  const links = { repo: 'deeeed/farmslot', prs: [pr], tickets: [], runIds: [], dropIds: [] };
+  const host = makeHost({
+    _sessionsCatalogExpanded: true,
+    _transportFilter: 'native',
+    _nativeSessions: [
+      makeNative(parentId, { name: 'lead', workLinks: links }),
+      makeNative('child-a', {
+        name: 'lane-a',
+        state: 'waiting',
+        hierarchy: { parentSessionId: parentId, parentExecutionNodeId: 'node-a' },
+      }),
+      makeNative('orphan', {
+        name: 'orphan-lane',
+        hierarchy: { parentSessionId: 'gone-parent', parentExecutionNodeId: 'node-a' },
+      }),
+    ],
+  });
+  const tree = renderText(renderWorkerPanel(host));
+  assert.match(tree, /data-testid=sessions-group-hierarchy[^>]*>\s*Tree/);
+  assert.match(tree, /data-session-key=node-a\/child-a\s+data-session-depth=1\s/);
+  assert.match(tree, /1 lane · 2\/2 active · 1 need input/);
+  assert.match(
+    tree,
+    /data-session-key=node-a\/orphan\s+data-session-depth=0\s+data-promoted-from=node-a\/gone-parent/,
+  );
+
+  host._sessionGroup = 'work';
+  const work = renderText(renderWorkerPanel(host));
+  assert.match(work, /data-session-group=pr:github.com\/deeeed\/farmslot#3012/);
+  assert.match(work, /data-session-group=none/);
+  assert.doesNotMatch(work, /data-session-depth=1\s/);
+});
+
+test('#sessions search keeps native.session.search hits that local text would miss', async () => {
+  stored.clear();
+  mockSlots = [];
+  mockNativeSnapshots.clear();
+  const queries: string[] = [];
+  let host: TerminalSplitViewHost | undefined;
+  const settled = new Promise<void>((resolve) => {
+    host = makeHost({
+      _transportFilter: 'native',
+      _nativeSessions: [
+        makeNative('n-hit', { name: 'lane-hit' }),
+        makeNative('n-closed', { name: 'closed-hit', state: 'closed' }),
+        makeNative('n-miss', { name: 'lane-miss' }),
+      ],
+      _sessionSearch: new SessionSearchController(
+        { requestUpdate: resolve },
+        async (query) => {
+          queries.push(query);
+          return {
+            hits: ['n-hit', 'n-closed'].map((sessionId) => ({
+              sessionId,
+              executionNodeId: 'node-a',
+              updatedAt: '2026-12-17T00:00:00.000Z',
+              matchReasons: ['pr' as const],
+            })),
+            truncated: false,
+            engine: 'fts5',
+            elapsedMs: 1,
+          };
+        },
+        0,
+      ),
+    });
+  });
+  const target = host!;
+  target._workerSearch = 'pr:3012';
+  assert.doesNotMatch(renderText(renderWorkerPanel(target)), /lane-hit/);
+  target._sessionSearch.sync(target._workerSearch);
+  await settled;
+  assert.deepEqual(queries, ['pr:3012']);
+  const html = renderText(renderWorkerPanel(target));
+  assert.match(html, /lane-hit/);
+  assert.match(html, /closed-hit/);
+  assert.doesNotMatch(html, /lane-miss/);
+  target._sessionSearch.sync('');
+  assert.equal(target._sessionSearch.hits, null);
+});
+
+test('sessionGroup and sessionQuery restore from the URL before paint and persist with defaults omitted', () => {
+  const params = new URLSearchParams('sessionGroup=work&sessionQuery=repo%3Adeeeed%2Ffarmslot');
+  const values = {
+    get: <T>(field: ViewStateField<T>) => field.read(params),
+    set: <T>(field: ViewStateField<T>, value: T) => field.write(params, value),
+  };
+  const host = makeHost();
+  const [group, query] = sessionListViewBindings(host);
+  assert.equal(group!.restore(values), true);
+  assert.equal(query!.restore(values), true);
+  assert.equal(host._sessionGroup, 'work');
+  assert.equal(host._workerSearch, 'repo:deeeed/farmslot');
+  host._sessionGroup = 'hierarchy';
+  host._workerSearch = '';
+  group!.persist(values);
+  query!.persist(values);
+  assert.equal(params.toString(), '');
 });

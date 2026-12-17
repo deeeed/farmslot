@@ -22,11 +22,15 @@ import {
   toggleAttentionFilter,
   toggleSessionsCatalog,
 } from './pane-actions-controller.js';
+import {
+  renderNativeSessionTree,
+  renderSessionGroupPicker,
+  SESSION_SEARCH_HINT,
+} from './session-tree-renderers.js';
 import type { TerminalSplitViewHost } from './types.js';
 import {
   renderAttentionRunCard,
   renderLiveWorker,
-  renderNativeSessionCard,
   renderPinnedCopilotCard,
   renderWatchEntry,
 } from './worker-card-renderers.js';
@@ -298,6 +302,7 @@ function renderCatalogDrawer(host: TerminalSplitViewHost, view: CatalogViewData)
         attentionCount: view.summary.attentionCount,
         counts: view.counts,
       })}
+      ${view.showNative ? renderSessionGroupPicker(host) : nothing}
       ${host._workerListError ? html`<div class="worker-error">${host._workerListError}</div>` : ''}
       ${host._endSessionError
         ? html`<div class="worker-error" role="alert">${host._endSessionError}</div>`
@@ -314,13 +319,7 @@ function renderCatalogDrawer(host: TerminalSplitViewHost, view: CatalogViewData)
         ${view.showNative && view.copilotMatches && host._copilotSession
           ? renderPinnedCopilotCard(host, host._copilotSession, view.copilotAttention)
           : nothing}
-        ${view.showNative
-          ? repeat(
-              view.matchingNative,
-              ({ session }) => `${session.executionNodeId}:${session.id}`,
-              ({ session, attention }) => renderNativeSessionCard(host, session, attention),
-            )
-          : nothing}
+        ${view.showNative ? renderNativeSessionTree(host, view.matchingNative) : nothing}
         ${view.showTmux
           ? repeat(
               view.visibleWatchEntries,
@@ -368,7 +367,9 @@ export function renderWorkerPanel(host: TerminalSplitViewHost) {
           class="worker-search"
           type="search"
           aria-label="Search sessions"
-          placeholder="Search sessions, machines, folders…"
+          placeholder="Search sessions, pr:, ticket:, branch:, repo:, state:…"
+          title=${SESSION_SEARCH_HINT}
+          data-testid="sessions-search"
           .value=${host._workerSearch}
           @input=${(event: Event) => {
             host._workerSearch = (event.target as HTMLInputElement).value;

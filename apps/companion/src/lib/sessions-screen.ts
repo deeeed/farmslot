@@ -1,10 +1,17 @@
 import {
+  buildSessionControlPlaneView,
   type CopilotRuntimeSession,
   type CopilotStatusResult,
+  DEFAULT_SESSION_GROUP,
   isStandaloneNativeSessionWaiting,
   Methods,
   type NativeSessionInfo,
   type NativeSessionListResult,
+  type NativeSessionSearchResult,
+  sessionControlPlaneKey,
+  type SessionGroupMode,
+  type SessionRollup,
+  type SessionTreeNode,
   type SlotStatus,
   type TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
@@ -38,7 +45,14 @@ export interface CopilotCardModel {
 export type SessionListItem =
   | { type: 'copilot-pinned'; card: CopilotCardModel }
   | { type: 'native-header'; count: number; waitingCount?: number }
-  | { type: 'native-session'; session: NativeSessionInfo }
+  | { type: 'native-group'; key: string; label: string; rollup: SessionRollup }
+  | {
+      type: 'native-session';
+      session: NativeSessionInfo;
+      /** Tree depth and the rollup over child lanes; absent outside the Tree grouping. */
+      depth?: number;
+      lanes?: { count: number; rollup: SessionRollup };
+    }
   | { type: 'watch-header'; count: number }
   | { type: 'orchestrator-watch'; entry: ResolvedWatchlistItem }
   | { type: 'watch-entry'; entry: TmuxWorkerWatchEntry }
@@ -297,10 +311,74 @@ export function sessionTransportCounts(params: {
   };
 }
 
+/** ADR-079: the shared session tree flattened into list rows, with group headers for Repo and PR / Work. */
+export function nativeSessionTreeItems(
+  sessions: readonly NativeSessionInfo[],
+  mode: SessionGroupMode = DEFAULT_SESSION_GROUP,
+): SessionListItem[] {
+  const view = buildSessionControlPlaneView(sessions, mode);
+  const headed = view.mode === 'project' || view.mode === 'work';
+  const rows = (node: SessionTreeNode<NativeSessionInfo>): SessionListItem[] => [
+    {
+      type: 'native-session',
+      session: node.session,
+      depth: node.depth,
+      ...(node.children.length
+        ? { lanes: { count: node.children.length, rollup: node.rollup } }
+        : {}),
+    },
+    ...node.children.flatMap(rows),
+  ];
+  return view.groups.flatMap((group) => [
+    ...(headed
+      ? [
+          {
+            type: 'native-group' as const,
+            key: group.key,
+            label: group.label,
+            rollup: group.rollup,
+          },
+        ]
+      : []),
+    ...group.nodes.flatMap(rows),
+  ]);
+}
+
+/**
+ * Narrows the list to `native.session.search` hits once the gateway answers; until then a plain
+ * text match keeps typing responsive. Hits may include closed sessions the list otherwise hides.
+ */
+export function filterNativeSessionsBySearch(
+  shown: readonly NativeSessionInfo[],
+  all: readonly NativeSessionInfo[],
+  query: string,
+  hits: ReadonlySet<string> | null,
+): readonly NativeSessionInfo[] {
+  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return shown;
+  if (hits)
+    return all.filter((session) =>
+      hits.has(sessionControlPlaneKey(session.executionNodeId, session.id)),
+    );
+  return shown.filter((session) => {
+    const text = [
+      session.name,
+      session.id,
+      session.cwd,
+      session.workLinks?.repo,
+      session.workLinks?.branch,
+    ]
+      .join(' ')
+      .toLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
+}
+
 export function buildSessionListItems(params: {
   transportFilter: SessionTransportFilter;
   copilotCard: CopilotCardModel;
   nativeSessions: readonly NativeSessionInfo[];
+  sessionGroup?: SessionGroupMode;
   closedNativeCount?: number;
   orchestratorWatchItems?: readonly ResolvedWatchlistItem[];
   watchEntries: readonly TmuxWorkerWatchEntry[];
@@ -335,9 +413,7 @@ export function buildSessionListItems(params: {
         isStandaloneNativeSessionWaiting(session),
       ).length;
       items.push({ type: 'native-header', count: params.nativeSessions.length, waitingCount });
-      for (const session of params.nativeSessions) {
-        items.push({ type: 'native-session', session });
-      }
+      items.push(...nativeSessionTreeItems(params.nativeSessions, params.sessionGroup));
     }
   }
   if (params.transportFilter !== 'native') {
@@ -364,4 +440,46 @@ export function sessionsEmptyText(params: {
     return 'No non-Farmslot tmux panes reported by registered nodes.';
   }
   return 'No tmux panes reported by registered nodes.';
+}
+
+export const NATIVE_SESSION_SEARCH_DEBOUNCE_MS = 250;
+
+export interface NativeSessionSearchState {
+  /** `null` until the gateway answers the current query, and while the query is empty. */
+  hits: ReadonlySet<string> | null;
+  error: string;
+}
+
+export type NativeSessionSearchRequest = (query: string) => Promise<NativeSessionSearchResult>;
+
+/** Runs one debounced search; `onResult` never fires after `cancel`. */
+export function scheduleNativeSessionSearch(
+  query: string,
+  search: NativeSessionSearchRequest,
+  onResult: (state: NativeSessionSearchState) => void,
+  delayMs = NATIVE_SESSION_SEARCH_DEBOUNCE_MS,
+): () => void {
+  let live = true;
+  const timer = setTimeout(() => {
+    search(query).then(
+      (result) => {
+        if (!live) return;
+        onResult({
+          hits: new Set(
+            result.hits.map((hit) => sessionControlPlaneKey(hit.executionNodeId, hit.sessionId)),
+          ),
+          error: '',
+        });
+      },
+      (error: unknown) => {
+        // A rejected qualifier or an older gateway leaves local text matching in place.
+        if (live)
+          onResult({ hits: null, error: error instanceof Error ? error.message : String(error) });
+      },
+    );
+  }, delayMs);
+  return () => {
+    live = false;
+    clearTimeout(timer);
+  };
 }

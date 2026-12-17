@@ -19,7 +19,7 @@ import type { SessionListItem } from '../../lib/sessions-screen';
 import { isNativeInWatchlist } from '../../store/watchlist-model';
 
 import { CopilotPinnedCard } from './components/CopilotPinnedCard';
-import { NativeSessionCard } from './components/NativeSessionCard';
+import { NativeGroupHeader, NativeSessionCard } from './components/NativeSessionCard';
 import { OrchestratorWatchCard } from './components/OrchestratorWatchCard';
 import { WatchEntryCard } from './components/WatchEntryCard';
 import { WorkerRowCard } from './components/WorkerRowCard';
@@ -99,10 +99,14 @@ function useWorkersRowRenderer(controller: WorkersController) {
               onNewNativeSession={openNativeSessions}
             />
           );
+        case 'native-group':
+          return <NativeGroupHeader label={item.label} rollup={item.rollup} groupKey={item.key} />;
         case 'native-session':
           return (
             <NativeSessionCard
               session={item.session}
+              depth={item.depth ?? 0}
+              lanes={item.lanes}
               watched={isNativeInWatchlist(
                 orchestratorWatchlistItems,
                 item.session.executionNodeId,
@@ -240,8 +244,13 @@ export function WorkersScreen() {
             transportOptions={controller.transportOptions}
             workerFilter={controller.workerFilter}
             workerFilterOptions={controller.workerFilterOptions}
+            sessionGroup={controller.sessionGroup}
+            sessionQuery={controller.sessionQuery}
+            searchError={controller.searchError}
             onChangeTransportFilter={controller.setTransportFilter}
             onChangeWorkerFilter={controller.setWorkerFilter}
+            onChangeSessionGroup={controller.setSessionGroup}
+            onChangeSessionQuery={controller.setSessionQuery}
           />
         </CollapsibleSubBar>
         <AnimatedSessionsList

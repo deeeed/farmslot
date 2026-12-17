@@ -1,0 +1,5 @@
+- `#sessions` groups Chat sessions as a Tree, by Repo, by PR / Work, or Flat, with child-lane rollups and orphaned lanes promoted instead of hidden. The grouping and search persist in the URL as `sessionGroup` and `sessionQuery`.
+- The `#sessions` search box queries `native.session.search`, so `pr:`, `ticket:`, `branch:`, `repo:`, `artifact:`, `parent:` and `state:active|closed` find sessions, closed ones included.
+- Pinned sessions in `PINNED WORKSPACES`, Co-Pilot included, show a child-lane count with attention and expand to their lanes.
+- The session header shows linked PRs, tickets, runs and drops, plus a lazily loaded `+ Link` popover to attach links, remove manual ones and dismiss auto-attached ones.
+- `Cmd+K` lists `Sessions & PRs` matches from `native.session.search`, loaded on the first typed query.

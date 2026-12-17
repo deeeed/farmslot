@@ -19,6 +19,7 @@ export class CommandPalette extends LitElement {
 
   @state() private query = '';
   @state() private activeIndex = 0;
+  sessionItems: readonly CommandPaletteItem[] = [];
 
   private previouslyFocusedElement: HTMLElement | null = null;
   private closedBySelection = false;
@@ -260,6 +261,10 @@ export class CommandPalette extends LitElement {
       this.query = '';
       this.activeIndex = 0;
     }
+    if (changed.has('query') && this.open)
+      void import('./command-palette-sessions.js').then((m) =>
+        m.searchPaletteSessions(this, this.query),
+      );
     if (this.open && (changed.has('items') || changed.has('query') || changed.has('activeIndex'))) {
       const { ordered } = this.buildGroupedResults();
       const clamped = clampPaletteActiveIndex(ordered.length, this.activeIndex);
@@ -301,32 +306,26 @@ export class CommandPalette extends LitElement {
       category: CommandPaletteCategory;
       entries: Array<{ item: CommandPaletteItem; flatIndex: number }>;
     }> = [];
+    const push = (category: CommandPaletteCategory, items: readonly CommandPaletteItem[]) => {
+      if (items.length === 0) return;
+      groups.push({
+        category,
+        entries: items.map((item) => ({ item, flatIndex: ordered.push(item) - 1 })),
+      });
+    };
 
     if (this.query.trim()) {
       const buckets = new Map<CommandPaletteCategory, CommandPaletteItem[]>();
-      for (const item of filtered) {
-        const list = buckets.get(item.category) ?? [];
-        list.push(item);
-        buckets.set(item.category, list);
+      for (const item of [...filtered, ...this.sessionItems]) {
+        buckets.set(item.category, [...(buckets.get(item.category) ?? []), item]);
       }
-      for (const [category, items] of buckets) {
-        const entries = items.map((item) => {
-          const flatIndex = ordered.length;
-          ordered.push(item);
-          return { item, flatIndex };
-        });
-        groups.push({ category, entries });
-      }
+      for (const [category, items] of buckets) push(category, items);
     } else {
       for (const category of COMMAND_PALETTE_CATEGORY_ORDER) {
-        const items = filtered.filter((item) => item.category === category);
-        if (items.length === 0) continue;
-        const entries = items.map((item) => {
-          const flatIndex = ordered.length;
-          ordered.push(item);
-          return { item, flatIndex };
-        });
-        groups.push({ category, entries });
+        push(
+          category,
+          filtered.filter((item) => item.category === category),
+        );
       }
     }
 
@@ -420,8 +419,8 @@ export class CommandPalette extends LitElement {
               aria-controls="cc-command-palette-listbox"
               aria-activedescendant=${activeDescendantId || nothing}
               data-testid="cc-command-palette-input"
-              aria-label="Jump to view, run, slot, or action"
-              placeholder="Jump to view, active run, slot, or action…"
+              aria-label="Jump to view, run, slot, session, PR, or action"
+              placeholder="Jump to view, run, slot, session, PR, or action…"
               .value=${this.query}
               @input=${(event: Event) => {
                 this.query = (event.target as HTMLInputElement).value;

@@ -17,7 +17,12 @@ import {
 } from '../app-shell-nav-model.js';
 import { decodeNativePaneUrlEntry, NATIVE_PANES_FIELD } from '../terminal/split-view-model.js';
 
-export type CommandPaletteCategory = 'Quick Actions' | 'Navigation' | 'Active Runs' | 'Slots';
+export type CommandPaletteCategory =
+  | 'Quick Actions'
+  | 'Navigation'
+  | 'Active Runs'
+  | 'Slots'
+  | 'Sessions & PRs';
 
 export type CommandPaletteBadgeTone = 'ok' | 'warn' | 'fail' | 'accent' | 'muted';
 

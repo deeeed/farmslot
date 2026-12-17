@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { memo, useCallback } from 'react';
+import { memo, type ReactNode, useCallback } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import type {
@@ -17,6 +17,7 @@ import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 import { NativeActiveSubagentsBadge } from './NativeActiveSubagentsStrip';
 import { NativeContextFillPill } from './NativeContextMeterSheet';
+import { NativeLinkedWorkButton } from './NativeLinkedWorkSheet';
 import { NativeSessionCostPill } from './NativeSessionCostPill';
 import { NativeSessionLivenessPill } from './NativeSessionLivenessPill';
 import { NativeSessionState } from './NativeSessionState';
@@ -63,6 +64,8 @@ interface SelectedHeaderControlsProps {
   onCycleDisplayMode: () => void;
   onOpenArtifacts: () => void;
   onOpenContextMeter: () => void;
+  /** Extra trailing controls, such as the linked-work chip. */
+  children?: ReactNode;
 }
 
 function SelectedHeaderControls({
@@ -79,6 +82,7 @@ function SelectedHeaderControls({
   onCycleDisplayMode,
   onOpenArtifacts,
   onOpenContextMeter,
+  children,
 }: SelectedHeaderControlsProps) {
   const cardsLabel = openDecisionCount
     ? `Cards: ${openDecisionCount} open`
@@ -136,6 +140,7 @@ function SelectedHeaderControls({
         hideCost
         onPress={onOpenContextMeter}
       />
+      {children}
     </View>
   );
 }
@@ -256,7 +261,9 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
           onCycleDisplayMode={props.onCycleDisplayMode}
           onOpenArtifacts={props.onOpenArtifacts}
           onOpenContextMeter={props.onOpenContextMeter}
-        />
+        >
+          <NativeLinkedWorkButton session={session} />
+        </SelectedHeaderControls>
       ) : null}
       {session ? (
         <Text

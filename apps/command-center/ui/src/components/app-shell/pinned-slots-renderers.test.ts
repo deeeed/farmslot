@@ -11,7 +11,7 @@ import type {
 } from '@farmslot/protocol';
 
 import { colors, selectedItemDeclarations } from '../../styles/theme-tokens.js';
-import { litText } from '../../testing/lit-text.js';
+import { litBindings, litText } from '../../testing/lit-text.js';
 import type {
   PinnedNativeSessionPreference,
   PinnedRunPreference,
@@ -92,6 +92,7 @@ const host = {
   route: 'native' as const,
   nativeSessionParam: 'sess-selected',
   nativeNodeParam: 'node-a',
+  requestUpdate: () => undefined,
 };
 
 test('selected pinned workspace carries aria-current and the shared selection class; attention stays a status dot', () => {
@@ -368,4 +369,46 @@ test('Co-Pilot shortcut links to #copilot with aria-current=page only on the ful
   assert.match(failedText, /provider offline/);
   // The runtime shortcut is not a saved pin, so it offers no unpin button.
   assert.doesNotMatch(failedText, /fa-active-run-unpin/);
+});
+
+test('pinned session shows a child-lane badge with attention and expands to its lanes', () => {
+  const lane = (id: string, state: NativeSessionInfo['state']): NativeSessionInfo => ({
+    ...nativeSession(id, state),
+    hierarchy: { parentSessionId: 'sess-lead', parentExecutionNodeId: 'node-a', laneLabel: id },
+  });
+  let updates = 0;
+  const leadHost = {
+    ...host,
+    pinnedNativeSessionsByKey: indexNativeSessions([
+      nativeSession('sess-lead', 'running'),
+      lane('lane-wait', 'waiting'),
+      lane('lane-run', 'running'),
+    ]),
+    requestUpdate: () => {
+      updates += 1;
+    },
+  };
+  const collapsed = renderPinnedNativeSessionShortcut(leadHost, pin('sess-lead'));
+  const collapsedText = litText(collapsed);
+  assert.match(collapsedText, /data-testid="pinned-child-lanes-toggle"/);
+  assert.match(collapsedText, /aria-expanded=false/);
+  assert.match(collapsedText, /▸ 2 · 1!/);
+  assert.doesNotMatch(collapsedText, /data-pinned-lane=/);
+
+  const toggle = litBindings(collapsed, /@click/).find((binding) =>
+    String(binding).includes('togglePinnedLaneList'),
+  );
+  assert.equal(typeof toggle, 'function');
+  (toggle as (event: Event) => void)({ preventDefault() {}, stopPropagation() {} } as Event);
+  assert.equal(updates, 1);
+  const expanded = litText(renderPinnedNativeSessionShortcut(leadHost, pin('sess-lead')));
+  assert.match(expanded, /aria-expanded=true/);
+  assert.match(expanded, /data-pinned-lane=node-a\/lane-wait/);
+  assert.match(expanded, /href=#native\?sessionId=lane-run&executionNodeId=node-a/);
+
+  // A pin with no child lanes renders no badge, so leaf chats look unchanged.
+  assert.doesNotMatch(
+    litText(renderPinnedNativeSessionShortcut(host, pin('sess-selected'))),
+    /pinned-child-lanes-toggle/,
+  );
 });

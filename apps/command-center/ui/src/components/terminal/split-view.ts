@@ -1,4 +1,4 @@
-import { html, LitElement } from 'lit';
+import { html, LitElement, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import type {
@@ -8,12 +8,13 @@ import type {
   NativeSessionListResult,
   RunListResult,
   RunListRow,
+  SessionGroupMode,
   TmuxWorkerListResult,
   TmuxWorkerRef,
   TmuxWorkerSummary,
   TmuxWorkerWatchItem,
 } from '@farmslot/protocol';
-import { Methods } from '@farmslot/protocol';
+import { DEFAULT_SESSION_GROUP, Methods } from '@farmslot/protocol';
 import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import './terminal-view.js';
@@ -21,6 +22,7 @@ import '../chat/native-session-view.js';
 import '../shared/workspace-pin.js';
 import '../shared/hydrating-placeholder.js';
 
+import { gateway } from '../../gateway-client.js';
 import { subscribeResourceCache } from '../../resource-cache.js';
 import { type AppState, getState, isHydrating, subscribe } from '../../state.js';
 import { hashParams } from '../../utils/url-state.js';
@@ -48,6 +50,11 @@ import {
 } from './split-view/persistence-controller.js';
 import { applySlotFilters, isOnSessionsRoute, maxSplitSlots } from './split-view/selectors.js';
 import type { SessionTintId } from './split-view/session-tint.js';
+import {
+  gatewaySessionSearch,
+  sessionListViewBindings,
+  SessionSearchController,
+} from './split-view/session-tree-renderers.js';
 import { splitViewLayoutStyles } from './split-view/styles-layout.js';
 import { splitViewWorkerStyles } from './split-view/styles-workers.js';
 import type { TerminalSplitViewHost } from './split-view/types.js';
@@ -86,6 +93,8 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   @state() _workerWatchItems: TmuxWorkerWatchItem[] = [];
   @state() _workerListError = '';
   @state() _workerSearch = '';
+  @state() _sessionGroup: SessionGroupMode = DEFAULT_SESSION_GROUP;
+  readonly _sessionSearch = new SessionSearchController(this, gatewaySessionSearch(gateway));
   @state() _endingSession: string | null = null;
   @state() _endSessionError = '';
   @state() _workerPaneFilter: WorkerPaneFilter = 'adhoc';
@@ -100,7 +109,10 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
 
   _nativePanesRestoredFromUrl = false;
 
-  readonly displayChoices = new ViewStateBindings(this, createSplitViewDisplayBindings(this));
+  readonly displayChoices = new ViewStateBindings(this, [
+    ...sessionListViewBindings(this),
+    ...createSplitViewDisplayBindings(this),
+  ]);
 
   private _unsubState?: () => void;
   private _unsubResourceCache?: () => void;
@@ -145,7 +157,8 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
 
   static styles = [splitViewLayoutStyles, splitViewWorkerStyles, splitViewArrangeStyles];
 
-  protected override willUpdate(): void {
+  protected override willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has('_workerSearch')) this._sessionSearch.sync(this._workerSearch);
     const focused = this.shadowRoot?.activeElement;
     this._focusedEndSession =
       focused instanceof HTMLButtonElement && focused.hasAttribute('data-end-session')
@@ -240,6 +253,7 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
     this._workerInventoryVerified = false;
     this._unsubState?.();
     this._unsubResourceCache?.();
+    this._sessionSearch.dispose();
   }
 
   render() {

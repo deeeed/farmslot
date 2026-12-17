@@ -1,4 +1,9 @@
-import type { NativeSessionInfo, RunListRow, TmuxWorkerSummary } from '@farmslot/protocol';
+import {
+  type NativeSessionInfo,
+  type RunListRow,
+  sessionControlPlaneKey,
+  type TmuxWorkerSummary,
+} from '@farmslot/protocol';
 
 import {
   encodeWorkerTerminalRef,
@@ -241,9 +246,21 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
     copilotMatchesWorkerSearch(host, copilotActive) &&
     (!copilotAttention || matchesAttentionFilter(copilotAttention.kind, host._attentionFilter));
 
-  const nativePool = attentionActive ? activeNative : standaloneNative;
+  // Server search hits also reach closed sessions, so `state:closed` works without Show closed.
+  const hits = host._sessionSearch.hits;
+  const nativePool = attentionActive
+    ? activeNative
+    : hits
+      ? [...activeNative, ...closedNative]
+      : standaloneNative;
+  const shown = new Set(standaloneNative);
   const matchingNative = nativePool
-    .filter((session) => matchesWorkerSearch(host._workerSearch, nativeSessionSearchText(session)))
+    .filter(
+      (session) =>
+        hits?.has(sessionControlPlaneKey(session.executionNodeId, session.id)) ||
+        (shown.has(session) &&
+          matchesWorkerSearch(host._workerSearch, nativeSessionSearchText(session))),
+    )
     .map((session) => ({
       session,
       attention: classifyNativeSessionAttention(session, {

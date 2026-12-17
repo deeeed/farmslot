@@ -13,6 +13,7 @@ import type {
   ResourceQueryState,
 } from '@farmslot/protocol/client-cache';
 
+import './native-linked-work-bar.js';
 import './native-read-status-view.js';
 import './native-session-liveness-ui.js';
 import '../shared/workspace-pin.js';
@@ -422,6 +423,12 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
         ${renderSavedJournalButton(ctx)} ${renderHeaderUtilityButtons(ctx, session)}
       </div>
     </div>
+    ${session && !ctx.worker
+      ? html`<native-linked-work-bar
+          data-testid="native-linked-work-bar"
+          .session=${session}
+        ></native-linked-work-bar>`
+      : nothing}
     <native-read-status .context=${status}></native-read-status>
     ${renderHostUpdatePendingNotice(ctx.hostUpdatePending)}
   `;
