@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -160,7 +161,8 @@ test('a question held across a host restart does not keep the resumed session wa
   await manager.send('owner', id, 'c-callback', '[worker] review finished');
   assert.equal(manager.inspect('owner', id).state, 'waiting');
   // The host stops with the question open; its runner ends with it.
-  cpSync(join(cwd, 'state'), join(cwd, 'restarted'), { recursive: true });
+  // `-p` keeps the 0700 modes the manager requires; cpSync would apply the umask.
+  execFileSync('cp', ['-Rp', join(cwd, 'state'), join(cwd, 'restarted')]);
   await manager.close('owner', id);
 
   const restarted = open('restarted');
