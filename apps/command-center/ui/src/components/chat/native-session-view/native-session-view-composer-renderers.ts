@@ -1,4 +1,5 @@
 import { html, nothing } from 'lit';
+import { live } from 'lit/directives/live.js';
 import { repeat } from 'lit/directives/repeat.js';
 
 import {
@@ -260,7 +261,7 @@ function renderComposerTextarea(
       rows=${host.compact ? 1 : 3}
       style=${host.compact && !host.draft ? 'height: auto' : nothing}
       placeholder=${composerState.placeholder}
-      .value=${host.draft}
+      .value=${live(host.draft)}
       @paste=${(e: ClipboardEvent) => handleComposerPaste(host, e, false)}
       @input=${(e: Event) => {
         const textarea = e.target as HTMLTextAreaElement;

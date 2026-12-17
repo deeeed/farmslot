@@ -1,3 +1,8 @@
+import { nativeTimeline, type NativeTimelineEntry } from './client-cache/native-history.js';
+import {
+  type CardReceiptLookup,
+  extractConversationArtifacts,
+} from './native-session-models/artifacts.js';
 import {
   type NativeSessionEvent,
   NativeSessionEventTypes,
@@ -14,7 +19,8 @@ export interface CopilotAlertEvent {
 }
 
 export interface CopilotConversationSnapshotInput {
-  session: Pick<NativeSessionInfo, 'id' | 'state'>;
+  session: Pick<NativeSessionInfo, 'id' | 'state'> &
+    Partial<Pick<NativeSessionInfo, 'executionNodeId'>>;
   events: readonly NativeSessionEvent[];
 }
 
@@ -127,23 +133,37 @@ function collectAllCardIds(events: readonly NativeSessionEvent[]): Set<string> {
   return ids;
 }
 
-const ACTIONABLE_CARD_KINDS = new Set<NativeInteractiveCard['kind']>([
-  'choice',
-  'confirm',
-  'dispatch',
-  'review-gate',
-]);
-
 /**
- * True while Co-Pilot waits on the operator: a pending approval or question (`waiting`), or an
- * actionable card in the latest turn that no later operator message has answered yet.
+ * True while Co-Pilot waits on the operator: a pending approval or question (`waiting`), or a
+ * decision card anywhere in the conversation that is still open. A card closes when the operator
+ * answers or dismisses it (its receipt in `cardReceipts`, keyed like the transcript's card keys),
+ * when a later user turn carries its formatted reply, or when a later card with the same `id`
+ * replaces it. Queued worker callbacks and other plain turns never close a card.
  */
 export function copilotConversationNeedsAttention(
   snapshot: CopilotConversationSnapshotInput,
+  cardReceipts?: CardReceiptLookup,
+  previous?: readonly NativeTimelineEntry[],
 ): boolean {
   if (snapshot.session.state === 'waiting') return true;
-  return extractAssistantText(latestTurnEvents(snapshot.events)).cards.some((card) =>
-    ACTIONABLE_CARD_KINDS.has(card.kind),
+  return hasOpenDecisionCard(timelineOf(snapshot, previous), snapshot, cardReceipts);
+}
+
+function timelineOf(
+  snapshot: CopilotConversationSnapshotInput,
+  previous?: readonly NativeTimelineEntry[],
+): NativeTimelineEntry[] {
+  return nativeTimeline([...snapshot.events], previous, { includeThinking: true });
+}
+
+function hasOpenDecisionCard(
+  entries: readonly NativeTimelineEntry[],
+  snapshot: CopilotConversationSnapshotInput,
+  cardReceipts?: CardReceiptLookup,
+): boolean {
+  const sessionScope = `${snapshot.session.executionNodeId ?? 'local'}:${snapshot.session.id}`;
+  return extractConversationArtifacts(entries, { sessionScope, cardReceipts }).some(
+    (item) => item.decisionState === 'open',
   );
 }
 
@@ -181,8 +201,16 @@ export class CopilotConversationAlertTracker {
     return true;
   }
 
-  needsAttention(snapshot: CopilotConversationSnapshotInput): boolean {
-    return copilotConversationNeedsAttention(snapshot);
+  private timeline: NativeTimelineEntry[] = [];
+
+  /** Like `copilotConversationNeedsAttention`, reusing the previous snapshot's timeline entries. */
+  needsAttention(
+    snapshot: CopilotConversationSnapshotInput,
+    cardReceipts?: CardReceiptLookup,
+  ): boolean {
+    if (snapshot.session.state === 'waiting') return true;
+    this.timeline = timelineOf(snapshot, this.timeline);
+    return hasOpenDecisionCard(this.timeline, snapshot, cardReceipts);
   }
 
   observe(snapshot: CopilotConversationSnapshotInput, ready: boolean): CopilotAlertEvent[] {

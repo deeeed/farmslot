@@ -2,6 +2,7 @@ import type { NativeTimelineEntry } from '../client-cache/index.js';
 import {
   formatChoiceCardReply,
   formatConfirmCardReply,
+  formatDispatchCardReply,
   formatReviewGateCardReply,
   INTERACTIVE_CARD_FENCE_TAG,
   type InteractiveCardEnvelope,
@@ -28,6 +29,10 @@ export interface ConversationArtifactItem {
   title: string;
   summary: string;
   timestamp?: string;
+  /** The card's receipt: this device's, else one inferred from a reply sent on another device. */
+  receipt?: InteractiveCardReceipt;
+  /** The receipt was inferred from a reply turn, not recorded on this device. */
+  receiptInferred?: true;
   receiptPhase?: InteractiveCardReceipt['phase'];
   receiptLabel?: string;
   /** What the operator chose (option labels or action label), from the receipt or a matching reply. */
@@ -200,6 +205,17 @@ function replyLineValue(lines: readonly string[], prefix: string): string | unde
   );
 }
 
+/** The first line the shared formatters write when this card is answered, if it takes a reply. */
+function cardReplyHeader(card: ConversationArtifactCard): string | undefined {
+  let reply: string;
+  if (card.kind === 'choice') reply = formatChoiceCardReply(card, {});
+  else if (card.kind === 'confirm') reply = formatConfirmCardReply(card, { decision: 'confirm' });
+  else if (card.kind === 'review-gate') reply = formatReviewGateCardReply(card, { actionId: '' });
+  else if (card.kind === 'dispatch') reply = formatDispatchCardReply(card, { note: 'x' });
+  else return undefined;
+  return reply.split('\n')[0];
+}
+
 /**
  * The answer a user message gives a card, when the message is that card's formatted reply (as sent
  * by Command Center, Companion or the CLI on any device). Matches on the reply header the shared
@@ -208,17 +224,20 @@ function replyLineValue(lines: readonly string[], prefix: string): string | unde
 export function matchCardReplySummary(
   card: ConversationArtifactCard,
   text: string,
+  header = cardReplyHeader(card),
 ): string | undefined {
-  let header: string;
-  if (card.kind === 'choice') header = formatChoiceCardReply(card, {});
-  else if (card.kind === 'confirm') header = formatConfirmCardReply(card, { decision: 'confirm' });
-  else if (card.kind === 'review-gate') header = formatReviewGateCardReply(card, { actionId: '' });
-  else return undefined;
-  header = header.split('\n')[0]!;
+  if (!header || !text.includes(header)) return undefined;
   const lines = text.split('\n');
+  if (card.kind === 'dispatch' && lines.includes(`${header}: Confirmed defaults`))
+    return 'Confirmed defaults';
   const start = lines.indexOf(header);
   if (start < 0) return undefined;
   const body = lines.slice(start + 1);
+  if (card.kind === 'dispatch')
+    return body
+      .filter((line) => line.startsWith('- '))
+      .map((line) => line.slice(2))
+      .join(' · ');
   if (card.kind !== 'choice') return replyLineValue(body, '- Decision: ') ?? '';
   const chosen = card.questions.flatMap(
     (question) => replyLineValue(body, `- ${question.prompt}: `) ?? [],
@@ -263,21 +282,27 @@ export function extractConversationArtifacts(
   const superseded = resolveSupersededInteractiveCards(entries, (entry) =>
     parseEntryCards(entry).map((parsed) => parsed.card),
   );
-  const awaitingReply: ConversationArtifactItem[] = [];
+  // Cards a later reply may answer, including ones answered here, so a reply is never credited
+  // to a different card. A reply two candidates could take is left unassigned.
+  const replyCandidates: Array<{ item: ConversationArtifactItem; header: string }> = [];
 
   for (const entry of entries) {
-    if (entry.kind === 'user' && awaitingReply.length && entry.text) {
-      // Newest first: a re-asked card takes the reply, not the older one it repeats.
-      for (let i = awaitingReply.length - 1; i >= 0; i -= 1) {
-        const item = awaitingReply[i]!;
-        const summary = matchCardReplySummary(item.card, entry.text);
-        if (summary === undefined) continue;
+    if (entry.kind === 'user' && replyCandidates.length && entry.text) {
+      const text = entry.text;
+      const matches = replyCandidates.flatMap((candidate, index) => {
+        const summary = matchCardReplySummary(candidate.item.card, text, candidate.header);
+        return summary === undefined ? [] : [{ index, summary }];
+      });
+      if (matches.length !== 1) continue;
+      const [{ index, summary }] = matches as [{ index: number; summary: string }];
+      const { item } = replyCandidates.splice(index, 1)[0]!;
+      if (item.decisionState === 'open') {
+        item.receiptInferred = true;
+        item.receipt = { phase: 'submitted', summary };
         item.receiptPhase = 'submitted';
         item.receiptLabel = 'Sent';
         item.receiptSummary = summary || undefined;
         item.decisionState = 'handled';
-        awaitingReply.splice(i, 1);
-        break;
       }
       continue;
     }
@@ -298,6 +323,7 @@ export function extractConversationArtifacts(
         title: parsed.card.title,
         summary: summarizeArtifactCard(parsed.card),
         timestamp: entry.event.at,
+        receipt,
         receiptPhase: receipt?.phase,
         receiptLabel: receiptLabelFor(receipt, isSuperseded),
         receiptSummary: receipt && 'summary' in receipt ? receipt.summary || undefined : undefined,
@@ -305,9 +331,9 @@ export function extractConversationArtifacts(
         card: parsed.card,
       };
       items.push(item);
-      if (item.decisionState === 'open' || item.decisionState === 'superseded') {
-        awaitingReply.push(item);
-      }
+      const header = cardReplyHeader(parsed.card);
+      if (header && !isSuperseded && receipt?.phase !== 'dismissed')
+        replyCandidates.push({ item, header });
     }
   }
   return items;
@@ -334,4 +360,14 @@ export function splitConversationArtifacts(items: readonly ConversationArtifactI
     (item.decisionState === 'open' ? open : past).push(item);
   }
   return { open, past };
+}
+
+/** Receipts inferred from replies sent on another device, keyed by card key, so transcripts lock them. */
+export function inferredCardReceipts(
+  items: readonly ConversationArtifactItem[],
+): Record<string, InteractiveCardReceipt> {
+  const inferred: Record<string, InteractiveCardReceipt> = {};
+  for (const item of items)
+    if (item.receiptInferred && item.receipt) inferred[item.cardKey] = item.receipt;
+  return inferred;
 }

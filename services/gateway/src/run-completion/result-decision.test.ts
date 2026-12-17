@@ -1302,6 +1302,17 @@ test('an extended admission-only budget hold resumes review without inventing pr
     },
   ];
   const before = run.slotId;
+  // A fresh review has no handoff for a note: refused, not silently dropped.
+  await assert.rejects(
+    resolveResultDecision({
+      runId: run.id,
+      decisionId: pending().id,
+      actionId: 'send-back',
+      reason: 'Keep the retry bounded.',
+    }),
+    /cannot carry a note to the worker/,
+  );
+  assert.deepEqual(starts, []);
   await resolveResultDecision({ runId: run.id, decisionId: pending().id, actionId: 'send-back' });
   assert.equal(run.status, 'reviewing');
   assert.equal(run.slotId, before);

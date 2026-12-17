@@ -1559,3 +1559,57 @@ test('QA warm flags validate mode, flow and explicit prior selection', () => {
   assert.throws(() => buildRunCreateParams({ ...base, qaMode: 'hot' }), /cold.*warm/);
   assert.throws(() => buildRunCreateParams({ ...base, priorQaRun: ' ' }), /prior/i);
 });
+
+test('decision resolve binds a ready gate to the package hash the operator reviewed', async () => {
+  const { readyGateResolveRequest } = await import('./decision.js');
+  const diffStat = { files: 1, additions: 2, deletions: 0 };
+  const decision: RunDecision = {
+    id: 'gate',
+    type: 'engine_human_gate',
+    title: 'Ready to publish',
+    description: 'The package is ready.',
+    actions: [{ id: 'approve-publish', label: 'Approve', style: 'primary' }],
+    createdAt: '2026-12-17T00:00:00.000Z',
+    payload: {
+      kind: 'ready',
+      prNumber: null,
+      repo: null,
+      diffStat,
+      workerReport: '',
+      branch: 'feat/x',
+      prPackage: {
+        id: 'pkg-2',
+        gatePolicy: { owner: 'human', publishAuthority: 'human', reason: 'Operator review' },
+        publicationTarget: 'draft',
+        publicationStatus: 'not_published',
+        packageHash: 'hash-2',
+        artifactPath: 'artifacts/pr-package.json',
+        branch: 'feat/x',
+        headSha: 'head-2',
+        diffStat,
+        draftTitle: 'Title',
+        draftBody: 'Body',
+        reviewArtifactIds: [],
+        createdAt: '2026-12-17T00:00:00.000Z',
+      },
+    },
+  };
+  assert.throws(
+    () => readyGateResolveRequest('run', decision, 'approve-publish', undefined),
+    /needs the package you reviewed.*--package-hash hash-2/,
+  );
+  // Copied before a package refresh: refused, never approving the replacement.
+  assert.throws(
+    () => readyGateResolveRequest('run', decision, 'approve-publish', 'hash-1'),
+    /package changed since you reviewed it/,
+  );
+  const request = readyGateResolveRequest('run', decision, 'approve-publish', 'hash-2');
+  assert.equal(request?.method, 'run.resolveDecision');
+  assert.equal(request?.params.selectionData?.packageHash, 'hash-2');
+  assert.equal(request?.params.selectionData?.packageId, 'pkg-2');
+  // Any other decision keeps resolving by id.
+  assert.equal(
+    readyGateResolveRequest('run', { ...decision, payload: undefined }, 'apply', undefined),
+    undefined,
+  );
+});

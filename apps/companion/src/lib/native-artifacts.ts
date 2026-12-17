@@ -6,6 +6,7 @@ export {
   type ConversationArtifactItem,
   countConversationArtifactDecisions,
   extractConversationArtifacts,
+  inferredCardReceipts,
   splitConversationArtifacts,
   summarizeArtifactCard,
 } from '@farmslot/protocol/native-session-models/artifacts';

@@ -530,6 +530,8 @@ export async function resolveResultDecision(
         );
         if (!resume && !reviewBudgetStopReason(run))
           throw new Error('The recorded review cannot be resumed. Accept or close the result.');
+        // With no recorded verdict, Send back starts a fresh review: a note would reach no one.
+        if (!resume && reason) throw new SendBackNoteUndeliverableError();
       }
       if (actionId === 'accept-result' && !reason)
         throw new Error('Accepting a result needs a written reason.');
@@ -689,6 +691,16 @@ export async function resolveResultDecision(
     await captureEpisodeAfterRelease(params.runId);
   }
   return getRun(params.runId) ?? settled;
+}
+
+/** A send-back that starts a fresh review has no handoff to carry the operator's note. */
+export class SendBackNoteUndeliverableError extends Error {
+  constructor() {
+    super(
+      'This Send back starts a fresh review, which cannot carry a note to the worker. Send back without a note; the review findings reach the worker.',
+    );
+    this.name = 'SendBackNoteUndeliverableError';
+  }
 }
 
 /** A recapture replaced the output snapshot the decision was presented on. */
