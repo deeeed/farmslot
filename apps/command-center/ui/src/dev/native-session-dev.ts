@@ -12,6 +12,7 @@ import type {
 } from '../components/chat/native-workspace.js';
 import { getHashParam } from '../utils/url-state.js';
 
+import { createNativeChatUxFixture } from './native-session-chat-ux-dev.js';
 import { createNativePathsFixture } from './native-session-paths-dev.js';
 import { createNativeReplayFixture } from './native-session-replay-dev.js';
 import {
@@ -144,6 +145,7 @@ export class NativeSessionDev extends LitElement {
     if (replay && ['matching', 'foreign-command', 'foreign-generation'].includes(replay))
       return createNativeReplayFixture(session, replay);
     if (replay === 'paths') return createNativePathsFixture(session);
+    if (replay === 'chat-ux') return createNativeChatUxFixture(session);
     // Each preview seeds its own selection, so one opened earlier does not carry over.
     localStorage.setItem('farmslot-native:fixture:selected', session.id);
     return fixtureApi;

@@ -26,10 +26,7 @@ import {
 import '../../config/dispatch-preferences-section.js';
 import '../native-subagents-ui.js';
 
-import {
-  countConversationArtifactDecisions,
-  renderConversationArtifactsDrawer,
-} from '../native-artifacts-drawer.js';
+import { renderConversationArtifactsDrawer } from '../native-artifacts-drawer.js';
 import {
   resolveCommandCenterComposerState,
   resolveNativeQueuedFollowUps,
@@ -72,6 +69,7 @@ import {
   computeCanResume,
   computeCanResumeSend,
   computeCanStop,
+  countCardDecisions,
   getCachedArtifacts,
 } from './native-session-view-model.js';
 import { scrollTimelineToEnd, scrollToArtifact } from './native-session-view-run-effects.js';
@@ -439,7 +437,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
   const headerContext = buildHeaderContext(
     host,
     session,
-    countConversationArtifactDecisions(artifacts),
+    countCardDecisions(host, artifacts),
     contextFill,
     readError,
     sessionAnalytics,

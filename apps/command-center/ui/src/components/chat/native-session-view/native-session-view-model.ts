@@ -17,12 +17,14 @@ import {
   type NativeWork,
   nativeWork,
 } from '@farmslot/protocol/client-cache';
+import { queuedCardReplyReceipts } from '@farmslot/protocol/native-session-models/artifacts';
 import { nativeLaunchChoices, nativeLaunchContextKey } from '@farmslot/review-dispatch';
 
 import { getState } from '../../../state.js';
 import { hashParams } from '../../../utils/url-state.js';
 import {
   type ConversationArtifactItem,
+  countConversationArtifactDecisions,
   extractConversationArtifacts,
   inferredCardReceipts,
 } from '../native-artifacts-drawer.js';
@@ -175,7 +177,15 @@ const inferredReceiptsByItems = new WeakMap<
   Record<string, InteractiveCardReceipt>
 >();
 
-/** This view's receipt for a card, else one inferred from its reply sent on another device. */
+const queuedReceiptsByItems = new WeakMap<
+  readonly ConversationArtifactItem[],
+  { commands: NativeSessionViewState['receipts']; receipts: Record<string, InteractiveCardReceipt> }
+>();
+
+/**
+ * This view's receipt for a card, else one inferred from its reply sent on another device, else a
+ * queued one for a reply still waiting in the host queue.
+ */
 export function effectiveCardReceipt(
   host: NativeSessionViewState,
   cardKey: string,
@@ -185,7 +195,25 @@ export function effectiveCardReceipt(
   if (local || !items) return local;
   let inferred = inferredReceiptsByItems.get(items);
   if (!inferred) inferredReceiptsByItems.set(items, (inferred = inferredCardReceipts(items)));
-  return inferred[cardKey];
+  if (inferred[cardKey]) return inferred[cardKey];
+  let queued = queuedReceiptsByItems.get(items);
+  if (queued?.commands !== host.receipts) {
+    queued = { commands: host.receipts, receipts: queuedCardReplyReceipts(items, host.receipts) };
+    queuedReceiptsByItems.set(items, queued);
+  }
+  return queued.receipts[cardKey];
+}
+
+/** Header card counts, where a card whose reply waits in the host queue is no longer open. */
+export function countCardDecisions(
+  host: NativeSessionViewState,
+  items: readonly ConversationArtifactItem[],
+): ReturnType<typeof countConversationArtifactDecisions> {
+  const counts = countConversationArtifactDecisions(items);
+  for (const item of items)
+    if (item.decisionState === 'open' && effectiveCardReceipt(host, item.cardKey))
+      counts.openDecisionCount -= 1;
+  return counts;
 }
 
 export function getCachedAssistantSegments(

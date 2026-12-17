@@ -17,7 +17,7 @@ import {
   steerAllQueuedFollowUps,
   updateQueuedEditDraft,
 } from './native-session-view/native-session-view-queued-effects.js';
-import { renderQueuedFollowUpsStrip } from './native-queued-controls-ui.js';
+import { renderQueuedFollowUpsStrip, renderSteerWaitingNote } from './native-queued-controls-ui.js';
 
 function litText(value: unknown): string {
   if (typeof value === 'string' || typeof value === 'number') return String(value);
@@ -300,4 +300,27 @@ test('queued effects: saveQueuedEdit, cancelQueuedEdit, conflict error handling,
   assert.equal(isSteeringAllQueued(host), true);
   host.revision = 2;
   assert.equal(isSteeringAllQueued(host), false);
+});
+
+test('a steered message waiting on a running tool call renders the waiting note', () => {
+  const session = makeSession({ state: 'running' });
+  const steered: NativeCommandReceipt = {
+    generation: session.generation,
+    commandId: 'steer-1',
+    state: 'unknown',
+    submitted: false,
+    accepted: false,
+    steered: true,
+  };
+  const host = (tool?: string) => ({
+    receipts: [steered],
+    transcript: { events: [], cursor: 0 },
+    work: () => (tool ? { since: 0, tool } : undefined),
+  });
+  const note = litText(renderSteerWaitingNote(host('Bash'), session, true));
+  assert.match(note, /data-testid="native-steer-waiting-tool"/);
+  assert.match(note, /running Bash call to finish/);
+  assert.match(note, /Stop interrupts the turn/);
+  assert.doesNotMatch(litText(renderSteerWaitingNote(host('Bash'), session, false)), /Stop/);
+  assert.equal(litText(renderSteerWaitingNote(host(), session, true)), '');
 });

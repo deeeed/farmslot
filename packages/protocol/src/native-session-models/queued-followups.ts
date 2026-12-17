@@ -255,3 +255,26 @@ export function resolveNativeQueuedFollowUps(
 
   return items;
 }
+
+/**
+ * The tool call a steered message waits on: a runner reads steered input only once the active tool
+ * call returns, so while the turn runs `tool`, a steered send this generation has not confirmed in
+ * the transcript waits for it. Undefined when nothing steered is waiting or no tool runs.
+ */
+export function nativeSteerWaitingOnTool(
+  session: Pick<NativeSessionInfo, 'state' | 'generation'> | undefined,
+  receipts: readonly NativeCommandReceipt[],
+  events: NativeSessionEvent[],
+  tool: string | undefined,
+): string | undefined {
+  if (!tool || session?.state !== 'running') return undefined;
+  const waiting = receipts.some(
+    (receipt) =>
+      receipt.steered &&
+      receipt.state === 'unknown' &&
+      !receipt.submitted &&
+      receipt.generation === session.generation &&
+      !nativeMessageShown(events, receipt.commandId),
+  );
+  return waiting ? tool : undefined;
+}

@@ -12,6 +12,9 @@ import {
   parseInteractiveCards,
   resolveSupersededInteractiveCards,
 } from '../interactive-cards.js';
+import type { NativeCommandReceipt } from '../rpc/native-command-receipt.js';
+
+import { isNativeReceiptActivelyQueued } from './queued-followups.js';
 
 export type ConversationArtifactCard = NativeInteractiveCard;
 
@@ -375,4 +378,50 @@ export function inferredCardReceipts(
   for (const item of items)
     if (item.receiptInferred && item.receipt) inferred[item.cardKey] = item.receipt;
   return inferred;
+}
+
+/**
+ * Queued receipts for cards whose reply still waits in the host queue, so a card answered while
+ * the session was busy reads as queued on every client, across other queued arrivals and a reissue
+ * of the same card id. A queued reply whose text matches exactly one open card marks that card; a
+ * queued receipt recorded on a replaced card moves to its latest same-id reissue while the reply
+ * is still queued.
+ */
+export function queuedCardReplyReceipts(
+  items: readonly ConversationArtifactItem[],
+  commands: readonly Pick<
+    NativeCommandReceipt,
+    'commandId' | 'queued' | 'submitted' | 'state' | 'text'
+  >[],
+): Record<string, InteractiveCardReceipt> {
+  const result: Record<string, InteractiveCardReceipt> = {};
+  const queued = commands.filter(isNativeReceiptActivelyQueued);
+  if (!queued.length) return result;
+  const queuedIds = new Set(queued.map((command) => command.commandId));
+  const latestById = new Map<string, ConversationArtifactItem>();
+  for (const item of items) if (item.card.id) latestById.set(item.card.id, item);
+  for (const item of items) {
+    const latest = item.card.id ? latestById.get(item.card.id) : undefined;
+    const receipt = item.receipt;
+    if (!latest || latest === item || latest.decisionState !== 'open') continue;
+    if (receipt?.phase === 'queued' && queuedIds.has(receipt.commandId))
+      result[latest.cardKey] = receipt;
+  }
+  const open = items.filter((item) => item.decisionState === 'open');
+  for (const command of queued) {
+    const text = command.text;
+    if (!text) continue;
+    const matches = open.flatMap((item) => {
+      const summary = matchCardReplySummary(item.card, text);
+      return summary === undefined ? [] : [{ item, summary }];
+    });
+    const match = matches.length === 1 ? matches[0] : undefined;
+    if (match)
+      result[match.item.cardKey] ??= {
+        phase: 'queued',
+        commandId: command.commandId,
+        summary: match.summary,
+      };
+  }
+  return result;
 }

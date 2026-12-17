@@ -1,12 +1,16 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
+import type { NativeSessionInfo } from '@farmslot/protocol';
 import {
   formatNativeQueuedAttachmentCount,
   formatNativeQueuedTruncatedNotice,
   NATIVE_QUEUED_LEGACY_HINT,
   type NativeQueuedFollowUp,
+  nativeSteerWaitingOnTool,
   summarizeNativeQueuedFollowUp,
 } from '@farmslot/protocol/native-session-models/queued-followups';
+
+import type { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
 
 export interface QueuedFollowUpEditState {
   commandId: string;
@@ -345,4 +349,23 @@ export function renderQueuedFollowUpsStrip(
     ${renderQueueHeaderBar(items, disabled, steeringAll, onSteerAll, onClearAll)}
     ${items.map((item) => renderQueuedFollowUpItem(item, options))}
   </div>`;
+}
+
+/** Why a steered message has no reply yet: the runner reads it once the running tool call returns. */
+export function renderSteerWaitingNote(
+  host: Pick<NativeSessionViewState, 'receipts' | 'transcript' | 'work'>,
+  session: NativeSessionInfo,
+  canStop: boolean,
+) {
+  const tool = nativeSteerWaitingOnTool(
+    session,
+    host.receipts,
+    host.transcript.events,
+    host.work()?.tool,
+  );
+  if (!tool) return nothing;
+  return html`<p class="composer-note" role="status" data-testid="native-steer-waiting-tool">
+    Steered message waits for the running ${tool} call to finish before the agent reads
+    it.${canStop ? ' Stop interrupts the turn if it is urgent.' : ''}
+  </p>`;
 }

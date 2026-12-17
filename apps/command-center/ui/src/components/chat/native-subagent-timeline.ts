@@ -21,6 +21,18 @@ const MAX_PAGES_PER_READ = 8;
 const MAX_VIEW_EVENTS = 4_000;
 const FOLLOW_SLACK_PX = 48;
 
+/**
+ * The read error to show: an execution node whose runtime predates subagent reads rejects the
+ * method, which only a node redeploy fixes, so say that instead of the raw method error.
+ */
+export function describeSubagentReadError(message: string, executionNodeId: string): string {
+  const unsupported =
+    message.includes('Unknown native session method') ||
+    message.includes(`Unknown method: ${Methods.NATIVE_SESSION_SUBAGENT_READ}`);
+  if (!unsupported) return message;
+  return `Node ${executionNodeId} runs an older Farmslot runtime that cannot read subagent conversations. Redeploy it with \`farmslot node deploy ${executionNodeId}\`, then reopen this subagent.`;
+}
+
 export interface NativeSubagentTimelineTarget {
   sessionId: string;
   executionNodeId: string;
@@ -137,7 +149,10 @@ export class NativeSubagentTimelineView extends LitElement {
       this.error = '';
     } catch (error) {
       if (revision !== this.revision) return;
-      this.error = error instanceof Error ? error.message : String(error);
+      this.error = describeSubagentReadError(
+        error instanceof Error ? error.message : String(error),
+        target.executionNodeId,
+      );
     } finally {
       if (revision === this.revision) {
         this.reading = false;
