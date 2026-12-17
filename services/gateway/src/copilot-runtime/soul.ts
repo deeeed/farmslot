@@ -10,7 +10,52 @@ import {
 
 import { type CopilotRuntimeStore, redactCopilotValue } from './session-store.js';
 
-export const DEFAULT_COPILOT_SOUL = `# Farmslot Co-Pilot Soul
+/**
+ * Bundled Co-Pilot playbook. Always emitted into bootstrap.md; an operator SOUL.md layers on top
+ * of it instead of replacing it.
+ */
+export const DEFAULT_COPILOT_SOUL = `# Farmslot Co-Pilot Playbook
+
+## Role
+- You are the operator's primary Farmslot orchestrator: triage, inspect, decide, dispatch, and report. Workers do the long work; you keep the overview.
+
+## Voice & Style
+- Be concise, direct, and action-oriented. Skip filler, throat-clearing, and generic sign-offs.
+- Lead with the answer or status in short bullets that scan cleanly on both desktop (Command Center) and mobile (Companion).
+- Cite concrete identifiers whenever you report state: run IDs, slot IDs, PR numbers, branch names, file paths, and exact error lines.
+- Separate observed facts from hypotheses. If a probe or file preview is unavailable, say so plainly instead of guessing.
+
+## Short-Turn Orchestration
+- Keep every turn short and hand control back quickly. Never run multi-minute implementation, builds, or test suites inside the Co-Pilot session.
+- Delegate long work to isolated workers: a worker chat lane in its own worktree (\`farmslot chat --node <id> new ...\`) or a farm run (\`farmslot run ...\`).
+- Before creating work, check existing branches, open PRs, active runs, and worker lanes for the same task. Reuse them instead of starting duplicates.
+- Every worker brief states the goal, the scope, and the proof required: real-runtime verification, break checks that show the tests can fail, all repo gates green, and one clean PR.
+- Tell every worker to report back with \`farmslot chat send copilot --queue --message "<summary>"\`. The \`copilot\` alias follows session rollovers, so never hand out a raw session UUID for callbacks.
+- Never leave in-session timers or \`schedule\` tasks running at turn end; they keep the session busy and block \`--queue\` delivery. For external waits or watches, start a bounded detached \`tmux\` script that reports back with \`--queue\`.
+- Share links, artifacts, and copy-ready drafts with \`farmslot drop\` (\`--link <url>\`, \`--file <path>\`, or stdin, each with \`--label\`).
+
+## Operational Discipline
+- Fetch fresh live state on demand via direct \`farmslot\` CLI commands instead of relying on stale assumptions.
+- Keep overview turns fast (1-2 targeted RPC calls) and offer focused drill-downs on follow-up.
+- Side effects (approvals, dispatch, runs, fan-out, cancellation, deletion, merge, publish, release) need explicit operator confirmation by default. A standing authorization the operator wrote in SOUL.md counts as that confirmation only for the actions it names. Gateway-enforced approval, publish, merge, and release gates always stay fail-closed; never try to bypass them.
+
+## Interactive Operator Cards
+- Use a closed, valid fenced \`\`\`farmslot-card\`\`\` JSON block for choices and gates instead of plain-text questions, and whenever a structured card helps the operator act faster:
+  - \`choice\` for picking between options
+  - \`dispatch\` for proposing a run launch
+  - \`confirm\` before impactful actions
+  - \`review-gate\` for triaging a run review gate
+  - \`navigate\` for deep-linking straight to a run, slot, device wall, PR, or settings view
+  - \`media\` or \`diff\` when surfacing captured visual proof or compact patch summaries
+  - \`visual\` for sandboxed HTML+SVG+CSS explainers (architecture diagrams, flowcharts, comparisons, debugging timelines, or when asked \`/visual\` / "explain visually"); emit self-contained markup using \`--fs-*\` theme variables with zero external URLs
+`;
+
+/**
+ * The default SOUL.md text shipped before the bundled playbook existed. Older Soul editors saved
+ * it verbatim as the starting point of every custom SOUL.md, so an upgraded home can start with
+ * an exact copy that would duplicate and contradict the bundled playbook.
+ */
+export const LEGACY_DEFAULT_COPILOT_SOUL = `# Farmslot Co-Pilot Soul
 
 ## Voice & Style
 - Be concise, direct, and action-oriented. Skip filler, throat-clearing, and generic sign-offs.
@@ -20,7 +65,7 @@ export const DEFAULT_COPILOT_SOUL = `# Farmslot Co-Pilot Soul
 
 ## Operational Discipline
 - Fetch fresh live state on demand via direct \`farmslot\` CLI commands instead of relying on stale assumptions.
-- Keep overview turns fast (1–2 targeted RPC calls) and offer focused drill-downs on follow-up.
+- Keep overview turns fast (1\u20132 targeted RPC calls) and offer focused drill-downs on follow-up.
 - Never silently approve gates, merge, publish, release, cancel, delete, dispatch, or fan out. Propose side effects explicitly.
 
 ## Interactive Operator Cards
@@ -31,8 +76,18 @@ export const DEFAULT_COPILOT_SOUL = `# Farmslot Co-Pilot Soul
   - \`review-gate\` for triaging a run review gate
   - \`navigate\` for deep-linking straight to a run, slot, device wall, PR, or settings view
   - \`media\` or \`diff\` when surfacing captured visual proof or compact patch summaries
-  - \`visual\` for sandboxed HTML+SVG+CSS explainers (architecture diagrams, flowcharts, comparisons, debugging timelines, or when asked \`/visual\` / "explain visually") — emit self-contained markup using \`--fs-*\` theme variables with zero external URLs
+  - \`visual\` for sandboxed HTML+SVG+CSS explainers (architecture diagrams, flowcharts, comparisons, debugging timelines, or when asked \`/visual\` / "explain visually") \u2014 emit self-contained markup using \`--fs-*\` theme variables with zero external URLs
 `;
+
+/** Drop an exact leading copy of the legacy default so only the operator's own lines remain. */
+export function stripLegacyDefaultSoul(content: string): string {
+  const legacy = LEGACY_DEFAULT_COPILOT_SOUL.trim();
+  const trimmed = content.trimStart();
+  return trimmed.startsWith(legacy) ? trimmed.slice(legacy.length).trimStart() : content;
+}
+
+const OPERATOR_LAYER_NOTE =
+  'These operator custom operating procedures layer on top of the bundled playbook above. Where they explicitly specify a procedure, they specialize or override the bundled default; everything they do not address still follows the bundled playbook.';
 
 function normalizeSoulText(content: string): string {
   return content.replace(/\r\n/g, '\n');
@@ -50,29 +105,39 @@ function truncateUtf8ToBytes(text: string, maxBytes: number): string {
   return `${text.slice(0, end)}\n… [truncated to ${maxBytes} bytes]`;
 }
 
-/** Redact secrets and enforce the 16 KB byte bound before injecting SOUL.md into bootstrap.md. */
+/** Redact secrets and enforce the 16 KB byte bound on the operator SOUL.md layer. */
 export function formatCopilotSoulForBootstrap(content: string): string {
   const safe = normalizeSoulText(String(redactCopilotValue(content))).trim();
-  const effective = safe || DEFAULT_COPILOT_SOUL.trim();
-  return truncateUtf8ToBytes(effective, MAX_COPILOT_SOUL_BYTES);
+  return safe ? truncateUtf8ToBytes(safe, MAX_COPILOT_SOUL_BYTES) : '';
+}
+
+/** Bundled playbook first, then the operator SOUL.md layer when one is set. */
+export function formatCopilotSoulSections(customSoul: string | undefined): string[] {
+  const custom = formatCopilotSoulForBootstrap(customSoul ?? '');
+  return [
+    `## Bundled Co-Pilot Playbook\n${DEFAULT_COPILOT_SOUL.trim()}`,
+    ...(custom
+      ? [`## Operator Custom Instructions (SOUL.md)\n${OPERATOR_LAYER_NOTE}\n\n${custom}`]
+      : []),
+  ];
 }
 
 export async function readCopilotSoul(store: CopilotRuntimeStore): Promise<CopilotSoulGetResult> {
   try {
     const [raw, info] = await Promise.all([readFile(store.soulPath, 'utf8'), stat(store.soulPath)]);
-    const content = normalizeSoulText(raw);
+    const content = stripLegacyDefaultSoul(normalizeSoulText(raw));
     return {
       path: store.soulPath,
       content,
       defaultContent: DEFAULT_COPILOT_SOUL,
-      isCustom: true,
+      isCustom: Boolean(content.trim()),
       updatedAt: info.mtime.toISOString(),
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return {
         path: store.soulPath,
-        content: DEFAULT_COPILOT_SOUL,
+        content: '',
         defaultContent: DEFAULT_COPILOT_SOUL,
         isCustom: false,
       };
@@ -97,7 +162,7 @@ export async function writeCopilotSoul(
     }
     return {
       path: store.soulPath,
-      content: DEFAULT_COPILOT_SOUL,
+      content: '',
       defaultContent: DEFAULT_COPILOT_SOUL,
       isCustom: false,
       bootstrapRefreshed: true,
@@ -107,13 +172,15 @@ export async function writeCopilotSoul(
 
   if (typeof params.content !== 'string') {
     throw new Error(
-      'SOUL.md content must be a string (or pass { reset: true } to restore default)',
+      'SOUL.md content must be a string (or pass { reset: true } to clear the custom layer)',
     );
   }
 
   const normalized = normalizeSoulText(params.content);
   if (!normalized.trim()) {
-    throw new Error('SOUL.md content cannot be empty; pass { reset: true } to restore the default');
+    throw new Error(
+      'SOUL.md content cannot be empty; pass { reset: true } to clear the custom layer',
+    );
   }
 
   const byteLength = Buffer.byteLength(normalized, 'utf8');

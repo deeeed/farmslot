@@ -1,3 +1,5 @@
+import type { CopilotRuntimeSession } from '@farmslot/protocol';
+
 import { safeLsGet, safeLsSet } from './storage.js';
 
 export const PINNED_SLOTS_CHANGED = 'farmslot-pinned-slots-changed';
@@ -56,6 +58,23 @@ export function matchesPinWorkspaceScope(
   const activeScope = workspaceScope?.trim() ?? '';
   const pinScope = pin.workspaceScope?.trim() ?? '';
   return pinScope === activeScope;
+}
+
+/**
+ * True for a native pin of the Co-Pilot runtime's session, or of the session its most recent
+ * rollover replaced. Matches structured identity only; a chat merely named Co-Pilot never matches.
+ */
+export function isCopilotNativePin(
+  pin: PinnedWorkspacePreference,
+  copilot: Pick<CopilotRuntimeSession, 'nativeSession' | 'previousSessionId'> | null,
+): boolean {
+  const target = copilot?.nativeSession;
+  return (
+    !!target &&
+    'nativeSessionId' in pin &&
+    pin.executionNodeId === (target.executionNodeId ?? 'local') &&
+    (pin.nativeSessionId === target.sessionId || pin.nativeSessionId === copilot.previousSessionId)
+  );
 }
 
 function sameTarget(pin: WorkspacePinTarget, target: WorkspacePinTarget): boolean {
