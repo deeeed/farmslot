@@ -107,28 +107,6 @@ export const executionPlanStyles = css`
     color: ${unsafeCSS(colors.accent)};
     font-size: 11px;
   }
-  .slot-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    align-items: center;
-  }
-  .slot-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px 8px;
-    border-radius: 999px;
-    border: 1px solid ${unsafeCSS(colors.statusOk)}44;
-    background: ${unsafeCSS(colors.statusOk)}14;
-    color: ${unsafeCSS(colors.textPrimary)};
-    font: inherit;
-    font-size: 11px;
-    cursor: pointer;
-  }
-  .slot-pill:hover {
-    border-color: ${unsafeCSS(colors.accent)};
-  }
   .slot-pill-meta {
     color: ${unsafeCSS(colors.textMuted)};
   }

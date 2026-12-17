@@ -1,19 +1,25 @@
 import {
+  buildMultiGraphOverview,
+  DEFAULT_EXECUTION_PLAN_TAB,
   EXECUTION_PLAN_TABS,
   type ExecutionPlanTab,
   type ExecutionPlanTabOption,
   type FilteredPlanMultiplexerInputs,
   filterPlanMultiplexerInputs,
+  filterWorkGraphsByProjectScope,
   formatParkedRunCategoryLabel,
   formatPlanSpendUsd,
   formatQueueRestoreTriggerLabel,
   isExecutionPlanTab,
+  isLiveWorkGraphStatus,
   parseAfkModePreference,
   type QueueItem,
+  resolveEffectiveWorkGraphProject,
   type RunListRow,
   serializeAfkModePreference,
   type SlotStatus,
 } from '@farmslot/protocol';
+import { resolvePlanTabFromParams } from '@farmslot/protocol/surfaces/view-links';
 
 import type { GlobalFilters } from '../../state.js';
 import type { ShellRoute } from '../app-shell-nav-model.js';
@@ -21,24 +27,25 @@ import type { ShellRoute } from '../app-shell-nav-model.js';
 export type { ExecutionPlanTab };
 export type ExecutionPlanTabItem = ExecutionPlanTabOption;
 export {
+  buildMultiGraphOverview,
+  DEFAULT_EXECUTION_PLAN_TAB,
   EXECUTION_PLAN_TABS,
+  filterWorkGraphsByProjectScope,
   isExecutionPlanTab,
+  isLiveWorkGraphStatus,
   parseAfkModePreference,
+  resolveEffectiveWorkGraphProject,
+  resolvePlanTabFromParams,
   serializeAfkModePreference,
 };
 
 export const AFK_MODE_STORAGE_KEY = 'farmslot:plan-afk-mode';
 
 export function resolveExecutionPlanTabFromRoute(
-  route: ShellRoute,
+  _route: ShellRoute,
   hashQuery: string,
 ): ExecutionPlanTab {
-  if (route === 'work-graphs') return 'graph';
-  if (route === 'roadmap') return 'ideas';
-  if (route === 'backlog') return 'queue';
-  const params = new URLSearchParams(hashQuery);
-  const requested = params.get('tab');
-  return isExecutionPlanTab(requested) ? requested : 'queue';
+  return resolvePlanTabFromParams(new URLSearchParams(hashQuery), DEFAULT_EXECUTION_PLAN_TAB);
 }
 
 export type FilteredMultiplexerInputs = FilteredPlanMultiplexerInputs;

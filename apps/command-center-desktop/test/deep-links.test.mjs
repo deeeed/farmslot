@@ -82,7 +82,7 @@ test('inbound Companion native deep links map into matching Command Center hash 
     ['farmslot:///drops?drop=drop-42', '#drops?drop=drop-42'],
     ['farmslot:///clipboard', '#drops'],
     ['farmslot:///copilot?projects=core', '#copilot?projects=core'],
-    ['farmslot:///work-graphs?graph=wg_1&node=wn_2', '#work-graphs?graph=wg_1&node=wn_2'],
+    ['farmslot:///work-graphs?graph=wg_1&node=wn_2', '#plan?tab=graph&graph=wg_1&node=wn_2'],
     ['farmslot:///pr-automation?prTab=rules', '#prs?prSection=automation&prTab=rules'],
     ['farmslot:///workers?machines=mini', '#terminal?machines=mini'],
     [

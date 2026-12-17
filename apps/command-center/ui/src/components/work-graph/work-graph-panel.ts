@@ -21,7 +21,13 @@ import type {
   WorkGraphSchedulerTickResult,
   WorkNode,
 } from '@farmslot/protocol';
-import { Methods, runnerModelEffortParts, sourceObservationAge } from '@farmslot/protocol';
+import {
+  filterWorkGraphsByProjectScope,
+  Methods,
+  resolveEffectiveWorkGraphProject,
+  runnerModelEffortParts,
+  sourceObservationAge,
+} from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import '../shared/dispatch-config-editor.js';
@@ -95,6 +101,7 @@ import {
   reorderWorkGraphLaneRpc,
   upsertWorkGraphEdgeRpc,
 } from './work-graph-mutations.js';
+import { renderWorkGraphOverviewCanvas, workGraphOverviewStyles } from './work-graph-overview.js';
 import {
   defaultWorkGraphSortDirection,
   resolveWorkGraphHashSelection,
@@ -111,6 +118,7 @@ import { workGraphSwimlanesStyles } from './work-graph-swimlanes-styles.js';
 import {
   buildWorkGraphUrlHash,
   readWorkGraphUrlState,
+  reconcileScopedWorkGraphProject,
   type WorkGraphCanvasViewMode,
 } from './work-graph-url-state.js';
 
@@ -162,7 +170,7 @@ export class WorkGraphPanel extends LitElement {
   @state() private selectedProject = '';
   @state() private selectedGraphId = '';
   @state() private selectedNodeKey = '';
-  @state() private viewMode: WorkGraphCanvasViewMode = 'dag';
+  @state() private viewMode: WorkGraphCanvasViewMode = 'overview';
   @state() private sortKey: WorkGraphSortKey = 'updated';
   @state() private sortDirection: WorkGraphSortDirection = 'desc';
   @state() private showInventoryList = false;
@@ -215,6 +223,7 @@ export class WorkGraphPanel extends LitElement {
     workGraphPanelStyles,
     workInventoryTableStyles,
     workGraphCanvasBarStyles,
+    workGraphOverviewStyles,
     workGraphSwimlanesStyles,
     workGraphQuickDropStyles,
     workGraphEdgeControlsStyles,
@@ -254,12 +263,16 @@ export class WorkGraphPanel extends LitElement {
       this.applyUrlStateFromHash();
     }
     if (!this.authoritativeGraphs) return;
-    const projects = new Set(graphs.map((graph) => graph.graph.project));
-    if (this.selectedProject && !projects.has(this.selectedProject)) this.selectedProject = '';
-    const filtered = this.selectedProject
-      ? graphs.filter((graph) => graph.graph.project === this.selectedProject)
-      : graphs;
-    const { selectedId } = resolveWorkGraphSelection(filtered, this.selectedGraphId);
+    const nextProject = reconcileScopedWorkGraphProject(
+      this.globalFilters.projects,
+      this.selectedProject,
+      this.scopedGraphs(''),
+    );
+    if (nextProject !== this.selectedProject) {
+      this.selectedProject = nextProject;
+      queueMicrotask(() => this.writeUrlState('replace-route'));
+    }
+    const { selectedId } = resolveWorkGraphSelection(this.scopedGraphs(), this.selectedGraphId);
     if (selectedId !== this.selectedGraphId) this.selectedGraphId = selectedId;
     const nodeKeys = new Set(
       graphs.flatMap((graph) => graph.nodes.map((node) => this.nodeKey(graph, node.id))),
@@ -269,30 +282,26 @@ export class WorkGraphPanel extends LitElement {
   }
 
   private hydrateSelectedNodeFromUrl(nodeKeys: Set<string>): void {
-    if (typeof location === 'undefined') return;
-    const urlState = readWorkGraphUrlState();
-    if (!urlState) return;
-    const key =
-      urlState.rawGraphId && urlState.rawNodeId
-        ? `${urlState.rawGraphId}:${urlState.rawNodeId}`
-        : '';
+    const u = typeof location !== 'undefined' ? readWorkGraphUrlState() : null;
+    const key = u?.rawGraphId && u.rawNodeId ? `${u.rawGraphId}:${u.rawNodeId}` : '';
     if (key && nodeKeys.has(key)) this.selectedNodeKey = key;
   }
 
-  private filteredActiveGraphs(): WorkGraphProjection[] {
-    const all = this.activeGraphs();
-    return this.selectedProject
-      ? all.filter((graph) => graph.graph.project === this.selectedProject)
-      : all;
+  private scopedGraphs(local = this.selectedProject): WorkGraphProjection[] {
+    return filterWorkGraphsByProjectScope(this.activeGraphs(), this.globalFilters.projects, local);
   }
 
   private applyUrlStateFromHash() {
-    if (typeof location === 'undefined') return;
-    const urlState = readWorkGraphUrlState();
+    const urlState = typeof location !== 'undefined' ? readWorkGraphUrlState() : null;
     if (!urlState) return;
-    this.selectedProject = urlState.selectedProject;
+    this.selectedProject =
+      resolveEffectiveWorkGraphProject(this.globalFilters.projects, urlState.selectedProject) ?? '';
+    if (urlState.selectedProject && !this.selectedProject) {
+      queueMicrotask(() => this.writeUrlState('replace-route'));
+    }
     const { rawGraphId, rawNodeId } = urlState;
     this.viewMode = urlState.viewMode;
+    if (this.viewMode === 'overview') this.quickDropOpen = false;
     this.sortKey = urlState.sortKey;
     this.sortDirection = urlState.sortDirection;
     // Before graphs hydrate, keep raw URL selection and never rewrite the hash.
@@ -301,7 +310,7 @@ export class WorkGraphPanel extends LitElement {
       this.selectedNodeKey = rawGraphId && rawNodeId ? `${rawGraphId}:${rawNodeId}` : '';
       return;
     }
-    const filtered = this.filteredActiveGraphs();
+    const filtered = this.scopedGraphs();
     const resolved = resolveWorkGraphHashSelection({
       filteredGraphs: filtered,
       rawGraphId,
@@ -315,15 +324,17 @@ export class WorkGraphPanel extends LitElement {
     });
     this.selectedGraphId = resolved.selectedGraphId;
     this.selectedNodeKey = resolved.selectedNodeKey;
-    // Rewrite hash only when the URL carried a graph outside the filtered set.
-    if (resolved.changed) queueMicrotask(() => this.writeUrlState());
+    // Rewrite hash only when the URL carried a focused graph outside the filtered set.
+    if (this.viewMode !== 'overview' && resolved.changed) {
+      queueMicrotask(() => this.writeUrlState());
+    }
   }
 
-  private writeUrlState() {
+  private writeUrlState(mode: 'replace' | 'replace-route' = 'replace') {
     if (typeof location === 'undefined') return;
     if (!readWorkGraphUrlState()) return;
     // Saved or pending observations cannot confirm that a selected graph or node is gone.
-    const filtered = this.filteredActiveGraphs();
+    const filtered = this.scopedGraphs();
     const resolved = this.authoritativeGraphs
       ? resolveWorkGraphHashSelection({
           filteredGraphs: filtered,
@@ -345,19 +356,35 @@ export class WorkGraphPanel extends LitElement {
     }
     const next = buildWorkGraphUrlHash({
       selectedProject: this.selectedProject,
+      globalProjects: this.globalFilters.projects,
       selectedGraphId: this.selectedGraphId,
       selectedNodeKey: this.selectedNodeKey,
       viewMode: this.viewMode,
       sortKey: this.sortKey,
       sortDirection: this.sortDirection,
     });
-    if (next && location.hash !== next) navigateHash(next, 'replace');
+    if (next && location.hash !== next) navigateHash(next, mode);
   }
 
   private setViewMode(mode: WorkGraphCanvasViewMode) {
     if (this.viewMode === mode) return;
     this.viewMode = mode;
     this.mutationError = '';
+    if (mode === 'overview') {
+      this.selectedNodeKey = '';
+      this.quickDropOpen = false;
+    } else if (!this.selectedGraphId) {
+      const { selectedId } = resolveWorkGraphSelection(this.scopedGraphs(), '');
+      this.selectedGraphId = selectedId;
+    }
+    this.writeUrlState();
+  }
+
+  private focusGraph(graphId: string, mode: 'dag' | 'swimlanes' = 'dag', nodeId = '') {
+    this.selectedGraphId = graphId;
+    this.showInventoryList = false;
+    this.viewMode = mode;
+    this.selectedNodeKey = nodeId ? `${graphId}:${nodeId}` : '';
     this.writeUrlState();
   }
 
@@ -375,6 +402,7 @@ export class WorkGraphPanel extends LitElement {
   private selectGraph(graphId: string) {
     this.selectedGraphId = graphId;
     this.showInventoryList = false;
+    if (this.viewMode === 'overview') this.viewMode = 'dag';
     if (!this.selectedNodeKey.startsWith(`${graphId}:`)) this.selectedNodeKey = '';
     this.writeUrlState();
   }
@@ -383,12 +411,10 @@ export class WorkGraphPanel extends LitElement {
     this.selectedProject = project;
     if (!this.authoritativeGraphs) {
       this.showInventoryList = true;
-      this.writeUrlState();
+      this.writeUrlState('replace-route');
       return;
     }
-    const graphs = this.activeGraphs().filter(
-      (graph) => !project || graph.graph.project === project,
-    );
+    const graphs = this.scopedGraphs();
     const { selectedId } = resolveWorkGraphSelection(graphs, this.selectedGraphId);
     this.selectedGraphId = selectedId;
     if (this.selectedNodeKey) {
@@ -397,7 +423,7 @@ export class WorkGraphPanel extends LitElement {
     }
     // Filtering must not leave the operator on a canvas they can no longer see.
     if (!selectedId) this.showInventoryList = true;
-    this.writeUrlState();
+    this.writeUrlState('replace-route');
   }
 
   private backToInventory() {
@@ -540,12 +566,13 @@ export class WorkGraphPanel extends LitElement {
   private backlogHash(item: BacklogItem): string {
     const { params: current } = parseHashRoute();
     const params = new URLSearchParams();
+    params.set('tab', 'queue');
     for (const key of ['projects', 'machines']) {
       const value = current.get(key);
       if (value) params.set(key, value);
     }
     params.set('item', item.id);
-    return buildHash('backlog', params);
+    return buildHash('plan', params);
   }
 
   private dispatchHash(item?: BacklogItem): string {
@@ -695,7 +722,7 @@ export class WorkGraphPanel extends LitElement {
     activeGraph: WorkGraphProjection,
     items: QuickDropParsedItem[],
   ): Promise<void> {
-    if (items.length === 0) return;
+    if (this.viewMode === 'overview' || items.length === 0) return;
     const targetProject = this.quickDropProject || activeGraph.graph.project;
     this.quickDropBusy = true;
     this.quickDropError = '';
@@ -1186,6 +1213,8 @@ export class WorkGraphPanel extends LitElement {
     return renderQuickDropDrawer({
       open: this.quickDropOpen,
       rawInput: this.quickDropInput,
+      targetGraphTitle:
+        activeQuickDropProject === graph.graph.project ? graph.graph.title : undefined,
       project: activeQuickDropProject,
       projects: this.availableQuickDropProjects(graph),
       flowType: this.quickDropFlow,
@@ -1225,8 +1254,43 @@ export class WorkGraphPanel extends LitElement {
     });
   }
 
+  private toggleQuickDrop(project: string) {
+    if (this.viewMode === 'overview') {
+      this.quickDropOpen = false;
+      return;
+    }
+    this.quickDropOpen = !this.quickDropOpen;
+    this.quickDropError = '';
+    if (this.quickDropOpen && !this.quickDropProject) this.quickDropProject = project;
+  }
+
   private renderGraph(graph: WorkGraphProjection, graphs: WorkGraphProjection[]) {
     const backlogById = this.backlogById();
+    const mutationsDisabled = this.demoGraphs === null && !this.commandsReady;
+    const isOverview = this.viewMode === 'overview';
+    const switcherBar = renderWorkGraphSwitcherBar({
+      graphs,
+      selectedGraph: isOverview ? null : graph,
+      viewMode: this.viewMode,
+      quickDropOpen: !isOverview && this.quickDropOpen,
+      onSelectGraph: (graphId) => this.focusGraph(graphId, 'dag'),
+      onSelectViewMode: (mode) => this.setViewMode(mode),
+      onToggleQuickDrop: () => this.toggleQuickDrop(graph.graph.project),
+      onOpenInventory: () => this.backToInventory(),
+    });
+    if (isOverview) {
+      return html`
+        <section class="graph">
+          <div>${switcherBar}</div>
+          ${renderWorkGraphOverviewCanvas({
+            graphs,
+            backlogItems: this.activeBacklogItems(),
+            onFocusGraph: (graphId, mode) => this.focusGraph(graphId, mode),
+            onFocusNode: (graphId, nodeId) => this.focusGraph(graphId, 'dag', nodeId),
+          })}
+        </section>
+      `;
+    }
     const overlay = buildWorkGraphExecutionOverlay({
       graph,
       backlogItems: this.activeBacklogItems(),
@@ -1243,7 +1307,6 @@ export class WorkGraphPanel extends LitElement {
       slots: this.slots,
       globalFilters: this.globalFilters,
     });
-    const mutationsDisabled = this.demoGraphs === null && !this.commandsReady;
     const primaryCanvas =
       this.viewMode === 'swimlanes'
         ? this.renderSwimlanesCanvas(graph, board, mutationsDisabled)
@@ -1252,23 +1315,7 @@ export class WorkGraphPanel extends LitElement {
     return html`
       <section class="graph">
         <div>
-          ${renderWorkGraphSwitcherBar({
-            graphs,
-            selectedGraph: graph,
-            viewMode: this.viewMode,
-            quickDropOpen: this.quickDropOpen,
-            onSelectGraph: (graphId) => this.selectGraph(graphId),
-            onSelectViewMode: (mode) => this.setViewMode(mode),
-            onToggleQuickDrop: () => {
-              this.quickDropOpen = !this.quickDropOpen;
-              this.quickDropError = '';
-              if (this.quickDropOpen && !this.quickDropProject) {
-                this.quickDropProject = graph.graph.project;
-              }
-            },
-            onOpenInventory: () => this.backToInventory(),
-          })}
-          ${this.renderQuickDropSection(graph, backlogById, mutationsDisabled)}
+          ${switcherBar} ${this.renderQuickDropSection(graph, backlogById, mutationsDisabled)}
           <div class="graph-head">
             <div>
               <div class="title">${graph.graph.title}</div>
@@ -1351,11 +1398,8 @@ export class WorkGraphPanel extends LitElement {
   }
 
   render() {
-    const allGraphs = this.activeGraphs();
-    const projects = [...new Set(allGraphs.map((graph) => graph.graph.project))].sort();
-    const graphs = this.selectedProject
-      ? allGraphs.filter((graph) => graph.graph.project === this.selectedProject)
-      : allGraphs;
+    const projects = [...new Set(this.scopedGraphs('').map((graph) => graph.graph.project))].sort();
+    const graphs = this.scopedGraphs();
     const { selectedId } = this.authoritativeGraphs
       ? resolveWorkGraphSelection(graphs, this.selectedGraphId)
       : { selectedId: this.selectedGraphId };
@@ -1370,10 +1414,9 @@ export class WorkGraphPanel extends LitElement {
     return html`
       <div class="header">
         <div>
-          <h1>Work Graphs</h1>
+          <h1>Execution Plan Canvas</h1>
           <div class="subtitle">
-            ADR-040 dependency DAGs that make multi-backlog implementations readable before they
-            dispatch.
+            Visual multi-graph overview with 1-click focus into dependency maps and slot swimlanes.
           </div>
         </div>
         <select

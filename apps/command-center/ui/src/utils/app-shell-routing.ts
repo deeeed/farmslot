@@ -1,4 +1,8 @@
 import type { FeatureFlagsMap } from '@farmslot/protocol';
+import {
+  hasLegacyPlanBacklogParams,
+  PLAN_ALIAS_ROUTE_TABS,
+} from '@farmslot/protocol/surfaces/view-links';
 
 import {
   isShellRouteEnabled,
@@ -28,9 +32,6 @@ export const VALID_SHELL_ROUTES: ReadonlySet<ShellRoute> = new Set<ShellRoute>([
   'devices',
   'dispatch',
   'plan',
-  'roadmap',
-  'backlog',
-  'work-graphs',
   'prs',
   'decisions',
   'runs',
@@ -162,6 +163,17 @@ function parsePrefixedShellRoute(
   if (hash === 'violations') return { route: 'intelligence', replaceHash: '#intelligence' };
   if (hash === 'clipboard') {
     return { route: 'drops', replaceHash: buildHash('drops', selection) };
+  }
+  const planAliasTab = PLAN_ALIAS_ROUTE_TABS[hash];
+  if (planAliasTab) {
+    const params = new URLSearchParams(selection);
+    params.set('tab', planAliasTab);
+    return { route: 'plan', replaceHash: buildHash('plan', params) };
+  }
+  if (hash === 'plan' && !selection.get('tab') && hasLegacyPlanBacklogParams(selection)) {
+    const params = new URLSearchParams(selection);
+    params.set('tab', 'queue');
+    return { route: 'plan', replaceHash: buildHash('plan', params) };
   }
   return null;
 }

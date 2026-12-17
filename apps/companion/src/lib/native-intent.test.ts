@@ -4,6 +4,7 @@ import test from 'node:test';
 import { viewLinkFromRoute } from '@farmslot/protocol/surfaces/view-links';
 
 import { redirectSystemPath } from '../app/+native-intent';
+import { PLAN_GRAPH_FIELD, PLAN_TAB_FIELD } from '../features/planning/plan-model';
 
 test('redirectSystemPath maps Desktop Copy link URLs to matching Companion routes and strips private params', () => {
   const cases: Array<[string, string]> = [
@@ -14,7 +15,10 @@ test('redirectSystemPath maps Desktop Copy link URLs to matching Companion route
       'farmslot://view/#copilot?projects=core&token=secret&draft=private',
       '/(tabs)/copilot?projects=core',
     ],
-    ['farmslot://view/#work-graphs?graph=wg_1&node=wn_2', '/work-graphs?graph=wg_1&node=wn_2'],
+    [
+      'farmslot://view/#work-graphs?graph=wg_1&node=wn_2',
+      '/(tabs)/plan?tab=graph&graph=wg_1&node=wn_2',
+    ],
     ['farmslot://view/#prs?prSection=automation&prTab=rules', '/pr-automation?prTab=rules'],
     ['farmslot://view/#terminal?machines=mini', '/(tabs)/workers?machines=mini'],
     [
@@ -93,4 +97,18 @@ test('redirectSystemPath leaves non-view native links and dev client URLs untouc
 test('drop view intents retain the selected artifact', () => {
   for (const path of ['farmslot://view/#drops?drop=board', '/drops/board', '/clips/board'])
     assert.equal(redirectSystemPath({ path, initial: true }), '/drops?drop=board');
+});
+
+test('graph deep links preserve and restore focused graph selection in Companion Plan view state', () => {
+  for (const incoming of [
+    'farmslot://view/#work-graphs?graph=wg_1&node=wn_2',
+    'farmslot://view/#plan?graph=wg_1&view=dag',
+  ]) {
+    const redirected = redirectSystemPath({ path: incoming, initial: true });
+    if (typeof redirected !== 'string') assert.fail(`Expected string redirect for ${incoming}`);
+    assert.ok(redirected.startsWith('/(tabs)/plan?'), incoming);
+    const params = new URLSearchParams(redirected.split('?')[1] ?? '');
+    assert.equal(PLAN_TAB_FIELD.read(params), 'graph', incoming);
+    assert.equal(PLAN_GRAPH_FIELD.read(params), 'wg_1', incoming);
+  }
 });

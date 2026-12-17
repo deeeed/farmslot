@@ -79,9 +79,6 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'drops', icon: '[]', label: 'Drops', section: 'primary' },
   { route: 'copilot', icon: '✦', label: 'Co-Pilot', section: 'secondary' },
   { route: 'dispatch', icon: '!', label: 'Dispatch', section: 'secondary' },
-  { route: 'roadmap', icon: 'r', label: 'Roadmap', section: 'secondary', maturity: 'alpha' },
-  { route: 'backlog', icon: '+', label: 'Backlog', section: 'secondary', maturity: 'alpha' },
-  { route: 'work-graphs', icon: 'g', label: 'Graphs', section: 'secondary', maturity: 'alpha' },
   {
     route: 'intelligence',
     icon: 'i',

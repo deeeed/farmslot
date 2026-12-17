@@ -76,7 +76,7 @@ function AdvancedScreen() {
     >
       <View style={styles.heroCard}>
         <Text style={styles.title}>Advanced</Text>
-        <Text style={styles.subtitle}>Fleet, backlog, PRs, decisions, and diagnostics.</Text>
+        <Text style={styles.subtitle}>Plan, fleet, PRs, decisions, and diagnostics.</Text>
         <View style={styles.heroActions}>
           <Pressable
             testID="companion-advanced-plan"
@@ -87,28 +87,12 @@ function AdvancedScreen() {
             <Text style={styles.primaryActionText}>Plan</Text>
           </Pressable>
           <Pressable
-            testID="companion-advanced-backlog"
-            style={styles.secondaryAction}
-            onPress={() => router.push('/(tabs)/backlog')}
-          >
-            <Ionicons name="list-outline" size={20} color={colors.accent} />
-            <Text style={styles.secondaryActionText}>Backlog</Text>
-          </Pressable>
-          <Pressable
             testID="companion-create-backlog"
             style={styles.secondaryAction}
             onPress={() => router.push('/backlog/create')}
           >
             <Ionicons name="add-circle-outline" size={20} color={colors.accent} />
             <Text style={styles.secondaryActionText}>New item</Text>
-          </Pressable>
-          <Pressable
-            testID="companion-advanced-roadmap"
-            style={styles.secondaryAction}
-            onPress={() => router.push('/(tabs)/roadmap')}
-          >
-            <Ionicons name="map-outline" size={20} color={colors.accent} />
-            <Text style={styles.secondaryActionText}>Roadmap</Text>
           </Pressable>
         </View>
       </View>

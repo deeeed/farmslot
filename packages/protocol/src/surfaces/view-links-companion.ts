@@ -1,5 +1,9 @@
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from './run-view-state.js';
-import { PRIVATE_VIEW_QUERY_PARAMETERS, sanitizeShareableViewRoute } from './view-links-schema.js';
+import {
+  PRIVATE_VIEW_QUERY_PARAMETERS,
+  resolvePlanTabFromParams,
+  sanitizeShareableViewRoute,
+} from './view-links-schema.js';
 
 export const VIEW_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const RECIPE_RUN_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/;
@@ -51,22 +55,18 @@ export function nativeFileHasWorkerPin(params: URLSearchParams): boolean {
 const COMPANION_COLLECTION_TO_CC: Readonly<Record<string, string>> = {
   '/fleet': 'fleet',
   '/inbox': 'decisions',
-  '/roadmap': 'roadmap',
   '/plan': 'plan',
   '/drops': 'drops',
   '/clipboard': 'drops',
   '/copilot': 'copilot',
-  '/work-graphs': 'work-graphs',
   '/workers': 'terminal',
   '/dispatch-queue': 'dispatch',
 };
 
 const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
   fleet: '/(tabs)/fleet',
-  plan: '/(tabs)/plan',
   drops: '/drops',
   copilot: '/(tabs)/copilot',
-  'work-graphs': '/work-graphs',
   dispatch: '/dispatch-queue',
 };
 
@@ -133,6 +133,8 @@ export function mapCompanionSimplePathToViewRoute(
   route: BuildViewRoute,
 ): string | null {
   if (path === '/pr-automation') return route('prs', { prSection: 'automation' });
+  if (path === '/roadmap') return route('plan', { tab: 'ideas' });
+  if (path === '/work-graphs') return route('plan', { tab: 'graph' });
   if (path === '/native-file') return mapCompanionNativeFile(one, route);
   const evidence = mapCompanionEvidencePath(path, one, route);
   if (evidence) return evidence;
@@ -193,21 +195,43 @@ function mapRunViewToCompanion(runId: string, params: URLSearchParams): string |
   return formatCompanionPath(`/workspace/run/${runId}/${tab}`, out);
 }
 
-function mapBacklogToCompanion(params: URLSearchParams): string | null {
+function mapBacklogToCompanion(params: URLSearchParams, consumeTab = false): string | null {
   const out = new URLSearchParams();
+  const baseConsumed = consumeTab ? ['tab'] : [];
   const item = params.get('item');
   if (item) {
     if (!VIEW_ID_RE.test(item)) return null;
     const isEdit = params.get('mode') === 'edit';
-    appendRemainingParams(params, out, new Set(isEdit ? ['item', 'mode'] : ['item']));
+    appendRemainingParams(
+      params,
+      out,
+      new Set([...baseConsumed, ...(isEdit ? ['item', 'mode'] : ['item'])]),
+    );
     return formatCompanionPath(isEdit ? `/backlog/edit/${item}` : `/backlog/${item}`, out);
   }
   if (params.get('create') === '1') {
-    appendRemainingParams(params, out, new Set(['create']));
+    appendRemainingParams(params, out, new Set([...baseConsumed, 'create']));
     return formatCompanionPath('/backlog/create', out);
   }
   appendRemainingParams(params, out, new Set());
-  return formatCompanionPath('/(tabs)/backlog', out);
+  return formatCompanionPath(consumeTab ? '/(tabs)/plan' : '/(tabs)/backlog', out);
+}
+
+function mapPlanToCompanion(params: URLSearchParams): string | null {
+  const tab = resolvePlanTabFromParams(params);
+  if (tab === 'queue') return mapBacklogToCompanion(params, true);
+  if (tab === 'ideas') {
+    const item = params.get('item');
+    if (item) {
+      if (!VIEW_ID_RE.test(item)) return null;
+      const out = new URLSearchParams();
+      appendRemainingParams(params, out, new Set(['tab', 'item']));
+      return formatCompanionPath(`/roadmap/${item}`, out);
+    }
+  }
+  const out = new URLSearchParams();
+  appendRemainingParams(params, out, new Set());
+  return formatCompanionPath('/(tabs)/plan', out);
 }
 
 function mapNativeToCompanion(params: URLSearchParams): string | null {
@@ -278,6 +302,7 @@ function mapSingleSelectorCollection(
 }
 
 const COLLECTION_MAPPERS: Readonly<Record<string, (params: URLSearchParams) => string | null>> = {
+  plan: mapPlanToCompanion,
   backlog: mapBacklogToCompanion,
   roadmap: (params) => mapSingleSelectorCollection(params, 'item', '/roadmap', '/(tabs)/roadmap'),
   decisions: (params) => mapSingleSelectorCollection(params, 'gate', '/decision', '/(tabs)/inbox'),
