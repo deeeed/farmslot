@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fsPromises, { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
@@ -6,7 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { buildRunResolveDecisionParams, type RunOutput } from '@farmslot/protocol';
+import {
+  type ArtifactRef,
+  buildRunResolveDecisionParams,
+  type RunOutput,
+} from '@farmslot/protocol';
 import { withRunBundleLockWaitBudget } from '@farmslot/run-bundle';
 
 import { ORCHESTRATOR_LOCALITY } from '../core/slot-io.js';
@@ -26,8 +31,12 @@ const {
   verifyRunOutputReview,
 } = await import('./output.js');
 const { closeRunOutput } = await import('./output-close.js');
-const { createRunArtifactAcquisition, readRetainedRunText, retainedRunTaskDirectory } =
-  await import('./retained-artifacts.js');
+const {
+  createRunArtifactAcquisition,
+  readRetainedRunText,
+  retainCapturedRunArtifacts,
+  retainedRunTaskDirectory,
+} = await import('./retained-artifacts.js');
 const { createRetrospectiveForRun } = await import('./retrospective.js');
 
 /**
@@ -1016,4 +1025,59 @@ test('media read in place from the gateway task refuses a link out of the task',
     /Artifact is redirected: artifacts\/capture.mp4/,
   );
   assert.equal(existsSync(path.join(dir, 'acquired.mp4')), false);
+});
+
+// TAT-5058 retry: the capture before the staging fix kept the slot digest with the stale mirror
+// size. Completion retried with unchanged slot output resumed that bundle and failed again.
+test('a completion retry recaptures media an earlier capture stored with a stale size', async (t) => {
+  const run = createRun({ flowType: 'dev', project: 'generic-project', ticketOrPr: 'TAT-5058' });
+  const dir = path.join(farmslotRoot(), '.sandbox/farmslot-farm/tasks/test', run.id);
+  const slot = await mkdtemp(path.join(os.tmpdir(), 'stale-size-retry-slot-'));
+  t.after(async () => {
+    updateRun(run.id, { status: 'failed' });
+    await deleteRun(run.id);
+    await rm(dir, { recursive: true, force: true });
+    await rm(slot, { recursive: true, force: true });
+  });
+  const report = '# Report\nDone.\n';
+  const stale = 'older baseline video bytes, longer than the re-record';
+  const fresh = 'fresh re-recorded slot video';
+  const mirrored = path.join(dir, 'artifacts/capture.mp4');
+  await mkdir(path.dirname(mirrored), { recursive: true });
+  await writeFile(path.join(dir, 'artifacts/report.md'), report);
+  await writeFile(mirrored, stale);
+  await writeFile(path.join(slot, 'capture.mp4'), fresh);
+  updateRun(run.id, { taskFile: path.join(dir, 'TASK.md'), completionPolicy: 'artifact-only' });
+  const acquisition = createRunArtifactAcquisition(getRun(run.id)!);
+  assert.equal(
+    await acquisition.beforeCopy(ORCHESTRATOR_LOCALITY)(path.join(slot, 'capture.mp4'), mirrored),
+    false,
+  );
+  const identity = (path: string, purpose: ArtifactRef['purpose'], body: string) => ({
+    path,
+    purpose,
+    sha256: createHash('sha256').update(body).digest('hex'),
+    sizeBytes: Buffer.byteLength(body),
+  });
+  const video = identity('artifacts/capture.mp4', 'video', fresh);
+  const artifacts = [identity('artifacts/report.md', 'report', report), video];
+  const poisoned = await retainCapturedRunArtifacts({
+    run: getRun(run.id)!,
+    artifacts: [artifacts[0]!, { ...video, sizeBytes: stale.length }],
+    manifestDigest: outputManifestDigest(artifacts),
+    acquireMedia: acquisition.acquireMedia,
+    commit: async (ref) => {
+      updateRun(run.id, { artifactBundle: ref });
+    },
+  });
+  assert.deepEqual(poisoned.missingData, ['changed:artifacts/capture.mp4']);
+  await captureRunOutput(run.id, false, false, { acquisition });
+  const captured = getRun(run.id)!;
+  assert.equal(captured.output?.manifestDigest, outputManifestDigest(artifacts));
+  assert.deepEqual(captured.output?.retentionMissingData, []);
+  assert.notEqual(captured.output?.artifactBundle?.bundleDigest, poisoned.ref.bundleDigest);
+  const retained = await retainedRunTaskDirectory(captured);
+  assert.equal(await readFile(path.join(retained, 'artifacts/capture.mp4'), 'utf8'), fresh);
+  assert.equal(await readRetainedRunText(captured, 'artifacts/report.md', poisoned.ref), report);
+  assert.equal(existsSync(mirrored), false, 'the regenerable mirror copy is released');
 });

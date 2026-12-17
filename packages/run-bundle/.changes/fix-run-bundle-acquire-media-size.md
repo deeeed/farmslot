@@ -1,1 +1,1 @@
-- Retain re-recorded slot media when the gateway staging mirror still holds an older copy of a different size, instead of refusing it as changed.
+- Retain re-recorded slot media when the gateway staging mirror still holds an older copy of a different size, instead of refusing it as changed, and recapture on retry a bundle an earlier capture stored with that stale size.
