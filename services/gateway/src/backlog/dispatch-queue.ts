@@ -1927,8 +1927,7 @@ export function canDispatchQueuedItemToSlot(slot: SlotStatus): boolean {
 }
 
 export async function tryDispatchNext(): Promise<void> {
-  if (isPackAutoUpdateMaintenanceActive()) return;
-  if (dispatchInFlight) return dispatchInFlight;
+  if (dispatchInFlight || isPackAutoUpdateMaintenanceActive()) return dispatchInFlight ?? undefined;
   dispatchInFlight = withoutCleanupSignal(() =>
     runWithSystemOriginator(tryDispatchNextOnce).finally(() => {
       dispatchInFlight = null;
