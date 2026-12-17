@@ -895,6 +895,7 @@ export class CopilotRuntimeController {
         localAutostart,
         startStopSeq,
       });
+      noteSessionClosed(owner, rotateFrom.id); // Retired: closed, already stopped, or gone.
       // Revalidate live checkout immediately after async journal reads, handover write, and close
       // so a checkout mutation during retirement can never launch in dangerous bypass mode.
       if (safetyTier === 'dangerous' && tierResolution.postRetireCheckoutPolicy !== 'none') {
@@ -1917,7 +1918,6 @@ export class CopilotRuntimeController {
         await this.persist();
         try {
           await this.native.close(owner, previousSessionId, { ifIdle: true });
-          noteSessionClosed(owner, previousSessionId);
         } catch (error) {
           if (isBusyNativeError(error)) {
             // Confirmed refusal: clear intent and preserve the active session untouched.
