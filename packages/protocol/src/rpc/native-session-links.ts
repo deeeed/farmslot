@@ -91,11 +91,14 @@ export interface NativeSessionAttributionClaim {
 }
 
 export const NATIVE_SESSION_LINK_CAPS = { prs: 20, tickets: 20, runIds: 50, dropIds: 50 } as const;
+/** Auto links past a cap are kept in a bounded overflow; the oldest beyond this falls off. */
+export const NATIVE_SESSION_AUTO_OVERFLOW_CAP = 200;
 export const NATIVE_SESSION_OPENING_PROMPT_SNIPPET_MAX = 512;
 const TEXT_MAX = 200;
 const URL_MAX = 512;
 
 type LinkList = keyof typeof NATIVE_SESSION_LINK_CAPS;
+const LINK_KINDS = ['prs', 'tickets', 'runIds', 'dropIds'] as const;
 const SCALAR_KEYS = [
   'project',
   'repo',
@@ -227,103 +230,124 @@ export function emptyNativeSessionWorkLinks(): NativeSessionWorkLinks {
   return { prs: [], tickets: [], runIds: [], dropIds: [] };
 }
 
-export interface NativeSessionLinksMerge {
+/** Auto links that did not fit under a cap. Durable, so the index rebuilds them. */
+export type NativeSessionAutoOverflow = Pick<NativeSessionWorkLinks, LinkList>;
+
+export interface NativeSessionLinksState {
   workLinks: NativeSessionWorkLinks;
   dismissedAutoLinks: string[];
-  /** Auto links past a cap: kept out of the projected record, still indexed for search. */
-  overflow: NativeSessionWorkLinksInput;
+  autoOverflow: NativeSessionAutoOverflow;
+}
+
+type LinksStateInput = Pick<NativeSessionLinksState, 'workLinks'> & {
+  dismissedAutoLinks: readonly string[];
+  autoOverflow?: NativeSessionAutoOverflow;
+};
+
+const LINK_ID: { [K in LinkList]: (item: NativeSessionWorkLinks[K][number]) => string } = {
+  prs: nativeSessionPrKey,
+  tickets: nativeSessionTicketKey,
+  runIds: (id) => id,
+  dropIds: (id) => id,
+};
+
+/** Run and drop ids carry no source; they count as auto, so removing one always dismisses it. */
+function isAuto(item: unknown): boolean {
+  return typeof item === 'string' || (item as { source?: string }).source === 'auto';
+}
+
+function cloneState(current: LinksStateInput): NativeSessionLinksState {
+  return {
+    workLinks: structuredClone(current.workLinks),
+    dismissedAutoLinks: [...current.dismissedAutoLinks],
+    autoOverflow: structuredClone(current.autoOverflow ?? emptyNativeSessionWorkLinks()),
+  };
+}
+
+/** Move overflow into free capped room, oldest first, so removals never strand an auto link. */
+function promote(state: NativeSessionLinksState): void {
+  for (const kind of LINK_KINDS) {
+    const list: unknown[] = state.workLinks[kind];
+    const overflow: unknown[] = state.autoOverflow[kind];
+    while (list.length < NATIVE_SESSION_LINK_CAPS[kind] && overflow.length)
+      list.push(overflow.shift());
+  }
 }
 
 /**
- * Merge links by canonical identity. Manual overflow is an explicit error, never a silent cut;
- * auto overflow is returned separately. Auto links never resurrect a dismissed identity; a manual
- * add of a dismissed identity clears the dismissal.
+ * Merge links by canonical identity across the capped list and the overflow. Manual overflow is
+ * an explicit error, never a silent cut; auto overflow goes to the bounded overflow list. Auto links
+ * never resurrect a dismissed identity; a manual add of a dismissed identity clears the dismissal.
  */
 function mergeLinks(
-  current: NativeSessionWorkLinks,
-  dismissed: readonly string[],
+  current: LinksStateInput,
   add: NativeSessionWorkLinksInput,
   source: NativeSessionLinkSource,
   at: string,
-): NativeSessionLinksMerge {
-  const next: NativeSessionWorkLinks = structuredClone(current);
-  const dismissedSet = new Set(dismissed);
-  const overflow: Required<Pick<NativeSessionWorkLinksInput, LinkList>> = {
-    prs: [],
-    tickets: [],
-    runIds: [],
-    dropIds: [],
-  };
+): NativeSessionLinksState {
+  const state = cloneState(current);
+  const dismissed = new Set(state.dismissedAutoLinks);
   for (const key of SCALAR_KEYS) {
     const value = add[key];
-    if (value && (source === 'manual' || !next[key])) next[key] = value;
+    if (value && (source === 'manual' || !state.workLinks[key])) state.workLinks[key] = value;
   }
-  const place = <T>(kind: LinkList, items: T[], existing: unknown[], id: (item: T) => string) => {
-    const seen = new Set(existing.map((item) => id(item as T)));
-    for (const item of items) {
-      const identity = nativeSessionLinkIdentity(kind, id(item));
-      if (seen.has(id(item))) continue;
-      if (source === 'auto' && dismissedSet.has(identity)) continue;
-      if (source === 'manual') dismissedSet.delete(identity);
-      seen.add(id(item));
-      if (existing.length >= NATIVE_SESSION_LINK_CAPS[kind]) {
-        if (source === 'manual')
-          fail(`${kind} exceeds the per-session cap of ${NATIVE_SESSION_LINK_CAPS[kind]}`);
-        (overflow[kind] as T[]).push(item);
-        continue;
-      }
-      existing.push(item);
-    }
-  };
   const stamp = { source, attachedAt: at };
-  place(
-    'prs',
-    (add.prs ?? []).map((pr) => ({ ...pr, ...stamp })),
-    next.prs,
-    nativeSessionPrKey,
-  );
-  place(
-    'tickets',
-    (add.tickets ?? []).map((ticket) => ({ ...ticket, ...stamp })),
-    next.tickets,
-    nativeSessionTicketKey,
-  );
-  place('runIds', add.runIds ?? [], next.runIds, (id) => id);
-  place('dropIds', add.dropIds ?? [], next.dropIds, (id) => id);
-  return { workLinks: next, dismissedAutoLinks: [...dismissedSet], overflow };
+  const additions: { [K in LinkList]: NativeSessionWorkLinks[K] } = {
+    prs: (add.prs ?? []).map((pr) => ({ ...pr, ...stamp })),
+    tickets: (add.tickets ?? []).map((ticket) => ({ ...ticket, ...stamp })),
+    runIds: add.runIds ?? [],
+    dropIds: add.dropIds ?? [],
+  };
+  for (const kind of LINK_KINDS) {
+    const id = LINK_ID[kind] as (item: unknown) => string;
+    const list: unknown[] = state.workLinks[kind];
+    const overflow: unknown[] = state.autoOverflow[kind];
+    const added: unknown[] = additions[kind];
+    for (const item of added) {
+      const identity = nativeSessionLinkIdentity(kind, id(item));
+      if (list.some((existing) => id(existing) === id(item))) continue;
+      const parked = overflow.findIndex((existing) => id(existing) === id(item));
+      if (source === 'auto' && (parked >= 0 || dismissed.has(identity))) continue;
+      if (parked >= 0) overflow.splice(parked, 1);
+      dismissed.delete(identity);
+      if (list.length < NATIVE_SESSION_LINK_CAPS[kind]) list.push(item);
+      else if (source === 'manual')
+        fail(`${kind} exceeds the per-session cap of ${NATIVE_SESSION_LINK_CAPS[kind]}`);
+      else if (overflow.push(item) > NATIVE_SESSION_AUTO_OVERFLOW_CAP) overflow.shift();
+    }
+  }
+  state.dismissedAutoLinks = [...dismissed];
+  return state;
 }
 
 function removeLinks(
-  current: NativeSessionWorkLinks,
-  dismissed: readonly string[],
-  remove: Pick<NativeSessionWorkLinksInput, 'prs' | 'tickets' | 'runIds' | 'dropIds'>,
-): { workLinks: NativeSessionWorkLinks; dismissedAutoLinks: string[] } {
-  const dismissedSet = new Set(dismissed);
-  const drop = <T>(kind: LinkList, items: T[], keys: string[], id: (item: T) => string) => {
-    const removing = new Set(keys);
-    return items.filter((item) => {
-      if (!removing.has(id(item))) return true;
-      // Run and drop ids carry no source, so removing one always dismisses its auto re-attach.
-      const source = typeof item === 'string' ? 'auto' : (item as { source?: string }).source;
-      if (source === 'auto') dismissedSet.add(nativeSessionLinkIdentity(kind, id(item)));
+  current: LinksStateInput,
+  remove: NativeSessionWorkLinksInput,
+): NativeSessionLinksState {
+  const state = cloneState(current);
+  const dismissed = new Set(state.dismissedAutoLinks);
+  const removing: { [K in LinkList]: string[] } = {
+    prs: (remove.prs ?? []).map(nativeSessionPrKey),
+    tickets: (remove.tickets ?? []).map(nativeSessionTicketKey),
+    runIds: remove.runIds ?? [],
+    dropIds: remove.dropIds ?? [],
+  };
+  for (const kind of LINK_KINDS) {
+    const id = LINK_ID[kind] as (item: unknown) => string;
+    const keys = new Set(removing[kind]);
+    const keep = (item: unknown) => {
+      if (!keys.has(id(item))) return true;
+      if (isAuto(item)) dismissed.add(nativeSessionLinkIdentity(kind, id(item)));
       return false;
-    });
-  };
-  return {
-    workLinks: {
-      ...current,
-      prs: drop('prs', current.prs, (remove.prs ?? []).map(nativeSessionPrKey), nativeSessionPrKey),
-      tickets: drop(
-        'tickets',
-        current.tickets,
-        (remove.tickets ?? []).map(nativeSessionTicketKey),
-        nativeSessionTicketKey,
-      ),
-      runIds: drop('runIds', current.runIds, remove.runIds ?? [], (id) => id),
-      dropIds: drop('dropIds', current.dropIds, remove.dropIds ?? [], (id) => id),
-    },
-    dismissedAutoLinks: [...dismissedSet],
-  };
+    };
+    const listed: unknown[] = state.workLinks[kind];
+    const parked: unknown[] = state.autoOverflow[kind];
+    Object.assign(state.workLinks, { [kind]: listed.filter(keep) });
+    Object.assign(state.autoOverflow, { [kind]: parked.filter(keep) });
+  }
+  state.dismissedAutoLinks = [...dismissed];
+  promote(state);
+  return state;
 }
 
 export function normalizeNativeSessionHierarchy(
@@ -355,41 +379,35 @@ export function normalizeNativeSessionWorkLinks(
   return capture(() => {
     if (value === undefined) return undefined;
     const input = parseInput(value, 'workLinks');
-    return mergeLinks(emptyNativeSessionWorkLinks(), [], input, 'manual', at).workLinks;
+    const empty = { workLinks: emptyNativeSessionWorkLinks(), dismissedAutoLinks: [] };
+    return mergeLinks(empty, input, 'manual', at).workLinks;
   });
 }
 
 export function applyNativeSessionLinksUpdate(
-  current: { workLinks: NativeSessionWorkLinks; dismissedAutoLinks: readonly string[] },
+  current: LinksStateInput,
   params: unknown,
   at: string,
-): Result<{ workLinks: NativeSessionWorkLinks; dismissedAutoLinks: string[] }> {
+): Result<NativeSessionLinksState> {
   return capture(() => {
     const input = record(params, 'params');
-    const removed = removeLinks(
-      current.workLinks,
-      current.dismissedAutoLinks,
-      input.remove === undefined ? {} : parseInput(input.remove, 'remove'),
-    );
-    if (input.add === undefined) return removed;
-    const { workLinks, dismissedAutoLinks } = mergeLinks(
-      removed.workLinks,
-      removed.dismissedAutoLinks,
-      parseInput(input.add, 'add'),
-      'manual',
-      at,
-    );
-    return { workLinks, dismissedAutoLinks };
+    const removed =
+      input.remove === undefined
+        ? cloneState(current)
+        : removeLinks(current, parseInput(input.remove, 'remove'));
+    return input.add === undefined
+      ? removed
+      : mergeLinks(removed, parseInput(input.add, 'add'), 'manual', at);
   });
 }
 
 /** Auto-attachment from structured hooks. Trusted server input; dismissed identities are skipped. */
 export function mergeNativeSessionAutoLinks(
-  current: { workLinks: NativeSessionWorkLinks; dismissedAutoLinks: readonly string[] },
+  current: LinksStateInput,
   add: NativeSessionWorkLinksInput,
   at: string,
-): NativeSessionLinksMerge {
-  return mergeLinks(current.workLinks, current.dismissedAutoLinks, add, 'auto', at);
+): NativeSessionLinksState {
+  return mergeLinks(current, add, 'auto', at);
 }
 
 export function parseNativeSessionAttributionClaim(

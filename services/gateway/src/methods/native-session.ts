@@ -26,6 +26,7 @@ import {
 import { nativeOwnerCanUseWorkers, requireNativeSessionOwner } from '../security/native-owner.js';
 import {
   isStandaloneAdmin,
+  nativeRouteOwner,
   standaloneOwner,
   standaloneOwners,
 } from '../security/native-standalone.js';
@@ -199,13 +200,6 @@ export function authorizeNativeCaller(actingPrincipal: Principal) {
   return nativeOwnerCanUseWorkers(actingPrincipal);
 }
 
-/** The native owner a route acts for: the caller's own scope, or an admin's standalone owner. */
-export function nativeRouteOwner(actingPrincipal: Principal, executionNodeId: string): string {
-  return isStandaloneAdmin(actingPrincipal)
-    ? standaloneOwner(actingPrincipal, executionNodeId)
-    : requireNativeSessionOwner();
-}
-
 export async function nativeSessionRoute(
   method: string,
   value: unknown,
@@ -246,7 +240,7 @@ export async function nativeSessionRoute(
     }
     const executionNodeId =
       typeof params.executionNodeId === 'string' ? params.executionNodeId : 'local';
-    const owner = delegated ? standaloneOwner(actingPrincipal, executionNodeId) : principal;
+    const owner = nativeRouteOwner(actingPrincipal, executionNodeId);
     let validatedName: string | undefined;
     if (method === Methods.NATIVE_SESSION_RENAME) {
       if (!('name' in params))

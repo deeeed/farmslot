@@ -14,12 +14,9 @@ import {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
-import {
-  authorizeNativeCaller,
-  nativeRouteOwner,
-  nativeSessionRoute,
-} from '../methods/native-session.js';
+import { authorizeNativeCaller, nativeSessionRoute } from '../methods/native-session.js';
 import { publishNativeSessionChange } from '../resources/native-session-changes.js';
+import { nativeRouteOwner } from '../security/native-standalone.js';
 
 import {
   assertParentInScope,
@@ -95,7 +92,7 @@ async function updateNativeSessionLinks(
     throw new GatewayMethodError('INVALID_PARAMS', 'executionNodeId must be a string');
   const node = params.executionNodeId ?? 'local';
   const owner = nativeRouteOwner(actingPrincipal, node);
-  let record = sessionLinks().store.get(sessionId);
+  let record = sessionLinks().store.get({ executionNodeId: node, sessionId });
   if (!record) {
     // The owner-scoped read proves ownership and refuses worker-managed sessions.
     const inspected = (await nativeSessionRoute(
@@ -106,7 +103,7 @@ async function updateNativeSessionLinks(
     )) as NativeSessionReadResult;
     record = ensureSessionLinksRecord(inspected.session);
   }
-  if (record.ownerPrincipalId !== owner || record.executionNodeId !== node)
+  if (record.ownerPrincipalId !== owner)
     throw new GatewayMethodError(
       'AUTH_FORBIDDEN',
       'Session links belong to another principal scope',
@@ -134,11 +131,14 @@ export async function nativeSessionLinksRoute(
   if (method === Methods.NATIVE_SESSION_CREATE || method === Methods.NATIVE_SESSION_ENSURE)
     return launchWithLinks(method, value, actingPrincipal, emit);
   const result = await nativeSessionRoute(method, value, actingPrincipal, emit);
-  const params = value as { sessionId?: unknown; text?: unknown };
-  if (method === Methods.NATIVE_SESSION_SEND && typeof params.sessionId === 'string')
-    noteOpeningPrompt(params.sessionId, params.text);
+  const params = value as { sessionId?: unknown; executionNodeId?: unknown; text?: unknown };
+  if (method === Methods.NATIVE_SESSION_SEND && typeof params.sessionId === 'string') {
+    // The send succeeded under this owner, so only that owner's record takes the snippet.
+    const node = typeof params.executionNodeId === 'string' ? params.executionNodeId : 'local';
+    const ref = { executionNodeId: node, sessionId: params.sessionId };
+    noteOpeningPrompt(ref, nativeRouteOwner(actingPrincipal, node), params.text);
+  }
   const renamed = (result as { session?: NativeSessionInfo }).session;
-  if (method === Methods.NATIVE_SESSION_RENAME && renamed)
-    noteSessionTitle(renamed.id, renamed.name);
+  if (method === Methods.NATIVE_SESSION_RENAME && renamed) noteSessionTitle(renamed);
   return decorateNativeResult(result);
 }

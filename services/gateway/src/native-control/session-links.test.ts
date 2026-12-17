@@ -4,37 +4,54 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 
-import type { NativeSessionSummary, Principal } from '@farmslot/protocol';
-
-import { GatewayMethodError } from '../core/method-error.js';
-import { dropList, setClipsDirForTests } from '../methods/clip.js';
-
 import {
-  assertParentInScope,
-  attachAutoLinks,
-  attachRunPublication,
-  attributedDropPush,
-  ensureSessionLinksRecord,
-  saveSessionLinks,
-  sessionLinks,
-  setSessionLinksDirForTests,
-  withRunSessionAttribution,
-} from './session-links.js';
-import { SessionLinksStore } from './session-links-store.js';
+  applyNativeSessionLinksUpdate,
+  type NativeSessionSummary,
+  type Principal,
+} from '@farmslot/protocol';
 
 const root = mkdtempSync(path.join(tmpdir(), 'session-links-'));
+// Native ownership is read from a real credential store, so the claim checks run the ADR-051 path.
+Object.assign(process.env, {
+  FARMSLOT_HOME: path.join(root, 'home'),
+  FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: '',
+});
+const { GatewayMethodError } = await import('../core/method-error.js');
+const { dropList, setClipsDirForTests } = await import('../methods/clip.js');
+const { createGatewayAuthRuntime } = await import('../security/auth.js');
+const { runWithSessionOriginator } = await import('../security/work-originator.js');
+const links = await import('./session-links.js');
+const { SessionLinksIndex, SessionLinksStore } = await import('./session-links-store.js');
+
+const auth = createGatewayAuthRuntime({ FARMSLOT_HOME: process.env.FARMSLOT_HOME });
+// Retirement needs a surviving admin credential.
+const farm = auth.writer.createPrincipal({ type: 'service', displayName: 'Automation' }, [
+  { role: 'admin', scope: { kind: 'global' } },
+]);
+auth.writer.issueCredential(farm.id, 'Fixture bootstrap');
+const person = (displayName: string, id: string) =>
+  auth.writer.createPrincipal({ type: 'person', displayName }, [], id);
+const alice = person('Alice', 'alice');
+const mallory = person('Mallory', 'mallory');
+person('Retired', 'retired');
+auth.writer.retirePrincipals(['retired']);
+const reused = auth.writer.createPrincipal(
+  { type: 'person', displayName: 'Reused' },
+  [],
+  'retired',
+  {
+    reuseRetiredId: true,
+  },
+);
+
 const PARENT = '11111111-1111-4111-8111-111111111111';
 const CHILD = '22222222-2222-4222-8222-222222222222';
 const OTHER = '33333333-3333-4333-8333-333333333333';
-const session = (id: string, ownerPrincipalId: string) => ({
+const local = (sessionId: string) => ({ executionNodeId: 'local', sessionId });
+const session = (id: string, ownerPrincipalId: string, executionNodeId = 'local') => ({
   id,
-  executionNodeId: 'local',
+  executionNodeId,
   ownerPrincipalId,
-});
-const principal = (id: string): Principal => ({
-  id,
-  subject: { type: 'person', displayName: id },
-  roles: [],
 });
 const pr = (number: number) => ({
   host: 'github.com',
@@ -42,15 +59,16 @@ const pr = (number: number) => ({
   number,
   url: `https://github.com/deeeed/farmslot/pull/${number}`,
 });
+const as = <T>(principal: Principal, run: () => T): T => runWithSessionOriginator(principal, run);
 
 let dir = '';
 beforeEach(() => {
   dir = mkdtempSync(path.join(root, 'case-'));
-  setSessionLinksDirForTests(dir);
+  links.setSessionLinksDirForTests(dir);
   setClipsDirForTests(path.join(dir, 'clips'));
 });
 after(() => {
-  setSessionLinksDirForTests(undefined);
+  links.setSessionLinksDirForTests(undefined);
   setClipsDirForTests(undefined);
   rmSync(root, { recursive: true, force: true });
 });
@@ -60,7 +78,7 @@ function rejectsWith(code: string) {
 }
 
 test('records are atomic JSON files and a rebuild keeps manual links and dismissals', () => {
-  const record = ensureSessionLinksRecord(session(PARENT, 'alice'), {
+  const record = links.ensureSessionLinksRecord(session(PARENT, 'alice'), {
     workLinks: {
       prs: [{ ...pr(1), source: 'manual', attachedAt: 'now' }],
       tickets: [],
@@ -68,10 +86,10 @@ test('records are atomic JSON files and a rebuild keeps manual links and dismiss
       dropIds: [],
     },
   });
-  saveSessionLinks({ ...record, dismissedAutoLinks: ['prs:github.com/deeeed/farmslot#2'] });
-  attachAutoLinks(PARENT, { prs: [pr(2), pr(3)] });
+  links.saveSessionLinks({ ...record, dismissedAutoLinks: ['prs:github.com/deeeed/farmslot#2'] });
+  links.attachAutoLinks(local(PARENT), { prs: [pr(2), pr(3)] });
   const records = path.join(dir, 'records');
-  assert.deepEqual(readdirSync(records), [`${PARENT}.json`]);
+  assert.deepEqual(readdirSync(records), [`${PARENT}@local.json`]);
 
   // Journals sit beside records here on purpose: loading and rebuilding must never open them.
   writeFileSync(path.join(records, `${CHILD}.journal`), 'not json');
@@ -80,111 +98,212 @@ test('records are atomic JSON files and a rebuild keeps manual links and dismiss
   const warn = console.warn;
   console.warn = (...args: unknown[]) => warnings.push(args);
   try {
-    setSessionLinksDirForTests(undefined);
+    links.setSessionLinksDirForTests(undefined);
     rmSync(path.join(dir, 'index.sqlite'), { force: true });
-    setSessionLinksDirForTests(dir);
-    const { index, store } = sessionLinks();
+    links.setSessionLinksDirForTests(dir);
+    const { index, store } = links.sessionLinks();
     assert.ok(index);
-    assert.deepEqual(index.linkKeys('session_prs', PARENT), [
+    assert.deepEqual(index.linkKeys('session_prs', local(PARENT)), [
       'github.com/deeeed/farmslot#1',
       'github.com/deeeed/farmslot#3',
     ]);
-    assert.deepEqual(store.get(PARENT)?.dismissedAutoLinks, ['prs:github.com/deeeed/farmslot#2']);
-    attachAutoLinks(PARENT, { prs: [pr(2)] });
-    assert.equal(
-      index.linkKeys('session_prs', PARENT).includes('github.com/deeeed/farmslot#2'),
-      false,
-    );
+    assert.deepEqual(store.get(local(PARENT))?.dismissedAutoLinks, [
+      'prs:github.com/deeeed/farmslot#2',
+    ]);
+    links.attachAutoLinks(local(PARENT), { prs: [pr(2)] });
+    assert.equal(index.linkKeys('session_prs', local(PARENT)).length, 2);
     index.rebuild(new SessionLinksStore(records).all());
-    assert.equal(index.linkKeys('session_prs', PARENT).length, 2);
-    assert.deepEqual(index.search('farmslot'), [PARENT]);
+    assert.equal(index.linkKeys('session_prs', local(PARENT)).length, 2);
+    assert.deepEqual(index.search('farmslot'), [local(PARENT)]);
   } finally {
     console.warn = warn;
   }
   assert.deepEqual(warnings, []);
 });
 
+test('two nodes that reserve the same session id keep separate records, links, and owners', () => {
+  links.ensureSessionLinksRecord(session(PARENT, 'alice'));
+  links.ensureSessionLinksRecord(session(PARENT, 'mallory', 'macwork'));
+  const macwork = { executionNodeId: 'macwork', sessionId: PARENT };
+  links.attachAutoLinks(macwork, { dropIds: ['drop-m'] });
+  assert.deepEqual(readdirSync(path.join(dir, 'records')).sort(), [
+    `${PARENT}@local.json`,
+    `${PARENT}@macwork.json`,
+  ]);
+  const { store, index } = links.sessionLinks();
+  assert.deepEqual(store.get(local(PARENT))?.workLinks.dropIds, []);
+  assert.deepEqual(index?.sessionsLinkedTo('session_drops', 'drop-m'), [macwork]);
+  // A row is decorated only from the record of its own node and owner.
+  assert.deepEqual(
+    links.decorateNativeSession(session(PARENT, 'mallory', 'macwork')).workLinks?.dropIds,
+    ['drop-m'],
+  );
+  assert.equal(
+    links.decorateNativeSession(session(PARENT, 'alice', 'macwork')).workLinks,
+    undefined,
+  );
+  assert.throws(
+    () => as(alice, () => links.verifySessionClaim(alice, macwork)),
+    rejectsWith('AUTH_FORBIDDEN'),
+  );
+  assert.deepEqual(
+    as(alice, () => links.verifySessionClaim(alice, local(PARENT))),
+    {
+      verified: true,
+    },
+  );
+});
+
+test('a launcher or retired owner gains no claim authority; only current ownership does', () => {
+  links.ensureSessionLinksRecord(session(PARENT, 'alice'), { requestedByPrincipalId: 'mallory' });
+  assert.equal(links.sessionLinks().store.get(local(PARENT))?.requestedByPrincipalId, 'mallory');
+  assert.throws(
+    () => as(mallory, () => links.verifySessionClaim(mallory, local(PARENT))),
+    rejectsWith('AUTH_FORBIDDEN'),
+  );
+  links.ensureSessionLinksRecord(session(OTHER, 'retired'));
+  assert.throws(
+    () => as(reused, () => links.verifySessionClaim(reused, local(OTHER))),
+    rejectsWith('AUTH_FORBIDDEN'),
+  );
+});
+
+test('a 51st auto drop parks durably, is promoted, then dismissed, and rebuilds stay exact', () => {
+  links.ensureSessionLinksRecord(session(PARENT, 'alice'));
+  const drops = Array.from({ length: 53 }, (_, i) => `d${i}`);
+  links.attachAutoLinks(local(PARENT), { dropIds: drops });
+  const { store, index } = links.sessionLinks();
+  assert.ok(index);
+  assert.deepEqual(store.get(local(PARENT))?.autoOverflow.dropIds, ['d50', 'd51', 'd52']);
+  assert.equal(index.linkKeys('session_drops', local(PARENT)).length, 53);
+  const update = (remove: string[]) => {
+    const record = store.get(local(PARENT));
+    assert.ok(record);
+    const applied = applyNativeSessionLinksUpdate(record, { remove: { dropIds: remove } }, 'now');
+    assert.ok(applied.ok);
+    links.saveSessionLinks({ ...record, ...applied.value });
+  };
+  update(['d0']);
+  assert.equal(store.get(local(PARENT))?.workLinks.dropIds.at(-1), 'd50');
+  update(['d50']);
+  const keys = () => index.linkKeys('session_drops', local(PARENT));
+  assert.equal(keys().includes('d50'), false);
+  assert.equal(keys().includes('d0'), false);
+  assert.deepEqual(store.get(local(PARENT))?.autoOverflow.dropIds, ['d52']);
+  const before = keys();
+  index.rebuild(new SessionLinksStore(path.join(dir, 'records')).all());
+  assert.deepEqual(keys(), before);
+  assert.ok(keys().includes('d52'));
+  assert.deepEqual(index.sessionsLinkedTo('session_drops', 'd52'), [local(PARENT)]);
+});
+
+test('without FTS5 the index keeps normalized rows and searches with LIKE', () => {
+  for (const fts of [false, true]) {
+    const file = path.join(dir, `index-${fts}.sqlite`);
+    const { index } = SessionLinksIndex.open(file, { fts });
+    assert.equal(index.ftsEnabled, fts);
+    const record = links.ensureSessionLinksRecord(session(PARENT, 'alice'));
+    const titled = {
+      ...record,
+      title: 'Old 100% title',
+      hierarchy: { parentSessionId: OTHER, laneLabel: 'lane-x' },
+    };
+    index.upsert(titled);
+    index.upsert({ ...titled, title: 'Renamed session' });
+    index.upsert({
+      ...record,
+      sessionId: CHILD,
+      workLinks: {
+        ...record.workLinks,
+        tickets: [{ tracker: 'jira', key: 'MM-7', source: 'manual', attachedAt: 'now' }],
+      },
+    });
+    assert.deepEqual(index.search('Old'), [], `fts=${fts}`);
+    assert.deepEqual(index.search('renamed'), [local(PARENT)], `fts=${fts}`);
+    assert.deepEqual(index.search('lane'), [local(PARENT)], `fts=${fts}`);
+    assert.deepEqual(index.search('MM-7'), [local(CHILD)], `fts=${fts}`);
+    if (!fts) assert.deepEqual(index.search('0%'), [], 'LIKE wildcards are escaped');
+    index.close();
+  }
+});
+
 test('parent links fail closed across principals and for unknown parents', async () => {
-  ensureSessionLinksRecord(session(PARENT, 'alice'));
+  links.ensureSessionLinksRecord(session(PARENT, 'alice'));
   const none = async (): Promise<NativeSessionSummary[]> => [];
-  await assertParentInScope({ parentSessionId: PARENT }, () => 'alice', none, CHILD);
+  await links.assertParentInScope({ parentSessionId: PARENT }, () => 'alice', none, CHILD);
   await assert.rejects(
-    assertParentInScope({ parentSessionId: PARENT }, () => 'mallory', none, CHILD),
+    links.assertParentInScope({ parentSessionId: PARENT }, () => 'mallory', none, CHILD),
     rejectsWith('AUTH_FORBIDDEN'),
   );
   await assert.rejects(
-    assertParentInScope({ parentSessionId: OTHER }, () => 'alice', none, CHILD),
+    links.assertParentInScope({ parentSessionId: OTHER }, () => 'alice', none, CHILD),
     rejectsWith('INVALID_PARAMS'),
   );
   await assert.rejects(
-    assertParentInScope({ parentSessionId: CHILD }, () => 'alice', none, CHILD),
+    links.assertParentInScope({ parentSessionId: CHILD }, () => 'alice', none, CHILD),
     rejectsWith('INVALID_PARAMS'),
   );
 });
 
 test('drop.push rejects a claim on another principal session and links an owned one', () => {
-  ensureSessionLinksRecord(session(PARENT, 'alice'));
+  links.ensureSessionLinksRecord(session(PARENT, 'alice'));
+  const claim = { sessionId: PARENT, executionNodeId: 'local' };
   assert.throws(
     () =>
-      attributedDropPush(principal('mallory'), {
-        text: 'spoof',
-        nativeSession: { sessionId: PARENT, executionNodeId: 'local' },
-      }),
+      as(mallory, () => links.attributedDropPush(mallory, { text: 'spoof', nativeSession: claim })),
     rejectsWith('AUTH_FORBIDDEN'),
   );
   assert.equal(dropList().drops.length, 0);
 
-  const owned = attributedDropPush(principal('alice'), {
-    text: 'report',
-    nativeSession: { sessionId: PARENT, executionNodeId: 'local' },
-  });
+  const owned = as(alice, () =>
+    links.attributedDropPush(alice, { text: 'report', nativeSession: claim }),
+  );
   assert.equal(owned.drop.principalId, 'alice');
   assert.equal('nativeSession' in owned.drop, false);
-  assert.deepEqual(owned.nativeSession, {
-    sessionId: PARENT,
-    executionNodeId: 'local',
-    verified: true,
-  });
-  assert.deepEqual(sessionLinks().store.get(PARENT)?.workLinks.dropIds, [owned.drop.id]);
+  assert.deepEqual(owned.nativeSession, { ...claim, verified: true });
+  assert.deepEqual(links.sessionLinks().store.get(local(PARENT))?.workLinks.dropIds, [
+    owned.drop.id,
+  ]);
 
-  const unknown = attributedDropPush(principal('alice'), {
-    text: 'unlinked',
-    nativeSession: { sessionId: OTHER, executionNodeId: 'local' },
-  });
+  const unknown = as(alice, () =>
+    links.attributedDropPush(alice, { text: 'unlinked', nativeSession: { sessionId: OTHER } }),
+  );
   assert.equal(unknown.nativeSession?.verified, false);
-  assert.equal(sessionLinks().store.get(OTHER), undefined);
+  assert.equal(links.sessionLinks().store.get(local(OTHER)), undefined);
 });
 
 test('a claimed run links to its session and its PR publication follows', async () => {
-  ensureSessionLinksRecord(session(PARENT, 'alice'));
+  links.ensureSessionLinksRecord(session(PARENT, 'alice'));
   await assert.rejects(
-    withRunSessionAttribution(
-      principal('mallory'),
-      { nativeSession: { sessionId: PARENT } },
-      async () => assert.fail('a cross-principal claim must not create a run'),
+    as(mallory, () =>
+      links.withRunSessionAttribution(mallory, { nativeSession: { sessionId: PARENT } }, async () =>
+        assert.fail('a cross-principal claim must not create a run'),
+      ),
     ),
     rejectsWith('AUTH_FORBIDDEN'),
   );
   let created: unknown;
-  await withRunSessionAttribution(
-    principal('alice'),
-    { taskFile: 't.md', nativeSession: { sessionId: PARENT } },
-    async (params) => {
-      created = params;
-      return { run: { id: 'run-1', project: 'farmslot', familyId: 'fam-1', branch: 'feat/x' } };
-    },
+  await as(alice, () =>
+    links.withRunSessionAttribution(
+      alice,
+      { taskFile: 't.md', nativeSession: { sessionId: PARENT } },
+      async (params) => {
+        created = params;
+        return { run: { id: 'run-1', project: 'farmslot', familyId: 'fam-1', branch: 'feat/x' } };
+      },
+    ),
   );
   assert.deepEqual(created, { taskFile: 't.md' });
-  attachRunPublication('run-1', { host: 'github.com', repo: 'deeeed/farmslot', number: 9 });
-  const links = sessionLinks().store.get(PARENT)?.workLinks;
-  assert.deepEqual(links?.runIds, ['run-1']);
-  assert.equal(links?.branch, 'feat/x');
+  links.attachRunPublication('run-1', { host: 'github.com', repo: 'deeeed/farmslot', number: 9 });
+  const work = links.sessionLinks().store.get(local(PARENT))?.workLinks;
+  assert.deepEqual(work?.runIds, ['run-1']);
+  assert.equal(work?.branch, 'feat/x');
   assert.deepEqual(
-    links?.prs.map((link) => [link.number, link.role, link.source]),
+    work?.prs.map((link) => [link.number, link.role, link.source]),
     [[9, 'created', 'auto']],
   );
   assert.deepEqual(
-    sessionLinks().index?.sessionsLinkedTo('session_prs', 'github.com/deeeed/farmslot#9'),
-    [PARENT],
+    links.sessionLinks().index?.sessionsLinkedTo('session_prs', 'github.com/deeeed/farmslot#9'),
+    [local(PARENT)],
   );
 });

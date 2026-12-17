@@ -66,13 +66,29 @@ test('invalid link input and unknown fields are rejected', () => {
     assert.equal(normalizeNativeSessionWorkLinks(input, AT).ok, false, JSON.stringify(input));
 });
 
-test('auto links skip dismissed identities and report overflow instead of dropping it', () => {
+test('auto overflow is durable, deduped, promoted into free room, and dropped on dismissal', () => {
   const current = { workLinks: emptyNativeSessionWorkLinks(), dismissedAutoLinks: ['dropIds:d1'] };
-  const dropIds = Array.from({ length: NATIVE_SESSION_LINK_CAPS.dropIds + 2 }, (_, i) => `d${i}`);
+  const dropIds = Array.from({ length: NATIVE_SESSION_LINK_CAPS.dropIds + 3 }, (_, i) => `d${i}`);
   const merged = mergeNativeSessionAutoLinks(current, { dropIds }, AT);
   assert.equal(merged.workLinks.dropIds.includes('d1'), false);
   assert.equal(merged.workLinks.dropIds.length, NATIVE_SESSION_LINK_CAPS.dropIds);
-  assert.deepEqual(merged.overflow.dropIds, [`d${NATIVE_SESSION_LINK_CAPS.dropIds + 1}`]);
+  const parked = [
+    `d${NATIVE_SESSION_LINK_CAPS.dropIds + 1}`,
+    `d${NATIVE_SESSION_LINK_CAPS.dropIds + 2}`,
+  ];
+  assert.deepEqual(merged.autoOverflow.dropIds, parked);
+  const again = mergeNativeSessionAutoLinks(merged, { dropIds: parked }, AT);
+  assert.deepEqual(again.autoOverflow.dropIds, parked);
+  // Freeing room promotes the oldest overflow link; dismissing an overflow link removes it for good.
+  const freed = applyNativeSessionLinksUpdate(
+    again,
+    { remove: { dropIds: ['d0', parked[1]] } },
+    AT,
+  );
+  assert.ok(freed.ok);
+  assert.equal(freed.value.workLinks.dropIds.at(-1), parked[0]);
+  assert.deepEqual(freed.value.autoOverflow.dropIds, []);
+  assert.ok(freed.value.dismissedAutoLinks.includes(`dropIds:${parked[1]}`));
 });
 
 test('removing an auto link dismisses it; a manual re-add clears the dismissal', () => {

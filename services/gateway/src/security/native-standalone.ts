@@ -6,7 +6,11 @@ import { issuedNodeAssignments, resolveNativeExecutionNode } from '../runners/na
 
 import { readCredentialStoreSnapshot, VIRTUAL_PRINCIPAL_IDS } from './credential-store.js';
 import { requireGenerationZeroOwner } from './native-node.js';
-import { localNativeOwner, localNativeOwnerEnvKey } from './native-owner.js';
+import {
+  localNativeOwner,
+  localNativeOwnerEnvKey,
+  requireNativeSessionOwner,
+} from './native-owner.js';
 
 /** Standalone supervision is an explicit person-admin capability, never node ownership. */
 export function isStandaloneAdmin(principal: Principal): boolean {
@@ -98,4 +102,11 @@ export function standaloneOwner(principal: Principal, executionNodeId: string): 
       );
   }
   return owner;
+}
+
+/** The native owner a route acts for: the caller's own scope, or an admin's standalone owner. */
+export function nativeRouteOwner(actingPrincipal: Principal, executionNodeId: string): string {
+  return isStandaloneAdmin(actingPrincipal)
+    ? standaloneOwner(actingPrincipal, executionNodeId)
+    : requireNativeSessionOwner();
 }

@@ -14,29 +14,38 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import {
+  emptyNativeSessionWorkLinks,
   isNativeSessionId,
+  type NativeSessionAutoOverflow,
   type NativeSessionHierarchy,
   nativeSessionPrKey,
   nativeSessionTicketKey,
   type NativeSessionWorkLinks,
-  type NativeSessionWorkLinksInput,
 } from '@farmslot/protocol';
 
-export interface SessionLinksRecord {
-  version: 1;
-  sessionId: string;
+/** A native session id is minted per execution node, so only the pair names a session. */
+export interface SessionRef {
   executionNodeId: string;
-  /** Native owner principal; the only scope allowed to edit or claim this session. */
+  sessionId: string;
+}
+
+export interface SessionLinksRecord extends SessionRef {
+  version: 1;
+  /** Native owner principal; the only scope allowed to read, edit, or claim this session. */
   ownerPrincipalId: string;
-  /** Authenticated principal that launched it, when an admin acted for a standalone owner. */
+  /** Audit only: the authenticated principal that launched it for a standalone owner. */
   requestedByPrincipalId?: string;
   hierarchy?: NativeSessionHierarchy;
   workLinks: NativeSessionWorkLinks;
   dismissedAutoLinks: string[];
+  /** Auto links past a cap, bounded, so an index rebuild restores them. */
+  autoOverflow: NativeSessionAutoOverflow;
   title?: string;
   openingPromptSnippet?: string;
   updatedAt: string;
 }
+
+const LINK_LISTS = ['prs', 'tickets', 'runIds', 'dropIds'] as const;
 
 function isRecord(value: unknown): value is SessionLinksRecord {
   if (!value || typeof value !== 'object') return false;
@@ -47,11 +56,20 @@ function isRecord(value: unknown): value is SessionLinksRecord {
     typeof record.executionNodeId === 'string' &&
     typeof record.ownerPrincipalId === 'string' &&
     Array.isArray(record.dismissedAutoLinks) &&
-    Array.isArray(record.workLinks?.prs) &&
-    Array.isArray(record.workLinks?.tickets) &&
-    Array.isArray(record.workLinks?.runIds) &&
-    Array.isArray(record.workLinks?.dropIds)
+    LINK_LISTS.every(
+      (kind) =>
+        Array.isArray(record.workLinks?.[kind]) && Array.isArray(record.autoOverflow?.[kind]),
+    )
   );
+}
+
+function refKey({ executionNodeId, sessionId }: SessionRef): string {
+  return `${executionNodeId}\u0000${sessionId}`;
+}
+
+/** `<uuid>@<encoded node>.json`; the name is checked against the record it holds. */
+function recordFile({ executionNodeId, sessionId }: SessionRef): string {
+  return `${sessionId}@${encodeURIComponent(executionNodeId)}.json`;
 }
 
 export class SessionLinksStore {
@@ -62,13 +80,14 @@ export class SessionLinksStore {
     if (this.records) return this.records;
     const records = new Map<string, SessionLinksRecord>();
     const names = existsSync(this.dir) ? readdirSync(this.dir) : [];
-    // Only `<uuid>.json` records are read; journals and temp files are never opened.
+    // Only `<uuid>@<node>.json` records are read; journals and temp files are never opened.
     for (const name of names) {
-      if (!name.endsWith('.json') || !isNativeSessionId(name.slice(0, -5))) continue;
+      if (!name.endsWith('.json') || !isNativeSessionId(name.slice(0, 36)) || name[36] !== '@')
+        continue;
       const file = path.join(this.dir, name);
       try {
         const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
-        if (isRecord(parsed)) records.set(parsed.sessionId, parsed);
+        if (isRecord(parsed) && recordFile(parsed) === name) records.set(refKey(parsed), parsed);
         else console.warn(`[session-links] ignoring malformed record ${name}`);
       } catch (error) {
         // One unreadable record must not hide every other session's links.
@@ -79,8 +98,8 @@ export class SessionLinksStore {
     return records;
   }
 
-  get(sessionId: string): SessionLinksRecord | undefined {
-    return this.load().get(sessionId);
+  get(ref: SessionRef): SessionLinksRecord | undefined {
+    return this.load().get(refKey(ref));
   }
 
   all(): SessionLinksRecord[] {
@@ -91,7 +110,7 @@ export class SessionLinksStore {
     if (!isNativeSessionId(record.sessionId)) throw new Error('Invalid session-links session id');
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     // Write-then-rename: a crash leaves the previous record or the new one, never a torn file.
-    const file = path.join(this.dir, `${record.sessionId}.json`);
+    const file = path.join(this.dir, recordFile(record));
     const temp = path.join(this.dir, `.${record.sessionId}.${randomUUID()}.tmp`);
     try {
       writeFileSync(temp, JSON.stringify(record), { mode: 0o600 });
@@ -99,26 +118,29 @@ export class SessionLinksStore {
     } finally {
       rmSync(temp, { force: true });
     }
-    this.load().set(record.sessionId, record);
+    this.load().set(refKey(record), record);
   }
 }
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const LINK_TABLES = ['session_prs', 'session_tickets', 'session_runs', 'session_drops'] as const;
-const LINK_COLUMNS = `(session_id TEXT NOT NULL, link_key TEXT NOT NULL, url TEXT, role TEXT,
-  source TEXT NOT NULL, overflow INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session_id, link_key))`;
+// Normalized tables come first and stand alone; FTS is an optional accelerator on top of them.
 const SCHEMA = `
-CREATE TABLE sessions_meta(session_id TEXT PRIMARY KEY, execution_node_id TEXT NOT NULL,
-  owner_principal_id TEXT NOT NULL, parent_session_id TEXT, lane_label TEXT, title TEXT,
-  opening_prompt_snippet TEXT, project TEXT, repo TEXT, branch TEXT, updated_at TEXT NOT NULL);
+CREATE TABLE sessions_meta(id INTEGER PRIMARY KEY, execution_node_id TEXT NOT NULL,
+  session_id TEXT NOT NULL, owner_principal_id TEXT NOT NULL, parent_session_id TEXT,
+  lane_label TEXT, title TEXT, opening_prompt_snippet TEXT, project TEXT, repo TEXT, branch TEXT,
+  updated_at TEXT NOT NULL, UNIQUE(execution_node_id, session_id));
 CREATE INDEX sessions_meta_parent ON sessions_meta(parent_session_id);
 ${LINK_TABLES.map(
-  (table) => `CREATE TABLE ${table}${LINK_COLUMNS};
+  (table) => `CREATE TABLE ${table}(meta_id INTEGER NOT NULL, link_key TEXT NOT NULL, url TEXT,
+  role TEXT, source TEXT NOT NULL, overflow INTEGER NOT NULL, PRIMARY KEY(meta_id, link_key));
 CREATE INDEX ${table}_key ON ${table}(link_key);`,
 ).join('\n')}
-CREATE VIRTUAL TABLE sessions_fts USING fts5(session_id UNINDEXED, title, lane_label,
-  opening_prompt_snippet, branch, link_labels);
 PRAGMA user_version = ${SCHEMA_VERSION};`;
+// Rowid is the sessions_meta id, so an upsert or delete touches one FTS row by integer key.
+const FTS_SCHEMA = `CREATE VIRTUAL TABLE sessions_fts USING fts5(title, lane_label,
+  opening_prompt_snippet, branch, link_labels)`;
+const SEARCH_COLUMNS = ['title', 'lane_label', 'opening_prompt_snippet', 'branch'] as const;
 
 type LinkTable = (typeof LINK_TABLES)[number];
 interface LinkRow {
@@ -128,15 +150,30 @@ interface LinkRow {
   source: string;
 }
 
+export interface SessionLinksIndexOptions {
+  /** Forces the LIKE fallback, as on Node builds whose SQLite lacks FTS5. */
+  fts?: boolean;
+}
+
+function refRow(row: Record<string, unknown>): SessionRef {
+  return { executionNodeId: String(row.execution_node_id), sessionId: String(row.session_id) };
+}
+
 /** Derived metadata index. Owns no manual edit or dismissal; `rebuild` restores it from records. */
 export class SessionLinksIndex {
-  private constructor(private readonly db: DatabaseSync) {}
+  private constructor(
+    private readonly db: DatabaseSync,
+    readonly ftsEnabled: boolean,
+  ) {}
 
   /**
    * Opens the index, recreating it when missing, outdated, or corrupt. `created` tells the caller
    * to rebuild from records.
    */
-  static open(file: string): { index: SessionLinksIndex; created: boolean } {
+  static open(
+    file: string,
+    options: SessionLinksIndexOptions = {},
+  ): { index: SessionLinksIndex; created: boolean } {
     const { DatabaseSync: Database } = process.getBuiltinModule('node:sqlite');
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const connect = () => {
@@ -149,6 +186,7 @@ export class SessionLinksIndex {
       const fresh = new Database(file);
       fresh.exec('PRAGMA journal_mode = WAL');
       fresh.exec(SCHEMA);
+      if (options.fts !== false) createFts(fresh);
       return { db: fresh, created: true };
     };
     let opened: { db: DatabaseSync; created: boolean };
@@ -160,7 +198,10 @@ export class SessionLinksIndex {
       for (const suffix of ['', '-wal', '-shm']) rmSync(`${file}${suffix}`, { force: true });
       opened = connect();
     }
-    return { index: new SessionLinksIndex(opened.db), created: opened.created };
+    const fts = opened.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions_fts'")
+      .get();
+    return { index: new SessionLinksIndex(opened.db, Boolean(fts)), created: opened.created };
   }
 
   close(): void {
@@ -178,31 +219,25 @@ export class SessionLinksIndex {
     }
   }
 
-  private insertLinks(sessionId: string, table: LinkTable, rows: LinkRow[], overflow: boolean) {
-    const insert = this.db.prepare(`INSERT OR IGNORE INTO ${table} VALUES (?, ?, ?, ?, ?, ?)`);
-    for (const row of rows)
-      insert.run(
-        sessionId,
-        row.key,
-        row.url ?? null,
-        row.role ?? null,
-        row.source,
-        overflow ? 1 : 0,
-      );
-  }
-
+  /** Rewrites every row of one session from its record, overflow included, by integer key. */
   private write(record: SessionLinksRecord): void {
-    const { sessionId, workLinks: links } = record;
-    this.db.prepare('DELETE FROM sessions_meta WHERE session_id = ?').run(sessionId);
-    this.db.prepare('DELETE FROM sessions_fts WHERE session_id = ?').run(sessionId);
-    // Overflow auto links live only here, so a record upsert keeps them.
-    for (const table of LINK_TABLES)
-      this.db.prepare(`DELETE FROM ${table} WHERE session_id = ? AND overflow = 0`).run(sessionId);
-    this.db
-      .prepare('INSERT INTO sessions_meta VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(
-        sessionId,
+    const links = record.workLinks;
+    const meta = this.db
+      .prepare(
+        `INSERT INTO sessions_meta(execution_node_id, session_id, owner_principal_id,
+          parent_session_id, lane_label, title, opening_prompt_snippet, project, repo, branch,
+          updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(execution_node_id, session_id) DO UPDATE SET
+          owner_principal_id = excluded.owner_principal_id,
+          parent_session_id = excluded.parent_session_id, lane_label = excluded.lane_label,
+          title = excluded.title, opening_prompt_snippet = excluded.opening_prompt_snippet,
+          project = excluded.project, repo = excluded.repo, branch = excluded.branch,
+          updated_at = excluded.updated_at
+        RETURNING id`,
+      )
+      .get(
         record.executionNodeId,
+        record.sessionId,
         record.ownerPrincipalId,
         record.hierarchy?.parentSessionId ?? null,
         record.hierarchy?.laneLabel ?? null,
@@ -213,17 +248,35 @@ export class SessionLinksIndex {
         links.branch ?? null,
         record.updatedAt,
       );
-    const rows = linkRows(links);
-    for (const table of LINK_TABLES) this.insertLinks(sessionId, table, rows[table], false);
+    const id = Number(meta?.id);
+    const listed = linkRows(links);
+    const parked = linkRows({ ...emptyNativeSessionWorkLinks(), ...record.autoOverflow });
+    for (const table of LINK_TABLES) {
+      this.db.prepare(`DELETE FROM ${table} WHERE meta_id = ?`).run(id);
+      const insert = this.db.prepare(`INSERT OR IGNORE INTO ${table} VALUES (?, ?, ?, ?, ?, ?)`);
+      for (const [rows, overflow] of [
+        [listed[table], 0],
+        [parked[table], 1],
+      ] as const)
+        for (const row of rows)
+          insert.run(id, row.key, row.url ?? null, row.role ?? null, row.source, overflow);
+    }
+    if (!this.ftsEnabled) return;
+    const labels = [listed, parked].flatMap((rows) =>
+      [...rows.session_prs, ...rows.session_tickets].map((row) => row.key),
+    );
+    this.db.prepare('DELETE FROM sessions_fts WHERE rowid = ?').run(id);
     this.db
-      .prepare('INSERT INTO sessions_fts VALUES (?, ?, ?, ?, ?, ?)')
+      .prepare(
+        'INSERT INTO sessions_fts(rowid, title, lane_label, opening_prompt_snippet, branch, link_labels) VALUES (?, ?, ?, ?, ?, ?)',
+      )
       .run(
-        sessionId,
+        id,
         record.title ?? '',
         record.hierarchy?.laneLabel ?? '',
         record.openingPromptSnippet ?? '',
         links.branch ?? '',
-        [...rows.session_prs, ...rows.session_tickets].map((row) => row.key).join(' '),
+        labels.join(' '),
       );
   }
 
@@ -231,52 +284,70 @@ export class SessionLinksIndex {
     this.transaction(() => this.write(record));
   }
 
-  /** Auto links past the per-session cap stay searchable without growing the record. */
-  addOverflow(sessionId: string, input: NativeSessionWorkLinksInput): void {
-    const rows = linkRows({
-      prs: (input.prs ?? []).map((pr) => ({ ...pr, source: 'auto', attachedAt: '' })),
-      tickets: (input.tickets ?? []).map((ticket) => ({
-        ...ticket,
-        source: 'auto',
-        attachedAt: '',
-      })),
-      runIds: input.runIds ?? [],
-      dropIds: input.dropIds ?? [],
-    });
-    this.transaction(() => {
-      for (const table of LINK_TABLES) this.insertLinks(sessionId, table, rows[table], true);
-    });
-  }
-
-  /** Replace the whole index from durable records. Overflow-only auto links are not restored. */
+  /** Replace the whole index from durable records. */
   rebuild(records: readonly SessionLinksRecord[]): void {
     this.transaction(() => {
-      this.db.exec('DELETE FROM sessions_meta; DELETE FROM sessions_fts');
+      this.db.exec('DELETE FROM sessions_meta');
+      if (this.ftsEnabled) this.db.exec('DELETE FROM sessions_fts');
       for (const table of LINK_TABLES) this.db.exec(`DELETE FROM ${table}`);
       for (const record of records) this.write(record);
     });
   }
 
-  sessionsLinkedTo(table: LinkTable, key: string): string[] {
+  sessionsLinkedTo(table: LinkTable, key: string): SessionRef[] {
     return this.db
-      .prepare(`SELECT session_id FROM ${table} WHERE link_key = ? ORDER BY session_id`)
+      .prepare(
+        `SELECT m.execution_node_id, m.session_id FROM ${table} l
+          JOIN sessions_meta m ON m.id = l.meta_id WHERE l.link_key = ?
+          ORDER BY m.execution_node_id, m.session_id`,
+      )
       .all(key)
-      .map((row) => String(row.session_id));
+      .map(refRow);
   }
 
-  linkKeys(table: LinkTable, sessionId: string): string[] {
+  linkKeys(table: LinkTable, ref: SessionRef): string[] {
     return this.db
-      .prepare(`SELECT link_key FROM ${table} WHERE session_id = ? ORDER BY link_key`)
-      .all(sessionId)
+      .prepare(
+        `SELECT l.link_key FROM ${table} l JOIN sessions_meta m ON m.id = l.meta_id
+          WHERE m.execution_node_id = ? AND m.session_id = ? ORDER BY l.link_key`,
+      )
+      .all(ref.executionNodeId, ref.sessionId)
       .map((row) => String(row.link_key));
   }
 
-  search(text: string): string[] {
-    const phrase = `"${text.replaceAll('"', '""')}"`;
+  search(text: string): SessionRef[] {
+    if (this.ftsEnabled)
+      return this.db
+        .prepare(
+          `SELECT m.execution_node_id, m.session_id FROM sessions_fts f
+            JOIN sessions_meta m ON m.id = f.rowid WHERE sessions_fts MATCH ? ORDER BY f.rank`,
+        )
+        .all(`"${text.replaceAll('"', '""')}"`)
+        .map(refRow);
+    // Without FTS5 the same fields are scanned with LIKE over the normalized tables.
+    const like = `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    const fields = SEARCH_COLUMNS.map((column) => `m.${column} LIKE $like ESCAPE '\\'`);
+    const linked = ['session_prs', 'session_tickets'].map(
+      (table) =>
+        `EXISTS (SELECT 1 FROM ${table} l WHERE l.meta_id = m.id AND l.link_key LIKE $like ESCAPE '\\')`,
+    );
     return this.db
-      .prepare('SELECT session_id FROM sessions_fts WHERE sessions_fts MATCH ? ORDER BY rank')
-      .all(phrase)
-      .map((row) => String(row.session_id));
+      .prepare(
+        `SELECT m.execution_node_id, m.session_id FROM sessions_meta m
+          WHERE ${[...fields, ...linked].join(' OR ')} ORDER BY m.updated_at DESC`,
+      )
+      .all({ like })
+      .map(refRow);
+  }
+}
+
+/** SQLite builds without the fts5 module keep the normalized index and search with LIKE. */
+function createFts(db: DatabaseSync): void {
+  try {
+    db.exec(FTS_SCHEMA);
+  } catch (error) {
+    if (!/no such module: fts5/.test(String(error))) throw error;
+    console.warn('[session-links] SQLite has no FTS5; session search falls back to LIKE');
   }
 }
 

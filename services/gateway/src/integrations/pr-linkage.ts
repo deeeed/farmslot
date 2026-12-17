@@ -458,7 +458,6 @@ export async function recordRunPRPublication(
     },
     options.assertCurrent,
   );
-  attachRunPublication(runId, pr);
   // Historical updates must not re-enter live execution/backlog event projections.
   if (!committed.archivedAt) {
     try {
@@ -468,6 +467,13 @@ export async function recordRunPRPublication(
       if (!options.onProjectionFailure) throw error;
       options.onProjectionFailure(error);
     }
+  }
+  try {
+    attachRunPublication(runId, pr);
+  } catch (error) {
+    // Session links are a derived projection of the durable publication; never fail it.
+    if (options.onProjectionFailure) options.onProjectionFailure(error);
+    else console.warn(`[session-links] publication link failed for ${runId}: ${String(error)}`);
   }
   return committed;
 }
