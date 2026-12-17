@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 
 import {
+  COPILOT_PIN_LABEL,
   defaultNativeSessionPinLabel,
+  isCopilotNativePin,
   isSlotPinned,
   isWorkspacePinned,
   listPinnedNativeSessions,
@@ -205,4 +207,29 @@ test('native session pins stay isolated per signed-in workspace scope', () => {
     listPinnedNativeSessions('gw-a|bob').map((pin) => pin.label),
     ['Bob session'],
   );
+});
+
+test('isCopilotNativePin matches the live Co-Pilot target and legacy Co-Pilot-labelled pins only', () => {
+  const base = { createdAt: 'now', updatedAt: 'now' };
+  const live = { sessionId: 'sess-new', executionNodeId: 'node-a' };
+  assert.equal(
+    isCopilotNativePin({ ...base, nativeSessionId: 'sess-new', executionNodeId: 'node-a' }, live),
+    true,
+  );
+  assert.equal(
+    isCopilotNativePin({ ...base, nativeSessionId: 'sess-new', executionNodeId: 'node-b' }, live),
+    false,
+  );
+  assert.equal(
+    isCopilotNativePin(
+      { ...base, nativeSessionId: 'sess-old', executionNodeId: 'node-a', label: COPILOT_PIN_LABEL },
+      live,
+    ),
+    true,
+  );
+  assert.equal(
+    isCopilotNativePin({ ...base, nativeSessionId: 'sess-x', executionNodeId: 'local' }, null),
+    false,
+  );
+  assert.equal(isCopilotNativePin({ ...base, slotId: 'slot-1', label: COPILOT_PIN_LABEL }), false);
 });

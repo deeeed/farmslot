@@ -1,4 +1,5 @@
 import {
+  type CopilotRuntimeSession,
   hasUnsettledRunExecution,
   isTerminalRunStatus,
   type RunListRow,
@@ -7,21 +8,40 @@ import {
 } from '@farmslot/protocol';
 
 import { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js';
-import type {
-  PinnedRunPreference,
-  PinnedSlotPreference,
-  PinnedWorkspacePreference,
+import {
+  isCopilotNativePin,
+  type PinnedRunPreference,
+  type PinnedSlotPreference,
+  type PinnedWorkspacePreference,
 } from '../../utils/pinned-slots.js';
-import { isPinnedNativeSessionVisible } from '../app-shell-nav-model.js';
+import {
+  isPinnedNativeSessionVisible,
+  type PinnedNativeSessionDisplay,
+  pinnedNativeSessionStatusColor,
+} from '../app-shell-nav-model.js';
 import { runStatusColor } from '../runs/run-display-primitives.js';
 
 import type { AppShellHost } from './types.js';
 
-export function filteredPinnedSlots(host: AppShellHost): PinnedWorkspacePreference[] {
+/** Saved pins minus any Co-Pilot native pin, which the dedicated #1 shortcut already covers. */
+export function nonCopilotPinnedWorkspaces(
+  host: Pick<AppShellHost, 'pinnedSlots' | 'pinnedCopilotSession'>,
+): PinnedWorkspacePreference[] {
+  const target = host.pinnedCopilotSession?.nativeSession;
+  return host.pinnedSlots.filter((pin) => !isCopilotNativePin(pin, target));
+}
+
+export function filteredPinnedSlots(
+  host: Pick<
+    AppShellHost,
+    'pinnedSlots' | 'pinnedCopilotSession' | 'globalFilters' | 'fleetSlots' | 'runs'
+  >,
+): PinnedWorkspacePreference[] {
+  const pins = nonCopilotPinnedWorkspaces(host);
   const { projects, machines } = host.globalFilters;
-  if (projects.length === 0 && machines.length === 0) return host.pinnedSlots;
+  if (projects.length === 0 && machines.length === 0) return pins;
   const localGatewayMachine = resolveLocalGatewayMachine(host.fleetSlots);
-  return host.pinnedSlots.filter((pin) => {
+  return pins.filter((pin) => {
     if ('nativeSessionId' in pin) {
       return isPinnedNativeSessionVisible(pin, host.globalFilters, localGatewayMachine);
     }
@@ -241,5 +261,58 @@ export function resolvePinnedSlotShortcutView(
     machine: slot?.machine ?? run?.reviewWorkspace?.machine,
     href: resolvePinnedSlotHref(slotId, runId, run),
     workerTitle: pinnedSlotWorkerTitle(worker),
+  };
+}
+
+/** Rollover-safe Co-Pilot shortcut: keyed to the runtime, never to one native session ID. */
+export function resolveCopilotPinnedShortcutView(
+  host: Pick<
+    AppShellHost,
+    'featureFlags' | 'shownWorkspaceAccess' | 'route' | 'nativeSessionParam'
+  > & { pinnedCopilotSession: CopilotRuntimeSession | null },
+): PinnedNativeSessionDisplay | null {
+  if (!host.featureFlags.copilot || host.shownWorkspaceAccess !== 'farm') return null;
+  const copilot = host.pinnedCopilotSession;
+  const status = copilot?.status ?? 'offline';
+  const needsAttention = status === 'failed' || status === 'ambiguous';
+  return {
+    displayLabel: 'Co-Pilot',
+    summary: copilot
+      ? [copilot.runner, copilot.model, copilot.effort].filter(Boolean).join(' · ')
+      : '',
+    statusLabel: needsAttention ? `${status} · needs attention` : status,
+    statusColor: needsAttention ? '#ffcc00' : pinnedNativeSessionStatusColor(status),
+    needsAttention,
+    badge: 'Co-Pilot',
+    href: '#copilot',
+    selected: host.route === 'copilot' && !host.nativeSessionParam,
+    isCopilot: true,
+    title: ['Co-Pilot', status, copilot?.terminalReason].filter(Boolean).join(' · '),
+    executionNodeId: copilot?.nativeSession?.executionNodeId ?? 'local',
+  };
+}
+
+export type PinnedWorkspacesNavHost = Parameters<typeof filteredPinnedSlots>[0] &
+  Parameters<typeof resolveCopilotPinnedShortcutView>[0];
+
+export interface PinnedWorkspacesNavView {
+  /** Always first when present: Co-Pilot is pinned #1 ahead of saved pins. */
+  copilot: PinnedNativeSessionDisplay | null;
+  pins: PinnedWorkspacePreference[];
+  countLabel: string;
+  emptyLabel: string | null;
+}
+
+export function resolvePinnedWorkspacesNav(host: PinnedWorkspacesNavHost): PinnedWorkspacesNavView {
+  const copilot = resolveCopilotPinnedShortcutView(host);
+  const pins = filteredPinnedSlots(host);
+  const extra = copilot ? 1 : 0;
+  const saved = nonCopilotPinnedWorkspaces(host).length;
+  const hidden = saved - pins.length;
+  return {
+    copilot,
+    pins,
+    countLabel: `${pins.length + extra}${hidden > 0 ? `/${saved + extra}` : ''}`,
+    emptyLabel: pins.length + extra > 0 ? null : hidden > 0 ? 'hidden by filters' : 'none',
   };
 }

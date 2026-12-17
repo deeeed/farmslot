@@ -255,7 +255,9 @@ export interface CopilotSoulGetParams {}
 
 export interface CopilotSoulGetResult {
   path: string;
+  /** Operator custom layer (SOUL.md); empty when no custom layer is set. */
   content: string;
+  /** Bundled Co-Pilot playbook, always applied before the custom layer. */
   defaultContent: string;
   isCustom: boolean;
   updatedAt?: string;

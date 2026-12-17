@@ -1,0 +1,1 @@
+- `copilot.soul.get` and `copilot.soul.set` return the operator custom layer in `content` (empty when unset) and the bundled playbook in `defaultContent`.

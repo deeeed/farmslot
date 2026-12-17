@@ -1,0 +1,3 @@
+- Co-Pilot is pinned first in the sidebar's Pinned workspaces with its live status, runner and model, and a needs-attention badge when it fails. Clicking it opens the full Co-Pilot view, and older Co-Pilot pins no longer show up twice.
+- The Cmd+J Co-Pilot overlay header has an Open full view button that closes the overlay and opens the full Co-Pilot view.
+- The Co-Pilot Soul tab shows the bundled playbook read-only and edits only your custom operating procedures, which now add to the bundled playbook instead of replacing it.

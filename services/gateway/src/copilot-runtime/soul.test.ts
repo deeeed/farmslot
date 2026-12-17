@@ -11,12 +11,13 @@ import { CopilotRuntimeStore } from './session-store.js';
 import {
   DEFAULT_COPILOT_SOUL,
   formatCopilotSoulForBootstrap,
+  formatCopilotSoulSections,
   readCopilotSoul,
   writeCopilotSoul,
 } from './soul.js';
 import { testController } from './test-helpers.js';
 
-test('readCopilotSoul returns default template when no custom SOUL.md exists', async (t) => {
+test('readCopilotSoul returns an empty custom layer plus the bundled playbook when no SOUL.md exists', async (t) => {
   const home = await mkdtemp(path.join(tmpdir(), 'copilot-soul-default-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const store = new CopilotRuntimeStore(home);
@@ -24,9 +25,11 @@ test('readCopilotSoul returns default template when no custom SOUL.md exists', a
   const soul = await readCopilotSoul(store);
   assert.equal(soul.path, path.join(home, 'copilot-runtime', 'SOUL.md'));
   assert.equal(soul.isCustom, false);
-  assert.equal(soul.content, DEFAULT_COPILOT_SOUL);
+  assert.equal(soul.content, '');
   assert.equal(soul.defaultContent, DEFAULT_COPILOT_SOUL);
   assert.match(soul.defaultContent, /`visual`/);
+  assert.match(soul.defaultContent, /farmslot chat send copilot --queue --message/);
+  assert.match(soul.defaultContent, /detached `tmux`/);
   assert.match(soul.defaultContent, /--fs-\*/);
   assert.equal(soul.updatedAt, undefined);
 });
@@ -60,11 +63,12 @@ test('writeCopilotSoul writes atomically with 0600 perms, validates size/emptine
   const reset = await writeCopilotSoul(store, { reset: true });
   assert.equal(reset.isCustom, false);
   assert.equal(reset.restartRecommended, true);
-  assert.equal(reset.content, DEFAULT_COPILOT_SOUL);
+  assert.equal(reset.content, '');
+  assert.equal(reset.defaultContent, DEFAULT_COPILOT_SOUL);
 
   const afterReset = await readCopilotSoul(store);
   assert.equal(afterReset.isCustom, false);
-  assert.equal(afterReset.content, DEFAULT_COPILOT_SOUL);
+  assert.equal(afterReset.content, '');
 });
 
 test('formatCopilotSoulForBootstrap redacts secrets and bounds oversized files', () => {
@@ -78,6 +82,28 @@ test('formatCopilotSoulForBootstrap redacts secrets and bounds oversized files',
   const huge = formatCopilotSoulForBootstrap('X'.repeat(MAX_COPILOT_SOUL_BYTES + 2_000));
   assert.ok(Buffer.byteLength(huge, 'utf8') <= MAX_COPILOT_SOUL_BYTES + 64);
   assert.match(huge, /truncated/);
+  assert.equal(formatCopilotSoulForBootstrap('  \n\t '), '');
+});
+
+test('formatCopilotSoulSections always keeps the bundled playbook and appends only a non-empty custom layer', () => {
+  const bundled = `## Bundled Co-Pilot Playbook\n${DEFAULT_COPILOT_SOUL.trim()}`;
+  assert.deepEqual(formatCopilotSoulSections(undefined), [bundled]);
+  assert.deepEqual(formatCopilotSoulSections(' \n '), [bundled]);
+
+  const layered = formatCopilotSoulSections(
+    '# Ops\n- Auto-merge green PRs on owned repos. token=ghp_12345678901234567890\n',
+  );
+  assert.equal(layered.length, 2);
+  assert.equal(layered[0], bundled);
+  assert.match(layered[1]!, /^## Operator Custom Instructions \(SOUL\.md\)\n/);
+  assert.match(layered[1]!, /specialize or override the bundled default/);
+  assert.match(layered[1]!, /Auto-merge green PRs on owned repos\./);
+  assert.doesNotMatch(layered[1]!, /ghp_/);
+
+  const capped = formatCopilotSoulSections('Y'.repeat(MAX_COPILOT_SOUL_BYTES + 4_000));
+  assert.equal(capped[0], bundled);
+  assert.match(capped[1]!, /truncated to 16384 bytes/);
+  assert.ok(Buffer.byteLength(capped[1]!, 'utf8') <= MAX_COPILOT_SOUL_BYTES + 512);
 });
 
 test('controller getSoul and setSoul persist SOUL.md and refresh bootstrap.md', async (t) => {
@@ -112,14 +138,21 @@ test('controller getSoul and setSoul persist SOUL.md and refresh bootstrap.md', 
   assert.equal(updated.restartRecommended, true);
 
   const bootstrap = await readFile(store.bootstrapPath, 'utf8');
-  assert.match(bootstrap, /## Co-Pilot Soul \(SOUL\.md\)/);
-  assert.match(bootstrap, /Lead with slot health\./);
+  assert.match(bootstrap, /## Bundled Co-Pilot Playbook\n# Farmslot Co-Pilot Playbook/);
+  assert.match(bootstrap, /## Operator Custom Instructions \(SOUL\.md\)/);
+  assert.ok(
+    bootstrap.indexOf('Lead with slot health.') >
+      bootstrap.indexOf('## Operator Custom Instructions (SOUL.md)'),
+  );
+  // The custom layer is additive: bundled defaults stay in bootstrap.md.
+  assert.match(bootstrap, /farmslot chat send copilot --queue/);
 
   const reset = await controller.setSoul({ reset: true });
   assert.equal(reset.isCustom, false);
   const refreshedBootstrap = await readFile(store.bootstrapPath, 'utf8');
   assert.doesNotMatch(refreshedBootstrap, /Lead with slot health\./);
-  assert.match(refreshedBootstrap, /# Farmslot Co-Pilot Soul/);
+  assert.doesNotMatch(refreshedBootstrap, /## Operator Custom Instructions/);
+  assert.match(refreshedBootstrap, /## Bundled Co-Pilot Playbook\n# Farmslot Co-Pilot Playbook/);
 });
 
 test('controller setSoul serializes overlapping saves, enforces queued authorization, and reports bootstrapRefreshed accurately', async (t) => {

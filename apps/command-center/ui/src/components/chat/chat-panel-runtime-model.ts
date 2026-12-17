@@ -96,7 +96,8 @@ export function utf8ByteLength(value: string): number {
 }
 
 export function validateCopilotSoulDraft(draft: string): string | null {
-  if (!draft.trim()) return 'SOUL.md cannot be empty. Use Reset to Default to restore the default.';
+  if (!draft.trim())
+    return 'SOUL.md cannot be empty. Use Clear Custom Layer to keep only the bundled playbook.';
   const bytes = utf8ByteLength(draft);
   if (bytes > MAX_COPILOT_SOUL_BYTES) {
     return `SOUL.md exceeds the ${Math.round(MAX_COPILOT_SOUL_BYTES / 1024)} KB limit (${bytes.toLocaleString()} / ${MAX_COPILOT_SOUL_BYTES.toLocaleString()} bytes).`;

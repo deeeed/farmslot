@@ -10,7 +10,7 @@ import { formatCopilotHandoverForBootstrap, readCopilotHandover } from './handov
 import { copilotLocalGatewayUrl } from './launcher.js';
 import { formatCopilotMemoryForBootstrap, readCopilotMemory } from './memory.js';
 import { CopilotRuntimeStore, redactCopilotValue } from './session-store.js';
-import { DEFAULT_COPILOT_SOUL, formatCopilotSoulForBootstrap, readCopilotSoul } from './soul.js';
+import { formatCopilotSoulSections, readCopilotSoul } from './soul.js';
 
 /** Strip embedded HTTP(S) credentials before writing any remote identity into the bootstrap brief. */
 export function sanitizeRepoIdentity(repoUrl: string | undefined): string | undefined {
@@ -142,12 +142,11 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
         localGatewayUrl,
         ...(projectsIndex.length ? { projectsIndex } : {}),
       };
-  const soulSection = formatCopilotSoulForBootstrap(input.soul ?? DEFAULT_COPILOT_SOUL);
 
   return [
     '# Gateway Co-Pilot Agent Runtime Bootstrap',
     `Generated deterministically at ${input.generatedAt}. This is context, not authorization.`,
-    `## Co-Pilot Soul (SOUL.md)\n${soulSection}`,
+    ...formatCopilotSoulSections(input.soul),
     ...(formattedOperatorMemory
       ? [
           [
@@ -200,6 +199,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
         'FARMSLOT_HOME and FARMSLOT_URL are pre-configured (and GW_URL is unset) in your session environment. Include `--url` in `farmslot` commands so routing targets this exact gateway even if an older `farmslot` binary is on PATH.',
       localGatewayUrl,
       rpcTemplate: `farmslot --url ${localGatewayUrl} --json rpc <method> '<json>'`,
+      workerCallback: 'farmslot chat send copilot --queue --message "<summary>"',
       coldBootRule:
         'On initial boot, read this brief once, reply with a single brief ready line (e.g. "Co-Pilot ready."), and wait for the operator — zero proactive scans or wasted tokens.',
       playbookSkill: {

@@ -3,7 +3,12 @@ import { mock, test } from 'node:test';
 
 import { nothing } from 'lit';
 
-import type { NativeSessionInfo, RunListRow } from '@farmslot/protocol';
+import type {
+  CopilotRuntimeSession,
+  FeatureFlagsMap,
+  NativeSessionInfo,
+  RunListRow,
+} from '@farmslot/protocol';
 
 import { colors, selectedItemDeclarations } from '../../styles/theme-tokens.js';
 import { litText } from '../../testing/lit-text.js';
@@ -35,8 +40,13 @@ mock.module('../../gateway-client.js', {
   namedExports: { gateway: { connectionState: 'connected' } },
 });
 
-const { pinnedAriaCurrent, renderPinnedNativeSessionShortcut, renderPinnedSlotShortcut } =
-  await import('./pinned-slots-renderers.js');
+const {
+  pinnedAriaCurrent,
+  renderPinnedNativeSessionShortcut,
+  renderPinnedSessionCard,
+  renderPinnedSlotShortcut,
+} = await import('./pinned-slots-renderers.js');
+const { resolvePinnedWorkspacesNav } = await import('./pinned-slots-model.js');
 
 const now = '2026-12-02T00:00:00.000Z';
 
@@ -183,4 +193,142 @@ test('a pinned run with an open decision says it needs attention next to its sta
   const text = litText(renderPinnedSlotShortcut(slotHost('run', [pending]), runPin));
   assert.match(text, /fa-active-run-worker-dot"><\/span>done · needs attention/);
   assert.match(text, /title=Run status: done · needs attention/);
+});
+
+const FLAGS: FeatureFlagsMap = {
+  copilot: true,
+  copilotOverlay: true,
+  devices: true,
+  drops: true,
+  alphaFeatures: true,
+};
+
+function copilotRuntime(
+  status: CopilotRuntimeSession['status'] = 'running',
+  terminalReason?: string,
+): CopilotRuntimeSession {
+  return {
+    runtimeId: 'gateway-copilot',
+    status,
+    nativeSession: { sessionId: 'sess-copilot-new', executionNodeId: 'node-a' },
+    runner: 'pi',
+    model: 'example/model',
+    effort: 'high',
+    autostart: true,
+    safetyTier: 'sandboxed',
+    checkout: {
+      path: '/dev/farmslot',
+      branch: 'main',
+      head: 'abc',
+      dirtyFileCount: 0,
+      dirtyPaths: [],
+    },
+    workload: {
+      severity: 'normal',
+      totals: {
+        implementation: 0,
+        review: 0,
+        reviewRework: 0,
+        ciFix: 0,
+        fullQa: 0,
+        recipe: 0,
+        prepare: 0,
+        devServer: 0,
+        copilot: 1,
+        total: 1,
+      },
+      hosts: [],
+      policy: {
+        singleton: true,
+        automaticCancellation: false,
+        automaticDispatch: false,
+        automaticFanOut: false,
+      },
+    },
+    lastDelivery: { id: 'del-1', state: 'idle', requestedAt: now },
+    updatedAt: now,
+    dangerousLaunch: {
+      fingerprint: 'fp-1',
+      typedPhrase: 'RUN DANGEROUS COPILOT',
+      warning: 'Dangerous mode grants unrestricted tool execution.',
+      checkout: '/dev/farmslot',
+      branch: 'main',
+      head: 'abc',
+      dirtyFileCount: 0,
+      runner: 'pi',
+      model: 'example/model',
+      safetyTier: 'dangerous',
+    },
+    ...(terminalReason ? { terminalReason } : {}),
+  };
+}
+
+function navHost(route: 'copilot' | 'fleet', copilot: CopilotRuntimeSession | null) {
+  return {
+    pinnedSlots: [
+      // Legacy manual pin of an older Co-Pilot session (rolled over since).
+      { ...pin('sess-copilot-old'), label: 'Co-Pilot' },
+      // Manual pin of the live Co-Pilot session without the default label.
+      pin('sess-copilot-new'),
+      pin('sess-waiting'),
+    ],
+    pinnedCopilotSession: copilot,
+    globalFilters: { projects: [], machines: [] },
+    fleetSlots: [],
+    runs: [],
+    featureFlags: FLAGS,
+    shownWorkspaceAccess: 'farm' as const,
+    route,
+    nativeSessionParam: '',
+  };
+}
+
+test('Co-Pilot is pinned #1 and legacy or live Co-Pilot pins never render a second time', () => {
+  const nav = resolvePinnedWorkspacesNav(navHost('fleet', copilotRuntime()));
+  assert.ok(nav.copilot, 'Co-Pilot shortcut present');
+  assert.deepEqual(
+    nav.pins.map((entry) => ('nativeSessionId' in entry ? entry.nativeSessionId : '')),
+    ['sess-waiting'],
+  );
+  assert.equal(nav.countLabel, '2');
+  assert.equal(nav.emptyLabel, null);
+  assert.equal(nav.copilot.summary, 'pi · example/model · high');
+  assert.equal(nav.copilot.href, '#copilot');
+
+  // Flag off or non-farm workspace: no shortcut, saved pins unchanged.
+  const off = resolvePinnedWorkspacesNav({
+    ...navHost('fleet', copilotRuntime()),
+    featureFlags: { ...FLAGS, copilot: false },
+  });
+  assert.equal(off.copilot, null);
+  assert.equal(off.countLabel, '1');
+});
+
+test('Co-Pilot shortcut links to #copilot with aria-current=page only on the full-pane route', () => {
+  const active = resolvePinnedWorkspacesNav(navHost('copilot', copilotRuntime())).copilot!;
+  const activeText = litText(renderPinnedSessionCard(active, 'copilot', null, 'copilot'));
+  assert.match(activeText, /href=#copilot/);
+  assert.match(activeText, /data-pinned-native-session=copilot/);
+  assert.match(activeText, /aria-current=page/);
+  assert.match(activeText, /class="fa-active-run active"/);
+  assert.match(activeText, /fa-active-run-worker-dot"><\/span>running/);
+
+  const idle = resolvePinnedWorkspacesNav(navHost('fleet', copilotRuntime())).copilot!;
+  assert.doesNotMatch(
+    litText(renderPinnedSessionCard(idle, 'fleet', null, 'copilot')),
+    /aria-current=(page|true)/,
+  );
+
+  const failed = resolvePinnedWorkspacesNav(
+    navHost('fleet', copilotRuntime('failed', 'provider offline')),
+  ).copilot!;
+  const failedText = litText(renderPinnedSessionCard(failed, 'fleet', null, 'copilot'));
+  assert.match(failedText, /fa-active-run-worker-dot"><\/span>failed · needs attention/);
+  assert.match(failedText, /provider offline/);
+  // The runtime shortcut is not a saved pin, so it offers no unpin button.
+  assert.doesNotMatch(failedText, /fa-active-run-unpin/);
+
+  // Unknown runtime still renders a rollover-safe shortcut instead of disappearing.
+  const unknown = resolvePinnedWorkspacesNav(navHost('fleet', null)).copilot!;
+  assert.equal(unknown.statusLabel, 'offline');
 });
