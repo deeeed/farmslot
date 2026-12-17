@@ -105,7 +105,6 @@ export function syncRoadmapEditor(host: RoadmapPanelHost, item: RoadmapItem | nu
     host._refineCommand = '';
     host._refineSafetyTier = '';
     host._refineTransport = '';
-    host._refineTransport = '';
     host._refinementSessionLoading = '';
     host._existingRefinementSession = null;
     host._promotionDrafts = [];

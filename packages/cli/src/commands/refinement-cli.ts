@@ -38,9 +38,10 @@ export function refineRpcParams(opts: RefineCliOptions): Record<string, unknown>
 }
 
 function sessionLine(result: RefinementSessionTransportStatus & { attachCommand: string }): string {
-  return result.transport === 'native' && result.nativeSession
+  if (result.transport !== 'native') return `attach: ${result.attachCommand}`;
+  return result.nativeSession
     ? `chat: farmslot chat read ${result.nativeSession.sessionId}`
-    : `attach: ${result.attachCommand}`;
+    : 'chat: rerun with --launch to start the Farmslot Chat session';
 }
 
 /** Structured human lines for refine output. */

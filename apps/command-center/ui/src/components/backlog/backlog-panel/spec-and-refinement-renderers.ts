@@ -211,7 +211,9 @@ export function renderRunnerPicker(host: BacklogPanelHost) {
           ? html`<p class="muted">Checking for an existing refinement session...</p>`
           : nothing}
       <div class="grid">
-        ${renderRefinementTransportField(host, 'backlog-refine-transport')}
+        ${existingSession
+          ? nothing
+          : renderRefinementTransportField(host, 'backlog-refine-transport')}
         <div class="full">
           <review-dispatch-picker
             .viewModel=${host._refinementPicker}

@@ -53,6 +53,10 @@ test('refine CLI output names the Farmslot Chat session or the tmux attach comma
     describeRefineOutput({ ...base, transport: 'tmux', launched: true }).verb,
     'Launched',
   );
+  assert.equal(
+    describeRefineOutput({ ...base, transport: 'native', launched: false }).attachLine,
+    'chat: rerun with --launch to start the Farmslot Chat session',
+  );
   const reopened = describeRefineOutput({
     ...base,
     transport: 'native',

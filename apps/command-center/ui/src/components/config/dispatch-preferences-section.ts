@@ -261,10 +261,10 @@ export class DispatchPreferencesSection extends LitElement {
             <div>
               <div class="cp-auto-title">Default Session Interface</div>
               <div class="cp-auto-subtitle">
-                Interface for new sessions in Dispatch, New Session, the slot launcher, and roadmap
-                and backlog refinement, from Command Center, Companion, and the CLI. Project
-                workflow defaults (such as QA or Review) take precedence, and a runner without
-                Farmslot Chat support uses CLI Terminal.
+                Interface for new runs from Dispatch and Run Flow, and for roadmap and backlog
+                refinement, shared with Companion and the CLI. Freeform chats always use Farmslot
+                Chat. Project workflow defaults (such as QA or Review) take precedence, and a runner
+                without Farmslot Chat support uses CLI Terminal.
               </div>
               <div class="dp-scope-note" data-testid="cc-settings-dispatch-scope">
                 ${scopeCaption}

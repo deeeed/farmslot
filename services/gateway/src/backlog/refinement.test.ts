@@ -327,7 +327,8 @@ test(
         { itemId: created.item.id, launch: false, runner: 'claude' },
         operator,
       );
-      assert.equal(prepared.transport, 'native');
+      // This gateway has no native session owner, so the chat default falls back to tmux.
+      assert.equal(prepared.transport, 'tmux');
     } finally {
       await killTmuxSessionIfPresent(session);
     }

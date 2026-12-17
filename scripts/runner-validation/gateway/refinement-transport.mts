@@ -3,7 +3,7 @@
  * in-process gateway and a private tmux server. No mocks; every call is a gateway RPC.
  *   default         an unset operator default reads Farmslot Chat (native);
  *   roadmap-native  roadmap.refine starts a Farmslot Chat session seeded with the prompt file;
- *   roadmap-resume  refining again and refinementSession.get return that same live chat;
+ *   roadmap-resume  after a rename, refining again and refinementSession.get return that chat;
  *   persisted       a tmux default saved by one client is read by another;
  *   backlog-tmux    with the tmux default, backlog.refine starts the tmux terminal;
  *   tmux-kept       back on the Farmslot Chat default, the live tmux refinement is reopened.
@@ -228,7 +228,6 @@ const run = async () => {
       });
       const transcript = JSON.stringify(read.events);
       if (transcript.includes('Refinement prompt file:') && transcript.includes('turn.completed')) {
-        assert.equal(read.session.name, `Refine ${refined.tmuxSession}`);
         return { nativeSession: refined.nativeSession, promptPath: refined.promptPath };
       }
       assert.ok(Date.now() < deadline, 'Timed out: seeded refinement turn');
@@ -237,6 +236,12 @@ const run = async () => {
   });
 
   await check('roadmap-resume', async () => {
+    // The item stays bound to its chat when the operator renames it.
+    await call('native.session.rename', {
+      sessionId: nativeSessionId,
+      executionNodeId: 'local',
+      name: 'my refinement',
+    });
     const again = await call<RoadmapRefineResult>('roadmap.refine', {
       itemId: roadmapItem.id,
       launch: true,

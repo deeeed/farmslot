@@ -297,7 +297,9 @@ export function renderRunnerPicker(host: RoadmapPanelHost) {
       </header>
       ${renderExistingSessionCard(host, existingSession, loadingSession)}
       <div class="grid">
-        ${renderRefinementTransportField(host, 'roadmap-refine-transport')}
+        ${existingSession
+          ? nothing
+          : renderRefinementTransportField(host, 'roadmap-refine-transport')}
         <div class="full">
           <review-dispatch-picker
             .viewModel=${host._refinementPicker}

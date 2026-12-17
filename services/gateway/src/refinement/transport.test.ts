@@ -39,12 +39,14 @@ test('the operator default is Farmslot Chat until saved, then persists', async (
 });
 
 test('refinement transport follows the operator default and keeps live tmux', async () => {
-  const base = { requested: undefined, runner: 'claude', liveTmux: false };
+  const base = { requested: undefined, runner: 'claude', chatAvailable: true, liveTmux: false };
   await settings.writeSessionTransportSettings({ defaultTransport: 'native' });
   assert.equal(await resolveRefinementTransport(base), 'native');
   assert.equal(await resolveRefinementTransport({ ...base, liveTmux: true }), 'tmux');
   assert.equal(await resolveRefinementTransport({ ...base, runnerCommand: 'my-refiner' }), 'tmux');
   assert.equal(await resolveRefinementTransport({ ...base, runner: 'my-fork' }), 'tmux');
+  assert.equal(await resolveRefinementTransport({ ...base, safetyTier: 'full-auto' }), 'tmux');
+  assert.equal(await resolveRefinementTransport({ ...base, chatAvailable: false }), 'tmux');
 
   await settings.writeSessionTransportSettings({ defaultTransport: 'tmux' });
   assert.equal(await resolveRefinementTransport(base), 'tmux');
@@ -56,6 +58,10 @@ test('refinement transport follows the operator default and keeps live tmux', as
   await assert.rejects(
     resolveRefinementTransport({ ...base, requested: 'native', runnerCommand: 'my-refiner' }),
     /unavailable for a custom refinement command/,
+  );
+  await assert.rejects(
+    resolveRefinementTransport({ ...base, requested: 'native', chatAvailable: false }),
+    /without a native session owner/,
   );
   await assert.rejects(resolveRefinementTransport({ ...base, requested: 'pty' }), /native or tmux/);
 });

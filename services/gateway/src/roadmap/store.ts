@@ -1197,12 +1197,10 @@ function buildRefinementShellCommand(
   safetyTier?: SafetyTier,
   effort?: string,
 ): string {
-  const commandTemplate =
-    runnerCommand?.trim() || process.env.FARMSLOT_ROADMAP_REFINER_COMMAND?.trim();
   return buildSharedRefinementShellCommand({
     promptPath,
     itemFile: item.filePath,
-    ...(commandTemplate ? { runnerCommand: commandTemplate } : {}),
+    ...(runnerCommand?.trim() ? { runnerCommand: runnerCommand.trim() } : {}),
     ...(runner ? { runner } : {}),
     ...(model ? { model } : {}),
     ...(safetyTier ? { safetyTier } : {}),
@@ -1356,7 +1354,10 @@ export async function startRoadmapRefinement(
     // default model, not the Codex roadmap default the constant carries.
     runnerDefaultModel(runner) ||
     DEFAULT_ROADMAP_REFINEMENT_MODEL;
-  const runnerCommand = params.runnerCommand?.trim() || projectConfig.runnerCommand;
+  const runnerCommand =
+    params.runnerCommand?.trim() ||
+    projectConfig.runnerCommand ||
+    process.env.FARMSLOT_ROADMAP_REFINER_COMMAND?.trim();
   const safetyTier = params.safetyTier;
   const session = refinementSessionName(item);
   const prompt = await resolveRoadmapRefinementPrompt(item, projectConfig, runner, model);

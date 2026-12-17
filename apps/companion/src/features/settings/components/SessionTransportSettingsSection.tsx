@@ -58,11 +58,9 @@ export function SessionTransportSettingsSection() {
         icon="chatbubbles-outline"
         iconColor={colors.accent}
         title="Default Session Interface"
-        subtitle={
-          settings.data.configured
-            ? 'Saved on the gateway for every client'
-            : 'Default: Farmslot Chat when the runner supports it'
-        }
+        subtitle={`Runs from Dispatch and Run Flow, and roadmap and backlog refinement. ${
+          settings.data.configured ? 'Saved on the gateway.' : 'Default: Farmslot Chat.'
+        }`}
         isLast
       >
         <SegmentedControl

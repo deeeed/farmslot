@@ -19,7 +19,7 @@ const TRANSPORT_LABELS: Record<SessionTransport, string> = {
   tmux: 'CLI Terminal',
 };
 
-/** Panel state for a refinement launch; '' follows the gateway default. */
+/** Panel state for a refinement launch; '' follows the gateway default until a person picks. */
 export interface RefinementTransportHost {
   _refineTransport: SessionTransport | '';
   readonly _sessionTransportQuery: { state: { data?: SessionTransportSettings } };
@@ -86,7 +86,7 @@ export function existingRefinementSessionCopy(
       };
 }
 
-/** Per-launch interface choice, preselected from the gateway default. */
+/** Per-launch interface choice for a new refinement, preselected from the gateway default. */
 export function renderRefinementTransportField(
   host: RefinementTransportHost & { requestUpdate(): void },
   testId: string,
@@ -100,7 +100,7 @@ export function renderRefinementTransportField(
       labels: TRANSPORT_LABELS,
       hints: { [fallback]: 'Default' },
       onSelect: (transport) => {
-        host._refineTransport = transport === fallback ? '' : transport;
+        host._refineTransport = transport;
         host.requestUpdate();
       },
       testId,
