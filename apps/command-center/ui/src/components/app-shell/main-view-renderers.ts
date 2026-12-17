@@ -37,120 +37,106 @@ function renderDevRoute(host: AppShellHost): TemplateResult {
   return html`<dev-harness></dev-harness>`;
 }
 
-const ROUTE_CONTENT_RENDERERS: Record<ShellRoute, (host: AppShellHost) => TemplateResult> = {
-  onboarding: (host) => renderOnboardingScreen(host, true),
-  copilot: (host) =>
-    renderLazyView(
-      shellLazyPanels,
-      'copilot',
-      () => html`<chat-panel open .globalFilters=${host.globalFilters}></chat-panel>`,
-    ),
-  native: (host) =>
-    renderLazyView(
-      shellLazyPanels,
-      'native',
-      () =>
-        html`<native-session-view
-          .initialSessionId=${host.nativeSessionParam}
-          .initialExecutionNodeId=${host.nativeNodeParam}
-        ></native-session-view>`,
-    ),
-  fleet: () => html`<fleet-canvas></fleet-canvas>`,
-  terminal: renderTerminalRoute,
-  devices: () =>
-    renderLazyView(shellLazyPanels, 'devices', () => html`<device-grid></device-grid>`),
-  dispatch: () =>
-    renderLazyView(shellLazyPanels, 'dispatch', () => html`<dispatch-wizard></dispatch-wizard>`),
-  plan: () =>
-    renderLazyView(
-      shellLazyPanels,
-      'plan',
-      () => html`<execution-plan-panel .initialTab=${'graph'}></execution-plan-panel>`,
-    ),
-  roadmap: () =>
-    renderLazyView(
-      shellLazyPanels,
-      'plan',
-      () => html`<execution-plan-panel .initialTab=${'ideas'}></execution-plan-panel>`,
-    ),
-  backlog: () =>
-    renderLazyView(
-      shellLazyPanels,
-      'plan',
-      () => html`<execution-plan-panel .initialTab=${'queue'}></execution-plan-panel>`,
-    ),
-  'work-graphs': () =>
-    renderLazyView(
-      shellLazyPanels,
-      'plan',
-      () => html`<execution-plan-panel .initialTab=${'graph'}></execution-plan-panel>`,
-    ),
-  prs: () => renderLazyView(shellLazyPanels, 'prs', () => html`<pr-board></pr-board>`),
-  decisions: (host) =>
-    renderLazyView(
-      shellLazyPanels,
-      'decisions',
-      () => html`<decision-inbox .selectedDecisionId=${host.decisionGateParam}></decision-inbox>`,
-    ),
-  runs: () => renderLazyView(shellLazyPanels, 'runs', () => html`<run-list></run-list>`),
-  drops: () =>
-    renderLazyView(shellLazyPanels, 'drops', () => html`<clipboard-panel></clipboard-panel>`),
-  run: (host) =>
-    renderLazyView(
-      shellLazyPanels,
-      'run',
-      () => html`<run-detail .runId=${host.runParam}></run-detail>`,
-    ),
-  family: (host) =>
-    renderLazyView(
-      shellLazyPanels,
-      'family',
-      () =>
-        html`<family-observability
-          .familyId=${host.familyParam}
-          .initialRunId=${host.familyRunParam}
-        ></family-observability>`,
-    ),
-  'run-compare': (host) =>
-    renderLazyView(
-      shellLazyPanels,
-      'run-compare',
-      () => html`<run-compare .runIdA=${host.compareIdA} .runIdB=${host.compareIdB}></run-compare>`,
-    ),
-  evals: () => renderLazyView(shellLazyPanels, 'evals', () => html`<eval-cockpit></eval-cockpit>`),
-  finetune: () =>
-    renderLazyView(shellLazyPanels, 'finetune', () => html`<finetune-page></finetune-page>`),
-  intelligence: () =>
-    renderLazyView(
-      shellLazyPanels,
-      'intelligence',
-      () => html`<intelligence-incidents-panel></intelligence-incidents-panel>`,
-    ),
-  analytics: () =>
-    renderLazyView(shellLazyPanels, 'analytics', () => html`<analytics-panel></analytics-panel>`),
-  config: (host) =>
-    renderLazyView(
-      shellLazyPanels,
-      'config',
-      () => html`<config-panel .initialPath=${host.configParam}></config-panel>`,
-    ),
-  doctor: () =>
-    renderLazyView(shellLazyPanels, 'doctor', () => html`<gateway-doctor></gateway-doctor>`),
-  slot: (host) =>
-    renderLazyView(
-      shellLazyPanels,
-      'slot',
-      () =>
-        html`<slot-view
-          .slotId=${host.slotParam}
-          @slot-back=${() => navigateShellRoute('fleet')}
-        ></slot-view>`,
-    ),
-  dev: renderDevRoute,
-};
+const ROUTE_CONTENT_RENDERERS: Partial<Record<ShellRoute, (host: AppShellHost) => TemplateResult>> =
+  {
+    onboarding: (host) => renderOnboardingScreen(host, true),
+    copilot: (host) =>
+      renderLazyView(
+        shellLazyPanels,
+        'copilot',
+        () => html`<chat-panel open .globalFilters=${host.globalFilters}></chat-panel>`,
+      ),
+    native: (host) =>
+      renderLazyView(
+        shellLazyPanels,
+        'native',
+        () =>
+          html`<native-session-view
+            .initialSessionId=${host.nativeSessionParam}
+            .initialExecutionNodeId=${host.nativeNodeParam}
+          ></native-session-view>`,
+      ),
+    fleet: () => html`<fleet-canvas></fleet-canvas>`,
+    terminal: renderTerminalRoute,
+    devices: () =>
+      renderLazyView(shellLazyPanels, 'devices', () => html`<device-grid></device-grid>`),
+    dispatch: () =>
+      renderLazyView(shellLazyPanels, 'dispatch', () => html`<dispatch-wizard></dispatch-wizard>`),
+    plan: () =>
+      renderLazyView(
+        shellLazyPanels,
+        'plan',
+        () => html`<execution-plan-panel .initialTab=${'graph'}></execution-plan-panel>`,
+      ),
+    prs: () => renderLazyView(shellLazyPanels, 'prs', () => html`<pr-board></pr-board>`),
+    decisions: (host) =>
+      renderLazyView(
+        shellLazyPanels,
+        'decisions',
+        () => html`<decision-inbox .selectedDecisionId=${host.decisionGateParam}></decision-inbox>`,
+      ),
+    runs: () => renderLazyView(shellLazyPanels, 'runs', () => html`<run-list></run-list>`),
+    drops: () =>
+      renderLazyView(shellLazyPanels, 'drops', () => html`<clipboard-panel></clipboard-panel>`),
+    run: (host) =>
+      renderLazyView(
+        shellLazyPanels,
+        'run',
+        () => html`<run-detail .runId=${host.runParam}></run-detail>`,
+      ),
+    family: (host) =>
+      renderLazyView(
+        shellLazyPanels,
+        'family',
+        () =>
+          html`<family-observability
+            .familyId=${host.familyParam}
+            .initialRunId=${host.familyRunParam}
+          ></family-observability>`,
+      ),
+    'run-compare': (host) =>
+      renderLazyView(
+        shellLazyPanels,
+        'run-compare',
+        () =>
+          html`<run-compare .runIdA=${host.compareIdA} .runIdB=${host.compareIdB}></run-compare>`,
+      ),
+    evals: () =>
+      renderLazyView(shellLazyPanels, 'evals', () => html`<eval-cockpit></eval-cockpit>`),
+    finetune: () =>
+      renderLazyView(shellLazyPanels, 'finetune', () => html`<finetune-page></finetune-page>`),
+    intelligence: () =>
+      renderLazyView(
+        shellLazyPanels,
+        'intelligence',
+        () => html`<intelligence-incidents-panel></intelligence-incidents-panel>`,
+      ),
+    analytics: () =>
+      renderLazyView(shellLazyPanels, 'analytics', () => html`<analytics-panel></analytics-panel>`),
+    config: (host) =>
+      renderLazyView(
+        shellLazyPanels,
+        'config',
+        () => html`<config-panel .initialPath=${host.configParam}></config-panel>`,
+      ),
+    doctor: () =>
+      renderLazyView(shellLazyPanels, 'doctor', () => html`<gateway-doctor></gateway-doctor>`),
+    slot: (host) =>
+      renderLazyView(
+        shellLazyPanels,
+        'slot',
+        () =>
+          html`<slot-view
+            .slotId=${host.slotParam}
+            @slot-back=${() => navigateShellRoute('fleet')}
+          ></slot-view>`,
+      ),
+    dev: renderDevRoute,
+  };
 
 export function renderRouteContent(host: AppShellHost): TemplateResult {
-  return ROUTE_CONTENT_RENDERERS[host.route](host);
+  const renderer = ROUTE_CONTENT_RENDERERS[host.route] ?? ROUTE_CONTENT_RENDERERS.plan!;
+  return renderer(host);
 }
 
 export function renderMainContent(host: AppShellHost, content: TemplateResult): TemplateResult {

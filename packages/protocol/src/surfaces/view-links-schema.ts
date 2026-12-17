@@ -34,11 +34,47 @@ export const CANONICAL_VIEW_ROUTES: ReadonlySet<string> = new Set([
   'doctor',
 ]);
 
-export const PLAN_ALIAS_ROUTE_TABS: Readonly<Record<string, 'ideas' | 'queue' | 'graph'>> = {
+export type PlanViewTab = 'graph' | 'queue' | 'ideas';
+
+export const DEFAULT_EXECUTION_PLAN_TAB: PlanViewTab = 'graph';
+
+export const PLAN_ALIAS_ROUTE_TABS: Readonly<Record<string, PlanViewTab>> = {
   roadmap: 'ideas',
   backlog: 'queue',
   'work-graphs': 'graph',
 };
+
+const LEGACY_PLAN_BACKLOG_KEYS = [
+  'backlogProject',
+  'backlogStatus',
+  'create',
+  'mode',
+  'slotSelector',
+  'dispatchConfig',
+  'spec',
+  'runnerPicker',
+] as const;
+
+/** Whether a tabless `#plan?...` query carries legacy backlog selectors that belong on `tab=queue`. */
+export function hasLegacyPlanBacklogParams(params: URLSearchParams): boolean {
+  if (params.has('graph') || params.has('node') || params.has('workGraphProject')) return false;
+  for (const key of LEGACY_PLAN_BACKLOG_KEYS) {
+    if (params.get(key)) return true;
+  }
+  const item = params.get('item')?.trim() ?? '';
+  return Boolean(item) && !/^(?:ri|rm)[_-]/i.test(item);
+}
+
+/** Resolve the effective `#plan` tab from query parameters, honoring legacy tabless backlog bookmarks. */
+export function resolvePlanTabFromParams(
+  params: URLSearchParams,
+  fallback: PlanViewTab = 'graph',
+): PlanViewTab {
+  const requested = params.get('tab');
+  if (requested === 'graph' || requested === 'queue' || requested === 'ideas') return requested;
+  if (hasLegacyPlanBacklogParams(params)) return 'queue';
+  return fallback;
+}
 
 const ENTITY_ROUTE_RE =
   /^(run|family|slot|terminal|config)\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}(?:\/workspace)?$/;
@@ -63,13 +99,17 @@ export function normalizeViewRoutePath(path: string): string {
   return path;
 }
 
-/** Normalize legacy planning aliases (`#roadmap`, `#backlog`, `#work-graphs`) onto `#plan?tab=...` while retaining all query parameters. */
+/** Normalize legacy planning aliases (`#roadmap`, `#backlog`, `#work-graphs`) and tabless legacy backlog bookmarks onto `#plan?tab=...` while retaining all query parameters. */
 export function normalizePlanAliasRoute(route: string): string {
   const parsed = parseRawViewRoute(route);
   if (!parsed) return route;
-  const aliasTab = PLAN_ALIAS_ROUTE_TABS[parsed.path];
-  if (!aliasTab) return route;
   const incoming = new URLSearchParams(parsed.query);
+  const aliasTab =
+    PLAN_ALIAS_ROUTE_TABS[parsed.path] ??
+    (parsed.path === 'plan' && !incoming.get('tab') && hasLegacyPlanBacklogParams(incoming)
+      ? 'queue'
+      : undefined);
+  if (!aliasTab) return route;
   const next = new URLSearchParams();
   next.set('tab', aliasTab);
   for (const [key, value] of incoming) {

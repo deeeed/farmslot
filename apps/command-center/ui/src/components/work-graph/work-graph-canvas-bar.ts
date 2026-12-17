@@ -127,6 +127,11 @@ export const workGraphCanvasBarStyles = css`
     color: ${unsafeCSS(colors.textPrimary)};
   }
 
+  .canvas-inventory-toggle:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
   .inventory-head-row {
     display: flex;
     flex-wrap: wrap;
@@ -170,7 +175,10 @@ export function renderWorkGraphSwitcherBar(options: {
   onOpenInventory: () => void;
 }): TemplateResult {
   const ordered = orderWorkGraphsForAutoOpen(options.graphs);
-  const selectedId = options.viewMode === 'overview' ? '' : (options.selectedGraph?.graph.id ?? '');
+  const isOverview = options.viewMode === 'overview';
+  const selectedId = isOverview ? '' : (options.selectedGraph?.graph.id ?? '');
+  const quickDropDisabled = isOverview || !options.selectedGraph;
+  const quickDropExpanded = !quickDropDisabled && options.quickDropOpen;
   return html`
     <div class="canvas-switcher-bar" data-testid="work-graph-switcher-bar">
       <div class="canvas-switcher-left">
@@ -239,12 +247,18 @@ export function renderWorkGraphSwitcherBar(options: {
       <div class="canvas-switcher-right">
         <button
           type="button"
-          class=${`canvas-inventory-toggle ${options.quickDropOpen ? 'accent' : ''}`}
-          aria-expanded=${options.quickDropOpen ? 'true' : 'false'}
+          class=${`canvas-inventory-toggle ${quickDropExpanded ? 'accent' : ''}`}
+          aria-expanded=${quickDropExpanded ? 'true' : 'false'}
+          ?disabled=${quickDropDisabled}
+          title=${quickDropDisabled
+            ? 'Focus a plan before using Quick Drop'
+            : `Bulk add tickets to ${options.selectedGraph?.graph.title ?? 'focused plan'}`}
           data-testid="work-graph-quick-drop-toggle"
-          @click=${options.onToggleQuickDrop}
+          @click=${() => {
+            if (!quickDropDisabled) options.onToggleQuickDrop();
+          }}
         >
-          ${options.quickDropOpen ? 'Hide Quick Drop' : '+ Quick Drop'}
+          ${quickDropExpanded ? 'Hide Quick Drop' : '+ Quick Drop'}
         </button>
         <button
           type="button"

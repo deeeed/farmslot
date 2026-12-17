@@ -367,4 +367,39 @@ test('resolveShellHashState normalizes legacy roadmap, backlog, and work-graphs 
   assert.equal(graphParams.get('graph'), 'wg_1');
   assert.equal(graphParams.get('node'), 'n_2');
   assert.equal(graphParams.get('projects'), 'core');
+
+  // Tabless legacy backlog bookmarks on #plan normalize to tab=queue while bare #plan and #plan?graph= stay on Graph.
+  const tablessBacklog = resolveShellHashState({
+    currentHash: '#plan?item=bl_99&mode=edit&projects=core',
+    access: 'farm',
+    connection: 'connected',
+    featureFlags: alphaOffFlags,
+    defaultRoute: 'fleet',
+  });
+  assert.equal(tablessBacklog.route, 'plan');
+  const tablessBacklogParams = new URLSearchParams(tablessBacklog.replaceHash?.split('?')[1]);
+  assert.equal(tablessBacklogParams.get('tab'), 'queue');
+  assert.equal(tablessBacklogParams.get('item'), 'bl_99');
+  assert.equal(tablessBacklogParams.get('mode'), 'edit');
+  assert.equal(tablessBacklogParams.get('projects'), 'core');
+
+  const tablessCreate = resolveShellHashState({
+    currentHash: '#plan?create=1',
+    access: 'farm',
+    connection: 'connected',
+    featureFlags: alphaOffFlags,
+    defaultRoute: 'fleet',
+  });
+  assert.equal(tablessCreate.route, 'plan');
+  assert.equal(new URLSearchParams(tablessCreate.replaceHash?.split('?')[1]).get('tab'), 'queue');
+
+  const barePlan = resolveShellHashState({
+    currentHash: '#plan',
+    access: 'farm',
+    connection: 'connected',
+    featureFlags: alphaOffFlags,
+    defaultRoute: 'fleet',
+  });
+  assert.equal(barePlan.route, 'plan');
+  assert.equal(barePlan.replaceHash, undefined);
 });

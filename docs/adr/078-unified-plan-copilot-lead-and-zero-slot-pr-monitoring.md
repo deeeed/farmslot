@@ -1,9 +1,9 @@
 # ADR-078: Unified Plan, Co-Pilot Lead, and Zero-Slot PR Monitoring
 
-**Status:** Accepted  
-**Date:** 2026-12-17  
-**Owner:** Arthur / Farmslot  
-**Related:** [ADR-016](016-d9-copilot.md), [ADR-040](040-work-graph-orchestration.md), [ADR-051](051-principal-and-credential-model.md), [ADR-055](055-persistent-pr-monitoring-and-review-intake.md), [ADR-058](058-static-review-and-farm-owned-qa.md), [ADR-073](073-native-interactive-cards.md), [ADR-075](075-slot-multiplexing-and-unified-execution-plan.md), [ADR-077](077-visual-plan-workbench-and-stacked-prs.md)
+- **Status:** Accepted
+- **Date:** 2026-12-17
+- **Owner:** Arthur / Farmslot
+- **Related:** [ADR-016](016-d9-copilot.md), [ADR-040](040-work-graph-orchestration.md), [ADR-051](051-principal-and-credential-model.md), [ADR-055](055-persistent-pr-monitoring-and-review-intake.md), [ADR-058](058-static-review-and-farm-owned-qa.md), [ADR-073](073-native-interactive-cards.md), [ADR-075](075-slot-multiplexing-and-unified-execution-plan.md), [ADR-077](077-visual-plan-workbench-and-stacked-prs.md)
 
 ## Context
 

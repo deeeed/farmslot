@@ -1,5 +1,9 @@
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from './run-view-state.js';
-import { PRIVATE_VIEW_QUERY_PARAMETERS, sanitizeShareableViewRoute } from './view-links-schema.js';
+import {
+  PRIVATE_VIEW_QUERY_PARAMETERS,
+  resolvePlanTabFromParams,
+  sanitizeShareableViewRoute,
+} from './view-links-schema.js';
 
 export const VIEW_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const RECIPE_RUN_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/;
@@ -214,7 +218,7 @@ function mapBacklogToCompanion(params: URLSearchParams, consumeTab = false): str
 }
 
 function mapPlanToCompanion(params: URLSearchParams): string | null {
-  const tab = params.get('tab');
+  const tab = resolvePlanTabFromParams(params);
   if (tab === 'queue') return mapBacklogToCompanion(params, true);
   if (tab === 'ideas') {
     const item = params.get('item');

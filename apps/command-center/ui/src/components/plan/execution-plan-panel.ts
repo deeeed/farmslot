@@ -53,11 +53,13 @@ import {
   EXECUTION_PLAN_TABS,
   type ExecutionPlanTab,
   filterMultiplexerInputs,
+  filterWorkGraphsByProjectScope,
   formatSpendUsd,
   isExecutionPlanTab,
   isLiveWorkGraphStatus,
   parkedCategoryLabel,
   parseAfkModePreference,
+  resolvePlanTabFromParams,
   restoreTriggerLabel,
   serializeAfkModePreference,
 } from './execution-plan-model.js';
@@ -85,6 +87,7 @@ export class ExecutionPlanPanel extends LitElement {
   @state() private _queueItems: QueueItem[] = [];
   @state() private _graphs: WorkGraphProjection[] = [];
   @state() private _globalFilters: GlobalFilters = { projects: [], machines: [] };
+  @state() private _localGraphProject = '';
   @state() private _busyKey = '';
   @state() private _actionMessage = '';
   @state() private _actionError = '';
@@ -139,21 +142,9 @@ export class ExecutionPlanPanel extends LitElement {
 
   private _syncTabFromHash(): void {
     const { route, params } = parseHashRoute();
-    if (route === 'work-graphs') {
-      this._activeTab = 'graph';
-      return;
-    }
-    if (route === 'roadmap') {
-      this._activeTab = 'ideas';
-      return;
-    }
-    if (route === 'backlog') {
-      this._activeTab = 'queue';
-      return;
-    }
     if (route === 'plan') {
-      const requested = params.get('tab');
-      this._activeTab = isExecutionPlanTab(requested) ? requested : this.initialTab;
+      this._activeTab = resolvePlanTabFromParams(params, this.initialTab);
+      this._localGraphProject = params.get('workGraphProject')?.trim() ?? '';
     }
   }
 
@@ -602,10 +593,11 @@ export class ExecutionPlanPanel extends LitElement {
     });
     const summary = buildSlotMultiplexerSummary(filtered);
     const digest = buildAfkDigest({ runs: filtered.runs });
-    const scopedGraphs =
-      this._globalFilters.projects.length > 0
-        ? this._graphs.filter((entry) => this._globalFilters.projects.includes(entry.graph.project))
-        : this._graphs;
+    const scopedGraphs = filterWorkGraphsByProjectScope(
+      this._graphs,
+      this._globalFilters.projects,
+      this._localGraphProject,
+    );
     const activePlansCount = scopedGraphs.filter((entry) =>
       isLiveWorkGraphStatus(entry.graph.status),
     ).length;

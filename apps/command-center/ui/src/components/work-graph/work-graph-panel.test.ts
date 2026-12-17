@@ -5,11 +5,13 @@ import type { WorkGraphProjection } from '@farmslot/protocol';
 
 import { litText } from '../../testing/lit-text.js';
 
+import { renderWorkGraphSwitcherBar } from './work-graph-canvas-bar.js';
 import { renderWorkGraphOverviewCanvas } from './work-graph-overview.js';
 import {
   resolveWorkGraphHashSelection,
   resolveWorkGraphSelection,
 } from './work-graph-panel-model.js';
+import { renderQuickDropDrawer } from './work-graph-quick-drop.js';
 import {
   buildWorkGraphUrlHash,
   isWorkGraphUrlRoute,
@@ -172,14 +174,17 @@ test('multi-graph opens directly onto best active graph without mandatory invent
 });
 
 test('work-graph URL state reads and writes inside #plan graph tab and defaults to overview', () => {
-  assert.equal(isWorkGraphUrlRoute('work-graphs', new URLSearchParams()), true);
+  assert.equal(isWorkGraphUrlRoute('work-graphs', new URLSearchParams()), false);
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=graph')), true);
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams()), true);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('item=bl_42')), false);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('create=1')), false);
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=queue')), false);
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=ideas')), false);
 
   assert.equal(readWorkGraphUrlState('#plan')?.viewMode, 'overview');
   assert.equal(readWorkGraphUrlState('#plan?tab=graph')?.viewMode, 'overview');
+  assert.equal(readWorkGraphUrlState('#plan?item=bl_42'), null);
 
   const parsed = readWorkGraphUrlState(
     '#plan?tab=graph&workGraphProject=alpha&graph=wg_1&node=n_2&wgSort=title&wgDirection=asc',
@@ -193,8 +198,6 @@ test('work-graph URL state reads and writes inside #plan graph tab and defaults 
     sortDirection: 'asc',
   });
   assert.equal(readWorkGraphUrlState('#plan?tab=graph&view=dag')?.viewMode, 'dag');
-  assert.equal(readWorkGraphUrlState('#work-graphs')?.viewMode, 'dag');
-  assert.equal(readWorkGraphUrlState('#work-graphs?view=swimlanes')?.viewMode, 'swimlanes');
   assert.equal(readWorkGraphUrlState('#plan?tab=ideas&graph=wg_1'), null);
 
   const overviewHash = buildWorkGraphUrlHash(
@@ -246,7 +249,28 @@ test('work-graph URL state reads and writes inside #plan graph tab and defaults 
   );
 });
 
-test('renderWorkGraphOverviewCanvas renders grouped active graphs with live node pills and 1-click focus actions', () => {
+function collectClickHandlers(value: unknown, out: Array<() => void> = []): Array<() => void> {
+  if (!value || typeof value !== 'object') return out;
+  if (Array.isArray(value)) {
+    for (const entry of value) collectClickHandlers(entry, out);
+    return out;
+  }
+  if ('strings' in value && 'values' in value) {
+    const strings = (value as { strings: readonly string[] }).strings;
+    const values = (value as { values: readonly unknown[] }).values;
+    for (let i = 0; i < values.length; i += 1) {
+      const part = values[i];
+      if (typeof part === 'function' && /@click=\s*$/.test(strings[i] ?? '')) {
+        out.push(part as () => void);
+      } else {
+        collectClickHandlers(part, out);
+      }
+    }
+  }
+  return out;
+}
+
+test('renderWorkGraphOverviewCanvas renders grouped active graphs and invokes focus callbacks on click', () => {
   const g1 = makeGraph('wg_alpha', 'active', '2026-12-17T08:00:00.000Z');
   g1.nodes.push({
     id: 'n_alpha_1',
@@ -268,14 +292,15 @@ test('renderWorkGraphOverviewCanvas renders grouped active graphs with live node
     reference: { kind: 'github-pr', ref: 'PR #11', title: 'Beta monitor', status: 'pending' },
   });
 
-  const markup = litText(
-    renderWorkGraphOverviewCanvas({
-      graphs: [g1, g2],
-      backlogItems: [],
-      onFocusGraph: () => undefined,
-      onFocusNode: () => undefined,
-    }),
-  );
+  const graphFocusCalls: Array<[string, 'dag' | 'swimlanes']> = [];
+  const nodeFocusCalls: Array<[string, string]> = [];
+  const tpl = renderWorkGraphOverviewCanvas({
+    graphs: [g1, g2],
+    backlogItems: [],
+    onFocusGraph: (graphId, mode) => graphFocusCalls.push([graphId, mode]),
+    onFocusNode: (graphId, nodeId) => nodeFocusCalls.push([graphId, nodeId]),
+  });
+  const markup = litText(tpl);
   assert.match(markup, /data-testid="?work-graph-multi-overview"?/);
   assert.match(markup, /data-testid="?multi-graph-group-active"?/);
   assert.match(markup, /data-testid="?multi-graph-card-wg_alpha"?/);
@@ -283,4 +308,81 @@ test('renderWorkGraphOverviewCanvas renders grouped active graphs with live node
   assert.match(markup, /data-testid="?multi-graph-node-pill-n_alpha_1"?/);
   assert.match(markup, /data-testid="?multi-graph-focus-wg_alpha"?/);
   assert.match(markup, /data-testid="?multi-graph-swimlanes-wg_beta"?/);
+
+  for (const handler of collectClickHandlers(tpl)) handler();
+  assert.deepEqual(graphFocusCalls, [
+    ['wg_alpha', 'dag'],
+    ['wg_alpha', 'dag'],
+    ['wg_alpha', 'swimlanes'],
+    ['wg_beta', 'dag'],
+    ['wg_beta', 'dag'],
+    ['wg_beta', 'swimlanes'],
+  ]);
+  assert.deepEqual(nodeFocusCalls, [
+    ['wg_alpha', 'n_alpha_1'],
+    ['wg_beta', 'n_beta_1'],
+  ]);
+});
+
+test('Overview guards Quick Drop until a plan is focused and focused Quick Drop displays its target plan', () => {
+  const g1 = makeGraph('wg_alpha', 'active', '2026-12-17T08:00:00.000Z');
+  let toggleCount = 0;
+
+  const overviewBar = renderWorkGraphSwitcherBar({
+    graphs: [g1],
+    selectedGraph: null,
+    viewMode: 'overview',
+    quickDropOpen: false,
+    onSelectGraph: () => undefined,
+    onSelectViewMode: () => undefined,
+    onToggleQuickDrop: () => {
+      toggleCount += 1;
+    },
+    onOpenInventory: () => undefined,
+  });
+  const overviewMarkup = litText(overviewBar);
+  assert.match(overviewMarkup, /Focus a plan before using Quick Drop/);
+  for (const handler of collectClickHandlers(overviewBar)) handler();
+  assert.equal(toggleCount, 0);
+
+  const focusedBar = renderWorkGraphSwitcherBar({
+    graphs: [g1],
+    selectedGraph: g1,
+    viewMode: 'dag',
+    quickDropOpen: false,
+    onSelectGraph: () => undefined,
+    onSelectViewMode: () => undefined,
+    onToggleQuickDrop: () => {
+      toggleCount += 1;
+    },
+    onOpenInventory: () => undefined,
+  });
+  for (const handler of collectClickHandlers(focusedBar)) handler();
+  assert.equal(toggleCount, 1);
+
+  const drawerMarkup = litText(
+    renderQuickDropDrawer({
+      open: true,
+      rawInput: 'ACME-101',
+      targetGraphTitle: g1.graph.title,
+      project: g1.graph.project,
+      projects: [g1.graph.project],
+      flowType: 'dev',
+      pinnedSlotId: '',
+      eligibleSlots: [],
+      busy: false,
+      error: '',
+      notice: '',
+      disabled: false,
+      onInputChange: () => undefined,
+      onProjectChange: () => undefined,
+      onFlowChange: () => undefined,
+      onSlotChange: () => undefined,
+      onClear: () => undefined,
+      onClose: () => undefined,
+      onSubmit: () => undefined,
+    }),
+  );
+  assert.match(drawerMarkup, /data-testid="?quick-drop-target"?/);
+  assert.match(drawerMarkup, /Plan wg_alpha/);
 });

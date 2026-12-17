@@ -6,11 +6,11 @@ import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View } from 're
 import {
   AFK_MODE_DEFAULTS,
   type BacklogItem,
+  type MultiGraphOverviewCard,
   type ParkedRunSummary,
   type QueueItem,
   type RoadmapItem,
   type RunStatus,
-  type WorkGraphProjection,
 } from '@farmslot/protocol';
 
 import {
@@ -235,14 +235,19 @@ const BacklogCard = React.memo(function BacklogCard({
 });
 
 const WorkGraphCard = React.memo(function WorkGraphCard({
-  projection,
+  card,
   expanded,
   onSelect,
 }: {
-  projection: WorkGraphProjection;
+  card: MultiGraphOverviewCard;
   expanded: boolean;
   onSelect: (id: string) => void;
 }) {
+  const projection = card.graph;
+  const pillTitleById = useMemo(
+    () => new Map(card.nodePills.map((pill) => [pill.id, pill.title])),
+    [card.nodePills],
+  );
   return (
     <View style={styles.card} testID={`companion-plan-graph-${projection.graph.id}`}>
       <Pressable onPress={() => onSelect(projection.graph.id)}>
@@ -251,27 +256,37 @@ const WorkGraphCard = React.memo(function WorkGraphCard({
           <Text style={styles.badge}>{projection.graph.status}</Text>
         </View>
         <Text style={styles.meta}>
-          {projection.graph.project} · {projection.nodes.length} nodes · {projection.edges.length}{' '}
-          edges
+          {projection.graph.project} · {card.totalNodes} nodes · {card.edgeCount} edges
         </Text>
-        {projection.nodes.length > 0 ? (
+        {card.nodePills.length > 0 ? (
           <View style={styles.nodePillRow}>
-            {projection.nodes.slice(0, 4).map((node) => (
-              <View key={node.id} style={styles.nodePill}>
+            {card.nodePills.map((pill) => (
+              <View key={pill.id} style={styles.nodePill}>
                 <Text style={styles.nodePillText} numberOfLines={1}>
-                  {node.reference?.title ?? node.backlogItemId ?? node.id} · {node.status}
+                  {pill.title} · {pill.status}
                 </Text>
               </View>
             ))}
+            {card.hiddenNodeCount > 0 ? (
+              <View style={styles.nodePill}>
+                <Text style={styles.nodePillText}>+{card.hiddenNodeCount} more</Text>
+              </View>
+            ) : null}
           </View>
         ) : null}
       </Pressable>
       {expanded ? (
-        <View style={styles.graphNodes}>
+        <View
+          style={styles.graphNodes}
+          testID={`companion-plan-graph-nodes-${projection.graph.id}`}
+        >
           {projection.nodes.map((node) => (
             <View key={node.id} style={styles.nodeRow}>
               <Text style={styles.cardHeading}>
-                {node.reference?.title ?? node.backlogItemId ?? node.id}
+                {pillTitleById.get(node.id) ??
+                  node.reference?.title ??
+                  node.backlogItemId ??
+                  node.id}
               </Text>
               <Text style={styles.meta}>
                 {node.status}
@@ -326,7 +341,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
         summary,
         backlogItems: state.backlogItems,
         backlogLoading: state.backlogObservation.status === 'loading',
-        workGraphs: state.workGraphs,
+        graphCards: state.graphCards,
         graphsLoading: state.graphsObservation.status === 'loading',
         roadmapItems: state.roadmapItems,
         roadmapLoading: state.roadmapObservation.status === 'loading',
@@ -334,11 +349,11 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
     [
       state.backlogItems,
       state.backlogObservation.status,
+      state.graphCards,
       state.graphsObservation.status,
       state.roadmapItems,
       state.roadmapObservation.status,
       state.segment,
-      state.workGraphs,
       summary,
     ],
   );
@@ -574,8 +589,8 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
         case 'work-graph':
           return (
             <WorkGraphCard
-              projection={item.projection}
-              expanded={state.selectedGraphId === item.projection.graph.id}
+              card={item.card}
+              expanded={state.selectedGraphId === item.card.graph.graph.id}
               onSelect={actions.selectGraph}
             />
           );

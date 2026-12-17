@@ -1,3 +1,8 @@
+import {
+  DEFAULT_EXECUTION_PLAN_TAB,
+  resolvePlanTabFromParams,
+} from '@farmslot/protocol/surfaces/view-links';
+
 import { createLazyViewRegistry } from '../../utils/lazy-views.js';
 import { hashParams } from '../../utils/url-state.js';
 import type { ShellRoute } from '../app-shell-nav-model.js';
@@ -262,24 +267,8 @@ export function preloadShellRoutePanel(
   const key = lazyPanelKeyForRoute(host.route, host.terminalLaunchParam);
   if (!key) return;
   void shellLazyPanels.load(key);
-  if (
-    host.route === 'roadmap' ||
-    host.route === 'work-graphs' ||
-    host.route === 'backlog' ||
-    host.route === 'plan'
-  ) {
-    const tab =
-      host.route === 'roadmap'
-        ? 'ideas'
-        : host.route === 'work-graphs'
-          ? 'graph'
-          : host.route === 'backlog'
-            ? 'queue'
-            : hashParams().get('tab') === 'queue'
-              ? 'queue'
-              : hashParams().get('tab') === 'ideas'
-                ? 'ideas'
-                : 'graph';
+  if (host.route === 'plan') {
+    const tab = resolvePlanTabFromParams(hashParams(), DEFAULT_EXECUTION_PLAN_TAB);
     void import('../plan/execution-plan-lazy-tabs.js').then(({ executionPlanLazyTabs }) =>
       executionPlanLazyTabs.load(tab),
     );

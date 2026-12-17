@@ -1,12 +1,17 @@
 import {
   type BacklogItem,
+  buildMultiGraphOverview,
+  DEFAULT_EXECUTION_PLAN_TAB,
   EXECUTION_PLAN_TABS,
   type ExecutionPlanTab,
   type ExecutionPlanTabOption,
   filterPlanMultiplexerInputs,
+  filterWorkGraphsByProjectScope,
   formatParkedRunCategoryLabel,
   formatPlanSpendUsd,
   formatQueueRestoreTriggerLabel,
+  type MultiGraphOverviewCard,
+  type MultiGraphOverviewModel,
   type ParkedRunSummary,
   parseAfkModePreference,
   type QueueItem,
@@ -15,10 +20,35 @@ import {
   serializeAfkModePreference,
   type SlotMultiplexerSummary,
   type SlotStatus,
+  viewChoiceField,
+  viewNullableTextField,
   type WorkGraphProjection,
 } from '@farmslot/protocol';
 
 export type PlanSegment = ExecutionPlanTab;
+
+export const PLAN_TAB_FIELD = viewChoiceField<PlanSegment>('tab', DEFAULT_EXECUTION_PLAN_TAB, [
+  'graph',
+  'queue',
+  'ideas',
+]);
+
+export const PLAN_GRAPH_FIELD = viewNullableTextField('graph');
+
+export const COMPANION_MAX_NODE_PILLS = 4;
+
+export function buildCompanionGraphOverview(params: {
+  graphs: readonly WorkGraphProjection[];
+  selectedProjects: readonly string[];
+  backlogItems: readonly BacklogItem[];
+}): MultiGraphOverviewModel {
+  const scoped = filterWorkGraphsByProjectScope(params.graphs, params.selectedProjects);
+  return buildMultiGraphOverview({
+    graphs: scoped,
+    backlogItems: params.backlogItems,
+    maxNodePills: COMPANION_MAX_NODE_PILLS,
+  });
+}
 
 export type PlanListItem =
   | { kind: 'segment-bar' }
@@ -34,7 +64,7 @@ export type PlanListItem =
   | { kind: 'queue-item'; item: QueueItem }
   | { kind: 'parked-run'; run: ParkedRunSummary }
   | { kind: 'backlog-item'; item: BacklogItem }
-  | { kind: 'work-graph'; projection: WorkGraphProjection }
+  | { kind: 'work-graph'; card: MultiGraphOverviewCard }
   | { kind: 'roadmap-item'; item: RoadmapItem }
   | { kind: 'loading'; id: string }
   | { kind: 'empty'; id: string; message: string };
@@ -80,7 +110,7 @@ export function buildPlanListItems(params: {
   summary: Pick<SlotMultiplexerSummary, 'restorePending' | 'queuedDispatches' | 'parkedRuns'>;
   backlogItems: readonly BacklogItem[];
   backlogLoading: boolean;
-  workGraphs: readonly WorkGraphProjection[];
+  graphCards: readonly MultiGraphOverviewCard[];
   graphsLoading: boolean;
   roadmapItems: readonly RoadmapItem[];
   roadmapLoading: boolean;
@@ -150,11 +180,11 @@ export function buildPlanListItems(params: {
   if (params.segment === 'graph') {
     if (params.graphsLoading) {
       items.push({ kind: 'loading', id: 'graphs' });
-    } else if (params.workGraphs.length === 0) {
+    } else if (params.graphCards.length === 0) {
       items.push({ kind: 'empty', id: 'graphs', message: 'No work graphs in this scope.' });
     } else {
-      for (const projection of params.workGraphs) {
-        items.push({ kind: 'work-graph', projection });
+      for (const card of params.graphCards) {
+        items.push({ kind: 'work-graph', card });
       }
     }
     return items;
@@ -189,7 +219,7 @@ export function planListItemKey(item: PlanListItem): string {
     case 'backlog-item':
       return `backlog:${item.item.id}`;
     case 'work-graph':
-      return `graph:${item.projection.graph.id}`;
+      return `graph:${item.card.graph.graph.id}`;
     case 'roadmap-item':
       return `roadmap:${item.item.id}`;
     case 'loading':

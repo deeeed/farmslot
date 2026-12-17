@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { nothing } from 'lit';
@@ -25,6 +24,7 @@ import {
   DEFAULT_EXECUTION_PLAN_TAB,
   EXECUTION_PLAN_TABS,
   filterMultiplexerInputs,
+  filterWorkGraphsByProjectScope,
   formatElapsedCompact,
   formatSpendUsd,
   isLiveWorkGraphStatus,
@@ -93,20 +93,24 @@ function makeQueue(overrides: Partial<QueueItem> & { id: string }): QueueItem {
   };
 }
 
-test('execution plan defaults to Graph tab and resolves legacy and direct routes', () => {
+test('execution plan defaults to Graph tab and honors tabless legacy backlog bookmarks', () => {
   assert.equal(DEFAULT_EXECUTION_PLAN_TAB, 'graph');
   assert.deepEqual(
     EXECUTION_PLAN_TABS.map((tab) => tab.id),
     ['graph', 'queue', 'ideas'],
   );
   assert.equal(resolveExecutionPlanTabFromRoute('plan', ''), 'graph');
+  assert.equal(resolveExecutionPlanTabFromRoute('plan', 'projects=core'), 'graph');
+  assert.equal(resolveExecutionPlanTabFromRoute('plan', 'graph=wg_1&view=dag'), 'graph');
   assert.equal(resolveExecutionPlanTabFromRoute('plan', 'tab=graph'), 'graph');
   assert.equal(resolveExecutionPlanTabFromRoute('plan', 'tab=queue'), 'queue');
   assert.equal(resolveExecutionPlanTabFromRoute('plan', 'tab=ideas'), 'ideas');
   assert.equal(resolveExecutionPlanTabFromRoute('plan', 'tab=unknown'), 'graph');
-  assert.equal(resolveExecutionPlanTabFromRoute('backlog', ''), 'queue');
-  assert.equal(resolveExecutionPlanTabFromRoute('work-graphs', ''), 'graph');
-  assert.equal(resolveExecutionPlanTabFromRoute('roadmap', ''), 'ideas');
+  assert.equal(resolveExecutionPlanTabFromRoute('plan', 'item=bl_42'), 'queue');
+  assert.equal(resolveExecutionPlanTabFromRoute('plan', 'item=bl_42&mode=edit'), 'queue');
+  assert.equal(resolveExecutionPlanTabFromRoute('plan', 'create=1'), 'queue');
+  assert.equal(resolveExecutionPlanTabFromRoute('plan', 'backlogProject=alpha'), 'queue');
+  assert.equal(resolveExecutionPlanTabFromRoute('plan', 'backlogStatus=ready'), 'queue');
 });
 
 test('buildMultiGraphOverview groups active, planning, and settled graphs with live node pills', () => {
@@ -203,12 +207,58 @@ test('buildMultiGraphOverview groups active, planning, and settled graphs with l
   assert.equal(firstCard?.nodePills[1]?.tone, 'ok');
 });
 
-test('execution-plan-panel removes the fleet-wide .slot-pills wall and collapses idle multiplexer notices', () => {
-  const panelSource = readFileSync(new URL('./execution-plan-panel.ts', import.meta.url), 'utf8');
-  assert.equal(panelSource.includes('class="slot-pills"'), false);
-  assert.equal(panelSource.includes('plan-active-slot-'), false);
-  assert.ok(panelSource.includes('plan-active-plans-metric'));
-  assert.equal(panelSource.includes('No restores pending, queued dispatches'), false);
+test('filterWorkGraphsByProjectScope keeps header Active Plans count and canvas graphs aligned under global and local filters', () => {
+  const mk = (
+    id: string,
+    project: string,
+    status: WorkGraphProjection['graph']['status'],
+  ): WorkGraphProjection => ({
+    graph: {
+      id,
+      version: 1,
+      project,
+      title: `Plan ${id}`,
+      source: { kind: 'manual' },
+      status,
+      defaultFailurePolicy: 'isolate',
+      scheduler: {},
+      createdAt: '2026-12-17T01:00:00.000Z',
+      updatedAt: '2026-12-17T02:00:00.000Z',
+    },
+    nodes: [],
+    edges: [],
+    gates: [],
+    ledger: [],
+  });
+
+  const all = [
+    mk('wg_a1', 'proj-a', 'active'),
+    mk('wg_a2', 'proj-a', 'done'),
+    mk('wg_b1', 'proj-b', 'waiting'),
+    mk('wg_c1', 'proj-c', 'active'),
+  ];
+
+  const scopedGlobal = filterWorkGraphsByProjectScope(all, ['proj-a', 'proj-b']);
+  assert.deepEqual(
+    scopedGlobal.map((entry) => entry.graph.id),
+    ['wg_a1', 'wg_a2', 'wg_b1'],
+  );
+  const overviewGlobal = buildMultiGraphOverview({ graphs: scopedGlobal });
+  assert.equal(
+    scopedGlobal.filter((entry) => isLiveWorkGraphStatus(entry.graph.status)).length,
+    overviewGlobal.activeCount,
+  );
+  assert.equal(overviewGlobal.activeCount, 2);
+
+  const scopedBoth = filterWorkGraphsByProjectScope(all, ['proj-a', 'proj-b'], 'proj-a');
+  assert.deepEqual(
+    scopedBoth.map((entry) => entry.graph.id),
+    ['wg_a1', 'wg_a2'],
+  );
+  assert.equal(buildMultiGraphOverview({ graphs: scopedBoth }).activeCount, 1);
+
+  const scopedDisjoint = filterWorkGraphsByProjectScope(all, ['proj-a'], 'proj-b');
+  assert.equal(scopedDisjoint.length, 0);
 });
 
 test('AFK mode preference round-trips cleanly via canonical localStorage key', () => {

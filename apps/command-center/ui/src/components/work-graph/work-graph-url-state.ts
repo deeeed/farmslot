@@ -1,3 +1,5 @@
+import { resolvePlanTabFromParams } from '@farmslot/protocol/surfaces/view-links';
+
 import { buildHash, parseHashRoute } from '../../utils/url-state.js';
 import { applyWorkInventorySort, parseWorkInventorySort } from '../shared/work-inventory-table.js';
 
@@ -60,10 +62,7 @@ export function parseWorkGraphViewMode(
 }
 
 export function isWorkGraphUrlRoute(route: string, params: URLSearchParams): boolean {
-  if (route === 'work-graphs') return true;
-  if (route !== 'plan') return false;
-  const tab = params.get('tab');
-  return !tab || tab === 'graph';
+  return route === 'plan' && resolvePlanTabFromParams(params) === 'graph';
 }
 
 export function readWorkGraphUrlState(

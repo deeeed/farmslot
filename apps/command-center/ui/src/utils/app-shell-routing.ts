@@ -1,5 +1,8 @@
 import type { FeatureFlagsMap } from '@farmslot/protocol';
-import { PLAN_ALIAS_ROUTE_TABS } from '@farmslot/protocol/surfaces/view-links';
+import {
+  hasLegacyPlanBacklogParams,
+  PLAN_ALIAS_ROUTE_TABS,
+} from '@farmslot/protocol/surfaces/view-links';
 
 import {
   isShellRouteEnabled,
@@ -165,6 +168,11 @@ function parsePrefixedShellRoute(
   if (planAliasTab) {
     const params = new URLSearchParams(selection);
     params.set('tab', planAliasTab);
+    return { route: 'plan', replaceHash: buildHash('plan', params) };
+  }
+  if (hash === 'plan' && !selection.get('tab') && hasLegacyPlanBacklogParams(selection)) {
+    const params = new URLSearchParams(selection);
+    params.set('tab', 'queue');
     return { route: 'plan', replaceHash: buildHash('plan', params) };
   }
   return null;

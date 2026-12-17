@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -12,18 +11,23 @@ import {
   type RoadmapItem,
   type RunListRow,
   type SlotStatus,
+  viewStateParams,
   type WorkGraphProjection,
 } from '@farmslot/protocol';
 
 import {
+  buildCompanionGraphOverview,
   buildPlanListItems,
   COMPANION_AFK_MODE_KEY,
+  COMPANION_MAX_NODE_PILLS,
   companionParkedCategoryLabel,
   companionRestoreTriggerLabel,
   filterCompanionPlanInputs,
   formatCompanionSpend,
   parseCompanionAfkMode,
+  PLAN_GRAPH_FIELD,
   PLAN_SEGMENTS,
+  PLAN_TAB_FIELD,
   planListItemKey,
   serializeCompanionAfkMode,
 } from './plan-model';
@@ -86,7 +90,7 @@ function makeQueue(overrides: Partial<QueueItem> & { id: string }): QueueItem {
   };
 }
 
-test('Companion PlanScreen exposes Graph | Queue | Ideas segments, defaults to Graph, and removes slot-pill wall', () => {
+test('Companion PlanScreen exposes Graph | Queue | Ideas segments, defaults to Graph, and restores graph focus from URL state', () => {
   assert.equal(DEFAULT_EXECUTION_PLAN_TAB, 'graph');
   assert.deepEqual(
     PLAN_SEGMENTS.map((segment) => segment.id),
@@ -100,19 +104,100 @@ test('Companion PlanScreen exposes Graph | Queue | Ideas segments, defaults to G
   assert.equal(serializeCompanionAfkMode(true), '1');
   assert.equal(serializeCompanionAfkMode(false), '0');
 
-  const planScreenSource = readFileSync(new URL('./PlanScreen.tsx', import.meta.url), 'utf8');
-  assert.equal(planScreenSource.includes('slotPillRow'), false);
-  assert.ok(planScreenSource.includes('Active Plans'));
-  assert.ok(planScreenSource.includes('nodePillRow'));
+  // URL view-state round-trip for focused graph selection (#work-graphs?graph=wg_1 & #plan?graph=wg_1&view=dag).
+  assert.equal(PLAN_TAB_FIELD.read(new URLSearchParams()), 'graph');
+  assert.equal(PLAN_GRAPH_FIELD.read(new URLSearchParams()), null);
+  assert.equal(PLAN_GRAPH_FIELD.read(new URLSearchParams('graph=wg_1&view=dag')), 'wg_1');
+  assert.equal(PLAN_GRAPH_FIELD.read(new URLSearchParams('tab=graph&graph=wg_1')), 'wg_1');
 
-  const advancedSource = readFileSync(
-    new URL('../../app/(tabs)/advanced.tsx', import.meta.url),
-    'utf8',
-  );
-  assert.ok(advancedSource.includes('companion-advanced-plan'));
-  assert.ok(advancedSource.includes('/backlog/create'));
-  assert.equal(advancedSource.includes('companion-advanced-backlog'), false);
-  assert.equal(advancedSource.includes('companion-advanced-roadmap'), false);
+  const written = viewStateParams(new URLSearchParams('projects=acme-mobile'), (state) => {
+    state.set(PLAN_GRAPH_FIELD, 'wg_1');
+  });
+  assert.equal(written.get('graph'), 'wg_1');
+  assert.equal(written.get('projects'), 'acme-mobile');
+
+  const cleared = viewStateParams(written, (state) => {
+    state.set(PLAN_GRAPH_FIELD, null);
+  });
+  assert.equal(cleared.has('graph'), false);
+  assert.equal(cleared.get('projects'), 'acme-mobile');
+});
+
+test('buildCompanionGraphOverview resolves backlog titles for node pills, enforces mobile pill cap, and matches project scope', () => {
+  const backlogItems: BacklogItem[] = [
+    {
+      id: 'bl_1',
+      project: 'acme-mobile',
+      title: 'Fix login spinner',
+      sourceKind: 'manual',
+      sourceRef: 'ACME-1',
+      flowType: 'fix-bug',
+      status: 'running',
+      priority: 10,
+      createdAt: '2026-12-05T01:00:00.000Z',
+      updatedAt: '2026-12-05T02:00:00.000Z',
+    },
+  ];
+  const makeGraph = (id: string, project: string, nodeCount: number): WorkGraphProjection => ({
+    graph: {
+      id,
+      version: 1,
+      project,
+      title: `Plan ${id}`,
+      source: { kind: 'manual' },
+      status: 'active',
+      defaultFailurePolicy: 'isolate',
+      scheduler: {},
+      createdAt: '2026-12-05T01:00:00.000Z',
+      updatedAt: '2026-12-05T02:00:00.000Z',
+    },
+    nodes: Array.from({ length: nodeCount }, (_, index) =>
+      index === 0
+        ? {
+            id: `${id}-n0`,
+            graphId: id,
+            kind: 'backlog' as const,
+            backlogItemId: 'bl_1',
+            status: 'running' as const,
+            laneOrder: 0,
+            waitingOn: [],
+            updatedAt: '2026-12-05T02:00:00.000Z',
+          }
+        : {
+            id: `${id}-n${index}`,
+            graphId: id,
+            kind: 'reference' as const,
+            status: 'waiting' as const,
+            laneOrder: index,
+            waitingOn: [],
+            updatedAt: '2026-12-05T02:00:00.000Z',
+            reference: {
+              kind: 'github-pr' as const,
+              ref: `PR #${index}`,
+              title: `Review PR #${index}`,
+              status: 'pending' as const,
+            },
+          },
+    ),
+    edges: [],
+    gates: [],
+    ledger: [],
+  });
+
+  const overview = buildCompanionGraphOverview({
+    graphs: [makeGraph('wg_mobile', 'acme-mobile', 6), makeGraph('wg_web', 'acme-web', 2)],
+    selectedProjects: ['acme-mobile'],
+    backlogItems,
+  });
+
+  assert.equal(overview.activeCount, 1);
+  assert.equal(overview.cards.length, 1);
+  const card = overview.cards[0]!;
+  assert.equal(card.graph.graph.id, 'wg_mobile');
+  assert.equal(card.nodePills.length, COMPANION_MAX_NODE_PILLS);
+  assert.equal(card.hiddenNodeCount, 2);
+  assert.equal(card.nodePills[0]?.title, 'Fix login spinner');
+  assert.equal(card.nodePills[1]?.title, 'Review PR #1');
 });
 
 test('Companion PlanScreen filters project/machine scope and projects protocol summary and digest', () => {
@@ -241,32 +326,50 @@ test('buildPlanListItems projects sticky segment bar and typed FlashList rows ac
     updatedAt: '2026-12-05T02:00:00.000Z',
   } as BacklogItem;
 
-  const workGraph = {
+  const workGraph: WorkGraphProjection = {
     graph: {
       id: 'wg-1',
+      version: 1,
       project: 'acme-mobile',
       title: 'Companion UX overhaul',
+      source: { kind: 'manual' },
       status: 'active',
+      defaultFailurePolicy: 'isolate',
+      scheduler: {},
+      createdAt: '2026-12-05T01:00:00.000Z',
+      updatedAt: '2026-12-05T02:00:00.000Z',
     },
     nodes: [],
     edges: [],
-  } as unknown as WorkGraphProjection;
+    gates: [],
+    ledger: [],
+  };
+  const graphCards = buildCompanionGraphOverview({
+    graphs: [workGraph],
+    selectedProjects: ['acme-mobile'],
+    backlogItems: [backlogItem],
+  }).cards;
 
-  const roadmapItem = {
+  const roadmapItem: RoadmapItem = {
     id: 'rm-1',
+    kind: 'roadmap-item',
     project: 'acme-mobile',
     title: '120fps scroll polish',
-    stage: 'idea',
+    stage: 'rough',
+    source: { kind: 'manual' },
+    body: '',
+    filePath: '.roadmap/rm-1.md',
+    fileHash: 'sha256:demo',
     createdAt: '2026-12-05T01:00:00.000Z',
     updatedAt: '2026-12-05T02:00:00.000Z',
-  } as unknown as RoadmapItem;
+  };
 
   const queueRows = buildPlanListItems({
     segment: 'queue',
     summary,
     backlogItems: [backlogItem],
     backlogLoading: false,
-    workGraphs: [workGraph],
+    graphCards,
     graphsLoading: false,
     roadmapItems: [roadmapItem],
     roadmapLoading: false,
@@ -293,7 +396,7 @@ test('buildPlanListItems projects sticky segment bar and typed FlashList rows ac
     summary,
     backlogItems: [],
     backlogLoading: false,
-    workGraphs: [workGraph],
+    graphCards,
     graphsLoading: false,
     roadmapItems: [],
     roadmapLoading: false,
@@ -309,7 +412,7 @@ test('buildPlanListItems projects sticky segment bar and typed FlashList rows ac
     summary,
     backlogItems: [],
     backlogLoading: false,
-    workGraphs: [],
+    graphCards: [],
     graphsLoading: false,
     roadmapItems: [],
     roadmapLoading: false,
@@ -324,7 +427,7 @@ test('buildPlanListItems projects sticky segment bar and typed FlashList rows ac
     summary,
     backlogItems: [],
     backlogLoading: false,
-    workGraphs: [],
+    graphCards: [],
     graphsLoading: false,
     roadmapItems: [],
     roadmapLoading: true,

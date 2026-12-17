@@ -3,10 +3,11 @@ import type { QueueItem, QueueRestoreTrigger } from '../contracts/dispatch.js';
 import type { SlotStatus } from '../contracts/slots.js';
 import type { WorkGraphProjection, WorkNode } from '../contracts/work-graph.js';
 import type { RunListRow } from '../runs/list-row.js';
+import type { PlanViewTab } from '../surfaces/view-links-schema.js';
 
 import type { ParkedRunCategory } from './execution-plan.js';
 
-export type ExecutionPlanTab = 'graph' | 'queue' | 'ideas';
+export type ExecutionPlanTab = PlanViewTab;
 
 export const DEFAULT_EXECUTION_PLAN_TAB: ExecutionPlanTab = 'graph';
 
@@ -178,6 +179,19 @@ export function isLiveWorkGraphStatus(status: string): boolean {
     status === 'waiting' ||
     status === 'needs-attention'
   );
+}
+
+/** Shared project-scope filter used by Plan header counts, Command Center canvas, and Companion. */
+export function filterWorkGraphsByProjectScope(
+  graphs: readonly WorkGraphProjection[],
+  globalProjects: readonly string[],
+  localProject = '',
+): WorkGraphProjection[] {
+  return graphs.filter((entry) => {
+    if (globalProjects.length > 0 && !globalProjects.includes(entry.graph.project)) return false;
+    if (localProject && entry.graph.project !== localProject) return false;
+    return true;
+  });
 }
 
 function groupForStatus(status: string): MultiGraphOverviewGroupKind {
