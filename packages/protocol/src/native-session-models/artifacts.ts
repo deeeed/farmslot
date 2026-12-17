@@ -413,7 +413,8 @@ export function queuedCardReplyReceipts(
     if (receipt?.phase === 'queued' && queuedIds.has(receipt.commandId))
       result[latest.cardKey] = receipt;
   }
-  const open = items.filter((item) => item.decisionState === 'open' && !result[item.cardKey]);
+  // A reissue that inherited a receipt stays a candidate, so another reply it could take stays ambiguous.
+  const open = items.filter((item) => item.decisionState === 'open');
   for (const command of queued) {
     const text = command.text;
     if (!text || bound.has(command.commandId)) continue;

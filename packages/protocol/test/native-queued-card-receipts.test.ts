@@ -100,9 +100,14 @@ test('one queued reply bound to a card by its receipt never marks a distinct sam
     [cardEntry(1, [rollout, twin]), cardEntry(2, [rollout])],
     { sessionScope: 's', cardReceipts: answered },
   );
-  assert.deepEqual(queuedCardReplyReceipts(reissued, [queued('card-reply', rolloutReply())]), {
-    's:2:0': { phase: 'queued', commandId: 'card-reply', summary: 'Canary' },
-  });
+  // A second browser answers the reissue too: the distinct same-title card s:1:1 stays open.
+  for (const commands of [
+    [queued('card-reply', rolloutReply())],
+    [queued('card-reply', rolloutReply()), queued('second-reply', rolloutReply())],
+  ])
+    assert.deepEqual(queuedCardReplyReceipts(reissued, commands), {
+      's:2:0': { phase: 'queued', commandId: 'card-reply', summary: 'Canary' },
+    });
 });
 
 test('a queued reply leaves its card pending for every surface: counts and the Open/Past split', () => {
