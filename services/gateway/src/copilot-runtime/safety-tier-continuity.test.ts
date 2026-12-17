@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { assertValidNativeRouteParams } from '../methods/native-session.js';
+
 import { COPILOT_DANGEROUS_TYPED_PHRASE } from './authorization.js';
 import { FakeCopilotNative, testCheckout, testController } from './test-helpers.js';
 
@@ -445,4 +447,70 @@ test('manual copilot.start({ mode: rotate }) on an already-running dangerous ses
   assert.equal(rotatedMoved.session.safetyTier, 'sandboxed');
   assert.equal(native.requests[2].params.approvalMode, 'ask');
   await controller.stop({ reason: 'test-done' });
+});
+
+test('manual rotation reusing earlier dangerous approval falls back to sandboxed when checkout changes during retirement', async (t) => {
+  const prevEnv = process.env.FARMSLOT_COPILOT_DANGEROUS_AUTOSTART;
+  delete process.env.FARMSLOT_COPILOT_DANGEROUS_AUTOSTART;
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-tier-retire-race-'));
+  const native = new FakeCopilotNative();
+  let checkoutState = testCheckout(home);
+  const { controller } = testController({
+    home,
+    checkout: home,
+    native,
+    inspectCheckout: async () => ({ ...checkoutState }),
+  });
+  t.after(async () => {
+    if (prevEnv === undefined) delete process.env.FARMSLOT_COPILOT_DANGEROUS_AUTOSTART;
+    else process.env.FARMSLOT_COPILOT_DANGEROUS_AUTOSTART = prevEnv;
+    await controller.dispose();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  const configured = await controller.configure({
+    runner: 'codex',
+    model: 'gpt-6-astra',
+    effort: 'low',
+    safetyTier: 'sandboxed',
+  });
+  await controller.start({
+    safetyTier: 'dangerous',
+    confirmation: {
+      fingerprint: configured.session.dangerousLaunch.fingerprint,
+      typedPhrase: configured.session.dangerousLaunch.typedPhrase,
+      warningAcknowledged: true,
+    },
+  });
+  assert.equal(native.requests[0].params.approvalMode, 'bypass');
+
+  // Mutate git HEAD while the old session is being closed during manual rotation retirement.
+  const origClose = native.close.bind(native);
+  native.close = async (...args) => {
+    const res = await origClose(...args);
+    checkoutState = {
+      ...checkoutState,
+      head: 'cccccccccccccccccccccccccccccccccccccccc',
+    };
+    return res;
+  };
+  const rotated = await controller.start({ mode: 'rotate', reason: 'operator-requested' });
+  assert.equal(rotated.rotated, true);
+  assert.equal(rotated.session.safetyTier, 'sandboxed');
+  assert.equal(native.requests[1].params.approvalMode, 'ask');
+  await controller.stop({ reason: 'test-done' });
+});
+
+test('public native session RPC validation strips client-supplied safeReadRoots', () => {
+  const sanitized = assertValidNativeRouteParams(
+    {
+      sessionId: '11111111-1111-4111-8111-111111111111',
+      runner: 'cursor',
+      cwd: '/tmp/work',
+      safeReadRoots: ['/etc', '/tmp/secret'],
+    },
+    true,
+  );
+  assert.equal('safeReadRoots' in sanitized, false);
+  assert.equal(sanitized.cwd, '/tmp/work');
 });

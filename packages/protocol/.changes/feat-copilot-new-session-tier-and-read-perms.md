@@ -1,1 +1,1 @@
-- Add optional `safeReadRoots` to `NativeSessionEnsureParams` so host-trusted runtime directories can be declared for sandboxed read-only auto-approval.
+- Add optional `safeReadRoots` to `NativeSessionEnsureParams` and persist it on `NativeSessionInfo` so host-trusted bootstrap directories survive stop/resume and host rehydration.

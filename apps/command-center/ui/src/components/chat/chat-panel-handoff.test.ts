@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import { litBindings, litText } from '../../testing/lit-text.js';
+import { litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 
 let scope = 'scope-a';
 const gateway = {
@@ -315,35 +315,6 @@ test('ChatPanel.ensureSession omits safetyTier on cold start and routes resume r
   ]);
 });
 
-function findButtonClick(value: unknown, testId: string): (() => Promise<void> | void) | undefined {
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      const found = findButtonClick(entry, testId);
-      if (found) return found;
-    }
-    return undefined;
-  }
-  if (!value || typeof value !== 'object' || !('strings' in value) || !('values' in value)) {
-    return undefined;
-  }
-  const tpl = value as { strings: readonly string[]; values: readonly unknown[] };
-  for (let i = 0; i < tpl.strings.length; i += 1) {
-    if (tpl.strings[i].includes(`data-testid="${testId}"`)) {
-      for (let j = i; j < tpl.values.length; j += 1) {
-        if (tpl.strings[j].trimEnd().endsWith('@click=')) {
-          return tpl.values[j] as () => Promise<void> | void;
-        }
-        if (j > i && tpl.strings[j].includes('</button>')) break;
-      }
-    }
-  }
-  for (const nested of tpl.values) {
-    const found = findButtonClick(nested, testId);
-    if (found) return found;
-  }
-  return undefined;
-}
-
 test('ChatPanel header Start Co-Pilot omits safetyTier, Settings Start sandboxed sends sandboxed, and New session triggers rotate', async () => {
   const panel = new ChatPanel();
   panel.open = true;
@@ -380,10 +351,9 @@ test('ChatPanel header Start Co-Pilot omits safetyTier, Settings Start sandboxed
   const picker = Reflect.get(panel, 'picker');
   picker.setSequence([{ runner: 'codex', model: 'gpt-6-astra', effort: null, mode: 'cold' }]);
 
-  const restartClick = findButtonClick(panel.render(), 'copilot-restart');
+  const restartClick = litButtonClick(panel.render(), 'copilot-restart');
   assert.equal(typeof restartClick, 'function');
-  restartClick!();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await restartClick!();
   assert.deepEqual(calls.at(-1), { method: 'copilot.start', params: {} });
 
   // Reset to stopped and click Settings' explicit Start sandboxed button
@@ -393,7 +363,7 @@ test('ChatPanel header Start Co-Pilot omits safetyTier, Settings Start sandboxed
     model: 'gpt-6-astra',
     nativeSession: { sessionId: 'sess-prev', executionNodeId: 'local' },
   });
-  const sandboxClick = findButtonClick(panel.render(), 'copilot-start');
+  const sandboxClick = litButtonClick(panel.render(), 'copilot-start');
   assert.equal(typeof sandboxClick, 'function');
   await sandboxClick!();
   assert.deepEqual(calls.at(-1), {
@@ -402,10 +372,9 @@ test('ChatPanel header Start Co-Pilot omits safetyTier, Settings Start sandboxed
   });
 
   // Active session: click New session -> rotates cleanly, then surfaces busy errors in notice
-  const newSessionClick = findButtonClick(panel.render(), 'copilot-new-session');
+  const newSessionClick = litButtonClick(panel.render(), 'copilot-new-session');
   assert.equal(typeof newSessionClick, 'function');
-  newSessionClick!();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await newSessionClick!();
   assert.deepEqual(calls.at(-1), {
     method: 'copilot.start',
     params: { mode: 'rotate', reason: 'operator-requested' },

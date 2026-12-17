@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   mkdirSync,
@@ -14,7 +15,9 @@ import test from 'node:test';
 
 import { claudeNativeAdapter } from './claude.js';
 import { cursorNativeAdapter } from './cursor.js';
+import { buildDrainRehydrateLaunch } from './host-drain-rehydrate.js';
 import { decodeRequest } from './ipc.js';
+import { NativeSessionManager } from './manager.js';
 import { isSafeReadOnlyToolPermission, SAFE_READ_ALLOWLIST_REASON } from './safe-read-approval.js';
 import type { NativeEventInput } from './types.js';
 
@@ -25,20 +28,47 @@ function createFixtureWorkspace() {
   const outsideDir = join(root, 'outside');
   const siblingPrefixDir = join(root, 'workspace-evil');
   mkdirSync(join(cwd, 'src'), { recursive: true });
+  mkdirSync(join(cwd, '.docker'), { recursive: true });
+  mkdirSync(join(cwd, '.kube'), { recursive: true });
+  mkdirSync(join(cwd, '.ssh'), { recursive: true });
+  mkdirSync(join(cwd, '.gnupg'), { recursive: true });
+  mkdirSync(join(cwd, '.aws'), { recursive: true });
+  mkdirSync(join(cwd, 'key-rotation'), { recursive: true });
+  mkdirSync(join(cwd, 'config'), { recursive: true });
   mkdirSync(copilotDir, { recursive: true });
   mkdirSync(outsideDir, { recursive: true });
   mkdirSync(siblingPrefixDir, { recursive: true });
   writeFileSync(join(cwd, 'src', 'index.ts'), 'export const ok = true;\n');
+  writeFileSync(join(cwd, '.npmrc'), '//registry.npmjs.org/:_authToken=secret\n');
+  writeFileSync(join(cwd, '.netrc'), 'machine example password secret\n');
+  writeFileSync(join(cwd, '.pypirc'), 'password=secret\n');
+  writeFileSync(join(cwd, '.pgpass'), 'localhost:5432:*:user:pass\n');
+  writeFileSync(join(cwd, '.docker', 'config.json'), '{}\n');
+  writeFileSync(join(cwd, '.kube', 'config'), 'clusters: []\n');
   writeFileSync(join(cwd, '.env'), 'SECRET=1\n');
   writeFileSync(join(cwd, '.env.local'), 'LOCAL=1\n');
   writeFileSync(join(cwd, '.credentials.json'), '{"a":1}\n');
+  writeFileSync(join(cwd, 'config', 'app-secret.json'), '{}\n');
+  writeFileSync(join(cwd, 'auth-token.txt'), 'tok\n');
+  writeFileSync(join(cwd, 'id_rsa'), 'key\n');
+  writeFileSync(join(cwd, 'id_ed25519.pub'), 'pub\n');
+  writeFileSync(join(cwd, 'server.pem'), 'pem\n');
+  writeFileSync(join(cwd, 'tls.key'), 'key\n');
+  writeFileSync(join(cwd, 'keystore.p12'), 'p12\n');
+  writeFileSync(join(cwd, 'cert.pfx'), 'pfx\n');
+  writeFileSync(join(cwd, '.ssh', 'config'), 'Host *\n');
+  writeFileSync(join(cwd, '.gnupg', 'pubring.kbx'), 'kbx\n');
+  writeFileSync(join(cwd, '.aws', 'config'), '[default]\n');
+  writeFileSync(join(cwd, 'key-rotation', 'npm.json'), '{}\n');
   writeFileSync(join(copilotDir, 'SOUL.md'), '# Soul\n');
   writeFileSync(join(copilotDir, 'MEMORY.md'), '# Memory\n');
   writeFileSync(join(copilotDir, 'bootstrap.md'), '# Bootstrap\n');
+  writeFileSync(join(copilotDir, '.env.production'), 'PROD=1\n');
   writeFileSync(join(outsideDir, 'notes.txt'), 'private\n');
   writeFileSync(join(siblingPrefixDir, 'trap.txt'), 'trap\n');
   symlinkSync(join(outsideDir, 'notes.txt'), join(cwd, 'escape-link.txt'));
   symlinkSync(join(cwd, '.env'), join(cwd, 'harmless-link.txt'));
+  symlinkSync(join(cwd, '.npmrc'), join(cwd, 'npmrc-link.txt'));
   symlinkSync(join(outsideDir, 'missing-target.txt'), join(cwd, 'dangling-link.txt'));
   return {
     root,
@@ -50,10 +80,10 @@ function createFixtureWorkspace() {
   };
 }
 
-test('isSafeReadOnlyToolPermission allows read/search inside cwd and safeReadRoots and blocks unsafe actions, escapes, and secrets', () => {
+test('isSafeReadOnlyToolPermission allows single-file reads inside cwd/safeReadRoots and blocks .npmrc, secrets, escapes, and directory searches', () => {
   const f = createFixtureWorkspace();
   try {
-    // Allowed: ACP read/search in cwd and Co-Pilot bootstrap dir
+    // Allowed: single-file ACP read and Read/view_file inside cwd and Co-Pilot bootstrap dir
     assert.equal(
       isSafeReadOnlyToolPermission({
         cwd: f.cwd,
@@ -68,43 +98,67 @@ test('isSafeReadOnlyToolPermission allows read/search inside cwd and safeReadRoo
         cwd: f.cwd,
         safeReadRoots: [f.copilotDir],
         acpKind: 'read',
-        locations: [{ path: join(f.copilotDir, 'SOUL.md') }],
+        locations: [{ path: join(f.copilotDir, 'bootstrap.md') }],
       }),
       true,
     );
+    for (const toolName of ['Read', 'view_file']) {
+      assert.equal(
+        isSafeReadOnlyToolPermission({
+          cwd: f.cwd,
+          safeReadRoots: [f.copilotDir],
+          toolName,
+          toolInput: { file_path: join(f.copilotDir, 'SOUL.md') },
+        }),
+        true,
+        `${toolName} should be allowed for SOUL.md`,
+      );
+    }
+
+    // Refused: directory searches (Grep, Glob, LS, ACP search) and directory targets
     assert.equal(
       isSafeReadOnlyToolPermission({
         cwd: f.cwd,
         safeReadRoots: [f.copilotDir],
         acpKind: 'search',
-        toolInput: { path: f.copilotDir, pattern: '*.md' },
+        toolInput: { path: f.copilotDir },
       }),
-      true,
+      false,
+      'ACP search must stay interactive',
     );
-
-    // Allowed: Claude/Codex read-only tool names inside allowed roots
     for (const toolName of [
-      'Read',
       'Glob',
       'Grep',
       'LS',
       'list_dir',
       'find_by_name',
-      'view_file',
+      'Bash',
+      'Edit',
+      'Write',
+      'WebFetch',
+      'UnknownTool',
     ]) {
       assert.equal(
         isSafeReadOnlyToolPermission({
           cwd: f.cwd,
           safeReadRoots: [f.copilotDir],
           toolName,
-          toolInput: { file_path: join(f.copilotDir, 'MEMORY.md') },
+          toolInput: { file_path: join(f.cwd, 'src', 'index.ts') },
         }),
-        true,
-        `${toolName} should be allowed for MEMORY.md`,
+        false,
+        `Tool ${toolName} must stay interactive`,
       );
     }
-
-    // Refused: non-read ACP kinds and non-read tools
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: f.cwd,
+        safeReadRoots: [f.copilotDir],
+        acpKind: 'read',
+        toolInput: { path: f.copilotDir },
+      }),
+      false,
+      'Reading a directory path must stay interactive',
+    );
     for (const acpKind of ['execute', 'edit', 'write', 'delete', 'move', 'fetch', 'web', 'other']) {
       assert.equal(
         isSafeReadOnlyToolPermission({
@@ -117,19 +171,6 @@ test('isSafeReadOnlyToolPermission allows read/search inside cwd and safeReadRoo
         `ACP kind ${acpKind} must be refused`,
       );
     }
-    for (const toolName of ['Bash', 'Edit', 'Write', 'WebFetch', 'UnknownTool']) {
-      assert.equal(
-        isSafeReadOnlyToolPermission({
-          cwd: f.cwd,
-          safeReadRoots: [f.copilotDir],
-          toolName,
-          toolInput: { file_path: join(f.cwd, 'src', 'index.ts') },
-        }),
-        false,
-        `Tool ${toolName} must be refused`,
-      );
-    }
-    // Refused: shell command payload even if toolName looks harmless
     assert.equal(
       isSafeReadOnlyToolPermission({
         cwd: f.cwd,
@@ -138,27 +179,19 @@ test('isSafeReadOnlyToolPermission allows read/search inside cwd and safeReadRoo
       }),
       false,
     );
-    // Refused: missing concrete path or traversal pattern
     assert.equal(
       isSafeReadOnlyToolPermission({ cwd: f.cwd, acpKind: 'read', toolInput: {} }),
       false,
     );
-    assert.equal(
-      isSafeReadOnlyToolPermission({
-        cwd: f.cwd,
-        toolName: 'Glob',
-        toolInput: { path: f.cwd, pattern: '../../etc/*' },
-      }),
-      false,
-    );
 
-    // Refused: paths outside roots, traversal, prefix collision, symlink escapes, dangling symlinks
+    // Refused: outside roots, traversal, prefix collision, symlink escapes, dangling symlinks
     const escapedPaths = [
       join(f.outsideDir, 'notes.txt'),
       join(f.cwd, '..', 'outside', 'notes.txt'),
       join(f.siblingPrefixDir, 'trap.txt'),
       join(f.cwd, 'escape-link.txt'),
       join(f.cwd, 'harmless-link.txt'),
+      join(f.cwd, 'npmrc-link.txt'),
       join(f.cwd, 'dangling-link.txt'),
     ];
     for (const target of escapedPaths) {
@@ -174,8 +207,14 @@ test('isSafeReadOnlyToolPermission allows read/search inside cwd and safeReadRoo
       );
     }
 
-    // Refused: secret and credential patterns even strictly inside cwd or safeReadRoots
+    // Refused: .npmrc and all external-file-denylist credential patterns even inside roots
     const secretPaths = [
+      join(f.cwd, '.npmrc'),
+      join(f.cwd, '.netrc'),
+      join(f.cwd, '.pypirc'),
+      join(f.cwd, '.pgpass'),
+      join(f.cwd, '.docker', 'config.json'),
+      join(f.cwd, '.kube', 'config'),
       join(f.cwd, '.env'),
       join(f.cwd, '.env.local'),
       join(f.cwd, 'config', 'app-secret.json'),
@@ -185,6 +224,8 @@ test('isSafeReadOnlyToolPermission allows read/search inside cwd and safeReadRoo
       join(f.cwd, 'id_ed25519.pub'),
       join(f.cwd, 'server.pem'),
       join(f.cwd, 'tls.key'),
+      join(f.cwd, 'keystore.p12'),
+      join(f.cwd, 'cert.pfx'),
       join(f.cwd, '.ssh', 'config'),
       join(f.cwd, '.gnupg', 'pubring.kbx'),
       join(f.cwd, '.aws', 'config'),
@@ -216,19 +257,25 @@ async function until(predicate: () => boolean) {
   }
 }
 
-test('ACP adapter in ask mode auto-approves safe bootstrap read with audit event and still asks for execute and .env', async () => {
-  const f = createFixtureWorkspace();
-  const soulPath = join(f.copilotDir, 'SOUL.md');
-  const envPath = join(f.cwd, '.env');
-  const script = `#!/usr/bin/env node
+function buildAcpFixtureScript(paths: {
+  bootstrapPath: string;
+  npmrcPath: string;
+  cwd: string;
+}): string {
+  return `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('fixture 1.0.0'); process.exit(0); }
 const fs = require('node:fs');
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+let sid = 'acp-safe-read';
 let promptId;
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
-  if (m.method === 'initialize') return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [{ id: 'cursor_login' }] } });
+  if (m.method === 'initialize') return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [{ id: 'cursor_login' }] } });
   if (m.method === 'authenticate') return send({ id: m.id, result: {} });
-  if (m.method === 'session/new') return send({ id: m.id, result: { sessionId: 'acp-safe-read', modes: { availableModes: [{ id: 'agent' }] } } });
+  if (m.method === 'session/new' || m.method === 'session/load') {
+    if (m.method === 'session/load' && m.params?.sessionId) sid = m.params.sessionId;
+    return send({ id: m.id, result: { ...(m.method === 'session/new' ? { sessionId: sid } : {}), modes: { availableModes: [{ id: 'agent' }] } } });
+  }
   if (m.method === 'session/set_mode') return send({ id: m.id, result: {} });
   if (m.method === 'session/prompt') {
     promptId = m.id;
@@ -238,8 +285,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
         id: 101,
         method: 'session/request_permission',
         params: {
-          sessionId: 'acp-safe-read',
-          toolCall: { toolCallId: 'tc-soul', title: 'Read SOUL.md', kind: 'read', locations: [{ path: ${JSON.stringify(soulPath)} }] },
+          sessionId: sid,
+          toolCall: { toolCallId: 'tc-bootstrap', title: 'Read bootstrap.md', kind: 'read', locations: [{ path: ${JSON.stringify(paths.bootstrapPath)} }] },
           options: [{ optionId: 'allow-once', kind: 'allow_once' }, { optionId: 'deny-once', kind: 'reject_once' }],
         },
       });
@@ -249,32 +296,54 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
         id: 102,
         method: 'session/request_permission',
         params: {
-          sessionId: 'acp-safe-read',
+          sessionId: sid,
           toolCall: { toolCallId: 'tc-exec', title: 'Run shell', kind: 'execute', rawInput: { command: 'ls' } },
           options: [{ optionId: 'allow-once', kind: 'allow_once' }, { optionId: 'deny-once', kind: 'reject_once' }],
         },
       });
     }
-    if (text === 'read-env') {
+    if (text === 'read-npmrc') {
       return send({
         id: 103,
         method: 'session/request_permission',
         params: {
-          sessionId: 'acp-safe-read',
-          toolCall: { toolCallId: 'tc-env', title: 'Read .env', kind: 'read', locations: [{ path: ${JSON.stringify(envPath)} }] },
+          sessionId: sid,
+          toolCall: { toolCallId: 'tc-npmrc', title: 'Read .npmrc', kind: 'read', locations: [{ path: ${JSON.stringify(paths.npmrcPath)} }] },
+          options: [{ optionId: 'allow-once', kind: 'allow_once' }, { optionId: 'deny-once', kind: 'reject_once' }],
+        },
+      });
+    }
+    if (text === 'dir-search') {
+      return send({
+        id: 104,
+        method: 'session/request_permission',
+        params: {
+          sessionId: sid,
+          toolCall: { toolCallId: 'tc-search', title: 'Search workspace', kind: 'search', locations: [{ path: ${JSON.stringify(paths.cwd)} }] },
           options: [{ optionId: 'allow-once', kind: 'allow_once' }, { optionId: 'deny-once', kind: 'reject_once' }],
         },
       });
     }
   }
-  if ((m.id === 101 || m.id === 102 || m.id === 103) && !m.method) {
+  if ((m.id >= 101 && m.id <= 104) && !m.method) {
     fs.writeFileSync('reply-' + m.id, JSON.stringify(m.result));
     return send({ id: promptId, result: { stopReason: 'end_turn' } });
   }
 });
 `;
+}
+
+test('ACP adapter in ask mode auto-approves safe bootstrap read and still asks for .npmrc, directory search, and execute', async () => {
+  const f = createFixtureWorkspace();
   const executable = join(f.cwd, 'acp-fixture');
-  writeFileSync(executable, script);
+  writeFileSync(
+    executable,
+    buildAcpFixtureScript({
+      bootstrapPath: join(f.copilotDir, 'bootstrap.md'),
+      npmrcPath: join(f.cwd, '.npmrc'),
+      cwd: f.cwd,
+    }),
+  );
   chmodSync(executable, 0o700);
   const events: NativeEventInput[] = [];
   const session = await cursorNativeAdapter.start(
@@ -287,16 +356,14 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     (event) => events.push(event),
   );
   try {
-    // 1. Safe bootstrap read -> auto-approved with audit event, never approval.requested
     await session.send('safe-bootstrap', 'cmd-1');
     await until(() => events.filter((e) => e.type === 'turn.completed').length === 1);
     assert.equal(
       events.some((e) => e.type === 'approval.requested'),
       false,
-      'safe bootstrap read must not emit approval.requested',
     );
     const autoGrant = events.find((e) => e.type === 'approval.resolved');
-    assert.ok(autoGrant, 'safe bootstrap read must emit journaled approval.resolved');
+    assert.ok(autoGrant);
     assert.equal(autoGrant.data?.decision, 'approve');
     assert.equal(autoGrant.data?.automatic, true);
     assert.equal(autoGrant.data?.approvalMode, 'ask');
@@ -305,33 +372,26 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       outcome: { outcome: 'selected', optionId: 'allow-once' },
     });
 
-    // 2. Shell execute -> still emits approval.requested
-    await session.send('run-shell', 'cmd-2');
-    await until(() =>
-      events.some((e) => e.type === 'approval.requested' && e.commandId === 'cmd-2'),
-    );
-    const execReq = events.find((e) => e.type === 'approval.requested' && e.commandId === 'cmd-2')!;
-    await session.respond(execReq.nativeId!, { decision: 'deny' });
-    await until(() => events.filter((e) => e.type === 'turn.completed').length === 2);
-
-    // 3. Reading .env -> still emits approval.requested
-    await session.send('read-env', 'cmd-3');
-    await until(() =>
-      events.some((e) => e.type === 'approval.requested' && e.commandId === 'cmd-3'),
-    );
-    const envReq = events.find((e) => e.type === 'approval.requested' && e.commandId === 'cmd-3')!;
-    await session.respond(envReq.nativeId!, { decision: 'deny' });
-    await until(() => events.filter((e) => e.type === 'turn.completed').length === 3);
+    for (const [idx, prompt] of (['run-shell', 'read-npmrc', 'dir-search'] as const).entries()) {
+      const cmdId = `cmd-${idx + 2}`;
+      await session.send(prompt, cmdId);
+      await until(() =>
+        events.some((e) => e.type === 'approval.requested' && e.commandId === cmdId),
+      );
+      const req = events.find((e) => e.type === 'approval.requested' && e.commandId === cmdId)!;
+      await session.respond(req.nativeId!, { decision: 'deny' });
+      await until(() => events.filter((e) => e.type === 'turn.completed').length === idx + 2);
+    }
   } finally {
     await session.close();
     f.cleanup();
   }
 });
 
-test('Claude adapter in ask mode auto-approves safe bootstrap Read with audit event and asks for .env and Bash', async () => {
+test('Claude adapter in ask mode auto-approves safe bootstrap Read and still asks for .npmrc and Grep', async () => {
   const f = createFixtureWorkspace();
   const soulPath = join(f.copilotDir, 'SOUL.md');
-  const envPath = join(f.cwd, '.env');
+  const npmrcPath = join(f.cwd, '.npmrc');
   const script = `#!/usr/bin/env node
 const fs = require('node:fs');
 const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
@@ -356,15 +416,22 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
         request: { subtype: 'can_use_tool', tool_name: 'Read', tool_use_id: 'tu-1', input: { file_path: ${JSON.stringify(soulPath)} } },
       });
     }
-    if (text === 'read-env') {
+    if (text === 'read-npmrc') {
       return send({
         type: 'control_request',
-        request_id: 'req-env',
-        request: { subtype: 'can_use_tool', tool_name: 'Read', tool_use_id: 'tu-2', input: { file_path: ${JSON.stringify(envPath)} } },
+        request_id: 'req-npmrc',
+        request: { subtype: 'can_use_tool', tool_name: 'Read', tool_use_id: 'tu-2', input: { file_path: ${JSON.stringify(npmrcPath)} } },
+      });
+    }
+    if (text === 'grep-dir') {
+      return send({
+        type: 'control_request',
+        request_id: 'req-grep',
+        request: { subtype: 'can_use_tool', tool_name: 'Grep', tool_use_id: 'tu-3', input: { path: ${JSON.stringify(f.cwd)}, pattern: 'authToken' } },
       });
     }
   }
-  if (m.type === 'control_response' && (m.response?.request_id === 'req-soul' || m.response?.request_id === 'req-env')) {
+  if (m.type === 'control_response' && ['req-soul', 'req-npmrc', 'req-grep'].includes(m.response?.request_id)) {
     fs.writeFileSync('claude-' + m.response.request_id, JSON.stringify(m.response));
     return send({ type: 'result', subtype: 'success', session_id: sid, is_error: false });
   }
@@ -393,19 +460,110 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     const autoGrant = events.find((e) => e.type === 'approval.resolved');
     assert.ok(autoGrant);
     assert.equal(autoGrant.data?.reason, SAFE_READ_ALLOWLIST_REASON);
-    assert.equal(autoGrant.data?.automatic, true);
     assert.equal(
       JSON.parse(readFileSync(join(f.cwd, 'claude-req-soul'), 'utf8')).response.behavior,
       'allow',
     );
 
-    await session.send('read-env', 'c2');
-    await until(() => events.some((e) => e.type === 'approval.requested' && e.commandId === 'c2'));
-    const envReq = events.find((e) => e.type === 'approval.requested' && e.commandId === 'c2')!;
-    await session.respond(envReq.nativeId!, { decision: 'deny' });
-    await until(() => events.filter((e) => e.type === 'turn.completed').length === 2);
+    for (const [idx, prompt] of (['read-npmrc', 'grep-dir'] as const).entries()) {
+      const cmdId = `c${idx + 2}`;
+      await session.send(prompt, cmdId);
+      await until(() =>
+        events.some((e) => e.type === 'approval.requested' && e.commandId === cmdId),
+      );
+      const req = events.find((e) => e.type === 'approval.requested' && e.commandId === cmdId)!;
+      await session.respond(req.nativeId!, { decision: 'deny' });
+      await until(() => events.filter((e) => e.type === 'turn.completed').length === idx + 2);
+    }
   } finally {
     await session.close();
+    f.cleanup();
+  }
+});
+
+test('NativeSessionManager persists safeReadRoots across stop, host restart, and drain-rehydrate resume', async () => {
+  const f = createFixtureWorkspace();
+  const stateDir = join(f.root, 'native-state');
+  const executable = join(f.cwd, 'acp-resume-fixture');
+  writeFileSync(
+    executable,
+    buildAcpFixtureScript({
+      bootstrapPath: join(f.copilotDir, 'bootstrap.md'),
+      npmrcPath: join(f.cwd, '.npmrc'),
+      cwd: f.cwd,
+    }),
+  );
+  chmodSync(executable, 0o700);
+
+  const sessionId = randomUUID();
+  const manager1 = new NativeSessionManager(stateDir);
+  let manager2: NativeSessionManager | undefined;
+  try {
+    const initial = await manager1.ensure(
+      'owner-1',
+      {
+        sessionId,
+        runner: 'cursor',
+        cwd: f.cwd,
+        approvalMode: 'ask',
+        safeReadRoots: [f.copilotDir],
+      },
+      undefined,
+      undefined,
+      executable,
+    );
+    assert.deepEqual(initial.safeReadRoots, [f.copilotDir]);
+    await manager1.send('owner-1', sessionId, 'cmd-initial', 'safe-bootstrap');
+    await until(() =>
+      manager1.read('owner-1', sessionId).events.some((e) => e.type === 'turn.completed'),
+    );
+    await manager1.close('owner-1', sessionId);
+
+    // Simulate a full native host restart and drain-rehydrate resume from persisted journal.
+    manager2 = new NativeSessionManager(stateDir);
+    const replayed = manager2.inspect('owner-1', sessionId);
+    assert.deepEqual(replayed.safeReadRoots, [f.copilotDir]);
+
+    const { params, requester, executable: rehydrateExec } = buildDrainRehydrateLaunch(replayed);
+    const resumed = await manager2.create('owner-1', params, undefined, requester, rehydrateExec);
+    assert.deepEqual(resumed.safeReadRoots, [f.copilotDir]);
+
+    const beforeCount = manager2
+      .read('owner-1', resumed.id)
+      .events.filter((e) => e.type === 'turn.completed').length;
+    await manager2.send('owner-1', resumed.id, 'cmd-resumed-bootstrap', 'safe-bootstrap');
+    await until(
+      () =>
+        manager2!.read('owner-1', resumed.id).events.filter((e) => e.type === 'turn.completed')
+          .length > beforeCount,
+    );
+    const afterResume = manager2.read('owner-1', resumed.id);
+    assert.equal(
+      afterResume.events.some(
+        (e) => e.commandId === 'cmd-resumed-bootstrap' && e.type === 'approval.requested',
+      ),
+      false,
+      'Resumed session must still auto-approve safe bootstrap reads',
+    );
+    assert.equal(
+      afterResume.events.some(
+        (e) =>
+          e.commandId === 'cmd-resumed-bootstrap' &&
+          e.type === 'approval.resolved' &&
+          e.data?.reason === SAFE_READ_ALLOWLIST_REASON,
+      ),
+      true,
+    );
+
+    // And .npmrc still prompts on the resumed session!
+    await manager2.send('owner-1', resumed.id, 'cmd-resumed-npmrc', 'read-npmrc');
+    await until(() => manager2!.read('owner-1', resumed.id).pendingRequests.length > 0);
+    const npmrcReq = manager2.read('owner-1', resumed.id).pendingRequests[0]!;
+    await manager2.respond('owner-1', resumed.id, npmrcReq.request!.id, { decision: 'deny' });
+    await manager2.close('owner-1', resumed.id);
+  } finally {
+    await manager1.close('owner-1', sessionId).catch(() => undefined);
+    if (manager2) await manager2.close('owner-1', sessionId).catch(() => undefined);
     f.cleanup();
   }
 });

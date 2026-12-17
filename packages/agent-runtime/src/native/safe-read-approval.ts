@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -9,45 +9,85 @@ import type {
   NativeToolKind,
 } from '@farmslot/protocol';
 
+import {
+  type AcpPendingRequest,
+  type AcpRequestProvenance,
+  buildAcpAutoApprovalEvent,
+  withAcpProvenanceData,
+} from './acp-requests.js';
 import { type AcpObject, acpObject } from './acp-rpc.js';
 import { bypassApprovalEvent } from './bypass-approval.js';
 import type { NativeAdapterOptions, NativeEventInput } from './types.js';
 
 export const SAFE_READ_ALLOWLIST_REASON = 'safe-read-allowlist' as const;
 
-export type AcpAutoApprovalReason = 'bypass' | 'worker-launch' | typeof SAFE_READ_ALLOWLIST_REASON;
+// Only single-file reads are auto-approved in ask mode. Directory searches (Glob, Grep,
+// ACP search, directory listings) stay interactive so they cannot scan excluded credentials.
+const SAFE_READ_ONLY_TOOL_NAMES = new Set(['Read', 'view_file']);
 
-const SAFE_READ_ONLY_TOOL_NAMES = new Set([
-  'Read',
-  'Glob',
-  'Grep',
-  'LS',
-  'list_dir',
-  'find_by_name',
-  'view_file',
+// Mirrors services/gateway/src/security/external-file-denylist.ts credential exclusions.
+const BLOCKED_DIRECTORY_SEGMENTS = new Set([
+  '.git',
+  '.ssh',
+  '.gnupg',
+  '.aws',
+  '.kube',
+  '.docker',
+  '.azure',
+  'key-rotation',
 ]);
+const BLOCKED_EXACT_FILENAMES = new Set(['.netrc', '.npmrc', '.pypirc', '.pgpass']);
+const BLOCKED_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx', '.jks', '.keystore'] as const;
+const BLOCKED_KEY_PREFIXES = ['id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa'] as const;
+const ENV_SECRET_VARIANTS = new Set([
+  'local',
+  'prod',
+  'production',
+  'dev',
+  'development',
+  'staging',
+  'stage',
+  'test',
+  'secret',
+  'secrets',
+  'private',
+  'override',
+  'bak',
+  'backup',
+]);
+const BLOCKED_HOME_SUBTREES: ReadonlyArray<readonly string[]> = [
+  ['.config', 'gh'],
+  ['.config', 'op'],
+  ['.config', 'hub'],
+  ['.config', 'gcloud'],
+  ['.config', 'key-rotation'],
+  ['library', 'keychains'],
+  ['.expo'],
+  ['.cursor'],
+  ['.pi'],
+  ['.codex'],
+  ['.claude'],
+];
+const BLOCKED_ETC_FILES = new Set([
+  '/etc/shadow',
+  '/etc/shadow-',
+  '/etc/gshadow',
+  '/etc/gshadow-',
+  '/etc/master.passwd',
+  '/etc/sudoers',
+]);
+const BLOCKED_ETC_PREFIXES = ['/etc/sudoers.d/', '/etc/ssh/'] as const;
 
-const SAFE_ACP_KINDS = new Set(['read', 'search']);
-const SAFE_PREVIOUS_TOOL_KINDS = new Set<NativeToolKind>(['file-read', 'search']);
-const SECRET_DIRECTORY_SEGMENTS = new Set(['.ssh', '.gnupg', '.aws', 'key-rotation']);
-
-const SINGLE_PATH_KEYS = [
+const SINGLE_FILE_PATH_KEYS = [
   'file_path',
   'filePath',
   'path',
   'target_file',
   'targetFile',
-  'target_directory',
-  'targetDirectory',
-  'directory',
-  'dir',
-  'SearchDirectory',
   'AbsolutePath',
-  'root',
-  'cwd',
 ] as const;
 
-const ARRAY_PATH_KEYS = ['paths', 'files', 'file_paths', 'directories'] as const;
+const ARRAY_FILE_PATH_KEYS = ['paths', 'files', 'file_paths'] as const;
 const MAX_SAFE_READ_ROOTS = 16;
 
 export interface SafeReadPermissionInput {
@@ -61,8 +101,10 @@ export interface SafeReadPermissionInput {
   previousPaths?: readonly string[];
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+function asRecord(value: unknown): AcpObject | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as AcpObject)
+    : undefined;
 }
 
 function expandHomePrefix(rawPath: string): string | null {
@@ -74,16 +116,7 @@ function expandHomePrefix(rawPath: string): string | null {
   return rawPath;
 }
 
-function isSymlink(candidate: string): boolean {
-  try {
-    return lstatSync(candidate).isSymbolicLink();
-  } catch (error) {
-    // Only an absent path segment is safe to skip while checking for dangling symlinks.
-    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
-  }
-}
-
-function canonicalizePath(targetPath: string): string | null {
+function canonicalizeExistingPath(targetPath: string): string | null {
   if (!targetPath || targetPath.includes('\0')) return null;
   const expanded = expandHomePrefix(targetPath);
   if (!expanded) return null;
@@ -91,24 +124,27 @@ function canonicalizePath(targetPath: string): string | null {
   try {
     return realpathSync(resolved);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') return null;
+    // Missing, dangling, or unreadable targets fail closed so ask mode prompts instead.
+    if (error) return null;
+    return null;
   }
-  if (isSymlink(resolved)) return null;
-  const tail: string[] = [];
-  let cursor = resolved;
-  while (true) {
-    const parent = path.dirname(cursor);
-    if (parent === cursor) return null;
-    tail.unshift(path.basename(cursor));
-    cursor = parent;
-    try {
-      const realAncestor = realpathSync(cursor);
-      return path.join(realAncestor, ...tail);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null;
-      if (isSymlink(cursor)) return null;
-    }
+}
+
+function isRegularFile(canonicalPath: string): boolean {
+  try {
+    return statSync(canonicalPath).isFile();
+  } catch (error) {
+    // Unstatable targets fail closed.
+    if (error) return false;
+    return false;
+  }
+}
+
+function isDanglingSymlink(candidate: string): boolean {
+  try {
+    return lstatSync(candidate).isSymbolicLink();
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
   }
 }
 
@@ -121,42 +157,71 @@ function splitSegments(filePath: string): string[] {
   return filePath.split(/[\\/]+/u).filter((segment) => segment.length > 0);
 }
 
-function hasSecretDirectorySegment(filePath: string): boolean {
-  return splitSegments(filePath).some((segment) =>
-    SECRET_DIRECTORY_SEGMENTS.has(segment.toLowerCase()),
+function matchesSubtree(
+  segments: readonly string[],
+  startIndex: number,
+  parts: readonly string[],
+): boolean {
+  if (segments.length < startIndex + parts.length) return false;
+  return parts.every((part, idx) => segments[startIndex + idx] === part);
+}
+
+function isBlockedSystemOrHomePath(absPath: string): boolean {
+  const normalized = absPath.replace(/\\/gu, '/').toLowerCase();
+  const stripped = normalized.startsWith('/private/')
+    ? normalized.slice('/private'.length)
+    : normalized;
+  if (BLOCKED_ETC_FILES.has(stripped)) return true;
+  if (
+    BLOCKED_ETC_PREFIXES.some(
+      (prefix) => stripped === prefix.slice(0, -1) || stripped.startsWith(prefix),
+    )
+  ) {
+    return true;
+  }
+  const lowerSegments = splitSegments(stripped);
+  if (lowerSegments.some((segment) => BLOCKED_DIRECTORY_SEGMENTS.has(segment))) return true;
+  const homeSegments = splitSegments(homedir().replace(/\\/gu, '/').toLowerCase());
+  const offsets: number[] = [];
+  if (homeSegments.length > 0 && matchesSubtree(lowerSegments, 0, homeSegments)) {
+    offsets.push(homeSegments.length);
+  }
+  if ((lowerSegments[0] === 'users' || lowerSegments[0] === 'home') && lowerSegments.length >= 2) {
+    offsets.push(2);
+  } else if (lowerSegments[0] === 'root') {
+    offsets.push(1);
+  }
+  return offsets.some((offset) =>
+    BLOCKED_HOME_SUBTREES.some((parts) => matchesSubtree(lowerSegments, offset, parts)),
   );
+}
+
+function isEnvSecretName(lower: string): boolean {
+  if (lower === '.env' || lower.startsWith('.env.') || lower.endsWith('.env')) return true;
+  const variant = /\.env\.(.+)$/u.exec(lower)?.[1];
+  return variant !== undefined && variant.split('.').some((part) => ENV_SECRET_VARIANTS.has(part));
 }
 
 function isSecretSegment(segment: string): boolean {
   const lower = segment.toLowerCase();
   return (
-    lower === '.env' ||
-    lower.startsWith('.env.') ||
+    BLOCKED_EXACT_FILENAMES.has(lower) ||
+    isEnvSecretName(lower) ||
     lower.includes('secret') ||
     lower.includes('credential') ||
     lower.includes('token') ||
-    lower.startsWith('id_rsa') ||
-    lower.startsWith('id_ed25519') ||
-    lower.endsWith('.pem') ||
-    lower.endsWith('.key')
+    BLOCKED_KEY_PREFIXES.some((prefix) => lower.startsWith(prefix)) ||
+    BLOCKED_EXTENSIONS.some((ext) => lower.endsWith(ext))
   );
 }
 
 function matchesSecretPath(absPath: string, matchingRoot: string): boolean {
-  if (hasSecretDirectorySegment(absPath)) return true;
+  if (isBlockedSystemOrHomePath(absPath)) return true;
   const rel = path.relative(matchingRoot, absPath);
   const segments = splitSegments(rel);
   const base = path.basename(absPath);
   if (base) segments.push(base);
   return segments.some(isSecretSegment);
-}
-
-function isUnsafePattern(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  const trimmed = value.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('/') || trimmed.startsWith('\\') || trimmed.startsWith('~')) return true;
-  return /(?:^|[\\/])\.\.(?:[\\/]|$)/u.test(trimmed);
 }
 
 function appendNonEmptyString(target: string[], value: unknown): boolean {
@@ -166,15 +231,27 @@ function appendNonEmptyString(target: string[], value: unknown): boolean {
 }
 
 function extractInputPaths(toolInput: unknown, collected: string[]): boolean {
-  if (!isPlainObject(toolInput)) return true;
-  if (toolInput.command !== undefined) return false;
-  if (isUnsafePattern(toolInput.pattern) || isUnsafePattern(toolInput.glob)) return false;
-  for (const key of SINGLE_PATH_KEYS) {
-    const value = toolInput[key];
+  const record = asRecord(toolInput);
+  if (!record) return true;
+  if (
+    record.command !== undefined ||
+    record.pattern !== undefined ||
+    record.glob !== undefined ||
+    record.directory !== undefined ||
+    record.dir !== undefined ||
+    record.target_directory !== undefined ||
+    record.targetDirectory !== undefined ||
+    record.SearchDirectory !== undefined ||
+    record.directories !== undefined
+  ) {
+    return false;
+  }
+  for (const key of SINGLE_FILE_PATH_KEYS) {
+    const value = record[key];
     if (value !== undefined && !appendNonEmptyString(collected, value)) return false;
   }
-  for (const key of ARRAY_PATH_KEYS) {
-    const value = toolInput[key];
+  for (const key of ARRAY_FILE_PATH_KEYS) {
+    const value = record[key];
     if (value === undefined) continue;
     if (!Array.isArray(value)) return false;
     for (const entry of value) {
@@ -187,8 +264,9 @@ function extractInputPaths(toolInput: unknown, collected: string[]): boolean {
 function extractLocationPaths(locations: unknown, collected: string[]): boolean {
   if (!Array.isArray(locations)) return true;
   for (const entry of locations) {
-    if (!isPlainObject(entry) || entry.path === undefined) continue;
-    if (!appendNonEmptyString(collected, entry.path)) return false;
+    const rec = asRecord(entry);
+    if (!rec || rec.path === undefined) continue;
+    if (!appendNonEmptyString(collected, rec.path)) return false;
   }
   return true;
 }
@@ -204,13 +282,9 @@ function extractTargetPaths(input: SafeReadPermissionInput): string[] | null {
   return unique.length > 0 ? unique : null;
 }
 
-function isAllowedReadAction(input: SafeReadPermissionInput): boolean {
-  if (input.acpKind !== undefined) {
-    return typeof input.acpKind === 'string' && SAFE_ACP_KINDS.has(input.acpKind);
-  }
-  if (input.previousToolKind !== undefined) {
-    return SAFE_PREVIOUS_TOOL_KINDS.has(input.previousToolKind);
-  }
+function isAllowedSingleFileReadAction(input: SafeReadPermissionInput): boolean {
+  if (input.acpKind !== undefined) return input.acpKind === 'read';
+  if (input.previousToolKind !== undefined) return input.previousToolKind === 'file-read';
   return typeof input.toolName === 'string' && SAFE_READ_ONLY_TOOL_NAMES.has(input.toolName);
 }
 
@@ -221,28 +295,28 @@ interface AllowedRootPair {
 
 function resolveAllowedRoots(cwd: string, safeReadRoots?: readonly string[]): AllowedRootPair[] {
   const pairs: AllowedRootPair[] = [];
-  const cwdCanonical = canonicalizePath(cwd);
+  const cwdCanonical = canonicalizeExistingPath(cwd);
   if (!cwdCanonical) return [];
   for (const candidate of [cwd, ...(safeReadRoots ?? [])]) {
     const expanded = expandHomePrefix(candidate);
     if (!expanded) continue;
     const raw = path.resolve(expanded);
-    const canonical = canonicalizePath(raw);
+    const canonical = canonicalizeExistingPath(raw);
     if (!canonical) continue;
     if (path.parse(canonical).root === canonical) continue;
-    if (hasSecretDirectorySegment(raw) || hasSecretDirectorySegment(canonical)) continue;
+    if (isBlockedSystemOrHomePath(raw) || isBlockedSystemOrHomePath(canonical)) continue;
     pairs.push({ raw, canonical });
   }
   return pairs;
 }
 
 /**
- * Return true only when a tool permission request is strictly read-only file/search inspection,
- * resolves every concrete target path inside `cwd` or configured `safeReadRoots` (blocking `..`
- * traversal and symlink escapes), and never touches secret or credential paths.
+ * Return true only when a tool permission request is a single-file read of an existing regular
+ * file whose lexical and canonical realpath targets stay strictly inside `cwd` or configured
+ * `safeReadRoots` and match none of the sensitive credential/dotfile exclusions.
  */
 export function isSafeReadOnlyToolPermission(input: SafeReadPermissionInput): boolean {
-  if (!isAllowedReadAction(input)) return false;
+  if (!isAllowedSingleFileReadAction(input)) return false;
   const allowedRoots = resolveAllowedRoots(input.cwd, input.safeReadRoots);
   if (allowedRoots.length === 0) return false;
   const targetPaths = extractTargetPaths(input);
@@ -255,9 +329,13 @@ export function isSafeReadOnlyToolPermission(input: SafeReadPermissionInput): bo
     const unresolvedAbs = path.isAbsolute(expanded)
       ? path.resolve(expanded)
       : path.resolve(input.cwd, expanded);
-    if (hasSecretDirectorySegment(unresolvedAbs)) return false;
-    const canonicalTarget = canonicalizePath(unresolvedAbs);
-    if (!canonicalTarget) return false;
+    if (isBlockedSystemOrHomePath(unresolvedAbs)) return false;
+    const canonicalTarget = canonicalizeExistingPath(unresolvedAbs);
+    if (!canonicalTarget) {
+      if (isDanglingSymlink(unresolvedAbs)) return false;
+      return false;
+    }
+    if (!isRegularFile(canonicalTarget)) return false;
     const matchingRoot = allowedRoots.find((root) =>
       isPathInsideRoot(root.canonical, canonicalTarget),
     );
@@ -300,30 +378,48 @@ export function withEnsureSafeReadRoots(
   return { ...params, sessionId, ...(safeReadRoots ? { safeReadRoots } : {}) };
 }
 
-/** Determine whether an ACP client request should be auto-approved and with what audit reason. */
-export function resolveAcpAutoApprovalReason(args: {
-  method: string;
-  approvalMode: NativeApprovalMode;
-  options: NativeAdapterOptions;
-  params: AcpObject;
-  previousTool?: NativeEventInput['tool'];
-}): AcpAutoApprovalReason | undefined {
-  if (args.method !== 'session/request_permission') return undefined;
-  const workerApproval =
-    args.options.approvalMode === undefined && args.options.approvalPolicy === 'never';
-  if (workerApproval) return 'worker-launch';
-  if (args.approvalMode === 'bypass') return 'bypass';
-  const toolCall = acpObject(args.params.toolCall);
+/** Build the journaled auto-approval event for ACP bypass, worker, or safe-read grants. */
+export function resolveAcpAutoApprovalEvent(
+  method: string,
+  messageId: string | number,
+  request: AcpPendingRequest,
+  provenance: AcpRequestProvenance,
+  approvalMode: NativeApprovalMode,
+  options: NativeAdapterOptions,
+  params: AcpObject,
+  previousTool?: NativeEventInput['tool'],
+): NativeEventInput | undefined {
+  if (method !== 'session/request_permission') return undefined;
+  const workerApproval = options.approvalMode === undefined && options.approvalPolicy === 'never';
+  if (workerApproval || approvalMode === 'bypass') {
+    return buildAcpAutoApprovalEvent(messageId, request, workerApproval, provenance);
+  }
+  const toolCall = acpObject(params.toolCall);
   const safe = isSafeReadOnlyToolPermission({
-    cwd: args.options.cwd,
-    safeReadRoots: args.options.safeReadRoots,
+    cwd: options.cwd,
+    safeReadRoots: options.safeReadRoots,
     acpKind: toolCall.kind,
-    previousToolKind: args.previousTool?.kind,
-    toolInput: toolCall.rawInput ?? args.previousTool?.input,
+    previousToolKind: previousTool?.kind,
+    toolInput: toolCall.rawInput ?? previousTool?.input,
     locations: toolCall.locations,
-    previousPaths: args.previousTool?.paths,
+    previousPaths: previousTool?.paths,
   });
-  return safe ? SAFE_READ_ALLOWLIST_REASON : undefined;
+  if (!safe) return undefined;
+  const nativeId = `${typeof messageId}:${messageId}`;
+  return {
+    type: 'approval.resolved',
+    nativeId,
+    request: { ...request.event.request!, id: nativeId },
+    data: withAcpProvenanceData(
+      {
+        decision: 'approve',
+        automatic: true,
+        approvalMode: 'ask',
+        reason: SAFE_READ_ALLOWLIST_REASON,
+      },
+      provenance,
+    ),
+  };
 }
 
 /** Build the journaled event for Claude `can_use_tool`, auto-approving bypass or safe-read calls. */

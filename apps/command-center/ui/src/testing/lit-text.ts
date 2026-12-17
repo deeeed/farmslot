@@ -51,3 +51,30 @@ export function litBindings(value: unknown, binding: string | RegExp): unknown[]
 export function litBinding(value: unknown, binding: string | RegExp): unknown {
   return litBindings(value, binding).find((found) => found !== undefined);
 }
+
+/** Find the `@click=` handler bound to the `<button>` with `data-testid="${testId}"`. */
+export function litButtonClick(value: unknown, testId: string): (() => unknown) | undefined {
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = litButtonClick(entry, testId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isTemplateLike(value)) return undefined;
+  for (let i = 0; i < value.strings.length; i += 1) {
+    if (value.strings[i].includes(`data-testid="${testId}"`)) {
+      for (let j = i; j < value.values.length; j += 1) {
+        if (value.strings[j].trimEnd().endsWith('@click=')) {
+          return value.values[j] as () => unknown;
+        }
+        if (j > i && value.strings[j].includes('</button>')) break;
+      }
+    }
+  }
+  for (const nested of value.values) {
+    const found = litButtonClick(nested, testId);
+    if (found) return found;
+  }
+  return undefined;
+}

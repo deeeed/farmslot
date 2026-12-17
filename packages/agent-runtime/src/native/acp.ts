@@ -13,7 +13,6 @@ import {
   acpPermission,
   type AcpRequestProvenance,
   type AcpToolPartialState,
-  buildAcpAutoApprovalEvent,
   clearAcpParentTools,
   handleAcpToolUpdate,
   resolveAcpRequestProvenance,
@@ -45,7 +44,7 @@ import { type AcpPromptCapabilities, buildAcpPromptBlocks } from './attachment-d
 import { extractAcpCommands, optionalCommandsField } from './commands.js';
 import { nativeChecklist } from './plan.js';
 import { NativeRequestRefused } from './process.js';
-import { resolveAcpAutoApprovalReason } from './safe-read-approval.js';
+import { resolveAcpAutoApprovalEvent } from './safe-read-approval.js';
 import type {
   NativeAdapter,
   NativeAdapterAttachment,
@@ -261,18 +260,19 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
               return;
             }
             accept();
-            // ACP has no portable live tool-policy setter. Keep the runner asking and grant
-            // bypass, worker, or safe read-only requests here so returning to ask stays live.
-            const autoReason = resolveAcpAutoApprovalReason({
+            const autoEvent = resolveAcpAutoApprovalEvent(
               method,
+              message.id,
+              request,
+              provenance,
               approvalMode,
               options,
               params,
-              previousTool: provenance.toolCallId ? tools.get(provenance.toolCallId) : undefined,
-            });
-            if (autoReason) {
+              provenance.toolCallId ? tools.get(provenance.toolCallId) : undefined,
+            );
+            if (autoEvent) {
               const result = request.response({ decision: 'approve' });
-              publish(buildAcpAutoApprovalEvent(message.id, request, autoReason, provenance));
+              publish(autoEvent);
               rpc.write({ id: message.id, result });
               return;
             }

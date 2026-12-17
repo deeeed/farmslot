@@ -13,9 +13,18 @@ export interface CopilotBarActionsInput {
   runtime?: CopilotRuntimeSession;
   onOpenSoul: () => void;
   onToggleSettings: () => void;
-  onNewSession: () => void;
-  onStart: () => void;
-  onStop: () => void;
+  onNewSession: () => unknown;
+  onStart: () => unknown;
+  onStop: () => unknown;
+}
+
+/** Shared enabled decision for Co-Pilot "New session" rotation across `#copilot` and overlay. */
+export function canRotateCopilotSession(
+  runtime: Pick<CopilotRuntimeSession, 'status'> | null | undefined,
+  disabled: boolean,
+  inFlight: boolean,
+): boolean {
+  return !disabled && !inFlight && runtime?.status !== 'starting' && runtime?.status !== 'stopping';
 }
 
 /** Render the Co-Pilot header bar action buttons for `#copilot` and embedded overlay modes. */
@@ -32,8 +41,7 @@ export function renderCopilotBarActions(input: CopilotBarActionsInput): Template
   } = input;
   const canRotate =
     !overlay && targetChoice === 'copilot' && (active || Boolean(runtime?.nativeSession));
-  const rotateDisabled =
-    disabled || runtime?.status === 'starting' || runtime?.status === 'stopping';
+  const rotateDisabled = !canRotateCopilotSession(runtime, disabled, false);
   return html`
     ${targetChoice === 'copilot'
       ? html`<button

@@ -875,10 +875,10 @@ export class ChatPanel extends LitElement {
           onToggleSettings: () => {
             this.settings = !this.settings;
           },
-          onNewSession: () => void this.rotateSession(),
-          onStart: () => void this.act(() => this.start()),
+          onNewSession: () => this.rotateSession(),
+          onStart: () => this.act(() => this.start()),
           onStop: () =>
-            void this.act(async () => {
+            this.act(async () => {
               await this.ownerGuard();
               const result = await gateway.request<CopilotStopResult>(Methods.COPILOT_STOP, {
                 reason: 'operator-requested',

@@ -329,6 +329,8 @@ export interface NativeSessionInfo
   accountMode: 'native';
   /** Absent on older journals, whose policy is ask. Workers keep their launch policy. */
   approvalMode?: NativeApprovalMode;
+  /** Host-trusted directories readable without prompts in ask mode; persisted across resume/rehydrate. */
+  safeReadRoots?: string[];
   /** A timed-out native setter blocks input until the setting is explicitly confirmed. */
   approvalModePending?: NativeApprovalMode;
   resultSchema?: NativeResultSchema;

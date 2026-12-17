@@ -116,7 +116,7 @@ async function listOwnedStandaloneSessions(
   return { ...result, sessions: result.sessions.filter((session) => !session.workerManaged) };
 }
 
-function assertValidNativeRouteParams(
+export function assertValidNativeRouteParams(
   value: unknown,
   allowWorkers: boolean,
 ): Record<string, unknown> {
@@ -149,6 +149,11 @@ function assertValidNativeRouteParams(
     );
   if ('executable' in params)
     throw new GatewayMethodError('INVALID_PARAMS', 'Runner executable is server-derived');
+  if ('safeReadRoots' in params) {
+    // safeReadRoots is strictly host-trusted (e.g. Co-Pilot bootstrap dirs), never client-supplied.
+    const { safeReadRoots: _ignored, ...rest } = params;
+    return rest;
+  }
   return params;
 }
 
