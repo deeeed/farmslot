@@ -30,6 +30,7 @@
     "./scripts/acceptance-cli.cjs": "./scripts/acceptance-cli.cjs",
     "./scripts/subtask-unit.cjs": "./scripts/subtask-unit.cjs",
     "./scripts/worker-terminal-contract.cjs": "./scripts/worker-terminal-contract.cjs",
+    "./scripts/deterministic-ci-base.cjs": "./scripts/deterministic-ci-base.cjs",
     "./scripts/proof-artifacts.cjs": "./scripts/proof-artifacts.cjs",
     "./scripts/checklist-order.cjs": "./scripts/checklist-order.cjs",
     "./scripts/check-task-artifact-contract.mjs": "./scripts/check-task-artifact-contract.mjs",

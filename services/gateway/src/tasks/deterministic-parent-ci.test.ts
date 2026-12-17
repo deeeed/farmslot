@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { mock, test, type TestContext } from 'node:test';
+
+import type { Run } from '@farmslot/protocol';
+
+await import('../runtime/mock-pty.test-support.js');
+const config = await import('../core/config.js');
+let repo = '';
+// Only slot resolution is stubbed: the checker, Git and receipts all run for real.
+mock.module('../core/config.js', {
+  namedExports: {
+    ...config,
+    loadSlotVars: async () => ({
+      remoteRepo: repo,
+      host: 'localhost',
+      machine: 'local',
+      projectName: 'example',
+    }),
+    loadProjectVars: async () => ({ projectJson: {} }),
+    getOrchestratorTaskRoot: () => '/tasks',
+    resolveProjectTaskDirName: () => '.task',
+    resolveTaskRelDir: () => 'proof',
+  },
+});
+const { DeterministicGateBlockedError, validateDeterministicChecksForRun } =
+  await import('./worker-terminal-contract.js');
+const { makeRun } = await import('../run-engine/test-fixtures.js');
+const { deterministicChecks } = createRequire(import.meta.url)(
+  '@farmslot/agent-runtime/scripts/worker-terminal-contract.cjs',
+) as {
+  deterministicChecks: { execute: (dir: string, checklist: string, step: number) => boolean };
+};
+
+const BASE = 'printf "base=%s\\n" "${FARMSLOT_CI_BASE_REF-unset}"';
+
+function git(cwd: string, ...args: string[]): string {
+  const result = spawnSync(
+    'git',
+    [
+      '-c',
+      'user.name=F',
+      '-c',
+      'user.email=f@example.invalid',
+      '-c',
+      'commit.gpgsign=false',
+      ...args,
+    ],
+    { cwd, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+async function commit(cwd: string, file: string): Promise<string> {
+  await writeFile(path.join(cwd, file), `export const ${file.replace('.js', '')} = 1;\n`);
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', file);
+  return git(cwd, 'rev-parse', 'HEAD');
+}
+
+/**
+ * A fix-time REVIEW-FIX contract frozen with the branch HEAD as its base, and a
+ * parent CHECKLIST.md whose unscoped local check passed on the current tree.
+ */
+async function fixture(
+  t: TestContext,
+  opts: { rebase?: boolean; parentCommand?: string; sibling?: boolean } = {},
+) {
+  repo = await mkdtemp(path.join(os.tmpdir(), 'parent-ci-fallback-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  git(repo, 'init', '-qb', 'main');
+  await writeFile(path.join(repo, '.gitignore'), '.task/\n');
+  await commit(repo, 'app.js');
+  git(repo, 'checkout', '-qb', 'feature');
+  const fixBase = await commit(repo, 'feature.js');
+  git(repo, 'checkout', '-q', 'main');
+  await commit(repo, 'upstream.js');
+  git(repo, 'checkout', '-q', 'feature');
+  if (opts.rebase !== false) git(repo, 'rebase', '-q', 'main');
+  const dir = path.join(repo, '.task', 'proof');
+  await mkdir(path.join(dir, 'inputs'), { recursive: true });
+  const step = '- [ ] CI [DETERMINISTIC: ci.local_check]\n';
+  await writeFile(path.join(dir, 'CHECKLIST.md'), step);
+  await writeFile(
+    path.join(dir, 'REVIEW-FIX.md'),
+    step + (opts.sibling ? '- [ ] Unit [DETERMINISTIC: checks.unit]\n' : ''),
+  );
+  const parentCheck = { checklist: 'CHECKLIST.md', stepNumber: 1, reference: 'ci.local_check' };
+  await writeFile(
+    path.join(dir, 'inputs/worker-terminal-contract.json'),
+    JSON.stringify({
+      deterministicChecks: [{ ...parentCheck, command: opts.parentCommand ?? BASE }],
+    }),
+  );
+  const roleChecks = [
+    {
+      checklist: 'REVIEW-FIX.md',
+      stepNumber: 1,
+      reference: 'ci.local_check',
+      command: `export FARMSLOT_CI_BASE_REF='${fixBase}'\n${BASE}`,
+    },
+    ...(opts.sibling
+      ? [{ checklist: 'REVIEW-FIX.md', stepNumber: 2, reference: 'checks.unit', command: 'exit 7' }]
+      : []),
+  ];
+  await writeFile(
+    path.join(dir, 'inputs/worker-terminal-contract.REVIEW-FIX.json'),
+    JSON.stringify({ deterministicChecks: roleChecks }),
+  );
+  assert.equal(deterministicChecks.execute(dir, 'CHECKLIST.md', 1), true);
+  const run = makeRun({
+    flowType: 'fix-bug',
+    slotId: 'fixture',
+    taskFile: '/tasks/proof/TASK.md',
+    activeTaskFile: '/tasks/proof/REVIEW-FIX.md',
+  });
+  return { dir, run };
+}
+
+/** The gate still owes REVIEW-FIX.md step 1: the parent receipt did not stand in for it. */
+async function refusesScopedCheck(run: Run) {
+  await assert.rejects(validateDeterministicChecksForRun(run), (error: unknown) => {
+    assert.ok(error instanceof DeterministicGateBlockedError);
+    assert.ok(
+      error.reasons.some((reason) =>
+        /^REVIEW-FIX\.md step 1 \(ci\.local_check\)/.test(reason.message),
+      ),
+      JSON.stringify(error.reasons),
+    );
+    return true;
+  });
+}
+
+test('a rebased fix pass is satisfied by the parent unscoped receipt on the same inputs', async (t) => {
+  const { run } = await fixture(t);
+  const checks = await validateDeterministicChecksForRun(run);
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0]!.status, 'passed');
+  assert.equal(checks[0]!.checklist, 'REVIEW-FIX.md');
+  assert.match(checks[0]!.logPath ?? '', /^artifacts\/deterministic-checks\/CHECKLIST\.md\//);
+  assert.match(checks[0]!.message, /no longer an ancestor of HEAD/);
+});
+
+test('the parent receipt cannot satisfy a fix pass after the inputs change', async (t) => {
+  const { run } = await fixture(t);
+  await appendFile(path.join(repo, 'feature.js'), '// changed\n');
+  await refusesScopedCheck(run);
+});
+
+test('a parent receipt for a different command cannot satisfy the fix pass', async (t) => {
+  const { run } = await fixture(t, { parentCommand: 'printf other' });
+  await refusesScopedCheck(run);
+});
+
+test('a base ref still in HEAD history owes its own scoped receipt', async (t) => {
+  const { run } = await fixture(t, { rebase: false });
+  await refusesScopedCheck(run);
+});
+
+test('a failing sibling check keeps the fix pass refused', async (t) => {
+  const { dir, run } = await fixture(t, { sibling: true });
+  assert.throws(() => deterministicChecks.execute(dir, 'REVIEW-FIX.md', 2), /exit 7/);
+  await refusesScopedCheck(run);
+});

@@ -30,6 +30,7 @@ import {
 import { execOnSlot } from '../core/exec.js';
 import { slotFileExists, type SlotLocality, slotReadFile } from '../core/slot-io.js';
 import { shellQuote } from '../core/tmux.js';
+import { evaluateChecklistsOnSlot } from '../host-services/deterministic-slot-ops.js';
 import { writeTextFileOnSlot } from '../methods/dispatch/slot-file-write.js';
 import {
   type ScriptedCommandExpectation,
@@ -39,6 +40,7 @@ import {
 import { AcceptanceReadError, handoffListsAcceptanceCriteria } from './acceptance-status.js';
 import { agentRuntimeScriptForSlot } from './agent-runtime-script.js';
 import { checklistMarkerCommand, targetForChecklistBasename } from './checklist-target.js';
+import { withParentCiFallback } from './deterministic-parent-ci.js';
 import { completingParentSignal, subtaskTerminalRefusal } from './subtasks.js';
 import { isNoCodeTerminalDisposition, releasedNoChangeChecks } from './worker-signals.js';
 
@@ -751,46 +753,18 @@ export async function validateDeterministicChecksForRun(
   // CI receipts belong to this checkout. Acceptance has its own gate and may
   // come from a verified parent; re-running the entire terminal contract here
   // would incorrectly demand a second task-bound acceptance ledger.
-  const checker = await agentRuntimeScriptForSlot(vars, 'worker-terminal-contract.cjs');
   const checklists = [...new Set(declaredChecks.map((check) => check.checklist))];
-  const evaluate = [
-    'const {deterministicChecks}=require(process.argv[1]);',
-    'const options=JSON.parse(process.argv[4]);',
-    'const results=JSON.parse(process.argv[3]).map(c=>(',
-    '{...deterministicChecks.evaluate(process.argv[2],c,options),checklist:c}));',
-    'process.stdout.write(JSON.stringify(results));',
-    'process.exitCode=results.some(r=>r.issues.length)?1:0;',
-  ].join('');
-  const result = await execOnSlot(
+  const options = noCodeExit
+    ? { noChange: true as const, baseSha: run.worktreeHeadAtDispatch ?? run.preWorkBaseSha ?? null }
+    : {};
+  const result = await withParentCiFallback(
     vars,
-    [
-      'node',
-      '-e',
-      shellQuote(evaluate),
-      shellQuote(checker),
-      shellQuote(taskDir),
-      shellQuote(JSON.stringify(checklists)),
-      shellQuote(
-        JSON.stringify(
-          noCodeExit
-            ? { noChange: true, baseSha: run.worktreeHeadAtDispatch ?? run.preWorkBaseSha ?? null }
-            : {},
-        ),
-      ),
-    ].join(' '),
-    { timeout: 60_000, maxBuffer: 256 * 1024 },
+    taskDir,
+    checklist,
+    await evaluateChecklistsOnSlot(vars, taskDir, checklists, options),
+    readTaskFile,
   );
-  type Evaluated = Array<{
-    checks: DeterministicChecklistCheck[];
-    issues: string[];
-    checklist?: string;
-  }>;
-  let evaluated: Evaluated | undefined;
-  try {
-    evaluated = JSON.parse(result.stdout) as Evaluated;
-  } catch (error) {
-    if (result.exitCode === 0) throw error;
-  }
+  const { evaluated } = result;
   const checks = evaluated?.flatMap((item) => item.checks) ?? [];
   // A checker that returned no result (a dropped connection, a timeout) names no check.
   const owed = !evaluated

@@ -8,6 +8,7 @@ const {
   readFrozenTerminalContract,
 } = require('./checklist-target.cjs');
 const { atomicWrite } = require('./mark-io.cjs');
+const { orphanedCiBaseRef } = require('./deterministic-ci-base.cjs');
 const {
   effectiveWhenPresentRules,
   expandedArtifactsForCommand,
@@ -705,9 +706,11 @@ function executeDeterministicStep(taskDir, checklist, stepNumber) {
   const logFile = path.join(taskDir, logPath);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const receiptFile = deterministicReceiptPath(taskDir, step);
+  const orphan = orphanedCiBaseRef(checkout, checklist, step.command);
   const receipt = {
     schemaVersion: 1,
     ...step,
+    ...(orphan ? { orphanedBaseRefBypassed: orphan.ref } : {}),
     inputHash,
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -719,7 +722,12 @@ function executeDeterministicStep(taskDir, checklist, stepNumber) {
   const fd = fs.openSync(logFile, 'wx', 0o644);
   let result;
   try {
-    result = spawnSync('bash', ['-c', step.command], { cwd: checkout, stdio: ['ignore', fd, fd] });
+    if (orphan) fs.writeSync(fd, orphan.note);
+    result = spawnSync('bash', ['-c', orphan?.command ?? step.command], {
+      cwd: checkout,
+      env: orphan?.env ?? process.env,
+      stdio: ['ignore', fd, fd],
+    });
   } finally {
     fs.closeSync(fd);
   }
