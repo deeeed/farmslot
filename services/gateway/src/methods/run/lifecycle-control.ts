@@ -41,6 +41,11 @@ import {
   cleanupFailureBlocker,
 } from '../../run-lifecycle/slot-release-policy.js';
 import {
+  RESUMABLE_STEPS,
+  runPauseRefusal,
+  STEP_TO_STATUS,
+} from '../../run-lifecycle/step-status.js';
+import {
   operatorCompletionCollaborators,
   terminalTransitionDeps,
 } from '../../run-lifecycle/terminal-transition.js';
@@ -603,13 +608,10 @@ export async function runPauseTransitionLocked(
     return { run: existing };
   }
 
-  // Can only pause runs that are actively monitoring/watching
-  const pausableStatuses = new Set(['monitoring', 'ci-watching']);
-  if (!pausableStatuses.has(existing.status)) {
-    throw new Error(`Run ${params.runId} cannot be paused in status: ${existing.status}`);
-  }
+  const pauseRefusal = runPauseRefusal(existing);
+  if (pauseRefusal) throw new Error(`Run ${params.runId} ${pauseRefusal}`);
 
-  // Abort the active monitor/ci-watch thread (user can Ctrl+C worker manually from terminal)
+  // Abort the active engine loop; the worker keeps running (user can Ctrl+C it from terminal)
   cancelRunEngine(params.runId);
 
   const run = updateRun(params.runId, { status: 'paused' });
@@ -860,7 +862,7 @@ export async function runResumeTransitionLocked(
   if (!currentStep) {
     throw new Error(`Run ${params.runId} has no running step to resume`);
   }
-  if (currentStep.name !== 'monitor' && currentStep.name !== 'ci-watch') {
+  if (!RESUMABLE_STEPS.has(currentStep.name)) {
     throw new Error(`Run ${params.runId} cannot resume non-idempotent step: ${currentStep.name}`);
   }
   if (
@@ -882,7 +884,7 @@ export async function runResumeTransitionLocked(
     await deps.nudgeMonitor(existing, emit);
   }
 
-  const status = currentStep.name === 'ci-watch' ? 'ci-watching' : 'monitoring';
+  const status = STEP_TO_STATUS[currentStep.name];
   updateRun(params.runId, { status });
   // Take ownership from any stale pre-pause loop still unwinding (e.g. a
   // push-verification wait that saw the abort after this resume): the bumped

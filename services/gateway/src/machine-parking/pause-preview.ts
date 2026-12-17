@@ -133,7 +133,16 @@ async function previewPauseRun(
   }
   const operatorWaitHold =
     mode === 'release' && (run.status === 'needs-decision' || run.status === 'blocked');
-  if (!gateHeld && !operatorWaitHold) {
+  // A review step waiting on its worker's fix resumes by re-entering that step. Release would
+  // stop the fix worker, and nothing re-prompts it on restore, so it pauses orchestration only.
+  const reviewFixWait = run.status === 'fixing' && currentStep?.name === PipelineSteps.REVIEW;
+  if (reviewFixWait && mode === 'release') {
+    return reject(
+      'STATUS_NOT_ELIGIBLE',
+      "a review-fix wait can only be parked in 'orchestration' mode",
+    );
+  }
+  if (!gateHeld && !operatorWaitHold && !reviewFixWait) {
     if (run.status !== 'monitoring' && run.status !== 'ci-watching') {
       return reject(
         'STATUS_NOT_ELIGIBLE',

@@ -1,0 +1,5 @@
+- Accept before captures on a base the run's family parent recorded, so a PR follow-up (`pr-complete`, `ci-fix`) no longer refuses `before_after_pairs[].before` taken on the PR's clean merge base.
+- Leave PR template checkboxes as authored on publish instead of ticking every `- [ ]`.
+- Drop gates left open on a finished run from `decision.list` and its 48-hour deadline; no action could resolve them.
+- Allow `run pause` and an orchestration-mode `machine pause` on a run in `fixing`; resume re-enters the review step that waits on the fix.
+- `nodes.deploy` accepts an optional `instance` (`dev` or `prod`) and `nodeTokenFile` (an absolute, owner-only file on the gateway host) and passes them to `deploy-node.sh`.

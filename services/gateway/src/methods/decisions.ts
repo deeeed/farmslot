@@ -18,7 +18,7 @@ import { buildRetrospectivePayload } from '../run-completion/orchestrator.js';
 import { pendingDecisionForRun } from '../run-engine/decision-projection.js';
 import { inspectedRun } from '../run-engine/gate-inspection.js';
 import { enrichDecisionsWithGateSummary } from '../run-engine/gate-summary.js';
-import { completedDecisionExpiresAt } from '../runs/decision-inbox.js';
+import { completedDecisionExpiresAt, isInboxDecision } from '../runs/decision-inbox.js';
 import { listRuns } from '../runs/store.js';
 
 import { runResolveDecision } from './run.js';
@@ -52,7 +52,7 @@ export async function decisionList(params?: DecisionListParams): Promise<Decisio
       await attachReviewRoundBudget(inspectedRun(run)),
     );
     for (const d of enrichedRun.decisions) {
-      if (d.resolvedAt) continue;
+      if (!isInboxDecision(run, d)) continue;
       let payload =
         d.type === 'retrospective' && !d.payload
           ? await buildRetrospectivePayload(enrichedRun, null)

@@ -1404,10 +1404,10 @@ export async function runCompletionPipeline(
     completionEvidenceSelection = published.selectedEvidenceKeys;
   }
 
-  // 6. For flows with ci-watch: rewrite PR body + check author checklist, then mark ready.
+  // 6. For flows with ci-watch: rewrite PR body, then mark ready.
   if (!isReviewPR && ciRepo && prNumber) {
     await assertAcceptanceCurrent();
-    // Replace local artifact paths with uploaded URLs + auto-check author checklist boxes.
+    // Replace local artifact paths with uploaded URLs; template checkboxes stay as authored.
     // Fail-closed and ordered before markPRReady: a sanitization failure must leave the
     // PR in draft rather than publish a body that still exposes local-only paths.
     await timeCompletePhase('prBody', () =>

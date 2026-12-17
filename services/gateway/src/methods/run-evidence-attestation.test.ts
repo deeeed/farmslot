@@ -11,6 +11,7 @@ import {
   buildRunResolveDecisionParams,
   type Principal,
   type ReadyGatePrPackage,
+  type Run,
   type RunDecision,
   type RunGateReadiness,
   type RunResolveDecisionParams,
@@ -55,7 +56,9 @@ mock.module('../integrations/github-client.js', {
   namedExports: { ...github, github: attestFakeGithub },
 });
 const { runResolveDecision } = await import('./run.js');
-const { createRun, getRun, updateRun } = await import('../runs/store.js');
+const { createRun, deleteRun, getRun, updateRun } = await import('../runs/store.js');
+const { decisionList, decisionResolve } = await import('./decisions.js');
+const { completedDecisionExpiresAt } = await import('../runs/decision-inbox.js');
 const { makeReadyGatePackage, deleteTestRunIfPresent, retainRunFixture } =
   await import('../run-engine/test-fixtures.js');
 const { computeReadyGatePackageHash } = await import('../run-completion/ready-gate-package.js');
@@ -267,7 +270,6 @@ test('publication and refresh retain the exact reason despite artifact-path sani
       failOnError: true,
       baseBody,
       evidenceManifest: null,
-      checkAuthorChecklist: false,
     });
     assert.ok(initial?.includes(reason));
     assert.ok(initial?.includes('No code review ran'));
@@ -275,7 +277,6 @@ test('publication and refresh retain the exact reason despite artifact-path sani
       failOnError: true,
       baseBody: initial!,
       evidenceManifest: null,
-      checkAuthorChecklist: false,
     });
     assert.equal(refreshed, initial);
     assert.equal(refreshed?.split('## Evidence policy attestation').length, 2);
@@ -296,7 +297,6 @@ test('publication and refresh disclose skipped code review without duplicating p
     failOnError: true,
     baseBody: '## Summary\n\nChange.',
     evidenceManifest: null,
-    checkAuthorChecklist: false,
   };
   const body = await postProcessPRBody(f.run, 'example/repo', 42, new Map(), [], options);
   assert.ok(body?.includes('Code review: No code review ran.'));
@@ -343,6 +343,43 @@ test('publication and refresh disclose skipped code review without duplicating p
     baseBody: body!,
   });
   assert.ok(!reviewed?.includes('No code review ran'));
+});
+
+test('publication leaves PR template checkboxes as authored', async (t) => {
+  const f = await fixture(t);
+  const template = [
+    '## **Description**',
+    '',
+    'Change.',
+    '',
+    '## **Type of change**',
+    '',
+    '- [ ] Breaking change',
+    '- [x] Bug fix',
+    '- [ ] New feature',
+    '',
+    '## **Pre-merge author checklist**',
+    '',
+    '- [ ] I ran the security checklist',
+    '',
+    '## **Pre-merge reviewer checklist**',
+    '',
+    '- [ ] I manually tested the PR',
+  ].join('\n');
+  const body = await postProcessPRBody(f.run, 'example/repo', 42, new Map(), [], {
+    failOnError: true,
+    baseBody: template,
+    evidenceManifest: null,
+  });
+  assert.equal(postedBodies.at(-1), body);
+  for (const line of [
+    '- [ ] Breaking change',
+    '- [x] Bug fix',
+    '- [ ] New feature',
+    '- [ ] I ran the security checklist',
+    '- [ ] I manually tested the PR',
+  ])
+    assert.ok(body?.includes(line), `kept "${line}"`);
 });
 
 test('stale checked identity and gate replacement leave the decision unresolved', async (t) => {
@@ -636,4 +673,56 @@ test('a reviewed policy shortfall with no open findings records the person overr
   assert.match(body, /Publication review policy was explicitly overridden/);
   assert.match(body, /No open review findings were recorded/);
   assert.match(body, /I reviewed the result and approve this policy exception/);
+});
+
+function inboxDecision(id: string, type: RunDecision['type']): RunDecision {
+  return {
+    id,
+    type,
+    title: type,
+    description: '',
+    actions: [{ id: 'dismiss', label: 'Dismiss', style: 'secondary' }],
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function doneRun(t: test.TestContext, decisions: RunDecision[]): Run {
+  const run = createRun({ flowType: 'dev', project: 'inbox-proj', ticketOrPr: 'INBOX-1' });
+  updateRun(run.id, { status: 'done', completedAt: new Date().toISOString(), decisions });
+  t.after(async () => {
+    if (!getRun(run.id)) return;
+    updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
+    await deleteRun(run.id);
+  });
+  return getRun(run.id)!;
+}
+
+test('a done run lists no gate it can no longer consume', async (t) => {
+  const gatesOnly = doneRun(t, [
+    inboxDecision('orphan-human-gate', 'engine_human_gate'),
+    inboxDecision('orphan-review-posting', 'engine_review_posting'),
+  ]);
+  const mixed = doneRun(t, [
+    inboxDecision('mixed-human-gate', 'engine_human_gate'),
+    inboxDecision('mixed-blocked', 'blocked_alert'),
+  ]);
+
+  assert.equal(completedDecisionExpiresAt(gatesOnly), undefined, 'no deadline for orphan gates');
+  assert.notEqual(completedDecisionExpiresAt(mixed), undefined);
+
+  const listed = (await decisionList()).decisions.map((entry) => entry.id);
+  for (const id of ['orphan-human-gate', 'orphan-review-posting', 'mixed-human-gate'])
+    assert.ok(!listed.includes(id), `${id} is not listed`);
+  assert.ok(listed.includes('mixed-blocked'), 'a consumable decision on a done run stays listed');
+
+  updateRun(mixed.id, { status: 'human-gating', completedAt: undefined });
+  assert.ok(
+    (await decisionList()).decisions.some((entry) => entry.id === 'mixed-human-gate'),
+    'the same gate on a live run is listed',
+  );
+  await assert.rejects(
+    decisionResolve({ decisionId: 'orphan-human-gate', actionId: 'dismiss' }),
+    'an unlisted orphan gate is not resolvable either',
+  );
+  assert.equal(getRun(gatesOnly.id)!.status, 'done', 'the run outcome is untouched');
 });
