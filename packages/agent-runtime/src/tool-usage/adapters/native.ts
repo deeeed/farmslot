@@ -9,7 +9,7 @@ import {
 import { defaultAllowedTranscriptRoots } from '../../native/acp-subagent-transcript.js';
 import type { TokenSample, ToolCallEvent, ToolUsageAdapter, ToolUsageStream } from '../stream.js';
 
-import { isRecord, type JsonRecord, readJsonLines, text } from './jsonl.js';
+import { isRecord, jsonLines, type JsonRecord, text } from './jsonl.js';
 import {
   buildSubagentTokenSamples,
   isSubagentLifecycleType,
@@ -213,14 +213,16 @@ export async function readNativeJournal(
   file: string,
   options?: ReadNativeJournalOptions,
 ): Promise<NativeJournal> {
-  const records = await readJsonLines(file);
   const state: NativeJournalScanState = {
-    journal: { lines: records.length, conversations: [], turns: [], tools: [] },
+    journal: { lines: 0, conversations: [], turns: [], tools: [] },
     byId: new Map<string, ToolCallEvent>(),
     subagents: new Map<string, TrackedJournalSubagent>(),
     seen: new Set<string>(),
   };
-  for (const record of records) foldNativeJournalRecord(state, record);
+  for await (const record of jsonLines(file)) {
+    state.journal.lines += 1;
+    foldNativeJournalRecord(state, record);
+  }
   const model = state.confirmedModel ?? state.requestedModel;
   const allowedRoots =
     options?.allowedTranscriptRoots ?? defaultAllowedTranscriptRoots({ home: options?.home });

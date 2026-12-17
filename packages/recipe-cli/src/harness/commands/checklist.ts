@@ -47,6 +47,24 @@ const { resolveChecklistTargetWithOverrides } =
     };
   };
 
+const { readFrozenTerminalContract } =
+  require('@farmslot/agent-runtime/scripts/checklist-target.cjs') as {
+    readFrozenTerminalContract: (taskDir: string, checklist: string) => unknown;
+  };
+// The one "evidence is newer than the claim" rule completion enforces, and its restate.
+const { claimOlderThanEvidence, restateRecordedClaim } =
+  require('@farmslot/agent-runtime/scripts/proof-artifacts.cjs') as {
+    claimOlderThanEvidence: (
+      taskDir: string,
+      checklist: string,
+      stepNumber: number,
+      contract: unknown,
+      signalFile: string,
+    ) => object | null;
+    // Shared with the direct `./mark` script, so both entry points restate alike.
+    restateRecordedClaim: (signalPath: string, stepNumber: number) => boolean;
+  };
+
 interface ChecklistTargetOverrides {
   checklist?: string;
   signal?: string;
@@ -238,9 +256,25 @@ function preserveTerminalSignal(
   if (step === 'start' && status === 'blocked') return null;
 
   if (status === 'complete' && stepNumber !== null) {
-    const { checklist } = resolveChecklistTargetWithOverrides(taskDir, overrides);
+    const { checklist, signal } = resolveChecklistTargetWithOverrides(taskDir, overrides);
     try {
-      if (deterministicChecks.execute(taskDir, checklist, stepNumber)) {
+      const validated = deterministicChecks.execute(taskDir, checklist, stepNumber);
+      // Completion refuses a proof rewritten after its step was marked and asks for
+      // the step again. Ignoring that re-mark left run 31e59732 unable to complete
+      // without a hand-edited SIGNAL.json; reopening the signal would erase the
+      // verdict of a worker that stops here. So the claim is restated in place and
+      // only the next `mark complete` publishes a newer terminal signal.
+      const contract = readFrozenTerminalContract(taskDir, checklist);
+      if (
+        claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signal) &&
+        restateRecordedClaim(path.join(taskDir, signal), stepNumber)
+      ) {
+        console.log(
+          `signal already terminal: status=complete; re-marked step ${step} over its rewritten proof; mark complete publishes it`,
+        );
+        return EXIT.ok;
+      }
+      if (validated) {
         console.log(
           `signal already terminal: status=complete; validated deterministic step ${step} for the current tree`,
         );

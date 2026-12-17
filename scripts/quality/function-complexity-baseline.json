@@ -1769,10 +1769,6 @@
       "lines": 60,
       "complexity": 28
     },
-    "packages/agent-runtime/src/tool-usage/adapters/native.ts::readNativeJournal": {
-      "lines": 51,
-      "complexity": 36
-    },
     "packages/agent-runtime/src/tool-usage/count.ts::countToolUsage": {
       "lines": 132,
       "complexity": 35
@@ -2868,10 +2864,6 @@
     "packages/slot-config/src/session-usage.ts::sampleSessionUsageIncremental": {
       "lines": 175,
       "complexity": 24
-    },
-    "packages/slot-config/src/session-usage.ts::summarizeAntigravityJournal": {
-      "lines": 51,
-      "complexity": 26
     },
     "packages/slot-config/src/session-usage.ts::summarizeClaude": {
       "lines": 79,

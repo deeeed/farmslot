@@ -11,6 +11,7 @@ import type { ChecklistMark } from './ledger.js';
 import { LiveToolUsage } from './live.js';
 import type { ToolUsageAdapter } from './stream.js';
 
+export { fileLines, jsonLines } from './adapters/jsonl.js';
 export type { NativeJournal, ReadNativeJournalOptions } from './adapters/native.js';
 export { antigravityToolUsageStream, readNativeJournal } from './adapters/native.js';
 export type { ToolUsage, ToolUsageSegment, ToolUsageWindow } from './count.js';

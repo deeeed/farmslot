@@ -13,7 +13,10 @@ uses the existing runtime start verb, preserves checked boxes and resumes signal
 progress under the launcher's attempt identity. Successful terminal verdicts remain protected.
 On a complete or no-change signal, `checklist mark <task-dir> N` validates the
 declared deterministic step under the receipt rules below without reopening the
-signal; other numbered marks stay ignored.
+signal. When step N's declared proof is newer than its recorded claim, the mark
+adds `remarkedAt` to that step's ledger event and keeps the verdict and its
+timestamp, so a worker that stops there keeps its result and only the next
+`mark complete` publishes a newer terminal signal. Other numbered marks stay ignored.
 
 Ticket intake preserves an explicit acceptance section, including an empty one. When none is supplied,
 authored `AC1:` or `AC-1:` paragraphs outside fenced code populate the same

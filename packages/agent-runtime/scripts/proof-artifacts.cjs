@@ -16,7 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { enumerateChecklistCheckboxes, signalFileForChecklist } = require('./checklist-target.cjs');
-const { readJson } = require('./mark-io.cjs');
+const { readJson, writeSignal } = require('./mark-io.cjs');
 const checklistOrder = require('./checklist-order.cjs');
 
 /** How an absent declared path reads in a refusal. */
@@ -196,6 +196,28 @@ function claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signal
 }
 
 /**
+ * Restate a recorded claim on a terminal signal: the step's ledger event gains
+ * `remarkedAt`, the time completion reads as its claim, and the verdict, its
+ * timestamp and every other field stay as written. A worker that stops here keeps
+ * its result; only an explicit `mark complete` publishes a newer one. Both mark
+ * entry points (the CLI and the direct `./mark` script) restate through this.
+ * False when no recorded event matches the step.
+ */
+function restateRecordedClaim(signalPath, stepNumber, now = new Date().toISOString()) {
+  const signal = readJson(signalPath);
+  const events = signal.checklistTiming?.events;
+  const index = Array.isArray(events)
+    ? events.findIndex(
+        (event) => event && (event.stepNumber === stepNumber || event.index === stepNumber - 1),
+      )
+    : -1;
+  if (index === -1) return false;
+  events[index] = { ...events[index], remarkedAt: now };
+  writeSignal(signalPath, signal);
+  return true;
+}
+
+/**
  * Completion issues for declared steps: a ticked step needs its evidence, and
  * evidence written after the step's last mark means the claim came first. An
  * unticked step is simply unfinished work and not an issue here.
@@ -257,5 +279,6 @@ module.exports = {
   pending: pendingProofArtifact,
   issues: proofArtifactIssues,
   claimOlderThanEvidence,
+  restateRecordedClaim,
   outOfOrderMarks,
 };
