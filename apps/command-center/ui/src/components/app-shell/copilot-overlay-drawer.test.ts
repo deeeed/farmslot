@@ -16,6 +16,7 @@ const ALL_ENABLED_FLAGS: FeatureFlagsMap = {
 };
 
 const navigatedHashes: string[] = [];
+const gatewayRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
 let mockLocationHash = '#fleet';
 
 mock.module('../../gateway-client.js', {
@@ -29,7 +30,10 @@ mock.module('../../gateway-client.js', {
       connect: () => undefined,
       disconnect: () => undefined,
       on: () => () => undefined,
-      request: async () => ({}),
+      request: async (method: string, params?: unknown) => {
+        gatewayRequests.push({ method, params: (params ?? {}) as Record<string, unknown> });
+        return {};
+      },
     },
   },
 });
@@ -225,4 +229,69 @@ test('copilot overlay header offers a one-click Open full view that closes the d
   assert.equal(host.copilotOverlayOpen, false);
   assert.equal(host.route, 'copilot');
   assert.equal(navigatedHashes.at(-1), '#copilot?copilotTarget=copilot');
+});
+
+function findButtonClick(value: unknown, testId: string): (() => Promise<void> | void) | undefined {
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = findButtonClick(entry, testId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!value || typeof value !== 'object' || !('strings' in value) || !('values' in value)) {
+    return undefined;
+  }
+  const tpl = value as { strings: readonly string[]; values: readonly unknown[] };
+  for (let i = 0; i < tpl.strings.length; i += 1) {
+    if (tpl.strings[i].includes(`data-testid="${testId}"`)) {
+      for (let j = i; j < tpl.values.length; j += 1) {
+        if (tpl.strings[j].trimEnd().endsWith('@click=')) {
+          return tpl.values[j] as () => Promise<void> | void;
+        }
+        if (j > i && tpl.strings[j].includes('</button>')) break;
+      }
+    }
+  }
+  for (const nested of tpl.values) {
+    const found = findButtonClick(nested, testId);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+test('copilot overlay header renders New session and triggers rotate via embedded chat-panel or gateway', async () => {
+  let panelRotates = 0;
+  const fakePanel = Object.assign(Object.create(null), {
+    rotateSession: async () => {
+      panelRotates += 1;
+    },
+  });
+  const hostWithPanel = makeHost({
+    route: 'fleet',
+    copilotOverlayOpen: true,
+    querySelector: ((selector: string) =>
+      selector === '.fa-copilot-overlay-drawer chat-panel'
+        ? fakePanel
+        : null) as AppShellHost['querySelector'],
+  });
+  const template = withLocation('#fleet', () => renderCopilotOverlayDrawer(hostWithPanel));
+  assert.match(litText(template), /data-testid="copilot-new-session"[^>]*>\s*New session\s*</);
+  const rotateClick = findButtonClick(template, 'copilot-new-session');
+  assert.equal(typeof rotateClick, 'function');
+  rotateClick!();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(panelRotates, 1);
+
+  // When no panel is mounted, falls back to copilot.start({ mode: 'rotate', reason: 'operator-requested' })
+  gatewayRequests.length = 0;
+  const bareHost = makeHost({ route: 'fleet', copilotOverlayOpen: true });
+  const bareTemplate = withLocation('#fleet', () => renderCopilotOverlayDrawer(bareHost));
+  const bareClick = findButtonClick(bareTemplate, 'copilot-new-session');
+  assert.equal(typeof bareClick, 'function');
+  bareClick!();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(gatewayRequests, [
+    { method: 'copilot.start', params: { mode: 'rotate', reason: 'operator-requested' } },
+  ]);
 });

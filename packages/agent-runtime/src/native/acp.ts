@@ -45,6 +45,7 @@ import { type AcpPromptCapabilities, buildAcpPromptBlocks } from './attachment-d
 import { extractAcpCommands, optionalCommandsField } from './commands.js';
 import { nativeChecklist } from './plan.js';
 import { NativeRequestRefused } from './process.js';
+import { resolveAcpAutoApprovalReason } from './safe-read-approval.js';
 import type {
   NativeAdapter,
   NativeAdapterAttachment,
@@ -261,18 +262,17 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             }
             accept();
             // ACP has no portable live tool-policy setter. Keep the runner asking and grant
-            // each tool request here, so returning to ask works without replacing its process.
-            // Questions and plan decisions still require their own human response.
-            const workerApproval =
-              options.approvalMode === undefined && options.approvalPolicy === 'never';
-            if (
-              (approvalMode === 'bypass' || workerApproval) &&
-              method === 'session/request_permission'
-            ) {
+            // bypass, worker, or safe read-only requests here so returning to ask stays live.
+            const autoReason = resolveAcpAutoApprovalReason({
+              method,
+              approvalMode,
+              options,
+              params,
+              previousTool: provenance.toolCallId ? tools.get(provenance.toolCallId) : undefined,
+            });
+            if (autoReason) {
               const result = request.response({ decision: 'approve' });
-              // The host journals this decision before the grant. No pending request reaches
-              // either client, so a bypass tool cannot flash an approval prompt.
-              publish(buildAcpAutoApprovalEvent(message.id, request, workerApproval, provenance));
+              publish(buildAcpAutoApprovalEvent(message.id, request, autoReason, provenance));
               rpc.write({ id: message.id, result });
               return;
             }

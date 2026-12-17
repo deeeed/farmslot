@@ -1,8 +1,12 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
+import { type CopilotStartResult, Methods } from '@farmslot/protocol';
+
+import { gateway } from '../../gateway-client.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { currentLocationSnapshot } from '../../utils/app-shell-routing.js';
 import { getQuickAskConfig } from '../../utils/quick-asks.js';
+import type { ChatPanel } from '../chat/chat-panel.js';
 import {
   buildCommandCenterOverlayContext,
   type CommandCenterOverlayContext,
@@ -18,6 +22,38 @@ import {
 } from './copilot-controller.js';
 import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
+
+const rotatingOverlayHosts = new WeakSet<AppShellHost>();
+
+async function rotateCopilotOverlaySession(host: AppShellHost): Promise<void> {
+  if (rotatingOverlayHosts.has(host)) return;
+  rotatingOverlayHosts.add(host);
+  host.requestUpdate?.();
+  try {
+    let panel = host.querySelector<ChatPanel>('.fa-copilot-overlay-drawer chat-panel');
+    if (!panel && shellLazyPanels.getState('copilot').status !== 'loaded') {
+      const loaded = await shellLazyPanels.load('copilot');
+      if (loaded) {
+        await host.updateComplete;
+        panel = host.querySelector<ChatPanel>('.fa-copilot-overlay-drawer chat-panel');
+      }
+    }
+    if (panel && typeof panel.rotateSession === 'function') {
+      await panel.rotateSession();
+      return;
+    }
+    await gateway.request<CopilotStartResult>(Methods.COPILOT_START, {
+      mode: 'rotate',
+      reason: 'operator-requested',
+    });
+  } catch (error) {
+    // Fallback RPC failure when the embedded panel is not mounted; log without an unhandled rejection.
+    console.warn('[copilot-overlay] failed to rotate Co-Pilot session:', error);
+  } finally {
+    rotatingOverlayHosts.delete(host);
+    host.requestUpdate?.();
+  }
+}
 
 const COPILOT_OVERLAY_DRAWER_CSS = `
       farm-app .fa-copilot-overlay-backdrop {
@@ -125,9 +161,13 @@ const COPILOT_OVERLAY_DRAWER_CSS = `
         cursor: pointer;
         white-space: nowrap;
       }
-      farm-app .fa-copilot-overlay-btn:hover {
+      farm-app .fa-copilot-overlay-btn:hover:not(:disabled) {
         border-color: ${colors.accent};
         background: ${colors.bgCardHover};
+      }
+      farm-app .fa-copilot-overlay-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
       }
       farm-app .fa-copilot-overlay-btn.copied {
         border-color: ${colors.statusOk}88;
@@ -236,6 +276,16 @@ function renderCopilotOverlayHeader(
         </button>
       </div>
       <div class="fa-copilot-overlay-actions">
+        <button
+          type="button"
+          class="fa-copilot-overlay-btn"
+          data-testid="copilot-new-session"
+          title="Start a fresh Co-Pilot session"
+          ?disabled=${rotatingOverlayHosts.has(host)}
+          @click=${() => void rotateCopilotOverlaySession(host)}
+        >
+          New session
+        </button>
         <button
           type="button"
           class="fa-copilot-overlay-btn ${host.copilotOverlayCopyState === 'copied'

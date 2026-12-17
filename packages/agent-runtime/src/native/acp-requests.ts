@@ -8,6 +8,7 @@ import { nativeSubagentIdFromToolCallId } from '@farmslot/protocol/client-cache'
 
 import { type AcpObject, acpObject, acpString } from './acp-rpc.js';
 import type { AcpSubagentTracker, AcpToolEventScope } from './acp-subagents.js';
+import { type AcpAutoApprovalReason, SAFE_READ_ALLOWLIST_REASON } from './safe-read-approval.js';
 import type { NativeEventInput } from './types.js';
 
 export interface AcpRequestProvenance {
@@ -41,11 +42,11 @@ export function withAcpProvenanceData(
   };
 }
 
-/** Build the journaled automatic `approval.resolved` event for ACP bypass/worker-launch grants. */
+/** Build the journaled automatic `approval.resolved` event for ACP auto-approval grants. */
 export function buildAcpAutoApprovalEvent(
   messageId: string | number,
   request: AcpPendingRequest,
-  workerApproval: boolean,
+  reason: AcpAutoApprovalReason,
   provenance: AcpRequestProvenance,
 ): NativeEventInput {
   const nativeId = `${typeof messageId}:${messageId}`;
@@ -57,7 +58,11 @@ export function buildAcpAutoApprovalEvent(
       {
         decision: 'approve',
         automatic: true,
-        ...(workerApproval ? { policy: 'worker-launch' } : { approvalMode: 'bypass' }),
+        ...(reason === SAFE_READ_ALLOWLIST_REASON
+          ? { approvalMode: 'ask', reason }
+          : reason === 'worker-launch'
+            ? { policy: 'worker-launch' }
+            : { approvalMode: 'bypass' }),
       },
       provenance,
     ),

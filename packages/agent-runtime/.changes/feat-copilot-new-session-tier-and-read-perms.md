@@ -1,0 +1,1 @@
+- Auto-approve strictly read-only file and search tool calls inside `cwd` or configured `safeReadRoots` in `ask` mode with audited `approval.resolved` events (`reason: 'safe-read-allowlist'`), while refusing shell execution, writes, symlink escapes, traversal, and secret or credential paths.

@@ -199,6 +199,8 @@ export interface NativeSessionEnsureParams extends Omit<
 > {
   /** Lowercase UUID prevents journal aliases on case-insensitive filesystems. */
   sessionId: string;
+  /** Host-trusted directories readable without interactive prompts in sandboxed ask mode. */
+  safeReadRoots?: string[];
 }
 
 /**

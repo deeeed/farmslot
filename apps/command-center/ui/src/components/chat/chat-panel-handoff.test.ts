@@ -292,7 +292,7 @@ test('ops dock Ask prepares an unsent draft and never auto-submits into Co-Pilot
   assert.equal(submits, 0);
 });
 
-test('ChatPanel.ensureSession routes resume requests to copilot.start({ mode: "resume" }) and cold starts to sandboxed', async () => {
+test('ChatPanel.ensureSession omits safetyTier on cold start and routes resume requests to mode resume', async () => {
   const panel = new ChatPanel();
   const query = Reflect.get(panel, 'runtimeQuery');
   query.requireFresh = async () => undefined;
@@ -310,7 +310,107 @@ test('ChatPanel.ensureSession routes resume requests to copilot.start({ mode: "r
   await ensureSession();
   await ensureSession({ resume: { id: 'copilot-c8c9669e', nativeSessionId: 'thread-1' } });
   assert.deepEqual(calls, [
-    { method: 'copilot.start', params: { safetyTier: 'sandboxed' } },
+    { method: 'copilot.start', params: {} },
     { method: 'copilot.start', params: { mode: 'resume' } },
   ]);
+});
+
+function findButtonClick(value: unknown, testId: string): (() => Promise<void> | void) | undefined {
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = findButtonClick(entry, testId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!value || typeof value !== 'object' || !('strings' in value) || !('values' in value)) {
+    return undefined;
+  }
+  const tpl = value as { strings: readonly string[]; values: readonly unknown[] };
+  for (let i = 0; i < tpl.strings.length; i += 1) {
+    if (tpl.strings[i].includes(`data-testid="${testId}"`)) {
+      for (let j = i; j < tpl.values.length; j += 1) {
+        if (tpl.strings[j].trimEnd().endsWith('@click=')) {
+          return tpl.values[j] as () => Promise<void> | void;
+        }
+        if (j > i && tpl.strings[j].includes('</button>')) break;
+      }
+    }
+  }
+  for (const nested of tpl.values) {
+    const found = findButtonClick(nested, testId);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+test('ChatPanel header Start Co-Pilot omits safetyTier, Settings Start sandboxed sends sandboxed, and New session triggers rotate', async () => {
+  const panel = new ChatPanel();
+  panel.open = true;
+  const query = Reflect.get(panel, 'runtimeQuery');
+  query.requireFresh = async () => undefined;
+  query.retry = async () => undefined;
+  Object.defineProperty(query, 'actable', { value: true, configurable: true });
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  Object.assign(gateway, {
+    request: async (method: string, params: Record<string, unknown>) => {
+      calls.push({ method, params });
+      if (method === 'copilot.start' && params.mode === 'rotate' && calls.length > 3) {
+        throw new Error('Cannot rotate Co-Pilot while a turn is active');
+      }
+      return {
+        session: {
+          status: 'running',
+          runner: 'codex',
+          model: 'gpt-6-astra',
+          nativeSession: { sessionId: 'sess-next', executionNodeId: 'local' },
+        },
+      };
+    },
+  });
+
+  // Stopped with existing nativeSession: renders Start Co-Pilot, Settings Start sandboxed, and New session
+  Reflect.set(panel, 'settings', true);
+  Reflect.set(panel, 'runtime', {
+    status: 'stopped',
+    runner: 'codex',
+    model: 'gpt-6-astra',
+    nativeSession: { sessionId: 'sess-prev', executionNodeId: 'local' },
+  });
+  const picker = Reflect.get(panel, 'picker');
+  picker.setSequence([{ runner: 'codex', model: 'gpt-6-astra', effort: null, mode: 'cold' }]);
+
+  const restartClick = findButtonClick(panel.render(), 'copilot-restart');
+  assert.equal(typeof restartClick, 'function');
+  restartClick!();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(calls.at(-1), { method: 'copilot.start', params: {} });
+
+  // Reset to stopped and click Settings' explicit Start sandboxed button
+  Reflect.set(panel, 'runtime', {
+    status: 'stopped',
+    runner: 'codex',
+    model: 'gpt-6-astra',
+    nativeSession: { sessionId: 'sess-prev', executionNodeId: 'local' },
+  });
+  const sandboxClick = findButtonClick(panel.render(), 'copilot-start');
+  assert.equal(typeof sandboxClick, 'function');
+  await sandboxClick!();
+  assert.deepEqual(calls.at(-1), {
+    method: 'copilot.start',
+    params: { safetyTier: 'sandboxed' },
+  });
+
+  // Active session: click New session -> rotates cleanly, then surfaces busy errors in notice
+  const newSessionClick = findButtonClick(panel.render(), 'copilot-new-session');
+  assert.equal(typeof newSessionClick, 'function');
+  newSessionClick!();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(calls.at(-1), {
+    method: 'copilot.start',
+    params: { mode: 'rotate', reason: 'operator-requested' },
+  });
+
+  await panel.rotateSession();
+  assert.equal(Reflect.get(panel, 'error'), 'Cannot rotate Co-Pilot while a turn is active');
 });

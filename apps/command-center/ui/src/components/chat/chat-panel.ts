@@ -45,6 +45,7 @@ import { hashParams, navigateHash } from '../../utils/url-state.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { renderCopilotBarActions } from './chat-panel-actions.js';
 import {
   buildCopilotConfigureParams,
   copilotAlwaysOnDraftFromSession,
@@ -359,7 +360,7 @@ export class ChatPanel extends LitElement {
   }
   private readonly ensureSession = async (opt?: { resume?: NativeSessionInfo }) => {
     const owns = await this.ownerGuard();
-    const p: CopilotStartParams = opt?.resume ? { mode: 'resume' } : { safetyTier: 'sandboxed' };
+    const p: CopilotStartParams = opt?.resume ? { mode: 'resume' } : {};
     const result = await gateway.request<CopilotStartResult>(Methods.COPILOT_START, p);
     if (!owns()) throw new Error('Co-Pilot account changed');
     if (!result.nativeSession)
@@ -385,12 +386,16 @@ export class ChatPanel extends LitElement {
       }
     }
   }
-  private async start(params: CopilotStartParams = { safetyTier: 'sandboxed' }): Promise<void> {
+  private async start(params: CopilotStartParams = {}): Promise<void> {
     const owns = await this.ownerGuard();
     const result = await gateway.request<CopilotStartResult>(Methods.COPILOT_START, params);
     if (!owns()) throw new Error('Co-Pilot account changed');
     this.runtime = result.session;
     this.dangerous = false;
+    if (params.mode === 'rotate') this.archiveId = '';
+  }
+  public async rotateSession(): Promise<void> {
+    await this.act(() => this.start({ mode: 'rotate', reason: 'operator-requested' }));
   }
   public async submitPrompt(
     prompt: string,
@@ -855,60 +860,32 @@ export class ChatPanel extends LitElement {
               <a href="#terminal">Sessions</a>
             </nav>`
           : nothing}
-        ${this.targetChoice === 'copilot'
-          ? html`<button
-                type="button"
-                class=${this.soulOpen ? 'copilot-btn--active' : ''}
-                data-testid="copilot-soul"
-                ?disabled=${!this.nativeCopilotSupported}
-                @click=${() => {
-                  this.soulOpen = true;
-                }}
-              >
-                Soul &amp; Memory
-              </button>
-              ${!this.overlay
-                ? html`<button
-                    type="button"
-                    class=${this.settings ? 'copilot-btn--active' : ''}
-                    data-testid="copilot-settings"
-                    @click=${() => {
-                      this.settings = !this.settings;
-                    }}
-                  >
-                    Settings
-                  </button>`
-                : nothing}`
-          : nothing}
-        ${!active && runtime?.nativeSession
-          ? html`<button
-              type="button"
-              class="copilot-btn--primary"
-              data-testid="copilot-restart"
-              ?disabled=${disabled}
-              @click=${() => this.act(() => this.start())}
-            >
-              Start Co-Pilot
-            </button>`
-          : nothing}
-        ${active || (runtime?.status === 'failed' && runtime.nativeSession)
-          ? html`<button
-              type="button"
-              class="copilot-btn--danger"
-              data-testid="copilot-stop"
-              ?disabled=${disabled}
-              @click=${() =>
-                this.act(async () => {
-                  await this.ownerGuard();
-                  const result = await gateway.request<CopilotStopResult>(Methods.COPILOT_STOP, {
-                    reason: 'operator-requested',
-                  });
-                  this.runtime = result.session;
-                })}
-            >
-              Stop Co-Pilot
-            </button>`
-          : nothing}
+        ${renderCopilotBarActions({
+          targetChoice: this.targetChoice,
+          overlay: this.overlay,
+          soulOpen: this.soulOpen,
+          settings: this.settings,
+          nativeCopilotSupported: this.nativeCopilotSupported,
+          active: Boolean(active),
+          disabled,
+          runtime,
+          onOpenSoul: () => {
+            this.soulOpen = true;
+          },
+          onToggleSettings: () => {
+            this.settings = !this.settings;
+          },
+          onNewSession: () => void this.rotateSession(),
+          onStart: () => void this.act(() => this.start()),
+          onStop: () =>
+            void this.act(async () => {
+              await this.ownerGuard();
+              const result = await gateway.request<CopilotStopResult>(Methods.COPILOT_STOP, {
+                reason: 'operator-requested',
+              });
+              this.runtime = result.session;
+            }),
+        })}
       </div>
       ${this.targetChoice === 'copilot'
         ? html`<copilot-soul-modal
@@ -1106,7 +1083,7 @@ export class ChatPanel extends LitElement {
                       @click=${() =>
                         this.act(async () => {
                           await this.configure();
-                          await this.start();
+                          await this.start({ safetyTier: 'sandboxed' });
                         })}
                     >
                       Start sandboxed
