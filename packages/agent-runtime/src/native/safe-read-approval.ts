@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -17,6 +17,10 @@ import {
 } from './acp-requests.js';
 import { type AcpObject, acpObject } from './acp-rpc.js';
 import { bypassApprovalEvent } from './bypass-approval.js';
+import {
+  checkSensitiveFileDenylist,
+  checkSensitiveFilePathAndRealpath,
+} from './sensitive-file-denylist.js';
 import type { NativeAdapterOptions, NativeEventInput } from './types.js';
 
 export const SAFE_READ_ALLOWLIST_REASON = 'safe-read-allowlist' as const;
@@ -24,59 +28,6 @@ export const SAFE_READ_ALLOWLIST_REASON = 'safe-read-allowlist' as const;
 // Only single-file reads are auto-approved in ask mode. Directory searches (Glob, Grep,
 // ACP search, directory listings) stay interactive so they cannot scan excluded credentials.
 const SAFE_READ_ONLY_TOOL_NAMES = new Set(['Read', 'view_file']);
-
-// Mirrors services/gateway/src/security/external-file-denylist.ts credential exclusions.
-const BLOCKED_DIRECTORY_SEGMENTS = new Set([
-  '.git',
-  '.ssh',
-  '.gnupg',
-  '.aws',
-  '.kube',
-  '.docker',
-  '.azure',
-  'key-rotation',
-]);
-const BLOCKED_EXACT_FILENAMES = new Set(['.netrc', '.npmrc', '.pypirc', '.pgpass']);
-const BLOCKED_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx', '.jks', '.keystore'] as const;
-const BLOCKED_KEY_PREFIXES = ['id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa'] as const;
-const ENV_SECRET_VARIANTS = new Set([
-  'local',
-  'prod',
-  'production',
-  'dev',
-  'development',
-  'staging',
-  'stage',
-  'test',
-  'secret',
-  'secrets',
-  'private',
-  'override',
-  'bak',
-  'backup',
-]);
-const BLOCKED_HOME_SUBTREES: ReadonlyArray<readonly string[]> = [
-  ['.config', 'gh'],
-  ['.config', 'op'],
-  ['.config', 'hub'],
-  ['.config', 'gcloud'],
-  ['.config', 'key-rotation'],
-  ['library', 'keychains'],
-  ['.expo'],
-  ['.cursor'],
-  ['.pi'],
-  ['.codex'],
-  ['.claude'],
-];
-const BLOCKED_ETC_FILES = new Set([
-  '/etc/shadow',
-  '/etc/shadow-',
-  '/etc/gshadow',
-  '/etc/gshadow-',
-  '/etc/master.passwd',
-  '/etc/sudoers',
-]);
-const BLOCKED_ETC_PREFIXES = ['/etc/sudoers.d/', '/etc/ssh/'] as const;
 
 const SINGLE_FILE_PATH_KEYS = [
   'file_path',
@@ -93,6 +44,7 @@ const MAX_SAFE_READ_ROOTS = 16;
 export interface SafeReadPermissionInput {
   cwd: string;
   safeReadRoots?: readonly string[];
+  homeDir?: string;
   acpKind?: unknown;
   previousToolKind?: NativeToolKind;
   toolName?: unknown;
@@ -107,25 +59,24 @@ function asRecord(value: unknown): AcpObject | undefined {
     : undefined;
 }
 
-function expandHomePrefix(rawPath: string): string | null {
-  if (rawPath === '~') return homedir();
+function expandHomePrefix(rawPath: string, homeDir: string): string | null {
+  if (rawPath === '~') return homeDir;
   if (rawPath.startsWith('~/') || rawPath.startsWith('~\\')) {
-    return path.join(homedir(), rawPath.slice(2));
+    return path.join(homeDir, rawPath.slice(2));
   }
   if (rawPath.startsWith('~')) return null;
   return rawPath;
 }
 
-function canonicalizeExistingPath(targetPath: string): string | null {
+function canonicalizeExistingPath(targetPath: string, homeDir: string): string | null {
   if (!targetPath || targetPath.includes('\0')) return null;
-  const expanded = expandHomePrefix(targetPath);
+  const expanded = expandHomePrefix(targetPath, homeDir);
   if (!expanded) return null;
   const resolved = path.resolve(expanded);
   try {
     return realpathSync(resolved);
-  } catch (error) {
+  } catch {
     // Missing, dangling, or unreadable targets fail closed so ask mode prompts instead.
-    if (error) return null;
     return null;
   }
 }
@@ -133,18 +84,9 @@ function canonicalizeExistingPath(targetPath: string): string | null {
 function isRegularFile(canonicalPath: string): boolean {
   try {
     return statSync(canonicalPath).isFile();
-  } catch (error) {
-    // Unstatable targets fail closed.
-    if (error) return false;
+  } catch {
+    // Unstatable targets fail closed so ask mode prompts instead.
     return false;
-  }
-}
-
-function isDanglingSymlink(candidate: string): boolean {
-  try {
-    return lstatSync(candidate).isSymbolicLink();
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
   }
 }
 
@@ -153,75 +95,8 @@ function isPathInsideRoot(root: string, candidate: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-function splitSegments(filePath: string): string[] {
-  return filePath.split(/[\\/]+/u).filter((segment) => segment.length > 0);
-}
-
-function matchesSubtree(
-  segments: readonly string[],
-  startIndex: number,
-  parts: readonly string[],
-): boolean {
-  if (segments.length < startIndex + parts.length) return false;
-  return parts.every((part, idx) => segments[startIndex + idx] === part);
-}
-
-function isBlockedSystemOrHomePath(absPath: string): boolean {
-  const normalized = absPath.replace(/\\/gu, '/').toLowerCase();
-  const stripped = normalized.startsWith('/private/')
-    ? normalized.slice('/private'.length)
-    : normalized;
-  if (BLOCKED_ETC_FILES.has(stripped)) return true;
-  if (
-    BLOCKED_ETC_PREFIXES.some(
-      (prefix) => stripped === prefix.slice(0, -1) || stripped.startsWith(prefix),
-    )
-  ) {
-    return true;
-  }
-  const lowerSegments = splitSegments(stripped);
-  if (lowerSegments.some((segment) => BLOCKED_DIRECTORY_SEGMENTS.has(segment))) return true;
-  const homeSegments = splitSegments(homedir().replace(/\\/gu, '/').toLowerCase());
-  const offsets: number[] = [];
-  if (homeSegments.length > 0 && matchesSubtree(lowerSegments, 0, homeSegments)) {
-    offsets.push(homeSegments.length);
-  }
-  if ((lowerSegments[0] === 'users' || lowerSegments[0] === 'home') && lowerSegments.length >= 2) {
-    offsets.push(2);
-  } else if (lowerSegments[0] === 'root') {
-    offsets.push(1);
-  }
-  return offsets.some((offset) =>
-    BLOCKED_HOME_SUBTREES.some((parts) => matchesSubtree(lowerSegments, offset, parts)),
-  );
-}
-
-function isEnvSecretName(lower: string): boolean {
-  if (lower === '.env' || lower.startsWith('.env.') || lower.endsWith('.env')) return true;
-  const variant = /\.env\.(.+)$/u.exec(lower)?.[1];
-  return variant !== undefined && variant.split('.').some((part) => ENV_SECRET_VARIANTS.has(part));
-}
-
-function isSecretSegment(segment: string): boolean {
-  const lower = segment.toLowerCase();
-  return (
-    BLOCKED_EXACT_FILENAMES.has(lower) ||
-    isEnvSecretName(lower) ||
-    lower.includes('secret') ||
-    lower.includes('credential') ||
-    lower.includes('token') ||
-    BLOCKED_KEY_PREFIXES.some((prefix) => lower.startsWith(prefix)) ||
-    BLOCKED_EXTENSIONS.some((ext) => lower.endsWith(ext))
-  );
-}
-
-function matchesSecretPath(absPath: string, matchingRoot: string): boolean {
-  if (isBlockedSystemOrHomePath(absPath)) return true;
-  const rel = path.relative(matchingRoot, absPath);
-  const segments = splitSegments(rel);
-  const base = path.basename(absPath);
-  if (base) segments.push(base);
-  return segments.some(isSecretSegment);
+function toPosixPath(filePath: string): string {
+  return filePath.replace(/\\/gu, '/');
 }
 
 function appendNonEmptyString(target: string[], value: unknown): boolean {
@@ -291,60 +166,105 @@ function isAllowedSingleFileReadAction(input: SafeReadPermissionInput): boolean 
 interface AllowedRootPair {
   raw: string;
   canonical: string;
+  trustedSafeReadRoot: boolean;
 }
 
-function resolveAllowedRoots(cwd: string, safeReadRoots?: readonly string[]): AllowedRootPair[] {
-  const pairs: AllowedRootPair[] = [];
-  const cwdCanonical = canonicalizeExistingPath(cwd);
+function buildAllowedRoot(
+  candidate: string,
+  homeDir: string,
+  trustedSafeReadRoot: boolean,
+): AllowedRootPair | null {
+  const expanded = expandHomePrefix(candidate, homeDir);
+  if (!expanded) return null;
+  const raw = path.resolve(expanded);
+  const canonical = canonicalizeExistingPath(raw, homeDir);
+  if (!canonical) return null;
+  if (path.parse(canonical).root === canonical) return null;
+  const denylistOptions = {
+    homeDir,
+    allowFarmslotHomeRoot: trustedSafeReadRoot,
+    strictSecretSubstrings: true,
+  };
+  if (
+    checkSensitiveFileDenylist(toPosixPath(raw), denylistOptions).blocked ||
+    checkSensitiveFileDenylist(toPosixPath(canonical), denylistOptions).blocked
+  ) {
+    return null;
+  }
+  return { raw, canonical, trustedSafeReadRoot };
+}
+
+function resolveAllowedRoots(
+  cwd: string,
+  safeReadRoots: readonly string[] | undefined,
+  homeDir: string,
+): AllowedRootPair[] {
+  const cwdCanonical = canonicalizeExistingPath(cwd, homeDir);
   if (!cwdCanonical) return [];
-  for (const candidate of [cwd, ...(safeReadRoots ?? [])]) {
-    const expanded = expandHomePrefix(candidate);
-    if (!expanded) continue;
-    const raw = path.resolve(expanded);
-    const canonical = canonicalizeExistingPath(raw);
-    if (!canonical) continue;
-    if (path.parse(canonical).root === canonical) continue;
-    if (isBlockedSystemOrHomePath(raw) || isBlockedSystemOrHomePath(canonical)) continue;
-    pairs.push({ raw, canonical });
+  const pairs: AllowedRootPair[] = [];
+  const cwdRoot = buildAllowedRoot(cwd, homeDir, false);
+  if (cwdRoot) pairs.push(cwdRoot);
+  for (const candidate of safeReadRoots ?? []) {
+    const trusted = buildAllowedRoot(candidate, homeDir, true);
+    if (trusted) pairs.push(trusted);
   }
   return pairs;
 }
 
 /**
- * Return true only when a tool permission request is a single-file read of an existing regular
- * file whose lexical and canonical realpath targets stay strictly inside `cwd` or configured
- * `safeReadRoots` and match none of the sensitive credential/dotfile exclusions.
+ * Return true only when a tool permission request is a strictly single-file read of an existing
+ * regular file whose lexical and canonical realpath targets stay strictly inside `cwd` or
+ * host-trusted `safeReadRoots` and pass the shared sensitive-file denylist.
  */
 export function isSafeReadOnlyToolPermission(input: SafeReadPermissionInput): boolean {
   if (!isAllowedSingleFileReadAction(input)) return false;
-  const allowedRoots = resolveAllowedRoots(input.cwd, input.safeReadRoots);
+  const homeDir = input.homeDir ?? homedir();
+  const allowedRoots = resolveAllowedRoots(input.cwd, input.safeReadRoots, homeDir);
   if (allowedRoots.length === 0) return false;
   const targetPaths = extractTargetPaths(input);
   if (!targetPaths) return false;
 
+  const trustedRoots = allowedRoots.filter((root) => root.trustedSafeReadRoot);
+  const distinctResolved = new Set<string>();
+  const distinctCanonical = new Set<string>();
+
   for (const rawTarget of targetPaths) {
     if (rawTarget.includes('\0')) return false;
-    const expanded = expandHomePrefix(rawTarget);
+    const expanded = expandHomePrefix(rawTarget, homeDir);
     if (!expanded) return false;
     const unresolvedAbs = path.isAbsolute(expanded)
       ? path.resolve(expanded)
       : path.resolve(input.cwd, expanded);
-    if (isBlockedSystemOrHomePath(unresolvedAbs)) return false;
-    const canonicalTarget = canonicalizeExistingPath(unresolvedAbs);
-    if (!canonicalTarget) {
-      if (isDanglingSymlink(unresolvedAbs)) return false;
-      return false;
-    }
-    if (!isRegularFile(canonicalTarget)) return false;
-    const matchingRoot = allowedRoots.find((root) =>
-      isPathInsideRoot(root.canonical, canonicalTarget),
+    const canonicalTarget = canonicalizeExistingPath(unresolvedAbs, homeDir);
+    if (!canonicalTarget || !isRegularFile(canonicalTarget)) return false;
+
+    const inTrustedRoot =
+      trustedRoots.some((root) => isPathInsideRoot(root.canonical, canonicalTarget)) &&
+      trustedRoots.some(
+        (root) =>
+          isPathInsideRoot(root.raw, unresolvedAbs) ||
+          isPathInsideRoot(root.canonical, unresolvedAbs),
+      );
+    const inAnyRoot =
+      inTrustedRoot ||
+      allowedRoots.some((root) => isPathInsideRoot(root.canonical, canonicalTarget));
+    if (!inAnyRoot) return false;
+
+    const denied = checkSensitiveFilePathAndRealpath(
+      toPosixPath(unresolvedAbs),
+      toPosixPath(canonicalTarget),
+      {
+        homeDir,
+        allowFarmslotHomeRoot: inTrustedRoot,
+        strictSecretSubstrings: true,
+      },
     );
-    if (!matchingRoot) return false;
-    if (matchesSecretPath(canonicalTarget, matchingRoot.canonical)) return false;
-    const matchingRawRoot = allowedRoots.find((root) => isPathInsideRoot(root.raw, unresolvedAbs));
-    if (matchingRawRoot && matchesSecretPath(unresolvedAbs, matchingRawRoot.raw)) return false;
+    if (denied.blocked) return false;
+
+    distinctResolved.add(unresolvedAbs);
+    distinctCanonical.add(canonicalTarget);
   }
-  return true;
+  return distinctResolved.size === 1 && distinctCanonical.size === 1;
 }
 
 /** Validate host-trusted safeReadRoots passed over internal native IPC `ensure`. */

@@ -598,3 +598,150 @@ test('IPC decodeRequest preserves valid safeReadRoots on ensure and rejects inva
     /Invalid IPC safeReadRoots/,
   );
 });
+
+test('cwd=$HOME blocks .farmslot* credential files, trusted safeReadRoots allows only non-secret files inside it, and multi-file targets stay interactive', () => {
+  const tempHome = mkdtempSync(join(tmpdir(), 'farmslot-home-denylist-'));
+  try {
+    const farmDefault = join(tempHome, '.farmslot');
+    const farmDev = join(tempHome, '.farmslot-dev');
+    const farmDevSecrets = join(farmDev, 'secrets');
+    const copilotRuntime = join(farmDev, 'copilot-runtime');
+    mkdirSync(farmDefault, { recursive: true });
+    mkdirSync(farmDevSecrets, { recursive: true });
+    mkdirSync(copilotRuntime, { recursive: true });
+    writeFileSync(join(tempHome, 'notes.md'), '# Notes\n');
+    writeFileSync(join(tempHome, 'second.md'), '# Second\n');
+    writeFileSync(join(farmDefault, 'gateway-profiles.json'), '{"token":"secret"}\n');
+    writeFileSync(join(farmDev, 'gateway-profiles.json'), '{"token":"dev-secret"}\n');
+    writeFileSync(join(farmDevSecrets, 'token'), 'secret-token\n');
+    writeFileSync(join(copilotRuntime, 'bootstrap.md'), '# Bootstrap\n');
+    writeFileSync(join(copilotRuntime, '.env'), 'API_KEY=secret\n');
+    writeFileSync(join(copilotRuntime, '.npmrc'), '//registry.npmjs.org/:_authToken=secret\n');
+    symlinkSync(join(farmDev, 'gateway-profiles.json'), join(copilotRuntime, 'profiles-link.md'));
+
+    // (a) cwd=$HOME allows ordinary files in $HOME but refuses .farmslot*/gateway-profiles.json and secrets
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: tempHome,
+        homeDir: tempHome,
+        toolName: 'Read',
+        toolInput: { file_path: join(tempHome, 'notes.md') },
+      }),
+      true,
+      'ordinary file in $HOME should be allowed',
+    );
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: tempHome,
+        homeDir: tempHome,
+        toolName: 'Read',
+        toolInput: { file_path: join(farmDefault, 'gateway-profiles.json') },
+      }),
+      false,
+      'cwd=$HOME must refuse .farmslot/gateway-profiles.json',
+    );
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: tempHome,
+        homeDir: tempHome,
+        toolName: 'Read',
+        toolInput: { file_path: join(farmDevSecrets, 'token') },
+      }),
+      false,
+      'cwd=$HOME must refuse .farmslot-dev/secrets/token',
+    );
+
+    // (b) explicit safeReadRoots pointing at .farmslot-dev/copilot-runtime allows bootstrap.md
+    //     while still refusing .farmslot-dev/gateway-profiles.json outside it and .env/.npmrc inside it
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: tempHome,
+        homeDir: tempHome,
+        safeReadRoots: [copilotRuntime],
+        toolName: 'Read',
+        toolInput: { file_path: join(copilotRuntime, 'bootstrap.md') },
+      }),
+      true,
+      'trusted safeReadRoots must allow bootstrap.md inside .farmslot-dev/copilot-runtime',
+    );
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: tempHome,
+        homeDir: tempHome,
+        safeReadRoots: [copilotRuntime],
+        toolName: 'Read',
+        toolInput: { file_path: join(farmDev, 'gateway-profiles.json') },
+      }),
+      false,
+      'must still refuse .farmslot-dev/gateway-profiles.json outside safeReadRoots',
+    );
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: tempHome,
+        homeDir: tempHome,
+        safeReadRoots: [copilotRuntime],
+        toolName: 'Read',
+        toolInput: { file_path: join(copilotRuntime, '.env') },
+      }),
+      false,
+      'must still refuse .env inside trusted safeReadRoots',
+    );
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: tempHome,
+        homeDir: tempHome,
+        safeReadRoots: [copilotRuntime],
+        toolName: 'Read',
+        toolInput: { file_path: join(copilotRuntime, '.npmrc') },
+      }),
+      false,
+      'must still refuse .npmrc inside trusted safeReadRoots',
+    );
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: tempHome,
+        homeDir: tempHome,
+        safeReadRoots: [copilotRuntime],
+        toolName: 'Read',
+        toolInput: { file_path: join(copilotRuntime, 'profiles-link.md') },
+      }),
+      false,
+      'must refuse symlink inside trusted safeReadRoots escaping to gateway-profiles.json',
+    );
+
+    // (c) strictly single distinct file target: multi-file requests stay interactive
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: tempHome,
+        homeDir: tempHome,
+        acpKind: 'read',
+        toolInput: { paths: [join(tempHome, 'notes.md'), join(tempHome, 'second.md')] },
+      }),
+      false,
+      'multi-file paths array must prompt ask',
+    );
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: tempHome,
+        homeDir: tempHome,
+        acpKind: 'read',
+        locations: [{ path: join(tempHome, 'notes.md') }, { path: join(tempHome, 'second.md') }],
+      }),
+      false,
+      'multi-file locations list must prompt ask',
+    );
+    assert.equal(
+      isSafeReadOnlyToolPermission({
+        cwd: tempHome,
+        homeDir: tempHome,
+        acpKind: 'read',
+        toolInput: { path: 'notes.md' },
+        locations: [{ path: join(tempHome, 'notes.md') }],
+      }),
+      true,
+      'duplicate references to the exact same single file stay allowed',
+    );
+  } finally {
+    rmSync(tempHome, { recursive: true, force: true });
+  }
+});
