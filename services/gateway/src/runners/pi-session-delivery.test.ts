@@ -13,12 +13,22 @@ import { makeVars } from './test-fixtures.js';
 const uuid = '01a28414-6a8e-748b-a60b-b3e3b9ad909f';
 const stem = `2026-12-17T12-57-40-239Z_${uuid}`;
 const turnStartedAt = 1_700_000_000_000;
+// Production tmux reads reach only the runner's private server through TMUX_TMPDIR.
+const tmuxSandbox = process.env.FARMSLOT_TMUX_SANDBOX;
+const isolated =
+  !process.env.TMUX &&
+  Boolean(process.env.TMUX_TMPDIR) &&
+  tmuxSandbox === `${process.env.TMUX_TMPDIR}/tmux-${process.getuid?.() ?? 0}/default`;
 
 /** A real tmux pane, Pi transcript and stem-keyed hook snapshots, as the Pi extension writes them. */
 function piWorkspace(t: test.TestContext, headerCwd?: string) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'pi-delivery-')));
   const session = `pi-delivery-${process.pid}-${path.basename(root)}`;
-  const tmux = (...args: string[]) => execFileSync('tmux', args, { encoding: 'utf8' }).trim();
+  const tmux = (...args: string[]) =>
+    execFileSync('tmux', ['-S', tmuxSandbox!, '-f', '/dev/null', ...args], {
+      encoding: 'utf8',
+      timeout: 3_000,
+    }).trim();
   const sessionPath = path.join(root, `${stem}.jsonl`);
   writeFileSync(
     sessionPath,
@@ -44,7 +54,7 @@ for line in sys.stdin:
     `sh -c '${pi} ${sessionPath}; :'`,
   );
   t.after(() => {
-    execFileSync('tmux', ['kill-session', '-t', session], { stdio: 'ignore' });
+    tmux('kill-session', '-t', `=${session}`);
     rmSync(root, { recursive: true, force: true });
   });
   const paneId = tmux('list-panes', '-t', session, '-F', '#{pane_id}');
@@ -99,49 +109,57 @@ test('Pi transcript identity accepts only the header id of a regular session fil
   assert.deepEqual(read(uuid), { ok: false });
 });
 
-test('Pi delivery state resolves a retained header id to its stem-keyed hook snapshot', async (t) => {
-  const { sessionPath, vars, session, stop } = piWorkspace(t, '/previous/owned/checkout');
-  const observer = createPiHookObservability();
-  const read = (id: string) => observer.getSessionDeliveryState(vars, session, id, sessionPath);
-  const retained = await read(uuid);
-  assert.equal(retained?.value, 'idle');
-  assert.equal(retained?.confidence, 'high');
-  assert.equal(retained?.sessionId, uuid);
-  assert.equal(retained?.turnToken, `${uuid}:${turnStartedAt}`);
-  const byStem = await read(stem);
-  assert.equal(byStem?.value, 'idle');
-  assert.equal(byStem?.sessionId, stem);
-  assert.equal(byStem?.turnToken, `${stem}:${turnStartedAt}`);
-  assert.equal(await read('01a28414-0000-0000-0000-000000000000'), null);
-  stop('another-pi-session');
-  assert.equal(await read(uuid), null);
-});
+test(
+  'Pi delivery state resolves a retained header id to its stem-keyed hook snapshot',
+  { skip: !isolated },
+  async (t) => {
+    const { sessionPath, vars, session, stop } = piWorkspace(t, '/previous/owned/checkout');
+    const observer = createPiHookObservability();
+    const read = (id: string) => observer.getSessionDeliveryState(vars, session, id, sessionPath);
+    const retained = await read(uuid);
+    assert.equal(retained?.value, 'idle');
+    assert.equal(retained?.confidence, 'high');
+    assert.equal(retained?.sessionId, uuid);
+    assert.equal(retained?.turnToken, `${uuid}:${turnStartedAt}`);
+    const byStem = await read(stem);
+    assert.equal(byStem?.value, 'idle');
+    assert.equal(byStem?.sessionId, stem);
+    assert.equal(byStem?.turnToken, `${stem}:${turnStartedAt}`);
+    assert.equal(await read('01a28414-0000-0000-0000-000000000000'), null);
+    stop('another-pi-session');
+    assert.equal(await read(uuid), null);
+  },
+);
 
-test('Pi send and follow-up admission accept a retained header-id session binding', async (t) => {
-  const { sessionPath, vars, session, stop, tmux } = piWorkspace(t);
-  const retained = { sessionId: uuid, sessionPath };
-  const message = 'Address the new review';
-  const since = Date.now() - 1000;
-  const outcome = await submitRunnerPrompt(vars, session, 'pi', message, {
-    timeoutMs: 3000,
-    retainedSession: retained,
-  });
-  assert.equal(outcome, 'sent', tmux('capture-pane', '-p', '-t', session));
-  // Follow-up admission settles on the same exact acceptance and an idle reading after it.
-  stop();
-  const observer = createPiHookObservability();
-  const accepted = await readRunnerPromptAcceptance(
-    observer,
-    vars,
-    session,
-    message,
-    since,
-    retained,
-  );
-  assert.equal(accepted?.value, true);
-  assert.equal(accepted?.exactPromptMatch, true);
-  const state = await observer.getSessionDeliveryState(vars, session, uuid, sessionPath);
-  assert.equal(state?.value, 'idle');
-  assert.equal(state?.confidence, 'high');
-  assert.ok(state.observedAt >= accepted.observedAt);
-});
+test(
+  'Pi send and follow-up admission accept a retained header-id session binding',
+  { skip: !isolated },
+  async (t) => {
+    const { sessionPath, vars, session, stop, tmux } = piWorkspace(t);
+    const retained = { sessionId: uuid, sessionPath };
+    const message = 'Address the new review';
+    const since = Date.now() - 1000;
+    const outcome = await submitRunnerPrompt(vars, session, 'pi', message, {
+      timeoutMs: 3000,
+      retainedSession: retained,
+    });
+    assert.equal(outcome, 'sent', tmux('capture-pane', '-p', '-t', session));
+    // Follow-up admission settles on the same exact acceptance and an idle reading after it.
+    stop();
+    const observer = createPiHookObservability();
+    const accepted = await readRunnerPromptAcceptance(
+      observer,
+      vars,
+      session,
+      message,
+      since,
+      retained,
+    );
+    assert.equal(accepted?.value, true);
+    assert.equal(accepted?.exactPromptMatch, true);
+    const state = await observer.getSessionDeliveryState(vars, session, uuid, sessionPath);
+    assert.equal(state?.value, 'idle');
+    assert.equal(state?.confidence, 'high');
+    assert.ok(state.observedAt >= accepted.observedAt);
+  },
+);
