@@ -15,6 +15,7 @@ import {
   type BacklogUpcomingParams,
   type BacklogUpdateParams,
   Events,
+  type Principal,
 } from '@farmslot/protocol';
 
 import { getBacklogRefinementSession, startBacklogRefinement } from '../backlog/refinement.js';
@@ -39,6 +40,7 @@ import {
   upcomingBacklogItems,
   updateBacklogItem,
 } from '../backlog/store.js';
+import { withRefinementNativeStatus } from '../refinement/transport.js';
 import { currentSessionOriginator, workAuthorshipNotice } from '../security/work-originator.js';
 import { schedulerTick } from '../work-graph/store.js';
 
@@ -92,6 +94,9 @@ export const backlogCloseShipped = async (
   await archiveFailedRunsAfterCloseShipped(result.item, emit);
   return result;
 };
-export const backlogRefine = (params: BacklogRefineParams) => startBacklogRefinement(params);
-export const backlogRefinementSessionGet = (params: BacklogRefinementSessionGetParams) =>
-  getBacklogRefinementSession(params);
+export const backlogRefine = (params: BacklogRefineParams, principal: Principal) =>
+  startBacklogRefinement(params, principal);
+export const backlogRefinementSessionGet = async (
+  params: BacklogRefinementSessionGetParams,
+  principal: Principal,
+) => withRefinementNativeStatus(await getBacklogRefinementSession(params), principal);

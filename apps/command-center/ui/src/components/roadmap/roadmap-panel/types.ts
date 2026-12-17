@@ -22,6 +22,7 @@ import {
 import { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import type { GlobalFilters } from '../../../state.js';
+import type { RefinementTransportHost } from '../../shared/refinement-session.js';
 import type { ResourceQueryController } from '../../shared/resource-query-controller.js';
 import type { WorkInventoryColumnDef } from '../../shared/work-inventory-table.js';
 import type {
@@ -132,7 +133,7 @@ export function createRefinementPicker(): ReviewDispatchViewModel {
   });
 }
 
-export interface RoadmapPanelHost extends ReactiveControllerHost {
+export interface RoadmapPanelHost extends ReactiveControllerHost, RefinementTransportHost {
   items: RoadmapItem[] | null;
   slots: SlotStatus[] | null;
   delivery: RoadmapDeliveryProjection[] | null;

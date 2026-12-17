@@ -8,21 +8,16 @@ import {
   clampNativeWorkspaceNavWidth,
   clampReviewNavWidth,
   DISPATCH_ADVANCED_OPEN_PREF_KEY,
-  DISPATCH_TRANSPORT_PREF_CHANGED,
-  DISPATCH_TRANSPORT_PREF_KEY,
-  dispatchTransportStorageKey,
   EDITOR_PREF_KEY,
   NATIVE_WORKSPACE_NAV_WIDTH_KEY,
   readDispatchAdvancedOpen,
   readNativeWorkspaceNavWidth,
-  readPreferredDispatchTransport,
   readPreferredEditor,
   readReviewNavWidth,
   readShowAccountProfiles,
   REVIEW_NAV_WIDTH_KEY,
   writeDispatchAdvancedOpen,
   writeNativeWorkspaceNavWidth,
-  writePreferredDispatchTransport,
   writePreferredEditor,
   writeReviewNavWidth,
   writeShowAccountProfiles,
@@ -112,8 +107,6 @@ test('ui preference storage falls back safely when localStorage throws', () => {
   try {
     assert.equal(readPreferredEditor(), null);
     assert.equal(writePreferredEditor('cursor'), false);
-    assert.equal(readPreferredDispatchTransport('user-1'), null);
-    assert.equal(writePreferredDispatchTransport('native', 'user-1'), false);
     assert.equal(readDispatchAdvancedOpen('user-1'), null);
     assert.equal(writeDispatchAdvancedOpen(true, 'user-1'), false);
     assert.equal(readShowAccountProfiles('user-1'), false);
@@ -124,49 +117,6 @@ test('ui preference storage falls back safely when localStorage throws', () => {
     if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
     else Reflect.deleteProperty(globalThis, 'localStorage');
   }
-});
-
-test('preferred dispatch transport isolates scoped keys, falls back to client default, and notifies listeners', () => {
-  withMemoryStorage((store) => {
-    const events: Array<{ type: string; detail: unknown }> = [];
-    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: {
-        dispatchEvent: (event: CustomEvent) => {
-          events.push({ type: event.type, detail: event.detail });
-          return true;
-        },
-      },
-    });
-    try {
-      assert.equal(readPreferredDispatchTransport(), null);
-      assert.equal(readPreferredDispatchTransport('user-a'), null);
-
-      assert.equal(writePreferredDispatchTransport('tmux'), true);
-      assert.equal(store.get(DISPATCH_TRANSPORT_PREF_KEY), 'tmux');
-      assert.equal(readPreferredDispatchTransport(), 'tmux');
-      // Scoped read falls back to client-level default when user has no scoped value yet.
-      assert.equal(readPreferredDispatchTransport('user-a'), 'tmux');
-
-      assert.equal(writePreferredDispatchTransport('native', 'user-a'), true);
-      assert.equal(store.get(dispatchTransportStorageKey('user-a')), 'native');
-      assert.equal(readPreferredDispatchTransport('user-a'), 'native');
-      // Another user still sees client fallback, not user-a's scoped choice.
-      assert.equal(readPreferredDispatchTransport('user-b'), 'tmux');
-
-      // Invalid values are ignored safely.
-      store.set(dispatchTransportStorageKey('user-a'), 'ssh');
-      assert.equal(readPreferredDispatchTransport('user-a'), 'tmux');
-
-      assert.equal(events.length, 2);
-      assert.equal(events[0]?.type, DISPATCH_TRANSPORT_PREF_CHANGED);
-      assert.deepEqual(events[1]?.detail, { transport: 'native', scopeKey: 'user-a' });
-    } finally {
-      if (prevWindow) Object.defineProperty(globalThis, 'window', prevWindow);
-      else Reflect.deleteProperty(globalThis, 'window');
-    }
-  });
 });
 
 test('dispatch advanced drawer preference persists per scope and falls back cleanly', () => {

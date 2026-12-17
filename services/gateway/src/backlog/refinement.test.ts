@@ -7,17 +7,27 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 
+import type { Principal } from '@farmslot/protocol';
+
 import { farmslotRoot } from '../projects/repo-root.js';
 
 const testDir = mkdtempSync(path.join(os.tmpdir(), 'farmslot-backlog-refine-'));
 const specRoot = path.join(farmslotRoot(), '.sandbox', `backlog-refine-spec-${process.pid}`);
 const promptRoot = path.join(farmslotRoot(), '.sandbox', `backlog-refine-prompts-${process.pid}`);
+// No saved transport choice here: the operator default is Farmslot Chat.
+process.env.FARMSLOT_HOME = path.join(testDir, 'home');
 process.env.FARMSLOT_BACKLOG_FILE = path.join(testDir, 'backlog.json');
 process.env.FARMSLOT_DISPATCH_QUEUE_FILE = path.join(testDir, 'queue.json');
 process.env.FARMSLOT_BACKLOG_SPEC_DIR = specRoot;
 process.env.FARMSLOT_BACKLOG_REFINEMENT_PROMPT_DIR = promptRoot;
 
 const execFileAsync = promisify(execFile);
+
+const operator: Principal = {
+  id: 'refinement-test',
+  subject: { type: 'person', displayName: 'Refinement test' },
+  roles: [],
+};
 
 // Real tmux only on the test runner's private server (scripts/quality/run-tsx-tests.mjs):
 // no $TMUX, and plain `tmux` (the refinement launcher) resolving to that socket.
@@ -133,12 +143,15 @@ test('backlog refinement prepares prompt with bounded context and fs-backlog-spe
     { kind: 'system' },
   );
 
-  const result = await refinement.startBacklogRefinement({
-    itemId: created.item.id,
-    launch: false,
-    runner: 'codex',
-    model: 'gpt-5.6-sol',
-  });
+  const result = await refinement.startBacklogRefinement(
+    {
+      itemId: created.item.id,
+      launch: false,
+      runner: 'codex',
+      model: 'gpt-5.6-sol',
+    },
+    operator,
+  );
 
   assert.equal(result.launched, false);
   assert.equal(result.runner, 'codex');
@@ -210,14 +223,20 @@ test('backlog refinement preserves source identity for manual and external items
   const beforeManual = lifecycleSnapshot(manual.item);
   const beforeExternal = lifecycleSnapshot(external.item);
 
-  const refinedManual = await refinement.startBacklogRefinement({
-    itemId: manual.item.id,
-    launch: false,
-  });
-  const refinedExternal = await refinement.startBacklogRefinement({
-    itemId: external.item.id,
-    launch: false,
-  });
+  const refinedManual = await refinement.startBacklogRefinement(
+    {
+      itemId: manual.item.id,
+      launch: false,
+    },
+    operator,
+  );
+  const refinedExternal = await refinement.startBacklogRefinement(
+    {
+      itemId: external.item.id,
+      launch: false,
+    },
+    operator,
+  );
 
   assert.deepEqual(lifecycleSnapshot(refinedManual.item), beforeManual);
   assert.deepEqual(lifecycleSnapshot(refinedExternal.item), beforeExternal);
@@ -243,19 +262,25 @@ test(
     const session = refinement.__backlogRefinementTest.backlogRefinementSessionName(created.item);
     await killTmuxSessionIfPresent(session);
 
-    const first = await refinement.startBacklogRefinement({
-      itemId: created.item.id,
-      launch: true,
-      runnerCommand: "bash -lc 'exec sleep 120'",
-    });
+    const first = await refinement.startBacklogRefinement(
+      {
+        itemId: created.item.id,
+        launch: true,
+        runnerCommand: "bash -lc 'exec sleep 120'",
+      },
+      operator,
+    );
     assert.equal(first.launched, true);
     assert.equal(first.attachedExisting, undefined);
 
-    const second = await refinement.startBacklogRefinement({
-      itemId: created.item.id,
-      launch: true,
-      runnerCommand: "bash -lc 'exec sleep 120'",
-    });
+    const second = await refinement.startBacklogRefinement(
+      {
+        itemId: created.item.id,
+        launch: true,
+        runnerCommand: "bash -lc 'exec sleep 120'",
+      },
+      operator,
+    );
     assert.equal(second.launched, false);
     assert.equal(second.attachedExisting, true);
     assert.equal(second.tmuxSession, first.tmuxSession);
@@ -265,6 +290,47 @@ test(
     assert.equal(sessionStatus.tmuxSession, first.tmuxSession);
 
     await killTmuxSessionIfPresent(session);
+  },
+);
+
+test(
+  'a live tmux refinement is kept when the default is Farmslot Chat',
+  needsTmuxSandbox,
+  async () => {
+    const { backlog, refinement } = await fresh();
+    const created = await backlog.createBacklogItem(
+      { project: 'farmslot-farm', title: 'Keep live tmux', sourceKind: 'manual', flowType: 'dev' },
+      { kind: 'system' },
+    );
+    const session = refinement.__backlogRefinementTest.backlogRefinementSessionName(created.item);
+    await killTmuxSessionIfPresent(session);
+    await execFileAsync('tmux', [
+      '-S',
+      tmuxSandbox!,
+      'new-session',
+      '-d',
+      '-s',
+      session,
+      'sleep 60',
+    ]);
+    try {
+      const reopened = await refinement.startBacklogRefinement(
+        { itemId: created.item.id, launch: true, runner: 'claude' },
+        operator,
+      );
+      assert.equal(reopened.transport, 'tmux');
+      assert.equal(reopened.launched, false);
+      assert.equal(reopened.attachedExisting, true);
+      assert.equal(reopened.nativeSession, undefined);
+      assert.equal(reopened.tmuxWorker?.session, session);
+      const prepared = await refinement.startBacklogRefinement(
+        { itemId: created.item.id, launch: false, runner: 'claude' },
+        operator,
+      );
+      assert.equal(prepared.transport, 'native');
+    } finally {
+      await killTmuxSessionIfPresent(session);
+    }
   },
 );
 
@@ -291,25 +357,34 @@ test(
     const ready = await backlog.markBacklogItemReady({ itemId: created.item.id });
     const before = lifecycleSnapshot(ready.item);
 
-    const prepared = await refinement.startBacklogRefinement({
-      itemId: ready.item.id,
-      launch: false,
-    });
+    const prepared = await refinement.startBacklogRefinement(
+      {
+        itemId: ready.item.id,
+        launch: false,
+      },
+      operator,
+    );
     assert.deepEqual(lifecycleSnapshot(prepared.item), before);
 
     const session = refinement.__backlogRefinementTest.backlogRefinementSessionName(ready.item);
     await killTmuxSessionIfPresent(session);
-    const launched = await refinement.startBacklogRefinement({
-      itemId: ready.item.id,
-      launch: true,
-      runnerCommand: "bash -lc 'exec sleep 60'",
-    });
+    const launched = await refinement.startBacklogRefinement(
+      {
+        itemId: ready.item.id,
+        launch: true,
+        runnerCommand: "bash -lc 'exec sleep 60'",
+      },
+      operator,
+    );
     assert.deepEqual(lifecycleSnapshot(launched.item), before);
-    const reopened = await refinement.startBacklogRefinement({
-      itemId: ready.item.id,
-      launch: true,
-      runnerCommand: "bash -lc 'exec sleep 60'",
-    });
+    const reopened = await refinement.startBacklogRefinement(
+      {
+        itemId: ready.item.id,
+        launch: true,
+        runnerCommand: "bash -lc 'exec sleep 60'",
+      },
+      operator,
+    );
     assert.deepEqual(lifecycleSnapshot(reopened.item), before);
     await killTmuxSessionIfPresent(session);
   },
@@ -328,11 +403,14 @@ test('backlog refinement does not inherit item.model across a runner override', 
     },
     { kind: 'system' },
   );
-  const refinedBoth = await refinement.startBacklogRefinement({
-    itemId: bothSet.item.id,
-    launch: false,
-    runner: 'codex',
-  });
+  const refinedBoth = await refinement.startBacklogRefinement(
+    {
+      itemId: bothSet.item.id,
+      launch: false,
+      runner: 'codex',
+    },
+    operator,
+  );
   assert.equal(refinedBoth.runner, 'codex');
   assert.notEqual(refinedBoth.model, 'sonnet');
   assert.match(refinedBoth.model ?? '', /gpt|sol|codex/i);
@@ -348,11 +426,14 @@ test('backlog refinement does not inherit item.model across a runner override', 
     },
     { kind: 'system' },
   );
-  const refinedModelOnly = await refinement.startBacklogRefinement({
-    itemId: modelOnly.item.id,
-    launch: false,
-    runner: 'codex',
-  });
+  const refinedModelOnly = await refinement.startBacklogRefinement(
+    {
+      itemId: modelOnly.item.id,
+      launch: false,
+      runner: 'codex',
+    },
+    operator,
+  );
   assert.equal(refinedModelOnly.runner, 'codex');
   assert.notEqual(refinedModelOnly.model, 'sonnet');
 });
@@ -370,20 +451,26 @@ test('backlog refinement rejects unsupported known-runner/model pairs but allows
   );
   await assert.rejects(
     () =>
-      refinement.startBacklogRefinement({
-        itemId: created.item.id,
-        launch: false,
-        runner: 'codex',
-        model: 'sonnet',
-      }),
+      refinement.startBacklogRefinement(
+        {
+          itemId: created.item.id,
+          launch: false,
+          runner: 'codex',
+          model: 'sonnet',
+        },
+        operator,
+      ),
     /not supported by runner/,
   );
 
-  const custom = await refinement.startBacklogRefinement({
-    itemId: created.item.id,
-    launch: false,
-    runner: 'my-fork',
-  });
+  const custom = await refinement.startBacklogRefinement(
+    {
+      itemId: created.item.id,
+      launch: false,
+      runner: 'my-fork',
+    },
+    operator,
+  );
   assert.equal(custom.runner, 'my-fork');
   // Unknown runners skip acceptsModel; default model still resolves for the prompt.
   assert.ok(custom.model);
@@ -402,11 +489,14 @@ test('backlog refinement rejects unknown safety tiers', async () => {
   );
   await assert.rejects(
     () =>
-      refinement.startBacklogRefinement({
-        itemId: created.item.id,
-        launch: false,
-        safetyTier: 'yolo-mode' as never,
-      }),
+      refinement.startBacklogRefinement(
+        {
+          itemId: created.item.id,
+          launch: false,
+          safetyTier: 'yolo-mode' as never,
+        },
+        operator,
+      ),
     /Invalid safety tier/,
   );
 });
@@ -427,7 +517,7 @@ test('backlog refinement fails closed when an attached spec path cannot be read'
     { kind: 'system' },
   );
   await assert.rejects(
-    () => refinement.startBacklogRefinement({ itemId: created.item.id, launch: false }),
+    () => refinement.startBacklogRefinement({ itemId: created.item.id, launch: false }, operator),
     /ENOENT|no such file|attached spec|specPath|Backlog item has no attached spec|must stay within/i,
   );
 });

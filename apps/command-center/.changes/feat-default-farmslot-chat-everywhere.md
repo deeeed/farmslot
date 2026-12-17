@@ -1,0 +1,2 @@
+- Settings: the Default Session Interface (Farmslot Chat or CLI Terminal) is saved on the gateway and shared with Companion and the CLI instead of per browser. Dispatch, the session launcher, and roadmap and backlog refinement follow it; a pick in Dispatch now applies to that launch only.
+- Roadmap and backlog refinement open in Chat when they run in Farmslot Chat, with a per-launch Interface choice in the refine dialog.

@@ -35,7 +35,7 @@ import { watchVisibleModels } from '../../utils/runner-visible-models-loader.js'
 
 import type { ChoicePicker } from './choice-picker.js';
 import { renderHarnessCapabilityStrip } from './harness-capability-strip.js';
-import { renderChoiceButtons } from './planning-controls.js';
+import { renderChoiceButtons } from './planning-choice-buttons.js';
 import { ResourceQueryController } from './resource-query-controller.js';
 import { reviewDispatchPickerStyles } from './review-dispatch-picker-styles.js';
 

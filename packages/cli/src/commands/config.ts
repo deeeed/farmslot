@@ -1,14 +1,22 @@
 import type { Command } from 'commander';
 
-import type { ConfigPoolsResult, ConfigProjectsResult } from '@farmslot/protocol';
+import {
+  type ConfigPoolsResult,
+  type ConfigProjectsResult,
+  isSessionTransport,
+  Methods,
+  type SessionTransportSettings,
+} from '@farmslot/protocol';
 
-import { bold, dim } from '../colors.js';
+import { bold, cyan, dim } from '../colors.js';
 import { resolveContext } from '../context.js';
 import { isMachineMode } from '../envelope.js';
 import { withProgress } from '../progress.js';
 
 export function registerConfigCommand(program: Command): void {
-  const config = program.command('config').description('View pool and project configuration');
+  const config = program
+    .command('config')
+    .description('View pool and project configuration and the session transport default');
 
   config
     .command('pools')
@@ -65,6 +73,31 @@ export function registerConfigCommand(program: Command): void {
             output.write('\n');
           }
         }
+      } catch (err) {
+        output.error(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
+    });
+
+  config
+    .command('session-transport [transport]')
+    .description(
+      'Show or set the default for new interactive sessions: native (Farmslot Chat) or tmux',
+    )
+    .action(async (transport: string | undefined, _: unknown, cmd: Command) => {
+      const { client, output } = resolveContext(cmd);
+      try {
+        if (transport !== undefined && !isSessionTransport(transport))
+          throw new Error('Session transport must be native or tmux');
+        const result = await client.call<SessionTransportSettings>(
+          transport ? Methods.CONFIG_SESSION_TRANSPORT_SET : Methods.CONFIG_SESSION_TRANSPORT_GET,
+          transport ? { defaultTransport: transport } : {},
+        );
+        if (output.json) output.writeJson(result);
+        else
+          output.write(
+            `${cyan(result.defaultTransport === 'native' ? 'native (Farmslot Chat)' : 'tmux')}${result.configured ? '' : dim('  (default)')}\n`,
+          );
       } catch (err) {
         output.error(err instanceof Error ? err.message : String(err));
         process.exit(1);

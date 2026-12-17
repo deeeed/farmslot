@@ -270,6 +270,8 @@ export const Methods = {
   CONFIG_POOL_UPDATE: 'config.pool.update',
   CONFIG_EXTERNAL_FILES_GET: 'config.externalFiles.get',
   CONFIG_EXTERNAL_FILES_SET: 'config.externalFiles.set',
+  CONFIG_SESSION_TRANSPORT_GET: 'config.sessionTransport.get',
+  CONFIG_SESSION_TRANSPORT_SET: 'config.sessionTransport.set',
   CONFIG_PROJECT_AUTO_RECOVERY_UPDATE: 'config.project.autoRecovery.update',
   CONFIG_PROJECT_BACKLOG_UPDATE: 'config.project.backlog.update',
   PROJECT_INTEGRATION_STATUS: 'project.integrationStatus',
@@ -288,12 +290,10 @@ export const Methods = {
   GIT_LOG: 'git.log',
   GIT_SHOW: 'git.show',
   GIT_BRANCH_DIFF: 'git.branchDiff',
-
   // Git actions
   GIT_STAGE: 'git.stage',
   GIT_UNSTAGE: 'git.unstage',
   GIT_DISCARD: 'git.discard',
-
   // Search
   SEARCH_QUERY: 'search.query',
   GIT_FILES: 'git.files',

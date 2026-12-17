@@ -259,6 +259,8 @@
       "surface": "typed-command",
       "command": "farmslot config"
     },
+    "config.sessionTransport.get": { "surface": "typed-command", "command": "farmslot config" },
+    "config.sessionTransport.set": { "surface": "typed-command", "command": "farmslot config" },
     "config.slot.update": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
@@ -1129,10 +1131,7 @@
       "surface": "typed-command",
       "command": "farmslot roadmap prompt-get"
     },
-    "roadmap.refine": {
-      "surface": "typed-command",
-      "command": "farmslot roadmap refine"
-    },
+    "roadmap.refine": { "surface": "typed-command", "command": "farmslot roadmap refine" },
     "roadmap.refinementSession.get": {
       "surface": "typed-command",
       "command": "farmslot roadmap refinement-session"

@@ -36,7 +36,8 @@ export function renderPanelHeader(host: RoadmapPanelHost) {
     <div>
       <h1>Roadmap</h1>
       <p class="muted">
-        Capture rough ideas, refine them in markdown/tmux, then promote dispatchable backlog specs.
+        Capture rough ideas, refine them in markdown with Farmslot Chat or tmux, then promote
+        dispatchable backlog specs.
       </p>
     </div>
     ${host._listQuery.state.error

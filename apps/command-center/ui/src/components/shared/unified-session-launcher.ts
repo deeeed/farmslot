@@ -10,6 +10,7 @@ import {
   type NativeSessionInfo,
   type NativeSessionSendResult,
   type RunCreateResult,
+  type SessionTransportSettings,
   type SlotClaimManualResult,
   type SlotStatus,
 } from '@farmslot/protocol';
@@ -19,7 +20,12 @@ import './review-dispatch-picker.js';
 
 import { readConfiguration } from '../../configuration-resources.js';
 import { gateway } from '../../gateway-client.js';
+import {
+  effectiveSessionTransport,
+  SESSION_TRANSPORT_QUERY,
+} from '../../utils/ui-preferences-storage.js';
 
+import { ResourceQueryController } from './resource-query-controller.js';
 import {
   buildFolderSessionCreateParams,
   buildSlotClaimManualParams,
@@ -52,7 +58,8 @@ export class UnifiedSessionLauncher extends LitElement {
   @property({ attribute: false }) gatewayClient?: UnifiedLauncherGatewayClient;
   @property({ attribute: false }) loadFlows?: UnifiedLauncherFlowLoader;
   @property({ type: String }) initialMode: UnifiedLauncherMode = 'chat';
-  @property({ type: String }) initialTransport: UnifiedLauncherTransport = 'native';
+  /** Omitted follows the gateway session default (Farmslot Chat unless set to tmux). */
+  @property({ type: String }) initialTransport?: UnifiedLauncherTransport;
   @property({ type: Boolean }) showCancel = false;
   @property({ type: Boolean }) hideModeTabs = false;
   @property({ type: Boolean }) disabled = false;
@@ -79,11 +86,21 @@ export class UnifiedSessionLauncher extends LitElement {
   private internalPicker: ReviewDispatchViewModel = createLauncherExecutionPicker(undefined);
   private lastTargetKey = '';
   private lastInitialMode: UnifiedLauncherMode = 'chat';
-  private lastInitialTransport: UnifiedLauncherTransport = 'native';
+  private lastInitialTransport?: UnifiedLauncherTransport;
+  private readonly sessionTransport = new ResourceQueryController<SessionTransportSettings>(
+    this,
+    undefined,
+    () => gateway.isGlobalAdmin,
+  );
   private flowsLoadedProject = '';
   private flowLoadSeq = 0;
 
   static styles = unifiedSessionLauncherStyles;
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.sessionTransport.setQuery(SESSION_TRANSPORT_QUERY);
+  }
 
   private get activePicker(): ReviewDispatchViewModel {
     return this.executionPicker ?? this.internalPicker;
@@ -98,9 +115,11 @@ export class UnifiedSessionLauncher extends LitElement {
   }
 
   protected override willUpdate(_changed?: PropertyValues): void {
-    if (this.initialTransport !== this.lastInitialTransport) {
-      this.lastInitialTransport = this.initialTransport;
-      this.transport = this.initialTransport;
+    const initialTransport =
+      this.initialTransport ?? effectiveSessionTransport(this.sessionTransport.state.data);
+    if (initialTransport !== this.lastInitialTransport) {
+      this.lastInitialTransport = initialTransport;
+      this.transport = initialTransport;
     }
     if (this.initialMode !== this.lastInitialMode) {
       this.lastInitialMode = this.initialMode;

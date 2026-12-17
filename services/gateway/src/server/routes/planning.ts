@@ -116,7 +116,7 @@ import {
   workGraphUpsertEdge,
 } from '../../methods/work-graph.js';
 
-import { type DomainRouteTable, sourceRpcCaller } from './types.js';
+import { type DomainRouteTable, routePrincipal, sourceRpcCaller } from './types.js';
 
 export const planningRoutes: DomainRouteTable = {
   // Dispatch (dispatch.queue.list stays directly in route-method.ts for static operator allowlist)
@@ -169,9 +169,10 @@ export const planningRoutes: DomainRouteTable = {
     backlogCloseShipped(p as BacklogCloseShippedParams, (event, payload) => {
       broadcast({ type: 'event', event, payload, seq: nextEventSeq() });
     }),
-  [Methods.BACKLOG_REFINE]: (p) => backlogRefine(p as BacklogRefineParams),
-  [Methods.BACKLOG_REFINEMENT_SESSION_GET]: (p) =>
-    backlogRefinementSessionGet(p as BacklogRefinementSessionGetParams),
+  [Methods.BACKLOG_REFINE]: (p, ctx) =>
+    backlogRefine(p as BacklogRefineParams, routePrincipal(ctx)),
+  [Methods.BACKLOG_REFINEMENT_SESSION_GET]: (p, ctx) =>
+    backlogRefinementSessionGet(p as BacklogRefinementSessionGetParams, routePrincipal(ctx)),
 
   // Work Graph (workGraph.get and workGraph.list stay directly in route-method.ts)
   [Methods.WORK_GRAPH_CREATE]: (p) => workGraphCreate(p as WorkGraphCreateParams),
@@ -199,9 +200,10 @@ export const planningRoutes: DomainRouteTable = {
   [Methods.ROADMAP_GET]: (p) => roadmapGet(p as RoadmapGetParams),
   [Methods.ROADMAP_SAVE]: (p) => roadmapSave(p as RoadmapSaveParams),
   [Methods.ROADMAP_DELETE]: (p) => roadmapDelete(p as RoadmapDeleteParams),
-  [Methods.ROADMAP_REFINE]: (p) => roadmapRefine(p as RoadmapRefineParams),
-  [Methods.ROADMAP_REFINEMENT_SESSION_GET]: (p) =>
-    roadmapRefinementSessionGet(p as RoadmapRefinementSessionGetParams),
+  [Methods.ROADMAP_REFINE]: (p, ctx) =>
+    roadmapRefine(p as RoadmapRefineParams, routePrincipal(ctx)),
+  [Methods.ROADMAP_REFINEMENT_SESSION_GET]: (p, ctx) =>
+    roadmapRefinementSessionGet(p as RoadmapRefinementSessionGetParams, routePrincipal(ctx)),
   [Methods.ROADMAP_PROMPT_GET]: (p) => roadmapPromptGet(p as RoadmapPromptGetParams),
   [Methods.ROADMAP_PROMOTION_DRAFT_LIST]: (p) =>
     roadmapPromotionDraftList(p as RoadmapPromotionDraftListParams),

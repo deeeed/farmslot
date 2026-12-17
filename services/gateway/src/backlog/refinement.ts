@@ -11,6 +11,7 @@ import {
   type BacklogRefineResult,
   DEFAULT_BACKLOG_REFINEMENT_MODEL,
   DEFAULT_BACKLOG_REFINEMENT_RUNNER,
+  type Principal,
   type SafetyTier,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
@@ -23,6 +24,7 @@ import {
   resolveTmuxSessionWorker,
   tmuxSessionExists,
 } from '../refinement/session.js';
+import { launchRefinement } from '../refinement/transport.js';
 import { isKnownRunner, runnerDefaultModel, runnerSupportsModel } from '../runners/registry.js';
 
 import { getBacklogItemSnapshot, getBacklogSpec } from './store.js';
@@ -190,6 +192,16 @@ export async function renderBacklogRefinementPrompt(
   ].join('\n');
 }
 
+function backlogRefinementItemFile(item: BacklogItem): string {
+  return item.specPath?.trim() || `.backlog.json#${item.id}`;
+}
+
+/** Chat sessions get the variables the tmux prelude exports. */
+const BACKLOG_REFINEMENT_ENV = {
+  FARMSLOT_BACKLOG_REFINEMENT: '1',
+  FARMSLOT_RUNNER_SCOPE: 'backlog-refinement',
+};
+
 function backlogRefinementPrelude(): string {
   return [
     'unset TMUX TMUX_PANE',
@@ -208,7 +220,7 @@ export function buildBacklogRefinementShellCommand(
 ): string {
   return buildRefinementShellCommand({
     promptPath,
-    itemFile: item.specPath?.trim() || `.backlog.json#${item.id}`,
+    itemFile: backlogRefinementItemFile(item),
     ...(runnerCommand ? { runnerCommand } : {}),
     ...(runner ? { runner } : {}),
     ...(model ? { model } : {}),
@@ -219,6 +231,23 @@ export function buildBacklogRefinementShellCommand(
       `Backlog refinement prompt: ${path.resolve(farmslotRoot(), promptPath)}`,
       `Backlog item: ${item.sourceRef} (${item.id})`,
     ],
+  });
+}
+
+async function writeBacklogRefinementPrompt(item: BacklogItem, runner: string, model: string) {
+  const prompt = await renderBacklogRefinementPrompt(item, runner, model);
+  const absolutePromptPath = await allocateRefinementPromptPath(item);
+  await writeFile(absolutePromptPath, prompt, 'utf8');
+  return { prompt, promptPath: repoRelative(absolutePromptPath) };
+}
+
+function launchBacklogRefinementTmux(
+  session: string,
+  ...command: Parameters<typeof buildBacklogRefinementShellCommand>
+): Promise<boolean> {
+  return launchRefinementTmuxSession({
+    session,
+    shellCommand: buildBacklogRefinementShellCommand(...command),
   });
 }
 
@@ -243,6 +272,7 @@ export async function getBacklogRefinementSession(
 
 export async function startBacklogRefinement(
   params: BacklogRefineParams,
+  principal: Principal,
 ): Promise<BacklogRefineResult> {
   if (!params.itemId?.trim()) throw new Error('backlog.refine requires itemId');
   const item = getBacklogItemSnapshot(params.itemId.trim());
@@ -279,42 +309,41 @@ export async function startBacklogRefinement(
     throw new Error(`Invalid safety tier: ${safetyTier}`);
   }
   const session = backlogRefinementSessionName(item);
-  const existingSession = params.launch === true && (await tmuxSessionExists(session));
-
-  const prompt = await renderBacklogRefinementPrompt(item, runner, model);
-  const absolutePromptPath = await allocateRefinementPromptPath(item);
-  await writeFile(absolutePromptPath, prompt, 'utf8');
-  const promptPath = repoRelative(absolutePromptPath);
-
-  let launched = false;
-  if (params.launch === true && !existingSession) {
-    const shellCommand = buildBacklogRefinementShellCommand(
-      item,
-      promptPath,
-      runnerCommand,
-      runner,
-      model,
-      safetyTier,
-    );
-    launched = await launchRefinementTmuxSession({ session, shellCommand });
-  }
-
-  const tmuxWorker =
-    params.launch === true && (launched || existingSession)
-      ? await resolveTmuxSessionWorker(session)
-      : undefined;
+  const { prompt, promptPath } = await writeBacklogRefinementPrompt(item, runner, model);
+  const opened = await launchRefinement({
+    principal,
+    requested: params.transport,
+    launch: params.launch === true,
+    sessionKey: session,
+    runner,
+    ...(model ? { model } : {}),
+    ...(runnerCommand ? { runnerCommand } : {}),
+    ...(safetyTier ? { safetyTier } : {}),
+    env: BACKLOG_REFINEMENT_ENV,
+    prompt,
+    promptPath,
+    itemFile: backlogRefinementItemFile(item),
+    launchTmux: () =>
+      launchBacklogRefinementTmux(
+        session,
+        item,
+        promptPath,
+        runnerCommand,
+        runner,
+        model,
+        safetyTier,
+      ),
+  });
 
   // Re-read snapshot after session work — refinement must not mutate item fields.
   const after = getBacklogItemSnapshot(item.id) ?? item;
 
   return {
+    ...opened,
     item: after,
     promptPath,
     tmuxSession: session,
-    tmuxTarget: tmuxWorker?.target ?? session,
-    ...(tmuxWorker ? { tmuxWorker } : {}),
-    launched,
-    ...(existingSession ? { attachedExisting: true } : {}),
+    tmuxTarget: opened.tmuxWorker?.target ?? session,
     attachCommand: attachCommandForSession(session),
     ...(runner ? { runner } : {}),
     ...(model ? { model } : {}),

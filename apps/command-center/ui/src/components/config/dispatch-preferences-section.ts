@@ -1,6 +1,9 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
+import { Methods, type SessionTransport, type SessionTransportSettings } from '@farmslot/protocol';
+
+import { gateway } from '../../gateway-client.js';
 import {
   getResourceNativeOwnerId,
   getResourceWorkspaceKey,
@@ -14,21 +17,19 @@ import {
   COMPOSER_PREF_KEY,
   type ComposerDelivery,
   type ComposerShortcut,
-  DISPATCH_TRANSPORT_PREF_CHANGED,
-  DISPATCH_TRANSPORT_PREF_KEY,
-  type PreferredDispatchTransport,
+  effectiveSessionTransport,
   readComposerPreferences,
-  readPreferredDispatchTransportSource,
   readShowAccountProfiles,
   resolveDispatchPreferenceScope,
+  SESSION_TRANSPORT_QUERY,
   writeComposerPreference,
-  writePreferredDispatchTransport,
   writeShowAccountProfiles,
 } from '../../utils/ui-preferences-storage.js';
 import { renderChatGlyph } from '../shared/chat-icon.js';
+import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 interface TransportOption {
-  readonly id: PreferredDispatchTransport;
+  readonly id: SessionTransport;
   readonly label: string;
   readonly description: string;
 }
@@ -49,14 +50,18 @@ const TRANSPORT_OPTIONS: readonly TransportOption[] = [
 @customElement('dispatch-preferences-section')
 export class DispatchPreferencesSection extends LitElement {
   @property({ type: Boolean, attribute: 'composer-only' }) composerOnly = false;
-  @state() private _savedTransport: PreferredDispatchTransport | null = null;
-  @state() private _savedScope: 'scoped' | 'client' | 'none' = 'none';
+  @state() private _transportSaveError = '';
   @state() private _showAccountProfiles = false;
   @state() private _scopeKey: string | undefined = undefined;
   @state() private _shortcut: ComposerShortcut = 'default';
   @state() private _delivery: ComposerDelivery = 'steer';
   @state() private _composerSaveFailed = false;
   private _unsubResource?: () => void;
+  private readonly _transportSettings = new ResourceQueryController<SessionTransportSettings>(
+    this,
+    undefined,
+    () => gateway.isGlobalAdmin,
+  );
 
   protected override createRenderRoot() {
     return this;
@@ -68,9 +73,6 @@ export class DispatchPreferencesSection extends LitElement {
       getResourceWorkspaceKey(),
     );
     this._scopeKey = scopeKey;
-    const saved = readPreferredDispatchTransportSource(scopeKey);
-    this._savedTransport = saved.transport;
-    this._savedScope = saved.scope;
     this._showAccountProfiles = readShowAccountProfiles(scopeKey);
     const composer = readComposerPreferences(scopeKey);
     this._shortcut = composer.shortcut;
@@ -84,7 +86,6 @@ export class DispatchPreferencesSection extends LitElement {
   private _onStorage = (event: StorageEvent) => {
     if (
       !event.key ||
-      event.key.startsWith(DISPATCH_TRANSPORT_PREF_KEY) ||
       event.key.startsWith(COMPOSER_PREF_KEY) ||
       event.key.startsWith(ACCOUNT_PROFILES_PREF_KEY)
     ) {
@@ -95,8 +96,8 @@ export class DispatchPreferencesSection extends LitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     this._syncPreference();
+    this._transportSettings.setQuery(SESSION_TRANSPORT_QUERY);
     this._unsubResource = subscribeResourceCache(() => this._syncPreference());
-    window.addEventListener(DISPATCH_TRANSPORT_PREF_CHANGED, this._onPrefChanged);
     window.addEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this._onPrefChanged);
     window.addEventListener(COMPOSER_PREF_CHANGED, this._onPrefChanged);
     window.addEventListener('storage', this._onStorage);
@@ -106,15 +107,20 @@ export class DispatchPreferencesSection extends LitElement {
     super.disconnectedCallback();
     this._unsubResource?.();
     this._unsubResource = undefined;
-    window.removeEventListener(DISPATCH_TRANSPORT_PREF_CHANGED, this._onPrefChanged);
     window.removeEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this._onPrefChanged);
     window.removeEventListener(COMPOSER_PREF_CHANGED, this._onPrefChanged);
     window.removeEventListener('storage', this._onStorage);
   }
 
-  selectTransport(transport: PreferredDispatchTransport): void {
-    writePreferredDispatchTransport(transport, this._scopeKey);
-    this._syncPreference();
+  async selectTransport(transport: SessionTransport): Promise<void> {
+    this._transportSaveError = '';
+    try {
+      await gateway.request<SessionTransportSettings>(Methods.CONFIG_SESSION_TRANSPORT_SET, {
+        defaultTransport: transport,
+      });
+    } catch (error) {
+      this._transportSaveError = error instanceof Error ? error.message : String(error);
+    }
   }
 
   setShowAccountProfiles(enabled: boolean): void {
@@ -241,24 +247,24 @@ export class DispatchPreferencesSection extends LitElement {
   }
 
   private _renderDispatchPreferences() {
-    const effective: PreferredDispatchTransport = this._savedTransport ?? 'native';
-    const scopeCaption =
-      this._savedScope === 'scoped'
-        ? 'Saved for this account on this browser'
-        : this._savedScope === 'client'
-          ? 'Saved for this browser'
-          : 'Default (Farmslot Chat when supported)';
+    const settings = this._transportSettings.state.data;
+    const effective = effectiveSessionTransport(settings);
+    const editable = gateway.isGlobalAdmin && this._transportSettings.ready;
+    const scopeCaption = settings?.configured
+      ? 'Saved on the gateway for every client'
+      : 'Default (Farmslot Chat when supported)';
     return html`
       <div class="cp-section" data-testid="cc-settings-dispatch">
         <div class="cp-section-title">Dispatch</div>
         <div class="cp-auto-card">
           <div class="cp-auto-card-head">
             <div>
-              <div class="cp-auto-title">Default Dispatch Interface</div>
+              <div class="cp-auto-title">Default Session Interface</div>
               <div class="cp-auto-subtitle">
-                Choose the worker interface preselected when you open Dispatch. Project workflow
-                defaults (such as QA or Review) take precedence, and Dispatch falls back to CLI
-                Terminal if a runner does not support Farmslot Chat.
+                Interface for new sessions in Dispatch, New Session, the slot launcher, and roadmap
+                and backlog refinement, from Command Center, Companion, and the CLI. Project
+                workflow defaults (such as QA or Review) take precedence, and a runner without
+                Farmslot Chat support uses CLI Terminal.
               </div>
               <div class="dp-scope-note" data-testid="cc-settings-dispatch-scope">
                 ${scopeCaption}
@@ -267,7 +273,7 @@ export class DispatchPreferencesSection extends LitElement {
             <div
               class="dp-segment"
               role="group"
-              aria-label="Default Dispatch Interface"
+              aria-label="Default Session Interface"
               data-testid="cc-settings-dispatch-transport"
             >
               ${TRANSPORT_OPTIONS.map(
@@ -279,7 +285,8 @@ export class DispatchPreferencesSection extends LitElement {
                     data-testid=${`cc-settings-dispatch-transport-${option.id}`}
                     aria-pressed=${String(effective === option.id)}
                     title=${option.description}
-                    @click=${() => this.selectTransport(option.id)}
+                    ?disabled=${!editable}
+                    @click=${() => void this.selectTransport(option.id)}
                   >
                     ${option.id === 'native' ? renderChatGlyph(12) : nothing}${option.label}
                   </button>
@@ -287,6 +294,9 @@ export class DispatchPreferencesSection extends LitElement {
               )}
             </div>
           </div>
+          ${this._transportSaveError
+            ? html`<div role="alert">${this._transportSaveError}</div>`
+            : nothing}
           <div class="cp-auto-card-head cp-feature-row" data-testid="cc-settings-account-profiles">
             <div>
               <div class="cp-auto-title">Show multi-account runner profiles</div>

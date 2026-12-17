@@ -18,7 +18,8 @@ import { colors, fonts } from '../../styles/theme-tokens.js';
 import { buildHash, hashParams, navigateHash } from '../../utils/url-state.js';
 import { renderChatGlyph } from '../shared/chat-icon.js';
 import type { ChoicePicker } from '../shared/choice-picker.js';
-import { planningChoiceStyles, renderChoiceButtons } from '../shared/planning-controls.js';
+import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
+import { planningChoiceStyles } from '../shared/planning-controls.js';
 import { canActOn, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { encodeWorkerRouteParam } from './split-view-model.js';

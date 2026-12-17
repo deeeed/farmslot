@@ -67,6 +67,8 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `config.project.autoRecovery.update`    | admin                |                                                                                    |
 | `config.project.backlog.update`         | admin                |                                                                                    |
 | `config.projects`                       | admin                |                                                                                    |
+| `config.sessionTransport.get`           | admin                |                                                                                    |
+| `config.sessionTransport.set`           | admin                |                                                                                    |
 | `config.slot.update`                    | admin                |                                                                                    |
 | `config.templateOptions`                | admin                |                                                                                    |
 | `config.templatePreview`                | admin                |                                                                                    |

@@ -102,6 +102,10 @@ import {
 import { projectIntegrationStatus } from '../../methods/project-integration.js';
 import { searchQuery } from '../../methods/search.js';
 import {
+  readSessionTransportSettings,
+  writeSessionTransportSettings,
+} from '../../methods/session-transport-settings.js';
+import {
   tmuxKillPane,
   tmuxList,
   tmuxNewWindow,
@@ -130,6 +134,8 @@ export const configWorkspaceRoutes: DomainRouteTable = {
   [Methods.CONFIG_POOLS]: () => configPools(),
   [Methods.CONFIG_EXTERNAL_FILES_GET]: () => readExternalFileSettings(),
   [Methods.CONFIG_EXTERNAL_FILES_SET]: (p) => writeExternalFileSettings(p),
+  [Methods.CONFIG_SESSION_TRANSPORT_GET]: () => readSessionTransportSettings(),
+  [Methods.CONFIG_SESSION_TRANSPORT_SET]: (p) => writeSessionTransportSettings(p),
   [Methods.CONFIG_POOL]: (p) => configPool(p as ConfigPoolParams),
   [Methods.CONFIG_POOL_RAW]: (p) => configPoolRaw(p as ConfigPoolParams),
   [Methods.CONFIG_PROJECTS]: () => configProjects(),

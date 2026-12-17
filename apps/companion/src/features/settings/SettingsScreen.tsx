@@ -19,6 +19,7 @@ import { MicrophoneSetupCard } from './components/MicrophoneSetupCard';
 import { NotificationsSettingsSection } from './components/NotificationsSettingsSection';
 import { QuickAsksSettingsSection } from './components/QuickAsksSettingsSection';
 import { QuickConnectCard } from './components/QuickConnectCard';
+import { SessionTransportSettingsSection } from './components/SessionTransportSettingsSection';
 import { SettingsModals } from './components/SettingsModals';
 import { WorkspaceSystemSection } from './components/WorkspaceSystemSection';
 import { settingsStyles as styles } from './settings.styles';
@@ -81,6 +82,8 @@ export function SettingsScreen({ requestedSheet, onConsumeRequestedSheet }: Sett
         <NotificationsSettingsSection />
 
         <DailyPreferencesSection {...dailyPreferencesProps} />
+
+        <SessionTransportSettingsSection />
 
         <ExternalFileSettingsSection />
 

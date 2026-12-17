@@ -187,8 +187,12 @@ export function assertRunnerTransport(runner: string, transport: 'tmux' | 'nativ
     throw new Error('This agent requires native transport');
 }
 
+export function runnerHasNativeTransport(runner: string): boolean {
+  return Boolean(KNOWN_RUNNERS[runner]?.nativeTransport);
+}
+
 export function assertNativeRunner(runner: string): void {
-  if (!KNOWN_RUNNERS[runner]?.nativeTransport)
+  if (!runnerHasNativeTransport(runner))
     throw new Error(`Runner has no native transport: ${runner}`);
 }
 

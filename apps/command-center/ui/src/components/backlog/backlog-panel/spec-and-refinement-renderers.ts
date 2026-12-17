@@ -9,7 +9,11 @@ import {
 import { renderMarkdown } from '../../../utils/markdown.js';
 import { gatewayMediaHtml } from '../../shared/gateway-media-src.js';
 import { renderPlanningBadge } from '../../shared/planning-badges.js';
-import { renderChoiceButtons } from '../../shared/planning-controls.js';
+import { renderChoiceButtons } from '../../shared/planning-choice-buttons.js';
+import {
+  existingRefinementSessionCopy,
+  renderRefinementTransportField,
+} from '../../shared/refinement-session.js';
 import {
   backlogRefinementPickerView,
   CUSTOM_REFINEMENT_CHOICE,
@@ -145,13 +149,12 @@ function renderExistingRefinementSessionCard(
   host: BacklogPanelHost,
   existingSession: BacklogRefinementSessionGetResult,
 ) {
+  const copy = existingRefinementSessionCopy(existingSession, 'backlog item');
   return html`<section class="session-card" data-testid="backlog-existing-refinement-session">
     <header>
       <div>
         <h3>Existing refinement session</h3>
-        <p class="muted">
-          This backlog item already has a tmux runner. Continuing keeps the conversation context.
-        </p>
+        <p class="muted">${copy.detail}</p>
       </div>
       <button
         data-testid="backlog-refine-continue-existing"
@@ -162,7 +165,7 @@ function renderExistingRefinementSessionCard(
         Continue existing
       </button>
     </header>
-    <code>${existingSession.tmuxSession} · ${existingSession.tmuxTarget}</code>
+    <code>${copy.code}</code>
   </section>`;
 }
 
@@ -191,8 +194,8 @@ export function renderRunnerPicker(host: BacklogPanelHost) {
         <div>
           <h2>Refine with runner</h2>
           <p class="muted">
-            Launch a tmux refinement session for ${selected.title}. Completing refinement does not
-            mark ready, enqueue, or dispatch.
+            Launch a refinement session for ${selected.title}. Completing refinement does not mark
+            ready, enqueue, or dispatch.
           </p>
           <p class="muted">
             Default: ${DEFAULT_BACKLOG_REFINEMENT_RUNNER} / ${DEFAULT_BACKLOG_REFINEMENT_MODEL}
@@ -208,6 +211,7 @@ export function renderRunnerPicker(host: BacklogPanelHost) {
           ? html`<p class="muted">Checking for an existing refinement session...</p>`
           : nothing}
       <div class="grid">
+        ${renderRefinementTransportField(host, 'backlog-refine-transport')}
         <div class="full">
           <review-dispatch-picker
             .viewModel=${host._refinementPicker}

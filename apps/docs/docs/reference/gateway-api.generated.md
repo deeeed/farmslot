@@ -113,6 +113,8 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `config.project.autoRecovery.update`    | config           | bounded-write | —                                  | —                                  | Config Project AutoRecovery Update gateway method.    |
 | `config.project.backlog.update`         | config           | bounded-write | —                                  | —                                  | Config Project Backlog Update gateway method.         |
 | `config.projects`                       | config           | bounded-write | —                                  | —                                  | Config Projects gateway method.                       |
+| `config.sessionTransport.get`           | config           | read-only     | —                                  | —                                  | Config SessionTransport Get gateway method.           |
+| `config.sessionTransport.set`           | config           | bounded-write | —                                  | —                                  | Config SessionTransport Set gateway method.           |
 | `config.slot.update`                    | config           | bounded-write | —                                  | —                                  | Config Slot Update gateway method.                    |
 | `config.templateOptions`                | config           | bounded-write | —                                  | —                                  | Config TemplateOptions gateway method.                |
 | `config.templatePreview`                | config           | bounded-write | —                                  | —                                  | Config TemplatePreview gateway method.                |

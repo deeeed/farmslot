@@ -5,6 +5,8 @@ import type { BacklogItem, BacklogStatus, Run } from '@farmslot/protocol';
 import { DEFAULT_CODEX_MODEL } from '@farmslot/protocol';
 import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
 
+import { refinementResultMessage } from '../shared/refinement-session.js';
+
 import type { BacklogPanelHost } from './backlog-panel/types.js';
 import {
   applyUrlStateFromHash,
@@ -16,7 +18,6 @@ import {
   backlogCandidateExecution,
   backlogItemMatchesStatusFilter,
   backlogRefinementPickerView,
-  backlogRefineResultMessage,
   backlogStatusCounts,
   canArchiveBacklogItemForUi,
   canDeleteBacklogItemForUi,
@@ -425,12 +426,10 @@ test('backlog refine picker covers launch and resume states', () => {
   assert.equal(resumeView.existingSessionId, 'backlog-manual-000087');
 
   assert.match(
-    backlogRefineResultMessage(
+    refinementResultMessage(
       {
-        item: { id: 'item-1', sourceRef: 'MANUAL-000087' } as never,
         promptPath: '.backlog/refinement-prompts/x.md',
-        tmuxSession: 'backlog-manual-000087',
-        tmuxTarget: 'backlog-manual-000087',
+        transport: 'tmux',
         launched: true,
         attachCommand: "tmux attach -t ='backlog-manual-000087'",
         runner: 'codex',
@@ -441,19 +440,30 @@ test('backlog refine picker covers launch and resume states', () => {
     /Refinement terminal launched \(codex gpt-5.6-sol\)/,
   );
   assert.match(
-    backlogRefineResultMessage(
+    refinementResultMessage(
       {
-        item: { id: 'item-1', sourceRef: 'MANUAL-000087' } as never,
         promptPath: '.backlog/refinement-prompts/x.md',
-        tmuxSession: 'backlog-manual-000087',
-        tmuxTarget: 'backlog-manual-000087',
+        transport: 'tmux',
         launched: false,
-        attachedExisting: true,
         attachCommand: "tmux attach -t ='backlog-manual-000087'",
       },
       true,
     ),
     /Refinement terminal reopened/,
+  );
+  assert.equal(
+    refinementResultMessage(
+      {
+        promptPath: '.backlog/refinement-prompts/x.md',
+        transport: 'native',
+        nativeSession: { sessionId: 'chat-1', executionNodeId: 'local' },
+        launched: true,
+        attachCommand: "tmux attach -t ='backlog-manual-000087'",
+        runner: 'claude',
+      },
+      true,
+    ),
+    'Refinement chat launched (claude)',
   );
 });
 

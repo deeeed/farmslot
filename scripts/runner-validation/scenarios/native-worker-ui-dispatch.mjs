@@ -80,7 +80,7 @@ export async function runScenario({
     cdp(
       'eval',
       route,
-      `for(const k of Object.keys(localStorage)){if(k.startsWith('farmslot:preferred-dispatch-transport')||k.startsWith('farmslot:dispatch-advanced-open'))localStorage.removeItem(k);}location.reload();return true;`,
+      `for(const k of Object.keys(localStorage)){if(k.startsWith('farmslot:dispatch-advanced-open'))localStorage.removeItem(k);}location.reload();return true;`,
     );
     await wait(
       () => {

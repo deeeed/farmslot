@@ -15,6 +15,7 @@ import type {
   RunGetResult,
   RunListResult,
   RunListRow,
+  SessionTransportSettings,
   SourceSelection,
 } from '@farmslot/protocol';
 import {
@@ -53,13 +54,11 @@ import {
   visibleReviewDispatchCatalog,
 } from '../../utils/runner-visible-models.js';
 import {
-  DISPATCH_TRANSPORT_PREF_CHANGED,
-  DISPATCH_TRANSPORT_PREF_KEY,
   readDispatchAdvancedOpen,
-  readPreferredDispatchTransport,
   resolveDispatchPreferenceScope,
+  savedSessionTransport,
+  SESSION_TRANSPORT_QUERY,
   writeDispatchAdvancedOpen,
-  writePreferredDispatchTransport,
 } from '../../utils/ui-preferences-storage.js';
 import { navigateHash } from '../../utils/url-state.js';
 import {
@@ -175,6 +174,12 @@ export class DispatchWizard extends DispatchWizardState {
   private readonly nativeCatalogQuery = new ResourceQueryController<NativeSessionCatalogResult>(
     this,
     () => this._nativeCatalogChanged(),
+  );
+  /** Gateway default; reads fail closed to the built-in Farmslot Chat default for non-admins. */
+  private readonly sessionTransportQuery = new ResourceQueryController<SessionTransportSettings>(
+    this,
+    () => this._syncPreferredTransport(),
+    () => gateway.isGlobalAdmin,
   );
   private _nativeCatalogReaderId?: string;
   private _nativeCatalogOwnerStop?: () => void;
@@ -389,8 +394,7 @@ export class DispatchWizard extends DispatchWizardState {
   connectedCallback() {
     super.connectedCallback();
     document.addEventListener('keydown', this._onComparePickerKeydown);
-    window.addEventListener(DISPATCH_TRANSPORT_PREF_CHANGED, this._onTransportPrefChanged);
-    window.addEventListener('storage', this._onStoragePrefChanged);
+    if (!this.mockMode) this.sessionTransportQuery.setQuery(SESSION_TRANSPORT_QUERY);
     this._parseHashParams();
     this._applyMockInitial();
     this._syncPreferredTransport();
@@ -431,8 +435,6 @@ export class DispatchWizard extends DispatchWizardState {
   disconnectedCallback() {
     super.disconnectedCallback();
     document.removeEventListener('keydown', this._onComparePickerKeydown);
-    window.removeEventListener(DISPATCH_TRANSPORT_PREF_CHANGED, this._onTransportPrefChanged);
-    window.removeEventListener('storage', this._onStoragePrefChanged);
     this._unsubConn?.();
     this._unsubState?.();
     this._nativeCatalogOwnerStop?.();
@@ -1966,7 +1968,7 @@ export class DispatchWizard extends DispatchWizardState {
   }
 
   private _syncPreferredTransport(): void {
-    const preferred = readPreferredDispatchTransport(this._preferenceScope());
+    const preferred = savedSessionTransport(this.sessionTransportQuery.state.data);
     const resolved = resolveEffectiveDispatchTransport({
       sessionOverride: this._transportSessionOverride,
       pinnedTransport: this._transportComparisonPin ?? this._transportUrlPin,
@@ -1987,13 +1989,6 @@ export class DispatchWizard extends DispatchWizardState {
     }
   }
 
-  private _onTransportPrefChanged = (): void => this._syncPreferredTransport();
-
-  private _onStoragePrefChanged = (event: StorageEvent): void => {
-    if (!event.key || event.key.startsWith(DISPATCH_TRANSPORT_PREF_KEY))
-      this._syncPreferredTransport();
-  };
-
   private _setTransport(transport: 'tmux' | 'native') {
     if (transport === 'tmux' && this._runnerIsNativeOnly()) return;
     if (transport === 'native' && !this._nativeWorkerRunners.includes(this._runner)) return;
@@ -2009,15 +2004,10 @@ export class DispatchWizard extends DispatchWizardState {
     this._applyVisibleCandidates();
     this._transportChosen = true;
     this._error = '';
-    if (contextPinned || workflowDefault) {
-      this._transportSessionOverride =
-        !contextPinned && workflowDefault === transport ? undefined : transport;
-      this._syncPreferredTransport();
-      return;
-    }
-    const saved = writePreferredDispatchTransport(transport, this._preferenceScope());
-    this._transportSessionOverride = saved ? undefined : transport;
-    this._transportSource = saved ? 'preference' : 'session';
+    // A pick here applies to this launch; the saved default lives in Settings.
+    this._transportSessionOverride =
+      !contextPinned && workflowDefault === transport ? undefined : transport;
+    this._syncPreferredTransport();
   }
 
   private _executionChanged() {
