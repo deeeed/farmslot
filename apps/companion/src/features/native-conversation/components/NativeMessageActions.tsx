@@ -11,6 +11,7 @@ import {
 
 import { dropTextLinkParts, extractDropKeyFromUrl } from '@farmslot/protocol';
 import { nativeMessageCopyLabel } from '@farmslot/protocol/client-cache';
+import { viewRouteFromLink } from '@farmslot/protocol/surfaces/view-links';
 
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import { useCopyText } from '../use-copy-text';
@@ -125,7 +126,8 @@ export const NativeLinkedText = memo(function NativeLinkedText({
   return (
     <Text selectable style={style}>
       {parts.map(({ text: run, href }, index) =>
-        href && (/^https?:/i.test(href) || extractDropKeyFromUrl(href)) ? (
+        href &&
+        (/^https?:/i.test(href) || extractDropKeyFromUrl(href) || viewRouteFromLink(href)) ? (
           <Text
             key={index}
             testID="companion-native-link"

@@ -21,6 +21,7 @@ import type {
 } from './native-session-analytics.js';
 import type { NativeSessionAdvertisedCommand } from './native-session-commands.js';
 import type {
+  NativeSessionAttributionClaim,
   NativeSessionHierarchy,
   NativeSessionWorkLinks,
   NativeSessionWorkLinksInput,
@@ -245,10 +246,8 @@ export interface NativeSessionSendParams extends NativeSessionTargetParams {
   delivery?: 'steer';
   /** Staged attachments uploaded via `native.session.attachment.upload` for this session. */
   attachments?: NativeChatAttachmentInput[];
-  /** Advisory sender session ID when sent from inside another native session. */
-  senderSessionId?: string;
-  /** Advisory sender execution node ID paired with `senderSessionId`. */
-  senderExecutionNodeId?: string;
+  /** Advisory sender session claim (ADR-079) when sent from inside another native session. */
+  nativeSession?: NativeSessionAttributionClaim;
 }
 export interface NativeSessionSendResult {
   commandId: string;

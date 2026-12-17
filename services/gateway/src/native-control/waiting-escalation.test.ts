@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import type { NativeSessionWait } from '@farmslot/agent-runtime/native/supervision';
 import {
   emptyNativeSessionWorkLinks,
   type NativeSessionEvent,
   type NativeSessionSummary,
-  type Principal,
 } from '@farmslot/protocol';
 
 import type { SessionLinksRecord, SessionRef } from './session-links-store.js';
@@ -23,8 +23,11 @@ const { createGatewayAuthRuntime } = await import('../security/auth.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
 const { ensureSessionLinksRecord, setSessionLinksDirForTests } = await import('./session-links.js');
 const { prepareNativeSendWithSender } = await import('./session-links-route.js');
-const { formatWaitingEscalationMessage, NativeWaitingEscalationMonitor } =
-  await import('./waiting-escalation.js');
+const {
+  formatWaitingEscalationMessage,
+  initNativeWaitingEscalation,
+  NativeWaitingEscalationMonitor,
+} = await import('./waiting-escalation.js');
 
 const auth = createGatewayAuthRuntime({ FARMSLOT_HOME: process.env.FARMSLOT_HOME });
 const ownerA = auth.writer.createPrincipal(
@@ -39,6 +42,7 @@ const ownerB = auth.writer.createPrincipal(
 );
 
 test.after(() => {
+  initNativeWaitingEscalation(false);
   setSessionLinksDirForTests(undefined);
   rmSync(testRoot, { recursive: true, force: true });
 });
@@ -46,17 +50,8 @@ test.after(() => {
 const PARENT_ID = '11111111-1111-4111-8111-111111111111';
 const CHILD_ID = '22222222-2222-4222-8222-222222222222';
 const OTHER_PARENT_ID = '33333333-3333-4333-8333-333333333333';
-const BASE_CAPS = {
-  modes: ['default', 'plan'] as Array<'default' | 'plan'>,
-  streaming: true,
-  tools: true,
-  approvals: true,
-  questions: true,
-  interrupt: true,
-  resume: true,
-};
-
-const makeSummary = (overrides: Partial<NativeSessionSummary> = {}): NativeSessionSummary => ({
+const TS = '2026-12-17T00:01:00Z';
+const BASE_SUMMARY: NativeSessionSummary = {
   id: CHILD_ID,
   generation: 'gen-1',
   hostPid: 100,
@@ -71,11 +66,30 @@ const makeSummary = (overrides: Partial<NativeSessionSummary> = {}): NativeSessi
   mode: 'default',
   accountMode: 'native',
   state: 'idle',
-  capabilities: BASE_CAPS,
-  ...overrides,
-});
+  capabilities: {
+    modes: ['default', 'plan'],
+    streaming: true,
+    tools: true,
+    approvals: true,
+    questions: true,
+    interrupt: true,
+    resume: true,
+  },
+};
 
-const makeRecord = (overrides: Partial<SessionLinksRecord> = {}): SessionLinksRecord => ({
+const mkSummary = (o: Partial<NativeSessionSummary> = {}): NativeSessionSummary => ({
+  ...BASE_SUMMARY,
+  ...o,
+});
+const mkWait = (s: NativeSessionSummary): NativeSessionWait => ({
+  id: s.id,
+  name: s.name,
+  runner: s.runner,
+  ownerPrincipalId: s.ownerPrincipalId,
+  executionNodeId: s.executionNodeId,
+  ...(s.pendingRequestSince ? { pendingRequestSince: s.pendingRequestSince } : {}),
+});
+const mkRecord = (o: Partial<SessionLinksRecord> = {}): SessionLinksRecord => ({
   version: 1,
   sessionId: CHILD_ID,
   executionNodeId: 'local',
@@ -84,11 +98,10 @@ const makeRecord = (overrides: Partial<SessionLinksRecord> = {}): SessionLinksRe
   workLinks: emptyNativeSessionWorkLinks(),
   dismissedAutoLinks: [],
   autoOverflow: emptyNativeSessionWorkLinks(),
-  updatedAt: '2026-12-17T00:00:00Z',
-  ...overrides,
+  updatedAt: TS,
+  ...o,
 });
-
-const makePendingEvent = (
+const mkReq = (
   id: string,
   type: 'approval.requested' | 'question.requested' = 'question.requested',
   prompt = 'Proceed with deployment?',
@@ -96,7 +109,7 @@ const makePendingEvent = (
   sessionId: CHILD_ID,
   sequence: 10,
   generation: 'gen-1',
-  at: '2026-12-17T00:01:00Z',
+  at: TS,
   type,
   request: {
     id,
@@ -107,11 +120,16 @@ const makePendingEvent = (
   },
 });
 
-function createTestMonitor(opts: {
+function mkMonitor(opts: {
   records: SessionLinksRecord[];
   getSessions: () => NativeSessionSummary[];
-  getPending: (sessionId: string) => NativeSessionEvent[];
-  onSend: (owner: string, params: { sessionId: string; text: string }) => Promise<void> | void;
+  getPending: (id: string) => NativeSessionEvent[];
+  onSend: (
+    o: string,
+    p: { executionNodeId: string; sessionId: string; commandId: string; text: string },
+  ) => unknown;
+  onRead?: (id: string) => void;
+  listWaits?: (o: string, n: string) => Promise<readonly NativeSessionWait[]>;
 }) {
   return new NativeWaitingEscalationMonitor({
     getRecords: () => opts.records,
@@ -119,208 +137,319 @@ function createTestMonitor(opts: {
       opts.records.find(
         (r) => r.executionNodeId === ref.executionNodeId && r.sessionId === ref.sessionId,
       ),
-    listSessions: async (owner, node) =>
-      opts.getSessions().filter((s) => s.ownerPrincipalId === owner && s.executionNodeId === node),
-    readSession: async (_owner, _node, sessionId) => ({
-      session: opts.getSessions().find((s) => s.id === sessionId)!,
-      pendingRequests: opts.getPending(sessionId),
-    }),
-    sendToSession: async (owner, params) => {
-      await opts.onSend(owner, params);
+    listWaits:
+      opts.listWaits ??
+      (async (o, n) =>
+        opts
+          .getSessions()
+          .filter(
+            (s) =>
+              s.ownerPrincipalId === o &&
+              s.executionNodeId === n &&
+              !s.workerManaged &&
+              s.pendingRequestSince,
+          )
+          .map(mkWait)),
+    readSession: async (_o, _n, id) => {
+      opts.onRead?.(id);
+      const found = opts.getSessions().find((s) => s.id === id);
+      if (!found) throw new Error(`Unknown session ${id}`);
+      return { session: found, pendingRequests: opts.getPending(id) };
     },
+    sendToSession: async (o, p) => opts.onSend(o, p),
   });
 }
 
-test('waiting child escalates once per requestId, deduplicates second poll, and clears on resolve', async () => {
+test('waiting child escalates once via listWaits, skips idle reads, deduplicates, and clears on resolve', async () => {
   const records = [
-    makeRecord({ sessionId: PARENT_ID, hierarchy: undefined, title: 'lead' }),
-    makeRecord({ sessionId: CHILD_ID, title: 'worker-w2' }),
+    mkRecord({ sessionId: PARENT_ID, hierarchy: undefined, title: 'lead' }),
+    mkRecord({ sessionId: CHILD_ID, title: 'worker-w2' }),
   ];
   let sessions = [
-    makeSummary({ id: PARENT_ID, name: 'lead', state: 'running' }),
-    makeSummary({
-      id: CHILD_ID,
-      name: 'worker-w2',
-      state: 'waiting',
-      pendingRequestSince: '2026-12-17T00:01:00Z',
-    }),
+    mkSummary({ id: PARENT_ID, name: 'lead', state: 'running' }),
+    mkSummary({ id: CHILD_ID, name: 'worker-w2', state: 'running' }),
   ];
-  let pendingRequests: NativeSessionEvent[] = [makePendingEvent('req-1')];
+  let pending: NativeSessionEvent[] = [];
   const sent: Array<{ sessionId: string; text: string }> = [];
-  const monitor = createTestMonitor({
+  const reads: string[] = [];
+  const mon = mkMonitor({
     records,
     getSessions: () => sessions,
-    getPending: () => pendingRequests,
+    getPending: () => pending,
+    onRead: (id) => reads.push(id),
     onSend: (_o, p) => {
       sent.push({ sessionId: p.sessionId, text: p.text });
+      return {
+        commandId: p.commandId,
+        queued: true,
+        state: 'pending',
+        submitted: false,
+        accepted: false,
+      };
     },
   });
 
-  await monitor.sweep();
+  await mon.sweep();
+  assert.equal(reads.length, 0);
+  assert.equal(sent.length, 0);
+
+  pending = [mkReq('req-1')];
+  sessions = [
+    mkSummary({ id: PARENT_ID, name: 'lead', state: 'running' }),
+    mkSummary({ id: CHILD_ID, name: 'worker-w2', state: 'waiting', pendingRequestSince: TS }),
+  ];
+  await mon.sweep();
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.sessionId, PARENT_ID);
   assert.match(
     sent[0]!.text,
-    /^\[from: worker-w2 \| waiting\].*req-1.*Proceed with deployment\?.*#native\?sessionId=22222222/u,
+    /^\[from: worker-w2 \| waiting\].*req-1.*Proceed with deployment\?.*farmslot:\/\/view\/#native\?sessionId=22222222/u,
   );
-  assert.equal(monitor.trackedRequestCount('local', CHILD_ID), 1);
+  assert.equal(mon.trackedRequestCount('local', CHILD_ID), 1);
 
-  // Second poll with same open request does not re-queue.
-  await monitor.sweep();
+  await mon.sweep();
   assert.equal(sent.length, 1);
 
-  // Resolve clears dedup; next request escalates cleanly; closing child clears dedup.
-  pendingRequests = [];
+  pending = [];
   sessions = [
-    makeSummary({ id: PARENT_ID, name: 'lead', state: 'running' }),
-    makeSummary({ id: CHILD_ID, name: 'worker-w2', state: 'running' }),
+    mkSummary({ id: PARENT_ID, name: 'lead', state: 'running' }),
+    mkSummary({ id: CHILD_ID, name: 'worker-w2', state: 'running' }),
   ];
-  await monitor.sweep();
-  assert.equal(monitor.trackedRequestCount('local', CHILD_ID), 0);
+  const readsBefore = reads.length;
+  await mon.sweep();
+  assert.equal(mon.trackedRequestCount('local', CHILD_ID), 0);
+  assert.equal(reads.length, readsBefore);
 
-  pendingRequests = [makePendingEvent('req-2', 'approval.requested', 'yarn publish')];
+  pending = [mkReq('req-2', 'approval.requested', 'yarn publish')];
   sessions = [
-    makeSummary({ id: PARENT_ID, name: 'lead', state: 'idle' }),
-    makeSummary({
-      id: CHILD_ID,
-      name: 'worker-w2',
-      state: 'waiting',
-      pendingRequestSince: '2026-12-17T00:02:00Z',
-    }),
+    mkSummary({ id: PARENT_ID, name: 'lead', state: 'idle' }),
+    mkSummary({ id: CHILD_ID, name: 'worker-w2', state: 'waiting', pendingRequestSince: TS }),
   ];
-  await monitor.sweep();
+  await mon.sweep();
   assert.equal(sent.length, 2);
   assert.match(sent[1]!.text, /approval req-2.*yarn publish/u);
-
-  sessions = [
-    makeSummary({ id: PARENT_ID, state: 'idle' }),
-    makeSummary({ id: CHILD_ID, state: 'closed' }),
-  ];
-  await monitor.sweep();
-  assert.equal(monitor.trackedRequestCount('local', CHILD_ID), 0);
 });
 
-test('loop guards block self-parent, closed/missing parent, cross-principal parent, and unreachable retries', async () => {
+test('retries failed/non-admitted sends with same commandId, excludes starting/closed/cross-principal/self parents, and runs nodes concurrently', async () => {
   const crossId = '44444444-4444-4444-8444-444444444444';
   const closedChildId = '55555555-5555-4555-8555-555555555555';
+  const startingChildId = '66666666-6666-4666-8666-666666666666';
+  const startingParentId = '77777777-7777-4777-8777-777777777777';
   const records = [
-    makeRecord({
+    mkRecord({
       sessionId: CHILD_ID,
       hierarchy: { parentSessionId: CHILD_ID, parentExecutionNodeId: 'local' },
     }),
-    makeRecord({ sessionId: OTHER_PARENT_ID, ownerPrincipalId: 'owner-b', hierarchy: undefined }),
-    makeRecord({
+    mkRecord({ sessionId: OTHER_PARENT_ID, ownerPrincipalId: 'owner-b', hierarchy: undefined }),
+    mkRecord({
       sessionId: crossId,
       hierarchy: { parentSessionId: OTHER_PARENT_ID, parentExecutionNodeId: 'local' },
     }),
-    makeRecord({
+    mkRecord({
       sessionId: closedChildId,
       hierarchy: { parentSessionId: PARENT_ID, parentExecutionNodeId: 'local' },
     }),
-  ];
-  const sessions = [
-    makeSummary({ id: PARENT_ID, state: 'closed' }),
-    makeSummary({ id: OTHER_PARENT_ID, state: 'idle', ownerPrincipalId: 'owner-b' }),
-    makeSummary({ id: CHILD_ID, state: 'waiting', pendingRequestSince: '2026-12-17T00:01:00Z' }),
-    makeSummary({ id: crossId, state: 'waiting', pendingRequestSince: '2026-12-17T00:01:00Z' }),
-    makeSummary({
-      id: closedChildId,
-      state: 'waiting',
-      pendingRequestSince: '2026-12-17T00:01:00Z',
+    mkRecord({
+      sessionId: startingChildId,
+      hierarchy: { parentSessionId: startingParentId, parentExecutionNodeId: 'local' },
     }),
   ];
-  const sent: unknown[] = [];
-  const monitor = createTestMonitor({
+  let sessions = [
+    mkSummary({ id: PARENT_ID, state: 'closed' }),
+    mkSummary({ id: OTHER_PARENT_ID, state: 'idle', ownerPrincipalId: 'owner-b' }),
+    mkSummary({ id: startingParentId, state: 'starting' }),
+    mkSummary({ id: CHILD_ID, state: 'waiting', pendingRequestSince: TS }),
+    mkSummary({ id: crossId, state: 'waiting', pendingRequestSince: TS }),
+    mkSummary({ id: closedChildId, state: 'waiting', pendingRequestSince: TS }),
+    mkSummary({ id: startingChildId, state: 'waiting', pendingRequestSince: TS }),
+  ];
+  const sent: string[] = [];
+  const mon = mkMonitor({
     records,
     getSessions: () => sessions,
-    getPending: (id) => [makePendingEvent(`req-${id.slice(0, 4)}`)],
-    onSend: (_o, p) => {
-      sent.push(p);
-    },
+    getPending: (id) => [mkReq(`req-${id.slice(0, 4)}`)],
+    onSend: (_o, p) => sent.push(p.sessionId),
   });
-  await monitor.sweep();
+  await mon.sweep();
   assert.equal(sent.length, 0);
 
-  // Unreachable parent mid-send must not duplicate on a second sweep.
-  let attempts = 0;
-  const unreachable = createTestMonitor({
-    records: [makeRecord({ sessionId: CHILD_ID })],
+  sessions = sessions.map((s) => (s.id === startingParentId ? { ...s, state: 'idle' } : s));
+  await mon.sweep();
+  assert.deepEqual(sent, [startingParentId]);
+
+  // Transient error + admitted:false release reservation and retry with identical commandId.
+  const retryCmds: string[] = [];
+  let attempt = 0;
+  const retrying = mkMonitor({
+    records: [mkRecord({ sessionId: CHILD_ID })],
     getSessions: () => [
-      makeSummary({ id: PARENT_ID, state: 'idle' }),
-      makeSummary({ id: CHILD_ID, state: 'waiting', pendingRequestSince: '2026-12-17T00:01:00Z' }),
+      mkSummary({ id: PARENT_ID, state: 'idle' }),
+      mkSummary({ id: CHILD_ID, state: 'waiting', pendingRequestSince: TS }),
     ],
-    getPending: () => [makePendingEvent('req-unreachable')],
-    onSend: () => {
-      attempts += 1;
-      throw new Error('Parent node offline');
+    getPending: () => [mkReq('req-retry')],
+    onSend: (_o, p) => {
+      attempt += 1;
+      retryCmds.push(p.commandId);
+      if (attempt === 1) throw new Error('Context compaction is unconfirmed');
+      if (attempt === 2) return { commandId: p.commandId, admitted: false };
+      return {
+        commandId: p.commandId,
+        queued: true,
+        state: 'pending',
+        submitted: false,
+        accepted: false,
+      };
     },
   });
-  await unreachable.sweep();
-  await unreachable.sweep();
-  assert.equal(attempts, 1);
+  await retrying.sweep();
+  assert.equal(retrying.trackedRequestCount('local', CHILD_ID), 0);
+  await retrying.sweep();
+  assert.equal(retrying.trackedRequestCount('local', CHILD_ID), 0);
+  await retrying.sweep();
+  assert.equal(retrying.trackedRequestCount('local', CHILD_ID), 1);
+  await retrying.sweep();
+  assert.equal(attempt, 3);
+  assert.equal(new Set(retryCmds).size, 1);
+
+  // Concurrent per-node sweep: slow remote node does not block healthy local node.
+  const localChild = '88888888-8888-4888-8888-888888888888';
+  const remoteChild = '99999999-9999-4999-8999-999999999999';
+  let releaseRemote!: () => void;
+  const remoteWait = new Promise<readonly NativeSessionWait[]>((resolve) => {
+    releaseRemote = () => resolve([]);
+  });
+  let localSent = false;
+  const concurrent = mkMonitor({
+    records: [
+      mkRecord({ sessionId: remoteChild, executionNodeId: 'macpro' }),
+      mkRecord({ sessionId: localChild }),
+    ],
+    getSessions: () => [
+      mkSummary({ id: PARENT_ID, state: 'idle' }),
+      mkSummary({ id: localChild, state: 'waiting', pendingRequestSince: TS }),
+    ],
+    getPending: () => [mkReq('req-local')],
+    listWaits: async (o, n) =>
+      n === 'macpro'
+        ? remoteWait
+        : [
+            mkWait(
+              mkSummary({
+                id: localChild,
+                ownerPrincipalId: o,
+                state: 'waiting',
+                pendingRequestSince: TS,
+              }),
+            ),
+          ],
+    onSend: () => {
+      localSent = true;
+    },
+  });
+  const sweepPromise = concurrent.sweep();
+  for (let i = 0; i < 20 && !localSent; i += 1) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(localSent, true);
+  releaseRemote();
+  await sweepPromise;
 
   const fallback = formatWaitingEscalationMessage(
     { id: CHILD_ID, executionNodeId: 'macpro' },
-    makePendingEvent('req-9', 'question.requested', 'Approve release?') as Parameters<
+    mkReq('req-9', 'question.requested', 'Approve release?') as Parameters<
       typeof formatWaitingEscalationMessage
     >[1],
   );
-  assert.match(fallback, /^\[from: 22222222 \| waiting\].*on macpro.*req-9/u);
+  assert.match(
+    fallback,
+    /^\[from: 22222222 \| waiting\].*on macpro.*req-9.*farmslot:\/\/view\/#native\?/u,
+  );
 });
 
-test('prepareNativeSendWithSender enforces principal scope, strips advisory fields, and avoids double-tagging', () => {
-  setSessionLinksDirForTests(path.join(testRoot, 'links'));
-  const asPrincipal = <T>(principal: Principal, fn: () => T): T =>
-    runWithSessionOriginator(principal, fn);
+test('notifyNode is a no-op when orchestration is disabled (unstarted or stopped monitor)', async () => {
+  let calls = 0;
+  const inactive = mkMonitor({
+    records: [mkRecord({ sessionId: CHILD_ID })],
+    getSessions: () => [
+      mkSummary({ id: PARENT_ID, state: 'idle' }),
+      mkSummary({ id: CHILD_ID, state: 'waiting', pendingRequestSince: TS }),
+    ],
+    getPending: () => [mkReq('req-disabled')],
+    listWaits: async () => {
+      calls += 1;
+      return [];
+    },
+    onSend: () => {
+      calls += 1;
+    },
+  });
+  inactive.notifyNode('local', 'owner-a');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(calls, 0);
+});
 
+test('prepareNativeSendWithSender reuses canonical nativeSession claim, enforces scope, preserves slash commands and steer', () => {
+  setSessionLinksDirForTests(path.join(testRoot, 'links'));
   ensureSessionLinksRecord({
     id: CHILD_ID,
     executionNodeId: 'local',
     ownerPrincipalId: ownerA.id,
     name: 'worker-w2',
   });
+  const claim = { sessionId: CHILD_ID, executionNodeId: 'local' };
 
-  const tagged = asPrincipal(ownerA, () =>
+  const tagged = runWithSessionOriginator(ownerA, () =>
     prepareNativeSendWithSender(
-      {
-        sessionId: PARENT_ID,
-        commandId: 'cmd-1',
-        text: 'Build finished',
-        senderSessionId: CHILD_ID,
-        senderExecutionNodeId: 'local',
-      },
+      { sessionId: PARENT_ID, commandId: 'c1', text: 'Build finished', nativeSession: claim },
       ownerA,
     ),
   ) as Record<string, unknown>;
   assert.equal(tagged.text, '[from: worker-w2] Build finished');
-  assert.equal('senderSessionId' in tagged, false);
+  assert.equal('nativeSession' in tagged, false);
 
-  const preserved = asPrincipal(ownerA, () =>
+  const slash = runWithSessionOriginator(ownerA, () =>
+    prepareNativeSendWithSender(
+      { sessionId: PARENT_ID, commandId: 'c2', text: '/compact focus', nativeSession: claim },
+      ownerA,
+    ),
+  ) as Record<string, unknown>;
+  assert.equal(slash.text, '/compact focus');
+
+  const steered = runWithSessionOriginator(ownerA, () =>
     prepareNativeSendWithSender(
       {
         sessionId: PARENT_ID,
-        commandId: 'cmd-2',
-        text: '[from: worker-w2] Already tagged',
-        senderSessionId: CHILD_ID,
+        commandId: 'c3',
+        delivery: 'steer',
+        text: 'Pause now',
+        nativeSession: claim,
       },
       ownerA,
     ),
   ) as Record<string, unknown>;
-  assert.equal(preserved.text, '[from: worker-w2] Already tagged');
+  assert.equal(steered.text, 'Pause now');
 
   assert.throws(
     () =>
-      asPrincipal(ownerB, () =>
+      runWithSessionOriginator(ownerA, () =>
         prepareNativeSendWithSender(
           {
             sessionId: PARENT_ID,
-            commandId: 'cmd-3',
-            text: 'Spoofed sender',
-            senderSessionId: CHILD_ID,
+            commandId: 'c4',
+            text: 'Bad',
+            nativeSession: { sessionId: 'bad' },
           },
+          ownerA,
+        ),
+      ),
+    (e: unknown) => (e as { code?: string }).code === 'INVALID_PARAMS',
+  );
+  assert.throws(
+    () =>
+      runWithSessionOriginator(ownerB, () =>
+        prepareNativeSendWithSender(
+          { sessionId: PARENT_ID, commandId: 'c5', text: 'Spoof', nativeSession: claim },
           ownerB,
         ),
       ),
-    (error: unknown) => (error as { code?: string }).code === 'AUTH_FORBIDDEN',
+    (e: unknown) => (e as { code?: string }).code === 'AUTH_FORBIDDEN',
   );
 });

@@ -1,6 +1,13 @@
-import type { NativeSessionInfo, NativeSessionSendParams } from '@farmslot/protocol';
+import type {
+  NativeSessionAttributionClaim,
+  NativeSessionInfo,
+  NativeSessionSendParams,
+} from '@farmslot/protocol';
+
+import { nativeSessionClaimFromEnv } from '../native-session-attribution.js';
 
 const EXISTING_FROM_PREFIX_RE = /^\s*\[from:/iu;
+const LEADING_SLASH_RE = /^\s*\//u;
 
 export interface ChatSendOptions {
   delivery?: 'steer';
@@ -17,28 +24,23 @@ export interface ChatSendOptions {
 export function applyNativeSenderAttribution(input: {
   text: string;
   sessions: readonly Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'name'>[];
+  delivery?: 'steer';
   noSenderTag?: boolean;
   env?: NodeJS.ProcessEnv;
-}): { text: string; senderSessionId?: string; senderExecutionNodeId?: string } {
-  const env = input.env ?? process.env;
-  const senderSessionId = env.FARMSLOT_NATIVE_SESSION_ID?.trim();
-  if (!senderSessionId || input.noSenderTag) return { text: input.text };
-  const senderExecutionNodeId = env.FARMSLOT_NATIVE_EXECUTION_NODE_ID?.trim() || undefined;
+}): { text: string; nativeSession?: NativeSessionAttributionClaim } {
+  const claim = nativeSessionClaimFromEnv(input.env);
+  if (!claim || input.noSenderTag || input.delivery === 'steer') {
+    return { text: input.text };
+  }
+  if (LEADING_SLASH_RE.test(input.text) || EXISTING_FROM_PREFIX_RE.test(input.text)) {
+    return { text: input.text, nativeSession: claim };
+  }
   const sender =
     input.sessions.find(
-      (s) =>
-        s.id === senderSessionId &&
-        (!senderExecutionNodeId || s.executionNodeId === senderExecutionNodeId),
-    ) ?? input.sessions.find((s) => s.id === senderSessionId);
-  const label = sender?.name?.trim() || senderSessionId.slice(0, 8);
-  const text = EXISTING_FROM_PREFIX_RE.test(input.text)
-    ? input.text
-    : `[from: ${label}] ${input.text}`;
-  return {
-    text,
-    senderSessionId,
-    ...(senderExecutionNodeId ? { senderExecutionNodeId } : {}),
-  };
+      (s) => s.id === claim.sessionId && s.executionNodeId === claim.executionNodeId,
+    ) ?? input.sessions.find((s) => s.id === claim.sessionId);
+  const label = sender?.name?.trim() || claim.sessionId.slice(0, 8);
+  return { text: `[from: ${label}] ${input.text}`, nativeSession: claim };
 }
 
 export function buildNativeSendPayload(
@@ -52,6 +54,7 @@ export function buildNativeSendPayload(
   const attributed = applyNativeSenderAttribution({
     text,
     sessions,
+    delivery,
     noSenderTag: options.noSenderTag,
     env: options.env,
   });
@@ -61,9 +64,6 @@ export function buildNativeSendPayload(
     commandId,
     text: attributed.text,
     ...(delivery ? { delivery } : {}),
-    ...(attributed.senderSessionId ? { senderSessionId: attributed.senderSessionId } : {}),
-    ...(attributed.senderExecutionNodeId
-      ? { senderExecutionNodeId: attributed.senderExecutionNodeId }
-      : {}),
+    ...(attributed.nativeSession ? { nativeSession: attributed.nativeSession } : {}),
   };
 }

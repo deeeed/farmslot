@@ -10,6 +10,7 @@ import {
   type NativeSessionReadResult,
   normalizeNativeSessionHierarchy,
   normalizeNativeSessionWorkLinks,
+  parseNativeSessionAttributionClaim,
   type Principal,
 } from '@farmslot/protocol';
 
@@ -126,30 +127,27 @@ async function updateNativeSessionLinks(
   };
 }
 
+const EXISTING_FROM_PREFIX_RE = /^\s*\[from:/iu;
+const LEADING_SLASH_RE = /^\s*\//u;
+
 export function prepareNativeSendWithSender(value: unknown, actingPrincipal: Principal): unknown {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-  const raw = value as Record<string, unknown>;
-  if (raw.senderSessionId === undefined && raw.senderExecutionNodeId === undefined) return value;
-  const { senderSessionId, senderExecutionNodeId, ...rest } = raw;
-  if (senderSessionId !== undefined) {
-    if (typeof senderSessionId !== 'string' || !senderSessionId.trim()) {
-      throw new GatewayMethodError('INVALID_PARAMS', 'senderSessionId must be a non-empty string');
-    }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !('nativeSession' in value)) {
+    return value;
   }
-  if (senderExecutionNodeId !== undefined && typeof senderExecutionNodeId !== 'string') {
-    throw new GatewayMethodError('INVALID_PARAMS', 'senderExecutionNodeId must be a string');
-  }
-  const trimmedId = typeof senderSessionId === 'string' ? senderSessionId.trim() : '';
-  if (!trimmedId || !isNativeSessionId(trimmedId)) return rest;
-  const senderNode =
-    typeof senderExecutionNodeId === 'string' && senderExecutionNodeId.trim()
-      ? senderExecutionNodeId.trim()
-      : 'local';
-  const claim = { executionNodeId: senderNode, sessionId: trimmedId };
-  const { verified } = verifySessionClaim(actingPrincipal, claim);
-  if (verified && typeof rest.text === 'string' && !/^\s*\[from:/iu.test(rest.text)) {
-    const senderRecord = sessionLinks().store.get(claim);
-    const label = senderRecord?.title?.trim() || trimmedId.slice(0, 8);
+  const { nativeSession, ...rest } = value as Record<string, unknown>;
+  const parsed = parseNativeSessionAttributionClaim(nativeSession);
+  if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
+  if (!parsed.value) return rest;
+  const { verified } = verifySessionClaim(actingPrincipal, parsed.value);
+  if (
+    verified &&
+    rest.delivery !== 'steer' &&
+    typeof rest.text === 'string' &&
+    !EXISTING_FROM_PREFIX_RE.test(rest.text) &&
+    !LEADING_SLASH_RE.test(rest.text)
+  ) {
+    const senderRecord = sessionLinks().store.get(parsed.value);
+    const label = senderRecord?.title?.trim() || parsed.value.sessionId.slice(0, 8);
     return { ...rest, text: `[from: ${label}] ${rest.text}` };
   }
   return rest;

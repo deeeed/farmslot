@@ -1654,7 +1654,7 @@ test('wait follows merged receipts until the replacement settles and terminates 
   assert.equal(evaluateChatWaitState(snapshot, 'queued')?.outcome, 'failed');
 });
 
-test('sendChatMessage attaches [from: ...] and senderSessionId inside FARMSLOT_NATIVE_SESSION_ID env and stays clean outside', async () => {
+test('sendChatMessage attaches [from: ...] and nativeSession claim inside FARMSLOT_NATIVE_SESSION_ID env, preserves slash/steer, and stays clean outside', async () => {
   const parent = makeSession({
     id: '11111111-1111-4111-8111-111111111111',
     name: 'lead',
@@ -1672,12 +1672,8 @@ test('sendChatMessage attaches [from: ...] and senderSessionId inside FARMSLOT_N
     },
     call: async <T>(method: string, params?: Record<string, unknown>): Promise<T> => {
       calls.push({ method, params: params ?? {} });
-      if (method === Methods.NATIVE_SESSION_LIST) {
-        return { sessions: [parent, child] } as T;
-      }
-      if (method === Methods.FLEET_STATUS) {
-        return { slots: [] } as T;
-      }
+      if (method === Methods.NATIVE_SESSION_LIST) return { sessions: [parent, child] } as T;
+      if (method === Methods.FLEET_STATUS) return { slots: [] } as T;
       if (method === Methods.NATIVE_SESSION_SEND) {
         return {
           commandId: String(params?.commandId ?? 'cmd'),
@@ -1690,45 +1686,55 @@ test('sendChatMessage attaches [from: ...] and senderSessionId inside FARMSLOT_N
       throw new Error(`Unexpected method ${method}`);
     },
   };
+  const sendCalls = () => calls.filter((c) => c.method === Methods.NATIVE_SESSION_SEND);
 
-  // Inside native session env: resolves alias and prepends [from: worker-w2].
+  // Inside native session env: resolves alias, prepends [from: worker-w2], forwards canonical nativeSession claim.
   await sendChatMessage(client, 'lead', 'PR is green', {
     queue: true,
     env: { FARMSLOT_NATIVE_SESSION_ID: child.id, FARMSLOT_NATIVE_EXECUTION_NODE_ID: 'local' },
   });
-  const sendCalls = () => calls.filter((c) => c.method === Methods.NATIVE_SESSION_SEND);
   assert.equal(sendCalls()[0]!.params.text, '[from: worker-w2] PR is green');
-  assert.equal(sendCalls()[0]!.params.senderSessionId, child.id);
-  assert.equal(sendCalls()[0]!.params.senderExecutionNodeId, 'local');
+  assert.deepEqual(sendCalls()[0]!.params.nativeSession, {
+    sessionId: child.id,
+    executionNodeId: 'local',
+  });
 
-  // Existing [from: prefix is never double-tagged.
+  // Leading slash commands are never prefixed (native skill expansion requires leading '/').
+  await sendChatMessage(client, 'lead', '/compact focus on tests', {
+    queue: true,
+    env: { FARMSLOT_NATIVE_SESSION_ID: child.id },
+  });
+  assert.equal(sendCalls()[1]!.params.text, '/compact focus on tests');
+  assert.deepEqual(sendCalls()[1]!.params.nativeSession, {
+    sessionId: child.id,
+    executionNodeId: 'local',
+  });
+
+  // Steer delivery stays untagged.
+  await sendChatMessage(client, 'lead', 'Redirect now', {
+    delivery: 'steer',
+    env: { FARMSLOT_NATIVE_SESSION_ID: child.id },
+  });
+  assert.equal(sendCalls()[2]!.params.text, 'Redirect now');
+  assert.equal(sendCalls()[2]!.params.nativeSession, undefined);
+
+  // Existing [from: prefix is never double-tagged, and --no-sender-tag opts out cleanly.
   await sendChatMessage(client, 'lead', '[from: custom] Ready', {
     queue: true,
     env: { FARMSLOT_NATIVE_SESSION_ID: child.id },
   });
-  assert.equal(sendCalls()[1]!.params.text, '[from: custom] Ready');
+  assert.equal(sendCalls()[3]!.params.text, '[from: custom] Ready');
 
-  // --no-sender-tag opts out cleanly.
   await sendChatMessage(client, 'lead', 'Plain message', {
     queue: true,
     noSenderTag: true,
     env: { FARMSLOT_NATIVE_SESSION_ID: child.id },
   });
-  assert.equal(sendCalls()[2]!.params.text, 'Plain message');
-  assert.equal(sendCalls()[2]!.params.senderSessionId, undefined);
-
-  // Unknown/unnamed sender falls back to short id without failing.
-  await sendChatMessage(client, 'lead', 'Short id fallback', {
-    queue: true,
-    env: { FARMSLOT_NATIVE_SESSION_ID: 'abcdef12-3456-4789-8abc-def123456789' },
-  });
-  assert.equal(sendCalls()[3]!.params.text, '[from: abcdef12] Short id fallback');
+  assert.equal(sendCalls()[4]!.params.text, 'Plain message');
+  assert.equal(sendCalls()[4]!.params.nativeSession, undefined);
 
   // Human shell outside native session env stays clean.
-  await sendChatMessage(client, 'lead', 'Human message', {
-    queue: true,
-    env: {},
-  });
-  assert.equal(sendCalls()[4]!.params.text, 'Human message');
-  assert.equal(sendCalls()[4]!.params.senderSessionId, undefined);
+  await sendChatMessage(client, 'lead', 'Human message', { queue: true, env: {} });
+  assert.equal(sendCalls()[5]!.params.text, 'Human message');
+  assert.equal(sendCalls()[5]!.params.nativeSession, undefined);
 });

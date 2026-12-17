@@ -75,11 +75,18 @@ test('Command Center Inbox renders waiting standalone native sessions, excludes 
   const workerManaged = makeSession({
     id: '33333333-3333-4333-8333-333333333333',
     state: 'waiting',
+    pendingRequestSince: '2026-12-17T00:01:00Z',
     workerManaged: true,
+  });
+  // Transient state === 'waiting' during ordinary send without pendingRequestSince must not match.
+  const transientSend = makeSession({
+    id: '55555555-5555-4555-8555-555555555555',
+    name: 'just-sending',
+    state: 'waiting',
   });
 
   const filtered = filterWaitingNativeSessions(
-    [waitingChild, copilotWaiting, workerManaged],
+    [waitingChild, copilotWaiting, workerManaged, transientSend],
     [],
     undefined,
     {

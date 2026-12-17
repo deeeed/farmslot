@@ -1,3 +1,5 @@
+import type { NativeSessionInfo } from './native-session.js';
+
 export interface NativeProcessExitEvidence {
   /** Null when the process exited by signal or its exit was not observed. */
   exitCode: number | null;
@@ -21,7 +23,7 @@ export interface NativeSessionWaiting {
 export interface WaitingNativeSessionCandidate {
   id: string;
   executionNodeId: string;
-  state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
+  state: NativeSessionInfo['state'];
   workerManaged?: boolean;
   pendingRequestSince?: string;
 }
@@ -33,7 +35,9 @@ export interface NativeSessionTargetRef {
 
 /**
  * True when a standalone native session (not worker-managed and not Co-Pilot's own session)
- * is live and actively waiting on an open approval or question request.
+ * is live and actively waiting on an open approval or question request. Requires the producer's
+ * `pendingRequestSince` signal so transient `state === 'waiting'` during ordinary sends does not
+ * produce false waiting badges.
  */
 export function isStandaloneNativeSessionWaiting(
   session: WaitingNativeSessionCandidate,
@@ -50,7 +54,7 @@ export function isStandaloneNativeSessionWaiting(
   ) {
     return false;
   }
-  return session.state === 'waiting' || Boolean(session.pendingRequestSince);
+  return Boolean(session.pendingRequestSince);
 }
 
 /** Filters standalone native sessions that currently need operator input or approval. */

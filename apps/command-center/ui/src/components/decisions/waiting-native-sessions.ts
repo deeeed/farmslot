@@ -25,6 +25,7 @@ import { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js
 import type { AppShellHost } from '../app-shell/types.js';
 import { isPinnedNativeSessionVisible, type ShellNavItem } from '../app-shell-nav-model.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
+import { nativeSessionHref } from '../terminal/split-view-model.js';
 
 export type SidebarWaitingHost = Pick<
   AppShellHost,
@@ -120,6 +121,23 @@ export const inboxHeaderCount = (pending: number, waiting: number) =>
     ? `${pending} pending`
     : `${pending} pending · ${waiting} waiting chat${waiting === 1 ? '' : 's'}`;
 
+export function renderInboxEmptyState(
+  hydrating: boolean,
+  selectedDecisionId: string,
+  totalDecisions: number,
+) {
+  if (hydrating) return html`<farm-hydrating message="Loading decisions…"></farm-hydrating>`;
+  const text = selectedDecisionId
+    ? 'This decision is no longer available in the current inbox.'
+    : totalDecisions === 0
+      ? 'No pending decisions'
+      : 'No decisions match current filters';
+  return html`<div class="empty-state">
+    <div class="empty-check">&#10003;</div>
+    <div class="empty-text">${text}</div>
+  </div>`;
+}
+
 export function renderWaitingNativeSessionsSection(sessions: readonly NativeSessionInfo[]) {
   if (sessions.length === 0) return nothing;
   return html`<section
@@ -135,7 +153,6 @@ export function renderWaitingNativeSessionsSection(sessions: readonly NativeSess
     </div>
     ${sessions.map((s) => {
       const label = s.name?.trim() || `Chat ${s.id.slice(0, 8)}`;
-      const href = `#native?sessionId=${encodeURIComponent(s.id)}&executionNodeId=${encodeURIComponent(s.executionNodeId)}`;
       return html`<div class="waiting-session-card" data-waiting-session-id=${s.id}>
         <div class="waiting-session-info">
           <div class="waiting-session-top">
@@ -147,7 +164,7 @@ export function renderWaitingNativeSessionsSection(sessions: readonly NativeSess
             or input
           </div>
         </div>
-        <a class="decision-open-link" href=${href}>Open chat -></a>
+        <a class="decision-open-link" href=${nativeSessionHref(s)}>Open chat -></a>
       </div>`;
     })}
   </section>`;
@@ -265,9 +282,7 @@ export function renderUnpinnedWaitingNav(host: SidebarWaitingHost) {
         html`<a
           class="fa-active-run"
           style="border-left:2px solid ${colors.statusWarn}"
-          href="#native?sessionId=${encodeURIComponent(s.id)}&executionNodeId=${encodeURIComponent(
-            s.executionNodeId,
-          )}"
+          href=${nativeSessionHref(s)}
           data-waiting-session-id=${s.id}
         >
           <div class="fa-active-run-top">

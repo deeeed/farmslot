@@ -20,6 +20,7 @@ import {
   nativePlanStepMark,
   type NativeTimelineEntry,
 } from '@farmslot/protocol/client-cache';
+import { viewRouteFromLink } from '@farmslot/protocol/surfaces/view-links';
 
 import { gateway } from '../../../gateway-client.js';
 import { getState } from '../../../state.js';
@@ -211,7 +212,8 @@ function renderAssistantContent(
 function renderLinkedText(text: string) {
   return html`<span class="body"
     >${dropTextLinkParts(text).map((part) => {
-      const hash = part.href && chatDropHash(part.href, gateway.gatewayUrl);
+      const hash =
+        part.href && (chatDropHash(part.href, gateway.gatewayUrl) ?? viewRouteFromLink(part.href));
       return hash ? html`<a href=${hash}>${part.text}</a>` : part.text;
     })}</span
   >`;

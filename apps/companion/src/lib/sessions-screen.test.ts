@@ -598,10 +598,15 @@ test('Companion Workers and Inbox surface standalone waiting count and clear whe
   });
   const workerManaged = makeNativeSession('managed-1', {
     state: 'waiting',
+    pendingRequestSince: '2026-12-17T00:01:00Z',
     workerManaged: true,
     executionNodeId: 'local',
   });
-  const all = [waiting, running, copilotWaiting, workerManaged];
+  const transientSend = makeNativeSession('transient-1', {
+    state: 'waiting',
+    executionNodeId: 'local',
+  });
+  const all = [waiting, running, copilotWaiting, workerManaged, transientSend];
 
   assert.deepEqual(
     filterWaitingStandaloneNativeSessions(all, { projects: [], machines: [] }, copilot).map(
