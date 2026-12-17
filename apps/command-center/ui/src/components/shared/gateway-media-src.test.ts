@@ -346,7 +346,7 @@ test('a missing artifact settles: re-rendering its URL does not fetch it again',
   assert.deepEqual(calls, ['run-1', 'run-2', 'run-1']);
 });
 
-test('loadDropArtifactGrant tries /api/drops/:id/grant first and falls back to /api/clips/:id/grant on 404', async (t) => {
+test('loadDropArtifactGrant asks /api/drops/:id/grant only and refuses /clips/ grant URLs', async (t) => {
   setGatewayMemoryAuth({ token: 'service-fixture' }, 'ws://localhost:7777/ws');
   t.after(clearGatewayMemoryAuth);
   const endpoints: string[] = [];
@@ -356,10 +356,10 @@ test('loadDropArtifactGrant tries /api/drops/:id/grant first and falls back to /
     if (pathname === '/api/drops/art-1/grant') {
       return new Response('Not found', { status: 404 });
     }
-    if (pathname === '/api/clips/art-1/grant') {
+    if (pathname === '/api/drops/art-3/grant') {
       return new Response(
         JSON.stringify({
-          contentUrl: '/api/clips/art-1/content?_fs_clip=tok-c',
+          contentUrl: '/api/clips/art-3/content?_fs_clip=tok-c',
           viewerUrl: '/clips/farm-board?_fs_clip=tok-v',
         }),
         { status: 201, headers: { 'content-type': 'application/json' } },
@@ -378,16 +378,15 @@ test('loadDropArtifactGrant tries /api/drops/:id/grant first and falls back to /
   });
 
   const controller = new AbortController();
-  const legacyGrant = await loadDropArtifactGrant(
-    { id: 'art-1', slug: 'farm-board' },
-    controller.signal,
+  await assert.rejects(
+    loadDropArtifactGrant({ id: 'art-1', slug: 'farm-board' }, controller.signal),
+    /Could not open drop artifact \(404\)/,
   );
-  assert.deepEqual(endpoints, ['POST /api/drops/art-1/grant', 'POST /api/clips/art-1/grant']);
-  assert.equal(
-    legacyGrant.contentUrl,
-    'http://localhost:7777/api/clips/art-1/content?_fs_clip=tok-c',
+  assert.deepEqual(endpoints, ['POST /api/drops/art-1/grant']);
+  await assert.rejects(
+    loadDropArtifactGrant({ id: 'art-3', slug: 'farm-board' }, controller.signal),
+    /invalid drop artifact URL/,
   );
-  assert.equal(legacyGrant.viewerUrl, 'http://localhost:7777/clips/farm-board?_fs_clip=tok-v');
 
   endpoints.length = 0;
   const modernGrant = await loadDropArtifactGrant(

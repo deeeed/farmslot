@@ -1,4 +1,4 @@
-// gateway-admin.ts — Gateway lifecycle, principals, credentials, pairing, sources, drop/clip routes
+// gateway-admin.ts: Gateway lifecycle, principals, credentials, pairing, sources, drop routes
 
 import {
   type CredentialIssueParams,
@@ -32,7 +32,7 @@ import {
   packAutoUpdateDoctorChecks,
   packsAutoUpdateStatus,
 } from '../../host-services/pack-auto-update.js';
-import { clipList, clipPush, dropList } from '../../methods/clip.js';
+import { dropList } from '../../methods/clip.js';
 import { gatewayDrain, nodeDrain } from '../../methods/drain.js';
 import { gatewayDoctor } from '../../methods/gateway-doctor.js';
 import { gatewayStatus } from '../../methods/gateway-status.js';
@@ -123,9 +123,6 @@ export const gatewayAdminRoutes: DomainRouteTable = {
   [Methods.DROP_PUSH]: (_p, { authRuntime, method, rawParams, state }) =>
     attributedDropPush(authorizeGatewayMethod(authRuntime, state, method), rawParams),
   [Methods.DROP_LIST]: () => dropList(),
-  [Methods.CLIP_PUSH]: (_p, { authRuntime, method, rawParams, state }) =>
-    clipPush(authorizeGatewayMethod(authRuntime, state, method), rawParams),
-  [Methods.CLIP_LIST]: () => clipList(),
 
   // Principal and credential management
   [Methods.PRINCIPAL_CREATE]: (p, { authRuntime }) =>

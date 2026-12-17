@@ -156,14 +156,14 @@ test('visible-model owner keys reach only that principal, with or without native
   );
 });
 
-test('clip notices use clip.list authorization', async (t) => {
-  const home = await mkdtemp(join(tmpdir(), 'clip-key-authorization-'));
+test('drop notices use drop.list authorization', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'drop-key-authorization-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const runtime = createGatewayAuthRuntime({ FARMSLOT_HOME: home });
   allow = true;
   methods.length = 0;
   assert.equal(canReadResourceKey(runtime, state, { family: 'clipboard', scope: 'farm' }), true);
-  assert.deepEqual(methods, ['clip.list']);
+  assert.deepEqual(methods, ['drop.list']);
   allow = false;
   assert.equal(canReadResourceKey(runtime, state, { family: 'clipboard', scope: 'farm' }), false);
 });

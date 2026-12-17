@@ -54,8 +54,6 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `chat.sessionPin`                       | admin                |                                                                                    |
 | `chat.sessions`                         | admin                |                                                                                    |
 | `chat.sessionsBulkDelete`               | admin                |                                                                                    |
-| `clip.list`                             | admin                |                                                                                    |
-| `clip.push`                             | admin                |                                                                                    |
 | `config.externalFiles.get`              | admin                |                                                                                    |
 | `config.externalFiles.set`              | admin                |                                                                                    |
 | `config.githubAccounts`                 | admin                |                                                                                    |

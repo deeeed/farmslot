@@ -88,13 +88,6 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `chat.context`            | na       |             |     | Command Center chat surface (web UI).                                      |
 | `chat.sessionContext`     | na       |             |     | Command Center chat surface (web UI).                                      |
 
-## clip.\*
-
-| Method      | Surface       | CLI command     | TUI | Note                                                                                |
-| ----------- | ------------- | --------------- | --- | ----------------------------------------------------------------------------------- |
-| `clip.push` | typed-command | `farmslot clip` |     | Backwards-compatible alias for drop.push (`farmslot drop`).                         |
-| `clip.list` | na            |                 |     | Backwards-compatible alias for drop.list (Command Center and Companion Drops list). |
-
 ## config.\*
 
 | Method                               | Surface       | CLI command                          | TUI | Note                                                                                                 |

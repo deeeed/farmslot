@@ -1,0 +1,1 @@
+- Drops now load through `drop.list`; artifact links and copied viewer URLs always use `/drops/<slug-or-id>`.

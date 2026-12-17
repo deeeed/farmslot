@@ -46,9 +46,6 @@
     "chat.sessionsBulkDelete": {
       "reason": "Command Center chat surface (web UI)."
     },
-    "clip.list": {
-      "reason": "Backwards-compatible alias for drop.list (Command Center and Companion Drops list)."
-    },
     "copilot.formatInstruction": {
       "reason": "Command Center copilot surface (web UI)."
     },

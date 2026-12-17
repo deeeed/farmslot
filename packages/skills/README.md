@@ -80,7 +80,6 @@ Supported layouts:
 | `retro-bulk`              | Bulk-curate pending Farmslot retrospectives into canonical learnings and resolve decisions in one pass. |
 | `packet`                  | Communicate plans, blockers, decisions, and evidence reviews as compact operator packets.               |
 | `farmslot-drop`           | Share live HTML boards, markdown, links, snippets, and sandboxed artifacts via Farmslot Drops.          |
-| `farmslot-clip`           | Backwards-compatible alias for `farmslot-drop` (`farmslot clip` → `farmslot drop`).                     |
 
 ## Checklist-shaped skills
 
