@@ -111,7 +111,7 @@ test('the session header mounts the linked-work bar for chats but not worker pan
   const session = {
     id: 's',
     executionNodeId: 'node-a',
-    runner: 'claude',
+    runner: 'scripted',
     state: 'idle',
     cwd: '/tmp',
     workLinks: links,
