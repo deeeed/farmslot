@@ -94,7 +94,7 @@ import {
   buildLinkedSlotPtyOptions,
   createLinkedSessionProbe,
   ensureLinkedTmuxSession,
-  linkedSlotInputLanding,
+  resolveLinkedSlotInputLanding,
   workspaceNodeLinkLanding,
 } from './terminal-linked.js';
 
@@ -565,24 +565,26 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
       },
     };
   }
-  const machine = await resolveMachine(params.slotId);
-  if (machine && usesNodeLink(machine)) {
-    return linkedSlotInputLanding({
-      slotId: params.slotId,
-      machine,
-      bareSession: params.bareSession,
-      bareKey: terminalKey(params),
-      cleaned: stripClientTerminalReports(params.data),
-      scrollScope: slotScrollScope(params.slotId),
-      resolveTarget: async () => {
-        const resolved = await resolveAgentOrBareTarget(params.slotId, params);
-        const key = terminalKey({ ...params, role: resolved.role, contextId: resolved.contextId });
-        return { ...resolved, key, ptyKey: selectPtyKey(params.slotId, key, hasPty) };
-      },
-      assertReady: (target, session, role) =>
-        assertInteractiveTargetReady(params.slotId, target, session, role, params),
-    });
-  }
+  const linkedLanding = await resolveLinkedSlotInputLanding({
+    slotId: params.slotId,
+    bareSession: params.bareSession,
+    bareKey: terminalKey(params),
+    cleaned: stripClientTerminalReports(params.data),
+    scrollScope: slotScrollScope(params.slotId),
+    resolveMachine,
+    resolveTarget: async (attachedSession) => {
+      const resolved = await resolveAgentOrBareTarget(
+        params.slotId,
+        params,
+        attachedSession ? { resolveSession: () => attachedSession } : undefined,
+      );
+      const key = terminalKey({ ...params, role: resolved.role, contextId: resolved.contextId });
+      return { ...resolved, key, ptyKey: selectPtyKey(params.slotId, key, hasPty) };
+    },
+    assertReady: (target, session, role) =>
+      assertInteractiveTargetReady(params.slotId, target, session, role, params),
+  });
+  if (linkedLanding) return linkedLanding;
   const resolved = await resolveAgentOrBareTarget(params.slotId, params);
   const key = terminalKey({ ...params, role: resolved.role, contextId: resolved.contextId });
   // The slot pane keeps its own record of typed input, read and written on the slot's host.

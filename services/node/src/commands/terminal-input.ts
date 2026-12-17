@@ -46,7 +46,7 @@ const UNSAFE_PASTE_CONTROL_RE = new RegExp('[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x
 const UNSUPPORTED_PASTE_FLAG_RE = /unknown (?:flag|option)|illegal option|usage:/i;
 const MISSING_BUFFER_RE = /can't find buffer|unknown buffer|no buffer/i;
 const NOT_IN_MODE_RE = /not in a mode/i;
-const LEGACY_PASTE_FLAG_REPROBE_MS = 60_000;
+export const LEGACY_PASTE_FLAG_REPROBE_MS = 60_000;
 
 /**
  * Whether `paste-buffer -S` (added alongside vis(3) control-char sanitization in tmux 3.7) is
@@ -71,7 +71,7 @@ function errorTextWithStderr(error: unknown): string {
   return parts.join('\n');
 }
 
-function isUnsupportedPasteFlagError(error: unknown): boolean {
+export function isUnsupportedPasteFlagError(error: unknown): boolean {
   return UNSUPPORTED_PASTE_FLAG_RE.test(errorTextWithStderr(error));
 }
 
@@ -101,7 +101,7 @@ function isMissingBufferError(error: unknown): boolean {
   return MISSING_BUFFER_RE.test(errorTextWithStderr(error));
 }
 
-function isNotInModeError(error: unknown): boolean {
+export function isNotInModeError(error: unknown): boolean {
   return NOT_IN_MODE_RE.test(errorTextWithStderr(error));
 }
 

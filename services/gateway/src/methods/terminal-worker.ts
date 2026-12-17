@@ -1,6 +1,10 @@
 // methods/terminal-worker.ts — terminal-compatible worker-ref tmux control
 
+import path from 'node:path';
+
 import {
+  NodeLinkFailure,
+  type PoolConfig,
   stripClientTerminalReports,
   type TerminalInputDelivery,
   type TerminalScrollDirection,
@@ -13,14 +17,17 @@ import {
   type TerminalWorkerSubscribeParams,
   type TmuxWorkerRef,
 } from '@farmslot/protocol';
+import { readCachedPoolFile } from '@farmslot/protocol/node/slot-by-repo';
 
+import { poolDirectory, type RawPoolJson } from '../core/config.js';
 import { execFileArgv, execLocal, isLocal } from '../core/exec.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { resolveMachinePoolConfig } from '../fleet/machine-pool.js';
+import { poolFileName, resolveMachinePoolConfig } from '../fleet/machine-pool.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import {
+  getLinkedPtyTarget,
   hasPty,
   type PtyAttachOptions,
   type PtyDataHandler,
@@ -61,6 +68,7 @@ import {
 } from '../runtime/worker-terminal-stream.js';
 
 import { terminalDataPayload } from './terminal-frame.js';
+import { isLinkedPtyAuthorityCurrent, linkedPtyMatchesTarget } from './terminal-linked.js';
 import { assertTmuxWorkerControlAllowed } from './tmux-workers.js';
 
 type EventEmitter = (event: string, payload: unknown) => void;
@@ -71,12 +79,66 @@ export function terminalWorkerSubscriptionKey(params: {
   return `${params.worker.nodeId}:${params.worker.target}`;
 }
 
+type RawWorkerPoolFile = RawPoolJson & { tmux_workers?: unknown; tmuxWorkers?: unknown };
+
+/**
+ * Local O(1) authority fence for an attached node-link worker PTY.
+ * `terminalWorkerSubscribe` validates `tmux.panes` and `tmuxWorkers` policy before attach;
+ * afterwards, stream frames and direct keystrokes check the stat-cached owning pool file
+ * and live node-socket identity without repeating a remote `tmux.panes` scan on every frame.
+ */
+function buildLinkedWorkerPtyOptions(worker: TmuxWorkerRef, pool: PoolConfig): PtyAttachOptions {
+  const file = poolFileName(pool);
+  const poolPath = file
+    ? path.isAbsolute(file)
+      ? file
+      : path.join(poolDirectory(), file)
+    : undefined;
+  const initialEntry = poolPath ? readCachedPoolFile<RawWorkerPoolFile>(poolPath) : undefined;
+  const initialNode = getNode(worker.nodeId);
+  if (!poolPath || !initialEntry || !initialNode) {
+    return { nodeId: worker.nodeId, assertCurrent: () => assertTmuxWorkerControlAllowed(worker) };
+  }
+  const initialMachine = pool.machine;
+  const initialFilterJson = JSON.stringify(
+    initialEntry.pool.tmux_workers ?? initialEntry.pool.tmuxWorkers ?? null,
+  );
+  return {
+    nodeId: worker.nodeId,
+    assertCurrent: () => {
+      if (!usesNodeLink(worker.nodeId)) {
+        throw new GatewayMethodError('STALE_AUTHORITY', 'Worker terminal transport changed');
+      }
+      const currentNode = getNode(worker.nodeId);
+      if (!currentNode || currentNode !== initialNode || !currentNode.observationAuthority?.()) {
+        throw new NodeLinkFailure('STALE_SOCKET', 'Worker terminal node connection changed');
+      }
+      const currentPool = readCachedPoolFile<RawWorkerPoolFile>(poolPath)?.pool;
+      if (
+        !currentPool ||
+        currentPool.machine !== initialMachine ||
+        JSON.stringify(currentPool.tmux_workers ?? currentPool.tmuxWorkers ?? null) !==
+          initialFilterJson
+      ) {
+        throw new GatewayMethodError('STALE_AUTHORITY', 'Worker terminal policy changed');
+      }
+    },
+  };
+}
+
+async function hasVerifiedLinkedWorkerPty(key: string, worker: TmuxWorkerRef): Promise<boolean> {
+  if (!usesNodeLink(worker.nodeId) || !hasPty(key)) return false;
+  const attached = getLinkedPtyTarget(key);
+  if (!attached || !linkedPtyMatchesTarget(attached, worker.nodeId, worker.session, worker.target))
+    return false;
+  return isLinkedPtyAuthorityCurrent(attached.assertCurrent);
+}
+
 async function resolveWorkerPtyOptions(worker: TmuxWorkerRef): Promise<PtyAttachOptions> {
   const pools = await loadPoolConfigs();
   const pool = resolveMachinePoolConfig(pools, worker.nodeId);
   if (!pool) throw new Error(`pool config for tmux worker node ${worker.nodeId} was not found`);
-  if (usesNodeLink(worker.nodeId))
-    return { nodeId: worker.nodeId, assertCurrent: () => assertTmuxWorkerControlAllowed(worker) };
+  if (usesNodeLink(worker.nodeId)) return buildLinkedWorkerPtyOptions(worker, pool);
   if (isLocal(pool.host, pool.machine)) return {};
   return { sshTarget: `${pool.sshUser}@${pool.host}` };
 }
@@ -125,14 +187,20 @@ export async function terminalWorkerInput(params: TerminalWorkerInputParams): Pr
   const key = terminalWorkerSubscriptionKey(params);
   // In order per pane, so a batch resent after a lost reply waits for the original.
   await runInputInOrder(`worker:${key}`, async () => {
-    await assertTmuxWorkerControlAllowed(params.worker);
-    await writeSequencedInput(key, params.seq, () => workerInputLanding(key, params));
+    const attachedReady = await hasVerifiedLinkedWorkerPty(key, params.worker);
+    if (!attachedReady) {
+      await assertTmuxWorkerControlAllowed(params.worker);
+    }
+    await writeSequencedInput(key, params.seq, () =>
+      workerInputLanding(key, params, attachedReady),
+    );
   });
 }
 
 async function workerInputLanding(
   key: string,
   { worker, data, seq }: TerminalWorkerInputParams,
+  attachedReady: boolean,
 ): Promise<InputLanding> {
   if (hasPty(key) && !usesNodeLink(worker.nodeId)) {
     const ptyOptions = await resolveWorkerPtyOptions(worker);
@@ -170,8 +238,12 @@ async function workerInputLanding(
           scrollScope: `worker:${key}`,
           dispatched,
           seq,
-          writeDirect: (text, s, onDisp) => writeLinkedPty(key, worker, text, s, onDisp),
-          sendFallback: (text) => sendWorkerTerminalInput(worker, text, dispatched, seq),
+          writeDirect: (text, s, onDisp) =>
+            attachedReady ? writeLinkedPty(key, worker, text, s, onDisp) : Promise.resolve(false),
+          sendFallback: async (text) => {
+            if (attachedReady) await assertTmuxWorkerControlAllowed(worker);
+            await sendWorkerTerminalInput(worker, text, dispatched, seq);
+          },
         }),
       typesOnce,
       ...(typesOnce ? {} : { record: UNRECORDED_PANE }),

@@ -141,7 +141,11 @@ function connect(): void {
   console.log(`Connecting to gateway at ${GATEWAY_URL} as "${MACHINE_NAME}"...`);
   const socket = new WebSocket(GATEWAY_URL, {
     handshakeTimeout: 5_000,
+    perMessageDeflate: false,
     ...(nodeLinkEnabled ? { maxPayload: NODE_LINK_LIMITS.frameBytes } : {}),
+  });
+  socket.on('upgrade', (res) => {
+    res.socket?.setNoDelay?.(true);
   });
   ws = socket;
   const requests = new ExecRequests();
