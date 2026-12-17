@@ -37,6 +37,8 @@ test('the native session claim comes from the injected env and never overrides e
   });
   const explicit = { nativeSession: { sessionId: 'explicit', executionNodeId: 'local' } };
   assert.equal(withNativeSessionClaim(explicit, env), explicit);
+  for (const bad of ['abc', '2.5', '-1', ''])
+    assert.throws(() => chatSearchParams(['x'], { limit: bad }), /--limit must be a whole number/);
   assert.deepEqual(chatSearchParams(['repo:o/r', 'flaky', 'fix'], { limit: '5', node: 'mini' }), {
     query: 'repo:o/r flaky fix',
     limit: 5,

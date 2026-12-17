@@ -127,7 +127,7 @@ function routeNativeControlMethod(
     case Methods.NATIVE_SESSION_SEARCH:
       return {
         handled: true,
-        value: searchNativeSessions(p, authorizeGatewayMethod(authRuntime, state, method), emit),
+        value: searchNativeSessions(p, authorizeGatewayMethod(authRuntime, state, method)),
       };
     case Methods.NATIVE_PROFILE_LIST:
     case Methods.NATIVE_PROFILE_ADD:

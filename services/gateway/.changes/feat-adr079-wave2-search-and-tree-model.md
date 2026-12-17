@@ -1,1 +1,2 @@
-- Add `native.session.search`: free text and typed qualifiers over the session-links SQLite index (FTS5, or `LIKE` where SQLite lacks FTS5), scoped to the caller's native ownership before ranking, with no session journal reads.
+- Add `native.session.search`: free text and typed qualifiers over the session-links SQLite index (FTS5, or `LIKE` where SQLite lacks FTS5), scoped to the caller's native ownership before ranking. Search never calls a native host and never reads or appends a session journal; `state:` uses the last state the gateway observed.
+- Co-Pilot launches now create their session-links record, so drops and runs started inside a fresh Co-Pilot session are attributed to it.

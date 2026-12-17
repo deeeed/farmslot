@@ -10,7 +10,12 @@ import {
   type SessionControlPlaneSession,
   type SessionTreeNode,
 } from '../src/index.js';
-import { companionRouteFromViewRoute, validViewRoute } from '../src/surfaces/view-links.js';
+import {
+  companionRouteFromViewRoute,
+  resolveSharedViewLink,
+  validViewRoute,
+  viewRouteFromCompanionLink,
+} from '../src/surfaces/view-links.js';
 
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const AT = '2026-12-18T00:00:00.000Z';
@@ -137,7 +142,7 @@ test('repo, PR / work, and flat groupings bucket every session exactly once', ()
   assert.equal(buildSessionControlPlaneView(sessions, 'project').label, 'Repo');
 });
 
-test('sessionGroup and sessionQuery URL state omit defaults and carry over to Companion', () => {
+test('sessionGroup and sessionQuery omit defaults and round-trip Desktop to Companion and back', () => {
   const params = new URLSearchParams();
   SESSION_GROUP_FIELD.write(params, 'hierarchy');
   SESSION_SEARCH_FIELD.write(params, '');
@@ -157,6 +162,15 @@ test('sessionGroup and sessionQuery URL state omit defaults and carry over to Co
     companionRouteFromViewRoute(route),
     '/(tabs)/workers?sessionGroup=work&sessionQuery=repo%3Adeeeed%2Ffarmslot+state%3Aactive',
   );
+  // Companion's Workers share link returns both fields to Desktop.
+  const shared = resolveSharedViewLink(
+    { companion: { pathname: '/workers', params: Object.fromEntries(params) } },
+    undefined,
+    'farmslot',
+  );
+  assert.equal(shared.status, 'available');
+  if (shared.status !== 'available') return;
+  assert.equal(viewRouteFromCompanionLink(shared.url), `#terminal?${params}`);
 });
 
 test('search queries split free text from typed qualifiers into canonical link identities', () => {
@@ -177,9 +191,14 @@ test('search queries split free text from typed qualifiers into canonical link i
       artifact: 'd-1',
     },
   });
-  assert.deepEqual(parseNativeSessionSearchQuery('pr:https://github.com/o/r/pull/12 ticket:ab-1'), {
+  // A URL keeps its host; shorthand stays host-agnostic.
+  assert.deepEqual(parseNativeSessionSearchQuery('pr:https://GitHub.com/o/r/pull/12 ticket:ab-1'), {
     ok: true,
-    value: { text: [], pr: { repo: 'o/r', number: 12 }, ticket: 'AB-1' },
+    value: { text: [], pr: { host: 'github.com', repo: 'o/r', number: 12 }, ticket: 'AB-1' },
+  });
+  assert.deepEqual(parseNativeSessionSearchQuery('pr:#12'), {
+    ok: true,
+    value: { text: [], pr: { number: 12 } },
   });
   for (const [query, error] of [
     ['state:open', /state: must be active or closed/],
@@ -198,6 +217,9 @@ test('search queries split free text from typed qualifiers into canonical link i
   });
   for (const bad of [
     { query: 'x', limit: 0 },
+    { query: 'x', limit: null },
+    { query: 'x', limit: Number.NaN },
+    { query: 'x', limit: '5' },
     { query: 'x', limit: 101 },
     { q: 'x' },
     { query: 1 },

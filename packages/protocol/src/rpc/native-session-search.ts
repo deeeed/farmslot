@@ -31,7 +31,10 @@ export interface NativeSessionSearchHit {
   project?: string;
   repo?: string;
   branch?: string;
-  /** Present when the query used `state:`, the only qualifier that needs live session state. */
+  /**
+   * The last state the gateway observed on a launch, list, read, or close of this session. Absent
+   * when never observed. Search itself never asks a host, so it never touches a journal.
+   */
   state?: NativeSessionSearchState;
   updatedAt: string;
   matchReasons: NativeSessionSearchMatchReason[];
@@ -66,7 +69,8 @@ const VALUE_MAX = 200;
 export interface NativeSessionSearchQuery {
   text: string[];
   repo?: string;
-  pr?: { repo?: string; number: number };
+  /** A PR URL keeps its host; `owner/name#n` and `#n` match on any host. */
+  pr?: { host?: string; repo?: string; number: number };
   /** `tracker:KEY` when a tracker was given, otherwise the uppercase key alone. */
   ticket?: string;
   branch?: string;
@@ -86,8 +90,9 @@ export interface NormalizedNativeSessionSearch {
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const PR_RE =
-  /^(?:https:\/\/[a-z0-9.-]+\/)?(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)(?:\/pull\/|#))?#?(\d{1,9})$/;
+const PR_URL_RE =
+  /^https:\/\/([A-Za-z0-9.-]+)\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d{1,9})\/?$/;
+const PR_SHORT_RE = /^(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#|#)?(\d{1,9})$/;
 const TICKET_RE = /^(?:([A-Za-z0-9][A-Za-z0-9._-]{0,63}):)?([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
 const PARENT_RE = /^[0-9a-f-]{4,36}$/;
 const TOKEN_RE = /([A-Za-z]+):("[^"]*"|\S*)|"([^"]*)"|(\S+)/g;
@@ -116,11 +121,15 @@ function qualifier(
     if (!REPO_RE.test(value)) return 'repo: must be owner/name';
     query.repo = value.toLowerCase();
   } else if (key === 'pr') {
-    const match = PR_RE.exec(value);
-    if (!match || Number(match[2]) <= 0) return 'pr: must be a number, owner/name#number, or URL';
+    const url = PR_URL_RE.exec(value);
+    const short = url ? null : PR_SHORT_RE.exec(value);
+    const number = Number(url?.[3] ?? short?.[2]);
+    if (!(number > 0)) return 'pr: must be a number, owner/name#number, or PR URL';
+    const repo = url?.[2] ?? short?.[1];
     query.pr = {
-      ...(match[1] ? { repo: match[1].toLowerCase() } : {}),
-      number: Number(match[2]),
+      ...(url?.[1] ? { host: url[1].toLowerCase() } : {}),
+      ...(repo ? { repo: repo.toLowerCase() } : {}),
+      number,
     };
   } else if (key === 'ticket') {
     const match = TICKET_RE.exec(value);
@@ -169,7 +178,8 @@ export function normalizeNativeSessionSearchParams(
   if (typeof params.query !== 'string') return { ok: false, error: 'query must be a string' };
   if (params.executionNodeId !== undefined && typeof params.executionNodeId !== 'string')
     return { ok: false, error: 'executionNodeId must be a string' };
-  const limit = params.limit ?? NATIVE_SESSION_SEARCH_LIMIT.default;
+  // Only an omitted limit takes the default; null or NaN from a bad client is an error.
+  const limit = params.limit === undefined ? NATIVE_SESSION_SEARCH_LIMIT.default : params.limit;
   if (
     typeof limit !== 'number' ||
     !Number.isInteger(limit) ||

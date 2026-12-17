@@ -10,6 +10,7 @@ import {
   type NativeSessionAttributionClaim,
   type NativeSessionHierarchy,
   type NativeSessionInfo,
+  nativeSessionSearchState,
   type NativeSessionSummary,
   type NativeSessionWorkLinks,
   type NativeSessionWorkLinksInput,
@@ -85,7 +86,8 @@ export function saveSessionLinks(record: SessionLinksRecord): void {
 
 /** First writer wins, so an idempotent ensure or resume keeps the original parent and links. */
 export function ensureSessionLinksRecord(
-  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'ownerPrincipalId' | 'name'>,
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'ownerPrincipalId' | 'name'> &
+    Partial<Pick<NativeSessionInfo, 'state'>>,
   init: {
     hierarchy?: NativeSessionHierarchy;
     workLinks?: NativeSessionWorkLinks;
@@ -110,13 +112,19 @@ export function ensureSessionLinksRecord(
     dismissedAutoLinks: [],
     autoOverflow: emptyNativeSessionWorkLinks(),
     ...(session.name ? { title: session.name } : {}),
+    ...(session.state ? { state: nativeSessionSearchState(session.state) } : {}),
     updatedAt: new Date().toISOString(),
   };
   saveSessionLinks(record);
   return record;
 }
 
-type SessionRow = { id: string; executionNodeId?: string; ownerPrincipalId?: string };
+type SessionRow = {
+  id: string;
+  executionNodeId?: string;
+  ownerPrincipalId?: string;
+  state?: NativeSessionInfo['state'];
+};
 
 /** The record for a session row, only when the row's node and owner both match it. */
 function ownedRecord(ref: SessionRef, owner: string | undefined): SessionLinksRecord | undefined {
@@ -139,12 +147,29 @@ export function decorateNativeSession<T extends SessionRow>(
   };
 }
 
+/**
+ * Records the state bucket a routed result shows, so `state:` search reads it from the index and
+ * never asks a host. Written only when the bucket changes.
+ */
+function noteSessionState(session: SessionRow): void {
+  if (!session.state) return;
+  const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
+  const record = ownedRecord(ref, session.ownerPrincipalId);
+  const state = nativeSessionSearchState(session.state);
+  if (record && record.state !== state)
+    saveSessionLinks({ ...record, state, updatedAt: new Date().toISOString() });
+}
+
 export function decorateNativeResult(result: unknown): unknown {
   if (!result || typeof result !== 'object') return result;
-  if ('session' in result && result.session && typeof result.session === 'object')
+  if ('session' in result && result.session && typeof result.session === 'object') {
+    noteSessionState(result.session as SessionRow);
     return { ...result, session: decorateNativeSession(result.session as SessionRow) };
-  if ('sessions' in result && Array.isArray(result.sessions))
+  }
+  if ('sessions' in result && Array.isArray(result.sessions)) {
+    for (const session of result.sessions as SessionRow[]) noteSessionState(session);
     return { ...result, sessions: result.sessions.map(decorateNativeSession) };
+  }
   return result;
 }
 

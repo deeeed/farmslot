@@ -11,17 +11,23 @@ import { dim } from '../colors.js';
 import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
 
-/**
- * Query words are joined, so qualifiers need no shell quoting: `search repo:o/r pr:12 flaky`.
- * The gateway validates the limit and the query grammar.
- */
+/** `--limit` must be a whole number; the gateway checks its range and the query grammar. */
+function parseLimit(raw: string): number {
+  if (/^\d+$/.test(raw.trim())) return Number(raw);
+  throw Object.assign(new Error(`--limit must be a whole number, got "${raw}"`), {
+    code: 'INVALID_PARAMS',
+    userAction: `Pass --limit 1 to ${NATIVE_SESSION_SEARCH_LIMIT.max}.`,
+  });
+}
+
+/** Query words are joined, so qualifiers need no shell quoting: `search repo:o/r pr:12 flaky`. */
 export function chatSearchParams(
   words: readonly string[],
   options: { limit?: string; node?: string },
 ): NativeSessionSearchParams {
   return {
     query: words.join(' ').trim(),
-    ...(options.limit !== undefined ? { limit: Number(options.limit) } : {}),
+    ...(options.limit !== undefined ? { limit: parseLimit(options.limit) } : {}),
     ...(options.node ? { executionNodeId: options.node } : {}),
   };
 }

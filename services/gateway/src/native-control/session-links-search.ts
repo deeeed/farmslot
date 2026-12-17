@@ -1,26 +1,25 @@
 // ADR-079 section 3: `native.session.search` over the derived session-links index only. Every
-// clause reads `sessions_meta`, the link tables, or FTS5; no `.journal` file is ever opened.
+// clause reads `sessions_meta`, the link tables, or FTS5. Search never calls a native host, so it
+// can neither open nor append a `.journal` file.
 import { performance } from 'node:perf_hooks';
 import type { SQLInputValue } from 'node:sqlite';
 
 import {
-  Methods,
-  type NativeSessionListResult,
   type NativeSessionSearchHit,
   type NativeSessionSearchMatchReason,
   type NativeSessionSearchResult,
-  nativeSessionSearchState,
   type NormalizedNativeSessionSearch,
   normalizeNativeSessionSearchParams,
   type Principal,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
-import { authorizeNativeCaller, nativeSessionRoute } from '../methods/native-session.js';
+import { authorizeNativeCaller } from '../methods/native-session.js';
 import {
+  assertStandaloneAdmin,
   isStandaloneAdmin,
   nativeRouteOwner,
-  standaloneOwners,
+  standaloneWaitTargets,
 } from '../security/native-standalone.js';
 
 import { sessionLinks } from './session-links.js';
@@ -32,13 +31,6 @@ export interface SessionSearchScope {
   owner: string;
 }
 
-/** Live state per `<node>/<sessionId>`, plus nodes whose state could not be read. */
-export interface SessionSearchLiveState {
-  active: ReadonlySet<string>;
-  unavailableNodes: readonly string[];
-}
-
-type Emit = (event: string, payload: unknown) => void;
 const LINK_TABLES = {
   prs: 'session_prs',
   tickets: 'session_tickets',
@@ -64,17 +56,18 @@ class Clauses {
   }
 }
 
-function addQualifiers(
-  clauses: Clauses,
-  { query }: NormalizedNativeSessionSearch,
-  live?: SessionSearchLiveState,
-): void {
+function addQualifiers(clauses: Clauses, { query }: NormalizedNativeSessionSearch): void {
   if (query.repo)
     clauses.add(
       `(lower(m.repo) = :repo OR ${linked(LINK_TABLES.prs, "LIKE :repoPr ESCAPE '\\'")})`,
       { repo: query.repo, repoPr: `%/${like(query.repo)}#%` },
     );
-  if (query.pr)
+  // A PR URL names one host; shorthand matches the same repo and number on any host.
+  if (query.pr?.host && query.pr.repo)
+    clauses.add(linked(LINK_TABLES.prs, '= :pr'), {
+      pr: `${query.pr.host}/${query.pr.repo}#${query.pr.number}`,
+    });
+  else if (query.pr)
     clauses.add(linked(LINK_TABLES.prs, "LIKE :pr ESCAPE '\\'"), {
       pr: query.pr.repo ? `%/${like(query.pr.repo)}#${query.pr.number}` : `%#${query.pr.number}`,
     });
@@ -90,18 +83,8 @@ function addQualifiers(
   if (query.artifact)
     clauses.add(linked(LINK_TABLES.drops, '= :artifact'), { artifact: query.artifact });
   if (query.parent) clauses.add('m.parent_session_id LIKE :parent', { parent: `${query.parent}%` });
-  if (query.state && live) {
-    // A node whose live state is unknown matches neither `active` nor `closed`.
-    clauses.add(
-      `m.execution_node_id NOT IN (SELECT value FROM json_each(:unavailable)) AND
-        (m.execution_node_id || '/' || m.session_id) ${query.state === 'active' ? '' : 'NOT'} IN
-        (SELECT value FROM json_each(:active))`,
-      {
-        unavailable: JSON.stringify(live.unavailableNodes),
-        active: JSON.stringify([...live.active]),
-      },
-    );
-  }
+  // The last state the gateway observed; a session never observed matches neither bucket.
+  if (query.state) clauses.add('m.state = :state', { state: query.state });
 }
 
 /** Free text: FTS5 prefix terms, or the same fields scanned with LIKE on SQLite without FTS5. */
@@ -158,7 +141,6 @@ export function searchSessionLinks(
   index: SessionLinksIndex,
   scopes: readonly SessionSearchScope[],
   search: NormalizedNativeSessionSearch,
-  live?: SessionSearchLiveState,
 ): Omit<NativeSessionSearchResult, 'elapsedMs'> {
   const tokens = search.query.text.filter((token) => /[\p{L}\p{N}]/u.test(token));
   const fts = index.ftsEnabled && tokens.length > 0;
@@ -170,14 +152,14 @@ export function searchSessionLinks(
     { scope: JSON.stringify(scopes.map((scope) => [scope.executionNodeId ?? null, scope.owner])) },
   );
   addText(clauses, tokens, index.ftsEnabled);
-  addQualifiers(clauses, search, live);
+  addQualifiers(clauses, search);
   const keys = Object.entries(LINK_TABLES).map(
     ([kind, table]) =>
       `(SELECT group_concat(link_key, ' ') FROM ${table} WHERE meta_id = m.id) AS ${kind}_keys`,
   );
   const rows = index.select(
     `SELECT m.execution_node_id, m.session_id, m.title, m.lane_label, m.parent_session_id,
-        m.project, m.repo, m.branch, m.opening_prompt_snippet, m.updated_at, ${keys.join(', ')}
+        m.project, m.repo, m.branch, m.opening_prompt_snippet, m.state, m.updated_at, ${keys.join(', ')}
       FROM sessions_meta m ${fts ? 'JOIN sessions_fts f ON f.rowid = m.id' : ''}
       WHERE ${clauses.where.join(' AND ')}
       ORDER BY ${fts ? 'f.rank, ' : ''}m.updated_at DESC, m.id
@@ -196,9 +178,7 @@ export function searchSessionLinks(
       ...optional('project', row.project),
       ...optional('repo', row.repo),
       ...optional('branch', row.branch),
-      ...(search.query.state && live
-        ? { state: live.active.has(`${executionNodeId}/${sessionId}`) ? 'active' : 'closed' }
-        : {}),
+      ...(row.state === 'active' || row.state === 'closed' ? { state: row.state } : {}),
       updatedAt: String(row.updated_at),
       matchReasons: reasons(row, search, tokens),
     };
@@ -210,45 +190,26 @@ export function searchSessionLinks(
   };
 }
 
-/** The caller's owned scopes, resolved exactly as `native.session.list` resolves them. */
+/**
+ * The caller's owned scopes. An admin's unqualified search covers every standalone target, connected
+ * or not, and only under an original (generation zero) owner: a retired id or a replacement
+ * identity reusing it never scopes the retained rows of the identity before it.
+ */
 function searchScopes(principal: Principal, executionNodeId?: string): SessionSearchScope[] {
   if (executionNodeId !== undefined)
     return [{ executionNodeId, owner: nativeRouteOwner(principal, executionNodeId) }];
-  if (isStandaloneAdmin(principal))
-    return [...standaloneOwners(principal)].map(([node, owner]) => ({
-      executionNodeId: node,
-      owner,
-    }));
-  return [{ owner: nativeRouteOwner(principal, 'local') }];
+  if (!isStandaloneAdmin(principal)) return [{ owner: nativeRouteOwner(principal, 'local') }];
+  assertStandaloneAdmin(principal);
+  return [...standaloneWaitTargets()].map(([node, { owner }]) => ({
+    executionNodeId: node,
+    owner,
+  }));
 }
 
-/** Only `state:` needs live state; it comes from the host inventory, never from journals. */
-async function liveState(
-  executionNodeId: string | undefined,
-  principal: Principal,
-  emit: Emit,
-): Promise<SessionSearchLiveState> {
-  const listed = (await nativeSessionRoute(
-    Methods.NATIVE_SESSION_LIST,
-    executionNodeId === undefined ? {} : { executionNodeId },
-    principal,
-    emit,
-  )) as NativeSessionListResult;
-  return {
-    active: new Set(
-      listed.sessions
-        .filter((session) => nativeSessionSearchState(session.state) === 'active')
-        .map((session) => `${session.executionNodeId}/${session.id}`),
-    ),
-    unavailableNodes: (listed.unavailableExecutionNodes ?? []).map((node) => node.executionNodeId),
-  };
-}
-
-export async function searchNativeSessions(
+export function searchNativeSessions(
   value: unknown,
   principal: Principal,
-  emit: Emit,
-): Promise<NativeSessionSearchResult> {
+): NativeSessionSearchResult {
   const started = performance.now();
   authorizeNativeCaller(principal);
   const search = normalizeNativeSessionSearchParams(value);
@@ -260,9 +221,6 @@ export async function searchNativeSessions(
       'Session search needs node:sqlite, which this gateway runtime does not provide',
     );
   const scopes = searchScopes(principal, search.value.executionNodeId);
-  const live = search.value.query.state
-    ? await liveState(search.value.executionNodeId, principal, emit)
-    : undefined;
-  const result = searchSessionLinks(index, scopes, search.value, live);
+  const result = searchSessionLinks(index, scopes, search.value);
   return { ...result, elapsedMs: Math.round((performance.now() - started) * 10) / 10 };
 }

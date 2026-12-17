@@ -41,6 +41,7 @@ import {
 
 import { getActiveResources } from '../fleet/resource-manager.js';
 import { getCachedFleet } from '../fleet/state.js';
+import { ensureSessionLinksRecord } from '../native-control/session-links.js';
 import { onNativeSessionChange } from '../resources/native-session-changes.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { workspaceObservations, workspaceSourceId } from '../resources/workspace-observations.js';
@@ -997,6 +998,8 @@ export class CopilotRuntimeController {
       info.executionNodeId !== 'local'
     )
       throw new Error('Co-Pilot native identity changed during ensure');
+    // ADR-079: the record lets drops and runs from inside this session attach to it.
+    ensureSessionLinksRecord(info);
     if (this.disposed) throw new Error('Co-Pilot controller closed during launch');
     if (['closed', 'failed'].includes(info.state)) {
       if (!info.processPid || info.processStopped) {

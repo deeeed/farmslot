@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import fs, { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { after, beforeEach, test } from 'node:test';
 import {
   emptyNativeSessionWorkLinks,
   type NativeSessionSearchHit,
+  type NativeSessionSearchState,
   type NativeSessionWorkLinks,
   normalizeNativeSessionSearchParams,
   type Principal,
@@ -24,12 +25,38 @@ const { runWithSessionOriginator } = await import('../security/work-originator.j
 const links = await import('./session-links.js');
 const { SessionLinksIndex } = await import('./session-links-store.js');
 const { searchNativeSessions, searchSessionLinks } = await import('./session-links-search.js');
+const { setClipsDirForTests } = await import('../methods/clip.js');
+const { testController } = await import('../copilot-runtime/test-helpers.js');
 
 const auth = createGatewayAuthRuntime({ FARMSLOT_HOME: process.env.FARMSLOT_HOME });
 const person = (id: string) =>
   auth.writer.createPrincipal({ type: 'person', displayName: id }, [], id);
 const alice = person('alice');
 const mallory = person('mallory');
+const admin = auth.writer.createPrincipal(
+  { type: 'person', displayName: 'root' },
+  [{ role: 'admin', scope: { kind: 'global' } }],
+  'root',
+);
+// Retirement needs a surviving admin credential.
+auth.writer.issueCredential(admin.id, 'Fixture admin');
+const issueNode = (machine: string, owner: string) => {
+  const node = auth.writer.createPrincipal(
+    { type: 'node', displayName: machine, machine, nativeOwnerPrincipalId: owner },
+    [],
+    machine,
+  );
+  auth.writer.issueCredential(node.id, machine);
+};
+// `gone` was retired and its id reused by a replacement identity, which a node now names as owner.
+// The original identity's sessions remain in the index under the same id.
+person('gone');
+auth.writer.retirePrincipals(['gone']);
+auth.writer.createPrincipal({ type: 'person', displayName: 'reused' }, [], 'gone', {
+  reuseRetiredId: true,
+});
+issueNode('gone-node', 'gone');
+issueNode('alice-node', 'alice');
 
 const uuid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
 const AT = '2026-12-18T00:00:00.000Z';
@@ -41,12 +68,14 @@ function save(
     parent?: number;
     snippet?: string;
     links?: Partial<NativeSessionWorkLinks>;
+    state?: NativeSessionSearchState;
+    node?: string;
   },
 ): void {
   links.saveSessionLinks({
     version: 1,
     sessionId: uuid(n),
-    executionNodeId: 'local',
+    executionNodeId: fields.node ?? 'local',
     ownerPrincipalId: owner,
     ...(fields.parent
       ? { hierarchy: { parentSessionId: uuid(fields.parent), laneLabel: 'review lane' } }
@@ -56,6 +85,7 @@ function save(
     autoOverflow: emptyNativeSessionWorkLinks(),
     ...(fields.title ? { title: fields.title } : {}),
     ...(fields.snippet ? { openingPromptSnippet: fields.snippet } : {}),
+    ...(fields.state ? { state: fields.state } : {}),
     updatedAt: `2026-12-18T00:00:${String(n % 60).padStart(2, '0')}.000Z`,
   });
 }
@@ -101,9 +131,7 @@ function seed(): void {
 
 const as = <T>(principal: Principal, run: () => T): T => runWithSessionOriginator(principal, run);
 const search = (principal: Principal, query: string, limit?: number) =>
-  as(principal, () =>
-    searchNativeSessions({ query, ...(limit ? { limit } : {}) }, principal, () => {}),
-  );
+  as(principal, () => searchNativeSessions({ query, ...(limit ? { limit } : {}) }, principal));
 const ids = (hits: NativeSessionSearchHit[]) =>
   hits.map((hit) => Number(hit.sessionId.slice(0, 8)));
 
@@ -128,6 +156,9 @@ test('free text and qualifiers match the same sessions with FTS5 and with the LI
     ['pr:3027', [1], ['pr']],
     ['pr:deeeed/farmslot#3027', [1], ['pr']],
     ['pr:other/repo#3027', [], []],
+    ['pr:https://github.com/deeeed/farmslot/pull/3027', [1], ['pr']],
+    // Same owner/name#number on another Git host is a different PR.
+    ['pr:https://git.example.com/deeeed/farmslot/pull/3027', [], []],
     ['ticket:MM-7', [2], ['ticket']],
     ['ticket:jira:mm-7', [2], ['ticket']],
     ['branch:feat/search', [1], ['branch']],
@@ -152,24 +183,34 @@ test('free text and qualifiers match the same sessions with FTS5 and with the LI
   }
 });
 
-test('state: joins live host state; an unavailable node matches neither bucket', () => {
+test('state: reads the bucket recorded from routed results, never a host', () => {
   const { index } = links.sessionLinks();
   assert.ok(index);
-  const run = (query: string, unavailableNodes: string[] = []) => {
+  const run = (query: string) => {
     const parsed = normalizeNativeSessionSearchParams({ query });
     assert.ok(parsed.ok);
-    const live = { active: new Set([`local/${uuid(2)}`]), unavailableNodes };
-    return searchSessionLinks(index, [{ owner: 'alice' }], parsed.value, live).hits;
+    return searchSessionLinks(index, [{ owner: 'alice' }], parsed.value).hits.map((hit) => [
+      Number(hit.sessionId.slice(0, 8)),
+      hit.state,
+    ]);
   };
-  assert.deepEqual(
-    run('state:active').map((hit) => [Number(hit.sessionId.slice(0, 8)), hit.state]),
-    [[2, 'active']],
+  // Never observed: neither bucket.
+  assert.deepEqual(run('state:active'), []);
+  // A list result passing through the native route records each owned row's bucket once.
+  links.decorateNativeResult({
+    sessions: [
+      { id: uuid(1), executionNodeId: 'local', ownerPrincipalId: 'alice', state: 'closed' },
+      { id: uuid(2), executionNodeId: 'local', ownerPrincipalId: 'alice', state: 'waiting' },
+      // Session 3 is Mallory's: a row naming the wrong owner never writes her record.
+      { id: uuid(3), executionNodeId: 'local', ownerPrincipalId: 'alice', state: 'running' },
+    ],
+  });
+  assert.deepEqual(run('state:active'), [[2, 'active']]);
+  assert.deepEqual(run('state:closed'), [[1, 'closed']]);
+  assert.equal(
+    links.sessionLinks().store.get({ executionNodeId: 'local', sessionId: uuid(3) })?.state,
+    undefined,
   );
-  assert.deepEqual(
-    run('state:closed').map((hit) => [Number(hit.sessionId.slice(0, 8)), hit.state]),
-    [[1, 'closed']],
-  );
-  assert.deepEqual(run('state:active', ['local']), []);
 });
 
 test('ADR-051: results are scoped to the caller before ranking and the limit', async () => {
@@ -186,22 +227,33 @@ test('ADR-051: results are scoped to the caller before ranking and the limit', a
   assert.equal(theirs.hits.length, 2);
   assert.ok(ids(theirs.hits).every((n) => [3, 4, 5].includes(n)));
   assert.equal(theirs.truncated, true);
-  await assert.rejects(search(alice, 'state:open'), (error: Error) =>
-    /state: must be active or closed/.test(error.message),
-  );
+  assert.throws(() => search(alice, 'state:open'), /state: must be active or closed/);
 });
 
-test('a search over 200 sessions is sub-second and never opens a .journal file', async () => {
+test('200-session searches, state: included, are sub-second and never touch a .journal', async () => {
   for (let n = 10; n < 210; n++)
     save(n, n % 2 ? 'alice' : 'mallory', {
       title: `Session ${n}`,
       snippet: `opening prompt ${n} about flaky checkout`,
       links: { repo: 'deeeed/farmslot', prs: [pr('deeeed/farmslot', 4000 + n)] },
+      state: n % 4 === 1 ? 'active' : 'closed',
     });
+  // Session 13 is recorded active, but its runner is gone and its journal sits on disk. Search
+  // answers `state:` from the index, so nothing reconciles that runner or appends to its journal.
+  mkdirSync(path.join(dir, 'native-sessions'));
   for (const name of ['a.journal', path.join('records', 'b.journal')])
     writeFileSync(path.join(dir, name), 'not json');
+  const journal = path.join(dir, 'native-sessions', `${uuid(13)}.journal`);
+  writeFileSync(journal, '{"type":"session.started"}\n');
   const opened: string[] = [];
-  const original = { readFileSync: fs.readFileSync, openSync: fs.openSync, open: fs.open };
+  const original = {
+    readFileSync: fs.readFileSync,
+    openSync: fs.openSync,
+    open: fs.open,
+    writeFileSync: fs.writeFileSync,
+    appendFileSync: fs.appendFileSync,
+    renameSync: fs.renameSync,
+  };
   const spy =
     <F extends (...args: never[]) => unknown>(fn: F) =>
     (...args: Parameters<F>) => {
@@ -212,11 +264,21 @@ test('a search over 200 sessions is sub-second and never opens a .journal file',
     readFileSync: spy(original.readFileSync),
     openSync: spy(original.openSync),
     open: spy(original.open),
+    writeFileSync: spy(original.writeFileSync),
+    appendFileSync: spy(original.appendFileSync),
+    renameSync: spy(original.renameSync),
   });
   syncBuiltinESMExports();
   links.setSessionLinksDirForTests(dir);
   try {
-    for (const query of ['flaky checkout', 'pr:4011', 'repo:deeeed/farmslot session']) {
+    const queries = [
+      'flaky checkout',
+      'pr:4011',
+      'repo:deeeed/farmslot session',
+      'state:active flaky',
+      'state:closed checkout',
+    ];
+    for (const query of queries) {
       const result = await search(alice, query, 100);
       assert.ok(result.hits.length > 0, query);
       assert.ok(
@@ -228,7 +290,10 @@ test('a search over 200 sessions is sub-second and never opens a .journal file',
       assert.equal(typeof result.elapsedMs, 'number');
       assert.ok(result.elapsedMs < 1000, `${query} took ${result.elapsedMs} ms`);
     }
-    // Search read no record file either, only the credential store and SQLite.
+    const active = await search(alice, 'state:active', 100);
+    assert.ok(active.hits.some((hit) => hit.sessionId === uuid(13)));
+    assert.ok(active.hits.every((hit) => hit.state === 'active'));
+    // Search read or wrote no record file either, only the credential store and SQLite.
     assert.deepEqual(
       opened.filter((file) => file.startsWith(dir)),
       [],
@@ -244,4 +309,49 @@ test('a search over 200 sessions is sub-second and never opens a .journal file',
     opened.filter((file) => file.endsWith('.journal')),
     [],
   );
+  assert.equal(readFileSync(journal, 'utf8'), '{"type":"session.started"}\n');
+});
+
+test('ADR-051: an admin search never scopes rows of a retired or reused owner id', async () => {
+  for (const [n, owner, node] of [
+    [30, 'gone', 'local'],
+    [31, 'gone', 'gone-node'],
+    [32, 'alice', 'alice-node'],
+  ] as const)
+    save(n, owner, { title: 'retained session', node });
+  const previous = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  // The local owner setting still names the reused id, as it would after an unnoticed rotation.
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'gone';
+  try {
+    // Only the disconnected node issued to an original identity stays in scope.
+    assert.deepEqual(ids((await search(admin, 'retained')).hits), [32]);
+  } finally {
+    process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = previous;
+  }
+});
+
+test('work created inside a fresh Co-Pilot session is attributed to it and searchable', async () => {
+  setClipsDirForTests(path.join(dir, 'clips'));
+  const home = mkdtempSync(path.join(root, 'copilot-'));
+  const { controller } = testController({ home, checkout: process.cwd(), owner: () => 'alice' });
+  try {
+    const started = await controller.start({ runner: 'cursor', model: 'test-model' });
+    const sessionId = started.session.nativeSession?.sessionId;
+    assert.ok(sessionId);
+    const pushed = as(alice, () =>
+      links.attributedDropPush(alice, {
+        text: 'from Co-Pilot',
+        nativeSession: { sessionId, executionNodeId: 'local' },
+      }),
+    );
+    assert.equal(pushed.nativeSession?.verified, true);
+    const found = await search(alice, `artifact:${pushed.drop.id}`);
+    assert.deepEqual(
+      found.hits.map((hit) => [hit.sessionId, hit.state]),
+      [[sessionId, 'active']],
+    );
+  } finally {
+    await controller.stop({ reason: 'test-complete' });
+    setClipsDirForTests(undefined);
+  }
 });
