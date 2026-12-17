@@ -136,31 +136,40 @@ function firstUnmarkedEarlierStep(items, stepNumber, held = { open: [], checklis
   );
 }
 
-/** True while a child of `checklist` other than `excludeId` is blocked (`open` from `openSubtaskUnits`). */
-function hasBlockedSiblingSubtask(open, checklist, excludeId) {
-  return open.some(
-    (entry) =>
-      entry.status === 'blocked' &&
-      entry.unit.id !== excludeId &&
-      entry.unit.parent?.checklist === checklist,
+/** The child of `checklist` other than `excludeId` that is blocked, or null (`open` from `openSubtaskUnits`). */
+function blockedSiblingSubtask(open, checklist, excludeId) {
+  return (
+    open.find(
+      (entry) =>
+        entry.status === 'blocked' &&
+        entry.unit.id !== excludeId &&
+        entry.unit.parent?.checklist === checklist,
+    ) ?? null
   );
 }
 
 /**
  * The parent signal's status block after child `unit` writes `status`. A child that runs
  * or completes cannot clear a block a blocked sibling still holds: the parent stays
- * blocked with that sibling's recorded reason (`previousReason`).
+ * blocked with the reason on that sibling's own signal (`subtask <id>: <reason>`). The
+ * parent's reason is not used, since a parent `start` may have cleared it.
  */
-function parentStatusBlock(open, unit, status, reason, previousReason) {
-  const held =
-    status === 'running' && hasBlockedSiblingSubtask(open, unit.parent.checklist, unit.id);
-  const next = held ? 'blocked' : status;
-  const why = held ? previousReason : reason;
+function parentStatusBlock(taskDir, open, unit, status, reason) {
+  const sibling =
+    status === 'running' ? blockedSiblingSubtask(open, unit.parent.checklist, unit.id) : null;
+  const next = sibling ? 'blocked' : status;
+  const why = sibling ? blockedSubtaskReason(taskDir, sibling.unit) : reason;
   return {
     status: next,
     ...(next === 'blocked' ? { outcome: 'partial', disposition: 'blocked' } : {}),
     ...(why ? { reason: why } : {}),
   };
+}
+
+/** The parent-facing reason a blocked child records, as `sub <id> blocked` writes it. */
+function blockedSubtaskReason(taskDir, unit) {
+  const recorded = readJson(path.join(taskDir, unit.signal)).reason;
+  return `subtask ${unit.id}: ${typeof recorded === 'string' && recorded ? recorded : 'blocked'}`;
 }
 
 /**
@@ -202,7 +211,6 @@ module.exports = {
   skipped: skippedSteps,
   items: checklistItems,
   firstUnmarkedEarlierStep,
-  hasBlockedSiblingSubtask,
   parentStatusBlock,
   issues: orderIssues,
 };

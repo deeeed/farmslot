@@ -9,8 +9,10 @@ import { registerNode, unregisterByWs } from './machine-registry.js';
 import {
   acceptNodeStorage,
   bindSlotCheckouts,
+  onSlotMountReported,
   onSlotStorageChange,
   publishSlotStorage,
+  slotMountConfirmed,
   type SlotStorageChange,
   slotStorageError,
   watchNodeStorage,
@@ -93,7 +95,7 @@ test('a slot moved off the lost volume is usable at once', (t) => {
   assert.equal(slotStorageError('far-1'), undefined);
 });
 
-test('a node that cannot report volumes ends the loss its predecessor reported', async (t) => {
+test('a node that cannot report volumes ends the loss its predecessor reported, unconfirmed', async (t) => {
   const warn = mock.method(console, 'warn', () => {});
   const changes: SlotStorageChange[] = [];
   const older: WebSocket = Object.create(WebSocket.prototype);
@@ -112,8 +114,25 @@ test('a node that cannot report volumes ends the loss its predecessor reported',
   registerNode('far', 1, older);
   await watchNodeStorage('far');
   assert.equal(slotStorageError('far-1'), undefined);
+  // Back in use, but nothing confirmed the volume is mounted: not announced as a remount.
   assert.deepEqual(changes, [
     { lost: ['far-1'], restored: [] },
-    { lost: [], restored: ['far-1'] },
+    { lost: [], restored: [], unreported: ['far-1'] },
   ]);
+  const lines = warn.mock.calls.map((call) => String(call.arguments[0]));
+  assert.equal(lines.filter((line) => line.includes('is mounted again')).length, 0);
+  assert.equal(
+    lines.at(-1),
+    '[storage] far: its node does not report volumes; last report dropped',
+  );
+
+  assert.equal(slotMountConfirmed('far-1'), false, 'an older node confirms no mount');
+
+  // A node that reports volumes again confirms it, without announcing a remount it never saw.
+  const mounted: string[][] = [];
+  t.after(onSlotMountReported((slotIds) => mounted.push(slotIds)));
+  acceptNodeStorage('far', { unavailable: [loss(B)] });
+  assert.equal(slotMountConfirmed('far-1'), true);
+  assert.equal(slotMountConfirmed('far-2'), false);
+  assert.deepEqual(mounted, [['far-1', 'far-3']]);
 });

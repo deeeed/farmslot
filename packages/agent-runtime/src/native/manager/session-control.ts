@@ -23,7 +23,7 @@ import { appendSessionEvent } from './events.js';
 import { ensureWindow, persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import { isActivelyQueuedForGeneration } from './queued-controls.js';
-import { turnPage } from './turn-window.js';
+import { dormantEventPage, turnPage } from './turn-window.js';
 import { isSettledState, type ManagerState, type SessionRecord } from './types.js';
 import { waitingSince } from './waiting-since.js';
 import { assertUnmanagedSession, assertWorkerLease } from './worker-lifecycle.js';
@@ -182,6 +182,27 @@ export function readSession(
       ...page,
       session: { ...snapshotSession(candidate), queuedCount },
       pendingRequests: [...candidate.pendingRequests.values()],
+    };
+  }
+  if (
+    candidate &&
+    file &&
+    after > 0 &&
+    candidate.info.ownerPrincipalId === owner &&
+    !candidate.info.workerManaged
+  ) {
+    // A later page of a dormant session reads its slice from the journal's seek index; replaying
+    // the whole journal for it would block the host on a long session.
+    ensureWindow(state, candidate, file);
+    const { queuedCount, analytics, ...page } = dormantEventPage(candidate, file, after, limit);
+    return {
+      ...page,
+      // An older summary has no live usage of its own; the window's analytics carry it.
+      session: { ...snapshotSession({ ...candidate, analytics }), queuedCount },
+      pendingRequests: [...candidate.pendingRequests.values()],
+      ...(hasNativeSessionAnalyticsAccumulatorData(analytics)
+        ? { analytics: structuredClone(analytics) }
+        : {}),
     };
   }
   const record = ownedRecord(state, owner, id, state.processObservations);

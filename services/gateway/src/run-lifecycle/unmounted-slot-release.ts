@@ -3,6 +3,7 @@ import { Events, type Run } from '@farmslot/protocol';
 
 import { withUnmountedCheckout } from '../core/exec-scope.js';
 import { readSlotRow, SLOT_CLEANUP_STOP_UNCONFIRMED, updateSlotStatusIf } from '../core/index.js';
+import { SLOT_CLEANUP_AWAITING_MOUNT } from '../core/slot-status-row.js';
 import { readSlotStorageError, slotStorageError } from '../fleet/slot-storage.js';
 
 import {
@@ -72,6 +73,12 @@ async function releaseUnmountedSlot(
   await releaseRunSlotOwnership(run, { before }, heldReason(before, reason), {
     collectRecipes: false,
   });
+  // Durable, so a restarted gateway that hears nothing about the volume keeps the hold too.
+  await updateSlotStatusIf(
+    slotId,
+    (slot) => slot.phase === 'occupied' && slot.cleanup_run_id === run.id,
+    { [SLOT_CLEANUP_AWAITING_MOUNT]: run.id },
+  );
   const { broadcastEvent } = await import('../server.js');
   const { loadFleetStatus } = await import('../fleet/state.js');
   broadcastEvent(Events.FLEET_UPDATED, { fleet: await loadFleetStatus() });

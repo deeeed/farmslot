@@ -1,6 +1,7 @@
 import { isCompletionPrerequisiteFailure, isTerminalRunStatus, type Run } from '@farmslot/protocol';
 
 import { SLOT_CLEANUP_STOP_UNCONFIRMED } from '../core/index.js';
+import { SLOT_CLEANUP_AWAITING_MOUNT } from '../core/slot-status-row.js';
 import { isActiveSlotHolder } from '../methods/dispatch/slot-scoring.js';
 
 /** The census blocker for a process still running in the slot repository. */
@@ -30,7 +31,16 @@ export function cleanupHoldRunId(row: Readonly<Record<string, unknown>>): string
   return typeof runId === 'string' ? runId : undefined;
 }
 
-/** Whether the held-slot pass may retry `run`'s cleanup of this occupied slot. */
+/** Whether this hold's cleanup was deferred by its volume and waits for it to be reported mounted. */
+export function holdAwaitingMount(row: Readonly<Record<string, unknown>>): boolean {
+  const runId = cleanupHoldRunId(row);
+  return runId !== undefined && row[SLOT_CLEANUP_AWAITING_MOUNT] === runId;
+}
+
+/**
+ * Whether the held-slot pass may retry `run`'s cleanup of this occupied slot. Not while the hold
+ * awaits its volume (`holdAwaitingMount`): `reconcileOccupiedHold` clears that once it is mounted.
+ */
 export function occupiedHoldRetryable<T extends CleanupHoldRun>(
   slotId: string,
   row: Readonly<Record<string, unknown>>,
@@ -40,6 +50,7 @@ export function occupiedHoldRetryable<T extends CleanupHoldRun>(
     row.lifecycle === 'held' &&
     row.phase === 'occupied' &&
     row[SLOT_CLEANUP_STOP_UNCONFIRMED] !== true &&
+    !holdAwaitingMount(row) &&
     run &&
     run.slotId === slotId &&
     isTerminalRunStatus(run.status) &&

@@ -2,7 +2,9 @@
 import type { FleetStatus, Run, RunStatus } from '@farmslot/protocol';
 
 import { withoutCleanupSignal } from '../core/cleanup-scope.js';
+import { readSlotRow } from '../core/index.js';
 import {
+  onSlotMountReported,
   onSlotStorageChange,
   readSlotStorageError,
   type SlotStorageChange,
@@ -161,10 +163,33 @@ export function startSlotStorageReactions(
           void probeRestored();
         }
       });
+    // Back in use, but the volume was never confirmed mounted: the held cleanup stays held.
+    for (const slotId of change.unreported ?? [])
+      enqueue(slotId, async () => {
+        restored.add(slotId);
+        void probeRestored();
+      });
+  };
+  // A report that a volume is mounted finishes a cleanup that waited for it, even one this
+  // gateway never saw lost (it restarted during the outage).
+  const confirmMounted = (slotIds: string[]): void => {
+    for (const slotId of slotIds)
+      enqueue(slotId, async () => {
+        const row = await readSlotRow(slotId);
+        const { holdAwaitingMount } = await import('../run-lifecycle/cleanup-hold.js');
+        if (row && holdAwaitingMount(row)) await finishInterruptedCleanup(slotId);
+      });
   };
   // A change surfaces in whatever was running: a node's request, another run's cleanup. The
   // reaction is the gateway's own, so it stops workers as their recorded owner, not as that caller.
-  return onSlotStorageChange((change) =>
-    runWithSystemOriginator(() => withoutCleanupSignal(() => react(change))),
-  );
+  const system =
+    <T>(react: (value: T) => void) =>
+    (value: T) =>
+      runWithSystemOriginator(() => withoutCleanupSignal(() => react(value)));
+  const stopChanges = onSlotStorageChange(system(react));
+  const stopMounts = onSlotMountReported(system(confirmMounted));
+  return () => {
+    stopChanges();
+    stopMounts();
+  };
 }

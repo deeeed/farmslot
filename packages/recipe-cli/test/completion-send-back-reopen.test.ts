@@ -256,7 +256,7 @@ test('a numbered mark on a step a blocked child owns names that child', async (t
   assert.equal(await handleChecklist(['mark', task.dir, '2']), 1);
   assert.match(
     String(task.errors.mock.calls.at(-1)?.arguments[0]),
-    /step 2 is owned by subtask review; finish it with \.\/mark sub review complete/,
+    /step 2 is owned by subtask review, blocked \(needs the diff\); resume it with \.\/mark sub review <rows>, then \.\/mark sub review complete/,
   );
   assert.equal(readFileSync(task.signalPath, 'utf8'), bytes);
 });

@@ -1,0 +1,1 @@
+- The note for an image the context budget drops no longer invites re-reading the saved file, which could loop on the same screenshots.

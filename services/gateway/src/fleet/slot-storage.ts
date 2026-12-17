@@ -20,6 +20,11 @@ interface SlotCheckout {
 export interface SlotStorageChange {
   lost: string[];
   restored: string[];
+  /**
+   * Slots whose loss was dropped because their node can no longer report volumes. They are used
+   * again, but nothing confirmed the volume is back, so this is not a remount.
+   */
+  unreported?: string[];
 }
 
 const LOST = 'is not mounted; unavailable until it is back';
@@ -31,6 +36,7 @@ const nodeLosses = new Map<string, ReadonlyMap<string, NodeStorageLoss>>();
 const announced = new Map<string, NodeStorageLoss>();
 const changeHandlers = new Set<(change: SlotStorageChange) => void>();
 const bindingHandlers = new Set<() => void>();
+const mountHandlers = new Set<(slotIds: string[]) => void>();
 
 function slotStorageLoss(slotId: string): NodeStorageLoss | undefined {
   const checkout = checkouts.get(slotId);
@@ -48,6 +54,18 @@ function localVolume(repo: string): string {
     // The loss already says why the path could not be resolved; this only groups the log line.
     return repo;
   }
+}
+
+/**
+ * Whether `slotId`'s volume is known to be mounted: this host's is read directly, another host's
+ * only from its node's last report. A node that does not report volumes confirms nothing.
+ */
+export function slotMountConfirmed(slotId: string): boolean {
+  const checkout = checkouts.get(slotId);
+  if (!checkout) return false;
+  if (checkout.local) return !storageVolumeError(checkout.repo);
+  const losses = nodeLosses.get(checkout.machine);
+  return losses !== undefined && !losses.has(checkout.repo);
 }
 
 /** Why `slotId`'s checkout is unavailable, while its volume is not mounted. */
@@ -114,10 +132,14 @@ export function onSlotCheckoutsBound(handler: () => void): () => void {
   return () => bindingHandlers.delete(handler);
 }
 
-/** Announce every slot whose volume went away or came back since the last call, once each. */
-export function publishSlotStorage(): void {
+/**
+ * Announce every slot whose volume went away or came back since the last call, once each. A loss
+ * dropped because `unreportedMachine`'s node cannot report volumes is announced as unreported.
+ */
+export function publishSlotStorage(unreportedMachine?: string): void {
   const lost = new Map<string, NodeStorageLoss>();
   const restored = new Map<string, NodeStorageLoss>();
+  const unreported: string[] = [];
   for (const id of new Set([...checkouts.keys(), ...announced.keys()])) {
     const loss = slotStorageLoss(id);
     const before = announced.get(id);
@@ -127,13 +149,20 @@ export function publishSlotStorage(): void {
       lost.set(id, loss);
     } else if (before) {
       announced.delete(id);
-      if (checkouts.has(id)) restored.set(id, before);
+      const checkout = checkouts.get(id);
+      if (checkout && !checkout.local && checkout.machine === unreportedMachine)
+        unreported.push(id);
+      else if (checkout) restored.set(id, before);
     }
   }
-  if (!lost.size && !restored.size) return;
+  if (!lost.size && !restored.size && !unreported.length) return;
   logByVolume(lost, LOST);
   logByVolume(restored, 'is mounted again; available');
-  const change = { lost: [...lost.keys()], restored: [...restored.keys()] };
+  const change: SlotStorageChange = {
+    lost: [...lost.keys()],
+    restored: [...restored.keys()],
+    ...(unreported.length ? { unreported } : {}),
+  };
   for (const handler of changeHandlers) handler(change);
 }
 
@@ -155,10 +184,24 @@ export function onSlotStorageChange(handler: (change: SlotStorageChange) => void
   return () => changeHandlers.delete(handler);
 }
 
+/**
+ * Hear each report that confirms slots mounted: the remote slots its node reports present. A
+ * restarted gateway announced no loss, so a cleanup waiting for the mount learns it here.
+ */
+export function onSlotMountReported(handler: (slotIds: string[]) => void): () => void {
+  mountHandlers.add(handler);
+  return () => mountHandlers.delete(handler);
+}
+
 /** A node's full list of unavailable checkouts replaces its last one. */
 export function acceptNodeStorage(machine: string, report: NodeStorageReport): void {
-  nodeLosses.set(machine, new Map(report.unavailable.map((loss) => [loss.path, loss])));
+  const losses = new Map(report.unavailable.map((loss) => [loss.path, loss]));
+  nodeLosses.set(machine, losses);
   publishSlotStorage();
+  const mounted = [...checkouts].flatMap(([id, checkout]) =>
+    !checkout.local && checkout.machine === machine && !losses.has(checkout.repo) ? [id] : [],
+  );
+  if (mounted.length) for (const handler of mountHandlers) handler(mounted);
 }
 
 /** A report a node pushed on its own connection; one from a replaced connection is dropped. */
@@ -182,7 +225,7 @@ export async function watchNodeStorage(machine: string): Promise<void> {
     // they were before nodes reported volumes.
     if (nodeLosses.delete(machine)) {
       console.warn(`[storage] ${machine}: its node does not report volumes; last report dropped`);
-      publishSlotStorage();
+      publishSlotStorage(machine);
     }
     return;
   }

@@ -355,7 +355,7 @@ function writeParentSignal(taskDir, unit, { status, stepLabel, reason, event, no
     checklistTiming: { schemaVersion: 1, source: timing.source, events },
     timestamp: now,
     ...operatorWaitHistory(signal, now),
-    ...checklistOrder.parentStatusBlock(open, unit, status, reason, signal.reason),
+    ...checklistOrder.parentStatusBlock(taskDir, open, unit, status, reason),
   };
   writeSignal(signalPath, next);
   return next;

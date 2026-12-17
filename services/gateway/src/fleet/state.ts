@@ -1276,8 +1276,8 @@ export function startFileWatcher() {
     storeErrors = currentErrors;
     publishSlotStorage();
   });
-  const stopSlotStorage = onSlotStorageChange(({ lost, restored }) => {
-    for (const slotId of [...lost, ...restored]) slotResources.overlayChanged(slotId);
+  const stopSlotStorage = onSlotStorageChange(({ lost, restored, unreported = [] }) => {
+    for (const id of [...lost, ...restored, ...unreported]) slotResources.overlayChanged(id);
     const fleet = getCachedFleet();
     if (fleet) for (const handler of changeHandlers) handler(fleet);
   });
