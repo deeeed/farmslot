@@ -12,6 +12,7 @@ import {
   assertPRMonitorPolicy,
   assertPRSlotExecutionProfile,
   bindPRExecutionProfileToPool,
+  executionNeedsDefaultReviewTransport,
   intersectPRExecutionProfiles,
   isPRWorkspaceExecutionChoice,
   isPRWorkspaceExecutionProfile,
@@ -247,8 +248,12 @@ test('an omitted workspace transport takes the per-runner default; a declared on
   assert.deepEqual([undefined, 'native' as const, 'tmux' as const].map(workspaceTransportLabel), [
     'Gateway default transport',
     'Farmslot Chat',
-    'tmux',
+    'CLI Terminal',
   ]);
+  assert.equal(executionNeedsDefaultReviewTransport([workspaceProfile]), true);
+  assert.equal(executionNeedsDefaultReviewTransport([profile, declared]), false);
+  assert.equal(executionNeedsDefaultReviewTransport([profile, workspaceProfile]), true);
+  assert.equal(executionNeedsDefaultReviewTransport([]), false);
 });
 
 test('execution intersections preserve preference and cannot expand slot/model/effort authority', () => {

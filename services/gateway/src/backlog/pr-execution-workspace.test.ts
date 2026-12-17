@@ -370,6 +370,15 @@ test('monitored PR review without a transport follows config.sessionTransport', 
   assert.deepEqual(await transports([implicit]), ['tmux']);
   assert.deepEqual(await transports([execution]), ['native'], 'explicit native wins');
   assert.deepEqual(await transports([implicit, execution]), [], 'tmux default conflicts');
+
+  const { currentFarmPaths } = await import('@farmslot/protocol/node/farm-paths');
+  writeFileSync(path.join(currentFarmPaths('gateway').config, 'session-transport.json'), '{');
+  assert.deepEqual(await transports([execution]), ['native'], 'declared transport: no read');
+  const held = await resolvePRExecution('review', 'owner/repo', [implicit], {
+    ownerId: 'review-owner',
+  });
+  assert.deepEqual(held.choices, []);
+  assert.match(held.errors.join('; '), /session-transport\.json is not valid JSON/);
 });
 
 test('automatic portable workspace pools admit only configured machines', async () => {

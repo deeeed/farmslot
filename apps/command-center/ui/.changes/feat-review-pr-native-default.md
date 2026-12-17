@@ -1,1 +1,1 @@
-- New PR review executions no longer pin Farmslot Chat; they follow the gateway session transport setting, and PR monitor summaries show the transport.
+- PR review executions get a Transport choice: Gateway default transport (new rules start here), Farmslot Chat or CLI Terminal. PR monitor summaries show the transport.

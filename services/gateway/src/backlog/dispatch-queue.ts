@@ -76,7 +76,10 @@ import {
   inspectReviewWorkspaceTarget,
   isOffSlotPRRepairPlacement,
 } from '../review-workspaces/admission.js';
-import { boundReviewExecutionChoices } from '../review-workspaces/default-transport.js';
+import {
+  boundReviewExecutionChoices,
+  reviewDefaultTransportReader,
+} from '../review-workspaces/default-transport.js';
 import { constrainDirectWorkflowExecution } from '../review-workspaces/direct-defaults.js';
 import { reviewPR } from '../review-workspaces/retention-policy.js';
 import {
@@ -2136,7 +2139,7 @@ async function tryProcessRestoreQueueItem(
   }
 }
 
-async function tryDispatchNextOnce(): Promise<void> {
+async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader()): Promise<void> {
   if (!_broadcast || (!_createAndStartRun && !_restoreParkedRun)) return;
 
   // Expired claims leave status=dispatching but are no longer held — reset so
@@ -2189,7 +2192,7 @@ async function tryDispatchNextOnce(): Promise<void> {
     let prPinned = false;
     if (item.workflowExecution) {
       try {
-        const choices = await boundReviewExecutionChoices(item.workflowExecution);
+        const choices = await boundReviewExecutionChoices(item.workflowExecution, readDefault);
         if (liveQueuedItem(item.id) !== item) continue;
         prChoices = choices;
         prPinned = isPinnedPRExecution(prChoices);

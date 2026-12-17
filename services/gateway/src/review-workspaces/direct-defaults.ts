@@ -328,7 +328,7 @@ export async function resolveDirectWorkflowDefaults<T extends DirectWorkflowRequ
     let reason: GatewayMethodError | NodeTransportUnavailableError | undefined;
     let waitingReason: GatewayMethodError | undefined;
     const sourceNode = currentProjectSources()?.materialization.lock.context.nodeId;
-    const defaultTransport = await readReviewDefaultTransport();
+    const defaultTransport = await readReviewDefaultTransport([execution]);
     for (const choice of prExecutionChoices(execution, defaultTransport).filter(
       (choice) => !sourceNode || choice.machine === sourceNode,
     )) {

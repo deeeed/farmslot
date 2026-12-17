@@ -149,7 +149,7 @@ export async function reconcileReviewIntent(
     hasCommonChoice =
       intersectPRExecutionProfiles(
         await bindPRExecutionProfilesToPool(profiles),
-        await readReviewDefaultTransport(),
+        await readReviewDefaultTransport(profiles),
       ).length > 0;
   } catch (error) {
     if (!(error instanceof GatewayMethodError)) throw error;

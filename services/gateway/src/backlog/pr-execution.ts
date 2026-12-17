@@ -1,6 +1,7 @@
 import {
   intersectPRExecutionProfiles,
   isPRWorkspaceExecutionChoice,
+  type PRDefaultTransport,
   type PRExecutionChoice,
   type PRExecutionProfile,
   type PRSlotExecutionChoice,
@@ -50,13 +51,15 @@ export async function resolvePRExecution(
   if (!config || config.ci.repo.toLowerCase() !== repo.toLowerCase())
     return { choices: [], errors: ['Project does not map to the PR repository'] };
   let boundProfiles: PRExecutionProfile[];
+  let defaultTransport: PRDefaultTransport | undefined;
   try {
     boundProfiles = await bindPRExecutionProfilesToPool(profiles);
+    defaultTransport = await readReviewDefaultTransport(boundProfiles);
   } catch (error) {
     if (!(error instanceof GatewayMethodError)) throw error;
     return { choices: [], errors: [error.message] };
   }
-  const choices = intersectPRExecutionProfiles(boundProfiles, await readReviewDefaultTransport());
+  const choices = intersectPRExecutionProfiles(boundProfiles, defaultTransport);
   if (!choices.length)
     return {
       choices: [],

@@ -233,7 +233,16 @@ export function workspacePolicyTargetLabel(
 /** Omitted transport follows the gateway `config.sessionTransport` default at launch. */
 export function workspaceTransportLabel(transport: WorkerTransport | undefined): string {
   if (transport === 'native') return 'Farmslot Chat';
-  return transport === 'tmux' ? 'tmux' : 'Gateway default transport';
+  return transport === 'tmux' ? 'CLI Terminal' : 'Gateway default transport';
+}
+
+/** True only when a workspace profile omits its transport, so its review needs the operator default. */
+export function executionNeedsDefaultReviewTransport(
+  profiles: readonly PRExecutionProfile[],
+): boolean {
+  return profiles.some(
+    (profile) => isPRWorkspaceExecutionProfile(profile) && profile.transport === undefined,
+  );
 }
 
 /** Pool authority comes only from the configured registry, never node discovery or a pack. */

@@ -1,1 +1,1 @@
-- `run create --transport` help now states that `review-pr` follows the gateway session transport setting when the flag is omitted.
+- `run create --transport` help explains the `review-pr` precedence when the flag is omitted: the project workflow transport first, then the gateway session transport setting.

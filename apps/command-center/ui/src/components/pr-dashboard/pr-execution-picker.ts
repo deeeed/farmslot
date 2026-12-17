@@ -16,6 +16,7 @@ import {
   reviewWorkspaceCapacityLabel,
   type SlotStatus,
   workspacePolicyMachines,
+  workspaceTransportLabel,
 } from '@farmslot/protocol';
 import {
   defaultReviewDispatchExecutionModels,
@@ -186,6 +187,16 @@ export class PRExecutionPicker extends LitElement {
         : nothing}
     </div>`;
   }
+  /** Omitting the transport keeps the gateway session default; a pinned one overrides it. */
+  protected setTransport(value: PRWorkspaceExecutionProfile, choice: string) {
+    const { transport: _previous, nativeProfile, ...rest } = value;
+    if (choice !== 'native' && choice !== 'tmux') return this.change(rest);
+    this.change({
+      ...rest,
+      transport: choice,
+      ...(choice === 'native' && nativeProfile ? { nativeProfile } : {}),
+    });
+  }
   private renderWorkspaceExecution(value: PRWorkspaceExecutionProfile) {
     const policy = value.workspacePolicy;
     const pools = eligibleReviewWorkspacePools(
@@ -246,6 +257,21 @@ export class PRExecutionPicker extends LitElement {
                 </p>`
               : nothing}
           `}
+      <label
+        >Transport
+        <select
+          data-testid="pr-review-transport"
+          @change=${(event: Event) =>
+            this.setTransport(value, (event.target as HTMLSelectElement).value)}
+        >
+          ${([undefined, 'native', 'tmux'] as const).map(
+            (transport) =>
+              html`<option value=${transport ?? ''} ?selected=${value.transport === transport}>
+                ${workspaceTransportLabel(transport)}
+              </option>`,
+          )}
+        </select></label
+      >
       <p class="muted">
         Static review runs in an isolated workspace. Device slots remain available.
       </p>

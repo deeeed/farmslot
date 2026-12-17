@@ -7,6 +7,7 @@ import { after, mock, test } from 'node:test';
 import { hostReviewSandboxAvailable } from '@farmslot/agent-runtime/native/review-sandbox';
 import type {
   Principal,
+  PRSlotExecutionProfile,
   PRWorkspaceExecutionProfile,
   ReviewRequestContext,
   ReviewSequence,
@@ -873,4 +874,42 @@ test('omitted review transport follows config.sessionTransport; explicit transpo
   assert.equal(reviewTransportFor('codex', 'native'), 'native');
   assert.equal(reviewTransportFor('scripted', 'native'), 'tmux', 'no native task reuse: tmux');
   assert.equal(reviewTransportFor('scripted', 'tmux'), 'tmux');
+  assert.equal(reviewTransportFor('codex', 'tmux'), 'tmux');
+  assert.equal(reviewTransportFor('grok', 'tmux'), 'native', 'terminal review refused: native');
+  assert.equal(reviewTransportFor('claude-acp', 'tmux'), 'native', 'native-only runner');
+  assert.equal(reviewTransportFor('grok', 'native'), 'native');
+});
+
+test('a corrupt session-transport.json holds only reviews that omit transport', async (t) => {
+  const { currentFarmPaths } = await import('@farmslot/protocol/node/farm-paths');
+  const { boundReviewExecutionChoices, reviewDefaultTransportReader } =
+    await import('./default-transport.js');
+  const settings = await import('../methods/session-transport-settings.js');
+  t.after(() => rmSync(path.join(root, 'home'), { recursive: true, force: true }));
+  const file = path.join(currentFarmPaths('gateway').config, 'session-transport.json');
+  const { transport: _declared, ...unpinned } = execution;
+  const slotQa: PRSlotExecutionProfile = {
+    slotPolicy: { kind: 'exact', slotId: 'runtime' },
+    models: [{ mode: 'cold', runner: 'codex', model: 'gpt-6-astra', effort: 'high' }],
+  };
+
+  // One reader per dispatch pass: a later corruption cannot reach a pass that already read.
+  await settings.writeSessionTransportSettings({ defaultTransport: 'tmux' });
+  const pass = reviewDefaultTransportReader();
+  assert.equal((await pass([unpinned]))?.('codex'), 'tmux');
+  writeFileSync(file, '{ not json');
+  assert.equal((await pass([unpinned]))?.('codex'), 'tmux', 'cached for the pass');
+
+  // Slot QA and declared transports never read the file (the pr-execution and intents guard).
+  assert.equal(await reviewDefaultTransportReader()([slotQa, execution]), undefined);
+  assert.deepEqual(
+    (await boundReviewExecutionChoices(slotQa)).map((choice) => choice.slotId),
+    ['runtime'],
+  );
+  assert.equal((await boundReviewExecutionChoices(execution))[0]?.transport, 'native');
+  // An omitted transport fails closed as a configuration refusal the queue can hold.
+  await assert.rejects(boundReviewExecutionChoices(unpinned), {
+    code: 'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
+    message: /session-transport\.json is not valid JSON/,
+  });
 });
