@@ -71,16 +71,20 @@ export interface DispatchProviderAuthResult {
   warnings: ProviderAuthIssue[];
 }
 
-/** Check env var presence without ever reading, returning, or logging secret values. */
 /**
- * A provider key in `env`. For the live process env, LiteLLM's key may also come from the host
- * pool.env or pi's models.json, where a standalone install keeps it (readLiteLlmApiKey).
+ * A provider key in `env`. With `allowHostLiteLlm` (the caller passed no env of its own), LiteLLM's
+ * key may also come from the host pool.env or pi's models.json (readLiteLlmApiKey).
  */
-function hasProviderKey(env: NodeJS.ProcessEnv, provider: string): boolean {
+function hasProviderKey(
+  env: NodeJS.ProcessEnv,
+  provider: string,
+  allowHostLiteLlm: boolean,
+): boolean {
   if (requiredEnvVarsForProvider(provider).some((name) => hasEnvVarSet(env, name))) return true;
-  return provider === LITELLM_PROVIDER && env === process.env && readLiteLlmApiKey() !== null;
+  return provider === LITELLM_PROVIDER && allowHostLiteLlm && readLiteLlmApiKey() !== null;
 }
 
+/** Check env var presence without ever reading, returning, or logging secret values. */
 export function hasEnvVarSet(env: NodeJS.ProcessEnv, name: string): boolean {
   const raw = env[name];
   return typeof raw === 'string' && raw.trim().length > 0;
@@ -255,7 +259,7 @@ export async function checkGatewayProviderAuth(
 
   const issues: ProviderAuthIssue[] = [];
   for (const [provider, { contexts, strict }] of requirements) {
-    if (hasProviderKey(env, provider)) continue;
+    if (hasProviderKey(env, provider, options.env === undefined)) continue;
 
     if (!ENV_ONLY_PROVIDERS.has(provider) && (await checkStored(provider))) {
       continue;
@@ -350,7 +354,7 @@ export function evaluateDispatchProviderAuth(
     litellmContexts.push(`review (${normalizedReviewRunner}/${input.review?.model})`);
   }
 
-  if (!hasProviderKey(env, LITELLM_PROVIDER)) {
+  if (!hasProviderKey(env, LITELLM_PROVIDER, input.env === undefined)) {
     if (defaultProvider === LITELLM_PROVIDER && litellmContexts.length > 0) {
       const issue = buildMissingIssue(LITELLM_PROVIDER, 'error', litellmContexts);
       if (!blockingIssue) blockingIssue = issue;

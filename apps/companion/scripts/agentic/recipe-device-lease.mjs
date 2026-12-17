@@ -4,13 +4,16 @@
 // agent-device starts its XCTest runner detached, so an interrupted recipe leaves the runner (and
 // a daemon still holding the session) on the simulator: the next run fails "Device is already in
 // use by session ...". `begin` records the daemon that existed before the run and first releases a
-// previous run whose recipe process is gone; `release` stops the daemon only if this run started
-// it, plus every AgentDeviceRunner xcodebuild aimed at this simulator.
+// previous run whose recipe process is gone (and refuses while that recipe still runs); `release`
+// stops the daemon and the AgentDeviceRunner xcodebuilds on this simulator only if this run
+// started them. The state dir is the recipe runner's own (`resolveAgentDeviceStateDir`).
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+import { resolveAgentDeviceStateDir } from '@farmslot/adapter-rn';
 
 export function parseProcessTable(text) {
   return text
@@ -32,6 +35,12 @@ export function simulatorRunnerPids(table, simulator) {
     .map(({ pid }) => pid);
 }
 
+/** Runners on this simulator the run started: ones already there before it are left alone. */
+export function runnersToStop(table, simulator, lease) {
+  const before = new Set(lease.runnerPidsBefore ?? []);
+  return simulatorRunnerPids(table, simulator).filter((pid) => !before.has(pid));
+}
+
 /** The daemon to stop: alive now, an agent-device process, and not the one present before the run. */
 export function daemonToStop(table, lease, currentDaemonPid) {
   if (!currentDaemonPid || currentDaemonPid === lease.daemonPidBefore) return null;
@@ -39,13 +48,13 @@ export function daemonToStop(table, lease, currentDaemonPid) {
   return entry?.command.includes('agent-device') ? currentDaemonPid : null;
 }
 
-const stateDir = () => process.env.AGENT_DEVICE_STATE_DIR ?? join(homedir(), '.agent-device');
 const leasePath = (simulator) => join(tmpdir(), `farmslot-recipe-lease-${simulator}.json`);
 const processTable = () =>
   parseProcessTable(execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }));
 
-function daemonPid() {
-  const file = join(stateDir(), 'daemon.json');
+/** The daemon in the state dir the recipe runner gives agent-device for this simulator. */
+function daemonPid(simulator) {
+  const file = join(resolveAgentDeviceStateDir(simulator), 'daemon.json');
   if (!existsSync(file)) return null;
   const pid = Number(JSON.parse(readFileSync(file, 'utf8')).pid);
   return Number.isInteger(pid) && pid > 0 ? pid : null;
@@ -71,8 +80,8 @@ async function terminate(pids) {
 
 async function release(simulator, lease) {
   const table = processTable();
-  const daemon = daemonToStop(table, lease, daemonPid());
-  const pids = [...(daemon ? [daemon] : []), ...simulatorRunnerPids(table, simulator)];
+  const daemon = daemonToStop(table, lease, daemonPid(simulator));
+  const pids = [...(daemon ? [daemon] : []), ...runnersToStop(table, simulator, lease)];
   await terminate(pids);
   rmSync(leasePath(simulator), { force: true });
   return { simulator, stopped: pids };
@@ -89,7 +98,16 @@ async function main([step, recipePid]) {
     throw new Error('Usage: recipe-device-lease.mjs begin <recipe pid> | release');
   const recovered =
     previous && !alive(previous.recipePid) ? await release(simulator, previous) : null;
-  const lease = { recipePid: Number(recipePid), daemonPidBefore: daemonPid() };
+  if (previous && !recovered) {
+    throw new Error(
+      `Simulator ${simulator} is leased by running recipe ${previous.recipePid}; wait for it or stop it first.`,
+    );
+  }
+  const lease = {
+    recipePid: Number(recipePid),
+    daemonPidBefore: daemonPid(simulator),
+    runnerPidsBefore: simulatorRunnerPids(processTable(), simulator),
+  };
   writeFileSync(file, JSON.stringify(lease), { mode: 0o600 });
   return { simulator, recovered: recovered?.stopped ?? [] };
 }

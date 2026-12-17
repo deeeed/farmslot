@@ -17,6 +17,7 @@ export function readStaticPiLiteLlmConfig(environment: NodeJS.ProcessEnv): Stati
 export function resolveLiteLlmEndpoint(environment: NodeJS.ProcessEnv): {
   baseUrl?: string;
   apiKey?: string;
+  apiKeySource?: 'pi:models.json' | 'env:LITELLM_API_KEY';
 };
 export function readStaticPiLiteLlmEndpointId(environment: NodeJS.ProcessEnv): string | undefined;
 export function resolveRouteStaticEndpointId(

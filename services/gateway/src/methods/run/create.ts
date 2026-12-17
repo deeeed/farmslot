@@ -40,8 +40,8 @@ function createRunRecordFromPlan(
   expectedQa: QueuedQaExpectation | undefined,
 ): Run {
   options.beforeCreate?.();
-  // The ticket read awaited after the planner's duplicate check.
-  assertDuplicateRunAllowed(params, listRuns({ active: true }).runs);
+  // The ticket read awaited after the planner's duplicate check; a replace has archived by now.
+  assertDuplicateRunAllowed({ ...params, replaceFailed: false }, listRuns({ active: true }).runs);
   if (plan.workspaceAdmission) assertReviewWorkspaceAdmitted(plan.workspaceAdmission);
   assertExpectedQaSelection(plan.reviewQa, expectedQa);
   // Defer background persist on the claim handoff path so the Run file cannot
@@ -151,6 +151,12 @@ async function runCreateWithSources(
   // candidate slot and on source replans.
   const ticketData = await jiraTicketDataForCreate(params);
   if (ticketData !== params.ticketData) params = { ...params, ticketData };
+  if (params.replaceFailed) {
+    // Archive only once the normalized create is planned, read and admitted.
+    if (plan.workspaceAdmission) assertReviewWorkspaceAdmitted(plan.workspaceAdmission);
+    assertExpectedQaSelection(plan.reviewQa, expectedQa);
+    await archiveFailedRunsForReplace(params, emit);
+  }
   const createRecord = (): Run =>
     createRunRecordFromPlan(params, plan, options, dispatchRequest, expectedQa);
   let run = options.sourceCreationSeal
@@ -204,7 +210,6 @@ export async function runCreate(
   assertValidTicketData(params.ticketData);
   if ('sourceProvenance' in params) throw new Error('Source provenance is gateway-owned');
   assertGatewayStorageAvailable();
-  await archiveFailedRunsForReplace(params, emit);
   return useReviewWorkspaceStorage(
     () =>
       withTaskAdmission(params.taskFile, () =>

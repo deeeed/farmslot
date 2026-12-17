@@ -20,7 +20,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { assertInvitedUrl, proofGatewayUrl } from './pair-deeplink-checks.mjs';
+import {
+  assertInvitedUrl,
+  COMPANION_READY_PROBE,
+  proofGatewayUrl,
+  selectCompanionCdpTarget,
+} from './pair-deeplink-checks.mjs';
 import { prepareDevClient } from './prepare-dev-client.mjs';
 import { openCompanionRoute, relaunchCompanionApp } from './verify-password-session-proof.mjs';
 
@@ -57,12 +62,31 @@ function saveBaseline() {
 }
 
 const cdp = [join(scriptDir, 'cdp-eval.mjs'), '--stdin'];
+
+/** Metro's CDP targets; none while Metro or the app is still starting. */
+async function metroTargets(origin) {
+  try {
+    const response = await fetch(`${origin.replace(/\/$/u, '')}/json/list`);
+    return response.ok ? await response.json() : [];
+  } catch (error) {
+    // Metro refusing the connection is the not-yet-started state the caller polls through.
+    if (error?.cause?.code === 'ECONNREFUSED') return [];
+    throw error;
+  }
+}
 async function launch() {
   const bundleId = process.env.FARMSLOT_RECIPE_APP_ID ?? 'net.siteed.farmslot.development';
   await prepareDevClient('ios', simulator, bundleId);
+  const metro =
+    process.env.FARMSLOT_METRO_ORIGIN?.trim() || `http://127.0.0.1:${process.env.METRO_PORT}`;
   for (let attempt = 0; attempt < 240; attempt += 1) {
-    const probe = spawnSync(process.execPath, cdp, { input: 'return true', encoding: 'utf8' });
-    if (probe.status === 0 && probe.stdout.trim() === 'true') return { bundleLoaded: bundleId };
+    const target = selectCompanionCdpTarget(await metroTargets(metro), bundleId);
+    if (target) {
+      const env = { ...process.env, FARMSLOT_CDP_TARGET_ID: target.id };
+      const input = COMPANION_READY_PROBE;
+      const probe = spawnSync(process.execPath, cdp, { input, env, encoding: 'utf8' });
+      if (probe.status === 0 && probe.stdout.trim() === 'true') return { bundleLoaded: bundleId };
+    }
     await sleep(500);
   }
   throw new Error(`The dev client ${bundleId} never loaded its JS bundle from Metro.`);

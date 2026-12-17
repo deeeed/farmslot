@@ -20,8 +20,9 @@ export const LITELLM_PROVIDER = 'litellm';
 export interface LiteLlmRoute {
   baseUrl: string;
   apiKey: string;
-  /** pi's default model when it is a LiteLLM one, else the first one pi's catalog lists. */
-  defaultModel: string;
+  apiKeySource: string;
+  /** pi's default model, only when pi's `settings.json` picks a LiteLLM model in its catalog. */
+  defaultModel: string | undefined;
   models: Model<'openai-completions'>[];
 }
 
@@ -61,23 +62,22 @@ function liteLlmEnv(): NodeJS.ProcessEnv {
   return isolated ? { ...env, PI_CODING_AGENT_DIR: '' } : env;
 }
 
+/** The key `resolveLiteLlmEndpoint` binds to the endpoint, so selection and requests agree. */
 export function readLiteLlmApiKey(): { apiKey: string; source: string } | null {
-  const env = liteLlmEnv();
-  const envKey = env.LITELLM_API_KEY?.trim();
-  if (envKey) return { apiKey: envKey, source: 'env:LITELLM_API_KEY' };
-  const { apiKey } = resolveLiteLlmEndpoint(env);
-  return apiKey ? { apiKey, source: 'pi:models.json' } : null;
+  const { apiKey, apiKeySource } = resolveLiteLlmEndpoint(liteLlmEnv());
+  return apiKey && apiKeySource ? { apiKey, source: apiKeySource } : null;
 }
 
-/** The route, or null when the endpoint, its key or a model is missing. */
+/** The route, or null when the endpoint, its key or pi's LiteLLM catalog is missing. */
 export function readLiteLlmRoute(): LiteLlmRoute | null {
   const env = liteLlmEnv();
-  const { baseUrl, apiKey } = resolveLiteLlmEndpoint(env);
-  if (!baseUrl || !apiKey) return null;
+  const { baseUrl, apiKey, apiKeySource } = resolveLiteLlmEndpoint(env);
+  if (!baseUrl || !apiKey || !apiKeySource) return null;
   const pi = readStaticPiLiteLlmConfig(env);
   const models = pi.models.flatMap((entry) => catalogModel(entry, baseUrl) ?? []);
-  const defaultModel = models.find((model) => model.id === pi.defaultModel)?.id ?? models[0]?.id;
-  return defaultModel ? { baseUrl, apiKey, defaultModel, models } : null;
+  if (models.length === 0) return null;
+  const defaultModel = models.find((model) => model.id === pi.defaultModel)?.id;
+  return { baseUrl, apiKey, apiKeySource, defaultModel, models };
 }
 
 /** OpenAI-compatible LiteLLM provider; its models and base URL are read on each lookup. */

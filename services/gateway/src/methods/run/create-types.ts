@@ -110,50 +110,25 @@ function sameTicketOrPr(a: string, b: string): boolean {
   );
 }
 
-/**
- * The runs a `replaceFailed` create archives first: every production run on the same ticket/PR
- * that would block it, all settled `failed`. Any other blocking run refuses the replace.
- */
-export function failedRunsToReplace(
-  params: Pick<RunCreateParams, 'ticketOrPr' | 'project' | 'flowType' | 'lane'>,
-  existing: Run[],
-): Run[] {
-  if (params.lane === 'comparison') {
-    throw new Error('replaceFailed applies to production runs, not comparison lanes.');
-  }
-  const blocking = existing.filter(
-    (r) =>
-      sameTicketOrPr(r.ticketOrPr, params.ticketOrPr) &&
-      r.project === params.project &&
-      !canRunConcurrentlyOnSameTicket(params.flowType, r.flowType),
-  );
-  const kept = blocking.find((r) => r.status !== 'failed');
-  if (kept) {
-    throw new Error(
-      `Cannot replace ${kept.id.slice(0, 8)} for ${params.ticketOrPr}: only failed runs are replaced, and it is ${kept.status}. ${isTerminalRunStatus(kept.status) ? 'Archive it first.' : 'Cancel it first.'}`,
-    );
-  }
-  return blocking;
-}
+type DuplicateGuardParams = Pick<
+  RunCreateParams,
+  | 'priorQaRunId'
+  | 'ticketOrPr'
+  | 'project'
+  | 'flowType'
+  | 'lane'
+  | 'variant'
+  | 'familyId'
+  | 'parentRunId'
+  | 'completionPolicy'
+  | 'startRef'
+  | 'startRefSource'
+  | 'replaceFailed'
+>;
 
-export function assertDuplicateRunAllowed(
-  params: Pick<
-    RunCreateParams,
-    | 'priorQaRunId'
-    | 'ticketOrPr'
-    | 'project'
-    | 'flowType'
-    | 'lane'
-    | 'variant'
-    | 'familyId'
-    | 'parentRunId'
-    | 'completionPolicy'
-    | 'startRef'
-    | 'startRefSource'
-  >,
-  existing: Run[],
-): void {
-  const sameTicket = existing.filter(
+/** Active runs on this ticket/PR and project, less a warm QA retry's settled predecessor. */
+function sameTicketRuns(params: DuplicateGuardParams, existing: Run[]): Run[] {
+  return existing.filter(
     (r) =>
       sameTicketOrPr(r.ticketOrPr, params.ticketOrPr) &&
       r.project === params.project &&
@@ -164,11 +139,43 @@ export function assertDuplicateRunAllowed(
         (r.status === 'failed' || isSettledBlockedRun(r))
       ),
   );
+}
+
+/** The production-lane runs this create may not run beside: the one duplicate predicate. */
+function blockingRuns(params: DuplicateGuardParams, existing: Run[]): Run[] {
+  return sameTicketRuns(params, existing).filter(
+    (r) => !canRunConcurrentlyOnSameTicket(params.flowType, r.flowType),
+  );
+}
+
+/**
+ * The runs a `replaceFailed` create archives: every run that would block it, all settled
+ * `failed`. Any other blocking run, or a comparison lane, refuses the replace. Read-only.
+ */
+export function failedRunsToReplace(params: DuplicateGuardParams, existing: Run[]): Run[] {
+  if (params.lane === 'comparison') {
+    throw new Error('replaceFailed applies to production runs, not comparison lanes.');
+  }
+  const blocking = blockingRuns(params, existing);
+  const kept = blocking.find((r) => r.status !== 'failed');
+  if (kept) {
+    throw new Error(
+      `Cannot replace ${kept.id.slice(0, 8)} for ${params.ticketOrPr}: only failed runs are replaced, and it is ${kept.status}. ${isTerminalRunStatus(kept.status) ? 'Archive it first.' : 'Cancel it first.'}`,
+    );
+  }
+  return blocking;
+}
+
+/** With `replaceFailed`, settled failed blockers pass: the create archives them after planning. */
+export function assertDuplicateRunAllowed(params: DuplicateGuardParams, existing: Run[]): void {
+  if (params.replaceFailed) {
+    failedRunsToReplace(params, existing);
+    return;
+  }
+  const sameTicket = sameTicketRuns(params, existing);
   if (sameTicket.length === 0) return;
   if (params.lane !== 'comparison') {
-    const duplicate = sameTicket.find(
-      (r) => !canRunConcurrentlyOnSameTicket(params.flowType, r.flowType),
-    );
+    const [duplicate] = blockingRuns(params, existing);
     if (!duplicate) return;
     throw new Error(
       `Active run already exists for ${params.ticketOrPr}: ${duplicate.id.slice(0, 8)} (status=${duplicate.status}). ${isTerminalRunStatus(duplicate.status) ? 'Archive it first.' : 'Cancel it first.'}`,

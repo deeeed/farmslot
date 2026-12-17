@@ -1,51 +1,95 @@
+// Proves run.create --replace end to end: archive only after a normalized, admitted plan.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { RunCreateParams } from '@farmslot/protocol';
+
 import { createRun, deleteRun, getRun, getRunWithArchived, updateRun } from '../../runs/store.js';
 
-import { archiveFailedRunsForReplace } from './create-replace.js';
+import { runCreate } from './create.js';
+
+process.env.NODE_TEST_CONTEXT = '1';
+process.env.FARMSLOT_DISABLE_RUN_ENGINE_START = '1';
 
 const PROJECT = 'farmslot-farm';
+const REPO = 'deeeed/farmslot';
 const noopEmit = () => {};
+
+function cleanup(t: test.TestContext, runId: string) {
+  t.after(async () => {
+    if (!getRun(runId)) return;
+    updateRun(runId, { status: 'done', completedAt: new Date().toISOString() });
+    await deleteRun(runId);
+  });
+}
 
 function storedRun(t: test.TestContext, ticketOrPr: string, status: 'failed' | 'monitoring') {
   const run = createRun({ flowType: 'fix-bug', mode: 'autonomous', project: PROJECT, ticketOrPr });
-  t.after(async () => {
-    if (!getRun(run.id)) return;
-    updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
-    await deleteRun(run.id);
-  });
+  cleanup(t, run.id);
   return updateRun(run.id, { status });
 }
 
-const create = (ticketOrPr: string, replaceFailed = true) =>
-  ({ project: PROJECT, ticketOrPr, flowType: 'fix-bug', replaceFailed }) as const;
+function create(number: number, extra: Partial<RunCreateParams> = {}): RunCreateParams {
+  return {
+    flowType: 'fix-bug',
+    project: PROJECT,
+    mode: 'autonomous',
+    replaceFailed: true,
+    // The caller's URL form: planning normalizes it to `<repo>#<number>`.
+    ticketOrPr: `https://github.com/${REPO}/issues/${number}`,
+    ticketData: {
+      source: 'github',
+      title: 'Replace a failed run',
+      description: 'The previous run failed.',
+      acceptanceCriteria: [],
+      affectedArea: '',
+      stepsToReproduce: [],
+      screenshots: [],
+      labels: [],
+    },
+    ...extra,
+  };
+}
 
-test('run create --replace archives the failed run on the PR and leaves other tickets alone', async (t) => {
-  const pr = `owner/repo#${Date.now()}`;
-  const failed = storedRun(t, pr, 'failed');
-  const other = storedRun(t, `${pr}0`, 'failed');
+const archivedAt = async (runId: string) => (await getRunWithArchived(runId))?.archivedAt;
+const ticket = (number: number) => `${REPO}#${number}`;
+const number = () => 70_000 + Math.floor(Math.random() * 20_000);
 
-  assert.deepEqual(await archiveFailedRunsForReplace(create(pr, false), noopEmit), []);
-  assert.equal((await getRunWithArchived(failed.id))?.archivedAt, undefined);
+test('--replace archives the failed run on the normalized ref, then creates', async (t) => {
+  const n = number();
+  const failed = storedRun(t, ticket(n), 'failed');
 
-  assert.deepEqual(await archiveFailedRunsForReplace(create(pr), noopEmit), [failed.id]);
-  assert.ok((await getRunWithArchived(failed.id))?.archivedAt);
+  const { run } = await runCreate(create(n), noopEmit);
+  cleanup(t, run.id);
+
+  assert.equal(run.ticketOrPr, ticket(n));
+  assert.ok(await archivedAt(failed.id));
   assert.equal(getRun(failed.id), undefined);
-  assert.equal((await getRunWithArchived(other.id))?.archivedAt, undefined);
 });
 
-test('run create --replace refuses, archiving nothing, while a live run holds the PR', async (t) => {
-  const pr = `owner/repo#${Date.now()}`;
-  const failed = storedRun(t, pr, 'failed');
-  const live = storedRun(t, pr, 'monitoring');
+test('--replace with an unsupported runner, model or effort refuses and archives nothing', async (t) => {
+  const n = number();
+  const failed = storedRun(t, ticket(n), 'failed');
 
   await assert.rejects(
-    () => archiveFailedRunsForReplace(create(pr), noopEmit),
+    () => runCreate(create(n, { runner: 'claude', effort: 'not-an-effort' }), noopEmit),
+    /does not support effort 'not-an-effort'/u,
+  );
+  assert.equal(await archivedAt(failed.id), undefined);
+  assert.equal(getRun(failed.id)?.status, 'failed');
+});
+
+test('--replace refuses while a live run holds the ref and leaves it untouched', async (t) => {
+  const n = number();
+  const failed = storedRun(t, ticket(n), 'failed');
+  const live = storedRun(t, ticket(n), 'monitoring');
+
+  await assert.rejects(
+    () => runCreate(create(n), noopEmit),
     new RegExp(
       `Cannot replace ${live.id.slice(0, 8)} .*only failed runs are replaced, and it is monitoring\\. Cancel it first\\.`,
     ),
   );
-  assert.equal((await getRunWithArchived(failed.id))?.archivedAt, undefined);
+  assert.equal(await archivedAt(failed.id), undefined);
   assert.equal(getRun(live.id)?.status, 'monitoring');
 });

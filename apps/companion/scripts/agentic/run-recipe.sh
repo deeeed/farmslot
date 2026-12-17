@@ -26,7 +26,15 @@ export AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS=100
 export AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS=10000
 
 RECIPE_BIN="${COMPANION_ADAPTER_RN_BIN:-farmslot-adapter-rn}"
-if [[ "${1:-}" != "run" || -z "${IOS_SIMULATOR:-}" ]]; then
+# Only a real iOS simulator run takes the device lease: not a dry run, Android or Metro.
+needs_lease=0
+if [[ "${1:-}" == "run" && -n "${IOS_SIMULATOR:-}" && "${PLATFORM:-}" != "android" && "${PLATFORM:-}" != "metro" ]]; then
+  needs_lease=1
+  for arg in "$@"; do
+    [[ "${arg}" == "--dry-run" || "${arg}" == --dry-run=* ]] && needs_lease=0
+  done
+fi
+if [[ "${needs_lease}" == 0 ]]; then
   exec "${RECIPE_BIN}" "$@"
 fi
 

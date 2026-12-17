@@ -43,17 +43,19 @@ export function readStaticPiLiteLlmConfig(environment) {
 /**
  * The LiteLLM endpoint this node uses: `LITELLM_URL`/`LITELLM_BASE_URL` with `LITELLM_API_KEY`,
  * else Pi's static provider with its own key (or `LITELLM_API_KEY` when it names none, as Pi's
- * `apiKey: "LITELLM_API_KEY"` does).
+ * `apiKey: "LITELLM_API_KEY"` does). `apiKeySource` names the branch that supplied the key.
  */
 export function resolveLiteLlmEndpoint(environment) {
   const envUrl = (environment.LITELLM_URL || environment.LITELLM_BASE_URL)?.trim();
   const pi = envUrl ? undefined : readStaticPiLiteLlmConfig(environment);
   const baseUrl = envUrl ?? pi?.baseUrl;
-  const apiKey = pi?.apiKey ?? environment.LITELLM_API_KEY;
-  return {
-    baseUrl: baseUrl?.trim().replace(/\/+$/, '') || undefined,
-    apiKey: apiKey?.trim() || undefined,
-  };
+  const envKey = environment.LITELLM_API_KEY?.trim() || undefined;
+  const [apiKey, apiKeySource] = pi?.apiKey
+    ? [pi.apiKey, 'pi:models.json']
+    : envKey
+      ? [envKey, 'env:LITELLM_API_KEY']
+      : [undefined, undefined];
+  return { baseUrl: baseUrl?.trim().replace(/\/+$/, '') || undefined, apiKey, apiKeySource };
 }
 
 /**
