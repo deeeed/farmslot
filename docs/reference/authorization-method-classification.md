@@ -208,6 +208,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `nodes.deploy`                          | admin                |                                                                                    |
 | `nodes.list`                            | operator             |                                                                                    |
 | `operator.snapshot`                     | admin                | transitively invokes decision.list                                                 |
+| `packs.autoUpdate.status`               | admin                |                                                                                    |
 | `pairing.candidates`                    | admin                |                                                                                    |
 | `pairing.create`                        | admin                |                                                                                    |
 | `pairing.exchange`                      | admin                |                                                                                    |

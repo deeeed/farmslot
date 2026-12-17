@@ -37,6 +37,7 @@ import {
   uiDistIndex,
 } from '../prod-runtime.js';
 
+import { packAutoUpdateDoctorChecks } from './pack.js';
 import { type PackParityReport, packParitySection } from './pack-parity.js';
 import { readPool } from './pool-config.js';
 import { checkPrereqs, commandPath, detectRunners, runnerHint } from './prereqs.js';
@@ -346,10 +347,10 @@ function packSection(ws: Workspace | null, state: WorkspaceState | null): Doctor
       hint: problems.length === 0 ? undefined : `re-run: farmslot project add ${pack.source}`,
     });
   }
+  checks.push(...packAutoUpdateDoctorChecks(ws.root, state.packs));
   return { title: 'Packs', checks };
 }
 
-/** Path-boundary-safe containment: /a/b contains /a/b and /a/b/c, not /a/bc. */
 function isInside(target: string, root: string): boolean {
   return target === root || target.startsWith(root + sep);
 }

@@ -34,6 +34,7 @@ import {
   removeQueueItemInternalNow,
   stampQueueItemRunId,
   stampQueueItemRunIdNow,
+  tryDispatchNext,
 } from './backlog/dispatch-queue.js';
 import {
   assertPRQueueAdmission,
@@ -80,6 +81,7 @@ import {
   statusFile,
 } from './fleet/state.js';
 import { backgroundHost } from './host-services/background/client.js';
+import { initPackAutoUpdate, stopPackAutoUpdate } from './host-services/pack-auto-update.js';
 import secretScan from './host-services/secret-scan.js';
 import {
   startGitHubAccountsObservation,
@@ -252,6 +254,7 @@ async function main(): Promise<void> {
   let stopRunnerModelCatalogCollection = async (): Promise<void> => {};
   let stopProviderAccountsCollection = async (): Promise<void> => {};
   const releaseIdentityResources = (): void => {
+    stopPackAutoUpdate();
     stopDetachedCiWatch();
     stopWorkGraphBackgroundTick();
     stopUpstreamInterest();
@@ -517,44 +520,41 @@ async function main(): Promise<void> {
   wireGatewayDomainPorts();
   initRunEngine(observedBroadcast, settledBroadcast);
   initRunMonitor(observedBroadcast);
-  const { setFileTransferBroadcast } = await import('./core/file-transfer.js');
-  setFileTransferBroadcast(observedBroadcast);
+  (await import('./core/file-transfer.js')).setFileTransferBroadcast(observedBroadcast);
   initRunCompletion(observedBroadcast);
   initImprovementEngine(observedBroadcast);
   initPrLinkage(observedBroadcast);
   initCIMonitor(observedBroadcast);
   initAutoRecycle(observedBroadcast);
   initAutoRecovery(observedBroadcast);
+  initPackAutoUpdate(observedBroadcast, {
+    enableScheduler: ENABLE_ORCHESTRATION,
+    onGuardCleared: () => void tryDispatchNext().catch((e) => console.error('[dispatch-queue]', e)),
+  });
   if (ENABLE_ORCHESTRATION) {
-    const { resumeAcceptedTaskDebriefs } = await import('./run-completion/task-debrief.js');
-    resumeAcceptedTaskDebriefs();
+    (await import('./run-completion/task-debrief.js')).resumeAcceptedTaskDebriefs();
   }
-
-  // Co-pilot: store + workspace bootstrap + observer
   initChatStore();
   await ensureCopilotDirs();
   await initCopilotRuntime(observedBroadcast);
   initCopilotObserver(observedBroadcast);
-  const { getLLMConfig } = await import('./llm/config.js');
-  const llmCfg = getLLMConfig();
+  const llmCfg = (await import('./llm/config.js')).getLLMConfig();
   console.log(
     `[chat] LLM provider: ${llmCfg.defaultProvider}, copilot: ${llmCfg.copilotModel}, intelligence: ${llmCfg.intelligenceModel} (config: ${resolve(farmslotHome(), 'llm-config.json')})`,
   );
   console.log(
     `[chat-actions] direct-issue=${process.env.COPILOT_PROPOSED_ACTIONS_DIRECT_ISSUE === '0' ? 'disabled' : 'enabled'}`,
   );
-
-  // Daily auto-save: every 24h, summarize sessions that haven't been saved
   setInterval(
     () => {
-      const sessions = getAllSessions().map((s) => ({
-        id: s.id,
-        messages: s.messages,
-        lastSavedAt: s.lastSavedAt,
+      const sessions = getAllSessions().map(({ id, messages, lastSavedAt }) => ({
+        id,
+        messages,
+        lastSavedAt,
       }));
-      checkDailyAutosave(sessions, broadcastEvent).catch((err) => {
-        console.error(`[chat] daily auto-save error: ${(err as Error).message}`);
-      });
+      checkDailyAutosave(sessions, broadcastEvent).catch((err) =>
+        console.error(`[chat] daily auto-save error: ${(err as Error).message}`),
+      );
     },
     24 * 60 * 60 * 1000,
   );

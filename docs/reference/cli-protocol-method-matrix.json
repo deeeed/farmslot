@@ -822,6 +822,7 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
+    "packs.autoUpdate.status": { "surface": "rpc-only", "note": "Pack auto-update status." },
     "pairing.candidates": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."

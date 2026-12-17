@@ -227,6 +227,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'nodes.deploy': { classification: 'admin' },
   'nodes.list': { classification: 'operator' },
   'operator.snapshot': { classification: 'admin', reason: 'transitively invokes decision.list' },
+  'packs.autoUpdate.status': { classification: 'admin' },
   'pairing.candidates': { classification: 'admin' },
   'pairing.create': { classification: 'admin' },
   'pairing.exchange': { classification: 'admin' },

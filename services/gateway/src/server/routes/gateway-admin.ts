@@ -10,6 +10,7 @@ import {
   type GatewayUpdateParams,
   Methods,
   type NodeDrainParams,
+  type PackAutoUpdateStatusParams,
   type PairingCandidatesParams,
   type PairingCreateParams,
   type PrincipalBindNativeOwnerParams,
@@ -27,6 +28,7 @@ import { isClientPerformanceReport } from '@farmslot/protocol/performance';
 
 import { GatewayMethodError } from '../../core/method-error.js';
 import { pairingCandidates, pairingCreate } from '../../fleet/pairing.js';
+import { packsAutoUpdateStatus } from '../../host-services/pack-auto-update.js';
 import { clipList, clipPush, dropList } from '../../methods/clip.js';
 import { gatewayDrain, nodeDrain } from '../../methods/drain.js';
 import { gatewayDoctor } from '../../methods/gateway-doctor.js';
@@ -94,6 +96,7 @@ export const gatewayAdminRoutes: DomainRouteTable = {
   [Methods.GATEWAY_DOCTOR]: (p, { authRuntime }) =>
     gatewayDoctor(p as GatewayDoctorParams, authRuntime),
   [Methods.GATEWAY_DRAIN]: (p) => gatewayDrain(p as GatewayDrainParams),
+  [Methods.PACKS_AUTO_UPDATE_STATUS]: (p) => packsAutoUpdateStatus(p as PackAutoUpdateStatusParams),
   [Methods.RUNNER_MODEL_CATALOG]: (p, { state }) =>
     runnerModelCatalog(p, {
       legacyInterest: !upstreamObservers.manages(state, Methods.RUNNER_MODEL_CATALOG),

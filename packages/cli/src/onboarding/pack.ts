@@ -5,9 +5,16 @@
 // and one or more project dirs in the standard projects/<name>/ layout.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
-import { validateProjectRecipeConfig } from '@farmslot/protocol';
+import {
+  buildPackAutoUpdateStatus,
+  DEFAULT_PACK_AUTO_UPDATE_CONFIG,
+  evaluatePackAutoUpdateDoctorStatus,
+  parsePackAutoUpdateLine,
+  type PersistedPackAutoUpdateRecord,
+  validateProjectRecipeConfig,
+} from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import {
   listPackOwnedEntries,
@@ -39,6 +46,8 @@ export interface PackHooks {
   sync?: string;
   /** Pack smoke check; must exit 0 for `project add` to succeed. */
   smoke?: string;
+  /** Runs when the gateway is idle to keep the pack and workspace current. */
+  auto_update?: string;
 }
 
 export interface PackJson {
@@ -50,7 +59,13 @@ export interface PackJson {
   action_sheet?: string;
 }
 
-const HOOK_KEYS: ReadonlyArray<keyof PackHooks> = ['pre_add', 'post_add', 'sync', 'smoke'];
+const HOOK_KEYS: ReadonlyArray<keyof PackHooks> = [
+  'pre_add',
+  'post_add',
+  'sync',
+  'smoke',
+  'auto_update',
+];
 
 /** Structural validation of a parsed pack.json. Returns actionable errors; empty = valid. */
 export function validatePackJson(pack: unknown): string[] {
@@ -229,4 +244,57 @@ export function decideAddAction(existingHash: string | undefined, newHash: strin
 /** Expand onboarding template vars ({{workspace}}) in pack-declared strings. */
 export function expandPackVars(text: string, vars: { workspace: string }): string {
   return text.replaceAll('{{workspace}}', literalReplacement(vars.workspace));
+}
+
+/** Resolve a registered pack's local checkout dir using the same rule as resolvePackSource. */
+export const registeredPackDir = (ws: string, source: string): string =>
+  /^(https?|ssh|git):\/\//.test(source) || /^[\w.-]+@[\w.-]+:/.test(source)
+    ? join(ws, 'packs', basename(source).replace(/\.git$/, ''))
+    : resolve(source);
+
+/** Build `farmslot doctor` checks for every registered pack declaring `hooks.auto_update`. */
+export function packAutoUpdateDoctorChecks(
+  workspaceRoot: string,
+  packs: Record<string, { source: string }>,
+  options: { stateFile?: string; nowMs?: number } = {},
+): Array<{ name: string; ok: boolean; warn?: boolean; detail?: string; hint?: string }> {
+  const readJson = <T>(p: string): T | null => {
+    if (!existsSync(p)) return null;
+    try {
+      return JSON.parse(readFileSync(p, 'utf-8')) as T;
+    } catch {
+      return null;
+    }
+  };
+  const statePath =
+    options.stateFile ??
+    join(dirname(currentFarmPaths('gateway').state.dispatchQueue), 'pack-auto-update.json');
+  const stored =
+    readJson<{
+      active?: { pack?: string } | null;
+      packs?: Record<string, Partial<PersistedPackAutoUpdateRecord>>;
+    }>(statePath) ?? {};
+  return Object.entries(packs).flatMap(([name, packState]) => {
+    const hook = readJson<{ hooks?: { auto_update?: unknown } }>(
+      join(registeredPackDir(workspaceRoot, packState.source), 'pack.json'),
+    )?.hooks?.auto_update;
+    if (typeof hook !== 'string' || !hook.trim()) return [];
+    const saved = stored.packs?.[name];
+    const sibPath = saved?.log?.endsWith('.log')
+      ? saved.log.replace(/\.log$/, '.json')
+      : join(workspaceRoot, 'logs', 'auto-update.json');
+    const rawSib = existsSync(sibPath) ? readFileSync(sibPath, 'utf-8') : null;
+    const status = buildPackAutoUpdateStatus(
+      name,
+      saved,
+      rawSib ? parsePackAutoUpdateLine(rawSib) : null,
+      stored.active?.pack === name,
+      true,
+      DEFAULT_PACK_AUTO_UPDATE_CONFIG.interval_hours,
+      null,
+    );
+    return [
+      { name: `${name} auto-update`, ...evaluatePackAutoUpdateDoctorStatus(status, options.nowMs) },
+    ];
+  });
 }
