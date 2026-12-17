@@ -18,21 +18,21 @@ import {
 
 import { initPRQueueAdmission } from '../backlog/pr-admission.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { resetSlotIf } from '../core/state.js';
 import { farmslotRoot, loadProjectConfig } from '../fleet/state.js';
 import { PRRepairDispatcher } from '../pr-monitoring/dispatch.js';
 import { verifyPRSourceAccountChange } from '../pr-monitoring/github-account.js';
 import {
   defaultLongTermHandoffDeps,
+  defaultReconcileDeps,
   handoffRunToLongTermMonitoring,
   reconcileMonitoredPRWithWorkGraph,
   shouldAutoHandoffToLongTermMonitoring,
 } from '../pr-monitoring/long-term-handoff.js';
 import { PRPublicationEnrollment } from '../pr-monitoring/publication.js';
-import { sweepRepairWorktrees } from '../pr-monitoring/repair-workspace.js';
 import {
   PRMonitoringService,
   registerAutoLongTermHandoffHandler,
+  setActivePRMonitoringService,
 } from '../pr-monitoring/service.js';
 import { PRMonitorStore } from '../pr-monitoring/store.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
@@ -40,12 +40,15 @@ import { ownerAdminAuthority } from '../security/authorization.js';
 import {
   assertNoClientOwnerFields,
   currentSessionOriginator,
+  principalOwnerGeneration,
+  runPrincipalOwner,
   runWithPrincipalOwner,
 } from '../security/work-originator.js';
 
 let service: PRMonitoringService | undefined;
 let dispatcher: PRRepairDispatcher | undefined;
 let enrollment: PRPublicationEnrollment | undefined;
+let authRuntime: GatewayAuthRuntime | undefined;
 let publishPolicy: ((ownerId: string, policy: PRProjectMonitorPolicy) => void) | undefined;
 
 export function initPRMonitorDispatch(
@@ -78,6 +81,7 @@ export async function initPRMonitoring(
   poll: boolean,
 ): Promise<PRMonitoringService> {
   publishPolicy = (ownerId, policy) => publish(ownerId, Events.PR_WATCH_POLICY_UPDATED, { policy });
+  authRuntime = auth;
   service?.stop();
   const store = await PRMonitorStore.load(resolve(farmslotRoot(), '.pr-monitors.json'));
   const repairWorkspacesRoot = resolve(farmslotRoot(), '.pr-repair-workspaces');
@@ -93,16 +97,19 @@ export async function initPRMonitoring(
     undefined,
     undefined,
     async (monitor, previousObservation) => {
-      await reconcileMonitoredPRWithWorkGraph(monitor, previousObservation);
+      await reconcileMonitoredPRWithWorkGraph(
+        monitor,
+        previousObservation,
+        defaultReconcileDeps(monitoring),
+      );
     },
+    repairWorkspacesRoot,
   );
   service = monitoring;
+  setActivePRMonitoringService(monitoring);
   registerAutoLongTermHandoffHandler(maybeAutoHandoffRunToLongTermMonitoring);
   // Deterministic gateway startup orphan sweep for lazy off-slot PR repair worktrees.
-  await sweepRepairWorktrees({
-    rootDir: repairWorkspacesRoot,
-    monitors: store.snapshot().monitors,
-  }).catch((error: unknown) => {
+  await monitoring.sweepWorkspaces().catch((error: unknown) => {
     console.warn(
       `[pr-monitoring] startup repair-workspace orphan sweep failed: ${
         error instanceof Error ? error.message : String(error)
@@ -151,15 +158,35 @@ export async function maybeAutoHandoffRunToLongTermMonitoring(
   if (!shouldAutoHandoffToLongTermMonitoring(run, policies)) {
     return undefined;
   }
-  const ownerId =
-    run.createdByPrincipalId ??
-    run.nativeOwnerPrincipalId ??
-    policies.find((policy) => policy.enabled && policy.project === run.project)?.ownerId;
-  if (!ownerId) return undefined;
-  const result = await handoffRunToLongTermMonitoring(
-    { runId: run.id, ownerId, autoTransition: true },
-    defaultLongTermHandoffDeps(service, (slotId, targetRunId) =>
-      resetSlotIf(slotId, (slot) => slot.current_run_id === targetRunId),
+  const runOwner = runPrincipalOwner(run);
+  const matchingPolicy = policies.find(
+    (policy) =>
+      policy.enabled &&
+      policy.project === run.project &&
+      (!runOwner ||
+        (policy.ownerId === runOwner.ownerId &&
+          (policy.ownerGeneration ?? 0) === (runOwner.ownerGeneration ?? 0))),
+  );
+  const owner =
+    runOwner ??
+    (matchingPolicy
+      ? { ownerId: matchingPolicy.ownerId, ownerGeneration: matchingPolicy.ownerGeneration }
+      : undefined);
+  if (!owner) return undefined;
+  const authorized = authRuntime
+    ? ownerAdminAuthority(authRuntime)(owner.ownerId, owner.ownerGeneration ?? 0)
+    : true;
+  if (!authorized) return undefined;
+  const activeService = service;
+  const result = await runWithPrincipalOwner(owner, () =>
+    handoffRunToLongTermMonitoring(
+      {
+        runId: run.id,
+        ownerId: owner.ownerId,
+        ownerGeneration: owner.ownerGeneration ?? 0,
+        autoTransition: true,
+      },
+      defaultLongTermHandoffDeps(activeService),
     ),
   );
   return result.monitor;
@@ -179,10 +206,12 @@ async function handlePRWatchHandoff(
   ownerId: string,
   p: Record<string, unknown>,
 ) {
+  const ownerGeneration = principalOwnerGeneration(ownerId);
   const handoff = await handoffRunToLongTermMonitoring(
     {
       runId: string(p.runId, 'runId'),
       ownerId,
+      ownerGeneration,
       ...(p.policy !== undefined ? { policy: p.policy as PRMonitorPolicy } : {}),
       ...(p.account !== undefined ? { account: p.account as PRSourceAccount } : {}),
       ...(typeof p.pollIntervalMs === 'number' ? { pollIntervalMs: p.pollIntervalMs } : {}),
@@ -193,9 +222,7 @@ async function handlePRWatchHandoff(
       ...(typeof p.cooldownMs === 'number' ? { cooldownMs: p.cooldownMs } : {}),
       ...(p.autoTransition === true ? { autoTransition: true } : {}),
     },
-    defaultLongTermHandoffDeps(monitoring, (slotId, targetRunId) =>
-      resetSlotIf(slotId, (slot) => slot.current_run_id === targetRunId),
-    ),
+    defaultLongTermHandoffDeps(monitoring),
   );
   return {
     handled: true as const,
@@ -218,7 +245,17 @@ async function handlePRWatchPruneWorkspace(
     (typeof p.revision !== 'number' || !Number.isSafeInteger(p.revision) || p.revision < 1)
   )
     throw new Error('revision must be a positive integer');
-  const result = await monitoring.pruneWorkspace(id, ownerId, p.revision as number | undefined);
+  const machine = typeof p.machine === 'string' && p.machine.trim() ? p.machine.trim() : undefined;
+  const workspaceId =
+    typeof p.workspaceId === 'string' && p.workspaceId.trim() ? p.workspaceId.trim() : undefined;
+  const result = await monitoring.pruneWorkspace(
+    id,
+    ownerId,
+    p.revision as number | undefined,
+    machine || workspaceId
+      ? { ...(machine ? { machine } : {}), ...(workspaceId ? { workspaceId } : {}) }
+      : undefined,
+  );
   return {
     handled: true as const,
     value: {

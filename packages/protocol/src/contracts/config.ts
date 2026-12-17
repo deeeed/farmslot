@@ -517,6 +517,8 @@ export interface ProjectConfig {
   prepare?: ProjectPrepareConfig;
   /** ADR-039 Amendment 10: false opts the project out of training traces (default true). */
   traces?: { enabled: boolean };
+  /** ADR-078 per-project off-slot PR repair resource guardrails and structured check-tier rules. */
+  prRepair?: import('./pr-monitoring.js').PRRepairResourceGuardrails;
   /** Canonical static-review template and compatible frozen fixture guidance. */
   staticReview?: {
     templateId?: string;

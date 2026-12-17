@@ -168,20 +168,23 @@ export function constrainDirectWorkflowExecution(
   return selected;
 }
 
+interface DirectWorkflowDefaultsOptions {
+  purpose: 'preview' | 'queue' | 'run';
+  ownerId?: string;
+  excludingRunId?: string;
+  execution?: PRExecutionProfile;
+  prWork?: { kind?: string };
+}
+
 /** Apply farm defaults before legacy normalization, then choose through shared admission. */
 export async function resolveDirectWorkflowDefaults<T extends DirectWorkflowRequest>(
   original: T,
   project: Pick<ProjectConfig, 'workflowDefaults' | 'qa' | 'staticReview'> | null | undefined,
-  options: {
-    purpose: 'preview' | 'queue' | 'run';
-    ownerId?: string;
-    excludingRunId?: string;
-    execution?: PRExecutionProfile;
-  },
+  options: DirectWorkflowDefaultsOptions,
 ): Promise<DirectWorkflowDefaultsResult<T & DirectWorkflowRequest>> {
   if (original.flowType !== 'review-pr' && original.flowType !== 'qa') {
     resolveReviewQaDispatch(original, project?.qa);
-    assertReviewWorkspacePlacement(original);
+    assertReviewWorkspacePlacement({ ...original, prWork: options.prWork });
     return { params: original };
   }
   const flow =

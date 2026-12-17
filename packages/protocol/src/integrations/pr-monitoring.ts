@@ -1,17 +1,21 @@
-import type {
-  MonitoredPRIdentity,
-  PRExecutionChoice,
-  PRExecutionProfile,
-  PRMonitorConfig,
-  PRMonitorPolicy,
-  PRRepairExecutionProfile,
-  PRSlotExecutionChoice,
-  PRSlotExecutionProfile,
-  PRSourceAccount,
-  PRWorkspaceExecutionChoice,
-  PRWorkspaceExecutionProfile,
+import {
+  assertMonitoredPRIdentity,
+  monitoredPRKey,
+  monitoredPRUrl,
+  type PRExecutionChoice,
+  type PRExecutionProfile,
+  type PRMonitorConfig,
+  type PRMonitorPolicy,
+  type PRRepairExecutionProfile,
+  type PRSlotExecutionChoice,
+  type PRSlotExecutionProfile,
+  type PRSourceAccount,
+  type PRWorkspaceExecutionChoice,
+  type PRWorkspaceExecutionProfile,
 } from '../contracts/pr-monitoring.js';
 import { parseNativeProfileReference, sameNativeProfileReference } from '../rpc/native-profile.js';
+
+export { assertMonitoredPRIdentity, monitoredPRKey, monitoredPRUrl };
 
 function record(value: unknown, path: string): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -43,30 +47,6 @@ function integer(value: unknown, min: number, max: number, path: string): void {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
     throw new Error(`${path} must be an integer between ${min} and ${max}`);
   }
-}
-
-export function assertMonitoredPRIdentity(value: unknown): asserts value is MonitoredPRIdentity {
-  record(value, 'pr');
-  fields(value, ['host', 'repo', 'number'], 'pr');
-  text(value.host, 'pr.host');
-  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(value.host) || value.host.includes('..')) {
-    throw new Error('pr.host must be a hostname without a port or path');
-  }
-  text(value.repo, 'pr.repo');
-  if (!/^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/i.test(value.repo)) {
-    throw new Error('pr.repo must be owner/repository');
-  }
-  integer(value.number, 1, Number.MAX_SAFE_INTEGER, 'pr.number');
-}
-
-export function monitoredPRKey(pr: MonitoredPRIdentity): string {
-  assertMonitoredPRIdentity(pr);
-  return `${pr.host.toLowerCase()}/${pr.repo.toLowerCase()}#${pr.number}`;
-}
-
-export function monitoredPRUrl(pr: MonitoredPRIdentity): string {
-  assertMonitoredPRIdentity(pr);
-  return `https://${pr.host.toLowerCase()}/${pr.repo}/pull/${pr.number}`;
 }
 
 function assertWorkspaceExecutionOptions(value: Record<string, unknown>) {

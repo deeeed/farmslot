@@ -75,7 +75,11 @@ export function attachMonitoredPRsToOverlay(
     if (!monitor) continue;
     const monitoredPr = projectMonitoredPRForPlan(monitor);
     monitoredPrByOverlayView.set(view, monitoredPr);
-    if (view.executionStatus === 'succeeded' || view.executionStatus === 'reference') {
+    if (
+      monitoredPr.isZeroSlot &&
+      monitoredPr.lifecycle === 'active' &&
+      (view.executionStatus === 'succeeded' || view.executionStatus === 'reference')
+    ) {
       view.summary = monitoredPr.activeTierShortLabel
         ? `0-slot PR monitoring (Tier ${monitoredPr.activeTierShortLabel}, ${monitoredPr.openIncidentCount} open incidents).`
         : `0-slot PR monitoring (${monitoredPr.openIncidentCount} open incidents).`;
@@ -133,12 +137,10 @@ function renderPlanMonitoredPRSection(options: {
   graphs: readonly WorkGraphProjection[];
   selectedProjects?: readonly string[];
 }): TemplateResult | typeof nothing {
-  const items = collectMonitoredPRsForPlan({
-    monitors: options.monitors,
-    graphs: options.graphs,
-    selectedProjects: options.selectedProjects,
-  });
+  const items = collectMonitoredPRsForPlan(options);
   if (!items.length) return nothing;
+  const label = (item: PlanMonitoredPRProjection, zero: string, fallback: string) =>
+    item.isZeroSlot ? zero : item.lifecycle === 'paused' ? 'Paused' : fallback;
   return html`
     <section class="multi-graph-group" data-testid="plan-monitored-prs-section">
       <div class="multi-graph-group-head">
@@ -164,7 +166,7 @@ function renderPlanMonitoredPRSection(options: {
                   <div class="multi-graph-card-meta">
                     <span>${item.project ?? 'Monitored'}</span>
                     <span>/</span>
-                    <span>${item.isZeroSlot ? '0 slots' : 'Active run'}</span>
+                    <span>${label(item, '0 slots', 'Active run')}</span>
                     <span>/</span>
                     <span>${item.workspaceFootprintLabel}</span>
                   </div>
@@ -172,7 +174,7 @@ function renderPlanMonitoredPRSection(options: {
                 <span class=${`badge ${item.openIncidentCount > 0 ? 'waiting-for-slot' : 'ready'}`}>
                   ${item.openIncidentCount > 0
                     ? `${item.openIncidentCount} issue${item.openIncidentCount === 1 ? '' : 's'}`
-                    : '0-slot clean'}
+                    : label(item, '0-slot clean', 'Monitored')}
                 </span>
               </div>
               <div class="multi-graph-pills">

@@ -429,31 +429,31 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | --------------------------- | -------- | ---------------------------------------- | --- | ------------------------------------------------------------------------------------------------------ |
 | `prRules.list`              | rpc-only | `farmslot rpc prRules.list`              |     | Team PR trigger rules and durable review intake.                                                       |
 | `prRules.projectImport`     | rpc-only | `farmslot rpc prRules.projectImport`     |     | Inspect a GitHub Project/view and import typed filter mappings without saving policy or starting work. |
-| `prRules.teamSave`          | rpc-only |                                          |     | Team PR trigger rules and durable review intake.                                                       |
+| `prRules.teamSave`          | rpc-only | `farmslot rpc prRules.teamSave`          |     | Team PR trigger rules and durable review intake.                                                       |
 | `prRules.ruleSave`          | rpc-only | `farmslot rpc prRules.ruleSave`          |     | Team PR trigger rules and durable review intake.                                                       |
 | `prRules.preview`           | rpc-only | `farmslot rpc prRules.preview`           |     | Team PR trigger rules and durable review intake.                                                       |
-| `prRules.setEnabled`        | rpc-only |                                          |     | Team PR trigger rules and durable review intake.                                                       |
-| `prRules.scan`              | rpc-only |                                          |     | Team PR trigger rules and durable review intake.                                                       |
+| `prRules.setEnabled`        | rpc-only | `farmslot rpc prRules.setEnabled`        |     | Team PR trigger rules and durable review intake.                                                       |
+| `prRules.scan`              | rpc-only | `farmslot rpc prRules.scan`              |     | Team PR trigger rules and durable review intake.                                                       |
 | `prRules.acknowledgeAction` | rpc-only | `farmslot rpc prRules.acknowledgeAction` |     | Acknowledge a rule notification for the authenticated recipient.                                       |
 | `prRules.accept`            | rpc-only | `farmslot rpc prRules.accept`            |     | Accept or defer durable PR review intake.                                                              |
 | `prRules.defer`             | rpc-only | `farmslot rpc prRules.defer`             |     | Accept or defer durable PR review intake.                                                              |
 
 ## prWatch.\*
 
-| Method                      | Surface  | CLI command | TUI | Note                                                                                                   |
-| --------------------------- | -------- | ----------- | --- | ------------------------------------------------------------------------------------------------------ |
-| `prWatch.list`              | rpc-only |             |     | Persistent PR subscriptions; shared with Command Center and Companion.                                 |
-| `prWatch.get`               | rpc-only |             |     | Persistent PR subscriptions; shared with Command Center and Companion.                                 |
-| `prWatch.subscribe`         | rpc-only |             |     | Persistent PR subscriptions; shared with Command Center and Companion.                                 |
-| `prWatch.configure`         | rpc-only |             |     | Persistent PR subscriptions; shared with Command Center and Companion.                                 |
-| `prWatch.lifecycle`         | rpc-only |             |     | Persistent PR subscriptions; shared with Command Center and Companion.                                 |
-| `prWatch.acknowledge`       | rpc-only |             |     | Persistent PR subscriptions; shared with Command Center and Companion.                                 |
-| `prWatch.refresh`           | rpc-only |             |     | Persistent PR subscriptions; shared with Command Center and Companion.                                 |
-| `prWatch.repair`            | rpc-only |             |     | Request repair of monitored PR incidents with explicit execution selection.                            |
-| `prWatch.handoff`           | rpc-only |             |     | Move a published PR run into 0-slot long-term monitoring, release its slot, and advance the WorkGraph. |
-| `prWatch.escalate`          | rpc-only |             |     | Escalate a 0-slot monitored PR repair from Tier A/B to Tier C full-slot execution.                     |
-| `prWatch.pruneWorkspace`    | rpc-only |             |     | Prune a materialized lazy detached-HEAD off-slot PR repair worktree back to 0 MB idle.                 |
-| `prWatch.projectPolicy.set` | rpc-only |             |     | Opt into monitoring newly published PRs per project.                                                   |
+| Method                      | Surface  | CLI command                              | TUI | Note                                                                        |
+| --------------------------- | -------- | ---------------------------------------- | --- | --------------------------------------------------------------------------- |
+| `prWatch.list`              | rpc-only | `farmslot rpc prWatch.list`              |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
+| `prWatch.get`               | rpc-only | `farmslot rpc prWatch.get`               |     | PR                                                                          |
+| `prWatch.subscribe`         | rpc-only | `farmslot rpc prWatch.subscribe`         |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
+| `prWatch.configure`         | rpc-only | `farmslot rpc prWatch.configure`         |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
+| `prWatch.lifecycle`         | rpc-only | `farmslot rpc prWatch.lifecycle`         |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
+| `prWatch.acknowledge`       | rpc-only | `farmslot rpc prWatch.acknowledge`       |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
+| `prWatch.refresh`           | rpc-only | `farmslot rpc prWatch.refresh`           |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
+| `prWatch.repair`            | rpc-only | `farmslot rpc prWatch.repair`            |     | Request repair of monitored PR incidents with explicit execution selection. |
+| `prWatch.handoff`           | rpc-only |                                          |     | Handoff PR run to 0-slot watch.                                             |
+| `prWatch.escalate`          | rpc-only |                                          |     | Escalate PR repair to Tier C.                                               |
+| `prWatch.pruneWorkspace`    | rpc-only |                                          |     | Prune PR repair worktree.                                                   |
+| `prWatch.projectPolicy.set` | rpc-only | `farmslot rpc prWatch.projectPolicy.set` |     | Opt into monitoring newly published PRs per project.                        |
 
 ## recipe.\*
 

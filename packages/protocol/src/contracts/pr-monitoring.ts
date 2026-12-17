@@ -69,6 +69,12 @@ export interface PRWorkReference {
 
 export type PRRepairTier = 'tier-a' | 'tier-b' | 'tier-c';
 
+export interface PRRepairCheckRule {
+  /** Exact CI check name matched structurally against incident.signal.checkName. */
+  checkName: string;
+  tier: PRRepairTier;
+}
+
 export interface PRRepairResourceGuardrails {
   /** Maximum concurrent off-slot (Tier A/B) light repairs per node. Defaults to 1. */
   maxConcurrentLightRepairs?: number;
@@ -82,6 +88,8 @@ export interface PRRepairResourceGuardrails {
   allowTierB?: boolean;
   /** Optional shared package cache or CoW dependency source path for Tier B opt-in. */
   tierBSharedCachePath?: string;
+  /** Optional explicit structured check-name to tier routing rules configured per project. */
+  checkTierRules?: PRRepairCheckRule[];
 }
 
 export interface PRRepairWorkspaceSnapshot {
@@ -308,6 +316,8 @@ export interface PRWatchEscalateParams {
 export interface PRWatchPruneWorkspaceParams {
   id: string;
   revision?: number;
+  machine?: string;
+  workspaceId?: string;
 }
 export interface PRWatchPruneWorkspaceResult {
   monitor: PRMonitor;
@@ -345,4 +355,53 @@ export interface PlanMonitoredPRProjection {
   workspaceFootprintLabel: string;
   prsRouteHash: string;
   repairRunRouteHash?: string;
+}
+
+export function assertMonitoredPRIdentity(value: unknown): asserts value is MonitoredPRIdentity {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('pr must be an object');
+  }
+  const obj = value as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (key !== 'host' && key !== 'repo' && key !== 'number') {
+      throw new Error(`pr.${key} is not supported`);
+    }
+  }
+  if (
+    typeof obj.host !== 'string' ||
+    !obj.host.trim() ||
+    obj.host !== obj.host.trim() ||
+    obj.host.length > 256 ||
+    !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(obj.host) ||
+    obj.host.includes('..')
+  ) {
+    throw new Error('pr.host must be a hostname without a port or path');
+  }
+  if (
+    typeof obj.repo !== 'string' ||
+    !obj.repo.trim() ||
+    obj.repo !== obj.repo.trim() ||
+    obj.repo.length > 256 ||
+    !/^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/i.test(obj.repo)
+  ) {
+    throw new Error('pr.repo must be owner/repository');
+  }
+  if (
+    typeof obj.number !== 'number' ||
+    !Number.isSafeInteger(obj.number) ||
+    obj.number < 1 ||
+    obj.number > Number.MAX_SAFE_INTEGER
+  ) {
+    throw new Error('pr.number must be an integer between 1 and 9007199254740991');
+  }
+}
+
+export function monitoredPRKey(pr: MonitoredPRIdentity): string {
+  assertMonitoredPRIdentity(pr);
+  return `${pr.host.toLowerCase()}/${pr.repo.toLowerCase()}#${pr.number}`;
+}
+
+export function monitoredPRUrl(pr: MonitoredPRIdentity): string {
+  assertMonitoredPRIdentity(pr);
+  return `https://${pr.host.toLowerCase()}/${pr.repo}/pull/${pr.number}`;
 }

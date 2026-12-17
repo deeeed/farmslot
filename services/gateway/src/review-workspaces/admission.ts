@@ -424,8 +424,32 @@ export function assertReviewWorkspaceAdmitted(
   assertReviewWorkspaceCapacity(admission.pool.machine, admission.limit, excludingRunId);
 }
 
+export function isOffSlotPRRepairPlacement(input: {
+  flowType: string;
+  prWork?: { kind?: string };
+  reviewWorkspaceTarget?: { machine: string };
+}): boolean {
+  return Boolean(
+    input.reviewWorkspaceTarget &&
+    input.flowType === 'pr-complete' &&
+    input.prWork?.kind === 'repair',
+  );
+}
+
+export function isWorkspaceExecutionRun(input: {
+  flowType: string;
+  prWork?: { kind?: string };
+  reviewWorkspaceTarget?: { machine: string };
+}): boolean {
+  return Boolean(
+    input.reviewWorkspaceTarget &&
+    (input.flowType === 'review-pr' || isOffSlotPRRepairPlacement(input)),
+  );
+}
+
 export function assertReviewWorkspacePlacement(input: {
   flowType: string;
+  prWork?: { kind?: string };
   reviewValidationDepth?: import('@farmslot/protocol').ReviewValidationDepth;
   reviewWorkspaceTarget?: { machine: string };
   slotId?: string | null;
@@ -441,15 +465,13 @@ export function assertReviewWorkspacePlacement(input: {
     }
     return;
   }
-  if (
-    input.flowType !== 'review-pr' ||
-    input.reviewValidationDepth === 'full-live' ||
-    input.slotId ||
-    input.allowedSlots?.length
-  ) {
+  const allowedReview =
+    input.flowType === 'review-pr' && input.reviewValidationDepth !== 'full-live';
+  const allowedRepair = input.flowType === 'pr-complete' && input.prWork?.kind === 'repair';
+  if ((!allowedReview && !allowedRepair) || input.slotId || input.allowedSlots?.length) {
     throw new GatewayMethodError(
       'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
-      'Workspace Review requires a machine target without slot placement constraints',
+      'Workspace execution requires a static review or off-slot PR repair machine target without slot placement constraints',
     );
   }
   if (

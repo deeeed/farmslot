@@ -4,6 +4,8 @@ import {
   assertPRMonitorConfig,
   assertPRRepairExecutionProfile,
   monitoredPRKey,
+  type PRMonitor,
+  type PRMonitorIncident,
 } from '@farmslot/protocol';
 
 import { ownerGenerationSchema, samePrincipalOwner } from '../security/work-originator.js';
@@ -353,4 +355,105 @@ export function decodeMonitorStore(value: unknown): PRMonitorStoreData {
     enrollments.add(key);
   }
   return value;
+}
+
+function buildRepairHistoryMap(
+  monitors: readonly PRMonitor[],
+  historyKey: (monitor: PRMonitor, incident: PRMonitorIncident) => string,
+) {
+  const history = new Map<
+    string,
+    { runs: Set<string>; lastAttemptAt?: string; handledAt?: string }
+  >();
+  for (const monitor of monitors) {
+    for (const incident of monitor.incidents) {
+      const key = historyKey(monitor, incident);
+      const entry = history.get(key) ?? { runs: new Set<string>() };
+      for (const repair of monitor.repairs ?? [])
+        if (repair.runId && repair.incidentIds.includes(incident.id)) entry.runs.add(repair.runId);
+      if (
+        incident.lastAttemptAt &&
+        (!entry.lastAttemptAt || incident.lastAttemptAt > entry.lastAttemptAt)
+      )
+        entry.lastAttemptAt = incident.lastAttemptAt;
+      if (incident.handledAt && (!entry.handledAt || incident.handledAt > entry.handledAt))
+        entry.handledAt = incident.handledAt;
+      history.set(key, entry);
+    }
+  }
+  return history;
+}
+
+function applyHistoryToMonitor(
+  monitor: PRMonitor,
+  history: Map<string, { runs: Set<string>; lastAttemptAt?: string; handledAt?: string }>,
+  historyKey: (monitor: PRMonitor, incident: PRMonitorIncident) => string,
+): boolean {
+  // Execution history belongs to these known incident revisions even while provider
+  // observations are stale. Fresh provider reads must not erase repair limits or handling.
+  const manual = monitor.repairs?.some(
+    (repair) =>
+      repair.mode === 'manual' && repair.state !== 'finished' && repair.state !== 'cancelled',
+  );
+  let changed = false;
+  for (const incident of monitor.incidents) {
+    const entry = history.get(historyKey(monitor, incident));
+    if (!entry) continue;
+    if (entry.runs.size > incident.attemptCount) {
+      incident.attemptCount = entry.runs.size;
+      changed = true;
+    }
+    if (
+      entry.lastAttemptAt &&
+      (!incident.lastAttemptAt || incident.lastAttemptAt < entry.lastAttemptAt)
+    ) {
+      incident.lastAttemptAt = entry.lastAttemptAt;
+      changed = true;
+    }
+    if (
+      !manual &&
+      !incident.handledAt &&
+      entry.handledAt &&
+      (incident.signal.kind === 'review' || incident.signal.kind === 'feedback')
+    ) {
+      incident.handledAt = entry.handledAt;
+      incident.waitingReason = 'This feedback revision was handled by a prior authorized repair';
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Share execution deduplication, never credentials, report contents or another owner's run links. */
+export function reconcileMonitorRepairHistory(
+  data: PRMonitorStoreData,
+  touch: (monitor: PRMonitor) => void,
+): void {
+  // Subscriptions can first observe different attempts in the same failure
+  // chain. Join their chains only where the same incident proves overlap.
+  // Check names alone would also join failures after confirmed recovery.
+  const parents = new Map<string, string>();
+  const root = (key: string): string => {
+    const parent = parents.get(key);
+    if (!parent || parent === key) return key;
+    const result = root(parent);
+    parents.set(key, result);
+    return result;
+  };
+  const incidentKey = (monitor: PRMonitor, id: string) =>
+    `${monitoredPRKey(monitor.config.pr)}:${id}`;
+  for (const monitor of data.monitors) {
+    for (const incident of monitor.incidents) {
+      if (!incident.repairChainId) continue;
+      const member = root(incidentKey(monitor, incident.id));
+      const chain = root(incidentKey(monitor, incident.repairChainId));
+      if (member !== chain) parents.set(member, chain);
+    }
+  }
+  const historyKey = (monitor: PRMonitor, incident: PRMonitorIncident) =>
+    root(incidentKey(monitor, incident.id));
+  const history = buildRepairHistoryMap(data.monitors, historyKey);
+  for (const monitor of data.monitors) {
+    if (applyHistoryToMonitor(monitor, history, historyKey)) touch(monitor);
+  }
 }

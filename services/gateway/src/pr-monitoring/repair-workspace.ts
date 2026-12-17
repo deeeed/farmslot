@@ -4,9 +4,7 @@ import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs
 import path from 'node:path';
 
 import {
-  monitoredPRKey,
   type PRMonitor,
-  type PRMonitorIncident,
   type PRRepairTier,
   type PRRepairWorkspaceSnapshot,
 } from '@farmslot/protocol';
@@ -20,7 +18,6 @@ import {
   type LightRepairAdmissionInput,
   type ResolvedPRRepairGuardrails,
 } from './repair-plan.js';
-import type { PRMonitorStoreData } from './store.js';
 
 export const REPAIR_WORKSPACE_META_FILE = 'repair-workspace.meta.json';
 
@@ -60,6 +57,14 @@ export interface PushDetachedRepairHeadInput {
   headBranch: string;
   expectedRemoteHeadSha?: string;
   remoteName?: string;
+  env?: Record<string, string>;
+  credentialToken?: string;
+}
+
+export interface MarkRepairWorktreeIdleInput {
+  snapshot: PRRepairWorkspaceSnapshot;
+  idleTtlMs?: number;
+  now?: () => Date;
 }
 
 export interface SweepRepairWorktreesInput {
@@ -76,20 +81,45 @@ export interface SweepRepairWorktreesResult {
   orphanCount: number;
 }
 
-async function runGit(repoOrCwd: string, args: string[]): Promise<string> {
+async function runGit(
+  repoOrCwd: string,
+  args: string[],
+  options: { env?: Record<string, string>; credentialToken?: string } = {},
+): Promise<string> {
+  const credentialArgs = options.credentialToken
+    ? [
+        '-c',
+        'credential.helper=',
+        '-c',
+        'credential.helper=!f() { test "$1" = get && printf "username=x-access-token\\npassword=%s\\n" "$FARMSLOT_GIT_TOKEN"; }; f',
+      ]
+    : [];
   const command = [
     'git',
     '-c',
     'core.hooksPath=/dev/null',
     '-c',
     'core.fsmonitor=false',
+    ...credentialArgs,
     '-C',
     repoOrCwd,
     ...args,
   ]
     .map(shellQuote)
     .join(' ');
-  const result = await readLocalCommand(command, { cwd: repoOrCwd, timeout: 60_000 });
+  const env =
+    options.env || options.credentialToken
+      ? {
+          ...(options.env ?? {}),
+          GIT_TERMINAL_PROMPT: '0',
+          ...(options.credentialToken ? { FARMSLOT_GIT_TOKEN: options.credentialToken } : {}),
+        }
+      : undefined;
+  const result = await readLocalCommand(command, {
+    cwd: repoOrCwd,
+    timeout: 60_000,
+    ...(env ? { env } : {}),
+  });
   if (result.exitCode !== 0) {
     throw new Error(result.stderr.trim() || result.stdout.trim() || `git ${args[0]} failed`);
   }
@@ -257,28 +287,82 @@ export async function materializeRepairWorktree(
 
 /**
  * Push a detached-HEAD repair commit to the PR's remote branch using `HEAD:refs/heads/<branch>`.
- * Verifies the expected remote head SHA before pushing so concurrent human pushes are never overwritten.
+ * Uses atomic `--force-with-lease=refs/heads/<branch>:<expectedRemoteHeadSha>` whenever an
+ * expected remote head SHA is supplied so concurrent human pushes are never overwritten.
  */
 export async function pushDetachedRepairHead(
   input: PushDetachedRepairHeadInput,
 ): Promise<{ pushedSha: string }> {
   const remoteName = input.remoteName ?? 'origin';
+  const pushedSha = await runGit(input.checkoutPath, ['rev-parse', 'HEAD']);
+  const pushArgs = ['push', remoteName, `HEAD:refs/heads/${input.headBranch}`];
   if (input.expectedRemoteHeadSha) {
-    const lsRemote = await runGit(input.checkoutPath, [
-      'ls-remote',
-      remoteName,
-      `refs/heads/${input.headBranch}`,
-    ]);
-    const remoteSha = lsRemote.split(/\s+/)[0] ?? '';
-    if (remoteSha && remoteSha !== input.expectedRemoteHeadSha) {
+    pushArgs.push(
+      `--force-with-lease=refs/heads/${input.headBranch}:${input.expectedRemoteHeadSha}`,
+    );
+  }
+  try {
+    await runGit(input.checkoutPath, pushArgs, {
+      env: input.env,
+      credentialToken: input.credentialToken,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (input.expectedRemoteHeadSha && /stale info|rejected|fetch first/i.test(message)) {
       throw new Error(
-        `Remote branch ${input.headBranch} moved to ${remoteSha} (expected ${input.expectedRemoteHeadSha}); refusing to overwrite concurrent commits`,
+        `Remote branch ${input.headBranch} moved from expected ${input.expectedRemoteHeadSha}; refusing to overwrite concurrent commits (${message})`,
+        { cause: error },
       );
     }
+    throw error;
   }
-  const pushedSha = await runGit(input.checkoutPath, ['rev-parse', 'HEAD']);
-  await runGit(input.checkoutPath, ['push', remoteName, `HEAD:refs/heads/${input.headBranch}`]);
   return { pushedSha };
+}
+
+/** Refresh disk usage and idle TTL after a repair run finishes or fails. */
+export async function markRepairWorktreeIdle(
+  input: MarkRepairWorktreeIdleInput,
+): Promise<PRRepairWorkspaceSnapshot> {
+  const wrapperDir = path.dirname(input.snapshot.checkoutPath);
+  const diskBytes = await measureDirectoryBytes(wrapperDir);
+  let headSha = input.snapshot.headSha;
+  if (existsSync(input.snapshot.checkoutPath)) {
+    try {
+      headSha = await runGit(input.snapshot.checkoutPath, ['rev-parse', 'HEAD']);
+    } catch (headError) {
+      // Retain last known headSha if the worktree checkout was interrupted before git initialized.
+      console.warn('[pr-repair-workspace] rev-parse HEAD warning during idle settle:', headError);
+    }
+  }
+  const nowDate = input.now ? input.now() : new Date();
+  const lastUsedAt = nowDate.toISOString();
+  const idleExpiresAt = new Date(
+    nowDate.getTime() + (input.idleTtlMs ?? DEFAULT_REPAIR_IDLE_TTL_MS),
+  ).toISOString();
+  const metaPath = path.join(wrapperDir, REPAIR_WORKSPACE_META_FILE);
+  if (existsSync(metaPath)) {
+    try {
+      const existing = JSON.parse(await readFile(metaPath, 'utf8')) as RepairWorkspaceMetadata;
+      const updatedMeta: RepairWorkspaceMetadata = {
+        ...existing,
+        headSha,
+        lastUsedAt,
+        idleExpiresAt,
+      };
+      await writeFile(metaPath, JSON.stringify(updatedMeta, null, 2), 'utf8');
+    } catch (metaError) {
+      // Corrupt metadata is left for deterministic sweep recovery.
+      console.warn('[pr-repair-workspace] metadata update warning during idle settle:', metaError);
+    }
+  }
+  return {
+    ...input.snapshot,
+    headSha,
+    state: 'idle',
+    diskBytes,
+    lastUsedAt,
+    idleExpiresAt,
+  };
 }
 
 export async function pruneRepairWorktree(params: {
@@ -389,100 +473,4 @@ export async function sweepRepairWorktrees(
   }
 
   return { prunedWorkspaceIds, prunedMonitorIds, reclaimedBytes, orphanCount };
-}
-
-function buildRepairHistoryMap(
-  monitors: readonly PRMonitor[],
-  historyKey: (monitor: PRMonitor, incident: PRMonitorIncident) => string,
-) {
-  const history = new Map<
-    string,
-    { runs: Set<string>; lastAttemptAt?: string; handledAt?: string }
-  >();
-  for (const monitor of monitors) {
-    for (const incident of monitor.incidents) {
-      const key = historyKey(monitor, incident);
-      const entry = history.get(key) ?? { runs: new Set<string>() };
-      for (const repair of monitor.repairs ?? [])
-        if (repair.runId && repair.incidentIds.includes(incident.id)) entry.runs.add(repair.runId);
-      if (
-        incident.lastAttemptAt &&
-        (!entry.lastAttemptAt || incident.lastAttemptAt > entry.lastAttemptAt)
-      )
-        entry.lastAttemptAt = incident.lastAttemptAt;
-      if (incident.handledAt && (!entry.handledAt || incident.handledAt > entry.handledAt))
-        entry.handledAt = incident.handledAt;
-      history.set(key, entry);
-    }
-  }
-  return history;
-}
-
-function applyHistoryToMonitor(
-  monitor: PRMonitor,
-  history: Map<string, { runs: Set<string>; lastAttemptAt?: string; handledAt?: string }>,
-  historyKey: (monitor: PRMonitor, incident: PRMonitorIncident) => string,
-): boolean {
-  const manual = monitor.repairs?.some(
-    (repair) =>
-      repair.mode === 'manual' && repair.state !== 'finished' && repair.state !== 'cancelled',
-  );
-  let changed = false;
-  for (const incident of monitor.incidents) {
-    const entry = history.get(historyKey(monitor, incident));
-    if (!entry) continue;
-    if (entry.runs.size > incident.attemptCount) {
-      incident.attemptCount = entry.runs.size;
-      changed = true;
-    }
-    if (
-      entry.lastAttemptAt &&
-      (!incident.lastAttemptAt || incident.lastAttemptAt < entry.lastAttemptAt)
-    ) {
-      incident.lastAttemptAt = entry.lastAttemptAt;
-      changed = true;
-    }
-    if (
-      !manual &&
-      !incident.handledAt &&
-      entry.handledAt &&
-      (incident.signal.kind === 'review' || incident.signal.kind === 'feedback')
-    ) {
-      incident.handledAt = entry.handledAt;
-      incident.waitingReason = 'This feedback revision was handled by a prior authorized repair';
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-/** Share execution deduplication, never credentials, report contents or another owner's run links. */
-export function reconcileMonitorRepairHistory(
-  data: PRMonitorStoreData,
-  touch: (monitor: PRMonitor) => void,
-): void {
-  const parents = new Map<string, string>();
-  const root = (key: string): string => {
-    const parent = parents.get(key);
-    if (!parent || parent === key) return key;
-    const result = root(parent);
-    parents.set(key, result);
-    return result;
-  };
-  const incidentKey = (monitor: PRMonitor, id: string) =>
-    `${monitoredPRKey(monitor.config.pr)}:${id}`;
-  for (const monitor of data.monitors) {
-    for (const incident of monitor.incidents) {
-      if (!incident.repairChainId) continue;
-      const member = root(incidentKey(monitor, incident.id));
-      const chain = root(incidentKey(monitor, incident.repairChainId));
-      if (member !== chain) parents.set(member, chain);
-    }
-  }
-  const historyKey = (monitor: PRMonitor, incident: PRMonitorIncident) =>
-    root(incidentKey(monitor, incident.id));
-  const history = buildRepairHistoryMap(data.monitors, historyKey);
-  for (const monitor of data.monitors) {
-    if (applyHistoryToMonitor(monitor, history, historyKey)) touch(monitor);
-  }
 }

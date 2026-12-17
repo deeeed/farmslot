@@ -39,6 +39,7 @@ import {
 } from '../shared/work-inventory-table.js';
 
 import { prAttentionReasons } from './pr-attention.js';
+import { renderPRDetailHandoffAction, renderPRRowZeroSlotBadges } from './pr-automation-cards.js';
 import type { PRAutomationInventory, PRAutomationPanel } from './pr-automation-panel.js';
 import { renderPrBoardSkeleton } from './pr-board-skeleton.js';
 import {
@@ -51,13 +52,7 @@ import {
   type PRLayout,
 } from './pr-board-url-state.js';
 import { buildPRDashboardScopeSummary } from './pr-filters.js';
-import {
-  latestActivityTs,
-  RECOMMENDATION_LABEL,
-  recommendationColor,
-  renderPRDetailHandoffAction,
-  renderPRRowZeroSlotBadges,
-} from './pr-monitor-form.js';
+import { RECOMMENDATION_LABEL, recommendationColor } from './pr-monitor-form.js';
 import { PR_REVIEW_QUEUE_GROUPS, prReviewQueue } from './pr-review-queue.js';
 import { prReviewReadiness, reviewRunLabel } from './pr-review-status.js';
 import {
@@ -84,6 +79,17 @@ import {
 import { prWorkspaceStyles } from './pr-workspace-styles.js';
 
 type PRSortMode = 'group' | 'date';
+
+function latestActivityTs(pr: PRStatus): number {
+  if (pr.botComments?.length) {
+    const newest = pr.botComments.reduce(
+      (max, c) => Math.max(max, Date.parse(c.createdAt) || 0),
+      0,
+    );
+    if (newest > 0) return newest;
+  }
+  return pr.pr;
+}
 
 interface KanbanColumn {
   id: string;

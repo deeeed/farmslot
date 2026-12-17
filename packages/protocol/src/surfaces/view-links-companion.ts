@@ -132,7 +132,13 @@ export function mapCompanionSimplePathToViewRoute(
   one: (key: string) => string,
   route: BuildViewRoute,
 ): string | null {
-  if (path === '/pr-automation') return route('prs', { prSection: 'automation' });
+  if (path === '/pr-automation') {
+    const monitorId = one('monitorId');
+    return route('prs', {
+      prSection: 'automation',
+      ...(monitorId && VIEW_ID_RE.test(monitorId) ? { monitorId } : {}),
+    });
+  }
   if (path === '/roadmap') return route('plan', { tab: 'ideas' });
   if (path === '/work-graphs') return route('plan', { tab: 'graph' });
   if (path === '/native-file') return mapCompanionNativeFile(one, route);

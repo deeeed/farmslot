@@ -419,17 +419,17 @@ export class PRAutomationPanel extends LitElement {
         this.requestUpdate();
         return;
       }
+      const { pr: _pr, project, teamId: _team, ...policyConfig } = config;
+      const autoHandoff =
+        event.detail.autoHandoffToLongTermMonitoring ??
+        this.selectedPolicy?.config.autoHandoffToLongTermMonitoring;
       result = await this.mutateEditor(Methods.PR_WATCH_PROJECT_POLICY_SET, {
-        project: config.project,
+        project,
         enabled: event.detail.enabled,
         revision: this.selectedPolicy?.revision,
         config: {
-          account: config.account,
-          policy: config.policy,
-          pollIntervalMs: config.pollIntervalMs,
-          watchedChecks: config.watchedChecks,
-          automaticAttemptLimit: config.automaticAttemptLimit,
-          cooldownMs: config.cooldownMs,
+          ...policyConfig,
+          ...(autoHandoff !== undefined ? { autoHandoffToLongTermMonitoring: autoHandoff } : {}),
         },
       });
     } else
@@ -471,28 +471,22 @@ export class PRAutomationPanel extends LitElement {
   private renderEditor(disabled: boolean) {
     if (!this.editor) return nothing;
     const controller = this.controller;
+    const titles: Record<NonNullable<typeof this.editor>, string> = {
+      team: 'Team policy',
+      rule: 'Trigger rule',
+      request: 'Request PR review / QA',
+      policy: 'Project publication monitoring',
+      repair: 'Request PR repair',
+      monitor: 'PR monitoring',
+    };
     return html`<section aria-label="PR automation editor">
       <div class="row">
-        <h3>
-          ${this.editor === 'team'
-            ? 'Team policy'
-            : this.editor === 'rule'
-              ? 'Trigger rule'
-              : this.editor === 'request'
-                ? 'Request PR review / QA'
-                : this.editor === 'policy'
-                  ? 'Project publication monitoring'
-                  : this.editor === 'repair'
-                    ? 'Request PR repair'
-                    : 'PR monitoring'}
-        </h3>
-        <span class="spacer"></span
-        ><button
+        <h3>${titles[this.editor]}</h3>
+        <span class="spacer"></span>
+        <button
           data-testid="pr-automation-editor-close"
           ?disabled=${controller.busy}
-          @click=${() => {
-            this.closeEditor();
-          }}
+          @click=${() => this.closeEditor()}
         >
           Close editor
         </button>
@@ -602,6 +596,7 @@ export class PRAutomationPanel extends LitElement {
                     )
                   : controller.projects}
                 .slots=${controller.slots}
+                .initialAutoHandoff=${this.selectedPolicy?.config.autoHandoffToLongTermMonitoring}
                 .disabled=${disabled}
                 @monitor-save=${this.saveMonitor}
               ></pr-monitor-form>`
@@ -617,7 +612,9 @@ export class PRAutomationPanel extends LitElement {
                   .disabled=${disabled}
                   @review-request=${async (event: CustomEvent<PRReviewRequest>) => {
                     if (
-                      await this.mutateEditor(Methods.PR_REVIEW_REQUEST, { request: event.detail })
+                      await this.mutateEditor(Methods.PR_REVIEW_REQUEST, {
+                        request: event.detail,
+                      })
                     ) {
                       this.closeEditor();
                       this.selectPR(event.detail.pr, 'review');

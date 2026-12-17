@@ -16,6 +16,7 @@ import {
   type RunStep,
 } from '@farmslot/protocol';
 
+import { attemptDetachedAutoLongTermHandoff } from '../pr-monitoring/service.js';
 import { getAllRuns, getRun, persistRunNow, updateRun, updateRunStep } from '../runs/store.js';
 
 import { getMachineParkingMethodPort } from './method-ports.js';
@@ -84,8 +85,8 @@ export interface DetachedCiWatchDependencies {
   requiresFinalOperatorGate?(run: Run): boolean;
   /** Invoked when a watched PR merges or pushes a new head SHA for stacked child restack. */
   onParentPrObserved?(observation: DetachedParentPrObservation): Promise<void> | void;
-  /** Optional ADR-078 callback invoked after a detached watch settles to enroll 0-slot long-term PR monitoring. */
-  onLongTermMonitoringHandoff?(run: Run): Promise<void> | void;
+  /** Optional ADR-078 callback enrolling 0-slot long-term PR monitoring before clearing detached watch. */
+  onLongTermMonitoringHandoff?(run: Run): Promise<unknown> | unknown;
   now(): string;
 }
 
@@ -237,7 +238,7 @@ function defaultDetachedCiWatchDeps(): DetachedCiWatchDependencies {
     },
     onLongTermMonitoringHandoff: async (run) => {
       const { invokeAutoLongTermHandoff } = await import('../pr-monitoring/service.js');
-      await invokeAutoLongTermHandoff(run);
+      return invokeAutoLongTermHandoff(run);
     },
     fetchStatus: defaultFetchDetachedCiStatus,
     now: () => new Date().toISOString(),
@@ -289,12 +290,71 @@ async function notifyParentPrObserved(
       mergeSha: verdict.mergeSha,
     });
   } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
     console.warn(
-      `[detached-ci-watch] stacked-PR restack hook failed for run ${run.id.slice(0, 8)}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      `[detached-ci-watch] stacked-PR restack hook failed for run ${run.id.slice(0, 8)}: ${msg}`,
     );
   }
+}
+
+async function settlePassedDetachedRun(
+  deps: DetachedCiWatchDependencies,
+  latest: Run,
+  verdict: Extract<DetachedCiStatus, { state: 'passed' }>,
+  now: string,
+): Promise<'settled' | 'deferred'> {
+  const park = latest.park!;
+  const needsDecision = deps.requiresFinalOperatorGate
+    ? deps.requiresFinalOperatorGate(latest)
+    : latest.decisions.some((decision) => !decision.resolvedAt);
+  const ciStep = latest.steps.find((step) => step.name === PipelineSteps.CI_WATCH);
+  if (ciStep && ciStep.status !== 'done') {
+    deps.updateRunStep(latest.id, PipelineSteps.CI_WATCH, {
+      status: 'done',
+      completedAt: now,
+      detail: verdict.summary ?? 'CI passed while parked (detached watch)',
+      outputs: {
+        ...(ciStep.outputs ?? {}),
+        result: 'passed',
+        detachedCiWatch: true,
+        ...(verdict.prMerged ? { prMerged: true } : {}),
+        ...(verdict.summary ? { summary: verdict.summary } : {}),
+      },
+    });
+  }
+  const afterStep = deps.getRun(latest.id) ?? latest;
+  const handoff = await attemptDetachedAutoLongTermHandoff(
+    afterStep,
+    needsDecision,
+    deps.getRun,
+    deps.onLongTermMonitoringHandoff,
+  );
+  if (handoff !== 'continue') return handoff;
+  const updated = needsDecision
+    ? deps.updateRun(latest.id, {
+        status: 'needs-decision',
+        detachedCiWatch: false,
+        park: { ...park, detachedCiWatch: false, prePauseStatus: 'needs-decision', updatedAt: now },
+      })
+    : deps.updateRun(latest.id, {
+        status: 'done',
+        completedAt: now,
+        detachedCiWatch: false,
+        metrics: { ...afterStep.metrics, outcome: 'success' },
+        park: {
+          ...park,
+          phase: 'restored',
+          detachedCiWatch: false,
+          slotFreedAt: undefined,
+          restorePending: undefined,
+          restoreQueueItemId: undefined,
+          restoreTrigger: undefined,
+          restoredAt: now,
+          updatedAt: now,
+        },
+      });
+  await emitSettledDetachedRun(deps, updated, needsDecision);
+  return 'settled';
 }
 
 async function emitSettledDetachedRun(
@@ -304,10 +364,7 @@ async function emitSettledDetachedRun(
 ): Promise<void> {
   await deps.persistRun(updated, 'detached-ci-watch-settled');
   await deps.emit(Events.RUN_UPDATED, { run: updated });
-  if (!needsDecision) {
-    await deps.emit(Events.RUN_COMPLETED, { run: updated });
-    await deps.onLongTermMonitoringHandoff?.(updated);
-  }
+  if (!needsDecision) await deps.emit(Events.RUN_COMPLETED, { run: updated });
 }
 
 /**
@@ -354,58 +411,9 @@ export async function pollDetachedCiWatchOnce(
     const park = latest.park!;
 
     if (verdict.state === 'passed') {
-      const needsDecision = deps.requiresFinalOperatorGate
-        ? deps.requiresFinalOperatorGate(latest)
-        : latest.decisions.some((decision) => !decision.resolvedAt);
-
-      const ciStep = latest.steps.find((step) => step.name === PipelineSteps.CI_WATCH);
-      if (ciStep && ciStep.status !== 'done') {
-        deps.updateRunStep(latest.id, PipelineSteps.CI_WATCH, {
-          status: 'done',
-          completedAt: now,
-          detail: verdict.summary ?? 'CI passed while parked (detached watch)',
-          outputs: {
-            ...(ciStep.outputs ?? {}),
-            result: 'passed',
-            detachedCiWatch: true,
-            ...(verdict.prMerged ? { prMerged: true } : {}),
-            ...(verdict.summary ? { summary: verdict.summary } : {}),
-          },
-        });
-      }
-
-      const afterStep = deps.getRun(latest.id) ?? latest;
-      const updated = needsDecision
-        ? deps.updateRun(latest.id, {
-            status: 'needs-decision',
-            detachedCiWatch: false,
-            park: {
-              ...park,
-              detachedCiWatch: false,
-              prePauseStatus: 'needs-decision',
-              updatedAt: now,
-            },
-          })
-        : deps.updateRun(latest.id, {
-            status: 'done',
-            completedAt: now,
-            detachedCiWatch: false,
-            metrics: { ...afterStep.metrics, outcome: 'success' },
-            park: {
-              ...park,
-              phase: 'restored',
-              detachedCiWatch: false,
-              slotFreedAt: undefined,
-              restorePending: undefined,
-              restoreQueueItemId: undefined,
-              restoreTrigger: undefined,
-              restoredAt: now,
-              updatedAt: now,
-            },
-          });
-
-      await emitSettledDetachedRun(deps, updated, needsDecision);
-      settled += 1;
+      const outcome = await settlePassedDetachedRun(deps, latest, verdict, now);
+      if (outcome === 'settled') settled += 1;
+      else errors += 1;
       continue;
     }
 
@@ -444,37 +452,25 @@ export async function pollDetachedCiWatchOnce(
   return { polled: candidates.length, settled, restored, pending, errors };
 }
 
-/**
- * Start the periodic detached CI/PR watch poller.
- * The timer is `unref()`'d so it never keeps the event loop alive on shutdown,
- * and every tick is a zero-cost no-op when no runs have `detachedCiWatch === true`.
- */
+/** Periodic detached CI/PR watch poller (unref'd timer; no-op when idle). */
 export function startDetachedCiWatchPoller(
-  options: {
-    intervalMs?: number;
-    deps?: DetachedCiWatchDependencies;
-  } = {},
+  options: { intervalMs?: number; deps?: DetachedCiWatchDependencies } = {},
 ): DetachedCiWatchPoller {
   const envMs = Number(process.env.FARMSLOT_DETACHED_CI_WATCH_MS);
   const intervalMs =
     options.intervalMs ??
     (Number.isFinite(envMs) && envMs >= 1_000 ? envMs : DEFAULT_DETACHED_CI_WATCH_MS);
   const deps = options.deps ?? defaultDetachedCiWatchDeps();
-
   let stopped = false;
   let inFlight: Promise<DetachedCiWatchPollResult> | null = null;
-
   const pollNow = (): Promise<DetachedCiWatchPollResult> => {
-    if (stopped) {
+    if (stopped)
       return Promise.resolve({ polled: 0, settled: 0, restored: 0, pending: 0, errors: 0 });
-    }
     if (inFlight) return inFlight;
     inFlight = pollDetachedCiWatchOnce(deps)
       .catch((error) => {
         console.warn(
-          `[detached-ci-watch] background poll error: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          `[detached-ci-watch] background poll error: ${error instanceof Error ? error.message : String(error)}`,
         );
         return { polled: 0, settled: 0, restored: 0, pending: 0, errors: 1 };
       })
@@ -483,12 +479,10 @@ export function startDetachedCiWatchPoller(
       });
     return inFlight;
   };
-
   const timer = setInterval(() => {
     void pollNow();
   }, intervalMs);
   timer.unref();
-
   return {
     stop() {
       stopped = true;

@@ -16,7 +16,7 @@ import { runBackgroundCommand } from './background-command.js';
 
 export interface LocalReadCommandOptions extends Pick<
   ExecOptions,
-  'maxBuffer' | 'signal' | 'closeoutTimeoutMs'
+  'env' | 'maxBuffer' | 'signal' | 'closeoutTimeoutMs'
 > {
   cwd: string;
   timeout: number;
@@ -27,7 +27,7 @@ export function readLocalCommand(
   command: string,
   options: LocalReadCommandOptions,
 ): Promise<ExecResult> {
-  if (!backgroundHost.active()) return execLocal(command, options);
+  if (options.env || !backgroundHost.active()) return execLocal(command, options);
   const { signal, ...params } = options;
   return runBackgroundCommand(BACKGROUND_OPERATIONS.readCommand, { command, ...params }, signal);
 }

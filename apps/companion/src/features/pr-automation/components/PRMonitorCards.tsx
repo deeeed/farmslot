@@ -13,11 +13,10 @@ import {
 
 import { useViewChoice } from '../../../components/view-state';
 import {
-  buildCompanionZeroSlotActions,
+  eligibleCompanionHandoffRun,
   prExecutionText,
   prMonitorFreshness,
 } from '../../../lib/pr-automation';
-import { useConnectionStore } from '../../../store/connection';
 import { styles } from '../styles/pr-automation-styles';
 import type { PRAutomationController } from '../use-pr-automation-controller';
 
@@ -99,31 +98,22 @@ function PRMonitorZeroSlotSummaryLine({ monitor }: { monitor: PRMonitor }) {
 function PRMonitorZeroSlotControls({
   monitor,
   disabled,
-  slots,
-  openRepair,
+  actions,
 }: {
-  monitor: import('@farmslot/protocol').PRMonitor;
+  monitor: PRMonitor;
   disabled: boolean;
-  slots: readonly import('@farmslot/protocol').SlotStatus[];
-  openRepair: (monitor: import('@farmslot/protocol').PRMonitor) => void;
+  actions: PRAutomationController['actions'];
 }) {
-  const client = useConnectionStore((state) => state.client);
   const zeroSlot = prMonitorZeroSlotSummary(monitor);
-  const activeRunId = monitor.activeRuns?.[0]?.id;
-  const actions = buildCompanionZeroSlotActions({
-    mutate: (method, payload) =>
-      client ? client.request(method, payload) : Promise.resolve(undefined),
-    slots,
-    openRepair,
-  });
+  const eligibleHandoff = eligibleCompanionHandoffRun(monitor);
   return (
     <>
-      {activeRunId ? (
+      {eligibleHandoff ? (
         <PRButton
           label="Move to Long-Term Monitoring"
           testID={`companion-pr-monitor-handoff-${monitor.id}`}
           disabled={disabled}
-          onPress={() => actions.handoffMonitorRun(monitor, activeRunId)}
+          onPress={() => actions.handoffMonitorRun(monitor, eligibleHandoff.id)}
         />
       ) : null}
       {zeroSlot.canPrune ? (
@@ -186,12 +176,7 @@ function PRMonitorCardActions({
         disabled={vm.disabled || monitor.lifecycle !== 'active'}
         onPress={() => actions.openRepair(monitor)}
       />
-      <PRMonitorZeroSlotControls
-        monitor={monitor}
-        disabled={vm.disabled}
-        slots={vm.slots}
-        openRepair={actions.openRepair}
-      />
+      <PRMonitorZeroSlotControls monitor={monitor} disabled={vm.disabled} actions={actions} />
     </View>
   );
 }

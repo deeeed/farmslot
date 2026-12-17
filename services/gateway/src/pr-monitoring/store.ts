@@ -26,8 +26,7 @@ import {
 
 import { reconcilePRMonitorIncidents } from './incidents.js';
 import { type ManualRepairSelection, planMonitorRepair } from './repair-plan.js';
-import { reconcileMonitorRepairHistory } from './repair-workspace.js';
-import { decodeMonitorStore } from './store-schema.js';
+import { decodeMonitorStore, reconcileMonitorRepairHistory } from './store-schema.js';
 
 export interface PRMonitorStoreData {
   version: 1;
@@ -344,7 +343,10 @@ export class PRMonitorStore {
       if ('error' in update) {
         monitor.observationError = update.error;
       } else {
-        // Close known recovery predecessors before reconciling new incidents.
+        // Collection time is not provider event time. Another subscription may
+        // already have confirmed recovery for this exact old incident even if
+        // our delayed response is stamped later. Close known predecessors before
+        // choosing chains, then mark any newly encountered historical incidents.
         const recoveredIds = new Map<string, string>();
         for (const other of data.monitors) {
           if (monitoredPRKey(other.config.pr) !== monitoredPRKey(monitor.config.pr)) continue;
@@ -459,12 +461,13 @@ export class PRMonitorStore {
     ownerId: string,
     manual?: ManualRepairSelection,
     assertMutable?: () => void,
+    guardrails?: import('@farmslot/protocol').PRRepairResourceGuardrails,
   ): Promise<PRMonitorRepair | undefined> {
     const selection = manual ? structuredClone(manual) : undefined;
     return this.changeMonitor(id, ownerId, (monitor) => {
       if (selection) assertMutable?.();
       const before = structuredClone(monitor);
-      const repair = planMonitorRepair(monitor, selection);
+      const repair = planMonitorRepair(monitor, selection, Date.now(), guardrails);
       if (!isDeepStrictEqual(before, monitor)) this.touch(monitor);
       return repair;
     });
@@ -484,7 +487,13 @@ export class PRMonitorStore {
     patch: Partial<
       Pick<
         PRMonitorRepair,
-        'state' | 'queueItemId' | 'runId' | 'waitingReason' | 'completedAt' | 'nextAdmissionAt'
+        | 'state'
+        | 'queueItemId'
+        | 'runId'
+        | 'waitingReason'
+        | 'completedAt'
+        | 'nextAdmissionAt'
+        | 'workspaceId'
       >
     >,
     options: {
@@ -593,7 +602,12 @@ export class PRMonitorStore {
     });
   }
 
-  /** Confined single-monitor transaction; parses/rewrites the store only on change. */
+  /**
+   * Confined to a single monitor: mutates a clone of that monitor alone; the whole store is
+   * parsed and rewritten only when the monitor changed. The dispatcher re-plans every monitor on
+   * every tick and almost every plan changes nothing, so each would otherwise cost a full
+   * round trip of the store.
+   */
   private changeMonitor<T>(
     id: string,
     ownerId: string,

@@ -1,4 +1,4 @@
-import { html, LitElement, nothing, type TemplateResult } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
@@ -9,20 +9,18 @@ import {
   monitoredPRUrl,
   parseGitHubPullUrl,
   type PRExecutionProfile,
-  type PRMonitor,
   type PRMonitorConfig,
-  prMonitorZeroSlotSummary,
+  type PRRepairTier,
+  type PRRepairWorkspaceExecutionProfile,
   prReviewBlockedReason,
   type PRReviewIntent,
   prReviewWorkflow,
   type PRRuleActionRecord,
   type PRRuleNotification,
   type PRSourceAccount,
-  type PRStatus,
   type PRTeamProfile,
   type QueueItem,
   reasoningEffortLabel,
-  repairTierShortCode,
   type RunListRow,
   type SlotStatus,
   workspacePolicyTargetLabel,
@@ -35,7 +33,6 @@ import './pr-github-account-picker.js';
 import { colors } from '../../styles/theme-tokens.js';
 import type { ChoicePicker } from '../shared/choice-picker.js';
 
-import { findHandoffCandidateRunForPR } from './pr-automation-cards.js';
 import { prAutomationStyles } from './pr-automation-styles.js';
 import { newPRExecution } from './pr-execution-picker.js';
 import { reviewRunLabel } from './pr-review-status.js';
@@ -201,16 +198,6 @@ export function ruleActionCard(action: PRRuleActionRecord, disabled: boolean, op
   </article>`;
 }
 
-export function latestActivityTs(pr: PRStatus): number {
-  if (pr.botComments?.length) {
-    const newest = pr.botComments.reduce(
-      (max, c) => Math.max(max, Date.parse(c.createdAt) || 0),
-      0,
-    );
-    if (newest > 0) return newest;
-  }
-  return pr.pr;
-}
 export const RECOMMENDATION_LABEL: Record<string, string> = {
   WORKING: 'Working',
   NEEDS_ATTENTION: 'Needs Attn',
@@ -227,50 +214,18 @@ export function recommendationColor(rec: string | undefined): string {
   if (rec === 'READY' || rec === 'MERGED') return colors.statusOk;
   return rec === 'WAITING_FOR_MERGE' ? '#818cf8' : colors.textSecondary;
 }
-export function renderPRRowZeroSlotBadges(
-  monitors: readonly PRMonitor[],
-): TemplateResult | typeof nothing {
-  const active = monitors.find((item) => item.lifecycle === 'active');
-  const summary = active ? prMonitorZeroSlotSummary(active) : null;
-  if (!summary?.isZeroSlot) return nothing;
-  const tierCode = repairTierShortCode(summary.activeTier);
-  return html`<span
-    class="reason-chip reason-tone-info"
-    data-testid="pr-row-zero-slot-badge"
-    title=${`0-slot monitoring (${summary.workspaceFootprintLabel})`}
-    >0-slot${tierCode ? ` | Tier ${tierCode}` : ''}</span
-  >`;
-}
-export function renderPRDetailHandoffAction(params: {
-  prNumber: number;
-  project?: string;
-  runs: readonly RunListRow[];
-  monitors: readonly PRMonitor[];
-  onHandoff: (runId: string) => Promise<void> | void;
-}): TemplateResult | typeof nothing {
-  const alreadyZeroSlot = params.monitors.some(
-    (m) => m.lifecycle === 'active' && prMonitorZeroSlotSummary(m).isZeroSlot,
-  );
-  const run = findHandoffCandidateRunForPR(params.prNumber, params.project, params.runs);
-  if (!run || alreadyZeroSlot) return nothing;
-  return html`<button
-    class="guard-toggle"
-    data-testid="pr-move-long-term-monitoring"
-    @click=${() => void params.onHandoff(run.id)}
-  >
-    Move to Long-Term Monitoring
-  </button>`;
-}
 
 export interface PRMonitorFormSave {
   config: PRMonitorConfig;
   enabled: boolean;
+  autoHandoffToLongTermMonitoring?: boolean;
 }
 
 @customElement('pr-monitor-form')
 export class PRMonitorForm extends LitElement {
   @property() prUrl = '';
   @property({ attribute: false }) initial?: PRMonitorConfig;
+  @property({ attribute: false }) initialAutoHandoff?: boolean;
   @property({ attribute: false }) projects: string[] = [];
   @property({ attribute: false }) slots: SlotStatus[] = [];
   @property({ type: Boolean }) publication = false;
@@ -284,6 +239,10 @@ export class PRMonitorForm extends LitElement {
   @state() private project = '';
   @state() private automatic = false;
   @state() private execution = newPRExecution();
+  @state() private preservedWorkspaceExecution?: PRRepairWorkspaceExecutionProfile;
+  @state() private preservedDefaultTier?: PRRepairTier;
+  @state() private useSlotOverride = false;
+  @state() private autoHandoff?: boolean;
   @state() private pollMinutes = 5;
   @state() private cooldownMinutes = 30;
   @state() private attempts = 2;
@@ -293,6 +252,7 @@ export class PRMonitorForm extends LitElement {
 
   protected willUpdate(changed: Map<string, unknown>) {
     if (changed.has('prUrl') && !this.initial) this.url = this.prUrl;
+    if (changed.has('initialAutoHandoff')) this.autoHandoff = this.initialAutoHandoff;
     if (changed.has('initial') && this.initial) {
       const config = this.initial;
       this.url = monitoredPRUrl(config.pr);
@@ -300,11 +260,24 @@ export class PRMonitorForm extends LitElement {
       this.accountHost = config.account.host;
       this.project = config.project ?? '';
       this.automatic = config.policy.mode === 'automatic-repair';
-      this.execution =
+      this.preservedDefaultTier =
+        config.policy.mode === 'automatic-repair' ? config.policy.defaultTier : undefined;
+      if (
         config.policy.mode === 'automatic-repair' &&
-        !isPRWorkspaceExecutionProfile(config.policy.execution)
-          ? config.policy.execution
-          : newPRExecution();
+        isPRWorkspaceExecutionProfile(config.policy.execution)
+      ) {
+        this.preservedWorkspaceExecution = structuredClone(config.policy.execution);
+        this.useSlotOverride = false;
+        this.execution = newPRExecution();
+      } else {
+        this.preservedWorkspaceExecution = undefined;
+        this.useSlotOverride = true;
+        this.execution =
+          config.policy.mode === 'automatic-repair' &&
+          !isPRWorkspaceExecutionProfile(config.policy.execution)
+            ? structuredClone(config.policy.execution)
+            : newPRExecution();
+      }
       this.pollMinutes = config.pollIntervalMs / 60_000;
       this.cooldownMinutes = config.cooldownMs / 60_000;
       this.attempts = config.automaticAttemptLimit;
@@ -320,6 +293,10 @@ export class PRMonitorForm extends LitElement {
         : (this.initial?.pr ?? parseGitHubPullUrl(this.url));
       if (!parsed) throw new Error('Enter a GitHub pull request URL');
       if (this.publication && !this.project) throw new Error('Choose a project');
+      const repairExecution =
+        this.preservedWorkspaceExecution && !this.useSlotOverride
+          ? structuredClone(this.preservedWorkspaceExecution)
+          : this.execution;
       const config: PRMonitorConfig = {
         pr: {
           host: this.initial?.pr.host ?? 'github.com',
@@ -330,7 +307,11 @@ export class PRMonitorForm extends LitElement {
         ...(this.project ? { project: this.project } : {}),
         ...(this.initial?.teamId ? { teamId: this.initial.teamId } : {}),
         policy: this.automatic
-          ? { mode: 'automatic-repair', execution: this.execution }
+          ? {
+              mode: 'automatic-repair',
+              execution: repairExecution,
+              ...(this.preservedDefaultTier ? { defaultTier: this.preservedDefaultTier } : {}),
+            }
           : { mode: 'notify-only' },
         pollIntervalMs: this.pollMinutes * 60_000,
         cooldownMs: this.cooldownMinutes * 60_000,
@@ -343,7 +324,13 @@ export class PRMonitorForm extends LitElement {
       assertPRMonitorConfig(config);
       this.dispatchEvent(
         new CustomEvent<PRMonitorFormSave>('monitor-save', {
-          detail: { config, enabled: this.enabled },
+          detail: {
+            config,
+            enabled: this.enabled,
+            ...(this.autoHandoff !== undefined
+              ? { autoHandoffToLongTermMonitoring: this.autoHandoff }
+              : {}),
+          },
           bubbles: true,
           composed: true,
         }),
@@ -351,6 +338,36 @@ export class PRMonitorForm extends LitElement {
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     }
+  }
+  private renderExecutionControl() {
+    if (!this.automatic) return nothing;
+    if (this.preservedWorkspaceExecution && !this.useSlotOverride) {
+      return html`<p class="muted" data-testid="pr-monitor-preserved-workspace">
+        Preserving 0-slot workspace repair policy
+        (${workspacePolicyTargetLabel(this.preservedWorkspaceExecution.workspacePolicy)},
+        ${this.preservedWorkspaceExecution.repairTier}).
+        <button
+          type="button"
+          @click=${() => {
+            this.useSlotOverride = true;
+          }}
+        >
+          Switch to slot policy
+        </button>
+      </p>`;
+    }
+    return html`<pr-execution-picker
+      .project=${this.project}
+      .slots=${this.slots}
+      .value=${this.execution}
+      .disabled=${this.disabled}
+      @execution-change=${(event: CustomEvent<PRExecutionProfile>) => {
+        if (isPRWorkspaceExecutionProfile(event.detail))
+          throw new Error('Repair requires a slot execution policy');
+        this.useSlotOverride = true;
+        this.execution = event.detail;
+      }}
+    ></pr-execution-picker>`;
   }
   render() {
     return html`<form @submit=${this.save}>
@@ -421,19 +438,7 @@ export class PRMonitorForm extends LitElement {
                 Opt-in applies to new publications. Existing PRs are not imported.
               </p>`
           : nothing}
-        ${this.automatic
-          ? html`<pr-execution-picker
-              .project=${this.project}
-              .slots=${this.slots}
-              .value=${this.execution}
-              .disabled=${this.disabled}
-              @execution-change=${(event: CustomEvent<PRExecutionProfile>) => {
-                if (isPRWorkspaceExecutionProfile(event.detail))
-                  throw new Error('Repair requires a slot execution policy');
-                this.execution = event.detail;
-              }}
-            ></pr-execution-picker>`
-          : nothing}
+        ${this.renderExecutionControl()}
         <details>
           <summary data-testid="pr-monitor-limits">Monitoring limits and checks</summary>
           <div class="grid">

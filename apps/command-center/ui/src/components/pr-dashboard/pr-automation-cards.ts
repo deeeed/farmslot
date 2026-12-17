@@ -1,4 +1,4 @@
-import { html, nothing } from 'lit';
+import { html, nothing, type TemplateResult } from 'lit';
 
 import {
   formatRepairTierLabel,
@@ -24,12 +24,57 @@ export function findHandoffCandidateRunForPR(
     (run) =>
       run.prNumber === prNumber &&
       (!project || run.project === project) &&
-      (run.status === 'ci-watching' ||
-        run.status === 'monitoring' ||
-        run.status === 'paused' ||
-        run.detachedCiWatch === true ||
-        Boolean(run.slotId && !['done', 'cancelled', 'failed'].includes(run.status))),
+      !run.decisions.some((decision) => !decision.resolvedAt) &&
+      (run.status === 'done' ||
+        run.status === 'ci-watching' ||
+        (run.detachedCiWatch === true && run.status === 'paused')),
   );
+}
+
+export function renderPRRowZeroSlotBadges(
+  monitors: readonly PRMonitor[],
+): TemplateResult | typeof nothing {
+  const active = monitors.find((item) => item.lifecycle === 'active');
+  const summary = active ? prMonitorZeroSlotSummary(active) : null;
+  if (!summary?.isZeroSlot) return nothing;
+  const tierCode = repairTierShortCode(summary.activeTier);
+  return html`<span
+    class="reason-chip reason-tone-info"
+    data-testid="pr-row-zero-slot-badge"
+    title=${`0-slot monitoring (${summary.workspaceFootprintLabel})`}
+    >0-slot${tierCode ? ` | Tier ${tierCode}` : ''}</span
+  >`;
+}
+
+export function renderPRDetailHandoffAction(params: {
+  prNumber: number;
+  project?: string;
+  runs: readonly RunListRow[];
+  monitors: readonly PRMonitor[];
+  onHandoff: (runId: string) => Promise<void> | void;
+}): TemplateResult | typeof nothing {
+  const alreadyZeroSlot = params.monitors.some(
+    (m) => m.lifecycle === 'active' && prMonitorZeroSlotSummary(m).isZeroSlot,
+  );
+  const run = findHandoffCandidateRunForPR(params.prNumber, params.project, params.runs);
+  if (!run || alreadyZeroSlot) return nothing;
+  return html`<button
+    class="guard-toggle"
+    data-testid="pr-move-long-term-monitoring"
+    @click=${() => void params.onHandoff(run.id)}
+  >
+    Move to Long-Term Monitoring
+  </button>`;
+}
+
+export function eligibleActiveHandoffRunForMonitor(
+  monitor: PRMonitor,
+): NonNullable<PRMonitor['activeRuns']>[number] | undefined {
+  const work = monitor.activeRuns ?? [];
+  if (!work.length) return undefined;
+  // Never offer handoff while any active worker, review, fix, or gate run is active.
+  if (work.some((run) => run.status !== 'ci-watching')) return undefined;
+  return work[0];
 }
 
 export async function dispatchMonitorCardMutation(params: {
@@ -41,41 +86,33 @@ export async function dispatchMonitorCardMutation(params: {
   openEdit: () => void;
   openRepair: () => void;
 }): Promise<void> {
-  const { action, monitor, incidentOrRunId, slots, mutate, openEdit, openRepair } = params;
+  const { action, monitor, incidentOrRunId, mutate, openEdit, openRepair } = params;
   if (action === 'edit') return openEdit();
   if (action === 'repair') return openRepair();
   const base = { id: monitor.id, revision: monitor.revision };
   if (action === 'prune-workspace') {
-    await mutate(Methods.PR_WATCH_PRUNE_WORKSPACE, base);
+    await mutate(Methods.PR_WATCH_PRUNE_WORKSPACE, {
+      ...base,
+      ...(monitor.repairWorkspace
+        ? {
+            machine: monitor.repairWorkspace.machine,
+            workspaceId: monitor.repairWorkspace.workspaceId,
+          }
+        : {}),
+    });
     return;
   }
   if (action === 'handoff') {
-    const runId = incidentOrRunId ?? monitor.activeRuns?.[0]?.id;
+    const runId = incidentOrRunId ?? eligibleActiveHandoffRunForMonitor(monitor)?.id;
     if (runId) await mutate(Methods.PR_WATCH_HANDOFF, { runId });
     return;
   }
   if (action === 'escalate') {
-    const slot = slots.find(
-      (s) =>
-        (!monitor.config.project || s.project === monitor.config.project) && s.enabled !== false,
-    );
     const execution: PRSlotExecutionProfile | undefined =
       monitor.config.policy.mode === 'automatic-repair' &&
       !isPRWorkspaceExecutionProfile(monitor.config.policy.execution)
         ? structuredClone(monitor.config.policy.execution)
-        : slot
-          ? {
-              slotPolicy: { kind: 'exact', slotId: slot.slot },
-              models: [
-                {
-                  runner: slot.runner || 'claude',
-                  model: slot.model || 'opus',
-                  effort: null,
-                  mode: 'warm',
-                },
-              ],
-            }
-          : undefined;
+        : undefined;
     if (execution && monitor.config.project) {
       await mutate(Methods.PR_WATCH_ESCALATE, {
         ...base,
@@ -134,12 +171,12 @@ function renderMonitorZeroSlotActions(
   act: (action: string, monitor: PRMonitor, incidentId?: string) => void,
 ) {
   const zeroSlot = prMonitorZeroSlotSummary(monitor);
-  const work = monitor.activeRuns ?? [];
-  return html`${work.length
+  const eligibleHandoff = eligibleActiveHandoffRunForMonitor(monitor);
+  return html`${eligibleHandoff
     ? html`<button
         data-testid="pr-monitor-handoff"
         ?disabled=${disabled}
-        @click=${() => act('handoff', monitor, work[0]?.id)}
+        @click=${() => act('handoff', monitor, eligibleHandoff.id)}
       >
         Move to Long-Term Monitoring
       </button>`

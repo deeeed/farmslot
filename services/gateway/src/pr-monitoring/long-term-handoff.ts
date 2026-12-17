@@ -1,40 +1,41 @@
-import { createHash } from 'node:crypto';
-
 import {
   Events,
-  isPRWorkspaceExecutionChoice,
-  isPRWorkspaceExecutionProfile,
   isTerminalRunStatus,
+  type MonitoredPRIdentity,
   monitoredPRKey,
   parseGitHubPullUrl,
-  type PRExecutionChoice,
   type PRMonitor,
   type PRMonitorConfig,
   type PRMonitorObservation,
   type PRMonitorPolicy,
-  type PRMonitorRepair,
   type PRProjectMonitorPolicy,
-  type PRRepairTier,
-  type PRSlotExecutionChoice,
   type PRSourceAccount,
-  type PRWorkspaceExecutionChoice,
-  type QueueItem,
-  resolveRepairTier,
   type Run,
 } from '@farmslot/protocol';
-import { workerModelFromSelection } from '@farmslot/review-dispatch';
 
 import { tryDispatchNext } from '../backlog/dispatch-queue.js';
-import { loadProjectConfig } from '../fleet/state.js';
+import { loadFleetStatus, loadProjectConfig } from '../fleet/state.js';
+import { machineParkingService } from '../machine-parking/service.js';
 import { getAllRuns, getRun, persistRunNow, updateRun } from '../runs/store.js';
+import { runWithPrincipalOwner } from '../security/work-originator.js';
 import { reconcileStackedChildrenForParentPr, schedulerTick } from '../work-graph/store.js';
 
-import { buildTierRepairInstructions, evaluateLightRepairAdmission } from './repair-plan.js';
+import { resolveDefaultPublicationAccount, verifyPRSourceAccountChange } from './github-account.js';
 import type { PRMonitoringService } from './service.js';
+
+export {
+  buildRepairQueueItemParams,
+  checkLightRepairGuardrailsForChoices,
+  choiceSelectionKey,
+  repairFingerprint,
+  repairRunRevisionsFor,
+  repairSelectionKey,
+} from './repair-admission.js';
 
 export interface LongTermHandoffParams {
   runId: string;
   ownerId: string;
+  ownerGeneration?: number;
   policy?: PRMonitorPolicy;
   account?: PRSourceAccount;
   pollIntervalMs?: number;
@@ -48,13 +49,18 @@ export interface LongTermHandoffDeps {
   getRun(runId: string): Run | undefined;
   updateRun(runId: string, patch: Partial<Run>): Run;
   persistRun(run: Run, reason: string): Promise<void>;
+  /** Guarded park + capability-lease release + residual check + slot release for active ci-watching runs. */
+  parkAndReleaseSlot?(run: Run, slotId: string): Promise<boolean>;
   freeSlot?(slotId: string, runId: string): Promise<boolean>;
   resolveProjectRepo?(project: string): Promise<string | undefined>;
   defaultAccountForProject?(ownerId: string, project: string): PRSourceAccount | undefined;
+  resolveFallbackAccount?(ownerId: string, repo: string): Promise<PRSourceAccount | undefined>;
+  verifyAccount?(account: PRSourceAccount, ownerId: string): Promise<void>;
   subscribeMonitor(
     ownerId: string,
     config: PRMonitorConfig,
     originatingRunId: string,
+    ownerGeneration?: number,
   ): Promise<PRMonitor>;
   markMonitorLongTerm(
     monitorId: string,
@@ -65,6 +71,7 @@ export interface LongTermHandoffDeps {
       releasedSlotId?: string;
       autoTransition?: boolean;
     },
+    ownerGeneration?: number,
   ): Promise<PRMonitor>;
   onSlotFreed?(slotId?: string): Promise<void> | void;
   advanceWorkGraphs?(): Promise<string[]> | string[];
@@ -83,6 +90,7 @@ export interface MonitoredPRWorkGraphReconcileDeps {
   allRuns(): Run[];
   updateRun(runId: string, patch: Partial<Run>): Run;
   persistRun(run: Run, reason: string): Promise<void>;
+  resolveProjectRepo?(project: string): Promise<string | undefined>;
   reconcileStackedChildren(params: {
     parentRunId?: string;
     project: string;
@@ -97,23 +105,16 @@ export interface MonitoredPRWorkGraphReconcileDeps {
   pruneWorkspace?(monitor: PRMonitor): Promise<void> | void;
 }
 
-function resolvePrIdentityFromRun(
-  run: Run,
-  fallbackRepo?: string,
-): { host: string; repo: string; number: number } {
+function resolvePrIdentityFromRun(run: Run, fallbackRepo?: string): MonitoredPRIdentity {
   const pub = run.prPublications?.at(-1);
   if (pub) return { ...pub.pr };
   for (const link of run.links ?? []) {
     const parsed = parseGitHubPullUrl(link.url);
-    if (parsed) {
-      return { host: 'github.com', repo: parsed.repo, number: parsed.number };
-    }
+    if (parsed) return { host: 'github.com', repo: parsed.repo, number: parsed.number };
   }
   const repo = run.park?.detachedCiRepo ?? fallbackRepo;
   const prNumber = run.park?.detachedCiPrNumber ?? run.prNumber;
-  if (repo && prNumber && prNumber > 0) {
-    return { host: 'github.com', repo, number: prNumber };
-  }
+  if (repo && prNumber && prNumber > 0) return { host: 'github.com', repo, number: prNumber };
   throw new Error('Run has no published PR identity to move into long-term monitoring');
 }
 
@@ -127,22 +128,43 @@ export function shouldAutoHandoffToLongTermMonitoring(
   return policy?.config.autoHandoffToLongTermMonitoring === true;
 }
 
-/**
- * ADR-078 transition: Bounded Slot Validation -> Immediate Slot Release -> 0-Slot Long-Term PR Monitoring.
- * Releases any occupied heavy slot immediately, settles the run cleanly without leaving a placeholder
- * slot lock, enrolls the PR into ADR-055 persistent monitoring (0 slots, 0 MB idle), and triggers
- * WorkGraph / dispatch queue advancement so a 1-slot AFK goal starts PR #2 right away.
- */
-function resolveHeldSlotForHandoff(run: Run): string | undefined {
+export function isRunEligibleForLongTermHandoff(run: Pick<Run, 'status' | 'decisions' | 'park'>): {
+  eligible: boolean;
+  reason?: string;
+  mode?: 'done' | 'detached-parked' | 'active-ci-watching';
+} {
+  if (run.decisions.some((decision) => !decision.resolvedAt)) {
+    return {
+      eligible: false,
+      reason:
+        'Run has unresolved operator decisions; resolve them before moving to long-term monitoring',
+    };
+  }
+  if (run.status === 'done') return { eligible: true, mode: 'done' };
+  if (
+    run.park?.detachedCiWatch &&
+    run.park.slotFreedAt &&
+    (run.status === 'paused' || run.status === 'ci-watching')
+  ) {
+    return { eligible: true, mode: 'detached-parked' };
+  }
+  if (run.status === 'ci-watching') return { eligible: true, mode: 'active-ci-watching' };
+  return {
+    eligible: false,
+    reason: `Run in status "${run.status}" is not eligible for long-term monitoring handoff; only completed runs, cleanly parked detached-CI runs, or active ci-watching runs may hand off`,
+  };
+}
+
+function resolveHeldSlotForHandoff(
+  run: Run,
+  mode: 'done' | 'detached-parked' | 'active-ci-watching',
+): string | undefined {
+  if (mode === 'done' || mode === 'detached-parked') return undefined;
   if (!isTerminalRunStatus(run.status) && run.slotId && !run.park?.slotFreedAt) return run.slotId;
   return run.park?.slotId && !run.park.slotFreedAt ? run.park.slotId : undefined;
 }
 
-function buildHandoffRunPatch(
-  run: Run,
-  pr: { host: string; repo: string; number: number },
-  now: string,
-): Partial<Run> {
+function buildHandoffRunPatch(run: Run, pr: MonitoredPRIdentity, now: string): Partial<Run> {
   const existing = run.prPublications ?? [];
   const prPublications = existing.some((entry) => monitoredPRKey(entry.pr) === monitoredPRKey(pr))
     ? existing
@@ -173,29 +195,68 @@ function buildHandoffRunPatch(
   };
 }
 
+async function resolveVerifiedHandoffAccount(
+  params: LongTermHandoffParams,
+  run: Run,
+  pr: MonitoredPRIdentity,
+  deps: LongTermHandoffDeps,
+): Promise<PRSourceAccount> {
+  const account =
+    params.account ??
+    deps.defaultAccountForProject?.(params.ownerId, run.project) ??
+    (await deps.resolveFallbackAccount?.(params.ownerId, pr.repo));
+  if (!account) {
+    throw new Error(
+      'No verified GitHub account available for long-term PR monitoring; configure a project account or pass account explicitly',
+    );
+  }
+  await deps.verifyAccount?.(account, params.ownerId);
+  return account;
+}
+
+async function confirmHandoffSlotRelease(
+  run: Run,
+  heldSlotId: string | undefined,
+  deps: LongTermHandoffDeps,
+): Promise<string | undefined> {
+  if (!heldSlotId) return undefined;
+  const released = deps.parkAndReleaseSlot
+    ? await deps.parkAndReleaseSlot(run, heldSlotId)
+    : deps.freeSlot
+      ? await deps.freeSlot(heldSlotId, run.id)
+      : false;
+  if (!released) {
+    throw new Error(
+      `Slot release was not confirmed for ${heldSlotId}; refusing to settle run ${run.id} or hand off slot ownership`,
+    );
+  }
+  return heldSlotId;
+}
+
+/**
+ * ADR-078 transition: Guarded Eligibility + Account Verification -> Monitor Enrollment ->
+ * Confirmed Slot Release -> Run Settlement -> WorkGraph Advancement.
+ */
 export async function handoffRunToLongTermMonitoring(
   params: LongTermHandoffParams,
   deps: LongTermHandoffDeps,
 ): Promise<LongTermHandoffResult> {
   const run = deps.getRun(params.runId);
   if (!run) throw new Error(`Run not found: ${params.runId}`);
+  const eligibility = isRunEligibleForLongTermHandoff(run);
+  if (!eligibility.eligible || !eligibility.mode) {
+    throw new Error(eligibility.reason ?? 'Run is not eligible for long-term monitoring handoff');
+  }
   const fallbackRepo = deps.resolveProjectRepo
     ? await deps.resolveProjectRepo(run.project)
     : undefined;
   const pr = resolvePrIdentityFromRun(run, fallbackRepo);
-  const account = params.account ??
-    deps.defaultAccountForProject?.(params.ownerId, run.project) ?? {
-      host: pr.host,
-      login: 'operator',
-    };
+  const account = await resolveVerifiedHandoffAccount(params, run, pr, deps);
   const now = deps.now ? deps.now() : new Date().toISOString();
-  const heldSlotId = resolveHeldSlotForHandoff(run);
-  if (heldSlotId && deps.freeSlot) await deps.freeSlot(heldSlotId, run.id);
-  const updatedRun = deps.updateRun(run.id, buildHandoffRunPatch(run, pr, now));
-  await deps.persistRun(updatedRun, 'handoff-long-term-pr-monitoring');
-  await deps.emit?.(Events.RUN_UPDATED, { run: updatedRun });
-  if (!isTerminalRunStatus(run.status))
-    await deps.emit?.(Events.RUN_COMPLETED, { run: updatedRun });
+  const heldSlotId = resolveHeldSlotForHandoff(run, eligibility.mode);
+
+  // Enroll monitoring BEFORE releasing the slot or clearing detachedCiWatch so transient
+  // enrollment errors never orphan a settled run without monitoring.
   const enrolled = await deps.subscribeMonitor(
     params.ownerId,
     {
@@ -209,21 +270,82 @@ export async function handoffRunToLongTermMonitoring(
       cooldownMs: params.cooldownMs ?? 300_000,
     },
     run.id,
+    params.ownerGeneration,
   );
-  const monitor = await deps.markMonitorLongTerm(enrolled.id, params.ownerId, {
-    handedOffAt: now,
-    sourceRunId: run.id,
-    ...(heldSlotId ? { releasedSlotId: heldSlotId } : {}),
-    ...(params.autoTransition ? { autoTransition: true } : {}),
-  });
-  await deps.onSlotFreed?.(heldSlotId);
+
+  const releasedSlotId = await confirmHandoffSlotRelease(run, heldSlotId, deps);
+  const monitor = await deps.markMonitorLongTerm(
+    enrolled.id,
+    params.ownerId,
+    {
+      handedOffAt: now,
+      sourceRunId: run.id,
+      ...(releasedSlotId ? { releasedSlotId } : {}),
+      ...(params.autoTransition ? { autoTransition: true } : {}),
+    },
+    params.ownerGeneration,
+  );
+
+  const updatedRun = deps.updateRun(
+    run.id,
+    buildHandoffRunPatch(deps.getRun(run.id) ?? run, pr, now),
+  );
+  await deps.persistRun(updatedRun, 'handoff-long-term-pr-monitoring');
+  await deps.emit?.(Events.RUN_UPDATED, { run: updatedRun });
+  if (!isTerminalRunStatus(run.status))
+    await deps.emit?.(Events.RUN_COMPLETED, { run: updatedRun });
+  if (releasedSlotId) await deps.onSlotFreed?.(releasedSlotId);
   const advancedGraphIds = (await deps.advanceWorkGraphs?.()) ?? [];
   return {
     monitor,
     run: updatedRun,
-    ...(heldSlotId ? { releasedSlotId: heldSlotId } : {}),
+    ...(releasedSlotId ? { releasedSlotId } : {}),
     advancedGraphIds,
   };
+}
+
+function explicitRunPRKeys(run: Run): string[] {
+  const keys = new Set<string>();
+  for (const pub of run.prPublications ?? []) keys.add(monitoredPRKey(pub.pr));
+  if (run.prWork?.pr) keys.add(monitoredPRKey(run.prWork.pr));
+  if (run.park?.detachedCiRepo && run.park.detachedCiPrNumber) {
+    keys.add(
+      monitoredPRKey({
+        host: 'github.com',
+        repo: run.park.detachedCiRepo,
+        number: run.park.detachedCiPrNumber,
+      }),
+    );
+  }
+  for (const link of run.links ?? []) {
+    const parsed = parseGitHubPullUrl(link.url);
+    if (parsed)
+      keys.add(monitoredPRKey({ host: 'github.com', repo: parsed.repo, number: parsed.number }));
+  }
+  return [...keys];
+}
+
+function runMatchesMonitoredPR(
+  run: Run,
+  monitorPr: MonitoredPRIdentity,
+  originatingIds: ReadonlySet<string>,
+  project: string | undefined,
+  projectRepo: string | undefined,
+): boolean {
+  const targetKey = monitoredPRKey(monitorPr);
+  const explicitKeys = explicitRunPRKeys(run);
+  if (explicitKeys.length > 0) return explicitKeys.includes(targetKey);
+  if (originatingIds.has(run.id)) return true;
+  if (
+    project &&
+    run.project === project &&
+    run.prNumber === monitorPr.number &&
+    projectRepo &&
+    projectRepo.toLowerCase() === monitorPr.repo.toLowerCase()
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -251,16 +373,16 @@ export async function reconcileMonitoredPRWithWorkGraph(
   );
   if (!merged && !headAdvanced) return;
 
+  const projectRepo =
+    project && deps.resolveProjectRepo ? await deps.resolveProjectRepo(project) : undefined;
   const originatingIds = new Set(monitor.originatingRunIds);
   if (monitor.longTermMonitoring?.sourceRunId) {
     originatingIds.add(monitor.longTermMonitoring.sourceRunId);
   }
   const linkedRuns = deps
     .allRuns()
-    .filter(
-      (run) =>
-        originatingIds.has(run.id) ||
-        (project && run.project === project && run.prNumber === prNumber),
+    .filter((run) =>
+      runMatchesMonitoredPR(run, monitor.config.pr, originatingIds, project, projectRepo),
     );
 
   if (merged) {
@@ -274,7 +396,9 @@ export async function reconcileMonitoredPRWithWorkGraph(
     }
   }
 
-  if (project) {
+  const repoMatchesProject =
+    !projectRepo || projectRepo.toLowerCase() === monitor.config.pr.repo.toLowerCase();
+  if (project && (linkedRuns.length > 0 || repoMatchesProject)) {
     await deps.reconcileStackedChildren({
       parentRunId: linkedRuns[0]?.id,
       project,
@@ -288,37 +412,77 @@ export async function reconcileMonitoredPRWithWorkGraph(
   await deps.advanceWorkGraphs();
 }
 
-function defaultReconcileDeps(): MonitoredPRWorkGraphReconcileDeps {
+export function defaultReconcileDeps(
+  monitoring?: PRMonitoringService,
+): MonitoredPRWorkGraphReconcileDeps {
   return {
     allRuns: getAllRuns,
     updateRun,
     persistRun: persistRunNow,
+    resolveProjectRepo: async (project) => (await loadProjectConfig(project))?.ci.repo,
     reconcileStackedChildren: async (params) => {
       await reconcileStackedChildrenForParentPr(params);
     },
     advanceWorkGraphs: async () => {
       await schedulerTick();
     },
+    ...(monitoring
+      ? {
+          pruneWorkspace: async (monitor: PRMonitor) => {
+            if (!monitor.repairWorkspace) return;
+            await runWithPrincipalOwner(monitor, () =>
+              monitoring.pruneWorkspace(monitor.id, monitor.ownerId, undefined, {
+                machine: monitor.repairWorkspace!.machine,
+                workspaceId: monitor.repairWorkspace!.workspaceId,
+              }),
+            );
+          },
+        }
+      : {}),
   };
 }
 
-export function defaultLongTermHandoffDeps(
-  monitoring: PRMonitoringService,
-  freeSlot?: (slotId: string, runId: string) => Promise<boolean>,
-): LongTermHandoffDeps {
+async function guardedParkAndReleaseForHandoff(run: Run, slotId: string): Promise<boolean> {
+  const fleet = await loadFleetStatus();
+  const slot = fleet.slots.find((entry) => entry.slot === slotId);
+  const machine = run.park?.machine ?? slot?.machine;
+  if (!machine) return false;
+  const preview = await machineParkingService.preview({
+    machine,
+    mode: 'release',
+    selector: { kind: 'include', runIds: [run.id] },
+  });
+  const target = preview.runs.find((entry) => entry.runId === run.id);
+  if (!target || !target.eligibility.eligible) return false;
+  const executed = await machineParkingService.execute({
+    machine,
+    mode: 'release',
+    previewId: preview.previewId,
+    reviewedTargets: [{ runId: target.runId, generation: target.generation }],
+  });
+  const record = executed.records.find((entry) => entry.runId === run.id);
+  return Boolean(executed.ok && record && record.phase === 'parked' && record.slotFreedAt);
+}
+
+export function defaultLongTermHandoffDeps(monitoring: PRMonitoringService): LongTermHandoffDeps {
   return {
     getRun,
     updateRun,
     persistRun: persistRunNow,
-    freeSlot,
+    parkAndReleaseSlot: guardedParkAndReleaseForHandoff,
     resolveProjectRepo: async (project) => (await loadProjectConfig(project))?.ci.repo,
     defaultAccountForProject: (ownerId, project) =>
       monitoring.store.projectPolicies(ownerId).find((policy) => policy.project === project)?.config
         .account,
-    subscribeMonitor: (ownerId, config, originatingRunId) =>
-      monitoring.subscribe(ownerId, config, originatingRunId),
-    markMonitorLongTerm: (monitorId, ownerId, handoff) =>
-      monitoring.markLongTermMonitoring(monitorId, ownerId, handoff),
+    resolveFallbackAccount: async (ownerId, repo) =>
+      (await resolveDefaultPublicationAccount(ownerId, repo)).account,
+    verifyAccount: async (account, ownerId) => {
+      await verifyPRSourceAccountChange(account, ownerId);
+    },
+    subscribeMonitor: (ownerId, config, originatingRunId, ownerGeneration) =>
+      monitoring.subscribe(ownerId, config, originatingRunId, ownerGeneration),
+    markMonitorLongTerm: (monitorId, ownerId, handoff, ownerGeneration) =>
+      monitoring.markLongTermMonitoring(monitorId, ownerId, handoff, ownerGeneration),
     onSlotFreed: async () => {
       await tryDispatchNext();
     },
@@ -331,148 +495,4 @@ export function defaultLongTermHandoffDeps(
       broadcastEvent(event, payload);
     },
   };
-}
-
-export function repairRunRevisionsFor(runs: readonly Run[]): Map<string, string> {
-  const revisions = new Map<string, string[]>();
-  for (const run of runs) {
-    if (run.prWork?.kind !== 'repair') continue;
-    const key = monitoredPRKey(run.prWork.pr);
-    const values = revisions.get(key) ?? [];
-    values.push(
-      JSON.stringify([
-        run.id,
-        run.status,
-        run.completedAt,
-        run.engineState?.operatorForceCompleted,
-      ]),
-    );
-    revisions.set(key, values);
-  }
-  return new Map([...revisions].map(([key, values]) => [key, JSON.stringify(values.sort())]));
-}
-
-export function repairFingerprint(monitor: PRMonitor, repair: PRMonitorRepair): string {
-  const incidents = monitor.incidents
-    .filter((item) => repair.incidentIds.includes(item.id))
-    .map((item) => [
-      item.id,
-      item.resolvedAt,
-      item.handledAt,
-      item.resumeCondition,
-      item.attemptCount,
-      item.snoozedUntil,
-      item.lastAttemptAt,
-    ]);
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        monitor.lifecycle,
-        monitor.config,
-        monitor.observationError,
-        monitor.observation?.headSha,
-        monitor.observation?.repairAccess,
-        repair,
-        incidents,
-      ]),
-    )
-    .digest('hex');
-}
-
-export function buildRepairQueueItemParams(params: {
-  monitor: PRMonitor;
-  repair: PRMonitorRepair;
-  workId: string;
-  choices: PRExecutionChoice[];
-}): Omit<Parameters<typeof import('../backlog/dispatch-queue.js').addItem>[0], 'priority'> {
-  const { monitor, repair, workId, choices } = params;
-  const choice = choices[0]!;
-  const tier: PRRepairTier = resolveRepairTier(repair);
-  const modelParts = workerModelFromSelection(choice);
-  const initialContext = buildTierRepairInstructions(monitor, repair.incidentIds, tier);
-  const base = {
-    prWork: {
-      kind: 'repair' as const,
-      id: workId,
-      sourceId: monitor.id,
-      pr: monitor.config.pr,
-      headSha: repair.headSha,
-      incidentIds: [...repair.incidentIds],
-    },
-    flowType: 'pr-complete' as const,
-    project: repair.project,
-    ticketOrPr: `${monitor.config.pr.repo}#${monitor.config.pr.number}`,
-    runner: choice.runner,
-    model: modelParts.model,
-    effort: modelParts.effort ?? undefined,
-    autoDispatch: false,
-    initialContext,
-  };
-  if (isPRWorkspaceExecutionChoice(choice)) {
-    return { ...base, reviewWorkspaceTarget: { machine: choice.machine } };
-  }
-  const slotChoices = choices.filter(
-    (entry): entry is PRSlotExecutionChoice => !isPRWorkspaceExecutionChoice(entry),
-  );
-  return { ...base, allowedSlots: [...new Set(slotChoices.map((entry) => entry.slotId))] };
-}
-
-export function repairSelectionKey(
-  item: Pick<QueueItem, 'slotId' | 'reviewWorkspaceTarget'>,
-  runner: string,
-  model: string | null,
-  effort: string | null,
-): string {
-  const target = item.reviewWorkspaceTarget?.machine
-    ? `workspace:${item.reviewWorkspaceTarget.machine}`
-    : `slot:${item.slotId ?? ''}`;
-  return JSON.stringify([target, runner, model, effort]);
-}
-
-export function choiceSelectionKey(choice: PRExecutionChoice): string {
-  const execution = workerModelFromSelection(choice);
-  const target = isPRWorkspaceExecutionChoice(choice)
-    ? `workspace:${choice.machine}`
-    : `slot:${choice.slotId}`;
-  return JSON.stringify([target, execution.runner, execution.model, execution.effort]);
-}
-
-export function checkLightRepairGuardrailsForChoices(params: {
-  monitors: readonly PRMonitor[];
-  repair: PRMonitorRepair;
-  choices: readonly PRExecutionChoice[];
-}): string | undefined {
-  if (!isPRWorkspaceExecutionProfile(params.repair.execution)) return undefined;
-  const workspaceChoice = params.choices.find((entry): entry is PRWorkspaceExecutionChoice =>
-    isPRWorkspaceExecutionChoice(entry),
-  );
-  if (!workspaceChoice) return undefined;
-  const tier = resolveRepairTier(params.repair);
-  if (tier === 'tier-c') return undefined;
-  const activeLightRepairs = params.monitors.filter((monitor) =>
-    (monitor.repairs ?? []).some(
-      (entry) =>
-        entry.id !== params.repair.id &&
-        (entry.state === 'running' || entry.state === 'queued') &&
-        isPRWorkspaceExecutionProfile(entry.execution),
-    ),
-  ).length;
-  const retained = params.monitors.filter(
-    (monitor) =>
-      monitor.repairWorkspace &&
-      monitor.repairWorkspace.state !== 'pruned' &&
-      monitor.repairWorkspace.machine === workspaceChoice.machine,
-  );
-  const retainedDiskBytes = retained.reduce(
-    (sum, monitor) => sum + (monitor.repairWorkspace?.diskBytes ?? 0),
-    0,
-  );
-  const verdict = evaluateLightRepairAdmission({
-    machine: workspaceChoice.machine,
-    tier,
-    activeLightRepairs,
-    retainedWorktreeCount: retained.length,
-    retainedDiskBytes,
-  });
-  return verdict.allowed ? undefined : verdict.reason;
 }

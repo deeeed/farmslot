@@ -8,6 +8,7 @@ import {
   type PRMonitor,
   type PRMonitorRepair,
   type QueueItem,
+  resolveRepairTier,
   type Run,
 } from '@farmslot/protocol';
 import { resolveReviewMode, workerModelFromSelection } from '@farmslot/review-dispatch';
@@ -25,6 +26,7 @@ import {
   runOwnsPR,
 } from '../backlog/pr-admission.js';
 import { resolvePRExecution, verifyPRRepairExecution } from '../backlog/pr-execution.js';
+import { loadProjectConfig } from '../fleet/state.js';
 import { publishPRAutomationResources } from '../resources/pr-automation-changes.js';
 import { getAllRuns, runRecordPath } from '../runs/store.js';
 import {
@@ -38,12 +40,15 @@ import {
   buildRepairQueueItemParams,
   checkLightRepairGuardrailsForChoices,
   choiceSelectionKey,
+  filterRepairChoicesForTier,
+  queuedRepairPlacementDiffers,
   repairFingerprint,
   repairRunRevisionsFor,
   repairSelectionKey,
-} from './long-term-handoff.js';
+  resolveWorkspaceRepairExecution,
+} from './repair-admission.js';
 import { monitorRepairIsOpen, monitorRepairRefusal } from './repair-plan.js';
-import { type PRMonitoringService, resolveWorkspaceRepairExecution } from './service.js';
+import type { PRMonitoringService } from './service.js';
 import type { PRMonitorStore } from './store.js';
 
 function workId(repair: PRMonitorRepair): string {
@@ -120,12 +125,39 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
     }
   }
 
-  private resolveRepairExecution(monitor: PRMonitor, repair: PRMonitorRepair) {
-    return isPRWorkspaceExecutionProfile(repair.execution)
-      ? resolveWorkspaceRepairExecution([repair.execution])
-      : this.resolveExecution(repair.project, monitor.config.pr.repo, [repair.execution], {
+  private async resolveRepairExecution(monitor: PRMonitor, repair: PRMonitorRepair) {
+    if (resolveRepairTier(repair) === 'tier-c' && isPRWorkspaceExecutionProfile(repair.execution)) {
+      return filterRepairChoicesForTier(repair, {
+        choices: [],
+        errors: [],
+        pinnedSlotSelection: false,
+      });
+    }
+    const result = isPRWorkspaceExecutionProfile(repair.execution)
+      ? await resolveWorkspaceRepairExecution([repair.execution])
+      : await this.resolveExecution(repair.project, monitor.config.pr.repo, [repair.execution], {
           ownerId: monitor.ownerId,
         });
+    return filterRepairChoicesForTier(repair, result);
+  }
+
+  private async ensureMonitorRepair(monitor: PRMonitor): Promise<void> {
+    if (
+      !this.authorized(monitor.ownerId, monitor.ownerGeneration ?? 0) ||
+      activePRRuns(monitor).length
+    ) {
+      return;
+    }
+    const monitorProject = monitor.config.project
+      ? await loadProjectConfig(monitor.config.project)
+      : undefined;
+    await this.store.ensureRepair(
+      monitor.id,
+      monitor.ownerId,
+      undefined,
+      undefined,
+      monitorProject?.prRepair,
+    );
   }
 
   private async reconcileOnce(): Promise<void> {
@@ -166,11 +198,7 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
         }
         continue;
       }
-      if (
-        this.authorized(monitor.ownerId, monitor.ownerGeneration ?? 0) &&
-        !activePRRuns(monitor).length
-      )
-        await this.store.ensureRepair(monitor.id, monitor.ownerId);
+      await this.ensureMonitorRepair(monitor);
       const previousRevision = monitor.revision;
       monitor = this.store.get(monitor.id, monitor.ownerId);
       if (monitor.revision !== previousRevision) this.changed(monitor);
@@ -222,10 +250,14 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
         await this.suspend(monitor, repair, queued, execution.errors.join('; '));
         continue;
       }
+      const repairProject = await loadProjectConfig(repair.project);
       const guardrailReason = checkLightRepairGuardrailsForChoices({
         monitors: this.store.snapshot().monitors,
         repair,
         choices: execution.choices,
+        guardrails: repairProject?.prRepair,
+        queue: getQueueSnapshot(),
+        runs: getAllRuns(),
       });
       if (guardrailReason) {
         await this.suspend(monitor, repair, queued, guardrailReason);
@@ -239,7 +271,8 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
         queued &&
         (queued.project !== repair.project ||
           queued.prWork?.headSha !== repair.headSha ||
-          !isDeepStrictEqual(queued.prWork?.incidentIds, repair.incidentIds))
+          !isDeepStrictEqual(queued.prWork?.incidentIds, repair.incidentIds) ||
+          queuedRepairPlacementDiffers(queued, execution.choices))
       ) {
         await this.update(monitor, repair, { state: 'pending', queueItemId: undefined });
         await removeQueueItemInternalNow(queued.id, 'pr-repair-remapped');
@@ -328,10 +361,14 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
     if (reason) return { ready: false, reason };
     const result = await this.resolveRepairExecution(context.monitor, context.repair);
     if (!result.choices.length) return { ready: false, reason: result.errors.join('; ') };
+    const repairProject = await loadProjectConfig(context.repair.project);
     const guardrailReason = checkLightRepairGuardrailsForChoices({
       monitors: this.store.snapshot().monitors,
       repair: context.repair,
       choices: result.choices,
+      guardrails: repairProject?.prRepair,
+      queue: getQueueSnapshot(),
+      runs: getAllRuns(),
     });
     if (guardrailReason) return { ready: false, reason: guardrailReason };
     return {

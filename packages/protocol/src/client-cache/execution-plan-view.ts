@@ -1,12 +1,13 @@
 import type { BacklogItem } from '../contracts/backlog.js';
 import type { QueueItem, QueueRestoreTrigger } from '../contracts/dispatch.js';
-import type {
-  PlanMonitoredPRProjection,
-  PRMonitor,
-  PRMonitorRepair,
-  PRMonitorZeroSlotSummary,
-  PRRepairTier,
-  PRRepairWorkspaceSnapshot,
+import {
+  monitoredPRKey,
+  type PlanMonitoredPRProjection,
+  type PRMonitor,
+  type PRMonitorRepair,
+  type PRMonitorZeroSlotSummary,
+  type PRRepairTier,
+  type PRRepairWorkspaceSnapshot,
 } from '../contracts/pr-monitoring.js';
 import type { SlotStatus } from '../contracts/slots.js';
 import type { WorkGraphProjection, WorkNode } from '../contracts/work-graph.js';
@@ -75,7 +76,11 @@ export function prMonitorZeroSlotSummary(monitor: PRMonitor): PRMonitorZeroSlotS
     hasMaterializedWorkspace,
     canEscalate:
       isZeroSlot && (openIncidentCount > 0 || activeTier === 'tier-a' || activeTier === 'tier-b'),
-    canPrune: hasMaterializedWorkspace && ws?.state !== 'pruning',
+    canPrune:
+      hasMaterializedWorkspace &&
+      ws?.state !== 'pruning' &&
+      ws?.state !== 'active' &&
+      !activeRepair?.runId,
   };
 }
 
@@ -97,7 +102,7 @@ export function projectMonitoredPRForPlan(monitor: PRMonitor): PlanMonitoredPRPr
   const { host, repo, number: prNumber } = monitor.config.pr;
   return {
     monitorId: monitor.id,
-    prKey: `${host.toLowerCase()}/${repo.toLowerCase()}#${prNumber}`,
+    prKey: monitoredPRKey(monitor.config.pr),
     repo,
     prNumber,
     host,
@@ -426,6 +431,9 @@ export function buildMultiGraphOverview(params: {
           ? matchMonitorForWorkNode(n, monitors, linkedRun)
           : undefined;
         const monitoredPr = monitor ? projectMonitoredPRForPlan(monitor) : undefined;
+        const showZeroSlotPill = Boolean(
+          monitoredPr && monitoredPr.isZeroSlot && monitoredPr.lifecycle === 'active',
+        );
         return {
           id: n.id,
           title:
@@ -434,18 +442,20 @@ export function buildMultiGraphOverview(params: {
               : n.backlogItemId
                 ? byId.get(n.backlogItemId)?.title || n.backlogItemId
                 : n.id,
-          status: monitoredPr
-            ? monitoredPr.activeTierShortLabel
-              ? `0-slot Tier ${monitoredPr.activeTierShortLabel}`
-              : monitoredPr.openIncidentCount > 0
-                ? `0-slot (${monitoredPr.openIncidentCount} issue${monitoredPr.openIncidentCount === 1 ? '' : 's'})`
-                : '0-slot PR'
-            : n.status,
-          tone: monitoredPr
-            ? monitoredPr.openIncidentCount > 0
-              ? 'warn'
-              : 'ok'
-            : pillTone(n.status),
+          status:
+            showZeroSlotPill && monitoredPr
+              ? monitoredPr.activeTierShortLabel
+                ? `0-slot Tier ${monitoredPr.activeTierShortLabel}`
+                : monitoredPr.openIncidentCount > 0
+                  ? `0-slot (${monitoredPr.openIncidentCount} issue${monitoredPr.openIncidentCount === 1 ? '' : 's'})`
+                  : '0-slot PR'
+              : n.status,
+          tone:
+            showZeroSlotPill && monitoredPr
+              ? monitoredPr.openIncidentCount > 0
+                ? 'warn'
+                : 'ok'
+              : pillTone(n.status),
           kind: n.kind,
           ...(monitoredPr ? { monitoredPr } : {}),
         };

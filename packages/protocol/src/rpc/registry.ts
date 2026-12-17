@@ -10,11 +10,9 @@ export const Methods = {
   GATEWAY_DRAIN: 'gateway.drain',
   // Connection-bound shared collector observers
   RESOURCE_OBSERVERS_REPLACE: 'resource.observers.replace',
-
   // Fleet
   FLEET_STATUS: 'fleet.status',
   FLEET_REFRESH: 'fleet.refresh',
-
   // Auth
   AUTH_CONNECT: 'auth.connect',
   AUTH_SESSION_EXCHANGE: 'auth.session.exchange',
@@ -34,7 +32,6 @@ export const Methods = {
   CREDENTIAL_ISSUE: 'credential.issue',
   CREDENTIAL_LIST: 'credential.list',
   CREDENTIAL_REVOKE: 'credential.revoke',
-
   // Slot lifecycle
   SLOT_CHECK: 'slot.check',
   SLOT_PREPARE: 'slot.prepare',
@@ -53,7 +50,6 @@ export const Methods = {
   SLOT_REOPEN: 'slot.reopen',
   SLOT_AUTO_REFRESH: 'slot.autoRefresh',
   SLOT_CAPTURE_SCREENSHOT: 'slot.captureScreenshot',
-
   // Fleet-bulk
   FLEET_REFRESH_SLOTS: 'fleet.refreshSlots',
   FLEET_REFRESH_SLOTS_CANCEL: 'fleet.refreshSlots.cancel',
@@ -479,9 +475,12 @@ export const Methods = {
   COPILOT_MEMORY_GET: 'copilot.memory.get',
   COPILOT_MEMORY_SET: 'copilot.memory.set',
   COPILOT_MEMORY_APPEND: 'copilot.memory.append',
+  // Node Health
   NODE_HEALTH: 'node.health',
   NODE_HEALTH_ALL: 'node.health.all',
+  // Screen Thumbnails
   SCREEN_THUMBNAIL: 'screen.thumbnail',
+  // Recipe
   RECIPE_RERUN: 'recipe.rerun',
   RECIPE_CANCEL: 'recipe.cancel',
   RECIPE_COMMAND: 'recipe.command',
@@ -489,9 +488,11 @@ export const Methods = {
   RECIPE_PROJECT_HOOK_RUN: 'recipe.projectHookRun',
   RUN_RECIPE_RUNS_FOR_SLOT: 'run.recipeRunsForSlot',
   RUN_RECIPE_RUNS_FOR_RUN: 'run.recipeRunsForRun',
+  // Runner model catalogs and the operator's visible defaults.
   RUNNER_MODEL_CATALOG: 'runner.modelCatalog',
   RUNNER_VISIBLE_MODELS_GET: 'runner.visibleModels.get',
   RUNNER_VISIBLE_MODELS_SET: 'runner.visibleModels.set',
+  // Shared Drops hub for live HTML boards, markdown, links, and copy-ready snippets (legacy aliases: clip.*).
   DROP_PUSH: 'drop.push',
   DROP_LIST: 'drop.list',
   CLIP_PUSH: 'clip.push',
