@@ -114,6 +114,13 @@ test('a durable store prefetches pending gates and active runs from the shared o
   const flush = async () => {
     for (let i = 0; i < 30; i++) await new Promise<void>((resolve) => setImmediate(resolve));
   };
+  const waitForPrefetchReads = async (expectedCount: number, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (prefetchReads().length < expectedCount && Date.now() < deadline) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    }
+    await flush();
+  };
   const prefetchReads = () =>
     fakeGateway.requests
       .filter(({ method }) => method === 'run.get')
@@ -146,6 +153,7 @@ test('a durable store prefetches pending gates and active runs from the shared o
   gateway.reconnect();
   await flush();
   assert.equal(gateway.connectionState, 'connected');
+  await waitForPrefetchReads(2);
   assert.deepEqual(prefetchReads(), ['gate-run', 'active-run']);
 
   // Disposing the cache disposes its prefetcher: a new connection starts nothing more.

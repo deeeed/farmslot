@@ -209,6 +209,15 @@ owner.subscribe(() => {
 function sync(): void {
   if (suspended) return;
   owner.update({ client: gateway, connection: connectionInputs() });
+  if (
+    gateway.connectionState === 'connected' &&
+    !contentPrefetch &&
+    !contentPrefetchLoad &&
+    owner.cache !== undefined &&
+    owner.cache === persistentCache
+  ) {
+    syncContentPrefetch();
+  }
   retireOtherPrincipalDrafts();
 }
 
