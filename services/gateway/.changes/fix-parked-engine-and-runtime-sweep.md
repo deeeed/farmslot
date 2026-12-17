@@ -1,1 +1,1 @@
-- When a node that cannot report volumes replaces one that reported a lost volume, its slots return to use without being announced as remounted, and their held cleanup stays held.
+- When a node that cannot report volumes replaces one that reported a lost volume, its slots return to use without being announced as remounted, and their held cleanup stays held (including on the periodic held-slot pass) until a node that reports volumes confirms the mount.
