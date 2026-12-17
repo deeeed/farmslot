@@ -791,3 +791,10 @@ test('native pi-bash-timeout extension enforces media caps and wraps fetch with 
     Object.assign(process.env, savedEnv);
   }
 });
+
+test('IMAGE_OMITTED tells the model the image was already seen and not to re-read it', () => {
+  assert.match(IMAGE_OMITTED, /already inspected earlier in this conversation/);
+  assert.match(IMAGE_OMITTED, /trimmed for this model's image limit/);
+  assert.match(IMAGE_OMITTED, /Use your earlier observations/);
+  assert.match(IMAGE_OMITTED, /do not re-read the unchanged file/);
+});
