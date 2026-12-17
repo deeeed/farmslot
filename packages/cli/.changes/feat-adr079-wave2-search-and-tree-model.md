@@ -1,0 +1,2 @@
+- Add `farmslot chat search <query>` with `--limit`, `--node`, and `--json`.
+- `farmslot drop` and `farmslot run create` attribute work to the native session they run in through `FARMSLOT_NATIVE_SESSION_ID` and `FARMSLOT_NATIVE_EXECUTION_NODE_ID`; outside a session nothing is sent.

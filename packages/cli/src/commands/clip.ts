@@ -25,6 +25,7 @@ import {
 
 import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
+import { withNativeSessionClaim } from '../native-session-attribution.js';
 
 export interface DropOptions {
   text?: string;
@@ -359,7 +360,7 @@ export function registerDropCommand(program: Command): void {
             ? await readDropStdin(process.stdin)
             : undefined;
         const attribution = resolveDropAttribution(options);
-        const params = dropPushParams(options, stdinText, attribution);
+        const params = withNativeSessionClaim(dropPushParams(options, stdinText, attribution));
         const result = await client.call<DropPushResult>(Methods.DROP_PUSH, params);
         const item = result.drop;
         const links = item.kind === 'artifact' ? dropCliLinks(target.url, item) : undefined;

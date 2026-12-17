@@ -233,6 +233,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.read`                   | native           | read-only     | —                                  | —                                  | Native Session Read gateway method.                   |
 | `native.session.rename`                 | native           | bounded-write | —                                  | —                                  | Native Session Rename gateway method.                 |
 | `native.session.respond`                | native           | bounded-write | —                                  | —                                  | Native Session Respond gateway method.                |
+| `native.session.search`                 | native           | bounded-write | —                                  | —                                  | Native Session Search gateway method.                 |
 | `native.session.send`                   | native           | bounded-write | —                                  | —                                  | Native Session Send gateway method.                   |
 | `native.session.setApprovalMode`        | native           | bounded-write | —                                  | —                                  | Native Session SetApprovalMode gateway method.        |
 | `native.session.steerAllQueued`         | native           | bounded-write | —                                  | —                                  | Native Session SteerAllQueued gateway method.         |

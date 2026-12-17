@@ -1,0 +1,3 @@
+- Add `native.session.search` contracts (`NativeSessionSearchParams`, `NativeSessionSearchHit`, `NativeSessionSearchResult` with `matchReasons` and `elapsedMs`) and a parser for free text plus `repo:`, `pr:`, `ticket:`, `branch:`, `run:`, `artifact:`, `parent:`, and `state:active|closed` qualifiers.
+- Add the shared session control plane view model: `Tree`, `Repo`, `PR / Work`, and `Flat` groupings, rolled-up status and attention counts, and promotion of children whose parent closed or is absent.
+- Register the `sessionGroup` (default `hierarchy` omitted) and `sessionQuery` view URL parameters.
