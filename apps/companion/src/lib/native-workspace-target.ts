@@ -4,9 +4,11 @@ import type {
   NativeWorkspacePathParams,
   NativeWorkspaceReadResult,
 } from '@farmslot/protocol';
+import { isHtmlArtifactPath } from '@farmslot/review-dispatch';
 
 import {
   isAbsolutePath,
+  isMarkdownPreviewFile,
   resolveFileLinkPath,
   resolveWorkspaceRelativeFilePath,
 } from '../t3/features/files/filePath';
@@ -69,6 +71,15 @@ export function nativeLinkedFileLocation(
   return path ? { path: prefix + path, ...(link.line ? { line: link.line } : {}) } : null;
 }
 
+/** Markdown and HTML files share the Rendered / Raw toggle; any other file shows its source. */
+export type NativeFilePreviewKind = 'markdown' | 'html' | 'source';
+
+export function nativeFilePreviewKind(path: string): NativeFilePreviewKind {
+  if (isMarkdownPreviewFile(path)) return 'markdown';
+  return isHtmlArtifactPath(path.split(/[?#]/, 1)[0] ?? '') ? 'html' : 'source';
+}
+
+/** A file opened at a line starts in the raw viewer, which can position by line. */
 export function nativeMarkdownDefaultView(initialLine?: number): 'rendered' | 'raw' {
   return initialLine === undefined ? 'rendered' : 'raw';
 }
@@ -126,6 +137,14 @@ export function nativeFileReadParams(
     path,
     ...(isExternalNativeFilePath(path) ? { allowExternal: true } : {}),
   };
+}
+
+/** The file a read returned: an external alias resolves to the gateway's real path. */
+export function nativeResolvedFilePath(
+  path: string,
+  read: Pick<NativeWorkspaceReadResult, 'externalSource' | 'path'> | undefined,
+): string {
+  return read?.externalSource ? read.path : path;
 }
 
 /**

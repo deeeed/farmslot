@@ -11,16 +11,18 @@ import { nativeObservationQuery } from '@farmslot/protocol/client-cache';
 import { useViewChoice } from '../../components/view-state';
 import { recordNativeFile } from '../../farmslot/native-render-proof';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
+import { isolatedReportHtml, nativeHtmlDocumentBase } from '../../lib/document-html';
 import {
+  nativeFilePreviewKind,
   nativeFileReadParams,
   type NativeFileRouteParams,
   nativeFileRouteTarget,
   nativeFileUnsupportedPreview,
   nativeMarkdownDefaultView,
+  nativeResolvedFilePath,
 } from '../../lib/native-workspace-target';
 import { getResourceNativeOwnerId } from '../../lib/resource-cache';
 import type { NativeReviewDiffDebugEvent } from '../../t3/features/diffs/nativeReviewDiffSurface';
-import { isMarkdownPreviewFile } from '../../t3/features/files/filePath';
 import type { SourceFileRendered } from '../../t3/features/files/SourceFileSurface';
 
 export type NativeFileMode = 'source' | 'rendered' | 'raw';
@@ -67,7 +69,7 @@ export function useNativeFileController(
     [route, owner],
   );
   const observation = useResourceQuery(query);
-  const markdown = route ? isMarkdownPreviewFile(route.location.path) : false;
+  const previewKind = route ? nativeFilePreviewKind(route.location.path) : 'source';
   const [view, setView] = useViewChoice(
     viewChoiceField<'rendered' | 'raw'>(
       'nativeMarkdownView',
@@ -78,7 +80,7 @@ export function useNativeFileController(
   const [selectable, setSelectable] = useViewChoice(
     viewToggleField('panels', 'native-file-select', false),
   );
-  const mode: NativeFileMode = markdown ? view : 'source';
+  const mode: NativeFileMode = previewKind === 'source' ? 'source' : view;
   const sessionId = route?.target.sessionId;
   const path = route?.location.path;
   const line = route?.location.line;
@@ -106,17 +108,27 @@ export function useNativeFileController(
     },
     [sessionId, path],
   );
+  const onHtmlRendered = useCallback(() => {
+    if (sessionId && path) recordNativeFile(sessionId, { path, mode: 'rendered', surface: 'html' });
+  }, [sessionId, path]);
   const unsupported = nativeFileUnsupportedPreview(observation.data);
+  const content = unsupported ? undefined : observation.data?.content;
+  const htmlPage = useMemo(
+    () => (previewKind === 'html' && content !== undefined ? isolatedReportHtml(content) : ''),
+    [previewKind, content],
+  );
   return {
     viewModel: {
       route,
       path,
       resolvedPath: observation.data?.externalSource ? observation.data.path : undefined,
       line,
-      markdown,
+      previewKind,
       mode,
       selectable,
-      content: unsupported ? undefined : observation.data?.content,
+      content,
+      htmlPage,
+      htmlBaseUrl: nativeHtmlDocumentBase(nativeResolvedFilePath(path ?? '', observation.data)),
       status: route && !unsupported ? observation.status : ('error' as const),
       error: route
         ? (unsupported ?? observation.error?.message)
@@ -127,6 +139,7 @@ export function useNativeFileController(
       setSelectable,
       onSourceRendered,
       onMarkdownRendered,
+      onHtmlRendered,
       onSourceDebug,
     },
   };

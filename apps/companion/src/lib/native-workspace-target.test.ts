@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   nativeFileLocation,
+  nativeFilePreviewKind,
   nativeFileReadParams,
   nativeFileRouteParams,
   nativeFileRouteTarget,
@@ -77,6 +78,15 @@ test('home-relative links use the execution node home even when the cwd implies 
 test('an anchored Markdown file defaults to the raw viewer that can position by line', () => {
   assert.equal(nativeMarkdownDefaultView(nativeFileLocation('notes.md#L12', cwd)?.line), 'raw');
   assert.equal(nativeMarkdownDefaultView(nativeFileLocation('notes.md', cwd)?.line), 'rendered');
+});
+
+test('.html and .htm files take the HTML preview; other suffixes keep their own viewer', () => {
+  for (const path of ['report.html', 'docs/page.htm', 'OUT.HTML', '/abs/x.Htm', 'x.html#top'])
+    assert.equal(nativeFilePreviewKind(path), 'html', path);
+  for (const path of ['notes.html.txt', 'page.htm.md', 'html', 'a.xhtml', 'x.html5'])
+    assert.notEqual(nativeFilePreviewKind(path), 'html', path);
+  assert.equal(nativeFilePreviewKind('page.htm.md'), 'markdown');
+  assert.equal(nativeFilePreviewKind('notes.html.txt'), 'source');
 });
 
 test('external intent survives the file route and opts in on the workspace read', () => {
