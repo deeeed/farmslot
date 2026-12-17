@@ -1,0 +1,3 @@
+- Following a long dormant turn page by page now reads its journal about once: native hosts learn a seek index while pages are read (at most 512 checkpoints per journal, checked against the journal file's inode and size) instead of starting each page's scan at the start of the journal.
+- Turn pages are read in one pass through the shared event page reader, which owns the 500 event and 2 MiB page limits.
+- `readLastJournalInfoSync` and `readLastJournalInfoEntrySync` take `{ resolveCommands: true }` to also resolve a command catalog the latest info left out; by default they still read only the journal's last info entry.

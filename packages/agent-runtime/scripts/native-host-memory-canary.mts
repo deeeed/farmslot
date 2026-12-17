@@ -1,8 +1,8 @@
-// Real native host memory canary: a home with one long orchestrator-sized journal and many
-// settled sessions; starts a real supervisor and host, pages old history, reads every settled
-// session, and samples the host's RSS. Usage: node --import tsx <this> [journalMiB=400]
+// Real native host memory canary: a home with a live long orchestrator-sized session, a settled
+// long session and many small settled ones; starts a real supervisor and host, pages old history,
+// follows the settled long turn once it is dormant, and samples the host's RSS. Usage: node --import tsx <this> [journalMiB=400]
 import { execFileSync } from 'node:child_process';
-import {
+import fs, {
   closeSync,
   mkdirSync,
   mkdtempSync,
@@ -12,6 +12,7 @@ import {
   statSync,
   writeSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -113,20 +114,63 @@ const alive = (pid: number) => {
   }
 };
 
+/**
+ * Bytes the runtime reads for the same work, measured in this process on the same journals: the
+ * dormant long turn followed page by page, and the latest info read with and without resolving
+ * its command catalog.
+ */
+async function measureBytesScanned(): Promise<void> {
+  let bytes = 0;
+  const readSync = fs.readSync;
+  fs.readSync = ((...args: Parameters<typeof readSync>) => {
+    const read = readSync(...args);
+    bytes += read;
+    return read;
+  }) as typeof readSync;
+  syncBuiltinESMExports();
+  const { NativeSessionManager } = (await import(
+    `${runtime}/native/manager.js`
+  )) as typeof import('../src/native/manager.js');
+  const { readLastJournalInfoEntrySync } = (await import(
+    `${runtime}/native/journal-tail.js`
+  )) as typeof import('../src/native/journal-tail.js');
+  const journal = join(sessions, 'archived.journal');
+  const journalBytes = statSync(journal).size;
+  const manager = new NativeSessionManager(sessions);
+  const measure = (label: string, work: () => void) => {
+    bytes = 0;
+    const started = Date.now();
+    work();
+    const ratio = (bytes / journalBytes).toFixed(3);
+    console.log(`${label}: ${bytes} bytes (${ratio} x journal) in ${Date.now() - started} ms`);
+  };
+  measure('dormant turn, every page', () => {
+    for (let cursor = 0, more = true; more; ) {
+      const page = manager.read('owner', 'archived', cursor, -1);
+      [cursor, more] = [page.cursor, page.hasMore];
+    }
+  });
+  measure('latest info read (default, tail only)', () => readLastJournalInfoEntrySync(journal));
+  measure('info read resolving the catalog', () =>
+    readLastJournalInfoEntrySync(journal, { resolveCommands: true }),
+  );
+  fs.readSync = readSync;
+  syncBuiltinESMExports();
+}
+
 const rss = (pid: number) =>
   Number(execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' }).trim()) / 1024;
 
 const started = Date.now();
+// Live: left idle by a host that stopped, so the new host replays it into its bounded window.
 const longEvents = writeJournal('orchestrator', 'idle', targetBytes);
+// Settled (closed, process stopped): once more recent sessions are read it is dormant again.
+const archivedEvents = writeJournal('archived', 'closed', targetBytes, { processStopped: true });
 const settled = Array.from({ length: 20 }, (_, index) => `settled-${index}`);
 for (const id of settled) writeJournal(id, 'closed', 8 * 1024 * 1024, { processStopped: true });
-// A long settled session: dormant, its one turn read page by page as `chat read` follows it.
-const dormantEvents = writeJournal('dormant-long', 'closed', targetBytes / 2, {
-  processStopped: true,
-});
 const journalMiB = statSync(join(sessions, 'orchestrator.journal')).size / 1024 / 1024;
 console.log(
-  `journal ${journalMiB.toFixed(0)} MiB, ${longEvents} events, 20 settled x 8 MiB (${Date.now() - started} ms)`,
+  `live and settled journals ${journalMiB.toFixed(0)} MiB each (${longEvents} and ${archivedEvents} events), 20 settled x 8 MiB (${Date.now() - started} ms)`,
 );
 
 // CANARY_HOST_HEAP_MIB caps only the host's old space: a host that retains history dies under it.
@@ -160,26 +204,27 @@ try {
     for (const id of settled) await client.read('owner', id, 10, 50);
     // The default chat read: the latest turn of each, also of ones evicted back to dormant.
     const turnStart = Date.now();
-    for (const id of ['orchestrator', ...settled]) {
+    for (const id of ['orchestrator', 'archived', ...settled]) {
       const turn = await client.read('owner', id, 0, -1);
       if (turn.events[0]?.sequence !== 1) throw new Error(`latest turn of ${id} is wrong`);
     }
-    if (cycle <= 2) latencyMs[`cycle ${cycle}: latest turn of all 21`] = Date.now() - turnStart;
+    if (cycle <= 2) latencyMs[`cycle ${cycle}: latest turn of all 22`] = Date.now() - turnStart;
     if (cycle === 1) {
-      // Follow the dormant long turn to its end, one bounded page per read.
+      // The 20 settled reads evicted the settled long session: follow its one turn to the end,
+      // a bounded page per read, as `chat read` does.
       let cursor = 0;
       let pages = 0;
       let slowest = 0;
       const followStart = Date.now();
       for (let more = true; more; pages++) {
         const pageStart = Date.now();
-        const turn = await client.read('owner', 'dormant-long', cursor, -1);
+        const turn = await client.read('owner', 'archived', cursor, -1);
         if (turn.events[0]?.sequence !== cursor + 1) throw new Error(`dormant page ${pages} wrong`);
         slowest = Math.max(slowest, Date.now() - pageStart);
         cursor = turn.cursor;
         more = turn.hasMore;
       }
-      if (cursor !== dormantEvents) throw new Error(`dormant turn ended at ${cursor}`);
+      if (cursor !== archivedEvents) throw new Error(`dormant turn ended at ${cursor}`);
       latencyMs[`dormant turn: ${pages} pages total`] = Date.now() - followStart;
       latencyMs['dormant turn: slowest page'] = slowest;
     }
@@ -202,12 +247,14 @@ try {
 } finally {
   if (hostPid) {
     const supervisor = readJson<{ pid: number }>(join(root, 'host.json')).pid;
-    // Retirement reads each journal's last info for cleanup: only its tail.
+    // Retirement reads each journal's last info. None of these sessions recorded a runner, so
+    // none gets a stop record: this times the reads, not the stop record's catalog marker.
     const stopStart = Date.now();
     process.kill(supervisor, 'SIGTERM');
     while (Date.now() - stopStart < 60_000 && alive(supervisor))
       await new Promise((resolve) => setTimeout(resolve, 50));
     console.log(`supervisor stopped in ${Date.now() - stopStart} ms`);
+    await measureBytesScanned();
   }
   rmSync(home, { recursive: true, force: true });
 }
