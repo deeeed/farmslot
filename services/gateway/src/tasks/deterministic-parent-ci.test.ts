@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -36,22 +37,12 @@ const { deterministicChecks } = createRequire(import.meta.url)(
   deterministicChecks: { execute: (dir: string, checklist: string, step: number) => boolean };
 };
 
-const BASE = 'printf "base=%s\\n" "${FARMSLOT_CI_BASE_REF-unset}"';
+// Fails while the task-local marker exists (task files are outside the input hash).
+const BASE = 'test ! -e .task/proof/fail && printf "base=%s\\n" "${FARMSLOT_CI_BASE_REF-unset}"';
 
 function git(cwd: string, ...args: string[]): string {
-  const result = spawnSync(
-    'git',
-    [
-      '-c',
-      'user.name=F',
-      '-c',
-      'user.email=f@example.invalid',
-      '-c',
-      'commit.gpgsign=false',
-      ...args,
-    ],
-    { cwd, encoding: 'utf8' },
-  );
+  const identity = '-c user.name=F -c user.email=f@example.invalid -c commit.gpgsign=false';
+  const result = spawnSync('git', [...identity.split(' '), ...args], { cwd, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
 }
@@ -69,7 +60,12 @@ async function commit(cwd: string, file: string): Promise<string> {
  */
 async function fixture(
   t: TestContext,
-  opts: { rebase?: boolean; parentCommand?: string; sibling?: boolean } = {},
+  opts: {
+    rebase?: boolean;
+    parentCommand?: string;
+    sibling?: boolean;
+    scopedFailureBeforeRebase?: boolean;
+  } = {},
 ) {
   repo = await mkdtemp(path.join(os.tmpdir(), 'parent-ci-fallback-'));
   t.after(() => rm(repo, { recursive: true, force: true }));
@@ -81,7 +77,6 @@ async function fixture(
   git(repo, 'checkout', '-q', 'main');
   await commit(repo, 'upstream.js');
   git(repo, 'checkout', '-q', 'feature');
-  if (opts.rebase !== false) git(repo, 'rebase', '-q', 'main');
   const dir = path.join(repo, '.task', 'proof');
   await mkdir(path.join(dir, 'inputs'), { recursive: true });
   const step = '- [ ] CI [DETERMINISTIC: ci.local_check]\n';
@@ -112,6 +107,9 @@ async function fixture(
     path.join(dir, 'inputs/worker-terminal-contract.REVIEW-FIX.json'),
     JSON.stringify({ deterministicChecks: roleChecks }),
   );
+  // The shape of run b3faf9be: a scoped role failure recorded before the rebase.
+  if (opts.scopedFailureBeforeRebase) failingRoleRun(dir);
+  if (opts.rebase !== false) git(repo, 'rebase', '-q', 'main');
   assert.equal(deterministicChecks.execute(dir, 'CHECKLIST.md', 1), true);
   const run = makeRun({
     flowType: 'fix-bug',
@@ -120,6 +118,12 @@ async function fixture(
     activeTaskFile: '/tasks/proof/REVIEW-FIX.md',
   });
   return { dir, run };
+}
+
+function failingRoleRun(dir: string) {
+  writeFileSync(path.join(dir, 'fail'), '');
+  assert.throws(() => deterministicChecks.execute(dir, 'REVIEW-FIX.md', 1), /exit 1/);
+  unlinkSync(path.join(dir, 'fail'));
 }
 
 /** The gate still owes REVIEW-FIX.md step 1: the parent receipt did not stand in for it. */
@@ -143,7 +147,21 @@ test('a rebased fix pass is satisfied by the parent unscoped receipt on the same
   assert.equal(checks[0]!.status, 'passed');
   assert.equal(checks[0]!.checklist, 'REVIEW-FIX.md');
   assert.match(checks[0]!.logPath ?? '', /^artifacts\/deterministic-checks\/CHECKLIST\.md\//);
+  assert.equal(checks[0]!.command, BASE);
   assert.match(checks[0]!.message, /no longer an ancestor of HEAD/);
+});
+
+test('a scoped role failure from before the rebase is replaced by the parent receipt', async (t) => {
+  const { run } = await fixture(t, { scopedFailureBeforeRebase: true });
+  const checks = await validateDeterministicChecksForRun(run);
+  assert.equal(checks[0]!.status, 'passed');
+  assert.match(checks[0]!.logPath ?? '', /^artifacts\/deterministic-checks\/CHECKLIST\.md\//);
+});
+
+test('a failed unscoped rerun after the rebase is not replaced by the parent receipt', async (t) => {
+  const { dir, run } = await fixture(t);
+  failingRoleRun(dir);
+  await refusesScopedCheck(run);
 });
 
 test('the parent receipt cannot satisfy a fix pass after the inputs change', async (t) => {

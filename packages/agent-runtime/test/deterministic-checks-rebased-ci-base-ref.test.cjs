@@ -31,19 +31,8 @@ function rebasedBranch(t) {
   return { root, fixBase };
 }
 
-function rebase(root) {
-  git(root, [
-    '-c',
-    'user.name=Fixture',
-    '-c',
-    'user.email=f@example.invalid',
-    '-c',
-    'commit.gpgsign=false',
-    'rebase',
-    '-q',
-    'main',
-  ]);
-}
+const AS_FIXTURE = '-c user.name=F -c user.email=f@example.invalid -c commit.gpgsign=false';
+const rebase = (root) => git(root, [...AS_FIXTURE.split(' '), 'rebase', '-q', 'main']);
 
 function freeze(root, checklist, ref) {
   const dir = path.join(root, '.task', 'proof');
@@ -83,6 +72,24 @@ test('a role-fix base ref that is still an ancestor of HEAD is exported verbatim
   assert.equal(log, `base=${fixBase}\n`);
   assert.equal(recorded.command, command);
   assert.equal(recorded.orphanedBaseRefBypassed, undefined);
+  assert.equal(deterministicChecks.evaluate(dir, 'REVIEW-FIX.md').checks[0].command, command);
+});
+
+test('a scoped pass goes stale after a tree-identical history rewrite and reruns unscoped', (t) => {
+  const { root, fixBase } = rebasedBranch(t);
+  const { dir } = freeze(root, 'REVIEW-FIX.md', fixBase);
+  assert.equal(deterministicChecks.execute(dir, 'REVIEW-FIX.md', 1), true);
+  assert.equal(receipt(dir, 'REVIEW-FIX.md').log, `base=${fixBase}\n`);
+  const tree = git(root, ['rev-parse', 'HEAD^{tree}']);
+  git(root, [...AS_FIXTURE.split(' '), 'commit', '--amend', '-qm', 'reworded']);
+  assert.equal(git(root, ['rev-parse', 'HEAD^{tree}']), tree);
+  const [stale] = deterministicChecks.evaluate(dir, 'REVIEW-FIX.md').checks;
+  assert.equal(stale.status, 'stale');
+  assert.equal(deterministicChecks.execute(dir, 'REVIEW-FIX.md', 1), true);
+  const { recorded, log } = receipt(dir, 'REVIEW-FIX.md');
+  assert.match(log, /\nbase=unset\n$/);
+  assert.equal(recorded.orphanedBaseRefBypassed, fixBase);
+  assert.deepEqual(deterministicChecks.evaluate(dir, 'REVIEW-FIX.md').issues, []);
 });
 
 for (const checklist of ['REVIEW-FIX.md', 'CI-FIX.md']) {
@@ -101,7 +108,10 @@ for (const checklist of ['REVIEW-FIX.md', 'CI-FIX.md']) {
     assert.match(log, /\nbase=unset\n$/);
     assert.equal(recorded.command, command);
     assert.equal(recorded.orphanedBaseRefBypassed, fixBase);
-    assert.deepEqual(deterministicChecks.evaluate(dir, checklist).issues, []);
+    const { checks, issues } = deterministicChecks.evaluate(dir, checklist);
+    assert.deepEqual(issues, []);
+    assert.equal(checks[0].command, PROBE);
+    assert.match(checks[0].message, /FARMSLOT_CI_BASE_REF \w{12} was orphaned; ran unscoped check/);
   });
 }
 

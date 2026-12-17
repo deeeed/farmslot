@@ -40,7 +40,11 @@ import {
 import { AcceptanceReadError, handoffListsAcceptanceCriteria } from './acceptance-status.js';
 import { agentRuntimeScriptForSlot } from './agent-runtime-script.js';
 import { checklistMarkerCommand, targetForChecklistBasename } from './checklist-target.js';
-import { withParentCiFallback } from './deterministic-parent-ci.js';
+import {
+  answersDeclaredCommand,
+  ROLE_FIX_CHECKLISTS,
+  withParentCiFallback,
+} from './deterministic-parent-ci.js';
 import { completingParentSignal, subtaskTerminalRefusal } from './subtasks.js';
 import { isNoCodeTerminalDisposition, releasedNoChangeChecks } from './worker-signals.js';
 
@@ -732,7 +736,7 @@ export async function validateDeterministicChecksForRun(
   const declaredChecks = requiredDeterministicChecks(contract);
   if (!declaredChecks.length) {
     const checklists =
-      checklist === 'REVIEW-FIX.md' || checklist === 'CI-FIX.md'
+      checklist && ROLE_FIX_CHECKLISTS.has(checklist)
         ? [checklist]
         : ['CHECKLIST.md', 'TASK.md', ...(taskFile ? [path.basename(taskFile)] : [])];
     for (const checklist of new Set(checklists)) {
@@ -783,7 +787,7 @@ export async function validateDeterministicChecksForRun(
                   check.checklist === expected.checklist &&
                   check.stepNumber === expected.stepNumber &&
                   check.reference === expected.reference &&
-                  check.command === expected.command,
+                  answersDeclaredCommand(check.command, expected.command),
               ),
           )
           .map((expected) => ({

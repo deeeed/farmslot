@@ -8,7 +8,7 @@ const {
   readFrozenTerminalContract,
 } = require('./checklist-target.cjs');
 const { atomicWrite } = require('./mark-io.cjs');
-const { orphanedCiBaseRef } = require('./deterministic-ci-base.cjs');
+const { deterministicCheckout, orphanedCiBaseRef } = require('./deterministic-ci-base.cjs');
 const {
   effectiveWhenPresentRules,
   expandedArtifactsForCommand,
@@ -567,16 +567,6 @@ function recordedDeterministicSteps(taskDir, checklist) {
   return steps;
 }
 
-function deterministicCheckout(taskDir) {
-  for (const cwd of [taskDir, process.cwd()]) {
-    const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' });
-    if (result.status === 0 && result.stdout.trim()) return fs.realpathSync(result.stdout.trim());
-  }
-  throw new Error(
-    'Deterministic checks require a Git checkout. Invoke mark from the target checkout.',
-  );
-}
-
 function deterministicInputHash(checkout, taskDir) {
   const result = spawnSync(
     'git',
@@ -706,7 +696,7 @@ function executeDeterministicStep(taskDir, checklist, stepNumber) {
   const logFile = path.join(taskDir, logPath);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const receiptFile = deterministicReceiptPath(taskDir, step);
-  const orphan = orphanedCiBaseRef(checkout, checklist, step.command);
+  const orphan = orphanedCiBaseRef(taskDir, checklist, step.command);
   const receipt = {
     schemaVersion: 1,
     ...step,
@@ -779,8 +769,11 @@ function readDeterministicChecks(taskDir, checklist, options = {}) {
     }
     let status = error ? 'failed' : receipt ? receipt.status : 'missing';
     let message = error ?? (receipt ? '' : 'Execution receipt is missing');
+    // The effective scope is part of a role-fix receipt's identity (a rebase can orphan its base).
+    const orphan = receipt && step.command && orphanedCiBaseRef(taskDir, checklist, step.command);
     if (receipt) {
       if (
+        (receipt.orphanedBaseRefBypassed ?? null) !== (orphan?.ref ?? null) ||
         receipt.schemaVersion !== 1 ||
         receipt.checklist !== checklist ||
         receipt.stepNumber !== step.stepNumber ||
@@ -789,7 +782,7 @@ function readDeterministicChecks(taskDir, checklist, options = {}) {
         receipt.inputHash !== inputHash
       ) {
         status = 'stale';
-        message = 'Command or publishable inputs changed; rerun this mark step';
+        message = 'Command, base ref ancestry or publishable inputs changed; rerun this mark step';
       } else if (receipt.status !== 'passed' || receipt.exitCode !== 0 || !receipt.finishedAt) {
         status =
           receipt.status === 'interrupted' || receipt.status === 'running'
@@ -815,8 +808,12 @@ function readDeterministicChecks(taskDir, checklist, options = {}) {
       status = 'missing';
       message = 'Declared command is missing from the frozen task contract';
     }
+    if (status === 'passed' && orphan) {
+      message = `Pre-rebase FARMSLOT_CI_BASE_REF ${orphan.ref.slice(0, 12)} was orphaned; ran unscoped check`;
+    }
     return {
       ...step,
+      ...(status === 'passed' && orphan ? { command: orphan.command } : {}),
       status,
       exitCode: receipt?.exitCode ?? null,
       logPath: receipt?.logPath ?? null,

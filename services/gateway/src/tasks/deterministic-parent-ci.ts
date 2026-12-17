@@ -8,13 +8,12 @@ import {
 
 import type { SlotVars } from '../core/config.js';
 import {
-  baseRefOrphanedOnSlot,
-  evaluateChecklistsOnSlot,
+  probeParentCiOnSlot,
   type SlotChecklistEvaluation,
 } from '../host-services/deterministic-slot-ops.js';
 
 const require = createRequire(import.meta.url);
-const { ROLE_FIX_CHECKLISTS, splitCiBaseRef } =
+export const { ROLE_FIX_CHECKLISTS, splitCiBaseRef } =
   require('@farmslot/agent-runtime/scripts/deterministic-ci-base.cjs') as {
     ROLE_FIX_CHECKLISTS: ReadonlySet<string>;
     splitCiBaseRef: (command: string | null) => { ref: string; command: string } | null;
@@ -40,9 +39,10 @@ async function parentReceiptFor(
       step.command === split.command &&
       !ROLE_FIX_CHECKLISTS.has(step.checklist),
   );
-  if (!declared || !(await baseRefOrphanedOnSlot(vars, taskDir, split.ref))) return null;
-  const { evaluated } = await evaluateChecklistsOnSlot(vars, taskDir, [declared.checklist], {});
-  const receipt = evaluated?.[0]?.checks.find(
+  if (!declared) return null;
+  const probe = await probeParentCiOnSlot(vars, taskDir, split.ref, declared.checklist);
+  if (!probe || probe.ancestor) return null;
+  const receipt = probe.checks.find(
     (candidate) =>
       candidate.stepNumber === declared.stepNumber &&
       candidate.reference === 'ci.local_check' &&
@@ -51,11 +51,19 @@ async function parentReceiptFor(
   if (receipt?.status !== 'passed' || receipt.inputHash !== check.inputHash) return null;
   return {
     ...check,
+    command: split.command,
     status: 'passed',
     exitCode: receipt.exitCode,
     logPath: receipt.logPath,
     message: `Satisfied by ${declared.checklist} step ${declared.stepNumber}: pre-rebase FARMSLOT_CI_BASE_REF=${split.ref} is no longer an ancestor of HEAD`,
   };
+}
+
+/** A returned check answers a declared one, also when it reports the unscoped command that ran. */
+export function answersDeclaredCommand(command: string | null, declared: string | null): boolean {
+  return (
+    command === declared || (command !== null && command === splitCiBaseRef(declared)?.command)
+  );
 }
 
 /** Apply the orphaned-base-ref parent fallback to a role-fix checklist evaluation. */
@@ -69,7 +77,10 @@ export async function withParentCiFallback(
   const items = evaluation.evaluated;
   if (!checklist || !ROLE_FIX_CHECKLISTS.has(checklist) || !items) return evaluation;
   const owed = items.flatMap((item) => item.checks).filter((check) => check.status !== 'passed');
-  if (!owed.length || owed.some((check) => !splitCiBaseRef(check.command))) return evaluation;
+  // A failed or interrupted current run stays refused; only absent or outdated proof is replaced.
+  const replaceable = (check: DeterministicChecklistCheck) =>
+    (check.status === 'missing' || check.status === 'stale') && splitCiBaseRef(check.command);
+  if (!owed.length || !owed.every(replaceable)) return evaluation;
   const content = await readTaskFile(WORKER_TERMINAL_CONTRACT_INPUT);
   const parent = content ? (JSON.parse(content) as WorkerTerminalContractDocument) : null;
   const satisfied = new Map<DeterministicChecklistCheck, DeterministicChecklistCheck>();

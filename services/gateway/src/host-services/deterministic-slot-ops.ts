@@ -51,19 +51,39 @@ export async function evaluateChecklistsOnSlot(
   }
 }
 
-/** Exit 1 only when HEAD is readable and the ref is unknown or outside HEAD's history. */
-export async function baseRefOrphanedOnSlot(
+export interface ParentCiProbe {
+  /** The shared agent-runtime answer: is the base ref still in HEAD's history. */
+  ancestor: boolean;
+  checks: DeterministicChecklistCheck[];
+}
+
+/**
+ * One slot exec: the agent-runtime ancestry helper the worker uses, plus the
+ * parent checklist's receipts. Null when the slot could not answer.
+ */
+export async function probeParentCiOnSlot(
   vars: SlotVars,
   taskDir: string,
   ref: string,
-): Promise<boolean> {
-  const git = `git -C ${shellQuote(taskDir)}`;
+  checklist: string,
+): Promise<ParentCiProbe | null> {
+  const checker = await agentRuntimeScriptForSlot(vars, 'worker-terminal-contract.cjs');
+  const probe = [
+    'const path=require("node:path");',
+    'const {deterministicChecks}=require(process.argv[1]);',
+    'const base=require(path.join(path.dirname(process.argv[1]),"deterministic-ci-base.cjs"));',
+    'const ancestor=base.baseRefIsAncestor(process.argv[2],process.argv[3]);',
+    'const {checks}=deterministicChecks.evaluate(process.argv[2],process.argv[4]);',
+    'process.stdout.write(JSON.stringify({ancestor,checks}));',
+  ].join('');
   const result = await execOnSlot(
     vars,
-    `${git} rev-parse --verify -q 'HEAD^{commit}' >/dev/null || exit 3; ` +
-      `${git} rev-parse --verify -q ${shellQuote(`${ref}^{commit}`)} >/dev/null || exit $?; ` +
-      `${git} merge-base --is-ancestor ${shellQuote(ref)} HEAD`,
-    { timeout: 30_000, maxBuffer: 16 * 1024 },
+    ['node', '-e', probe, checker, taskDir, ref, checklist].map(shellQuote).join(' '),
+    { timeout: 60_000, maxBuffer: 256 * 1024 },
   );
-  return result.exitCode === 1;
+  if (result.exitCode !== 0) return null;
+  const parsed = JSON.parse(result.stdout) as Partial<ParentCiProbe>;
+  return typeof parsed.ancestor === 'boolean' && Array.isArray(parsed.checks)
+    ? { ancestor: parsed.ancestor, checks: parsed.checks }
+    : null;
 }
