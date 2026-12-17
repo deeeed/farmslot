@@ -1,0 +1,1 @@
+- Drop the type-escape baseline entry for the session usage transcript reader, which no longer casts.
