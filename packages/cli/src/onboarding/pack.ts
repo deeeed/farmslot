@@ -5,17 +5,23 @@
 // and one or more project dirs in the standard projects/<name>/ layout.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 
 import {
   buildPackAutoUpdateStatus,
-  DEFAULT_PACK_AUTO_UPDATE_CONFIG,
   evaluatePackAutoUpdateDoctorStatus,
+  parsePackAutoUpdateConfig,
   parsePackAutoUpdateLine,
   type PersistedPackAutoUpdateRecord,
   validateProjectRecipeConfig,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import {
+  packAutoUpdateStatePaths,
+  readPackAutoUpdateJson,
+  resolvePackAutoUpdateStatusFile,
+  resolvePackCheckoutDir,
+} from '@farmslot/protocol/node/farmslot-home';
 import {
   listPackOwnedEntries,
   packMachineNames,
@@ -246,55 +252,93 @@ export function expandPackVars(text: string, vars: { workspace: string }): strin
   return text.replaceAll('{{workspace}}', literalReplacement(vars.workspace));
 }
 
-/** Resolve a registered pack's local checkout dir using the same rule as resolvePackSource. */
-export const registeredPackDir = (ws: string, source: string): string =>
-  /^(https?|ssh|git):\/\//.test(source) || /^[\w.-]+@[\w.-]+:/.test(source)
-    ? join(ws, 'packs', basename(source).replace(/\.git$/, ''))
-    : resolve(source);
-
 /** Build `farmslot doctor` checks for every registered pack declaring `hooks.auto_update`. */
 export function packAutoUpdateDoctorChecks(
   workspaceRoot: string,
   packs: Record<string, { source: string }>,
-  options: { stateFile?: string; nowMs?: number } = {},
+  options: {
+    stateFile?: string;
+    configFile?: string;
+    env?: NodeJS.ProcessEnv;
+    nowMs?: number;
+  } = {},
 ): Array<{ name: string; ok: boolean; warn?: boolean; detail?: string; hint?: string }> {
-  const readJson = <T>(p: string): T | null => {
-    if (!existsSync(p)) return null;
-    try {
-      return JSON.parse(readFileSync(p, 'utf-8')) as T;
-    } catch {
-      return null;
-    }
-  };
-  const statePath =
-    options.stateFile ??
-    join(dirname(currentFarmPaths('gateway').state.dispatchQueue), 'pack-auto-update.json');
+  const paths = packAutoUpdateStatePaths(options.env);
+  const statePath = options.stateFile ?? paths.stateFile;
+  const cfgPath =
+    options.configFile ??
+    (existsSync(paths.configFile) ? paths.configFile : paths.legacyConfigFile);
+  const config = parsePackAutoUpdateConfig(readPackAutoUpdateJson<unknown>(cfgPath));
   const stored =
-    readJson<{
+    readPackAutoUpdateJson<{
       active?: { pack?: string } | null;
       packs?: Record<string, Partial<PersistedPackAutoUpdateRecord>>;
     }>(statePath) ?? {};
-  return Object.entries(packs).flatMap(([name, packState]) => {
-    const hook = readJson<{ hooks?: { auto_update?: unknown } }>(
-      join(registeredPackDir(workspaceRoot, packState.source), 'pack.json'),
+  const enabledPacks = Object.entries(packs).filter(([, packState]) => {
+    const hook = readPackAutoUpdateJson<{ hooks?: { auto_update?: unknown } }>(
+      join(resolvePackCheckoutDir(workspaceRoot, packState.source), 'pack.json'),
     )?.hooks?.auto_update;
-    if (typeof hook !== 'string' || !hook.trim()) return [];
+    return typeof hook === 'string' && hook.trim().length > 0;
+  });
+  const sharedLog = join(workspaceRoot, 'logs', 'auto-update.log');
+  return enabledPacks.map(([name]) => {
     const saved = stored.packs?.[name];
-    const sibPath = saved?.log?.endsWith('.log')
-      ? saved.log.replace(/\.log$/, '.json')
-      : join(workspaceRoot, 'logs', 'auto-update.json');
-    const rawSib = existsSync(sibPath) ? readFileSync(sibPath, 'utf-8') : null;
+    const claimedByOther = Object.entries(stored.packs ?? {}).some(
+      ([other, rec]) => other !== name && rec?.log === sharedLog,
+    );
+    const sibPath = resolvePackAutoUpdateStatusFile(workspaceRoot, name, saved?.log, {
+      allowWorkspaceFallback: enabledPacks.length === 1 && !claimedByOther,
+    });
+    const rawSib = sibPath && existsSync(sibPath) ? readFileSync(sibPath, 'utf-8') : null;
     const status = buildPackAutoUpdateStatus(
       name,
       saved,
       rawSib ? parsePackAutoUpdateLine(rawSib) : null,
       stored.active?.pack === name,
-      true,
-      DEFAULT_PACK_AUTO_UPDATE_CONFIG.interval_hours,
+      config.enabled,
+      config.interval_hours,
       null,
     );
-    return [
-      { name: `${name} auto-update`, ...evaluatePackAutoUpdateDoctorStatus(status, options.nowMs) },
-    ];
+    return {
+      name: `${name} auto-update`,
+      ...evaluatePackAutoUpdateDoctorStatus(status, options.nowMs),
+    };
   });
+}
+
+/** Build the complete `Packs` section checks for `farmslot doctor`. */
+export function packDoctorChecks(
+  workspaceRoot: string,
+  projectsDir: string,
+  packs: Record<string, { source: string; projects: string[]; slots: string[] }>,
+  slotIds: ReadonlySet<string>,
+): Array<{ name: string; ok: boolean; warn?: boolean; detail?: string; hint?: string }> {
+  const checks: Array<{
+    name: string;
+    ok: boolean;
+    warn?: boolean;
+    detail?: string;
+    hint?: string;
+  }> = [];
+  for (const [name, pack] of Object.entries(packs)) {
+    const problems: string[] = [];
+    for (const project of pack.projects) {
+      if (!existsSync(join(projectsDir, project, 'project.json')))
+        problems.push(`project '${project}' not registered`);
+    }
+    for (const slotId of pack.slots) {
+      if (!slotIds.has(slotId)) problems.push(`slot '${slotId}' missing from pool`);
+    }
+    checks.push({
+      name,
+      ok: problems.length === 0,
+      detail:
+        problems.length === 0
+          ? `${pack.projects.length} project(s), ${pack.slots.length} slot(s)`
+          : problems.join('; '),
+      hint: problems.length === 0 ? undefined : `re-run: farmslot project add ${pack.source}`,
+    });
+  }
+  checks.push(...packAutoUpdateDoctorChecks(workspaceRoot, packs));
+  return checks;
 }

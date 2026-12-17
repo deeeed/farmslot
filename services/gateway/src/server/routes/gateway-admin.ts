@@ -28,7 +28,10 @@ import { isClientPerformanceReport } from '@farmslot/protocol/performance';
 
 import { GatewayMethodError } from '../../core/method-error.js';
 import { pairingCandidates, pairingCreate } from '../../fleet/pairing.js';
-import { packsAutoUpdateStatus } from '../../host-services/pack-auto-update.js';
+import {
+  packAutoUpdateDoctorChecks,
+  packsAutoUpdateStatus,
+} from '../../host-services/pack-auto-update.js';
 import { clipList, clipPush, dropList } from '../../methods/clip.js';
 import { gatewayDrain, nodeDrain } from '../../methods/drain.js';
 import { gatewayDoctor } from '../../methods/gateway-doctor.js';
@@ -93,8 +96,20 @@ export const gatewayAdminRoutes: DomainRouteTable = {
       rawParams,
     );
   },
-  [Methods.GATEWAY_DOCTOR]: (p, { authRuntime }) =>
-    gatewayDoctor(p as GatewayDoctorParams, authRuntime),
+  [Methods.GATEWAY_DOCTOR]: async (p, { authRuntime }) => {
+    const res = await gatewayDoctor(p as GatewayDoctorParams, authRuntime);
+    const gw = res.sections.find((s) => s.id === 'gateway');
+    if (gw) {
+      const extra = packAutoUpdateDoctorChecks();
+      gw.checks.push(...extra);
+      for (const c of extra) {
+        if (!c.ok) res.summary.fail += 1;
+        else if (c.warn) res.summary.warn += 1;
+        else res.summary.ok += 1;
+      }
+    }
+    return res;
+  },
   [Methods.GATEWAY_DRAIN]: (p) => gatewayDrain(p as GatewayDrainParams),
   [Methods.PACKS_AUTO_UPDATE_STATUS]: (p) => packsAutoUpdateStatus(p as PackAutoUpdateStatusParams),
   [Methods.RUNNER_MODEL_CATALOG]: (p, { state }) =>

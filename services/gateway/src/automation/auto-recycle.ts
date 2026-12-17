@@ -3,7 +3,9 @@
 
 import { Events, type ProjectConfig, type SlotStatus } from '@farmslot/protocol';
 
+import { tryDispatchNext } from '../backlog/dispatch-queue.js';
 import { loadFleetStatus, loadProjectConfigs } from '../fleet/state.js';
+import { initPackAutoUpdate, stopPackAutoUpdate } from '../host-services/pack-auto-update.js';
 import { slotRecycle } from '../methods/slot.js';
 import { parkFreedSlotIds } from '../run-engine/gate-held-lifecycle.js';
 
@@ -39,9 +41,15 @@ export function initAutoRecycle(broadcast: BroadcastFn): void {
   }, 30_000); // 30s after gateway start
   initialTimer.unref();
   console.log('[auto-recycle] initialized — first scan in 30s');
+  initPackAutoUpdate(broadcast, {
+    enableScheduler: process.env.FARMSLOT_DISABLE_ORCHESTRATION !== '1',
+    onGuardCleared: () =>
+      void tryDispatchNext().catch((err) => console.error('[dispatch-queue]', err)),
+  });
 }
 
 export function stopAutoRecycle(): void {
+  stopPackAutoUpdate();
   if (timer) {
     clearInterval(timer);
     timer = null;

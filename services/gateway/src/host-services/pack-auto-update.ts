@@ -2,11 +2,12 @@
 // for packs declaring `hooks.auto_update` in pack.json.
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import * as proto from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
-import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
+import * as fh from '@farmslot/protocol/node/farmslot-home';
 import * as slotConfig from '@farmslot/slot-config';
 
 import { isGatewayDraining } from '../core/gateway-drain.js';
@@ -20,27 +21,30 @@ import { RuntimeCapabilityStore } from '../runtime-capabilities/store.js';
 
 type BroadcastFn = (event: string, payload: unknown) => void;
 const TIMING = { firstMs: 600_000, checkMs: 3_600_000, watchMs: 2_000, killGraceMs: 1_500 };
-const STRIPPED_SECRETS =
-  'FARMSLOT_TOKEN,FARMSLOT_GATEWAY_TOKEN,FARMSLOT_NODE_SECRET,FARMSLOT_ADMIN_TOKEN,FARMSLOT_API_TOKEN'.split(
-    ',',
-  );
+const reqCjs = createRequire(import.meta.url);
+const secretEnvMod = path.join(
+  path.dirname(reqCjs.resolve('@farmslot/agent-runtime/scripts/native-worker-env.cjs')),
+  'secret-env.cjs',
+);
+const { stripSecrets } = reqCjs(secretEnvMod) as {
+  stripSecrets: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
+};
+const EXTRA_SECRETS =
+  'FARMSLOT_TOKEN,FARMSLOT_NODE_SECRET,FARMSLOT_ADMIN_TOKEN,FARMSLOT_API_TOKEN'.split(',');
 type Guard = {
   pack: string;
   pgid: number;
   startedAt: string;
   timeoutAt: string;
   stdoutFile: string;
-  statusFile: string;
+  statusFile: string | null;
 };
 type State = {
   version: 1;
   active: Guard | null;
   packs: Record<string, proto.PersistedPackAutoUpdateRecord>;
 };
-type IdleSlotInfo = Pick<
-  proto.SlotStatus,
-  'slot' | 'manualReservation' | 'handoffRunId' | 'phase' | 'lifecycle' | 'currentRunId'
->;
+type TimerHandle = ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>;
 export interface PackAutoUpdateOptions {
   enableScheduler?: boolean;
   workspaceRoot?: string;
@@ -50,23 +54,17 @@ export interface PackAutoUpdateOptions {
   timing?: { watchMs?: number; killGraceMs?: number };
   now?: () => number;
   getRuns?: () => readonly Pick<proto.Run, 'id' | 'status'>[];
-  getSlots?: () => readonly IdleSlotInfo[];
+  getSlots?: () => readonly Parameters<typeof proto.slotBlocksPackAutoUpdate>[0][];
   hasActivePrepares?: () => boolean;
   hasHeldLeases?: () => Promise<boolean>;
   isDraining?: () => boolean;
   onGuardCleared?: () => void;
 }
 
-const packDirFor = (ws: string, src: string) =>
-  /^(https?|ssh|git):\/\//.test(src) || /^[\w.-]+@[\w.-]+:/.test(src)
-    ? path.join(ws, 'packs', path.basename(src).replace(/\.git$/, ''))
-    : path.resolve(src);
-const siblingStatus = (ws: string, log?: string | null) =>
-  log?.endsWith('.log')
-    ? log.replace(/\.log$/, '.json')
-    : path.join(ws, 'logs', 'auto-update.json');
-const readTail = (f: string) =>
-  fs.existsSync(f) ? fs.readFileSync(f, 'utf-8').slice(-65_536) : null;
+const parseTail = (f: string | null) =>
+  f && fs.existsSync(f)
+    ? proto.parsePackAutoUpdateLine(fs.readFileSync(f, 'utf-8').slice(-65_536))
+    : null;
 
 function signalGroup(pgid: number, sig: NodeJS.Signals | 0): boolean {
   if (!Number.isInteger(pgid) || pgid <= 0) return false;
@@ -81,17 +79,6 @@ function signalGroup(pgid: number, sig: NodeJS.Signals | 0): boolean {
   }
 }
 
-function readJson<T>(filePath: string): T | null {
-  const raw = readTail(filePath);
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as T;
-  } catch (err) {
-    console.warn(`[pack-auto-update] invalid ${filePath}: ${(err as Error).message}`);
-    return null;
-  }
-}
-
 function writeAtomic(filePath: string, value: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
@@ -99,27 +86,27 @@ function writeAtomic(filePath: string, value: unknown): void {
   fs.renameSync(tmp, filePath);
 }
 
-async function defaultHasHeldLeases(slots: readonly Pick<proto.SlotStatus, 'slot'>[]) {
-  const held = (s: string) => s !== 'released' && s !== 'error';
+async function defaultHasHeldLeases(env: NodeJS.ProcessEnv): Promise<boolean> {
   try {
-    const reg = getRuntimeCapabilityRegistry();
-    for (const s of slots)
-      if ((await reg.status({ slotId: s.slot })).leases.some((l) => held(l.state))) return true;
-    return false;
+    return await getRuntimeCapabilityRegistry().hasHeldLeases();
   } catch (err) {
     if (!(err instanceof Error) || !err.message.includes('not registered')) throw err;
-    const cap = currentFarmPaths('gateway').state.capabilityStore;
-    return (await new RuntimeCapabilityStore(cap).load()).leases.some((l) => held(l.state));
+    const snap = await new RuntimeCapabilityStore(
+      currentFarmPaths('gateway', env).state.capabilityStore,
+    ).load();
+    return snap.leases.some((l) => l.state !== 'released' && l.state !== 'error');
   }
 }
 
 export class PackAutoUpdateManager {
   private state: State = { version: 1, active: null, packs: {} };
   private launching = false;
-  private timers = new Set<ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>>();
+  private timers = new Set<TimerHandle>();
   private activeTimeout: ReturnType<typeof setTimeout> | null = null;
   private activeSettled = false;
+  private terminatingPgid: number | null = null;
   private nextScheduledAt: string | null = null;
+  private readonly onProcessExit = () => this.stop();
 
   constructor(
     private readonly broadcast: BroadcastFn = () => {},
@@ -128,17 +115,22 @@ export class PackAutoUpdateManager {
 
   private nowMs = () => this.opts.now?.() ?? Date.now();
   private env = () => this.opts.env ?? process.env;
-  private paths = () => {
-    const fp = currentFarmPaths('gateway', this.env());
+  private paths() {
+    const p = fh.packAutoUpdateStatePaths(this.env());
     return {
-      state:
-        this.opts.stateFile ??
-        path.join(path.dirname(fp.state.dispatchQueue), 'pack-auto-update.json'),
-      config: this.opts.configFile ?? path.join(fp.config, 'auto-update.json'),
+      state: this.opts.stateFile ?? p.stateFile,
+      config:
+        this.opts.configFile ?? (fs.existsSync(p.configFile) ? p.configFile : p.legacyConfigFile),
     };
-  };
-  loadConfig = () => proto.parsePackAutoUpdateConfig(readJson(this.paths().config));
+  }
+  loadConfig = () =>
+    proto.parsePackAutoUpdateConfig(
+      fh.readPackAutoUpdateJson(this.paths().config, (m) =>
+        console.warn(`[pack-auto-update] ${m}`),
+      ),
+    );
   isMaintenanceActive = () => this.launching || this.state.active !== null;
+  activePgid = () => this.state.active?.pgid ?? null;
 
   assertAdmissionOpen(): void {
     if (!this.isMaintenanceActive()) return;
@@ -149,7 +141,7 @@ export class PackAutoUpdateManager {
   private resolveWorkspace(): string | null {
     if (this.opts.workspaceRoot) return path.resolve(this.opts.workspaceRoot);
     const root = slotConfig.resolveWorkspaceRoot(this.env(), slotConfig.farmslotRoot());
-    const home = farmslotHome(this.env());
+    const home = fh.farmslotHome(this.env());
     return root ?? (fs.existsSync(path.join(home, slotConfig.WORKSPACE_STATE_FILE)) ? home : null);
   }
 
@@ -168,49 +160,98 @@ export class PackAutoUpdateManager {
     }
     return Object.entries(packs ?? {}).flatMap(([name, e]) => {
       if (typeof e?.source !== 'string') return [];
-      const packDir = packDirFor(ws, e.source);
-      const cmd = readJson<{ hooks?: { auto_update?: unknown } }>(path.join(packDir, 'pack.json'))
-        ?.hooks?.auto_update;
+      const packDir = fh.resolvePackCheckoutDir(ws, e.source);
+      const cmd = fh.readPackAutoUpdateJson<{ hooks?: { auto_update?: unknown } }>(
+        path.join(packDir, 'pack.json'),
+        (m) => console.warn(`[pack-auto-update] invalid pack.json (${name}): ${m}`),
+      )?.hooks?.auto_update;
       return typeof cmd === 'string' && cmd.trim()
         ? [{ name, packDir, command: cmd.trim(), workspaceRoot: ws }]
         : [];
     });
   }
 
+  private track<T extends TimerHandle>(t: T): T {
+    return (t.unref(), this.timers.add(t), t);
+  }
+  private untrack(t: TimerHandle | null): void {
+    if (t) (clearTimeout(t), this.timers.delete(t));
+  }
+
   start(): void {
     this.stop();
-    const p = readJson<Partial<State>>(this.paths().state);
+    const p = fh.readPackAutoUpdateJson<Partial<State>>(this.paths().state, (m) =>
+      console.warn(`[pack-auto-update] invalid state: ${m}`),
+    );
     this.state = {
       version: 1,
       active: p?.active ?? null,
       packs: p?.packs && typeof p.packs === 'object' ? { ...p.packs } : {},
     };
+    process.once('exit', this.onProcessExit);
     this.rehydrateActiveGuard();
     if (this.opts.enableScheduler === false) return;
     const arm = (ms: number, repeat: boolean) => {
       this.nextScheduledAt = new Date(this.nowMs() + ms).toISOString();
-      const t = (repeat ? setInterval : setTimeout)(() => {
-        this.nextScheduledAt = new Date(this.nowMs() + TIMING.checkMs).toISOString();
-        void this.checkNow();
-        if (!repeat) arm(TIMING.checkMs, true);
-      }, ms);
-      t.unref();
-      this.timers.add(t);
+      this.track(
+        (repeat ? setInterval : setTimeout)(() => {
+          this.nextScheduledAt = new Date(this.nowMs() + TIMING.checkMs).toISOString();
+          void this.checkNow().catch((err) =>
+            console.error('[pack-auto-update] scheduled check failed:', err),
+          );
+          if (!repeat) arm(TIMING.checkMs, true);
+        }, ms),
+      );
     };
     arm(TIMING.firstMs, false);
   }
 
   stop(): void {
+    process.off('exit', this.onProcessExit);
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
-    if (this.activeTimeout) (clearTimeout(this.activeTimeout), (this.activeTimeout = null));
+    this.activeTimeout = null;
+    this.terminatingPgid = null;
     this.nextScheduledAt = null;
   }
 
-  private killPg(pgid: number): void {
-    signalGroup(pgid, 'SIGTERM');
-    const grace = this.opts.timing?.killGraceMs ?? TIMING.killGraceMs;
-    setTimeout(() => signalGroup(pgid, 0) && signalGroup(pgid, 'SIGKILL'), grace).unref();
+  private terminateAndAwaitExit(guard: Guard, missingReason?: string): void {
+    if (this.terminatingPgid === guard.pgid) return;
+    this.terminatingPgid = guard.pgid;
+    signalGroup(guard.pgid, 'SIGTERM');
+    const killTimer = this.track(
+      setTimeout(
+        () => signalGroup(guard.pgid, 0) && signalGroup(guard.pgid, 'SIGKILL'),
+        this.opts.timing?.killGraceMs ?? TIMING.killGraceMs,
+      ),
+    );
+    this.awaitGroupExit(guard, null, 'SIGTERM', true, missingReason, killTimer);
+  }
+
+  private awaitGroupExit(
+    guard: Guard,
+    code: number | null,
+    sig: NodeJS.Signals | null,
+    timedOut: boolean,
+    missingReason?: string,
+    killTimer: ReturnType<typeof setTimeout> | null = null,
+  ): void {
+    let poll: ReturnType<typeof setInterval> | null = null;
+    const finishIfGone = () => {
+      if (this.state.active?.pgid !== guard.pgid)
+        return (this.untrack(poll), this.untrack(killTimer));
+      if (signalGroup(guard.pgid, 0)) return;
+      (this.untrack(poll), this.untrack(killTimer), this.untrack(this.activeTimeout));
+      this.activeTimeout = null;
+      this.terminatingPgid = null;
+      this.activeSettled = true;
+      this.settleGuard(guard, code, sig, timedOut, missingReason);
+    };
+    finishIfGone();
+    if (this.state.active?.pgid === guard.pgid)
+      poll = this.track(
+        setInterval(finishIfGone, Math.min(this.opts.timing?.watchMs ?? TIMING.watchMs, 40)),
+      );
   }
 
   private rehydrateActiveGuard(): void {
@@ -220,27 +261,25 @@ export class PackAutoUpdateManager {
     let poll: ReturnType<typeof setInterval> | null = null;
     const tick = () => {
       const cur = this.state.active;
-      const done = !cur || cur.pgid !== active.pgid;
-      const timedOut = !done && Number.isFinite(deadlineMs) && this.nowMs() >= deadlineMs;
-      if (!done && signalGroup(cur.pgid, 0) && !timedOut) return;
-      if (poll) (clearInterval(poll), this.timers.delete(poll), (poll = null));
-      if (done) return;
-      if (timedOut) this.killPg(cur.pgid);
-      this.settleGuard(cur, null, null, timedOut, 'exited without status after gateway restart');
+      if (!cur || cur.pgid !== active.pgid) return this.untrack(poll);
+      if (Number.isFinite(deadlineMs) && this.nowMs() >= deadlineMs)
+        return (
+          this.untrack(poll),
+          this.terminateAndAwaitExit(cur, 'timeout after gateway restart')
+        );
+      if (signalGroup(cur.pgid, 0)) return;
+      this.untrack(poll);
+      this.settleGuard(cur, null, null, false, 'exited without status after gateway restart');
     };
     tick();
-    if (!this.state.active) return;
-    poll = setInterval(tick, this.opts.timing?.watchMs ?? TIMING.watchMs);
-    poll.unref();
-    this.timers.add(poll);
+    if (this.state.active?.pgid === active.pgid && this.terminatingPgid !== active.pgid)
+      poll = this.track(setInterval(tick, this.opts.timing?.watchMs ?? TIMING.watchMs));
   }
 
   private readOutput(g: Guard): proto.ParsedPackAutoUpdateOutput | null {
-    const out = readTail(g.stdoutFile);
-    const parsedOut = out && proto.parsePackAutoUpdateLine(out);
+    const parsedOut = parseTail(g.stdoutFile);
     if (parsedOut) return parsedOut;
-    const sib = readTail(g.statusFile);
-    const parsedSib = sib && proto.parsePackAutoUpdateLine(sib);
+    const parsedSib = parseTail(g.statusFile);
     return parsedSib && (!parsedSib.lastCheck || parsedSib.lastCheck >= g.startedAt)
       ? parsedSib
       : null;
@@ -251,7 +290,7 @@ export class PackAutoUpdateManager {
     this.broadcast(proto.Events.PACKS_AUTO_UPDATE_UPDATED, {
       updating: this.state.active !== null,
       activePack: this.state.active?.pack ?? null,
-      pack: this.packStatus(pack, this.resolveWorkspace(), config),
+      pack: this.packStatus(pack, this.resolveWorkspace(), config, this.discoverPacks().length),
     });
   }
 
@@ -276,10 +315,9 @@ export class PackAutoUpdateManager {
     this.opts.onGuardCleared?.();
   }
 
-  private syncIdleBlocked(
-    runs: readonly Pick<proto.Run, 'id' | 'status'>[],
-    slots: readonly IdleSlotInfo[],
-  ): boolean {
+  private syncIdleBlocked(): boolean {
+    const runs = (this.opts.getRuns ?? getAllRuns)();
+    const slots = (this.opts.getSlots ?? (() => getCachedFleet()?.slots ?? []))();
     if (
       isGatewayShuttingDown() ||
       (this.opts.isDraining ?? isGatewayDraining)() ||
@@ -296,47 +334,59 @@ export class PackAutoUpdateManager {
     if (this.launching || this.state.active !== null) return false;
     const config = this.loadConfig();
     if (!config.enabled && !options.force) return false;
-    const packs = this.discoverPacks().filter((p) => !options.pack || p.name === options.pack);
-    if (packs.length === 0) return false;
+    const allPacks = this.discoverPacks();
+    const nowMs = this.nowMs();
+    const intervalMs = config.interval_hours * 3_600_000;
+    const due = allPacks.find((p) => {
+      if (options.pack && p.name !== options.pack) return false;
+      if (options.force) return true;
+      const last = this.state.packs[p.name]?.lastAttemptAt;
+      return !last || !Number.isFinite(Date.parse(last)) || nowMs - Date.parse(last) >= intervalMs;
+    });
+    if (!due || this.syncIdleBlocked()) return false;
     this.launching = true;
+    let spawned = false;
     try {
-      const runs = (this.opts.getRuns ?? getAllRuns)();
-      const slots = (this.opts.getSlots ?? (() => getCachedFleet()?.slots ?? []))();
-      if (this.syncIdleBlocked(runs, slots)) return false;
-      if (await (this.opts.hasHeldLeases?.() ?? defaultHasHeldLeases(slots))) return false;
-      const nowMs = this.nowMs();
-      const intervalMs = config.interval_hours * 3_600_000;
-      const due = packs.find((p) => {
-        if (options.force) return true;
-        const last = this.state.packs[p.name]?.lastAttemptAt;
-        return (
-          !last || !Number.isFinite(Date.parse(last)) || nowMs - Date.parse(last) >= intervalMs
-        );
-      });
-      if (!due || this.syncIdleBlocked((this.opts.getRuns ?? getAllRuns)(), slots)) return false;
-      this.spawnPackHook(due, config, Boolean(options.force));
+      if (await (this.opts.hasHeldLeases?.() ?? defaultHasHeldLeases(this.env()))) return false;
+      if (this.syncIdleBlocked()) return false;
+      this.spawnPackHook(due, config, Boolean(options.force), allPacks.length);
+      spawned = this.state.active !== null;
       return true;
     } finally {
       this.launching = false;
+      if (!spawned) this.opts.onGuardCleared?.();
     }
+  }
+
+  private resolveStatusFileFor(
+    ws: string,
+    pack: string,
+    savedLog: string | null | undefined,
+    packCount: number,
+  ) {
+    const sharedLog = path.join(ws, 'logs', 'auto-update.log');
+    const claimed = Object.entries(this.state.packs).some(
+      ([o, r]) => o !== pack && r?.log === sharedLog,
+    );
+    return fh.resolvePackAutoUpdateStatusFile(ws, pack, savedLog, {
+      allowWorkspaceFallback: packCount === 1 && !claimed,
+    });
   }
 
   private spawnPackHook(
     pack: { name: string; packDir: string; command: string; workspaceRoot: string },
     config: proto.PackAutoUpdateConfig,
     force: boolean,
+    packCount: number,
   ) {
     const nowMs = this.nowMs();
     const nowIso = new Date(nowMs).toISOString();
     const timeoutMs = config.timeout_minutes * 60_000;
-    const stdoutFile = path.join(
-      path.dirname(this.paths().state),
-      `pack-auto-update-${pack.name.replace(/[^a-zA-Z0-9._-]/g, '_')}.stdout`,
-    );
+    const stdoutFile = fh.packAutoUpdateStdoutFile(pack.name, this.paths().state);
     fs.mkdirSync(path.dirname(stdoutFile), { recursive: true });
     const fd = fs.openSync(stdoutFile, 'w', 0o600);
-    const childEnv: NodeJS.ProcessEnv = { ...this.env(), FARMSLOT_WORKSPACE: pack.workspaceRoot };
-    for (const k of STRIPPED_SECRETS) delete childEnv[k];
+    const childEnv = stripSecrets({ ...this.env(), FARMSLOT_WORKSPACE: pack.workspaceRoot });
+    for (const k of EXTRA_SECRETS) delete childEnv[k];
     const cmd = `${pack.command} --json --min-hours ${config.interval_hours}${force ? ' --force' : ''}`;
     let child;
     try {
@@ -361,37 +411,39 @@ export class PackAutoUpdateManager {
       startedAt: nowIso,
       timeoutAt: new Date(nowMs + timeoutMs).toISOString(),
       stdoutFile,
-      statusFile: siblingStatus(pack.workspaceRoot, base.log),
+      statusFile: this.resolveStatusFileFor(pack.workspaceRoot, pack.name, base.log, packCount),
     };
     if (!child.pid) return this.settleGuard(g, 1, null, false, 'failed to spawn hook');
     this.state.active = g;
     this.activeSettled = false;
+    this.terminatingPgid = null;
     this.persist(pack.name, config);
     child.unref();
-
-    const finish = (code: number | null, sig: NodeJS.Signals | null, timedOut: boolean) => {
-      if (this.activeSettled) return;
-      this.activeSettled = true;
-      if (this.activeTimeout) (clearTimeout(this.activeTimeout), (this.activeTimeout = null));
-      this.settleGuard(g, code, sig, timedOut);
-    };
-    this.activeTimeout = setTimeout(
-      () => !this.activeSettled && (this.killPg(g.pgid), finish(null, 'SIGTERM', true)),
-      timeoutMs,
+    this.activeTimeout = this.track(
+      setTimeout(() => !this.activeSettled && this.terminateAndAwaitExit(g), timeoutMs),
     );
-    this.activeTimeout.unref();
-    child.once('exit', (code, sig) => finish(code, sig, false));
-    child.once('error', () => finish(1, null, false));
+    const onDone = (code: number | null, sig: NodeJS.Signals | null) => {
+      if (!this.activeSettled && this.terminatingPgid !== g.pgid)
+        this.awaitGroupExit(g, code, sig, false);
+    };
+    child.once('exit', onDone);
+    child.once('error', () => onDone(1, null));
   }
 
-  private packStatus(pack: string, ws: string | null, config: proto.PackAutoUpdateConfig) {
+  private packStatus(
+    pack: string,
+    ws: string | null,
+    config: proto.PackAutoUpdateConfig,
+    packCount: number,
+  ) {
     const saved = this.state.packs[pack];
     const running = this.state.active?.pack === pack;
-    const sib = ws && !running ? readTail(siblingStatus(ws, saved?.log)) : null;
+    const sib =
+      ws && !running ? parseTail(this.resolveStatusFileFor(ws, pack, saved?.log, packCount)) : null;
     return proto.buildPackAutoUpdateStatus(
       pack,
       saved,
-      sib ? proto.parsePackAutoUpdateLine(sib) : null,
+      sib,
       running,
       config.enabled,
       config.interval_hours,
@@ -402,8 +454,9 @@ export class PackAutoUpdateManager {
   getStatus(params: proto.PackAutoUpdateStatusParams = {}): proto.PackAutoUpdateStatusResult {
     const config = this.loadConfig();
     const ws = this.resolveWorkspace();
+    const discovered = this.discoverPacks();
     const names = new Set([
-      ...this.discoverPacks().map((p) => p.name),
+      ...discovered.map((p) => p.name),
       ...Object.keys(this.state.packs),
       ...(this.state.active ? [this.state.active.pack] : []),
     ]);
@@ -414,7 +467,7 @@ export class PackAutoUpdateManager {
       packs: [...names]
         .filter((n) => !params.pack || n === params.pack)
         .sort()
-        .map((n) => this.packStatus(n, ws, config)),
+        .map((n) => this.packStatus(n, ws, config, discovered.length)),
     };
   }
 

@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -9,4 +10,75 @@ export function expandHome(value: string): string {
 
 export function farmslotHome(env: NodeJS.ProcessEnv = process.env): string {
   return currentFarmPaths('node', env).home;
+}
+
+/** True when a pack source string names a git remote rather than a local directory. */
+export function isGitPackSource(source: string): boolean {
+  return /^(https?|ssh|git):\/\//.test(source) || /^[\w.-]+@[\w.-]+:/.test(source);
+}
+
+/** Canonical checkout directory for a registered pack source inside a workspace. */
+export function resolvePackCheckoutDir(workspaceRoot: string, source: string): string {
+  return isGitPackSource(source)
+    ? path.join(workspaceRoot, 'packs', path.basename(source).replace(/\.git$/, ''))
+    : path.resolve(source);
+}
+
+const safePackSlug = (packName: string): string => packName.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+/**
+ * Layout-invariant state and stdout paths anchored directly under `farmslotHome(env)`
+ * so layout 1 -> layout 2 migration never orphans cooldown history or an active guard.
+ */
+export function packAutoUpdateStatePaths(env: NodeJS.ProcessEnv = process.env): {
+  stateFile: string;
+  stdoutDir: string;
+  configFile: string;
+  legacyConfigFile: string;
+} {
+  const home = farmslotHome(env);
+  return {
+    stateFile: path.join(home, 'state', 'pack-auto-update.json'),
+    stdoutDir: path.join(home, 'state', 'pack-auto-update'),
+    configFile: path.join(currentFarmPaths('gateway', env).config, 'auto-update.json'),
+    legacyConfigFile: path.join(home, 'auto-update.json'),
+  };
+}
+
+export function packAutoUpdateStdoutFile(packName: string, stateFile: string): string {
+  return path.join(path.dirname(stateFile), 'pack-auto-update', `${safePackSlug(packName)}.stdout`);
+}
+
+/**
+ * Resolve a pack-bound sibling JSON status file without cross-pack attribution.
+ * Only allows the workspace-wide `<ws>/logs/auto-update.json` fallback when `allowWorkspaceFallback`
+ * is explicitly true (single auto_update pack and not owned by another pack's recorded log).
+ */
+export function resolvePackAutoUpdateStatusFile(
+  workspaceRoot: string,
+  packName: string,
+  savedLog?: string | null,
+  options: { allowWorkspaceFallback?: boolean } = {},
+): string | null {
+  if (typeof savedLog === 'string' && savedLog.endsWith('.log')) {
+    return savedLog.replace(/\.log$/, '.json');
+  }
+  const perPack = path.join(workspaceRoot, 'logs', `auto-update-${safePackSlug(packName)}.json`);
+  if (existsSync(perPack)) return perPack;
+  return options.allowWorkspaceFallback
+    ? path.join(workspaceRoot, 'logs', 'auto-update.json')
+    : null;
+}
+
+export function readPackAutoUpdateJson<T>(
+  filePath: string,
+  onInvalid?: (message: string) => void,
+): T | null {
+  if (!existsSync(filePath)) return null;
+  try {
+    return JSON.parse(readFileSync(filePath, 'utf-8')) as T;
+  } catch (err) {
+    onInvalid?.((err as Error).message);
+    return null;
+  }
 }

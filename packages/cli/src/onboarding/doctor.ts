@@ -37,7 +37,7 @@ import {
   uiDistIndex,
 } from '../prod-runtime.js';
 
-import { packAutoUpdateDoctorChecks } from './pack.js';
+import { packDoctorChecks } from './pack.js';
 import { type PackParityReport, packParitySection } from './pack-parity.js';
 import { readPool } from './pool-config.js';
 import { checkPrereqs, commandPath, detectRunners, runnerHint } from './prereqs.js';
@@ -326,31 +326,11 @@ function packSection(ws: Workspace | null, state: WorkspaceState | null): Doctor
       hint: 'fix the pool config (see the Pool section)',
     });
   }
-  for (const name of names) {
-    const pack = state.packs[name];
-    const problems: string[] = [];
-    for (const project of pack.projects) {
-      if (!existsSync(join(ws.projectsDir, project, 'project.json'))) {
-        problems.push(`project '${project}' not registered`);
-      }
-    }
-    for (const slotId of pack.slots) {
-      if (!slotIds.has(slotId)) problems.push(`slot '${slotId}' missing from pool`);
-    }
-    checks.push({
-      name,
-      ok: problems.length === 0,
-      detail:
-        problems.length === 0
-          ? `${pack.projects.length} project(s), ${pack.slots.length} slot(s)`
-          : problems.join('; '),
-      hint: problems.length === 0 ? undefined : `re-run: farmslot project add ${pack.source}`,
-    });
-  }
-  checks.push(...packAutoUpdateDoctorChecks(ws.root, state.packs));
+  checks.push(...packDoctorChecks(ws.root, ws.projectsDir, state.packs, slotIds));
   return { title: 'Packs', checks };
 }
 
+/** Path-boundary-safe containment: /a/b contains /a/b and /a/b/c, not /a/bc. */
 function isInside(target: string, root: string): boolean {
   return target === root || target.startsWith(root + sep);
 }
