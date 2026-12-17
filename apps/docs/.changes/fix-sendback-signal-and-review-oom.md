@@ -1,0 +1,1 @@
+- Task directory contract: a stale-proof re-mark on a completed task records `remarkedAt` and keeps the verdict; only `mark complete` publishes a newer terminal signal.
