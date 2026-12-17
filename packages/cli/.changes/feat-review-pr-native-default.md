@@ -1,0 +1,1 @@
+- `run create --transport` help now states that `review-pr` follows the gateway session transport setting when the flag is omitted.

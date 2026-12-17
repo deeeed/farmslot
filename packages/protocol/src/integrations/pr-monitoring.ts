@@ -1,3 +1,4 @@
+import type { WorkerTransport } from '../contracts/agents.js';
 import {
   assertMonitoredPRIdentity,
   monitoredPRKey,
@@ -229,6 +230,12 @@ export function workspacePolicyTargetLabel(
   return workspacePolicyMachines(policy)?.join(', ') ?? 'Configured pool';
 }
 
+/** Omitted transport follows the gateway `config.sessionTransport` default at launch. */
+export function workspaceTransportLabel(transport: WorkerTransport | undefined): string {
+  if (transport === 'native') return 'Farmslot Chat';
+  return transport === 'tmux' ? 'tmux' : 'Gateway default transport';
+}
+
 /** Pool authority comes only from the configured registry, never node discovery or a pack. */
 export function bindPRExecutionProfileToPool<T extends PRExecutionProfile>(
   profile: T,
@@ -257,13 +264,29 @@ export function bindPRExecutionProfileToPool<T extends PRExecutionProfile>(
   return bound;
 }
 
-/** Preserve declared preference order; the queue still owns availability and admission. */
-export function prExecutionChoices(profile: PRSlotExecutionProfile): PRSlotExecutionChoice[];
+/** Picks the transport of a workspace choice whose profile names none, per runner. */
+export type PRDefaultTransport = (runner: string) => WorkerTransport;
+
+/**
+ * Preserve declared preference order; the queue still owns availability and admission.
+ * `defaultTransport` fills workspace choices whose profile omits a transport.
+ */
+export function prExecutionChoices(
+  profile: PRSlotExecutionProfile,
+  defaultTransport?: PRDefaultTransport,
+): PRSlotExecutionChoice[];
 export function prExecutionChoices(
   profile: PRWorkspaceExecutionProfile,
+  defaultTransport?: PRDefaultTransport,
 ): PRWorkspaceExecutionChoice[];
-export function prExecutionChoices(profile: PRExecutionProfile): PRExecutionChoice[];
-export function prExecutionChoices(profile: PRExecutionProfile): PRExecutionChoice[] {
+export function prExecutionChoices(
+  profile: PRExecutionProfile,
+  defaultTransport?: PRDefaultTransport,
+): PRExecutionChoice[];
+export function prExecutionChoices(
+  profile: PRExecutionProfile,
+  defaultTransport?: PRDefaultTransport,
+): PRExecutionChoice[] {
   assertPRExecutionProfile(profile);
   if (isPRWorkspaceExecutionProfile(profile)) {
     const machines = workspacePolicyMachines(profile.workspacePolicy);
@@ -272,17 +295,20 @@ export function prExecutionChoices(profile: PRExecutionProfile): PRExecutionChoi
     return profile.models.flatMap((model) =>
       machines
         .filter((machine) => !model.allowedMachines || model.allowedMachines.includes(machine))
-        .map((machine) => ({
-          machine,
-          runner: model.runner,
-          model: model.model,
-          effort: model.effort,
-          mode: model.mode,
-          ...(profile.transport === undefined ? {} : { transport: profile.transport }),
-          ...(profile.nativeProfile === undefined
-            ? {}
-            : { nativeProfile: { ...profile.nativeProfile } }),
-        })),
+        .map((machine) => {
+          const transport = profile.transport ?? defaultTransport?.(model.runner);
+          return {
+            machine,
+            runner: model.runner,
+            model: model.model,
+            effort: model.effort,
+            mode: model.mode,
+            ...(transport === undefined ? {} : { transport }),
+            ...(profile.nativeProfile === undefined
+              ? {}
+              : { nativeProfile: { ...profile.nativeProfile } }),
+          };
+        }),
     );
   }
   const slots =
@@ -305,13 +331,21 @@ export function prExecutionChoices(profile: PRExecutionProfile): PRExecutionChoi
 /** Overlapping rule constraints intersect; they can never broaden another rule's authority. */
 export function intersectPRExecutionProfiles(
   profiles: PRSlotExecutionProfile[],
+  defaultTransport?: PRDefaultTransport,
 ): PRSlotExecutionChoice[];
 export function intersectPRExecutionProfiles(
   profiles: PRWorkspaceExecutionProfile[],
+  defaultTransport?: PRDefaultTransport,
 ): PRWorkspaceExecutionChoice[];
-export function intersectPRExecutionProfiles(profiles: PRExecutionProfile[]): PRExecutionChoice[];
-export function intersectPRExecutionProfiles(profiles: PRExecutionProfile[]): PRExecutionChoice[] {
-  const choices = profiles.map(prExecutionChoices);
+export function intersectPRExecutionProfiles(
+  profiles: PRExecutionProfile[],
+  defaultTransport?: PRDefaultTransport,
+): PRExecutionChoice[];
+export function intersectPRExecutionProfiles(
+  profiles: PRExecutionProfile[],
+  defaultTransport?: PRDefaultTransport,
+): PRExecutionChoice[] {
+  const choices = profiles.map((profile) => prExecutionChoices(profile, defaultTransport));
   return (choices[0] ?? []).filter((choice) =>
     choices.every((other) =>
       other.some(

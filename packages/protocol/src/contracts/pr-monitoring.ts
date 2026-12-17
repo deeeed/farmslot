@@ -131,7 +131,7 @@ export interface PRWorkspaceExecutionProfile {
   slotPolicy?: never;
   /** Ordered alternatives for static review or off-slot repair without a device slot. */
   models: PRExecutionModel[];
-  /** Explicit transport selection; omission never authorizes a native fallback. */
+  /** Omitted: the operator's `config.sessionTransport` default, tmux for runners without native task reuse. */
   transport?: WorkerTransport;
   nativeProfile?: NativeProfileReference;
   /** Optional off-slot PR repair tier (defaults to tier-a zero-install). */

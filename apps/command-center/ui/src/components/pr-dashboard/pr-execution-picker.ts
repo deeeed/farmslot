@@ -47,7 +47,6 @@ export function newPRExecution(): PRSlotExecutionProfile {
 export function newPRWorkspaceExecution(): PRWorkspaceExecutionProfile {
   return {
     workspacePolicy: { kind: 'pool', allowedMachines: [] },
-    transport: 'native',
     models: newPRExecution().models,
   };
 }

@@ -1,0 +1,1 @@
+- `prExecutionChoices` and `intersectPRExecutionProfiles` take an optional per-runner `defaultTransport` for workspace profiles that omit `transport`; new `workspaceTransportLabel` helper.

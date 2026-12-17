@@ -841,3 +841,36 @@ for (const platform of ['web', 'cli']) {
     });
   }
 }
+
+test('omitted review transport follows config.sessionTransport; explicit transport wins', async (t) => {
+  const settings = await import('../methods/session-transport-settings.js');
+  const { reviewTransportFor } = await import('./default-transport.js');
+  t.after(() => rmSync(path.join(root, 'home'), { recursive: true, force: true }));
+  const configured = await loadProjectConfig('farm');
+  assert(configured);
+  const { transport: _declared, ...unpinned } = execution;
+  const project = {
+    ...configured,
+    workflowDefaults: { ...configured.workflowDefaults, 'review-pr': { execution: unpinned } },
+  };
+  const resolve = async (input: RunCreateParams) =>
+    (await resolveDirectWorkflowDefaults(input, project, { purpose: 'preview', ownerId: 'owner' }))
+      .params.transport;
+
+  assert.equal((await settings.readSessionTransportSettings()).configured, false);
+  assert.equal(await resolve(request), 'native', 'unsaved default is Farmslot Chat');
+  assert.equal(await resolve({ ...request, transport: 'tmux' }), 'tmux', 'explicit tmux wins');
+
+  await settings.writeSessionTransportSettings({ defaultTransport: 'tmux' });
+  assert.equal(await resolve(request), 'tmux', 'saved tmux default applies');
+  assert.equal(
+    await resolve({ ...request, transport: 'native' }),
+    'native',
+    'explicit native wins',
+  );
+
+  await settings.writeSessionTransportSettings({ defaultTransport: 'native' });
+  assert.equal(reviewTransportFor('codex', 'native'), 'native');
+  assert.equal(reviewTransportFor('scripted', 'native'), 'tmux', 'no native task reuse: tmux');
+  assert.equal(reviewTransportFor('scripted', 'tmux'), 'tmux');
+});

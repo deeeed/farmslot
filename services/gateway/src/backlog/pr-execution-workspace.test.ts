@@ -340,7 +340,7 @@ test('workspace admission uses the shared sustained pressure decision', async (t
   });
 });
 
-test('workspace execution rejects missing owner, other owner, wrong repository and implicit transport', async () => {
+test('workspace execution rejects missing owner, other owner and wrong repository', async () => {
   const missingOwner = await resolvePRExecution('review', 'owner/repo', [execution]);
   assert.deepEqual(missingOwner.choices, []);
   assert.match(missingOwner.errors.join('; '), /owner/);
@@ -354,14 +354,22 @@ test('workspace execution rejects missing owner, other owner, wrong repository a
   });
   assert.deepEqual(wrongRepo.choices, []);
   assert.match(wrongRepo.errors.join('; '), /repository/);
-  const implicit = await resolvePRExecution(
-    'review',
-    'owner/repo',
-    [{ ...execution, transport: undefined }],
-    { ownerId: 'review-owner' },
-  );
-  assert.deepEqual(implicit.choices, []);
-  assert.match(implicit.errors.join('; '), /transport/);
+});
+
+test('monitored PR review without a transport follows config.sessionTransport', async (t) => {
+  const settings = await import('../methods/session-transport-settings.js');
+  t.after(() => rmSync(path.join(root, 'home'), { recursive: true, force: true }));
+  const implicit = { ...execution, transport: undefined };
+  const transports = async (profiles: PRWorkspaceExecutionProfile[]) =>
+    (
+      await resolvePRExecution('review', 'owner/repo', profiles, { ownerId: 'review-owner' })
+    ).choices.map((choice) => choice.transport);
+  assert.deepEqual(await transports([implicit]), ['native']);
+  assert.deepEqual(await transports([implicit, execution]), ['native'], 'rules intersect');
+  await settings.writeSessionTransportSettings({ defaultTransport: 'tmux' });
+  assert.deepEqual(await transports([implicit]), ['tmux']);
+  assert.deepEqual(await transports([execution]), ['native'], 'explicit native wins');
+  assert.deepEqual(await transports([implicit, execution]), [], 'tmux default conflicts');
 });
 
 test('automatic portable workspace pools admit only configured machines', async () => {

@@ -42,6 +42,7 @@ import {
   inspectReviewWorkspaceTarget,
   type ReviewWorkspaceAdmission,
 } from './admission.js';
+import { readReviewDefaultTransport } from './default-transport.js';
 import { bindPRExecutionProfilesToPool } from './pool-policy.js';
 
 export type DirectWorkflowRequest = ReviewQaDispatchInput &
@@ -327,7 +328,8 @@ export async function resolveDirectWorkflowDefaults<T extends DirectWorkflowRequ
     let reason: GatewayMethodError | NodeTransportUnavailableError | undefined;
     let waitingReason: GatewayMethodError | undefined;
     const sourceNode = currentProjectSources()?.materialization.lock.context.nodeId;
-    for (const choice of prExecutionChoices(execution).filter(
+    const defaultTransport = await readReviewDefaultTransport();
+    for (const choice of prExecutionChoices(execution, defaultTransport).filter(
       (choice) => !sourceNode || choice.machine === sourceNode,
     )) {
       let admission: ReviewWorkspaceAdmission | undefined;

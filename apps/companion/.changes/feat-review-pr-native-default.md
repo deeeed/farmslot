@@ -1,0 +1,1 @@
+- PR review execution summaries show the transport (Farmslot Chat, tmux or the gateway default).

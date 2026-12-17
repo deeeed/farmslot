@@ -1,0 +1,1 @@
+- `review-pr` runs, PR monitoring reviews and queued reviews that omit `transport` now follow the gateway `config.sessionTransport` default (`native` unless set to `tmux`). A runner without native task reuse falls back to `tmux`, and an explicit `transport` still wins.

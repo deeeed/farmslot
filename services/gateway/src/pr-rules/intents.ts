@@ -16,6 +16,7 @@ import {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { readReviewDefaultTransport } from '../review-workspaces/default-transport.js';
 import { bindPRExecutionProfilesToPool } from '../review-workspaces/pool-policy.js';
 
 import { hasPublicationAuthorityConflict } from './publication-policy.js';
@@ -146,7 +147,10 @@ export async function reconcileReviewIntent(
   let hasCommonChoice: boolean;
   try {
     hasCommonChoice =
-      intersectPRExecutionProfiles(await bindPRExecutionProfilesToPool(profiles)).length > 0;
+      intersectPRExecutionProfiles(
+        await bindPRExecutionProfilesToPool(profiles),
+        await readReviewDefaultTransport(),
+      ).length > 0;
   } catch (error) {
     if (!(error instanceof GatewayMethodError)) throw error;
     intent.status = 'needs-configuration';

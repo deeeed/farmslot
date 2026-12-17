@@ -24,6 +24,7 @@ import {
   type RunListRow,
   type SlotStatus,
   workspacePolicyTargetLabel,
+  workspaceTransportLabel,
 } from '@farmslot/protocol';
 
 import '../shared/choice-picker.js';
@@ -111,7 +112,7 @@ export function reviewCard(
             ? html`<p class="muted">
                 ${execution.workspacePolicy ? 'Review machines:' : 'Slots:'}
                 ${execution.workspacePolicy
-                  ? workspacePolicyTargetLabel(execution.workspacePolicy)
+                  ? `${workspacePolicyTargetLabel(execution.workspacePolicy)} · ${workspaceTransportLabel(execution.transport)}`
                   : execution.slotPolicy.kind === 'exact'
                     ? execution.slotPolicy.slotId
                     : execution.slotPolicy.allowedSlots.join(', ')}<br />Models:
