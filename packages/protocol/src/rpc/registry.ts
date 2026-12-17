@@ -54,7 +54,6 @@ export const Methods = {
   FLEET_REFRESH_SLOTS: 'fleet.refreshSlots',
   FLEET_REFRESH_SLOTS_CANCEL: 'fleet.refreshSlots.cancel',
   FLEET_PR_SUMMARY: 'fleet.prSummary',
-
   // Dispatch
   DISPATCH_PREVIEW: 'dispatch.preview',
   DISPATCH_PRESSURE_ADMISSION_GET: 'dispatch.pressureAdmission.get',
