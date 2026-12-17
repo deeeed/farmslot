@@ -1,1 +1,1 @@
-- `task mark <step>` on a completed task records the re-mark completion asks for when the step's proof is newer than its claim, reopening the signal instead of ignoring it.
+- `task mark <step>` on a completed task now records the re-mark completion asks for when the step's proof is newer than its claim. The verdict and its timestamp stay as written, and the next `mark complete` publishes a newer terminal signal.

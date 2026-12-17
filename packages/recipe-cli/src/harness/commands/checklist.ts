@@ -51,6 +51,10 @@ const { readFrozenTerminalContract } =
   require('@farmslot/agent-runtime/scripts/checklist-target.cjs') as {
     readFrozenTerminalContract: (taskDir: string, checklist: string) => unknown;
   };
+// One signal writer for every path, so bytes and mode cannot drift.
+const { writeSignal } = require('@farmslot/agent-runtime/scripts/mark-io.cjs') as {
+  writeSignal: (signalPath: string, signal: unknown) => void;
+};
 // The one "evidence is newer than the claim" rule completion enforces.
 const { claimOlderThanEvidence } =
   require('@farmslot/agent-runtime/scripts/proof-artifacts.cjs') as {
@@ -255,15 +259,24 @@ function preserveTerminalSignal(
 
   if (status === 'complete' && stepNumber !== null) {
     const { checklist, signal } = resolveChecklistTargetWithOverrides(taskDir, overrides);
-    // Completion refuses a proof rewritten after its step was marked and asks for
-    // the step again. After a completion send-back that re-mark is the repair, so
-    // it goes to the mark script, which records it and reopens the signal to
-    // `running` for the same attempt. Ignoring it here left run 31e59732 unable
-    // to complete without a hand-edited SIGNAL.json.
-    const contract = readFrozenTerminalContract(taskDir, checklist);
-    if (claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signal)) return null;
     try {
-      if (deterministicChecks.execute(taskDir, checklist, stepNumber)) {
+      const validated = deterministicChecks.execute(taskDir, checklist, stepNumber);
+      // Completion refuses a proof rewritten after its step was marked and asks for
+      // the step again. Ignoring that re-mark left run 31e59732 unable to complete
+      // without a hand-edited SIGNAL.json; reopening the signal would erase the
+      // verdict of a worker that stops here. So the claim is restated in place and
+      // only the next `mark complete` publishes a newer terminal signal.
+      const contract = readFrozenTerminalContract(taskDir, checklist);
+      if (
+        claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signal) &&
+        restateClaim(path.join(taskDir, signal), stepNumber)
+      ) {
+        console.log(
+          `signal already terminal: status=complete; re-marked step ${step} over its rewritten proof; mark complete publishes it`,
+        );
+        return EXIT.ok;
+      }
+      if (validated) {
         console.log(
           `signal already terminal: status=complete; validated deterministic step ${step} for the current tree`,
         );
@@ -284,6 +297,27 @@ function preserveTerminalSignal(
 function numericMarkStep(step: string | undefined): number | null {
   const stepNumber = Number(step);
   return Number.isInteger(stepNumber) && stepNumber >= 1 ? stepNumber : null;
+}
+
+// The step's ledger event gains `remarkedAt`, the time completion reads as its claim;
+// the verdict, its timestamp and everything else stay as written. False when the
+// step has no recorded event.
+function restateClaim(signalPath: string, stepNumber: number): boolean {
+  const signal: unknown = JSON.parse(fs.readFileSync(signalPath, 'utf8'));
+  if (!isPlainObject(signal) || !isPlainObject(signal.checklistTiming)) return false;
+  const { events } = signal.checklistTiming;
+  if (!Array.isArray(events)) return false;
+  const index = events.findIndex(
+    (event) => isPlainObject(event) && event.stepNumber === stepNumber,
+  );
+  if (index === -1) return false;
+  events[index] = { ...events[index], remarkedAt: new Date().toISOString() };
+  writeSignal(signalPath, signal);
+  return true;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 // Step N is the box `mark N` ticks: the protocol enumeration, so a gate reads the

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { closeSync, openSync, readFileSync, writeSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,4 +48,27 @@ test('Pi accounting streams a transcript larger than the string limit and keeps 
   assert.match(output, /cache_read=58613\n/);
   assert.match(output, /total_tokens=98185\n/);
   assert.match(output, new RegExp(`Lines: +${records.length + PADDING_LINES}\\n`));
+});
+
+// The streamed count matches the whole-file `split('\n')` it replaced: a CRLF blank row
+// is a non-empty `\r` line there, so it still counts.
+test('Pi accounting keeps the line count of a CRLF transcript with blank rows', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'pi-crlf-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'session.jsonl');
+  const text = `${readFileSync(fixture, 'utf8').trim().split('\n').join('\r\n\r\n')}\r\n`;
+  writeFileSync(file, text);
+  const output = await runSessionUsage({
+    repo: '',
+    slotId: 'pi-test',
+    action: 'total',
+    forcedPath: file,
+    forcedRunner: 'pi',
+    environment: {},
+  });
+  assert.match(output, /turns=3\n/);
+  assert.match(output, /total_tokens=98185\n/);
+  const lines = text.split('\n').filter((line) => line.length > 0).length;
+  assert.equal(lines, 11);
+  assert.match(output, new RegExp(`Lines: +${lines}\\n`));
 });

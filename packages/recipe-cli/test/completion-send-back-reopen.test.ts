@@ -28,12 +28,52 @@ interface Signal {
 // complete-signal shortcut, so both doors are exercised.
 for (const deterministic of [false, true]) {
   const kind = deterministic ? 'a deterministic proof step' : 'a proof step';
-  test(`a completion send-back reopens the signal on a stale re-mark of ${kind} so completion succeeds`, async (t) => {
-    await sendBackRoundTrip(t, deterministic);
+  test(`a stale re-mark of ${kind} keeps the verdict and lets mark complete publish a newer one`, async (t) => {
+    const task = await completedTask(t, deterministic);
+    rewriteProofAfterClaim(task);
+    const refused = spawnMark(task.dir, 'complete');
+    assert.notEqual(refused.status, 0, 'completion refuses the stale claim');
+    assert.match(refused.stderr, /mark the step again now the evidence is current/);
+
+    let completions = 0;
+    const hooks = { beforeComplete: () => (completions += 1) };
+    assert.equal(await handleChecklist(['mark', task.dir, '1'], hooks), 0);
+    assertVerdictKept(task);
+    assert.equal(completions, 0, 'a restated claim is not a completion');
+
+    assert.equal(await handleChecklist(['mark', task.dir, 'complete'], hooks), 0);
+    const completed = task.signal();
+    assert.equal(completed.status, 'complete');
+    assert.equal(completed.attemptId, task.recorded.attemptId);
+    // The resumed monitor consumes only a signal newer than the send-back floor.
+    assert.ok(Date.parse(completed.timestamp) > Date.parse(task.recorded.timestamp));
+    assert.equal(completions, 1);
+    assert.equal(task.errors.mock.callCount(), 0);
   });
 }
 
-async function sendBackRoundTrip(t: TestContext, deterministic: boolean) {
+test('a worker that stops after a stale re-mark still leaves its complete verdict', async (t) => {
+  const task = await completedTask(t, false);
+  rewriteProofAfterClaim(task);
+  assert.equal(await handleChecklist(['mark', task.dir, '1']), 0);
+  assertVerdictKept(task);
+});
+
+test('a complete signal still ignores a re-mark whose declared proof is current', async (t) => {
+  const task = await completedTask(t, false);
+  // The proof predates its claim, as an untouched run leaves it.
+  const before = new Date(task.claimed - 1000);
+  utimesSync(task.proof, before, before);
+  const bytes = readFileSync(task.signalPath, 'utf8');
+  assert.equal(await handleChecklist(['mark', task.dir, '1']), 0);
+  assert.match(String(task.logs.mock.calls.at(-1)?.arguments[0]), /ignoring non-terminal mark 1/);
+  assert.equal(readFileSync(task.signalPath, 'utf8'), bytes);
+});
+
+type CompletedTask = Awaited<ReturnType<typeof completedTask>>;
+
+// A completed task whose step 1 declares its proof at artifacts/baseline.
+async function completedTask(t: TestContext, deterministic: boolean) {
   const root = mkdtempSync(path.join(tmpdir(), 'host-send-back-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   // The deterministic check fingerprints the checkout around the task.
@@ -78,56 +118,38 @@ async function sendBackRoundTrip(t: TestContext, deterministic: boolean) {
   writeFileSync(path.join(dir, 'artifacts', 'learnings.md'), '- Nothing relevant.\n');
   const proof = path.join(dir, 'artifacts', 'baseline', 'run.json');
   writeFileSync(proof, '{"run":1}\n');
-  const signal = (): Signal =>
-    JSON.parse(readFileSync(path.join(dir, 'SIGNAL.json'), 'utf8')) as Signal;
+  const signalPath = path.join(dir, 'SIGNAL.json');
+  const signal = (): Signal => JSON.parse(readFileSync(signalPath, 'utf8')) as Signal;
   const logs = t.mock.method(console, 'log', () => {});
   const errors = t.mock.method(console, 'error', () => {});
 
-  assert.equal(await handleChecklist(['mark', dir, 'start']), 0);
-  assert.equal(await handleChecklist(['mark', dir, '1']), 0);
-  assert.equal(await handleChecklist(['mark', dir, '2']), 0);
-  assert.equal(await handleChecklist(['mark', dir, 'complete']), 0);
+  for (const step of ['start', '1', '2', 'complete'])
+    assert.equal(await handleChecklist(['mark', dir, step]), 0);
   const recorded = signal();
   assert.equal(recorded.status, 'complete');
-
-  // The send-back repair rewrites the proof after step 1 was claimed.
   const claimed = Date.parse(recorded.checklistTiming.events[0]!.checkedAt);
-  writeFileSync(proof, '{"run":2}\n');
-  // A few ms past the claim: utimes stores seconds as a double, so +1 ms can floor back onto it.
-  utimesSync(proof, new Date(claimed + 5), new Date(claimed + 5));
-  const refused = spawnMark(dir, 'complete');
-  assert.notEqual(refused.status, 0, 'completion refuses the stale claim');
-  assert.match(refused.stderr, /mark the step again now the evidence is current/);
-
-  logs.mock.resetCalls();
-  assert.equal(await handleChecklist(['mark', dir, '1']), 0);
-  assert.doesNotMatch(String(logs.mock.calls.at(-1)?.arguments[0]), /ignoring non-terminal mark/);
-  const reopened = signal();
-  assert.equal(reopened.status, 'running', 'the re-mark reopens the signal');
-  assert.equal(reopened.attemptId, recorded.attemptId, 'same attempt');
-  assert.ok(reopened.checklistTiming.events[0]!.remarkedAt, 'the re-mark is on the record');
-  assert.equal(reopened.disposition, undefined, 'no stale verdict survives the reopen');
-
-  assert.equal(await handleChecklist(['mark', dir, 'complete']), 0);
-  const completed = signal();
-  assert.equal(completed.status, 'complete');
-  assert.equal(completed.attemptId, recorded.attemptId);
-  // The resumed monitor consumes only a signal newer than the send-back floor.
-  assert.ok(Date.parse(completed.timestamp) > Date.parse(recorded.timestamp));
-  assert.equal(errors.mock.callCount(), 0);
+  return { dir, proof, signalPath, signal, recorded, claimed, logs, errors };
 }
 
-test('a complete signal still ignores a re-mark whose proof is current', async (t) => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'host-send-back-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(path.join(dir, 'CHECKLIST.md'), '## Steps\n- [x] 1. Run the baseline\n');
-  const completed = JSON.stringify({ status: 'complete', attemptId: 'done', timestamp: 'x' });
-  writeFileSync(path.join(dir, 'SIGNAL.json'), completed);
-  const logs = t.mock.method(console, 'log', () => {});
-  assert.equal(await handleChecklist(['mark', dir, '1']), 0);
-  assert.match(String(logs.mock.calls.at(-1)?.arguments[0]), /ignoring non-terminal mark 1/);
-  assert.equal(readFileSync(path.join(dir, 'SIGNAL.json'), 'utf8'), completed);
-});
+// The send-back repair rewrites the proof after step 1 was claimed.
+function rewriteProofAfterClaim(task: CompletedTask) {
+  writeFileSync(task.proof, '{"run":2}\n');
+  // A few ms past the claim: utimes stores seconds as a double, so +1 ms can floor back onto it.
+  const after = new Date(task.claimed + 5);
+  utimesSync(task.proof, after, after);
+}
+
+// Only step 1's `remarkedAt` is new: verdict, timestamp and attempt are as completion wrote them.
+function assertVerdictKept(task: CompletedTask) {
+  const kept = task.signal();
+  const [step, ...rest] = kept.checklistTiming.events;
+  assert.ok(step?.remarkedAt, 'the re-mark is on the record');
+  const { remarkedAt: _remarkedAt, ...claim } = step;
+  assert.deepEqual(
+    { ...kept, checklistTiming: { ...kept.checklistTiming, events: [claim, ...rest] } },
+    task.recorded,
+  );
+}
 
 function spawnMark(dir: string, step: string) {
   const script = createRequire(import.meta.url).resolve(
