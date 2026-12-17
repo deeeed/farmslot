@@ -48,7 +48,7 @@ All baseline-backed checks pass `--strict-stale` with zero stale or unpruned shr
 
 `yarn quality:bundle-budget` (`scripts/quality/check-bundle-budget.mjs`) inspects the Vite manifest and `index.html` entry graph in `apps/command-center/ui/dist` against `scripts/quality/bundle-budget.json`:
 
-- **Measured cold-start graph (3 chunks):** `873.68 kB` raw (`873,684` B) / `261.20 kB` gzip total across `assets/start-*.js` (`517.97 kB` raw / `148.32 kB` gzip), `assets/protocol-cache-*.js` (`324.18 kB` raw / `101.63 kB` gzip), and `assets/index-*.js` (`31.54 kB` raw / `11.26 kB` gzip), measured on the ADR-079 Wave 3 session UI branch; its linked-work popover and `Sessions & PRs` palette search load as lazy chunks.
+- **Measured cold-start graph (3 chunks):** `873.71 kB` raw (`873,707` B) / `261.26 kB` gzip total across `assets/start-*.js` (`517.97 kB` raw / `148.34 kB` gzip), `assets/protocol-cache-*.js` (`324.20 kB` raw / `101.67 kB` gzip), and `assets/index-*.js` (`31.54 kB` raw / `11.25 kB` gzip), measured on the ADR-079 Wave 3 session UI branch; its linked-work popover and `Sessions & PRs` palette search load as lazy chunks.
 - **Blocking ceilings:** Total cold-start `<= 895.00 kB` raw / `<= 270.00 kB` gzip; max single cold-start chunk `<= 560.00 kB` raw / `<= 160.00 kB` gzip.
 - **Forbidden eager vendors (0 allowed):** `monaco`, `mermaid`, `xterm`, `diff2html`, `shiki`, `qrcode`, plus eager content signatures (`MonacoEnvironment`, `mermaidAPI`, `xterm-rows`, `d2h-wrapper`, `DOMPurify`). Heavy editors, diagram renderers, terminals, and diff viewers must stay lazily loaded.
 
