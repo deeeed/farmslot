@@ -3,6 +3,7 @@ import { after, beforeEach, test } from 'node:test';
 
 import {
   defaultNativeSessionPinLabel,
+  isCopilotNativePin,
   isSlotPinned,
   isWorkspacePinned,
   listPinnedNativeSessions,
@@ -204,5 +205,31 @@ test('native session pins stay isolated per signed-in workspace scope', () => {
   assert.deepEqual(
     listPinnedNativeSessions('gw-a|bob').map((pin) => pin.label),
     ['Bob session'],
+  );
+});
+
+test('isCopilotNativePin matches Co-Pilot session identity, never a chat merely named Co-Pilot', () => {
+  const base = { createdAt: 'now', updatedAt: 'now' };
+  const copilot = {
+    nativeSession: { sessionId: 'sess-new', executionNodeId: 'node-a' },
+    previousSessionId: 'sess-old',
+  };
+  const native = (nativeSessionId: string, executionNodeId = 'node-a', label?: string) => ({
+    ...base,
+    nativeSessionId,
+    executionNodeId,
+    ...(label ? { label } : {}),
+  });
+  assert.equal(isCopilotNativePin(native('sess-new'), copilot), true);
+  // The session the latest rollover replaced is still Co-Pilot's.
+  assert.equal(isCopilotNativePin(native('sess-old'), copilot), true);
+  assert.equal(isCopilotNativePin(native('sess-new', 'node-b'), copilot), false);
+  // A standalone chat whose saved label is Co-Pilot stays a normal pin.
+  assert.equal(isCopilotNativePin(native('sess-chat', 'node-a', 'Co-Pilot'), copilot), false);
+  assert.equal(isCopilotNativePin(native('sess-new'), null), false);
+  assert.equal(isCopilotNativePin(native('sess-new'), { previousSessionId: 'sess-new' }), false);
+  assert.equal(
+    isCopilotNativePin({ ...base, slotId: 'slot-1', label: 'Co-Pilot' }, copilot),
+    false,
   );
 });

@@ -130,12 +130,16 @@ export function stopTmuxPoll(host: TerminalViewHost): void {
 // Send raw data via PTY (for special key sequences)
 export function sendRawKeys(host: TerminalViewHost, data: string): void {
   if (host._mode !== 'pty') return;
-  gateway
-    .request(host._workerRef() ? Methods.TERMINAL_WORKER_INPUT : Methods.TERMINAL_INPUT, {
-      ...host._targetParams(),
-      data,
-    })
-    .catch((err) => host._warn('raw terminal input', err));
+  if (host._inputCoalescer && host._ptyInputBound) {
+    host._inputCoalescer.enqueue(data);
+  } else {
+    gateway
+      .request(host._workerRef() ? Methods.TERMINAL_WORKER_INPUT : Methods.TERMINAL_INPUT, {
+        ...host._targetParams(),
+        data,
+      })
+      .catch((err) => host._warn('raw terminal input', err));
+  }
   // Re-focus terminal after button click
   host._terminal?.focus();
 }

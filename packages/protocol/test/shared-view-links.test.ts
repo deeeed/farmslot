@@ -4,8 +4,10 @@ import { test } from 'node:test';
 import {
   commandCenterUrlError,
   companionRouteFromViewRoute,
+  normalizePlanAliasRoute,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   receiveSharedViewLink,
+  resolvePlanTabFromParams,
   resolveSharedViewLink,
   sanitizeShareableViewRoute,
   validViewRoute,
@@ -13,7 +15,7 @@ import {
   viewRouteFromCompanionLink,
   viewRouteFromLink,
 } from '../src/surfaces/view-links.js';
-import { mergeViewStateParams } from '../src/surfaces/view-state.js';
+import { mergeViewStateParams, viewNullableTextField } from '../src/surfaces/view-state.js';
 
 const base = 'https://cc.example.org/operations/';
 
@@ -650,6 +652,26 @@ test('plan, drops, aliases and newly registered view parameters validate and san
   );
   assert.equal(sanitizeShareableViewRoute('#clipboard?drop=drop-1'), '#drops?drop=drop-1');
   assert.equal(sanitizeShareableViewRoute('#violations'), '#intelligence');
+  assert.equal(
+    sanitizeShareableViewRoute('#roadmap?projects=farmslot-farm&item=ri_test'),
+    '#plan?tab=ideas&projects=farmslot-farm&item=ri_test',
+  );
+  assert.equal(
+    sanitizeShareableViewRoute('#backlog?item=bl_1&mode=edit&machines=mini'),
+    '#plan?tab=queue&item=bl_1&mode=edit&machines=mini',
+  );
+  assert.equal(
+    sanitizeShareableViewRoute('#work-graphs?graph=wg_1&node=wn_2&projects=core'),
+    '#plan?tab=graph&graph=wg_1&node=wn_2&projects=core',
+  );
+  const sharedRoadmap = resolveSharedViewLink(
+    { route: '#roadmap?projects=farmslot-farm&item=ri_test' },
+    base,
+  );
+  assert.equal(sharedRoadmap.status, 'available');
+  if (sharedRoadmap.status === 'available') {
+    assert.equal(sharedRoadmap.route, '#plan?tab=ideas&projects=farmslot-farm&item=ri_test');
+  }
 });
 
 test('sanitizeShareableViewRoute strips private parameters and supports OTA-skew fallback safely', () => {
@@ -743,7 +765,7 @@ test('bidirectional route mappings cover plan, drops, copilot, work-graphs, pr-a
     },
     {
       companion: { pathname: '/work-graphs', params: { graph: 'wg_1', node: 'wn_2' } },
-      expectedRoute: '#work-graphs?graph=wg_1&node=wn_2',
+      expectedRoute: '#plan?tab=graph&graph=wg_1&node=wn_2',
       expectedNativePath: '/work-graphs',
     },
     {
@@ -872,7 +894,10 @@ test('Desktop view links round-trip into Companion Expo Router paths and strip p
       'farmslot://view/#copilot?projects=core&token=secret&draft=hi',
       '/(tabs)/copilot?projects=core',
     ],
-    ['farmslot://view/#work-graphs?graph=wg_1&node=wn_2', '/work-graphs?graph=wg_1&node=wn_2'],
+    [
+      'farmslot://view/#work-graphs?graph=wg_1&node=wn_2',
+      '/(tabs)/plan?tab=graph&graph=wg_1&node=wn_2',
+    ],
     ['farmslot://view/#prs?prSection=automation&prTab=rules', '/pr-automation?prTab=rules'],
     [
       'farmslot://view/#prs?pr=42&repo=deeeed%2Ffarmslot',
@@ -979,4 +1004,47 @@ test('viewRouteFromCompanionLink maps native Companion links and rejects unsafe 
   ]) {
     assert.equal(viewRouteFromCompanionLink(bad), null, bad);
   }
+});
+
+test('tabless legacy backlog bookmarks resolve to queue while graph deep links preserve graph selection', () => {
+  assert.equal(
+    normalizePlanAliasRoute('#plan?item=bl_42&projects=core'),
+    '#plan?tab=queue&item=bl_42&projects=core',
+  );
+  assert.equal(
+    normalizePlanAliasRoute('#plan?create=1&projects=core'),
+    '#plan?tab=queue&create=1&projects=core',
+  );
+  assert.equal(
+    normalizePlanAliasRoute('#plan?item=bl_42&mode=edit'),
+    '#plan?tab=queue&item=bl_42&mode=edit',
+  );
+  assert.equal(
+    normalizePlanAliasRoute('#plan?sort=title&direction=asc'),
+    '#plan?tab=queue&sort=title&direction=asc',
+  );
+  assert.equal(normalizePlanAliasRoute('#plan?graph=wg_1&view=dag'), '#plan?graph=wg_1&view=dag');
+  assert.equal(normalizePlanAliasRoute('#plan'), '#plan');
+
+  assert.equal(resolvePlanTabFromParams(new URLSearchParams('item=bl_42')), 'queue');
+  assert.equal(resolvePlanTabFromParams(new URLSearchParams('create=1')), 'queue');
+  assert.equal(resolvePlanTabFromParams(new URLSearchParams('sort=title&direction=asc')), 'queue');
+  assert.equal(resolvePlanTabFromParams(new URLSearchParams('graph=wg_1&view=dag')), 'graph');
+  assert.equal(resolvePlanTabFromParams(new URLSearchParams()), 'graph');
+
+  assert.equal(
+    companionRouteFromViewRoute('#plan?item=bl_42&projects=core'),
+    '/backlog/bl_42?projects=core',
+  );
+  assert.equal(companionRouteFromViewRoute('#plan?item=bl_42&mode=edit'), '/backlog/edit/bl_42');
+  assert.equal(companionRouteFromViewRoute('#plan?create=1'), '/backlog/create');
+
+  const graphField = viewNullableTextField('graph');
+  const fromAlias = companionRouteFromViewRoute('#work-graphs?graph=wg_1&node=wn_2');
+  assert.equal(fromAlias, '/(tabs)/plan?tab=graph&graph=wg_1&node=wn_2');
+  assert.equal(graphField.read(new URLSearchParams(fromAlias?.split('?')[1] ?? '')), 'wg_1');
+
+  const fromPlan = companionRouteFromViewRoute('#plan?graph=wg_1&view=dag');
+  assert.equal(fromPlan, '/(tabs)/plan?graph=wg_1&view=dag');
+  assert.equal(graphField.read(new URLSearchParams(fromPlan?.split('?')[1] ?? '')), 'wg_1');
 });

@@ -210,3 +210,19 @@ test('openQuickAsksSettings keeps Co-Pilot overlay open while openFullCopilot cl
   assert.equal(host.route, 'copilot');
   assert.equal(host.copilotOverlayOpen, false, 'expanding to full #copilot closes overlay');
 });
+
+test('copilot overlay header offers a one-click Open full view that closes the drawer and opens #copilot', () => {
+  navigatedHashes.length = 0;
+  const host = makeHost({ route: 'fleet', copilotOverlayOpen: true });
+  const template = withLocation('#fleet', () => renderCopilotOverlayDrawer(host));
+  assert.match(litText(template), /data-testid="cc-copilot-overlay-expand"[^>]*>\s*Open full view/);
+  const expandClicks = litBindings(
+    template,
+    /data-testid="cc-copilot-overlay-expand"[\s\S]*@click=/,
+  );
+  assert.equal(expandClicks.length, 1);
+  (expandClicks[0] as () => void)();
+  assert.equal(host.copilotOverlayOpen, false);
+  assert.equal(host.route, 'copilot');
+  assert.equal(navigatedHashes.at(-1), '#copilot?copilotTarget=copilot');
+});

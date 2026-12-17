@@ -1,4 +1,5 @@
 import type { BacklogItem, BacklogStatus } from '@farmslot/protocol';
+import { resolvePlanTabFromParams } from '@farmslot/protocol/surfaces/view-links';
 
 import { buildHash, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
 import {
@@ -32,10 +33,7 @@ function setOrDeleteParam(params: URLSearchParams, key: string, value: string | 
 }
 
 export function isBacklogUrlRoute(route: string, params: URLSearchParams): boolean {
-  if (route === 'backlog') return true;
-  if (route !== 'plan') return false;
-  const tab = params.get('tab');
-  return !tab || tab === 'queue';
+  return route === 'plan' && resolvePlanTabFromParams(params) === 'queue';
 }
 
 export function applyUrlStateFromHash(host: BacklogPanelHost): boolean {
@@ -128,7 +126,7 @@ export function workGraphHash(item: BacklogItem): string {
   }
   if (item.workGraphId) params.set('graph', item.workGraphId);
   if (item.workNodeId) params.set('node', item.workNodeId);
-  return buildHash('work-graphs', params);
+  return buildHash('plan', params);
 }
 
 export function dispatchHash(item?: BacklogItem): string {

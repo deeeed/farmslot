@@ -37,6 +37,7 @@ export function stopCopilotAlertSubscription(host: AppShellHost): void {
   host.stopCopilotAlertStream = undefined;
   host.copilotAlertTargetKey = '';
   host.copilotAlertTracker?.reset();
+  host.copilotNeedsAttention = false;
 }
 
 export function bindCopilotAlertStatus(host: AppShellHost): void {
@@ -88,6 +89,7 @@ export function syncCopilotAlertSubscription(
     ready: boolean,
   ): void => {
     if (copilotAlertEpochs.get(host) !== epoch || host.copilotAlertTargetKey !== key) return;
+    host.copilotNeedsAttention = tracker.needsAttention(data);
     const alerts = tracker.observe(data, ready);
     if (alerts.length === 0) return;
     const viewingCopilot =

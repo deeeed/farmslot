@@ -9,6 +9,7 @@ import type { BacklogPanelHost } from './backlog-panel/types.js';
 import {
   applyUrlStateFromHash,
   isBacklogUrlRoute,
+  workGraphHash,
   writeUrlState,
 } from './backlog-panel/url-state.js';
 import {
@@ -496,8 +497,10 @@ test('refinement choice value highlights Custom when customMode is set', () => {
 });
 
 test('backlog URL state reads and writes inside #plan queue tab without dropping tab param', (t) => {
-  assert.equal(isBacklogUrlRoute('backlog', new URLSearchParams()), true);
-  assert.equal(isBacklogUrlRoute('plan', new URLSearchParams()), true);
+  assert.equal(isBacklogUrlRoute('backlog', new URLSearchParams()), false);
+  assert.equal(isBacklogUrlRoute('plan', new URLSearchParams()), false);
+  assert.equal(isBacklogUrlRoute('plan', new URLSearchParams('item=bl_42')), true);
+  assert.equal(isBacklogUrlRoute('plan', new URLSearchParams('create=1')), true);
   assert.equal(isBacklogUrlRoute('plan', new URLSearchParams('tab=queue')), true);
   assert.equal(isBacklogUrlRoute('plan', new URLSearchParams('tab=graph')), false);
   assert.equal(isBacklogUrlRoute('plan', new URLSearchParams('tab=ideas')), false);
@@ -554,6 +557,23 @@ test('backlog URL state reads and writes inside #plan queue tab without dropping
   assert.equal(written.get('item'), 'bl_42');
   assert.equal(written.get('mode'), 'edit');
   assert.equal(written.get('projects'), 'demo');
+
+  // workGraphHash emits canonical #plan directly instead of legacy #work-graphs.
+  const linkedGraph = workGraphHash({
+    id: 'bl_42',
+    project: 'demo',
+    title: 'Demo',
+    sourceKind: 'manual',
+    sourceRef: 'DEMO-1',
+    flowType: 'dev',
+    status: 'ready',
+    priority: 10,
+    workGraphId: 'wg_9',
+    workNodeId: 'n_3',
+    createdAt: '2026-12-17T00:00:00.000Z',
+    updatedAt: '2026-12-17T00:00:00.000Z',
+  });
+  assert.equal(linkedGraph, '#plan?projects=demo&graph=wg_9&node=n_3');
 
   // Does not overwrite hash when #plan is on another tab.
   loc.hash = '#plan?tab=graph&graph=wg_1';

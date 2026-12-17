@@ -14,6 +14,7 @@ import {
 export interface QuickDropDrawerOptions {
   open: boolean;
   rawInput: string;
+  targetGraphTitle?: string;
   project: string;
   projects: readonly string[];
   flowType: FlowType;
@@ -357,8 +358,10 @@ export function renderQuickDropDrawer(
         : nothing}
 
       <div class="quick-drop-footer">
-        <div class="quick-drop-sub">
-          Items are added atomically as ready backlog nodes on <strong>${options.project}</strong>.
+        <div class="quick-drop-sub" data-testid="quick-drop-target">
+          Items are added atomically as ready backlog nodes on
+          <strong>${options.targetGraphTitle || options.project}</strong>
+          ${options.targetGraphTitle ? html` (${options.project})` : nothing}.
         </div>
         <div class="quick-drop-actions">
           <button

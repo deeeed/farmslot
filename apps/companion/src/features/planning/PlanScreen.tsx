@@ -6,11 +6,11 @@ import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View } from 're
 import {
   AFK_MODE_DEFAULTS,
   type BacklogItem,
+  type MultiGraphOverviewCard,
   type ParkedRunSummary,
   type QueueItem,
   type RoadmapItem,
   type RunStatus,
-  type WorkGraphProjection,
 } from '@farmslot/protocol';
 
 import {
@@ -22,8 +22,6 @@ import {
 import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { ScrollJumpControls } from '../../components/ScrollJumpControls';
-import { LivePulseDot } from '../../components/ui/LivePulseDot';
-import { ScalePressable } from '../../components/ui/ScalePressable';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
@@ -237,32 +235,58 @@ const BacklogCard = React.memo(function BacklogCard({
 });
 
 const WorkGraphCard = React.memo(function WorkGraphCard({
-  projection,
+  card,
   expanded,
   onSelect,
 }: {
-  projection: WorkGraphProjection;
+  card: MultiGraphOverviewCard;
   expanded: boolean;
   onSelect: (id: string) => void;
 }) {
+  const projection = card.graph;
+  const pillTitleById = useMemo(
+    () => new Map(card.nodePills.map((pill) => [pill.id, pill.title])),
+    [card.nodePills],
+  );
   return (
-    <View style={styles.card}>
+    <View style={styles.card} testID={`companion-plan-graph-${projection.graph.id}`}>
       <Pressable onPress={() => onSelect(projection.graph.id)}>
         <View style={styles.rowBetween}>
           <Text style={styles.cardHeading}>{projection.graph.title}</Text>
           <Text style={styles.badge}>{projection.graph.status}</Text>
         </View>
         <Text style={styles.meta}>
-          {projection.graph.project} · {projection.nodes.length} nodes · {projection.edges.length}{' '}
-          edges
+          {projection.graph.project} · {card.totalNodes} nodes · {card.edgeCount} edges
         </Text>
+        {card.nodePills.length > 0 ? (
+          <View style={styles.nodePillRow}>
+            {card.nodePills.map((pill) => (
+              <View key={pill.id} style={styles.nodePill}>
+                <Text style={styles.nodePillText} numberOfLines={1}>
+                  {pill.title} · {pill.status}
+                </Text>
+              </View>
+            ))}
+            {card.hiddenNodeCount > 0 ? (
+              <View style={styles.nodePill}>
+                <Text style={styles.nodePillText}>+{card.hiddenNodeCount} more</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
       </Pressable>
       {expanded ? (
-        <View style={styles.graphNodes}>
+        <View
+          style={styles.graphNodes}
+          testID={`companion-plan-graph-nodes-${projection.graph.id}`}
+        >
           {projection.nodes.map((node) => (
             <View key={node.id} style={styles.nodeRow}>
               <Text style={styles.cardHeading}>
-                {node.reference?.title ?? node.backlogItemId ?? node.id}
+                {pillTitleById.get(node.id) ??
+                  node.reference?.title ??
+                  node.backlogItemId ??
+                  node.id}
               </Text>
               <Text style={styles.meta}>
                 {node.status}
@@ -317,7 +341,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
         summary,
         backlogItems: state.backlogItems,
         backlogLoading: state.backlogObservation.status === 'loading',
-        workGraphs: state.workGraphs,
+        graphCards: state.graphCards,
         graphsLoading: state.graphsObservation.status === 'loading',
         roadmapItems: state.roadmapItems,
         roadmapLoading: state.roadmapObservation.status === 'loading',
@@ -325,11 +349,11 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
     [
       state.backlogItems,
       state.backlogObservation.status,
+      state.graphCards,
       state.graphsObservation.status,
       state.roadmapItems,
       state.roadmapObservation.status,
       state.segment,
-      state.workGraphs,
       summary,
     ],
   );
@@ -364,14 +388,10 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
       <View style={styles.headerContent}>
         <CollapsibleLargeTitle title="Plan" scrollY={scrollY} />
 
-        {/* Slot Multiplexer Strip */}
+        {/* Plan Summary Strip */}
         <View style={styles.stripCard} testID="companion-plan-multiplexer-strip">
           <View style={styles.metricRow}>
-            <MetricChip
-              label="Active"
-              value={`${summary.activeSlots.count}/${summary.totalEnabledSlots}`}
-              tone="ok"
-            />
+            <MetricChip label="Active Plans" value={String(state.activePlansCount)} tone="ok" />
             <MetricChip
               label="Restore"
               value={String(summary.restorePending.length)}
@@ -400,25 +420,6 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
             <Text style={styles.constrainedHint}>
               Constrained pool (&lt;= 2 slots): automatic free-slot multiplexing active
             </Text>
-          ) : null}
-
-          {summary.activeSlots.items.length > 0 ? (
-            <View style={styles.slotPillRow}>
-              {summary.activeSlots.items.map((slot) => (
-                <ScalePressable
-                  key={slot.slotId}
-                  haptic="selection"
-                  style={styles.slotPill}
-                  onPress={() => actions.openSlot(slot.slotId)}
-                >
-                  <LivePulseDot color={colors.statusOk} active size={6} />
-                  <Text style={styles.slotPillName}>{slot.slotId}</Text>
-                  <Text style={styles.slotPillTitle} numberOfLines={1}>
-                    {slot.title}
-                  </Text>
-                </ScalePressable>
-              ))}
-            </View>
           ) : null}
         </View>
 
@@ -479,6 +480,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
       actions,
       digest,
       scrollY,
+      state.activePlansCount,
       state.afkMode,
       state.busyKey,
       state.digestDismissed,
@@ -587,8 +589,8 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
         case 'work-graph':
           return (
             <WorkGraphCard
-              projection={item.projection}
-              expanded={state.selectedGraphId === item.projection.graph.id}
+              card={item.card}
+              expanded={state.selectedGraphId === item.card.graph.graph.id}
               onSelect={actions.selectGraph}
             />
           );
@@ -747,26 +749,21 @@ const styles = StyleSheet.create({
     fontSize: fonts.sizeSm,
     fontWeight: '800',
   },
-  slotPillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-  slotPill: {
-    alignItems: 'center',
+  nodePillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: spacing.xs },
+  nodePill: {
     backgroundColor: colors.bgSurface,
-    borderColor: colors.statusOk + '99',
+    borderColor: colors.borderSubtle,
     borderRadius: radii.pill,
     borderWidth: 1,
-    flexDirection: 'row',
-    gap: spacing.xs + 2,
     maxWidth: '100%',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 5,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
   },
-  slotPillName: {
-    color: colors.statusOk,
+  nodePillText: {
+    color: colors.textSecondary,
     fontFamily: fonts.mono,
     fontSize: fonts.sizeXs,
-    fontWeight: '700',
   },
-  slotPillTitle: { color: colors.textSecondary, fontSize: fonts.sizeXs, maxWidth: 160 },
   digestCard: {
     backgroundColor: colors.bgCard,
     borderColor: colors.accent + '88',

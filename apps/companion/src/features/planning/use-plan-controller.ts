@@ -14,7 +14,6 @@ import {
   type QueueItem,
   type RunStatus,
   type SlotStatus,
-  viewChoiceField,
 } from '@farmslot/protocol';
 
 import { useViewChoice } from '../../components/view-state';
@@ -29,10 +28,12 @@ import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
 
 import {
+  buildCompanionGraphOverview,
   COMPANION_AFK_MODE_KEY,
   filterCompanionPlanInputs,
   parseCompanionAfkMode,
-  type PlanSegment,
+  PLAN_GRAPH_FIELD,
+  PLAN_TAB_FIELD,
   serializeCompanionAfkMode,
 } from './plan-model';
 import {
@@ -71,12 +72,10 @@ export function usePlanController() {
   const fleetSlots = useFleetStore((state) => state.fleet?.slots) ?? EMPTY_SLOTS;
   const runs = useRunStore((state) => state.runs);
 
-  const [segment, setSegment] = useViewChoice(
-    viewChoiceField<PlanSegment>('tab', 'queue', ['queue', 'graph', 'ideas']),
-  );
+  const [segment, setSegment] = useViewChoice(PLAN_TAB_FIELD);
   const [afkMode, setAfkMode] = useState(false);
   const [digestDismissed, setDigestDismissed] = useState(false);
-  const [selectedGraphId, setSelectedGraphId] = useState<string | null>(null);
+  const [selectedGraphId, setSelectedGraphId] = useViewChoice(PLAN_GRAPH_FIELD);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -156,13 +155,16 @@ export function usePlanController() {
     [backlogQuery.data?.items, selectedProjects],
   );
 
-  const workGraphs = useMemo(
+  const graphOverview = useMemo(
     () =>
-      (graphsQuery.data?.graphs ?? []).filter(
-        ({ graph }) => selectedProjects.length === 0 || selectedProjects.includes(graph.project),
-      ),
-    [graphsQuery.data?.graphs, selectedProjects],
+      buildCompanionGraphOverview({
+        graphs: graphsQuery.data?.graphs ?? [],
+        selectedProjects,
+        backlogItems,
+      }),
+    [backlogItems, graphsQuery.data?.graphs, selectedProjects],
   );
+  const graphCards = graphOverview.cards;
 
   const roadmapItems = useMemo(
     () =>
@@ -283,11 +285,7 @@ export function usePlanController() {
   const showDigest = useCallback(() => setDigestDismissed(false), []);
   const selectGraph = useCallback(
     (id: string) => setSelectedGraphId((cur) => (cur === id ? null : id)),
-    [],
-  );
-  const openSlot = useCallback(
-    (slotId: string) => router.push({ pathname: '/slot/[id]', params: { id: slotId } }),
-    [router],
+    [setSelectedGraphId],
   );
   const openRun = useCallback(
     (runId: string, status?: RunStatus) =>
@@ -319,7 +317,6 @@ export function usePlanController() {
       dismissDigest,
       showDigest,
       selectGraph,
-      openSlot,
       openRun,
       restoreParkedRun,
       cancelQueueItem,
@@ -338,7 +335,6 @@ export function usePlanController() {
       openCreateBacklog,
       openRoadmapItem,
       openRun,
-      openSlot,
       restoreParkedRun,
       selectGraph,
       setSegment,
@@ -356,7 +352,8 @@ export function usePlanController() {
       summary,
       digest,
       backlogItems,
-      workGraphs,
+      graphCards,
+      activePlansCount: graphOverview.activeCount,
       roadmapItems,
       queueObservation: queueQuery,
       backlogObservation: backlogQuery,

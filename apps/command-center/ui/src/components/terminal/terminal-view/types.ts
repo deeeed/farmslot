@@ -27,6 +27,8 @@ import type { TerminalOutputFilter } from '../terminal-view-queries.js';
 import type { TerminalMode, TmuxWindowSummary } from '../terminal-view-renderers.js';
 import type { TerminalWheelScrollController } from '../terminal-view-scroll.js';
 
+import type { TerminalInputCoalescer } from './input-coalescer.js';
+
 // Early role-pane failures can fall back to the current slot terminal.
 export const ROLE_PANE_FAST_FAIL_MS = 3000;
 export const TMUX_LIST_POLL_MS = 15000;
@@ -104,6 +106,7 @@ export interface TerminalViewHost {
   _ptySizeCommitSeq: number;
   _ptySizeCommitPromise?: Promise<void>;
   _ptyInputBound: boolean;
+  _inputCoalescer?: TerminalInputCoalescer;
   _activeSubscribeIdentity: TerminalTargetIdentity | null;
   _activeSubscribePostmortem: boolean;
   _attachmentQueue?: TerminalAttachmentQueue;

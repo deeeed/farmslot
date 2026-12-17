@@ -44,7 +44,8 @@ test('slim CLI-first bootstrap brief includes soul, CLI directory, cards, and ex
 
   // Keeps the slim boot sections only.
   for (const heading of [
-    'Co-Pilot Soul \\(SOUL\\.md\\)',
+    'Bundled Co-Pilot Playbook',
+    'Operator Custom Instructions \\(SOUL\\.md\\)',
     'Runtime identity',
     'Authority rules',
     'Checkout state',
@@ -73,11 +74,15 @@ test('slim CLI-first bootstrap brief includes soul, CLI directory, cards, and ex
     assert.ok(!brief.includes(removed), `expected removed static dump heading ${removed}`);
   }
 
-  // Soul appears right near the top, redacted.
-  const soulIdx = brief.indexOf('## Co-Pilot Soul (SOUL.md)');
+  // Bundled playbook first, then the redacted operator layer, both right near the top.
+  const soulIdx = brief.indexOf('## Bundled Co-Pilot Playbook');
+  const customIdx = brief.indexOf('## Operator Custom Instructions (SOUL.md)');
   const runtimeIdx = brief.indexOf('## Runtime identity');
-  assert.ok(soulIdx > 0 && soulIdx < runtimeIdx);
-  assert.match(brief, /Keep replies crisp/);
+  assert.ok(soulIdx > 0 && customIdx > soulIdx && customIdx < runtimeIdx);
+  assert.ok(brief.includes(DEFAULT_COPILOT_SOUL.trim()));
+  assert.ok(brief.indexOf('Keep replies crisp') > customIdx);
+  assert.match(brief, /specialize or override the bundled default/);
+  assert.match(brief, /"workerCallback": "farmslot chat send copilot --queue --message/);
   assert.doesNotMatch(brief, /ghp_/);
   assert.doesNotMatch(brief, /supersecret/);
   assert.match(brief, /\[REDACTED\]/);
@@ -148,7 +153,7 @@ test('slim CLI-first bootstrap brief includes soul, CLI directory, cards, and ex
   }
 });
 
-test('bootstrap brief falls back to default SOUL.md and relative skill path when omitted', () => {
+test('bootstrap brief emits only the bundled playbook and relative skill path when SOUL.md is omitted', () => {
   const brief = buildCopilotBootstrapBrief({
     generatedAt: '2026-12-02T00:00:00.000Z',
     runtime: {
@@ -160,8 +165,8 @@ test('bootstrap brief falls back to default SOUL.md and relative skill path when
     savedMemory: 'M'.repeat(25_000),
   });
 
-  assert.match(brief, /## Co-Pilot Soul \(SOUL\.md\)/);
-  assert.ok(brief.includes(DEFAULT_COPILOT_SOUL.trim().split('\n')[0]!));
+  assert.ok(brief.includes(`## Bundled Co-Pilot Playbook\n${DEFAULT_COPILOT_SOUL.trim()}`));
+  assert.doesNotMatch(brief, /## Operator Custom Instructions/);
   assert.match(brief, /"skillPath": "\.agents\/skills\/fs-copilot\/SKILL\.md"/);
   assert.match(brief, /truncated/);
 });
@@ -224,7 +229,7 @@ test('bootstrap brief injects Operator Memory right after SOUL.md only when enab
       content: '## Preferences\n- Prefer macpro.\n- leaked sk-1234567890abcdef\n',
     },
   });
-  const soulIdx = enabledBrief.indexOf('## Co-Pilot Soul (SOUL.md)');
+  const soulIdx = enabledBrief.indexOf('## Bundled Co-Pilot Playbook');
   const memIdx = enabledBrief.indexOf('## Operator Memory (Curated)');
   const runtimeIdx = enabledBrief.indexOf('## Runtime identity');
   assert.ok(soulIdx > 0 && memIdx > soulIdx && memIdx < runtimeIdx);
@@ -286,7 +291,7 @@ test('bootstrap brief injects ephemeral HANDOVER.md alongside SOUL.md and MEMORY
       '- Follow up on worker-host slot-2 token ghp_1234567890abcdef1234',
     ].join('\n'),
   });
-  const soulIdx = withHandover.indexOf('## Co-Pilot Soul (SOUL.md)');
+  const soulIdx = withHandover.indexOf('## Bundled Co-Pilot Playbook');
   const memIdx = withHandover.indexOf('## Operator Memory (Curated)');
   const handoverIdx = withHandover.indexOf(
     '## Previous session handover (active continuity — verify against live RPCs)',

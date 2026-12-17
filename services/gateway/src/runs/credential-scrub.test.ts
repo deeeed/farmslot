@@ -227,6 +227,24 @@ test('credential values and provider shapes are redacted in commands, maps, jour
   assert.deepEqual(scrubRecordText(lines.text, true)!.values, 0);
 });
 
+test('a recorded command keeps its port, operator and assignment; a pasted URL password goes', () => {
+  const failedCommand =
+    'curl -fsS https://api.example.net:8443||ALERT_TO=ops@example.net ./notify-health-failure';
+  const paramCommand = 'psql ${DB_URL:-postgres://app:Fix&42@db/app}||exit 1';
+  const record = {
+    steps: [{ outputs: { failedCommand, launchCommand: paramCommand } }],
+    note: 'postgres://app:Fix||42@db/app',
+  };
+  const scrubbed = scrubRecordText(JSON.stringify(record), false)!;
+  assert.deepEqual(scrubbed.fields, ['$.steps[0].outputs.launchCommand', '$.note']);
+  const parsed = JSON.parse(scrubbed.text);
+  assert.equal(parsed.steps[0].outputs.failedCommand, failedCommand);
+  assert.equal(
+    parsed.steps[0].outputs.launchCommand,
+    'psql ${DB_URL:-postgres://app:[REDACTED]@db/app}||exit 1',
+  );
+});
+
 // Single-class values, assembled at runtime: a lowercase password and a hyphenated passphrase.
 const LOWER_PASSWORD = ['qzvxw', 'plmkr', 'tnbyhd'].join('');
 const PASSPHRASE = ['amber', 'canyon', 'violet', 'harbor'].join('-');

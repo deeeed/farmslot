@@ -115,8 +115,8 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
   const categories = new Set(items.map((item) => item.category));
   assert.deepEqual([...categories], ['Quick Actions', 'Navigation', 'Active Runs', 'Slots']);
 
-  // Quick actions include Co-Pilot, Toggle Co-Pilot Overlay (Cmd+J), chat session entry points
-  // (the chat header no longer carries a session switcher), AFK Mode, Drops, Config
+  // Quick actions include Co-Pilot, Toggle Co-Pilot Overlay (Cmd+J), chat session entry points,
+  // Drops, and Config (duplicate AFK Mode quick action is collapsed into nav:plan).
   const quickActions = items.filter((i) => i.category === 'Quick Actions');
   assert.deepEqual(
     quickActions.map((i) => i.title),
@@ -125,7 +125,6 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
       'Toggle Co-Pilot Overlay',
       'New Chat Session',
       'Switch Chat Session',
-      'Open AFK Mode',
       'Go to Drops',
       'Open Config',
     ],
@@ -135,9 +134,20 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
   assert.equal(quickActions[1]?.actionId, 'toggle-copilot-overlay');
   assert.equal(quickActions[2]?.href, '#terminal?view=new&transport=native');
   assert.equal(quickActions[3]?.href, '#terminal');
-  assert.equal(quickActions[5]?.href, '#drops');
-  assert.ok(quickActions[5]?.keywords.includes('clipboard'));
-  assert.ok(quickActions[5]?.keywords.includes('clip'));
+  assert.equal(quickActions[4]?.href, '#drops');
+  assert.ok(quickActions[4]?.keywords.includes('clipboard'));
+  assert.ok(quickActions[4]?.keywords.includes('clip'));
+  const planNav = items.find((i) => i.id === 'nav:plan');
+  assert.equal(planNav?.title, 'Plan');
+  assert.equal(planNav?.href, '#plan');
+  assert.ok(planNav?.keywords.includes('roadmap'));
+  assert.ok(planNav?.keywords.includes('backlog'));
+  assert.ok(planNav?.keywords.includes('graphs'));
+  assert.equal(
+    items.filter((i) => i.href === '#plan').length,
+    1,
+    'Plan should appear once in command palette',
+  );
   const dropsNav = items.find((i) => i.id === 'nav:drops');
   assert.equal(dropsNav?.title, 'Drops');
   assert.equal(dropsNav?.href, '#drops');
@@ -181,17 +191,31 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
   assert.equal(slotItems[0]?.badge, 'busy');
 });
 
-test('buildCommandPaletteItems includes alpha navigation routes when alphaEnabled is true', () => {
+test('buildCommandPaletteItems includes remaining alpha routes without restoring removed planning menus', () => {
   const items = buildCommandPaletteItems({
-    route: 'backlog',
+    route: 'evals',
     alphaEnabled: true,
     runs: [],
     slots: [],
   });
-  const backlog = items.find((i) => i.id === 'nav:backlog');
-  assert.ok(backlog);
-  assert.equal(backlog.badge, 'Current');
-  assert.ok(items.some((i) => i.id === 'nav:roadmap'));
+  const evals = items.find((i) => i.id === 'nav:evals');
+  assert.ok(evals);
+  assert.equal(evals.badge, 'Current');
+  assert.equal(
+    items.some((i) => i.id === 'nav:backlog'),
+    false,
+  );
+  assert.equal(
+    items.some((i) => i.id === 'nav:roadmap'),
+    false,
+  );
+  assert.equal(
+    items.some((i) => i.id === 'nav:work-graphs'),
+    false,
+  );
+  assert.equal(filterCommandPaletteItems(items, 'roadmap')[0]?.id, 'nav:plan');
+  assert.equal(filterCommandPaletteItems(items, 'backlog')[0]?.id, 'nav:plan');
+  assert.equal(filterCommandPaletteItems(items, 'graphs')[0]?.id, 'nav:plan');
 });
 
 test('buildCommandPaletteItems hides disabled feature flag quick actions and nav items', () => {

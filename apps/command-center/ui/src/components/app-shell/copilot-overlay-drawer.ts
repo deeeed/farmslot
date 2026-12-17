@@ -251,10 +251,10 @@ function renderCopilotOverlayHeader(
           type="button"
           class="fa-copilot-overlay-btn"
           data-testid="cc-copilot-overlay-expand"
-          title="Expand to full-screen Co-Pilot"
+          title="Close the overlay and open Co-Pilot in the main workspace"
           @click=${() => openFullCopilot(host)}
         >
-          Full view ↗
+          Open full view ↗
         </button>
         <button
           type="button"

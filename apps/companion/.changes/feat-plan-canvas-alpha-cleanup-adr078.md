@@ -1,0 +1,2 @@
+- Make `Plan` the single planning entry on the Advanced screen while preserving `/backlog/[id]`, `/roadmap/[id]`, and `/backlog/create` entity routes.
+- Default `PlanScreen` to the `Graph` segment, remove the fleet-wide active slot pill wall from the header strip, and surface live node status pills on work graph cards.

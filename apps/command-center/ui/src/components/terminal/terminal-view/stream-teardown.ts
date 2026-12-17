@@ -77,6 +77,8 @@ export function teardownTerminalStreams(
         .catch((err) => host._warn('terminal unsubscribe', err));
     }
   }
+  host._inputCoalescer?.dispose();
+  host._inputCoalescer = undefined;
   host._xtermDataDisposable?.dispose();
   host._xtermDataDisposable = undefined;
   host._ptyInputBound = false;

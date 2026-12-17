@@ -1,10 +1,15 @@
+import type { BacklogItem } from '../contracts/backlog.js';
 import type { QueueItem, QueueRestoreTrigger } from '../contracts/dispatch.js';
 import type { SlotStatus } from '../contracts/slots.js';
+import type { WorkGraphProjection, WorkNode } from '../contracts/work-graph.js';
 import type { RunListRow } from '../runs/list-row.js';
+import { DEFAULT_EXECUTION_PLAN_TAB, type PlanViewTab } from '../surfaces/view-links-schema.js';
 
 import type { ParkedRunCategory } from './execution-plan.js';
 
-export type ExecutionPlanTab = 'queue' | 'graph' | 'ideas';
+export type ExecutionPlanTab = PlanViewTab;
+
+export { DEFAULT_EXECUTION_PLAN_TAB };
 
 export interface ExecutionPlanTabOption {
   id: ExecutionPlanTab;
@@ -12,8 +17,8 @@ export interface ExecutionPlanTabOption {
 }
 
 export const EXECUTION_PLAN_TABS: readonly ExecutionPlanTabOption[] = [
-  { id: 'queue', label: 'Queue' },
   { id: 'graph', label: 'Graph' },
+  { id: 'queue', label: 'Queue' },
   { id: 'ideas', label: 'Ideas' },
 ];
 
@@ -124,4 +129,174 @@ export function formatParkedRunCategoryLabel(category: ParkedRunCategory): strin
     case 'paused':
       return 'Paused';
   }
+}
+
+export type MultiGraphNodeStatusTone = 'ok' | 'warn' | 'fail' | 'muted';
+
+export interface MultiGraphNodePill {
+  id: string;
+  title: string;
+  status: string;
+  tone: MultiGraphNodeStatusTone;
+  kind: WorkNode['kind'];
+}
+
+export type MultiGraphOverviewGroupKind = 'active' | 'planning' | 'settled';
+
+export interface MultiGraphOverviewCard {
+  graph: WorkGraphProjection;
+  group: MultiGraphOverviewGroupKind;
+  totalNodes: number;
+  edgeCount: number;
+  doneNodes: number;
+  activeNodes: number;
+  blockedNodes: number;
+  attentionNodes: number;
+  progressPercent: number;
+  nodePills: MultiGraphNodePill[];
+  hiddenNodeCount: number;
+}
+
+export interface MultiGraphOverviewGroup {
+  kind: MultiGraphOverviewGroupKind;
+  label: string;
+  cards: MultiGraphOverviewCard[];
+}
+
+export interface MultiGraphOverviewModel {
+  totalCount: number;
+  activeCount: number;
+  planningCount: number;
+  settledCount: number;
+  groups: MultiGraphOverviewGroup[];
+  cards: MultiGraphOverviewCard[];
+}
+
+export function isLiveWorkGraphStatus(status: string): boolean {
+  return (
+    status === 'active' ||
+    status === 'running' ||
+    status === 'waiting' ||
+    status === 'needs-attention'
+  );
+}
+
+/** Resolve the effective local work-graph project inside the active global project scope. */
+export function resolveEffectiveWorkGraphProject(
+  globalProjects: readonly string[],
+  localProject?: string | null,
+): string | null {
+  const trimmed = localProject?.trim() ?? '';
+  if (!trimmed) return null;
+  if (globalProjects.length > 0 && !globalProjects.includes(trimmed)) return null;
+  return trimmed;
+}
+
+/** Shared project-scope filter used by Plan header counts, Command Center canvas, and Companion. */
+export function filterWorkGraphsByProjectScope(
+  graphs: readonly WorkGraphProjection[],
+  globalProjects: readonly string[],
+  localProject?: string | null,
+): WorkGraphProjection[] {
+  const effectiveLocal = resolveEffectiveWorkGraphProject(globalProjects, localProject);
+  return graphs.filter((entry) => {
+    if (globalProjects.length > 0 && !globalProjects.includes(entry.graph.project)) return false;
+    if (effectiveLocal && entry.graph.project !== effectiveLocal) return false;
+    return true;
+  });
+}
+
+function groupForStatus(status: string): MultiGraphOverviewGroupKind {
+  if (isLiveWorkGraphStatus(status)) return 'active';
+  return status === 'planning' || status === 'paused' ? 'planning' : 'settled';
+}
+
+function pillTone(status: string): MultiGraphNodeStatusTone {
+  if (status === 'succeeded' || status === 'done' || status === 'ready') return 'ok';
+  if (status === 'failed' || status === 'needs-attention') return 'fail';
+  if (
+    status === 'running' ||
+    status === 'queued' ||
+    status === 'waiting' ||
+    status === 'gated' ||
+    status === 'dispatching'
+  ) {
+    return 'warn';
+  }
+  return 'muted';
+}
+
+export function buildMultiGraphOverview(params: {
+  graphs: readonly WorkGraphProjection[];
+  backlogItems?: readonly BacklogItem[];
+  maxNodePills?: number;
+}): MultiGraphOverviewModel {
+  const maxPills = Math.max(1, params.maxNodePills ?? 6);
+  const byId = new Map((params.backlogItems ?? []).map((item) => [item.id, item]));
+  const rank: Record<MultiGraphOverviewGroupKind, number> = { active: 0, planning: 1, settled: 2 };
+  const cards: MultiGraphOverviewCard[] = params.graphs
+    .map((projection) => {
+      let doneNodes = 0;
+      let activeNodes = 0;
+      let blockedNodes = 0;
+      let attentionNodes = 0;
+      for (const n of projection.nodes) {
+        if (n.status === 'succeeded' || n.status === 'skipped') doneNodes += 1;
+        else if (n.status === 'running' || n.status === 'ready' || n.status === 'queued')
+          activeNodes += 1;
+        else if (n.status === 'waiting' || n.status === 'gated') blockedNodes += 1;
+        else if (n.status === 'failed' || n.status === 'needs-attention') attentionNodes += 1;
+      }
+      const totalNodes = projection.nodes.length;
+      const ordered = [...projection.nodes].sort(
+        (a, b) => (a.laneOrder ?? 1e9) - (b.laneOrder ?? 1e9),
+      );
+      const nodePills: MultiGraphNodePill[] = ordered.slice(0, maxPills).map((n) => ({
+        id: n.id,
+        title:
+          n.kind === 'reference'
+            ? n.reference?.title?.trim() || n.reference?.ref?.trim() || n.id
+            : n.backlogItemId
+              ? byId.get(n.backlogItemId)?.title || n.backlogItemId
+              : n.id,
+        status: n.status,
+        tone: pillTone(n.status),
+        kind: n.kind,
+      }));
+      return {
+        graph: projection,
+        group: groupForStatus(projection.graph.status),
+        totalNodes,
+        edgeCount: projection.edges.length,
+        doneNodes,
+        activeNodes,
+        blockedNodes,
+        attentionNodes,
+        progressPercent: totalNodes ? Math.round((doneNodes / totalNodes) * 100) : 0,
+        nodePills,
+        hiddenNodeCount: Math.max(0, totalNodes - nodePills.length),
+      };
+    })
+    .sort(
+      (a, b) =>
+        rank[a.group] - rank[b.group] ||
+        b.graph.graph.updatedAt.localeCompare(a.graph.graph.updatedAt) ||
+        a.graph.graph.id.localeCompare(b.graph.graph.id),
+    );
+  const buckets: [MultiGraphOverviewGroupKind, string][] = [
+    ['active', 'Active & Live Plans'],
+    ['planning', 'Planning & Paused'],
+    ['settled', 'Settled Plans'],
+  ];
+  const groups = buckets
+    .map(([kind, label]) => ({ kind, label, cards: cards.filter((c) => c.group === kind) }))
+    .filter((g) => g.cards.length > 0);
+  return {
+    totalCount: cards.length,
+    activeCount: cards.filter((c) => c.group === 'active').length,
+    planningCount: cards.filter((c) => c.group === 'planning').length,
+    settledCount: cards.filter((c) => c.group === 'settled').length,
+    groups,
+    cards,
+  };
 }

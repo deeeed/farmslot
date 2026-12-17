@@ -113,6 +113,8 @@ export interface AppShellHost {
   pinnedSlots: PinnedWorkspacePreference[];
   pinnedNativeSessionsByKey: ReadonlyMap<string, NativeSessionInfo>;
   pinnedCopilotSession: CopilotRuntimeSession | null;
+  /** Co-Pilot waits on the operator (approval, question, or unanswered card). */
+  copilotNeedsAttention: boolean;
   globalFilters: GlobalFilters;
   tmuxWorkers: TmuxWorkerSummary[];
   readonly pinnedNativeSessionsQuery: ResourceQueryController<NativeSessionListResult>;

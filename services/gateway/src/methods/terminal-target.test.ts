@@ -14,6 +14,8 @@ import { requestedWindowName } from './terminal.js';
  */
 test('a session:window target names the window that must be compared', () => {
   assert.equal(requestedWindowName('ff-1:dev'), 'dev');
+  assert.equal(requestedWindowName('ff-1:=dev'), 'dev');
+  assert.equal(requestedWindowName('=ff-1:=dev.0'), 'dev');
   assert.equal(requestedWindowName('ff-1:rev2-codex'), 'rev2-codex');
   assert.equal(requestedWindowName('ff-1:dev.2'), 'dev');
 });
@@ -27,6 +29,7 @@ test('targets with no comparable window name are left alone', () => {
   assert.equal(requestedWindowName('%17'), null);
   assert.equal(requestedWindowName('@42'), null);
   assert.equal(requestedWindowName('ff-1:'), null);
+  assert.equal(requestedWindowName('ff-1:='), null);
 });
 
 const GATEWAY_SRC = path.resolve(import.meta.dirname, '..');
