@@ -39,7 +39,6 @@ import {
   recordRunPRPublication,
 } from '../integrations/pr-linkage.js';
 import { inferReviewSourceKind } from '../quality/review-sources.js';
-import { captureCurrentReviewSnapshot, unavailableReviewSnapshot } from '../review/snapshots.js';
 import { appliedClaimOverrideReceiptIds } from '../run-engine/claim-overrides.js';
 import {
   appliedVisualJudgmentReceiptIds,
@@ -86,6 +85,10 @@ import {
 import { withPublicationProvenance } from './evidence-attestation.js';
 import type { EvidenceManifest } from './evidence-manifest.js';
 import { evidenceKeyVariants } from './evidence-paths.js';
+import {
+  completionPublicationComparison,
+  localPublicationComparison,
+} from './local-publication-comparison.js';
 import { captureRunOutput, outputManifestDigest } from './output.js';
 import {
   buildPackageEvidenceManifest,
@@ -808,30 +811,13 @@ async function prepareCompletionPackageWithStorageBudget(
     before,
     getProjectField(projectVars.projectJson, 'default_branch'),
   );
-  let reviewSnapshot = unavailableReviewSnapshot('missing-slot');
+  const captured = await localPublicationComparison(before, baseBranch);
+  let reviewSnapshot = captured.snapshot;
   let retainedDiff: ArtifactRef | undefined;
-  if (before.slotId) {
-    let vars: Awaited<ReturnType<typeof loadSlotVars>> | null = null;
-    try {
-      vars = await loadSlotVars(before.slotId);
-    } catch (error) {
-      if (!(error instanceof SlotConfigError) || error.code !== 'SLOT_NOT_FOUND') throw error;
-      // A removed slot must not make the package impossible to inspect.
-      reviewSnapshot = unavailableReviewSnapshot('slot-load-error', (error as Error).message);
-    }
-    if (vars) {
-      const captured = await captureCurrentReviewSnapshot(vars, { baseRef: baseBranch });
-      reviewSnapshot = captured.snapshot;
-      if (before.taskFile && captured.diffText !== undefined) {
-        retainedDiff = await retainPackageDiff(path.dirname(before.taskFile), captured.diffText);
-        reviewSnapshot = { ...reviewSnapshot, diffPath: retainedDiff.path };
-      }
-    }
+  if (before.taskFile && captured.diffText !== undefined) {
+    retainedDiff = await retainPackageDiff(path.dirname(before.taskFile), captured.diffText);
+    reviewSnapshot = { ...reviewSnapshot, diffPath: retainedDiff.path };
   }
-  // The target is captured even when Git cannot supply a diff. This does not
-  // make the unavailable snapshot a passing review or bypass its explicit override.
-  if (reviewSnapshot.source === 'unavailable')
-    reviewSnapshot = { ...reviewSnapshot, baseRef: `origin/${baseBranch}` };
 
   const completion = await runCompletionPipeline(runId, {
     skipRetrospective: true,
@@ -1153,6 +1139,28 @@ async function prepareCompletionPackageWithStorageBudget(
  * Run the full completion pipeline. Called from run-engine's `complete` step.
  * Returns enriched result with boolean flags for each sub-action.
  */
+/** All of the run's current package evidence, selected and published to its PR. */
+async function publishCompletionEvidence(
+  run: Run,
+  prNumber: number,
+  publishedHeadSha: string | undefined,
+  comparison: ReviewDiffSnapshot | undefined,
+) {
+  const { manifest, inventory } = await readCurrentPackageEvidence(run, comparison);
+  return publishSelectedEvidence(
+    run,
+    prNumber,
+    {
+      selectedEvidenceKeys: allSelectedEvidenceKeysForPublication(inventory),
+      evidenceManifest: inventory,
+      trustedEvidenceManifest: manifest,
+    },
+    undefined,
+    publishedHeadSha ?? (await snapshotHeadSha(run)),
+    comparison,
+  );
+}
+
 export async function runCompletionPipeline(
   runId: string,
   options?: {
@@ -1192,6 +1200,13 @@ export async function runCompletionPipeline(
   // For review-pr: artifacts + review posting are handled by the human-gate step.
   // The complete step only releases the slot and creates the retrospective.
   const isReviewPR = run.flowType === 'review-pr';
+  const pv = await loadProjectVars(run.project).catch(() => null);
+  // Without it a direct completion refuses before evidence on the proven merge base.
+  const publicationComparison = await completionPublicationComparison(
+    run,
+    options?.publicationComparison,
+    pv,
+  );
 
   // 0. Copy artifacts from worker repo FIRST (skip for review-pr — already done in review-gate).
   //    Best-effort: completion proceeds even if the mirror copy fails so the
@@ -1204,7 +1219,7 @@ export async function runCompletionPipeline(
         captureRunOutput(runId, true, true, {
           requireSourceArtifacts: options?.requireArtifactMirror,
           forPublication: options?.forPublication,
-          publicationComparison: options?.publicationComparison,
+          publicationComparison,
         }),
       );
       flags.artifactsCopied = true;
@@ -1238,7 +1253,6 @@ export async function runCompletionPipeline(
   if (!run.branch && run.slotId) {
     try {
       const slotVars = await loadSlotVars(run.slotId);
-      const pv = await loadProjectVars(run.project).catch(() => null);
       const defaultBranch =
         (pv && getProjectField(pv.projectJson, 'default_branch')) || DEFAULT_BRANCH;
       const result = await execLocal(
@@ -1264,7 +1278,6 @@ export async function runCompletionPipeline(
     await timeCompletePhase('deterministicChecks', () => currentDeterministicChecks(updatedRun));
 
   // Resolve CI repo
-  const pv = await loadProjectVars(updatedRun.project).catch(() => null);
   const ciRepo: string | null = (pv?.projectJson as any)?.ci?.repo ?? null;
   flags.ciRepo = ciRepo;
   const inheritedTarget = options?.inheritedAcceptance
@@ -1386,20 +1399,14 @@ export async function runCompletionPipeline(
   let completionEvidenceSelection: string[] | undefined;
   if (!isReviewPR && prNumber && run.taskFile) {
     await assertAcceptanceCurrent();
-    const published = await timeCompletePhase('evidenceUpload', async () => {
-      const { manifest, inventory } = await readCurrentPackageEvidence(updatedRun);
-      return publishSelectedEvidence(
+    const published = await timeCompletePhase('evidenceUpload', () =>
+      publishCompletionEvidence(
         updatedRun,
         prNumber,
-        {
-          selectedEvidenceKeys: allSelectedEvidenceKeysForPublication(inventory),
-          evidenceManifest: inventory,
-          trustedEvidenceManifest: manifest,
-        },
-        undefined,
-        flags.publishedHeadSha ?? (await snapshotHeadSha(updatedRun)),
-      );
-    });
+        flags.publishedHeadSha,
+        publicationComparison,
+      ),
+    );
     artifactUrls = published.artifactUrls;
     completionEvidenceSelection = published.selectedEvidenceKeys;
   }

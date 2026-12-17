@@ -9,6 +9,7 @@ import {
   type HumanPublicationAdoptionReceipt,
   isRecord,
   isRunArtifactMediaPath,
+  PipelineSteps,
   type ReadyGatePrPackage,
   RecordedEvidenceReadError,
   type ReviewDiffSnapshot,
@@ -43,11 +44,6 @@ import {
   isUploadableMediaPath,
   resolveSelectedEvidenceRef,
 } from './evidence-paths.js';
-import {
-  ancestorPreWorkBases,
-  DISPATCH_BASELINE_STEPS,
-  recordedPreWorkBases,
-} from './pre-work-bases.js';
 import {
   assertPublicationEvidenceSelection,
   type PublicationEvidenceSelection,
@@ -891,6 +887,18 @@ export function capturedBeforeAttemptAttestations(
 }
 
 /**
+ * Steps whose replay re-reads HEAD, so `worktreeHeadAtDispatch` after one of
+ * them may name a commit that already contains the fix.
+ */
+const DISPATCH_BASELINE_STEPS: ReadonlySet<string> = new Set([
+  PipelineSteps.FIND_SLOT,
+  PipelineSteps.GRADE,
+  PipelineSteps.WRITE_TASK,
+  PipelineSteps.PREPARE,
+  PipelineSteps.DISPATCH,
+]);
+
+/**
  * The value to freeze as this run's pre-work base, or undefined to leave it unset.
  *
  * An ABSENT field does not prove a first dispatch. A run that existed before
@@ -946,15 +954,56 @@ export function publicationBaselineContext(
   inventory: readonly ArtifactRef[] | null = run.output?.artifactManifest ?? [],
   comparison = retainedReadyGatePackage(run)?.reviewSnapshot,
 ): PublicationBaselineContext {
-  const { fullReviewBase, preWorkBase, startBase, dispatchBase } = recordedPreWorkBases(run);
+  const review = run.steps.find((step) => step.name === 'review')?.outputs;
+  const snapshot = review?.reviewSnapshot;
+  const fullReviewBase =
+    review?.mode !== 'warm' &&
+    isRecord(snapshot) &&
+    snapshot.mergeBaseProven !== false &&
+    (snapshot.source === 'local-git' || snapshot.source === 'github-pr') &&
+    typeof snapshot.baseSha === 'string' &&
+    /^[a-f0-9]{40}$/iu.test(snapshot.baseSha) &&
+    typeof snapshot.headSha === 'string' &&
+    /^[a-f0-9]{40}$/iu.test(snapshot.headSha)
+      ? snapshot.baseSha
+      : undefined;
+  // The ref the run was created from. A replay re-resolves it against the
+  // commit the run already recorded (`run-engine/dispatch-lifecycle-steps.ts`),
+  // so it names the same commit for the life of the run: a pre-work identity
+  // nothing later moves. Set only by the flows that record one.
+  const startBase =
+    typeof run.startRef?.resolvedSha === 'string' &&
+    /^[a-f0-9]{40}$/iu.test(run.startRef.resolvedSha)
+      ? run.startRef.resolvedSha
+      : undefined;
+  // The head of the FIRST dispatch, written once and never rewritten.
+  const preWorkBase =
+    typeof run.preWorkBaseSha === 'string' && /^[a-f0-9]{40}$/iu.test(run.preWorkBaseSha)
+      ? run.preWorkBaseSha
+      : undefined;
+  // `worktreeHeadAtDispatch` is NOT immutable: a later prepare overwrites it
+  // with whatever HEAD is then (`methods/dispatch/execute.ts`), so after a
+  // re-dispatch it can name a POST-fix commit, which must never pass as a
+  // pre-work base — that is what the attestation path is for. Runs first
+  // dispatched before `preWorkBaseSha` existed have no frozen record, so for
+  // those it stands in only while no replay of dispatch, or of a step before
+  // it, has had a chance to move it.
+  const dispatchMoved = (run.recoveryAttempts ?? []).some((attempt) =>
+    DISPATCH_BASELINE_STEPS.has(attempt.stepName),
+  );
+  const dispatchBase =
+    preWorkBase === undefined &&
+    !dispatchMoved &&
+    typeof run.worktreeHeadAtDispatch === 'string' &&
+    /^[a-f0-9]{40}$/iu.test(run.worktreeHeadAtDispatch)
+      ? run.worktreeHeadAtDispatch
+      : undefined;
   return {
     markerBaseline: markerBaselineVerifier(run, inventory),
     baseSha: fullReviewBase ?? preWorkBase ?? dispatchBase ?? startBase,
     beforeBaseShas: [
       ...new Set(
-        [fullReviewBase, preWorkBase, startBase, dispatchBase]
-          .filter((sha) => sha !== undefined)
-          .concat(ancestorPreWorkBases(run)),
+        [fullReviewBase, preWorkBase, startBase, dispatchBase].filter((sha) => sha !== undefined),
       ),
     ],
     comparison,

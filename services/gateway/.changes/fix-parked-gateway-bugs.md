@@ -1,4 +1,4 @@
-- Accept before captures on a base the run's family parent recorded, so a PR follow-up (`pr-complete`, `ci-fix`) no longer refuses `before_after_pairs[].before` taken on the PR's clean merge base.
+- Resolve the local comparison on a direct completion as package preparation does, so a `pr-complete` run on an existing PR no longer refuses `before_after_pairs[].before` taken on its clean merge base.
 - Leave PR template checkboxes as authored on publish instead of ticking every `- [ ]`.
 - Drop gates left open on a finished run from `decision.list` and its 48-hour deadline; no action could resolve them.
 - Allow `run pause` and an orchestration-mode `machine pause` on a run in `fixing`; resume re-enters the review step that waits on the fix.

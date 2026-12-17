@@ -629,45 +629,6 @@ test('a first finished capture uses its new inventory to register same-run basel
   );
 });
 
-test('a PR follow-up admits before evidence on the base its family parent recorded', async (t) => {
-  // TAT-4291 5e9b8d9f: a pr-complete follow-up dispatches on the PR head, so none of its
-  // own records name the clean merge base its before captures were recorded on.
-  const f = await baselineFixture(t, undefined, 'detached');
-  const { createRun, deleteRun, getRun, updateRun } = await import('../runs/store.js');
-  const { captureRunOutput } = await import('./output.js');
-  const { readCurrentPackageEvidence } = await import('./package-evidence-manifest.js');
-  const prHead = 'c'.repeat(40);
-  const parent = createRun({ flowType: 'dev', project: 'baseline-proof', ticketOrPr: 'TEST-P' });
-  const child = createRun({ flowType: 'dev', project: 'baseline-proof', ticketOrPr: 'TEST-P' });
-  t.after(async () => {
-    for (const run of [child, parent]) {
-      updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
-      await deleteRun(run.id);
-    }
-  });
-  updateRun(parent.id, { worktreeHeadAtDispatch: f.provenance.git_ref });
-  updateRun(child.id, {
-    taskFile: f.run.taskFile,
-    status: 'completing',
-    branch: f.run.branch,
-    preWorkBaseSha: prHead,
-    worktreeHeadAtDispatch: prHead,
-    recordedEvidenceContractVersion: 1,
-  });
-  await captureRunOutput(child.id, false, true);
-  const before = `artifacts/${f.baselineRoot}/proof.png`;
-  await assert.rejects(
-    readCurrentPackageEvidence(getRun(child.id)!),
-    /failed git_ref validation/,
-    'without the family link no recorded base matches',
-  );
-  updateRun(child.id, { parentRunId: parent.id });
-  await captureRunOutput(child.id, false, true);
-  const current = await readCurrentPackageEvidence(getRun(child.id)!);
-  assert.equal(current.manifest?.before_after_pairs?.[0]?.before, `${f.baselineRoot}/proof.png`);
-  assert.ok(current.inventory.some((entry) => entry.path === before));
-});
-
 test('failed output remains retained when the selected recipe manifest is missing', async (t) => {
   const { taskDir } = await fixture(t);
   await mkdir(path.join(taskDir, 'artifacts/recipe-runs/missing'), { recursive: true });
