@@ -15,12 +15,12 @@ export function registerPiToolGuards(pi) {
   pi.on('tool_result', sanitizeToolResultEvent);
 
   // Bound bash calls that omit a timeout. Keep explicit timeouts. Block re-reads of an
-  // unchanged image the context cap already dropped, as native Pi does.
+  // unchanged image the context cap already dropped, as native Pi does. The counts live with this
+  // extension runtime; a reload registers a new one.
   const imageRereads = createImageRereadGuard();
   pi.on('tool_call', (event, ctx) => {
     if (event.toolName === 'bash' && event.input && event.input.timeout === undefined)
       event.input.timeout = 600;
     return imageRereads.check(event, ctx?.cwd);
   });
-  pi.on('session_shutdown', () => imageRereads.clear());
 }

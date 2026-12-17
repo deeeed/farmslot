@@ -40,8 +40,14 @@ function assertRereadBlocked(registerPiToolGuards, t) {
   const bash = { toolName: 'bash', input: { command: 'ls' } };
   assert.equal(pi.emit('tool_call', bash, { cwd }), undefined);
   assert.equal(bash.input.timeout, 600, 'bash still gets the default timeout');
-  pi.emit('session_shutdown', {});
-  assert.equal(read(), undefined, 'session_shutdown clears the counts');
+  const reloaded = piHost();
+  registerPiToolGuards(reloaded);
+  const reread = reloaded.emit(
+    'tool_call',
+    { toolName: 'read', input: { path: 'shot.png' } },
+    { cwd },
+  );
+  assert.equal(reread, undefined, 'a reloaded extension starts its own counts');
 }
 
 test('terminal Pi blocks re-reading an unchanged image (checkout layout)', async (t) => {
