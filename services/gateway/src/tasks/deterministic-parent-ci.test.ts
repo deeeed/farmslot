@@ -11,8 +11,20 @@ import type { Run } from '@farmslot/protocol';
 
 await import('../runtime/mock-pty.test-support.js');
 const config = await import('../core/config.js');
+const exec = await import('../core/exec.js');
 let repo = '';
-// Only slot resolution is stubbed: the checker, Git and receipts all run for real.
+/** The slot result the parent probe gets instead of running, as the exec layer reports a spawn failure. */
+let probeFailure: { exitCode: number; stderr: string; stdout: string } | null = null;
+// Slot resolution is stubbed and the probe exec can be failed: the checker, Git and receipts run for real.
+mock.module('../core/exec.js', {
+  namedExports: {
+    ...exec,
+    execOnSlot: async (...args: Parameters<typeof exec.execOnSlot>) =>
+      probeFailure && args[1].includes('baseRefIsAncestor')
+        ? probeFailure
+        : exec.execOnSlot(...args),
+  },
+});
 mock.module('../core/config.js', {
   namedExports: {
     ...config,
@@ -168,6 +180,17 @@ test('the parent receipt cannot satisfy a fix pass after the inputs change', asy
   const { run } = await fixture(t);
   await appendFile(path.join(repo, 'feature.js'), '// changed\n');
   await refusesScopedCheck(run);
+});
+
+test('a slot probe failure is reported instead of asking for another CI mark', async (t) => {
+  const { run } = await fixture(t);
+  probeFailure = { exitCode: 1, stderr: 'spawn EAGAIN\n', stdout: '' };
+  t.after(() => (probeFailure = null));
+  await assert.rejects(validateDeterministicChecksForRun(run), (error: unknown) => {
+    assert.ok(error instanceof Error && !(error instanceof DeterministicGateBlockedError));
+    assert.match(error.message, /parent CI probe failed on the slot \(exit 1: spawn EAGAIN\)/);
+    return true;
+  });
 });
 
 test('a parent receipt for a different command cannot satisfy the fix pass', async (t) => {

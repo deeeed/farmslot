@@ -41,7 +41,7 @@ async function parentReceiptFor(
   );
   if (!declared) return null;
   const probe = await probeParentCiOnSlot(vars, taskDir, split.ref, declared.checklist);
-  if (!probe || probe.ancestor) return null;
+  if (probe.ancestor) return null;
   const receipt = probe.checks.find(
     (candidate) =>
       candidate.stepNumber === declared.stepNumber &&

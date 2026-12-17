@@ -59,14 +59,15 @@ export interface ParentCiProbe {
 
 /**
  * One slot exec: the agent-runtime ancestry helper the worker uses, plus the
- * parent checklist's receipts. Null when the slot could not answer.
+ * parent checklist's receipts. Throws with the slot's exit and stderr when it
+ * could not answer, so the gate names the real failure.
  */
 export async function probeParentCiOnSlot(
   vars: SlotVars,
   taskDir: string,
   ref: string,
   checklist: string,
-): Promise<ParentCiProbe | null> {
+): Promise<ParentCiProbe> {
   const checker = await agentRuntimeScriptForSlot(vars, 'worker-terminal-contract.cjs');
   const probe = [
     'const path=require("node:path");',
@@ -81,9 +82,19 @@ export async function probeParentCiOnSlot(
     ['node', '-e', probe, checker, taskDir, ref, checklist].map(shellQuote).join(' '),
     { timeout: 60_000, maxBuffer: 256 * 1024 },
   );
-  if (result.exitCode !== 0) return null;
-  const parsed = JSON.parse(result.stdout) as Partial<ParentCiProbe>;
-  return typeof parsed.ancestor === 'boolean' && Array.isArray(parsed.checks)
-    ? { ancestor: parsed.ancestor, checks: parsed.checks }
-    : null;
+  const failure = (detail: string, cause?: unknown) =>
+    new Error(`Deterministic CI gate blocked: parent CI probe failed on the slot (${detail})`, {
+      cause,
+    });
+  if (result.exitCode !== 0)
+    throw failure(`exit ${result.exitCode}: ${result.stderr.trim().slice(0, 500) || 'no stderr'}`);
+  let parsed: Partial<ParentCiProbe>;
+  try {
+    parsed = JSON.parse(result.stdout) as Partial<ParentCiProbe>;
+  } catch (error) {
+    throw failure('malformed result', error);
+  }
+  if (typeof parsed.ancestor !== 'boolean' || !Array.isArray(parsed.checks))
+    throw failure('malformed result');
+  return { ancestor: parsed.ancestor, checks: parsed.checks };
 }
