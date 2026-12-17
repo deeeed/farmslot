@@ -78,23 +78,21 @@ export function bindWorkerInventory(host: AppShellHost): void {
 }
 
 export function bindPinnedNativeInventory(host: AppShellHost): void {
-  // The #1 Co-Pilot shortcut needs runtime status whether or not any native chat is pinned.
-  const observeCopilot = host.shownWorkspaceAccess === 'farm' && host.featureFlags.copilot;
+  // Keep Co-Pilot identity observed for farm workspaces even when the shortcut flag is off
+  // so an existing waiting Co-Pilot session cannot leak into standalone waiting counts.
+  const observeCopilot = host.shownWorkspaceAccess === 'farm';
   host.pinnedCopilotQuery.setQuery(
     observeCopilot ? resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}) : undefined,
   );
   if (!observeCopilot) host.pinnedCopilotSession = null;
-  const hasNativePins = host.pinnedSlots.some((pin) => 'nativeSessionId' in pin);
-  if (!hasNativePins) {
+  const owner = host.shownWorkspaceAccess !== 'none' ? getResourceNativeOwnerId() : null;
+  if (!owner) {
     host.pinnedNativeSessionsQuery.setQuery(undefined);
     host.pinnedNativeSessionsByKey = new Map();
     return;
   }
-  const owner = getResourceNativeOwnerId();
   host.pinnedNativeSessionsQuery.setQuery(
-    owner
-      ? nativeObservationQuery<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}, owner)
-      : undefined,
+    nativeObservationQuery<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}, owner),
   );
 }
 

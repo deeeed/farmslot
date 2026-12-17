@@ -26,7 +26,10 @@ import {
   noteSessionTitle,
   saveSessionLinks,
   sessionLinks,
+  takeClaim,
+  verifySessionClaim,
 } from './session-links.js';
+import { notifyWaitingEscalationNode } from './waiting-escalation.js';
 
 type Emit = (event: string, payload: unknown) => void;
 const UPDATE_KEYS = new Set(['sessionId', 'executionNodeId', 'add', 'remove']);
@@ -67,12 +70,16 @@ async function launchWithLinks(
   const result = await nativeSessionRoute(method, params, actingPrincipal, emit);
   const session = (result as { session?: NativeSessionInfo }).session;
   // Hosts mint lowercase UUIDs; an id that cannot name a record keeps the session unlinked.
-  if (session && isNativeSessionId(session.id))
+  if (session && isNativeSessionId(session.id)) {
     ensureSessionLinksRecord(session, {
       ...(hierarchy.value ? { hierarchy: hierarchy.value } : {}),
       ...(workLinks.value ? { workLinks: workLinks.value } : {}),
       requestedByPrincipalId: actingPrincipal.id,
     });
+    if (hierarchy.value) {
+      notifyWaitingEscalationNode(session.executionNodeId, session.ownerPrincipalId);
+    }
+  }
   return decorateNativeResult(result);
 }
 
@@ -120,6 +127,28 @@ async function updateNativeSessionLinks(
   };
 }
 
+const EXISTING_FROM_PREFIX_RE = /^\s*\[from:/iu;
+const LEADING_SLASH_RE = /^\s*\//u;
+
+export function prepareNativeSendWithSender(value: unknown, actingPrincipal: Principal): unknown {
+  const { params, claim } = takeClaim(value);
+  if (!claim) return params;
+  const { verified } = verifySessionClaim(actingPrincipal, claim);
+  const rest = params as Record<string, unknown>;
+  if (
+    verified &&
+    rest.delivery !== 'steer' &&
+    typeof rest.text === 'string' &&
+    !EXISTING_FROM_PREFIX_RE.test(rest.text) &&
+    !LEADING_SLASH_RE.test(rest.text)
+  ) {
+    const senderRecord = sessionLinks().store.get(claim);
+    const label = senderRecord?.title?.trim() || claim.sessionId.slice(0, 8);
+    return { ...rest, text: `[from: ${label}] ${rest.text}` };
+  }
+  return params;
+}
+
 export async function nativeSessionLinksRoute(
   method: string,
   value: unknown,
@@ -130,8 +159,12 @@ export async function nativeSessionLinksRoute(
     return updateNativeSessionLinks(value, actingPrincipal, emit);
   if (method === Methods.NATIVE_SESSION_CREATE || method === Methods.NATIVE_SESSION_ENSURE)
     return launchWithLinks(method, value, actingPrincipal, emit);
-  const result = await nativeSessionRoute(method, value, actingPrincipal, emit);
-  const params = value as { sessionId?: unknown; executionNodeId?: unknown; text?: unknown };
+  const forwarded =
+    method === Methods.NATIVE_SESSION_SEND
+      ? prepareNativeSendWithSender(value, actingPrincipal)
+      : value;
+  const result = await nativeSessionRoute(method, forwarded, actingPrincipal, emit);
+  const params = forwarded as { sessionId?: unknown; executionNodeId?: unknown; text?: unknown };
   if (method === Methods.NATIVE_SESSION_SEND && typeof params.sessionId === 'string') {
     // The send succeeded under this owner, so only that owner's record takes the snippet.
     const node = typeof params.executionNodeId === 'string' ? params.executionNodeId : 'local';

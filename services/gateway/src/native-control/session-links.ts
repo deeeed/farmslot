@@ -300,7 +300,7 @@ interface ClaimedParams {
 }
 
 /** Splits the advisory claim from the payload; the stored work never carries it. */
-function takeClaim(value: unknown): ClaimedParams {
+export function takeClaim(value: unknown): ClaimedParams {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('nativeSession' in value))
     return { params: value };
   const { nativeSession, ...params } = value as Record<string, unknown>;

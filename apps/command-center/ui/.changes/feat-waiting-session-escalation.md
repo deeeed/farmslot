@@ -1,0 +1,1 @@
+- Surface standalone native sessions waiting for approval or input in the Command Center Decisions Inbox and unpinned sidebar indicator with distinct amber attention badges separate from Co-Pilot.

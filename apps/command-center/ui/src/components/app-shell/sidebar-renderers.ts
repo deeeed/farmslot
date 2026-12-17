@@ -34,11 +34,24 @@ function renderVersionFooter(host: AppShellHost) {
   `;
 }
 
+type WaitingSidebarMod = typeof import('../decisions/waiting-native-sessions.js');
+let waitingMod: WaitingSidebarMod | undefined;
+let waitingLoad: Promise<WaitingSidebarMod> | undefined;
+
+export function loadSidebarWaitingModule(host?: Pick<AppShellHost, 'requestUpdate'>) {
+  waitingLoad ??= import('../decisions/waiting-native-sessions.js').then((m) => (waitingMod = m));
+  if (host && !waitingMod) void waitingLoad.then(() => host.requestUpdate());
+  return waitingLoad;
+}
+
 function renderNavItemBadge(
   host: AppShellHost,
   route: ShellNavItem['route'],
   activeRunCount: number,
 ) {
+  if (route === 'terminal' && waitingMod) {
+    return waitingMod.renderSidebarWaitingBadge(host, route);
+  }
   if (route === 'decisions' && host.decisionCount > 0) {
     return html`<span class="fa-badge-count">${host.decisionCount}</span>`;
   }
@@ -73,7 +86,9 @@ function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunC
         : nothing}
       ${renderNavItemBadge(host, item.route, activeRunCount)}
     </a>
-    ${item.route === 'runs' ? renderPinnedSlotsNav(host) : nothing}
+    ${item.route === 'runs'
+      ? html`${renderPinnedSlotsNav(host)}${waitingMod?.renderUnpinnedWaitingNav(host) ?? nothing}`
+      : nothing}
   `;
 }
 
@@ -98,6 +113,7 @@ function renderSidebarSectionStyles(sidebarExpanded: boolean) {
 }
 
 export function renderShellSidebar(host: AppShellHost, activeRunCount: number) {
+  if (host.pinnedNativeSessionsByKey.size > 0 && !waitingMod) void loadSidebarWaitingModule(host);
   const { primary, secondary } = visibleShellNavSections(host.connection, host.featureFlags);
   return html`
     ${renderSidebarSectionStyles(host._sidebarExpanded)}

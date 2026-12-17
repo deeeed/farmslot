@@ -1,0 +1,1 @@
+- Automatically prepend `[from: <aliasOrShortId>]` and forward advisory `senderSessionId` on `farmslot chat send` when running inside a native session (`FARMSLOT_NATIVE_SESSION_ID`), with `--no-sender-tag` opt-out and automatic preservation of existing `[from:` prefixes.

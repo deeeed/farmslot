@@ -1,3 +1,4 @@
+import type { Href } from 'expo-router';
 import { memo, type ReactNode, useMemo } from 'react';
 import {
   Alert,
@@ -9,9 +10,10 @@ import {
   View,
 } from 'react-native';
 
-import { dropTextLinkParts, extractDropKeyFromUrl } from '@farmslot/protocol';
+import { dropTextLinkParts } from '@farmslot/protocol';
 import { nativeMessageCopyLabel } from '@farmslot/protocol/client-cache';
 
+import { openResolvedDropLink, resolveActionableDropLink } from '../../../lib/clip-link';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import { useCopyText } from '../use-copy-text';
 
@@ -95,24 +97,38 @@ export function NativeCopyableCard({
   );
 }
 
-async function openMessageLink(href: string) {
+export async function openMessageLink(
+  href: string,
+  deps?: {
+    gatewayUrl?: string | null;
+    pushRoute?: (route: Href) => void;
+    openExternal?: (url: string) => Promise<unknown>;
+    onError?: (title: string, message: string) => void;
+  },
+) {
   try {
-    if (extractDropKeyFromUrl(href)) {
-      const { useConnectionStore } = await import('../../../store/connection');
-      const drop = extractDropKeyFromUrl(href, useConnectionStore.getState().gatewayUrl);
-      if (drop) {
-        const { router } = await import('expo-router');
-        return router.push({ pathname: '/drops', params: { drop } });
-      }
+    const gatewayUrl =
+      deps?.gatewayUrl !== undefined
+        ? deps.gatewayUrl
+        : (await import('../../../store/connection')).useConnectionStore.getState().gatewayUrl;
+    const router = deps?.pushRoute ? undefined : (await import('expo-router')).router;
+    const pushRoute = deps?.pushRoute ?? ((route: Href) => router!.push(route));
+    const openExternal = deps?.openExternal ?? ((url: string) => Linking.openURL(url));
+    const result = await openResolvedDropLink(href, {
+      gatewayUrl: gatewayUrl ?? undefined,
+      pushRoute,
+      openExternal,
+    });
+    if (!result.ok) {
+      (deps?.onError ?? Alert.alert)('Could not open link', result.error);
     }
-    await Linking.openURL(href);
   } catch (error) {
-    Alert.alert('Could not open link', (error as Error).message);
+    (deps?.onError ?? Alert.alert)('Could not open link', (error as Error).message);
   }
 }
 
 /**
- * Split selectable messages once. Drop links stay in the app.
+ * Split selectable messages once. Farmslot view and drop links stay in the current app.
  */
 export const NativeLinkedText = memo(function NativeLinkedText({
   text,
@@ -125,7 +141,7 @@ export const NativeLinkedText = memo(function NativeLinkedText({
   return (
     <Text selectable style={style}>
       {parts.map(({ text: run, href }, index) =>
-        href && (/^https?:/i.test(href) || extractDropKeyFromUrl(href)) ? (
+        href && Boolean(resolveActionableDropLink(href)) ? (
           <Text
             key={index}
             testID="companion-native-link"

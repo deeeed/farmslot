@@ -71,6 +71,8 @@ import {
   summarizePendingRequests,
 } from './chat-model.js';
 import { registerChatSearch } from './chat-search.js';
+import { buildNativeSendPayload, type ChatSendOptions } from './chat-sender.js';
+export type { ChatSendOptions };
 import { summarizeQueuedMessages } from './chat-summary.js';
 import { projectRecentChat } from './chat-turns.js';
 
@@ -692,17 +694,6 @@ export async function waitForChatTurn(
   });
 }
 
-export interface ChatSendOptions {
-  delivery?: 'steer';
-  /** Hold the message until a busy session's turn ends, instead of adding it to that turn. */
-  queue?: boolean;
-  wait?: boolean;
-  timeoutSec?: number;
-  node?: string;
-  start?: boolean;
-  signal?: AbortSignal;
-}
-
 /**
  * A busy session that takes messages mid-turn gets this one at its next tool boundary, without
  * interrupting the running tool, instead of after the turn ends. The host falls back to an
@@ -783,13 +774,10 @@ export async function sendChatMessage(
   const delivery = chatSendDelivery(resolved, options, text);
   let receipt: NativeSessionSendResult;
   try {
-    receipt = await client.call<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
-      sessionId: resolved.id,
-      executionNodeId: resolved.executionNodeId,
-      commandId,
-      text,
-      ...(delivery ? { delivery } : {}),
-    });
+    receipt = await client.call<NativeSessionSendResult>(
+      Methods.NATIVE_SESSION_SEND,
+      buildNativeSendPayload(resolved, commandId, text, delivery, inventory.sessions, options),
+    );
   } catch (err) {
     // Preserve the generated commandId when send acknowledgement is lost or uncertain so
     // callers can inspect its status before deciding whether to resend.
@@ -1078,6 +1066,74 @@ function registerChatNewCommand(chat: Command): void {
     );
 }
 
+function registerChatSendCommand(chat: Command): void {
+  chat
+    .command('send')
+    .description('Deliver a prompt atomically to a Farmslot Chat session')
+    .argument('<target>', 'Session name, UUID, or unique UUID prefix')
+    .option('--message <text>', 'Prompt text to send')
+    .option('--message-file <path>', 'Read prompt text from file (or - for stdin)')
+    .option('--wait', 'Wait over native.conversation.subscribe until the turn settles or blocks')
+    .option(
+      '--wait-timeout <sec>',
+      `Turn wait deadline in seconds (default: ${DEFAULT_WAIT_TIMEOUT_SEC}; distinct from root --timeout ms)`,
+    )
+    .option('--queue', 'Queue until the turn ends or a later steer drains the queue')
+    .option('--no-sender-tag', 'Do not prepend [from: ...] when run inside a native session')
+    .action(
+      async (
+        target: string,
+        opts: {
+          message?: string;
+          messageFile?: string;
+          wait?: boolean;
+          waitTimeout?: string;
+          queue?: boolean;
+          senderTag?: boolean;
+        },
+        cmd: Command,
+      ) => {
+        const ctx = resolveContext(cmd);
+        const emit = createEmitter(ctx.output, cmd);
+        const abort = new AbortController();
+        const stop = () => abort.abort();
+        process.once('SIGINT', stop);
+        process.once('SIGTERM', stop);
+        try {
+          const text = resolveMessageInput(opts);
+          const timeoutSec = parsePositiveIntOption(
+            opts.waitTimeout,
+            '--wait-timeout',
+            DEFAULT_WAIT_TIMEOUT_SEC,
+          );
+          const result = await sendChatMessage(ctx.client, target, text, {
+            queue: opts.queue,
+            noSenderTag: opts.senderTag === false,
+            wait: opts.wait,
+            timeoutSec,
+            node: selectedNodeOption(cmd),
+            start: Boolean(cmd.optsWithGlobals().start),
+            signal: abort.signal,
+          });
+          if (emit.machine) {
+            emit.ok(result);
+            return;
+          }
+          writeLine(
+            ctx.output,
+            `${green('Sent')} command ${dim(result.commandId.slice(0, 8))} to ${bold(result.session.name ?? result.session.id.slice(0, 8))} (${describeSendReceipt(result.receipt)})`,
+          );
+          if (result.wait) writeLine(ctx.output, renderChatWait(result.wait, true));
+        } catch (err) {
+          emit.fail(err);
+        } finally {
+          process.removeListener('SIGINT', stop);
+          process.removeListener('SIGTERM', stop);
+        }
+      },
+    );
+}
+
 export function registerChatCommand(program: Command): void {
   const chat = program
     .command('chat')
@@ -1189,68 +1245,7 @@ export function registerChatCommand(program: Command): void {
       },
     );
 
-  chat
-    .command('send')
-    .description('Deliver a prompt atomically to a Farmslot Chat session')
-    .argument('<target>', 'Session name, UUID, or unique UUID prefix')
-    .option('--message <text>', 'Prompt text to send')
-    .option('--message-file <path>', 'Read prompt text from file (or - for stdin)')
-    .option('--wait', 'Wait over native.conversation.subscribe until the turn settles or blocks')
-    .option(
-      '--wait-timeout <sec>',
-      `Turn wait deadline in seconds (default: ${DEFAULT_WAIT_TIMEOUT_SEC}; distinct from root --timeout ms)`,
-    )
-    .option('--queue', 'Queue until the turn ends or a later steer drains the queue')
-    .action(
-      async (
-        target: string,
-        opts: {
-          message?: string;
-          messageFile?: string;
-          wait?: boolean;
-          waitTimeout?: string;
-          queue?: boolean;
-        },
-        cmd: Command,
-      ) => {
-        const ctx = resolveContext(cmd);
-        const emit = createEmitter(ctx.output, cmd);
-        const abort = new AbortController();
-        const stop = () => abort.abort();
-        process.once('SIGINT', stop);
-        process.once('SIGTERM', stop);
-        try {
-          const text = resolveMessageInput(opts);
-          const timeoutSec = parsePositiveIntOption(
-            opts.waitTimeout,
-            '--wait-timeout',
-            DEFAULT_WAIT_TIMEOUT_SEC,
-          );
-          const result = await sendChatMessage(ctx.client, target, text, {
-            queue: opts.queue,
-            wait: opts.wait,
-            timeoutSec,
-            node: selectedNodeOption(cmd),
-            start: Boolean(cmd.optsWithGlobals().start),
-            signal: abort.signal,
-          });
-          if (emit.machine) {
-            emit.ok(result);
-            return;
-          }
-          writeLine(
-            ctx.output,
-            `${green('Sent')} command ${dim(result.commandId.slice(0, 8))} to ${bold(result.session.name ?? result.session.id.slice(0, 8))} (${describeSendReceipt(result.receipt)})`,
-          );
-          if (result.wait) writeLine(ctx.output, renderChatWait(result.wait, true));
-        } catch (err) {
-          emit.fail(err);
-        } finally {
-          process.removeListener('SIGINT', stop);
-          process.removeListener('SIGTERM', stop);
-        }
-      },
-    );
+  registerChatSendCommand(chat);
 
   chat
     .command('steer')

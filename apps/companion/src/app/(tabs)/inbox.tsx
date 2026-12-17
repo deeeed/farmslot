@@ -27,9 +27,12 @@ import {
   selectInboxSlotFilterSignatures,
   useInboxListData,
 } from '../../features/inbox/use-inbox-list-data';
+import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import { buildDecisionCardViewModel } from '../../lib/decision-card-model';
+import { getResourceNativeOwnerId } from '../../lib/resource-cache';
 import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
+import * as ns from '../../lib/sessions-screen';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
 import { decisionWorkspaceRouteParams } from '../../lib/workspace-navigation';
 import { useConnectionStore } from '../../store/connection';
@@ -161,6 +164,41 @@ function noDecisionsText(connected: boolean, loaded: boolean): string | null {
   return loaded ? 'No pending decisions' : null;
 }
 
+function InboxWaitingSessions({ focused }: { focused: boolean }) {
+  const router = useRouter();
+  const filters = useFilterStore((s) => s.filters);
+  const slots = useFleetStore((s) => s.fleet?.slots);
+  const query = useConnectionStore((s) =>
+    ns.standaloneListQueryForPrincipal(s.principalId, getResourceNativeOwnerId),
+  );
+  const native = useResourceQuery(focused ? query : undefined).data?.sessions;
+  const copilot = useResourceQuery(focused ? ns.INBOX_COPILOT_STATUS_QUERY : undefined).data
+    ?.session;
+  const waiting = ns.inboxWaitingSessions(native, filters, copilot, slots);
+  if (!waiting.length) return null;
+  return (
+    <View
+      testID="inbox-waiting-sessions"
+      style={[styles.workspaceShortcutBlock, styles.waitingBox]}
+    >
+      <Text style={styles.waitingMeta}>Waiting Chat Sessions ({waiting.length})</Text>
+      {waiting.map((s) => (
+        <Pressable
+          key={`${s.executionNodeId}:${s.id}`}
+          testID={`inbox-waiting-session-${s.id}`}
+          style={styles.metaRow}
+          onPress={() => router.push(ns.nativeSessionHref(s))}
+        >
+          <Text style={baseStyles.textPrimary} numberOfLines={1}>
+            {s.name?.trim() || ns.nativeSessionTitle(s)}
+          </Text>
+          <Text style={styles.waitingMeta}>{s.executionNodeId} · Open</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 function InboxScreen() {
   const insets = useSafeAreaInsets();
   const focused = useSafeIsFocused();
@@ -248,6 +286,7 @@ function InboxScreen() {
       />
       <ResourceReadStatus observation={observation} label="decisions" collapseWhenIdle />
       <View style={styles.listViewport}>
+        <InboxWaitingSessions focused={focused} />
         {showSearchBar ? (
           <CollapsibleSubBar
             subBarOffset={subBarOffset}
@@ -454,6 +493,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
     textTransform: 'uppercase',
   },
+  waitingBox: { borderColor: colors.statusWarn + '55', marginHorizontal: spacing.lg },
+  waitingMeta: { color: colors.statusWarn, fontSize: fonts.sizeXs, fontWeight: '800' },
 });
 
 export default withViewState(InboxScreen);

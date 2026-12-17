@@ -9,12 +9,21 @@ interface PrimitiveProps {
   testID?: string;
   accessible?: boolean;
   accessibilityActions?: Array<{ name: string; label?: string }>;
+  onPress?: () => void;
 }
+
+const openedExternalUrls: string[] = [];
+const pushedRoutes: unknown[] = [];
 
 mock.module('react-native', {
   namedExports: {
     Alert: { alert: () => {} },
-    Linking: { openURL: async () => true },
+    Linking: {
+      openURL: async (url: string) => {
+        openedExternalUrls.push(url);
+        return true;
+      },
+    },
     Pressable: ({ children, testID, accessible, accessibilityActions }: PrimitiveProps) =>
       React.createElement(
         'div',
@@ -68,4 +77,43 @@ test('NativeCopyableCard exposes copy accessibility action on header without tra
   assert.match(markup, /data-pressable="1" data-accessible="false"><span>Hello world<\/span>/);
   assert.match(markup, /data-testid="nested-show-all"/);
   assert.match(markup, /data-testid="nested-edit"/);
+});
+
+test('NativeLinkedText resolves farmslot://view/#native?... in-app via router.push and never calls Linking.openURL', async () => {
+  const { NativeLinkedText, openMessageLink } = await import('./NativeMessageActions');
+  openedExternalUrls.length = 0;
+  pushedRoutes.length = 0;
+
+  const href =
+    'farmslot://view/#native?sessionId=22222222-2222-4222-8222-222222222222&executionNodeId=macpro';
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeLinkedText, {
+      text: `[from: worker-w2 | waiting] Open: ${href}`,
+      style: {},
+    }),
+  );
+
+  assert.match(markup, /data-testid="companion-native-link"/);
+
+  const errors: string[] = [];
+  await openMessageLink(href, {
+    gatewayUrl: 'wss://gateway.test/ws',
+    pushRoute: (route) => pushedRoutes.push(route),
+    openExternal: async (url) => {
+      openedExternalUrls.push(url);
+    },
+    onError: (_title, message) => errors.push(message),
+  });
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(pushedRoutes, [
+    {
+      pathname: '/native',
+      params: {
+        sessionId: '22222222-2222-4222-8222-222222222222',
+        executionNodeId: 'macpro',
+      },
+    },
+  ]);
+  assert.deepEqual(openedExternalUrls, []);
 });

@@ -14,6 +14,8 @@ import {
   buildSessionListItems,
   buildSessionReadObservations,
   filterStandaloneNativeSessions,
+  filterWaitingStandaloneNativeSessions,
+  inboxWaitingSessions,
   isCopilotNativeSession,
   isCopilotSessionActive,
   isLiveNativeSession,
@@ -573,4 +575,82 @@ test('buildSessionListItems places unified Watchlist (runs + native + tmux) dire
     tmuxItems.map((item) => item.type),
     ['watch-header', 'watch-entry'],
   );
+});
+
+test('Companion Workers and Inbox surface standalone waiting count and clear when resolved', () => {
+  const copilotId = 'copilot-native';
+  const copilot = { nativeSession: { sessionId: copilotId, executionNodeId: 'local' } };
+  const waiting = makeNativeSession('waiting-1', {
+    name: 'worker-w2',
+    state: 'waiting',
+    pendingRequestSince: '2026-12-17T00:01:00Z',
+    executionNodeId: 'local',
+  });
+  const running = makeNativeSession('running-1', {
+    name: 'worker-w3',
+    state: 'running',
+    executionNodeId: 'mini',
+  });
+  const copilotWaiting = makeNativeSession(copilotId, {
+    state: 'waiting',
+    pendingRequestSince: '2026-12-17T00:01:00Z',
+    executionNodeId: 'local',
+  });
+  const workerManaged = makeNativeSession('managed-1', {
+    state: 'waiting',
+    pendingRequestSince: '2026-12-17T00:01:00Z',
+    workerManaged: true,
+    executionNodeId: 'local',
+  });
+  const transientSend = makeNativeSession('transient-1', {
+    state: 'waiting',
+    executionNodeId: 'local',
+  });
+  const all = [waiting, running, copilotWaiting, workerManaged, transientSend];
+
+  assert.deepEqual(
+    filterWaitingStandaloneNativeSessions(all, { projects: [], machines: [] }, copilot).map(
+      (s) => s.id,
+    ),
+    ['waiting-1'],
+  );
+  assert.deepEqual(
+    inboxWaitingSessions(all, { projects: [], machines: [] }, copilot).map((s) => s.id),
+    ['waiting-1'],
+  );
+
+  const copilotCard = buildCopilotCardModel(null, true, false);
+  const headerWithWaiting = buildSessionListItems({
+    transportFilter: 'all',
+    copilotCard,
+    nativeSessions: [waiting, running],
+    watchEntries: [],
+    workerRows: [],
+  }).find((item) => item.type === 'native-header');
+  assert.equal(
+    headerWithWaiting?.type === 'native-header' ? headerWithWaiting.waitingCount : -1,
+    1,
+  );
+
+  const resolved = makeNativeSession('waiting-1', {
+    name: 'worker-w2',
+    state: 'running',
+    executionNodeId: 'local',
+  });
+  assert.equal(
+    filterWaitingStandaloneNativeSessions(
+      [resolved, running],
+      { projects: [], machines: [] },
+      copilot,
+    ).length,
+    0,
+  );
+  const clearedHeader = buildSessionListItems({
+    transportFilter: 'all',
+    copilotCard,
+    nativeSessions: [resolved, running],
+    watchEntries: [],
+    workerRows: [],
+  }).find((item) => item.type === 'native-header');
+  assert.equal(clearedHeader?.type === 'native-header' ? clearedHeader.waitingCount : -1, 0);
 });

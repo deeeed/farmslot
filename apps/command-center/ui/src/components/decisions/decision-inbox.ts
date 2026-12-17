@@ -45,6 +45,7 @@ import { renderRunTitle } from '../shared/run-title.js';
 
 import { assertInboxDecisionReady, resolveInboxDecision } from './decision-inbox-actions.js';
 import { decisionInboxStyles } from './decision-inbox-styles.js';
+import * as waitingSessions from './waiting-native-sessions.js';
 
 function toUnifiedDiff(change: ImprovementFileChange): string {
   return createTextDiff(change.filePath, change.filePath, change.before, change.after);
@@ -115,11 +116,12 @@ export class DecisionInbox extends LitElement {
   @state() private _observation: ResourceQueryState<DecisionListResult> = { status: 'loading' };
   @state() private _resolveErrors = new Map<string, string>();
   private readonly _testFilter = new DiffTestFilterController(this);
+  private readonly _waitingSessions = new waitingSessions.WaitingNativeSessionsController(this);
   private _slotProjectMap = new Map<string, string>();
 
   private _unsubState?: () => void;
 
-  static styles = decisionInboxStyles;
+  static styles = [decisionInboxStyles, waitingSessions.waitingNativeSessionsStyles];
 
   connectedCallback() {
     super.connectedCallback();
@@ -134,6 +136,7 @@ export class DecisionInbox extends LitElement {
   private _syncFromState(s: AppState) {
     this._filterProjects = s.globalFilters.projects;
     this._filterMachines = s.globalFilters.machines;
+    this._waitingSessions.syncContext(s.globalFilters.machines, s.fleet?.slots, s.workspaceAccess);
     this._hydrating = isHydrating(s, 'decisions');
     this._observation = s.decisionsObservation;
     // Build slot→project map from fleet for accurate filtering
@@ -718,27 +721,22 @@ export class DecisionInbox extends LitElement {
   }
 
   render() {
+    const waiting = this.selectedDecisionId ? [] : this._waitingSessions.waitingSessions;
     return html`
       <div class="inbox-header">
         <span class="inbox-title">Decisions</span>
-        <span class="inbox-count">${this._filtered.length} pending</span>
+        <span class="inbox-count"
+          >${waitingSessions.inboxHeaderCount(this._filtered.length, waiting.length)}</span
+        >
       </div>
       <div class="inbox-body">
+        ${waitingSessions.renderWaitingNativeSessionsSection(waiting)}
         ${this._filtered.length === 0
-          ? this._hydrating
-            ? html`<farm-hydrating message="Loading decisions…"></farm-hydrating>`
-            : html`
-                <div class="empty-state">
-                  <div class="empty-check">&#10003;</div>
-                  <div class="empty-text">
-                    ${this.selectedDecisionId
-                      ? 'This decision is no longer available in the current inbox.'
-                      : this._decisions.length === 0
-                        ? 'No pending decisions'
-                        : 'No decisions match current filters'}
-                  </div>
-                </div>
-              `
+          ? waitingSessions.renderInboxEmptyState(
+              this._hydrating,
+              this.selectedDecisionId,
+              this._decisions.length,
+            )
           : this._filtered.map((d) => {
               const color = typeColor(d.type);
               const isNew = this._newIds.has(d.id);
