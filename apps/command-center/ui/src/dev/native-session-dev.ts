@@ -5,13 +5,20 @@ import { Methods, type NativeSessionInfo, type NativeSessionReadResult } from '@
 
 import '../components/chat/native-session-view.js';
 
-import type { NativeSessionFixture } from '../components/chat/native-session-view.js';
+import type {
+  NativeSessionFixture,
+  NativeSessionView,
+} from '../components/chat/native-session-view.js';
 import type {
   NativeSessionApi,
   NativeSessionCommand,
 } from '../components/chat/native-workspace.js';
 import { getHashParam } from '../utils/url-state.js';
 
+import {
+  createNativeChatUxFixture,
+  type NativeChatUxFixture,
+} from './native-session-chat-ux-dev.js';
 import { createNativePathsFixture } from './native-session-paths-dev.js';
 import { createNativeReplayFixture } from './native-session-replay-dev.js';
 import {
@@ -138,8 +145,12 @@ export class NativeSessionDev extends LitElement {
   /** `#dev/native-session?replay=stream`: a 300+ row conversation streaming through the cache. */
   private streamApi?: NativeStreamFixture =
     getHashParam('replay') === 'stream' ? createNativeStreamFixture(session) : undefined;
+  /** `#dev/native-session?replay=chat-ux`: queued card reply, subagents and a waiting steer. */
+  private chatUxApi?: NativeChatUxFixture =
+    getHashParam('replay') === 'chat-ux' ? createNativeChatUxFixture(session) : undefined;
   private previewApi = (() => {
     if (this.streamApi) return this.streamApi;
+    if (this.chatUxApi) return this.chatUxApi;
     const replay = getHashParam('replay');
     if (replay && ['matching', 'foreign-command', 'foreign-generation'].includes(replay))
       return createNativeReplayFixture(session, replay);
@@ -149,6 +160,12 @@ export class NativeSessionDev extends LitElement {
     return fixtureApi;
   })();
   @state() private streamCost?: NativeStreamCost | string;
+
+  /** Fixture previews read only on explicit events, so read the runner's reply at once. */
+  private acceptSteer() {
+    this.chatUxApi?.acceptSteer();
+    this.renderRoot.querySelector<NativeSessionView>('native-session-view')?.schedule();
+  }
 
   private async stream() {
     const api = this.streamApi;
@@ -184,6 +201,10 @@ ${typeof this.streamCost === 'string'
                   ? JSON.stringify(this.streamCost)
                   : ''}</pre
             >`
+        : ''}${this.chatUxApi
+        ? html`<button data-testid="native-chat-ux-accept-steer" @click=${() => this.acceptSteer()}>
+            Runner accepts steer
+          </button>`
         : ''}<native-session-view
         .api=${this.previewApi}
         .fixture=${this.previewApi}

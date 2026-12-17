@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type {
-  InteractiveCardReceipt,
-  NativeSessionEvent,
-  NativeSessionInfo,
+import {
+  formatChoiceCardReply,
+  type InteractiveCardReceipt,
+  type NativeSessionEvent,
+  type NativeSessionInfo,
 } from '@farmslot/protocol';
 import { nativeTimeline } from '@farmslot/protocol/client-cache';
+import { applyQueuedCardReplies } from '@farmslot/protocol/native-session-models/artifacts';
 
 import { litText } from '../../testing/lit-text.js';
 
 import {
+  countConversationArtifactDecisions,
   extractConversationArtifacts,
   renderConversationArtifactsDrawer,
 } from './native-artifacts-drawer.js';
@@ -282,4 +285,44 @@ test('header renders display mode toggle and a Cards badge that leads with open 
   );
   assert.match(withOpen, /Cards: 2 open/);
   assert.doesNotMatch(withOpen, /Cards \(3\)/);
+});
+
+test('a card whose reply waits in the host queue is past, not open, in the drawer and header count', () => {
+  const choice = {
+    kind: 'choice',
+    id: 'rollout',
+    title: 'Pick rollout',
+    questions: [{ id: 'track', prompt: 'Track', options: [{ label: 'Canary' }] }],
+  };
+  const entries = nativeTimeline(
+    [assistantEvent(1, cardFence(choice), 'c1'), assistantEvent(2, cardFence(choice), 'c2')],
+    { includeThinking: true },
+  );
+  const extracted = extractConversationArtifacts(entries, { sessionScope: 'local:sess-art' });
+  const items = applyQueuedCardReplies(extracted, [
+    {
+      commandId: 'reply',
+      queued: true,
+      submitted: false,
+      state: 'pending',
+      text:
+        extracted[1]?.card.kind === 'choice'
+          ? formatChoiceCardReply(extracted[1].card, { track: ['Canary'] })
+          : '',
+    },
+  ]);
+  assert.equal(countConversationArtifactDecisions(items).openDecisionCount, 0);
+  const drawer = litText(
+    renderConversationArtifactsDrawer({
+      open: true,
+      items,
+      onClose: () => {},
+      onSelect: () => {},
+      onDismiss: () => {},
+    }),
+  ).replace(/\s+/g, ' ');
+  assert.match(drawer, /Open \(0\)/);
+  assert.match(drawer, /Past \(2\)/);
+  assert.match(drawer, /Queued/);
+  assert.doesNotMatch(drawer, /dismiss/);
 });

@@ -273,8 +273,34 @@ export const nativeSubagentsStyles = css`
     background: rgba(16, 185, 129, 0.14);
     color: #34d399;
   }
+  .subagent-switch-chip[data-status='running'] {
+    border-color: rgba(16, 185, 129, 0.45);
+    color: #34d399;
+    font-weight: 600;
+  }
+  .subagent-switch-chip[data-status='completed'],
+  .subagent-switch-chip[data-status='failed'] {
+    opacity: 0.6;
+  }
   .subagent-switch-chip[data-status='failed'] .subagent-switch-label {
     color: #f87171;
+    text-decoration: line-through;
+  }
+  .subagent-switch-chip[aria-selected='true'] {
+    opacity: 1;
+  }
+  .subagent-switcher-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    color: ${unsafeCSS(colors.textSecondary)};
+    white-space: nowrap;
+  }
+  .subagent-switcher-count[data-running='true'] {
+    color: #34d399;
+    font-weight: 600;
   }
   .subagent-switch-label {
     overflow: hidden;

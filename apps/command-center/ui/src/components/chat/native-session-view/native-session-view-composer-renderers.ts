@@ -26,6 +26,7 @@ import {
   renderQueuedFollowUpsStrip,
   type resolveCommandCenterComposerState,
 } from '../native-composer-actions.js';
+import { renderSteerWaitingNote } from '../native-queued-controls-ui.js';
 import { renderNativeSessionRequest } from '../native-session-request.js';
 import { buildNativeSessionSteerChips } from '../native-session-steer-model.js';
 import { type NativeSlashCommandSpec, renderSlashCommandMenu } from '../native-slash-commands.js';
@@ -449,6 +450,7 @@ export function renderSessionComposer(
         void clearAllQueuedFollowUps(host, items);
       },
     })}
+    ${renderSteerWaitingNote(host, session, canStop)}
     ${composerState.showInterruptUnavailableNote
       ? html`<p class="composer-note" data-testid="native-interrupt-unavailable">
           Interruption unavailable for this session.

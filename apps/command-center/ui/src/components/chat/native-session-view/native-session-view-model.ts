@@ -17,6 +17,7 @@ import {
   type NativeWork,
   nativeWork,
 } from '@farmslot/protocol/client-cache';
+import { applyQueuedCardReplies } from '@farmslot/protocol/native-session-models/artifacts';
 import { nativeLaunchChoices, nativeLaunchContextKey } from '@farmslot/review-dispatch';
 
 import { getState } from '../../../state.js';
@@ -24,7 +25,6 @@ import { hashParams } from '../../../utils/url-state.js';
 import {
   type ConversationArtifactItem,
   extractConversationArtifacts,
-  inferredCardReceipts,
 } from '../native-artifacts-drawer.js';
 import { resolveFoldOpenForMode } from '../native-display-mode.js';
 import {
@@ -144,38 +144,45 @@ export function computeWork(host: NativeSessionViewState): NativeWork | undefine
   return host.workState;
 }
 
+/**
+ * The conversation's cards in one effective state, shared by the timeline, header counts and the
+ * Cards drawer: extracted once per transcript and receipt change, with replies still waiting in
+ * the host queue applied whenever the host's command receipts change.
+ */
 export function getCachedArtifacts(
   host: NativeSessionViewState,
   entries: readonly NativeTimelineEntry[],
   sessionScope: string,
-): ConversationArtifactItem[] {
-  if (
-    host.artifactsCache &&
-    host.artifactsCache.entries === entries &&
-    host.artifactsCache.receipts === host.cardReceipts &&
-    host.artifactsCache.sessionScope === sessionScope
-  ) {
-    return host.artifactsCache.items;
-  }
-  const items = extractConversationArtifacts(entries, {
-    sessionScope,
-    cardReceipts: host.cardReceipts,
-  });
+): readonly ConversationArtifactItem[] {
+  const cached = host.artifactsCache;
+  const extracted =
+    cached &&
+    cached.entries === entries &&
+    cached.receipts === host.cardReceipts &&
+    cached.sessionScope === sessionScope
+      ? cached.extracted
+      : extractConversationArtifacts(entries, { sessionScope, cardReceipts: host.cardReceipts });
+  if (cached?.extracted === extracted && cached.commands === host.receipts) return cached.items;
   host.artifactsCache = {
     entries,
     receipts: host.cardReceipts,
     sessionScope,
-    items,
+    extracted,
+    commands: host.receipts,
+    items: applyQueuedCardReplies(extracted, host.receipts),
   };
-  return items;
+  return host.artifactsCache.items;
 }
 
-const inferredReceiptsByItems = new WeakMap<
+const receiptsByItems = new WeakMap<
   readonly ConversationArtifactItem[],
-  Record<string, InteractiveCardReceipt>
+  ReadonlyMap<string, InteractiveCardReceipt>
 >();
 
-/** This view's receipt for a card, else one inferred from its reply sent on another device. */
+/**
+ * This view's receipt for a card, else the one its effective state carries: inferred from a reply
+ * sent on another device, or queued for a reply still waiting in the host queue.
+ */
 export function effectiveCardReceipt(
   host: NativeSessionViewState,
   cardKey: string,
@@ -183,9 +190,14 @@ export function effectiveCardReceipt(
   const local = host.cardReceipts.get(cardKey);
   const items = host.artifactsCache?.items;
   if (local || !items) return local;
-  let inferred = inferredReceiptsByItems.get(items);
-  if (!inferred) inferredReceiptsByItems.set(items, (inferred = inferredCardReceipts(items)));
-  return inferred[cardKey];
+  let receipts = receiptsByItems.get(items);
+  if (!receipts) {
+    receipts = new Map(
+      items.flatMap((item) => (item.receipt ? [[item.cardKey, item.receipt]] : [])),
+    );
+    receiptsByItems.set(items, receipts);
+  }
+  return receipts.get(cardKey);
 }
 
 export function getCachedAssistantSegments(
