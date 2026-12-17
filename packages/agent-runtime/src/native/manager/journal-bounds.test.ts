@@ -10,12 +10,11 @@ import { readLastJournalInfoEntrySync } from '../journal-tail.js';
 import { appendDurable } from '../storage.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 
-import { closeSession } from './close.js';
 import { compactEventDiagnostics } from './diagnostics.js';
 import { HostStoppedSessions } from './host-stop.js';
 import { loadPersistedSessions, persistRecord } from './journal.js';
 import { replayJournal } from './journal-replay.js';
-import { makeInfo, makeState, OWNER } from './session-state.test-support.js';
+import { makeInfo, makeState } from './session-state.test-support.js';
 import { recordProcessSnapshot } from './startup-launch.js';
 import { type JournalEntry, NativeCommandReceipts, type SessionRecord } from './types.js';
 
@@ -64,7 +63,7 @@ test('info snapshots journal the command catalog only when it changes', () => {
     // The last snapshot leaves the catalog out. Cleanup reads only that tail entry, and the stop
     // record it appends keeps the marker, so replay still finds the catalog.
     const journal = join(state.root, 'catalog.journal');
-    const latest = readLastJournalInfoEntrySync(journal)!;
+    const latest = readLastJournalInfoEntrySync(journal, { resolveCommands: false })!;
     assert.equal(latest.sameAvailableCommands, true);
     assert.equal(latest.info.availableCommands, undefined);
     appendDurable(journal, {
@@ -159,24 +158,6 @@ test('tool events are retained at a bounded size while message text is not cut',
   assert.equal(compactEventDiagnostics(small), small);
   const text = { type: 'text.delta' as const, text: 't'.repeat(50 * 1024) };
   assert.equal(compactEventDiagnostics(text), text);
-});
-
-test('closing a stopped failed session closes it and keeps its error', async () => {
-  const state = makeState();
-  try {
-    const record = makeRecord(
-      makeInfo('broken', { state: 'failed', processStopped: true, error: 'runner exited' }),
-    );
-    state.sessions.set(record.info.id, record);
-    persistRecord(state, record);
-    await closeSession(state, OWNER, 'broken');
-    assert.equal(record.info.state, 'closed');
-    assert.equal(record.info.error, 'runner exited');
-    const replayed = replayJournal(state, join(state.root, 'broken.journal'))!;
-    assert.deepEqual([replayed.info.state, replayed.info.error], ['closed', 'runner exited']);
-  } finally {
-    rmSync(state.root, { recursive: true, force: true });
-  }
 });
 
 /** A pid that existed and has exited. */

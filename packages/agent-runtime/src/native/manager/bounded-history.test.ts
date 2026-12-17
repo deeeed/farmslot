@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
+import fs, { rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { NativeWorkerHistory } from '../worker-history.js';
@@ -162,7 +164,7 @@ test('settled sessions read after startup go back to dormant once more recent on
   }
 });
 
-test('a dormant session pages its latest long turn without loading the rest of it', () => {
+test('a dormant session pages its latest long turn without loading the rest of it', (t) => {
   const state = makeState();
   try {
     const info = makeInfo('settled-long', { state: 'closed', processStopped: true });
@@ -184,6 +186,30 @@ test('a dormant session pages its latest long turn without loading the rest of i
       range(501, 1_000),
     );
     assert.equal(state.dormant.has(record), true, 'paging never replays it');
+
+    // Following the turn to its end reads the journal about once, not once per page.
+    let bytesRead = 0;
+    const readSync = fs.readSync;
+    t.mock.method(fs, 'readSync', (...args: Parameters<typeof readSync>) => {
+      const bytes = readSync(...args);
+      bytesRead += bytes;
+      return bytes;
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+    const seen: number[] = [];
+    let page = readSession(state, OWNER, info.id, next.cursor, -1);
+    for (;;) {
+      seen.push(...page.events.map((event) => event.sequence));
+      if (!page.hasMore) break;
+      page = readSession(state, OWNER, info.id, page.cursor, -1);
+    }
+    assert.deepEqual(seen, range(1_001, TOTAL));
+    const journalBytes = fs.statSync(join(state.root, 'settled-long.journal')).size;
+    assert.ok(bytesRead <= 2 * journalBytes, `read ${bytesRead} bytes of ${journalBytes}`);
   } finally {
     rmSync(state.root, { recursive: true, force: true });
   }
@@ -213,6 +239,8 @@ test('a session resumed after its history was trimmed continues its sequence', (
     const next = makeState(state.root);
     loadPersistedSessions(next, () => {});
     assert.equal(eventCount(next.sessions.get(info.id)!), TOTAL + 1);
+    // An old positive cursor still reads the exact next event there.
+    assert.deepEqual(sequences(next, info.id, TOTAL, 5), [TOTAL + 1]);
   } finally {
     rmSync(state.root, { recursive: true, force: true });
   }
