@@ -1,3 +1,4 @@
+import { resolveEffectiveWorkGraphProject } from '@farmslot/protocol';
 import { resolvePlanTabFromParams } from '@farmslot/protocol/surfaces/view-links';
 
 import { buildHash, parseHashRoute } from '../../utils/url-state.js';
@@ -37,6 +38,7 @@ export interface WorkGraphUrlState {
 
 export interface WorkGraphUrlWriteState {
   selectedProject: string;
+  globalProjects?: readonly string[];
   selectedGraphId: string;
   selectedNodeKey: string;
   viewMode?: WorkGraphCanvasViewMode;
@@ -59,6 +61,17 @@ export function parseWorkGraphViewMode(
 ): WorkGraphCanvasViewMode {
   if (raw === 'overview' || raw === 'swimlanes' || raw === 'dag') return raw;
   return defaultWorkGraphViewModeForRoute(route, hasExplicitGraph);
+}
+
+export function reconcileScopedWorkGraphProject(
+  globalProjects: readonly string[],
+  selectedProject: string,
+  scopedGraphs: readonly { graph: { project: string } }[],
+): string {
+  const effective = resolveEffectiveWorkGraphProject(globalProjects, selectedProject);
+  return effective && scopedGraphs.some((entry) => entry.graph.project === effective)
+    ? effective
+    : '';
 }
 
 export function isWorkGraphUrlRoute(route: string, params: URLSearchParams): boolean {
@@ -88,7 +101,11 @@ export function buildWorkGraphUrlHash(
 ): string | null {
   const { route, params } = parseHashRoute(hash);
   if (!isWorkGraphUrlRoute(route, params)) return null;
-  if (state.selectedProject) params.set(WORK_GRAPH_PROJECT_PARAM, state.selectedProject);
+  const effectiveProject = resolveEffectiveWorkGraphProject(
+    state.globalProjects ?? [],
+    state.selectedProject,
+  );
+  if (effectiveProject) params.set(WORK_GRAPH_PROJECT_PARAM, effectiveProject);
   else params.delete(WORK_GRAPH_PROJECT_PARAM);
   const isOverview = state.viewMode === 'overview';
   const graphId = isOverview ? '' : state.selectedGraphId;

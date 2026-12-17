@@ -36,6 +36,7 @@ import {
 import { safeLsGet, safeLsSet } from '../../utils/storage.js';
 import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
+import { WORK_GRAPH_PROJECT_PARAM } from '../work-graph/work-graph-url-state.js';
 
 import {
   executionPlanGuideStyles,
@@ -59,6 +60,7 @@ import {
   isLiveWorkGraphStatus,
   parkedCategoryLabel,
   parseAfkModePreference,
+  resolveEffectiveWorkGraphProject,
   resolvePlanTabFromParams,
   restoreTriggerLabel,
   serializeAfkModePreference,
@@ -144,7 +146,7 @@ export class ExecutionPlanPanel extends LitElement {
     const { route, params } = parseHashRoute();
     if (route === 'plan') {
       this._activeTab = resolvePlanTabFromParams(params, this.initialTab);
-      this._localGraphProject = params.get('workGraphProject')?.trim() ?? '';
+      this._localGraphProject = params.get(WORK_GRAPH_PROJECT_PARAM)?.trim() ?? '';
     }
   }
 
@@ -593,10 +595,14 @@ export class ExecutionPlanPanel extends LitElement {
     });
     const summary = buildSlotMultiplexerSummary(filtered);
     const digest = buildAfkDigest({ runs: filtered.runs });
+    const effectiveLocalProject = resolveEffectiveWorkGraphProject(
+      this._globalFilters.projects,
+      this._localGraphProject,
+    );
     const scopedGraphs = filterWorkGraphsByProjectScope(
       this._graphs,
       this._globalFilters.projects,
-      this._localGraphProject,
+      effectiveLocalProject,
     );
     const activePlansCount = scopedGraphs.filter((entry) =>
       isLiveWorkGraphStatus(entry.graph.status),

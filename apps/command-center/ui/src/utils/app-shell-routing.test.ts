@@ -393,6 +393,19 @@ test('resolveShellHashState normalizes legacy roadmap, backlog, and work-graphs 
   assert.equal(tablessCreate.route, 'plan');
   assert.equal(new URLSearchParams(tablessCreate.replaceHash?.split('?')[1]).get('tab'), 'queue');
 
+  const tablessSort = resolveShellHashState({
+    currentHash: '#plan?sort=title&direction=asc',
+    access: 'farm',
+    connection: 'connected',
+    featureFlags: alphaOffFlags,
+    defaultRoute: 'fleet',
+  });
+  assert.equal(tablessSort.route, 'plan');
+  const tablessSortParams = new URLSearchParams(tablessSort.replaceHash?.split('?')[1]);
+  assert.equal(tablessSortParams.get('tab'), 'queue');
+  assert.equal(tablessSortParams.get('sort'), 'title');
+  assert.equal(tablessSortParams.get('direction'), 'asc');
+
   const barePlan = resolveShellHashState({
     currentHash: '#plan',
     access: 'farm',

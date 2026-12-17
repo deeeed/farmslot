@@ -14,6 +14,7 @@ import {
   isLiveWorkGraphStatus,
   parseAfkModePreference,
   type QueueItem,
+  resolveEffectiveWorkGraphProject,
   type RunListRow,
   serializeAfkModePreference,
   type SlotStatus,
@@ -33,6 +34,7 @@ export {
   isExecutionPlanTab,
   isLiveWorkGraphStatus,
   parseAfkModePreference,
+  resolveEffectiveWorkGraphProject,
   resolvePlanTabFromParams,
   serializeAfkModePreference,
 };

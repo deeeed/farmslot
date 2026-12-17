@@ -3,13 +3,13 @@ import type { QueueItem, QueueRestoreTrigger } from '../contracts/dispatch.js';
 import type { SlotStatus } from '../contracts/slots.js';
 import type { WorkGraphProjection, WorkNode } from '../contracts/work-graph.js';
 import type { RunListRow } from '../runs/list-row.js';
-import type { PlanViewTab } from '../surfaces/view-links-schema.js';
+import { DEFAULT_EXECUTION_PLAN_TAB, type PlanViewTab } from '../surfaces/view-links-schema.js';
 
 import type { ParkedRunCategory } from './execution-plan.js';
 
 export type ExecutionPlanTab = PlanViewTab;
 
-export const DEFAULT_EXECUTION_PLAN_TAB: ExecutionPlanTab = 'graph';
+export { DEFAULT_EXECUTION_PLAN_TAB };
 
 export interface ExecutionPlanTabOption {
   id: ExecutionPlanTab;
@@ -181,15 +181,27 @@ export function isLiveWorkGraphStatus(status: string): boolean {
   );
 }
 
+/** Resolve the effective local work-graph project inside the active global project scope. */
+export function resolveEffectiveWorkGraphProject(
+  globalProjects: readonly string[],
+  localProject?: string | null,
+): string | null {
+  const trimmed = localProject?.trim() ?? '';
+  if (!trimmed) return null;
+  if (globalProjects.length > 0 && !globalProjects.includes(trimmed)) return null;
+  return trimmed;
+}
+
 /** Shared project-scope filter used by Plan header counts, Command Center canvas, and Companion. */
 export function filterWorkGraphsByProjectScope(
   graphs: readonly WorkGraphProjection[],
   globalProjects: readonly string[],
-  localProject = '',
+  localProject?: string | null,
 ): WorkGraphProjection[] {
+  const effectiveLocal = resolveEffectiveWorkGraphProject(globalProjects, localProject);
   return graphs.filter((entry) => {
     if (globalProjects.length > 0 && !globalProjects.includes(entry.graph.project)) return false;
-    if (localProject && entry.graph.project !== localProject) return false;
+    if (effectiveLocal && entry.graph.project !== effectiveLocal) return false;
     return true;
   });
 }

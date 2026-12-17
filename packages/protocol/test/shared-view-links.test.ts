@@ -1019,11 +1019,16 @@ test('tabless legacy backlog bookmarks resolve to queue while graph deep links p
     normalizePlanAliasRoute('#plan?item=bl_42&mode=edit'),
     '#plan?tab=queue&item=bl_42&mode=edit',
   );
+  assert.equal(
+    normalizePlanAliasRoute('#plan?sort=title&direction=asc'),
+    '#plan?tab=queue&sort=title&direction=asc',
+  );
   assert.equal(normalizePlanAliasRoute('#plan?graph=wg_1&view=dag'), '#plan?graph=wg_1&view=dag');
   assert.equal(normalizePlanAliasRoute('#plan'), '#plan');
 
   assert.equal(resolvePlanTabFromParams(new URLSearchParams('item=bl_42')), 'queue');
   assert.equal(resolvePlanTabFromParams(new URLSearchParams('create=1')), 'queue');
+  assert.equal(resolvePlanTabFromParams(new URLSearchParams('sort=title&direction=asc')), 'queue');
   assert.equal(resolvePlanTabFromParams(new URLSearchParams('graph=wg_1&view=dag')), 'graph');
   assert.equal(resolvePlanTabFromParams(new URLSearchParams()), 'graph');
 

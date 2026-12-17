@@ -30,6 +30,7 @@ import {
   isLiveWorkGraphStatus,
   parkedCategoryLabel,
   parseAfkModePreference,
+  resolveEffectiveWorkGraphProject,
   resolveExecutionPlanTabFromRoute,
   restoreTriggerLabel,
   serializeAfkModePreference,
@@ -111,6 +112,7 @@ test('execution plan defaults to Graph tab and honors tabless legacy backlog boo
   assert.equal(resolveExecutionPlanTabFromRoute('plan', 'create=1'), 'queue');
   assert.equal(resolveExecutionPlanTabFromRoute('plan', 'backlogProject=alpha'), 'queue');
   assert.equal(resolveExecutionPlanTabFromRoute('plan', 'backlogStatus=ready'), 'queue');
+  assert.equal(resolveExecutionPlanTabFromRoute('plan', 'sort=title&direction=asc'), 'queue');
 });
 
 test('buildMultiGraphOverview groups active, planning, and settled graphs with live node pills', () => {
@@ -255,10 +257,18 @@ test('filterWorkGraphsByProjectScope keeps header Active Plans count and canvas 
     scopedBoth.map((entry) => entry.graph.id),
     ['wg_a1', 'wg_a2'],
   );
+  assert.equal(resolveEffectiveWorkGraphProject(['proj-a', 'proj-b'], 'proj-a'), 'proj-a');
   assert.equal(buildMultiGraphOverview({ graphs: scopedBoth }).activeCount, 1);
 
-  const scopedDisjoint = filterWorkGraphsByProjectScope(all, ['proj-a'], 'proj-b');
-  assert.equal(scopedDisjoint.length, 0);
+  // When global filter narrows to proj-b while local workGraphProject is stale proj-a,
+  // effective local project clears to null so both header and canvas resolve to proj-b (never 0).
+  assert.equal(resolveEffectiveWorkGraphProject(['proj-b'], 'proj-a'), null);
+  const scopedStaleLocal = filterWorkGraphsByProjectScope(all, ['proj-b'], 'proj-a');
+  assert.deepEqual(
+    scopedStaleLocal.map((entry) => entry.graph.id),
+    ['wg_b1'],
+  );
+  assert.equal(buildMultiGraphOverview({ graphs: scopedStaleLocal }).activeCount, 1);
 });
 
 test('AFK mode preference round-trips cleanly via canonical localStorage key', () => {

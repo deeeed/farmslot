@@ -179,12 +179,14 @@ test('work-graph URL state reads and writes inside #plan graph tab and defaults 
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams()), true);
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('item=bl_42')), false);
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('create=1')), false);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('sort=title&direction=asc')), false);
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=queue')), false);
   assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=ideas')), false);
 
   assert.equal(readWorkGraphUrlState('#plan')?.viewMode, 'overview');
   assert.equal(readWorkGraphUrlState('#plan?tab=graph')?.viewMode, 'overview');
   assert.equal(readWorkGraphUrlState('#plan?item=bl_42'), null);
+  assert.equal(readWorkGraphUrlState('#plan?sort=title&direction=asc'), null);
 
   const parsed = readWorkGraphUrlState(
     '#plan?tab=graph&workGraphProject=alpha&graph=wg_1&node=n_2&wgSort=title&wgDirection=asc',
@@ -212,6 +214,20 @@ test('work-graph URL state reads and writes inside #plan graph tab and defaults 
     '#plan?projects=demo&graph=wg_1',
   );
   assert.equal(overviewHash, '#plan?projects=demo');
+
+  const clearedStaleLocal = buildWorkGraphUrlHash(
+    {
+      selectedProject: 'proj-a',
+      globalProjects: ['proj-b'],
+      selectedGraphId: '',
+      selectedNodeKey: '',
+      viewMode: 'overview',
+      sortKey: 'updated',
+      sortDirection: 'desc',
+    },
+    '#plan?projects=proj-b&workGraphProject=proj-a',
+  );
+  assert.equal(clearedStaleLocal, '#plan?projects=proj-b');
 
   const next = buildWorkGraphUrlHash(
     {

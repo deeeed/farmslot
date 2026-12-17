@@ -24,6 +24,7 @@ import type {
 import {
   filterWorkGraphsByProjectScope,
   Methods,
+  resolveEffectiveWorkGraphProject,
   runnerModelEffortParts,
   sourceObservationAge,
 } from '@farmslot/protocol';
@@ -117,6 +118,7 @@ import { workGraphSwimlanesStyles } from './work-graph-swimlanes-styles.js';
 import {
   buildWorkGraphUrlHash,
   readWorkGraphUrlState,
+  reconcileScopedWorkGraphProject,
   type WorkGraphCanvasViewMode,
 } from './work-graph-url-state.js';
 
@@ -261,11 +263,16 @@ export class WorkGraphPanel extends LitElement {
       this.applyUrlStateFromHash();
     }
     if (!this.authoritativeGraphs) return;
-    const scopedByGlobal = this.scopedGraphs('');
-    const projects = new Set(scopedByGlobal.map((graph) => graph.graph.project));
-    if (this.selectedProject && !projects.has(this.selectedProject)) this.selectedProject = '';
-    const filtered = this.scopedGraphs();
-    const { selectedId } = resolveWorkGraphSelection(filtered, this.selectedGraphId);
+    const nextProject = reconcileScopedWorkGraphProject(
+      this.globalFilters.projects,
+      this.selectedProject,
+      this.scopedGraphs(''),
+    );
+    if (nextProject !== this.selectedProject) {
+      this.selectedProject = nextProject;
+      queueMicrotask(() => this.writeUrlState('replace-route'));
+    }
+    const { selectedId } = resolveWorkGraphSelection(this.scopedGraphs(), this.selectedGraphId);
     if (selectedId !== this.selectedGraphId) this.selectedGraphId = selectedId;
     const nodeKeys = new Set(
       graphs.flatMap((graph) => graph.nodes.map((node) => this.nodeKey(graph, node.id))),
@@ -275,29 +282,23 @@ export class WorkGraphPanel extends LitElement {
   }
 
   private hydrateSelectedNodeFromUrl(nodeKeys: Set<string>): void {
-    if (typeof location === 'undefined') return;
-    const urlState = readWorkGraphUrlState();
-    if (!urlState) return;
-    const key =
-      urlState.rawGraphId && urlState.rawNodeId
-        ? `${urlState.rawGraphId}:${urlState.rawNodeId}`
-        : '';
+    const u = typeof location !== 'undefined' ? readWorkGraphUrlState() : null;
+    const key = u?.rawGraphId && u.rawNodeId ? `${u.rawGraphId}:${u.rawNodeId}` : '';
     if (key && nodeKeys.has(key)) this.selectedNodeKey = key;
   }
 
-  private scopedGraphs(localProject = this.selectedProject): WorkGraphProjection[] {
-    return filterWorkGraphsByProjectScope(
-      this.activeGraphs(),
-      this.globalFilters.projects,
-      localProject,
-    );
+  private scopedGraphs(local = this.selectedProject): WorkGraphProjection[] {
+    return filterWorkGraphsByProjectScope(this.activeGraphs(), this.globalFilters.projects, local);
   }
 
   private applyUrlStateFromHash() {
-    if (typeof location === 'undefined') return;
-    const urlState = readWorkGraphUrlState();
+    const urlState = typeof location !== 'undefined' ? readWorkGraphUrlState() : null;
     if (!urlState) return;
-    this.selectedProject = urlState.selectedProject;
+    this.selectedProject =
+      resolveEffectiveWorkGraphProject(this.globalFilters.projects, urlState.selectedProject) ?? '';
+    if (urlState.selectedProject && !this.selectedProject) {
+      queueMicrotask(() => this.writeUrlState('replace-route'));
+    }
     const { rawGraphId, rawNodeId } = urlState;
     this.viewMode = urlState.viewMode;
     if (this.viewMode === 'overview') this.quickDropOpen = false;
@@ -355,6 +356,7 @@ export class WorkGraphPanel extends LitElement {
     }
     const next = buildWorkGraphUrlHash({
       selectedProject: this.selectedProject,
+      globalProjects: this.globalFilters.projects,
       selectedGraphId: this.selectedGraphId,
       selectedNodeKey: this.selectedNodeKey,
       viewMode: this.viewMode,

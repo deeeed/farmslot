@@ -53,6 +53,8 @@ const LEGACY_PLAN_BACKLOG_KEYS = [
   'dispatchConfig',
   'spec',
   'runnerPicker',
+  'sort',
+  'direction',
 ] as const;
 
 /** Whether a tabless `#plan?...` query carries legacy backlog selectors that belong on `tab=queue`. */
