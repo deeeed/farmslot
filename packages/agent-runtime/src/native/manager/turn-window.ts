@@ -180,27 +180,16 @@ export function turnPage(
     };
   const start = after || (starts.at(-last) ?? starts[0] ?? 1) - 1;
   // A live session's earlier turns can be older than its retained events.
-  // Earlier events than the retained ones, or all of a dormant session's, are read a page at a time.
-  const source = file
-    ? eventPage({ events: [], eventWindow: journalWindow(file, length) }, start, length, 500)
-    : start < (record.eventWindow?.before ?? 0)
-      ? eventPage(record, start, length, 500)
-      : record.events;
-  const events: NativeSessionEvent[] = [];
+  // One bounded page (500 events, 2 MiB), from memory or the journal; a dormant session's always
+  // from its journal.
+  const source = file ? { events: [], eventWindow: journalWindow(file, length) } : record;
+  const events = eventPage(source, start, length, 500);
   const prior = after ? [] : window.pending.filter((event) => event.sequence <= start);
   if (!after)
     for (const { submission, accepted } of window.late) {
       if (submission.sequence <= start && accepted > start) prior.push(submission);
     }
-  let cursor = start;
-  let bytes = 0;
-  for (let i = start + 1 - (source[0]?.sequence ?? 1); i < source.length; i++) {
-    const event = source[i]!;
-    bytes += Buffer.byteLength(JSON.stringify(event));
-    if (cursor > start && (bytes > 2 * 1024 * 1024 || cursor - start >= 500)) break;
-    events.push(event);
-    cursor = event.sequence;
-  }
+  const cursor = events.at(-1)?.sequence ?? start;
   return {
     events,
     commands,

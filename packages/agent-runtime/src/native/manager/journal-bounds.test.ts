@@ -64,7 +64,7 @@ test('info snapshots journal the command catalog only when it changes', () => {
     // The last snapshot leaves the catalog out. Cleanup reads only that tail entry, and the stop
     // record it appends keeps the marker, so replay still finds the catalog.
     const journal = join(state.root, 'catalog.journal');
-    const latest = readLastJournalInfoEntrySync(journal)!;
+    const latest = readLastJournalInfoEntrySync(journal, { resolveCommands: false })!;
     assert.equal(latest.sameAvailableCommands, true);
     assert.equal(latest.info.availableCommands, undefined);
     appendDurable(journal, {

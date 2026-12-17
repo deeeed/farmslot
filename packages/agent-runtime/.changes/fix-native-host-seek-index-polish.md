@@ -1,0 +1,2 @@
+- Following a long dormant turn page by page now reads its journal about once: native hosts learn a bounded seek index (at most 512 checkpoints per journal) while pages are read, instead of starting each page's scan from the start of the journal.
+- Host cleanup reads only each session journal's last entry (`readLastJournalInfoSync` takes `resolveCommands: false`), and its stop record still points at the session's last whole command catalog.

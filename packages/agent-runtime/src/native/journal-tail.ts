@@ -285,15 +285,24 @@ function parseJournalLine(
   }
 }
 
+export interface JournalInfoReadOptions extends JournalTailLineOptions {
+  /**
+   * Resolve a command catalog the latest info left out (`sameAvailableCommands`) from the whole
+   * info before it, scanning further back. `false` reads only the tail entry: enough for host and
+   * process metadata. Default `true`.
+   */
+  resolveCommands?: boolean;
+}
+
 /**
- * The most recent `entry.info` in a journal and whether it left out its unchanged command catalog
- * (`sameAvailableCommands`), found by scanning backwards from EOF. Only the tail is read: an entry
- * appended from this info keeps the marker so replay still finds the catalog.
+ * The most recent `entry.info` in a journal, found by scanning backwards from EOF, and whether it
+ * still leaves out its catalog (`sameAvailableCommands`, only with `resolveCommands: false`). An
+ * entry appended from such an info keeps the marker so replay still finds the catalog.
  * Truncates an incomplete trailing write by default to match `readJournal` recovery semantics.
  */
 export function readLastJournalInfoEntrySync(
   path: string,
-  options?: JournalTailLineOptions,
+  { resolveCommands = true, ...options }: JournalInfoReadOptions = {},
 ): { info: NativeSessionInfo; sameAvailableCommands?: true } | undefined {
   let found: { info: NativeSessionInfo; sameAvailableCommands?: true } | undefined;
   forEachJournalLineReverseSync(
@@ -301,21 +310,28 @@ export function readLastJournalInfoEntrySync(
     (line) => {
       const entry = JSON.parse(line) as { info?: NativeSessionInfo; sameAvailableCommands?: true };
       if (!entry.info) return true;
-      found = {
-        info: entry.info,
-        ...(entry.sameAvailableCommands ? { sameAvailableCommands: true } : {}),
-      };
-      return false;
+      if (!found) found = { info: entry.info };
+      else if (entry.info.availableCommands)
+        found = { info: { ...found.info, availableCommands: entry.info.availableCommands } };
+      if (!entry.sameAvailableCommands) {
+        delete found.sameAvailableCommands;
+        return false;
+      }
+      if (!resolveCommands) {
+        found.sameAvailableCommands = true;
+        return false;
+      }
+      return true;
     },
     { truncateIncompleteTail: true, ...options },
   );
   return found;
 }
 
-/** The most recent `entry.info`; its command catalog may be left out (see above). */
+/** The most recent `entry.info`; see `readLastJournalInfoEntrySync`. */
 export function readLastJournalInfoSync(
   path: string,
-  options?: JournalTailLineOptions,
+  options?: JournalInfoReadOptions,
 ): NativeSessionInfo | undefined {
   return readLastJournalInfoEntrySync(path, options)?.info;
 }

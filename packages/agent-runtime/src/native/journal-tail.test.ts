@@ -15,8 +15,15 @@ import {
   readJournalTailEvents,
   readLastJournalInfoSync,
 } from './manager/journal.js';
+import { replayJournal } from './manager/journal-replay.js';
+import {
+  makeInfo as makeSessionInfo,
+  makeState,
+  textEvent,
+} from './manager/session-state.test-support.js';
 import type { JournalEntry } from './manager/types.js';
-import { readJournal } from './storage.js';
+import { readLastJournalInfoEntrySync } from './journal-tail.js';
+import { appendDurable, readJournal } from './storage.js';
 
 function makeEvent(sequence: number, text: string): NativeSessionEvent {
   return {
@@ -362,4 +369,52 @@ test('afterSeq early stop spans multiple session generations monotonically', asy
       ['gen-2', 20],
     ],
   );
+});
+
+test('cleanup reads only the tail info, and its stop record keeps the compact catalog', async (t) => {
+  const state = makeState();
+  t.after(() => fs.rmSync(state.root, { recursive: true, force: true }));
+  const catalog = Array.from({ length: 40 }, (_, index) => ({
+    name: `skill-${index}`,
+    description: 'd'.repeat(100),
+    source: 'runner' as const,
+  }));
+  const info = makeSessionInfo('compact', { availableCommands: catalog, state: 'running' });
+  const { availableCommands: _left, ...compact } = info;
+  const file = path.join(state.root, 'compact.journal');
+  const lines: JournalEntry[] = [{ info, context: {} }];
+  for (let sequence = 1; sequence <= 4_000; sequence++) {
+    lines.push({ event: textEvent('compact', sequence, 'x'.repeat(1_000)) });
+    if (sequence % 50 === 0) lines.push({ info: compact, sameAvailableCommands: true });
+  }
+  await writeFile(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+  const fileBytes = fs.statSync(file).size;
+
+  let bytesRead = 0;
+  const readSync = fs.readSync;
+  t.mock.method(fs, 'readSync', (...args: Parameters<typeof readSync>) => {
+    const bytes = readSync(...args);
+    bytesRead += bytes;
+    return bytes;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const latest = readLastJournalInfoEntrySync(file, { resolveCommands: false })!;
+  assert.ok(bytesRead <= 128 * 1024, `tail-only read ${bytesRead} of ${fileBytes} bytes`);
+  assert.equal(latest.sameAvailableCommands, true);
+  assert.equal(latest.info.availableCommands, undefined);
+  // Resolving the catalog is what walks back to the whole info.
+  assert.deepEqual(readLastJournalInfoSync(file)?.availableCommands, catalog);
+
+  // The supervisor's stop record keeps the marker: replay restores the original catalog.
+  appendDurable(file, {
+    info: { ...latest.info, processStopped: true },
+    sameAvailableCommands: latest.sameAvailableCommands,
+  });
+  const replayed = replayJournal(state, file)!;
+  assert.deepEqual(replayed.info.availableCommands, catalog);
+  assert.equal(replayed.info.processStopped, true);
 });
