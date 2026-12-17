@@ -3027,41 +3027,40 @@ test('a dev deploy uses the dev CLI home unless FARMSLOT_HOME names one', async 
   const userHome = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-source-home-'));
   t.after(() => fs.rmSync(userHome, { recursive: true, force: true }));
   const script = path.join(repo, 'scripts/lib/deploy-paths.mts');
-  // One tsx process per case, all at once: each pays a full TypeScript startup.
-  const resolve = (targetHome, { marker = '', farmslotHome } = {}) =>
-    new Promise((done, fail) => {
-      const env = { ...process.env, HOME: userHome };
-      delete env.FARMSLOT_HOME;
-      delete env.FARMSLOT_ROOT;
-      if (farmslotHome) env.FARMSLOT_HOME = farmslotHome;
-      const child = execFile(
-        process.execPath,
-        ['--import', 'tsx', script, targetHome, '/remote', '501', ''],
-        { cwd: repo, env, encoding: 'utf8', timeout: 10_000 },
-        (error, stdout) => {
-          if (error) return fail(error);
-          const values = {};
-          for (const [, key, value] of stdout.matchAll(/^(SOURCE_\w+)='(.*)'$/gm))
-            values[key] = value;
-          done(values);
-        },
-      );
-      child.stdin.end(marker);
-    });
-  const explicit = path.join(userHome, 'chosen');
-  const [prod, dev, chosen, layout2] = await Promise.all([
-    resolve('/remote/.farmslot'),
-    resolve('/remote/.farmslot-dev'),
-    resolve('/remote/.farmslot-dev', { farmslotHome: explicit }),
-    resolve('/remote/custom', { marker: JSON.stringify({ layout: 2, name: 'custom' }) }),
-  ]);
-  assert.equal(prod.SOURCE_HOME, path.join(userHome, '.farmslot'));
-  assert.equal(dev.SOURCE_HOME, path.join(userHome, '.farmslot-dev'));
-  // Only the profile home moves: the pool and projects a deploy syncs stay the checkout's.
-  assert.equal(dev.SOURCE_POOL_DIR, prod.SOURCE_POOL_DIR);
-  assert.equal(dev.SOURCE_PROJECTS_DIR, prod.SOURCE_PROJECTS_DIR);
-  assert.equal(chosen.SOURCE_HOME, explicit);
-  assert.equal(layout2.SOURCE_HOME, path.join(userHome, '.farmslot'));
+  // The resolver as the deploy runs it, for a migrated layout-2 instance at the old dev path.
+  const real = new Promise((done, fail) => {
+    const env = { ...process.env, HOME: userHome };
+    delete env.FARMSLOT_HOME;
+    const child = execFile(
+      process.execPath,
+      ['--import', 'tsx', script, '/remote/.farmslot-dev', '/remote', '501', ''],
+      { cwd: repo, env, encoding: 'utf8', timeout: 10_000 },
+      (error, stdout) => (error ? fail(error) : done(stdout)),
+    );
+    child.stdin.end(JSON.stringify({ layout: 2, name: 'dev' }));
+  });
+  const bundle = path.join(protocolTemp, 'deploy-paths.mjs');
+  buildSync({
+    entryPoints: [script],
+    outfile: bundle,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+  });
+  const { deploySourceHome } = await import(pathToFileURL(bundle).href);
+  const source = path.join(userHome, '.farmslot');
+  const resolve = (home, config = null, env = {}) =>
+    deploySourceHome({ home, userHome: '/remote', config }, source, env, userHome);
+  assert.equal(resolve('/remote/.farmslot'), source);
+  assert.equal(resolve('/remote/.farmslot-dev'), path.join(userHome, '.farmslot-dev'));
+  const chosen = path.join(userHome, 'chosen');
+  assert.equal(resolve('/remote/.farmslot-dev', null, { FARMSLOT_HOME: chosen }), source);
+  assert.equal(resolve('/remote/custom', { layout: 2, name: 'custom' }), source);
+  assert.equal(resolve('/remote/.farmslot-dev', { layout: 2, name: 'dev' }), source);
+  const values = {};
+  for (const [, key, value] of (await real).matchAll(/^(\w+)='(.*)'$/gm)) values[key] = value;
+  assert.equal(values.FARM_LAYOUT, '2');
+  assert.equal(values.SOURCE_HOME, source);
 });
 
 test('deploy-node refuses --drain without a service restart or with a bad timeout', (t) => {

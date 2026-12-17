@@ -62,11 +62,7 @@ import {
   registerSlot,
   writePool,
 } from './pool-config.js';
-import {
-  installedProjectJson,
-  keptProjectDefaults,
-  writeInstalledProjectJson,
-} from './project-defaults.js';
+import { planProjectJson } from './project-defaults.js';
 import { resolveProjectSlotSizing } from './slot-sizing.js';
 import {
   initWorkspaceState,
@@ -519,6 +515,16 @@ function pathCollision(root: string, rel: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Replace the pack's project.json copy, never writing through a link the pack ships there. Runs
+ * before any recovery stage retires, so an interrupted sync still replays the kept defaults.
+ */
+function installProjectJson(path: string, content: Buffer, pack: string): void {
+  const shipped = lstatSync(path);
+  if (shipped.isSymbolicLink()) throw new AddError(`${pack} ships ${path} as a link`);
+  writeFileAtomic(path, content, shipped.mode);
+}
+
 /** Copy every file of each `*-preserved` stage into `dest`, oldest first; returns the stages. */
 function replayInterruptedStages(
   backups: string,
@@ -589,9 +595,8 @@ export function registerProject(
   // A sync interrupted after deleting the tree left the installed copy at pack defaults and the
   // operator's files only in its stage: put them back before anything below reads the tree.
   const interrupted = replayInterruptedStages(backups, dest, name, progress);
-  // Read before the replace: operator worker runner/model choices outlive it (keptProjectDefaults).
-  const kept = keptProjectDefaults(join(dest, 'project.json'), join(src, 'project.json'));
-  const installedJson = installedProjectJson(proj, src, ws, kept);
+  // Read before the replace: operator worker runner/model choices outlive it (planProjectJson).
+  const installedJson = planProjectJson(proj, src, dest, ws, progress.info);
   // Snapshot operator-added files (filled fixture secrets etc.) — the pack
   // ships only .sample templates, so the real files exist only here and would
   // be lost by the full-replace. Capture content + mode (secrets are 0600).
@@ -625,14 +630,15 @@ export function registerProject(
   let staging: string | undefined;
   if (keepFarmDirs) {
     let stagingTmp: string | undefined;
-    if (preserved.length > 0) {
+    const staged = [...preserved, ...installedJson.stage];
+    if (staged.length > 0) {
       mkdirSync(backups, { recursive: true, mode: 0o700 });
       stagingTmp = join(backups, `.${stamp}-${randomUUID()}-staging`);
       mkdirSync(stagingTmp, { mode: 0o700 });
     }
     try {
       if (stagingTmp) {
-        for (const file of preserved) {
+        for (const file of staged) {
           const to = join(stagingTmp, file.rel);
           mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
           writeFileAtomic(to, file.content, file.mode);
@@ -643,7 +649,7 @@ export function registerProject(
       const lost = filesPackReplaces(
         dest,
         src,
-        (rel) => (rel === 'project.json' ? installedJson : readFileSync(join(src, rel))),
+        (rel) => (rel === 'project.json' ? installedJson.content : readFileSync(join(src, rel))),
         new Set(preserved.map((file) => file.rel)),
       );
       if (lost.length > 0) {
@@ -700,6 +706,8 @@ export function registerProject(
     mkdirSync(dirname(target), { recursive: true });
     writeFileAtomic(target, file.content, file.mode);
   }
+  const projectJsonPath = join(dest, 'project.json');
+  installProjectJson(projectJsonPath, installedJson.content, `pack ${packName}`);
   for (const stage of [...(staging ? [staging] : []), ...interrupted]) {
     retirePreservedStage(stage);
   }
@@ -707,8 +715,6 @@ export function registerProject(
     progress.info(`preserved ${preserved.length} operator file(s) in projects/${name}`);
   }
 
-  const projectJsonPath = join(dest, 'project.json');
-  writeInstalledProjectJson(projectJsonPath, installedJson);
   const projectJson = JSON.parse(readFileSync(projectJsonPath, 'utf-8')) as {
     repo_url?: string;
     default_branch?: string;

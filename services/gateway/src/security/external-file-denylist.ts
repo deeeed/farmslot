@@ -11,6 +11,22 @@ export interface ExternalFileDenylistResult {
 }
 
 const ALLOWED_ENV_TEMPLATE_SUFFIXES = new Set(['.example', '.sample', '.template']);
+const ENV_SECRET_VARIANTS = new Set([
+  'local',
+  'prod',
+  'production',
+  'dev',
+  'development',
+  'staging',
+  'stage',
+  'test',
+  'secret',
+  'secrets',
+  'private',
+  'override',
+  'bak',
+  'backup',
+]);
 const BLOCKED_SEGMENTS = new Set(['.git', '.ssh', '.gnupg', '.aws', '.kube', '.docker', '.azure']);
 const BLOCKED_EXACT_FILENAMES = new Set(['.netrc', '.npmrc', '.pypirc']);
 const BLOCKED_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx', '.jks', '.keystore'] as const;
@@ -124,10 +140,16 @@ function checkSystemPaths(lowerNormalized: string): ExternalFileDenylistResult |
   return null;
 }
 
-/** `.env`, `providers.env` and their `.local`-style variants; `.env.example`-style templates are not secrets. */
+/**
+ * `.env` and `.env.<anything but a template>`, `pool.env`-style files, and `<name>.env.<stage>`
+ * copies such as `providers.env.local`. Code and config named after an env (`jest.env.js`,
+ * `config.env.json`) and `.example`/`.sample`/`.template` copies are not secrets.
+ */
 function isEnvSecretName(base: string): boolean {
-  const match = /\.env(\.[^/]*)?$/.exec(base);
-  return match !== null && !(match[1] && ALLOWED_ENV_TEMPLATE_SUFFIXES.has(match[1]));
+  if (base.endsWith('.env')) return true;
+  if (base.startsWith('.env.')) return !ALLOWED_ENV_TEMPLATE_SUFFIXES.has(base.slice(4));
+  const variant = /\.env\.(.+)$/.exec(base)?.[1];
+  return variant !== undefined && variant.split('.').some((part) => ENV_SECRET_VARIANTS.has(part));
 }
 
 function checkBasename(base: string): ExternalFileDenylistResult | null {
