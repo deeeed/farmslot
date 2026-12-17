@@ -1,2 +1,3 @@
 - **Breaking:** remove the `clip.push` and `clip.list` methods, the `Clip*` / `CLIP_*` / `clip*` aliases, `CLIP_GRANT_PARAM`, and the duplicate `clip` field on `DropPushResult`. Use the `drop` names.
-- `CopilotConversationAlertTracker.needsAttention` takes card receipts and keeps its answer across streamed chunks that cannot complete a card.
+- Co-Pilot attention covers every open decision card in the conversation, not only the latest turn. A card keeps attention active until a local receipt, its formatted reply, or a later card with the same id closes it; plain follow-up turns no longer clear it.
+- `CopilotConversationAlertTracker.needsAttention` takes card receipts. It and `observe` skip the rescan for streamed chunks that cannot complete a card, and still evaluate a row edited in place, such as a card's closing fence merged into it.

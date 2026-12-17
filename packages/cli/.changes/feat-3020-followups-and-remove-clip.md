@@ -1,1 +1,1 @@
-- **Breaking:** remove the `farmslot clip` alias and its `clip.push` fallback. Use `farmslot drop`; `--json` output carries `drop` only, and artifact links point at `/drops/<slug-or-id>`.
+- **Breaking:** remove the `farmslot clip` alias and its `clip.push` fallback. Use `farmslot drop`; `--json` output carries `drop` only, even from an older gateway, and artifact links point at `/drops/<slug-or-id>`.

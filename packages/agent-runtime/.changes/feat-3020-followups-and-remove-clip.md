@@ -1,1 +1,2 @@
 - A queued message waits while a Claude question raised by an async subagent is still open after its turn ends, and is delivered once the question is answered.
+- Stop during an open Claude question ends the question with its turn, so the session goes idle and queued messages drain. A question the runner cancels is resolved at once.

@@ -177,23 +177,41 @@ const CARDLESS_STREAM_EVENT_TYPES = new Set<string>([
   NativeSessionEventTypes.TOOL_OUTPUT_DELTA,
 ]);
 
+/** A streamed chunk that cannot complete a card: a card needs a backtick to close its fence. */
+function isCardlessChunk(event: NativeSessionEvent): boolean {
+  if (!CARDLESS_STREAM_EVENT_TYPES.has(event.type)) return false;
+  return event.type !== NativeSessionEventTypes.TEXT_DELTA || !event.text?.includes('`');
+}
+
+/** A retained row that only grew by streamed output that cannot complete a card. */
+function grewWithoutCard(before: NativeSessionEvent, after: NativeSessionEvent): boolean {
+  if (after.sequence !== before.sequence || after.type !== before.type) return false;
+  if (
+    after.type === NativeSessionEventTypes.THINKING_DELTA ||
+    after.type === NativeSessionEventTypes.TOOL_STARTED
+  )
+    return true;
+  if (after.type !== NativeSessionEventTypes.TEXT_DELTA) return false;
+  const prior = before.text ?? '';
+  const text = after.text ?? '';
+  return text.startsWith(prior) && !text.includes('`', prior.length);
+}
+
 /**
- * True when `events` only appends streamed chunks to the `seenLength` events already evaluated,
- * and none of them can close a card fence: a card needs a backtick in assistant text to complete.
+ * True when `events` differs from `seen`, the rows last evaluated, only by streamed chunks that
+ * cannot complete a card. The conversation reducer keeps each unchanged row's object and replaces
+ * a row it merges a chunk into, at any position, so only replaced and appended rows are read.
+ * Anything else, a row dropped from the front included, needs a full evaluation.
  */
-function appendsOnlyCardlessChunks(
+function onlyCardlessChanges(
   events: readonly NativeSessionEvent[],
-  seenLength: number,
-  seenLastSequence: number | undefined,
+  seen: readonly NativeSessionEvent[] | undefined,
 ): boolean {
-  if (events.length < seenLength || events[seenLength - 1]?.sequence !== seenLastSequence)
-    return false;
-  for (let i = seenLength; i < events.length; i += 1) {
-    const event = events[i]!;
-    if (!CARDLESS_STREAM_EVENT_TYPES.has(event.type)) return false;
-    if (event.type === NativeSessionEventTypes.TEXT_DELTA && event.text?.includes('`'))
-      return false;
-  }
+  if (!seen || events.length < seen.length) return false;
+  for (let i = 0; i < seen.length; i += 1)
+    if (events[i] !== seen[i] && !grewWithoutCard(seen[i]!, events[i]!)) return false;
+  for (let i = seen.length; i < events.length; i += 1)
+    if (!isCardlessChunk(events[i]!)) return false;
   return true;
 }
 
@@ -214,10 +232,10 @@ export class CopilotConversationAlertTracker {
   private attention?: {
     scope: string;
     cardReceipts?: CardReceiptLookup;
-    length: number;
-    lastSequence?: number;
+    events: readonly NativeSessionEvent[];
     open: boolean;
   };
+  private observed?: readonly NativeSessionEvent[];
 
   reset(): void {
     this.sessionId = undefined;
@@ -229,6 +247,7 @@ export class CopilotConversationAlertTracker {
     this.notifiedCards.clear();
     this.timeline = [];
     this.attention = undefined;
+    this.observed = undefined;
   }
 
   private remember(set: Set<string>, key: string): boolean {
@@ -244,34 +263,53 @@ export class CopilotConversationAlertTracker {
   /**
    * Like `copilotConversationNeedsAttention`, reusing the previous snapshot's timeline entries.
    * Streamed chunks that cannot complete a card keep the last answer without rebuilding the
-   * timeline, so pass the same `cardReceipts` object until the receipts change.
+   * timeline, so pass the same `cardReceipts` object until the receipts change. A row edited in
+   * place, such as a card's closing fence merged into it, is always evaluated.
    */
   needsAttention(
     snapshot: CopilotConversationSnapshotInput,
     cardReceipts?: CardReceiptLookup,
   ): boolean {
     if (snapshot.session.state === 'waiting') return true;
-    const { events } = snapshot;
+    const events = [...snapshot.events]; // Compared on the next call, whatever the caller does.
     const scope = sessionScopeOf(snapshot);
     const last = this.attention;
-    const lastSequence = events.at(-1)?.sequence;
     if (
       last?.scope === scope &&
       last.cardReceipts === cardReceipts &&
-      appendsOnlyCardlessChunks(events, last.length, last.lastSequence)
+      onlyCardlessChanges(events, last.events)
     ) {
-      last.length = events.length;
-      last.lastSequence = lastSequence;
+      last.events = events;
       return last.open;
     }
     this.timeline = timelineOf(snapshot, this.timeline);
     const open = hasOpenDecisionCard(this.timeline, snapshot, cardReceipts);
-    this.attention = { scope, cardReceipts, length: events.length, lastSequence, open };
+    this.attention = { scope, cardReceipts, events, open };
     return open;
+  }
+
+  /**
+   * True when only streamed chunks that cannot complete a card or a turn arrived since the last
+   * observed snapshot: they raise no alert, so `observe` skips its rescan.
+   */
+  private streamedWithoutAlert({ session, events }: CopilotConversationSnapshotInput): boolean {
+    const seen = this.observed;
+    this.observed = [...events]; // Compared on the next call, whatever the caller does.
+    if (
+      !this.hydrated ||
+      this.sessionId !== session.id ||
+      this.lastSessionState !== session.state ||
+      !onlyCardlessChanges(events, seen)
+    )
+      return false;
+    const newest = events.at(-1)?.sequence ?? 0;
+    if (newest > this.lastSeenSequence) this.lastSeenSequence = newest;
+    return true;
   }
 
   observe(snapshot: CopilotConversationSnapshotInput, ready: boolean): CopilotAlertEvent[] {
     if (!ready) return [];
+    if (this.streamedWithoutAlert(snapshot)) return [];
     const { session, events } = snapshot;
     const maxSeq = events.reduce((max, event) => (event.sequence > max ? event.sequence : max), 0);
 

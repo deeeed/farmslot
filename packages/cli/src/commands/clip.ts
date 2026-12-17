@@ -321,6 +321,12 @@ export function dropCliLinks(gateway: string, item: Pick<DropItem, 'id' | 'slug'
   };
 }
 
+/** The `--json` result: the drop and its links, never other fields an older gateway returns. */
+export function dropCliResult(gateway: string, result: Pick<DropPushResult, 'drop'>) {
+  const { drop } = result;
+  return drop.kind === 'artifact' ? { drop, ...dropCliLinks(gateway, drop) } : { drop };
+}
+
 export function registerDropCommand(program: Command): void {
   program
     .command('drop')
@@ -355,7 +361,7 @@ export function registerDropCommand(program: Command): void {
         const item = result.drop;
         const links = item.kind === 'artifact' ? dropCliLinks(target.url, item) : undefined;
         if (emit.machine) {
-          emit.ok(links ? { ...result, ...links } : result);
+          emit.ok(dropCliResult(target.url, result));
         } else if (links && item.artifact) {
           const title = item.label ?? item.artifact.fileName ?? 'artifact';
           output.write(

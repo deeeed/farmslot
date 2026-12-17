@@ -7,10 +7,11 @@ import test from 'node:test';
 
 import { Command } from 'commander';
 
-import { DROP_ARTIFACT_MAX_BYTES, DROP_TEXT_MAX_BYTES } from '@farmslot/protocol';
+import { DROP_ARTIFACT_MAX_BYTES, DROP_TEXT_MAX_BYTES, type DropItem } from '@farmslot/protocol';
 
 import {
   dropCliLinks,
+  dropCliResult,
   dropPushParams,
   gatewayHttpBaseFromWsUrl,
   readDropStdin,
@@ -239,4 +240,23 @@ test('artifact CLI output retains the HTTP URL alongside the shareable view', ()
     url: 'http://farm.test/drops/id-1',
     viewUrl: 'farmslot://view/#drops?drop=id-1',
   });
+});
+
+test('--json prints only the drop and its links, even from a gateway that still returns clip', () => {
+  const text: DropItem = {
+    id: 'id-1',
+    kind: 'text',
+    text: 'hello',
+    principalId: 'farm',
+    createdAt: '2026-12-17T00:00:00Z',
+  };
+  const board: DropItem = { ...text, id: 'id-2', kind: 'artifact', slug: 'board' };
+  const olderGateway = { clip: board, drop: board };
+  assert.deepEqual(dropCliResult('ws://farm.test/ws', olderGateway), {
+    drop: board,
+    url: 'http://farm.test/drops/board',
+    viewUrl: 'farmslot://view/#drops?drop=board',
+  });
+  const olderText = { clip: text, drop: text };
+  assert.deepEqual(dropCliResult('ws://farm.test/ws', olderText), { drop: text });
 });

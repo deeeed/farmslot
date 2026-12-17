@@ -186,7 +186,6 @@ test('drop artifact helpers validate slugs, tags, source kinds, MIME types, badg
 
   assert.equal(dropViewerPath({ id: 'abc', slug: 'farm-board' }), '/drops/farm-board');
   assert.equal(dropViewerPath({ id: 'abc' }), '/drops/abc');
-  assert.equal(dropViewerPath({ id: 'abc', slug: 'farm-board' }), '/drops/farm-board');
   assert.equal(
     dropContentPath({
       id: 'abc',
