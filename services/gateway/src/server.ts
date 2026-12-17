@@ -230,7 +230,6 @@ export function createWebSocketServer(
   const wss = new WebSocketServer({
     server: httpServer,
     maxPayload,
-    perMessageDeflate: false,
     verifyClient: (info, done) => {
       done(isGatewayOriginAllowed(info.origin, info.req.headers.host));
     },
@@ -242,7 +241,6 @@ export function createWebSocketServer(
   });
 
   wss.on('connection', (ws: WebSocket, _req: IncomingMessage) => {
-    _req.socket?.setNoDelay?.(true);
     const clientId = `c${++clientSeq}`;
     let initializedState: ClientState | undefined;
 

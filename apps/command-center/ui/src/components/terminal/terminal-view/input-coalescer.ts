@@ -1,9 +1,15 @@
 export const DEFAULT_MAX_COALESCED_INPUT_BYTES = 1024;
+const BRACKETED_PASTE_START = '\x1b[200~';
+const BRACKETED_PASTE_END = '\x1b[201~';
 
 const utf8Encoder = new TextEncoder();
 
 function utf8ByteLength(text: string): number {
   return utf8Encoder.encode(text).byteLength;
+}
+
+function hasBracketedPasteMarker(text: string): boolean {
+  return text.includes(BRACKETED_PASTE_START) || text.includes(BRACKETED_PASTE_END);
 }
 
 export interface TerminalInputCoalescerOptions {
@@ -74,8 +80,14 @@ export function createTerminalInputCoalescer(
         return;
       }
       const lastIdx = pending.length - 1;
-      if (lastIdx >= 0 && utf8ByteLength(pending[lastIdx]!) + utf8ByteLength(data) <= maxBytes) {
-        pending[lastIdx] += data;
+      const last = lastIdx >= 0 ? pending[lastIdx]! : undefined;
+      if (
+        last !== undefined &&
+        !hasBracketedPasteMarker(last) &&
+        !hasBracketedPasteMarker(data) &&
+        utf8ByteLength(last) + utf8ByteLength(data) <= maxBytes
+      ) {
+        pending[lastIdx] = last + data;
       } else {
         pending.push(data);
       }

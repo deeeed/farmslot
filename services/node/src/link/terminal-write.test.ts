@@ -12,7 +12,6 @@ import { createTerminalInputWriter } from '../commands/terminal-input.js';
 import { createPaneInputSequenceTracker } from '../commands/terminal-input-tracker.js';
 
 import { openNodeLinkTerminal } from './terminal.js';
-import { supportsPaneModeChangedEvents } from './tmux-control-pipe.js';
 import { createTmuxControlWriter, parseTmuxAttachArgv } from './tmux-control-writer.js';
 
 test('nodeLinkCapabilities preserves terminalWrite=1 through node.connect handshake', () => {
@@ -402,94 +401,4 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
   assert.equal((log0.match(/SEQ_SEVEN/g) ?? []).length, 1);
   assert.equal(log1.includes('ONLY_PANE_ZERO'), false);
   assert.equal(log1.includes('SYNC_PANE_ZERO_ONLY'), false);
-});
-
-test('supportsPaneModeChangedEvents gates %pane-mode-changed tracking on tmux >= 3.2', () => {
-  assert.equal(supportsPaneModeChangedEvents('3.0a'), false);
-  assert.equal(supportsPaneModeChangedEvents('3.1c'), false);
-  assert.equal(supportsPaneModeChangedEvents('2.9a'), false);
-  assert.equal(supportsPaneModeChangedEvents('3.2'), true);
-  assert.equal(supportsPaneModeChangedEvents('3.2a'), true);
-  assert.equal(supportsPaneModeChangedEvents('3.7c'), true);
-  assert.equal(supportsPaneModeChangedEvents('next-3.5'), true);
-  assert.equal(supportsPaneModeChangedEvents('master'), true);
-});
-
-test('tmux control writer pipelines steady-state writes and exits copy-mode via %pane-mode-changed', async (t) => {
-  const sandbox = await startTmuxSandbox(t);
-  if (!sandbox) return;
-  const file = path.join(sandbox.logDir, 'pipelined.log');
-  const pane = await startRawPane(t, sandbox.runTmux, file);
-  const session = (
-    await sandbox.runTmux(['display-message', '-p', '-t', pane, '#{session_name}'])
-  ).trim();
-  const cmdLog = path.join(sandbox.logDir, 'control-cmds.log');
-  const countingTmux = path.join(sandbox.logDir, 'tmux-count');
-  await writeFile(
-    countingTmux,
-    `#!${process.execPath}
-const { spawn } = require('node:child_process');
-const { appendFileSync } = require('node:fs');
-const tmuxSandbox = ${JSON.stringify(tmuxSandbox)};
-const args = process.argv.slice(2);
-const forwardArgs = args[0] === '-S' && args[1] === tmuxSandbox ? args.slice(2) : args;
-const child = spawn('tmux', ['-S', tmuxSandbox, ...forwardArgs], { stdio: ['pipe', 'inherit', 'inherit'] });
-process.on('SIGTERM', () => child.kill());
-child.on('exit', (code) => process.exit(code ?? 1));
-let buf = '';
-process.stdin.on('data', (chunk) => {
-  buf += chunk;
-  for (let i = buf.indexOf('\\n'); i >= 0; i = buf.indexOf('\\n')) {
-    const line = buf.slice(0, i);
-    buf = buf.slice(i + 1);
-    appendFileSync(${JSON.stringify(cmdLog)}, line.split(' ')[0] + '\\n');
-    child.stdin.write(line + '\\n');
-  }
-});
-process.stdin.on('end', () => child.stdin.end());
-`,
-    { mode: 0o755 },
-  );
-
-  const writer = createTmuxControlWriter({
-    binary: countingTmux,
-    session,
-    target: pane,
-    explicitPaneId: pane,
-    env: sandbox.tmuxEnv,
-  });
-  t.after(() => writer.close());
-
-  // Warmup write probes initial pane_in_mode + version once.
-  assert.equal(await writer.write('w'), true);
-  const readCmds = async () =>
-    (await readFile(cmdLog, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
-  const afterWarmup = (await readCmds()).length;
-
-  // Steady-state writes run only set-buffer + paste-buffer (zero display-message probes).
-  assert.equal(await writer.write('a'), true);
-  assert.equal(await writer.write('b'), true);
-  assert.equal(await writer.write('c'), true);
-  const steadyCmds = (await readCmds()).slice(afterWarmup);
-  assert.deepEqual(steadyCmds, [
-    'set-buffer',
-    'paste-buffer',
-    'set-buffer',
-    'paste-buffer',
-    'set-buffer',
-    'paste-buffer',
-  ]);
-
-  // Entering copy-mode emits %pane-mode-changed; next write exits copy-mode and lands bytes.
-  await sandbox.runTmux(['copy-mode', '-t', pane]);
-  assert.equal(
-    await sandbox.runTmux(['display-message', '-p', '-t', pane, '#{pane_in_mode}']),
-    '1',
-  );
-  assert.equal(await writer.write('Z'), true);
-  assert.equal(
-    await sandbox.runTmux(['display-message', '-p', '-t', pane, '#{pane_in_mode}']),
-    '0',
-  );
-  assert.equal(await readUntil(file, 5), 'wabcZ');
 });

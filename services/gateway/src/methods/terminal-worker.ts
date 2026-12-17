@@ -15,6 +15,7 @@ import {
   type TerminalWorkerSnapshotParams,
   type TerminalWorkerSnapshotResult,
   type TerminalWorkerSubscribeParams,
+  type TmuxWorkerFilterConfig,
   type TmuxWorkerRef,
 } from '@farmslot/protocol';
 import { readCachedPoolFile } from '@farmslot/protocol/node/slot-by-repo';
@@ -81,13 +82,37 @@ export function terminalWorkerSubscriptionKey(params: {
 
 type RawWorkerPoolFile = RawPoolJson & { tmux_workers?: unknown; tmuxWorkers?: unknown };
 
+const STATIC_WORKER_FILTER_FIELDS = new Set(['nodeId', 'session', 'target', 'paneId']);
+
 /**
- * Local O(1) authority fence for an attached node-link worker PTY.
- * `terminalWorkerSubscribe` validates `tmux.panes` and `tmuxWorkers` policy before attach;
- * afterwards, stream frames and direct keystrokes check the stat-cached owning pool file
- * and live node-socket identity without repeating a remote `tmux.panes` scan on every frame.
+ * Returns true when any include/exclude rule inspects live pane or run-correlation state
+ * (`cwd`, `command`, `title`, `windowName`, `pane`, `linked*`, or any unknown matcher) that
+ * can change while a PTY stays attached.
+ */
+export function tmuxWorkerFilterHasDynamicRules(
+  config: TmuxWorkerFilterConfig | undefined,
+): boolean {
+  if (!config) return false;
+  const rules = [...(config.include ?? []), ...(config.exclude ?? [])];
+  return rules.some((rule) =>
+    Object.entries(rule).some(
+      ([field, pattern]) =>
+        typeof pattern === 'string' &&
+        pattern.length > 0 &&
+        !STATIC_WORKER_FILTER_FIELDS.has(field),
+    ),
+  );
+}
+
+/**
+ * Local O(1) authority fence for an attached node-link worker PTY when `tmuxWorkers` has only
+ * static identity rules (or is unrestricted). When dynamic pane/run matchers are configured,
+ * keeps full live `assertTmuxWorkerControlAllowed` evaluation on input and output.
  */
 function buildLinkedWorkerPtyOptions(worker: TmuxWorkerRef, pool: PoolConfig): PtyAttachOptions {
+  if (tmuxWorkerFilterHasDynamicRules(pool.tmuxWorkers)) {
+    return { nodeId: worker.nodeId, assertCurrent: () => assertTmuxWorkerControlAllowed(worker) };
+  }
   const file = poolFileName(pool);
   const poolPath = file
     ? path.isAbsolute(file)

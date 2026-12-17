@@ -29,20 +29,20 @@ const execFileAsync = promisify(execFile);
 export type PtyDataHandler = (data: string) => void;
 export type PtyExitHandler = (key: string, exitCode: number) => void;
 
-export interface LinkedPtyTarget {
-  nodeId: string;
-  session: string;
-  target: string;
-  workerPaneId?: string;
-  assertCurrent?: () => void | Promise<void>;
-}
 interface PtySession {
   ptyProcess: pty.IPty | LinkedPty;
   session: string;
   attachSession: string;
-  linkedTarget?: LinkedPtyTarget;
+  linkedTarget?: {
+    nodeId: string;
+    session: string;
+    target: string;
+    workerPaneId?: string;
+    assertCurrent?: () => void | Promise<void>;
+  };
   handlers: Set<PtyDataHandler>;
-  id: number;
+  id: number; // monotonic ID for debug tracing
+  /** The size the viewers asked for; a redraw returns the PTY to it. */
   cols: number;
   rows: number;
 }
@@ -271,7 +271,7 @@ export function hasPty(key: string, handler?: PtyDataHandler): boolean {
   return session !== undefined && (handler === undefined || session.handlers.has(handler));
 }
 
-export function getLinkedPtyTarget(key: string): LinkedPtyTarget | undefined {
+export function getLinkedPtyTarget(key: string) {
   const target = ptySessions.get(key)?.linkedTarget;
   return target ? { ...target } : undefined;
 }
@@ -459,8 +459,9 @@ async function attachLinkedPty(
   if (!assertCurrent)
     throw new Error('Node terminal attachment requires its domain authority fence');
   await assertCurrent();
-  if (opts?.workerPaneId) {
-    // Recheck the shared attach after each await. Only one waiter may start a replacement if detached.
+  if (opts.workerPaneId) {
+    // Recheck the shared attach after each await. Only one waiter may start
+    // a replacement if the previous worker PTY is already detached.
     for (let pending = pendingLinkedPtys.get(key); pending; pending = pendingLinkedPtys.get(key)) {
       await pending;
     }

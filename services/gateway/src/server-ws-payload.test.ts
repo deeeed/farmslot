@@ -23,51 +23,6 @@ test('DEFAULT_WS_MAX_PAYLOAD_BYTES matches the ws library default (100 MiB)', ()
   assert.equal(DEFAULT_WS_MAX_PAYLOAD_BYTES, 100 * 1024 * 1024);
 });
 
-test('createWebSocketServer disables perMessageDeflate and enables TCP_NODELAY on connections', async () => {
-  resetServerGlobalsForTests();
-  const authRuntime = createGatewayAuthRuntime();
-  const httpServer = createServer();
-  const noDelayArgs: Array<boolean | undefined> = [];
-  httpServer.on('upgrade', (req) => {
-    const orig = req.socket.setNoDelay.bind(req.socket);
-    req.socket.setNoDelay = ((flag?: boolean) => {
-      noDelayArgs.push(flag);
-      return orig(flag);
-    }) as typeof req.socket.setNoDelay;
-  });
-  const wss = createWebSocketServer(httpServer, authRuntime);
-  try {
-    assert.equal(wss.options.perMessageDeflate, false);
-    await new Promise<void>((resolve, reject) => {
-      httpServer.once('error', reject);
-      httpServer.listen(0, '127.0.0.1', () => resolve());
-    });
-    const { port } = httpServer.address() as { port: number };
-    let negotiatedExtensions: string | undefined;
-    const client = new WebSocket(`ws://127.0.0.1:${port}`, { perMessageDeflate: true });
-    client.once('upgrade', (res) => {
-      negotiatedExtensions = res.headers['sec-websocket-extensions'];
-    });
-    await new Promise<void>((resolve, reject) => {
-      client.once('open', () => resolve());
-      client.once('error', reject);
-    });
-    assert.equal(negotiatedExtensions, undefined, 'server must not negotiate permessage-deflate');
-    assert.equal(
-      noDelayArgs.includes(true),
-      true,
-      'expected explicit socket.setNoDelay(true) in connection handler',
-    );
-    client.terminate();
-  } finally {
-    wss.close();
-    await new Promise<void>((resolve, reject) => {
-      httpServer.close((err) => (err ? reject(err) : resolve()));
-    });
-    resetServerGlobalsForTests();
-  }
-});
-
 test('oversized inbound frame closes the client with 1009 without killing the process', async () => {
   resetServerGlobalsForTests();
   const authRuntime = createGatewayAuthRuntime();

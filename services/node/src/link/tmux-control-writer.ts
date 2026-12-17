@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import path from 'node:path';
 
 import {
   formatTerminalInputRecord,
@@ -22,57 +21,21 @@ import {
   type PaneInputSequenceTracker,
 } from '../commands/terminal-input-tracker.js';
 
-import { type ControlPipe, openTmuxControlPipe } from './tmux-control-pipe.js';
+import {
+  type ControlPipe,
+  isTmuxControlCommandError,
+  openTmuxControlPipe,
+  requestedWindowName,
+} from './tmux-control-pipe.js';
+
+export {
+  type ParsedTmuxAttach,
+  parseTmuxAttachArgv,
+  requestedWindowName,
+} from './tmux-control-pipe.js';
 
 export const MAX_CONTROL_MODE_PAYLOAD_BYTES = 1024;
 const SAFE_TMUX_TARGET_RE = /^[A-Za-z0-9_.:=%-]+$/u;
-
-export interface ParsedTmuxAttach {
-  binary: string;
-  session: string;
-  target: string;
-  explicitPaneId?: string;
-}
-
-function parseVerifiedWorkerAttach(argv: readonly string[]): ParsedTmuxAttach | null {
-  if (argv[1] !== 'if-shell' || argv[2] !== '-F' || argv[3] !== '-t' || !argv[4] || !argv[5]) {
-    return null;
-  }
-  const session = /^=(.+):\d+\.\d+$/u.exec(argv[4])?.[1];
-  const paneId = /#\{==:#\{pane_id\},(%\d+)\}/u.exec(argv[5])?.[1];
-  if (!session || !paneId) return null;
-  return { binary: argv[0]!, session, target: paneId, explicitPaneId: paneId };
-}
-
-/** Extract tmux session and optional pinned pane/select target from a linked-PTY argv. */
-export function parseTmuxAttachArgv(argv: readonly string[]): ParsedTmuxAttach | null {
-  if (!argv[0] || path.basename(argv[0]) !== 'tmux') return null;
-  const verified = parseVerifiedWorkerAttach(argv);
-  if (verified) return verified;
-  let session: string | undefined;
-  let selectTarget: string | undefined;
-  let explicitPaneId: string | undefined;
-  for (let i = 1; i < argv.length - 2; i += 1) {
-    if (argv[i + 1] !== '-t' || !argv[i + 2]) continue;
-    const token = argv[i]!;
-    const arg = argv[i + 2]!;
-    if (token === 'attach-session' || token === 'attach') {
-      session = arg.replace(/^=/, '');
-    } else if (token === 'select-pane') {
-      selectTarget = arg;
-      if (/^%\d+$/u.test(arg)) explicitPaneId = arg;
-    } else if (token === 'select-window') {
-      selectTarget ??= arg;
-    }
-  }
-  if (!session) return null;
-  return {
-    binary: argv[0],
-    session,
-    target: explicitPaneId ?? selectTarget ?? `=${session}`,
-    ...(explicitPaneId ? { explicitPaneId } : {}),
-  };
-}
 
 function encodeTmuxOctalString(text: string): string {
   return [...Buffer.from(text, 'utf8')].map((b) => `\\${b.toString(8).padStart(3, '0')}`).join('');
@@ -203,19 +166,28 @@ async function resolveControlTargetPane(
   if (cachedPane) {
     return { paneId: validateResolvedPane(cachedPane, binding, expectedPaneId) };
   }
-  // Combine pane_id, pane_in_mode, and version into one control-mode round-trip.
+  // Combine pane_id, pane_in_mode, version, and window_name into one control-mode round-trip.
+  const expectedWindow = requestedWindowName(target);
   const raw = (
     await pipe
-      .send(`display-message -p -t "${target}" "#{pane_id}\t#{pane_in_mode}\t#{version}"`)
+      .send(
+        `display-message -p -t "${target}" "#{pane_id}\t#{pane_in_mode}\t#{version}\t#{window_name}"`,
+      )
       .catch((error) => {
         throw preAdmissionFallback(
           `Could not resolve pane for ${target}: ${error instanceof Error ? error.message : String(error)}`,
         );
       })
   ).trim();
-  const [resolved, inModeFlag, version] = raw.split('\t');
+  const [resolved, inModeFlag, version, resolvedWindow] = raw.split('\t');
   if (!resolved || !/^%\d+$/u.test(resolved)) {
     throw preAdmissionFallback(`Could not resolve pinned pane for ${target}.`);
+  }
+  if (expectedWindow && resolvedWindow !== expectedWindow) {
+    pipe.invalidateTargetPane();
+    throw preAdmissionFallback(
+      `Window target mismatch for ${target}: expected ${expectedWindow}, resolved ${resolvedWindow ?? '(none)'}.`,
+    );
   }
   if (version) pipe.setTmuxVersion(version);
   validateResolvedPane(resolved, binding, expectedPaneId);
@@ -233,10 +205,12 @@ function handlePasteFailure(
 ): never {
   pipe.invalidatePaneMode(paneId);
   pipe.invalidateTargetPane();
-  // Best-effort buffer cleanup after an uncertain paste; original error is rethrown below.
-  void pipe.send(`delete-buffer -b ${bufferName}`).catch((cleanupError: unknown) => {
-    console.warn(`[tmux-control] delete-buffer cleanup failed: ${String(cleanupError)}`);
-  });
+  // Best-effort buffer cleanup when tmux rejected paste on a live pipe; original error is rethrown below.
+  if (isTmuxControlCommandError(error)) {
+    void pipe.send(`delete-buffer -b ${bufferName}`).catch((cleanupError: unknown) => {
+      console.warn(`[tmux-control] delete-buffer cleanup failed: ${String(cleanupError)}`);
+    });
+  }
   if (seq) tracker.invalidate(paneId, seq.stream);
   throw new NodeLinkFailure(
     'TERMINAL_WRITE_UNCERTAIN',
@@ -266,9 +240,12 @@ async function pipelinedSetAndPaste(
   ]);
   const [setRes, pasteRes] = await Promise.allSettled([setPromise!, pastePromise!]);
   if (setRes.status === 'rejected') {
-    throw preAdmissionFallback(
-      `Tmux control set-buffer failed before admission: ${setRes.reason instanceof Error ? setRes.reason.message : String(setRes.reason)}`,
-    );
+    if (isTmuxControlCommandError(setRes.reason)) {
+      throw preAdmissionFallback(
+        `Tmux control set-buffer failed before admission: ${setRes.reason.message}`,
+      );
+    }
+    handlePasteFailure(pipe, paneId, bufferName, tracker, setRes.reason, seq);
   }
   if (pasteRes.status === 'fulfilled') {
     if (tryUnescaped) Object.assign(pasteSupport, { supported: true, checkedAt: Date.now() });

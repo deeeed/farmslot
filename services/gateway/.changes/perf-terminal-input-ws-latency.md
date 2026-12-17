@@ -1,2 +1,1 @@
-- Skip per-keystroke remote tmux readiness probes and pool directory scans when an interactive node-link slot or tmux worker PTY is already attached under a valid local O(1) authority fence, re-probing only when unattached, falling back, or when target or policy state changes.
-- Enforce `TCP_NODELAY` and disable `perMessageDeflate` on gateway WebSocket connections to avoid Nagle and Delayed ACK stalls on interactive terminal frames.
+- Skip per-keystroke remote tmux readiness probes and pool directory scans when an interactive node-link slot or static-rule tmux worker PTY is already attached under a valid local O(1) authority fence, keeping full live policy checks for dynamic worker filter rules and re-probing on fallback or target changes.

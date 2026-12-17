@@ -1,432 +1,92 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, realpath, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 
-import WebSocket, { type WebSocketServer } from 'ws';
+import { Methods, type TmuxWorkerRef } from '@farmslot/protocol';
 
-import { Events, Methods, type Run, type TmuxWorkerRef } from '@farmslot/protocol';
+import {
+  type BenchCleanupState,
+  connectUiClient,
+  createFramedEchoWaiter,
+  FRAMED_ECHO_SCRIPT,
+  instrumentNodeRpcs,
+  makeBenchRun,
+  runTmux,
+  startBenchRuntime,
+  stopBenchRuntime,
+  summarize,
+  writePoolFile,
+} from './terminal-input-latency-harness.test-support.js';
 
-const WORKTREE = process.cwd();
-const ECHO_SCRIPT =
-  'process.stdin.setRawMode?.(true); process.stdin.resume(); process.stdout.write("READY\\n"); process.stdin.on("data", (b) => process.stdout.write(b));';
-
-interface DataEventPayload {
-  slotId?: string;
-  worker?: { target: string };
-  data: string;
-}
-
-function summarize(label: string, values: number[]) {
-  const sorted = [...values].sort((a, b) => a - b);
-  const p = (pct: number) =>
-    sorted[Math.max(0, Math.min(sorted.length - 1, Math.ceil((pct / 100) * sorted.length) - 1))] ??
-    0;
-  const r = (n: number) => Number(n.toFixed(2));
-  const avg = values.reduce((a, b) => a + b, 0) / Math.max(1, values.length);
-  return {
-    label,
-    count: values.length,
-    firstMs: r(values[0] ?? 0),
-    lastMs: r(values.at(-1) ?? 0),
-    minMs: r(sorted[0] ?? 0),
-    p50Ms: r(p(50)),
-    p95Ms: r(p(95)),
-    maxMs: r(sorted.at(-1) ?? 0),
-    avgMs: r(avg),
-  };
-}
-
-function runTmux(sock: string, env: NodeJS.ProcessEnv, args: string[]): string {
-  const res = spawnSync('tmux', ['-S', sock, '-f', '/dev/null', ...args], {
-    env,
-    encoding: 'utf8',
-  });
-  if (res.error) throw res.error;
-  if (res.status !== 0) throw new Error(`tmux ${args.join(' ')} failed: ${res.stderr.trim()}`);
-  return res.stdout.trim();
-}
-
-function createEchoWaiter(
-  listeners: Array<(payload: DataEventPayload) => void>,
-  matcher: (payload: DataEventPayload) => boolean,
-) {
-  let acc = '';
-  const waiters: Array<{ needle: string; resolve: () => void }> = [];
-  const listener = (payload: DataEventPayload) => {
-    if (!matcher(payload)) return;
-    acc += payload.data;
-    for (let i = waiters.length - 1; i >= 0; i--) {
-      if (acc.includes(waiters[i]!.needle)) waiters.splice(i, 1)[0]!.resolve();
-    }
-  };
-  listeners.push(listener);
-  return {
-    waitFor(needle: string, timeoutMs = 5000): Promise<void> {
-      if (acc.includes(needle)) return Promise.resolve();
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error(`Timed out waiting for echo ${JSON.stringify(needle)}`)),
-          timeoutMs,
-        );
-        waiters.push({ needle, resolve: () => (clearTimeout(timer), resolve()) });
-      });
-    },
-    reset: () => (acc = ''),
-    dispose: () => {
-      const idx = listeners.indexOf(listener);
-      if (idx >= 0) listeners.splice(idx, 1);
-    },
-  };
-}
-
-async function connectUiClient(gwUrl: string, token: string) {
-  const ws = new WebSocket(gwUrl, { perMessageDeflate: false });
-  ws.on('upgrade', (res) => res.socket?.setNoDelay?.(true));
-  await once(ws, 'open');
-  let reqId = 0;
-  const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-  const dataListeners: Array<(payload: DataEventPayload) => void> = [];
-  ws.on('message', (raw: Buffer) => {
-    const frame = JSON.parse(raw.toString('utf8')) as {
-      type?: string;
-      id?: string;
-      ok?: boolean;
-      payload?: unknown;
-      event?: string;
-      error?: { code?: string; message?: string };
-    };
-    if (frame.type === 'res' && frame.id) {
-      const entry = pending.get(frame.id);
-      if (!entry) return;
-      pending.delete(frame.id);
-      if (frame.ok) entry.resolve(frame.payload);
-      else entry.reject(new Error(`${frame.error?.code ?? 'ERR'}: ${frame.error?.message ?? ''}`));
-    } else if (frame.type === 'event' && frame.event === Events.TERMINAL_DATA) {
-      for (const fn of dataListeners) fn(frame.payload as DataEventPayload);
-    }
-  });
-  const rpc = (method: string, params: unknown, timeoutMs = 15_000): Promise<unknown> =>
-    new Promise((resolve, reject) => {
-      const id = `r${++reqId}`;
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error(`RPC ${method} timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-      pending.set(id, {
-        resolve: (v) => (clearTimeout(timer), resolve(v)),
-        reject: (e) => (clearTimeout(timer), reject(e)),
-      });
-      ws.send(JSON.stringify({ type: 'req', id, method, params }));
-    });
-  await rpc(Methods.AUTH_CONNECT, { token, clientKind: 'ui' });
-  return { rpc, dataListeners, close: () => ws.terminate() };
-}
-
-function instrumentNodeRpcs(nodeWs: WebSocket) {
-  let counts: Record<string, number> = {};
-  const origSend = nodeWs.send.bind(nodeWs);
-  nodeWs.send = ((data: Parameters<WebSocket['send']>[0], ...rest: unknown[]) => {
-    if (typeof data === 'string' && data.startsWith('{')) {
-      const parsed = JSON.parse(data) as { type?: string; method?: string };
-      if (parsed.type === 'req' && typeof parsed.method === 'string') {
-        counts[parsed.method] = (counts[parsed.method] ?? 0) + 1;
-      }
-    }
-    return (origSend as (...args: unknown[]) => unknown)(data, ...rest);
-  }) as WebSocket['send'];
-  return { reset: () => (counts = {}), snapshot: () => ({ ...counts }) };
-}
+type UiClient = Awaited<ReturnType<typeof connectUiClient>>;
+type RpcCounter = ReturnType<typeof instrumentNodeRpcs>;
 
 async function measureSingleAndBurst(
   label: string,
-  echo: ReturnType<typeof createEchoWaiter>,
-  counter: ReturnType<typeof instrumentNodeRpcs>,
+  echo: ReturnType<typeof createFramedEchoWaiter>,
+  counter: RpcCounter,
   sendChar: (ch: string) => Promise<unknown>,
 ) {
+  let seq = 0;
   await sendChar('W');
-  await echo.waitFor('W');
+  await echo.waitFor(`<<R:${++seq}:W>>`);
   echo.reset();
   counter.reset();
   const singleRpc: number[] = [];
   const singleEcho: number[] = [];
   for (const ch of 'abcdefghij') {
-    echo.reset();
     const t0 = performance.now();
-    const echoPromise = echo.waitFor(ch);
+    const echoPromise = echo.waitFor(`<<R:${++seq}:${ch}>>`);
     await sendChar(ch);
     singleRpc.push(performance.now() - t0);
-    await echoPromise;
-    singleEcho.push(performance.now() - t0);
+    singleEcho.push((await echoPromise) - t0);
   }
   const singleNodeRpcs = counter.snapshot();
   counter.reset();
+
   const burstChars = 'abcdefghijklmnopqrstuvwxy';
   const burstRpc: number[] = [];
+  const burstEcho: number[] = [];
   const inFlight: Promise<void>[] = [];
-  for (let i = 0; i < burstChars.length; i++) {
+  for (let i = 0; i < burstChars.length; i += 1) {
+    const ch = burstChars[i]!;
     const t0 = performance.now();
-    inFlight.push(sendChar(burstChars[i]!).then(() => void (burstRpc[i] = performance.now() - t0)));
+    inFlight.push(
+      echo.waitFor(`<<R:${++seq}:${ch}>>`).then((at) => void (burstEcho[i] = at - t0)),
+      sendChar(ch).then(() => void (burstRpc[i] = performance.now() - t0)),
+    );
     if (i + 1 < burstChars.length) await new Promise((r) => setTimeout(r, 80));
   }
   await Promise.all(inFlight);
+  assert.equal(burstEcho.length, burstChars.length, `${label}: all burst bytes must echo`);
   return {
+    nextSeq: seq,
     single: {
       rpc: summarize(`${label}.single.rpc`, singleRpc),
       echo: summarize(`${label}.single.echo`, singleEcho),
       nodeRpcs: singleNodeRpcs,
     },
-    burst25x80ms: { rpc: summarize(`${label}.burst.rpc`, burstRpc), nodeRpcs: counter.snapshot() },
+    burst25x80ms: {
+      rpc: summarize(`${label}.burst.rpc`, burstRpc),
+      echo: summarize(`${label}.burst.echo`, burstEcho),
+      nodeRpcs: counter.snapshot(),
+    },
   };
 }
 
-async function setupFixture(root: string, machine: string, slotId: string, runId: string) {
-  const dirs = ['pool', 'projects', 'runs', 'home', 'native', 'repo'];
-  await Promise.all(dirs.map((d) => mkdir(path.join(root, d), { recursive: true })));
-  const statusPath = path.join(root, 'farm-status.json');
-  await Promise.all([
-    writeFile(
-      path.join(root, 'pool', `${machine}.json`),
-      JSON.stringify({
-        machine,
-        host: '127.0.0.1',
-        ssh_user: 'bench',
-        project: 'bench',
-        platform: 'cli',
-        os: process.platform === 'darwin' ? 'macos' : 'linux',
-        env: { FARMSLOT_NODE_LINK_ENABLED: '1' },
-        tmux_workers: { include: [{ session: 'bench-*' }] },
-        slots: [
-          {
-            id: slotId,
-            enabled: true,
-            mode: 'dispatch',
-            project: 'bench',
-            repo: path.join(root, 'repo'),
-            session: slotId,
-          },
-        ],
-      }),
-    ),
-    writeFile(
-      statusPath,
-      JSON.stringify({
-        slots: [{ slot: slotId, slot_epoch: 1, current_run_id: runId, status: 'running' }],
-      }),
-    ),
-  ]);
-  return statusPath;
-}
-
-async function startBenchRuntime(
-  root: string,
-  tmuxDir: string,
-  tmuxEnv: NodeJS.ProcessEnv,
-  machine: string,
+async function runSlotAndCopyMode(
+  ui: UiClient,
+  counter: RpcCounter,
+  sock: string,
+  env: NodeJS.ProcessEnv,
   slotId: string,
   runId: string,
   slotPaneId: string,
-  statusPath: string,
 ) {
-  const farmEnv = {
-    FARMSLOT_ROOT: WORKTREE,
-    FARMSLOT_HOME: path.join(root, 'home'),
-    FARMSLOT_POOL_DIR: path.join(root, 'pool'),
-    FARMSLOT_PROJECTS_DIR: path.join(root, 'projects'),
-    FARMSLOT_RUNS_DIR: path.join(root, 'runs'),
-    FARMSLOT_NATIVE_STATE_DIR: path.join(root, 'native'),
-  };
-  Object.assign(process.env, {
-    ...farmEnv,
-    NODE_TEST_CONTEXT: '1',
-    FARMSLOT_TEST_STATUS_FILE: statusPath,
-    FARMSLOT_DISABLE_RUN_ENGINE_START: '1',
-    FARMSLOT_DISABLE_ORCHESTRATION: '1',
-    TMUX_TMPDIR: tmuxDir,
-  });
-  delete process.env.TMUX;
-  delete process.env.TMUX_PANE;
-
-  const { createGatewayAuthRuntime } = await import('../security/auth.js');
-  const { createWebSocketServer, disposeServerResourceObservations } = await import('../server.js');
-  const { getNode } = await import('../fleet/machine-registry.js');
-  const { runs, syncRunIndexes } = await import('../runs/store/state.js');
-
-  const now = new Date().toISOString();
-  const benchRun: Run = {
-    id: runId,
-    familyId: runId,
-    lane: 'validation',
-    flowType: 'dev',
-    status: 'monitoring',
-    project: 'bench',
-    ticketOrPr: 'BENCH-1',
-    slotId,
-    branch: 'bench',
-    taskFile: null,
-    transport: 'tmux',
-    steps: [],
-    decisions: [],
-    metrics: { nudgeCount: 0, model: null, runner: 'scripted' },
-    createdAt: now,
-    updatedAt: now,
-    agentContexts: [
-      {
-        id: 'primary',
-        role: 'primary',
-        label: 'Primary',
-        status: 'working',
-        slotId,
-        runId,
-        runner: 'scripted',
-        target: { session: slotId, target: slotPaneId },
-        updatedAt: now,
-      },
-    ],
-  };
-  runs.set(runId, benchRun);
-  syncRunIndexes(benchRun);
-
-  const auth = createGatewayAuthRuntime({ FARMSLOT_HOME: farmEnv.FARMSLOT_HOME });
-  const admin = auth.writer.createPrincipal({ type: 'service', displayName: 'Bench Admin' }, [
-    { role: 'admin', scope: { kind: 'global' } },
-  ]);
-  const uiCred = auth.writer.issueCredential(admin.id, 'Bench UI');
-  const nodeCred = auth.writer.issueCredential(
-    auth.writer.createPrincipal({ type: 'node', machine, displayName: machine }, []).id,
-    'Bench Node',
-  );
-
-  const server = createServer();
-  const wss = createWebSocketServer(server, auth);
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  const addr = server.address();
-  if (!addr || typeof addr === 'string') throw new Error('Failed to bind isolated gateway');
-  const gwUrl = `ws://127.0.0.1:${addr.port}/ws`;
-
-  let nodeOutput = '';
-  const nodeChild = spawn(
-    process.execPath,
-    ['--import', 'tsx', path.join(WORKTREE, 'services/node/src/index.ts')],
-    {
-      cwd: WORKTREE,
-      env: {
-        ...tmuxEnv,
-        ...farmEnv,
-        TSX_TSCONFIG_PATH: path.join(WORKTREE, 'services/node/tsconfig.json'),
-        GATEWAY_URL: gwUrl,
-        MACHINE_NAME: machine,
-        FARMSLOT_NODE_TOKEN: nodeCred.secret,
-        FARMSLOT_SCREEN_CONTROL_SOCKET: path.join(root, 'screen-control.sock'),
-        NODE_ENV: 'test',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
-  nodeChild.stdout?.on('data', (c: Buffer) => (nodeOutput += c.toString('utf8')));
-  nodeChild.stderr?.on('data', (c: Buffer) => (nodeOutput += c.toString('utf8')));
-
-  const deadline = Date.now() + 15_000;
-  let connectedNode: ReturnType<typeof getNode>;
-  while (Date.now() < deadline) {
-    const candidate = getNode(machine);
-    if (candidate?.nodeLink?.commands === 1 && candidate.nodeLink?.terminalWrite === 1) {
-      connectedNode = candidate;
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  if (!connectedNode) throw new Error(`Node failed to connect with nodeLink:\n${nodeOutput}`);
-  return {
-    gwUrl,
-    uiToken: uiCred.secret,
-    connectedNode,
-    server,
-    wss,
-    nodeChild,
-    disposeObs: disposeServerResourceObservations,
-  };
-}
-
-async function stopBenchRuntime(
-  ui: { close(): void } | undefined,
-  runtime:
-    | {
-        server: Server;
-        wss: WebSocketServer;
-        nodeChild: ReturnType<typeof spawn>;
-        disposeObs: () => void;
-      }
-    | undefined,
-  tmuxSock: string,
-  tmuxEnv: NodeJS.ProcessEnv,
-  tmuxDir: string,
-  root: string,
-) {
-  ui?.close();
-  if (runtime?.nodeChild && !runtime.nodeChild.killed) runtime.nodeChild.kill('SIGKILL');
-  if (runtime?.wss) {
-    for (const socket of runtime.wss.clients) socket.terminate();
-    await new Promise<void>((r) => runtime.wss.close(() => r()));
-  }
-  if (runtime?.server.listening) await new Promise<void>((r) => runtime.server.close(() => r()));
-  runtime?.disposeObs();
-  spawnSync('tmux', ['-S', tmuxSock, 'kill-server'], { env: tmuxEnv, stdio: 'ignore' });
-  await Promise.all([
-    rm(tmuxDir, { recursive: true, force: true }),
-    rm(root, { recursive: true, force: true }),
-  ]);
-}
-
-async function main() {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'fs-term-bench-'));
-  const tmuxDir = await mkdtemp(path.join(os.tmpdir(), 'fs-tmux-bench-'));
-  const uid = process.getuid?.() ?? 0;
-  await mkdir(path.join(tmuxDir, `tmux-${uid}`), { mode: 0o700, recursive: true });
-  const tmuxSock = path.join(tmuxDir, `tmux-${uid}`, 'default');
-  const tmuxEnv: NodeJS.ProcessEnv = { ...process.env, TMUX_TMPDIR: tmuxDir };
-  delete tmuxEnv.TMUX;
-  delete tmuxEnv.TMUX_PANE;
-  delete tmuxEnv.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
-  const machine = 'bench-node';
-  const slotId = 'bench-slot-1';
-  const workerSession = 'bench-worker-1';
-  const runId = 'bench-run-1';
-  let runtime: Awaited<ReturnType<typeof startBenchRuntime>> | undefined;
-  let ui: Awaited<ReturnType<typeof connectUiClient>> | undefined;
+  const echo = createFramedEchoWaiter(ui.dataListeners, (p) => p.slotId === slotId);
   try {
-    const statusPath = await setupFixture(root, machine, slotId, runId);
-    const makePane = (s: string) =>
-      runTmux(tmuxSock, tmuxEnv, [
-        'new-session',
-        '-d',
-        '-P',
-        '-F',
-        '#{pane_id}',
-        '-s',
-        s,
-        `${process.execPath} -e '${ECHO_SCRIPT}'`,
-      ]);
-    const slotPaneId = makePane(slotId);
-    const workerPaneId = makePane(workerSession);
-    await new Promise((r) => setTimeout(r, 250));
-    runtime = await startBenchRuntime(
-      root,
-      tmuxDir,
-      tmuxEnv,
-      machine,
-      slotId,
-      runId,
-      slotPaneId,
-      statusPath,
-    );
-    const counter = instrumentNodeRpcs(runtime.connectedNode.ws);
-    ui = await connectUiClient(runtime.gwUrl, runtime.uiToken);
-
-    const slotEcho = createEchoWaiter(ui.dataListeners, (p) => p.slotId === slotId);
     await ui.rpc(Methods.TERMINAL_SUBSCRIBE, {
       slotId,
       runId,
@@ -435,59 +95,310 @@ async function main() {
       rows: 40,
     });
     await ui.rpc(Methods.TERMINAL_RESIZE, { slotId, runId, cols: 120, rows: 40 });
-    const slotMetrics = await measureSingleAndBurst('slot', slotEcho, counter, (ch) =>
-      ui!.rpc(Methods.TERMINAL_INPUT, { slotId, runId, data: ch }),
+    const metrics = await measureSingleAndBurst('slot', echo, counter, (ch) =>
+      ui.rpc(Methods.TERMINAL_INPUT, { slotId, runId, data: ch }),
     );
-    runTmux(tmuxSock, tmuxEnv, ['copy-mode', '-t', slotPaneId]);
-    const inModeBefore = runTmux(tmuxSock, tmuxEnv, [
+    runTmux(sock, env, ['copy-mode', '-t', slotPaneId]);
+    const inModeBefore = runTmux(sock, env, [
       'display-message',
       '-p',
       '-t',
       slotPaneId,
       '#{pane_in_mode}',
     ]);
-    slotEcho.reset();
+    assert.equal(inModeBefore, '1');
     await ui.rpc(Methods.TERMINAL_INPUT, { slotId, runId, data: 'Z' });
-    await slotEcho.waitFor('Z');
-    const inModeAfter = runTmux(tmuxSock, tmuxEnv, [
+    await echo.waitFor(`<<R:${metrics.nextSeq + 1}:Z>>`);
+    const inModeAfter = runTmux(sock, env, [
       'display-message',
       '-p',
       '-t',
       slotPaneId,
       '#{pane_in_mode}',
     ]);
-    slotEcho.dispose();
-
-    const workerRef: TmuxWorkerRef = {
-      nodeId: machine,
-      session: workerSession,
-      window: '0',
-      pane: '0',
-      target: workerPaneId,
-      paneId: workerPaneId,
+    assert.equal(inModeAfter, '0');
+    return {
+      slot: { single: metrics.single, burst25x80ms: metrics.burst25x80ms },
+      slotCopyModeExit: { inModeBefore, inModeAfter },
     };
-    const workerEcho = createEchoWaiter(ui.dataListeners, (p) => p.worker?.target === workerPaneId);
-    await ui.rpc(Methods.TERMINAL_WORKER_SUBSCRIBE, { worker: workerRef, cols: 120, rows: 40 });
-    await ui.rpc(Methods.TERMINAL_WORKER_RESIZE, { worker: workerRef, cols: 120, rows: 40 });
-    const workerMetrics = await measureSingleAndBurst('worker', workerEcho, counter, (ch) =>
-      ui!.rpc(Methods.TERMINAL_WORKER_INPUT, { worker: workerRef, data: ch }),
+  } finally {
+    echo.dispose();
+  }
+}
+
+async function verifyRoleWindowKill(
+  ui: UiClient,
+  sock: string,
+  env: NodeJS.ProcessEnv,
+  roleSlotId: string,
+  roleRunId: string,
+  workerLog: string,
+  devLog: string,
+) {
+  await ui.rpc(Methods.TERMINAL_SUBSCRIBE, {
+    slotId: roleSlotId,
+    runId: roleRunId,
+    interactive: true,
+    cols: 120,
+    rows: 40,
+  });
+  await ui.rpc(Methods.TERMINAL_INPUT, { slotId: roleSlotId, runId: roleRunId, data: 'D' });
+  let devText = '';
+  for (let i = 0; i < 40 && !devText.includes('D'); i += 1) {
+    devText = await readFile(devLog, 'utf8').catch(() => '');
+    if (!devText.includes('D')) await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.equal(devText, 'D');
+  assert.equal(await readFile(workerLog, 'utf8').catch(() => ''), '');
+  runTmux(sock, env, ['kill-window', '-t', `${roleSlotId}:dev`]);
+  await new Promise((r) => setTimeout(r, 80));
+  await assert.rejects(
+    () => ui.rpc(Methods.TERMINAL_INPUT, { slotId: roleSlotId, runId: roleRunId, data: 'X' }),
+    /TERMINAL_TARGET_PENDING|TERMINAL_TARGET_RETIRED/,
+  );
+  await new Promise((r) => setTimeout(r, 80));
+  const workerAfter = await readFile(workerLog, 'utf8').catch(() => '');
+  assert.equal(workerAfter, '', 'sibling worker window must receive 0 bytes after dev dies');
+  return { devBeforeKill: devText, workerBytesAfterKill: workerAfter.length, refused: true };
+}
+
+async function runStaticWorker(
+  ui: UiClient,
+  counter: RpcCounter,
+  machine: string,
+  session: string,
+  paneId: string,
+) {
+  const worker: TmuxWorkerRef = {
+    nodeId: machine,
+    session,
+    window: '0',
+    pane: '0',
+    target: paneId,
+    paneId,
+  };
+  const echo = createFramedEchoWaiter(ui.dataListeners, (p) => p.worker?.target === paneId);
+  try {
+    await ui.rpc(Methods.TERMINAL_WORKER_SUBSCRIBE, { worker, cols: 120, rows: 40 });
+    await ui.rpc(Methods.TERMINAL_WORKER_RESIZE, { worker, cols: 120, rows: 40 });
+    const m = await measureSingleAndBurst('worker', echo, counter, (ch) =>
+      ui.rpc(Methods.TERMINAL_WORKER_INPUT, { worker, data: ch }),
     );
-    workerEcho.dispose();
+    return { single: m.single, burst25x80ms: m.burst25x80ms };
+  } finally {
+    echo.dispose();
+  }
+}
+
+async function verifyDynamicCwdWorker(
+  ui: UiClient,
+  root: string,
+  machine: string,
+  slots: Array<{ id: string; session: string }>,
+  sock: string,
+  env: NodeJS.ProcessEnv,
+  dyn: { session: string; paneId: string; allowedDir: string; disallowedDir: string },
+) {
+  const poolFile = await writePoolFile(root, machine, slots, {
+    include: [{ session: 'bench-dyn-*', cwd: dyn.allowedDir }],
+  });
+  const future = new Date(Date.now() + 2000);
+  await utimes(poolFile, future, future);
+  const worker: TmuxWorkerRef = {
+    nodeId: machine,
+    session: dyn.session,
+    window: '0',
+    pane: '0',
+    target: dyn.paneId,
+    paneId: dyn.paneId,
+  };
+  const echo = createFramedEchoWaiter(ui.dataListeners, (p) => p.worker?.target === dyn.paneId);
+  try {
+    await ui.rpc(Methods.TERMINAL_WORKER_SUBSCRIBE, { worker, cols: 120, rows: 40 });
+    await ui.rpc(Methods.TERMINAL_WORKER_INPUT, { worker, data: 'K' });
+    await echo.waitFor('<<D:K>>');
+    await ui.rpc(Methods.TERMINAL_WORKER_INPUT, { worker, data: '!' });
+    let cur = '';
+    for (let i = 0; i < 40 && cur !== dyn.disallowedDir; i += 1) {
+      cur = runTmux(sock, env, ['display-message', '-p', '-t', dyn.paneId, '#{pane_current_path}']);
+      if (cur !== dyn.disallowedDir) await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(cur, dyn.disallowedDir);
+    await new Promise((r) => setTimeout(r, 3100));
+    await assert.rejects(
+      () => ui.rpc(Methods.TERMINAL_WORKER_INPUT, { worker, data: 'Z' }),
+      /excluded by tmux worker filter config/,
+    );
+    return { allowedInputEchoed: true, refusedAfterChdir: true };
+  } finally {
+    echo.dispose();
+  }
+}
+
+async function main() {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'fs-term-bench-')));
+  const tmuxDir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'fs-tmux-bench-')));
+  const uid = process.getuid?.() ?? 0;
+  await mkdir(path.join(tmuxDir, `tmux-${uid}`), { mode: 0o700, recursive: true });
+  const tmuxSock = path.join(tmuxDir, `tmux-${uid}`, 'default');
+  const tmuxEnv: NodeJS.ProcessEnv = { ...process.env, TMUX_TMPDIR: tmuxDir };
+  delete tmuxEnv.TMUX;
+  delete tmuxEnv.TMUX_PANE;
+  delete tmuxEnv.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+
+  // Register teardown ownership + signal cleanup BEFORE spawning any child process or server.
+  const state: BenchCleanupState = { tmuxSock, tmuxEnv, tmuxDir, root, cleaned: false };
+  const onSignal = (sig: NodeJS.Signals) => {
+    void stopBenchRuntime(state).finally(() => process.exit(sig === 'SIGINT' ? 130 : 143));
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
+  const machine = 'bench-node';
+  const [slotId, roleSlotId, workerSession, dynSession] = [
+    'bench-slot-1',
+    'bench-role-1',
+    'bench-worker-1',
+    'bench-dyn-1',
+  ];
+  const [runId, roleRunId] = ['bench-run-1', 'bench-role-run-1'];
+  const slots = [
+    { id: slotId, session: slotId },
+    { id: roleSlotId, session: roleSlotId },
+  ];
+  try {
+    const dirs = ['pool', 'projects', 'runs', 'home', 'native', 'repo', 'dyn-allowed', 'dyn-out'];
+    await Promise.all(dirs.map((d) => mkdir(path.join(root, d), { recursive: true })));
+    const statusPath = path.join(root, 'farm-status.json');
+    const chdirScript = path.join(root, 'chdir-echo.mjs');
+    await Promise.all([
+      writePoolFile(root, machine, slots, { include: [{ session: 'bench-*' }] }),
+      writeFile(
+        statusPath,
+        JSON.stringify({
+          slots: [
+            { slot: slotId, slot_epoch: 1, current_run_id: runId, status: 'running' },
+            { slot: roleSlotId, slot_epoch: 1, current_run_id: roleRunId, status: 'running' },
+          ],
+        }),
+      ),
+      writeFile(
+        chdirScript,
+        'process.stdin.setRawMode?.(true);\nprocess.stdin.resume();\nprocess.stdout.write("READY\\n");\nprocess.stdin.on("data",(b)=>{const s=b.toString("utf8");if(s.includes("!"))process.chdir(process.argv[2]);else process.stdout.write("<<D:"+s+">>");});\n',
+      ),
+    ]);
+    const makeEcho = (s: string) =>
+      runTmux(tmuxSock, tmuxEnv, [
+        'new-session',
+        '-d',
+        '-P',
+        '-F',
+        '#{pane_id}',
+        '-s',
+        s,
+        `${process.execPath} -e '${FRAMED_ECHO_SCRIPT}'`,
+      ]);
+    const slotPaneId = makeEcho(slotId);
+    const workerPaneId = makeEcho(workerSession);
+    const [workerLog, devLog] = [
+      path.join(root, 'role-worker.log'),
+      path.join(root, 'role-dev.log'),
+    ];
+    runTmux(tmuxSock, tmuxEnv, [
+      'new-session',
+      '-d',
+      '-s',
+      roleSlotId,
+      '-n',
+      'worker',
+      `sh -c 'stty raw -echo && exec cat > "${workerLog}"'`,
+    ]);
+    runTmux(tmuxSock, tmuxEnv, [
+      'new-window',
+      '-t',
+      roleSlotId,
+      '-n',
+      'dev',
+      `sh -c 'stty raw -echo && exec cat > "${devLog}"'`,
+    ]);
+    const [allowedDir, disallowedDir] = [
+      path.join(root, 'dyn-allowed'),
+      path.join(root, 'dyn-out'),
+    ];
+    const dynPaneId = runTmux(tmuxSock, tmuxEnv, [
+      'new-session',
+      '-d',
+      '-P',
+      '-F',
+      '#{pane_id}',
+      '-s',
+      dynSession,
+      '-c',
+      allowedDir,
+      `${process.execPath} "${chdirScript}" "${disallowedDir}"`,
+    ]);
+    await new Promise((r) => setTimeout(r, 250));
+
+    const runtime = await startBenchRuntime(
+      state,
+      machine,
+      [
+        makeBenchRun(runId, slotId, slotId, slotPaneId),
+        makeBenchRun(roleRunId, roleSlotId, roleSlotId, `${roleSlotId}:dev`),
+      ],
+      statusPath,
+    );
+    const counter = instrumentNodeRpcs(runtime.connectedNode.ws);
+    const ui = await connectUiClient(runtime.gwUrl, runtime.uiToken);
+    state.ui = ui;
+
+    const { slot, slotCopyModeExit } = await runSlotAndCopyMode(
+      ui,
+      counter,
+      tmuxSock,
+      tmuxEnv,
+      slotId,
+      runId,
+      slotPaneId,
+    );
+    const roleWindowKill = await verifyRoleWindowKill(
+      ui,
+      tmuxSock,
+      tmuxEnv,
+      roleSlotId,
+      roleRunId,
+      workerLog,
+      devLog,
+    );
+    const worker = await runStaticWorker(ui, counter, machine, workerSession, workerPaneId);
+    const dynamicCwdCanary = await verifyDynamicCwdWorker(
+      ui,
+      root,
+      machine,
+      slots,
+      tmuxSock,
+      tmuxEnv,
+      { session: dynSession, paneId: dynPaneId, allowedDir, disallowedDir },
+    );
     console.log(
       JSON.stringify(
         {
           slotTarget: slotPaneId,
           workerTarget: workerPaneId,
-          slot: slotMetrics,
-          slotCopyModeExit: { inModeBefore, inModeAfter },
-          worker: workerMetrics,
+          slot,
+          slotCopyModeExit,
+          roleWindowKill,
+          worker,
+          dynamicCwdCanary,
         },
         null,
         2,
       ),
     );
   } finally {
-    await stopBenchRuntime(ui, runtime, tmuxSock, tmuxEnv, tmuxDir, root);
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    await stopBenchRuntime(state);
   }
 }
 

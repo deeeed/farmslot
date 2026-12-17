@@ -1,9 +1,82 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import path from 'node:path';
 
 import { NodeLinkFailure } from '@farmslot/protocol';
 
 const CONTROL_COMMAND_TIMEOUT_MS = 4_000;
 const IGNORED_ASYNC_PREFIXES = ['%output ', '%extended-output ', '%continue ', '%pause '];
+
+/** Explicit tmux `%error` reply to a control-mode command (distinct from pipe close or timeout). */
+export class TmuxControlCommandError extends Error {
+  readonly isCommandError = true;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'TmuxControlCommandError';
+  }
+}
+
+export function isTmuxControlCommandError(error: unknown): error is TmuxControlCommandError {
+  return error instanceof TmuxControlCommandError;
+}
+
+export interface ParsedTmuxAttach {
+  binary: string;
+  session: string;
+  target: string;
+  explicitPaneId?: string;
+}
+
+function parseVerifiedWorkerAttach(argv: readonly string[]): ParsedTmuxAttach | null {
+  if (argv[1] !== 'if-shell' || argv[2] !== '-F' || argv[3] !== '-t' || !argv[4] || !argv[5]) {
+    return null;
+  }
+  const session = /^=(.+):\d+\.\d+$/u.exec(argv[4])?.[1];
+  const paneId = /#\{==:#\{pane_id\},(%\d+)\}/u.exec(argv[5])?.[1];
+  if (!session || !paneId) return null;
+  return { binary: argv[0]!, session, target: paneId, explicitPaneId: paneId };
+}
+
+/** Extract tmux session and optional pinned pane/select target from a linked-PTY argv. */
+export function parseTmuxAttachArgv(argv: readonly string[]): ParsedTmuxAttach | null {
+  if (!argv[0] || path.basename(argv[0]) !== 'tmux') return null;
+  const verified = parseVerifiedWorkerAttach(argv);
+  if (verified) return verified;
+  let session: string | undefined;
+  let selectTarget: string | undefined;
+  let explicitPaneId: string | undefined;
+  for (let i = 1; i < argv.length - 2; i += 1) {
+    if (argv[i + 1] !== '-t' || !argv[i + 2]) continue;
+    const token = argv[i]!;
+    const arg = argv[i + 2]!;
+    if (token === 'attach-session' || token === 'attach') {
+      session = arg.replace(/^=/, '');
+    } else if (token === 'select-pane') {
+      selectTarget = arg;
+      if (/^%\d+$/u.test(arg)) explicitPaneId = arg;
+    } else if (token === 'select-window') {
+      selectTarget ??= arg;
+    }
+  }
+  if (!session) return null;
+  return {
+    binary: argv[0],
+    session,
+    target: explicitPaneId ?? selectTarget ?? `=${session}`,
+    ...(explicitPaneId ? { explicitPaneId } : {}),
+  };
+}
+
+/** The window name in a `session:window[.pane]` target, or null for a bare session, id, or numeric index. */
+export function requestedWindowName(target: string): string | null {
+  if (/^[%@]\d+$/u.test(target)) return null;
+  const separator = target.indexOf(':');
+  if (separator <= 0 || separator === target.length - 1) return null;
+  const rawWindow = target.slice(separator + 1).split('.', 1)[0] ?? '';
+  const windowName = rawWindow.replace(/^=/, '');
+  if (!windowName || /^\d+$/u.test(windowName)) return null;
+  return windowName;
+}
 
 interface PendingControlReply {
   resolve(output: string): void;
@@ -89,7 +162,7 @@ function attachControlStdoutParser(
         if (entry) {
           clearTimeout(entry.timer);
           if (ok) entry.resolve(output);
-          else entry.reject(new Error(output || line));
+          else entry.reject(new TmuxControlCommandError(output || line));
         }
       } else if (inBlock) {
         blockLines.push(line);

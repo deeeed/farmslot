@@ -1,2 +1,1 @@
-- Pipeline `tmux -C` `set-buffer` and `paste-buffer` commands into one control-pipe round-trip and track `%pane-mode-changed` (on tmux >= 3.2) plus topology events to eliminate redundant per-keystroke `display-message` probes while preserving copy-mode exit, pane pinning, and sequence receipts.
-- Enforce `TCP_NODELAY` and disable `perMessageDeflate` on the node daemon's gateway WebSocket connection.
+- Pipeline `tmux -C` `set-buffer` and `paste-buffer` commands into one control-pipe round-trip and track `%pane-mode-changed` (on tmux >= 3.2) plus topology events while verifying named window targets and keeping post-pipeline pipe disconnects fail-closed against replay.

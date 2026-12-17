@@ -13,21 +13,51 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-test('dispatches first idle keystroke synchronously with 0ms delay and coalesces while in flight', async () => {
+function createHarness(options?: { maxCoalescedBytes?: number; canSend?: () => boolean }) {
   const sent: string[] = [];
-  const gates = [deferred(), deferred()];
-  let callIndex = 0;
+  const errors: unknown[] = [];
+  const gates: Array<ReturnType<typeof deferred>> = [];
+  const waiters: Array<{ count: number; resolve: () => void }> = [];
+
+  const notify = () => {
+    for (let i = waiters.length - 1; i >= 0; i -= 1) {
+      if (sent.length >= waiters[i]!.count) {
+        waiters.splice(i, 1)[0]!.resolve();
+      }
+    }
+  };
 
   const coalescer = createTerminalInputCoalescer({
-    canSend: () => true,
+    ...(options?.maxCoalescedBytes !== undefined
+      ? { maxCoalescedBytes: options.maxCoalescedBytes }
+      : {}),
+    canSend: options?.canSend ?? (() => true),
     send: (batch) => {
       sent.push(batch);
-      return gates[callIndex++]?.promise ?? Promise.resolve();
+      const gate = deferred();
+      gates.push(gate);
+      notify();
+      return gate.promise;
     },
-    onError: (err) => {
-      throw err;
-    },
+    onError: (err) => errors.push(err),
   });
+
+  const waitForSentCount = (count: number): Promise<void> =>
+    sent.length >= count
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          waiters.push({ count, resolve });
+        });
+
+  const settleAllMicrotasks = async () => {
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  };
+
+  return { coalescer, sent, errors, gates, waitForSentCount, settleAllMicrotasks };
+}
+
+test('dispatches first idle keystroke synchronously with 0ms delay and coalesces while in flight', async () => {
+  const { coalescer, sent, errors, gates, waitForSentCount, settleAllMicrotasks } = createHarness();
 
   // First keystroke sends synchronously before enqueue() returns (0ms delay).
   coalescer.enqueue('a');
@@ -41,34 +71,23 @@ test('dispatches first idle keystroke synchronously with 0ms delay and coalesces
 
   // Settling the first RPC flushes the coalesced batch immediately.
   gates[0]!.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await waitForSentCount(2);
   assert.deepEqual(sent, ['a', 'bcdef']);
   assert.equal(coalescer.pendingCount, 0);
 
   gates[1]!.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settleAllMicrotasks();
   assert.equal(coalescer.isInFlight, false);
 
   // Idle again: next keystroke sends immediately.
   coalescer.enqueue('\r');
   assert.deepEqual(sent, ['a', 'bcdef', '\r']);
+  assert.equal(errors.length, 0);
 });
 
 test('respects maxCoalescedBytes without splitting oversized pastes mid-payload', async () => {
-  const sent: string[] = [];
-  const gate = deferred();
-  const coalescer = createTerminalInputCoalescer({
+  const { coalescer, sent, errors, gates, waitForSentCount, settleAllMicrotasks } = createHarness({
     maxCoalescedBytes: 4,
-    canSend: () => true,
-    send: (batch) => {
-      sent.push(batch);
-      return sent.length === 1 ? gate.promise : Promise.resolve();
-    },
-    onError: (err) => {
-      throw err;
-    },
   });
 
   coalescer.enqueue('1');
@@ -78,69 +97,84 @@ test('respects maxCoalescedBytes without splitting oversized pastes mid-payload'
   coalescer.enqueue('\x1b[200~oversized-paste\x1b[201~'); // stays intact as standalone chunk
 
   assert.equal(coalescer.pendingCount, 3);
-  gate.resolve();
-  await new Promise((r) => setTimeout(r, 10));
+  gates[0]!.resolve();
+  await waitForSentCount(2);
+  gates[1]!.resolve();
+  await waitForSentCount(3);
+  gates[2]!.resolve();
+  await waitForSentCount(4);
+  gates[3]!.resolve();
+  await settleAllMicrotasks();
+
   assert.deepEqual(sent, ['1', 'abcd', 'e', '\x1b[200~oversized-paste\x1b[201~']);
+  assert.equal(coalescer.isInFlight, false);
+  assert.equal(errors.length, 0);
+});
+
+test('keeps bracketed paste chunks as standalone boundaries so intervening control keys stay separate', async () => {
+  const { coalescer, sent, errors, gates, waitForSentCount, settleAllMicrotasks } = createHarness({
+    maxCoalescedBytes: 1024,
+  });
+
+  const paste1 = '\x1b[200~first\x1b[201~';
+  const paste2 = '\x1b[200~second\x1b[201~';
+
+  coalescer.enqueue('x'); // occupies in-flight slot
+  coalescer.enqueue('a');
+  coalescer.enqueue('b'); // merges with 'a' -> 'ab'
+  coalescer.enqueue(paste1); // standalone boundary (must not merge with 'ab')
+  coalescer.enqueue('\x03'); // standalone boundary (must not merge with paste1 or paste2)
+  coalescer.enqueue(paste2); // standalone boundary
+  coalescer.enqueue('y');
+  coalescer.enqueue('z'); // merges with 'y' -> 'yz'
+
+  assert.equal(coalescer.pendingCount, 5);
+  for (let i = 0; i < 5; i += 1) {
+    gates[i]!.resolve();
+    await waitForSentCount(i + 2);
+  }
+  gates[5]!.resolve();
+  await settleAllMicrotasks();
+
+  assert.deepEqual(sent, ['x', 'ab', paste1, '\x03', paste2, 'yz']);
+  assert.equal(coalescer.isInFlight, false);
+  assert.equal(errors.length, 0);
 });
 
 test('dispose and target-change guard drop unsent pending input without spilling across targets', async () => {
-  const sent: string[] = [];
-  const gate1 = deferred();
-  const coalescer1 = createTerminalInputCoalescer({
-    canSend: () => true,
-    send: (batch) => {
-      sent.push(batch);
-      return gate1.promise;
-    },
-    onError: () => undefined,
-  });
-
-  coalescer1.enqueue('a');
-  coalescer1.enqueue('b');
-  coalescer1.enqueue('c');
-  coalescer1.dispose();
-  gate1.resolve();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(sent, ['a']);
+  const h1 = createHarness();
+  h1.coalescer.enqueue('a');
+  h1.coalescer.enqueue('b');
+  h1.coalescer.enqueue('c');
+  h1.coalescer.dispose();
+  h1.gates[0]!.resolve();
+  await h1.settleAllMicrotasks();
+  assert.deepEqual(h1.sent, ['a']);
+  assert.equal(h1.coalescer.pendingCount, 0);
 
   // Target changes while in flight: canSend() turns false before next flush.
   let active = true;
-  const gate2 = deferred();
-  const sent2: string[] = [];
-  const coalescer2 = createTerminalInputCoalescer({
-    canSend: () => active,
-    send: (batch) => {
-      sent2.push(batch);
-      return gate2.promise;
-    },
-    onError: () => undefined,
-  });
-  coalescer2.enqueue('x');
-  coalescer2.enqueue('y');
+  const h2 = createHarness({ canSend: () => active });
+  h2.coalescer.enqueue('x');
+  h2.coalescer.enqueue('y');
   active = false;
-  gate2.resolve();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(sent2, ['x']);
+  h2.gates[0]!.resolve();
+  await h2.settleAllMicrotasks();
+  assert.deepEqual(h2.sent, ['x']);
+  assert.equal(h2.coalescer.pendingCount, 0);
 });
 
 test('failed batch reports onError and still drains subsequent buffered input', async () => {
-  const sent: string[] = [];
-  const errors: unknown[] = [];
-  const gate = deferred();
-
-  const coalescer = createTerminalInputCoalescer({
-    canSend: () => true,
-    send: (batch) => {
-      sent.push(batch);
-      return sent.length === 1 ? gate.promise : Promise.resolve();
-    },
-    onError: (err) => errors.push(err),
-  });
+  const { coalescer, sent, errors, gates, waitForSentCount, settleAllMicrotasks } = createHarness();
 
   coalescer.enqueue('a');
   coalescer.enqueue('bc');
-  gate.reject(new Error('transient error'));
-  await new Promise((r) => setTimeout(r, 10));
+  gates[0]!.reject(new Error('transient error'));
+  await waitForSentCount(2);
+  gates[1]!.resolve();
+  await settleAllMicrotasks();
+
   assert.equal(errors.length, 1);
   assert.deepEqual(sent, ['a', 'bc']);
+  assert.equal(coalescer.isInFlight, false);
 });
