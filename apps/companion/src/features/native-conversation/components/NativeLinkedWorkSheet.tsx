@@ -11,24 +11,28 @@ import {
   View,
 } from 'react-native';
 
-import type {
-  NativeSessionInfo,
-  NativeSessionWorkLinks,
-  NativeSessionWorkLinksInput,
-  NativeSessionWorkLinksRemoval,
+import {
+  type NativeSessionInfo,
+  type NativeSessionWorkLinks,
+  type NativeSessionWorkLinksInput,
+  type NativeSessionWorkLinksRemoval,
+  parseSessionWorkLinkInput,
+  type SessionWorkLinkItem,
+  sessionWorkLinkItems,
+  type SessionWorkLinkKind,
 } from '@farmslot/protocol';
 
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
-import {
-  LINK_KIND_PLACEHOLDER,
-  type LinkedWorkRow,
-  linkedWorkRows,
-  linkInputForKind,
-  type LinkKind,
-  requestNativeSessionLinksUpdate,
-} from '../../../lib/native-session-links';
+import { requestNativeSessionLinksUpdate } from '../../../lib/sessions-screen';
 import { colors, fonts, spacing } from '../../../lib/theme';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
+
+const LINK_KIND_PLACEHOLDER: Readonly<Record<SessionWorkLinkKind, string>> = {
+  pr: 'PR URL, owner/name#123, or #123',
+  ticket: 'ABC-123 or jira:ABC-123, optionally followed by its URL',
+  run: 'Run id',
+  drop: 'Drop id',
+};
 
 const KIND_OPTIONS = (['pr', 'ticket', 'run', 'drop'] as const).map((value) => ({
   value,
@@ -42,16 +46,16 @@ function LinkRow({
   onOpen,
   onRemove,
 }: {
-  row: LinkedWorkRow;
+  row: SessionWorkLinkItem;
   busy: boolean;
-  onOpen: (row: LinkedWorkRow) => void;
+  onOpen: (row: SessionWorkLinkItem) => void;
   onRemove: (remove: NativeSessionWorkLinksRemoval) => void;
 }) {
   return (
-    <View testID={`companion-native-link-${row.key}`} style={sheetStyles.row}>
+    <View testID={`companion-native-link-${row.kind}:${row.id}`} style={sheetStyles.row}>
       <Pressable
         accessibilityRole="link"
-        disabled={!row.target}
+        disabled={!row.url && row.kind !== 'run' && row.kind !== 'drop'}
         style={sheetStyles.rowLabel}
         onPress={() => onOpen(row)}
       >
@@ -61,7 +65,7 @@ function LinkRow({
         </Text>
       </Pressable>
       <Pressable
-        testID={`companion-native-link-remove-${row.key}`}
+        testID={`companion-native-link-remove-${row.kind}:${row.id}`}
         accessibilityRole="button"
         accessibilityHint={row.auto ? 'Auto-attachment will not add it again' : undefined}
         disabled={busy}
@@ -82,9 +86,9 @@ function AddLinkForm({
 }: {
   busy: boolean;
   error: string;
-  onLink: (kind: LinkKind, draft: string) => Promise<boolean>;
+  onLink: (kind: SessionWorkLinkKind, draft: string) => Promise<boolean>;
 }) {
-  const [kind, setKind] = useState<LinkKind>('pr');
+  const [kind, setKind] = useState<SessionWorkLinkKind>('pr');
   const [draft, setDraft] = useState('');
   const add = () => {
     void onLink(kind, draft).then((linked) => {
@@ -139,7 +143,7 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
   const [saved, setSaved] = useState<NativeSessionWorkLinks | undefined>();
   useEffect(() => setSaved(undefined), [session.id, session.workLinks]);
   const links = saved ?? session.workLinks;
-  const rows = linkedWorkRows(links);
+  const rows = sessionWorkLinkItems(links);
 
   const update = useCallback(
     async (change: {
@@ -168,8 +172,8 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
   );
 
   const link = useCallback(
-    async (kind: LinkKind, draft: string) => {
-      const parsed = linkInputForKind(kind, draft, links?.repo);
+    async (kind: SessionWorkLinkKind, draft: string) => {
+      const parsed = parseSessionWorkLinkInput(draft, { kind, defaultRepo: links?.repo });
       if (parsed.ok) return update({ add: parsed.add });
       setError(parsed.error);
       return false;
@@ -177,18 +181,19 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
     [links?.repo, update],
   );
 
-  const openRow = useCallback((row: LinkedWorkRow) => {
-    if (!row.target) return;
-    const target = row.target;
-    // The router loads on first in-app open, so the header carries no router import.
-    const opening =
-      'url' in target
-        ? Linking.openURL(target.url)
-        : import('expo-router').then(({ router }) => {
+  const openRow = useCallback((row: SessionWorkLinkItem) => {
+    const { kind, id, url } = row;
+    // Runs and drops open in-app; the router loads on first use, so the header imports none.
+    const opening = url
+      ? Linking.openURL(url)
+      : kind === 'run' || kind === 'drop'
+        ? import('expo-router').then(({ router }) => {
             setOpen(false);
-            router.push(target.href);
-          });
-    opening.catch((cause: unknown) =>
+            if (kind === 'run') router.push({ pathname: '/run/[id]', params: { id } });
+            else router.push({ pathname: '/drops', params: { drop: id } });
+          })
+        : undefined;
+    opening?.catch((cause: unknown) =>
       setError(cause instanceof Error ? cause.message : String(cause)),
     );
   }, []);
@@ -224,7 +229,7 @@ export const NativeLinkedWorkButton = memo(function NativeLinkedWorkButton({
               <ScrollView contentContainerStyle={styles.artifactsSheetList}>
                 {rows.map((row) => (
                   <LinkRow
-                    key={row.key}
+                    key={`${row.kind}:${row.id}`}
                     row={row}
                     busy={busy}
                     onOpen={openRow}

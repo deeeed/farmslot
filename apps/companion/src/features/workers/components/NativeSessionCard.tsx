@@ -2,9 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback } from 'react';
 import { type GestureResponderEvent, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { NativeSessionInfo, SessionRollup } from '@farmslot/protocol';
+import {
+  type NativeSessionInfo,
+  type SessionRollup,
+  sessionWorkLinkItems,
+} from '@farmslot/protocol';
 
-import { linkedWorkRows } from '../../../lib/native-session-links';
 import { nativeSessionStateTone, nativeSessionTitle } from '../../../lib/sessions-screen';
 import { colors, fonts, spacing } from '../../../lib/theme';
 import { workerCardsStyles as styles } from '../styles/worker-cards.styles';
@@ -27,7 +30,7 @@ export const NativeSessionCard = React.memo(function NativeSessionCard({
   onToggleWatch: (session: NativeSessionInfo, event?: GestureResponderEvent) => void;
 }) {
   const stateTone = nativeSessionStateTone(session.state);
-  const chips = linkedWorkRows(session.workLinks).map((row) => row.label);
+  const chips = sessionWorkLinkItems(session.workLinks).map((row) => row.label);
   const handlePress = useCallback(() => {
     onPress(session);
   }, [onPress, session]);

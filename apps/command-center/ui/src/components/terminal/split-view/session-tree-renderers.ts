@@ -5,6 +5,7 @@ import { repeat } from 'lit/directives/repeat.js';
 
 import {
   buildSessionControlPlaneView,
+  currentSessionSearchKeys,
   Methods,
   type NativeSessionInfo,
   type NativeSessionSearchResult,
@@ -14,11 +15,13 @@ import {
   SESSION_SEARCH_FIELD,
   sessionControlPlaneKey,
   type SessionRollup,
+  type SessionSearchAnswer,
+  sessionSearchAnswer,
   type SessionTreeNode,
 } from '@farmslot/protocol';
 
 import { colors } from '../../../styles/theme-tokens.js';
-import { viewBinding, type ViewStateBinding } from '../../../utils/view-state.js';
+import { browserViewState, viewBinding, type ViewStateBinding } from '../../../utils/view-state.js';
 
 import type { SessionAttentionStatus } from './attention-model.js';
 import type { TerminalSplitViewHost } from './types.js';
@@ -37,14 +40,21 @@ export function sessionListViewBindings(host: TerminalSplitViewHost): ViewStateB
         host._sessionGroup = value;
       },
     ),
-    viewBinding(
-      SESSION_SEARCH_FIELD,
-      () => host._workerSearch,
-      (value) => {
-        host._workerSearch = value;
+    {
+      restore: (values) => {
+        const query = values.get(SESSION_SEARCH_FIELD);
+        if (query === host._workerSearch) return false;
+        host._workerSearch = query;
+        return true;
       },
-    ),
+      // `persistSessionQuery` writes typing with replace, so Back never steps one character at a time.
+      persist: () => undefined,
+    },
   ];
+}
+
+export function persistSessionQuery(host: Pick<TerminalSplitViewHost, '_workerSearch'>): void {
+  browserViewState.set(SESSION_SEARCH_FIELD, host._workerSearch, 'replace');
 }
 
 export interface NativeSessionMatch {
@@ -80,9 +90,9 @@ export function renderSessionGroupPicker(host: TerminalSplitViewHost) {
           ${SESSION_GROUP_LABELS[mode]}
         </button>`,
     )}
-    ${host._sessionSearch.error
+    ${host._sessionSearch.errorFor(host._workerSearch)
       ? html`<span class="worker-error" role="alert" data-testid="sessions-search-error"
-          >${host._sessionSearch.error}</span
+          >${host._sessionSearch.errorFor(host._workerSearch)}</span
         >`
       : nothing}
   </div>`;
@@ -159,8 +169,9 @@ type SearchRequest = (query: string) => Promise<NativeSessionSearchResult>;
  * the query is empty or the gateway has not answered yet, so the list falls back to local text.
  */
 export class SessionSearchController {
-  hits: ReadonlySet<string> | null = null;
-  error = '';
+  /** The newest answer, tied to the query that produced it; see `keysFor`. */
+  private answer: SessionSearchAnswer | null = null;
+  private failure: { query: string; message: string } | null = null;
   private query = '';
   private seq = 0;
   private timer?: ReturnType<typeof setTimeout>;
@@ -171,18 +182,24 @@ export class SessionSearchController {
     private readonly delayMs = SESSION_SEARCH_DEBOUNCE_MS,
   ) {}
 
+  /** Server hits for exactly `query`; `null` while that query has no answer yet. */
+  keysFor(query: string): ReadonlySet<string> | null {
+    return currentSessionSearchKeys(this.answer, query);
+  }
+
+  errorFor(query: string): string {
+    return this.failure?.query === query.trim() ? this.failure.message : '';
+  }
+
   sync(raw: string): void {
     const query = raw.trim();
     if (query === this.query) return;
     this.query = query;
     clearTimeout(this.timer);
     const seq = ++this.seq;
-    if (!query) {
-      this.hits = null;
-      this.error = '';
-      return;
-    }
-    this.timer = setTimeout(() => void this.run(query, seq), this.delayMs);
+    this.answer = null;
+    this.failure = null;
+    if (query) this.timer = setTimeout(() => void this.run(query, seq), this.delayMs);
   }
 
   dispose(): void {
@@ -194,15 +211,11 @@ export class SessionSearchController {
     try {
       const result = await this.search(query);
       if (seq !== this.seq) return;
-      this.hits = new Set(
-        result.hits.map((hit) => sessionControlPlaneKey(hit.executionNodeId, hit.sessionId)),
-      );
-      this.error = '';
+      this.answer = sessionSearchAnswer(query, result);
     } catch (error) {
       if (seq !== this.seq) return;
       // A rejected query (bad qualifier) or an older gateway keeps local text matching usable.
-      this.hits = null;
-      this.error = error instanceof Error ? error.message : String(error);
+      this.failure = { query, message: error instanceof Error ? error.message : String(error) };
     }
     this.host.requestUpdate();
   }

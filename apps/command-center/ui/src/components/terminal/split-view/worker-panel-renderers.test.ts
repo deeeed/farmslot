@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
 import type {
+  CopilotRuntimeSession,
   NativeSessionInfo,
   RunListRow,
   SlotStatus,
@@ -685,11 +686,100 @@ test('#sessions search keeps native.session.search hits that local text would mi
   assert.match(html, /lane-hit/);
   assert.match(html, /closed-hit/);
   assert.doesNotMatch(html, /lane-miss/);
+  // A new query drops the old answer at once, before its own debounce or reply.
+  target._workerSearch = 'pr:9999';
+  target._sessionSearch.sync(target._workerSearch);
+  assert.equal(target._sessionSearch.keysFor('pr:9999'), null);
+  assert.doesNotMatch(renderText(renderWorkerPanel(target)), /lane-hit|closed-hit/);
   target._sessionSearch.sync('');
-  assert.equal(target._sessionSearch.hits, null);
+  assert.equal(target._sessionSearch.keysFor('pr:3012'), null);
 });
 
-test('sessionGroup and sessionQuery restore from the URL before paint and persist with defaults omitted', () => {
+test('#sessions search hits on the Co-Pilot session keep its single pinned card', async () => {
+  stored.clear();
+  mockSlots = [];
+  mockNativeSnapshots.clear();
+  const copilot = {
+    runtimeId: 'gateway-copilot',
+    status: 'running',
+    nativeSession: { sessionId: 'n-copilot', executionNodeId: 'node-a' },
+    runner: 'pi',
+    model: 'example/model',
+    autostart: true,
+    safetyTier: 'sandboxed',
+    checkout: { path: '/w', branch: 'main', head: 'abc', dirtyFileCount: 0, dirtyPaths: [] },
+    workload: {
+      severity: 'normal',
+      totals: {
+        implementation: 0,
+        review: 0,
+        reviewRework: 0,
+        ciFix: 0,
+        fullQa: 0,
+        recipe: 0,
+        prepare: 0,
+        devServer: 0,
+        copilot: 1,
+        total: 1,
+      },
+      hosts: [],
+      policy: {
+        singleton: true,
+        automaticCancellation: false,
+        automaticDispatch: false,
+        automaticFanOut: false,
+      },
+    },
+    lastDelivery: { id: 'del-1', state: 'idle', requestedAt: '2026-12-17T00:00:00.000Z' },
+    updatedAt: '2026-12-17T00:00:00.000Z',
+    dangerousLaunch: {
+      fingerprint: 'fp-1',
+      typedPhrase: 'RUN DANGEROUS COPILOT',
+      warning: 'Dangerous mode grants unrestricted tool execution.',
+      checkout: '/w',
+      branch: 'main',
+      head: 'abc',
+      dirtyFileCount: 0,
+      runner: 'pi',
+      model: 'example/model',
+      safetyTier: 'dangerous',
+    },
+  } satisfies CopilotRuntimeSession;
+  let host: TerminalSplitViewHost | undefined;
+  const settled = new Promise<void>((resolve) => {
+    host = makeHost({
+      _transportFilter: 'native',
+      _copilotSession: copilot,
+      _nativeSessions: [makeNative('n-copilot', { name: 'copilot-native' })],
+      _sessionSearch: new SessionSearchController(
+        { requestUpdate: resolve },
+        async () => ({
+          hits: [
+            {
+              sessionId: 'n-copilot',
+              executionNodeId: 'node-a',
+              updatedAt: '2026-12-17T00:00:00.000Z',
+              matchReasons: ['pr' as const],
+            },
+          ],
+          truncated: false,
+          engine: 'fts5' as const,
+          elapsedMs: 1,
+        }),
+        0,
+      ),
+    });
+  });
+  const target = host!;
+  target._workerSearch = 'pr:77';
+  assert.doesNotMatch(renderText(renderWorkerPanel(target)), /sessions-pinned-copilot/);
+  target._sessionSearch.sync(target._workerSearch);
+  await settled;
+  const html = renderText(renderWorkerPanel(target));
+  assert.equal(html.match(/data-testid="sessions-pinned-copilot"/g)?.length, 1);
+});
+
+test('sessionGroup and sessionQuery restore from the URL before paint; group persists with defaults omitted', () => {
   const params = new URLSearchParams('sessionGroup=work&sessionQuery=repo%3Adeeeed%2Ffarmslot');
   const values = {
     get: <T>(field: ViewStateField<T>) => field.read(params),
@@ -704,6 +794,7 @@ test('sessionGroup and sessionQuery restore from the URL before paint and persis
   host._sessionGroup = 'hierarchy';
   host._workerSearch = '';
   group!.persist(values);
+  // Typing never pushes history: the query is written separately with replace.
   query!.persist(values);
-  assert.equal(params.toString(), '');
+  assert.equal(params.toString(), 'sessionQuery=repo%3Adeeeed%2Ffarmslot');
 });

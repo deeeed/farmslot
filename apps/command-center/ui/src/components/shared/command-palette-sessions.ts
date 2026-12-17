@@ -10,11 +10,17 @@ import { gateway } from '../../gateway-client.js';
 
 import type { CommandPaletteItem } from './command-palette-model.js';
 
+/** `Sessions & PRs` rows and the exact query that produced them. */
+export interface PaletteSessionResults {
+  query: string;
+  items: readonly CommandPaletteItem[];
+}
+
 export const PALETTE_SESSION_SEARCH_DEBOUNCE_MS = 150;
 const PALETTE_SESSION_LIMIT = 8;
 
 export interface PaletteSessionHost {
-  sessionItems: readonly CommandPaletteItem[];
+  sessionResults: PaletteSessionResults;
   requestUpdate(): void;
 }
 
@@ -75,7 +81,7 @@ export function searchPaletteSessions(
   pending.set(host, entry);
   const query = raw.trim();
   if (!query) {
-    host.sessionItems = [];
+    host.sessionResults = { query: '', items: [] };
     host.requestUpdate();
     return Promise.resolve();
   }
@@ -95,7 +101,7 @@ export function searchPaletteSessions(
         items = [searchAllItem(query, 'Session search failed', message)];
       }
       if (pending.get(host) === entry) {
-        host.sessionItems = items;
+        host.sessionResults = { query, items };
         host.requestUpdate();
       }
       resolve();

@@ -11,6 +11,7 @@ import {
   filterCommandPaletteItems,
   stepPaletteIndex,
 } from './command-palette-model.js';
+import type { PaletteSessionResults } from './command-palette-sessions.js';
 
 @customElement('command-palette')
 export class CommandPalette extends LitElement {
@@ -19,7 +20,7 @@ export class CommandPalette extends LitElement {
 
   @state() private query = '';
   @state() private activeIndex = 0;
-  sessionItems: readonly CommandPaletteItem[] = [];
+  sessionResults: PaletteSessionResults = { query: '', items: [] };
 
   private previouslyFocusedElement: HTMLElement | null = null;
   private closedBySelection = false;
@@ -315,10 +316,10 @@ export class CommandPalette extends LitElement {
     };
 
     if (this.query.trim()) {
+      const { query, items: sessions } = this.sessionResults; // rows of this exact query only
       const buckets = new Map<CommandPaletteCategory, CommandPaletteItem[]>();
-      for (const item of [...filtered, ...this.sessionItems]) {
+      for (const item of [...filtered, ...(query === this.query.trim() ? sessions : [])])
         buckets.set(item.category, [...(buckets.get(item.category) ?? []), item]);
-      }
       for (const [category, items] of buckets) push(category, items);
     } else {
       for (const category of COMMAND_PALETTE_CATEGORY_ORDER) {

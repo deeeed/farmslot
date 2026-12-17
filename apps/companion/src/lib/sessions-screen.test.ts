@@ -1,25 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type {
-  CopilotRuntimeSession,
-  NativeSessionInfo,
-  NativeSessionWorkLinks,
-  SlotStatus,
-  TmuxWorkerNodeResult,
-  TmuxWorkerWatchEntry,
+import {
+  type CopilotRuntimeSession,
+  currentSessionSearchKeys,
+  filterSessionsBySearch,
+  type NativeSessionInfo,
+  type NativeSessionWorkLinks,
+  sessionSearchAnswer,
+  type SlotStatus,
+  type TmuxWorkerNodeResult,
+  type TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
 
-import {
-  linkedWorkRows,
-  linkInputForKind,
-  requestNativeSessionLinksUpdate,
-} from './native-session-links';
+const AT = '2026-12-17T00:00:00.000Z';
+
 import {
   buildCopilotCardModel,
   buildSessionListItems,
   buildSessionReadObservations,
-  filterNativeSessionsBySearch,
   filterStandaloneNativeSessions,
   filterWaitingStandaloneNativeSessions,
   inboxWaitingSessions,
@@ -31,12 +30,14 @@ import {
   nativeSessionTitle,
   nativeSessionTreeItems,
   partitionStandaloneNativeSessions,
+  requestNativeSessionLinksUpdate,
   resolveLocalGatewayMachine,
   resolveNativePickerSessionRoute,
   scheduleNativeSessionSearch,
   sessionsEmptyText,
   sessionTransportCounts,
   shouldObserveNativeSessions,
+  withInventoryWorkLinks,
 } from './sessions-screen';
 import { buildTmuxWorkerRows } from './tmux-workers';
 
@@ -716,24 +717,23 @@ test('WorkersScreen rows follow the shared tree: nested lanes with rollups, Repo
   );
 });
 
-test('inline search keeps native.session.search hits, including closed sessions, over local text', () => {
+test('Companion search uses the shared filter: hits for the current query union shown local matches', () => {
   const open = [lane('lane-a'), lane('lane-b')];
   const closed = makeNativeSession('closed-1', { state: 'closed', name: 'old' });
   const all = [...open, closed];
-  assert.equal(filterNativeSessionsBySearch(open, all, '  ', null), open);
-  assert.deepEqual(
-    filterNativeSessionsBySearch(open, all, 'lane-b', null).map((session) => session.id),
-    ['lane-b'],
-  );
-  assert.deepEqual(
-    filterNativeSessionsBySearch(
-      open,
-      all,
-      'state:closed',
-      new Set(['macwork/closed-1', 'macwork/lane-a']),
-    ).map((session) => session.id),
-    ['lane-a', 'closed-1'],
-  );
+  const answer = sessionSearchAnswer('state:closed', {
+    hits: [
+      { sessionId: 'closed-1', executionNodeId: 'macwork', updatedAt: AT, matchReasons: ['state'] },
+    ],
+  });
+  const ids = (query: string) =>
+    filterSessionsBySearch(open, all, query, currentSessionSearchKeys(answer, query)).map(
+      (session) => session.id,
+    );
+  assert.deepEqual(ids('lane-b'), ['lane-b']);
+  assert.deepEqual(ids('state:closed'), ['closed-1']);
+  // A stale answer never applies to the next query.
+  assert.deepEqual(ids('state:active'), []);
 });
 
 test('scheduleNativeSessionSearch maps hits to tree keys, reports errors, and drops cancelled answers', async () => {
@@ -751,7 +751,10 @@ test('scheduleNativeSessionSearch maps hits to tree keys, reports errors, and dr
       0,
     ),
   );
-  assert.deepEqual(answered, { hits: new Set(['macwork/lane-a']), error: '' });
+  assert.deepEqual(answered, {
+    answer: { query: 'pr:3012', keys: new Set(['macwork/lane-a']) },
+    failure: null,
+  });
   const failed = await new Promise((resolve) =>
     scheduleNativeSessionSearch(
       'pr:x',
@@ -762,7 +765,10 @@ test('scheduleNativeSessionSearch maps hits to tree keys, reports errors, and dr
       0,
     ),
   );
-  assert.deepEqual(failed, { hits: null, error: 'pr: must be a number' });
+  assert.deepEqual(failed, {
+    answer: null,
+    failure: { query: 'pr:x', message: 'pr: must be a number' },
+  });
   let late = false;
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -806,40 +812,16 @@ const linkedWork: NativeSessionWorkLinks = {
   dropIds: ['drop-1'],
 };
 
-test('+ Link sheet validates each kind with the shared qualifier grammar', () => {
-  const add = (kind: Parameters<typeof linkInputForKind>[0], raw: string, repo?: string) => {
-    const parsed = linkInputForKind(kind, raw, repo);
-    return parsed.ok ? JSON.stringify(parsed.add) : 'error';
-  };
-  assert.equal(
-    add('pr', '#9', 'deeeed/farmslot'),
-    '{"prs":[{"host":"github.com","repo":"deeeed/farmslot","number":9,"url":"https://github.com/deeeed/farmslot/pull/9"}]}',
-  );
-  assert.equal(add('ticket', 'linear:eng-2'), '{"tickets":[{"tracker":"linear","key":"ENG-2"}]}');
-  assert.equal(add('ticket', 'abc-7'), '{"tickets":[{"tracker":"jira","key":"ABC-7"}]}');
-  assert.equal(add('run', 'run-9'), '{"runIds":["run-9"]}');
-  assert.equal(add('drop', 'drop-9'), '{"dropIds":["drop-9"]}');
-  assert.equal(add('pr', '#9'), 'error');
-  assert.equal(add('pr', 'nope'), 'error');
-});
-
-test('linked-work rows open PRs on the web and runs or drops in app, with Dismiss for auto links', () => {
-  assert.deepEqual(
-    linkedWorkRows(linkedWork).map((row) => [row.key, row.auto, JSON.stringify(row.target)]),
-    [
-      [
-        'pr:github.com/deeeed/farmslot#3012',
-        true,
-        '{"url":"https://github.com/deeeed/farmslot/pull/3012"}',
-      ],
-      ['ticket:jira:ABC-1', false, 'null'],
-      ['run:run-1', false, '{"href":{"pathname":"/run/[id]","params":{"id":"run-1"}}}'],
-      ['drop:drop-1', false, '{"href":{"pathname":"/drops","params":{"drop":"drop-1"}}}'],
-    ],
-  );
-  assert.deepEqual(linkedWorkRows(linkedWork)[0]?.remove, {
-    prs: [{ host: 'github.com', repo: 'deeeed/farmslot', number: 3012 }],
-  });
+test('saved links from the inventory survive closing and reopening a conversation', () => {
+  const snapshot = makeNativeSession('lane-a', { name: 'lane-a' });
+  const listed = { ...snapshot, workLinks: linkedWork };
+  const opened = withInventoryWorkLinks(snapshot, [listed]);
+  assert.deepEqual(opened?.workLinks, linkedWork);
+  // Reopening yields a fresh host snapshot without links; the inventory still supplies them.
+  const reopened = withInventoryWorkLinks({ ...snapshot }, [listed]);
+  assert.deepEqual(reopened?.workLinks, linkedWork);
+  // No inventory entry keeps the snapshot object itself, so nothing re-renders.
+  assert.equal(withInventoryWorkLinks(snapshot, []), snapshot);
 });
 
 test('requestNativeSessionLinksUpdate sends native.session.links.update for the session', async () => {

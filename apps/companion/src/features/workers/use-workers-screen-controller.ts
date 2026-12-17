@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GestureResponderEvent } from 'react-native';
 
 import {
+  currentSessionSearchKeys,
   Methods,
   type NativeSessionInfo,
   type NativeSessionSearchResult,
@@ -121,7 +122,7 @@ function useWorkersScrollControls(
 }
 
 /** ADR-079 section 3: inline `native.session.search` on the Sessions tab. */
-const IDLE: NativeSessionSearchState = { hits: null, error: '' };
+const IDLE: NativeSessionSearchState = { answer: null, failure: null };
 
 function useNativeSessionSearch(query: string): NativeSessionSearchState {
   const client = useConnectionStore((state) => state.client);
@@ -166,7 +167,7 @@ export function useWorkersScreenController() {
     showClosedNative,
     sessionGroup,
     sessionQuery,
-    searchHits: search.hits,
+    searchHits: currentSessionSearchKeys(search.answer, sessionQuery),
     transportFilter,
     watchItems: watchlist.watchItems,
     workerFilter,
@@ -242,7 +243,7 @@ export function useWorkersScreenController() {
     refreshing: observations.refreshing,
     removeWatchedEntry: watchlist.removeWatchedEntry,
     removeWatchedOrchestratorItem,
-    searchError: search.error,
+    searchError: search.failure?.query === sessionQuery.trim() ? search.failure.message : '',
     sessionGroup,
     sessionQuery,
     setSessionGroup,

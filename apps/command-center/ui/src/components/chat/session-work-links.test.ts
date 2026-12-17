@@ -8,10 +8,11 @@ import type {
 } from '@farmslot/protocol';
 
 import { litBindings, litText } from '../../testing/lit-text.js';
-import type { CommandPaletteItem } from '../shared/command-palette-model.js';
+import type { PaletteSessionResults } from '../shared/command-palette-sessions.js';
 
-import { parseLinkInput, renderLinkPopover, updateSessionLinks } from './native-link-popover.js';
+import { renderLinkPopover, updateSessionLinks } from './native-link-popover.js';
 import { renderNativeSessionHeader } from './native-session-header.js';
+import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
 // Stubbed RPC port: palette searches pass their own `request`, so the default gateway is inert.
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
@@ -35,32 +36,6 @@ const links: NativeSessionWorkLinks = {
   runIds: ['run-1'],
   dropIds: [],
 };
-
-test('+ Link input reads PR URLs, short PRs, tickets, runs, and drops with the search grammar', () => {
-  const add = (raw: string, repo?: string) => {
-    const parsed = parseLinkInput(raw, repo);
-    return parsed.ok ? JSON.stringify(parsed.add) : `error: ${parsed.error}`;
-  };
-  const pr = (number: number) =>
-    JSON.stringify({
-      prs: [
-        {
-          host: 'github.com',
-          repo: 'deeeed/farmslot',
-          number,
-          url: `https://github.com/deeeed/farmslot/pull/${number}`,
-        },
-      ],
-    });
-  assert.equal(add('https://github.com/deeeed/farmslot/pull/3042'), pr(3042));
-  assert.equal(add('#7', 'deeeed/farmslot'), pr(7));
-  assert.equal(add('MANUAL-250'), '{"tickets":[{"tracker":"jira","key":"MANUAL-250"}]}');
-  assert.equal(add('linear:eng-9'), '{"tickets":[{"tracker":"linear","key":"ENG-9"}]}');
-  assert.equal(add('run:run-42'), '{"runIds":["run-42"]}');
-  assert.equal(add('artifact:drop-9'), '{"dropIds":["drop-9"]}');
-  assert.match(add('#7'), /^error: /, 'a bare number needs a repo');
-  assert.match(add(''), /^error: /);
-});
 
 test('popover offers Dismiss for auto links and Remove for manual ones, passing the removal', () => {
   const removed: unknown[] = [];
@@ -108,14 +83,32 @@ test('updateSessionLinks calls native.session.links.update with the session targ
 });
 
 test('the session header mounts the linked-work bar for chats but not worker panes', () => {
-  const session = {
+  const session: NativeSessionInfo = {
     id: 's',
-    executionNodeId: 'node-a',
+    generation: 'gen-1',
+    hostPid: 100,
     runner: 'scripted',
+    nativeSessionId: 'ns-s',
+    ownerPrincipalId: 'owner-1',
+    executionNodeId: 'node-a',
+    accountContextId: 'native-local:owner-1',
+    cwd: '/tmp/workspace',
+    executable: 'scripted',
+    version: '1.0.0',
+    mode: 'default',
+    accountMode: 'native',
     state: 'idle',
-    cwd: '/tmp',
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
     workLinks: links,
-  } as NativeSessionInfo;
+  };
   const context = {
     selectedId: 's',
     selectedNodeId: 'node-a',
@@ -135,16 +128,30 @@ test('the session header mounts the linked-work bar for chats but not worker pan
   const header = renderNativeSessionHeader(context);
   assert.match(litText(header), /<native-linked-work-bar/);
   assert.deepEqual(litBindings(header, '.session='), [session]);
-  const worker = renderNativeSessionHeader({
+  const worker: NativeWorkerViewTarget = {
+    runId: 'run-1',
+    contextId: 'ctx-1',
+    label: 'Worker',
+    readOnly: false,
+    binding: {
+      sessionId: 's',
+      executionNodeId: 'node-a',
+      ownerPrincipalId: 'owner-1',
+      leaseId: 'lease-1',
+      commandId: 'cmd-1',
+    },
+  };
+  const workerHeader = renderNativeSessionHeader({
     ...context,
-    worker: { runId: 'r', label: 'Worker' } as never,
+    worker,
   });
-  assert.doesNotMatch(litText(worker), /native-linked-work-bar/);
+  assert.doesNotMatch(litText(workerHeader), /native-linked-work-bar/);
 });
 
 function makeHost() {
+  const sessionResults: PaletteSessionResults = { query: '', items: [] };
   return {
-    sessionItems: [] as readonly CommandPaletteItem[],
+    sessionResults,
     updates: 0,
     requestUpdate() {
       this.updates += 1;
@@ -183,8 +190,9 @@ test('Cmd+K Sessions & PRs maps native.session.search hits to palette rows', asy
     0,
   );
   assert.deepEqual(queries, ['pr:3042']);
+  assert.equal(host.sessionResults.query, 'pr:3042');
   assert.deepEqual(
-    host.sessionItems.map((item) => [item.category, item.title, item.href, item.badge]),
+    host.sessionResults.items.map((item) => [item.category, item.title, item.href, item.badge]),
     [
       [
         'Sessions & PRs',
@@ -200,7 +208,10 @@ test('Cmd+K Sessions & PRs maps native.session.search hits to palette rows', asy
       ],
     ],
   );
-  assert.match(host.sessionItems[0]!.subtitle ?? '', /deeeed\/farmslot · feat\/x · matched pr/);
+  assert.match(
+    host.sessionResults.items[0]!.subtitle ?? '',
+    /deeeed\/farmslot · feat\/x · matched pr/,
+  );
 });
 
 test('only the newest query lands, failures surface as a row, and clearing empties the section', async () => {
@@ -215,10 +226,12 @@ test('only the newest query lands, failures surface as a row, and clearing empti
     0,
   );
   await Promise.all([stale, failed]);
+  // Rows carry their query, so the palette shows them only while that exact query is typed.
+  assert.equal(host.sessionResults.query, 'pr:bad');
   assert.deepEqual(
-    host.sessionItems.map((item) => [item.title, item.subtitle]),
+    host.sessionResults.items.map((item) => [item.title, item.subtitle]),
     [['Session search failed', 'pr: must be a number']],
   );
   await searchPaletteSessions(host, '   ', async () => result, 0);
-  assert.deepEqual(host.sessionItems, []);
+  assert.deepEqual(host.sessionResults.items, []);
 });

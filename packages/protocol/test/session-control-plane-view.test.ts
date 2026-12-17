@@ -3,12 +3,17 @@ import test from 'node:test';
 
 import {
   buildSessionControlPlaneView,
+  currentSessionSearchKeys,
+  filterSessionsBySearch,
   normalizeNativeSessionSearchParams,
   parseNativeSessionSearchQuery,
+  parseSessionWorkLinkInput,
   SESSION_GROUP_FIELD,
   SESSION_SEARCH_FIELD,
   type SessionControlPlaneSession,
+  sessionSearchAnswer,
   type SessionTreeNode,
+  sessionWorkLinkItems,
 } from '../src/index.js';
 import {
   companionRouteFromViewRoute,
@@ -225,4 +230,112 @@ test('search queries split free text from typed qualifiers into canonical link i
     { query: 1 },
   ])
     assert.equal(normalizeNativeSessionSearchParams(bad).ok, false, JSON.stringify(bad));
+});
+
+test('session search keeps hits only for their own query and unions them with shown local matches', () => {
+  const open = {
+    id: 'open-1',
+    executionNodeId: 'local',
+    state: 'idle' as const,
+    name: 'lane-alpha',
+    cwd: '/w/alpha',
+  };
+  const other = {
+    id: 'open-2',
+    executionNodeId: 'local',
+    state: 'idle' as const,
+    name: 'lane-beta',
+  };
+  const closed = {
+    id: 'closed-1',
+    executionNodeId: 'local',
+    state: 'closed' as const,
+    name: 'old-alpha',
+  };
+  const shown = [open, other];
+  const all = [open, other, closed];
+  const answer = sessionSearchAnswer(' pr:7 ', {
+    hits: [
+      { sessionId: 'closed-1', executionNodeId: 'local', updatedAt: AT, matchReasons: ['pr'] },
+    ],
+  });
+  const names = (list: readonly { name?: string }[]) => list.map((item) => item.name);
+  assert.deepEqual(names(filterSessionsBySearch(shown, all, '  ', null)), [
+    'lane-alpha',
+    'lane-beta',
+  ]);
+  // Local text reaches cwd but never hidden closed sessions.
+  assert.deepEqual(names(filterSessionsBySearch(shown, all, 'alpha', null)), ['lane-alpha']);
+  assert.deepEqual(
+    names(filterSessionsBySearch(shown, all, 'pr:7', currentSessionSearchKeys(answer, 'pr:7'))),
+    ['old-alpha'],
+  );
+  // An answer for an older query never applies to the next one.
+  assert.equal(currentSessionSearchKeys(answer, 'pr:8'), null);
+  assert.deepEqual(
+    names(filterSessionsBySearch(shown, all, 'pr:8', currentSessionSearchKeys(answer, 'pr:8'))),
+    [],
+  );
+});
+
+test('work-link input and items are one model for every client', () => {
+  const add = (raw: string, options?: Parameters<typeof parseSessionWorkLinkInput>[1]) => {
+    const parsed = parseSessionWorkLinkInput(raw, options);
+    return parsed.ok ? JSON.stringify(parsed.add) : 'error';
+  };
+  assert.equal(
+    add('https://github.com/deeeed/farmslot/pull/3042'),
+    '{"prs":[{"host":"github.com","repo":"deeeed/farmslot","number":3042,"url":"https://github.com/deeeed/farmslot/pull/3042"}]}',
+  );
+  assert.equal(
+    add('#7', { defaultRepo: 'a/b' }),
+    '{"prs":[{"host":"github.com","repo":"a/b","number":7,"url":"https://github.com/a/b/pull/7"}]}',
+  );
+  assert.equal(add('MANUAL-250'), '{"tickets":[{"tracker":"jira","key":"MANUAL-250"}]}');
+  assert.equal(add('linear:eng-9'), '{"tickets":[{"tracker":"linear","key":"ENG-9"}]}');
+  assert.equal(
+    add('ABC-1 https://jira.example/browse/ABC-1', { kind: 'ticket' }),
+    '{"tickets":[{"tracker":"jira","key":"ABC-1","url":"https://jira.example/browse/ABC-1"}]}',
+  );
+  assert.equal(add('run-42', { kind: 'run' }), '{"runIds":["run-42"]}');
+  assert.equal(add('artifact:drop-9'), '{"dropIds":["drop-9"]}');
+  assert.equal(add('#7'), 'error');
+  assert.equal(add(''), 'error');
+  assert.equal(add('ABC-1 extra words', { kind: 'ticket' }), 'error');
+  const items = sessionWorkLinkItems({
+    prs: [
+      {
+        host: 'github.com',
+        repo: 'a/b',
+        number: 3,
+        url: 'https://github.com/a/b/pull/3',
+        source: 'auto',
+        attachedAt: AT,
+      },
+    ],
+    tickets: [{ tracker: 'jira', key: 'ABC-1', source: 'manual', attachedAt: AT }],
+    runIds: ['run-1'],
+    dropIds: ['drop-1'],
+  });
+  assert.deepEqual(
+    items.map((item) => [
+      item.kind,
+      item.label,
+      item.auto,
+      item.url ?? null,
+      JSON.stringify(item.remove),
+    ]),
+    [
+      [
+        'pr',
+        'a/b#3',
+        true,
+        'https://github.com/a/b/pull/3',
+        '{"prs":[{"host":"github.com","repo":"a/b","number":3}]}',
+      ],
+      ['ticket', 'ABC-1', false, null, '{"tickets":[{"tracker":"jira","key":"ABC-1"}]}'],
+      ['run', 'run run-1', false, null, '{"runIds":["run-1"]}'],
+      ['drop', 'drop drop-1', false, null, '{"dropIds":["drop-1"]}'],
+    ],
+  );
 });

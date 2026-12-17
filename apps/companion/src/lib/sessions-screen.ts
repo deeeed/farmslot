@@ -6,11 +6,14 @@ import {
   isStandaloneNativeSessionWaiting,
   Methods,
   type NativeSessionInfo,
+  type NativeSessionLinksUpdateParams,
+  type NativeSessionLinksUpdateResult,
   type NativeSessionListResult,
   type NativeSessionSearchResult,
-  sessionControlPlaneKey,
   type SessionGroupMode,
   type SessionRollup,
+  type SessionSearchAnswer,
+  sessionSearchAnswer,
   type SessionTreeNode,
   type SlotStatus,
   type TmuxWorkerWatchEntry,
@@ -344,36 +347,6 @@ export function nativeSessionTreeItems(
   ]);
 }
 
-/**
- * Narrows the list to `native.session.search` hits once the gateway answers; until then a plain
- * text match keeps typing responsive. Hits may include closed sessions the list otherwise hides.
- */
-export function filterNativeSessionsBySearch(
-  shown: readonly NativeSessionInfo[],
-  all: readonly NativeSessionInfo[],
-  query: string,
-  hits: ReadonlySet<string> | null,
-): readonly NativeSessionInfo[] {
-  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return shown;
-  if (hits)
-    return all.filter((session) =>
-      hits.has(sessionControlPlaneKey(session.executionNodeId, session.id)),
-    );
-  return shown.filter((session) => {
-    const text = [
-      session.name,
-      session.id,
-      session.cwd,
-      session.workLinks?.repo,
-      session.workLinks?.branch,
-    ]
-      .join(' ')
-      .toLowerCase();
-    return terms.every((term) => text.includes(term));
-  });
-}
-
 export function buildSessionListItems(params: {
   transportFilter: SessionTransportFilter;
   copilotCard: CopilotCardModel;
@@ -444,15 +417,15 @@ export function sessionsEmptyText(params: {
 
 export const NATIVE_SESSION_SEARCH_DEBOUNCE_MS = 250;
 
+/** The newest search answer and failure, each tied to the exact query that produced it. */
 export interface NativeSessionSearchState {
-  /** `null` until the gateway answers the current query, and while the query is empty. */
-  hits: ReadonlySet<string> | null;
-  error: string;
+  answer: SessionSearchAnswer | null;
+  failure: { query: string; message: string } | null;
 }
 
 export type NativeSessionSearchRequest = (query: string) => Promise<NativeSessionSearchResult>;
 
-/** Runs one debounced search; `onResult` never fires after `cancel`. */
+/** Runs one debounced search; `onResult` never fires after cancel. */
 export function scheduleNativeSessionSearch(
   query: string,
   search: NativeSessionSearchRequest,
@@ -463,18 +436,12 @@ export function scheduleNativeSessionSearch(
   const timer = setTimeout(() => {
     search(query).then(
       (result) => {
-        if (!live) return;
-        onResult({
-          hits: new Set(
-            result.hits.map((hit) => sessionControlPlaneKey(hit.executionNodeId, hit.sessionId)),
-          ),
-          error: '',
-        });
+        if (live) onResult({ answer: sessionSearchAnswer(query, result), failure: null });
       },
       (error: unknown) => {
         // A rejected qualifier or an older gateway leaves local text matching in place.
-        if (live)
-          onResult({ hits: null, error: error instanceof Error ? error.message : String(error) });
+        const message = error instanceof Error ? error.message : String(error);
+        if (live) onResult({ answer: null, failure: { query: query.trim(), message } });
       },
     );
   }, delayMs);
@@ -482,4 +449,37 @@ export function scheduleNativeSessionSearch(
     live = false;
     clearTimeout(timer);
   };
+}
+
+/**
+ * Conversation snapshots come from the native host without gateway-owned links. Overlay the
+ * session's `hierarchy` and `workLinks` from the owner-scoped `native.session.list` inventory.
+ */
+export function withInventoryWorkLinks<T extends NativeSessionInfo>(
+  session: T | undefined,
+  inventory: readonly NativeSessionInfo[] | undefined,
+): T | undefined {
+  const listed = session
+    ? inventory?.find(
+        (item) => item.id === session.id && item.executionNodeId === session.executionNodeId,
+      )
+    : undefined;
+  if (!session || !listed || (!listed.workLinks && !listed.hierarchy)) return session;
+  return {
+    ...session,
+    ...(listed.hierarchy ? { hierarchy: listed.hierarchy } : {}),
+    ...(listed.workLinks ? { workLinks: listed.workLinks } : {}),
+  };
+}
+
+export function requestNativeSessionLinksUpdate(
+  client: { request<T>(method: string, params?: unknown): Promise<T> },
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>,
+  change: Pick<NativeSessionLinksUpdateParams, 'add' | 'remove'>,
+): Promise<NativeSessionLinksUpdateResult> {
+  return client.request<NativeSessionLinksUpdateResult>(Methods.NATIVE_SESSION_LINKS_UPDATE, {
+    sessionId: session.id,
+    executionNodeId: session.executionNodeId,
+    ...change,
+  });
 }

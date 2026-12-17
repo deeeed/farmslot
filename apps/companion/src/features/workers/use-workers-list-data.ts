@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 
 import {
+  filterSessionsBySearch,
   flattenTmuxWorkers,
   type NativeSessionInfo,
   type NativeSessionListResult,
@@ -17,7 +18,6 @@ import {
   buildCopilotCardModel,
   buildSessionListItems,
   buildSessionReadObservations,
-  filterNativeSessionsBySearch,
   partitionStandaloneNativeSessions,
   resolveLocalGatewayMachine,
   type SessionListItem,
@@ -121,7 +121,7 @@ function useNativeSessionSlice(params: {
   );
   const nativeSessions = useMemo(
     () =>
-      filterNativeSessionsBySearch(
+      filterSessionsBySearch(
         showClosedNative
           ? [...activeNativeSessions, ...closedNativeSessions]
           : activeNativeSessions,

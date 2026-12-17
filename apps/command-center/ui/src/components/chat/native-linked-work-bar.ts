@@ -9,6 +9,8 @@ import {
   type NativeSessionWorkLinks,
   type NativeSessionWorkLinksInput,
   type NativeSessionWorkLinksRemoval,
+  type SessionWorkLinkItem,
+  sessionWorkLinkItems,
 } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
@@ -19,45 +21,20 @@ let popoverModule: Promise<PopoverModule> | undefined;
 /** The popover, its parser and the update call load on first `+ Link`, never at cold start. */
 export const loadLinkPopover = () => (popoverModule ??= import('./native-link-popover.js'));
 
-export interface LinkedWorkItem {
-  kind: 'pr' | 'ticket' | 'run' | 'drop';
-  id: string;
-  label: string;
-  href?: string;
-  auto: boolean;
-  remove: NativeSessionWorkLinksRemoval;
-}
+export type LinkedWorkItem = SessionWorkLinkItem & { href?: string };
 
-/** Chips for the bar and rows for the popover; removing an `auto` link dismisses it. */
+/** The shared link items with Command Center destinations: web for PRs and tickets, routes otherwise. */
 export function linkedWorkItems(links: NativeSessionWorkLinks | undefined): LinkedWorkItem[] {
-  if (!links) return [];
-  const item = (kind: LinkedWorkItem['kind'], id: string, label: string, href?: string) => ({
-    kind,
-    id,
-    label,
-    ...(href ? { href } : {}),
-    auto: false,
+  return sessionWorkLinkItems(links).map((item) => {
+    const href =
+      item.url ??
+      (item.kind === 'run'
+        ? `#run/${encodeURIComponent(item.id)}`
+        : item.kind === 'drop'
+          ? `#drops?drop=${encodeURIComponent(item.id)}`
+          : undefined);
+    return href ? { ...item, href } : item;
   });
-  return [
-    ...links.prs.map(({ host, repo, number, url, source }) => ({
-      ...item('pr', `${host}/${repo}#${number}`, `${repo}#${number}`, url),
-      auto: source === 'auto',
-      remove: { prs: [{ host, repo, number }] },
-    })),
-    ...links.tickets.map(({ tracker, key, url, source }) => ({
-      ...item('ticket', `${tracker}:${key}`, key, url),
-      auto: source === 'auto',
-      remove: { tickets: [{ tracker, key }] },
-    })),
-    ...links.runIds.map((id) => ({
-      ...item('run', id, `run ${id.slice(0, 8)}`, `#run/${encodeURIComponent(id)}`),
-      remove: { runIds: [id] },
-    })),
-    ...links.dropIds.map((id) => ({
-      ...item('drop', id, `drop ${id.slice(0, 8)}`, `#drops?drop=${encodeURIComponent(id)}`),
-      remove: { dropIds: [id] },
-    })),
-  ];
 }
 
 @customElement('native-linked-work-bar')
@@ -220,7 +197,9 @@ export class NativeLinkedWorkBar extends LitElement {
 
   private add(): void {
     if (!this.popoverMod) return;
-    const parsed = this.popoverMod.parseLinkInput(this.draft, this.links?.repo);
+    const parsed = this.popoverMod.parseSessionWorkLinkInput(this.draft, {
+      defaultRepo: this.links?.repo,
+    });
     if (!parsed.ok) {
       this.error = parsed.error;
       return;
