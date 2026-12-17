@@ -6,6 +6,7 @@ import { property, query, state } from 'lit/decorators.js';
 import type { AgentRole, TmuxWorkerRef } from '@farmslot/protocol';
 import type { nativeWorkerTabs, NativeWorkerViewTarget } from '@farmslot/review-dispatch';
 
+import type { TerminalInputCoalescer } from './terminal-view/input-coalescer.js';
 import type { TerminalAttachment, TerminalAttachmentQueue } from './terminal-attachment-model.js';
 import type { TerminalAttachPhase } from './terminal-view-attach-model.js';
 import {
@@ -95,6 +96,9 @@ export abstract class TerminalViewState extends LitElement {
   _ptySizeCommitSeq = 0;
   _ptySizeCommitPromise?: Promise<void>;
   _ptyInputBound = false;
+  _inputCoalescer?: TerminalInputCoalescer;
+  _cachedWorkerRefJson = '';
+  _cachedWorkerRef: TmuxWorkerRef | null = null;
   _activeSubscribeIdentity: TerminalTargetIdentity | null = null;
   _activeSubscribePostmortem = false;
   _attachmentQueue?: TerminalAttachmentQueue;
@@ -103,7 +107,11 @@ export abstract class TerminalViewState extends LitElement {
   _pasteCaptureBound = false;
 
   _workerRef(): TmuxWorkerRef | null {
-    return parseWorkerRef(this.workerRefJson);
+    if (this.workerRefJson !== this._cachedWorkerRefJson) {
+      this._cachedWorkerRefJson = this.workerRefJson;
+      this._cachedWorkerRef = parseWorkerRef(this.workerRefJson);
+    }
+    return this._cachedWorkerRef;
   }
 
   _targetState(): TerminalTargetState {

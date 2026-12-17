@@ -10,6 +10,7 @@ import {
 } from '../../utils/pinned-slots.js';
 import {
   normalizeShellHashPath,
+  type PinnedNativeSessionDisplay,
   pinnedWorkerReadError,
   resolvePinnedNativeSessionDisplay,
 } from '../app-shell-nav-model.js';
@@ -17,9 +18,9 @@ import { renderChatGlyph } from '../shared/chat-icon.js';
 import { renderRunTitle } from '../shared/run-title.js';
 
 import {
-  filteredPinnedSlots,
   type PinnedSlotViewHost,
   resolvePinnedSlotShortcutView,
+  resolvePinnedWorkspacesNav,
 } from './pinned-slots-model.js';
 import type { AppShellHost } from './types.js';
 
@@ -85,10 +86,20 @@ export function renderPinnedNativeSessionShortcut(
     nativeSessionParam: host.nativeSessionParam,
     nativeNodeParam: host.nativeNodeParam,
   });
-  const ariaCurrent = pinnedAriaCurrent(view.selected, view.href, host.route);
+  return renderPinnedSessionCard(view, host.route, pin, pin.nativeSessionId);
+}
+
+/** Shared card for pinned chats and the #1 Co-Pilot shortcut; only saved pins can be unpinned. */
+export function renderPinnedSessionCard(
+  view: PinnedNativeSessionDisplay,
+  route: string,
+  pin: PinnedNativeSessionPreference | null,
+  key: string,
+) {
+  const ariaCurrent = pinnedAriaCurrent(view.selected, view.href, route);
   return guard(
     [
-      pin,
+      pin ?? key,
       ariaCurrent,
       view.displayLabel,
       view.summary,
@@ -101,7 +112,7 @@ export function renderPinnedNativeSessionShortcut(
       view.title,
     ],
     () => html`
-      <div class="fa-active-run-wrap" data-pinned-native-session=${pin.nativeSessionId}>
+      <div class="fa-active-run-wrap" data-pinned-native-session=${key}>
         <a
           class="fa-active-run ${view.selected ? 'active' : ''}"
           aria-current=${ariaCurrent}
@@ -130,18 +141,20 @@ export function renderPinnedNativeSessionShortcut(
             <span>${view.executionNodeId}</span>
           </div>
         </a>
-        <button
-          class="fa-active-run-unpin"
-          title=${`Unpin ${view.displayLabel}`}
-          aria-label=${`Unpin ${view.displayLabel}`}
-          @click=${(event: Event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            unpinWorkspace(pin);
-          }}
-        >
-          ×
-        </button>
+        ${pin
+          ? html`<button
+              class="fa-active-run-unpin"
+              title=${`Unpin ${view.displayLabel}`}
+              aria-label=${`Unpin ${view.displayLabel}`}
+              @click=${(event: Event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                unpinWorkspace(pin);
+              }}
+            >
+              ×
+            </button>`
+          : nothing}
       </div>
     `,
   );
@@ -240,22 +253,20 @@ export function renderPinnedSlotShortcut(
 }
 
 export function renderPinnedSlotsNav(host: AppShellHost) {
-  const pins = filteredPinnedSlots(host);
-  const hiddenCount = host.pinnedSlots.length - pins.length;
   if (!host._sidebarExpanded) return nothing;
+  const nav = resolvePinnedWorkspacesNav(host, host.pinnedCopilotQuery.state.status === 'loading');
   return html`
     <div class="fa-active-runs" aria-label="Pinned workspaces">
       <div class="fa-active-runs-head">
         <span>Pinned workspaces</span>
-        <span>${pins.length}${hiddenCount > 0 ? `/${host.pinnedSlots.length}` : ''}</span>
+        <span>${nav.countLabel}</span>
       </div>
+      ${nav.copilot ? renderPinnedSessionCard(nav.copilot, host.route, null, 'copilot') : nothing}
       ${renderWorkerReadStatus(host)}
-      ${pins.length === 0
-        ? html`<div class="fa-active-runs-empty">
-            ${hiddenCount > 0 ? 'hidden by filters' : 'none'}
-          </div>`
+      ${nav.emptyLabel
+        ? html`<div class="fa-active-runs-empty">${nav.emptyLabel}</div>`
         : html`${repeat(
-            pins,
+            nav.pins,
             (pin) =>
               'runId' in pin
                 ? `run:${pin.runId}`

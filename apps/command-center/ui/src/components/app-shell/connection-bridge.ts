@@ -78,23 +78,22 @@ export function bindWorkerInventory(host: AppShellHost): void {
 }
 
 export function bindPinnedNativeInventory(host: AppShellHost): void {
+  // The #1 Co-Pilot shortcut needs runtime status whether or not any native chat is pinned.
+  const observeCopilot = host.shownWorkspaceAccess === 'farm' && host.featureFlags.copilot;
+  host.pinnedCopilotQuery.setQuery(
+    observeCopilot ? resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}) : undefined,
+  );
+  if (!observeCopilot) host.pinnedCopilotSession = null;
   const hasNativePins = host.pinnedSlots.some((pin) => 'nativeSessionId' in pin);
   if (!hasNativePins) {
     host.pinnedNativeSessionsQuery.setQuery(undefined);
-    host.pinnedCopilotQuery.setQuery(undefined);
     host.pinnedNativeSessionsByKey = new Map();
-    host.pinnedCopilotSession = null;
     return;
   }
   const owner = getResourceNativeOwnerId();
   host.pinnedNativeSessionsQuery.setQuery(
     owner
       ? nativeObservationQuery<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}, owner)
-      : undefined,
-  );
-  host.pinnedCopilotQuery.setQuery(
-    host.shownWorkspaceAccess === 'farm'
-      ? resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {})
       : undefined,
   );
 }
@@ -169,6 +168,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
       host.copilotOverlayOpen = false;
     }
     bindCopilotAlertStatus(host);
+    bindPinnedNativeInventory(host);
     // Re-run the route guard: if the operator just disabled a surface while sitting
     // on its route, bounce them to fleet immediately, not on next nav.
     applyShellHash(host);

@@ -511,7 +511,7 @@ test('HANDOVER.md overwrites (never appends), bounds to 4096 bytes, redacts secr
     loadSavedMemory: async () => '',
     loadProjects: async () => [],
   });
-  assert.match(resilientBrief, /## Co-Pilot Soul \(SOUL\.md\)/);
+  assert.match(resilientBrief, /## Bundled Co-Pilot Playbook/);
   assert.doesNotMatch(resilientBrief, /## Previous session handover/);
 });
 

@@ -154,3 +154,28 @@ test('CopilotConversationAlertTracker does not alert for a pre-hydration reply w
     [],
   );
 });
+
+test('needsAttention flags a waiting session or an unanswered actionable card in the latest turn', () => {
+  const tracker = new CopilotConversationAlertTracker();
+  const choice =
+    '```farmslot-card\n{"version":1,"kind":"choice","title":"Pick","questions":[{"id":"q","prompt":"Which?","options":[{"label":"A"},{"label":"B"}]}]}\n```';
+  const turn = (id: string, start: number, text: string) => [
+    makeEvent(start, NativeSessionEventTypes.TURN_STARTED, { turnId: id }),
+    makeEvent(start + 1, NativeSessionEventTypes.TEXT_DELTA, { turnId: id, text }),
+    makeEvent(start + 2, NativeSessionEventTypes.TURN_COMPLETED, {
+      turnId: id,
+      status: 'completed',
+    }),
+  ];
+  const idle = (events: NativeSessionEvent[]) =>
+    tracker.needsAttention({ session: { id: 'copilot-1', state: 'idle' }, events });
+
+  assert.equal(idle(turn('t0', 1, 'All clear.')), false);
+  assert.equal(idle(turn('t0', 1, `Choose next:\n${choice}`)), true);
+  // The operator's answer starts a new turn, which closes the card.
+  assert.equal(idle([...turn('t0', 1, choice), ...turn('t1', 4, 'Done.')]), false);
+  assert.equal(
+    tracker.needsAttention({ session: { id: 'copilot-1', state: 'waiting' }, events: [] }),
+    true,
+  );
+});

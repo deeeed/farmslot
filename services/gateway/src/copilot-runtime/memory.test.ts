@@ -352,6 +352,6 @@ test('buildLiveCopilotBootstrapBrief wires opt-in memory and ignores unreadable 
   // Corrupt memory-config.json must never block Co-Pilot bootstrap generation.
   await writeFile(store.memoryConfigPath, '{not valid json', 'utf8');
   const resilientBrief = await buildLiveCopilotBootstrapBrief(briefArgs);
-  assert.match(resilientBrief, /## Co-Pilot Soul \(SOUL\.md\)/);
+  assert.match(resilientBrief, /## Bundled Co-Pilot Playbook/);
   assert.doesNotMatch(resilientBrief, /## Operator Memory \(Curated\)/);
 });

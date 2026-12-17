@@ -1,0 +1,2 @@
+- `copilot.soul.get` and `copilot.soul.set` return the operator custom layer in `content` (empty when unset) and the bundled playbook in `defaultContent`.
+- Added `copilotConversationNeedsAttention`, true while Co-Pilot waits on the operator for an approval or question, or has an unanswered choice, confirm, dispatch or review-gate card in its latest turn.

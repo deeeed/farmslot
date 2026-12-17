@@ -127,6 +127,26 @@ function collectAllCardIds(events: readonly NativeSessionEvent[]): Set<string> {
   return ids;
 }
 
+const ACTIONABLE_CARD_KINDS = new Set<NativeInteractiveCard['kind']>([
+  'choice',
+  'confirm',
+  'dispatch',
+  'review-gate',
+]);
+
+/**
+ * True while Co-Pilot waits on the operator: a pending approval or question (`waiting`), or an
+ * actionable card in the latest turn that no later operator message has answered yet.
+ */
+export function copilotConversationNeedsAttention(
+  snapshot: CopilotConversationSnapshotInput,
+): boolean {
+  if (snapshot.session.state === 'waiting') return true;
+  return extractAssistantText(latestTurnEvents(snapshot.events)).cards.some((card) =>
+    ACTIONABLE_CARD_KINDS.has(card.kind),
+  );
+}
+
 /**
  * Shared pure state-transition tracker detecting live Co-Pilot reply completions
  * and newly emitted interactive cards across Command Center and Companion while
@@ -159,6 +179,10 @@ export class CopilotConversationAlertTracker {
       if (oldest) set.delete(oldest);
     }
     return true;
+  }
+
+  needsAttention(snapshot: CopilotConversationSnapshotInput): boolean {
+    return copilotConversationNeedsAttention(snapshot);
   }
 
   observe(snapshot: CopilotConversationSnapshotInput, ready: boolean): CopilotAlertEvent[] {

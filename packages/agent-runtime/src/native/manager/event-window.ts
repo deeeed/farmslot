@@ -18,34 +18,61 @@ export function journalWindow(journal: string, count: number): EventWindow {
   return { before: count, journal, sizes: [], bytes: 0 };
 }
 
-/** Every this many events, the byte offset of the journal line holding the next one. */
-export const INDEX_STRIDE = 256;
-/** Journals whose index is kept; each costs one number per `INDEX_STRIDE` events. */
+/** Seek checkpoints kept per journal: a few KiB, however long the journal grows. */
+export const JOURNAL_CHECKPOINTS = 512;
+/** Journals whose seek index is kept. */
 const INDEXED_JOURNALS = 256;
 
+/**
+ * Where events start in one journal, learned while pages are read: a checkpoint every `stride`
+ * events up to `events`, whose lines end at byte `end`. A journal is only appended to; another
+ * file (inode) or a shorter one starts the index again.
+ */
 interface JournalIndex {
-  /** Bytes of complete lines indexed so far. */
-  end: number;
-  events: number;
+  ino: number;
+  stride: number;
   offsets: number[];
+  events: number;
+  end: number;
 }
 
 const journalIndexes = new Map<string, JournalIndex>();
 
+function journalIndex(path: string): JournalIndex {
+  const { ino, size } = statSync(path);
+  let index = journalIndexes.get(path);
+  journalIndexes.delete(path);
+  if (!index || index.ino !== ino || size < index.end)
+    index = { ino, stride: 256, offsets: [], events: 0, end: 0 };
+  journalIndexes.set(path, index);
+  if (journalIndexes.size > INDEXED_JOURNALS)
+    journalIndexes.delete(journalIndexes.keys().next().value!);
+  return index;
+}
+
+/** Note an event line at `offset`, the next one after the indexed ones. */
+function indexEvent(index: JournalIndex, offset: number): void {
+  if (index.events % index.stride === 0) index.offsets.push(offset);
+  index.events++;
+  if (index.offsets.length <= JOURNAL_CHECKPOINTS) return;
+  index.stride *= 2;
+  index.offsets = index.offsets.filter((_, at) => at % 2 === 0);
+}
+
 /**
- * Visit each complete line from byte `start`, with its offset; `false` stops. A journal is only
- * ever appended to, so an incomplete last line is a write still in progress and is left alone.
- * Returns the offset after the last complete line read.
+ * Visit each complete line from byte `start`, with its offset and the offset after it; `false`
+ * stops. An incomplete last line is a write still in progress and is left alone.
  */
 function scanJournalLines(
   path: string,
   start: number,
-  visit: (line: string, offset: number) => unknown,
-): number {
+  visit: (line: string, offset: number, next: number) => unknown,
+): void {
   const fd = openSync(path, 'r');
   try {
     const size = fstatSync(fd).size;
-    const chunk = Buffer.allocUnsafe(1024 * 1024);
+    // Small reads: a page usually needs a few KiB past where it starts.
+    const chunk = Buffer.allocUnsafe(64 * 1024);
     let carry = Buffer.alloc(0);
     let offset = start;
     let lineStart = start;
@@ -58,34 +85,52 @@ function scanJournalLines(
       offset += read;
       let from = 0;
       for (let newline = data.indexOf(10, from); newline !== -1; newline = data.indexOf(10, from)) {
-        if (newline > from && visit(data.toString('utf8', from, newline), lineStart) === false)
-          return lineStart + newline - from + 1;
-        lineStart += newline - from + 1;
+        const next = lineStart + newline - from + 1;
+        if (
+          newline > from &&
+          visit(data.toString('utf8', from, newline), lineStart, next) === false
+        )
+          return;
+        lineStart = next;
         from = newline + 1;
       }
       carry = Buffer.from(data.subarray(from));
     }
-    return lineStart;
   } finally {
     closeSync(fd);
   }
 }
 
-/** The journal's event index, extended over lines appended since it was last read. */
-function journalIndex(path: string): JournalIndex {
-  let index = journalIndexes.get(path);
-  journalIndexes.delete(path);
-  if (!index || statSync(path).size < index.end) index = { end: 0, events: 0, offsets: [] };
-  const extending = index;
-  extending.end = scanJournalLines(path, extending.end, (line, offset) => {
-    if (!(JSON.parse(line) as JournalEntry).event) return;
-    if (extending.events % INDEX_STRIDE === 0) extending.offsets.push(offset);
-    extending.events++;
+/**
+ * Visit the journal's events at positions `(after, last]`, starting at the nearest known line at
+ * or before `after`: a checkpoint, or the end of what is indexed. Lines passed beyond that end
+ * extend the index, so following pages to the end reads a journal about once.
+ */
+function forEachJournalEvent(
+  path: string,
+  after: number,
+  last: number,
+  visit: (event: NativeSessionEvent) => unknown,
+): boolean {
+  const index = journalIndex(path);
+  let position = 0;
+  let offset = 0;
+  const checkpoint = Math.floor(after / index.stride);
+  if (after >= index.events) [position, offset] = [index.events, index.end];
+  else if (checkpoint < index.offsets.length)
+    [position, offset] = [checkpoint * index.stride, index.offsets[checkpoint]!];
+  let stopped = false;
+  scanJournalLines(path, offset, (line, lineOffset, next) => {
+    const { event } = JSON.parse(line) as JournalEntry;
+    const indexes = lineOffset === index.end;
+    if (indexes) index.end = next;
+    if (!event) return true;
+    if (indexes) indexEvent(index, lineOffset);
+    if (++position <= after) return true;
+    if (visit(event) === false) stopped = true;
+    return !stopped && position < last;
   });
-  journalIndexes.set(path, index);
-  if (journalIndexes.size > INDEXED_JOURNALS)
-    journalIndexes.delete(journalIndexes.keys().next().value!);
-  return index;
+  return stopped;
 }
 
 /** UTF-8 bytes of an event's journal encoding. */
@@ -142,18 +187,12 @@ export function forEachEvent(
 ): void {
   const before = record.eventWindow?.before ?? 0;
   if (after < before && after < end) {
-    const last = Math.min(end, before);
-    const { offsets } = journalIndex(record.eventWindow!.journal);
-    // Seek to the indexed line at or before the cursor instead of scanning from the start.
-    const checkpoint = Math.max(0, Math.min(Math.floor(after / INDEX_STRIDE), offsets.length - 1));
-    let position = checkpoint * INDEX_STRIDE;
-    let stopped = false;
-    scanJournalLines(record.eventWindow!.journal, offsets[checkpoint] ?? 0, (line) => {
-      const { event } = JSON.parse(line) as JournalEntry;
-      if (!event || ++position <= after) return true;
-      if (visit(event) === false) stopped = true;
-      return !stopped && position < last;
-    });
+    const stopped = forEachJournalEvent(
+      record.eventWindow!.journal,
+      after,
+      Math.min(end, before),
+      visit,
+    );
     if (stopped) return;
   }
   for (let index = Math.max(after, before) - before; index < end - before; index++) {

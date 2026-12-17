@@ -12,6 +12,7 @@ import {
 import { createTerminalRuntime } from '../terminal-view-xterm.js';
 
 import { handleCommandPaste } from './clipboard-and-attachments.js';
+import { createTerminalInputCoalescer } from './input-coalescer.js';
 import type { TerminalViewHost } from './types.js';
 
 function terminalLineHeightPx(host: TerminalViewHost): number {
@@ -160,6 +161,7 @@ export function setupPtyMode(host: TerminalViewHost): void {
   const runId = host.runId;
   const role = host.role;
   const contextId = host.contextId;
+  const postmortem = host._postmortem || host.bareSession;
   const isStillCurrent = () =>
     host._ptyInputBound &&
     host._subscribeSeq === subscribeSeq &&
@@ -167,26 +169,27 @@ export function setupPtyMode(host: TerminalViewHost): void {
     host.slotId === slotId &&
     host.runId === runId &&
     host.role === role &&
-    host.contextId === contextId;
+    host.contextId === contextId &&
+    (host._postmortem || host.bareSession) === postmortem;
+  const boundWorker = host._workerRef();
+  const boundMethod = boundWorker ? Methods.TERMINAL_WORKER_INPUT : Methods.TERMINAL_INPUT;
+  const boundTargetParams = host._targetParams();
+  host._inputCoalescer?.dispose();
+  const coalescer = createTerminalInputCoalescer({
+    canSend: () => isStillCurrent() && gateway.connectionState === 'connected',
+    send: (batch) => gateway.request(boundMethod, { ...boundTargetParams, data: batch }),
+    onError: (err) => host._warn('terminal input', err),
+  });
+  host._inputCoalescer = coalescer;
   const send = (data: string) => {
-    const worker = host._workerRef();
-    // A custom key handler or async paste can outlive the worker subscription.
-    if (
-      (worker || workerRefJson) &&
-      (!host._ptyInputBound ||
-        host._subscribeSeq !== subscribeSeq ||
-        host.workerRefJson !== workerRefJson)
-    ) {
+    // A custom key handler or async paste can outlive the subscription or target binding.
+    if (!isStillCurrent()) {
+      coalescer.dispose();
       return;
     }
     const filtered = filterOutgoingTerminalInput(data, host._paneDirectedInput);
     if (!filtered) return;
-    gateway
-      .request(worker ? Methods.TERMINAL_WORKER_INPUT : Methods.TERMINAL_INPUT, {
-        ...host._targetParams(),
-        data: filtered,
-      })
-      .catch((err) => host._warn('terminal input', err));
+    coalescer.enqueue(filtered);
   };
 
   // Intercept key combos that the browser would swallow before xterm.js sees them.
