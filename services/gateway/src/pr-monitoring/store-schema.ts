@@ -2,7 +2,7 @@ import Ajv from 'ajv';
 
 import {
   assertPRMonitorConfig,
-  assertPRSlotExecutionProfile,
+  assertPRRepairExecutionProfile,
   monitoredPRKey,
 } from '@farmslot/protocol';
 
@@ -214,6 +214,9 @@ const validate = ajv.compile<PRMonitorStoreData>({
                 },
                 project: text,
                 execution: { type: 'object' },
+                tier: { enum: ['tier-a', 'tier-b', 'tier-c'] },
+                escalationReason: text,
+                workspaceId: text,
                 headSha: text,
                 incidentIds: { type: 'array', items: text, minItems: 1, uniqueItems: true },
                 createdAt: timestamp,
@@ -223,6 +226,47 @@ const validate = ajv.compile<PRMonitorStoreData>({
                 waitingReason: text,
                 nextAdmissionAt: timestamp,
               },
+            },
+          },
+          longTermMonitoring: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['handedOffAt'],
+            properties: {
+              handedOffAt: timestamp,
+              sourceRunId: text,
+              releasedSlotId: text,
+              autoTransition: { type: 'boolean' },
+            },
+          },
+          repairWorkspace: {
+            type: 'object',
+            additionalProperties: false,
+            required: [
+              'workspaceId',
+              'machine',
+              'tier',
+              'checkoutPath',
+              'headSha',
+              'headBranch',
+              'state',
+              'diskBytes',
+              'createdAt',
+              'lastUsedAt',
+            ],
+            properties: {
+              workspaceId: text,
+              machine: text,
+              tier: { enum: ['tier-a', 'tier-b'] },
+              checkoutPath: text,
+              headSha: text,
+              headBranch: text,
+              state: { enum: ['active', 'idle', 'pruning', 'pruned'] },
+              diskBytes: counter,
+              createdAt: timestamp,
+              lastUsedAt: timestamp,
+              idleExpiresAt: timestamp,
+              prunedAt: timestamp,
             },
           },
         },
@@ -239,10 +283,17 @@ export function decodeMonitorStore(value: unknown): PRMonitorStoreData {
   const ids = new Set<string>();
   const policies = new Set<string>();
   for (const policy of value.projectPolicies ?? []) {
+    const { autoHandoffToLongTermMonitoring, ...monitorConfig } = policy.config;
+    if (
+      autoHandoffToLongTermMonitoring !== undefined &&
+      typeof autoHandoffToLongTermMonitoring !== 'boolean'
+    ) {
+      throw new Error('Project policy autoHandoffToLongTermMonitoring must be a boolean');
+    }
     assertPRMonitorConfig({
-      ...policy.config,
+      ...monitorConfig,
       project: policy.project,
-      pr: { host: policy.config.account?.host, repo: 'validation/validation', number: 1 },
+      pr: { host: monitorConfig.account?.host, repo: 'validation/validation', number: 1 },
     });
     const key = JSON.stringify([policy.ownerId, policy.ownerGeneration ?? 0, policy.project]);
     if (policies.has(key)) throw new Error('Duplicate project monitoring policy');
@@ -253,7 +304,7 @@ export function decodeMonitorStore(value: unknown): PRMonitorStoreData {
     assertPRMonitorConfig(monitor.config);
     const repairIds = new Set<string>();
     for (const repair of monitor.repairs ?? []) {
-      assertPRSlotExecutionProfile(repair.execution);
+      assertPRRepairExecutionProfile(repair.execution);
       if (
         repairIds.has(repair.id) ||
         repair.incidentIds.some((id) => !monitor.incidents.some((incident) => incident.id === id))

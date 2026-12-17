@@ -194,6 +194,9 @@ export const Methods = {
   PR_WATCH_ACKNOWLEDGE: 'prWatch.acknowledge',
   PR_WATCH_REFRESH: 'prWatch.refresh',
   PR_WATCH_REPAIR: 'prWatch.repair',
+  PR_WATCH_HANDOFF: 'prWatch.handoff',
+  PR_WATCH_ESCALATE: 'prWatch.escalate',
+  PR_WATCH_PRUNE_WORKSPACE: 'prWatch.pruneWorkspace',
   PR_WATCH_PROJECT_POLICY_SET: 'prWatch.projectPolicy.set',
   PR_RULES_LIST: 'prRules.list',
   PR_RULE_PROJECT_IMPORT: 'prRules.projectImport',
@@ -476,12 +479,9 @@ export const Methods = {
   COPILOT_MEMORY_GET: 'copilot.memory.get',
   COPILOT_MEMORY_SET: 'copilot.memory.set',
   COPILOT_MEMORY_APPEND: 'copilot.memory.append',
-  // Node Health
   NODE_HEALTH: 'node.health',
   NODE_HEALTH_ALL: 'node.health.all',
-  // Screen Thumbnails
   SCREEN_THUMBNAIL: 'screen.thumbnail',
-  // Recipe
   RECIPE_RERUN: 'recipe.rerun',
   RECIPE_CANCEL: 'recipe.cancel',
   RECIPE_COMMAND: 'recipe.command',
@@ -489,11 +489,9 @@ export const Methods = {
   RECIPE_PROJECT_HOOK_RUN: 'recipe.projectHookRun',
   RUN_RECIPE_RUNS_FOR_SLOT: 'run.recipeRunsForSlot',
   RUN_RECIPE_RUNS_FOR_RUN: 'run.recipeRunsForRun',
-  // Runner model catalogs and the operator's visible defaults.
   RUNNER_MODEL_CATALOG: 'runner.modelCatalog',
   RUNNER_VISIBLE_MODELS_GET: 'runner.visibleModels.get',
   RUNNER_VISIBLE_MODELS_SET: 'runner.visibleModels.set',
-  // Shared Drops hub for live HTML boards, markdown, links, and copy-ready snippets (legacy aliases: clip.*).
   DROP_PUSH: 'drop.push',
   DROP_LIST: 'drop.list',
   CLIP_PUSH: 'clip.push',

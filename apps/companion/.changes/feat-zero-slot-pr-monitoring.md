@@ -1,0 +1,1 @@
+- Add 0-slot PR monitoring status, lazy worktree footprint and Prune, Move to Long-Term Monitoring, and Escalate to Full Slot parity in Companion `#prs`, and project monitored PRs onto Companion `#plan`.

@@ -1,14 +1,200 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
-import { viewToggleMapField } from '@farmslot/protocol';
+import {
+  formatRepairTierLabel,
+  type PlanMonitoredPRProjection,
+  type PRMonitor,
+  prMonitorZeroSlotSummary,
+  repairTierShortCode,
+  resolveRepairTier,
+  viewToggleMapField,
+} from '@farmslot/protocol';
 
 import { useViewChoice } from '../../../components/view-state';
-import { prExecutionText, prMonitorFreshness } from '../../../lib/pr-automation';
+import {
+  buildCompanionZeroSlotActions,
+  prExecutionText,
+  prMonitorFreshness,
+} from '../../../lib/pr-automation';
+import { useConnectionStore } from '../../../store/connection';
 import { styles } from '../styles/pr-automation-styles';
 import type { PRAutomationController } from '../use-pr-automation-controller';
 
 import { PRButton, PRDisclosure } from './PRControls';
+
+export const PlanMonitoredPrSection = React.memo(function PlanMonitoredPrSection({
+  visible,
+  items,
+  onOpenPrs,
+  onOpenRun,
+}: {
+  visible: boolean;
+  items: readonly PlanMonitoredPRProjection[];
+  onOpenPrs: (id: string) => void;
+  onOpenRun: (id: string) => void;
+}) {
+  if (!visible || items.length === 0) return null;
+  return (
+    <View testID="companion-plan-monitored-prs">
+      <Text style={styles.title}>0-Slot Monitored PRs ({items.length})</Text>
+      {items.map((item) => (
+        <View
+          key={item.monitorId}
+          style={styles.card}
+          testID={`companion-plan-monitored-pr-${item.monitorId}`}
+        >
+          <View style={styles.row}>
+            <Text style={styles.title} numberOfLines={1}>
+              {item.repo}#{item.prNumber}
+            </Text>
+            <Text style={styles.muted}>
+              {item.isZeroSlot ? '0-slot' : 'Active'}
+              {item.activeTierShortLabel ? ` | Tier ${item.activeTierShortLabel}` : ''}
+            </Text>
+          </View>
+          <Text style={styles.muted} numberOfLines={2}>
+            {item.title}
+          </Text>
+          <Text style={styles.muted}>
+            {item.openIncidentCount > 0
+              ? `${item.openIncidentCount} issue${item.openIncidentCount === 1 ? '' : 's'}`
+              : 'Clean'}{' '}
+            | {item.workspaceFootprintLabel}
+          </Text>
+          <View style={styles.row}>
+            <Pressable
+              testID={`companion-plan-monitored-pr-open-${item.monitorId}`}
+              onPress={() => onOpenPrs(item.monitorId)}
+            >
+              <Text style={styles.text}>Open in #prs</Text>
+            </Pressable>
+            {item.activeRepairRunId ? (
+              <Pressable
+                testID={`companion-plan-monitored-pr-run-${item.monitorId}`}
+                onPress={() => onOpenRun(item.activeRepairRunId!)}
+              >
+                <Text style={styles.text}>Repair run</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+});
+
+function PRMonitorZeroSlotSummaryLine({ monitor }: { monitor: PRMonitor }) {
+  const zeroSlot = prMonitorZeroSlotSummary(monitor);
+  const tierCode = repairTierShortCode(zeroSlot.activeTier);
+  return (
+    <Text style={styles.text} testID={`companion-pr-monitor-status-${monitor.id}`}>
+      {monitor.lifecycle} | {zeroSlot.isZeroSlot ? '0-slot' : 'Active slot'} |{' '}
+      {zeroSlot.workspaceFootprintLabel}
+      {tierCode ? ` | Tier ${tierCode}` : ''}
+    </Text>
+  );
+}
+
+function PRMonitorZeroSlotControls({
+  monitor,
+  disabled,
+  slots,
+  openRepair,
+}: {
+  monitor: import('@farmslot/protocol').PRMonitor;
+  disabled: boolean;
+  slots: readonly import('@farmslot/protocol').SlotStatus[];
+  openRepair: (monitor: import('@farmslot/protocol').PRMonitor) => void;
+}) {
+  const client = useConnectionStore((state) => state.client);
+  const zeroSlot = prMonitorZeroSlotSummary(monitor);
+  const activeRunId = monitor.activeRuns?.[0]?.id;
+  const actions = buildCompanionZeroSlotActions({
+    mutate: (method, payload) =>
+      client ? client.request(method, payload) : Promise.resolve(undefined),
+    slots,
+    openRepair,
+  });
+  return (
+    <>
+      {activeRunId ? (
+        <PRButton
+          label="Move to Long-Term Monitoring"
+          testID={`companion-pr-monitor-handoff-${monitor.id}`}
+          disabled={disabled}
+          onPress={() => actions.handoffMonitorRun(monitor, activeRunId)}
+        />
+      ) : null}
+      {zeroSlot.canPrune ? (
+        <PRButton
+          label="Prune worktree"
+          testID={`companion-pr-monitor-prune-${monitor.id}`}
+          disabled={disabled}
+          onPress={() => actions.pruneMonitorWorkspace(monitor)}
+        />
+      ) : null}
+      {zeroSlot.canEscalate ? (
+        <PRButton
+          label="Escalate to Full Slot"
+          testID={`companion-pr-monitor-escalate-${monitor.id}`}
+          disabled={disabled}
+          onPress={() => actions.escalateMonitorToFullSlot(monitor)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function PRMonitorCardActions({
+  monitor,
+  vm,
+  actions,
+}: {
+  monitor: PRMonitor;
+  vm: PRAutomationController['viewModel'];
+  actions: PRAutomationController['actions'];
+}) {
+  return (
+    <View style={styles.row}>
+      <PRButton
+        label="Configure"
+        testID={`companion-pr-monitor-edit-${monitor.id}`}
+        disabled={vm.disabled}
+        onPress={() => actions.openMonitor(monitor)}
+      />
+      <PRButton
+        label="Refresh"
+        disabled={vm.disabled || monitor.lifecycle !== 'active'}
+        onPress={() => actions.refreshMonitor(monitor)}
+      />
+      <PRButton
+        label={monitor.lifecycle === 'active' ? 'Pause' : 'Resume'}
+        testID={`companion-pr-monitor-pause-${monitor.id}`}
+        disabled={vm.disabled}
+        onPress={() =>
+          actions.monitorLifecycle(monitor, monitor.lifecycle === 'active' ? 'paused' : 'active')
+        }
+      />
+      <PRButton
+        label="Stop monitoring"
+        disabled={vm.disabled || ['stopped', 'finished'].includes(monitor.lifecycle)}
+        onPress={() => actions.monitorLifecycle(monitor, 'stopped')}
+      />
+      <PRButton
+        label="Request repair"
+        disabled={vm.disabled || monitor.lifecycle !== 'active'}
+        onPress={() => actions.openRepair(monitor)}
+      />
+      <PRMonitorZeroSlotControls
+        monitor={monitor}
+        disabled={vm.disabled}
+        slots={vm.slots}
+        openRepair={actions.openRepair}
+      />
+    </View>
+  );
+}
 
 export function PRMonitorCards({ viewModel: vm, actions }: PRAutomationController) {
   const [expanded, setExpanded] = useViewChoice(viewToggleMapField('prMonitors'));
@@ -46,11 +232,9 @@ export function PRMonitorCards({ viewModel: vm, actions }: PRAutomationControlle
           <Text style={styles.title} numberOfLines={expanded[monitor.id] ? undefined : 2}>
             {monitor.observation?.title ?? 'Awaiting PR details'}
           </Text>
-          <Text style={styles.text}>
-            {monitor.lifecycle} ·{' '}
-            {monitor.config.policy.mode === 'notify-only' ? 'Notify only' : 'Automatic repair'}
-          </Text>
+          <PRMonitorZeroSlotSummaryLine monitor={monitor} />
           <Text style={styles.muted}>
+            {monitor.config.policy.mode === 'notify-only' ? 'Notify only' : 'Automatic repair'} ·{' '}
             {prMonitorFreshness(monitor)} · {monitor.config.account.login}
           </Text>
           <PRButton
@@ -141,7 +325,8 @@ export function PRMonitorCards({ viewModel: vm, actions }: PRAutomationControlle
                 .map((repair) => (
                   <View key={repair.id} style={styles.card}>
                     <Text style={styles.text}>
-                      Repair {repair.state} · {repair.mode}
+                      Repair {repair.state} · {repair.mode} ·{' '}
+                      {formatRepairTierLabel(resolveRepairTier(repair))}
                     </Text>
                     <Text style={styles.muted}>{prExecutionText(repair.execution)}</Text>
                     {repair.waitingReason && (
@@ -160,40 +345,7 @@ export function PRMonitorCards({ viewModel: vm, actions }: PRAutomationControlle
                     )}
                   </View>
                 ))}
-              <View style={styles.row}>
-                <PRButton
-                  label="Configure"
-                  testID={`companion-pr-monitor-edit-${monitor.id}`}
-                  disabled={vm.disabled}
-                  onPress={() => actions.openMonitor(monitor)}
-                />
-                <PRButton
-                  label="Refresh"
-                  disabled={vm.disabled || monitor.lifecycle !== 'active'}
-                  onPress={() => actions.refreshMonitor(monitor)}
-                />
-                <PRButton
-                  label={monitor.lifecycle === 'active' ? 'Pause' : 'Resume'}
-                  testID={`companion-pr-monitor-pause-${monitor.id}`}
-                  disabled={vm.disabled}
-                  onPress={() =>
-                    actions.monitorLifecycle(
-                      monitor,
-                      monitor.lifecycle === 'active' ? 'paused' : 'active',
-                    )
-                  }
-                />
-                <PRButton
-                  label="Stop monitoring"
-                  disabled={vm.disabled || ['stopped', 'finished'].includes(monitor.lifecycle)}
-                  onPress={() => actions.monitorLifecycle(monitor, 'stopped')}
-                />
-                <PRButton
-                  label="Request repair"
-                  disabled={vm.disabled || monitor.lifecycle !== 'active'}
-                  onPress={() => actions.openRepair(monitor)}
-                />
-              </View>
+              <PRMonitorCardActions monitor={monitor} vm={vm} actions={actions} />
             </>
           )}
         </View>

@@ -2,16 +2,276 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
-  assertPRSlotExecutionProfile,
+  assertPRRepairExecutionProfile,
+  isPRWorkspaceExecutionProfile,
+  type PressureAdmissionDecision,
+  type PRExecutionProfile,
   type PRMonitor,
   type PRMonitorIncident,
   type PRMonitorRepair,
-  type PRSlotExecutionProfile,
+  type PRRepairExecutionProfile,
+  type PRRepairResourceGuardrails,
+  type PRRepairTier,
 } from '@farmslot/protocol';
+
+import { capturePressureAdmissionDecisionsLightweight } from '../methods/dispatch/pressure-admission.js';
+
+export const DEFAULT_MAX_CONCURRENT_LIGHT_REPAIRS = 1;
+export const DEFAULT_MAX_RETAINED_REPAIR_WORKTREES = 2;
+export const DEFAULT_MAX_REPAIR_DISK_BUDGET_BYTES = 512 * 1024 * 1024;
+export const DEFAULT_REPAIR_IDLE_TTL_MS = 15 * 60_000;
+
+const RUNTIME_E2E_PATTERN =
+  /\b(e2e|detox|maestro|simulator|emulator|ios|android|playwright|cdp|runtime|device|visual|screenshot|metro|xcode|gradle)\b/i;
+const TIER_B_CHECK_PATTERN =
+  /\b(typecheck|tsc|lint|eslint|prettier|unit|vitest|jest|schema|codegen)\b/i;
 
 export interface ManualRepairSelection {
   project: string;
-  execution: PRSlotExecutionProfile;
+  execution: PRRepairExecutionProfile;
+  tier?: PRRepairTier;
+  escalationReason?: string;
+}
+
+export interface PRRepairTierDecision {
+  tier: PRRepairTier;
+  reason: string;
+  requiresFullSlot: boolean;
+}
+
+export interface ResolvedPRRepairGuardrails {
+  maxConcurrentLightRepairs: number;
+  maxRetainedWorktrees: number;
+  maxDiskBudgetBytes: number;
+  idleTtlMs: number;
+  allowTierB: boolean;
+  tierBSharedCachePath?: string;
+}
+
+export type LightRepairRejectionCode =
+  | 'CONCURRENCY_CAP'
+  | 'WORKTREE_COUNT_CAP'
+  | 'DISK_BUDGET_CAP'
+  | 'HOST_PRESSURE'
+  | 'TIER_B_DISABLED';
+
+export type LightRepairAdmissionVerdict =
+  | { allowed: true; guardrails: ResolvedPRRepairGuardrails }
+  | {
+      allowed: false;
+      code: LightRepairRejectionCode;
+      reason: string;
+      guardrails: ResolvedPRRepairGuardrails;
+    };
+
+export interface LightRepairAdmissionInput {
+  machine: string;
+  tier: Extract<PRRepairTier, 'tier-a' | 'tier-b'>;
+  activeLightRepairs: number;
+  retainedWorktreeCount: number;
+  retainedDiskBytes: number;
+  estimatedAdditionalBytes?: number;
+  guardrails?: PRRepairResourceGuardrails;
+  pressure?: PressureAdmissionDecision;
+}
+
+function positiveInt(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : fallback;
+}
+
+export function resolvePRRepairGuardrails(
+  override?: PRRepairResourceGuardrails,
+): ResolvedPRRepairGuardrails {
+  return {
+    maxConcurrentLightRepairs: positiveInt(
+      override?.maxConcurrentLightRepairs,
+      DEFAULT_MAX_CONCURRENT_LIGHT_REPAIRS,
+    ),
+    maxRetainedWorktrees: positiveInt(
+      override?.maxRetainedWorktrees,
+      DEFAULT_MAX_RETAINED_REPAIR_WORKTREES,
+    ),
+    maxDiskBudgetBytes: positiveInt(
+      override?.maxDiskBudgetBytes,
+      DEFAULT_MAX_REPAIR_DISK_BUDGET_BYTES,
+    ),
+    idleTtlMs: positiveInt(override?.idleTtlMs, DEFAULT_REPAIR_IDLE_TTL_MS),
+    allowTierB: override?.allowTierB ?? false,
+    ...(override?.tierBSharedCachePath
+      ? { tierBSharedCachePath: override.tierBSharedCachePath }
+      : {}),
+  };
+}
+
+export function evaluateLightRepairAdmission(
+  input: LightRepairAdmissionInput,
+): LightRepairAdmissionVerdict {
+  const guardrails = resolvePRRepairGuardrails(input.guardrails);
+  if (input.tier === 'tier-b' && !guardrails.allowTierB) {
+    return {
+      allowed: false,
+      code: 'TIER_B_DISABLED',
+      reason: 'Tier B shared-cache repair is disabled; opt in explicitly for this project',
+      guardrails,
+    };
+  }
+  if (input.activeLightRepairs >= guardrails.maxConcurrentLightRepairs) {
+    return {
+      allowed: false,
+      code: 'CONCURRENCY_CAP',
+      reason: `Light repair concurrency cap reached on ${input.machine} (${input.activeLightRepairs}/${guardrails.maxConcurrentLightRepairs})`,
+      guardrails,
+    };
+  }
+  if (input.retainedWorktreeCount >= guardrails.maxRetainedWorktrees) {
+    return {
+      allowed: false,
+      code: 'WORKTREE_COUNT_CAP',
+      reason: `Retained repair worktree cap reached on ${input.machine} (${input.retainedWorktreeCount}/${guardrails.maxRetainedWorktrees})`,
+      guardrails,
+    };
+  }
+  const projectedBytes = input.retainedDiskBytes + Math.max(0, input.estimatedAdditionalBytes ?? 0);
+  if (projectedBytes > guardrails.maxDiskBudgetBytes) {
+    return {
+      allowed: false,
+      code: 'DISK_BUDGET_CAP',
+      reason: `Repair worktree disk budget exceeded on ${input.machine} (${projectedBytes} > ${guardrails.maxDiskBudgetBytes} bytes)`,
+      guardrails,
+    };
+  }
+  const pressure =
+    input.pressure ??
+    capturePressureAdmissionDecisionsLightweight([input.machine]).get(input.machine);
+  if (!pressure || pressure.outcome === 'rejected') {
+    const detail =
+      pressure?.outcome === 'rejected'
+        ? pressure.reason || 'host memory/CPU pressure too high'
+        : 'host pressure telemetry unavailable';
+    return {
+      allowed: false,
+      code: 'HOST_PRESSURE',
+      reason: `Host pressure prevents off-slot PR repair on ${input.machine}: ${detail}`,
+      guardrails,
+    };
+  }
+  return { allowed: true, guardrails };
+}
+
+export function classifyPRRepairTier(
+  incidents: readonly PRMonitorIncident[],
+  options: {
+    execution?: PRExecutionProfile;
+    requestedTier?: PRRepairTier;
+    escalate?: boolean;
+    escalationReason?: string;
+    guardrails?: PRRepairResourceGuardrails;
+    defaultTier?: PRRepairTier;
+  } = {},
+): PRRepairTierDecision {
+  if (options.escalate || options.requestedTier === 'tier-c') {
+    return {
+      tier: 'tier-c',
+      reason: options.escalationReason ?? 'Explicit operator escalation to full slot',
+      requiresFullSlot: true,
+    };
+  }
+  for (const incident of incidents) {
+    if (RUNTIME_E2E_PATTERN.test(`${incident.signal.checkName ?? ''} ${incident.signal.summary}`)) {
+      return {
+        tier: 'tier-c',
+        reason: `Runtime/UI/E2E incident requires full-slot reproduction: ${incident.signal.summary}`,
+        requiresFullSlot: true,
+      };
+    }
+  }
+  const allowTierB = options.guardrails?.allowTierB === true;
+  if (options.requestedTier === 'tier-b') {
+    return allowTierB
+      ? {
+          tier: 'tier-b',
+          reason: 'Requested Tier B shared-cache/CoW worktree',
+          requiresFullSlot: false,
+        }
+      : {
+          tier: 'tier-a',
+          reason: 'Tier B not opted in; falling back to Tier A zero-install',
+          requiresFullSlot: false,
+        };
+  }
+  if (options.execution && isPRWorkspaceExecutionProfile(options.execution)) {
+    const profileTier = options.execution.repairTier ?? options.defaultTier;
+    if (profileTier === 'tier-b' && allowTierB) {
+      return {
+        tier: 'tier-b',
+        reason: 'Workspace profile opted into Tier B',
+        requiresFullSlot: false,
+      };
+    }
+    if (
+      allowTierB &&
+      incidents.some((inc) =>
+        TIER_B_CHECK_PATTERN.test(`${inc.signal.checkName ?? ''} ${inc.signal.summary}`),
+      )
+    ) {
+      return {
+        tier: 'tier-b',
+        reason: 'Lint/typecheck/unit failure routed to opt-in Tier B',
+        requiresFullSlot: false,
+      };
+    }
+    return {
+      tier: 'tier-a',
+      reason: 'Default Tier A zero-install detached-HEAD worktree',
+      requiresFullSlot: false,
+    };
+  }
+  if (options.requestedTier === 'tier-a' || options.defaultTier === 'tier-a') {
+    return {
+      tier: 'tier-a',
+      reason: 'Default Tier A zero-install detached-HEAD worktree',
+      requiresFullSlot: false,
+    };
+  }
+  return {
+    tier: 'tier-c',
+    reason: 'Slot execution profile selected for full-slot repair',
+    requiresFullSlot: true,
+  };
+}
+
+export function buildTierRepairInstructions(
+  monitor: Pick<PRMonitor, 'config' | 'incidents' | 'observation'>,
+  incidentIds: readonly string[],
+  tier: PRRepairTier,
+): string {
+  const headBranch = monitor.observation?.repairAccess?.headBranch ?? '<pr-branch>';
+  const incidentLines = monitor.incidents
+    .filter((incident) => incidentIds.includes(incident.id))
+    .map((incident) => `${incident.id}: ${incident.signal.summary}\n${incident.signal.url}`)
+    .join('\n');
+  if (tier === 'tier-a') {
+    return [
+      'Repair tier: Tier A (zero-install detached-HEAD worktree).',
+      'Constraints: Do NOT run yarn install, npm ci, pod install, gradle builds, simulators, or dev servers.',
+      `Push changes via: git push origin HEAD:refs/heads/${headBranch} after verifying expected remote HEAD.`,
+      'Rely on remote CI for full verification. If runtime/UI proof is required, stop and escalate to Tier C.',
+      'Handle these observed PR incidents without changing monitoring policy:',
+      incidentLines,
+    ].join('\n');
+  }
+  if (tier === 'tier-b') {
+    return [
+      'Repair tier: Tier B (shared-cache / CoW detached-HEAD worktree).',
+      'Constraints: Use pre-linked shared cache or CoW dependencies for fast lint/typecheck/unit checks only. Do NOT boot simulators, emulators, or Metro dev servers.',
+      `Push changes via: git push origin HEAD:refs/heads/${headBranch} after verifying expected remote HEAD.`,
+      'Handle these observed PR incidents without changing monitoring policy:',
+      incidentLines,
+    ].join('\n');
+  }
+  return `Repair tier: Tier C (full-slot escalation).\nHandle these observed PR incidents without changing monitoring policy:\n${incidentLines}`;
 }
 
 export function monitorRepairIsOpen(repair: PRMonitorRepair): boolean {
@@ -37,6 +297,78 @@ export function automaticRepairIncidentReason(
   return undefined;
 }
 
+function collectEligibleRepairIncidents(
+  monitor: PRMonitor,
+  manual: ManualRepairSelection | undefined,
+  now: number,
+): PRMonitorIncident[] {
+  return monitor.incidents.filter((incident) => {
+    if (incident.resolvedAt) return false;
+    if (manual) {
+      delete incident.handledAt;
+      delete incident.resumeCondition;
+      delete incident.snoozedUntil;
+      delete incident.waitingReason;
+      return true;
+    }
+    const reason = automaticRepairIncidentReason(monitor, incident, now);
+    if (reason) {
+      incident.waitingReason = reason;
+      return false;
+    }
+    delete incident.waitingReason;
+    return true;
+  });
+}
+
+function buildOrUpdateRepairRequest(
+  monitor: PRMonitor,
+  eligible: PRMonitorIncident[],
+  project: string,
+  execution: PRRepairExecutionProfile,
+  manual: ManualRepairSelection | undefined,
+  now: number,
+): PRMonitorRepair {
+  const policy = monitor.config.policy;
+  const tierDecision = classifyPRRepairTier(eligible, {
+    execution,
+    requestedTier: manual?.tier,
+    escalate: manual?.tier === 'tier-c',
+    escalationReason: manual?.escalationReason,
+    defaultTier: policy.mode === 'automatic-repair' ? policy.defaultTier : undefined,
+  });
+  const existing = monitor.repairs?.find((repair) => monitorRepairIsOpen(repair));
+  const request: PRMonitorRepair = existing ?? {
+    id: randomUUID(),
+    mode: manual ? 'manual' : 'automatic',
+    state: 'pending',
+    project,
+    execution: structuredClone(execution),
+    tier: tierDecision.tier,
+    ...(manual?.escalationReason ? { escalationReason: manual.escalationReason } : {}),
+    headSha: monitor.observation!.headSha,
+    incidentIds: [],
+    createdAt: new Date(now).toISOString(),
+  };
+  if (manual) {
+    request.mode = 'manual';
+    delete request.nextAdmissionAt;
+  }
+  if (manual || request.mode === 'automatic') {
+    request.project = project;
+    request.execution = structuredClone(execution);
+    request.tier = tierDecision.tier;
+    if (manual?.escalationReason) request.escalationReason = manual.escalationReason;
+    else if (tierDecision.tier === 'tier-c' && tierDecision.reason) {
+      request.escalationReason = tierDecision.reason;
+    }
+  }
+  request.headSha = monitor.observation!.headSha;
+  request.incidentIds = eligible.map((incident) => incident.id).sort();
+  if (!existing) (monitor.repairs ??= []).push(request);
+  return request;
+}
+
 /** Mutates only the transaction's private monitor copy. Observation does not consume attempts. */
 export function planMonitorRepair(
   monitor: PRMonitor,
@@ -56,7 +388,6 @@ export function planMonitorRepair(
   )
     return undefined;
   if (!manual && pendingManual) {
-    // Preserve the operator's requested scope, pruning issues resolved while waiting.
     pendingManual.incidentIds = pendingManual.incidentIds.filter((id) =>
       monitor.incidents.some((incident) => incident.id === id && !incident.resolvedAt),
     );
@@ -69,25 +400,9 @@ export function planMonitorRepair(
   const execution =
     manual?.execution ?? (policy.mode === 'automatic-repair' ? policy.execution : undefined);
   if (!project || !execution)
-    throw new Error('Repair needs a project and explicit slot/model configuration');
-  assertPRSlotExecutionProfile(execution);
-  const eligible = monitor.incidents.filter((incident) => {
-    if (incident.resolvedAt) return false;
-    if (manual) {
-      delete incident.handledAt;
-      delete incident.resumeCondition;
-      delete incident.snoozedUntil;
-      delete incident.waitingReason;
-      return true;
-    }
-    const reason = automaticRepairIncidentReason(monitor, incident, now);
-    if (reason) {
-      incident.waitingReason = reason;
-      return false;
-    }
-    delete incident.waitingReason;
-    return true;
-  });
+    throw new Error('Repair needs a project and explicit slot/workspace/model configuration');
+  assertPRRepairExecutionProfile(execution);
+  const eligible = collectEligibleRepairIncidents(monitor, manual, now);
   if (!eligible.length) {
     const pending = monitor.repairs?.find(
       (repair) => monitorRepairIsOpen(repair) && !repair.runId && repair.mode === 'automatic',
@@ -98,27 +413,7 @@ export function planMonitorRepair(
     }
     return undefined;
   }
-  const existing = monitor.repairs?.find((repair) => monitorRepairIsOpen(repair));
-  const request: PRMonitorRepair = existing ?? {
-    id: randomUUID(),
-    mode: manual ? 'manual' : 'automatic',
-    state: 'pending',
-    project,
-    execution: structuredClone(execution),
-    headSha: monitor.observation.headSha,
-    incidentIds: [],
-    createdAt: new Date(now).toISOString(),
-  };
-  if (manual) request.mode = 'manual';
-  if (manual) delete request.nextAdmissionAt;
-  if (manual || request.mode === 'automatic') {
-    request.project = project;
-    request.execution = structuredClone(execution);
-  }
-  request.headSha = monitor.observation.headSha;
-  request.incidentIds = eligible.map((incident) => incident.id).sort();
-  if (!existing) (monitor.repairs ??= []).push(request);
-  return request;
+  return buildOrUpdateRepairRequest(monitor, eligible, project, execution, manual, now);
 }
 
 export function monitorRepairRefusal(

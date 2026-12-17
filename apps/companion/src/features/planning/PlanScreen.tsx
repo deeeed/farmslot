@@ -25,6 +25,7 @@ import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
+import { PlanMonitoredPrSection } from '../pr-automation/components/PRMonitorCards';
 
 import {
   buildPlanListItems,
@@ -415,6 +416,12 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
               off-slot reviews
             </Text>
           ) : null}
+          <PlanMonitoredPrSection
+            visible={state.segment === 'graph'}
+            items={state.monitoredPrs}
+            onOpenPrs={actions.openMonitoredPr}
+            onOpenRun={actions.openRun}
+          />
 
           {summary.constrainedMachine ? (
             <Text style={styles.constrainedHint}>
@@ -476,18 +483,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
         {state.error ? <Text style={styles.error}>{state.error}</Text> : null}
       </View>
     ),
-    [
-      actions,
-      digest,
-      scrollY,
-      state.activePlansCount,
-      state.afkMode,
-      state.busyKey,
-      state.digestDismissed,
-      state.error,
-      state.notice,
-      summary,
-    ],
+    [actions, digest, scrollY, state, summary],
   );
 
   const renderItem = useCallback(

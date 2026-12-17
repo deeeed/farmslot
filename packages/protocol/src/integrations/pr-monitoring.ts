@@ -4,6 +4,7 @@ import type {
   PRExecutionProfile,
   PRMonitorConfig,
   PRMonitorPolicy,
+  PRRepairExecutionProfile,
   PRSlotExecutionChoice,
   PRSlotExecutionProfile,
   PRSourceAccount,
@@ -68,25 +69,15 @@ export function monitoredPRUrl(pr: MonitoredPRIdentity): string {
   return `https://${pr.host.toLowerCase()}/${pr.repo}/pull/${pr.number}`;
 }
 
-export function assertPRExecutionProfile(value: unknown): asserts value is PRExecutionProfile {
-  record(value, 'execution');
-  if ('slotPolicy' in value === 'workspacePolicy' in value) {
-    throw new Error('execution must specify exactly one of slotPolicy or workspacePolicy');
-  }
-  const workspace = 'workspacePolicy' in value;
-  fields(
-    value,
-    workspace
-      ? ['workspacePolicy', 'models', 'transport', 'nativeProfile']
-      : ['slotPolicy', 'models'],
-    'execution',
-  );
+function assertWorkspaceExecutionOptions(value: Record<string, unknown>) {
   if (
-    workspace &&
-    value.transport !== undefined &&
-    value.transport !== 'tmux' &&
-    value.transport !== 'native'
+    value.repairTier !== undefined &&
+    value.repairTier !== 'tier-a' &&
+    value.repairTier !== 'tier-b'
   ) {
+    throw new Error('execution.repairTier must be tier-a or tier-b');
+  }
+  if (value.transport !== undefined && value.transport !== 'tmux' && value.transport !== 'native') {
     throw new Error('execution.transport must be tmux or native');
   }
   const nativeProfile =
@@ -96,6 +87,23 @@ export function assertPRExecutionProfile(value: unknown): asserts value is PRExe
   if (nativeProfile && value.transport !== 'native') {
     throw new Error('execution.nativeProfile requires native transport');
   }
+  return nativeProfile;
+}
+
+export function assertPRExecutionProfile(value: unknown): asserts value is PRExecutionProfile {
+  record(value, 'execution');
+  if ('slotPolicy' in value === 'workspacePolicy' in value) {
+    throw new Error('execution must specify exactly one of slotPolicy or workspacePolicy');
+  }
+  const workspace = 'workspacePolicy' in value;
+  fields(
+    value,
+    workspace
+      ? ['workspacePolicy', 'models', 'transport', 'nativeProfile', 'repairTier']
+      : ['slotPolicy', 'models'],
+    'execution',
+  );
+  const nativeProfile = workspace ? assertWorkspaceExecutionOptions(value) : undefined;
   const policyPath = workspace ? 'execution.workspacePolicy' : 'execution.slotPolicy';
   const policy = workspace ? value.workspacePolicy : value.slotPolicy;
   record(policy, policyPath);
@@ -159,12 +167,29 @@ export function assertPRSlotExecutionProfile(
   }
 }
 
+export function assertPRRepairExecutionProfile(
+  value: unknown,
+): asserts value is PRRepairExecutionProfile {
+  assertPRExecutionProfile(value);
+  if (isPRWorkspaceExecutionProfile(value) && !value.repairTier) {
+    throw new Error('execution must use a slot policy or an explicit repairTier workspace profile');
+  }
+}
+
 export function assertPRMonitorPolicy(value: unknown): asserts value is PRMonitorPolicy {
   record(value, 'policy');
   if (value.mode === 'notify-only') fields(value, ['mode'], 'policy');
   else if (value.mode === 'automatic-repair') {
-    fields(value, ['mode', 'execution'], 'policy');
-    assertPRSlotExecutionProfile(value.execution);
+    fields(value, ['mode', 'execution', 'defaultTier'], 'policy');
+    assertPRRepairExecutionProfile(value.execution);
+    if (
+      value.defaultTier !== undefined &&
+      value.defaultTier !== 'tier-a' &&
+      value.defaultTier !== 'tier-b' &&
+      value.defaultTier !== 'tier-c'
+    ) {
+      throw new Error('policy.defaultTier must be tier-a, tier-b, or tier-c');
+    }
   } else throw new Error('policy.mode must be notify-only or automatic-repair');
 }
 

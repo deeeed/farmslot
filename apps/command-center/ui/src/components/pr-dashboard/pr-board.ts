@@ -51,6 +51,13 @@ import {
   type PRLayout,
 } from './pr-board-url-state.js';
 import { buildPRDashboardScopeSummary } from './pr-filters.js';
+import {
+  latestActivityTs,
+  RECOMMENDATION_LABEL,
+  recommendationColor,
+  renderPRDetailHandoffAction,
+  renderPRRowZeroSlotBadges,
+} from './pr-monitor-form.js';
 import { PR_REVIEW_QUEUE_GROUPS, prReviewQueue } from './pr-review-queue.js';
 import { prReviewReadiness, reviewRunLabel } from './pr-review-status.js';
 import {
@@ -78,51 +85,11 @@ import { prWorkspaceStyles } from './pr-workspace-styles.js';
 
 type PRSortMode = 'group' | 'date';
 
-function latestActivityTs(pr: PRStatus): number {
-  if (pr.botComments?.length) {
-    const newest = pr.botComments.reduce(
-      (max, c) => Math.max(max, Date.parse(c.createdAt) || 0),
-      0,
-    );
-    if (newest > 0) return newest;
-  }
-  // Fallback: PR number as a weak proxy (higher number = more recent).
-  return pr.pr;
-}
-
 interface KanbanColumn {
   id: string;
   label: string;
   color: string;
   filter: (pr: PRStatus) => boolean;
-}
-
-const RECOMMENDATION_LABEL: Record<string, string> = {
-  WORKING: 'Working',
-  NEEDS_ATTENTION: 'Needs Attn',
-  IN_REVIEW: 'In Review',
-  READY: 'Ready',
-  WAITING_FOR_MERGE: 'Wait Merge',
-  MERGED: 'Merged',
-  CLOSED_WITHOUT_MERGE: 'Closed',
-};
-
-function recommendationColor(rec: string | undefined): string {
-  switch (rec) {
-    case 'WORKING':
-      return colors.accentHover;
-    case 'NEEDS_ATTENTION':
-      return colors.statusFail;
-    case 'IN_REVIEW':
-      return colors.statusWarn;
-    case 'READY':
-    case 'MERGED':
-      return colors.statusOk;
-    case 'WAITING_FOR_MERGE':
-      return '#818cf8';
-    default:
-      return colors.textSecondary;
-  }
 }
 
 // Merged / closed columns are history: rendered only behind the "Show history"
@@ -1278,6 +1245,7 @@ export class PRBoard extends LitElement {
                 >${reason.label}</span
               >`
             : nothing}
+        ${renderPRRowZeroSlotBadges(entry.monitors)}
         <span class="rec-chip" style="color:${color};border-color:${color}">${label}</span>
       </span>
     </button>`;
@@ -1411,6 +1379,18 @@ export class PRBoard extends LitElement {
     `;
   }
 
+  private _renderDetailSubheader(selected: PRWorkspaceEntry) {
+    return html`${renderPRDetailHandoffAction({
+      prNumber: selected.key.pr,
+      project: selected.project,
+      runs: getState().runs,
+      monitors: selected.monitors,
+      onHandoff: async (runId) => {
+        await gateway.request(Methods.PR_WATCH_HANDOFF, { runId }, 60_000);
+        this.requestUpdate();
+      },
+    })}${this._pane === 'review' ? this._renderReviewStatus(selected) : nothing}`;
+  }
   render() {
     const { visible: entries, hiddenTerminal } = this._partitionEntries();
     const selected = entries.find((entry) => prKeyEqual(entry.key, this._selectedPr));
@@ -1690,7 +1670,7 @@ export class PRBoard extends LitElement {
                               : 'Take over (under my guard)'}
                           </button>`
                         : nothing}
-                      ${this._pane === 'review' ? this._renderReviewStatus(selected) : nothing}
+                      ${this._renderDetailSubheader(selected)}
                       <div class="detail-tabs" role="tablist" aria-label="Selected PR">
                         ${(['overview', 'monitoring', 'review'] as const).map(
                           (pane) =>

@@ -1,26 +1,266 @@
-import { html, LitElement, nothing } from 'lit';
+import { html, LitElement, nothing, type TemplateResult } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   assertPRMonitorConfig,
   type ConfigGitHubAccountsResult,
+  DEFAULT_PR_REVIEW_OPTIONS,
   isPRWorkspaceExecutionProfile,
   monitoredPRUrl,
   parseGitHubPullUrl,
   type PRExecutionProfile,
+  type PRMonitor,
   type PRMonitorConfig,
+  prMonitorZeroSlotSummary,
+  prReviewBlockedReason,
+  type PRReviewIntent,
+  prReviewWorkflow,
+  type PRRuleActionRecord,
+  type PRRuleNotification,
   type PRSourceAccount,
+  type PRStatus,
+  type PRTeamProfile,
+  type QueueItem,
+  reasoningEffortLabel,
+  repairTierShortCode,
+  type RunListRow,
   type SlotStatus,
+  workspacePolicyTargetLabel,
 } from '@farmslot/protocol';
 
 import '../shared/choice-picker.js';
 import './pr-execution-picker.js';
 import './pr-github-account-picker.js';
 
+import { colors } from '../../styles/theme-tokens.js';
 import type { ChoicePicker } from '../shared/choice-picker.js';
 
+import { findHandoffCandidateRunForPR } from './pr-automation-cards.js';
 import { prAutomationStyles } from './pr-automation-styles.js';
 import { newPRExecution } from './pr-execution-picker.js';
+import { reviewRunLabel } from './pr-review-status.js';
+
+function formatCardTime(value?: string) {
+  return value ? new Date(value).toLocaleString() : 'Not observed yet';
+}
+function cardRunLink(id?: string) {
+  return id ? html`<a href=${`#runs?run=${encodeURIComponent(id)}`}>Open run</a>` : nothing;
+}
+
+export function reviewCard(
+  intent: PRReviewIntent,
+  teams: PRTeamProfile[],
+  runs: RunListRow[],
+  queue: QueueItem[],
+  disabled: boolean,
+  decide: (id: string, action: 'accept' | 'defer') => void,
+  contextual = false,
+  blockedReason?: string,
+) {
+  const run = runs.find((item) => item.id === intent.runId);
+  const queued = queue.find((item) => item.id === intent.queueItemId);
+  const trace = run?.repeatReviewContext?.session;
+  const active = intent.contributions.filter((item) => item.eligible);
+  const reviewBlock =
+    blockedReason ??
+    active.map((source) => prReviewBlockedReason(source.reviewObservation)).find(Boolean);
+  const controllable =
+    !intent.runId &&
+    !reviewBlock &&
+    active.length > 0 &&
+    !['running', 'completed', 'failed', 'withdrawn'].includes(intent.status);
+  return html`<article class="card" data-review-id=${intent.id} data-review-status=${intent.status}>
+    <div class="row">
+      ${contextual
+        ? nothing
+        : html`<a href=${monitoredPRUrl(intent.pr)} target="_blank" rel="noopener noreferrer"
+            >${intent.pr.repo}#${intent.pr.number}</a
+          >`}<span
+        >Review run:
+        ${reviewBlock && !intent.runId ? 'Not needed' : reviewRunLabel(intent.status)}</span
+      ><span class="muted">${intent.reviewProfile} · Round ${intent.round ?? 1}</span>
+    </div>
+    ${!intent.runId ? html`<p class="muted">No run has started for this request.</p>` : nothing}
+    <p>
+      <code>${intent.headSha.slice(0, 12)}</code> ${intent.reviewedSha
+        ? html` · Reviewed <code>${intent.reviewedSha.slice(0, 12)}</code>`
+        : nothing}
+    </p>
+    ${reviewBlock
+      ? html`<p class="muted">${reviewBlock}</p>`
+      : intent.waitingReason
+        ? html`<p class="muted">${intent.waitingReason}</p>`
+        : nothing}
+    <details class="review-config-details">
+      <summary>Review setup and matching rules</summary>
+      ${intent.contributions.map((source) => {
+        const review = source.review ?? DEFAULT_PR_REVIEW_OPTIONS;
+        const execution = source.execution;
+        return html`<div>
+          <p>
+            ${teams.find((team) => team.id === source.teamId)?.config.name ?? 'Team'} ·
+            ${source.submissionId ? 'Direct request' : 'Trigger rule'}${source.eligible
+              ? ''
+              : ' · no longer eligible'}
+          </p>
+          <p class="muted">
+            ${prReviewWorkflow(review) === 'qa'
+              ? review.qaProfileId
+                ? `QA · ${review.qaProfileId}`
+                : 'QA'
+              : `${review.mode.toUpperCase()} · Review`}
+          </p>
+          ${execution
+            ? html`<p class="muted">
+                ${execution.workspacePolicy ? 'Review machines:' : 'Slots:'}
+                ${execution.workspacePolicy
+                  ? workspacePolicyTargetLabel(execution.workspacePolicy)
+                  : execution.slotPolicy.kind === 'exact'
+                    ? execution.slotPolicy.slotId
+                    : execution.slotPolicy.allowedSlots.join(', ')}<br />Models:
+                ${execution.models
+                  .map(
+                    (model) =>
+                      `${model.runner}/${model.model}${model.effort ? `/${model.effort}` : ''}`,
+                  )
+                  .join(' → ')}
+              </p>`
+            : nothing}
+          ${source.configurationErrors.map((error) => html`<p class="error">${error}</p>`)}
+          <p class="muted">${source.reasons.join('; ')}</p>
+        </div>`;
+      })}
+    </details>
+    ${run?.slotId
+      ? html`<p>
+          Assigned ${run.slotId} ·
+          ${run.metrics.runner}/${run.metrics.model}/${reasoningEffortLabel(run.effort)}
+        </p>`
+      : queued?.slotId
+        ? html`<p>
+            Selected ${queued.slotId} · ${queued.model}/${reasoningEffortLabel(queued.effort)}
+          </p>`
+        : nothing}
+    ${trace
+      ? html`<p>
+          Session
+          ${trace.continuity}${trace.refusalReason
+            ? ` · ${trace.refusalReason}`
+            : ''}${trace.sessionId ? ` · ${trace.sessionId}` : ''}
+        </p>`
+      : nothing}
+    <div class="row actions">
+      ${cardRunLink(intent.runId)}<button
+        ?disabled=${disabled || !controllable || intent.status === 'needs-configuration'}
+        @click=${() => decide(intent.id, 'accept')}
+      >
+        Start review</button
+      ><button ?disabled=${disabled || !controllable} @click=${() => decide(intent.id, 'defer')}>
+        Defer
+      </button>
+    </div>
+  </article>`;
+}
+
+export function ruleNotificationCard(
+  note: PRRuleNotification,
+  disabled: boolean,
+  acknowledge: () => void,
+) {
+  return html`<article class="card" data-rule-notification=${note.id}>
+    <h3>${note.teamName} · ${note.ruleName}</h3>
+    <a href=${monitoredPRUrl(note.pr)} target="_blank" rel="noopener noreferrer"
+      >${note.pr.repo}#${note.pr.number}: ${note.title}</a
+    >
+    <p>${note.reasons.join('; ')}</p>
+    <p class="muted">
+      ${formatCardTime(note.createdAt)} · ${note.current ? 'Current match' : 'Historical match'}
+    </p>
+    ${note.acknowledgedAt
+      ? html`<p class="muted">Acknowledged ${formatCardTime(note.acknowledgedAt)}</p>`
+      : html`<button
+          data-testid="pr-rule-notification-ack"
+          ?disabled=${disabled}
+          @click=${acknowledge}
+        >
+          Acknowledge
+        </button>`}
+  </article>`;
+}
+
+export function ruleActionCard(action: PRRuleActionRecord, disabled: boolean, open: () => void) {
+  return html`<article class="card" data-rule-monitor-action=${action.id}>
+    <h3>
+      ${action.ruleName} · ${action.kind === 'monitor' ? 'Monitor enrollment' : 'Notification'}
+    </h3>
+    <p>${action.subject.pr.repo}#${action.subject.pr.number} · ${action.status}</p>
+    ${action.error ? html`<p class="error">${action.error}</p>` : nothing}
+    ${action.monitorId
+      ? html`<button ?disabled=${disabled} @click=${open}>Open monitor</button>`
+      : nothing}
+  </article>`;
+}
+
+export function latestActivityTs(pr: PRStatus): number {
+  if (pr.botComments?.length) {
+    const newest = pr.botComments.reduce(
+      (max, c) => Math.max(max, Date.parse(c.createdAt) || 0),
+      0,
+    );
+    if (newest > 0) return newest;
+  }
+  return pr.pr;
+}
+export const RECOMMENDATION_LABEL: Record<string, string> = {
+  WORKING: 'Working',
+  NEEDS_ATTENTION: 'Needs Attn',
+  IN_REVIEW: 'In Review',
+  READY: 'Ready',
+  WAITING_FOR_MERGE: 'Wait Merge',
+  MERGED: 'Merged',
+  CLOSED_WITHOUT_MERGE: 'Closed',
+};
+export function recommendationColor(rec: string | undefined): string {
+  if (rec === 'WORKING') return colors.accentHover;
+  if (rec === 'NEEDS_ATTENTION') return colors.statusFail;
+  if (rec === 'IN_REVIEW') return colors.statusWarn;
+  if (rec === 'READY' || rec === 'MERGED') return colors.statusOk;
+  return rec === 'WAITING_FOR_MERGE' ? '#818cf8' : colors.textSecondary;
+}
+export function renderPRRowZeroSlotBadges(
+  monitors: readonly PRMonitor[],
+): TemplateResult | typeof nothing {
+  const active = monitors.find((item) => item.lifecycle === 'active');
+  const summary = active ? prMonitorZeroSlotSummary(active) : null;
+  if (!summary?.isZeroSlot) return nothing;
+  const tierCode = repairTierShortCode(summary.activeTier);
+  return html`<span
+    class="reason-chip reason-tone-info"
+    data-testid="pr-row-zero-slot-badge"
+    title=${`0-slot monitoring (${summary.workspaceFootprintLabel})`}
+    >0-slot${tierCode ? ` | Tier ${tierCode}` : ''}</span
+  >`;
+}
+export function renderPRDetailHandoffAction(params: {
+  prNumber: number;
+  project?: string;
+  runs: readonly RunListRow[];
+  monitors: readonly PRMonitor[];
+  onHandoff: (runId: string) => Promise<void> | void;
+}): TemplateResult | typeof nothing {
+  const alreadyZeroSlot = params.monitors.some(
+    (m) => m.lifecycle === 'active' && prMonitorZeroSlotSummary(m).isZeroSlot,
+  );
+  const run = findHandoffCandidateRunForPR(params.prNumber, params.project, params.runs);
+  if (!run || alreadyZeroSlot) return nothing;
+  return html`<button
+    class="guard-toggle"
+    data-testid="pr-move-long-term-monitoring"
+    @click=${() => void params.onHandoff(run.id)}
+  >
+    Move to Long-Term Monitoring
+  </button>`;
+}
 
 export interface PRMonitorFormSave {
   config: PRMonitorConfig;
@@ -61,7 +301,10 @@ export class PRMonitorForm extends LitElement {
       this.project = config.project ?? '';
       this.automatic = config.policy.mode === 'automatic-repair';
       this.execution =
-        config.policy.mode === 'automatic-repair' ? config.policy.execution : newPRExecution();
+        config.policy.mode === 'automatic-repair' &&
+        !isPRWorkspaceExecutionProfile(config.policy.execution)
+          ? config.policy.execution
+          : newPRExecution();
       this.pollMinutes = config.pollIntervalMs / 60_000;
       this.cooldownMinutes = config.cooldownMs / 60_000;
       this.attempts = config.automaticAttemptLimit;

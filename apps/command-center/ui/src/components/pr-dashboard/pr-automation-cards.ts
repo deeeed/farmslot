@@ -1,22 +1,107 @@
 import { html, nothing } from 'lit';
 
 import {
-  DEFAULT_PR_REVIEW_OPTIONS,
+  formatRepairTierLabel,
+  isPRWorkspaceExecutionProfile,
+  Methods,
   monitoredPRUrl,
   type PRMonitor,
-  prReviewBlockedReason,
-  type PRReviewIntent,
-  prReviewWorkflow,
-  type PRRuleActionRecord,
-  type PRRuleNotification,
-  type PRTeamProfile,
-  type QueueItem,
-  reasoningEffortLabel,
+  prMonitorZeroSlotSummary,
+  type PRSlotExecutionProfile,
+  repairTierShortCode,
+  resolveRepairTier,
   type RunListRow,
-  workspacePolicyTargetLabel,
+  type SlotStatus,
 } from '@farmslot/protocol';
+import type { CommandMethod } from '@farmslot/protocol/client-cache';
 
-import { reviewRunLabel } from './pr-review-status.js';
+export function findHandoffCandidateRunForPR(
+  prNumber: number,
+  project: string | undefined,
+  runs: readonly RunListRow[],
+): RunListRow | undefined {
+  return runs.find(
+    (run) =>
+      run.prNumber === prNumber &&
+      (!project || run.project === project) &&
+      (run.status === 'ci-watching' ||
+        run.status === 'monitoring' ||
+        run.status === 'paused' ||
+        run.detachedCiWatch === true ||
+        Boolean(run.slotId && !['done', 'cancelled', 'failed'].includes(run.status))),
+  );
+}
+
+export async function dispatchMonitorCardMutation(params: {
+  action: string;
+  monitor: PRMonitor;
+  incidentOrRunId?: string;
+  slots: readonly SlotStatus[];
+  mutate: <T>(method: CommandMethod, payload: unknown) => Promise<T | undefined>;
+  openEdit: () => void;
+  openRepair: () => void;
+}): Promise<void> {
+  const { action, monitor, incidentOrRunId, slots, mutate, openEdit, openRepair } = params;
+  if (action === 'edit') return openEdit();
+  if (action === 'repair') return openRepair();
+  const base = { id: monitor.id, revision: monitor.revision };
+  if (action === 'prune-workspace') {
+    await mutate(Methods.PR_WATCH_PRUNE_WORKSPACE, base);
+    return;
+  }
+  if (action === 'handoff') {
+    const runId = incidentOrRunId ?? monitor.activeRuns?.[0]?.id;
+    if (runId) await mutate(Methods.PR_WATCH_HANDOFF, { runId });
+    return;
+  }
+  if (action === 'escalate') {
+    const slot = slots.find(
+      (s) =>
+        (!monitor.config.project || s.project === monitor.config.project) && s.enabled !== false,
+    );
+    const execution: PRSlotExecutionProfile | undefined =
+      monitor.config.policy.mode === 'automatic-repair' &&
+      !isPRWorkspaceExecutionProfile(monitor.config.policy.execution)
+        ? structuredClone(monitor.config.policy.execution)
+        : slot
+          ? {
+              slotPolicy: { kind: 'exact', slotId: slot.slot },
+              models: [
+                {
+                  runner: slot.runner || 'claude',
+                  model: slot.model || 'opus',
+                  effort: null,
+                  mode: 'warm',
+                },
+              ],
+            }
+          : undefined;
+    if (execution && monitor.config.project) {
+      await mutate(Methods.PR_WATCH_ESCALATE, {
+        ...base,
+        project: monitor.config.project,
+        execution,
+        reason: 'Escalated to full slot from #prs',
+      });
+      return;
+    }
+    return openRepair();
+  }
+  if (action === 'refresh') await mutate(Methods.PR_WATCH_REFRESH, { id: monitor.id });
+  else if (action === 'acknowledge' || action === 'snooze')
+    await mutate(Methods.PR_WATCH_ACKNOWLEDGE, {
+      ...base,
+      incidentId: incidentOrRunId,
+      ...(action === 'snooze'
+        ? { snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() }
+        : {}),
+    });
+  else
+    await mutate(Methods.PR_WATCH_LIFECYCLE, {
+      ...base,
+      lifecycle: action === 'pause' ? 'paused' : action === 'resume' ? 'active' : 'stopped',
+    });
+}
 
 function time(value?: string) {
   return value ? new Date(value).toLocaleString() : 'Not observed yet';
@@ -25,43 +110,56 @@ function runLink(id?: string) {
   return id ? html`<a href=${`#runs?run=${encodeURIComponent(id)}`}>Open run</a>` : nothing;
 }
 
-export function ruleNotificationCard(
-  note: PRRuleNotification,
-  disabled: boolean,
-  acknowledge: () => void,
-) {
-  return html`<article class="card" data-rule-notification=${note.id}>
-    <h3>${note.teamName} · ${note.ruleName}</h3>
-    <a href=${monitoredPRUrl(note.pr)} target="_blank" rel="noopener noreferrer"
-      >${note.pr.repo}#${note.pr.number}: ${note.title}</a
-    >
-    <p>${note.reasons.join('; ')}</p>
-    <p class="muted">
-      ${time(note.createdAt)} · ${note.current ? 'Current match' : 'Historical match'}
-    </p>
-    ${note.acknowledgedAt
-      ? html`<p class="muted">Acknowledged ${time(note.acknowledgedAt)}</p>`
-      : html`<button
-          data-testid="pr-rule-notification-ack"
-          ?disabled=${disabled}
-          @click=${acknowledge}
-        >
-          Acknowledge
-        </button>`}
-  </article>`;
+function renderMonitorZeroSlotBadges(monitor: PRMonitor) {
+  const zeroSlot = prMonitorZeroSlotSummary(monitor);
+  const tierCode = repairTierShortCode(zeroSlot.activeTier);
+  const activeRepair = monitor.repairs?.find(
+    (repair) => repair.state !== 'finished' && repair.state !== 'cancelled',
+  );
+  return html`${zeroSlot.isZeroSlot
+      ? html`<span class="monitor-badge" data-testid="pr-monitor-zero-slot-badge">0-slot</span>`
+      : nothing}${tierCode
+      ? html`<span class="monitor-badge attention" data-testid="pr-monitor-tier-badge"
+          >Tier ${tierCode}</span
+        >`
+      : nothing}<span class="monitor-badge" data-testid="pr-monitor-workspace-footprint"
+      >${zeroSlot.workspaceFootprintLabel}</span
+    >${activeRepair
+      ? html`<span class="monitor-badge attention">Repair ${activeRepair.state}</span>`
+      : nothing}`;
 }
-
-export function ruleActionCard(action: PRRuleActionRecord, disabled: boolean, open: () => void) {
-  return html`<article class="card" data-rule-monitor-action=${action.id}>
-    <h3>
-      ${action.ruleName} · ${action.kind === 'monitor' ? 'Monitor enrollment' : 'Notification'}
-    </h3>
-    <p>${action.subject.pr.repo}#${action.subject.pr.number} · ${action.status}</p>
-    ${action.error ? html`<p class="error">${action.error}</p>` : nothing}
-    ${action.monitorId
-      ? html`<button ?disabled=${disabled} @click=${open}>Open monitor</button>`
-      : nothing}
-  </article>`;
+function renderMonitorZeroSlotActions(
+  monitor: PRMonitor,
+  disabled: boolean,
+  act: (action: string, monitor: PRMonitor, incidentId?: string) => void,
+) {
+  const zeroSlot = prMonitorZeroSlotSummary(monitor);
+  const work = monitor.activeRuns ?? [];
+  return html`${work.length
+    ? html`<button
+        data-testid="pr-monitor-handoff"
+        ?disabled=${disabled}
+        @click=${() => act('handoff', monitor, work[0]?.id)}
+      >
+        Move to Long-Term Monitoring
+      </button>`
+    : nothing}${zeroSlot.canPrune
+    ? html`<button
+        data-testid="pr-monitor-prune-workspace"
+        ?disabled=${disabled}
+        @click=${() => act('prune-workspace', monitor)}
+      >
+        Prune worktree
+      </button>`
+    : nothing}${zeroSlot.canEscalate
+    ? html`<button
+        data-testid="pr-monitor-escalate"
+        ?disabled=${disabled}
+        @click=${() => act('escalate', monitor)}
+      >
+        Escalate to Full Slot
+      </button>`
+    : nothing}`;
 }
 
 export function monitorCard(
@@ -83,9 +181,6 @@ export function monitorCard(
       Date.now() - Date.parse(observation.checkedAt) > monitor.config.pollIntervalMs + 60_000);
   const minutes = monitor.config.pollIntervalMs / 60_000;
   const interval = minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes} min`;
-  const activeRepair = monitor.repairs?.find(
-    (repair) => repair.state !== 'finished' && repair.state !== 'cancelled',
-  );
   return html`<details
     ?open=${expanded}
     class="card monitor-card"
@@ -138,9 +233,7 @@ export function monitorCard(
                         ? `${incidents.length} issue${incidents.length === 1 ? '' : 's'}`
                         : 'No issues detected'}
             </span>
-            ${activeRepair
-              ? html`<span class="monitor-badge attention">Repair ${activeRepair.state}</span>`
-              : nothing}
+            ${renderMonitorZeroSlotBadges(monitor)}
           </span>
         </span>
         ${contextual
@@ -259,7 +352,8 @@ export function monitorCard(
         .map(
           (repair) =>
             html`<p class="attention">
-              Repair ${repair.state}: ${repair.waitingReason ?? ''} ${runLink(repair.runId)}
+              Repair ${repair.state} (${formatRepairTierLabel(resolveRepairTier(repair))}):
+              ${repair.waitingReason ?? ''} ${runLink(repair.runId)}
             </p>`,
         )}
       <div class="row actions">
@@ -270,6 +364,7 @@ export function monitorCard(
         >
           Check now
         </button>
+        ${renderMonitorZeroSlotActions(monitor, disabled, act)}
         <button
           data-testid="pr-monitor-edit"
           ?disabled=${disabled}
@@ -307,119 +402,4 @@ export function monitorCard(
       </p>
     </div>
   </details>`;
-}
-
-export function reviewCard(
-  intent: PRReviewIntent,
-  teams: PRTeamProfile[],
-  runs: RunListRow[],
-  queue: QueueItem[],
-  disabled: boolean,
-  decide: (id: string, action: 'accept' | 'defer') => void,
-  contextual = false,
-  blockedReason?: string,
-) {
-  const run = runs.find((item) => item.id === intent.runId);
-  const queued = queue.find((item) => item.id === intent.queueItemId);
-  const trace = run?.repeatReviewContext?.session;
-  const active = intent.contributions.filter((item) => item.eligible);
-  const reviewBlock =
-    blockedReason ??
-    active.map((source) => prReviewBlockedReason(source.reviewObservation)).find(Boolean);
-  const controllable =
-    !intent.runId &&
-    !reviewBlock &&
-    active.length > 0 &&
-    !['running', 'completed', 'failed', 'withdrawn'].includes(intent.status);
-  return html`<article class="card" data-review-id=${intent.id} data-review-status=${intent.status}>
-    <div class="row">
-      ${contextual
-        ? nothing
-        : html`<a href=${monitoredPRUrl(intent.pr)} target="_blank" rel="noopener noreferrer"
-            >${intent.pr.repo}#${intent.pr.number}</a
-          >`}<span
-        >Review run:
-        ${reviewBlock && !intent.runId ? 'Not needed' : reviewRunLabel(intent.status)}</span
-      ><span class="muted">${intent.reviewProfile} · Round ${intent.round ?? 1}</span>
-    </div>
-    ${!intent.runId ? html`<p class="muted">No run has started for this request.</p>` : nothing}
-    <p>
-      <code>${intent.headSha.slice(0, 12)}</code> ${intent.reviewedSha
-        ? html` · Reviewed <code>${intent.reviewedSha.slice(0, 12)}</code>`
-        : nothing}
-    </p>
-    ${reviewBlock
-      ? html`<p class="muted">${reviewBlock}</p>`
-      : intent.waitingReason
-        ? html`<p class="muted">${intent.waitingReason}</p>`
-        : nothing}
-    <details class="review-config-details">
-      <summary>Review setup and matching rules</summary>
-      ${intent.contributions.map((source) => {
-        const review = source.review ?? DEFAULT_PR_REVIEW_OPTIONS;
-        const execution = source.execution;
-        return html`<div>
-          <p>
-            ${teams.find((team) => team.id === source.teamId)?.config.name ?? 'Team'} ·
-            ${source.submissionId ? 'Direct request' : 'Trigger rule'}${source.eligible
-              ? ''
-              : ' · no longer eligible'}
-          </p>
-          <p class="muted">
-            ${prReviewWorkflow(review) === 'qa'
-              ? review.qaProfileId
-                ? `QA · ${review.qaProfileId}`
-                : 'QA'
-              : `${review.mode.toUpperCase()} · Review`}
-          </p>
-          ${execution
-            ? html`<p class="muted">
-                ${execution.workspacePolicy ? 'Review machines:' : 'Slots:'}
-                ${execution.workspacePolicy
-                  ? workspacePolicyTargetLabel(execution.workspacePolicy)
-                  : execution.slotPolicy.kind === 'exact'
-                    ? execution.slotPolicy.slotId
-                    : execution.slotPolicy.allowedSlots.join(', ')}<br />Models:
-                ${execution.models
-                  .map(
-                    (model) =>
-                      `${model.runner}/${model.model}${model.effort ? `/${model.effort}` : ''}`,
-                  )
-                  .join(' → ')}
-              </p>`
-            : nothing}
-          ${source.configurationErrors.map((error) => html`<p class="error">${error}</p>`)}
-          <p class="muted">${source.reasons.join('; ')}</p>
-        </div>`;
-      })}
-    </details>
-    ${run?.slotId
-      ? html`<p>
-          Assigned ${run.slotId} ·
-          ${run.metrics.runner}/${run.metrics.model}/${reasoningEffortLabel(run.effort)}
-        </p>`
-      : queued?.slotId
-        ? html`<p>
-            Selected ${queued.slotId} · ${queued.model}/${reasoningEffortLabel(queued.effort)}
-          </p>`
-        : nothing}
-    ${trace
-      ? html`<p>
-          Session
-          ${trace.continuity}${trace.refusalReason
-            ? ` · ${trace.refusalReason}`
-            : ''}${trace.sessionId ? ` · ${trace.sessionId}` : ''}
-        </p>`
-      : nothing}
-    <div class="row actions">
-      ${runLink(intent.runId)}<button
-        ?disabled=${disabled || !controllable || intent.status === 'needs-configuration'}
-        @click=${() => decide(intent.id, 'accept')}
-      >
-        Start review</button
-      ><button ?disabled=${disabled || !controllable} @click=${() => decide(intent.id, 'defer')}>
-        Defer
-      </button>
-    </div>
-  </article>`;
 }

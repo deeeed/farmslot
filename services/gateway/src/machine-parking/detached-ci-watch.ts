@@ -84,6 +84,8 @@ export interface DetachedCiWatchDependencies {
   requiresFinalOperatorGate?(run: Run): boolean;
   /** Invoked when a watched PR merges or pushes a new head SHA for stacked child restack. */
   onParentPrObserved?(observation: DetachedParentPrObservation): Promise<void> | void;
+  /** Optional ADR-078 callback invoked after a detached watch settles to enroll 0-slot long-term PR monitoring. */
+  onLongTermMonitoringHandoff?(run: Run): Promise<void> | void;
   now(): string;
 }
 
@@ -233,6 +235,10 @@ function defaultDetachedCiWatchDeps(): DetachedCiWatchDependencies {
         mergeSha: observation.mergeSha,
       });
     },
+    onLongTermMonitoringHandoff: async (run) => {
+      const { invokeAutoLongTermHandoff } = await import('../pr-monitoring/service.js');
+      await invokeAutoLongTermHandoff(run);
+    },
     fetchStatus: defaultFetchDetachedCiStatus,
     now: () => new Date().toISOString(),
   };
@@ -288,6 +294,19 @@ async function notifyParentPrObserved(
         error instanceof Error ? error.message : String(error)
       }`,
     );
+  }
+}
+
+async function emitSettledDetachedRun(
+  deps: DetachedCiWatchDependencies,
+  updated: Run,
+  needsDecision: boolean,
+): Promise<void> {
+  await deps.persistRun(updated, 'detached-ci-watch-settled');
+  await deps.emit(Events.RUN_UPDATED, { run: updated });
+  if (!needsDecision) {
+    await deps.emit(Events.RUN_COMPLETED, { run: updated });
+    await deps.onLongTermMonitoringHandoff?.(updated);
   }
 }
 
@@ -385,11 +404,7 @@ export async function pollDetachedCiWatchOnce(
             },
           });
 
-      await deps.persistRun(updated, 'detached-ci-watch-settled');
-      await deps.emit(Events.RUN_UPDATED, { run: updated });
-      if (!needsDecision) {
-        await deps.emit(Events.RUN_COMPLETED, { run: updated });
-      }
+      await emitSettledDetachedRun(deps, updated, needsDecision);
       settled += 1;
       continue;
     }

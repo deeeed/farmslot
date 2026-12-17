@@ -36,12 +36,7 @@ import { getState } from '../../state.js';
 import { navigateHash } from '../../utils/url-state.js';
 import type { ChoicePicker } from '../shared/choice-picker.js';
 
-import {
-  monitorCard,
-  reviewCard,
-  ruleActionCard,
-  ruleNotificationCard,
-} from './pr-automation-cards.js';
+import { dispatchMonitorCardMutation, monitorCard } from './pr-automation-cards.js';
 import { PRAutomationController } from './pr-automation-controller.js';
 import {
   createPRDraftId,
@@ -59,7 +54,12 @@ import {
 } from './pr-automation-url-state.js';
 import { type PRKey, prKeyEqual, prReviewDispatchHash } from './pr-board-url-state.js';
 import { newPRExecution } from './pr-execution-picker.js';
-import type { PRMonitorFormSave } from './pr-monitor-form.js';
+import {
+  type PRMonitorFormSave,
+  reviewCard,
+  ruleActionCard,
+  ruleNotificationCard,
+} from './pr-monitor-form.js';
 import { prPushPanel } from './pr-push-panel.js';
 import { sourceProgress } from './pr-source-progress.js';
 import type { PRProjectImportRequest, PRTeamForm } from './pr-team-form.js';
@@ -287,6 +287,12 @@ export class PRAutomationPanel extends LitElement {
         'This browser could not save the draft. Save to the gateway before leaving.';
     }
   }
+  private slotRepairExecution(monitor?: PRMonitor) {
+    return monitor?.config.policy.mode === 'automatic-repair' &&
+      !isPRWorkspaceExecutionProfile(monitor.config.policy.execution)
+      ? structuredClone(monitor.config.policy.execution)
+      : newPRExecution();
+  }
   private restoreRoute() {
     const route = this.pendingRoute!;
     this.pendingRoute = undefined;
@@ -320,10 +326,7 @@ export class PRAutomationPanel extends LitElement {
         this.selectedMonitor = this.controller.monitors.monitors.find((item) => item.id === target);
         this.initialConfig = this.selectedMonitor?.config;
         this.repairProject = this.selectedMonitor?.config.project ?? '';
-        this.repairExecution =
-          this.selectedMonitor?.config.policy.mode === 'automatic-repair'
-            ? structuredClone(this.selectedMonitor.config.policy.execution)
-            : newPRExecution();
+        this.repairExecution = this.slotRepairExecution(this.selectedMonitor);
       }
       if (!this.target()) {
         this.editor = undefined;
@@ -446,36 +449,24 @@ export class PRAutomationPanel extends LitElement {
     }
   }
   private async actOnMonitor(action: string, monitor: PRMonitor, incidentId?: string) {
-    if (action === 'edit') {
-      this.openMonitor(monitor);
-      return;
-    }
-    if (action === 'repair') {
-      this.selectedMonitor = monitor;
-      this.repairProject = monitor.config.project ?? '';
-      this.repairExecution =
-        monitor.config.policy.mode === 'automatic-repair'
-          ? structuredClone(monitor.config.policy.execution)
-          : newPRExecution();
-      this.openEditor('repair');
-      return;
-    }
-    const params = { id: monitor.id, revision: monitor.revision };
-    if (action === 'refresh')
-      await this.controller.mutate(Methods.PR_WATCH_REFRESH, { id: monitor.id });
-    else if (action === 'acknowledge' || action === 'snooze')
-      await this.controller.mutate(Methods.PR_WATCH_ACKNOWLEDGE, {
-        ...params,
-        incidentId,
-        ...(action === 'snooze'
-          ? { snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() }
-          : {}),
-      });
-    else
-      await this.controller.mutate(Methods.PR_WATCH_LIFECYCLE, {
-        ...params,
-        lifecycle: action === 'pause' ? 'paused' : action === 'resume' ? 'active' : 'stopped',
-      });
+    await dispatchMonitorCardMutation({
+      action,
+      monitor,
+      incidentOrRunId: incidentId,
+      slots: this.controller.slots,
+      mutate: (method, payload) => this.controller.mutate(method, payload),
+      openEdit: () => this.openMonitor(monitor),
+      openRepair: () => {
+        this.selectedMonitor = monitor;
+        this.repairProject = monitor.config.project ?? '';
+        this.repairExecution =
+          monitor.config.policy.mode === 'automatic-repair' &&
+          !isPRWorkspaceExecutionProfile(monitor.config.policy.execution)
+            ? structuredClone(monitor.config.policy.execution)
+            : newPRExecution();
+        this.openEditor('repair');
+      },
+    });
   }
   private renderEditor(disabled: boolean) {
     if (!this.editor) return nothing;

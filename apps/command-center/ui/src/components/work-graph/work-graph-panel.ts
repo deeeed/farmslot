@@ -9,7 +9,9 @@ import type {
   ConfigTemplateOptionsResult,
   DispatchQueueListResult,
   FlowType,
+  PRMonitor,
   ProjectConfig,
+  PRWatchListResult,
   QueueItem,
   RunListRow,
   SlotStatus,
@@ -57,7 +59,6 @@ import {
   renderWorkInventoryRow,
   renderWorkInventoryTable,
   renderWorkInventoryTableHead,
-  type WorkInventoryColumnDef,
   workInventoryTableStyles,
 } from '../shared/work-inventory-table.js';
 import { filterSlotsByGlobalFilters } from '../terminal/split-view-model.js';
@@ -101,7 +102,13 @@ import {
   reorderWorkGraphLaneRpc,
   upsertWorkGraphEdgeRpc,
 } from './work-graph-mutations.js';
-import { renderWorkGraphOverviewCanvas, workGraphOverviewStyles } from './work-graph-overview.js';
+import {
+  buildWorkGraphOverlayWithMonitors,
+  renderPlanMonitoredPRNodeLinks,
+  renderWorkGraphOverviewCanvas,
+  WORK_GRAPH_INVENTORY_COLUMNS,
+  workGraphOverviewStyles,
+} from './work-graph-overview.js';
 import {
   defaultWorkGraphSortDirection,
   resolveWorkGraphHashSelection,
@@ -122,32 +129,18 @@ import {
   type WorkGraphCanvasViewMode,
 } from './work-graph-url-state.js';
 
-const WORK_GRAPH_INVENTORY_COLUMNS: WorkInventoryColumnDef<WorkGraphSortKey>[] = [
-  { key: 'status', label: 'Status', width: '88px', testId: 'work-graph-sort-status' },
-  {
-    key: 'project',
-    label: 'Project',
-    width: 'minmax(110px, 160px)',
-    testId: 'work-graph-sort-project',
-  },
-  { key: 'id', label: 'Graph id', width: '140px', testId: 'work-graph-sort-id' },
-  { key: 'title', label: 'Title', width: 'minmax(200px, 1fr)', testId: 'work-graph-sort-title' },
-  { key: 'progress', label: 'Progress', width: '88px', testId: 'work-graph-sort-progress' },
-  { key: 'active', label: 'Active', width: '72px', testId: 'work-graph-sort-active' },
-  { key: 'blocked', label: 'Blocked', width: '72px', testId: 'work-graph-sort-blocked' },
-  { key: 'updated', label: 'Updated', width: '96px', testId: 'work-graph-sort-updated' },
-];
-
 @customElement('work-graph-panel')
 export class WorkGraphPanel extends LitElement {
   @property({ attribute: false }) demoGraphs: WorkGraphProjection[] | null = null;
   @property({ attribute: false }) demoBacklogItems: BacklogItem[] | null = null;
   @property({ attribute: false }) demoRuns: RunListRow[] | null = null;
+  @property({ attribute: false }) demoMonitors: PRMonitor[] | null = null;
 
   @state() private graphs: WorkGraphProjection[] = [];
   @state() private backlogItems: BacklogItem[] = [];
   @state() private queueItems: QueueItem[] = [];
   @state() private runs: RunListRow[] = [];
+  @state() private monitors: PRMonitor[] = [];
   @state() private slots: SlotStatus[] = [];
   @state() private globalFilters: GlobalFilters = { projects: [], machines: [] };
   @state() private configBusyItemId = '';
@@ -204,6 +197,9 @@ export class WorkGraphPanel extends LitElement {
   private readonly queueQuery = new ResourceQueryController<DispatchQueueListResult>(this, () =>
     this.sync(getState()),
   );
+  private readonly prWatchQuery = new ResourceQueryController<PRWatchListResult>(this, (state) => {
+    this.monitors = state.data?.monitors ?? [];
+  });
   private get commandsReady(): boolean {
     return this.graphQuery.ready && this.backlogQuery.ready && this.queueQuery.ready;
   }
@@ -234,6 +230,7 @@ export class WorkGraphPanel extends LitElement {
     this.graphQuery.setQuery(workGraphsQuery);
     this.backlogQuery.setQuery(backlogQuery);
     this.queueQuery.setQuery(queueQuery);
+    this.prWatchQuery.setQuery(resourceQuery<PRWatchListResult>(Methods.PR_WATCH_LIST));
     this.applyUrlStateFromHash();
     this.sync(getState());
     this.unsub = subscribe((state) => this.sync(state));
@@ -1054,6 +1051,7 @@ export class WorkGraphPanel extends LitElement {
           ? html`<div class="config-error">${this.schedulerError}</div>`
           : nothing}
         <linked-run-summary .run=${view?.run} label="Node run" compact></linked-run-summary>
+        ${renderPlanMonitoredPRNodeLinks(view)}
         <div class="detail-grid">
           ${this.renderDetailCell('Execution', view?.executionStatus)}
           ${this.renderDetailCell('Type', workGraphNodeKindLabel(node))}
@@ -1285,18 +1283,22 @@ export class WorkGraphPanel extends LitElement {
           ${renderWorkGraphOverviewCanvas({
             graphs,
             backlogItems: this.activeBacklogItems(),
+            monitors: this.demoMonitors ?? this.monitors,
+            runs: this.activeRuns(),
+            selectedProjects: this.globalFilters.projects,
             onFocusGraph: (graphId, mode) => this.focusGraph(graphId, mode),
             onFocusNode: (graphId, nodeId) => this.focusGraph(graphId, 'dag', nodeId),
           })}
         </section>
       `;
     }
-    const overlay = buildWorkGraphExecutionOverlay({
+    const overlay = buildWorkGraphOverlayWithMonitors({
       graph,
       backlogItems: this.activeBacklogItems(),
       queueItems: this.queueItems,
       runs: this.activeRuns(),
       slots: this.slots,
+      monitors: this.demoMonitors ?? this.monitors,
     });
     const stats = this.graphStats(overlay);
     const board = buildSwimlanesBoardModel({

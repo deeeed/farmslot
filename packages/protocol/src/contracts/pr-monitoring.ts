@@ -67,6 +67,45 @@ export interface PRWorkReference {
   };
 }
 
+export type PRRepairTier = 'tier-a' | 'tier-b' | 'tier-c';
+
+export interface PRRepairResourceGuardrails {
+  /** Maximum concurrent off-slot (Tier A/B) light repairs per node. Defaults to 1. */
+  maxConcurrentLightRepairs?: number;
+  /** Maximum retained lightweight repair worktrees per node. Defaults to 2. */
+  maxRetainedWorktrees?: number;
+  /** Maximum combined disk budget (bytes) for lightweight repair worktrees. Defaults to 512 MiB. */
+  maxDiskBudgetBytes?: number;
+  /** Idle TTL (ms) after a green repair before pruning the lazy worktree. Defaults to 15 min. */
+  idleTtlMs?: number;
+  /** Per-project opt-in enabling Tier B shared-cache / CoW worktrees. Defaults to false. */
+  allowTierB?: boolean;
+  /** Optional shared package cache or CoW dependency source path for Tier B opt-in. */
+  tierBSharedCachePath?: string;
+}
+
+export interface PRRepairWorkspaceSnapshot {
+  workspaceId: string;
+  machine: string;
+  tier: Extract<PRRepairTier, 'tier-a' | 'tier-b'>;
+  checkoutPath: string;
+  headSha: string;
+  headBranch: string;
+  state: 'active' | 'idle' | 'pruning' | 'pruned';
+  diskBytes: number;
+  createdAt: string;
+  lastUsedAt: string;
+  idleExpiresAt?: string;
+  prunedAt?: string;
+}
+
+export interface PRLongTermMonitoringState {
+  handedOffAt: string;
+  sourceRunId?: string;
+  releasedSlotId?: string;
+  autoTransition?: boolean;
+}
+
 export interface PRSlotExecutionProfile {
   slotPolicy: Extract<BacklogLaunchSlotPolicy, { kind: 'exact' | 'pool' }>;
   workspacePolicy?: never;
@@ -74,6 +113,7 @@ export interface PRSlotExecutionProfile {
   models: PRExecutionModel[];
   transport?: never;
   nativeProfile?: never;
+  repairTier?: never;
 }
 
 export interface PRWorkspaceExecutionProfile {
@@ -81,18 +121,30 @@ export interface PRWorkspaceExecutionProfile {
     | { kind: 'exact'; machine: string }
     | { kind: 'pool'; allowedMachines?: string[] };
   slotPolicy?: never;
-  /** Ordered alternatives for static review without a device slot. */
+  /** Ordered alternatives for static review or off-slot repair without a device slot. */
   models: PRExecutionModel[];
   /** Explicit transport selection; omission never authorizes a native fallback. */
   transport?: WorkerTransport;
   nativeProfile?: NativeProfileReference;
+  /** Optional off-slot PR repair tier (defaults to tier-a zero-install). */
+  repairTier?: Extract<PRRepairTier, 'tier-a' | 'tier-b'>;
 }
+
+export type PRRepairWorkspaceExecutionProfile = PRWorkspaceExecutionProfile & {
+  repairTier: Extract<PRRepairTier, 'tier-a' | 'tier-b'>;
+};
+
+export type PRRepairExecutionProfile = PRSlotExecutionProfile | PRRepairWorkspaceExecutionProfile;
 
 export type PRExecutionProfile = PRSlotExecutionProfile | PRWorkspaceExecutionProfile;
 
 export type PRMonitorPolicy =
   | { mode: 'notify-only' }
-  | { mode: 'automatic-repair'; execution: PRSlotExecutionProfile };
+  | {
+      mode: 'automatic-repair';
+      execution: PRRepairExecutionProfile;
+      defaultTier?: PRRepairTier;
+    };
 
 export interface PRMonitorConfig {
   pr: MonitoredPRIdentity;
@@ -173,7 +225,10 @@ export interface PRMonitorRepair {
   mode: 'automatic' | 'manual';
   state: 'pending' | 'queued' | 'running' | 'blocked' | 'finished' | 'cancelled';
   project: string;
-  execution: PRSlotExecutionProfile;
+  execution: PRRepairExecutionProfile;
+  tier?: PRRepairTier;
+  escalationReason?: string;
+  workspaceId?: string;
   headSha: string;
   incidentIds: string[];
   createdAt: string;
@@ -192,7 +247,10 @@ export interface PRProjectMonitorPolicy {
   enabled: boolean;
   activatedAt: string;
   updatedAt: string;
-  config: Omit<PRMonitorConfig, 'pr' | 'project' | 'teamId'>;
+  config: Omit<PRMonitorConfig, 'pr' | 'project' | 'teamId'> & {
+    /** Opt-in: transition validated runs/PRs automatically to 0-slot long-term monitoring. */
+    autoHandoffToLongTermMonitoring?: boolean;
+  };
 }
 
 export interface PRPublicationRecord {
@@ -219,4 +277,72 @@ export interface PRMonitor {
   nextCheckAt?: string;
   incidents: PRMonitorIncident[];
   repairs?: PRMonitorRepair[];
+  /** Explicit 0-slot long-term monitoring handoff metadata (ADR-078). */
+  longTermMonitoring?: PRLongTermMonitoringState;
+  /** Lazy off-slot repair worktree footprint; absent when 0 MB idle. */
+  repairWorkspace?: PRRepairWorkspaceSnapshot;
+}
+
+export interface PRWatchHandoffParams {
+  runId: string;
+  policy?: PRMonitorPolicy;
+  account?: PRSourceAccount;
+  pollIntervalMs?: number;
+  watchedChecks?: string[];
+  automaticAttemptLimit?: number;
+  cooldownMs?: number;
+  autoTransition?: boolean;
+}
+export interface PRWatchHandoffResult {
+  monitor: PRMonitor;
+  releasedSlotId?: string;
+  advancedGraphIds?: string[];
+}
+export interface PRWatchEscalateParams {
+  id: string;
+  revision: number;
+  project?: string;
+  execution: PRSlotExecutionProfile;
+  reason?: string;
+}
+export interface PRWatchPruneWorkspaceParams {
+  id: string;
+  revision?: number;
+}
+export interface PRWatchPruneWorkspaceResult {
+  monitor: PRMonitor;
+  pruned: boolean;
+  reclaimedBytes: number;
+}
+export interface PRMonitorZeroSlotSummary {
+  isZeroSlot: boolean;
+  isLongTermMonitored: boolean;
+  openIncidentCount: number;
+  activeTier: PRRepairTier | null;
+  activeRepair?: PRMonitorRepair;
+  activeRepairRunId?: string;
+  workspaceFootprintLabel: string;
+  workspaceBytes: number;
+  hasMaterializedWorkspace: boolean;
+  canEscalate: boolean;
+  canPrune: boolean;
+}
+export interface PlanMonitoredPRProjection {
+  monitorId: string;
+  prKey: string;
+  repo: string;
+  prNumber: number;
+  host: string;
+  project?: string;
+  title: string;
+  lifecycle: PRMonitor['lifecycle'];
+  isZeroSlot: boolean;
+  openIncidentCount: number;
+  activeTier: PRRepairTier | null;
+  activeTierShortLabel: 'A' | 'B' | 'C' | null;
+  activeRepairState?: PRMonitorRepair['state'];
+  activeRepairRunId?: string;
+  workspaceFootprintLabel: string;
+  prsRouteHash: string;
+  repairRunRouteHash?: string;
 }

@@ -4,6 +4,7 @@ import {
   assertPRSlotExecutionProfile,
   DEFAULT_PR_REVIEW_OPTIONS,
   isPRWorkspaceExecutionProfile,
+  Methods,
   monitoredPRKey,
   monitoredPRUrl,
   parseGitHubPullUrl,
@@ -24,8 +25,10 @@ import {
   reviewResultForRun,
   type Run,
   selectQaProfile,
+  type SlotStatus,
   workspacePolicyTargetLabel,
 } from '@farmslot/protocol';
+import type { CommandMethod } from '@farmslot/protocol/client-cache';
 import {
   defaultReviewDispatchExecutionModels,
   executionModelsFromReviewSequence,
@@ -192,7 +195,8 @@ export function newPRMonitorDraft(
     project: monitor?.config.project ?? policy?.project ?? '',
     automatic: config?.policy.mode === 'automatic-repair',
     execution:
-      config?.policy.mode === 'automatic-repair'
+      config?.policy.mode === 'automatic-repair' &&
+      !isPRWorkspaceExecutionProfile(config.policy.execution)
         ? structuredClone(config.policy.execution)
         : newPRExecution(),
     checks: config?.watchedChecks.join('\n') ?? '',
@@ -327,4 +331,60 @@ export function qaRequestFromReview(
     draft.sourceReview = { runId: run.id, url: draft.url };
   }
   return draft;
+}
+
+export function buildCompanionZeroSlotActions(params: {
+  mutate: <T>(method: CommandMethod, payload: unknown) => Promise<T | undefined>;
+  slots: readonly SlotStatus[];
+  openRepair: (monitor: PRMonitor) => void;
+}) {
+  const { mutate, slots, openRepair } = params;
+  return {
+    handoffMonitorRun: (monitor: PRMonitor, runId?: string) => {
+      const targetRunId = runId ?? monitor.activeRuns?.[0]?.id;
+      if (targetRunId) void mutate(Methods.PR_WATCH_HANDOFF, { runId: targetRunId });
+    },
+    pruneMonitorWorkspace: (monitor: PRMonitor) => {
+      void mutate(Methods.PR_WATCH_PRUNE_WORKSPACE, { id: monitor.id, revision: monitor.revision });
+    },
+    escalateMonitorToFullSlot: (monitor: PRMonitor) => {
+      let execution: PRSlotExecutionProfile | undefined;
+      if (
+        monitor.config.policy.mode === 'automatic-repair' &&
+        !isPRWorkspaceExecutionProfile(monitor.config.policy.execution)
+      ) {
+        execution = structuredClone(monitor.config.policy.execution);
+      } else {
+        const slot = slots.find(
+          (entry) =>
+            (!monitor.config.project || entry.project === monitor.config.project) &&
+            entry.enabled !== false,
+        );
+        if (slot) {
+          execution = {
+            slotPolicy: { kind: 'exact', slotId: slot.slot },
+            models: [
+              {
+                runner: slot.runner || 'claude',
+                model: slot.model || 'opus',
+                effort: null,
+                mode: 'warm',
+              },
+            ],
+          };
+        }
+      }
+      if (execution && monitor.config.project) {
+        void mutate(Methods.PR_WATCH_ESCALATE, {
+          id: monitor.id,
+          revision: monitor.revision,
+          project: monitor.config.project,
+          execution,
+          reason: 'Escalated to full slot from Companion #prs',
+        });
+        return;
+      }
+      openRepair(monitor);
+    },
+  };
 }

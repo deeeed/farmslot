@@ -1,11 +1,170 @@
 import type { BacklogItem } from '../contracts/backlog.js';
 import type { QueueItem, QueueRestoreTrigger } from '../contracts/dispatch.js';
+import type {
+  PlanMonitoredPRProjection,
+  PRMonitor,
+  PRMonitorRepair,
+  PRMonitorZeroSlotSummary,
+  PRRepairTier,
+  PRRepairWorkspaceSnapshot,
+} from '../contracts/pr-monitoring.js';
 import type { SlotStatus } from '../contracts/slots.js';
 import type { WorkGraphProjection, WorkNode } from '../contracts/work-graph.js';
 import type { RunListRow } from '../runs/list-row.js';
 import { DEFAULT_EXECUTION_PLAN_TAB, type PlanViewTab } from '../surfaces/view-links-schema.js';
 
 import type { ParkedRunCategory } from './execution-plan.js';
+
+export type { PlanMonitoredPRProjection, PRMonitorZeroSlotSummary };
+
+export function formatRepairTierLabel(tier: PRRepairTier | null | undefined): string {
+  return tier === 'tier-a'
+    ? 'Tier A (zero-install)'
+    : tier === 'tier-b'
+      ? 'Tier B (shared-cache)'
+      : tier === 'tier-c'
+        ? 'Tier C (full slot)'
+        : '';
+}
+
+export function repairTierShortCode(tier: PRRepairTier | null | undefined): 'A' | 'B' | 'C' | null {
+  return tier === 'tier-a' ? 'A' : tier === 'tier-b' ? 'B' : tier === 'tier-c' ? 'C' : null;
+}
+
+export function resolveRepairTier(repair: PRMonitorRepair): PRRepairTier {
+  if (repair.tier) return repair.tier;
+  return repair.execution.workspacePolicy !== undefined
+    ? (repair.execution.repairTier ?? 'tier-a')
+    : 'tier-c';
+}
+
+export function formatRepairWorkspaceFootprint(ws?: PRRepairWorkspaceSnapshot): string {
+  if (!ws || ws.state === 'pruned' || ws.diskBytes <= 0) return '0 MB idle';
+  const mb = 1024 * 1024;
+  const size =
+    ws.diskBytes >= mb
+      ? `${(ws.diskBytes / mb).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(ws.diskBytes / 1024))} KB`;
+  const tier = repairTierShortCode(ws.tier) ?? 'A';
+  return `${size} (Tier ${tier}${ws.state === 'idle' ? ', idle' : ''})`;
+}
+
+export function prMonitorZeroSlotSummary(monitor: PRMonitor): PRMonitorZeroSlotSummary {
+  const hasHeavySlotRun = (monitor.activeRuns ?? []).some((run) => Boolean(run.slotId));
+  const openIncidentCount = monitor.incidents.filter((i) => !i.resolvedAt).length;
+  const activeRepair = monitor.repairs?.find(
+    (r) => r.state !== 'finished' && r.state !== 'cancelled',
+  );
+  const ws = monitor.repairWorkspace;
+  const hasMaterializedWorkspace = Boolean(ws && ws.state !== 'pruned');
+  const activeTier = activeRepair
+    ? resolveRepairTier(activeRepair)
+    : hasMaterializedWorkspace && ws
+      ? ws.tier
+      : null;
+  const isZeroSlot = monitor.lifecycle === 'active' && !hasHeavySlotRun;
+  return {
+    isZeroSlot,
+    isLongTermMonitored: Boolean(monitor.longTermMonitoring) || isZeroSlot,
+    openIncidentCount,
+    activeTier,
+    ...(activeRepair ? { activeRepair } : {}),
+    ...(activeRepair?.runId ? { activeRepairRunId: activeRepair.runId } : {}),
+    workspaceFootprintLabel: formatRepairWorkspaceFootprint(ws),
+    workspaceBytes: hasMaterializedWorkspace ? (ws?.diskBytes ?? 0) : 0,
+    hasMaterializedWorkspace,
+    canEscalate:
+      isZeroSlot && (openIncidentCount > 0 || activeTier === 'tier-a' || activeTier === 'tier-b'),
+    canPrune: hasMaterializedWorkspace && ws?.state !== 'pruning',
+  };
+}
+
+export function buildMonitoredPRRouteHash(monitor: Pick<PRMonitor, 'config'>): string {
+  const { host, repo, number } = monitor.config.pr;
+  const params = new URLSearchParams({
+    prScope: 'monitored',
+    repo,
+    pr: String(number),
+    prPane: 'monitoring',
+  });
+  if (host.toLowerCase() !== 'github.com') params.set('prHost', host);
+  return `#prs?${params.toString()}`;
+}
+
+export function projectMonitoredPRForPlan(monitor: PRMonitor): PlanMonitoredPRProjection {
+  const summary = prMonitorZeroSlotSummary(monitor);
+  const { activeRepairRunId: runId, activeRepair, activeTier, openIncidentCount } = summary;
+  const { host, repo, number: prNumber } = monitor.config.pr;
+  return {
+    monitorId: monitor.id,
+    prKey: `${host.toLowerCase()}/${repo.toLowerCase()}#${prNumber}`,
+    repo,
+    prNumber,
+    host,
+    ...(monitor.config.project ? { project: monitor.config.project } : {}),
+    title: monitor.observation?.title ?? `${repo}#${prNumber}`,
+    lifecycle: monitor.lifecycle,
+    isZeroSlot: summary.isZeroSlot,
+    openIncidentCount,
+    activeTier,
+    activeTierShortLabel: repairTierShortCode(activeTier),
+    ...(activeRepair ? { activeRepairState: activeRepair.state } : {}),
+    ...(runId
+      ? { activeRepairRunId: runId, repairRunRouteHash: `#runs?run=${encodeURIComponent(runId)}` }
+      : {}),
+    workspaceFootprintLabel: summary.workspaceFootprintLabel,
+    prsRouteHash: buildMonitoredPRRouteHash(monitor),
+  };
+}
+
+export function matchMonitorForWorkNode(
+  node: WorkNode,
+  monitors: readonly PRMonitor[],
+  run?: RunListRow,
+): PRMonitor | undefined {
+  if (!monitors.length) return undefined;
+  const runIds = new Set(
+    [node.latestRunId, node.currentRootRunId, run?.id].filter((v): v is string => Boolean(v)),
+  );
+  return monitors.find((monitor) => {
+    if (monitor.lifecycle === 'stopped') return false;
+    const srcRun = monitor.longTermMonitoring?.sourceRunId;
+    if (monitor.originatingRunIds.some((id) => runIds.has(id)) || (srcRun && runIds.has(srcRun)))
+      return true;
+    const { repo, number } = monitor.config.pr;
+    if (node.kind === 'reference' && node.reference?.kind === 'github-pr') {
+      const ref = node.reference.ref.trim().toLowerCase();
+      const repoLow = repo.toLowerCase();
+      if (ref === `${repoLow}#${number}` || ref === `#${number}`) return true;
+      if (node.reference.url?.toLowerCase().includes(`/${repoLow}/pull/${number}`)) return true;
+    }
+    return Boolean(
+      run?.prNumber === number &&
+      (!monitor.config.project || monitor.config.project === run.project),
+    );
+  });
+}
+
+export function collectMonitoredPRsForPlan(params: {
+  monitors: readonly PRMonitor[];
+  graphs: readonly WorkGraphProjection[];
+  selectedProjects?: readonly string[];
+}): PlanMonitoredPRProjection[] {
+  const projectSet = params.selectedProjects?.length ? new Set(params.selectedProjects) : null;
+  const hasGraphs = params.graphs.length > 0;
+  return params.monitors
+    .filter((m) => m.lifecycle === 'active' || m.lifecycle === 'paused')
+    .filter(
+      (m) => !projectSet || (m.config.project ? projectSet.has(m.config.project) : !hasGraphs),
+    )
+    .map(projectMonitoredPRForPlan)
+    .sort(
+      (a, b) =>
+        b.openIncidentCount - a.openIncidentCount ||
+        Number(Boolean(b.activeTier)) - Number(Boolean(a.activeTier)) ||
+        a.prKey.localeCompare(b.prKey),
+    );
+}
 
 export type ExecutionPlanTab = PlanViewTab;
 
@@ -139,6 +298,7 @@ export interface MultiGraphNodePill {
   status: string;
   tone: MultiGraphNodeStatusTone;
   kind: WorkNode['kind'];
+  monitoredPr?: PlanMonitoredPRProjection;
 }
 
 export type MultiGraphOverviewGroupKind = 'active' | 'planning' | 'settled';
@@ -229,10 +389,14 @@ function pillTone(status: string): MultiGraphNodeStatusTone {
 export function buildMultiGraphOverview(params: {
   graphs: readonly WorkGraphProjection[];
   backlogItems?: readonly BacklogItem[];
+  monitors?: readonly PRMonitor[];
+  runs?: readonly RunListRow[];
   maxNodePills?: number;
 }): MultiGraphOverviewModel {
   const maxPills = Math.max(1, params.maxNodePills ?? 6);
   const byId = new Map((params.backlogItems ?? []).map((item) => [item.id, item]));
+  const runs = params.runs ?? [];
+  const monitors = params.monitors ?? [];
   const rank: Record<MultiGraphOverviewGroupKind, number> = { active: 0, planning: 1, settled: 2 };
   const cards: MultiGraphOverviewCard[] = params.graphs
     .map((projection) => {
@@ -251,18 +415,41 @@ export function buildMultiGraphOverview(params: {
       const ordered = [...projection.nodes].sort(
         (a, b) => (a.laneOrder ?? 1e9) - (b.laneOrder ?? 1e9),
       );
-      const nodePills: MultiGraphNodePill[] = ordered.slice(0, maxPills).map((n) => ({
-        id: n.id,
-        title:
-          n.kind === 'reference'
-            ? n.reference?.title?.trim() || n.reference?.ref?.trim() || n.id
-            : n.backlogItemId
-              ? byId.get(n.backlogItemId)?.title || n.backlogItemId
-              : n.id,
-        status: n.status,
-        tone: pillTone(n.status),
-        kind: n.kind,
-      }));
+      const nodePills: MultiGraphNodePill[] = ordered.slice(0, maxPills).map((n) => {
+        const linkedRun = runs.find(
+          (run) =>
+            run.id === n.latestRunId ||
+            run.id === n.currentRootRunId ||
+            (run.workGraphId === n.graphId && run.workNodeId === n.id),
+        );
+        const monitor = monitors.length
+          ? matchMonitorForWorkNode(n, monitors, linkedRun)
+          : undefined;
+        const monitoredPr = monitor ? projectMonitoredPRForPlan(monitor) : undefined;
+        return {
+          id: n.id,
+          title:
+            n.kind === 'reference'
+              ? n.reference?.title?.trim() || n.reference?.ref?.trim() || n.id
+              : n.backlogItemId
+                ? byId.get(n.backlogItemId)?.title || n.backlogItemId
+                : n.id,
+          status: monitoredPr
+            ? monitoredPr.activeTierShortLabel
+              ? `0-slot Tier ${monitoredPr.activeTierShortLabel}`
+              : monitoredPr.openIncidentCount > 0
+                ? `0-slot (${monitoredPr.openIncidentCount} issue${monitoredPr.openIncidentCount === 1 ? '' : 's'})`
+                : '0-slot PR'
+            : n.status,
+          tone: monitoredPr
+            ? monitoredPr.openIncidentCount > 0
+              ? 'warn'
+              : 'ok'
+            : pillTone(n.status),
+          kind: n.kind,
+          ...(monitoredPr ? { monitoredPr } : {}),
+        };
+      });
       return {
         graph: projection,
         group: groupForStatus(projection.graph.status),
