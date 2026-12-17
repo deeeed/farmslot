@@ -1,0 +1,1 @@
+- LiteLLM pricing falls back to the endpoint and key in pi's `models.json` when the env names none, so pi worker runs on a standalone install record `costUsd`; models the endpoint lists no price for stay unpriced.

@@ -1,9 +1,12 @@
 import {
   assertPRMonitorConfig,
+  assertPRRepairExecutionProfile,
   assertPRReviewRequest,
   assertPRSlotExecutionProfile,
   DEFAULT_PR_REVIEW_OPTIONS,
+  evaluateRunLongTermHandoffEligibility,
   isPRWorkspaceExecutionProfile,
+  Methods,
   monitoredPRKey,
   monitoredPRUrl,
   parseGitHubPullUrl,
@@ -13,6 +16,7 @@ import {
   type PRMonitorConfig,
   type ProjectConfig,
   type PRProjectMonitorPolicy,
+  type PRRepairTier,
   type PRReviewIntent,
   type PRReviewOptions,
   type PRReviewRequest,
@@ -24,8 +28,10 @@ import {
   reviewResultForRun,
   type Run,
   selectQaProfile,
+  type SlotStatus,
   workspacePolicyTargetLabel,
 } from '@farmslot/protocol';
+import type { CommandMethod } from '@farmslot/protocol/client-cache';
 import {
   defaultReviewDispatchExecutionModels,
   executionModelsFromReviewSequence,
@@ -174,6 +180,8 @@ export interface PRMonitorDraft {
   project: string;
   automatic: boolean;
   execution: PRExecutionProfile;
+  defaultTier?: PRRepairTier;
+  autoHandoffToLongTermMonitoring?: boolean;
   checks: string;
   intervalSeconds: string;
   attemptLimit: string;
@@ -195,6 +203,12 @@ export function newPRMonitorDraft(
       config?.policy.mode === 'automatic-repair'
         ? structuredClone(config.policy.execution)
         : newPRExecution(),
+    ...(config?.policy.mode === 'automatic-repair' && config.policy.defaultTier
+      ? { defaultTier: config.policy.defaultTier }
+      : {}),
+    ...(policy?.config.autoHandoffToLongTermMonitoring !== undefined
+      ? { autoHandoffToLongTermMonitoring: policy.config.autoHandoffToLongTermMonitoring }
+      : {}),
     checks: config?.watchedChecks.join('\n') ?? '',
     intervalSeconds: String((config?.pollIntervalMs ?? 300_000) / 1000),
     attemptLimit: String(config?.automaticAttemptLimit ?? 3),
@@ -210,8 +224,12 @@ export function buildPRMonitorConfig(
   const repairExecution = normalizePRExecution(draft.execution);
   let policy: PRMonitorConfig['policy'] = { mode: 'notify-only' };
   if (draft.automatic) {
-    assertPRSlotExecutionProfile(repairExecution);
-    policy = { mode: 'automatic-repair', execution: repairExecution };
+    assertPRRepairExecutionProfile(repairExecution);
+    policy = {
+      mode: 'automatic-repair',
+      execution: repairExecution,
+      ...(draft.defaultTier ? { defaultTier: draft.defaultTier } : {}),
+    };
   }
   const parsed = parseGitHubPullUrl(draft.url);
   if (!publication && !original && !parsed) throw new Error('Enter a GitHub pull request URL');
@@ -236,6 +254,24 @@ export function buildPRMonitorConfig(
   };
   assertPRMonitorConfig(config);
   return config;
+}
+export function buildPRProjectPolicyPayload(
+  config: PRMonitorConfig,
+  draft: PRMonitorDraft,
+  original?: PRProjectMonitorPolicy,
+) {
+  const { pr: _pr, project, teamId: _team, ...settings } = config;
+  const autoHandoff =
+    draft.autoHandoffToLongTermMonitoring ?? original?.config.autoHandoffToLongTermMonitoring;
+  return {
+    project,
+    enabled: draft.enabled,
+    revision: original?.revision,
+    config: {
+      ...settings,
+      ...(autoHandoff !== undefined ? { autoHandoffToLongTermMonitoring: autoHandoff } : {}),
+    },
+  };
 }
 export function validatePRRepair(project: string, execution: PRExecutionProfile) {
   if (!project.trim()) throw new Error('Choose a project for repair');
@@ -327,4 +363,59 @@ export function qaRequestFromReview(
     draft.sourceReview = { runId: run.id, url: draft.url };
   }
   return draft;
+}
+
+export function eligibleCompanionHandoffRun(
+  monitor: PRMonitor,
+): NonNullable<PRMonitor['activeRuns']>[number] | undefined {
+  const work = monitor.activeRuns ?? [];
+  if (!work.length) return undefined;
+  if (work.some((run) => !evaluateRunLongTermHandoffEligibility({ status: run.status }).eligible)) {
+    return undefined;
+  }
+  return work[0];
+}
+
+export function buildCompanionZeroSlotActions(params: {
+  mutate: <T>(method: CommandMethod, payload: unknown) => Promise<T | undefined>;
+  slots: readonly SlotStatus[];
+  openRepair: (monitor: PRMonitor) => void;
+}) {
+  const { mutate, openRepair } = params;
+  return {
+    handoffMonitorRun: (monitor: PRMonitor, runId?: string) => {
+      const targetRunId = runId ?? eligibleCompanionHandoffRun(monitor)?.id;
+      if (targetRunId) void mutate(Methods.PR_WATCH_HANDOFF, { runId: targetRunId });
+    },
+    pruneMonitorWorkspace: (monitor: PRMonitor) => {
+      void mutate(Methods.PR_WATCH_PRUNE_WORKSPACE, {
+        id: monitor.id,
+        revision: monitor.revision,
+        ...(monitor.repairWorkspace
+          ? {
+              machine: monitor.repairWorkspace.machine,
+              workspaceId: monitor.repairWorkspace.workspaceId,
+            }
+          : {}),
+      });
+    },
+    escalateMonitorToFullSlot: (monitor: PRMonitor) => {
+      const execution: PRSlotExecutionProfile | undefined =
+        monitor.config.policy.mode === 'automatic-repair' &&
+        !isPRWorkspaceExecutionProfile(monitor.config.policy.execution)
+          ? structuredClone(monitor.config.policy.execution)
+          : undefined;
+      if (execution && monitor.config.project) {
+        void mutate(Methods.PR_WATCH_ESCALATE, {
+          id: monitor.id,
+          revision: monitor.revision,
+          project: monitor.config.project,
+          execution,
+          reason: 'Escalated to full slot from Companion #prs',
+        });
+        return;
+      }
+      openRepair(monitor);
+    },
+  };
 }

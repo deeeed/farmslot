@@ -1,3 +1,4 @@
+export { resolveAgentDeviceStateDir } from './agent-device-state.js';
 export {
   type AgentDeviceUiTransport,
   type AgentDeviceUiTransportCloseOptions,

@@ -20,6 +20,7 @@ import {
   listProfilesForProvider,
   loadAuthProfileStore,
 } from './auth-store.js';
+import { LITELLM_PROVIDER, readLiteLlmApiKey } from './litellm.js';
 
 export interface ResolvedAuth {
   apiKey: string;
@@ -70,9 +71,8 @@ export async function resolveAuth(provider: string): Promise<ResolvedAuth | null
     const apiKey = process.env.CODEX_LB_API_KEY?.trim();
     return apiKey ? { apiKey, source: 'env:CODEX_LB_API_KEY' } : null;
   }
-  if (provider === 'litellm') {
-    const apiKey = process.env.LITELLM_API_KEY?.trim();
-    return apiKey ? { apiKey, source: 'env:LITELLM_API_KEY' } : null;
+  if (provider === LITELLM_PROVIDER) {
+    return readLiteLlmApiKey();
   }
   // 1. Farmslot's own store. OAuth credentials get a proactive refresh when
   // they're within the expiry window so the caller never sees an expired

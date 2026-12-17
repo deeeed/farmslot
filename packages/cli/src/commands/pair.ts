@@ -57,7 +57,10 @@ export function registerPairCommand(program: Command): void {
     )
     .option('--lan', 'invite LAN addresses only (no Tailscale)')
     .option('--link', 'print a Companion pair link instead of a QR (the link holds the code)')
-    .option('--scheme <scheme>', 'farmslot (default), farmslot-preview or farmslot-development')
+    .option(
+      '--scheme <scheme>',
+      'farmslot (default), farmslot-preview or farmslot-development (or preview, development)',
+    )
     .option('--open <target>', 'booted, ios-sim:<udid>, ios-device:<id> or android:<serial>')
     .option('--ttl <seconds>', 'code lifetime in seconds (gateway clamps to 30-600)')
     .action(async (opts: PairOptions, cmd: Command) => {
@@ -85,7 +88,7 @@ export function registerPairCommand(program: Command): void {
       );
       const qrCandidates = selectQrPairingCandidates(addresses, opts);
       if (qrCandidates.length === 0) {
-        emit.fail(noPairingAddressError(opts));
+        emit.fail(noPairingAddressError(opts, addresses));
         return;
       }
 
@@ -191,13 +194,21 @@ export function selectQrPairingCandidates(
   return chosen.slice(0, MAX_PAIRING_PROFILES);
 }
 
-function noPairingAddressError(opts: PairOptions): Error {
+export function noPairingAddressError(
+  opts: Pick<PairOptions, 'lan' | 'plaintext'>,
+  candidates: readonly Pick<PairingCandidate, 'kind'>[],
+): Error {
+  const hasLan = candidates.some((candidate) => candidate.kind === 'lan');
   const [message, userAction] = opts.lan
     ? [
-        `No ${opts.plaintext ? 'plaintext ws://' : 'secure'} LAN address found.`,
-        opts.plaintext
-          ? 'Bind the gateway on a reachable LAN interface, or re-run without --lan.'
-          : 'Re-run with --lan --plaintext for a LAN-only ws:// invitation (the code then crosses the LAN unencrypted), or without --lan.',
+        hasLan
+          ? `No ${opts.plaintext ? 'plaintext ws://' : 'secure'} LAN address found.`
+          : 'No gateway address matched --lan (this gateway advertises no LAN address).',
+        !hasLan
+          ? 'Re-run without --lan to pair over the addresses this gateway does advertise.'
+          : opts.plaintext
+            ? 'Bind the gateway on a reachable LAN interface, or re-run without --lan.'
+            : 'Re-run with --lan --plaintext for a LAN-only ws:// invitation (the code then crosses the LAN unencrypted), or without --lan.',
       ]
     : opts.plaintext
       ? [
@@ -272,6 +283,11 @@ export async function resolvePairingAuthority(
   const activePrincipals = nonNodePrincipals.filter((principal) => principal.roles.length > 0);
   if (nonNodePrincipals.length === 1 && activePrincipals.length === 1) {
     return { kind: 'existing-principal', principalId: activePrincipals[0]!.id };
+  }
+  // A single-person gateway that also holds service principals still pairs as that person.
+  const people = principals.filter((principal) => principal.subject.type === 'person');
+  if (people.length === 1 && people[0]!.roles.length > 0) {
+    return { kind: 'existing-principal', principalId: people[0]!.id };
   }
   return pairingAuthority(opts);
 }

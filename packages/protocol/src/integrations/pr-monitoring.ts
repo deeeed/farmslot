@@ -1,16 +1,23 @@
-import type {
-  MonitoredPRIdentity,
-  PRExecutionChoice,
-  PRExecutionProfile,
-  PRMonitorConfig,
-  PRMonitorPolicy,
-  PRSlotExecutionChoice,
-  PRSlotExecutionProfile,
-  PRSourceAccount,
-  PRWorkspaceExecutionChoice,
-  PRWorkspaceExecutionProfile,
+import {
+  assertMonitoredPRIdentity,
+  monitoredPRKey,
+  monitoredPRUrl,
+  type PRExecutionChoice,
+  type PRExecutionProfile,
+  type PRMonitorConfig,
+  type PRMonitorPolicy,
+  type PRRepairCheckRule,
+  type PRRepairExecutionProfile,
+  type PRRepairResourceGuardrails,
+  type PRSlotExecutionChoice,
+  type PRSlotExecutionProfile,
+  type PRSourceAccount,
+  type PRWorkspaceExecutionChoice,
+  type PRWorkspaceExecutionProfile,
 } from '../contracts/pr-monitoring.js';
 import { parseNativeProfileReference, sameNativeProfileReference } from '../rpc/native-profile.js';
+
+export { assertMonitoredPRIdentity, monitoredPRKey, monitoredPRUrl };
 
 function record(value: unknown, path: string): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -44,28 +51,25 @@ function integer(value: unknown, min: number, max: number, path: string): void {
   }
 }
 
-export function assertMonitoredPRIdentity(value: unknown): asserts value is MonitoredPRIdentity {
-  record(value, 'pr');
-  fields(value, ['host', 'repo', 'number'], 'pr');
-  text(value.host, 'pr.host');
-  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(value.host) || value.host.includes('..')) {
-    throw new Error('pr.host must be a hostname without a port or path');
+function assertWorkspaceExecutionOptions(value: Record<string, unknown>) {
+  if (
+    value.repairTier !== undefined &&
+    value.repairTier !== 'tier-a' &&
+    value.repairTier !== 'tier-b'
+  ) {
+    throw new Error('execution.repairTier must be tier-a or tier-b');
   }
-  text(value.repo, 'pr.repo');
-  if (!/^[a-z0-9_-][a-z0-9_.-]*\/[a-z0-9_-][a-z0-9_.-]*$/i.test(value.repo)) {
-    throw new Error('pr.repo must be owner/repository');
+  if (value.transport !== undefined && value.transport !== 'tmux' && value.transport !== 'native') {
+    throw new Error('execution.transport must be tmux or native');
   }
-  integer(value.number, 1, Number.MAX_SAFE_INTEGER, 'pr.number');
-}
-
-export function monitoredPRKey(pr: MonitoredPRIdentity): string {
-  assertMonitoredPRIdentity(pr);
-  return `${pr.host.toLowerCase()}/${pr.repo.toLowerCase()}#${pr.number}`;
-}
-
-export function monitoredPRUrl(pr: MonitoredPRIdentity): string {
-  assertMonitoredPRIdentity(pr);
-  return `https://${pr.host.toLowerCase()}/${pr.repo}/pull/${pr.number}`;
+  const nativeProfile =
+    value.nativeProfile === undefined
+      ? undefined
+      : parseNativeProfileReference(value.nativeProfile);
+  if (nativeProfile && value.transport !== 'native') {
+    throw new Error('execution.nativeProfile requires native transport');
+  }
+  return nativeProfile;
 }
 
 export function assertPRExecutionProfile(value: unknown): asserts value is PRExecutionProfile {
@@ -77,25 +81,11 @@ export function assertPRExecutionProfile(value: unknown): asserts value is PRExe
   fields(
     value,
     workspace
-      ? ['workspacePolicy', 'models', 'transport', 'nativeProfile']
+      ? ['workspacePolicy', 'models', 'transport', 'nativeProfile', 'repairTier']
       : ['slotPolicy', 'models'],
     'execution',
   );
-  if (
-    workspace &&
-    value.transport !== undefined &&
-    value.transport !== 'tmux' &&
-    value.transport !== 'native'
-  ) {
-    throw new Error('execution.transport must be tmux or native');
-  }
-  const nativeProfile =
-    value.nativeProfile === undefined
-      ? undefined
-      : parseNativeProfileReference(value.nativeProfile);
-  if (nativeProfile && value.transport !== 'native') {
-    throw new Error('execution.nativeProfile requires native transport');
-  }
+  const nativeProfile = workspace ? assertWorkspaceExecutionOptions(value) : undefined;
   const policyPath = workspace ? 'execution.workspacePolicy' : 'execution.slotPolicy';
   const policy = workspace ? value.workspacePolicy : value.slotPolicy;
   record(policy, policyPath);
@@ -159,12 +149,29 @@ export function assertPRSlotExecutionProfile(
   }
 }
 
+export function assertPRRepairExecutionProfile(
+  value: unknown,
+): asserts value is PRRepairExecutionProfile {
+  assertPRExecutionProfile(value);
+  if (isPRWorkspaceExecutionProfile(value) && !value.repairTier) {
+    throw new Error('execution must use a slot policy or an explicit repairTier workspace profile');
+  }
+}
+
 export function assertPRMonitorPolicy(value: unknown): asserts value is PRMonitorPolicy {
   record(value, 'policy');
   if (value.mode === 'notify-only') fields(value, ['mode'], 'policy');
   else if (value.mode === 'automatic-repair') {
-    fields(value, ['mode', 'execution'], 'policy');
-    assertPRSlotExecutionProfile(value.execution);
+    fields(value, ['mode', 'execution', 'defaultTier'], 'policy');
+    assertPRRepairExecutionProfile(value.execution);
+    if (
+      value.defaultTier !== undefined &&
+      value.defaultTier !== 'tier-a' &&
+      value.defaultTier !== 'tier-b' &&
+      value.defaultTier !== 'tier-c'
+    ) {
+      throw new Error('policy.defaultTier must be tier-a, tier-b, or tier-c');
+    }
   } else throw new Error('policy.mode must be notify-only or automatic-repair');
 }
 
@@ -334,4 +341,89 @@ export function isPRWorkspaceExecutionChoice(
   choice: PRExecutionChoice,
 ): choice is PRWorkspaceExecutionChoice {
   return choice.machine !== undefined;
+}
+
+function positiveGuardrailInt(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`${field} must be a positive integer`);
+  }
+  return value;
+}
+
+function parseCheckTierRule(entry: unknown, field: string): PRRepairCheckRule {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    throw new Error(`${field} must be an object`);
+  }
+  const r = entry as Record<string, unknown>;
+  const tier = r.tier;
+  if (tier !== 'tier-a' && tier !== 'tier-b' && tier !== 'tier-c') {
+    throw new Error(`${field}.tier must be tier-a, tier-b, or tier-c`);
+  }
+  const checkName = r.checkName ?? r.check_name;
+  if (typeof checkName !== 'string' || !checkName.trim()) {
+    throw new Error(`${field}.checkName must be a non-empty string`);
+  }
+  return { checkName: checkName.trim(), tier };
+}
+
+/** Decode and validate project `prRepair` / `pr_repair` guardrails and structured check-tier rules. */
+export function normalizeProjectPRRepairGuardrails(
+  raw: unknown,
+  sourcePath = 'prRepair',
+): PRRepairResourceGuardrails | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`${sourcePath}: prRepair must be an object`);
+  }
+  const obj = raw as Record<string, unknown>;
+  const out: PRRepairResourceGuardrails = {};
+  const maxConcurrent = obj.maxConcurrentLightRepairs ?? obj.max_concurrent_light_repairs;
+  if (maxConcurrent !== undefined) {
+    out.maxConcurrentLightRepairs = positiveGuardrailInt(
+      maxConcurrent,
+      `${sourcePath}.prRepair.maxConcurrentLightRepairs`,
+    );
+  }
+  const maxRetained = obj.maxRetainedWorktrees ?? obj.max_retained_worktrees;
+  if (maxRetained !== undefined) {
+    out.maxRetainedWorktrees = positiveGuardrailInt(
+      maxRetained,
+      `${sourcePath}.prRepair.maxRetainedWorktrees`,
+    );
+  }
+  const maxDisk = obj.maxDiskBudgetBytes ?? obj.max_disk_budget_bytes;
+  if (maxDisk !== undefined) {
+    out.maxDiskBudgetBytes = positiveGuardrailInt(
+      maxDisk,
+      `${sourcePath}.prRepair.maxDiskBudgetBytes`,
+    );
+  }
+  const idleTtl = obj.idleTtlMs ?? obj.idle_ttl_ms;
+  if (idleTtl !== undefined) {
+    out.idleTtlMs = positiveGuardrailInt(idleTtl, `${sourcePath}.prRepair.idleTtlMs`);
+  }
+  const allowTierB = obj.allowTierB ?? obj.allow_tier_b;
+  if (allowTierB !== undefined) {
+    if (typeof allowTierB !== 'boolean') {
+      throw new Error(`${sourcePath}.prRepair.allowTierB must be a boolean`);
+    }
+    out.allowTierB = allowTierB;
+  }
+  const sharedCache = obj.tierBSharedCachePath ?? obj.tier_b_shared_cache_path;
+  if (sharedCache !== undefined) {
+    if (typeof sharedCache !== 'string' || !sharedCache.trim()) {
+      throw new Error(`${sourcePath}.prRepair.tierBSharedCachePath must be a non-empty string`);
+    }
+    out.tierBSharedCachePath = sharedCache.trim();
+  }
+  const rawRules = obj.checkTierRules ?? obj.check_tier_rules;
+  if (rawRules !== undefined) {
+    if (!Array.isArray(rawRules)) {
+      throw new Error(`${sourcePath}.prRepair.checkTierRules must be an array`);
+    }
+    out.checkTierRules = rawRules.map((entry, idx) =>
+      parseCheckTierRule(entry, `${sourcePath}.prRepair.checkTierRules[${idx}]`),
+    );
+  }
+  return out;
 }

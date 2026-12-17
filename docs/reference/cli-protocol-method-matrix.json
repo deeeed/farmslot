@@ -732,6 +732,7 @@
       "command": "farmslot chat read <target>",
       "note": "Read structured recent turns, tool calls, and pending requests."
     },
+    "native.session.links.update": { "surface": "rpc-only", "note": "Edit owned session links." },
     "native.session.rename": {
       "surface": "typed-command",
       "command": "farmslot chat rename <target> <name>",
@@ -960,11 +961,9 @@
       "command": "farmslot rpc prWatch.configure",
       "note": "Persistent PR subscriptions; shared with Command Center and Companion."
     },
-    "prWatch.get": {
-      "surface": "rpc-only",
-      "command": "farmslot rpc prWatch.get",
-      "note": "Persistent PR subscriptions; shared with Command Center and Companion."
-    },
+    "prWatch.escalate": { "surface": "rpc-only", "note": "Escalate PR repair to Tier C." },
+    "prWatch.get": { "surface": "rpc-only", "command": "farmslot rpc prWatch.get", "note": "PR" },
+    "prWatch.handoff": { "surface": "rpc-only", "note": "Handoff PR run to 0-slot watch." },
     "prWatch.lifecycle": {
       "surface": "rpc-only",
       "command": "farmslot rpc prWatch.lifecycle",
@@ -980,6 +979,7 @@
       "command": "farmslot rpc prWatch.projectPolicy.set",
       "note": "Opt into monitoring newly published PRs per project."
     },
+    "prWatch.pruneWorkspace": { "surface": "rpc-only", "note": "Prune PR repair worktree." },
     "prWatch.refresh": {
       "surface": "rpc-only",
       "command": "farmslot rpc prWatch.refresh",

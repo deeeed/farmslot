@@ -149,18 +149,17 @@ export interface RunCreateParams {
   /** `none` skips the pipeline review; only for an artifact-only dev or fix-bug run. */
   pipelineReview?: import('../contracts/index.js').RunPipelineReviewPolicy;
   /**
-   * Artifact-only comparison replay base. V1 accepts this only for
-   * flowType='dev' or 'fix-bug' + lane='comparison' + explicit variant +
-   * completionPolicy='artifact-only'.
+   * Artifact-only comparison replay base. V1 accepts this only for flowType='dev' or 'fix-bug'
+   * + lane='comparison' + explicit variant + completionPolicy='artifact-only'.
    */
   startRef?: string;
   startRefSource?: import('../contracts/index.js').RunStartRefSource;
   /**
-   * Known PR number at dispatch time. PR-bound flows derive this from
-   * owner/repo#number input so run-family and review surfaces can link the
-   * PR before completion/CI-watch learns any produced PR.
+   * Known PR number at dispatch time. PR-bound flows derive it from owner/repo#number input so
+   * run-family and review surfaces link the PR before completion or CI watch learns any PR.
    */
   prNumber?: number;
+  nativeSession?: import('./native-session-links.js').NativeSessionAttributionClaim;
   model?: string;
   runner?: string;
   /**
@@ -213,6 +212,7 @@ export interface RunCreateParams {
    * proceeds with normal PREPARE + DISPATCH. Requires `slotId`; mutually exclusive with
    * `nudgeReuse`. */
   freshReuse?: boolean;
+  replaceFailed?: boolean;
   /** Force a review tier for review-pr flow. '' or omitted = auto (LLM picks strategy).
    * light → smoke; standard → smoke|targeted; full → targeted|full-qa. */
   reviewTier?: string;

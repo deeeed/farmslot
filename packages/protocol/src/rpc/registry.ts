@@ -10,11 +10,9 @@ export const Methods = {
   GATEWAY_DRAIN: 'gateway.drain',
   // Connection-bound shared collector observers
   RESOURCE_OBSERVERS_REPLACE: 'resource.observers.replace',
-
   // Fleet
   FLEET_STATUS: 'fleet.status',
   FLEET_REFRESH: 'fleet.refresh',
-
   // Auth
   AUTH_CONNECT: 'auth.connect',
   AUTH_SESSION_EXCHANGE: 'auth.session.exchange',
@@ -34,7 +32,6 @@ export const Methods = {
   CREDENTIAL_ISSUE: 'credential.issue',
   CREDENTIAL_LIST: 'credential.list',
   CREDENTIAL_REVOKE: 'credential.revoke',
-
   // Slot lifecycle
   SLOT_CHECK: 'slot.check',
   SLOT_PREPARE: 'slot.prepare',
@@ -53,7 +50,6 @@ export const Methods = {
   SLOT_REOPEN: 'slot.reopen',
   SLOT_AUTO_REFRESH: 'slot.autoRefresh',
   SLOT_CAPTURE_SCREENSHOT: 'slot.captureScreenshot',
-
   // Fleet-bulk
   FLEET_REFRESH_SLOTS: 'fleet.refreshSlots',
   FLEET_REFRESH_SLOTS_CANCEL: 'fleet.refreshSlots.cancel',
@@ -119,7 +115,6 @@ export const Methods = {
   ROADMAP_PROMOTION_DRAFT_GET: 'roadmap.promotionDraft.get',
   ROADMAP_PROMOTION_DRAFT_SAVE: 'roadmap.promotionDraft.save',
   ROADMAP_PROMOTE: 'roadmap.promote',
-
   // File transfer (progress-aware large copies)
   FILE_TRANSFER_SMOKE: 'file.transfer.smoke', // alias — prefer DIAGNOSTICS_FILE_TRANSFER_SMOKE
   DIAGNOSTICS_FILE_TRANSFER_SMOKE: 'diagnostics.fileTransfer.smoke',
@@ -156,6 +151,7 @@ export const Methods = {
   NATIVE_SESSION_UNSUBSCRIBE: 'native.session.unsubscribe',
   NATIVE_SESSION_SET_APPROVAL_MODE: 'native.session.setApprovalMode',
   NATIVE_SESSION_RENAME: 'native.session.rename',
+  NATIVE_SESSION_LINKS_UPDATE: 'native.session.links.update',
   NATIVE_SESSION_LIST: 'native.session.list',
   NATIVE_SESSION_ATTACHMENT_UPLOAD: 'native.session.attachment.upload',
   NATIVE_SESSION_SEND: 'native.session.send',
@@ -194,6 +190,9 @@ export const Methods = {
   PR_WATCH_ACKNOWLEDGE: 'prWatch.acknowledge',
   PR_WATCH_REFRESH: 'prWatch.refresh',
   PR_WATCH_REPAIR: 'prWatch.repair',
+  PR_WATCH_HANDOFF: 'prWatch.handoff',
+  PR_WATCH_ESCALATE: 'prWatch.escalate',
+  PR_WATCH_PRUNE_WORKSPACE: 'prWatch.pruneWorkspace',
   PR_WATCH_PROJECT_POLICY_SET: 'prWatch.projectPolicy.set',
   PR_RULES_LIST: 'prRules.list',
   PR_RULE_PROJECT_IMPORT: 'prRules.projectImport',

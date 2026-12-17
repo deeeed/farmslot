@@ -26,6 +26,7 @@ import {
 import { nativeOwnerCanUseWorkers, requireNativeSessionOwner } from '../security/native-owner.js';
 import {
   isStandaloneAdmin,
+  nativeRouteOwner,
   standaloneOwner,
   standaloneOwners,
 } from '../security/native-standalone.js';
@@ -184,7 +185,7 @@ function maybeReadExternalWorkspace(
     : undefined;
 }
 
-function authorizeNativeCaller(actingPrincipal: Principal) {
+export function authorizeNativeCaller(actingPrincipal: Principal) {
   const originator = currentSessionOriginator();
   if (originator.kind !== 'principal')
     throw new GatewayMethodError(
@@ -239,7 +240,7 @@ export async function nativeSessionRoute(
     }
     const executionNodeId =
       typeof params.executionNodeId === 'string' ? params.executionNodeId : 'local';
-    const owner = delegated ? standaloneOwner(actingPrincipal, executionNodeId) : principal;
+    const owner = nativeRouteOwner(actingPrincipal, executionNodeId);
     let validatedName: string | undefined;
     if (method === Methods.NATIVE_SESSION_RENAME) {
       if (!('name' in params))

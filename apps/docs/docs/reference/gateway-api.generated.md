@@ -228,6 +228,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.editQueued`             | native           | bounded-write | —                                  | —                                  | Native Session EditQueued gateway method.             |
 | `native.session.ensure`                 | native           | bounded-write | —                                  | —                                  | Native Session Ensure gateway method.                 |
 | `native.session.interrupt`              | native           | bounded-write | —                                  | —                                  | Native Session Interrupt gateway method.              |
+| `native.session.links.update`           | native           | bounded-write | —                                  | —                                  | Native Session Links Update gateway method.           |
 | `native.session.list`                   | native           | read-only     | —                                  | —                                  | Native Session List gateway method.                   |
 | `native.session.read`                   | native           | read-only     | —                                  | —                                  | Native Session Read gateway method.                   |
 | `native.session.rename`                 | native           | bounded-write | —                                  | —                                  | Native Session Rename gateway method.                 |
@@ -283,10 +284,13 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `prRules.teamSave`                      | prRules          | bounded-write | —                                  | —                                  | PrRules TeamSave gateway method.                      |
 | `prWatch.acknowledge`                   | prWatch          | bounded-write | —                                  | —                                  | PrWatch Acknowledge gateway method.                   |
 | `prWatch.configure`                     | prWatch          | bounded-write | —                                  | —                                  | PrWatch Configure gateway method.                     |
+| `prWatch.escalate`                      | prWatch          | bounded-write | —                                  | —                                  | PrWatch Escalate gateway method.                      |
 | `prWatch.get`                           | prWatch          | read-only     | —                                  | —                                  | PrWatch Get gateway method.                           |
+| `prWatch.handoff`                       | prWatch          | bounded-write | —                                  | —                                  | PrWatch Handoff gateway method.                       |
 | `prWatch.lifecycle`                     | prWatch          | bounded-write | —                                  | —                                  | PrWatch Lifecycle gateway method.                     |
 | `prWatch.list`                          | prWatch          | read-only     | —                                  | —                                  | PrWatch List gateway method.                          |
 | `prWatch.projectPolicy.set`             | prWatch          | bounded-write | —                                  | —                                  | PrWatch ProjectPolicy Set gateway method.             |
+| `prWatch.pruneWorkspace`                | prWatch          | bounded-write | —                                  | —                                  | PrWatch PruneWorkspace gateway method.                |
 | `prWatch.refresh`                       | prWatch          | bounded-write | —                                  | —                                  | PrWatch Refresh gateway method.                       |
 | `prWatch.repair`                        | prWatch          | bounded-write | —                                  | —                                  | PrWatch Repair gateway method.                        |
 | `prWatch.subscribe`                     | prWatch          | bounded-write | —                                  | —                                  | PrWatch Subscribe gateway method.                     |

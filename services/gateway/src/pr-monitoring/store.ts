@@ -26,7 +26,7 @@ import {
 
 import { reconcilePRMonitorIncidents } from './incidents.js';
 import { type ManualRepairSelection, planMonitorRepair } from './repair-plan.js';
-import { decodeMonitorStore } from './store-schema.js';
+import { decodeMonitorStore, reconcileMonitorRepairHistory } from './store-schema.js';
 
 export interface PRMonitorStoreData {
   version: 1;
@@ -105,10 +105,11 @@ export class PRMonitorStore {
     config: PRProjectMonitorPolicy['config'],
     revision?: number,
   ): Promise<PRProjectMonitorPolicy> {
+    const { autoHandoffToLongTermMonitoring: _auto, ...monitorCfg } = config;
     assertPRMonitorConfig({
-      ...config,
+      ...monitorCfg,
       project,
-      pr: { host: config.account.host, repo: 'validation/validation', number: 1 },
+      pr: { host: monitorCfg.account.host, repo: 'validation/validation', number: 1 },
     });
     const settings = structuredClone(config);
     return this.change((data) => {
@@ -171,12 +172,21 @@ export class PRMonitorStore {
           entry.prKey === prKey,
       );
       if (existing) return data.monitors.find((entry) => entry.id === existing.monitorId);
+      const { autoHandoffToLongTermMonitoring, ...policyMonitorConfig } = policy.config;
       const monitor = this.subscribeRecord(
         data,
         ownerId,
-        { ...policy.config, project, pr: event.pr },
+        { ...policyMonitorConfig, project, pr: event.pr },
         origin.id,
       );
+      if (autoHandoffToLongTermMonitoring && !monitor.longTermMonitoring) {
+        monitor.longTermMonitoring = {
+          handedOffAt: new Date().toISOString(),
+          sourceRunId: origin.id,
+          autoTransition: true,
+        };
+        this.touch(monitor);
+      }
       receipts.push({
         ownerId,
         ...principalOwnerStamp(ownerId),
@@ -451,12 +461,13 @@ export class PRMonitorStore {
     ownerId: string,
     manual?: ManualRepairSelection,
     assertMutable?: () => void,
+    guardrails?: import('@farmslot/protocol').PRRepairResourceGuardrails,
   ): Promise<PRMonitorRepair | undefined> {
     const selection = manual ? structuredClone(manual) : undefined;
     return this.changeMonitor(id, ownerId, (monitor) => {
       if (selection) assertMutable?.();
       const before = structuredClone(monitor);
-      const repair = planMonitorRepair(monitor, selection);
+      const repair = planMonitorRepair(monitor, selection, Date.now(), guardrails);
       if (!isDeepStrictEqual(before, monitor)) this.touch(monitor);
       return repair;
     });
@@ -464,88 +475,9 @@ export class PRMonitorStore {
 
   /** Share execution deduplication, never credentials, report contents or another owner's run links. */
   async reconcileRepairHistory(): Promise<void> {
-    await this.change((data) => {
-      // Subscriptions can first observe different attempts in the same failure
-      // chain. Join their chains only where the same incident proves overlap.
-      // Check names alone would also join failures after confirmed recovery.
-      const parents = new Map<string, string>();
-      const root = (key: string): string => {
-        const parent = parents.get(key);
-        if (!parent || parent === key) return key;
-        const result = root(parent);
-        parents.set(key, result);
-        return result;
-      };
-      const incidentKey = (monitor: PRMonitor, id: string) =>
-        `${monitoredPRKey(monitor.config.pr)}:${id}`;
-      for (const monitor of data.monitors) {
-        for (const incident of monitor.incidents) {
-          if (!incident.repairChainId) continue;
-          const member = root(incidentKey(monitor, incident.id));
-          const chain = root(incidentKey(monitor, incident.repairChainId));
-          if (member !== chain) parents.set(member, chain);
-        }
-      }
-      const historyKey = (monitor: PRMonitor, incident: PRMonitorIncident) =>
-        root(incidentKey(monitor, incident.id));
-      const history = new Map<
-        string,
-        { runs: Set<string>; lastAttemptAt?: string; handledAt?: string }
-      >();
-      for (const monitor of data.monitors) {
-        for (const incident of monitor.incidents) {
-          const key = historyKey(monitor, incident);
-          const entry = history.get(key) ?? { runs: new Set<string>() };
-          for (const repair of monitor.repairs ?? [])
-            if (repair.runId && repair.incidentIds.includes(incident.id))
-              entry.runs.add(repair.runId);
-          if (
-            incident.lastAttemptAt &&
-            (!entry.lastAttemptAt || incident.lastAttemptAt > entry.lastAttemptAt)
-          )
-            entry.lastAttemptAt = incident.lastAttemptAt;
-          if (incident.handledAt && (!entry.handledAt || incident.handledAt > entry.handledAt))
-            entry.handledAt = incident.handledAt;
-          history.set(key, entry);
-        }
-      }
-      for (const monitor of data.monitors) {
-        // Execution history belongs to these known incident revisions even while provider
-        // observations are stale. Fresh provider reads must not erase repair limits or handling.
-        const manual = monitor.repairs?.some(
-          (repair) =>
-            repair.mode === 'manual' && repair.state !== 'finished' && repair.state !== 'cancelled',
-        );
-        let changed = false;
-        for (const incident of monitor.incidents) {
-          const entry = history.get(historyKey(monitor, incident));
-          if (!entry) continue;
-          if (entry.runs.size > incident.attemptCount) {
-            incident.attemptCount = entry.runs.size;
-            changed = true;
-          }
-          if (
-            entry.lastAttemptAt &&
-            (!incident.lastAttemptAt || incident.lastAttemptAt < entry.lastAttemptAt)
-          ) {
-            incident.lastAttemptAt = entry.lastAttemptAt;
-            changed = true;
-          }
-          if (
-            !manual &&
-            !incident.handledAt &&
-            entry.handledAt &&
-            (incident.signal.kind === 'review' || incident.signal.kind === 'feedback')
-          ) {
-            incident.handledAt = entry.handledAt;
-            incident.waitingReason =
-              'This feedback revision was handled by a prior authorized repair';
-            changed = true;
-          }
-        }
-        if (changed) this.touch(monitor);
-      }
-    });
+    await this.change((data) =>
+      reconcileMonitorRepairHistory(data, (monitor) => this.touch(monitor)),
+    );
   }
 
   async updateRepair(
@@ -555,7 +487,13 @@ export class PRMonitorStore {
     patch: Partial<
       Pick<
         PRMonitorRepair,
-        'state' | 'queueItemId' | 'runId' | 'waitingReason' | 'completedAt' | 'nextAdmissionAt'
+        | 'state'
+        | 'queueItemId'
+        | 'runId'
+        | 'waitingReason'
+        | 'completedAt'
+        | 'nextAdmissionAt'
+        | 'workspaceId'
       >
     >,
     options: {
@@ -643,8 +581,29 @@ export class PRMonitorStore {
     });
   }
 
+  async patchMonitorMeta(
+    id: string,
+    ownerId: string,
+    patch: {
+      longTermMonitoring?: PRMonitor['longTermMonitoring'] | null;
+      repairWorkspace?: PRMonitor['repairWorkspace'] | null;
+    },
+  ): Promise<PRMonitor> {
+    return this.changeMonitor(id, ownerId, (monitor) => {
+      const before = structuredClone(monitor);
+      if (patch.longTermMonitoring === null) delete monitor.longTermMonitoring;
+      else if (patch.longTermMonitoring !== undefined)
+        monitor.longTermMonitoring = structuredClone(patch.longTermMonitoring);
+      if (patch.repairWorkspace === null) delete monitor.repairWorkspace;
+      else if (patch.repairWorkspace !== undefined)
+        monitor.repairWorkspace = structuredClone(patch.repairWorkspace);
+      if (!isDeepStrictEqual(before, monitor)) this.touch(monitor);
+      return monitor;
+    });
+  }
+
   /**
-   * A transaction confined to one monitor runs on a copy of that monitor alone; the whole store is
+   * Confined to a single monitor: mutates a clone of that monitor alone; the whole store is
    * parsed and rewritten only when the monitor changed. The dispatcher re-plans every monitor on
    * every tick and almost every plan changes nothing, so each would otherwise cost a full
    * round trip of the store.

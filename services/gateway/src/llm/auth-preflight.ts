@@ -16,8 +16,7 @@ import {
 } from './auth-store.js';
 import { CODEX_LB_PROVIDER } from './codex-lb.js';
 import { getLLMConfig, type LLMConfig } from './config.js';
-
-export const LITELLM_PROVIDER = 'litellm';
+import { LITELLM_PROVIDER, readLiteLlmApiKey } from './litellm.js';
 
 const ENV_ONLY_PROVIDERS = new Set<string>([CODEX_LB_PROVIDER, LITELLM_PROVIDER]);
 
@@ -70,6 +69,19 @@ export interface DispatchProviderAuthResult {
   skippedInTest: boolean;
   blockingIssue: ProviderAuthIssue | null;
   warnings: ProviderAuthIssue[];
+}
+
+/**
+ * A provider key in `env`. With `allowHostLiteLlm` (the caller passed no env of its own), LiteLLM's
+ * key may also come from the host pool.env or pi's models.json (readLiteLlmApiKey).
+ */
+function hasProviderKey(
+  env: NodeJS.ProcessEnv,
+  provider: string,
+  allowHostLiteLlm: boolean,
+): boolean {
+  if (requiredEnvVarsForProvider(provider).some((name) => hasEnvVarSet(env, name))) return true;
+  return provider === LITELLM_PROVIDER && allowHostLiteLlm && readLiteLlmApiKey() !== null;
 }
 
 /** Check env var presence without ever reading, returning, or logging secret values. */
@@ -247,9 +259,7 @@ export async function checkGatewayProviderAuth(
 
   const issues: ProviderAuthIssue[] = [];
   for (const [provider, { contexts, strict }] of requirements) {
-    const envVars = requiredEnvVarsForProvider(provider);
-    const hasEnv = envVars.some((name) => hasEnvVarSet(env, name));
-    if (hasEnv) continue;
+    if (hasProviderKey(env, provider, options.env === undefined)) continue;
 
     if (!ENV_ONLY_PROVIDERS.has(provider) && (await checkStored(provider))) {
       continue;
@@ -344,7 +354,7 @@ export function evaluateDispatchProviderAuth(
     litellmContexts.push(`review (${normalizedReviewRunner}/${input.review?.model})`);
   }
 
-  if (!hasEnvVarSet(env, 'LITELLM_API_KEY')) {
+  if (!hasProviderKey(env, LITELLM_PROVIDER, input.env === undefined)) {
     if (defaultProvider === LITELLM_PROVIDER && litellmContexts.length > 0) {
       const issue = buildMissingIssue(LITELLM_PROVIDER, 'error', litellmContexts);
       if (!blockingIssue) blockingIssue = issue;

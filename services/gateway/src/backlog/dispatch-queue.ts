@@ -67,6 +67,7 @@ import {
   projectConfigsFromProjects,
   validateSlotForDispatch,
 } from '../methods/dispatch/slot-scoring.js';
+import { admitOffSlotRepairQueueChoice } from '../pr-monitoring/repair-admission.js';
 import { isStartRefPolicyError, normalizeStartRefRequest } from '../projects/start-ref-policy.js';
 import { assertCurrentReviewConfiguration } from '../quality/review-config.js';
 import { publishPlanningResources } from '../resources/planning-changes.js';
@@ -74,6 +75,7 @@ import {
   assertReviewWorkspaceAdmitted,
   assertReviewWorkspacePlacement,
   inspectReviewWorkspaceTarget,
+  isOffSlotPRRepairPlacement,
 } from '../review-workspaces/admission.js';
 import { constrainDirectWorkflowExecution } from '../review-workspaces/direct-defaults.js';
 import { bindPRExecutionProfilesToPool } from '../review-workspaces/pool-policy.js';
@@ -1852,57 +1854,58 @@ async function selectQueuedReviewWorkspace(
       const execution = workerModelFromSelection(choice);
       const proposed = { ...item, reviewWorkspaceTarget: { machine: choice.machine } };
       assertReviewWorkspacePlacement(proposed);
-      const { queuedSourceCreationRequest, withSourceRequestPlanning } =
-        await queuedCreatorSourcePlanning(item, originator);
-      const admission = await withSourceRequestPlanning(
-        {
-          ...queuedSourceCreationRequest(proposed),
-          runner: choice.runner,
-          model: execution.model,
-          effort: execution.effort ?? undefined,
-          transport: choice.transport,
-          nativeProfile: choice.nativeProfile,
-        },
-        'queue',
-        async () =>
-          inspectReviewWorkspaceTarget(
-            {
-              project: item.project,
-              machine: choice.machine,
-              runner: choice.runner,
-              model: execution.model,
-              effort: execution.effort ?? undefined,
-              transport: choice.transport,
-              nativeProfile: choice.nativeProfile,
-            },
-            ownerId,
-          ),
-      );
-      await assertReviewNativeRunnerHealthy(
-        { ...choice, model: execution.model },
-        ownerId,
-        admission.executionNodeId,
-        undefined,
-        // One placed machine is this item's launch, so a host restarting on it is
-        // worth the rest of this claim. While candidates are still being priced,
-        // an unavailable host yields to the next choice instead of holding them all.
-        candidates.length === 1 && item.reviewWorkspaceTarget
-          ? Math.max(0, Date.parse(claim.expiresAt) - Date.now())
-          : 0,
-        // A claim taken over elsewhere ends the wait: the dispatcher is single
-        // flight, so probing on for a claim we lost holds every other item.
-        () => assertQueueClaimHeld(claim, 'native-host-wait'),
-      );
-      eligible = true;
-      assertQueueClaimHeld(claim, 'workspace-selection');
-      assertReviewWorkspaceAdmitted(admission);
+      if (isOffSlotPRRepairPlacement(proposed)) {
+        await admitOffSlotRepairQueueChoice(item, choice, execution, ownerId);
+        eligible = true;
+        assertQueueClaimHeld(claim, 'workspace-selection');
+      } else {
+        const { queuedSourceCreationRequest, withSourceRequestPlanning } =
+          await queuedCreatorSourcePlanning(item, originator);
+        const admission = await withSourceRequestPlanning(
+          {
+            ...queuedSourceCreationRequest(proposed),
+            runner: choice.runner,
+            model: execution.model,
+            effort: execution.effort ?? undefined,
+            transport: choice.transport,
+            nativeProfile: choice.nativeProfile,
+          },
+          'queue',
+          async () =>
+            inspectReviewWorkspaceTarget(
+              {
+                project: item.project,
+                machine: choice.machine,
+                runner: choice.runner,
+                model: execution.model,
+                effort: execution.effort ?? undefined,
+                transport: choice.transport,
+                nativeProfile: choice.nativeProfile,
+              },
+              ownerId,
+            ),
+        );
+        await assertReviewNativeRunnerHealthy(
+          { ...choice, model: execution.model },
+          ownerId,
+          admission.executionNodeId,
+          undefined,
+          candidates.length === 1 && item.reviewWorkspaceTarget
+            ? Math.max(0, Date.parse(claim.expiresAt) - Date.now())
+            : 0,
+          () => assertQueueClaimHeld(claim, 'native-host-wait'),
+        );
+        eligible = true;
+        assertQueueClaimHeld(claim, 'workspace-selection');
+        assertReviewWorkspaceAdmitted(admission);
+        item.executionTemplateId = admission.project.staticReview!.templateId;
+      }
       item.reviewWorkspaceTarget = { machine: choice.machine };
       item.runner = choice.runner;
       item.model = execution.model;
       item.effort = execution.effort ?? undefined;
       item.transport = choice.transport;
       item.nativeProfile = choice.nativeProfile;
-      item.executionTemplateId = admission.project.staticReview!.templateId;
       return true;
     } catch (error) {
       if (!(error instanceof GatewayMethodError) && !isNodeTransportUnavailableError(error))

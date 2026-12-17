@@ -1,13 +1,14 @@
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
+  isPRWorkspaceExecutionProfile,
   isTerminalRunStatus,
   monitoredPRKey,
   type PRMonitor,
   type PRMonitorRepair,
   type QueueItem,
+  resolveRepairTier,
   type Run,
 } from '@farmslot/protocol';
 import { resolveReviewMode, workerModelFromSelection } from '@farmslot/review-dispatch';
@@ -25,6 +26,7 @@ import {
   runOwnsPR,
 } from '../backlog/pr-admission.js';
 import { resolvePRExecution, verifyPRRepairExecution } from '../backlog/pr-execution.js';
+import { loadProjectConfig } from '../fleet/state.js';
 import { publishPRAutomationResources } from '../resources/pr-automation-changes.js';
 import { getAllRuns, runRecordPath } from '../runs/store.js';
 import {
@@ -34,6 +36,17 @@ import {
 } from '../security/work-originator.js';
 
 import { activePRRuns } from './active-work.js';
+import {
+  buildRepairQueueItemParams,
+  checkLightRepairGuardrailsForChoices,
+  choiceSelectionKey,
+  filterRepairChoicesForTier,
+  queuedRepairPlacementDiffers,
+  repairFingerprint,
+  repairRunRevisionsFor,
+  repairSelectionKey,
+  resolveWorkspaceRepairExecution,
+} from './repair-admission.js';
 import { monitorRepairIsOpen, monitorRepairRefusal } from './repair-plan.js';
 import type { PRMonitoringService } from './service.js';
 import type { PRMonitorStore } from './store.js';
@@ -41,50 +54,8 @@ import type { PRMonitorStore } from './store.js';
 function workId(repair: PRMonitorRepair): string {
   return `repair:${repair.id}`;
 }
-function repairRunRevisions(): Map<string, string> {
-  const revisions = new Map<string, string[]>();
-  for (const run of getAllRuns()) {
-    if (run.prWork?.kind !== 'repair') continue;
-    const key = monitoredPRKey(run.prWork.pr);
-    const values = revisions.get(key) ?? [];
-    values.push(
-      JSON.stringify([
-        run.id,
-        run.status,
-        run.completedAt,
-        run.engineState?.operatorForceCompleted,
-      ]),
-    );
-    revisions.set(key, values);
-  }
-  return new Map([...revisions].map(([key, values]) => [key, JSON.stringify(values.sort())]));
-}
-function fingerprint(monitor: PRMonitor, repair: PRMonitorRepair): string {
-  const incidents = monitor.incidents
-    .filter((item) => repair.incidentIds.includes(item.id))
-    .map((item) => [
-      item.id,
-      item.resolvedAt,
-      item.handledAt,
-      item.resumeCondition,
-      item.attemptCount,
-      item.snoozedUntil,
-      item.lastAttemptAt,
-    ]);
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        monitor.lifecycle,
-        monitor.config,
-        monitor.observationError,
-        monitor.observation?.headSha,
-        monitor.observation?.repairAccess,
-        repair,
-        incidents,
-      ]),
-    )
-    .digest('hex');
-}
+const repairRunRevisions = () => repairRunRevisionsFor(getAllRuns());
+const fingerprint = repairFingerprint;
 
 export class PRRepairDispatcher implements PRQueueAdmissionHooks {
   private timer?: ReturnType<typeof setInterval>;
@@ -154,6 +125,41 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
     }
   }
 
+  private async resolveRepairExecution(monitor: PRMonitor, repair: PRMonitorRepair) {
+    if (resolveRepairTier(repair) === 'tier-c' && isPRWorkspaceExecutionProfile(repair.execution)) {
+      return filterRepairChoicesForTier(repair, {
+        choices: [],
+        errors: [],
+        pinnedSlotSelection: false,
+      });
+    }
+    const result = isPRWorkspaceExecutionProfile(repair.execution)
+      ? await resolveWorkspaceRepairExecution([repair.execution])
+      : await this.resolveExecution(repair.project, monitor.config.pr.repo, [repair.execution], {
+          ownerId: monitor.ownerId,
+        });
+    return filterRepairChoicesForTier(repair, result);
+  }
+
+  private async ensureMonitorRepair(monitor: PRMonitor): Promise<void> {
+    if (
+      !this.authorized(monitor.ownerId, monitor.ownerGeneration ?? 0) ||
+      activePRRuns(monitor).length
+    ) {
+      return;
+    }
+    const monitorProject = monitor.config.project
+      ? await loadProjectConfig(monitor.config.project)
+      : undefined;
+    await this.store.ensureRepair(
+      monitor.id,
+      monitor.ownerId,
+      undefined,
+      undefined,
+      monitorProject?.prRepair,
+    );
+  }
+
   private async reconcileOnce(): Promise<void> {
     const runRevisions = repairRunRevisions();
     await this.observeRuns();
@@ -192,11 +198,7 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
         }
         continue;
       }
-      if (
-        this.authorized(monitor.ownerId, monitor.ownerGeneration ?? 0) &&
-        !activePRRuns(monitor).length
-      )
-        await this.store.ensureRepair(monitor.id, monitor.ownerId);
+      await this.ensureMonitorRepair(monitor);
       const previousRevision = monitor.revision;
       monitor = this.store.get(monitor.id, monitor.ownerId);
       if (monitor.revision !== previousRevision) this.changed(monitor);
@@ -243,11 +245,22 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
         await this.suspend(monitor, repair, queued, reason);
         continue;
       }
-      const execution = await this.resolveExecution(repair.project, monitor.config.pr.repo, [
-        repair.execution,
-      ]);
+      const execution = await this.resolveRepairExecution(monitor, repair);
       if (!execution.choices.length) {
         await this.suspend(monitor, repair, queued, execution.errors.join('; '));
+        continue;
+      }
+      const repairProject = await loadProjectConfig(repair.project);
+      const guardrailReason = checkLightRepairGuardrailsForChoices({
+        monitors: this.store.snapshot().monitors,
+        repair,
+        choices: execution.choices,
+        guardrails: repairProject?.prRepair,
+        queue: getQueueSnapshot(),
+        runs: getAllRuns(),
+      });
+      if (guardrailReason) {
+        await this.suspend(monitor, repair, queued, guardrailReason);
         continue;
       }
       const latest = this.store.get(monitor.id, monitor.ownerId);
@@ -258,40 +271,22 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
         queued &&
         (queued.project !== repair.project ||
           queued.prWork?.headSha !== repair.headSha ||
-          !isDeepStrictEqual(queued.prWork?.incidentIds, repair.incidentIds))
+          !isDeepStrictEqual(queued.prWork?.incidentIds, repair.incidentIds) ||
+          queuedRepairPlacementDiffers(queued, execution.choices))
       ) {
         await this.update(monitor, repair, { state: 'pending', queueItemId: undefined });
         await removeQueueItemInternalNow(queued.id, 'pr-repair-remapped');
         queued = undefined;
       }
-      const choice = execution.choices[0];
       const item =
         queued ??
         addItem(
-          {
-            prWork: {
-              kind: 'repair',
-              id: workId(repair),
-              sourceId: monitor.id,
-              pr: monitor.config.pr,
-              headSha: repair.headSha,
-              incidentIds: [...repair.incidentIds],
-            },
-            flowType: 'pr-complete',
-            project: repair.project,
-            ticketOrPr: `${monitor.config.pr.repo}#${monitor.config.pr.number}`,
-            runner: choice.runner,
-            model: workerModelFromSelection(choice).model,
-            effort: workerModelFromSelection(choice).effort ?? undefined,
-            allowedSlots: [...new Set(execution.choices.map((entry) => entry.slotId))],
-            autoDispatch: false,
-            initialContext: `Handle these observed PR incidents without changing monitoring policy:\n${monitor.incidents
-              .filter((incident) => repair.incidentIds.includes(incident.id))
-              .map(
-                (incident) => `${incident.id}: ${incident.signal.summary}\n${incident.signal.url}`,
-              )
-              .join('\n')}`,
-          },
+          buildRepairQueueItemParams({
+            monitor,
+            repair,
+            workId: workId(repair),
+            choices: execution.choices,
+          }),
           principalOwnerOriginator(monitor),
         );
       await persistQueueNow();
@@ -364,18 +359,23 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
       };
     const reason = this.refusal(context.monitor, context.repair);
     if (reason) return { ready: false, reason };
-    const result = await this.resolveExecution(
-      context.repair.project,
-      context.monitor.config.pr.repo,
-      [context.repair.execution],
-    );
-    return result.choices.length
-      ? {
-          ready: true,
-          choices: result.choices,
-          pinnedSlotSelection: result.pinnedSlotSelection === true,
-        }
-      : { ready: false, reason: result.errors.join('; ') };
+    const result = await this.resolveRepairExecution(context.monitor, context.repair);
+    if (!result.choices.length) return { ready: false, reason: result.errors.join('; ') };
+    const repairProject = await loadProjectConfig(context.repair.project);
+    const guardrailReason = checkLightRepairGuardrailsForChoices({
+      monitors: this.store.snapshot().monitors,
+      repair: context.repair,
+      choices: result.choices,
+      guardrails: repairProject?.prRepair,
+      queue: getQueueSnapshot(),
+      runs: getAllRuns(),
+    });
+    if (guardrailReason) return { ready: false, reason: guardrailReason };
+    return {
+      ready: true,
+      choices: result.choices,
+      pinnedSlotSelection: result.pinnedSlotSelection === true,
+    };
   }
   async refreshBeforeCreate(item: QueueItem): Promise<void> {
     const initial = this.lookup(item);
@@ -395,14 +395,21 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
     const prepared = await this.prepare(item);
     if (!prepared.ready) throw new Error(prepared.reason);
     try {
-      if (!item.slotId || !current.monitor.observation.repairAccess?.headBranch)
-        throw new Error('Selected slot and head branch must be known before repair');
-      await this.verifyExecution(
-        item.slotId,
-        current.monitor.config.account,
-        current.monitor.config.pr.repo,
-        current.monitor.observation.repairAccess.headBranch,
-      );
+      const workspaceRepair = isPRWorkspaceExecutionProfile(current.repair.execution);
+      if (!current.monitor.observation.repairAccess?.headBranch)
+        throw new Error('PR head branch must be known before repair');
+      if (!workspaceRepair) {
+        if (!item.slotId)
+          throw new Error('Selected slot and head branch must be known before repair');
+        await this.verifyExecution(
+          item.slotId,
+          current.monitor.config.account,
+          current.monitor.config.pr.repo,
+          current.monitor.observation.repairAccess.headBranch,
+        );
+      } else if (!item.reviewWorkspaceTarget?.machine) {
+        throw new Error('Selected repair machine must be known before off-slot repair');
+      }
     } catch (error) {
       const latest = this.lookup(item);
       if (latest && expected === fingerprint(latest.monitor, latest.repair))
@@ -424,21 +431,8 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
       effort: item.effort ?? null,
       mode: resolveReviewMode({ run: item }),
     });
-    const selection = JSON.stringify([
-      item.slotId,
-      execution.runner,
-      execution.model,
-      execution.effort,
-    ]);
-    if (
-      !prepared.choices.some((choice) => {
-        const execution = workerModelFromSelection(choice);
-        return (
-          JSON.stringify([choice.slotId, execution.runner, execution.model, execution.effort]) ===
-          selection
-        );
-      })
-    )
+    const selection = repairSelectionKey(item, execution.runner, execution.model, execution.effort);
+    if (!prepared.choices.some((choice) => choiceSelectionKey(choice) === selection))
       throw new Error('Selected repair execution is no longer authorized');
     this.proofs.set(item.id, { fingerprint: expected, checkedAt: Date.now(), selection });
   }
@@ -457,7 +451,7 @@ export class PRRepairDispatcher implements PRQueueAdmissionHooks {
       Date.now() - proof.checkedAt > 60_000 ||
       proof.fingerprint !== fingerprint(current.monitor, current.repair) ||
       proof.selection !==
-        JSON.stringify([item.slotId, execution.runner, execution.model, execution.effort])
+        repairSelectionKey(item, execution.runner, execution.model, execution.effort)
     )
       throw new Error('Repair admission changed; revalidate before dispatch');
     const reason = this.refusal(current.monitor, current.repair);

@@ -1,22 +1,41 @@
-import type {
-  PRMonitor,
-  PRMonitorConfig,
-  PRMonitorLifecycle,
-  PRMonitorObservation,
-  Run,
+import { resolve } from 'node:path';
+
+import {
+  type PRLongTermMonitoringState,
+  type PRMonitor,
+  type PRMonitorConfig,
+  type PRMonitorLifecycle,
+  type PRMonitorObservation,
+  type PRRepairWorkspaceSnapshot,
+  type Run,
 } from '@farmslot/protocol';
 
 import { getQueueSnapshot } from '../backlog/dispatch-queue.js';
+import { farmslotRoot, loadProjectConfig } from '../fleet/state.js';
 import { publishPRAutomationResources } from '../resources/pr-automation-changes.js';
 import { getAllRuns } from '../runs/store.js';
-import { runWithPrincipalOwner, runWithSystemOriginator } from '../security/work-originator.js';
+import {
+  principalOwnerGeneration,
+  runWithPrincipalOwner,
+  runWithSystemOriginator,
+} from '../security/work-originator.js';
 
 import { activePRRuns } from './active-work.js';
 import { fetchPRMonitorObservation } from './github-observation.js';
 import { type ManualRepairSelection, monitorRepairIsOpen } from './repair-plan.js';
+import {
+  findActiveRepairOwnership,
+  pruneRepairWorktree,
+  sweepRepairWorktrees,
+  type SweepRepairWorktreesResult,
+} from './repair-workspace.js';
 import type { PRMonitorStore } from './store.js';
 
 type Observer = (config: PRMonitorConfig, ownerId: string) => Promise<PRMonitorObservation>;
+type ObservationHook = (
+  monitor: PRMonitor,
+  previousObservation: PRMonitorObservation | undefined,
+) => Promise<void> | void;
 
 export class PRMonitoringService {
   private timer?: ReturnType<typeof setInterval>;
@@ -37,6 +56,8 @@ export class PRMonitoringService {
     private readonly broadcast: (ownerId: string, monitor: PRMonitor) => void,
     private readonly observe: Observer = fetchPRMonitorObservation,
     private readonly runs: () => Run[] = getAllRuns,
+    private readonly onObserved?: ObservationHook,
+    readonly repairWorkspacesRoot: string = resolve(farmslotRoot(), '.pr-repair-workspaces'),
   ) {}
 
   present(monitor: PRMonitor): PRMonitor {
@@ -80,7 +101,35 @@ export class PRMonitoringService {
     return this.sweep;
   }
 
+  async sweepWorkspaces(now = Date.now()): Promise<SweepRepairWorktreesResult> {
+    const result = await sweepRepairWorktrees({
+      rootDir: this.repairWorkspacesRoot,
+      monitors: this.store.snapshot().monitors,
+      runs: this.runs(),
+      now,
+    });
+    const prunedIds = new Set(result.prunedWorkspaceIds);
+    for (const monitorId of new Set(result.prunedMonitorIds)) {
+      const monitor = this.store.snapshot().monitors.find((entry) => entry.id === monitorId);
+      if (!monitor?.repairWorkspace) continue;
+      if (!prunedIds.has(monitor.repairWorkspace.workspaceId)) continue;
+      const updated = await runWithPrincipalOwner(monitor, () =>
+        this.store.patchMonitorMeta(monitor.id, monitor.ownerId, { repairWorkspace: null }),
+      );
+      this.broadcast(monitor.ownerId, updated);
+    }
+    return result;
+  }
+
   private async reconcileDue(now: number): Promise<void> {
+    try {
+      await this.sweepWorkspaces(now);
+    } catch (sweepError) {
+      // Surface sweep failure via schedulerError without blocking PR observation refreshes.
+      this.setSchedulerError(
+        `Repair worktree sweep failed: ${sweepError instanceof Error ? sweepError.message : String(sweepError)}`,
+      );
+    }
     for (const monitor of this.store.snapshot().monitors) {
       // Suspension updates contain live run metadata and must respect revocation too.
       if (!this.authorized(monitor.ownerId, monitor.ownerGeneration ?? 0)) continue;
@@ -109,12 +158,18 @@ export class PRMonitoringService {
     ownerId: string,
     config: PRMonitorConfig,
     originatingRunId?: string,
+    ownerGeneration?: number,
   ): Promise<PRMonitor> {
-    this.assertAuthorized(ownerId);
-    const monitor = await this.store.subscribe(ownerId, config, originatingRunId);
+    const gen = ownerGeneration ?? principalOwnerGeneration(ownerId);
+    this.assertAuthorized(ownerId, gen);
+    const monitor = await runWithPrincipalOwner({ ownerId, ownerGeneration: gen }, () =>
+      this.store.subscribe(ownerId, config, originatingRunId),
+    );
     this.broadcast(ownerId, monitor);
     // Initial enrollment shows existing evidence, and does not defer it until the next tick.
-    return monitor.lifecycle === 'active' ? this.refresh(monitor.id, ownerId) : monitor;
+    return monitor.lifecycle === 'active'
+      ? runWithPrincipalOwner(monitor, () => this.refresh(monitor.id, ownerId))
+      : monitor;
   }
 
   async configure(
@@ -138,9 +193,114 @@ export class PRMonitoringService {
     lifecycle: Exclude<PRMonitorLifecycle, 'finished'>,
   ): Promise<PRMonitor> {
     this.assertAuthorized(ownerId);
-    const monitor = await this.store.setLifecycle(id, ownerId, revision, lifecycle);
+    if (lifecycle === 'stopped') {
+      const current = this.store.get(id, ownerId);
+      const ownership = findActiveRepairOwnership(
+        current,
+        this.runs(),
+        current.repairWorkspace?.workspaceId,
+      );
+      if (ownership.blocked) {
+        throw new Error(
+          `Cannot stop PR monitoring while ${ownership.reason} owns the repair workspace; cancel or wait for the repair to finish first`,
+        );
+      }
+    }
+    let monitor = await this.store.setLifecycle(id, ownerId, revision, lifecycle);
+    if (lifecycle === 'stopped' && monitor.repairWorkspace) {
+      const ownership = findActiveRepairOwnership(
+        monitor,
+        this.runs(),
+        monitor.repairWorkspace.workspaceId,
+      );
+      if (!ownership.blocked) {
+        try {
+          await pruneRepairWorktree({ checkoutPath: monitor.repairWorkspace.checkoutPath });
+          monitor = await this.store.patchMonitorMeta(id, ownerId, { repairWorkspace: null });
+        } catch (pruneError) {
+          // Surface failure via schedulerError and leave repairWorkspace intact for retry/sweep.
+          this.setSchedulerError(
+            `Repair worktree prune failed on stop: ${pruneError instanceof Error ? pruneError.message : String(pruneError)}`,
+          );
+        }
+      }
+    }
     this.broadcast(ownerId, monitor);
     return monitor;
+  }
+
+  async markLongTermMonitoring(
+    id: string,
+    ownerId: string,
+    handoff: PRLongTermMonitoringState,
+    ownerGeneration?: number,
+  ): Promise<PRMonitor> {
+    const gen = ownerGeneration ?? principalOwnerGeneration(ownerId);
+    this.assertAuthorized(ownerId, gen);
+    const monitor = await runWithPrincipalOwner({ ownerId, ownerGeneration: gen }, () =>
+      this.store.patchMonitorMeta(id, ownerId, {
+        longTermMonitoring: handoff,
+      }),
+    );
+    this.broadcast(ownerId, monitor);
+    return monitor;
+  }
+
+  async setRepairWorkspace(
+    id: string,
+    ownerId: string,
+    workspace: PRRepairWorkspaceSnapshot | null,
+    ownerGeneration?: number,
+  ): Promise<PRMonitor> {
+    const gen = ownerGeneration ?? principalOwnerGeneration(ownerId);
+    this.assertAuthorized(ownerId, gen);
+    const monitor = await runWithPrincipalOwner({ ownerId, ownerGeneration: gen }, () =>
+      this.store.patchMonitorMeta(id, ownerId, {
+        repairWorkspace: workspace,
+      }),
+    );
+    this.broadcast(ownerId, monitor);
+    return monitor;
+  }
+
+  async pruneWorkspace(
+    id: string,
+    ownerId: string,
+    revision?: number,
+    target?: { machine?: string; workspaceId?: string },
+  ): Promise<{ monitor: PRMonitor; pruned: boolean; reclaimedBytes: number }> {
+    const gen = principalOwnerGeneration(ownerId);
+    this.assertAuthorized(ownerId, gen);
+    const current = this.store.get(id, ownerId);
+    if (revision !== undefined && current.revision !== revision) {
+      throw new Error('Monitor changed; refresh before pruning repair workspace');
+    }
+    const workspace = current.repairWorkspace;
+    if (!workspace) {
+      return { monitor: current, pruned: false, reclaimedBytes: 0 };
+    }
+    if (target?.machine && workspace.machine !== target.machine) {
+      throw new Error(
+        `Repair workspace belongs to machine ${workspace.machine}, not ${target.machine}`,
+      );
+    }
+    if (target?.workspaceId && workspace.workspaceId !== target.workspaceId) {
+      throw new Error(
+        `Repair workspace identity mismatch: active workspace is ${workspace.workspaceId}`,
+      );
+    }
+    const ownership = findActiveRepairOwnership(current, this.runs(), workspace.workspaceId);
+    if (ownership.blocked) {
+      throw new Error(
+        `Cannot prune repair workspace ${workspace.workspaceId} on ${workspace.machine} while ${ownership.reason} owns it`,
+      );
+    }
+    const result = await pruneRepairWorktree({
+      checkoutPath: workspace.checkoutPath,
+    });
+    const monitor = await this.store.patchMonitorMeta(id, ownerId, { repairWorkspace: null });
+    this.broadcast(ownerId, monitor);
+    return { monitor, pruned: result.pruned, reclaimedBytes: result.reclaimedBytes };
   }
 
   async acknowledge(
@@ -154,6 +314,19 @@ export class PRMonitoringService {
     const monitor = await this.store.acknowledge(id, ownerId, revision, incidentId, snoozedUntil);
     this.broadcast(ownerId, monitor);
     return monitor;
+  }
+
+  /** Verify live PR read access for the owner+account even while an originating run is still active. */
+  async verifyPRReadable(
+    config: PRMonitorConfig,
+    ownerId: string,
+    ownerGeneration?: number,
+  ): Promise<PRMonitorObservation> {
+    const gen = ownerGeneration ?? principalOwnerGeneration(ownerId);
+    this.assertAuthorized(ownerId, gen);
+    return runWithPrincipalOwner({ ownerId, ownerGeneration: gen }, () =>
+      this.observe(config, ownerId),
+    );
   }
 
   refresh(id: string, ownerId: string): Promise<PRMonitor> {
@@ -188,6 +361,7 @@ export class PRMonitoringService {
     }
     // A run may acquire the PR while GitHub is responding. Its work owns the PR's state now.
     if (activePRRuns(monitor, this.runs()).length) return this.store.get(id, ownerId);
+    const previousObservation = monitor.observation;
     const updated = await this.store.observe(
       id,
       ownerId,
@@ -198,8 +372,26 @@ export class PRMonitoringService {
         ('error' in result || this.authorized(ownerId, monitor.ownerGeneration ?? 0)) &&
         !activePRRuns(monitor, this.runs()).length,
     );
-    if (updated) this.broadcast(ownerId, updated);
-    return updated ?? this.store.get(id, ownerId);
+    if (updated) {
+      if (updated.observation && updated.observation.state !== 'open' && updated.repairWorkspace) {
+        try {
+          await pruneRepairWorktree({ checkoutPath: updated.repairWorkspace.checkoutPath });
+          await this.store.patchMonitorMeta(id, ownerId, { repairWorkspace: null });
+        } catch (pruneError) {
+          // Surface failure via schedulerError and keep repairWorkspace intact for retry/sweep.
+          this.setSchedulerError(
+            `Repair worktree prune failed on closed PR: ${pruneError instanceof Error ? pruneError.message : String(pruneError)}`,
+          );
+        }
+      }
+      const latest = this.store.get(id, ownerId);
+      if ('observation' in result && this.onObserved) {
+        await this.onObserved(latest, previousObservation);
+      }
+      this.broadcast(ownerId, latest);
+      return latest;
+    }
+    return this.store.get(id, ownerId);
   }
 
   private assertAuthorized(ownerId: string, generation?: number): void {
@@ -224,17 +416,24 @@ export class PRMonitoringService {
       throw new Error(
         'Monitor policy changed while refreshing; review it before requesting repair',
       );
-    const repair = await this.store.ensureRepair(id, ownerId, selection, () => {
-      this.assertNoActiveWork(this.store.get(id, ownerId));
-      const active = this.store.get(id, ownerId).repairs?.find(monitorRepairIsOpen);
-      if (
-        active?.runId ||
-        getQueueSnapshot().some(
-          (item) => item.prWork?.sourceId === id && item.status === 'dispatching',
+    const projectConfig = await loadProjectConfig(selection.project);
+    const repair = await this.store.ensureRepair(
+      id,
+      ownerId,
+      selection,
+      () => {
+        this.assertNoActiveWork(this.store.get(id, ownerId));
+        const active = this.store.get(id, ownerId).repairs?.find(monitorRepairIsOpen);
+        if (
+          active?.runId ||
+          getQueueSnapshot().some(
+            (item) => item.prWork?.sourceId === id && item.status === 'dispatching',
+          )
         )
-      )
-        throw new Error('A repair is already starting or running; use its linked run controls');
-    });
+          throw new Error('A repair is already starting or running; use its linked run controls');
+      },
+      projectConfig?.prRepair,
+    );
     if (!repair) throw new Error('No fresh unresolved incidents are available for repair');
     const result = this.store.get(id, ownerId);
     this.broadcast(ownerId, result);
@@ -254,5 +453,45 @@ export class PRMonitoringService {
     const monitor = this.store.get(id, ownerId);
     this.broadcast(ownerId, monitor);
     return monitor.lifecycle === 'active' ? this.refresh(id, ownerId) : monitor;
+  }
+}
+
+let activeMonitoringService: PRMonitoringService | undefined;
+
+export function setActivePRMonitoringService(instance: PRMonitoringService | undefined): void {
+  activeMonitoringService = instance;
+}
+
+export function getActivePRMonitoringService(): PRMonitoringService | undefined {
+  return activeMonitoringService;
+}
+
+let autoLongTermHandoffHandler: ((run: Run) => Promise<PRMonitor | undefined>) | undefined;
+
+export function registerAutoLongTermHandoffHandler(
+  handler: ((run: Run) => Promise<PRMonitor | undefined>) | undefined,
+): void {
+  autoLongTermHandoffHandler = handler;
+}
+
+export async function invokeAutoLongTermHandoff(run: Run): Promise<PRMonitor | undefined> {
+  return autoLongTermHandoffHandler ? autoLongTermHandoffHandler(run) : undefined;
+}
+
+export async function attemptDetachedAutoLongTermHandoff(
+  run: Run,
+  needsDecision: boolean,
+  getRun: (id: string) => Run | undefined,
+  handoff?: (run: Run) => Promise<unknown> | unknown,
+): Promise<'settled' | 'deferred' | 'continue'> {
+  if (needsDecision || !handoff) return 'continue';
+  try {
+    const enrolled = await handoff(run);
+    return enrolled && getRun(run.id)?.status === 'done' ? 'settled' : 'continue';
+  } catch (error) {
+    console.warn(
+      `[detached-ci-watch] auto-handoff deferred for run ${run.id.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return 'deferred';
   }
 }

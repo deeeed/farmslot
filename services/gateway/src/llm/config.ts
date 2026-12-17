@@ -57,6 +57,11 @@ export function invalidateLLMConfig(): void {
   _cache = null;
 }
 
+/** True when an operator chose the gateway LLM: an `llm-config.json`, or `COPILOT_PROVIDER`. */
+export function hasExplicitGatewayLlmConfig(): boolean {
+  return existsSync(configPath()) || Boolean(process.env.COPILOT_PROVIDER?.trim());
+}
+
 export function getLLMConfig(): LLMConfig {
   if (_cache) return _cache;
 

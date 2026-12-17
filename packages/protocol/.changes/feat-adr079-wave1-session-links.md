@@ -1,0 +1,3 @@
+- Add ADR-079 session hierarchy and work-link contracts (`NativeSessionHierarchy`, `NativeSessionPrLink`, `NativeSessionTicketLink`, `NativeSessionWorkLinks`) with canonical dedup, per-session caps that reject caller overflow, a durable, never-evicted overflow for auto links past the projected caps, and the `native.session.links.update` method.
+- Accept optional `hierarchy` and `workLinks` on native session create and ensure, and project `hierarchy`, `workLinks`, and a 512-character `openingPromptSnippet` on session info and list rows.
+- Reserve `FARMSLOT_NATIVE_SESSION_ID` so launch callers cannot override the server-injected session identity, and accept an advisory `nativeSession` claim on `drop.push` and `run.create`.

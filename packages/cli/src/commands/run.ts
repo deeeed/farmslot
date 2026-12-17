@@ -458,6 +458,7 @@ export interface RunCreateCliOptions {
   reviewContext?: string;
   reviewSequenceContext?: string;
   skipPrepare?: boolean;
+  replace?: boolean;
   prepareProfile?: string;
   mode?: string;
   runner?: string;
@@ -686,6 +687,17 @@ export function buildQaDispatchParams(
   };
 }
 
+/** How a create treats its slot, and the failed runs on its ticket/PR it replaces. */
+const buildCreateAdmissionParams = (opts: RunCreateCliOptions) => ({
+  skipPrepare: opts.skipPrepare || undefined,
+  prepareProfile: opts.prepareProfile || undefined,
+  ...(opts.replace ? { replaceFailed: true } : {}),
+});
+
+/** `run create` options: QA inputs plus `--replace` for a failed run on the same ticket/PR. */
+const addCreateOptions = (command: Command) =>
+  addQaOptions(command).option('--replace', 'Archive a failed run on this ticket/PR first');
+
 export function buildRunCreateParams(opts: RunCreateCliOptions): Record<string, unknown> {
   if (opts.reviewTeam && opts.team && opts.reviewTeam !== opts.team)
     throw new Error('--team and --review-team disagree');
@@ -712,8 +724,7 @@ export function buildRunCreateParams(opts: RunCreateCliOptions): Record<string, 
     ...((opts.reviewTeam ?? opts.team) ? { reviewTeamId: opts.reviewTeam ?? opts.team } : {}),
     ...buildQaDispatchParams(opts),
     ...(opts.effort ? { effort: opts.effort } : {}),
-    skipPrepare: opts.skipPrepare || undefined,
-    prepareProfile: opts.prepareProfile || undefined,
+    ...buildCreateAdmissionParams(opts),
     mode: opts.mode || undefined,
     runner: opts.runner || undefined,
     ...(opts.harnessProfile?.trim() ? { harnessProfile: opts.harnessProfile.trim() } : {}),
@@ -1470,7 +1481,7 @@ export function registerRunCommand(program: Command): void {
       }
     });
 
-  addQaOptions(
+  addCreateOptions(
     run
       .command('create')
       .description('Create a supervised run from a ticket/ref or an existing task file')

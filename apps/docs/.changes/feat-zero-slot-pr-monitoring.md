@@ -1,0 +1,1 @@
+- Document `prWatch.handoff`, `prWatch.escalate`, and `prWatch.pruneWorkspace` in the generated gateway API reference.

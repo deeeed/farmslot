@@ -27,7 +27,7 @@ import { isClientPerformanceReport } from '@farmslot/protocol/performance';
 
 import { GatewayMethodError } from '../../core/method-error.js';
 import { pairingCandidates, pairingCreate } from '../../fleet/pairing.js';
-import { dropList, dropPush } from '../../methods/clip.js';
+import { dropList } from '../../methods/clip.js';
 import { gatewayDrain, nodeDrain } from '../../methods/drain.js';
 import { gatewayDoctor } from '../../methods/gateway-doctor.js';
 import { gatewayStatus } from '../../methods/gateway-status.js';
@@ -50,6 +50,7 @@ import {
   runnerVisibleModelsSet,
 } from '../../methods/runner-models.js';
 import { sourcesPin, sourcesStatus, sourcesSync, sourcesUnpin } from '../../methods/sources.js';
+import { attributedDropPush } from '../../native-control/session-links.js';
 import { gatewayPerformance } from '../../observability/performance.js';
 import { farmslotRoot } from '../../projects/repo-root.js';
 import { upstreamObservers } from '../../resources/upstream-observers.js';
@@ -100,7 +101,7 @@ export const gatewayAdminRoutes: DomainRouteTable = {
   [Methods.RUNNER_VISIBLE_MODELS_GET]: (p) => runnerVisibleModelsGet(p),
   [Methods.RUNNER_VISIBLE_MODELS_SET]: (p) => runnerVisibleModelsSet(p),
   [Methods.DROP_PUSH]: (_p, { authRuntime, method, rawParams, state }) =>
-    dropPush(authorizeGatewayMethod(authRuntime, state, method), rawParams),
+    attributedDropPush(authorizeGatewayMethod(authRuntime, state, method), rawParams),
   [Methods.DROP_LIST]: () => dropList(),
 
   // Principal and credential management

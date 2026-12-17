@@ -5,6 +5,8 @@
 //    and encoded payload byte caps (`FARMSLOT_PI_MAX_IMAGE_BYTES`, `inputLimits.imageBytes`).
 // 3. Transient HTTP 429 concurrency backoff on model POST requests with `Retry-After` support.
 // 4. Tool result sanitization before persistence and the next provider request.
+// 5. Blocking re-reads of an unchanged image past `FARMSLOT_PI_MAX_IMAGE_REREADS` (default 3).
+import { createImageRereadGuard } from './pi-image-reread-guard.mjs';
 import {
   assertMediaCapSettings,
   capContextImages,
@@ -36,9 +38,11 @@ export default function piBashTimeout(pi) {
     globalThis.fetch = wrappedFetch;
   }
 
-  pi.on('tool_call', (event) => {
+  const imageRereads = createImageRereadGuard();
+  pi.on('tool_call', (event, ctx) => {
     if (event.toolName === 'bash' && event.input.timeout === undefined)
       event.input.timeout = PI_BASH_TIMEOUT_SECONDS;
+    return imageRereads.check(event, ctx?.cwd);
   });
   pi.on('tool_result', sanitizeToolResultEvent);
 
@@ -64,6 +68,7 @@ export default function piBashTimeout(pi) {
   });
 
   pi.on('session_shutdown', () => {
+    imageRereads.clear();
     if (wrappedFetch && globalThis.fetch === wrappedFetch) globalThis.fetch = originalFetch;
   });
 }

@@ -259,4 +259,9 @@ test('--json prints only the drop and its links, even from a gateway that still 
   });
   const olderText = { clip: text, drop: text };
   assert.deepEqual(dropCliResult('ws://farm.test/ws', olderText), { drop: text });
+  const nativeSession = { sessionId: 'session-1', executionNodeId: 'local', verified: true };
+  assert.deepEqual(dropCliResult('ws://farm.test/ws', { drop: text, nativeSession }), {
+    drop: text,
+    nativeSession,
+  });
 });

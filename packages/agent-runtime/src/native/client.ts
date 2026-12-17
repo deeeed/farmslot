@@ -30,6 +30,7 @@ import type {
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import { nativeSupervisorEnvironment } from './manager/startup-launch.js';
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { subscribeHost } from './conversation-ipc.js';
 import { missingNativeHostCapability } from './host-capabilities.js';
@@ -427,7 +428,7 @@ export class NativeSessionClient {
     const child = spawn(process.execPath, args, {
       detached: true,
       stdio: ['ignore', log, log],
-      env: { ...process.env, FARMSLOT_NATIVE_EXECUTION_NODE_ID: this.executionNodeId },
+      env: nativeSupervisorEnvironment(process.env, this.executionNodeId),
     });
     closeSync(log);
     child.unref();

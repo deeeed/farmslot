@@ -20,7 +20,9 @@ export const DEFAULT_MAX_IMAGE_BYTES = 1024 * 1024;
 export const DEFAULT_MAX_IMAGES = 4;
 
 /** Stands in for an image dropped from the request. */
-export const IMAGE_OMITTED = "[image omitted: an older image over this model's image limit]";
+export const IMAGE_OMITTED =
+  "[image omitted: trimmed by this model's image count or size limit. Do not re-read unchanged " +
+  'images in a loop; use your notes if you already saw it, or read fewer or smaller images at once]';
 
 /** Stands in for a video block stripped or dropped from the request. */
 export const VIDEO_OMITTED = "[video omitted: video content exceeds this model's media limit]";

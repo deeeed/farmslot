@@ -313,6 +313,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `native.session.unsubscribe`       | rpc-only      |                                                |     | End this connection's feed.                                                                              |
 | `native.session.setApprovalMode`   | rpc-only      |                                                |     | Change an idle standalone session tool policy through farmslot rpc native.session.setApprovalMode.       |
 | `native.session.rename`            | typed-command | `farmslot chat rename <target> <name>`         |     | Assign or clear a friendly single-line alias on a standalone native session.                             |
+| `native.session.links.update`      | rpc-only      |                                                |     | Edit owned session links.                                                                                |
 | `native.session.list`              | typed-command | `farmslot chat list`                           | yes | List active native sessions across execution nodes.                                                      |
 | `native.session.attachment.upload` | rpc-only      |                                                |     | Chunked multimodal attachment staging for an owned native session on its execution node.                 |
 | `native.session.send`              | typed-command | `farmslot chat send <target> --message <text>` | yes | Deliver a prompt or mid-turn steer (farmslot chat steer) atomically to a native session.                 |
@@ -438,13 +439,16 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | Method                      | Surface  | CLI command                              | TUI | Note                                                                        |
 | --------------------------- | -------- | ---------------------------------------- | --- | --------------------------------------------------------------------------- |
 | `prWatch.list`              | rpc-only | `farmslot rpc prWatch.list`              |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
-| `prWatch.get`               | rpc-only | `farmslot rpc prWatch.get`               |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
+| `prWatch.get`               | rpc-only | `farmslot rpc prWatch.get`               |     | PR                                                                          |
 | `prWatch.subscribe`         | rpc-only | `farmslot rpc prWatch.subscribe`         |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
 | `prWatch.configure`         | rpc-only | `farmslot rpc prWatch.configure`         |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
 | `prWatch.lifecycle`         | rpc-only | `farmslot rpc prWatch.lifecycle`         |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
 | `prWatch.acknowledge`       | rpc-only | `farmslot rpc prWatch.acknowledge`       |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
 | `prWatch.refresh`           | rpc-only | `farmslot rpc prWatch.refresh`           |     | Persistent PR subscriptions; shared with Command Center and Companion.      |
 | `prWatch.repair`            | rpc-only | `farmslot rpc prWatch.repair`            |     | Request repair of monitored PR incidents with explicit execution selection. |
+| `prWatch.handoff`           | rpc-only |                                          |     | Handoff PR run to 0-slot watch.                                             |
+| `prWatch.escalate`          | rpc-only |                                          |     | Escalate PR repair to Tier C.                                               |
+| `prWatch.pruneWorkspace`    | rpc-only |                                          |     | Prune PR repair worktree.                                                   |
 | `prWatch.projectPolicy.set` | rpc-only | `farmslot rpc prWatch.projectPolicy.set` |     | Opt into monitoring newly published PRs per project.                        |
 
 ## recipe.\*

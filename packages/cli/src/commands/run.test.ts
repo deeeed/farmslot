@@ -519,6 +519,12 @@ test('run create omits the domain key entirely unless --domain is given', () => 
   assert.equal(withDomain.domain, 'blue');
 });
 
+test('run create --replace asks the gateway to replace failed runs; plain create never does', () => {
+  const create = { project: 'audiolab-farm', flowType: 'fix-bug', ticket: 'owner/repo#7' };
+  assert.equal(buildRunCreateParams({ ...create, replace: true }).replaceFailed, true);
+  assert.equal('replaceFailed' in buildRunCreateParams(create), false);
+});
+
 test('run create forwards --task-note and refuses it with an existing task file', () => {
   const note =
     'This is an evaluation. Work only in this checkout. Do not search other checkouts, branches, PRs, git history beyond the base, or the web for an existing fix.';

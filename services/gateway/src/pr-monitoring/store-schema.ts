@@ -2,8 +2,10 @@ import Ajv from 'ajv';
 
 import {
   assertPRMonitorConfig,
-  assertPRSlotExecutionProfile,
+  assertPRRepairExecutionProfile,
   monitoredPRKey,
+  type PRMonitor,
+  type PRMonitorIncident,
 } from '@farmslot/protocol';
 
 import { ownerGenerationSchema, samePrincipalOwner } from '../security/work-originator.js';
@@ -214,6 +216,9 @@ const validate = ajv.compile<PRMonitorStoreData>({
                 },
                 project: text,
                 execution: { type: 'object' },
+                tier: { enum: ['tier-a', 'tier-b', 'tier-c'] },
+                escalationReason: text,
+                workspaceId: text,
                 headSha: text,
                 incidentIds: { type: 'array', items: text, minItems: 1, uniqueItems: true },
                 createdAt: timestamp,
@@ -223,6 +228,47 @@ const validate = ajv.compile<PRMonitorStoreData>({
                 waitingReason: text,
                 nextAdmissionAt: timestamp,
               },
+            },
+          },
+          longTermMonitoring: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['handedOffAt'],
+            properties: {
+              handedOffAt: timestamp,
+              sourceRunId: text,
+              releasedSlotId: text,
+              autoTransition: { type: 'boolean' },
+            },
+          },
+          repairWorkspace: {
+            type: 'object',
+            additionalProperties: false,
+            required: [
+              'workspaceId',
+              'machine',
+              'tier',
+              'checkoutPath',
+              'headSha',
+              'headBranch',
+              'state',
+              'diskBytes',
+              'createdAt',
+              'lastUsedAt',
+            ],
+            properties: {
+              workspaceId: text,
+              machine: text,
+              tier: { enum: ['tier-a', 'tier-b'] },
+              checkoutPath: text,
+              headSha: text,
+              headBranch: text,
+              state: { enum: ['active', 'idle', 'pruning', 'pruned'] },
+              diskBytes: counter,
+              createdAt: timestamp,
+              lastUsedAt: timestamp,
+              idleExpiresAt: timestamp,
+              prunedAt: timestamp,
             },
           },
         },
@@ -239,10 +285,17 @@ export function decodeMonitorStore(value: unknown): PRMonitorStoreData {
   const ids = new Set<string>();
   const policies = new Set<string>();
   for (const policy of value.projectPolicies ?? []) {
+    const { autoHandoffToLongTermMonitoring, ...monitorConfig } = policy.config;
+    if (
+      autoHandoffToLongTermMonitoring !== undefined &&
+      typeof autoHandoffToLongTermMonitoring !== 'boolean'
+    ) {
+      throw new Error('Project policy autoHandoffToLongTermMonitoring must be a boolean');
+    }
     assertPRMonitorConfig({
-      ...policy.config,
+      ...monitorConfig,
       project: policy.project,
-      pr: { host: policy.config.account?.host, repo: 'validation/validation', number: 1 },
+      pr: { host: monitorConfig.account?.host, repo: 'validation/validation', number: 1 },
     });
     const key = JSON.stringify([policy.ownerId, policy.ownerGeneration ?? 0, policy.project]);
     if (policies.has(key)) throw new Error('Duplicate project monitoring policy');
@@ -253,7 +306,7 @@ export function decodeMonitorStore(value: unknown): PRMonitorStoreData {
     assertPRMonitorConfig(monitor.config);
     const repairIds = new Set<string>();
     for (const repair of monitor.repairs ?? []) {
-      assertPRSlotExecutionProfile(repair.execution);
+      assertPRRepairExecutionProfile(repair.execution);
       if (
         repairIds.has(repair.id) ||
         repair.incidentIds.some((id) => !monitor.incidents.some((incident) => incident.id === id))
@@ -302,4 +355,105 @@ export function decodeMonitorStore(value: unknown): PRMonitorStoreData {
     enrollments.add(key);
   }
   return value;
+}
+
+function buildRepairHistoryMap(
+  monitors: readonly PRMonitor[],
+  historyKey: (monitor: PRMonitor, incident: PRMonitorIncident) => string,
+) {
+  const history = new Map<
+    string,
+    { runs: Set<string>; lastAttemptAt?: string; handledAt?: string }
+  >();
+  for (const monitor of monitors) {
+    for (const incident of monitor.incidents) {
+      const key = historyKey(monitor, incident);
+      const entry = history.get(key) ?? { runs: new Set<string>() };
+      for (const repair of monitor.repairs ?? [])
+        if (repair.runId && repair.incidentIds.includes(incident.id)) entry.runs.add(repair.runId);
+      if (
+        incident.lastAttemptAt &&
+        (!entry.lastAttemptAt || incident.lastAttemptAt > entry.lastAttemptAt)
+      )
+        entry.lastAttemptAt = incident.lastAttemptAt;
+      if (incident.handledAt && (!entry.handledAt || incident.handledAt > entry.handledAt))
+        entry.handledAt = incident.handledAt;
+      history.set(key, entry);
+    }
+  }
+  return history;
+}
+
+function applyHistoryToMonitor(
+  monitor: PRMonitor,
+  history: Map<string, { runs: Set<string>; lastAttemptAt?: string; handledAt?: string }>,
+  historyKey: (monitor: PRMonitor, incident: PRMonitorIncident) => string,
+): boolean {
+  // Execution history belongs to these known incident revisions even while provider
+  // observations are stale. Fresh provider reads must not erase repair limits or handling.
+  const manual = monitor.repairs?.some(
+    (repair) =>
+      repair.mode === 'manual' && repair.state !== 'finished' && repair.state !== 'cancelled',
+  );
+  let changed = false;
+  for (const incident of monitor.incidents) {
+    const entry = history.get(historyKey(monitor, incident));
+    if (!entry) continue;
+    if (entry.runs.size > incident.attemptCount) {
+      incident.attemptCount = entry.runs.size;
+      changed = true;
+    }
+    if (
+      entry.lastAttemptAt &&
+      (!incident.lastAttemptAt || incident.lastAttemptAt < entry.lastAttemptAt)
+    ) {
+      incident.lastAttemptAt = entry.lastAttemptAt;
+      changed = true;
+    }
+    if (
+      !manual &&
+      !incident.handledAt &&
+      entry.handledAt &&
+      (incident.signal.kind === 'review' || incident.signal.kind === 'feedback')
+    ) {
+      incident.handledAt = entry.handledAt;
+      incident.waitingReason = 'This feedback revision was handled by a prior authorized repair';
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Share execution deduplication, never credentials, report contents or another owner's run links. */
+export function reconcileMonitorRepairHistory(
+  data: PRMonitorStoreData,
+  touch: (monitor: PRMonitor) => void,
+): void {
+  // Subscriptions can first observe different attempts in the same failure
+  // chain. Join their chains only where the same incident proves overlap.
+  // Check names alone would also join failures after confirmed recovery.
+  const parents = new Map<string, string>();
+  const root = (key: string): string => {
+    const parent = parents.get(key);
+    if (!parent || parent === key) return key;
+    const result = root(parent);
+    parents.set(key, result);
+    return result;
+  };
+  const incidentKey = (monitor: PRMonitor, id: string) =>
+    `${monitoredPRKey(monitor.config.pr)}:${id}`;
+  for (const monitor of data.monitors) {
+    for (const incident of monitor.incidents) {
+      if (!incident.repairChainId) continue;
+      const member = root(incidentKey(monitor, incident.id));
+      const chain = root(incidentKey(monitor, incident.repairChainId));
+      if (member !== chain) parents.set(member, chain);
+    }
+  }
+  const historyKey = (monitor: PRMonitor, incident: PRMonitorIncident) =>
+    root(incidentKey(monitor, incident.id));
+  const history = buildRepairHistoryMap(data.monitors, historyKey);
+  for (const monitor of data.monitors) {
+    if (applyHistoryToMonitor(monitor, history, historyKey)) touch(monitor);
+  }
 }

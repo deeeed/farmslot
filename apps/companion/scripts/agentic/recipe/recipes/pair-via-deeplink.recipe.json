@@ -1,7 +1,7 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "Pair Companion from a deep link with no QR scan",
-  "description": "Starts on a running Companion dev client. Against an authenticated sandbox gateway with a Tailscale TLS listener, mints fresh single-use codes with `farmslot pair --link --open`, confirms the pairing prompt and proves the app connects over the Tailscale wss:// profile, then re-pairs with a fresh LAN-only (`--lan --plaintext`) ws:// invitation and asserts the app connected over a LAN address, each time as a new paired principal that reads the gateway's slots. A reused and an expired code are refused with a clear message and pair nobody. Links and codes stay out of logs and artifacts.",
+  "description": "Opens the Companion dev client on Metro and waits for its JS bundle. Against an authenticated sandbox gateway with a Tailscale TLS listener, mints fresh single-use codes with `farmslot pair --link --open`, confirms the pairing prompt and proves the app connects over the Tailscale wss:// profile, then re-pairs with a fresh LAN-only (`--lan --plaintext`) ws:// invitation and asserts the app connected over a LAN address, each time as a new paired principal that reads the gateway's slots. A reused and an expired code are refused with a clear message and pair nobody. Links and codes stay out of logs and artifacts.",
   "paramsSchema": {
     "type": "object",
     "required": ["gateway_port", "fleet_text"],
@@ -17,8 +17,14 @@
     "additionalProperties": false
   },
   "workflow": {
-    "entry": "tailscale-mint",
+    "entry": "launch-dev-client",
     "nodes": {
+      "launch-dev-client": {
+        "action": "command",
+        "cmd": "node scripts/agentic/pair-deeplink-proof.mjs launch --port {{params.gateway_port}}",
+        "intent": "Open the dev client on Metro so the pairing prompt can show.",
+        "next": "tailscale-mint"
+      },
       "tailscale-mint": {
         "action": "command",
         "cmd": "node scripts/agentic/pair-deeplink-proof.mjs mint --port {{params.gateway_port}} --profile tailscale --service 'pair-deeplink tailscale'",

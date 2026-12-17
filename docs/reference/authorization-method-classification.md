@@ -182,6 +182,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.editQueued`             | native-owner         |                                                                                    |
 | `native.session.ensure`                 | native-owner         |                                                                                    |
 | `native.session.interrupt`              | native-owner         |                                                                                    |
+| `native.session.links.update`           | native-owner         |                                                                                    |
 | `native.session.list`                   | native-owner         |                                                                                    |
 | `native.session.read`                   | native-owner         |                                                                                    |
 | `native.session.rename`                 | native-owner         |                                                                                    |
@@ -247,10 +248,13 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `prRules.teamSave`                      | admin                |                                                                                    |
 | `prWatch.acknowledge`                   | admin                |                                                                                    |
 | `prWatch.configure`                     | admin                |                                                                                    |
+| `prWatch.escalate`                      | admin                |                                                                                    |
 | `prWatch.get`                           | admin                |                                                                                    |
+| `prWatch.handoff`                       | admin                |                                                                                    |
 | `prWatch.lifecycle`                     | admin                |                                                                                    |
 | `prWatch.list`                          | admin                |                                                                                    |
 | `prWatch.projectPolicy.set`             | admin                |                                                                                    |
+| `prWatch.pruneWorkspace`                | admin                |                                                                                    |
 | `prWatch.refresh`                       | admin                |                                                                                    |
 | `prWatch.repair`                        | admin                |                                                                                    |
 | `prWatch.subscribe`                     | admin                |                                                                                    |

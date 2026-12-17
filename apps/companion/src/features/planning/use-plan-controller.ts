@@ -7,14 +7,19 @@ import {
   type BacklogItem,
   type BacklogStatus,
   buildAfkDigest,
+  buildMultiGraphOverview,
   buildSlotMultiplexerSummary,
+  collectMonitoredPRsForPlan,
+  filterWorkGraphsByProjectScope,
   isUnscopedGlobalRoadmapItem,
   type MachinePauseRestoreResult,
   Methods,
+  type PRWatchListResult,
   type QueueItem,
   type RunStatus,
   type SlotStatus,
 } from '@farmslot/protocol';
+import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { useViewChoice } from '../../components/view-state';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
@@ -28,8 +33,8 @@ import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
 
 import {
-  buildCompanionGraphOverview,
   COMPANION_AFK_MODE_KEY,
+  COMPANION_MAX_NODE_PILLS,
   filterCompanionPlanInputs,
   parseCompanionAfkMode,
   PLAN_GRAPH_FIELD,
@@ -44,6 +49,8 @@ import {
   workGraphsPlanningQuery,
 } from './planning-resources';
 
+const prWatchPlanningQuery = resourceQuery<PRWatchListResult>(Methods.PR_WATCH_LIST);
+
 const EMPTY_SLOTS: SlotStatus[] = [];
 
 const BACKLOG_ORDER: Record<BacklogStatus, number> = {
@@ -57,6 +64,67 @@ const BACKLOG_ORDER: Record<BacklogStatus, number> = {
   done: 7,
   archived: 8,
 };
+
+function usePlanMonitoredState(params: {
+  observePlanning: boolean;
+  authorityEpoch: number;
+  graphs?: readonly import('@farmslot/protocol').WorkGraphProjection[];
+  selectedProjects: readonly string[];
+  backlogItems: readonly BacklogItem[];
+  runs: readonly import('@farmslot/protocol').RunListRow[];
+}) {
+  const graphs = useMemo(() => params.graphs ?? [], [params.graphs]);
+  const livePrWatch = useResourceQuery(params.observePlanning ? prWatchPlanningQuery : undefined);
+  const lastPrWatch = useRef({ epoch: params.authorityEpoch, query: livePrWatch });
+  if (params.observePlanning || lastPrWatch.current.epoch !== params.authorityEpoch) {
+    lastPrWatch.current = { epoch: params.authorityEpoch, query: livePrWatch };
+  }
+  const prWatchQuery = params.observePlanning ? livePrWatch : lastPrWatch.current.query;
+  const monitors = useMemo(() => prWatchQuery.data?.monitors ?? [], [prWatchQuery.data?.monitors]);
+  const graphOverview = useMemo(
+    () =>
+      buildMultiGraphOverview({
+        graphs: filterWorkGraphsByProjectScope(graphs, params.selectedProjects),
+        backlogItems: params.backlogItems,
+        monitors,
+        runs: params.runs,
+        maxNodePills: COMPANION_MAX_NODE_PILLS,
+      }),
+    [graphs, monitors, params.backlogItems, params.runs, params.selectedProjects],
+  );
+  const monitoredPrs = useMemo(
+    () =>
+      collectMonitoredPRsForPlan({
+        monitors,
+        graphs,
+        selectedProjects: params.selectedProjects,
+      }),
+    [graphs, monitors, params.selectedProjects],
+  );
+  return { graphOverview, monitoredPrs };
+}
+
+function usePlanNavActions(router: ReturnType<typeof useRouter>) {
+  const openRun = useCallback(
+    (runId: string, status?: RunStatus) =>
+      router.push({ pathname: runWorkspacePathnameForStatus(status), params: { runId } }),
+    [router],
+  );
+  const openBacklogItem = useCallback(
+    (id: string) => router.push({ pathname: '/backlog/[id]', params: { id } }),
+    [router],
+  );
+  const openCreateBacklog = useCallback(() => router.push('/backlog/create'), [router]);
+  const openRoadmapItem = useCallback(
+    (id: string) => router.push({ pathname: '/roadmap/[id]', params: { id } }),
+    [router],
+  );
+  const openMonitoredPr = useCallback(
+    (monitorId: string) => router.push({ pathname: '/pr-automation', params: { monitorId } }),
+    [router],
+  );
+  return { openRun, openBacklogItem, openCreateBacklog, openRoadmapItem, openMonitoredPr };
+}
 
 export function usePlanController() {
   const router = useRouter();
@@ -155,16 +223,14 @@ export function usePlanController() {
     [backlogQuery.data?.items, selectedProjects],
   );
 
-  const graphOverview = useMemo(
-    () =>
-      buildCompanionGraphOverview({
-        graphs: graphsQuery.data?.graphs ?? [],
-        selectedProjects,
-        backlogItems,
-      }),
-    [backlogItems, graphsQuery.data?.graphs, selectedProjects],
-  );
-  const graphCards = graphOverview.cards;
+  const { graphOverview, monitoredPrs } = usePlanMonitoredState({
+    observePlanning,
+    authorityEpoch,
+    graphs: graphsQuery.data?.graphs,
+    selectedProjects,
+    backlogItems,
+    runs: filtered.runs,
+  });
 
   const roadmapItems = useMemo(
     () =>
@@ -287,11 +353,8 @@ export function usePlanController() {
     (id: string) => setSelectedGraphId((cur) => (cur === id ? null : id)),
     [setSelectedGraphId],
   );
-  const openRun = useCallback(
-    (runId: string, status?: RunStatus) =>
-      router.push({ pathname: runWorkspacePathnameForStatus(status), params: { runId } }),
-    [router],
-  );
+  const { openRun, openBacklogItem, openCreateBacklog, openRoadmapItem, openMonitoredPr } =
+    usePlanNavActions(router);
   const markBacklogReady = useCallback(
     (item: BacklogItem) => runBacklogAction(item, 'ready'),
     [runBacklogAction],
@@ -299,15 +362,6 @@ export function usePlanController() {
   const enqueueBacklogItem = useCallback(
     (item: BacklogItem) => runBacklogAction(item, 'enqueue'),
     [runBacklogAction],
-  );
-  const openBacklogItem = useCallback(
-    (id: string) => router.push({ pathname: '/backlog/[id]', params: { id } }),
-    [router],
-  );
-  const openCreateBacklog = useCallback(() => router.push('/backlog/create'), [router]);
-  const openRoadmapItem = useCallback(
-    (id: string) => router.push({ pathname: '/roadmap/[id]', params: { id } }),
-    [router],
   );
 
   const actions = useMemo(
@@ -325,6 +379,7 @@ export function usePlanController() {
       openBacklogItem,
       openCreateBacklog,
       openRoadmapItem,
+      openMonitoredPr,
     }),
     [
       cancelQueueItem,
@@ -333,6 +388,7 @@ export function usePlanController() {
       markBacklogReady,
       openBacklogItem,
       openCreateBacklog,
+      openMonitoredPr,
       openRoadmapItem,
       openRun,
       restoreParkedRun,
@@ -352,7 +408,8 @@ export function usePlanController() {
       summary,
       digest,
       backlogItems,
-      graphCards,
+      graphCards: graphOverview.cards,
+      monitoredPrs,
       activePlansCount: graphOverview.activeCount,
       roadmapItems,
       queueObservation: queueQuery,

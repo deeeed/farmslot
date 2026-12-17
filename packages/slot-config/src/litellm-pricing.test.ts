@@ -786,3 +786,62 @@ test('Pi checklist step breakdown uses verified gateway turn costs rather than r
   const unpricedToolUsage = JSON.parse(unpricedToolLine.slice('tool_usage='.length));
   assert.equal(unpricedToolUsage.steps[0].costUsd, null);
 });
+
+test('a Pi session priced from the LiteLLM endpoint in Pi models.json when the env names none', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'litellm-pi-config-'));
+  const seen: Array<string | undefined> = [];
+  const server = createServer((request, response) => {
+    seen.push(request.headers.authorization);
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(payload));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const previous = { ...process.env };
+  t.after(async () => {
+    process.env = previous;
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  await writeFile(
+    path.join(directory, 'models.json'),
+    JSON.stringify({
+      providers: {
+        litellm: { baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: 'PI_FIXTURE_KEY' },
+      },
+    }),
+  );
+  for (const name of ['LITELLM_URL', 'LITELLM_BASE_URL', 'LITELLM_API_KEY'])
+    delete process.env[name];
+  Object.assign(process.env, {
+    PI_CODING_AGENT_DIR: directory,
+    PI_FIXTURE_KEY: 'pi-fixture-secret',
+    FARMSLOT_LITELLM_PRICING_CACHE_DIR: path.join(directory, 'cache'),
+  });
+  const file = path.join(directory, 'session.jsonl');
+  const turn = (model: string) => ({
+    type: 'message',
+    message: {
+      role: 'assistant',
+      provider: 'litellm',
+      model,
+      usage: { input: 4, output: 4, cacheRead: 38195, cacheWrite: 0, cost: { total: 0 } },
+    },
+  });
+  const read = () =>
+    runSessionUsage({
+      repo: '',
+      slotId: 'synthetic',
+      action: 'total',
+      forcedRunner: 'pi',
+      forcedPath: file,
+    });
+  await writeFile(file, JSON.stringify(turn('fixture-sonnet')) + '\n');
+  assert.match(await read(), /cost_usd=0\.0076870000\n/);
+  assert.deepEqual(seen, ['Bearer pi-fixture-secret']);
+  // A model the endpoint lists no price for stays unpriced: no guessed cost.
+  await writeFile(file, JSON.stringify(turn('unpriced')) + '\n');
+  const unpriced = await read();
+  assert.doesNotMatch(unpriced, /cost_usd=/);
+  assert.match(unpriced, /cost_reason=/);
+});

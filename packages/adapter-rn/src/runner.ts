@@ -1,6 +1,5 @@
 import { realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import os from 'node:os';
 import path from 'node:path';
 
 import { recordRecipeAttemptSelection } from '@farmslot/agent-runtime/scripts/retained-recipe-attempt.cjs';
@@ -35,6 +34,7 @@ import {
   validateRecipeCliInput,
 } from '@farmslot/recipe-runner/cli/support';
 
+import { resolveAgentDeviceStateDir } from './agent-device-state.js';
 import {
   type AgentDeviceUiTransport,
   createAgentDeviceUiTransport,
@@ -420,14 +420,10 @@ function resolveAgentDeviceTransport():
   const app = process.env.FARMSLOT_RECIPE_APP_ID;
   if (!platform || !device || !app) return undefined;
   const slot = process.env.FARMSLOT_SLOT_ID ?? path.basename(process.env.RUNTIME_DIR ?? 'local');
-  const deviceKey = device.replace(/[^a-zA-Z0-9._-]/gu, '-');
   // Keep the runner-generated session name authoritative so existing Companion proofs
   // looking up `farmslot-<slot>-<pid>` never diverge from the active runner session.
   const session = `farmslot-${slot}-${process.pid}`.replace(/[^a-zA-Z0-9._-]/gu, '-');
-  const stateDir = path.resolve(
-    process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
-      path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey),
-  );
+  const stateDir = resolveAgentDeviceStateDir(device);
   const transport = createAgentDeviceUiTransport({
     platform,
     device,

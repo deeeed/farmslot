@@ -321,10 +321,13 @@ export function dropCliLinks(gateway: string, item: Pick<DropItem, 'id' | 'slug'
   };
 }
 
-/** The `--json` result: the drop and its links, never other fields an older gateway returns. */
-export function dropCliResult(gateway: string, result: Pick<DropPushResult, 'drop'>) {
-  const { drop } = result;
-  return drop.kind === 'artifact' ? { drop, ...dropCliLinks(gateway, drop) } : { drop };
+/** The `--json` result: the drop, its session attribution and links, never an older `clip`. */
+export function dropCliResult(gateway: string, { drop, nativeSession }: DropPushResult) {
+  return {
+    drop,
+    ...(nativeSession ? { nativeSession } : {}),
+    ...(drop.kind === 'artifact' ? dropCliLinks(gateway, drop) : {}),
+  };
 }
 
 export function registerDropCommand(program: Command): void {
