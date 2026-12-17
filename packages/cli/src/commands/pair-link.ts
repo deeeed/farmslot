@@ -37,7 +37,7 @@ export function parseCompanionScheme(value: string | undefined): CompanionAppSch
 }
 
 export function parsePairOpenTarget(value: string): PairOpenTarget {
-  if (value === 'booted') return { kind: 'ios-simulator', id: 'booted' };
+  if (value.trim() === 'booted') return { kind: 'ios-simulator', id: 'booted' };
   const [, prefix, id] = /^(ios-sim|ios-device|android):(.+)$/u.exec(value.trim()) ?? [];
   const kind = prefix === 'ios-sim' ? 'ios-simulator' : prefix;
   if (id && (kind === 'ios-simulator' || kind === 'ios-device' || kind === 'android')) {
@@ -85,16 +85,13 @@ export async function openPairingLink(
     await promisify(execFile)(file, args, { timeout: 30_000 });
   } catch (error) {
     // The child error repeats the argv (and the link's code); report only its exit status.
-    const status = (error as { code?: unknown }).code;
-    throw Object.assign(
-      new Error(
-        `Could not open the pair link on ${describePairOpenTarget(target)} (${file} exited ${String(status ?? 'with an error')}).`,
-      ),
-      {
-        code: 'PAIR_LINK_OPEN_FAILED',
-        userAction: `Check that the ${describePairOpenTarget(target)} is connected and has the Companion build for this scheme installed, then re-run \`farmslot pair --link --open\` for a fresh code.`,
-      },
-    );
+    const where = describePairOpenTarget(target);
+    const status = String((error as { code?: unknown }).code ?? 'with an error');
+    const message = `Could not open the pair link on ${where} (${file} exited ${status}).`;
+    throw Object.assign(new Error(message), {
+      code: 'PAIR_LINK_OPEN_FAILED',
+      userAction: `Check that the ${where} is connected and has the Companion build for this scheme installed, then re-run the same \`farmslot pair\` command for a fresh code.`,
+    });
   }
 }
 

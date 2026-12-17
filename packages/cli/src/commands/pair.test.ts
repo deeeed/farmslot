@@ -182,6 +182,8 @@ test('selectQrPairingCandidates keeps wss:// QR strictly TLS-only, supports --pl
     selectQrPairingCandidates(mixed, { plaintext: true }).map((c) => c.gatewayUrl),
     ['ws://macpro.tail73dab7.ts.net:7801/ws', 'ws://192.168.1.12:7801/ws'],
   );
+  const lanOnly = selectQrPairingCandidates(mixed, { plaintext: true, lan: true });
+  assert.equal(lanOnly.map((c) => c.gatewayUrl).join(), 'ws://192.168.1.12:7801/ws');
 
   const manySecure: PairingCandidate[] = Array.from({ length: 20 }, (_, i) => ({
     gatewayUrl: `wss://host-${i}.tail73dab7.ts.net/ws`,

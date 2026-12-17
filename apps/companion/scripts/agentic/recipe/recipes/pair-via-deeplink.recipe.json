@@ -1,7 +1,7 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "Pair Companion from a deep link with no QR scan",
-  "description": "Starts on a running Companion dev client. Against an authenticated sandbox gateway with a Tailscale TLS listener, mints fresh single-use codes with `farmslot pair --link --open`, confirms the pairing prompt and proves the app connects over the Tailscale wss:// profile, then re-pairs over a LAN ws:// profile, each time as a new paired principal that reads the gateway's slots. A reused and an expired code are refused with a clear message and pair nobody. Links and codes stay out of logs and artifacts.",
+  "description": "Starts on a running Companion dev client. Against an authenticated sandbox gateway with a Tailscale TLS listener, mints fresh single-use codes with `farmslot pair --link --open`, confirms the pairing prompt and proves the app connects over the Tailscale wss:// profile, then re-pairs with a fresh LAN-only (`--lan --plaintext`) ws:// invitation and asserts the app connected over a LAN address, each time as a new paired principal that reads the gateway's slots. A reused and an expired code are refused with a clear message and pair nobody. Links and codes stay out of logs and artifacts.",
   "paramsSchema": {
     "type": "object",
     "required": ["gateway_port", "fleet_text"],

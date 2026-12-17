@@ -12,7 +12,7 @@
 //
 // The link holds a single-use code: it lives in a 0600 temp file outside the artifacts and is
 // never printed. Output names profiles, principals and slots only.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -51,26 +51,26 @@ function saveBaseline() {
   writeFileSync(statePath, JSON.stringify(baseline));
 }
 
-const PROFILE_URL = { lan: /^ws:\/\//u, tailscale: /^wss:\/\/[^/:]+\.ts\.net[:/]/u };
+const LAN = /^ws:\/\/(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./u;
+const PROFILE_URL = { lan: LAN, tailscale: /^wss:\/\/[^/:]+\.ts\.net[:/]/u };
 function expectProfile(profile, urls) {
   if (!urls.length || !urls.every((url) => PROFILE_URL[profile].test(url)))
     throw new Error(`Expected ${profile} URLs, got ${urls}.`);
 }
-const LAN_URL = /^ws:\/\/(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./u;
 
 async function mint() {
   saveBaseline();
   const profile = option('profile');
   const args = ['pair', '--new-service', option('service'), '--role', 'admin'];
   args.push('--scheme', process.env.APP_SCHEME ?? 'farmslot-development');
-  args.push('--open', `ios-sim:${simulator}`, ...(profile === 'lan' ? ['--plaintext'] : []));
+  args.push('--open', `ios-sim:${simulator}`);
+  if (profile === 'lan') args.push('--lan', '--plaintext');
   const ttl = option('ttl');
   const envelope = farmslot(...args, ...(ttl ? ['--ttl', ttl] : []));
   if (envelope.status !== 'ok') throw new Error(`farmslot pair: ${envelope.error.message}`);
   const { link, opened, payload } = envelope.data;
   const urls = payload.profiles.map((entry) => entry.url);
   expectProfile(profile, urls);
-  if (profile === 'lan' && !urls.some((url) => LAN_URL.test(url))) throw new Error('No LAN URL');
   writeFileSync(linkPath, link, { mode: 0o600 });
   const expiresAt = payload.profiles[0].expiresAt;
   if (ttl) await sleep(Date.parse(expiresAt) - Date.now() + 1500);
@@ -110,8 +110,7 @@ async function assertPaired() {
     if (app.status === 'connected' && app.principalId === principal.id) break;
     await sleep(500);
   }
-  if (app.principalId !== principal.id)
-    throw new Error(`App is ${app.status} as ${app.principalId}.`);
+  if (app.principalId !== principal.id) throw new Error(`App is ${app.status}: ${app.principalId}`);
   expectProfile(option('profile'), [app.url]);
   if (!gatewaySlots.length || app.slots.join() !== gatewaySlots.join()) {
     throw new Error(`App slots [${app.slots}] differ from gateway slots [${gatewaySlots}].`);
@@ -124,11 +123,11 @@ async function reopen() {
   const link = readFileSync(linkPath, 'utf8');
   saveBaseline();
   await relaunchCompanionApp();
-  try {
-    execFileSync('xcrun', ['simctl', 'openurl', simulator, link], { stdio: 'ignore' });
-  } catch {
-    throw new Error(`Could not reopen the pair link on ${simulator}.`); // its error repeats the link
-  }
+  // spawnSync's status keeps the link (in argv) out of any error.
+  const { status } = spawnSync('xcrun', ['simctl', 'openurl', simulator, link], {
+    stdio: 'ignore',
+  });
+  if (status !== 0) throw new Error(`Could not reopen the pair link on ${simulator} (${status}).`);
   return { reopened: simulator };
 }
 

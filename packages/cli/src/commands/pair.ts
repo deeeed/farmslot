@@ -37,6 +37,7 @@ export interface PairOptions {
   newService?: string;
   role?: Array<'admin' | 'operator'>;
   plaintext?: boolean;
+  lan?: boolean;
   link?: boolean;
   scheme?: string;
   open?: string;
@@ -54,6 +55,7 @@ export function registerPairCommand(program: Command): void {
       '--plaintext',
       'generate a plaintext ws://-only QR invitation (for LAN devices without local TLS CA trust)',
     )
+    .option('--lan', 'invite LAN addresses only (no Tailscale)')
     .option('--link', 'print a Companion pair link instead of a QR (the link holds the code)')
     .option('--scheme <scheme>', 'farmslot (default), farmslot-preview or farmslot-development')
     .option('--open <target>', 'booted, ios-sim:<udid>, ios-device:<id> or android:<serial>')
@@ -82,7 +84,7 @@ export function registerPairCommand(program: Command): void {
         () => client.call<PairingCandidatesResult>('pairing.candidates', candidateParams),
         !emit.machine,
       );
-      const qrCandidates = selectQrPairingCandidates(addresses, { plaintext: opts.plaintext });
+      const qrCandidates = selectQrPairingCandidates(addresses, opts);
       if (qrCandidates.length === 0) {
         emit.fail(
           opts.plaintext
@@ -186,9 +188,10 @@ export function pairingCandidatesParamsForTarget(targetUrl: string): PairingCand
  * `--plaintext`, emit strictly `ws://` candidates.
  */
 export function selectQrPairingCandidates(
-  candidates: readonly PairingCandidate[],
-  options: { plaintext?: boolean } = {},
+  all: readonly PairingCandidate[],
+  options: { plaintext?: boolean; lan?: boolean } = {},
 ): PairingCandidate[] {
+  const candidates = options.lan ? all.filter((candidate) => candidate.kind === 'lan') : all;
   if (options.plaintext) {
     return candidates
       .filter((candidate) => candidate.gatewayUrl.startsWith('ws://'))
