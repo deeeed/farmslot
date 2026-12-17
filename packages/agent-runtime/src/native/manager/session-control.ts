@@ -197,7 +197,8 @@ export function readSession(
     const { queuedCount, analytics, ...page } = dormantEventPage(candidate, file, after, limit);
     return {
       ...page,
-      session: { ...snapshotSession(candidate), queuedCount },
+      // An older summary has no live usage of its own; the window's analytics carry it.
+      session: { ...snapshotSession({ ...candidate, analytics }), queuedCount },
       pendingRequests: [...candidate.pendingRequests.values()],
       ...(hasNativeSessionAnalyticsAccumulatorData(analytics)
         ? { analytics: structuredClone(analytics) }

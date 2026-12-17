@@ -29,6 +29,13 @@ function assertRereadBlocked(registerPiToolGuards, t) {
   const cwd = mkdtempSync(path.join(tmpdir(), 'pi-tool-guards-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   writeFileSync(path.join(cwd, 'shot.png'), 'not really a png');
+  // The proof's own limit, whatever the caller's environment sets.
+  const limit = process.env.FARMSLOT_PI_MAX_IMAGE_REREADS;
+  process.env.FARMSLOT_PI_MAX_IMAGE_REREADS = '3';
+  t.after(() => {
+    if (limit === undefined) delete process.env.FARMSLOT_PI_MAX_IMAGE_REREADS;
+    else process.env.FARMSLOT_PI_MAX_IMAGE_REREADS = limit;
+  });
   const pi = piHost();
   registerPiToolGuards(pi);
   const read = () =>

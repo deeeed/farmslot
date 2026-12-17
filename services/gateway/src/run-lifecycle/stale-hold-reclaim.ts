@@ -8,6 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import { readSlotRow, SLOT_CLEANUP_STOP_UNCONFIRMED } from '../core/index.js';
+import { slotAwaitingMount } from '../fleet/slot-storage.js';
 import { isActiveSlotHolder } from '../methods/dispatch/slot-scoring.js';
 import { getRunWithArchived, runRecordAbsent } from '../runs/store.js';
 
@@ -78,6 +79,8 @@ function recordStaleHoldReclaimed(hold: StaleTerminalHold): void {
  * release acts only on the hold this pass inspected.
  */
 export async function reconcileOccupiedHold(slotId: string): Promise<boolean> {
+  // A hold on a volume never reported back stays until a node confirms the mount.
+  if (slotAwaitingMount(slotId)) return false;
   const row = await readSlotRow(slotId);
   if (!row) return false;
   const runId = cleanupHoldRunId(row);

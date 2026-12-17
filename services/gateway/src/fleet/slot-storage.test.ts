@@ -123,4 +123,8 @@ test('a node that cannot report volumes ends the loss its predecessor reported, 
     lines.at(-1),
     '[storage] far: its node does not report volumes; last report dropped',
   );
+
+  // A node that reports volumes again confirms the mount: now it is a remount.
+  acceptNodeStorage('far', { unavailable: [] });
+  assert.deepEqual(changes.at(-1), { lost: [], restored: ['far-1'] });
 });

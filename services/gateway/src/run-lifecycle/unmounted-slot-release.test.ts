@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, mock, test } from 'node:test';
 
+import { WebSocket } from 'ws';
+
 import type { PoolConfig } from '@farmslot/protocol';
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'unmounted-release-'));
@@ -30,10 +32,18 @@ mock.module('./slot-teardown.js', {
 mock.module('../server.js', { namedExports: { broadcastEvent: () => {} } });
 
 const { readSlotRow, updateSlotStatusIf } = await import('../core/index.js');
-const { acceptNodeStorage, bindSlotCheckouts } = await import('../fleet/slot-storage.js');
+const {
+  acceptNodeStorage,
+  bindSlotCheckouts,
+  slotAwaitingMount,
+  slotStorageError,
+  watchNodeStorage,
+} = await import('../fleet/slot-storage.js');
+const { registerNode, unregisterByWs } = await import('../fleet/machine-registry.js');
 const { createRun, updateRun } = await import('../runs/store.js');
 const { occupiedHoldRetryable } = await import('./cleanup-hold.js');
 const { releaseSlotOrAwaitVolume } = await import('./unmounted-slot-release.js');
+const { reconcileOccupiedHold } = await import('./stale-hold-reclaim.js');
 
 const SLOT = 'away-1';
 const REPO = '/Volumes/disk/away-1';
@@ -117,4 +127,38 @@ test('a release deferred only by the volume is retried once it is back', async (
   assert.equal(row.held_reason, GONE);
   assert.notEqual(row.cleanup_stop_unconfirmed, true);
   assert.equal(occupiedHoldRetryable(SLOT, row, run), true);
+});
+
+test('a hold whose node stops reporting volumes waits for a confirmed mount', async (t) => {
+  const run = await failedRunOnSlot();
+  loseVolume();
+  await releaseSlotOrAwaitVolume(run, async () => assert.fail('its volume is away'));
+  const held = (await readSlotRow(SLOT))!;
+  assert.equal(held.held_reason, GONE);
+
+  // An older node takes the machine over: the loss is dropped, but not as a remount.
+  const older: WebSocket = Object.create(WebSocket.prototype);
+  t.after(() => unregisterByWs(older));
+  registerNode('far', 1, older);
+  await watchNodeStorage('far');
+  assert.equal(slotStorageError(SLOT), undefined);
+  assert.equal(slotAwaitingMount(SLOT), GONE);
+  assert.equal(occupiedHoldRetryable(SLOT, held, run), false);
+  // The held-slot pass leaves it held, however often it runs.
+  for (let pass = 0; pass < 2; pass++) assert.equal(await reconcileOccupiedHold(SLOT), false);
+  assert.deepEqual(await readSlotRow(SLOT), held);
+
+  // A report that the volume is still away keeps it unavailable.
+  loseVolume();
+  assert.equal(slotStorageError(SLOT), GONE);
+  assert.equal(slotAwaitingMount(SLOT), undefined);
+  unregisterByWs(older);
+  registerNode('far', 1, older);
+  await watchNodeStorage('far');
+  assert.equal(slotAwaitingMount(SLOT), GONE);
+
+  // A report that it is mounted confirms the remount: the cleanup may run again.
+  acceptNodeStorage('far', { unavailable: [] });
+  assert.equal(slotAwaitingMount(SLOT), undefined);
+  assert.equal(occupiedHoldRetryable(SLOT, (await readSlotRow(SLOT))!, run), true);
 });

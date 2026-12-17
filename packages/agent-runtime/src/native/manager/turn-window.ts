@@ -211,7 +211,10 @@ export function dormantEventPage(
   after: number,
   limit: number,
 ) {
-  const { length, commands, queuedCount, analytics } = dormantWindows.get(record)!;
+  const window = dormantWindows.get(record);
+  // `ensureWindow` installs it before any dormant read.
+  if (!window) throw new Error('Native session journal changed since its summary');
+  const { length, commands, queuedCount, analytics } = window;
   if (!Number.isSafeInteger(after) || after < 1 || after > length)
     throw new Error('Invalid native event cursor');
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)

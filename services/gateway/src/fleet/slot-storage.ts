@@ -34,6 +34,11 @@ const checkouts = new Map<string, SlotCheckout>();
 const nodeLosses = new Map<string, ReadonlyMap<string, NodeStorageLoss>>();
 /** What each unavailable slot was last announced as. */
 const announced = new Map<string, NodeStorageLoss>();
+/**
+ * Slots lost when their node stopped reporting volumes. Nothing confirmed the volume is back, so
+ * the cleanup they hold waits for a report from a node that does report volumes.
+ */
+const awaitingMount = new Map<string, NodeStorageLoss>();
 const changeHandlers = new Set<(change: SlotStorageChange) => void>();
 const bindingHandlers = new Set<() => void>();
 
@@ -53,6 +58,11 @@ function localVolume(repo: string): string {
     // The loss already says why the path could not be resolved; this only groups the log line.
     return repo;
   }
+}
+
+/** Why `slotId`'s held cleanup must wait: its volume was lost and never reported back. */
+export function slotAwaitingMount(slotId: string): string | undefined {
+  return awaitingMount.get(slotId)?.error;
 }
 
 /** Why `slotId`'s checkout is unavailable, while its volume is not mounted. */
@@ -102,6 +112,7 @@ export function bindSlotCheckouts(pools: readonly PoolConfig[]): void {
   const missing = new Map<string, NodeStorageLoss>();
   for (const id of rebound) {
     announced.delete(id);
+    awaitingMount.delete(id);
     const loss = previous.size ? slotStorageLoss(id) : undefined;
     if (loss) missing.set(id, loss);
   }
@@ -137,9 +148,10 @@ export function publishSlotStorage(unreportedMachine?: string): void {
     } else if (before) {
       announced.delete(id);
       const checkout = checkouts.get(id);
-      if (checkout && !checkout.local && checkout.machine === unreportedMachine)
+      if (checkout && !checkout.local && checkout.machine === unreportedMachine) {
         unreported.push(id);
-      else if (checkout) restored.set(id, before);
+        awaitingMount.set(id, before);
+      } else if (checkout) restored.set(id, before);
     }
   }
   if (!lost.size && !restored.size && !unreported.length) return;
@@ -171,9 +183,20 @@ export function onSlotStorageChange(handler: (change: SlotStorageChange) => void
   return () => changeHandlers.delete(handler);
 }
 
-/** A node's full list of unavailable checkouts replaces its last one. */
+/**
+ * A node's full list of unavailable checkouts replaces its last one. A slot awaiting its mount is
+ * confirmed by it: mounted is announced as restored, so its held cleanup runs; still lost is
+ * announced as lost again.
+ */
 export function acceptNodeStorage(machine: string, report: NodeStorageReport): void {
-  nodeLosses.set(machine, new Map(report.unavailable.map((loss) => [loss.path, loss])));
+  const losses = new Map(report.unavailable.map((loss) => [loss.path, loss]));
+  nodeLosses.set(machine, losses);
+  for (const [id, loss] of awaitingMount) {
+    const checkout = checkouts.get(id);
+    if (checkout?.machine !== machine) continue;
+    awaitingMount.delete(id);
+    if (!losses.has(checkout.repo)) announced.set(id, loss);
+  }
   publishSlotStorage();
 }
 
