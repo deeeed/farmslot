@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -73,11 +73,11 @@ function imageReader(maxRereads) {
 }
 
 function withTempDir(run) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'pi-image-reread-'));
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'pi-image-reread-'));
   try {
     run(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -91,7 +91,7 @@ function readsUntilBlocked(read, filePath, cwd, limit = 20) {
 
 test('an unchanged image reads 3 times by default and the 4th read is blocked', () => {
   withTempDir((dir) => {
-    writeFileSync(path.join(dir, 'shot.png'), 'png-bytes');
+    fs.writeFileSync(path.join(dir, 'shot.png'), 'png-bytes');
     const { read } = imageReader(undefined);
     const { allowed, result } = readsUntilBlocked(read, 'shot.png', dir);
     assert.equal(allowed, 3);
@@ -99,7 +99,7 @@ test('an unchanged image reads 3 times by default and the 4th read is blocked', 
     assert.match(result.reason, /^shot\.png was already read 3 times and has not changed\./);
     assert.match(result.reason, /image cap/);
     assert.match(result.reason, /earlier notes/);
-    // Absolute, `@`-prefixed and case-variant extension spellings count as the same file.
+    // Absolute and `@`-prefixed spellings count as the same file.
     assert.equal(read(path.join(dir, 'shot.png'), '/')?.block, true);
     assert.equal(read('@shot.png', dir)?.block, true);
   });
@@ -108,39 +108,30 @@ test('an unchanged image reads 3 times by default and the 4th read is blocked', 
 test('changing the image on disk resets its read count', () => {
   withTempDir((dir) => {
     const file = path.join(dir, 'Evidence.PNG');
-    writeFileSync(file, 'v1');
+    fs.writeFileSync(file, 'v1');
     const { read } = imageReader(undefined);
     assert.equal(readsUntilBlocked(read, file, dir).allowed, 3);
-    writeFileSync(file, 'v2-longer');
+    fs.writeFileSync(file, 'v2-longer');
     assert.equal(readsUntilBlocked(read, file, dir).allowed, 3);
-    utimesSync(file, new Date(), new Date(Date.now() + 60_000));
+    fs.utimesSync(file, new Date(), new Date(Date.now() + 60_000));
     assert.equal(readsUntilBlocked(read, file, dir).allowed, 3);
   });
 });
 
 test('FARMSLOT_PI_MAX_IMAGE_REREADS overrides the limit and invalid values fall back to 3', () => {
   withTempDir((dir) => {
-    writeFileSync(path.join(dir, 'a.jpg'), 'jpg');
-    for (const [value, expected] of [
-      ['2', 2],
-      ['5', 5],
-      ['0', 3],
-      ['-1', 3],
-      ['1.5', 3],
-      ['abc', 3],
-      ['', 3],
-    ]) {
-      const { read } = imageReader(value);
-      assert.equal(readsUntilBlocked(read, 'a.jpg', dir).allowed, expected, `value ${value}`);
-    }
+    fs.writeFileSync(path.join(dir, 'a.jpg'), 'jpg');
+    const allowed = (value) => readsUntilBlocked(imageReader(value).read, 'a.jpg', dir).allowed;
+    assert.deepEqual(['2', '5'].map(allowed), [2, 5]);
+    assert.deepEqual(['0', '-1', '1.5', 'abc', ''].map(allowed), [3, 3, 3, 3, 3]);
   });
 });
 
 test('non-image reads, other tools, directories and missing paths are never blocked', () => {
   withTempDir((dir) => {
-    writeFileSync(path.join(dir, 'notes.md'), '# notes');
-    writeFileSync(path.join(dir, 'shot.webp'), 'webp');
-    mkdirSync(path.join(dir, 'folder.gif'));
+    fs.writeFileSync(path.join(dir, 'notes.md'), '# notes');
+    fs.writeFileSync(path.join(dir, 'shot.webp'), 'webp');
+    fs.mkdirSync(path.join(dir, 'folder.gif'));
     const { read } = imageReader('1');
     for (const target of ['notes.md', 'missing.png', 'folder.gif'])
       assert.equal(readsUntilBlocked(read, target, dir).result, undefined, target);
@@ -150,10 +141,38 @@ test('non-image reads, other tools, directories and missing paths are never bloc
 
 test('session_shutdown clears image read counts', () => {
   withTempDir((dir) => {
-    writeFileSync(path.join(dir, 'shot.gif'), 'gif');
+    fs.writeFileSync(path.join(dir, 'shot.gif'), 'gif');
     const { read, shutdown } = imageReader('2');
     assert.equal(readsUntilBlocked(read, 'shot.gif', dir).allowed, 2);
     shutdown();
     assert.equal(readsUntilBlocked(read, 'shot.gif', dir).allowed, 2);
+  });
+});
+
+test('a symlink to an image shares its read count, a distinct image does not', () => {
+  withTempDir((dir) => {
+    fs.writeFileSync(path.join(dir, 'shot.png'), 'png');
+    fs.writeFileSync(path.join(dir, 'other.png'), 'png');
+    fs.symlinkSync('shot.png', path.join(dir, 'link.png'));
+    const { read } = imageReader('2');
+    assert.equal(read('shot.png', dir), undefined);
+    assert.equal(read('link.png', dir), undefined);
+    assert.match(read('link.png', dir)?.reason ?? '', /^link\.png was already read 2 times/);
+    assert.equal(read('shot.png', dir)?.block, true);
+    assert.equal(readsUntilBlocked(read, 'other.png', dir).allowed, 2);
+  });
+});
+
+test('a case variant of an image shares its read count on a case-insensitive filesystem', (t) => {
+  withTempDir((dir) => {
+    fs.writeFileSync(path.join(dir, 'shot.png'), 'png');
+    if (!fs.existsSync(path.join(dir, 'SHOT.PNG'))) {
+      t.skip('filesystem is case-sensitive');
+      return;
+    }
+    const { read } = imageReader('2');
+    assert.equal(read('shot.png', dir), undefined);
+    assert.equal(read('SHOT.PNG', dir), undefined);
+    assert.equal(read('Shot.Png', dir)?.block, true);
   });
 });

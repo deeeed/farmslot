@@ -1,7 +1,8 @@
 // The context image cap swaps older images for IMAGE_OMITTED, so a model that re-reads a dropped
 // screenshot pushes another one out and can loop on the same files indefinitely. This guard
 // blocks a Pi `read` of an unchanged image once it has been read FARMSLOT_PI_MAX_IMAGE_REREADS
-// times; a change on disk (mtime or size) starts the count over.
+// times; a change on disk (mtime or size) starts the count over. Counts follow the file, so a
+// symlink or a case variant on a case-insensitive filesystem shares one allowance.
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import path from 'node:path';
 /** Default number of reads allowed for one unchanged image file. */
 export const DEFAULT_MAX_IMAGE_REREADS = 3;
 
-const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
 
 /** `FARMSLOT_PI_MAX_IMAGE_REREADS` as a positive integer, or the default when unset or invalid. */
 export function resolveMaxImageRereads(env = process.env) {
@@ -49,8 +50,9 @@ export function createImageRereadGuard(maxRereads = resolveMaxImageRereads()) {
       if (!IMAGE_EXTENSIONS.has(path.extname(file).toLowerCase())) return undefined;
       const st = statFile(file);
       if (!st) return undefined;
+      const key = st.ino > 0 ? `${st.dev}:${st.ino}` : file;
       const fingerprint = `${st.mtimeMs}:${st.size}`;
-      const prior = reads.get(file);
+      const prior = reads.get(key);
       const count = prior?.fingerprint === fingerprint ? prior.count + 1 : 1;
       if (count > maxRereads) {
         return {
@@ -61,7 +63,7 @@ export function createImageRereadGuard(maxRereads = resolveMaxImageRereads()) {
             'pushes out another one. Use your earlier notes on it or inspect a different artifact.',
         };
       }
-      reads.set(file, { fingerprint, count });
+      reads.set(key, { fingerprint, count });
       return undefined;
     },
     clear() {
