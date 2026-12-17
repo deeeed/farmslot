@@ -1,0 +1,1 @@
+- Document the `native.session.search` gateway method in the generated gateway API reference.

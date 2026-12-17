@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 
 import {
   emptyNativeSessionWorkLinks,
@@ -314,6 +314,11 @@ export class SessionLinksIndex {
       )
       .all(ref.executionNodeId, ref.sessionId)
       .map((row) => String(row.link_key));
+  }
+
+  /** Read-only statement built by `session-links-search.ts`; values are always bound, never inlined. */
+  select(sql: string, params: Record<string, SQLInputValue>): Record<string, unknown>[] {
+    return this.db.prepare(sql).all(params);
   }
 
   search(text: string): SessionRef[] {

@@ -1,0 +1,1 @@
+- Add `native.session.search`: free text and typed qualifiers over the session-links SQLite index (FTS5, or `LIKE` where SQLite lacks FTS5), scoped to the caller's native ownership before ranking, with no session journal reads.

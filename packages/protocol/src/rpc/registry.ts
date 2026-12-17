@@ -153,6 +153,7 @@ export const Methods = {
   NATIVE_SESSION_RENAME: 'native.session.rename',
   NATIVE_SESSION_LINKS_UPDATE: 'native.session.links.update',
   NATIVE_SESSION_LIST: 'native.session.list',
+  NATIVE_SESSION_SEARCH: 'native.session.search',
   NATIVE_SESSION_ATTACHMENT_UPLOAD: 'native.session.attachment.upload',
   NATIVE_SESSION_SEND: 'native.session.send',
   NATIVE_SESSION_RESPOND: 'native.session.respond',

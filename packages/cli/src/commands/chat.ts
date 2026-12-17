@@ -70,6 +70,7 @@ import {
   summarizeChatSession,
   summarizePendingRequests,
 } from './chat-model.js';
+import { registerChatSearch } from './chat-search.js';
 import { summarizeQueuedMessages } from './chat-summary.js';
 import { projectRecentChat } from './chat-turns.js';
 
@@ -1139,6 +1140,7 @@ export function registerChatCommand(program: Command): void {
 
   registerChatNewCommand(chat);
   registerChatContinue(chat);
+  registerChatSearch(chat);
 
   chat
     .command('rename')

@@ -23,6 +23,7 @@ import { terminalInput } from '../methods/terminal.js';
 import { workGraphGet, workGraphList } from '../methods/work-graph.js';
 import { withRunSessionAttribution } from '../native-control/session-links.js';
 import { nativeSessionLinksRoute } from '../native-control/session-links-route.js';
+import { searchNativeSessions } from '../native-control/session-links-search.js';
 import { nativeConversations } from '../resources/native-conversations.js';
 import { withRunSessionUsageContext } from '../runtime/run-session-usage-context.js';
 import { authorizeGatewayMethod } from '../security/authorization.js';
@@ -122,6 +123,11 @@ function routeNativeControlMethod(
           authorizeGatewayMethod(authRuntime, state, method),
           emit,
         ),
+      };
+    case Methods.NATIVE_SESSION_SEARCH:
+      return {
+        handled: true,
+        value: searchNativeSessions(p, authorizeGatewayMethod(authRuntime, state, method), emit),
       };
     case Methods.NATIVE_PROFILE_LIST:
     case Methods.NATIVE_PROFILE_ADD:
