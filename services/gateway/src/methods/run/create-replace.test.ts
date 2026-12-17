@@ -79,6 +79,18 @@ test('--replace with an unsupported runner, model or effort refuses and archives
   assert.equal(getRun(failed.id)?.status, 'failed');
 });
 
+test('--replace refused by a record-build check, such as a non-slug domain, archives nothing', async (t) => {
+  const n = number();
+  const failed = storedRun(t, ticket(n), 'failed');
+
+  await assert.rejects(
+    () => runCreate(create(n, { domain: 'Mobile' }), noopEmit),
+    /Invalid domain: Mobile/u,
+  );
+  assert.equal(await archivedAt(failed.id), undefined);
+  assert.equal(getRun(failed.id)?.status, 'failed');
+});
+
 test('--replace refuses while a live run holds the ref and leaves it untouched', async (t) => {
   const n = number();
   const failed = storedRun(t, ticket(n), 'failed');

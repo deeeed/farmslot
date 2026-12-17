@@ -9,10 +9,12 @@ import { useReviewWorkspaceStorage } from '../../review-workspaces/storage-use.j
 import { setRunFlags, startRun } from '../../run-engine/orchestrator.js';
 import { refreshRunLinks } from '../../run-engine/run-links.js';
 import {
+  assertRunCreatable,
   createRun,
   getRun,
   listRuns,
   persistRunNow,
+  type RunRecordBuildOptions,
   updateRun,
   withTaskAdmission,
 } from '../../runs/store.js';
@@ -33,6 +35,27 @@ import {
 import { assertValidTicketData } from './ticket-data-validation.js';
 import { jiraTicketDataForCreate } from './ticket-policy.js';
 
+function recordOptions(
+  plan: RunCreationPlan,
+  options: RunCreateInternalOptions,
+  dispatchRequest: ReturnType<typeof captureRunCreationRequest>,
+): RunRecordBuildOptions {
+  return {
+    runId: options.sourceCreationRunId,
+    dispatchRequest,
+    deferBackgroundPersist: Boolean(options.awaitPersist),
+    workflowExecution: plan.workflowExecution,
+    reviewQa: plan.reviewQa,
+    priorQa: plan.priorQa,
+    qaAfterReview: plan.qaAfterReview,
+    directReviewPublication: plan.directReviewPublication,
+    ...(plan.skillsSourceOverride ? { skillsSourceOverride: plan.skillsSourceOverride } : {}),
+    ...(plan.staticReviewOwner?.requester
+      ? { delegatedReviewOwner: plan.staticReviewOwner.ownerId }
+      : {}),
+  };
+}
+
 function createRunRecordFromPlan(
   params: RunCreateParams,
   plan: RunCreationPlan,
@@ -48,20 +71,7 @@ function createRunRecordFromPlan(
   // Defer background persist on the claim handoff path so the Run file cannot
   // appear on disk before durableStamp writes the queue runId (restart would
   // otherwise redispatch an unstamped row while the Run already exists).
-  let run = createRun(params, {
-    runId: options.sourceCreationRunId,
-    dispatchRequest,
-    deferBackgroundPersist: Boolean(options.awaitPersist),
-    workflowExecution: plan.workflowExecution,
-    reviewQa: plan.reviewQa,
-    priorQa: plan.priorQa,
-    qaAfterReview: plan.qaAfterReview,
-    directReviewPublication: plan.directReviewPublication,
-    ...(plan.skillsSourceOverride ? { skillsSourceOverride: plan.skillsSourceOverride } : {}),
-    ...(plan.staticReviewOwner?.requester
-      ? { delegatedReviewOwner: plan.staticReviewOwner.ownerId }
-      : {}),
-  });
+  let run = createRun(params, recordOptions(plan, options, dispatchRequest));
   if (run.sourcePlan && options.sourceCallerRequest) {
     run.slotId = options.sourceCallerRequest.slotId ?? null;
   }
@@ -161,9 +171,11 @@ async function runCreateWithSources(
   const ticketData = await jiraTicketDataForCreate(params);
   if (ticketData !== params.ticketData) params = { ...params, ticketData };
   if (params.replaceFailed) {
-    // Archive only once the normalized create is planned, read and admitted.
+    // Archive only once the normalized create is planned, read, admitted, and every refusal the
+    // record build can raise (field boundaries such as domain) has passed on the same inputs.
     if (plan.workspaceAdmission) assertReviewWorkspaceAdmitted(plan.workspaceAdmission);
     assertExpectedQaSelection(plan.reviewQa, expectedQa);
+    assertRunCreatable(params, recordOptions(plan, options, dispatchRequest));
     await archiveFailedRunsForReplace(params, emit);
   }
   const createRecord = (): Run =>

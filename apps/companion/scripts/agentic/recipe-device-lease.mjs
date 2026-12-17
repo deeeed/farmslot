@@ -3,10 +3,12 @@
 //
 // agent-device starts its XCTest runner detached, so an interrupted recipe leaves the runner (and
 // a daemon still holding the session) on the simulator: the next run fails "Device is already in
-// use by session ...". `begin` records the daemon that existed before the run and first releases a
-// previous run whose recipe process is gone (and refuses while that recipe still runs); `release`
-// stops the daemon and the AgentDeviceRunner xcodebuilds on this simulator only if this run
-// started them. The state dir is the recipe runner's own (`resolveAgentDeviceStateDir`).
+// use by session ...". `begin` records the recipe, its agent-device state dir (the recipe runner's
+// own, `resolveAgentDeviceStateDir`) and the daemon already there, after first releasing a previous
+// run whose recipe process is gone (and refusing while that recipe still runs). `release` reads the
+// lease's own state dir and stops only what the lease provably owns: a daemon that appeared during
+// the run, and AgentDeviceRunner xcodebuilds on this simulator descended from that daemon or the
+// recipe. Anything else, or anything under a lease without that record, is left running.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -35,10 +37,20 @@ export function simulatorRunnerPids(table, simulator) {
     .map(({ pid }) => pid);
 }
 
-/** Runners on this simulator the run started: ones already there before it are left alone. */
-export function runnersToStop(table, simulator, lease) {
-  const before = new Set(lease.runnerPidsBefore ?? []);
-  return simulatorRunnerPids(table, simulator).filter((pid) => !before.has(pid));
+/** Runners on this simulator whose process ancestry reaches one of `ownerPids`. */
+export function ownedRunnerPids(table, simulator, ownerPids) {
+  const parentOf = new Map(table.map(({ pid, ppid }) => [pid, ppid]));
+  const owners = new Set(ownerPids.filter((pid) => Number.isInteger(pid) && pid > 1));
+  const owned = (pid) => {
+    const seen = new Set();
+    for (let parent = parentOf.get(pid); parent > 1 && !seen.has(parent); ) {
+      if (owners.has(parent)) return true;
+      seen.add(parent);
+      parent = parentOf.get(parent);
+    }
+    return false;
+  };
+  return simulatorRunnerPids(table, simulator).filter(owned);
 }
 
 /** The daemon to stop: alive now, an agent-device process, and not the one present before the run. */
@@ -52,9 +64,9 @@ const leasePath = (simulator) => join(tmpdir(), `farmslot-recipe-lease-${simulat
 const processTable = () =>
   parseProcessTable(execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }));
 
-/** The daemon in the state dir the recipe runner gives agent-device for this simulator. */
-function daemonPid(simulator) {
-  const file = join(resolveAgentDeviceStateDir(simulator), 'daemon.json');
+/** The daemon recorded in an agent-device state dir. */
+function daemonPid(stateDir) {
+  const file = join(stateDir, 'daemon.json');
   if (!existsSync(file)) return null;
   const pid = Number(JSON.parse(readFileSync(file, 'utf8')).pid);
   return Number.isInteger(pid) && pid > 0 ? pid : null;
@@ -78,10 +90,17 @@ async function terminate(pids) {
   for (const pid of pids) if (alive(pid)) process.kill(pid, 'SIGKILL');
 }
 
+/** What a lease provably owns; nothing for a lease that did not record its state dir. */
+export function ownedByLease(table, simulator, lease, currentDaemonPid) {
+  if (typeof lease.stateDir !== 'string' || !Number.isInteger(lease.recipePid)) return [];
+  const daemon = daemonToStop(table, lease, currentDaemonPid);
+  const runners = ownedRunnerPids(table, simulator, [daemon, lease.recipePid]);
+  return [...(daemon ? [daemon] : []), ...runners];
+}
+
 async function release(simulator, lease) {
-  const table = processTable();
-  const daemon = daemonToStop(table, lease, daemonPid(simulator));
-  const pids = [...(daemon ? [daemon] : []), ...runnersToStop(table, simulator, lease)];
+  const current = typeof lease.stateDir === 'string' ? daemonPid(lease.stateDir) : null;
+  const pids = ownedByLease(processTable(), simulator, lease, current);
   await terminate(pids);
   rmSync(leasePath(simulator), { force: true });
   return { simulator, stopped: pids };
@@ -103,11 +122,8 @@ async function main([step, recipePid]) {
       `Simulator ${simulator} is leased by running recipe ${previous.recipePid}; wait for it or stop it first.`,
     );
   }
-  const lease = {
-    recipePid: Number(recipePid),
-    daemonPidBefore: daemonPid(simulator),
-    runnerPidsBefore: simulatorRunnerPids(processTable(), simulator),
-  };
+  const stateDir = resolveAgentDeviceStateDir(simulator);
+  const lease = { recipePid: Number(recipePid), stateDir, daemonPidBefore: daemonPid(stateDir) };
   writeFileSync(file, JSON.stringify(lease), { mode: 0o600 });
   return { simulator, recovered: recovered?.stopped ?? [] };
 }
