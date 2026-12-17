@@ -39,8 +39,6 @@ farmslot drop --link "https://github.com/owner/repo/pull/123" --label "Ready for
 echo "copy-ready command or draft" | farmslot drop --label "Release command" --tag release
 ```
 
-> Backwards compatibility: `farmslot clip` and `/clips/<slug>` remain supported aliases for `farmslot drop` and `/drops/<slug>`.
-
 ## Source Attribution
 
 `farmslot drop` automatically records which lane or agent sent the drop:

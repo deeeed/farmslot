@@ -205,15 +205,6 @@
       "surface": "na",
       "note": "Command Center chat surface (web UI)."
     },
-    "clip.list": {
-      "surface": "na",
-      "note": "Backwards-compatible alias for drop.list (Command Center and Companion Drops list)."
-    },
-    "clip.push": {
-      "surface": "typed-command",
-      "command": "farmslot clip",
-      "note": "Backwards-compatible alias for drop.push (`farmslot drop`)."
-    },
     "config.externalFiles.get": {
       "surface": "rpc-only",
       "note": "Read the gateway's external file preview folders as an admin."

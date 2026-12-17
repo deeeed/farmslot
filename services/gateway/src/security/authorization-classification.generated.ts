@@ -58,8 +58,6 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'chat.sessionPin': { classification: 'admin' },
   'chat.sessions': { classification: 'admin' },
   'chat.sessionsBulkDelete': { classification: 'admin' },
-  'clip.list': { classification: 'admin' },
-  'clip.push': { classification: 'admin' },
   'config.externalFiles.get': { classification: 'admin' },
   'config.externalFiles.set': { classification: 'admin' },
   'config.githubAccounts': { classification: 'admin' },

@@ -1,4 +1,4 @@
-// clip.ts — `farmslot drop` (alias `farmslot clip`): push copy-ready text, links, or sandboxed artifacts to Farmslot Drops.
+// clip.ts: `farmslot drop` pushes copy-ready text, links, or sandboxed artifacts to Farmslot Drops.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -6,7 +6,6 @@ import path from 'node:path';
 import type { Command } from 'commander';
 
 import {
-  type ClipPushResult,
   DROP_ARTIFACT_MAX_BYTES,
   DROP_TAGS_MAX_COUNT,
   DROP_TEXT_MAX_BYTES,
@@ -37,13 +36,11 @@ export interface DropOptions {
   source?: string;
   sourceKind?: string;
 }
-export type ClipOptions = DropOptions;
 
 export interface ResolvedDropAttribution {
   source?: string;
   sourceKind?: DropSourceKind;
 }
-export type ResolvedClipAttribution = ResolvedDropAttribution;
 
 function dropError(message: string, userAction: string): Error {
   return Object.assign(new Error(message), { code: 'INVALID_DROP', userAction });
@@ -61,7 +58,6 @@ export async function readDropStdin(stdin: AsyncIterable<Buffer | string>): Prom
   }
   return Buffer.concat(chunks).toString('utf8');
 }
-export const readClipStdin = readDropStdin;
 
 function readDropArtifactFile(filePath: string): {
   contentBase64: string;
@@ -205,7 +201,6 @@ export function resolveDropAttribution(
     ...(sourceKind ? { sourceKind } : {}),
   };
 }
-export const resolveClipAttribution = resolveDropAttribution;
 
 /** Convert a gateway WebSocket URL (`ws://...` or `wss://...`) into its HTTP(S) origin base. */
 export function gatewayHttpBaseFromWsUrl(wsUrl: string): string {
@@ -292,7 +287,6 @@ export function dropPushParams(
     ...(slug ? { slug } : {}),
   };
 }
-export const clipPushParams = dropPushParams;
 
 /**
  * tmux arguments that name this pane's session. Claude workers start without a
@@ -320,69 +314,9 @@ function collectTag(value: string, previous: string[]): string[] {
   return [...previous, value];
 }
 
-/** True when an older gateway rejects `drop.push` as an unknown/unimplemented RPC method. */
-export function isDropPushUnsupportedError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const code = 'code' in err && typeof err.code === 'string' ? err.code : '';
-  if (code === 'METHOD_NOT_FOUND' || code === 'UNKNOWN_METHOD') {
-    return true;
-  }
-  if (code) return false;
-  const message = err instanceof Error ? err.message : String(err);
-  return /^unknown method:\s*drop\.push$/i.test(message.trim());
-}
-
-export interface DropPushDispatchResult {
-  result: DropPushResult | ClipPushResult;
-  item: DropItem;
-  usedLegacyClipPush: boolean;
-}
-
-/**
- * Push a drop via canonical `drop.push`, automatically falling back to `clip.push` when talking
- * to an older gateway that predates the Drops rename.
- */
-export async function pushDropWithFallback(
-  client: { call<T>(method: string, params?: unknown): Promise<T> },
-  params: DropPushParams,
-): Promise<DropPushDispatchResult> {
-  try {
-    const result = await client.call<DropPushResult>(Methods.DROP_PUSH, params);
-    return {
-      result,
-      item: result.drop ?? result.clip,
-      usedLegacyClipPush: false,
-    };
-  } catch (error) {
-    if (!isDropPushUnsupportedError(error)) throw error;
-    const legacyResult = await client.call<ClipPushResult>(Methods.CLIP_PUSH, params);
-    return {
-      result: legacyResult,
-      item: legacyResult.drop ?? legacyResult.clip,
-      usedLegacyClipPush: true,
-    };
-  }
-}
-
-export function dropCliViewerUrl(
-  gatewayWsUrl: string,
-  item: Pick<DropItem, 'id' | 'slug'>,
-  usedLegacyClipPush: boolean,
-): string {
-  const base = gatewayHttpBaseFromWsUrl(gatewayWsUrl);
-  const viewerPath = usedLegacyClipPush
-    ? `/clips/${encodeURIComponent(item.slug ?? item.id)}`
-    : dropViewerPath(item);
-  return `${base}${viewerPath}`;
-}
-
-export function dropCliLinks(
-  gateway: string,
-  item: Pick<DropItem, 'id' | 'slug'>,
-  legacy: boolean,
-) {
+export function dropCliLinks(gateway: string, item: Pick<DropItem, 'id' | 'slug'>) {
   return {
-    url: dropCliViewerUrl(gateway, item, legacy),
+    url: `${gatewayHttpBaseFromWsUrl(gateway)}${dropViewerPath(item)}`,
     viewUrl: 'farmslot://view/' + dropViewHash(item.slug ?? item.id),
   };
 }
@@ -390,7 +324,6 @@ export function dropCliLinks(
 export function registerDropCommand(program: Command): void {
   program
     .command('drop')
-    .alias('clip')
     .description(
       'Share live HTML boards, markdown, links, or copy-ready snippets to Farmslot Drops',
     )
@@ -418,9 +351,9 @@ export function registerDropCommand(program: Command): void {
             : undefined;
         const attribution = resolveDropAttribution(options);
         const params = dropPushParams(options, stdinText, attribution);
-        const { result, item, usedLegacyClipPush } = await pushDropWithFallback(client, params);
-        const links =
-          item.kind === 'artifact' ? dropCliLinks(target.url, item, usedLegacyClipPush) : undefined;
+        const result = await client.call<DropPushResult>(Methods.DROP_PUSH, params);
+        const item = result.drop;
+        const links = item.kind === 'artifact' ? dropCliLinks(target.url, item) : undefined;
         if (emit.machine) {
           emit.ok(links ? { ...result, ...links } : result);
         } else if (links && item.artifact) {
@@ -438,4 +371,3 @@ export function registerDropCommand(program: Command): void {
       }
     });
 }
-export const registerClipCommand = registerDropCommand;

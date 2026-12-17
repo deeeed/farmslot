@@ -1,6 +1,6 @@
 import type { Href } from 'expo-router';
 
-import { clipLinkTarget, extractDropKeyFromUrl } from '@farmslot/protocol';
+import { dropLinkTarget, extractDropKeyFromUrl } from '@farmslot/protocol';
 
 import { capCompanionDraft, copilotHandoffRoute } from './copilot-handoff';
 import { queueCompanionCopilotDraft as queueNativeConversationDraft } from './copilot-ops-dock';
@@ -482,7 +482,7 @@ function resolveFarmslotRoute(
 
   if ((head === 'pair' || head === 'connection') && !isHashView && segments.length === 1) {
     // `/pair` always prompts the operator to confirm addresses and replacement before exchanging
-    // any single-use pairing code; `clip.list` is admin-only and in-memory on the gateway.
+    // any single-use pairing code; `drop.list` is admin-only and in-memory on the gateway.
     const payload = params.get('payload');
     if (payload !== null) {
       if (!payload || payload.length > MAX_PAIRING_PAYLOAD_LENGTH || CONTROL_CHARS.test(payload)) {
@@ -839,7 +839,6 @@ export function dropRoute(href: string, gatewayUrl?: string | null) {
   const drop = extractDropKeyFromUrl(href, gatewayUrl ?? null);
   return drop ? { pathname: '/drops' as const, params: { drop } } : undefined;
 }
-export const extractClipKeyFromUrl = extractDropKeyFromUrl;
 
 /**
  * Purely resolves a validated drop URL into an explicit external web action, an in-app
@@ -851,7 +850,7 @@ export function resolveClipLink(
 ): ResolvedClipLink | undefined {
   const route = dropRoute(text, gatewayUrl);
   if (route) return inAppRoute(text.trim(), route, `Farmslot · Drop ${route.params.drop}`);
-  const target = clipLinkTarget(text);
+  const target = dropLinkTarget(text);
   if (!target) return undefined;
   if (target.kind === 'web') {
     return {

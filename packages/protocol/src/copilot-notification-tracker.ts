@@ -1,3 +1,8 @@
+import { nativeTimeline, type NativeTimelineEntry } from './client-cache/native-history.js';
+import {
+  type CardReceiptLookup,
+  extractConversationArtifacts,
+} from './native-session-models/artifacts.js';
 import {
   type NativeSessionEvent,
   NativeSessionEventTypes,
@@ -14,7 +19,8 @@ export interface CopilotAlertEvent {
 }
 
 export interface CopilotConversationSnapshotInput {
-  session: Pick<NativeSessionInfo, 'id' | 'state'>;
+  session: Pick<NativeSessionInfo, 'id' | 'state'> &
+    Partial<Pick<NativeSessionInfo, 'executionNodeId'>>;
   events: readonly NativeSessionEvent[];
 }
 
@@ -127,24 +133,68 @@ function collectAllCardIds(events: readonly NativeSessionEvent[]): Set<string> {
   return ids;
 }
 
-const ACTIONABLE_CARD_KINDS = new Set<NativeInteractiveCard['kind']>([
-  'choice',
-  'confirm',
-  'dispatch',
-  'review-gate',
-]);
-
 /**
- * True while Co-Pilot waits on the operator: a pending approval or question (`waiting`), or an
- * actionable card in the latest turn that no later operator message has answered yet.
+ * True while Co-Pilot waits on the operator: a pending approval or question (`waiting`), or a
+ * decision card anywhere in the conversation that is still open. A card closes when the operator
+ * answers or dismisses it (its receipt in `cardReceipts`, keyed like the transcript's card keys),
+ * when a later user turn carries its formatted reply, or when a later card with the same `id`
+ * replaces it. Queued worker callbacks and other plain turns never close a card.
  */
 export function copilotConversationNeedsAttention(
   snapshot: CopilotConversationSnapshotInput,
+  cardReceipts?: CardReceiptLookup,
+  previous?: readonly NativeTimelineEntry[],
 ): boolean {
   if (snapshot.session.state === 'waiting') return true;
-  return extractAssistantText(latestTurnEvents(snapshot.events)).cards.some((card) =>
-    ACTIONABLE_CARD_KINDS.has(card.kind),
-  );
+  return hasOpenDecisionCard(timelineOf(snapshot, previous), snapshot, cardReceipts);
+}
+
+function timelineOf(
+  snapshot: CopilotConversationSnapshotInput,
+  previous?: readonly NativeTimelineEntry[],
+): NativeTimelineEntry[] {
+  return nativeTimeline([...snapshot.events], previous, { includeThinking: true });
+}
+
+function sessionScopeOf(snapshot: CopilotConversationSnapshotInput): string {
+  return `${snapshot.session.executionNodeId ?? 'local'}:${snapshot.session.id}`;
+}
+
+function hasOpenDecisionCard(
+  entries: readonly NativeTimelineEntry[],
+  snapshot: CopilotConversationSnapshotInput,
+  cardReceipts?: CardReceiptLookup,
+): boolean {
+  return extractConversationArtifacts(entries, {
+    sessionScope: sessionScopeOf(snapshot),
+    cardReceipts,
+  }).some((item) => item.decisionState === 'open');
+}
+
+const CARDLESS_STREAM_EVENT_TYPES = new Set<string>([
+  NativeSessionEventTypes.TEXT_DELTA,
+  NativeSessionEventTypes.THINKING_DELTA,
+  NativeSessionEventTypes.TOOL_OUTPUT_DELTA,
+]);
+
+/**
+ * True when `events` only appends streamed chunks to the `seenLength` events already evaluated,
+ * and none of them can close a card fence: a card needs a backtick in assistant text to complete.
+ */
+function appendsOnlyCardlessChunks(
+  events: readonly NativeSessionEvent[],
+  seenLength: number,
+  seenLastSequence: number | undefined,
+): boolean {
+  if (events.length < seenLength || events[seenLength - 1]?.sequence !== seenLastSequence)
+    return false;
+  for (let i = seenLength; i < events.length; i += 1) {
+    const event = events[i]!;
+    if (!CARDLESS_STREAM_EVENT_TYPES.has(event.type)) return false;
+    if (event.type === NativeSessionEventTypes.TEXT_DELTA && event.text?.includes('`'))
+      return false;
+  }
+  return true;
 }
 
 /**
@@ -160,6 +210,14 @@ export class CopilotConversationAlertTracker {
   private lastSeenSequence = 0;
   private notifiedTurns = new Set<string>();
   private notifiedCards = new Set<string>();
+  private timeline: NativeTimelineEntry[] = [];
+  private attention?: {
+    scope: string;
+    cardReceipts?: CardReceiptLookup;
+    length: number;
+    lastSequence?: number;
+    open: boolean;
+  };
 
   reset(): void {
     this.sessionId = undefined;
@@ -169,6 +227,8 @@ export class CopilotConversationAlertTracker {
     this.lastSeenSequence = 0;
     this.notifiedTurns.clear();
     this.notifiedCards.clear();
+    this.timeline = [];
+    this.attention = undefined;
   }
 
   private remember(set: Set<string>, key: string): boolean {
@@ -181,8 +241,33 @@ export class CopilotConversationAlertTracker {
     return true;
   }
 
-  needsAttention(snapshot: CopilotConversationSnapshotInput): boolean {
-    return copilotConversationNeedsAttention(snapshot);
+  /**
+   * Like `copilotConversationNeedsAttention`, reusing the previous snapshot's timeline entries.
+   * Streamed chunks that cannot complete a card keep the last answer without rebuilding the
+   * timeline, so pass the same `cardReceipts` object until the receipts change.
+   */
+  needsAttention(
+    snapshot: CopilotConversationSnapshotInput,
+    cardReceipts?: CardReceiptLookup,
+  ): boolean {
+    if (snapshot.session.state === 'waiting') return true;
+    const { events } = snapshot;
+    const scope = sessionScopeOf(snapshot);
+    const last = this.attention;
+    const lastSequence = events.at(-1)?.sequence;
+    if (
+      last?.scope === scope &&
+      last.cardReceipts === cardReceipts &&
+      appendsOnlyCardlessChunks(events, last.length, last.lastSequence)
+    ) {
+      last.length = events.length;
+      last.lastSequence = lastSequence;
+      return last.open;
+    }
+    this.timeline = timelineOf(snapshot, this.timeline);
+    const open = hasOpenDecisionCard(this.timeline, snapshot, cardReceipts);
+    this.attention = { scope, cardReceipts, length: events.length, lastSequence, open };
+    return open;
   }
 
   observe(snapshot: CopilotConversationSnapshotInput, ready: boolean): CopilotAlertEvent[] {

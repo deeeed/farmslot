@@ -83,6 +83,8 @@ export interface NativeAdapterSession {
   /** Async subagents are still running; interrupting the turn would cancel them. */
   hasRunningSubagents?(): boolean;
   respond(requestId: string, response: NativeSessionResponse): Promise<void>;
+  /** Whether the runner still waits on this request after its turn ended (an async subagent's). */
+  holdsRequest?(nativeId: string): boolean;
   interrupt(): Promise<void>;
   close(): Promise<void>;
   /** Recheck the process owner's final tree after exit without sending signals. */

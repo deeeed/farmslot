@@ -681,17 +681,8 @@ export const RESOURCE_QUERY_DEFINITIONS = {
       return [{ family: 'profiles', scope: 'owner', ownerId: readerId }];
     },
   },
-  // The farm's drops (and legacy clip.list alias); drop.push / clip.push stay imperative.
+  // The farm's drops; drop.push stays imperative.
   [Methods.DROP_LIST]: {
-    persisted: true,
-    maxBytes: 2 * mb,
-    retention: { maxEntries: 1, maxBytes: 2 * mb },
-    live: true,
-    requiresObservedRead: true,
-    normalizeParams: (params: unknown) => domainParams(params, []),
-    dependencies: () => [farmKey('clipboard')],
-  },
-  [Methods.CLIP_LIST]: {
     persisted: true,
     maxBytes: 2 * mb,
     retention: { maxEntries: 1, maxBytes: 2 * mb },

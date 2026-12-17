@@ -493,9 +493,7 @@ export const Methods = {
   RUNNER_MODEL_CATALOG: 'runner.modelCatalog',
   RUNNER_VISIBLE_MODELS_GET: 'runner.visibleModels.get',
   RUNNER_VISIBLE_MODELS_SET: 'runner.visibleModels.set',
-  // Shared Drops hub for live HTML boards, markdown, links, and copy-ready snippets (legacy aliases: clip.*).
+  // Shared Drops hub for live HTML boards, markdown, links, and copy-ready snippets.
   DROP_PUSH: 'drop.push',
   DROP_LIST: 'drop.list',
-  CLIP_PUSH: 'clip.push',
-  CLIP_LIST: 'clip.list',
 } as const;

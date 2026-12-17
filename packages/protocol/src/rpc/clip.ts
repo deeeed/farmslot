@@ -1,4 +1,4 @@
-// drop.push / drop.list (backwards-compatible aliases: clip.push / clip.list):
+// drop.push / drop.list:
 // shared hub for live sandboxed HTML reports/boards, markdown specs, links, and quick text snippets.
 
 import {
@@ -8,7 +8,7 @@ import {
   textLinkParts,
 } from '../client-cache/text-links.js';
 
-export { clipTextLinkParts, FARMSLOT_DEEP_LINK_SCHEMES, type FarmslotDeepLinkScheme };
+export { FARMSLOT_DEEP_LINK_SCHEMES, type FarmslotDeepLinkScheme };
 export const dropTextLinkParts = clipTextLinkParts;
 
 /** Largest drop text in UTF-8 bytes. */
@@ -25,19 +25,6 @@ export const DROP_FILE_NAME_MAX_LENGTH = 120;
 export const DROP_HISTORY_LIMIT = 50;
 /** Query parameter carrying a short-lived HMAC grant for sandboxed drop artifact delivery. */
 export const DROP_GRANT_PARAM = '_fs_drop';
-/** Legacy query parameter carrying a short-lived HMAC grant for sandboxed clip artifact delivery. */
-export const CLIP_GRANT_PARAM = '_fs_clip';
-
-// Backwards-compatible constant aliases.
-export const CLIP_TEXT_MAX_BYTES = DROP_TEXT_MAX_BYTES;
-export const CLIP_ARTIFACT_MAX_BYTES = DROP_ARTIFACT_MAX_BYTES;
-export const CLIP_LABEL_MAX_LENGTH = DROP_LABEL_MAX_LENGTH;
-export const CLIP_SOURCE_MAX_LENGTH = DROP_SOURCE_MAX_LENGTH;
-export const CLIP_TAGS_MAX_COUNT = DROP_TAGS_MAX_COUNT;
-export const CLIP_TAG_MAX_LENGTH = DROP_TAG_MAX_LENGTH;
-export const CLIP_SLUG_MAX_LENGTH = DROP_SLUG_MAX_LENGTH;
-export const CLIP_FILE_NAME_MAX_LENGTH = DROP_FILE_NAME_MAX_LENGTH;
-export const CLIP_HISTORY_LIMIT = DROP_HISTORY_LIMIT;
 
 export const DROP_ARTIFACT_CONTENT_TYPES = [
   'text/html',
@@ -48,10 +35,7 @@ export const DROP_ARTIFACT_CONTENT_TYPES = [
   'image/webp',
 ] as const;
 
-export const CLIP_ARTIFACT_CONTENT_TYPES = DROP_ARTIFACT_CONTENT_TYPES;
-
 export type DropArtifactContentType = (typeof DROP_ARTIFACT_CONTENT_TYPES)[number];
-export type ClipArtifactContentType = DropArtifactContentType;
 
 export const DROP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE: Readonly<
   Record<string, DropArtifactContentType>
@@ -66,36 +50,28 @@ export const DROP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE: Readonly<
   '.webp': 'image/webp',
 };
 
-export const CLIP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE = DROP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE;
-
 export const DROP_SOURCE_KINDS = ['tmux', 'copilot', 'worker', 'cli'] as const;
-export const CLIP_SOURCE_KINDS = DROP_SOURCE_KINDS;
 export type DropSourceKind = (typeof DROP_SOURCE_KINDS)[number];
-export type ClipSourceKind = DropSourceKind;
 
 export type DropVisibility = 'farm' | 'public';
-export type ClipVisibility = DropVisibility;
 
 /** `link` drops hold exactly one http(s) or Farmslot deep-link URL in `text`; `artifact` drops attach a sandboxed file served by the gateway. */
 export type DropKind = 'text' | 'link' | 'artifact';
-export type ClipKind = DropKind;
 
 export interface DropArtifact {
   contentType: DropArtifactContentType;
   fileName?: string;
   byteLength: number;
   sha256: string;
-  /** Gateway-relative authenticated content endpoint (`/api/drops/<id>/content`, or legacy `/api/clips/<id>/content`). */
+  /** Gateway-relative authenticated content endpoint (`/api/drops/<id>/content`). */
   path: string;
 }
-export type ClipArtifact = DropArtifact;
 
 export interface DropArtifactPushInput {
   contentBase64: string;
   contentType: string;
   fileName?: string;
 }
-export type ClipArtifactPushInput = DropArtifactPushInput;
 
 export interface DropArtifactGrant {
   /** Gateway-relative sandboxed content URL with short-lived HMAC grant. */
@@ -103,7 +79,6 @@ export interface DropArtifactGrant {
   /** Gateway-relative browser viewer URL with short-lived HMAC grant. */
   viewerUrl: string;
 }
-export type ClipArtifactGrant = DropArtifactGrant;
 
 export interface DropItem {
   id: string;
@@ -126,7 +101,6 @@ export interface DropItem {
   updatedAt?: string;
 }
 export type Drop = DropItem;
-export type Clip = DropItem;
 
 export interface DropPushParams {
   text?: string;
@@ -139,20 +113,11 @@ export interface DropPushParams {
   visibility?: DropVisibility;
   artifact?: DropArtifactPushInput;
 }
-export type ClipPushParams = DropPushParams;
 
 export type DropListParams = Record<string, never>;
-export type ClipListParams = DropListParams;
 
 export interface DropPushResult {
   drop: DropItem;
-  /** Backwards-compatible alias for `drop`. */
-  clip: DropItem;
-}
-
-export interface ClipPushResult {
-  clip: Clip;
-  drop?: DropItem;
 }
 
 /** Newest first. */
@@ -160,16 +125,10 @@ export interface DropListResult {
   drops: DropItem[];
 }
 
-/** Newest first (legacy `clip.list` response shape). */
-export interface ClipListResult {
-  clips: Clip[];
-}
-
 export interface DropLinkTarget {
   kind: 'web' | 'deeplink';
   url: URL;
 }
-export type ClipLinkTarget = DropLinkTarget;
 
 const DROP_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DROP_TAG_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
@@ -179,22 +138,18 @@ const DROP_SOURCE_KIND_SET: ReadonlySet<string> = new Set(DROP_SOURCE_KINDS);
 export function isValidDropSlug(value: string): boolean {
   return DROP_SLUG_RE.test(value);
 }
-export const isValidClipSlug = isValidDropSlug;
 
 export function isValidDropTag(value: string): boolean {
   return DROP_TAG_RE.test(value);
 }
-export const isValidClipTag = isValidDropTag;
 
 export function isDropSourceKind(value: string): value is DropSourceKind {
   return DROP_SOURCE_KIND_SET.has(value);
 }
-export const isClipSourceKind = isDropSourceKind;
 
 export function isDropArtifactContentType(value: string): value is DropArtifactContentType {
   return DROP_ARTIFACT_CONTENT_TYPE_SET.has(value);
 }
-export const isClipArtifactContentType = isDropArtifactContentType;
 
 export function dropArtifactContentTypeForFileName(
   fileName: string,
@@ -204,7 +159,6 @@ export function dropArtifactContentTypeForFileName(
   if (dot < 0) return undefined;
   return DROP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE[lower.slice(dot)];
 }
-export const clipArtifactContentTypeForFileName = dropArtifactContentTypeForFileName;
 
 export function dropArtifactShortBadge(contentType: string): 'HTML' | 'SVG' | 'MD' | 'IMG' {
   switch (contentType) {
@@ -218,23 +172,16 @@ export function dropArtifactShortBadge(contentType: string): 'HTML' | 'SVG' | 'M
       return 'IMG';
   }
 }
-export const clipArtifactShortBadge = dropArtifactShortBadge;
 
 /** Gateway-relative browser viewer route for a drop artifact (`/drops/<slug-or-id>`). */
 export function dropViewerPath(drop: Pick<DropItem, 'id' | 'slug'>): string {
   return `/drops/${encodeURIComponent(drop.slug ?? drop.id)}`;
 }
 
-/** Backwards-compatible alias returning the canonical `/drops/<slug-or-id>` viewer route. */
-export const clipViewerPath = dropViewerPath;
-
 /** Gateway-relative sandboxed raw content route for a drop artifact. */
 export function dropContentPath(drop: Pick<DropItem, 'id' | 'artifact'>): string {
   return drop.artifact?.path ?? `/api/drops/${encodeURIComponent(drop.id)}/content`;
 }
-
-/** Backwards-compatible alias for `dropContentPath`. */
-export const clipContentPath = dropContentPath;
 
 const FARMSLOT_DEEP_LINK_PROTOCOLS: ReadonlySet<string> = new Set(
   FARMSLOT_DEEP_LINK_SCHEMES.map((scheme) => `${scheme}:`),
@@ -274,7 +221,6 @@ export function dropLinkUrl(text: string): URL | undefined {
     return undefined;
   }
 }
-export const clipLinkUrl = dropLinkUrl;
 
 /** Classifies a single validated drop URL as an external web link or a Farmslot deep link. */
 export function dropLinkTarget(text: string): DropLinkTarget | undefined {
@@ -285,11 +231,11 @@ export function dropLinkTarget(text: string): DropLinkTarget | undefined {
     url,
   };
 }
-export const clipLinkTarget = dropLinkTarget;
 
 /** Only the selected gateway may turn a web URL into an authenticated local lookup.
  * Omitting the gateway is for parsing keys only. Pass null if no gateway is connected. */
 export function extractDropKeyFromUrl(text: string, gateway?: string | null): string | undefined {
+  // `/clips/` links in older messages still open the drop in-app; the gateway serves `/drops/` only.
   const path = /^\/(?:drops|clips)\/([^/?#]+)(?:[?#].*)?$/;
   if (text.startsWith('/')) return decodedDropKey(path.exec(text)?.[1]);
   const target = dropLinkTarget(text);

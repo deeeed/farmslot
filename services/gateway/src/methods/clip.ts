@@ -1,4 +1,4 @@
-// clip.ts — drop.push / drop.list (backwards-compatible aliases: clip.push / clip.list):
+// clip.ts: drop.push and drop.list,
 // shared hub for copy-ready snippets, links, and sandboxed artifacts for farm admins.
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -16,8 +16,6 @@ import { open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
-  type ClipListResult,
-  type ClipPushResult,
   DROP_ARTIFACT_MAX_BYTES,
   DROP_FILE_NAME_MAX_LENGTH,
   DROP_HISTORY_LIMIT,
@@ -155,6 +153,12 @@ function isStoredClip(value: unknown): value is DropItem {
   return true;
 }
 
+/** Drops stored while `/api/clips/` was served keep that path on disk; they read as `/api/drops/`. */
+function withDropContentPath(drop: DropItem): DropItem {
+  if (!drop.artifact?.path.startsWith('/api/clips/')) return drop;
+  return { ...drop, artifact: { ...drop.artifact, path: `/api/drops/${drop.id}/content` } };
+}
+
 function ensureLoaded(): string {
   const dir = resolveClipsDir();
   if (loadedDir === dir) return dir;
@@ -168,7 +172,7 @@ function ensureLoaded(): string {
       raw && typeof raw === 'object' && Array.isArray((raw as { clips?: unknown }).clips)
         ? (raw as { clips: unknown[] }).clips
         : [];
-    clips = list.filter(isStoredClip).slice(0, DROP_HISTORY_LIMIT);
+    clips = list.filter(isStoredClip).slice(0, DROP_HISTORY_LIMIT).map(withDropContentPath);
   } catch (err) {
     console.warn(`[drop] failed to read persisted index ${file}: ${(err as Error).message}`);
     clips = [];
@@ -443,9 +447,7 @@ function pushDropItem(principal: Principal, params: unknown): DropItem {
       ...(decodedArtifact.fileName ? { fileName: decodedArtifact.fileName } : {}),
       byteLength: decodedArtifact.bytes.byteLength,
       sha256: decodedArtifact.sha256,
-      // Keep stored path under /api/clips/ so older clients and gateway rollbacks never 404;
-      // /drops/:idOrSlug and POST /api/drops/:idOrSlug/grant serve canonical /api/drops/ URLs.
-      path: `/api/clips/${id}/content`,
+      path: `/api/drops/${id}/content`,
     };
   } else if (existing?.artifact) {
     // Slugged drop replaced with non-artifact text/link: clean up its old artifact blob.
@@ -476,14 +478,7 @@ function pushDropItem(principal: Principal, params: unknown): DropItem {
 }
 
 export function dropPush(principal: Principal, params: unknown): DropPushResult {
-  const drop = pushDropItem(principal, params);
-  return { drop, clip: drop };
-}
-
-/** Backwards-compatible alias for `drop.push`. */
-export function clipPush(principal: Principal, params: unknown): ClipPushResult {
-  const clip = pushDropItem(principal, params);
-  return { clip, drop: clip };
+  return { drop: pushDropItem(principal, params) };
 }
 
 /** Newest first. */
@@ -492,17 +487,10 @@ export function dropList(): DropListResult {
   return { drops: [...clips] };
 }
 
-/** Newest first (backwards-compatible `clip.list`). */
-export function clipList(): ClipListResult {
-  ensureLoaded();
-  return { clips: [...clips] };
-}
-
 /** Validates an incoming `:idOrSlug` path parameter strictly before lookup. */
 export function isValidDropLookupKey(idOrSlug: string): boolean {
   return CLIP_ID_RE.test(idOrSlug) || isValidDropSlug(idOrSlug);
 }
-export const isValidClipLookupKey = isValidDropLookupKey;
 
 /** Resolve a drop by UUID or lowercase slug. */
 export function findDropByIdOrSlug(idOrSlug: string): DropItem | undefined {
@@ -510,7 +498,6 @@ export function findDropByIdOrSlug(idOrSlug: string): DropItem | undefined {
   ensureLoaded();
   return clips.find((entry) => entry.id === idOrSlug || entry.slug === idOrSlug);
 }
-export const findClipByIdOrSlug = findDropByIdOrSlug;
 
 /** Read a drop artifact's bytes from disk with symlink/path-confinement guards. */
 export async function readDropArtifactBytes(drop: DropItem): Promise<Buffer | undefined> {
@@ -544,7 +531,6 @@ export async function readDropArtifactBytes(drop: DropItem): Promise<Buffer | un
     await handle.close();
   }
 }
-export const readClipArtifactBytes = readDropArtifactBytes;
 
 export function setClipsDirForTests(dir: string | undefined): void {
   clipsDirOverride = dir;

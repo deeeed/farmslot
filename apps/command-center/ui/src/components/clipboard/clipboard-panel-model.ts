@@ -1,7 +1,7 @@
 import {
-  type ClipListResult,
   dropArtifactShortBadge,
   type DropItem,
+  type DropListResult,
   dropViewerPath,
 } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
@@ -70,14 +70,12 @@ export function dropBadgeLabel(drop: DropItem): string {
   }
   return drop.kind === 'link' ? 'LINK' : 'TEXT';
 }
-export const clipBadgeLabel = dropBadgeLabel;
 
 export function formatDropBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
-export const formatClipBytes = formatDropBytes;
 
 export function isImageArtifact(drop: DropItem): boolean {
   const ct = drop.artifact?.contentType;
@@ -85,10 +83,8 @@ export function isImageArtifact(drop: DropItem): boolean {
 }
 
 /**
- * Derive a clean, token-free shareable viewer URL for a drop artifact.
- * Prefers the namespace confirmed by an active gateway grant (`viewerUrl` with query stripped),
- * and otherwise matches the item's `artifact.path` namespace (`/api/clips/` → `/clips/`,
- * `/api/drops/` → `/drops/`) so links copied against older gateways never 404.
+ * Derive a clean, token-free shareable viewer URL for a drop artifact: the active gateway
+ * grant's `viewerUrl` with its query stripped, else `/drops/<slug-or-id>`.
  */
 export function resolveDropShareViewerUrl(
   origin: string,
@@ -103,10 +99,7 @@ export function resolveDropShareViewerUrl(
       // Fall through to path-based derivation below.
     }
   }
-  const viewerPath = drop.artifact?.path?.startsWith('/api/clips/')
-    ? `/clips/${encodeURIComponent(drop.slug ?? drop.id)}`
-    : dropViewerPath(drop);
-  return `${origin.replace(/\/+$/u, '')}${viewerPath}`;
+  return `${origin.replace(/\/+$/u, '')}${dropViewerPath(drop)}`;
 }
 
 /**
@@ -145,7 +138,7 @@ export function dropsViewState(
 
 /** A missing selection is conclusive only after the list has loaded. */
 export function dropPreviewNotice(
-  query: ResourceQueryState<ClipListResult>,
+  query: ResourceQueryState<DropListResult>,
   missingSelection: boolean,
 ) {
   if (!query.data) return query.error?.message ?? 'Loading drops…';

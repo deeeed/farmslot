@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { type NativeSessionEvent, NativeSessionEventTypes } from '@farmslot/protocol';
+import {
+  copilotConversationNeedsAttention,
+  type InteractiveCardReceipt,
+  type NativeSessionEvent,
+  NativeSessionEventTypes,
+} from '@farmslot/protocol';
 
-import { CopilotConversationAlertTracker } from './copilot-notification-monitor.js';
+import {
+  CopilotConversationAlertTracker,
+  subscribeCardReceiptListeners,
+} from './copilot-notification-monitor.js';
+import {
+  notifyCardReceiptListeners,
+  savePersistedCardReceipt,
+} from './native-session-card-receipts.js';
 
 function makeEvent(
   sequence: number,
@@ -155,10 +167,12 @@ test('CopilotConversationAlertTracker does not alert for a pre-hydration reply w
   );
 });
 
-test('needsAttention flags a waiting session or an unanswered actionable card in the latest turn', () => {
+test('needsAttention keeps an open decision card until it is answered, dismissed or replaced, never masked by later turns', () => {
   const tracker = new CopilotConversationAlertTracker();
-  const choice =
-    '```farmslot-card\n{"version":1,"kind":"choice","title":"Pick","questions":[{"id":"q","prompt":"Which?","options":[{"label":"A"},{"label":"B"}]}]}\n```';
+  const card = (extra: string) =>
+    '```farmslot-card\n{"version":1,"kind":"choice"' +
+    extra +
+    ',"title":"Pick","questions":[{"id":"q","prompt":"Which?","options":[{"label":"A"},{"label":"B"}]}]}\n```';
   const turn = (id: string, start: number, text: string) => [
     makeEvent(start, NativeSessionEventTypes.TURN_STARTED, { turnId: id }),
     makeEvent(start + 1, NativeSessionEventTypes.TEXT_DELTA, { turnId: id, text }),
@@ -167,15 +181,106 @@ test('needsAttention flags a waiting session or an unanswered actionable card in
       status: 'completed',
     }),
   ];
-  const idle = (events: NativeSessionEvent[]) =>
-    tracker.needsAttention({ session: { id: 'copilot-1', state: 'idle' }, events });
+  const user = (sequence: number, text: string) =>
+    makeEvent(sequence, NativeSessionEventTypes.COMMAND_SUBMITTED, {
+      commandId: `c${sequence}`,
+      text,
+    });
+  const session = { id: 'copilot-1', executionNodeId: 'local', state: 'idle' as const };
+  const idle = (events: NativeSessionEvent[], receipts?: Map<string, InteractiveCardReceipt>) =>
+    copilotConversationNeedsAttention({ session, events }, receipts);
 
   assert.equal(idle(turn('t0', 1, 'All clear.')), false);
-  assert.equal(idle(turn('t0', 1, `Choose next:\n${choice}`)), true);
-  // The operator's answer starts a new turn, which closes the card.
-  assert.equal(idle([...turn('t0', 1, choice), ...turn('t1', 4, 'Done.')]), false);
+  const asked = turn('t0', 1, `Choose next:\n${card('')}`);
+  assert.equal(idle(asked), true);
+  // A queued worker callback and the reply to it do not close the earlier card.
+  const callback = [...asked, user(4, '[worker] review finished'), ...turn('t1', 5, 'Noted.')];
+  assert.equal(idle(callback), true);
+  // Dismissing it (its receipt, keyed like the transcript card) closes it.
+  const cardKey = 'local:copilot-1:2:0';
+  assert.equal(idle(callback, new Map([[cardKey, { phase: 'dismissed' }]])), false);
+  // So does the formatted reply sent from any device.
+  assert.equal(idle([...callback, user(8, 'Selection \u2014 Pick\n- Which?: A')]), false);
+  // A later card with the same id replaces it; the replacement is open.
+  const replaced = [...turn('t0', 1, card(',"id":"pick"')), ...turn('t1', 4, card(',"id":"pick"'))];
   assert.equal(
-    tracker.needsAttention({ session: { id: 'copilot-1', state: 'waiting' }, events: [] }),
+    idle(replaced, new Map([['local:copilot-1:5:0', { phase: 'submitted', summary: 'A' }]])),
+    false,
+  );
+  // A pending question is its own signal.
+  assert.equal(idle([]), false);
+  assert.equal(
+    copilotConversationNeedsAttention({ session: { ...session, state: 'waiting' }, events: [] }),
     true,
   );
+  assert.equal(
+    tracker.needsAttention({ session: { ...session, state: 'waiting' }, events: [] }),
+    true,
+  );
+});
+
+test('a local receipt closes the badge, and streamed chunks reread neither storage nor the snapshot', () => {
+  const store = new Map<string, string>();
+  let storageReads = 0;
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => {
+        storageReads += 1;
+        return store.get(key) ?? null;
+      },
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    },
+  });
+  try {
+    notifyCardReceiptListeners(); // Drop receipts cached by earlier tests, read without storage.
+    const tracker = new CopilotConversationAlertTracker();
+    const session = { id: 'copilot-1', executionNodeId: 'local', state: 'idle' as const };
+    const card =
+      '```farmslot-card\n{"version":1,"kind":"choice","title":"Pick","questions":[{"id":"q","prompt":"Which?","options":[{"label":"A"},{"label":"B"}]}]}\n```';
+    const events: NativeSessionEvent[] = [
+      makeEvent(1, NativeSessionEventTypes.TURN_STARTED, { turnId: 't0' }),
+      makeEvent(2, NativeSessionEventTypes.TEXT_DELTA, { turnId: 't0', text: card }),
+      makeEvent(3, NativeSessionEventTypes.TURN_COMPLETED, { turnId: 't0', status: 'completed' }),
+      makeEvent(4, NativeSessionEventTypes.TURN_STARTED, { turnId: 't1' }),
+    ];
+    let eventReads = 0;
+    const counted = (list: NativeSessionEvent[]) =>
+      new Proxy(list, {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) eventReads += 1;
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+    assert.equal(tracker.needsAttention({ session, events: counted([...events]) }), true);
+    assert.equal(storageReads, 1);
+
+    let receiptChecks = 0;
+    const stop = subscribeCardReceiptListeners(() => {
+      receiptChecks += 1;
+    });
+    // A streamed reply that cannot complete a card: no storage read, no timeline rebuild.
+    eventReads = 0;
+    for (let sequence = 5; sequence < 205; sequence += 1) {
+      events.push(
+        makeEvent(sequence, NativeSessionEventTypes.TEXT_DELTA, { turnId: 't1', text: 'x' }),
+      );
+      assert.equal(tracker.needsAttention({ session, events: counted([...events]) }), true);
+    }
+    assert.equal(storageReads, 1);
+    // Three reads a chunk (last seen, new, newest); a rebuild reads every event twice.
+    assert.ok(eventReads <= 3 * 200, `${eventReads} event reads for 200 chunks`);
+
+    // Dismissing the card in a chat view writes its receipt and notifies: the badge clears.
+    assert.equal(savePersistedCardReceipt('local:copilot-1:2:0', { phase: 'dismissed' }), true);
+    notifyCardReceiptListeners();
+    assert.equal(receiptChecks, 1);
+    assert.equal(tracker.needsAttention({ session, events: counted([...events]) }), false);
+    stop();
+  } finally {
+    if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
 });

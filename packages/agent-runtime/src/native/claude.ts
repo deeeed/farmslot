@@ -645,7 +645,6 @@ export const claudeNativeAdapter: NativeAdapter = {
       await process.close();
       throw error;
     }
-
     return {
       nativeSessionId,
       get availableCommands() {
@@ -693,6 +692,7 @@ export const claudeNativeAdapter: NativeAdapter = {
       },
       steer: inputs.steer,
       steerAcceptance: 'consumption',
+      holdsRequest: (nativeId) => pendingRequests.has(nativeId),
       async respond(requestId: string, response: NativeSessionResponse) {
         const request = pendingRequests.get(requestId);
         if (!request) throw new Error('Native request is stale or belongs to another session');

@@ -1,0 +1,1 @@
+- A queued message waits while a Claude question raised by an async subagent is still open after its turn ends, and is delivered once the question is answered.

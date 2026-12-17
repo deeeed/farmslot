@@ -56,7 +56,6 @@ export function filterDrops(drops: readonly DropItem[], filters: DropFilterState
     );
   });
 }
-export const filterClips = filterDrops;
 
 /** Convert a gateway WebSocket URL (`ws://...` or `wss://...`) into its HTTP(S) base URL. */
 export function gatewayHttpBaseFromUrl(gatewayUrl: string | null | undefined): string | undefined {
@@ -70,26 +69,20 @@ export function gatewayHttpBaseFromUrl(gatewayUrl: string | null | undefined): s
   return /^https?:\/\//i.test(httpBase) ? httpBase : undefined;
 }
 
-/** Gateway-relative viewer path matching the artifact's served namespace (`/drops/` vs legacy `/clips/`). */
-export function dropArtifactViewerPathForItem(
-  drop: Pick<DropItem, 'id' | 'slug' | 'artifact'>,
-): string {
-  if (drop.artifact?.path?.startsWith('/api/clips/')) {
-    return `/clips/${encodeURIComponent(drop.slug ?? drop.id)}`;
-  }
+/** Gateway-relative viewer path (`/drops/<slug-or-id>`). */
+export function dropArtifactViewerPathForItem(drop: Pick<DropItem, 'id' | 'slug'>): string {
   return dropViewerPath(drop);
 }
 
-/** Absolute gateway viewer URL (`/drops/<slug-or-id>`, or `/clips/<slug-or-id>` for legacy artifact paths) for sharing or opening externally. */
+/** Absolute gateway viewer URL (`/drops/<slug-or-id>`) for sharing or opening externally. */
 export function dropArtifactViewerUrl(
   gatewayUrl: string | null | undefined,
   drop: Pick<DropItem, 'id' | 'slug' | 'artifact'>,
 ): string | undefined {
   const base = gatewayHttpBaseFromUrl(gatewayUrl);
   if (!base) return undefined;
-  return `${base}${dropArtifactViewerPathForItem(drop)}`;
+  return `${base}${dropViewerPath(drop)}`;
 }
-export const clipArtifactViewerUrl = dropArtifactViewerUrl;
 
 /** Normalize a route query parameter (`string | string[] | undefined`) to a single trimmed lookup key. */
 export function normalizeDropRouteParam(value: string | string[] | undefined): string | undefined {
@@ -122,7 +115,6 @@ export function dropArtifactContentUrl(
   if (!base) return undefined;
   return `${base}${dropContentPath(drop)}`;
 }
-export const clipArtifactContentUrl = dropArtifactContentUrl;
 
 /**
  * Strictly allows only `about:blank` or the exact artifact content URL inside the
@@ -141,7 +133,6 @@ export function isAllowedDropArtifactWebViewUrl(url: string, expectedContentUrl:
     return false;
   }
 }
-export const isAllowedClipArtifactWebViewUrl = isAllowedDropArtifactWebViewUrl;
 
 /** Compact byte size label for artifact cards. */
 export function formatArtifactBytes(bytes: number): string {
@@ -164,4 +155,3 @@ export function formatRelativeDropTime(iso: string, nowMs = Date.now()): string 
   if (diffDays < 14) return `${diffDays}d ago`;
   return new Date(parsed).toLocaleDateString();
 }
-export const formatRelativeClipTime = formatRelativeDropTime;
