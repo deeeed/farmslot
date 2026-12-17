@@ -1,0 +1,1 @@
+- Document the `packs.autoUpdate.status` gateway RPC method in the generated gateway API reference.
