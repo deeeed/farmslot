@@ -73,22 +73,17 @@ export function syncCopilotAlertSubscription(
   const epoch = bumpCopilotAlertEpoch(host);
   host.copilotAlertTargetKey = key;
   let trackerLoadFailed = false;
-  let lastSnapshot: Parameters<NonNullable<AppShellHost['copilotAlertTracker']>['observe']>[0];
-  let stopReceipts: (() => void) | undefined;
-  const loadTracker = (): Promise<NonNullable<AppShellHost['copilotAlertTracker']>> =>
-    import('../../utils/copilot-notification-monitor.js').then(
-      ({ CopilotConversationAlertTracker, subscribeCardReceiptListeners }) => {
-        const tracker = (host.copilotAlertTracker ??= new CopilotConversationAlertTracker());
-        // A Dismiss or answer in any chat view closes its card: recheck without a new event.
-        // Subscribe only while this target is current, so a late import never outlives its stop.
-        if (copilotAlertEpochs.get(host) === epoch)
-          stopReceipts ??= subscribeCardReceiptListeners(() => {
-            if (lastSnapshot && copilotAlertEpochs.get(host) === epoch)
-              host.copilotNeedsAttention = tracker.needsAttention(lastSnapshot);
-          });
-        return tracker;
+  const loadTracker = (): Promise<NonNullable<AppShellHost['copilotAlertTracker']>> => {
+    if (host.copilotAlertTracker) return Promise.resolve(host.copilotAlertTracker);
+    return import('../../utils/copilot-notification-monitor.js').then(
+      ({ CopilotConversationAlertTracker }) => {
+        host.copilotAlertTracker ??= new CopilotConversationAlertTracker((needsAttention) => {
+          host.copilotNeedsAttention = needsAttention;
+        });
+        return host.copilotAlertTracker;
       },
     );
+  };
   let observationChain: Promise<void> = Promise.resolve();
   const processSnapshot = (
     tracker: NonNullable<AppShellHost['copilotAlertTracker']>,
@@ -96,7 +91,6 @@ export function syncCopilotAlertSubscription(
     ready: boolean,
   ): void => {
     if (copilotAlertEpochs.get(host) !== epoch || host.copilotAlertTargetKey !== key) return;
-    lastSnapshot = data;
     host.copilotNeedsAttention = tracker.needsAttention(data);
     const alerts = tracker.observe(data, ready);
     if (alerts.length === 0) return;
@@ -117,11 +111,11 @@ export function syncCopilotAlertSubscription(
       });
     }
   };
-  const stopObservation = observeNativeConversationResource(target, (convState) => {
+  host.stopCopilotAlertStream = observeNativeConversationResource(target, (convState) => {
     if (!convState.data || trackerLoadFailed) return;
     const data = convState.data;
     const ready = convState.status === 'ready';
-    if (host.copilotAlertTracker && stopReceipts) {
+    if (host.copilotAlertTracker) {
       processSnapshot(host.copilotAlertTracker, data, ready);
       return;
     }
@@ -137,10 +131,6 @@ export function syncCopilotAlertSubscription(
         console.warn('[copilot-alerts] failed to load alert monitor:', error);
       });
   });
-  host.stopCopilotAlertStream = () => {
-    stopObservation();
-    stopReceipts?.();
-  };
 }
 
 export async function focusCopilotOverlayTarget(host: AppShellHost): Promise<void> {

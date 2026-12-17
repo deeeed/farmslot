@@ -8,10 +8,7 @@ import {
   NativeSessionEventTypes,
 } from '@farmslot/protocol';
 
-import {
-  CopilotConversationAlertTracker,
-  subscribeCardReceiptListeners,
-} from './copilot-notification-monitor.js';
+import { CopilotConversationAlertTracker } from './copilot-notification-monitor.js';
 import {
   notifyCardReceiptListeners,
   savePersistedCardReceipt,
@@ -236,7 +233,8 @@ test('a local receipt closes the badge, and streamed chunks reread no storage', 
   });
   try {
     notifyCardReceiptListeners(); // Drop receipts cached by earlier tests, read without storage.
-    const tracker = new CopilotConversationAlertTracker();
+    const attention: boolean[] = [];
+    const tracker = new CopilotConversationAlertTracker((open) => attention.push(open));
     const session = { id: 'copilot-1', executionNodeId: 'local', state: 'idle' as const };
     const card =
       '```farmslot-card\n{"version":1,"kind":"choice","title":"Pick","questions":[{"id":"q","prompt":"Which?","options":[{"label":"A"},{"label":"B"}]}]}\n```';
@@ -249,10 +247,6 @@ test('a local receipt closes the badge, and streamed chunks reread no storage', 
     assert.equal(tracker.needsAttention({ session, events: [...events] }), true);
     assert.equal(storageReads, 1);
 
-    let receiptChecks = 0;
-    const stop = subscribeCardReceiptListeners(() => {
-      receiptChecks += 1;
-    });
     // A streamed reply that cannot complete a card reads no storage.
     for (let sequence = 5; sequence < 205; sequence += 1) {
       events.push(
@@ -265,9 +259,10 @@ test('a local receipt closes the badge, and streamed chunks reread no storage', 
     // Dismissing the card in a chat view writes its receipt and notifies: the badge clears.
     assert.equal(savePersistedCardReceipt('local:copilot-1:2:0', { phase: 'dismissed' }), true);
     notifyCardReceiptListeners();
-    assert.equal(receiptChecks, 1);
-    assert.equal(tracker.needsAttention({ session, events: [...events] }), false);
-    stop();
+    assert.deepEqual(attention, [false], 'the receipt listener rechecked the last snapshot');
+    tracker.reset();
+    notifyCardReceiptListeners();
+    assert.deepEqual(attention, [false], 'a reset tracker rechecks nothing');
   } finally {
     if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
     else Reflect.deleteProperty(globalThis, 'localStorage');
