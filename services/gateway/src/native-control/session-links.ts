@@ -148,16 +148,21 @@ export function decorateNativeSession<T extends SessionRow>(
 }
 
 /**
- * Records the state bucket a routed result shows, so `state:` search reads it from the index and
- * never asks a host. Written only when the bucket changes.
+ * Records the state bucket a routed result or a confirmed lifecycle transition shows, so `state:`
+ * search reads it from the index and never asks a host. Written only when the bucket changes, and
+ * keeps `updatedAt` so observing an old session never moves it up the results.
  */
-function noteSessionState(session: SessionRow): void {
+export function noteSessionState(session: SessionRow): void {
   if (!session.state) return;
   const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
   const record = ownedRecord(ref, session.ownerPrincipalId);
   const state = nativeSessionSearchState(session.state);
-  if (record && record.state !== state)
-    saveSessionLinks({ ...record, state, updatedAt: new Date().toISOString() });
+  if (record && record.state !== state) saveSessionLinks({ ...record, state });
+}
+
+/** A close the caller's native host confirmed for this owner's local session. */
+export function noteSessionClosed(ownerPrincipalId: string, id: string): void {
+  noteSessionState({ id, executionNodeId: 'local', ownerPrincipalId, state: 'closed' });
 }
 
 export function decorateNativeResult(result: unknown): unknown {

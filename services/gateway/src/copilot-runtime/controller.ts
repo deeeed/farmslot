@@ -41,7 +41,11 @@ import {
 
 import { getActiveResources } from '../fleet/resource-manager.js';
 import { getCachedFleet } from '../fleet/state.js';
-import { ensureSessionLinksRecord } from '../native-control/session-links.js';
+import {
+  ensureSessionLinksRecord,
+  noteSessionClosed,
+  noteSessionState,
+} from '../native-control/session-links.js';
 import { onNativeSessionChange } from '../resources/native-session-changes.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { workspaceObservations, workspaceSourceId } from '../resources/workspace-observations.js';
@@ -1011,6 +1015,7 @@ export class CopilotRuntimeController {
     }
     if (this.hasStopIntent(attempt)) {
       await this.native.close(owner, attempt);
+      noteSessionClosed(owner, attempt);
       throw new Error('Co-Pilot start was stopped');
     }
     if (this.owner() !== owner)
@@ -1116,9 +1121,11 @@ export class CopilotRuntimeController {
           throw error;
         }
         this.assertNative(observed, owner, id);
-        if (observed.state === 'closed' && observed.processStopped) return;
+        if (observed.state === 'closed' && observed.processStopped)
+          return noteSessionState(observed);
         authorize();
         await this.native.close(owner, id);
+        noteSessionClosed(owner, id);
       };
       // Close a materialized process promptly. A pre-ensure reservation remains fenced
       // until its in-flight launch settles, then the host confirms absence or closure.
@@ -1335,6 +1342,7 @@ export class CopilotRuntimeController {
     let info: NativeSessionInfo;
     try {
       info = await this.native.inspect(owner, id);
+      noteSessionState(info);
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && error.code === 'NOT_FOUND')
         return false;
@@ -1790,6 +1798,7 @@ export class CopilotRuntimeController {
     }
     try {
       const info = await this.native.inspect(owner, sessionId);
+      noteSessionState(info);
       this.observedContextFill = resolveNativeSessionContextFill(
         info,
         [],
@@ -1908,6 +1917,7 @@ export class CopilotRuntimeController {
         await this.persist();
         try {
           await this.native.close(owner, previousSessionId, { ifIdle: true });
+          noteSessionClosed(owner, previousSessionId);
         } catch (error) {
           if (isBusyNativeError(error)) {
             // Confirmed refusal: clear intent and preserve the active session untouched.

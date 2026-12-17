@@ -206,6 +206,11 @@ test('state: reads the bucket recorded from routed results, never a host', () =>
     ],
   });
   assert.deepEqual(run('state:active'), [[2, 'active']]);
+  // Observing a state never reorders results: session 1 stays below the newer session 2.
+  assert.deepEqual(run(''), [
+    [2, 'active'],
+    [1, 'closed'],
+  ]);
   assert.deepEqual(run('state:closed'), [[1, 'closed']]);
   assert.equal(
     links.sessionLinks().store.get({ executionNodeId: 'local', sessionId: uuid(3) })?.state,
@@ -330,10 +335,11 @@ test('ADR-051: an admin search never scopes rows of a retired or reused owner id
   }
 });
 
-test('work created inside a fresh Co-Pilot session is attributed to it and searchable', async () => {
+test('controller-to-index: a fresh Co-Pilot session gets the work and stop closes it', async () => {
   setClipsDirForTests(path.join(dir, 'clips'));
   const home = mkdtempSync(path.join(root, 'copilot-'));
   const { controller } = testController({ home, checkout: process.cwd(), owner: () => 'alice' });
+  let stopped = false;
   try {
     const started = await controller.start({ runner: 'cursor', model: 'test-model' });
     const sessionId = started.session.nativeSession?.sessionId;
@@ -345,13 +351,21 @@ test('work created inside a fresh Co-Pilot session is attributed to it and searc
       }),
     );
     assert.equal(pushed.nativeSession?.verified, true);
-    const found = await search(alice, `artifact:${pushed.drop.id}`);
-    assert.deepEqual(
-      found.hits.map((hit) => [hit.sessionId, hit.state]),
-      [[sessionId, 'active']],
-    );
-  } finally {
+    const found = (query: string) =>
+      search(alice, `${query} artifact:${pushed.drop.id}`).hits.map((hit) => [
+        hit.sessionId,
+        hit.state,
+        hit.updatedAt,
+      ]);
+    const [[, , updatedAt]] = found('state:active');
+    assert.deepEqual(found('state:active'), [[sessionId, 'active', updatedAt]]);
+    // The confirmed stop records the close; recording it keeps the session's search order.
     await controller.stop({ reason: 'test-complete' });
+    stopped = true;
+    assert.deepEqual(found('state:active'), []);
+    assert.deepEqual(found('state:closed'), [[sessionId, 'closed', updatedAt]]);
+  } finally {
+    if (!stopped) await controller.stop({ reason: 'test-complete' });
     setClipsDirForTests(undefined);
   }
 });
