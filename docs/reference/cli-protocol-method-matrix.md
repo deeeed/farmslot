@@ -354,6 +354,12 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | ------------------- | -------- | ----------- | --- | ---------------------------------------------------------------------------------------------- |
 | `operator.snapshot` | rpc-only |             |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 
+## packs.\*
+
+| Method                    | Surface  | CLI command | TUI | Note                     |
+| ------------------------- | -------- | ----------- | --- | ------------------------ |
+| `packs.autoUpdate.status` | rpc-only |             |     | Pack auto-update status. |
+
 ## pairing.\*
 
 | Method               | Surface       | CLI command             | TUI | Note                                                                                           |

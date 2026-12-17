@@ -251,6 +251,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `nodes.deploy`                          | nodes            | bounded-write | —                                  | —                                  | Nodes Deploy gateway method.                          |
 | `nodes.list`                            | nodes            | read-only     | —                                  | —                                  | Nodes List gateway method.                            |
 | `operator.snapshot`                     | operator         | bounded-write | —                                  | —                                  | Operator Snapshot gateway method.                     |
+| `packs.autoUpdate.status`               | packs            | read-only     | —                                  | —                                  | Packs AutoUpdate Status gateway method.               |
 | `pairing.candidates`                    | pairing          | bounded-write | —                                  | —                                  | Pairing Candidates gateway method.                    |
 | `pairing.create`                        | pairing          | bounded-write | —                                  | —                                  | Pairing Create gateway method.                        |
 | `pairing.exchange`                      | pairing          | bounded-write | —                                  | —                                  | Pairing Exchange gateway method.                      |
@@ -579,6 +580,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `node.disconnected`             | node      | Node Disconnected gateway event.             |
 | `node.health.updated`           | node      | Node Health Updated gateway event.           |
 | `node.version.mismatch`         | node      | Node Version Mismatch gateway event.         |
+| `packs.autoUpdate.updated`      | packs     | Packs AutoUpdate Updated gateway event.      |
 | `pr.list.updated`               | pr        | Pr List Updated gateway event.               |
 | `pr.updated`                    | pr        | Pr Updated gateway event.                    |
 | `prPush.updated`                | prPush    | PrPush Updated gateway event.                |

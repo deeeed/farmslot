@@ -4,7 +4,12 @@ import { mock, test } from 'node:test';
 import type { PropertyValues } from 'lit';
 import { isTemplateResult } from 'lit/directive-helpers.js';
 
-import type { PoolConfig, PRExecutionProfile, PRSlotExecutionProfile } from '@farmslot/protocol';
+import {
+  isPRWorkspaceExecutionProfile,
+  type PoolConfig,
+  type PRExecutionProfile,
+  type PRSlotExecutionProfile,
+} from '@farmslot/protocol';
 import { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import { litText } from '../../testing/lit-text.js';
@@ -17,6 +22,9 @@ Object.defineProperty(globalThis, 'location', {
 const { PRExecutionPicker, newPRWorkspaceExecution } = await import('./pr-execution-picker.js');
 
 class ExecutionPickerFixture extends PRExecutionPicker {
+  chooseTransport(choice: string) {
+    if (isPRWorkspaceExecutionProfile(this.value)) this.setTransport(this.value, choice);
+  }
   openProfile(profile: PRExecutionProfile) {
     const previous = this.value;
     this.value = profile;
@@ -161,4 +169,37 @@ test('shows Review machines checklist for multiple review pools or conflicting/e
   const unselectedRendered = litText(unselected.render());
   assert.match(unselectedRendered, /<legend>Review machines<\/legend>/);
   assert.match(unselectedRendered, /Select a configured review machine/);
+});
+
+test('workspace transport select: gateway default omits transport, a choice pins it', () => {
+  const host = new ExecutionPickerFixture();
+  host.resource = 'workspace';
+  host.pools = [reviewPool('mac-1')];
+  const fresh = newPRWorkspaceExecution();
+  assert.equal('transport' in fresh, false, 'fresh rules inherit the gateway default');
+  host.openProfile(fresh);
+  const rendered = litText(host.render());
+  for (const label of ['Gateway default transport', 'Farmslot Chat', 'CLI Terminal'])
+    assert.match(rendered, new RegExp(label));
+  const emitted: PRExecutionProfile[] = [];
+  host.addEventListener('execution-change', (event) =>
+    emitted.push((event as CustomEvent<PRExecutionProfile>).detail),
+  );
+  const nativeProfile = {
+    executionNodeId: 'mac-1',
+    runner: 'claude',
+    profileId: 'reviewer',
+    accountContextId: '00000000-0000-0000-0000-000000000001',
+  };
+  host.openProfile({ ...fresh, transport: 'native', nativeProfile });
+  for (const choice of ['native', 'tmux', '']) host.chooseTransport(choice);
+  assert.deepEqual(
+    emitted.map((profile) => [profile.transport, 'nativeProfile' in profile]),
+    [
+      ['native', true],
+      ['tmux', false],
+      [undefined, false],
+    ],
+  );
+  assert.equal('transport' in emitted[2]!, false, 'gateway default omits the key');
 });

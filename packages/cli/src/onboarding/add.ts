@@ -31,6 +31,7 @@ import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'no
 
 import { defaultBranchProbeCommand, readDefaultBranchProbe } from '@farmslot/protocol';
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { isGitPackSource, resolvePackCheckoutDir } from '@farmslot/protocol/node/farmslot-home';
 import {
   listPackOwnedEntries,
   packEntryLinkTarget,
@@ -125,10 +126,6 @@ function run(
   }
 }
 
-function isGitUrl(source: string): boolean {
-  return /^(https?|ssh|git):\/\//.test(source) || /^[\w.-]+@[\w.-]+:/.test(source);
-}
-
 /** Equivalent-URL compare: .git suffix and trailing slashes don't make a different repo. */
 function sameRepoUrl(a: string, b: string): boolean {
   const normalize = (u: string): string => u.replace(/\/+$/, '').replace(/\.git$/, '');
@@ -166,9 +163,8 @@ export function resolvePackSource(
   ws: Workspace,
   stdio: 'inherit' | [number, number, number] = 'inherit',
 ): string {
-  if (isGitUrl(source)) {
-    const name = basename(source).replace(/\.git$/, '');
-    const dest = join(ws.root, 'packs', name);
+  if (isGitPackSource(source)) {
+    const dest = resolvePackCheckoutDir(ws.root, source);
     if (existsSync(join(dest, '.git'))) {
       // Same-named packs from different remotes must not silently share a clone.
       const origin = gitOriginUrl(dest);
@@ -761,7 +757,7 @@ function cloneSlotRepo(
   reference?: string,
 ): void {
   const stdio = childStdio(progress);
-  if (!isAbsolute(repoUrl) && !isGitUrl(repoUrl) && !repoUrl.startsWith('file://')) {
+  if (!isAbsolute(repoUrl) && !isGitPackSource(repoUrl) && !repoUrl.startsWith('file://')) {
     throw new AddError(
       `repo_url must be an absolute path or git URL, got '${repoUrl}' — relative paths would clone from an undefined location`,
     );
@@ -1234,7 +1230,7 @@ function projectAddLocked(
       packs: {
         ...state.packs,
         [pack.name]: {
-          source: isGitUrl(source) ? source : resolve(source),
+          source: isGitPackSource(source) ? source : resolve(source),
           hash: '',
           projects: uniqueStrings([
             ...(state.packs[pack.name]?.projects ?? []),
@@ -1489,7 +1485,7 @@ function projectAddLocked(
     packs: {
       ...claimedState.packs,
       [pack.name]: {
-        source: isGitUrl(source) ? source : resolve(source),
+        source: isGitPackSource(source) ? source : resolve(source),
         hash: completedFullPack || preserveCurrentHash ? hash : '',
         projects: uniqueStrings([...(claimedState.packs[pack.name]?.projects ?? []), ...projects]),
         slots: uniqueStrings([...(claimedState.packs[pack.name]?.slots ?? []), ...allSlots]),

@@ -495,4 +495,5 @@ export const Methods = {
   // Shared Drops hub for live HTML boards, markdown, links, and copy-ready snippets.
   DROP_PUSH: 'drop.push',
   DROP_LIST: 'drop.list',
+  PACKS_AUTO_UPDATE_STATUS: 'packs.autoUpdate.status',
 } as const;
