@@ -293,9 +293,10 @@ export function extractConversationArtifacts(
         const summary = matchCardReplySummary(candidate.item.card, text, candidate.header);
         return summary === undefined ? [] : [{ index, summary }];
       });
-      if (matches.length !== 1) continue;
-      const [{ index, summary }] = matches as [{ index: number; summary: string }];
-      const { item } = replyCandidates.splice(index, 1)[0]!;
+      const match = matches[0];
+      if (matches.length !== 1 || !match) continue;
+      const { summary } = match;
+      const { item } = replyCandidates.splice(match.index, 1)[0]!;
       if (item.decisionState === 'open') {
         item.receiptInferred = true;
         item.receipt = { phase: 'submitted', summary };
@@ -331,9 +332,13 @@ export function extractConversationArtifacts(
         card: parsed.card,
       };
       items.push(item);
+      // In event order: a card with the same explicit id replaces earlier ones from here on, so
+      // replies sent before it still belong to them and never move to another card.
+      const id = parsed.card.id;
+      for (let i = replyCandidates.length - 1; id && i >= 0; i -= 1)
+        if (replyCandidates[i]!.item.card.id === id) replyCandidates.splice(i, 1);
       const header = cardReplyHeader(parsed.card);
-      if (header && !isSuperseded && receipt?.phase !== 'dismissed')
-        replyCandidates.push({ item, header });
+      if (header && receipt?.phase !== 'dismissed') replyCandidates.push({ item, header });
     }
   }
   return items;

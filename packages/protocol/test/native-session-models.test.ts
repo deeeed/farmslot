@@ -504,3 +504,24 @@ test('dispatch replies from any device mark the dispatch card handled, with an i
     });
   }
 });
+
+test('a reply sent before its card is re-issued never moves to another same-title card', () => {
+  const ship = (id: string) => ({ kind: 'confirm', id, title: 'Ship?', confirmLabel: 'Ship' });
+  const card = validateInteractiveCard(ship('staging'));
+  assert.ok(card?.kind === 'confirm');
+  const entries = [
+    cardEntry(1, [ship('staging'), ship('production')]),
+    userEntry(2, formatConfirmCardReply(card, { decision: 'confirm' })),
+    cardEntry(3, [ship('staging')]),
+  ];
+  const items = extractConversationArtifacts(entries, { sessionScope: 's' });
+  assert.deepEqual(
+    items.map((item) => [item.cardKey, item.decisionState, item.receiptInferred]),
+    [
+      ['s:1:0', 'superseded', undefined],
+      ['s:1:1', 'open', undefined],
+      ['s:3:0', 'open', undefined],
+    ],
+  );
+  assert.deepEqual(inferredCardReceipts(items), {});
+});

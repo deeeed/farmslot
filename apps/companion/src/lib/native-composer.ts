@@ -101,7 +101,7 @@ export function resolveNativeComposerState(input: NativeComposerInput): NativeCo
         label: 'Interrupt & send',
         accessibilityLabel: 'Interrupt and send',
         accessibilityHint:
-          'Cancels the running turn, including its active tool calls and subagents, then sends this message',
+          'Cancels the running turn and any work it is running, then sends this message',
         testID: 'companion-native-steer',
         disabled: false,
         delivery: 'steer',

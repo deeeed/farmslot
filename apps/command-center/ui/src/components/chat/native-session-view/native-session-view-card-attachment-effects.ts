@@ -43,8 +43,7 @@ export function recordCardReceipt(
   receipt: InteractiveCardReceipt,
 ): void {
   host.cardReceipts = new Map(host.cardReceipts).set(cardKey, receipt);
-  // Other views and the Co-Pilot attention badge read the same store; without it, keep it local.
-  if (savePersistedCardReceipt(cardKey, receipt)) notifyCardReceiptListeners();
+  savePersistedCardReceipt(cardKey, receipt);
 }
 
 export function reconcileQueuedCardReceipts(
