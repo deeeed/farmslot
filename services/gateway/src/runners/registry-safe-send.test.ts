@@ -129,6 +129,8 @@ beforeEach(() => {
 
 mock.module('./claude-observability.js', {
   namedExports: {
+    // Pi delivery reads share the pane-move guard; these cases never move a session.
+    sessionPaneMoveIsSafe: async () => true,
     claudeHookObservability: {
       promptAcceptanceMode: 'hook-digest',
       async getActivity() {

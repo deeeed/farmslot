@@ -192,6 +192,8 @@ mock.module('./observability-sentinel.js', {
 
 mock.module('./claude-observability.js', {
   namedExports: {
+    // Pi delivery reads share the pane-move guard; these cases never move a session.
+    sessionPaneMoveIsSafe: async () => true,
     claudeHookObservability: {
       promptAcceptanceMode: 'hook-digest',
       async getActivity() {
@@ -242,6 +244,10 @@ const {
   deliverPromptToRetainedRunnerSession,
   deliverPromptWithRetainedFallback,
 } = await import('./session-reactivation.js');
+// Pi reads its own stem-keyed hook snapshots; these cases drive the shared delivery state.
+const piObserver = (await import('./registry.js')).getRunnerObservability('pi');
+assert(piObserver);
+mock.method(piObserver, 'getSessionDeliveryState', async () => sessionState);
 
 const vars = {
   slotId: 'runner-local-test-1',
