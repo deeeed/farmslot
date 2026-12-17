@@ -4,20 +4,25 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import { COMPANION_APP_SCHEMES, type CompanionAppScheme } from '@farmslot/protocol';
+import {
+  buildGatewayPairingLink,
+  COMPANION_APP_SCHEMES,
+  type CompanionAppScheme,
+  type GatewayPairingQrPayload,
+} from '@farmslot/protocol';
+
+import { dim } from '../colors.js';
+import type { EnvelopeEmitter } from '../envelope.js';
+import type { OutputContext } from '../output.js';
+
+import type { PairOptions } from './pair.js';
 
 export interface PairOpenTarget {
   kind: 'ios-simulator' | 'ios-device' | 'android';
   id: string;
 }
 
-const BUNDLE_ID_BY_SCHEME: Record<CompanionAppScheme, string> = {
-  farmslot: 'net.siteed.farmslot',
-  'farmslot-preview': 'net.siteed.farmslot.preview',
-  'farmslot-development': 'net.siteed.farmslot.development',
-};
-
-export function invalidPairLinkOption(message: string): Error {
+function invalidPairLinkOption(message: string): Error {
   return Object.assign(new Error(message), {
     code: 'INVALID_PARAMS',
     userAction:
@@ -31,7 +36,6 @@ export function parseCompanionScheme(value: string | undefined): CompanionAppSch
   return scheme;
 }
 
-/** `booted` (any booted simulator), `ios-sim:<udid>`, `ios-device:<id>` or `android:<serial>`. */
 export function parsePairOpenTarget(value: string): PairOpenTarget {
   if (value === 'booted') return { kind: 'ios-simulator', id: 'booted' };
   const [, prefix, id] = /^(ios-sim|ios-device|android):(.+)$/u.exec(value.trim()) ?? [];
@@ -52,7 +56,10 @@ export function pairOpenCommand(
   }
   if (target.kind === 'ios-device') {
     const launch = ['devicectl', 'device', 'process', 'launch', '--device', target.id];
-    return { file: 'xcrun', args: [...launch, '--payload-url', link, BUNDLE_ID_BY_SCHEME[scheme]] };
+    return {
+      file: 'xcrun',
+      args: [...launch, '--payload-url', link, `net.siteed.${scheme.replace('-', '.')}`],
+    };
   }
   const view = ['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', link];
   return { file: 'adb', args: ['-s', target.id, ...view] };
@@ -89,4 +96,39 @@ export async function openPairingLink(
       },
     );
   }
+}
+
+export function parsePairLinkOptions(opts: Pick<PairOptions, 'link' | 'scheme' | 'open' | 'ttl'>) {
+  const ttlSeconds = opts.ttl === undefined ? undefined : Number(opts.ttl);
+  if (ttlSeconds !== undefined && !(Number.isInteger(ttlSeconds) && ttlSeconds > 0)) {
+    throw invalidPairLinkOption(`--ttl must be a whole number of seconds, got '${opts.ttl}'`);
+  }
+  return {
+    link: Boolean(opts.link || opts.open || opts.scheme),
+    scheme: parseCompanionScheme(opts.scheme),
+    openTarget: opts.open ? parsePairOpenTarget(opts.open) : null,
+    ttlSeconds,
+  };
+}
+
+export async function deliverPairLink(
+  payload: GatewayPairingQrPayload,
+  { openTarget, scheme }: ReturnType<typeof parsePairLinkOptions>,
+  emit: EnvelopeEmitter,
+  output: OutputContext,
+): Promise<void> {
+  const link = buildGatewayPairingLink(payload, scheme);
+  const opened = openTarget ? describePairOpenTarget(openTarget) : null;
+  try {
+    if (openTarget) await openPairingLink(openTarget, link, scheme);
+  } catch (error) {
+    emit.fail(error);
+    return;
+  }
+  if (emit.machine) {
+    emit.ok({ link, scheme, opened, payload });
+    return;
+  }
+  const note = `${opened ? `opened on ${opened}; ` : ''}single-use, expires`;
+  output.write(`${link}\n${dim(`  ${note} ${payload.profiles[0]?.expiresAt}`)}\n`);
 }

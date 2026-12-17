@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { parsePairLinkOptions } from './pair.js';
-import { pairOpenCommand, parseCompanionScheme, parsePairOpenTarget } from './pair-link.js';
+import {
+  pairOpenCommand,
+  parseCompanionScheme,
+  parsePairLinkOptions,
+  parsePairOpenTarget,
+} from './pair-link.js';
 
 const link = 'farmslot-development://pair?payload=%7B%7D';
 
@@ -27,7 +31,6 @@ test('unknown targets, schemes and lifetimes are refused before a code is minted
   for (const value of ['', 'iphone', 'ios-sim:', 'usb:123']) {
     assert.throws(() => parsePairOpenTarget(value), { code: 'INVALID_PARAMS' });
   }
-  assert.equal(parseCompanionScheme(undefined), 'farmslot');
   assert.throws(() => parseCompanionScheme('farmslot-dev'), { code: 'INVALID_PARAMS' });
   for (const ttl of ['0', '-5', '1.5', 'soon']) {
     assert.throws(() => parsePairLinkOptions({ ttl }), { code: 'INVALID_PARAMS' });

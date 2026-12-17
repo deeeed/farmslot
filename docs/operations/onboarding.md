@@ -68,11 +68,10 @@ If Tailscale was not available during install, pair over LAN first and rerun
 
 ### Pair without scanning (deep link)
 
-`farmslot pair --link [--scheme farmslot-development] [--open <target>]` prints (or
-`--json`: `data.link`) `farmslot://pair?payload=<payload>` and opens it on `booted`,
-`ios-sim:<udid>`, `ios-device:<id>` or `android:<serial>`; Companion asks before
-pairing. The link holds the single-use code (2 min, `--ttl 30-600`): treat it as a
-password. Companion recipe `pair-via-deeplink` proves the flow end to end.
+`farmslot pair --link [--scheme farmslot-development] [--open booted|ios-sim:<udid>|ios-device:<id>|android:<serial>]`
+prints (`--json`: `data.link`) and opens `farmslot://pair?payload=<payload>`; Companion asks
+first. The link holds the single-use code (`--ttl 30-600`): treat it as a password.
+Recipe `pair-via-deeplink` proves the flow on an iOS simulator.
 
 ## Add a project pack
 

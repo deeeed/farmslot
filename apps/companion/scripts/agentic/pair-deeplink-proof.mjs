@@ -21,10 +21,10 @@ import { fileURLToPath } from 'node:url';
 import { openCompanionRoute, relaunchCompanionApp } from './verify-password-session-proof.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
-const option = (name) => {
-  const index = process.argv.indexOf(`--${name}`);
-  return index > 0 ? process.argv[index + 1] : undefined;
-};
+const option = (name) =>
+  process.argv.includes(`--${name}`)
+    ? process.argv[process.argv.indexOf(`--${name}`) + 1]
+    : undefined;
 const port = Number(option('port'));
 const artifacts = process.env.RECIPE_ARTIFACTS_DIR ?? process.env.FARMSLOT_RECIPE_ARTIFACTS_DIR;
 const statePath = join(artifacts ?? tmpdir(), `pair-deeplink-baseline-${port}.json`);
@@ -33,25 +33,22 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, Math.max(0, ms)));
 const simulator = process.env.IOS_SIMULATOR;
 if (!simulator) throw new Error('Set IOS_SIMULATOR to the leased simulator.');
 
+const cli = resolve(scriptDir, '../../../../packages/cli/bin/farmslot.mjs');
 function farmslot(...args) {
-  const cli = resolve(scriptDir, '../../../../packages/cli/bin/farmslot.mjs');
-  const url = `ws://127.0.0.1:${port}`;
-  const argv = [cli, '--json', '--url', url, ...args];
+  const argv = [cli, '--json', '--url', `ws://127.0.0.1:${port}`, ...args];
   return JSON.parse(execFileSync(process.execPath, argv, { encoding: 'utf8', timeout: 60_000 }));
 }
 
-function identities() {
-  const { principals } = farmslot('rpc', 'principal.list');
-  return { principals, credentials: farmslot('rpc', 'credential.list').credentials };
-}
+const identities = () => ({
+  ...farmslot('rpc', 'principal.list'),
+  ...farmslot('rpc', 'credential.list'),
+});
 
 function saveBaseline() {
   const { principals, credentials } = identities();
   const ids = (entries) => entries.map((entry) => entry.id);
-  writeFileSync(
-    statePath,
-    JSON.stringify({ principals: ids(principals), credentials: ids(credentials) }),
-  );
+  const baseline = { principals: ids(principals), credentials: ids(credentials) };
+  writeFileSync(statePath, JSON.stringify(baseline));
 }
 
 const PROFILE_URL = { lan: /^ws:\/\//u, tailscale: /^wss:\/\/[^/:]+\.ts\.net[:/]/u };
@@ -73,8 +70,7 @@ async function mint() {
   const { link, opened, payload } = envelope.data;
   const urls = payload.profiles.map((entry) => entry.url);
   expectProfile(profile, urls);
-  if (profile === 'lan' && !urls.some((url) => LAN_URL.test(url)))
-    throw new Error(`The plaintext invitation has no LAN address: ${urls}.`);
+  if (profile === 'lan' && !urls.some((url) => LAN_URL.test(url))) throw new Error('No LAN URL');
   writeFileSync(linkPath, link, { mode: 0o600 });
   const expiresAt = payload.profiles[0].expiresAt;
   if (ttl) await sleep(Date.parse(expiresAt) - Date.now() + 1500);
@@ -107,14 +103,10 @@ async function assertPaired() {
   const gatewaySlots = farmslot('rpc', 'fleet.status')
     .fleet.slots.map((s) => s.slot)
     .sort();
+  const cdp = [join(scriptDir, 'cdp-eval.mjs'), '--stdin'];
   let app;
   for (let attempt = 0; attempt < 60; attempt += 1) {
-    app = JSON.parse(
-      execFileSync(process.execPath, [join(scriptDir, 'cdp-eval.mjs'), '--stdin'], {
-        encoding: 'utf8',
-        input: appProbe,
-      }),
-    );
+    app = JSON.parse(execFileSync(process.execPath, cdp, { encoding: 'utf8', input: appProbe }));
     if (app.status === 'connected' && app.principalId === principal.id) break;
     await sleep(500);
   }
@@ -150,6 +142,5 @@ function assertRefused() {
 
 const steps = { mint, 'assert-paired': assertPaired, reopen, 'assert-refused': assertRefused };
 const step = steps[process.argv[2]];
-if (!step || !port)
-  throw new Error(`Usage: pair-deeplink-proof.mjs <${Object.keys(steps)}> --port <port>`);
+if (!step || !port) throw new Error(`Usage: pair-deeplink-proof.mjs <step> --port <port>`);
 console.log(JSON.stringify(await step()));
