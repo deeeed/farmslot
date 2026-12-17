@@ -151,7 +151,9 @@ test(
       assert.ok(rows.every((row) => !('availableCommands' in row) && !('instructions' in row)));
       assert.ok(percentile(durations, 95) < LIST_P95_BUDGET_MS, `p95 ${percentile(durations, 95)}`);
       // Settled sessions are computed once; a later list reuses their rows.
-      const settled = manager.list('owner').filter((row) => row.state === 'closed');
+      const settled = manager
+        .list('owner')
+        .filter((row) => row.state === 'closed' && row.processStopped === true);
       const again = new Map(manager.list('owner').map((row) => [row.id, row]));
       assert.ok(settled.length > 0 && settled.every((row) => again.get(row.id) === row));
     } finally {
