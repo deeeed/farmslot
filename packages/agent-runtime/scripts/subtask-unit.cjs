@@ -348,15 +348,14 @@ function writeParentSignal(taskDir, unit, { status, stepLabel, reason, event, no
   // step, checklistTiming, timestamp, then the status block) so a child-driven
   // parent mark and a hand-run one produce the same bytes, not just the same
   // values.
+  const open = openSubtaskUnits(taskDir);
   const next = {
     ...pickSignalPassthrough(signal),
     step: stepLabel,
     checklistTiming: { schemaVersion: 1, source: timing.source, events },
     timestamp: now,
     ...operatorWaitHistory(signal, now),
-    status,
-    ...(status === 'blocked' ? { outcome: 'partial', disposition: 'blocked' } : {}),
-    ...(reason ? { reason } : {}),
+    ...checklistOrder.parentStatusBlock(open, unit, status, reason, signal.reason),
   };
   writeSignal(signalPath, next);
   return next;

@@ -99,3 +99,38 @@ test('an open registered child lets a later step take its own child', () => {
   const nested = mark(dir, 'sub', 'start', 'ship', '--step', '3', '--from', 'inline:- [ ] one\n');
   assert.equal(nested.status, 0, nested.stderr);
 });
+
+test('a blocked child holds no step open for a later child', () => {
+  const dir = makeTask();
+  assert.equal(mark(dir, '1').status, 0);
+  assert.equal(mark(dir, 'sub', 'start', 'review', '--step', '2', '--from', 'skill.md').status, 0);
+  assert.equal(mark(dir, 'sub', 'review', 'blocked', '--reason', 'needs the diff').status, 0);
+  const refused = mark(dir, 'sub', 'start', 'ship', '--step', '3', '--from', 'inline:- [ ] one\n');
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /step 3 cannot take a child while step 2 .* is unchecked/);
+});
+
+test('a sibling that advances or completes keeps the parent blocked on a blocked child', () => {
+  const dir = makeTask();
+  assert.equal(mark(dir, '1').status, 0);
+  assert.equal(mark(dir, 'sub', 'start', 'review', '--step', '2', '--from', 'skill.md').status, 0);
+  const rows = 'inline:- [ ] **1. one**\n- [ ] **2. two**\n';
+  assert.equal(mark(dir, 'sub', 'start', 'ship', '--step', '3', '--from', rows).status, 0);
+  assert.equal(mark(dir, 'sub', 'review', 'blocked', '--reason', 'needs the diff').status, 0);
+  const held = { status: 'blocked', reason: 'subtask review: needs the diff' };
+  const parentHeld = () => {
+    const parent = parentSignal(dir);
+    assert.deepEqual({ status: parent.status, reason: parent.reason }, held);
+    assert.equal(parent.disposition, 'blocked');
+    assert.equal(childSignal(dir, 'review').status, 'blocked');
+  };
+  parentHeld();
+  const advanced = mark(dir, 'sub', 'ship', '1');
+  assert.equal(advanced.status, 0, advanced.stderr);
+  parentHeld();
+  const completed = mark(dir, 'sub', 'ship', 'complete', '--rows', '2');
+  assert.equal(completed.status, 0, completed.stderr);
+  parentHeld();
+  const ticked = parentSignal(dir).checklistTiming.events.map((event) => event.stepNumber);
+  assert.ok(ticked.includes(3), 'the completed sibling still ticks its parent step');
+});

@@ -15,11 +15,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const {
-  enumerateChecklistCheckboxes,
-  resolveChecklistTargetWithOverrides,
-  signalFileForChecklist,
-} = require('./checklist-target.cjs');
+const { enumerateChecklistCheckboxes, signalFileForChecklist } = require('./checklist-target.cjs');
 const { readJson, writeSignal } = require('./mark-io.cjs');
 const checklistOrder = require('./checklist-order.cjs');
 const { deterministicChecks } = require('./worker-terminal-contract.cjs');
@@ -233,19 +229,12 @@ function subtaskOwnerRefusal(taskDir, checklist, stepNumber) {
   return `step ${stepNumber} is owned by subtask ${owner.id}; finish it with ./mark sub ${owner.id} complete`;
 }
 
-/** `command` naming this checklist and signal when they are not the task's default target. */
-function withTarget(command, taskDir, checklist, signalFile) {
-  const fallback = resolveChecklistTargetWithOverrides(taskDir, {});
-  if (fallback.checklist === checklist && fallback.signal === signalFile) return command;
-  return `${command} --checklist ${checklist} --signal ${signalFile}`;
-}
-
 /**
  * `mark N` on a terminal signal, for both entry points (the CLI and `./mark`). A step an
  * open child owns names that child first. Otherwise the verdict stays put: a stale proof's
  * claim is restated in place, and on `complete` a deterministic step revalidates its
  * receipt. A blocked run resumes only through `start`, so any other `mark N` on it is
- * refused with that command (`resume`, plus the target when it is not the default), never
+ * refused with that command (`resume`, bound to this checklist and signal), never
  * ignored with a success exit as if the step had been marked.
  */
 function remarkTerminalStep({
@@ -264,7 +253,8 @@ function remarkTerminalStep({
   try {
     const owned = subtaskOwnerRefusal(taskDir, checklist, stepNumber);
     if (owned) return said(false, owned);
-    const start = withTarget(resume, taskDir, checklist, signalFile);
+    // Bound to this exact pair: a role switch can repoint the task's default before it runs.
+    const start = `${resume} --checklist ${checklist} --signal ${signalFile}`;
     const validated =
       status === 'complete' && deterministicChecks.execute(taskDir, checklist, stepNumber);
     const signalPath = path.join(taskDir, signalFile);
