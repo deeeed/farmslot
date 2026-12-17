@@ -1,0 +1,1 @@
+- Skip per-keystroke remote tmux readiness probes and pool directory scans when an interactive node-link slot or static-rule tmux worker PTY is already attached under a valid local O(1) authority fence, keeping full live policy checks for dynamic worker filter rules and re-probing on fallback or target changes.

@@ -11,6 +11,10 @@ export function rememberPoolFile(pool: PoolConfig, file: string): void {
   sourceFiles.set(pool, file);
 }
 
+export function poolFileName(pool: PoolConfig): string | undefined {
+  return sourceFiles.get(pool);
+}
+
 export function poolConfigId(pool: PoolConfig): string {
   return sourceFiles.get(pool) ?? `${pool.machine}/${pool.project}`;
 }

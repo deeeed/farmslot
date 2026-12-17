@@ -38,6 +38,7 @@ interface PtySession {
     session: string;
     target: string;
     workerPaneId?: string;
+    assertCurrent?: () => void | Promise<void>;
   };
   handlers: Set<PtyDataHandler>;
   id: number; // monotonic ID for debug tracing
@@ -270,9 +271,7 @@ export function hasPty(key: string, handler?: PtyDataHandler): boolean {
   return session !== undefined && (handler === undefined || session.handlers.has(handler));
 }
 
-export function getLinkedPtyTarget(
-  key: string,
-): { nodeId: string; session: string; target: string; workerPaneId?: string } | undefined {
+export function getLinkedPtyTarget(key: string) {
   const target = ptySessions.get(key)?.linkedTarget;
   return target ? { ...target } : undefined;
 }
@@ -516,6 +515,7 @@ async function attachLinkedPty(
         session,
         target: opts.selectTarget ?? session,
         ...(opts.workerPaneId ? { workerPaneId: opts.workerPaneId } : {}),
+        assertCurrent,
       },
       handlers,
       id: ++nextPtyId,
