@@ -79,6 +79,16 @@ export function resolveGatewayWebSocketUrls(
   return [defaultGatewayWebSocketUrl(currentLocation, devGatewayPort)];
 }
 
+/**
+ * The gateway serves the Command Center bundle at its origin root (Vite base `/`), so the
+ * implicit same-origin `/ws` exists only there and on the dev server. A production bundle
+ * built for a sub-path (`FARMSLOT_CC_BASE=/cc/`, the hosted farmslot.io/cc site) sits on a
+ * static host without `/ws`: with no configured, linked, or saved gateway it must not dial.
+ */
+export function canDialImplicitGateway(baseUrl: string | undefined, dev: boolean): boolean {
+  return dev || (baseUrl ?? '/') === '/';
+}
+
 export function resolveGatewayConnectionSource(
   configuredUrl: string | undefined,
   currentLocation: BrowserLocationLike,
