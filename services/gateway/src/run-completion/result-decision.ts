@@ -424,6 +424,13 @@ export function takeSendBackReview(runId: string): ReviewResult | undefined {
   return review;
 }
 
+/** The operator's note joins the resumed review's findings, so the REVIEW-FIX task carries it. */
+function withOperatorNote(review: ReviewResult, note: string | undefined): ReviewResult {
+  if (!note) return review;
+  const issues = [{ file: 'Operator feedback', description: note }, ...(review.issues ?? [])];
+  return { ...review, issues };
+}
+
 export interface ResolveResultDecisionParams {
   runId: string;
   decisionId: string;
@@ -523,6 +530,8 @@ export async function resolveResultDecision(
         );
         if (!resume && !reviewBudgetStopReason(run))
           throw new Error('The recorded review cannot be resumed. Accept or close the result.');
+        // With no recorded verdict, Send back starts a fresh review: a note would reach no one.
+        if (!resume && reason) throw new SendBackNoteUndeliverableError();
       }
       if (actionId === 'accept-result' && !reason)
         throw new Error('Accepting a result needs a written reason.');
@@ -579,7 +588,7 @@ export async function resolveResultDecision(
       if (actionId === 'send-back') {
         // REVIEW resumes its fix loop. Completion stays held until feedback
         // reaches its worker; only a new worker signal may advance it again.
-        if (resume) sendBackReviews.set(params.runId, resume);
+        if (resume) sendBackReviews.set(params.runId, withOperatorNote(resume, reason));
         const updated = updateRun(params.runId, {
           decisions: resolveDecisions(null),
           resultDecisionReceipt: receipt,
@@ -682,6 +691,16 @@ export async function resolveResultDecision(
     await captureEpisodeAfterRelease(params.runId);
   }
   return getRun(params.runId) ?? settled;
+}
+
+/** A send-back that starts a fresh review has no handoff to carry the operator's note. */
+export class SendBackNoteUndeliverableError extends Error {
+  constructor() {
+    super(
+      'This Send back starts a fresh review, which cannot carry a note to the worker. Send back without a note; the review findings reach the worker.',
+    );
+    this.name = 'SendBackNoteUndeliverableError';
+  }
 }
 
 /** A recapture replaced the output snapshot the decision was presented on. */

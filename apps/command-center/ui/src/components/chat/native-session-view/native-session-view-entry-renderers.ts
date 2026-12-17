@@ -31,6 +31,7 @@ import type { NativeInteractiveCardSubmitDetail } from '../native-interactive-ca
 import { renderThinkingDrawer, renderTurnTelemetryPill } from '../native-session-streaming.js';
 
 import { nativeMessagePathTargets } from './native-path-links-view.js';
+import { effectiveCardReceipt } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import {
   renderToolEntryContent,
@@ -187,7 +188,7 @@ function renderAssistantContent(
       data-card-key=${cardKey}
       .card=${segment.card}
       .cardKey=${cardKey}
-      .receipt=${host.cardReceipts.get(cardKey)}
+      .receipt=${effectiveCardReceipt(host, cardKey)}
       .fleet=${liveFleet}
       .projects=${liveProjects}
       ?superseded=${supersededCards?.has(segment.index) ?? false}

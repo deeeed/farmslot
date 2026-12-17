@@ -1,0 +1,2 @@
+- `farmslot decision resolve` resolves a ready gate through `run.resolveDecision` bound to the package you reviewed: pass `--package-hash <hash>` (shown by `farmslot decision list`); it is refused if the package changed since. It reports `Queued` when the decision waits on a parked run's restore. Other decisions still resolve by id.
+- `farmslot run gate --action send-feedback --reason <text>` sends the text as operator feedback for the REVIEW-FIX task instead of failing as an evidence attestation reason.

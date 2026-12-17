@@ -199,12 +199,22 @@ export function buildRunResolveDecisionParams(input: {
       ...selectionData,
       claimOverrideSnapshot: runClaimOverrideSnapshotIdentity(input.decision),
     };
+  // The operator's note for a send-back, whichever field the client wrote it in.
+  const noteField = input.selectionData?.feedback ?? input.selectionData?.comment;
+  const note = typeof noteField === 'string' && noteField.trim() ? noteField : undefined;
+  const sendBackToAgent = input.actionId === SEND_BACK_TO_AGENT_ACTION;
   // Findings and repair scope stay gateway-owned; keep only the operator's note.
-  if (input.actionId === SEND_BACK_TO_AGENT_ACTION) {
-    const feedback = input.selectionData?.feedback ?? input.selectionData?.comment;
-    selectionData = typeof feedback === 'string' && feedback.trim() ? { feedback } : undefined;
+  if (sendBackToAgent) {
+    const feedback = note ?? input.reason?.trim();
+    selectionData = feedback ? { feedback } : undefined;
   }
-  const reason = input.reason?.trim();
+  // A result send-back carries its note as the decision reason, which reaches the worker.
+  const reason = sendBackToAgent
+    ? undefined
+    : input.reason?.trim() ||
+      (input.actionId === 'send-back' && input.decision.payload?.kind === 'result-decision'
+        ? note?.trim()
+        : undefined);
   // Accepting findings binds to the ones this client showed.
   const findingsDigest =
     input.actionId === APPROVE_PUBLISH_UNRESOLVED_ACTION

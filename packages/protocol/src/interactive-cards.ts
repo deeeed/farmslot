@@ -1637,9 +1637,16 @@ export function reconcileQueuedCardReceipt(
   return receipt;
 }
 
-/** Which decision a card asks for: its explicit `id`, else its kind and title. */
-function interactiveCardIdentity(card: InteractiveCardEnvelope): string {
-  return card.id ? `id:${card.id}` : `${card.kind}:${card.title.trim().toLowerCase()}`;
+const DECISION_CARD_KINDS: ReadonlySet<string> = new Set([
+  'choice',
+  'confirm',
+  'review-gate',
+  'dispatch',
+]);
+
+/** True for cards that ask the operator to decide; navigate, media, diff and visual cards only inform. */
+export function isInteractiveDecisionCardKind(kind: string): boolean {
+  return DECISION_CARD_KINDS.has(kind);
 }
 
 function parsedEntryCards(entry: { text: string }): InteractiveCardEnvelope[] {
@@ -1650,10 +1657,10 @@ function parsedEntryCards(entry: { text: string }): InteractiveCardEnvelope[] {
 
 /**
  * The cards a later assistant message asks again, by entry key and card index: a card is replaced
- * only by a later card with the same identity, so its other cards in the same message stay open.
- * User messages never replace a card, since queued notifications from workers and other clients
- * arrive as user turns while the operator still has to answer it; a submitted or dismissed card
- * carries its own receipt.
+ * only by a later card carrying the same explicit `id`, so cards without an id, cards with another
+ * id, and the other cards in the same message stay open. User messages never replace a card, since
+ * queued notifications from workers and other clients arrive as user turns while the operator
+ * still has to answer it; a submitted or dismissed card carries its own receipt.
  */
 export function resolveSupersededInteractiveCards<
   TEntry extends { key: number; kind: string; text: string },
@@ -1666,12 +1673,12 @@ export function resolveSupersededInteractiveCards<
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i]!;
     if (entry.kind !== 'assistant' || !entry.text.includes(INTERACTIVE_CARD_FENCE_TAG)) continue;
-    const identities = cardsOf(entry).map(interactiveCardIdentity);
+    const identities = cardsOf(entry).map((card) => card.id);
     const replaced = new Set(
-      identities.flatMap((identity, index) => (laterIdentities.has(identity) ? [index] : [])),
+      identities.flatMap((id, index) => (id && laterIdentities.has(id) ? [index] : [])),
     );
     if (replaced.size) superseded.set(entry.key, replaced);
-    for (const identity of identities) laterIdentities.add(identity);
+    for (const id of identities) if (id) laterIdentities.add(id);
   }
   return superseded;
 }

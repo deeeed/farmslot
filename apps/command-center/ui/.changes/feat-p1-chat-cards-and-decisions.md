@@ -1,0 +1,4 @@
+- The chat header badge reads `Cards: N open` while decision cards wait for an answer (else `Cards (N)`), and the drawer splits **Open** decisions (newest first, with Handle and inline Dismiss) from **Past** cards with what was chosen and a Sent, Dispatched, Dismissed, Superseded or Queued pill.
+- A card answered on another device is locked in the transcript too, not only shown as handled in the drawer.
+- Runners that steer only by interrupting show "Interrupt & send" behind Queue, and ask before cancelling running tool calls or subagents.
+- Typing plain text in the chat composer no longer re-renders the timeline, and the draft is saved once typing pauses (and on send, session switch, teardown and page hide) instead of on every keystroke.

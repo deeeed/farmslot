@@ -53,6 +53,10 @@ import {
   takeUnsentDraft,
 } from './native-session-view/native-session-view-composer-effects.js';
 import {
+  flushDraftPersist,
+  isTypedDraftOnlyUpdate,
+} from './native-session-view/native-session-view-composer-renderers.js';
+import {
   renderPlanEntry,
   renderTimelineEntry,
 } from './native-session-view/native-session-view-entry-renderers.js';
@@ -120,6 +124,7 @@ import { renderNativeSessionView } from './native-session-view/native-session-vi
 import type { LocalCommand } from './native-session-view/native-session-view-types.js';
 import type { ChatOpenFileDetail } from './chat-message.js';
 import { nativeSessionAnalyticsStyles } from './native-analytics-styles.js';
+import { nativeArtifactsDrawerStyles } from './native-artifacts-drawer.js';
 import type { DraftNativeAttachment } from './native-attachments.js';
 import type { NativeInteractiveCardSubmitDetail } from './native-interactive-card.js';
 import { nativeSessionCompactStyles } from './native-session-compact-styles.js';
@@ -138,6 +143,7 @@ export class NativeSessionView extends NativeSessionViewState {
   static styles = [
     nativeSessionStyles,
     nativeSessionAnalyticsStyles,
+    nativeArtifactsDrawerStyles,
     nativeSessionCompactStyles,
     nativeSessionCwdChipStyles,
     nativeSessionLivenessStyles,
@@ -193,18 +199,27 @@ export class NativeSessionView extends NativeSessionViewState {
     return isLaunchReady(this);
   }
 
+  protected override shouldUpdate(changed: PropertyValues): boolean {
+    // A switch writes the draft still waiting on its typing pause to the session it came from.
+    if (changed.has('selectedId')) flushDraftPersist(this);
+    return !isTypedDraftOnlyUpdate(this, changed);
+  }
   protected override willUpdate() {
     handleWillUpdate(this);
   }
   protected override updated(changed: PropertyValues): void {
     handleUpdated(this, changed);
   }
+  private readonly flushDraft = () => flushDraftPersist(this);
   override connectedCallback() {
     super.connectedCallback();
     connectNativeSessionView(this, this.lifecycleListeners);
+    window.addEventListener('pagehide', this.flushDraft);
   }
   override disconnectedCallback() {
     super.disconnectedCallback();
+    window.removeEventListener('pagehide', this.flushDraft);
+    flushDraftPersist(this);
     disconnectNativeSessionView(this, this.lifecycleListeners);
   }
 

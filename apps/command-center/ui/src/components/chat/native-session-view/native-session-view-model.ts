@@ -1,5 +1,6 @@
 import {
   type ChatMessage,
+  type InteractiveCardReceipt,
   nativeMultimodalCapabilities,
   type NativeSessionInfo,
   type NativeSessionTargetParams,
@@ -23,6 +24,7 @@ import { hashParams } from '../../../utils/url-state.js';
 import {
   type ConversationArtifactItem,
   extractConversationArtifacts,
+  inferredCardReceipts,
 } from '../native-artifacts-drawer.js';
 import { resolveFoldOpenForMode } from '../native-display-mode.js';
 import {
@@ -166,6 +168,24 @@ export function getCachedArtifacts(
     items,
   };
   return items;
+}
+
+const inferredReceiptsByItems = new WeakMap<
+  readonly ConversationArtifactItem[],
+  Record<string, InteractiveCardReceipt>
+>();
+
+/** This view's receipt for a card, else one inferred from its reply sent on another device. */
+export function effectiveCardReceipt(
+  host: NativeSessionViewState,
+  cardKey: string,
+): InteractiveCardReceipt | undefined {
+  const local = host.cardReceipts.get(cardKey);
+  const items = host.artifactsCache?.items;
+  if (local || !items) return local;
+  let inferred = inferredReceiptsByItems.get(items);
+  if (!inferred) inferredReceiptsByItems.set(items, (inferred = inferredCardReceipts(items)));
+  return inferred[cardKey];
 }
 
 export function getCachedAssistantSegments(

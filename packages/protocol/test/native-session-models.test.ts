@@ -7,15 +7,23 @@ import {
   nativeTimelineRows,
 } from '../src/client-cache/index.js';
 import {
+  formatChoiceCardReply,
+  formatConfirmCardReply,
+  formatDispatchCardReply,
+  validateInteractiveCard,
+} from '../src/interactive-cards.js';
+import {
   artifactKindLabel,
   buildCompactSlashPrompt,
   buildNativeDisplayRows,
   buildNativeDisplayRowsForMode,
+  countConversationArtifactDecisions,
   countUnifiedDiffLines,
   DEFAULT_SLASH_MATCH_LIMIT,
   dispatchSlashCommand,
   extractConversationArtifacts,
   formatThinkingDuration,
+  inferredCardReceipts,
   isKnownSlashCommandDraft,
   matchSlashCommandQuery,
   mergeSlashCommandCatalog,
@@ -26,6 +34,7 @@ import {
   resolveFoldOpenForMode,
   resolveThinkingOpenForMode,
   selectSlashCommandItem,
+  splitConversationArtifacts,
   summarizeToolDiffs,
 } from '../src/native-session-models/index.js';
 import {
@@ -348,4 +357,171 @@ test('recipeRunnerUiOptions derives playback and video flags from project capabi
       .showPlayback,
     true,
   );
+});
+
+function cardEntry(key: number, cards: readonly Record<string, unknown>[]): NativeTimelineEntry {
+  const text = cards
+    .map((card) => ['```farmslot-card', JSON.stringify(card), '```'].join('\n'))
+    .join('\n\n');
+  return { key, kind: 'assistant', text, event: event(key, 'text.delta', { text }) };
+}
+
+function userEntry(key: number, text: string): NativeTimelineEntry {
+  return { key, kind: 'user', text, event: event(key, 'command.submitted', { text }) };
+}
+
+const targetChoice = {
+  kind: 'choice',
+  id: 'target',
+  title: 'Pick a target',
+  questions: [
+    { id: 'env', prompt: 'Environment', options: [{ label: 'Staging' }, { label: 'Prod' }] },
+  ],
+};
+const shipConfirm = { kind: 'confirm', title: 'Ship it?', confirmLabel: 'Ship' };
+const runLinks = {
+  kind: 'navigate',
+  title: 'Run links',
+  links: [{ label: 'Open run', target: { view: 'run', runId: 'r1' } }],
+};
+
+test('artifacts split open decisions from past cards with receipt summaries and info cards', () => {
+  const items = extractConversationArtifacts(
+    [
+      cardEntry(1, [targetChoice, runLinks]),
+      cardEntry(2, [shipConfirm]),
+      cardEntry(3, [{ ...shipConfirm, title: 'Deploy now?' }]),
+    ],
+    {
+      sessionScope: 's',
+      cardReceipts: {
+        's:2:0': { phase: 'submitted', summary: 'Ship' },
+        's:3:0': { phase: 'dismissed' },
+      },
+    },
+  );
+  assert.deepEqual(
+    items.map((item) => [item.title, item.decisionState, item.receiptLabel, item.receiptSummary]),
+    [
+      ['Pick a target', 'open', undefined, undefined],
+      ['Run links', 'info', undefined, undefined],
+      ['Ship it?', 'handled', 'Sent', 'Ship'],
+      ['Deploy now?', 'dismissed', 'Dismissed', undefined],
+    ],
+  );
+  assert.deepEqual(countConversationArtifactDecisions(items), { total: 4, openDecisionCount: 1 });
+  const { open, past } = splitConversationArtifacts(items);
+  assert.deepEqual(
+    open.map((item) => item.title),
+    ['Pick a target'],
+  );
+  assert.deepEqual(
+    past.map((item) => item.title),
+    ['Deploy now?', 'Ship it?', 'Run links'],
+  );
+});
+
+test('a card answered on another device reads as handled from the formatted reply turn', () => {
+  const choice = validateInteractiveCard(targetChoice);
+  const confirm = validateInteractiveCard(shipConfirm);
+  assert.ok(choice?.kind === 'choice' && confirm?.kind === 'confirm');
+  const items = extractConversationArtifacts([
+    cardEntry(1, [targetChoice]),
+    cardEntry(2, [shipConfirm]),
+    userEntry(3, '[worker] review finished, queued notification'),
+    userEntry(4, `[Current screen: chat]\n\n${formatChoiceCardReply(choice, { env: ['Prod'] })}`),
+    userEntry(5, formatConfirmCardReply(confirm, { decision: 'cancel' })),
+  ]);
+  assert.deepEqual(
+    items.map((item) => [item.decisionState, item.receiptLabel, item.receiptSummary]),
+    [
+      ['handled', 'Sent', 'Prod'],
+      ['handled', 'Sent', 'Cancelled (Cancel)'],
+    ],
+  );
+  assert.equal(countConversationArtifactDecisions(items).openDecisionCount, 0);
+});
+
+test('only a later card with the same id supersedes; follow-up user turns keep a card open', () => {
+  const items = extractConversationArtifacts([
+    cardEntry(1, [targetChoice, shipConfirm]),
+    userEntry(2, 'Actually, which one is faster?'),
+    cardEntry(3, [{ ...targetChoice, title: 'Pick a target, revised' }]),
+    cardEntry(4, [shipConfirm]),
+  ]);
+  assert.deepEqual(
+    items.map((item) => [item.entryKey, item.decisionState, item.receiptLabel]),
+    [
+      [1, 'superseded', 'Superseded'],
+      [1, 'open', undefined],
+      [3, 'open', undefined],
+      [4, 'open', undefined],
+    ],
+  );
+  assert.equal(countConversationArtifactDecisions(items).openDecisionCount, 3);
+});
+
+test('a reply two open cards could take marks neither, and a card answered here consumes its own reply', () => {
+  const confirm = validateInteractiveCard(shipConfirm);
+  assert.ok(confirm?.kind === 'confirm');
+  const reply = formatConfirmCardReply(confirm, { decision: 'confirm' });
+  const entries = [cardEntry(1, [shipConfirm]), cardEntry(2, [shipConfirm]), userEntry(3, reply)];
+  // Another device: both same-title cards could take the reply, so neither is marked.
+  assert.deepEqual(
+    extractConversationArtifacts(entries).map((item) => item.decisionState),
+    ['open', 'open'],
+  );
+  // The answering device: card 2 holds the receipt and its own reply; card 1 stays open.
+  const here = extractConversationArtifacts(entries, {
+    sessionScope: 's',
+    cardReceipts: { 's:2:0': { phase: 'submitted', summary: 'Ship' } },
+  });
+  assert.deepEqual(
+    here.map((item) => [item.decisionState, item.receiptInferred]),
+    [
+      ['open', undefined],
+      ['handled', undefined],
+    ],
+  );
+});
+
+test('dispatch replies from any device mark the dispatch card handled, with an inferred receipt', () => {
+  const dispatch = { kind: 'dispatch', title: 'Run the fix', project: 'farmslot' };
+  const card = validateInteractiveCard(dispatch);
+  assert.ok(card?.kind === 'dispatch');
+  for (const [selection, summary] of [
+    [{}, 'Confirmed defaults'],
+    [{ runner: 'codex', note: 'go' }, 'Runner: codex · Note: go'],
+  ] as const) {
+    const items = extractConversationArtifacts(
+      [cardEntry(1, [dispatch]), userEntry(2, formatDispatchCardReply(card, selection))],
+      { sessionScope: 's' },
+    );
+    assert.equal(items[0]?.decisionState, 'handled');
+    assert.equal(items[0]?.receiptSummary, summary);
+    assert.deepEqual(inferredCardReceipts(items), {
+      's:1:0': { phase: 'submitted', summary },
+    });
+  }
+});
+
+test('a reply sent before its card is re-issued never moves to another same-title card', () => {
+  const ship = (id: string) => ({ kind: 'confirm', id, title: 'Ship?', confirmLabel: 'Ship' });
+  const card = validateInteractiveCard(ship('staging'));
+  assert.ok(card?.kind === 'confirm');
+  const entries = [
+    cardEntry(1, [ship('staging'), ship('production')]),
+    userEntry(2, formatConfirmCardReply(card, { decision: 'confirm' })),
+    cardEntry(3, [ship('staging')]),
+  ];
+  const items = extractConversationArtifacts(entries, { sessionScope: 's' });
+  assert.deepEqual(
+    items.map((item) => [item.cardKey, item.decisionState, item.receiptInferred]),
+    [
+      ['s:1:0', 'superseded', undefined],
+      ['s:1:1', 'open', undefined],
+      ['s:3:0', 'open', undefined],
+    ],
+  );
+  assert.deepEqual(inferredCardReceipts(items), {});
 });

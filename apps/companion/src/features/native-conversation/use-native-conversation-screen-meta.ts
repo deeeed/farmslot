@@ -11,8 +11,9 @@ import {
 } from '@farmslot/protocol/client-cache';
 
 import {
+  type ConversationArtifactCounts,
   type ConversationArtifactItem,
-  countConversationArtifacts,
+  countConversationArtifactDecisions,
   extractConversationArtifacts,
 } from '../../lib/native-artifacts';
 import { buildSessionCompactPrompt } from '../../lib/native-slash-commands';
@@ -38,6 +39,7 @@ export interface ConversationScreenMeta {
   slashNotice: string;
   setSlashNotice: (notice: string) => void;
   artifactCount: number;
+  openDecisionCount: number;
   artifacts: ConversationArtifactItem[];
   contextFill: NativeContextFillMetrics | null;
   sessionAnalytics: NativeSessionAnalytics | null;
@@ -170,43 +172,61 @@ function useRetainedSessionAnalytics(
   }, [session, events, cumulative]);
 }
 
-function useThrottledArtifactCount(
+function conversationArtifactCounts(
+  entries: ScreenController['viewModel']['entries'],
+  scope: string,
+  cardReceipts: ScreenController['viewModel']['cardReceipts'],
+): ConversationArtifactCounts {
+  return countConversationArtifactDecisions(
+    extractConversationArtifacts(entries, { sessionScope: scope, cardReceipts }),
+  );
+}
+
+function useThrottledArtifactCounts(
   entries: ScreenController['viewModel']['entries'],
   streaming: boolean,
   scope: string,
-): number {
-  const [count, setCount] = useState(() => countConversationArtifacts(entries));
+  cardReceipts: ScreenController['viewModel']['cardReceipts'],
+): ConversationArtifactCounts {
+  const [counts, setCounts] = useState(() =>
+    conversationArtifactCounts(entries, scope, cardReceipts),
+  );
   const stateRef = useRef<{
     scope: string;
     entries: ScreenController['viewModel']['entries'];
-    count: number;
+    cardReceipts: ScreenController['viewModel']['cardReceipts'];
+    counts: ConversationArtifactCounts;
     lastComputedAt: number;
   }>({
     scope,
     entries,
-    count,
+    cardReceipts,
+    counts,
     lastComputedAt: Date.now(),
   });
-  const latestEntriesRef = useRef(entries);
-  latestEntriesRef.current = entries;
+  const latestRef = useRef({ entries, cardReceipts });
+  latestRef.current = { entries, cardReceipts };
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const prev = stateRef.current;
   const changeKind =
     prev.scope !== scope ? 'structural' : classifyAssistantEntryChange(prev.entries, entries);
 
+  // A receipt (submit or dismiss) changes the open count at once, even mid-stream.
   const needsImmediate =
     prev.scope !== scope ||
+    prev.cardReceipts !== cardReceipts ||
     changeKind === 'structural' ||
     (!streaming && changeKind === 'in-place-assistant');
 
-  let effectiveCount = prev.count;
+  let effectiveCounts = prev.counts;
   if (needsImmediate) {
-    effectiveCount = countConversationArtifacts(entries);
+    effectiveCounts = conversationArtifactCounts(entries, scope, cardReceipts);
     stateRef.current = {
       scope,
       entries,
-      count: effectiveCount,
+      cardReceipts,
+      counts: effectiveCounts,
       lastComputedAt: Date.now(),
     };
   } else if (changeKind === 'none') {
@@ -220,10 +240,24 @@ function useThrottledArtifactCount(
         timerRef.current = undefined;
       }
     };
+    const recompute = (
+      nextEntries: ScreenController['viewModel']['entries'],
+      nextReceipts: ScreenController['viewModel']['cardReceipts'],
+    ) => {
+      const next = conversationArtifactCounts(nextEntries, scope, nextReceipts);
+      stateRef.current = {
+        scope,
+        entries: nextEntries,
+        cardReceipts: nextReceipts,
+        counts: next,
+        lastComputedAt: Date.now(),
+      };
+      setCounts(next);
+    };
 
     if (needsImmediate) {
       clearTimer();
-      if (count !== effectiveCount) setCount(effectiveCount);
+      if (counts !== effectiveCounts) setCounts(effectiveCounts);
       return;
     }
     if (changeKind !== 'in-place-assistant') return;
@@ -231,22 +265,17 @@ function useThrottledArtifactCount(
     const elapsed = Date.now() - stateRef.current.lastComputedAt;
     if (elapsed >= STREAMING_ARTIFACT_COUNT_THROTTLE_MS) {
       clearTimer();
-      const nextCount = countConversationArtifacts(entries);
-      stateRef.current = { scope, entries, count: nextCount, lastComputedAt: Date.now() };
-      setCount(nextCount);
+      recompute(entries, cardReceipts);
       return;
     }
 
     if (timerRef.current === undefined) {
       timerRef.current = setTimeout(() => {
         timerRef.current = undefined;
-        const latest = latestEntriesRef.current;
-        const nextCount = countConversationArtifacts(latest);
-        stateRef.current = { scope, entries: latest, count: nextCount, lastComputedAt: Date.now() };
-        setCount(nextCount);
+        recompute(latestRef.current.entries, latestRef.current.cardReceipts);
       }, STREAMING_ARTIFACT_COUNT_THROTTLE_MS - elapsed);
     }
-  }, [changeKind, count, effectiveCount, entries, needsImmediate, scope]);
+  }, [cardReceipts, changeKind, counts, effectiveCounts, entries, needsImmediate, scope]);
 
   useEffect(
     () => () => {
@@ -258,7 +287,7 @@ function useThrottledArtifactCount(
     [],
   );
 
-  return effectiveCount;
+  return effectiveCounts;
 }
 
 function useRetainedContextFill(
@@ -322,7 +351,12 @@ export function useConversationScreenMeta(params: {
   }, [cardSessionScope]);
 
   const isStreaming = vm.session?.state === 'running';
-  const artifactCount = useThrottledArtifactCount(vm.entries, isStreaming, cardSessionScope);
+  const artifactCounts = useThrottledArtifactCounts(
+    vm.entries,
+    isStreaming,
+    cardSessionScope,
+    vm.cardReceipts,
+  );
   const artifacts = useMemo(
     () =>
       artifactsOpen
@@ -381,7 +415,8 @@ export function useConversationScreenMeta(params: {
     contextMeterOpen,
     slashNotice,
     setSlashNotice,
-    artifactCount,
+    artifactCount: artifactCounts.total,
+    openDecisionCount: artifactCounts.openDecisionCount,
     artifacts,
     contextFill,
     sessionAnalytics,

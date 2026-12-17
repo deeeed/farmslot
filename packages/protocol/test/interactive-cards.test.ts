@@ -421,7 +421,12 @@ test('derives card lifecycle phase and superseded/replaced entry keys', () => {
 
   const cardText = [
     '```farmslot-card',
-    JSON.stringify({ kind: 'dispatch', title: 'Dispatch run', project: 'farmslot-farm' }),
+    JSON.stringify({
+      kind: 'dispatch',
+      id: 'dispatch-run',
+      title: 'Dispatch run',
+      project: 'farmslot-farm',
+    }),
     '```',
   ].join('\n');
 
@@ -479,22 +484,32 @@ test('free-text user turns keep an open card clickable', () => {
   assert.equal(superseded.size, 0);
 });
 
-test('a later card replaces only the card it asks again, not the others in its message', () => {
-  const choice = (title: string) =>
+test('a later card replaces only the card with the same explicit id, never id-less or other-id cards', () => {
+  const choice = (title: string, id?: string) =>
     [
       '```farmslot-card',
       JSON.stringify({
         kind: 'choice',
         title,
+        ...(id ? { id } : {}),
         questions: [{ id: 'q', prompt: 'Pick', options: [{ label: 'A' }, { label: 'B' }] }],
       }),
       '```',
     ].join('\n');
   const superseded = resolveSupersededInteractiveCards([
-    { key: 1, kind: 'assistant', text: `${choice('Pick a target')}\n\n${choice('Pick a model')}` },
-    { key: 2, kind: 'assistant', text: choice('Pick a target') },
+    {
+      key: 1,
+      kind: 'assistant',
+      text: `${choice('Pick a target', 'target')}\n\n${choice('Pick a model')}\n\n${choice('Pick a node', 'node')}`,
+    },
+    {
+      key: 2,
+      kind: 'assistant',
+      text: `${choice('Pick a target', 'target')}\n\n${choice('Pick a model')}`,
+    },
+    { key: 3, kind: 'assistant', text: choice('Pick a node', 'node-2') },
   ]);
-  // Card 0 ("Pick a target") is replaced; card 1 ("Pick a model") stays open.
+  // Only card 0 (id "target") is replaced; the id-less card and the other-id card stay open.
   assert.deepEqual([...superseded], [[1, new Set([0])]]);
 });
 

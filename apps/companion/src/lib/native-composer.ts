@@ -52,7 +52,8 @@ export function isNativeTurnActive(state: NativeSessionInfo['state'] | undefined
  * - Idle: single primary Send button (no Steer/Stop clutter).
  * - Active turn with empty draft: compact Stop pill only (when interruptible).
  * - Active turn with typed draft and steer capability: primary Steer + compact secondary Queue
- *   (per ADR-057, Queue stays reachable alongside Steer) + compact icon-only Stop.
+ *   (per ADR-057, Queue stays reachable alongside Steer) + compact icon-only Stop. When Steer
+ *   only interrupts the turn, Queue is primary and the secondary reads "Interrupt & send".
  * - Active turn with typed draft without steer capability: primary Queue + compact icon-only Stop.
  */
 export function resolveNativeComposerState(input: NativeComposerInput): NativeComposerState {
@@ -92,15 +93,25 @@ export function resolveNativeComposerState(input: NativeComposerInput): NativeCo
       testID: 'companion-native-send',
       disabled: !input.canSend,
     };
-    if (input.canSteer) {
+    if (input.canSteer && input.nativeSteer === false) {
+      // Interrupt-backed steer cancels the turn and its work: Queue stays the default.
+      primaryAction = queueAction;
+      secondaryAction = {
+        kind: 'steer',
+        label: 'Interrupt & send',
+        accessibilityLabel: 'Interrupt and send',
+        accessibilityHint:
+          'Cancels the running turn and any work it is running, then sends this message',
+        testID: 'companion-native-steer',
+        disabled: false,
+        delivery: 'steer',
+      };
+    } else if (input.canSteer) {
       primaryAction = {
         kind: 'steer',
         label: 'Steer',
         accessibilityLabel: 'Steer',
-        accessibilityHint:
-          input.nativeSteer === false
-            ? 'Interrupts the current turn and sends this message'
-            : 'Adds this message to the running turn',
+        accessibilityHint: 'Adds this message to the running turn',
         testID: 'companion-native-steer',
         disabled: false,
         delivery: 'steer',

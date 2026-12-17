@@ -196,6 +196,7 @@ export const NativeConversationModals = memo(function NativeConversationModals(
           items={artifacts}
           onClose={onCloseArtifacts}
           onSelect={onSelectArtifact}
+          onDismiss={(item) => actions.dismissCard(item.cardKey)}
         />
       ) : null}
       {contextMeterOpen ? (

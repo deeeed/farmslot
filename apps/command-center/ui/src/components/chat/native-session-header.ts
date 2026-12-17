@@ -118,6 +118,8 @@ interface NativeSessionHeaderContext {
   displayMode?: NativeDisplayMode;
   onCycleDisplayMode?: () => void;
   artifactCount?: number;
+  /** Decision cards still waiting on the operator; the badge leads with this when non-zero. */
+  openDecisionCount?: number;
   artifactsOpen?: boolean;
   onToggleArtifacts?: () => void;
   contextFill?: NativeContextFillMetrics | null;
@@ -305,11 +307,14 @@ function renderHeaderUtilityButtons(
           aria-pressed=${ctx.artifactsOpen ? 'true' : 'false'}
           data-testid="native-artifacts-toggle"
           title=${ctx.workspaceAllowed
-            ? 'Toggle conversation artifacts drawer'
-            : 'Toggle conversation artifacts drawer (⌘⇧D)'}
+            ? 'Toggle conversation cards drawer'
+            : 'Toggle conversation cards drawer (⌘⇧D)'}
+          data-open-count=${ctx.openDecisionCount ?? 0}
           @click=${ctx.onToggleArtifacts}
         >
-          ${`Artifacts (${ctx.artifactCount})`}
+          ${ctx.openDecisionCount
+            ? `Cards: ${ctx.openDecisionCount} open`
+            : `Cards (${ctx.artifactCount})`}
           ${!ctx.workspaceAllowed && !ctx.compact
             ? html`<kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘⇧D</kbd>`
             : nothing}

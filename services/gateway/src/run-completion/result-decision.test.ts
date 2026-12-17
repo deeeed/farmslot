@@ -410,6 +410,21 @@ test('Send back after REVIEW resumes the fix loop from the recorded findings', a
   assert.equal(takeSendBackReview(run.id), undefined, 'read once');
 });
 
+test('Send back after REVIEW carries the operator note as the first finding for REVIEW-FIX', async () => {
+  await heldOpus(1);
+  await resolveResultDecision({
+    runId: run.id,
+    decisionId: pending().id,
+    actionId: 'send-back',
+    reason: ' Keep the retry bounded. ',
+  });
+  const resumed = takeSendBackReview(run.id);
+  assert.deepEqual(resumed?.issues, [
+    { file: 'Operator feedback', description: 'Keep the retry bounded.' },
+    ...findings,
+  ]);
+});
+
 test('Send back resumes retained findings from a blocked review without rewriting its outcome', async () => {
   await heldOpus(1, 'blocked');
   await resolveResultDecision({ runId: run.id, decisionId: pending().id, actionId: 'send-back' });
@@ -1287,6 +1302,17 @@ test('an extended admission-only budget hold resumes review without inventing pr
     },
   ];
   const before = run.slotId;
+  // A fresh review has no handoff for a note: refused, not silently dropped.
+  await assert.rejects(
+    resolveResultDecision({
+      runId: run.id,
+      decisionId: pending().id,
+      actionId: 'send-back',
+      reason: 'Keep the retry bounded.',
+    }),
+    /cannot carry a note to the worker/,
+  );
+  assert.deepEqual(starts, []);
   await resolveResultDecision({ runId: run.id, decisionId: pending().id, actionId: 'send-back' });
   assert.equal(run.status, 'reviewing');
   assert.equal(run.slotId, before);

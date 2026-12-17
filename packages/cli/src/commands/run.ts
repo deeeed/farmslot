@@ -53,6 +53,7 @@ import {
   type RunSessionCommandResult,
   runStepExecutionMs,
   runStepQueuedMs,
+  SEND_BACK_TO_AGENT_ACTION,
   validVisualJudgmentReason,
   visibleInteractiveHandoffActions,
 } from '@farmslot/protocol';
@@ -188,8 +189,8 @@ export function buildRunGateParams(
     if (actionId !== 'pick') throw new Error('--slot requires --action pick');
     selectionData = { slotId: options.slot.trim() };
   }
-  // A result decision and accepting review findings take a written reason of their own
-  // (ADR-065 Amendments 7 and 8); the shared builder binds the findings shown.
+  // A result decision, accepting review findings and a send-back (its feedback) take a written
+  // reason of their own (ADR-065 Amendments 7 and 8); the shared builder binds the findings shown.
   if (actionId === APPROVE_PUBLISH_UNRESOLVED_ACTION && !options.reason?.trim())
     throw new Error('Accepting review findings requires --reason.');
   if (options.attestEvidence && actionId !== APPROVE_PUBLISH_UNRESOLVED_ACTION)
@@ -205,7 +206,7 @@ export function buildRunGateParams(
     throw new Error('Combined approval requires explicit --attest-evidence and --reason.');
   if (
     decision.payload?.kind === 'result-decision' ||
-    actionId === APPROVE_PUBLISH_UNRESOLVED_ACTION
+    [APPROVE_PUBLISH_UNRESOLVED_ACTION, SEND_BACK_TO_AGENT_ACTION].includes(actionId)
   )
     return buildRunResolveDecisionParams({
       runId: run.id,

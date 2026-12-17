@@ -13,6 +13,7 @@ import {
   nativeObservationQuery,
   nativeTimeline,
 } from '@farmslot/protocol/client-cache';
+import type { ConversationArtifactCounts } from '@farmslot/protocol/native-session-models/artifacts';
 import { deriveNativeSessionAnalytics } from '@farmslot/protocol/native-session-models/session-analytics-derive';
 
 import {
@@ -376,7 +377,7 @@ function buildHeaderCwdContext(
 export function buildHeaderContext(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
-  artifactCount: number,
+  artifactCounts: ConversationArtifactCounts,
   contextFill: NativeContextFillMetrics | null,
   readError: string,
   sessionAnalytics?: NativeSessionAnalytics | null,
@@ -447,7 +448,8 @@ export function buildHeaderContext(
     },
     displayMode: host.displayMode,
     onCycleDisplayMode: () => cycleDisplayMode(host),
-    artifactCount,
+    artifactCount: artifactCounts.total,
+    openDecisionCount: artifactCounts.openDecisionCount,
     artifactsOpen: host.artifactsDrawerOpen,
     onToggleArtifacts: () => {
       host.artifactsDrawerOpen = !host.artifactsDrawerOpen;

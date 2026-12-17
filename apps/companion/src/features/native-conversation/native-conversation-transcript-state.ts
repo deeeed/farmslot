@@ -1,4 +1,4 @@
-import { type RefObject, useMemo } from 'react';
+import { type RefObject, useMemo, useRef } from 'react';
 
 import {
   type InteractiveCardTarget,
@@ -10,6 +10,7 @@ import {
 import { nativeDeliveryLabel, type NativeTimelineRow } from '@farmslot/protocol/client-cache';
 
 import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
+import { extractConversationArtifacts, inferredCardReceipts } from '../../lib/native-artifacts';
 import {
   type NativeTranscriptItem,
   nativeTranscriptListForMode,
@@ -296,6 +297,29 @@ function useTranscriptListExtraData(params: {
   );
 }
 
+function useEffectiveCardReceipts(
+  entries: Controller['viewModel']['entries'],
+  sessionScope: string,
+  local: Controller['viewModel']['cardReceipts'],
+): Controller['viewModel']['cardReceipts'] {
+  const inferred = useMemo(
+    () =>
+      inferredCardReceipts(
+        extractConversationArtifacts(entries, { sessionScope, cardReceipts: local }),
+      ),
+    [entries, sessionScope, local],
+  );
+  const signature = JSON.stringify(inferred);
+  const kept = useRef<{ signature: string; local: typeof local; value: typeof local }>(undefined);
+  if (kept.current?.signature !== signature || kept.current.local !== local)
+    kept.current = {
+      signature,
+      local,
+      value: signature === '{}' ? local : { ...local, ...inferred },
+    };
+  return kept.current.value;
+}
+
 export function useTranscriptDerivedState(params: UseTranscriptDerivedStateParams): {
   items: NativeTranscriptItem[];
   openFolds: ReadonlySet<number>;
@@ -341,9 +365,17 @@ export function useTranscriptDerivedState(params: UseTranscriptDerivedStateParam
 
   const signatures = useMemo(() => buildTranscriptSignatures(derived), [derived]);
   const delivery = nativeDeliveryLabel(vm.receipt);
-  const renderState = buildTranscriptRenderState({ ...params, delivery, derived });
+  // Cards answered on another device lock here too, like the cards sheet shows them.
+  const cardReceipts = useEffectiveCardReceipts(
+    vm.entries,
+    params.cardSessionScope,
+    vm.cardReceipts,
+  );
+  const input =
+    cardReceipts === vm.cardReceipts ? params : { ...params, vm: { ...vm, cardReceipts } };
+  const renderState = buildTranscriptRenderState({ ...input, delivery, derived });
   const listExtraData = useTranscriptListExtraData({
-    input: params,
+    input,
     delivery,
     renderState,
     signatures,
