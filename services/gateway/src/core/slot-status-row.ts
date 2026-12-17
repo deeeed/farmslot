@@ -80,6 +80,8 @@ export interface FarmStatusSlotRow {
   cleanup_run_id?: string | null;
   cleanup_release_token?: string | null;
   cleanup_stop_unconfirmed?: boolean | null;
+  /** The run whose cleanup waits for its volume to be reported mounted (see SLOT_CLEANUP_AWAITING_MOUNT). */
+  cleanup_awaiting_mount?: string | null;
   releasing_since?: string | null;
   release_gateway_instance?: string | null;
   handoff_run_id?: string | null;
@@ -88,6 +90,12 @@ export interface FarmStatusSlotRow {
 }
 
 export type FarmStatusSlotUpdate = Partial<FarmStatusSlotRow>;
+
+/**
+ * Names the run whose cleanup was deferred because the slot's volume was away. Its hold is not
+ * retried until the volume is reported mounted. A flag naming another run is stale.
+ */
+export const SLOT_CLEANUP_AWAITING_MOUNT = 'cleanup_awaiting_mount' as const;
 
 export interface FarmStatusFile {
   checked_at?: string;

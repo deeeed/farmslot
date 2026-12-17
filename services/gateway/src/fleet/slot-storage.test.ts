@@ -9,8 +9,10 @@ import { registerNode, unregisterByWs } from './machine-registry.js';
 import {
   acceptNodeStorage,
   bindSlotCheckouts,
+  onSlotMountReported,
   onSlotStorageChange,
   publishSlotStorage,
+  slotMountConfirmed,
   type SlotStorageChange,
   slotStorageError,
   watchNodeStorage,
@@ -124,7 +126,13 @@ test('a node that cannot report volumes ends the loss its predecessor reported, 
     '[storage] far: its node does not report volumes; last report dropped',
   );
 
-  // A node that reports volumes again confirms the mount: now it is a remount.
-  acceptNodeStorage('far', { unavailable: [] });
-  assert.deepEqual(changes.at(-1), { lost: [], restored: ['far-1'] });
+  assert.equal(slotMountConfirmed('far-1'), false, 'an older node confirms no mount');
+
+  // A node that reports volumes again confirms it, without announcing a remount it never saw.
+  const mounted: string[][] = [];
+  t.after(onSlotMountReported((slotIds) => mounted.push(slotIds)));
+  acceptNodeStorage('far', { unavailable: [loss(B)] });
+  assert.equal(slotMountConfirmed('far-1'), true);
+  assert.equal(slotMountConfirmed('far-2'), false);
+  assert.deepEqual(mounted, [['far-1', 'far-3']]);
 });

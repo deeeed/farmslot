@@ -373,6 +373,7 @@ interface PreviousSlotStatus {
   cleanup_release_token?: unknown;
   cleanup_run_id?: unknown;
   cleanup_stop_unconfirmed?: boolean | null;
+  cleanup_awaiting_mount?: string | null;
   held_reason?: unknown;
   idle_prepare_scope?: unknown;
 }
@@ -749,6 +750,15 @@ function repoVerdict(r: SlotCheckResult, prev: PreviousSlotStatus) {
   };
 }
 
+/** A held cleanup's bookkeeping, which a probe refresh knows nothing about and keeps. */
+function cleanupHoldFields(prev: PreviousSlotStatus) {
+  return {
+    ...(prev.cleanup_run_id ? { cleanup_run_id: prev.cleanup_run_id } : {}),
+    ...(prev.cleanup_stop_unconfirmed === true ? { [SLOT_CLEANUP_STOP_UNCONFIRMED]: true } : {}),
+    ...(prev.cleanup_awaiting_mount ? { cleanup_awaiting_mount: prev.cleanup_awaiting_mount } : {}),
+  };
+}
+
 export function buildRefreshSlotRow(r: SlotCheckResult, prev: PreviousSlotStatus) {
   // Map pool mode + old lifecycle values to new 5-state model.
   let lifecycle: string;
@@ -863,8 +873,7 @@ export function buildRefreshSlotRow(r: SlotCheckResult, prev: PreviousSlotStatus
           cleanup_release_token: prev.cleanup_release_token ?? null,
         }
       : {}),
-    ...(prev.cleanup_run_id ? { cleanup_run_id: prev.cleanup_run_id } : {}),
-    ...(prev.cleanup_stop_unconfirmed === true ? { [SLOT_CLEANUP_STOP_UNCONFIRMED]: true } : {}),
+    ...cleanupHoldFields(prev),
     ...(phase === 'occupied' && prev.held_reason ? { held_reason: prev.held_reason } : {}),
     // The idle sweep's window for a run-less prepare scope: a refresh must not restart it.
     ...(prev.idle_prepare_scope ? { idle_prepare_scope: prev.idle_prepare_scope } : {}),

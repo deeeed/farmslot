@@ -7,12 +7,13 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
-import { readSlotRow, SLOT_CLEANUP_STOP_UNCONFIRMED } from '../core/index.js';
-import { slotAwaitingMount } from '../fleet/slot-storage.js';
+import { readSlotRow, SLOT_CLEANUP_STOP_UNCONFIRMED, updateSlotStatusIf } from '../core/index.js';
+import { SLOT_CLEANUP_AWAITING_MOUNT } from '../core/slot-status-row.js';
+import { slotMountConfirmed } from '../fleet/slot-storage.js';
 import { isActiveSlotHolder } from '../methods/dispatch/slot-scoring.js';
 import { getRunWithArchived, runRecordAbsent } from '../runs/store.js';
 
-import { cleanupHoldRunId } from './cleanup-hold.js';
+import { cleanupHoldRunId, holdAwaitingMount } from './cleanup-hold.js';
 import { reclaimRunlessHold, retryOccupiedRunSlot } from './slot-teardown.js';
 
 export type StaleHoldRunStatus = 'done' | 'failed' | 'cancelled' | 'missing';
@@ -79,10 +80,19 @@ function recordStaleHoldReclaimed(hold: StaleTerminalHold): void {
  * release acts only on the hold this pass inspected.
  */
 export async function reconcileOccupiedHold(slotId: string): Promise<boolean> {
-  // A hold on a volume never reported back stays until a node confirms the mount.
-  if (slotAwaitingMount(slotId)) return false;
-  const row = await readSlotRow(slotId);
+  let row = await readSlotRow(slotId);
   if (!row) return false;
+  // A cleanup deferred by its volume stays held, across restarts, until the volume is reported
+  // mounted; a node that cannot report volumes never confirms it.
+  if (holdAwaitingMount(row)) {
+    if (!slotMountConfirmed(slotId)) return false;
+    const awaiting = row[SLOT_CLEANUP_AWAITING_MOUNT];
+    await updateSlotStatusIf(slotId, (slot) => slot[SLOT_CLEANUP_AWAITING_MOUNT] === awaiting, {
+      [SLOT_CLEANUP_AWAITING_MOUNT]: null,
+    });
+    row = await readSlotRow(slotId);
+    if (!row) return false;
+  }
   const runId = cleanupHoldRunId(row);
   const run = runId ? await getRunWithArchived(runId) : undefined;
   const hold = staleTerminalHold(slotId, row, run);
