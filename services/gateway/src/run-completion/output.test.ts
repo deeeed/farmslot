@@ -1066,12 +1066,31 @@ test('a completion retry recaptures media an earlier capture stored with a stale
     artifacts: [artifacts[0]!, { ...video, sizeBytes: stale.length }],
     manifestDigest: outputManifestDigest(artifacts),
     acquireMedia: acquisition.acquireMedia,
-    commit: async (ref) => {
-      updateRun(run.id, { artifactBundle: ref });
+    commit: async (ref, missingData) => {
+      const output: RunOutput = {
+        workerFinished: true,
+        capturedAt: new Date().toISOString(),
+        artifactManifest: artifacts,
+        manifestDigest: outputManifestDigest(artifacts),
+        reportPath: 'artifacts/report.md',
+        artifactBundle: ref,
+        retentionMissingData: missingData,
+      };
+      const latest = getRun(run.id)!;
+      updateRun(run.id, {
+        artifactBundle: ref,
+        output,
+        decisions: outputReviewDecisions(latest, output),
+      });
     },
   });
   assert.deepEqual(poisoned.missingData, ['changed:artifacts/capture.mp4']);
-  await captureRunOutput(run.id, false, false, { acquisition });
+  const stalled = getRun(run.id)!.decisions.find((decision) => !decision.resolvedAt)!;
+  assert.deepEqual(
+    stalled.payload?.kind === 'output-review' && stalled.payload.artifactBundle,
+    poisoned.ref,
+  );
+  await captureRunOutput(run.id, false, true, { acquisition });
   const captured = getRun(run.id)!;
   assert.equal(captured.output?.manifestDigest, outputManifestDigest(artifacts));
   assert.deepEqual(captured.output?.retentionMissingData, []);
@@ -1080,4 +1099,15 @@ test('a completion retry recaptures media an earlier capture stored with a stale
   assert.equal(await readFile(path.join(retained, 'artifacts/capture.mp4'), 'utf8'), fresh);
   assert.equal(await readRetainedRunText(captured, 'artifacts/report.md', poisoned.ref), report);
   assert.equal(existsSync(mirrored), false, 'the regenerable mirror copy is released');
+  // The pending review read the bundle without its video; it is renewed for the recovered one.
+  const renewed = captured.decisions.find((decision) => decision.id === stalled.id)!;
+  assert.equal(renewed.resolvedAction, 'superseded');
+  const pending = captured.decisions.filter((decision) => !decision.resolvedAt);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0]!.type, 'engine_output_review');
+  assert.deepEqual(
+    pending[0]!.payload?.kind === 'output-review' && pending[0]!.payload.artifactBundle,
+    captured.output?.artifactBundle,
+  );
+  await verifyRunOutputReview(run.id, pending[0]!.id);
 });

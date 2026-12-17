@@ -1,1 +1,2 @@
 - Complete runs whose slot re-recorded a video after an earlier mirror, releasing the stale staging copy, and refuse task media read in place through a link out of the task.
+- Renew a pending output review when a retry recaptures output its earlier bundle failed to retain, so Mark reviewed and Close run read the recovered bundle.

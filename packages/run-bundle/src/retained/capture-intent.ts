@@ -20,31 +20,36 @@ import { bundleDirectory, type CaptureIntent, type MaterializeRunBundleRequest }
  * An earlier capture could pair acquired media's digest with a stale staging copy's size. Its
  * payload then never completes, so resuming that bundle fails the same way on every retry.
  */
-async function hasStaleMediaSize(
+function hasStaleMediaSize(
   request: MaterializeRunBundleRequest,
-  bundleDigest: string,
-  bundleId: string,
-): Promise<boolean> {
+  manifest: RunBundleManifest,
+  directory: string,
+): boolean {
   if (!request.acquireMedia) return false;
-  let directory = bundleDirectory(request.store, bundleDigest);
-  let raw = await readOptional(path.join(directory, 'manifest.json'));
-  if (!raw) {
-    directory = path.join(request.store.root, 'staging', bundleId);
-    raw = await readOptional(path.join(directory, 'manifest.json'));
-  }
-  if (!raw) return false;
-  const { entries } = JSON.parse(raw) as RunBundleManifest;
-  for (const artifact of request.artifacts) {
+  return request.artifacts.some((artifact) => {
     if (!isRunBundleMedia(artifact.path) || !artifact.sha256 || artifact.sizeBytes === undefined)
-      continue;
+      return false;
     const key = `tasks/${request.run.id}/${artifact.path}`;
-    const entry = entries[key];
-    if (
+    const entry = manifest.entries[key];
+    return (
       entry?.sha256 === artifact.sha256.replace(/^sha256:/u, '') &&
       entry.bytes !== artifact.sizeBytes &&
       !existsSync(path.join(directory, key))
-    )
-      return true;
+    );
+  });
+}
+
+async function savedIntentHasStaleMediaSize(
+  request: MaterializeRunBundleRequest,
+  intent: CaptureIntent,
+): Promise<boolean> {
+  if (!request.acquireMedia || !intent.bundleDigest) return false;
+  for (const directory of [
+    bundleDirectory(request.store, intent.bundleDigest),
+    path.join(request.store.root, 'staging', intent.bundleId),
+  ]) {
+    const raw = await readOptional(path.join(directory, 'manifest.json'));
+    if (raw) return hasStaleMediaSize(request, JSON.parse(raw) as RunBundleManifest, directory);
   }
   return false;
 }
@@ -55,15 +60,16 @@ async function resolvePriorIntent(
 ): Promise<string | undefined> {
   const { store, run } = request;
   let prior = await readOptional(intentPath);
+  if (prior && (await savedIntentHasStaleMediaSize(request, JSON.parse(prior) as CaptureIntent))) {
+    await rm(intentPath, { force: true });
+    return undefined;
+  }
   if (!prior && request.existingRef) {
     if (request.existingRef.manifestDigest !== request.manifestDigest)
       throw new Error('Existing retained capture has a different output identity.');
     const retained = await readRetainedRunBundle(store, request.existingRef, run.id);
     // A fresh capture replaces it; the earlier bundle stays for references to it.
-    if (
-      await hasStaleMediaSize(request, request.existingRef.bundleDigest, retained.manifest.bundleId)
-    )
-      return undefined;
+    if (hasStaleMediaSize(request, retained.manifest, retained.directory)) return undefined;
     const original: CaptureIntent = {
       runId: run.id,
       key: request.captureKey,
@@ -77,14 +83,6 @@ async function resolvePriorIntent(
     };
     await atomicJson(intentPath, original);
     prior = JSON.stringify(original);
-  }
-  const priorIntent = prior ? (JSON.parse(prior) as CaptureIntent) : undefined;
-  if (
-    priorIntent?.bundleDigest &&
-    (await hasStaleMediaSize(request, priorIntent.bundleDigest, priorIntent.bundleId))
-  ) {
-    await rm(intentPath, { force: true });
-    return undefined;
   }
   if (prior && store.tier === 'spool') {
     // A flush interrupted between renaming a retired spool bundle out of sha256 and deleting

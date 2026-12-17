@@ -38,7 +38,7 @@ import {
   retainedRunBundleRef,
   retainedRunExcludedPaths,
 } from './retained-artifacts.js';
-import { unretainedArtifacts } from './unretained-artifacts.js';
+import { keepsOutputReview, unretainedArtifacts } from './unretained-artifacts.js';
 
 // Completion writes the gateway diff files after the worker output gate opens.
 // Keep them browsable without changing the report and evidence being reviewed. The retained
@@ -73,10 +73,7 @@ export function outputReviewDecisions(run: Run, output: RunOutput): RunDecision[
     runOutputReviewEnabled(run);
   if (
     eligible &&
-    prior.some(
-      (decision) =>
-        sameCapture(decision) && (!decision.resolvedAt || decision.resolvedAction === 'close-run'),
-    )
+    prior.some((decision) => sameCapture(decision) && keepsOutputReview(run, output, decision))
   )
     return decisions;
   for (const decision of prior) {
