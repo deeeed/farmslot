@@ -226,7 +226,7 @@ export function requestedWindowName(target: string): string | null {
   if (/^[%@]\d+$/.test(target)) return null;
   const separator = target.indexOf(':');
   if (separator <= 0 || separator === target.length - 1) return null;
-  const window = target.slice(separator + 1).split('.', 1)[0] ?? '';
+  const window = (target.slice(separator + 1).split('.', 1)[0] ?? '').replace(/^=/, '');
   // A numeric window index is positional, not a name; tmux reports the name for
   // `#{window_name}`, so an index cannot be compared this way.
   if (!window || /^\d+$/.test(window)) return null;

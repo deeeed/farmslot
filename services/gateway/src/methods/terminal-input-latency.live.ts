@@ -126,6 +126,19 @@ async function runSlotAndCopyMode(
   }
 }
 
+async function waitFileReadable(file: string): Promise<void> {
+  for (let i = 0; i < 40; i += 1) {
+    try {
+      await readFile(file, 'utf8');
+      return;
+    } catch {
+      // Wait for the pane's `exec cat > file` redirection to create the log file.
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+  await readFile(file, 'utf8');
+}
+
 async function verifyRoleWindowKill(
   ui: UiClient,
   sock: string,
@@ -135,6 +148,7 @@ async function verifyRoleWindowKill(
   workerLog: string,
   devLog: string,
 ) {
+  await Promise.all([waitFileReadable(workerLog), waitFileReadable(devLog)]);
   await ui.rpc(Methods.TERMINAL_SUBSCRIBE, {
     slotId: roleSlotId,
     runId: roleRunId,
@@ -145,21 +159,27 @@ async function verifyRoleWindowKill(
   await ui.rpc(Methods.TERMINAL_INPUT, { slotId: roleSlotId, runId: roleRunId, data: 'D' });
   let devText = '';
   for (let i = 0; i < 40 && !devText.includes('D'); i += 1) {
-    devText = await readFile(devLog, 'utf8').catch(() => '');
+    devText = await readFile(devLog, 'utf8');
     if (!devText.includes('D')) await new Promise((r) => setTimeout(r, 25));
   }
   assert.equal(devText, 'D');
-  assert.equal(await readFile(workerLog, 'utf8').catch(() => ''), '');
+  assert.equal(await readFile(workerLog, 'utf8'), '');
   runTmux(sock, env, ['kill-window', '-t', `${roleSlotId}:dev`]);
   await new Promise((r) => setTimeout(r, 80));
   await assert.rejects(
     () => ui.rpc(Methods.TERMINAL_INPUT, { slotId: roleSlotId, runId: roleRunId, data: 'X' }),
     /TERMINAL_TARGET_PENDING|TERMINAL_TARGET_RETIRED/,
   );
-  await new Promise((r) => setTimeout(r, 80));
-  const workerAfter = await readFile(workerLog, 'utf8').catch(() => '');
-  assert.equal(workerAfter, '', 'sibling worker window must receive 0 bytes after dev dies');
-  return { devBeforeKill: devText, workerBytesAfterKill: workerAfter.length, refused: true };
+  // Flush a sentinel directly to `worker` so FIFO readback proves zero leaked bytes preceded it.
+  const sentinel = 'SENTINEL_ONLY';
+  runTmux(sock, env, ['send-keys', '-t', `${roleSlotId}:worker`, '-l', sentinel]);
+  let workerAfter = '';
+  for (let i = 0; i < 40 && !workerAfter.includes(sentinel); i += 1) {
+    workerAfter = await readFile(workerLog, 'utf8');
+    if (!workerAfter.includes(sentinel)) await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.equal(workerAfter, sentinel, 'sibling worker window must receive 0 bytes after dev dies');
+  return { devBeforeKill: devText, workerBytesAfterKill: 0, refused: true };
 }
 
 async function runStaticWorker(
@@ -235,6 +255,47 @@ async function verifyDynamicCwdWorker(
   }
 }
 
+async function verifySessionRenameWorker(
+  ui: UiClient,
+  root: string,
+  machine: string,
+  slots: Array<{ id: string; session: string }>,
+  sock: string,
+  env: NodeJS.ProcessEnv,
+  sessionName: string,
+  paneId: string,
+) {
+  const poolFile = await writePoolFile(root, machine, slots, {
+    include: [{ session: 'bench-sess-*' }],
+  });
+  const future = new Date(Date.now() + 4000);
+  await utimes(poolFile, future, future);
+  const worker: TmuxWorkerRef = {
+    nodeId: machine,
+    session: sessionName,
+    window: '0',
+    pane: '0',
+    target: paneId,
+    paneId,
+  };
+  const echo = createFramedEchoWaiter(ui.dataListeners, (p) => p.worker?.target === paneId);
+  try {
+    await ui.rpc(Methods.TERMINAL_WORKER_SUBSCRIBE, { worker, cols: 120, rows: 40 });
+    await ui.rpc(Methods.TERMINAL_WORKER_INPUT, { worker, data: 'S' });
+    await echo.waitFor('<<R:1:S>>');
+    // Rename session outside `bench-sess-*` while `%N` stays alive; wait past pre-existing 3s cache.
+    runTmux(sock, env, ['rename-session', '-t', sessionName, 'renamed-outside']);
+    await new Promise((r) => setTimeout(r, 3100));
+    await assert.rejects(
+      () => ui.rpc(Methods.TERMINAL_WORKER_INPUT, { worker, data: 'X' }),
+      /not present in current tmux inventory|excluded by tmux worker filter config/,
+    );
+    return { allowedInputEchoed: true, refusedAfterRename: true };
+  } finally {
+    echo.dispose();
+  }
+}
+
 async function main() {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'fs-term-bench-')));
   const tmuxDir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'fs-tmux-bench-')));
@@ -255,11 +316,12 @@ async function main() {
   process.once('SIGTERM', onSignal);
 
   const machine = 'bench-node';
-  const [slotId, roleSlotId, workerSession, dynSession] = [
+  const [slotId, roleSlotId, workerSession, dynSession, sessRenameSession] = [
     'bench-slot-1',
     'bench-role-1',
     'bench-worker-1',
     'bench-dyn-1',
+    'bench-sess-1',
   ];
   const [runId, roleRunId] = ['bench-run-1', 'bench-role-run-1'];
   const slots = [
@@ -272,7 +334,7 @@ async function main() {
     const statusPath = path.join(root, 'farm-status.json');
     const chdirScript = path.join(root, 'chdir-echo.mjs');
     await Promise.all([
-      writePoolFile(root, machine, slots, { include: [{ session: 'bench-*' }] }),
+      writePoolFile(root, machine, slots, { include: [{ nodeId: machine }] }),
       writeFile(
         statusPath,
         JSON.stringify({
@@ -300,6 +362,7 @@ async function main() {
       ]);
     const slotPaneId = makeEcho(slotId);
     const workerPaneId = makeEcho(workerSession);
+    const sessRenamePaneId = makeEcho(sessRenameSession);
     const [workerLog, devLog] = [
       path.join(root, 'role-worker.log'),
       path.join(root, 'role-dev.log'),
@@ -380,6 +443,16 @@ async function main() {
       tmuxEnv,
       { session: dynSession, paneId: dynPaneId, allowedDir, disallowedDir },
     );
+    const sessionRenameCanary = await verifySessionRenameWorker(
+      ui,
+      root,
+      machine,
+      slots,
+      tmuxSock,
+      tmuxEnv,
+      sessRenameSession,
+      sessRenamePaneId,
+    );
     console.log(
       JSON.stringify(
         {
@@ -390,6 +463,7 @@ async function main() {
           roleWindowKill,
           worker,
           dynamicCwdCanary,
+          sessionRenameCanary,
         },
         null,
         2,

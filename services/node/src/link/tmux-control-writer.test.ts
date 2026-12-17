@@ -57,8 +57,26 @@ async function startTmuxSandbox(t: TestContext) {
   return { logDir, tmuxEnv, runTmux };
 }
 
-async function writeTmuxProxy(dir: string, name: string, onLineBody: string): Promise<string> {
+async function writeTmuxProxy(
+  dir: string,
+  name: string,
+  onLineBody: string,
+  onStdoutLineBody?: string,
+): Promise<string> {
   const scriptPath = path.join(dir, name);
+  const stdoutSetup = onStdoutLineBody
+    ? `let outBuf = '';
+child.stdout.on('data', (chunk) => {
+  process.stdout.write(chunk);
+  outBuf += chunk.toString('utf8');
+  for (let i = outBuf.indexOf('\\n'); i >= 0; i = outBuf.indexOf('\\n')) {
+    const outLine = outBuf.slice(0, i);
+    outBuf = outBuf.slice(i + 1);
+    ${onStdoutLineBody}
+  }
+});`
+    : '';
+  const stdio = onStdoutLineBody ? `['pipe', 'pipe', 'inherit']` : `['pipe', 'inherit', 'inherit']`;
   await writeFile(
     scriptPath,
     `#!${process.execPath}
@@ -67,9 +85,10 @@ const { appendFileSync } = require('node:fs');
 const tmuxSandbox = ${JSON.stringify(tmuxSandbox)};
 const args = process.argv.slice(2);
 const forwardArgs = args[0] === '-S' && args[1] === tmuxSandbox ? args.slice(2) : args;
-const child = spawn('tmux', ['-S', tmuxSandbox, ...forwardArgs], { stdio: ['pipe', 'inherit', 'inherit'] });
+const child = spawn('tmux', ['-S', tmuxSandbox, ...forwardArgs], { stdio: ${stdio} });
 process.on('SIGTERM', () => child.kill());
 child.on('exit', (code) => process.exit(code ?? 1));
+${stdoutSetup}
 let buf = '';
 let seenSet = false;
 process.stdin.on('data', (chunk) => {
@@ -112,6 +131,8 @@ test('supportsPaneModeChangedEvents and requestedWindowName handle version and t
   assert.equal(requestedWindowName('slot:dev'), 'dev');
   assert.equal(requestedWindowName('=slot:dev.0'), 'dev');
   assert.equal(requestedWindowName('slot:=dev'), 'dev');
+  assert.equal(requestedWindowName('=slot:=dev.0'), 'dev');
+  assert.equal(requestedWindowName('slot:='), null);
   assert.equal(requestedWindowName('slot:0.0'), null);
   assert.equal(requestedWindowName('%12'), null);
   assert.equal(requestedWindowName('slot'), null);
@@ -217,8 +238,17 @@ test('named role window rejects pre-admission after target window dies and sends
   ]);
   await Promise.all([waitFileReady(workerFile), waitFileReady(devFile)]);
 
+  const eventLog = path.join(sandbox.logDir, 'window-close.log');
+  const observingTmux = await writeTmuxProxy(
+    sandbox.logDir,
+    'tmux-role-observe',
+    `child.stdin.write(line + '\\n');`,
+    `if (outLine.startsWith('%window-close ') || outLine.startsWith('%unlinked-window-close ')) {
+       appendFileSync(${JSON.stringify(eventLog)}, outLine + '\\n');
+     }`,
+  );
   const writer = createTmuxControlWriter({
-    binary: 'tmux',
+    binary: observingTmux,
     session,
     target: `${session}:dev`,
     env: sandbox.tmuxEnv,
@@ -229,17 +259,18 @@ test('named role window rejects pre-admission after target window dies and sends
   assert.equal(await readUntil(devFile, 2), 'OK');
   assert.equal(await readFile(workerFile, 'utf8'), '');
 
-  // Kill `dev` window: tmux would otherwise resolve `session:dev` to the active `worker` window.
+  // Kill `dev` window and wait for tmux's real %window-close notification on the control pipe.
   await sandbox.runTmux(['kill-window', '-t', `${session}:dev`]);
-  // Give %window-close a moment to arrive so cachedTargetPane is invalidated before re-resolving.
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.ok((await readUntil(eventLog, 1)).includes('window-close'));
 
   await assert.rejects(() => writer.write('MUST_NOT_HIT_WORKER'), {
     code: 'TERMINAL_FALLBACK',
     details: { admitted: false },
   });
-  await new Promise((resolve) => setTimeout(resolve, 60));
-  assert.equal(await readFile(workerFile, 'utf8'), '');
+  // Flush a sentinel directly to `worker` and assert nothing preceded it in the FIFO PTY log.
+  const sentinel = 'SENTINEL_ONLY';
+  await sandbox.runTmux(['send-keys', '-t', `${session}:worker`, '-l', sentinel]);
+  assert.equal(await readUntil(workerFile, sentinel.length), sentinel);
 });
 
 test('pipelined set-buffer distinguishes pipe close (uncertain) from explicit tmux %error (pre-admission fallback)', async (t) => {

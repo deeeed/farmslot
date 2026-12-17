@@ -82,12 +82,12 @@ export function terminalWorkerSubscriptionKey(params: {
 
 type RawWorkerPoolFile = RawPoolJson & { tmux_workers?: unknown; tmuxWorkers?: unknown };
 
-const STATIC_WORKER_FILTER_FIELDS = new Set(['nodeId', 'session', 'target', 'paneId']);
+const STATIC_WORKER_FILTER_FIELDS = new Set(['nodeId', 'paneId']);
 
 /**
- * Returns true when any include/exclude rule inspects live pane or run-correlation state
- * (`cwd`, `command`, `title`, `windowName`, `pane`, `linked*`, or any unknown matcher) that
- * can change while a PTY stays attached.
+ * Returns true when any include/exclude rule inspects mutable pane, session, or run-correlation
+ * state (`session`, `target`, `cwd`, `command`, `title`, `windowName`, `pane`, `linked*`, or any
+ * unknown matcher) that can change while a PTY stays attached.
  */
 export function tmuxWorkerFilterHasDynamicRules(
   config: TmuxWorkerFilterConfig | undefined,
