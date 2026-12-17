@@ -137,7 +137,8 @@ export function publishSlotStorage(unreportedMachine?: string): void {
     } else if (before) {
       announced.delete(id);
       const checkout = checkouts.get(id);
-      if (checkout?.machine === unreportedMachine && !checkout.local) unreported.push(id);
+      if (checkout && !checkout.local && checkout.machine === unreportedMachine)
+        unreported.push(id);
       else if (checkout) restored.set(id, before);
     }
   }
