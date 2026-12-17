@@ -63,8 +63,7 @@ export function registerPairCommand(program: Command): void {
     .action(async (opts: PairOptions, cmd: Command) => {
       const { client, output, target } = resolveContext(cmd);
       const emit = createEmitter(output, cmd);
-      let authority: PairingAuthority;
-      let linkOptions: ReturnType<typeof parsePairLinkOptions>;
+      let authority: PairingAuthority, linkOptions: ReturnType<typeof parsePairLinkOptions>;
       try {
         linkOptions = parsePairLinkOptions(opts);
         authority = await resolvePairingAuthority(opts, () =>
