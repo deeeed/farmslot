@@ -1,5 +1,6 @@
 import { html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { live } from 'lit/directives/live.js';
 
 import {
   eligibleReviewWorkspacePools,
@@ -261,6 +262,7 @@ export class PRExecutionPicker extends LitElement {
         >Transport
         <select
           data-testid="pr-review-transport"
+          .value=${live(value.transport ?? '')}
           @change=${(event: Event) =>
             this.setTransport(value, (event.target as HTMLSelectElement).value)}
         >

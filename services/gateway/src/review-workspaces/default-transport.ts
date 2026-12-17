@@ -1,4 +1,6 @@
 // The transport a workspace review runs on when neither its caller nor its workflow policy names one.
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import {
   executionNeedsDefaultReviewTransport,
   type PRDefaultTransport,
@@ -62,17 +64,31 @@ export function reviewDefaultTransportReader(): ReviewDefaultTransportReader {
   };
 }
 
-/** One admission pass: reads the setting only when a workspace profile omits its transport. */
+const passReader = new AsyncLocalStorage<ReviewDefaultTransportReader>();
+
+/**
+ * Runs one dispatch-pass admission step on the pass's shared reader, so every monitored row the
+ * pass admits shares one settings read. Steps outside it (such as the refresh right before run
+ * creation) read the setting fresh.
+ */
+export function withPassReviewDefault<T>(
+  readDefault: ReviewDefaultTransportReader,
+  operation: () => T,
+): T {
+  return passReader.run(readDefault, operation);
+}
+
+/** Reads the setting only when a workspace profile omits its transport. */
 export function readReviewDefaultTransport(
   profiles: readonly PRExecutionProfile[],
 ): Promise<PRDefaultTransport | undefined> {
-  return reviewDefaultTransportReader()(profiles);
+  return (passReader.getStore() ?? reviewDefaultTransportReader())(profiles);
 }
 
-/** One dispatch pass: choices of bound workflow policies, sharing one lazy settings read. */
-export function reviewChoicesForPass(): (
+/** A bound workflow policy's choices, with omitted transports filled through `readDefault`. */
+export async function reviewExecutionChoices(
   bound: PRExecutionProfile,
-) => Promise<PRExecutionChoice[]> {
-  const readDefault = reviewDefaultTransportReader();
-  return async (bound) => prExecutionChoices(bound, await readDefault([bound]));
+  readDefault: ReviewDefaultTransportReader = reviewDefaultTransportReader(),
+): Promise<PRExecutionChoice[]> {
+  return prExecutionChoices(bound, await readDefault([bound]));
 }

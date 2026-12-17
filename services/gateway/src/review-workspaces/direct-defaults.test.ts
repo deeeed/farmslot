@@ -882,7 +882,7 @@ test('omitted review transport follows config.sessionTransport; explicit transpo
 
 test('a corrupt session-transport.json holds only reviews that omit transport', async (t) => {
   const { currentFarmPaths } = await import('@farmslot/protocol/node/farm-paths');
-  const { reviewChoicesForPass, reviewDefaultTransportReader } =
+  const { reviewExecutionChoices, reviewDefaultTransportReader } =
     await import('./default-transport.js');
   const settings = await import('../methods/session-transport-settings.js');
   t.after(() => rmSync(path.join(root, 'home'), { recursive: true, force: true }));
@@ -903,12 +903,12 @@ test('a corrupt session-transport.json holds only reviews that omit transport', 
   // Slot QA and declared transports never read the file (the pr-execution and intents guard).
   assert.equal(await reviewDefaultTransportReader()([slotQa, execution]), undefined);
   assert.deepEqual(
-    (await reviewChoicesForPass()(slotQa)).map((choice) => choice.slotId),
+    (await reviewExecutionChoices(slotQa)).map((choice) => choice.slotId),
     ['runtime'],
   );
-  assert.equal((await reviewChoicesForPass()(execution))[0]?.transport, 'native');
+  assert.equal((await reviewExecutionChoices(execution))[0]?.transport, 'native');
   // An omitted transport fails closed as a configuration refusal the queue can hold.
-  await assert.rejects(reviewChoicesForPass()(unpinned), {
+  await assert.rejects(reviewExecutionChoices(unpinned), {
     code: 'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
     message: /session-transport\.json is not valid JSON/,
   });

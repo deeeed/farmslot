@@ -372,7 +372,13 @@ test('monitored PR review without a transport follows config.sessionTransport', 
   assert.deepEqual(await transports([implicit, execution]), [], 'tmux default conflicts');
 
   const { currentFarmPaths } = await import('@farmslot/protocol/node/farm-paths');
-  writeFileSync(path.join(currentFarmPaths('gateway').config, 'session-transport.json'), '{');
+  const { reviewDefaultTransportReader, withPassReviewDefault } =
+    await import('../review-workspaces/default-transport.js');
+  await withPassReviewDefault(reviewDefaultTransportReader(), async () => {
+    assert.deepEqual(await transports([implicit]), ['tmux']);
+    writeFileSync(path.join(currentFarmPaths('gateway').config, 'session-transport.json'), '{');
+    assert.deepEqual(await transports([implicit]), ['tmux'], 'one read per dispatch pass');
+  });
   assert.deepEqual(await transports([execution]), ['native'], 'declared transport: no read');
   const held = await resolvePRExecution('review', 'owner/repo', [implicit], {
     ownerId: 'review-owner',
