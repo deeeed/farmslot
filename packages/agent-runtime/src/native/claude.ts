@@ -24,6 +24,7 @@ import {
 } from './claude-headless.js';
 import { claudeRequestReply, createClaudeInputs } from './claude-input.js';
 import { createClaudeInterruptControl } from './claude-interrupt.js';
+import { claudeQuestions, createClaudePendingRequests } from './claude-requests.js';
 import { createClaudeSubagentTracker } from './claude-subagents.js';
 import { ClaudeTurnUsageTracker } from './claude-usage.js';
 import {
@@ -167,7 +168,7 @@ export const claudeNativeAdapter: NativeAdapter = {
           data: { steerReplayMissing: true },
         }),
     );
-    const pendingRequests = new Map<string, JsonRecord>();
+    const pendingRequests = createClaudePendingRequests();
     let availableCommands: NativeSessionAdvertisedCommand[] = [];
     const recordCommands = (incoming: NativeSessionAdvertisedCommand[]) => {
       if (!incoming.length) return;
@@ -184,18 +185,20 @@ export const claudeNativeAdapter: NativeAdapter = {
       usage?: NativeEventInput['usage'],
     ) => {
       if (!turnStarted && !commandId) return;
+      const status =
+        interruptedTurn === turnSequence
+          ? 'interrupted'
+          : data.isError === true
+            ? 'failed'
+            : data.subtype === 'interrupted'
+              ? 'interrupted'
+              : 'completed';
+      if (status === 'interrupted') pendingRequests.abandonTurn(turnSequence);
       publish({
         type: 'turn.completed',
         structuredResult,
         ...(usage ? { usage } : {}),
-        status:
-          interruptedTurn === turnSequence
-            ? 'interrupted'
-            : data.isError === true
-              ? 'failed'
-              : data.subtype === 'interrupted'
-                ? 'interrupted'
-                : 'completed',
+        status,
         data,
       });
       inputs.finishTurn(commandId);
@@ -224,6 +227,43 @@ export const claudeNativeAdapter: NativeAdapter = {
       protocolFailure = error;
       if (!initialized) rejectInitialized?.(error);
       publish({ type: 'error', status: 'failed', text: error.message });
+    };
+    /** A tool permission check: Claude's questions, or an approval unless bypass grants it. */
+    const requestTool = (requestId: string, request: JsonRecord) => {
+      pendingRequests.add(requestId, request, turnSequence);
+      const toolName = typeof request.tool_name === 'string' ? request.tool_name : undefined;
+      const input = record(request.input);
+      const toolUseId = typeof request.tool_use_id === 'string' ? request.tool_use_id : undefined;
+      const evidence = { toolName, input, toolUseId, ...claudeDecisionReason(request) };
+      if (toolName === 'AskUserQuestion') {
+        const questions = claudeQuestions(input);
+        publish({
+          type: 'question.requested',
+          nativeId: requestId,
+          request: { id: requestId, title: 'Answer runner questions', questions },
+          data: { toolName, input, toolUseId },
+        });
+      } else {
+        const resolved = resolveClaudeCanUseToolEvent(
+          approvalMode,
+          options,
+          requestId,
+          toolName,
+          input,
+          evidence,
+        );
+        publish(resolved.event);
+        if (resolved.auto) {
+          pendingRequests.delete(requestId);
+          return void process.write(claudeApprovalReply(requestId, true, request.input));
+        }
+      }
+    };
+    /** The runner withdrew a request (Stop during a question, for example): stop holding it. */
+    const cancelRequest = (message: JsonRecord) => {
+      const requestId = typeof message.request_id === 'string' ? message.request_id : '';
+      if (pendingRequests.delete(requestId))
+        publish({ type: 'approval.resolved', nativeId: requestId, data: { cancelled: true } });
     };
     const onMessage = (message: JsonRecord) => {
       if (protocolFailure) return;
@@ -335,6 +375,8 @@ export const claudeNativeAdapter: NativeAdapter = {
         return;
       }
 
+      if (message.type === 'control_cancel_request') return cancelRequest(message);
+
       if (message.type === 'control_request') {
         const requestId = typeof message.request_id === 'string' ? message.request_id : undefined;
         if (!requestId) {
@@ -344,62 +386,7 @@ export const claudeNativeAdapter: NativeAdapter = {
         const request = record(message.request);
         const subtype = request.subtype;
         if (subtype === 'can_use_tool') {
-          pendingRequests.set(requestId, request);
-          const toolName = typeof request.tool_name === 'string' ? request.tool_name : undefined;
-          const input = record(request.input);
-          const toolUseId =
-            typeof request.tool_use_id === 'string' ? request.tool_use_id : undefined;
-          const evidence = { toolName, input, toolUseId, ...claudeDecisionReason(request) };
-          if (toolName === 'AskUserQuestion') {
-            const questions = Array.isArray(input.questions)
-              ? input.questions.map(record).flatMap((question) =>
-                  typeof question.question === 'string'
-                    ? [
-                        {
-                          // Claude's native handler indexes answers by the question text.
-                          id: question.question,
-                          prompt: question.question,
-                          options: Array.isArray(question.options)
-                            ? question.options.map(record).flatMap((option) =>
-                                typeof option.label === 'string'
-                                  ? [
-                                      {
-                                        label: option.label,
-                                        ...(typeof option.description === 'string'
-                                          ? { description: option.description }
-                                          : {}),
-                                      },
-                                    ]
-                                  : [],
-                              )
-                            : [],
-                          multiSelect: question.multiSelect === true,
-                        },
-                      ]
-                    : [],
-                )
-              : [];
-            publish({
-              type: 'question.requested',
-              nativeId: requestId,
-              request: { id: requestId, title: 'Answer runner questions', questions },
-              data: { toolName, input, toolUseId },
-            });
-          } else {
-            const resolved = resolveClaudeCanUseToolEvent(
-              approvalMode,
-              options,
-              requestId,
-              toolName,
-              input,
-              evidence,
-            );
-            publish(resolved.event);
-            if (resolved.auto) {
-              pendingRequests.delete(requestId);
-              return void process.write(claudeApprovalReply(requestId, true, request.input));
-            }
-          }
+          requestTool(requestId, request);
           return;
         }
         // A host must not grant control operations it has not implemented.
@@ -637,7 +624,6 @@ export const claudeNativeAdapter: NativeAdapter = {
       await process.close();
       throw error;
     }
-
     return {
       nativeSessionId,
       get availableCommands() {
@@ -685,6 +671,7 @@ export const claudeNativeAdapter: NativeAdapter = {
       },
       steer: inputs.steer,
       steerAcceptance: 'consumption',
+      holdsRequest: (nativeId) => pendingRequests.has(nativeId),
       async respond(requestId: string, response: NativeSessionResponse) {
         const request = pendingRequests.get(requestId);
         if (!request) throw new Error('Native request is stale or belongs to another session');

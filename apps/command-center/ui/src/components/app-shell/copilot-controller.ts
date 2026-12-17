@@ -77,7 +77,9 @@ export function syncCopilotAlertSubscription(
     if (host.copilotAlertTracker) return Promise.resolve(host.copilotAlertTracker);
     return import('../../utils/copilot-notification-monitor.js').then(
       ({ CopilotConversationAlertTracker }) => {
-        host.copilotAlertTracker ??= new CopilotConversationAlertTracker();
+        host.copilotAlertTracker ??= new CopilotConversationAlertTracker((needsAttention) => {
+          host.copilotNeedsAttention = needsAttention;
+        });
         return host.copilotAlertTracker;
       },
     );

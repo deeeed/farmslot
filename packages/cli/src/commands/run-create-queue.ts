@@ -10,6 +10,7 @@ import { bold, green } from '../colors.js';
 import type { CommandContext } from '../context.js';
 import type { createEmitter } from '../envelope.js';
 import { GatewayRpcError } from '../gateway-client.js';
+import { withNativeSessionClaim } from '../native-session-attribution.js';
 import { withStreamProgress } from '../progress.js';
 
 /**
@@ -27,7 +28,8 @@ export async function createRunOrQueueReview(
       (onData) =>
         ctx.client.callWithEvents<{ run: Run }>(
           params.transport === 'native' ? Methods.RUN_CREATE_NATIVE : Methods.RUN_CREATE,
-          params,
+          // Only a direct create is checked against the caller; a queued start stays unattributed.
+          withNativeSessionClaim(params),
           (event: EventFrame) => {
             const payload = event.payload;
             if (payload && typeof payload === 'object' && 'data' in payload) {

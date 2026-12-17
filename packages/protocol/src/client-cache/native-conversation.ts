@@ -147,6 +147,11 @@ export const nativeConversationStorageId = (target: NativeSessionTargetParams) =
   NATIVE_CONVERSATION_STORAGE_PREFIX +
   canonicalResourceJson({ ...target, executionNodeId: target.executionNodeId ?? 'local' });
 
+type Delta = Parameters<typeof applyConversationDeltaEvents>;
+type ConversationDeltaHook = (previous: Delta[0], update: Delta[1], applied: Delta[0]) => void;
+/** The one reader told of each delta applied, so it can skip rescanning unchanged rows. */
+export const conversationDeltaReader: { read: ConversationDeltaHook } = { read: () => {} };
+
 function sameCursorSource(
   a: NativeConversationCursor | undefined,
   b: NativeConversationCursor | undefined,
@@ -208,6 +213,7 @@ export function reduceNativeConversation(
   if (update.cursor.sequence < previous.cursor) return previous;
   const applied = applyConversationDeltaEvents(previous, update);
   if (applied.cursor !== update.cursor.sequence) throw new Error('Conversation high-water gap');
+  conversationDeltaReader.read(previous, update, applied);
   const page = update.page;
   const { metadataOmitted: _omitted, ...changes } = page;
   const { activePrefixAfter: _prevActivePrefixAfter, ...restPrevious } = previous;

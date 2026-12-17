@@ -1,7 +1,10 @@
 // Initialize the desktop connection before importing any gateway consumers.
 import { browserSharedViewReceipt } from './utils/shared-view-link.js';
+import { installStaleChunkReload } from './utils/stale-chunk-reload.js';
 import { navigateHash } from './utils/url-state.js';
 import { initializeDesktopConnection, isDesktopClient } from './desktop-connection.js';
+
+installStaleChunkReload();
 
 async function start(): Promise<void> {
   await initializeDesktopConnection();

@@ -42,7 +42,7 @@ export default function ClipboardScreen() {
   const requestedDropKey = normalizeDropRouteParam(params.drop);
   const state = useDrops();
   const { workspaceKey, authorityEpoch, gatewayUrl, authHeaders } = useDropOpenContext();
-  const drops = useMemo(() => state.data?.clips ?? [], [state.data?.clips]);
+  const drops = useMemo(() => state.data?.drops ?? [], [state.data?.drops]);
   const initialRequestedDrop = findRequestedArtifactDrop(drops, requestedDropKey);
   const openedDropParamRef = useRef<string | undefined>(
     initialRequestedDrop ? requestedDropKey : undefined,

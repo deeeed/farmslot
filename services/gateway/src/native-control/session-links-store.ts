@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 
 import {
   emptyNativeSessionWorkLinks,
@@ -19,6 +19,7 @@ import {
   type NativeSessionAutoOverflow,
   type NativeSessionHierarchy,
   nativeSessionPrKey,
+  type NativeSessionSearchState,
   nativeSessionTicketKey,
   type NativeSessionWorkLinks,
 } from '@farmslot/protocol';
@@ -42,6 +43,8 @@ export interface SessionLinksRecord extends SessionRef {
   autoOverflow: NativeSessionAutoOverflow;
   title?: string;
   openingPromptSnippet?: string;
+  /** Last state the gateway observed passing through a native route; never read from a host. */
+  state?: NativeSessionSearchState;
   updatedAt: string;
 }
 
@@ -122,14 +125,14 @@ export class SessionLinksStore {
   }
 }
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const LINK_TABLES = ['session_prs', 'session_tickets', 'session_runs', 'session_drops'] as const;
 // Normalized tables come first and stand alone; FTS is an optional accelerator on top of them.
 const SCHEMA = `
 CREATE TABLE sessions_meta(id INTEGER PRIMARY KEY, execution_node_id TEXT NOT NULL,
   session_id TEXT NOT NULL, owner_principal_id TEXT NOT NULL, parent_session_id TEXT,
   lane_label TEXT, title TEXT, opening_prompt_snippet TEXT, project TEXT, repo TEXT, branch TEXT,
-  updated_at TEXT NOT NULL, UNIQUE(execution_node_id, session_id));
+  state TEXT, updated_at TEXT NOT NULL, UNIQUE(execution_node_id, session_id));
 CREATE INDEX sessions_meta_parent ON sessions_meta(parent_session_id);
 ${LINK_TABLES.map(
   (table) => `CREATE TABLE ${table}(meta_id INTEGER NOT NULL, link_key TEXT NOT NULL, url TEXT,
@@ -140,7 +143,6 @@ PRAGMA user_version = ${SCHEMA_VERSION};`;
 // Rowid is the sessions_meta id, so an upsert or delete touches one FTS row by integer key.
 const FTS_SCHEMA = `CREATE VIRTUAL TABLE sessions_fts USING fts5(title, lane_label,
   opening_prompt_snippet, branch, link_labels)`;
-const SEARCH_COLUMNS = ['title', 'lane_label', 'opening_prompt_snippet', 'branch'] as const;
 
 type LinkTable = (typeof LINK_TABLES)[number];
 interface LinkRow {
@@ -226,13 +228,13 @@ export class SessionLinksIndex {
       .prepare(
         `INSERT INTO sessions_meta(execution_node_id, session_id, owner_principal_id,
           parent_session_id, lane_label, title, opening_prompt_snippet, project, repo, branch,
-          updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          state, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(execution_node_id, session_id) DO UPDATE SET
           owner_principal_id = excluded.owner_principal_id,
           parent_session_id = excluded.parent_session_id, lane_label = excluded.lane_label,
           title = excluded.title, opening_prompt_snippet = excluded.opening_prompt_snippet,
           project = excluded.project, repo = excluded.repo, branch = excluded.branch,
-          updated_at = excluded.updated_at
+          state = excluded.state, updated_at = excluded.updated_at
         RETURNING id`,
       )
       .get(
@@ -246,6 +248,7 @@ export class SessionLinksIndex {
         links.project ?? null,
         links.repo ?? null,
         links.branch ?? null,
+        record.state ?? null,
         record.updatedAt,
       );
     const id = Number(meta?.id);
@@ -316,29 +319,9 @@ export class SessionLinksIndex {
       .map((row) => String(row.link_key));
   }
 
-  search(text: string): SessionRef[] {
-    if (this.ftsEnabled)
-      return this.db
-        .prepare(
-          `SELECT m.execution_node_id, m.session_id FROM sessions_fts f
-            JOIN sessions_meta m ON m.id = f.rowid WHERE sessions_fts MATCH ? ORDER BY f.rank`,
-        )
-        .all(`"${text.replaceAll('"', '""')}"`)
-        .map(refRow);
-    // Without FTS5 the same fields are scanned with LIKE over the normalized tables.
-    const like = `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
-    const fields = SEARCH_COLUMNS.map((column) => `m.${column} LIKE $like ESCAPE '\\'`);
-    const linked = LINK_TABLES.map(
-      (table) =>
-        `EXISTS (SELECT 1 FROM ${table} l WHERE l.meta_id = m.id AND l.link_key LIKE $like ESCAPE '\\')`,
-    );
-    return this.db
-      .prepare(
-        `SELECT m.execution_node_id, m.session_id FROM sessions_meta m
-          WHERE ${[...fields, ...linked].join(' OR ')} ORDER BY m.updated_at DESC`,
-      )
-      .all({ like })
-      .map(refRow);
+  /** Read-only statement built by `session-links-search.ts`; values are always bound, never inlined. */
+  select(sql: string, params: Record<string, SQLInputValue>): Record<string, unknown>[] {
+    return this.db.prepare(sql).all(params);
   }
 }
 

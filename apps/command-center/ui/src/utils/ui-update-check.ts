@@ -69,21 +69,32 @@ const ENTRY_ASSET_SEGMENT_RE = /(?:^|\/)(assets\/index-[^/?#\s]+\.js)(?:[?#].*)?
  * Resolves the `index.html` URL for a configured Vite `BASE_URL` (e.g.
  * `/cc/` -> `/cc/index.html`, `/` -> `/index.html`), falling back to
  * `./index.html` when `BASE_URL` is absent (such as in Node test runners).
+ * Desktop serves a synced gateway bundle built with base `/` at `/cc/` and
+ * returns 404 for `/index.html`, so a root base under a `/cc` document
+ * resolves `/cc/index.html`.
  */
-export function resolveUiIndexUrl(baseUrl?: string | null): string {
+export function resolveUiIndexUrl(
+  baseUrl?: string | null,
+  locationPathname?: string | null,
+): string {
   if (typeof baseUrl !== 'string') return FALLBACK_UI_INDEX_URL;
   const trimmed = baseUrl.trim();
   if (!trimmed) return FALLBACK_UI_INDEX_URL;
+  const desktopDocument =
+    locationPathname === '/cc' || locationPathname?.startsWith('/cc/') === true;
+  if ((trimmed === '/' || trimmed === './') && desktopDocument) return '/cc/index.html';
   const normalizedBase = trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
   return `${normalizedBase}index.html`;
 }
 
 /**
- * Returns the default `index.html` URL derived from Vite's `import.meta.env.BASE_URL`.
+ * Returns the default `index.html` URL derived from Vite's `import.meta.env.BASE_URL`
+ * and the current document path.
  */
 export function getDefaultUiIndexUrl(): string {
   const meta = import.meta as ImportMetaWithBaseEnv;
-  return resolveUiIndexUrl(meta.env?.BASE_URL);
+  const pathname = typeof location === 'undefined' ? undefined : location.pathname;
+  return resolveUiIndexUrl(meta.env?.BASE_URL, pathname);
 }
 
 /**

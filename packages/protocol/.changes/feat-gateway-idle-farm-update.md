@@ -1,0 +1,1 @@
+- Add `PackAutoUpdateStatus`, `PackAutoUpdateConfig`, `packs.autoUpdate.status` RPC method, `packs.autoUpdate.updated` event, and shared hook output parsing and doctor evaluation helpers.

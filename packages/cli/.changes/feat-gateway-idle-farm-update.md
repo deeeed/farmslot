@@ -1,0 +1,1 @@
+- Accept `hooks.auto_update` in `pack.json` validation and report per-pack auto-update health in `farmslot doctor`.

@@ -17,7 +17,8 @@ import {
 } from '../src/client-cache/native-history.js';
 import { createMemoryResourceStore } from '../src/client-cache/store.js';
 import type { ResourceCacheConnection } from '../src/client-cache/types.js';
-import { parseInteractiveCards } from '../src/interactive-cards.js';
+import { CopilotConversationAlertTracker } from '../src/copilot-notification-tracker.js';
+import { type InteractiveCardReceipt, parseInteractiveCards } from '../src/interactive-cards.js';
 import {
   NATIVE_CONVERSATION_LIMITS,
   type NativeConversationUpdate,
@@ -2148,4 +2149,104 @@ test('reduceNativeConversation updates and clears activePrefixAfter across comma
   }
   assert.equal(seeded.activePrefixAfter, undefined);
   assert.deepEqual(seeded.omissions, []);
+});
+
+const CARD =
+  '```farmslot-card\n{"version":1,"kind":"choice","title":"Pick","questions":[{"id":"q","prompt":"Which?","options":[{"label":"A"},{"label":"B"}]}]}\n';
+const row = (sequence: number, type: NativeSessionEvent['type'], text?: string) => ({
+  sessionId: target.sessionId,
+  generation: 'process',
+  sequence,
+  at: '2026-11-07T00:00:00Z',
+  type,
+  commandId: 'command',
+  ...(text === undefined ? {} : { text }),
+});
+const resetTo = (events: NativeSessionEvent[]) =>
+  reduceNativeConversation(undefined, {
+    kind: 'reset',
+    cursor: { ...cursor, sequence: events.length },
+    snapshot: { ...page, events, cursor: events.length, historyBefore: 0, truncated: false },
+  });
+
+test('Co-Pilot attention opens when a card closing fence merges into its streamed row', () => {
+  const tracker = new CopilotConversationAlertTracker();
+  let snapshot = resetTo([row(1, 'turn.started'), row(2, 'text.delta', `Choose:\n${CARD}`)]);
+  assert.equal(tracker.needsAttention(snapshot), false);
+  assert.deepEqual(tracker.observe(snapshot, true), []);
+  snapshot = reduceNativeConversation(snapshot, delta(3, '```'));
+  assert.equal(snapshot.events.length, 2, 'the fence merged into the card row in place');
+  assert.equal(tracker.needsAttention(snapshot), true, 'before turn.completed');
+  assert.equal(tracker.observe(snapshot, true)[0]?.kind, 'card');
+});
+
+test('Co-Pilot attention opens when a closing fence arrives split as CR then LF', () => {
+  const tracker = new CopilotConversationAlertTracker();
+  let snapshot = resetTo([row(1, 'turn.started'), row(2, 'text.delta', `Choose:\n${CARD}`)]);
+  assert.equal(tracker.needsAttention(snapshot), false);
+  assert.deepEqual(tracker.observe(snapshot, true), []);
+  snapshot = reduceNativeConversation(snapshot, delta(3, '```\r'));
+  assert.equal(tracker.needsAttention(snapshot), false, 'a fence line ending in CR is still open');
+  snapshot = reduceNativeConversation(snapshot, delta(4, '\n'));
+  assert.equal(snapshot.events.length, 2, 'both chunks merged into the card row');
+  assert.equal(tracker.needsAttention(snapshot), true);
+  assert.equal(tracker.observe(snapshot, true)[0]?.kind, 'card');
+});
+
+test('Co-Pilot attention evaluates an earlier retained row edited into a complete card', () => {
+  const tracker = new CopilotConversationAlertTracker();
+  const open = row(2, 'text.delta', `Choose:\n${CARD}`);
+  const thinking = row(3, 'thinking.delta', 'checking');
+  const attention = (...events: NativeSessionEvent[]) =>
+    tracker.needsAttention({ session: page.session, events });
+  assert.equal(attention(open, thinking, row(4, 'text.delta', 'Going')), false);
+  assert.equal(attention(open, thinking, row(4, 'text.delta', 'Going on')), false);
+  const closed = { ...open, text: `${open.text}\`\`\`` };
+  assert.equal(attention(closed, thinking, row(4, 'text.delta', 'Going on')), true);
+});
+
+test('Co-Pilot observe and needsAttention read no retained row for streamed chunks', () => {
+  const tracker = new CopilotConversationAlertTracker();
+  const receipts = new Map<string, InteractiveCardReceipt>();
+  let reads = 0;
+  let counting = false;
+  // Accessors count index reads and keep the reducer's array, so its delta links still apply.
+  const countReads = <T extends { events: NativeSessionEvent[] }>(snapshot: T) => {
+    for (const [i, event] of snapshot.events.entries())
+      Object.defineProperty(snapshot.events, i, { get: () => ((reads += +counting), event) });
+    return snapshot;
+  };
+  const kinds: NativeSessionEvent['type'][] = ['turn.started', 'text.delta', 'turn.completed'];
+  const rows = Array.from({ length: 300 }, (_, i) =>
+    row(i + 1, kinds[i % 3]!, i % 3 !== 1 ? undefined : i === 1 ? `${CARD}\`\`\`` : 'Done.'),
+  );
+  rows.push(row(301, 'turn.started'), row(302, 'text.delta', 'Working'));
+  let snapshot = countReads(resetTo(rows));
+  counting = true;
+  assert.equal(tracker.needsAttention(snapshot, receipts), true);
+  assert.deepEqual(tracker.observe(snapshot, true), []);
+  counting = false;
+  assert.ok(reads > 302 * 2, `a full evaluation reads every row (${reads} reads)`);
+
+  reads = 0;
+  const started = performance.now();
+  for (let sequence = 303; sequence < 503; sequence += 2) {
+    // Each page carries two chunks, as a live delivery window batches them.
+    const page = delta(sequence + 1, ' y');
+    const events = [...delta(sequence, ' x').page.events, ...page.page.events];
+    snapshot = countReads(
+      reduceNativeConversation(snapshot, { ...page, page: { ...page.page, events } }),
+    );
+    counting = true;
+    assert.deepEqual(tracker.observe(snapshot, true), []);
+    assert.equal(tracker.needsAttention(snapshot, receipts), true);
+    counting = false;
+  }
+  const elapsed = (performance.now() - started).toFixed(1);
+  assert.equal(snapshot.events.length, 302, 'every chunk merged into the streamed row');
+  assert.equal(reads, 0, `${reads} retained-row reads for 200 chunks in ${elapsed} ms`);
+  const dismissed = new Map<string, InteractiveCardReceipt>([
+    ['mini:session:2:0', { phase: 'dismissed' }],
+  ]);
+  assert.equal(tracker.needsAttention(snapshot, dismissed), false, 'a local receipt closes it');
 });

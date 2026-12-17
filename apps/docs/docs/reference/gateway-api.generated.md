@@ -100,8 +100,6 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `chat.sessionPin`                       | chat             | bounded-write | —                                  | —                                  | Chat SessionPin gateway method.                       |
 | `chat.sessions`                         | chat             | bounded-write | —                                  | —                                  | Chat Sessions gateway method.                         |
 | `chat.sessionsBulkDelete`               | chat             | bounded-write | —                                  | —                                  | Chat SessionsBulkDelete gateway method.               |
-| `clip.list`                             | clip             | read-only     | —                                  | —                                  | Clip List gateway method.                             |
-| `clip.push`                             | clip             | bounded-write | —                                  | —                                  | Clip Push gateway method.                             |
 | `config.externalFiles.get`              | config           | read-only     | —                                  | —                                  | Config ExternalFiles Get gateway method.              |
 | `config.externalFiles.set`              | config           | bounded-write | —                                  | —                                  | Config ExternalFiles Set gateway method.              |
 | `config.githubAccounts`                 | config           | bounded-write | —                                  | —                                  | Config GithubAccounts gateway method.                 |
@@ -235,6 +233,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.read`                   | native           | read-only     | —                                  | —                                  | Native Session Read gateway method.                   |
 | `native.session.rename`                 | native           | bounded-write | —                                  | —                                  | Native Session Rename gateway method.                 |
 | `native.session.respond`                | native           | bounded-write | —                                  | —                                  | Native Session Respond gateway method.                |
+| `native.session.search`                 | native           | bounded-write | —                                  | —                                  | Native Session Search gateway method.                 |
 | `native.session.send`                   | native           | bounded-write | —                                  | —                                  | Native Session Send gateway method.                   |
 | `native.session.setApprovalMode`        | native           | bounded-write | —                                  | —                                  | Native Session SetApprovalMode gateway method.        |
 | `native.session.steerAllQueued`         | native           | bounded-write | —                                  | —                                  | Native Session SteerAllQueued gateway method.         |
@@ -253,6 +252,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `nodes.deploy`                          | nodes            | bounded-write | —                                  | —                                  | Nodes Deploy gateway method.                          |
 | `nodes.list`                            | nodes            | read-only     | —                                  | —                                  | Nodes List gateway method.                            |
 | `operator.snapshot`                     | operator         | bounded-write | —                                  | —                                  | Operator Snapshot gateway method.                     |
+| `packs.autoUpdate.status`               | packs            | read-only     | —                                  | —                                  | Packs AutoUpdate Status gateway method.               |
 | `pairing.candidates`                    | pairing          | bounded-write | —                                  | —                                  | Pairing Candidates gateway method.                    |
 | `pairing.create`                        | pairing          | bounded-write | —                                  | —                                  | Pairing Create gateway method.                        |
 | `pairing.exchange`                      | pairing          | bounded-write | —                                  | —                                  | Pairing Exchange gateway method.                      |
@@ -581,6 +581,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `node.disconnected`             | node      | Node Disconnected gateway event.             |
 | `node.health.updated`           | node      | Node Health Updated gateway event.           |
 | `node.version.mismatch`         | node      | Node Version Mismatch gateway event.         |
+| `packs.autoUpdate.updated`      | packs     | Packs AutoUpdate Updated gateway event.      |
 | `pr.list.updated`               | pr        | Pr List Updated gateway event.               |
 | `pr.updated`                    | pr        | Pr Updated gateway event.                    |
 | `prPush.updated`                | prPush    | PrPush Updated gateway event.                |

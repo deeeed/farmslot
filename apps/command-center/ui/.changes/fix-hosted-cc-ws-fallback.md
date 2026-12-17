@@ -1,0 +1,1 @@
+- Opening the hosted Command Center (farmslot.io/cc) in a browser with no saved gateway now shows the first-connection screen without dialing a same-origin `/ws` that the static site does not serve. A gateway-served Command Center still connects to its own `/ws`.

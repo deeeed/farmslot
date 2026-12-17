@@ -88,13 +88,6 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `chat.context`            | na       |             |     | Command Center chat surface (web UI).                                      |
 | `chat.sessionContext`     | na       |             |     | Command Center chat surface (web UI).                                      |
 
-## clip.\*
-
-| Method      | Surface       | CLI command     | TUI | Note                                                                                |
-| ----------- | ------------- | --------------- | --- | ----------------------------------------------------------------------------------- |
-| `clip.push` | typed-command | `farmslot clip` |     | Backwards-compatible alias for drop.push (`farmslot drop`).                         |
-| `clip.list` | na            |                 |     | Backwards-compatible alias for drop.list (Command Center and Companion Drops list). |
-
 ## config.\*
 
 | Method                               | Surface       | CLI command                          | TUI | Note                                                                                                 |
@@ -322,6 +315,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `native.session.rename`            | typed-command | `farmslot chat rename <target> <name>`         |     | Assign or clear a friendly single-line alias on a standalone native session.                             |
 | `native.session.links.update`      | rpc-only      |                                                |     | Edit owned session links.                                                                                |
 | `native.session.list`              | typed-command | `farmslot chat list`                           | yes | List active native sessions across execution nodes.                                                      |
+| `native.session.search`            | typed-command | `farmslot chat search`                         |     |                                                                                                          |
 | `native.session.attachment.upload` | rpc-only      |                                                |     | Chunked multimodal attachment staging for an owned native session on its execution node.                 |
 | `native.session.send`              | typed-command | `farmslot chat send <target> --message <text>` | yes | Deliver a prompt or mid-turn steer (farmslot chat steer) atomically to a native session.                 |
 | `native.session.respond`           | tui           |                                                | yes | Respond inline to approval.requested and question.requested prompts in farmslot chat.                    |
@@ -360,6 +354,12 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | Method              | Surface  | CLI command | TUI | Note                                                                                           |
 | ------------------- | -------- | ----------- | --- | ---------------------------------------------------------------------------------------------- |
 | `operator.snapshot` | rpc-only |             |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
+
+## packs.\*
+
+| Method                    | Surface  | CLI command | TUI | Note                     |
+| ------------------------- | -------- | ----------- | --- | ------------------------ |
+| `packs.autoUpdate.status` | rpc-only |             |     | Pack auto-update status. |
 
 ## pairing.\*
 

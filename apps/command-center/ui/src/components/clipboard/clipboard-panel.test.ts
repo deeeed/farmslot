@@ -6,14 +6,12 @@ import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import type { DropItem } from '@farmslot/protocol';
 
 import {
-  clipBadgeLabel,
   deriveClipboardSources,
   deriveDropSources,
   dropBadgeLabel,
   dropPreviewNotice,
   filterClipboardItems,
   filterDropItems,
-  formatClipBytes,
   formatDropBytes,
   isBlockedDropFrameViolation,
   isImageArtifact,
@@ -61,7 +59,7 @@ const sampleDrops: DropItem[] = [
       fileName: 'shot.png',
       byteLength: 1024 * 1024,
       sha256: 'b'.repeat(64),
-      path: '/api/clips/art-png/content',
+      path: '/api/drops/art-png/content',
     },
     createdAt: '2026-12-03T09:00:00.000Z',
   },
@@ -112,8 +110,6 @@ test('filterDropItems filters by kind, source, and search across tags/slug/filen
 });
 
 test('dropBadgeLabel, formatDropBytes, and isImageArtifact classify drop metadata', () => {
-  assert.equal(dropBadgeLabel, clipBadgeLabel);
-  assert.equal(formatDropBytes, formatClipBytes);
   assert.equal(dropBadgeLabel(sampleDrops[0]!), 'HTML');
   assert.equal(dropBadgeLabel(sampleDrops[1]!), 'IMG');
   assert.equal(dropBadgeLabel(sampleDrops[2]!), 'LINK');
@@ -127,7 +123,7 @@ test('dropBadgeLabel, formatDropBytes, and isImageArtifact classify drop metadat
   assert.equal(formatDropBytes(1024 * 1024), '1.00 MB');
 });
 
-test('resolveDropShareViewerUrl strips grant tokens and respects gateway/path namespace', () => {
+test('resolveDropShareViewerUrl strips grant tokens and falls back to the /drops/ viewer', () => {
   assert.equal(
     resolveDropShareViewerUrl(
       'https://gw.example',
@@ -140,18 +136,18 @@ test('resolveDropShareViewerUrl strips grant tokens and respects gateway/path na
     resolveDropShareViewerUrl(
       'https://gw.example',
       sampleDrops[1]!,
-      'https://gw.example/clips/art-png?_fs_clip=secret',
+      'https://gw.example/drops/art-png?_fs_drop=secret',
     ),
-    'https://gw.example/clips/art-png',
+    'https://gw.example/drops/art-png',
   );
-  // Without a grant yet, match artifact.path namespace so older gateways never 404.
+  // Without a grant yet, the viewer is `/drops/<slug-or-id>`.
   assert.equal(
     resolveDropShareViewerUrl('https://gw.example', sampleDrops[0]!),
     'https://gw.example/drops/farm-board',
   );
   assert.equal(
     resolveDropShareViewerUrl('https://gw.example', sampleDrops[1]!),
-    'https://gw.example/clips/art-png',
+    'https://gw.example/drops/art-png',
   );
 });
 
@@ -276,15 +272,15 @@ test('a pinned drop distinguishes pending, failed and complete list reads', () =
     'Read failed',
   );
   assert.equal(
-    dropPreviewNotice({ status: 'ready', data: { clips: [] } }, true),
+    dropPreviewNotice({ status: 'ready', data: { drops: [] } }, true),
     'The selected drop is unavailable.',
   );
-  assert.equal(dropPreviewNotice({ status: 'ready', data: { clips: [] } }, false), undefined);
+  assert.equal(dropPreviewNotice({ status: 'ready', data: { drops: [] } }, false), undefined);
 });
 
 test('a failed refresh keeps the selected drop preview when cached data exists', () => {
   const error = { code: 'OFFLINE', message: 'Refresh failed' };
-  const data = { clips: sampleDrops };
+  const data = { drops: sampleDrops };
   assert.equal(dropPreviewNotice({ status: 'stale', data, error }, false), undefined);
   assert.equal(
     dropPreviewNotice({ status: 'error', data: undefined, error }, false),

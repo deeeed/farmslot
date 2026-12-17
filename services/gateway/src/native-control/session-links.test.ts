@@ -7,6 +7,7 @@ import { after, beforeEach, test } from 'node:test';
 import {
   applyNativeSessionLinksUpdate,
   type NativeSessionSummary,
+  normalizeNativeSessionSearchParams,
   type Principal,
 } from '@farmslot/protocol';
 
@@ -22,6 +23,17 @@ const { createGatewayAuthRuntime } = await import('../security/auth.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
 const links = await import('./session-links.js');
 const { SessionLinksIndex, SessionLinksStore } = await import('./session-links-store.js');
+const { searchSessionLinks } = await import('./session-links-search.js');
+
+/** Alice's sessions matching free text, through the production search. */
+function search(index: ReturnType<typeof SessionLinksIndex.open>['index'], text: string) {
+  const params = normalizeNativeSessionSearchParams({ query: text });
+  assert.ok(params.ok, text);
+  return searchSessionLinks(index, [{ owner: 'alice' }], params.value).hits.map((hit) => ({
+    executionNodeId: hit.executionNodeId,
+    sessionId: hit.sessionId,
+  }));
+}
 
 /** Node 22.14 and 22.15 ship SQLite without FTS5; the index must fall back there. */
 const FTS5 = (() => {
@@ -130,7 +142,7 @@ test('records are atomic JSON files and a rebuild keeps manual links and dismiss
     assert.equal(index.linkKeys('session_prs', local(PARENT)).length, 2);
     index.rebuild(new SessionLinksStore(records).all());
     assert.equal(index.linkKeys('session_prs', local(PARENT)).length, 2);
-    assert.deepEqual(index.search('farmslot'), [local(PARENT)]);
+    assert.deepEqual(search(index, 'farmslot'), [local(PARENT)]);
   } finally {
     console.warn = warn;
   }
@@ -225,7 +237,7 @@ test('255 attributed drops keep the projection capped and every drop reachable a
   assert.equal(store.get(local(PARENT))?.autoOverflow.dropIds.length, 205);
   const reachable = () => {
     for (const drop of [id(1), id(51), id(251), id(255)]) {
-      assert.deepEqual(index.search(drop), [local(PARENT)], drop);
+      assert.deepEqual(search(index, drop), [local(PARENT)], drop);
       assert.deepEqual(index.sessionsLinkedTo('session_drops', drop), [local(PARENT)], drop);
     }
     assert.equal(index.linkKeys('session_drops', local(PARENT)).length, 255);
@@ -256,11 +268,11 @@ test('search uses FTS5 where SQLite has it and LIKE over normalized rows everywh
         tickets: [{ tracker: 'jira', key: 'MM-7', source: 'manual', attachedAt: 'now' }],
       },
     });
-    assert.deepEqual(index.search('Old'), [], `fts=${fts}`);
-    assert.deepEqual(index.search('renamed'), [local(PARENT)], `fts=${fts}`);
-    assert.deepEqual(index.search('lane'), [local(PARENT)], `fts=${fts}`);
-    assert.deepEqual(index.search('MM-7'), [local(CHILD)], `fts=${fts}`);
-    if (!index.ftsEnabled) assert.deepEqual(index.search('0%'), [], 'LIKE wildcards are escaped');
+    assert.deepEqual(search(index, 'Old'), [], `fts=${fts}`);
+    assert.deepEqual(search(index, 'renamed'), [local(PARENT)], `fts=${fts}`);
+    assert.deepEqual(search(index, 'lane'), [local(PARENT)], `fts=${fts}`);
+    assert.deepEqual(search(index, 'MM-7'), [local(CHILD)], `fts=${fts}`);
+    if (!index.ftsEnabled) assert.deepEqual(search(index, '0%'), [], 'LIKE wildcards are escaped');
     index.close();
   }
 });

@@ -14,15 +14,12 @@ import { useDropOpenContext, useDrops } from './use-clips';
 
 export const DROP_BANNER_SHOWN_MS = 4000;
 export const DROP_BANNER_ACTIONABLE_SHOWN_MS = 6000;
-export const CLIP_BANNER_SHOWN_MS = DROP_BANNER_SHOWN_MS;
-export const CLIP_BANNER_ACTIONABLE_SHOWN_MS = DROP_BANNER_ACTIONABLE_SHOWN_MS;
 
 export function dropBannerDurationMs(drop: DropItem): number {
   return resolveActionableDropLink(drop.text)
     ? DROP_BANNER_ACTIONABLE_SHOWN_MS
     : DROP_BANNER_SHOWN_MS;
 }
-export const clipBannerDurationMs = dropBannerDurationMs;
 
 export function ClipBannerCard({
   clip,
@@ -114,7 +111,7 @@ export function ClipBanner() {
   useEffect(() => {
     // Only a current gateway answer counts: saved drops from an earlier session are not news.
     if (state.status !== 'ready' || !state.data) return;
-    const drops = state.data.clips;
+    const drops = state.data.drops;
     if (!seen.current) {
       seen.current = new Set(drops.map(({ id }) => id));
       return;

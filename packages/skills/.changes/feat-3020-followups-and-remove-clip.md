@@ -1,0 +1,1 @@
+- **Breaking:** remove the `farmslot-clip` skill. Use `farmslot-drop`.

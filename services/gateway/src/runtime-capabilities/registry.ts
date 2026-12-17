@@ -77,6 +77,13 @@ export class RuntimeCapabilityRegistry {
     return getCapabilityStatus(this.ctx, params);
   }
 
+  /** Single-read check for any active lease without per-slot catalog lookups. */
+  async hasHeldLeases(): Promise<boolean> {
+    await this.ctx.initialize();
+    const snapshot = await this.ctx.options.store.load();
+    return snapshot.leases.some((lease) => lease.state !== 'released' && lease.state !== 'error');
+  }
+
   /** Lifecycle ownership inspection needs a snapshot after in-flight provider starts settle. */
   async settledStatus(slotId: string): Promise<RuntimeCapabilityStatusResult> {
     return settledCapabilityStatus(this.ctx, slotId);

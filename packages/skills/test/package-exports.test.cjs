@@ -21,7 +21,6 @@ for (const skillName of [
   'packet',
   'farmslot-session',
   'farmslot-drop',
-  'farmslot-clip',
   'task-resume',
   'retro-bulk',
   'worker-template-quality',

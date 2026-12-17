@@ -85,14 +85,29 @@ function applyErrorEvent(
   if (event.data?.willRetry !== true) markSessionContextTooLarge(record, detail);
 }
 
+/**
+ * A question the runner still waits on (an async subagent asked it) outlives the turn, so queued
+ * input stays held until it is answered instead of reaching the runner past it.
+ */
+function keepOpenQuestions(record: SessionRecord): void {
+  for (const [id, pending] of record.pendingRequests)
+    if (
+      pending.type !== 'question.requested' ||
+      !pending.nativeId ||
+      !record.adapter?.holdsRequest?.(pending.nativeId)
+    )
+      record.pendingRequests.delete(id);
+}
+
 function applyTurnCompleted(
   record: SessionRecord,
   event: NativeEventInput,
   enriched: NativeSessionEvent,
   structuredResult: NativeSessionEvent['structuredResult'],
 ): void {
-  if (record.info.state !== 'closing') record.info.state = 'idle';
-  record.pendingRequests.clear();
+  keepOpenQuestions(record);
+  if (record.info.state !== 'closing')
+    record.info.state = record.pendingRequests.size ? 'waiting' : 'idle';
   delete record.info.turnStartedAt;
   const priorContextTooLarge = record.turnContextTooLarge;
   record.turnContextTooLarge = undefined;
@@ -196,7 +211,8 @@ function applyApprovalResolved(
     removed += 1;
   }
   if (removed > 0 && record.pendingRequests.size === 0 && record.info.state === 'waiting') {
-    record.info.state = 'running';
+    // An answer after the turn ended leaves the session idle, and its queued input drains.
+    record.info.state = record.info.turnStartedAt ? 'running' : 'idle';
   }
 }
 
@@ -325,7 +341,10 @@ export function appendSessionEvent(
     state.scheduleQueuedInput(record);
   } else if (event.type === 'command.accepted' && event.data?.startsOwnTurn === true) {
     record.turnEnd?.abandon('The next turn started before its predecessor could be checkpointed');
-  } else if (event.type === 'error' && event.data?.steerReplayMissing === true) {
+  } else if (
+    (event.type === 'error' && event.data?.steerReplayMissing === true) ||
+    (event.type === 'approval.resolved' && record.info.state === 'idle')
+  ) {
     state.scheduleQueuedInput(record);
   }
 }

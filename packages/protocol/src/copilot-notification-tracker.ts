@@ -1,3 +1,13 @@
+import { conversationDeltaReader } from './client-cache/native-conversation.js';
+import {
+  findCoalesceSegmentIndex,
+  nativeTimeline,
+  type NativeTimelineEntry,
+} from './client-cache/native-history.js';
+import {
+  type CardReceiptLookup,
+  extractConversationArtifacts,
+} from './native-session-models/artifacts.js';
 import {
   type NativeSessionEvent,
   NativeSessionEventTypes,
@@ -14,7 +24,8 @@ export interface CopilotAlertEvent {
 }
 
 export interface CopilotConversationSnapshotInput {
-  session: Pick<NativeSessionInfo, 'id' | 'state'>;
+  session: Pick<NativeSessionInfo, 'id' | 'state'> &
+    Partial<Pick<NativeSessionInfo, 'executionNodeId'>>;
   events: readonly NativeSessionEvent[];
 }
 
@@ -127,24 +138,95 @@ function collectAllCardIds(events: readonly NativeSessionEvent[]): Set<string> {
   return ids;
 }
 
-const ACTIONABLE_CARD_KINDS = new Set<NativeInteractiveCard['kind']>([
-  'choice',
-  'confirm',
-  'dispatch',
-  'review-gate',
-]);
-
 /**
- * True while Co-Pilot waits on the operator: a pending approval or question (`waiting`), or an
- * actionable card in the latest turn that no later operator message has answered yet.
+ * True while Co-Pilot waits on the operator: a pending approval or question (`waiting`), or a
+ * decision card anywhere in the conversation that is still open. A card closes when the operator
+ * answers or dismisses it (its receipt in `cardReceipts`, keyed like the transcript's card keys),
+ * when a later user turn carries its formatted reply, or when a later card with the same `id`
+ * replaces it. Queued worker callbacks and other plain turns never close a card.
  */
 export function copilotConversationNeedsAttention(
   snapshot: CopilotConversationSnapshotInput,
+  cardReceipts?: CardReceiptLookup,
+  previous?: readonly NativeTimelineEntry[],
 ): boolean {
   if (snapshot.session.state === 'waiting') return true;
-  return extractAssistantText(latestTurnEvents(snapshot.events)).cards.some((card) =>
-    ACTIONABLE_CARD_KINDS.has(card.kind),
-  );
+  return hasOpenDecisionCard(timelineOf(snapshot, previous), snapshot, cardReceipts);
+}
+
+function timelineOf(
+  snapshot: CopilotConversationSnapshotInput,
+  previous?: readonly NativeTimelineEntry[],
+): NativeTimelineEntry[] {
+  return nativeTimeline([...snapshot.events], previous, { includeThinking: true });
+}
+
+function sessionScopeOf(snapshot: CopilotConversationSnapshotInput): string {
+  return `${snapshot.session.executionNodeId ?? 'local'}:${snapshot.session.id}`;
+}
+
+function hasOpenDecisionCard(
+  entries: readonly NativeTimelineEntry[],
+  snapshot: CopilotConversationSnapshotInput,
+  cardReceipts?: CardReceiptLookup,
+): boolean {
+  return extractConversationArtifacts(entries, {
+    sessionScope: sessionScopeOf(snapshot),
+    cardReceipts,
+  }).some((item) => item.decisionState === 'open');
+}
+
+const CARDLESS_STREAM_EVENT_TYPES = new Set<string>([
+  NativeSessionEventTypes.TEXT_DELTA,
+  NativeSessionEventTypes.THINKING_DELTA,
+  NativeSessionEventTypes.TOOL_OUTPUT_DELTA,
+]);
+
+type Rows = readonly NativeSessionEvent[];
+/** The rows of each delta that cannot change a card, linked to the rows it was applied to. */
+const cardlessDeltas = new WeakMap<Rows, { previous: Rows; depth: number }>();
+
+/**
+ * Links a delta that evicted nothing, so it changed only appended rows, tool rows and the one text
+ * or thinking row it extends, and that cannot complete or break a card: no backtick, which every
+ * fence line needs, in its text or the last line it extends (a fence closed by `\r`, then `\n`).
+ * Links reach back at most 16 deltas, so they hold no more arrays.
+ */
+const linkCardlessDelta: (typeof conversationDeltaReader)['read'] = (
+  previous,
+  update,
+  { events },
+) => {
+  const before = cardlessDeltas.get(previous.events);
+  if (before?.depth === 16) cardlessDeltas.delete(previous.events);
+  const chunks = update.page.events.filter((event) => event.sequence > previous.cursor);
+  const text = chunks.find((event) => event.type === NativeSessionEventTypes.TEXT_DELTA);
+  const parent = update.page.session?.nativeSessionId || previous.session?.nativeSessionId;
+  const index = text ? findCoalesceSegmentIndex(previous.events, text, (row) => row, parent) : -1;
+  const prior = previous.events[index]?.text ?? '';
+  if (
+    events[0]?.sequence === previous.events[0]?.sequence &&
+    !prior.includes('`', prior.lastIndexOf('\n') + 1) &&
+    chunks.every(
+      (chunk) =>
+        CARDLESS_STREAM_EVENT_TYPES.has(chunk.type) &&
+        (chunk.type !== NativeSessionEventTypes.TEXT_DELTA || !chunk.text?.includes('`')),
+    )
+  )
+    cardlessDeltas.set(events, {
+      previous: previous.events,
+      depth: ((before?.depth ?? 0) % 16) + 1,
+    });
+};
+
+/** True when `events` follows `seen`, the rows last evaluated, by linked deltas, reading no row. */
+function onlyCardlessChanges(events: Rows, seen: Rows | undefined): boolean {
+  for (let rows = events; rows !== seen; ) {
+    const link = cardlessDeltas.get(rows);
+    if (!link) return false;
+    rows = link.previous;
+  }
+  return true;
 }
 
 /**
@@ -160,6 +242,18 @@ export class CopilotConversationAlertTracker {
   private lastSeenSequence = 0;
   private notifiedTurns = new Set<string>();
   private notifiedCards = new Set<string>();
+  private timeline: NativeTimelineEntry[] = [];
+  private attention?: {
+    scope: string;
+    cardReceipts?: CardReceiptLookup;
+    events: readonly NativeSessionEvent[];
+    open: boolean;
+  };
+  private observed?: readonly NativeSessionEvent[];
+
+  constructor() {
+    conversationDeltaReader.read = linkCardlessDelta;
+  }
 
   reset(): void {
     this.sessionId = undefined;
@@ -169,6 +263,9 @@ export class CopilotConversationAlertTracker {
     this.lastSeenSequence = 0;
     this.notifiedTurns.clear();
     this.notifiedCards.clear();
+    this.timeline = [];
+    this.attention = undefined;
+    this.observed = undefined;
   }
 
   private remember(set: Set<string>, key: string): boolean {
@@ -181,12 +278,53 @@ export class CopilotConversationAlertTracker {
     return true;
   }
 
-  needsAttention(snapshot: CopilotConversationSnapshotInput): boolean {
-    return copilotConversationNeedsAttention(snapshot);
+  /**
+   * Like `copilotConversationNeedsAttention`, reusing the previous snapshot's timeline entries.
+   * Streamed chunks that cannot complete a card keep the last answer without rebuilding the
+   * timeline, so pass the conversation reducer's snapshots unchanged and the same `cardReceipts`
+   * object until the receipts change. A chunk that can close a card fence is always evaluated.
+   */
+  needsAttention(
+    snapshot: CopilotConversationSnapshotInput,
+    cardReceipts?: CardReceiptLookup,
+  ): boolean {
+    if (snapshot.session.state === 'waiting') return true;
+    const { events } = snapshot;
+    const scope = sessionScopeOf(snapshot);
+    const last = this.attention;
+    if (
+      last?.scope === scope &&
+      last.cardReceipts === cardReceipts &&
+      onlyCardlessChanges(events, last.events)
+    ) {
+      last.events = events;
+      return last.open;
+    }
+    this.timeline = timelineOf(snapshot, this.timeline);
+    const open = hasOpenDecisionCard(this.timeline, snapshot, cardReceipts);
+    this.attention = { scope, cardReceipts, events, open };
+    return open;
+  }
+
+  /**
+   * True when only streamed chunks that cannot complete a card or a turn arrived since the last
+   * observed snapshot: they raise no alert, so `observe` skips its rescan.
+   */
+  private streamedWithoutAlert({ session, events }: CopilotConversationSnapshotInput): boolean {
+    const seen = this.observed;
+    this.observed = events;
+    // Skipped chunks hold no turn.completed, the only event `lastSeenSequence` looks for.
+    return (
+      this.hydrated &&
+      this.sessionId === session.id &&
+      this.lastSessionState === session.state &&
+      onlyCardlessChanges(events, seen)
+    );
   }
 
   observe(snapshot: CopilotConversationSnapshotInput, ready: boolean): CopilotAlertEvent[] {
     if (!ready) return [];
+    if (this.streamedWithoutAlert(snapshot)) return [];
     const { session, events } = snapshot;
     const maxSeq = events.reduce((max, event) => (event.sequence > max ? event.sequence : max), 0);
 

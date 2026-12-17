@@ -6,19 +6,17 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { CLIP_GRANT_PARAM, DROP_GRANT_PARAM, type Principal } from '@farmslot/protocol';
+import { DROP_GRANT_PARAM, type Principal } from '@farmslot/protocol';
 
-import { clearClipsForTests, clipPush, dropPush, setClipsDirForTests } from '../methods/clip.js';
+import { clearClipsForTests, dropPush, setClipsDirForTests } from '../methods/clip.js';
 import { createGatewayAuthRuntime, initializeGatewayIdentity } from '../security/auth.js';
 
 import {
-  CLIP_ARTIFACT_VIEWER_CSP,
-  createClipArtifactGrants,
+  createDropArtifactGrants,
   DROP_ARTIFACT_VIEWER_CSP,
   dropArtifactContentCsp,
-  isClipHttpRoute,
   isDropHttpRoute,
-  serveClipHttpRequest,
+  serveDropHttpRequest,
 } from './clip-http.js';
 
 const adminPrincipal: Principal = {
@@ -50,10 +48,10 @@ function setupAuthenticatedGateway(t: test.TestContext) {
   const operatorToken = runtime.writer.issueCredential(operator.id, 'operator-client').secret;
 
   let currentNow = 1_700_000_000_000;
-  const grants = createClipArtifactGrants(() => currentNow);
+  const grants = createDropArtifactGrants(() => currentNow);
 
   const server = createServer((req, res) => {
-    void serveClipHttpRequest(req, res, runtime, grants);
+    void serveDropHttpRequest(req, res, runtime, grants);
   });
 
   t.after(async () => {
@@ -80,7 +78,7 @@ async function listen(server: ReturnType<typeof createServer>): Promise<string> 
   return `http://127.0.0.1:${port}`;
 }
 
-test('isDropHttpRoute and isClipHttpRoute match canonical /drops/* and legacy /clips/* routes', () => {
+test('isDropHttpRoute matches /drops/* and /api/drops/* only', () => {
   assert.equal(isDropHttpRoute('/api/drops/farm-board/content'), true);
   assert.equal(isDropHttpRoute('/api/drops/farm-board/grant'), true);
   assert.equal(isDropHttpRoute('/drops/farm-board'), true);
@@ -88,13 +86,11 @@ test('isDropHttpRoute and isClipHttpRoute match canonical /drops/* and legacy /c
   assert.equal(isDropHttpRoute('/api/drops/a/b/content'), false);
   assert.equal(isDropHttpRoute('/drops/'), false);
 
-  assert.equal(isClipHttpRoute('/api/clips/farm-board/content'), true);
-  assert.equal(isClipHttpRoute('/api/clips/farm-board/grant'), true);
-  assert.equal(isClipHttpRoute('/clips/farm-board'), true);
-  assert.equal(isClipHttpRoute('/clips/farm-board?_fs_clip=abc'), true);
-  assert.equal(isClipHttpRoute('/api/clips/a/b/content'), false);
-  assert.equal(isClipHttpRoute('/api/file?slotId=1'), false);
-  assert.equal(isClipHttpRoute('/clips/'), false);
+  assert.equal(isDropHttpRoute('/api/file?slotId=1'), false);
+  // The removed `/clips/*` and `/api/clips/*` aliases are no longer drop routes.
+  assert.equal(isDropHttpRoute('/api/clips/farm-board/content'), false);
+  assert.equal(isDropHttpRoute('/api/clips/farm-board/grant'), false);
+  assert.equal(isDropHttpRoute('/clips/farm-board'), false);
 });
 
 test('enforces admin auth, strict sandbox CSP headers, grant expiry, and XSS escaping', async (t) => {
@@ -103,7 +99,7 @@ test('enforces admin auth, strict sandbox CSP headers, grant expiry, and XSS esc
 
   const htmlPayload =
     '<!doctype html><html><body><h1>Board</h1><script>window.x=1</script></body></html>';
-  const { clip } = clipPush(adminPrincipal, {
+  const { drop: clip } = dropPush(adminPrincipal, {
     label: 'Board <script>alert(1)</script>',
     source: 'lead',
     sourceKind: 'copilot',
@@ -117,25 +113,25 @@ test('enforces admin auth, strict sandbox CSP headers, grant expiry, and XSS esc
   });
 
   // Unauthenticated access is rejected (401).
-  const unauthContent = await fetch(`${baseUrl}/api/clips/${clip.id}/content`);
+  const unauthContent = await fetch(`${baseUrl}/api/drops/${clip.id}/content`);
   assert.equal(unauthContent.status, 401);
-  const unauthViewer = await fetch(`${baseUrl}/clips/farm-board`);
+  const unauthViewer = await fetch(`${baseUrl}/drops/farm-board`);
   assert.equal(unauthViewer.status, 401);
 
   // Non-admin operator is forbidden (403).
-  const opContent = await fetch(`${baseUrl}/api/clips/${clip.id}/content`, {
+  const opContent = await fetch(`${baseUrl}/api/drops/${clip.id}/content`, {
     headers: { Authorization: `Bearer ${operatorToken}` },
   });
   assert.equal(opContent.status, 403);
 
   // Traversal / malformed identifiers are rejected immediately with 400.
-  const badKey = await fetch(`${baseUrl}/api/clips/..%2Fsecret/content`, {
+  const badKey = await fetch(`${baseUrl}/api/drops/..%2Fsecret/content`, {
     headers: { Authorization: `Bearer ${adminToken}` },
   });
   assert.equal(badKey.status, 400);
 
   // Admin Bearer token succeeds on content endpoint with strict sandbox CSP + nosniff + no-store.
-  const contentRes = await fetch(`${baseUrl}/api/clips/farm-board/content`, {
+  const contentRes = await fetch(`${baseUrl}/api/drops/farm-board/content`, {
     headers: { Authorization: `Bearer ${adminToken}` },
   });
   assert.equal(contentRes.status, 200);
@@ -147,11 +143,11 @@ test('enforces admin auth, strict sandbox CSP headers, grant expiry, and XSS esc
   assert.equal(await contentRes.text(), htmlPayload);
 
   // Admin Bearer token on viewer shell renders escaped title + sandboxed iframe with fresh content grant.
-  const viewerRes = await fetch(`${baseUrl}/clips/farm-board`, {
+  const viewerRes = await fetch(`${baseUrl}/drops/farm-board`, {
     headers: { Authorization: `Bearer ${adminToken}` },
   });
   assert.equal(viewerRes.status, 200);
-  assert.equal(viewerRes.headers.get('content-security-policy'), CLIP_ARTIFACT_VIEWER_CSP);
+  assert.equal(viewerRes.headers.get('content-security-policy'), DROP_ARTIFACT_VIEWER_CSP);
   assert.equal(viewerRes.headers.get('cross-origin-opener-policy'), 'same-origin');
   assert.equal(viewerRes.headers.get('x-content-type-options'), 'nosniff');
   const viewerHtml = await viewerRes.text();
@@ -159,36 +155,36 @@ test('enforces admin auth, strict sandbox CSP headers, grant expiry, and XSS esc
   assert.doesNotMatch(viewerHtml, /<script>alert\(1\)<\/script>/);
   assert.match(
     viewerHtml,
-    /<iframe class="frame" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="\/api\/clips\//,
+    /<iframe class="frame" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="\/api\/drops\//,
   );
   assert.doesNotMatch(viewerHtml, /allow-same-origin/);
   assert.match(dropArtifactContentCsp(), /allow-popups allow-popups-to-escape-sandbox/);
   assert.doesNotMatch(dropArtifactContentCsp(), /allow-same-origin/);
 
   // Extract iframe src grant URL and verify it loads content without cookies or Authorization header.
-  const srcMatch = /src="(\/api\/clips\/[^"]+)"/.exec(viewerHtml);
+  const srcMatch = /src="(\/api\/drops\/[^"]+)"/.exec(viewerHtml);
   assert.ok(srcMatch, 'expected signed iframe src');
   const iframeRes = await fetch(`${baseUrl}${srcMatch[1]!.replaceAll('&amp;', '&')}`);
   assert.equal(iframeRes.status, 200);
   assert.equal(iframeRes.headers.get('content-security-policy'), dropArtifactContentCsp());
   assert.equal(await iframeRes.text(), htmlPayload);
 
-  // POST /api/clips/:id/grant issues short-lived signed contentUrl + viewerUrl.
-  const grantRes = await fetch(`${baseUrl}/api/clips/farm-board/grant`, {
+  // POST /api/drops/:id/grant issues short-lived signed contentUrl + viewerUrl.
+  const grantRes = await fetch(`${baseUrl}/api/drops/farm-board/grant`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${adminToken}` },
   });
   assert.equal(grantRes.status, 201);
   const grant = (await grantRes.json()) as { contentUrl: string; viewerUrl: string };
-  assert.ok(grant.contentUrl.includes(`${CLIP_GRANT_PARAM}=`));
-  assert.ok(grant.viewerUrl.includes(`${CLIP_GRANT_PARAM}=`));
+  assert.ok(grant.contentUrl.includes(`${DROP_GRANT_PARAM}=`));
+  assert.ok(grant.viewerUrl.includes(`${DROP_GRANT_PARAM}=`));
 
   // Viewer grant works without headers, and fails if used on content endpoint (scope bound!).
   const grantedViewer = await fetch(`${baseUrl}${grant.viewerUrl}`);
   assert.equal(grantedViewer.status, 200);
-  const viewerToken = new URL(grant.viewerUrl, baseUrl).searchParams.get(CLIP_GRANT_PARAM)!;
+  const viewerToken = new URL(grant.viewerUrl, baseUrl).searchParams.get(DROP_GRANT_PARAM)!;
   const wrongScope = await fetch(
-    `${baseUrl}/api/clips/${clip.id}/content?${CLIP_GRANT_PARAM}=${encodeURIComponent(viewerToken)}`,
+    `${baseUrl}/api/drops/${clip.id}/content?${DROP_GRANT_PARAM}=${encodeURIComponent(viewerToken)}`,
   );
   assert.equal(wrongScope.status, 401);
 
@@ -202,7 +198,7 @@ test('viewer escapes markdown artifacts and renders image artifacts safely', asy
   const { server, adminToken } = setupAuthenticatedGateway(t);
   const baseUrl = await listen(server);
 
-  const md = clipPush(adminPrincipal, {
+  const md = dropPush(adminPrincipal, {
     label: 'Release Notes',
     artifact: {
       contentBase64: Buffer.from('# Hello\n<img src=x onerror=alert(1)>', 'utf8').toString(
@@ -211,9 +207,9 @@ test('viewer escapes markdown artifacts and renders image artifacts safely', asy
       contentType: 'text/markdown',
       fileName: 'notes.md',
     },
-  }).clip;
+  }).drop;
 
-  const mdViewer = await fetch(`${baseUrl}/clips/${md.id}`, {
+  const mdViewer = await fetch(`${baseUrl}/drops/${md.id}`, {
     headers: { Authorization: `Bearer ${adminToken}` },
   });
   assert.equal(mdViewer.status, 200);
@@ -226,20 +222,20 @@ test('viewer escapes markdown artifacts and renders image artifacts safely', asy
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=',
     'base64',
   );
-  const img = clipPush(adminPrincipal, {
+  const img = dropPush(adminPrincipal, {
     label: 'Screenshot',
     artifact: {
       contentBase64: pngBytes.toString('base64'),
       contentType: 'image/png',
       fileName: 'shot.png',
     },
-  }).clip;
+  }).drop;
 
-  const imgViewer = await fetch(`${baseUrl}/clips/${img.id}`, {
+  const imgViewer = await fetch(`${baseUrl}/drops/${img.id}`, {
     headers: { Authorization: `Bearer ${adminToken}` },
   });
   assert.equal(imgViewer.status, 200);
-  assert.match(await imgViewer.text(), /<img class="img-view" src="\/api\/clips\//);
+  assert.match(await imgViewer.text(), /<img class="img-view" src="\/api\/drops\//);
 });
 
 test('canonical /drops/* and /api/drops/* routes serve artifacts and scoped grants identically', async (t) => {
@@ -310,11 +306,22 @@ test('canonical /drops/* and /api/drops/* routes serve artifacts and scoped gran
   );
   assert.equal(wrongScope.status, 401);
 
-  // Legacy /clips/:slug resolves the exact same drop!
-  const legacyViewer = await fetch(`${baseUrl}/clips/live-drop-board`, {
+  // The removed /clips/* and /api/clips/* aliases answer 404 even for an admin.
+  for (const legacy of [
+    '/clips/live-drop-board',
+    `/api/clips/${drop.id}/content`,
+    `/api/clips/${drop.id}/content?_fs_clip=${encodeURIComponent(viewerToken)}`,
+  ]) {
+    const response = await fetch(`${baseUrl}${legacy}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(response.status, 404, legacy);
+  }
+  const legacyGrant = await fetch(`${baseUrl}/api/clips/live-drop-board/grant`, {
+    method: 'POST',
     headers: { Authorization: `Bearer ${adminToken}` },
   });
-  assert.equal(legacyViewer.status, 200);
+  assert.equal(legacyGrant.status, 404);
 
   // Expiry rejects granted URLs cleanly.
   advanceMs(16 * 60 * 1000);
