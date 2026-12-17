@@ -146,7 +146,7 @@ function exitedPid(): number {
   return Number(child.stdout.trim());
 }
 
-test('a host crash closes cleanly idle sessions and fails interrupted ones', () => {
+test('a host crash closes cleanly idle standalone sessions and fails interrupted ones and workers', () => {
   const state = makeState();
   try {
     const dead = exitedPid();
@@ -161,6 +161,11 @@ test('a host crash closes cleanly idle sessions and fails interrupted ones', () 
     const running = leftRunning('running', { state: 'running' });
     const waiting = leftRunning('waiting', { state: 'waiting' });
     const queued = leftRunning('queued', { state: 'idle' });
+    const worker = leftRunning('worker', {
+      state: 'idle',
+      workerManaged: true,
+      workerLeaseId: 'lease-1',
+    });
     queued.commands.set('c1', {
       commandId: 'c1',
       generation: 'gen-1',
@@ -170,7 +175,7 @@ test('a host crash closes cleanly idle sessions and fails interrupted ones', () 
       queued: true,
       text: 'next',
     });
-    for (const record of [idle, running, waiting, queued]) {
+    for (const record of [idle, running, waiting, queued, worker]) {
       state.sessions.set(record.info.id, record);
       persistRecord(state, record);
     }
@@ -194,7 +199,8 @@ test('a host crash closes cleanly idle sessions and fails interrupted ones', () 
     assert.equal(after('idle').processStopped, true);
     assert.equal(after('idle').resumesOnInput, true);
     assert.match(after('idle').recovery!, /stopped while this session was idle/);
-    for (const id of ['running', 'waiting', 'queued']) {
+    // A worker's run decides what happens to it, idle or not.
+    for (const id of ['running', 'waiting', 'queued', 'worker']) {
       assert.equal(after(id).state, 'failed', id);
       assert.match(after(id).recovery!, /Native host stopped\. Verify/, id);
     }

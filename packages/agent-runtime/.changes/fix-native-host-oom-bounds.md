@@ -1,4 +1,4 @@
 - Native hosts keep only a bounded window of recent events per session in memory and read older history pages from the session journal, so a long session no longer grows host memory without limit.
 - Settled sessions replayed for a read return to their dormant summary once more recent ones are read and nothing watches them.
 - Session journals write the runner command catalog only when it changes, drop exited child processes from the recorded process list, and retain tool events at a bounded size.
-- Closing a stopped failed session now closes it, and a session that was idle when its host crashed closes cleanly instead of being marked failed.
+- Closing a stopped failed session now closes it, and a standalone session that was idle when its host crashed closes cleanly instead of being marked failed (a crashed worker stays failed for its run to handle).

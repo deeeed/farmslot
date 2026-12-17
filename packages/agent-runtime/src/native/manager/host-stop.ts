@@ -111,8 +111,9 @@ export class HostStoppedSessions {
   /** Take in a session the previous host was still running. */
   add(record: SessionRecord, retiredHostPid: number | undefined): void {
     const clean = stoppedCleanly(record, retiredHostPid);
-    // A session with no turn, request or input in flight lost nothing with its host, crash or not.
-    const idle = hadNoInputInFlight(record);
+    // A standalone session with no turn, request or input in flight lost nothing with its host,
+    // crash or not. A crashed worker stays failed: its run decides what happens to it.
+    const idle = (clean || !record.info.workerManaged) && hadNoInputInFlight(record);
     const resumes =
       !record.info.workerManaged &&
       record.info.state !== 'closing' &&
