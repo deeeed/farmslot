@@ -1,0 +1,1 @@
+- Regenerate the gateway API reference to include `native.session.links.update`.

@@ -30,6 +30,38 @@ import type { ManagerState, SessionRecord } from './types.js';
 
 const processKey = (process: ProcessIdentity) => `${process.pid}:${process.identity}`;
 
+// ADR-079 server-injected native identity. Launch callers can never set these keys
+// (`BLOCKED_NATIVE_SESSION_ENV_KEYS`), so the supervisor and host own their values.
+export const NATIVE_SESSION_IDENTITY_ENV_KEYS = [
+  'FARMSLOT_NATIVE_EXECUTION_NODE_ID',
+  'FARMSLOT_NATIVE_SESSION_ID',
+] as const;
+
+/**
+ * The supervisor serves many sessions, so it carries only its node id. A session id inherited from
+ * the process that started it (a gateway run inside a chat session) must not leak into its host.
+ */
+export function nativeSupervisorEnvironment(
+  environment: NodeJS.ProcessEnv,
+  executionNodeId: string,
+): NodeJS.ProcessEnv {
+  const { FARMSLOT_NATIVE_SESSION_ID: _inherited, ...rest } = environment;
+  return { ...rest, FARMSLOT_NATIVE_EXECUTION_NODE_ID: executionNodeId };
+}
+
+/** Child agent processes learn the session they run in; these values win over inherited ones. */
+export function nativeSessionIdentityEnvironment(
+  environment: NodeJS.ProcessEnv,
+  executionNodeId: string,
+  sessionId: string,
+): NodeJS.ProcessEnv {
+  return {
+    ...environment,
+    FARMSLOT_NATIVE_EXECUTION_NODE_ID: executionNodeId,
+    FARMSLOT_NATIVE_SESSION_ID: sessionId,
+  };
+}
+
 /**
  * Record the runner's live process tree. A snapshot is the whole owned tree, so a recorded child
  * missing from it has exited and is dropped; the leader stays for cleanup evidence.
@@ -205,7 +237,7 @@ export async function launchAdapter(options: {
             persistRecord(state, record);
         },
         executable: resolved.executable,
-        env: runnerEnvironment,
+        env: nativeSessionIdentityEnvironment(runnerEnvironment, state.executionNodeId, info.id),
         processSandbox: hostProtection?.sandbox,
         ...(workerLaunch
           ? {
@@ -222,6 +254,7 @@ export async function launchAdapter(options: {
                       'DISABLE_OMX',
                       'DISABLE_OMC',
                       'FARMSLOT_SIGNAL_ATTEMPT_ID',
+                      ...NATIVE_SESSION_IDENTITY_ENV_KEYS,
                     ],
                   }
                 : {}),

@@ -21,11 +21,13 @@ import { dispatchQueueList } from '../methods/dispatch.js';
 import { nativeSessionRoute } from '../methods/native-session.js';
 import { terminalInput } from '../methods/terminal.js';
 import { workGraphGet, workGraphList } from '../methods/work-graph.js';
+import { withRunSessionAttribution } from '../native-control/session-links.js';
+import { nativeSessionLinksRoute } from '../native-control/session-links-route.js';
 import { nativeConversations } from '../resources/native-conversations.js';
 import { withRunSessionUsageContext } from '../runtime/run-session-usage-context.js';
 import { authorizeGatewayMethod } from '../security/authorization.js';
 import { assertNativeWorkerRpcAccess } from '../security/native-worker-access.js';
-import { runWithSessionOriginator } from '../security/work-originator.js';
+import { currentSessionPrincipal, runWithSessionOriginator } from '../security/work-originator.js';
 
 import { DOMAIN_ROUTE_HANDLERS } from './routes/index.js';
 import { handleNodeConnect } from './routes/node-connect.js';
@@ -78,7 +80,7 @@ function routeNativeSessionMethod(
     case Methods.NATIVE_SESSION_CLOSE:
       return {
         handled: true,
-        value: nativeSessionRoute(
+        value: nativeSessionLinksRoute(
           method,
           p,
           authorizeGatewayMethod(authRuntime, state, method),
@@ -111,6 +113,16 @@ function routeNativeControlMethod(
       };
     case Methods.NATIVE_SESSION_UNSUBSCRIBE:
       return { handled: true, value: unsubscribeNativeConversation(state, p) };
+    case Methods.NATIVE_SESSION_LINKS_UPDATE:
+      return {
+        handled: true,
+        value: nativeSessionLinksRoute(
+          method,
+          p,
+          authorizeGatewayMethod(authRuntime, state, method),
+          emit,
+        ),
+      };
     case Methods.NATIVE_PROFILE_LIST:
     case Methods.NATIVE_PROFILE_ADD:
     case Methods.NATIVE_PROFILE_STATUS:
@@ -227,11 +239,14 @@ async function routeAuthorizedMethod(
     context,
     attestationSession,
   );
-  const runRoute = await routeRunMethod(
-    method,
-    p,
-    createRunRouteContext(context, attestationSession),
-  );
+  const runContext = createRunRouteContext(context, attestationSession);
+  if (method === Methods.RUN_CREATE || method === Methods.RUN_CREATE_NATIVE)
+    return withRunSessionAttribution(currentSessionPrincipal(), p, async (params) => {
+      const created = await routeRunMethod(method, params, runContext);
+      if (!created.handled) throw new Error(`Unhandled run creation method: ${method}`);
+      return created.value;
+    });
+  const runRoute = await routeRunMethod(method, p, runContext);
   if (runRoute.handled) return runRoute.value;
 
   const nativeSession = routeNativeSessionMethod(method, p, context);

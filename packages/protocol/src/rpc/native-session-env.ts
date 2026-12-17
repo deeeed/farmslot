@@ -19,6 +19,7 @@ export const BLOCKED_NATIVE_SESSION_ENV_KEYS: ReadonlySet<string> = new Set([
   // Internal Farmslot host, transport, and worker routing/identity variables
   'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID',
   'FARMSLOT_NATIVE_EXECUTION_NODE_ID',
+  'FARMSLOT_NATIVE_SESSION_ID',
   'FARMSLOT_SIGNAL_ATTEMPT_ID',
   'FARMSLOT_TASK_DIR',
   'FARMSLOT_HARNESS_PROFILE',

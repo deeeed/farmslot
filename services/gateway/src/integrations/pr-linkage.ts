@@ -16,6 +16,7 @@ import {
 } from '@farmslot/protocol';
 
 import { isFollowUpFlow } from '../family-observability/context.js';
+import { attachRunPublication } from '../native-control/session-links.js';
 import { refreshRunLinks } from '../run-engine/run-links.js';
 import { commitRunPublication, getRun, getRunWithArchived, updateRun } from '../runs/store.js';
 
@@ -457,6 +458,7 @@ export async function recordRunPRPublication(
     },
     options.assertCurrent,
   );
+  attachRunPublication(runId, pr);
   // Historical updates must not re-enter live execution/backlog event projections.
   if (!committed.archivedAt) {
     try {

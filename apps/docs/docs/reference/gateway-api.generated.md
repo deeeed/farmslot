@@ -228,6 +228,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.editQueued`             | native           | bounded-write | —                                  | —                                  | Native Session EditQueued gateway method.             |
 | `native.session.ensure`                 | native           | bounded-write | —                                  | —                                  | Native Session Ensure gateway method.                 |
 | `native.session.interrupt`              | native           | bounded-write | —                                  | —                                  | Native Session Interrupt gateway method.              |
+| `native.session.links.update`           | native           | bounded-write | —                                  | —                                  | Native Session Links Update gateway method.           |
 | `native.session.list`                   | native           | read-only     | —                                  | —                                  | Native Session List gateway method.                   |
 | `native.session.read`                   | native           | read-only     | —                                  | —                                  | Native Session Read gateway method.                   |
 | `native.session.rename`                 | native           | bounded-write | —                                  | —                                  | Native Session Rename gateway method.                 |

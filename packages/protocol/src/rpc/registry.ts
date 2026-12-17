@@ -119,7 +119,6 @@ export const Methods = {
   ROADMAP_PROMOTION_DRAFT_GET: 'roadmap.promotionDraft.get',
   ROADMAP_PROMOTION_DRAFT_SAVE: 'roadmap.promotionDraft.save',
   ROADMAP_PROMOTE: 'roadmap.promote',
-
   // File transfer (progress-aware large copies)
   FILE_TRANSFER_SMOKE: 'file.transfer.smoke', // alias — prefer DIAGNOSTICS_FILE_TRANSFER_SMOKE
   DIAGNOSTICS_FILE_TRANSFER_SMOKE: 'diagnostics.fileTransfer.smoke',
@@ -156,6 +155,7 @@ export const Methods = {
   NATIVE_SESSION_UNSUBSCRIBE: 'native.session.unsubscribe',
   NATIVE_SESSION_SET_APPROVAL_MODE: 'native.session.setApprovalMode',
   NATIVE_SESSION_RENAME: 'native.session.rename',
+  NATIVE_SESSION_LINKS_UPDATE: 'native.session.links.update',
   NATIVE_SESSION_LIST: 'native.session.list',
   NATIVE_SESSION_ATTACHMENT_UPLOAD: 'native.session.attachment.upload',
   NATIVE_SESSION_SEND: 'native.session.send',

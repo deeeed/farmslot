@@ -201,6 +201,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'native.session.editQueued': { classification: 'native-owner' },
   'native.session.ensure': { classification: 'native-owner' },
   'native.session.interrupt': { classification: 'native-owner' },
+  'native.session.links.update': { classification: 'native-owner' },
   'native.session.list': { classification: 'native-owner' },
   'native.session.read': { classification: 'native-owner' },
   'native.session.rename': { classification: 'native-owner' },

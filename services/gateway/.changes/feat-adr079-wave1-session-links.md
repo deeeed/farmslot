@@ -1,0 +1,3 @@
+- Store one session-links record per native session beside native session state, with a derived `node:sqlite` index that rebuilds from those records without reading session journals.
+- Reject a native session launch whose parent is unknown or owned by another principal, and add principal-scoped `native.session.links.update` where removing an auto link keeps it dismissed.
+- Check a `drop.push` or `run.create` session claim against the authenticated principal, reject claims on another principal's session, and auto-link verified drops, runs, and their published PRs to the session.

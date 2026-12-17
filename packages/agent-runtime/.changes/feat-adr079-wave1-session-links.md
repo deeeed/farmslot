@@ -1,0 +1,1 @@
+- Inject `FARMSLOT_NATIVE_SESSION_ID` and `FARMSLOT_NATIVE_EXECUTION_NODE_ID` into every native runner process, and stop the supervisor from inheriting a session id from the process that started it.

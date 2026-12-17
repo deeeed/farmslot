@@ -184,7 +184,7 @@ function maybeReadExternalWorkspace(
     : undefined;
 }
 
-function authorizeNativeCaller(actingPrincipal: Principal) {
+export function authorizeNativeCaller(actingPrincipal: Principal) {
   const originator = currentSessionOriginator();
   if (originator.kind !== 'principal')
     throw new GatewayMethodError(
@@ -197,6 +197,13 @@ function authorizeNativeCaller(actingPrincipal: Principal) {
       'Native caller authority does not match its owner',
     );
   return nativeOwnerCanUseWorkers(actingPrincipal);
+}
+
+/** The native owner a route acts for: the caller's own scope, or an admin's standalone owner. */
+export function nativeRouteOwner(actingPrincipal: Principal, executionNodeId: string): string {
+  return isStandaloneAdmin(actingPrincipal)
+    ? standaloneOwner(actingPrincipal, executionNodeId)
+    : requireNativeSessionOwner();
 }
 
 export async function nativeSessionRoute(
