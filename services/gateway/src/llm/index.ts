@@ -24,6 +24,7 @@ import { resolveAuth } from './auth-resolve.js';
 import { registerCodexAstra, reportedLlmCost, requiresExactAstraProvider } from './codex-astra.js';
 import { CODEX_LB_PROVIDER, registerCodexLb } from './codex-lb.js';
 import { getLLMConfig } from './config.js';
+import { registerLiteLlm } from './litellm.js';
 import { LLM_TIERS, TIER_MAP } from './tiers.js';
 
 // pi-ai ≥0.82 replaces the module-level getModel/completeSimple/streamSimple
@@ -41,8 +42,7 @@ export const piCredentialStore = new InMemoryCredentialStore();
 const loadPiModels = lazyImport(() =>
   import('@earendil-works/pi-ai/providers/all').then((mod) => {
     const models = mod.builtinModels({ credentials: piCredentialStore });
-    registerCodexAstra(models);
-    registerCodexLb(models);
+    for (const register of [registerCodexAstra, registerCodexLb, registerLiteLlm]) register(models);
     return models;
   }),
 );

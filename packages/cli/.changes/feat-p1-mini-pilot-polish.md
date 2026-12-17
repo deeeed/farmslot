@@ -1,0 +1,4 @@
+- `farmslot run create --replace` archives a failed run on the same ticket/PR before creating, never an active one.
+- `farmslot pair --lan` on a gateway with no LAN address says no address matched `--lan` and suggests retrying without it, instead of suggesting `--lan --plaintext`.
+- Plain `farmslot pair` pairs as the sole person when the gateway also holds service principals.
+- `farmslot pair --scheme` accepts variant names (`development`, `preview`) and lists valid schemes on a bad value; `--open` on an iOS simulator pre-approves the scheme so the link opens without the "Open in" prompt.

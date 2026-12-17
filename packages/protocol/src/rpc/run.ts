@@ -149,9 +149,8 @@ export interface RunCreateParams {
   /** `none` skips the pipeline review; only for an artifact-only dev or fix-bug run. */
   pipelineReview?: import('../contracts/index.js').RunPipelineReviewPolicy;
   /**
-   * Artifact-only comparison replay base. V1 accepts this only for
-   * flowType='dev' or 'fix-bug' + lane='comparison' + explicit variant +
-   * completionPolicy='artifact-only'.
+   * Artifact-only comparison replay base. V1 accepts this only for flowType='dev' or 'fix-bug'
+   * + lane='comparison' + explicit variant + completionPolicy='artifact-only'.
    */
   startRef?: string;
   startRefSource?: import('../contracts/index.js').RunStartRefSource;
@@ -213,6 +212,7 @@ export interface RunCreateParams {
    * proceeds with normal PREPARE + DISPATCH. Requires `slotId`; mutually exclusive with
    * `nudgeReuse`. */
   freshReuse?: boolean;
+  replaceFailed?: boolean;
   /** Force a review tier for review-pr flow. '' or omitted = auto (LLM picks strategy).
    * light → smoke; standard → smoke|targeted; full → targeted|full-qa. */
   reviewTier?: string;

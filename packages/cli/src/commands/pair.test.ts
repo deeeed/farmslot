@@ -48,6 +48,7 @@ mock.module('../context.js', {
 const {
   commandCenterUrlForCandidates,
   commandCenterUrlFromGatewayUrl,
+  noPairingAddressError,
   pairingAuthority,
   pairingCandidatesParamsForTarget,
   registerPairCommand,
@@ -403,4 +404,61 @@ test('pair CLI auto-selects sole non-node principal when neither --principal nor
     principalId: 'owner-1',
   });
   assert.match(stripAnsi(stdout), /ws:\/\/192\.168\.1\.12:7801\/ws/u);
+});
+
+test('--lan with no LAN candidate names --lan and points away from it; a mixed gateway still offers --lan --plaintext', () => {
+  const lan = { kind: 'lan' as const };
+  const tailnet = { kind: 'tailnet' as const };
+  const error = (
+    opts: { lan?: boolean; plaintext?: boolean },
+    kinds: Array<typeof lan | typeof tailnet>,
+  ) => {
+    const failure = noPairingAddressError(opts, kinds) as Error & { userAction?: string };
+    return `${failure.message} | ${failure.userAction}`;
+  };
+  // Mixed gateway whose LAN addresses are ws:// only: --lan is satisfiable over plaintext.
+  assert.equal(
+    error({ lan: true }, [lan, tailnet]),
+    'No secure LAN address found. | Re-run with --lan --plaintext for a LAN-only ws:// invitation (the code then crosses the LAN unencrypted), or without --lan.',
+  );
+  // Tailnet-only gateway: no LAN candidate at all, so never suggest --lan --plaintext.
+  const tailnetOnly =
+    'No gateway address matched --lan (this gateway advertises no LAN address). | Re-run without --lan to pair over the addresses this gateway does advertise.';
+  assert.equal(error({ lan: true }, [tailnet]), tailnetOnly);
+  assert.equal(error({ lan: true, plaintext: true }, [tailnet]), tailnetOnly);
+  assert.doesNotMatch(error({ lan: true }, [tailnet]), /--plaintext/u);
+});
+
+test('plain pair defaults to the sole person when service principals also exist', async () => {
+  const authority = await resolvePairingAuthority({}, async () => ({
+    principals: [
+      samplePrincipal('owner-1', 'Owner', 'person', ['admin']),
+      samplePrincipal('svc-1', 'pair-deeplink tailscale', 'service', ['admin']),
+      samplePrincipal('svc-2', 'ci-bot', 'service', ['operator']),
+      samplePrincipal('node-1', 'mac-1', 'node', []),
+    ],
+  }));
+  assert.deepEqual(authority, { kind: 'existing-principal', principalId: 'owner-1' });
+  // Two people, or a person without roles, still need an explicit choice.
+  await assert.rejects(
+    () =>
+      resolvePairingAuthority({}, async () => ({
+        principals: [
+          samplePrincipal('owner-1', 'Owner', 'person', ['admin']),
+          samplePrincipal('owner-2', 'Other', 'person', ['operator']),
+          samplePrincipal('svc-1', 'ci-bot', 'service', ['operator']),
+        ],
+      })),
+    /exactly one/u,
+  );
+  await assert.rejects(
+    () =>
+      resolvePairingAuthority({}, async () => ({
+        principals: [
+          samplePrincipal('owner-1', 'Owner', 'person', []),
+          samplePrincipal('svc-1', 'ci-bot', 'service', ['operator']),
+        ],
+      })),
+    /exactly one/u,
+  );
 });

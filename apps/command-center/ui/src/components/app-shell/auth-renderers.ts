@@ -4,6 +4,7 @@ import { SIGN_IN_FIELD_PLACEHOLDER } from '@farmslot/protocol';
 
 import { isDesktopClient } from '../../desktop-connection.js';
 import { gateway } from '../../gateway-client.js';
+import { gatewayTlsMissingHint } from '../../gateway-status-message.js';
 import { reloadWindow } from '../../utils/app-shell-routing.js';
 import { showSignInUsername, visibleSignInError } from '../app-shell-sign-in.js';
 import {
@@ -18,6 +19,13 @@ import { renderAccountControl } from './account-renderers.js';
 import { applyOnboardingConnection, submitGatewayAuth } from './auth-controller.js';
 import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
+
+function renderTlsMissingHint(gatewayUrl: string) {
+  const hint = gatewayTlsMissingHint(gatewayUrl);
+  return html`<div class="onboarding-error" role="status" data-testid="onboarding-tls-missing">
+    ${hint.text} <a href=${hint.gatewayUiUrl}>Open gateway UI</a>
+  </div>`;
+}
 
 // `<lna-prompt>` below registers lazily (local-network-access-check.ts) once a
 // socket is held for the user's permission.
@@ -46,6 +54,7 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
             No saved gateway connection was found in this browser. Start a local gateway, paste a
             generated connect URL, or continue manually if you already know where your gateway runs.
           </p>
+          ${gateway.insecureContentBlocked ? renderTlsMissingHint(gateway.gatewayUrl) : nothing}
           <lna-prompt></lna-prompt>
         </div>
 

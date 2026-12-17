@@ -5,24 +5,31 @@ import { linkDirectRunToMatchingBacklog } from '../../backlog/store.js';
 import { assertGatewayStorageAvailable } from '../../core/storage-volume.js';
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
 import { assertReviewWorkspaceAdmitted } from '../../review-workspaces/admission.js';
-import { useReviewWorkspaceStorage } from '../../review-workspaces/storage-use.js';
+import {
+  assertReviewWorkspaceAdmissionOpen,
+  useReviewWorkspaceStorage,
+} from '../../review-workspaces/storage-use.js';
 import { setRunFlags, startRun } from '../../run-engine/orchestrator.js';
 import { refreshRunLinks } from '../../run-engine/run-links.js';
 import {
+  buildRunRecord,
   createRun,
   getRun,
   listRuns,
   persistRunNow,
+  type RunRecordBuildOptions,
   updateRun,
   withTaskAdmission,
 } from '../../runs/store.js';
 import { captureRunCreationRequest } from '../../sources/creation-request.js';
 import { withSourceCreationPlan } from '../../sources/runtime.js';
 
+import { runArchive } from './admin.js';
 import { planRunCreation } from './create-plan.js';
 import {
   assertDuplicateRunAllowed,
   assertExpectedQaSelection,
+  failedRunsToReplace,
   type QueuedQaExpectation,
   type RunCreateInternalOptions,
   type RunCreationPlan,
@@ -31,22 +38,12 @@ import {
 import { assertValidTicketData } from './ticket-data-validation.js';
 import { jiraTicketDataForCreate } from './ticket-policy.js';
 
-function createRunRecordFromPlan(
-  params: RunCreateParams,
+function recordOptions(
   plan: RunCreationPlan,
   options: RunCreateInternalOptions,
   dispatchRequest: ReturnType<typeof captureRunCreationRequest>,
-  expectedQa: QueuedQaExpectation | undefined,
-): Run {
-  options.beforeCreate?.();
-  // The ticket read awaited after the planner's duplicate check.
-  assertDuplicateRunAllowed(params, listRuns({ active: true }).runs);
-  if (plan.workspaceAdmission) assertReviewWorkspaceAdmitted(plan.workspaceAdmission);
-  assertExpectedQaSelection(plan.reviewQa, expectedQa);
-  // Defer background persist on the claim handoff path so the Run file cannot
-  // appear on disk before durableStamp writes the queue runId (restart would
-  // otherwise redispatch an unstamped row while the Run already exists).
-  let run = createRun(params, {
+): RunRecordBuildOptions {
+  return {
     runId: options.sourceCreationRunId,
     dispatchRequest,
     deferBackgroundPersist: Boolean(options.awaitPersist),
@@ -59,7 +56,32 @@ function createRunRecordFromPlan(
     ...(plan.staticReviewOwner?.requester
       ? { delegatedReviewOwner: plan.staticReviewOwner.ownerId }
       : {}),
-  });
+  };
+}
+
+/** Raises every refusal `createRun` would on these inputs, registering and persisting nothing. */
+function assertRunCreatable(params: RunCreateParams, options: RunRecordBuildOptions): void {
+  assertGatewayStorageAvailable();
+  if (params.flowType === 'review-pr') assertReviewWorkspaceAdmissionOpen(params);
+  buildRunRecord(params, options);
+}
+
+function createRunRecordFromPlan(
+  params: RunCreateParams,
+  plan: RunCreationPlan,
+  options: RunCreateInternalOptions,
+  dispatchRequest: ReturnType<typeof captureRunCreationRequest>,
+  expectedQa: QueuedQaExpectation | undefined,
+): Run {
+  options.beforeCreate?.();
+  // The ticket read awaited after the planner's duplicate check; a replace has archived by now.
+  assertDuplicateRunAllowed({ ...params, replaceFailed: false }, listRuns({ active: true }).runs);
+  if (plan.workspaceAdmission) assertReviewWorkspaceAdmitted(plan.workspaceAdmission);
+  assertExpectedQaSelection(plan.reviewQa, expectedQa);
+  // Defer background persist on the claim handoff path so the Run file cannot
+  // appear on disk before durableStamp writes the queue runId (restart would
+  // otherwise redispatch an unstamped row while the Run already exists).
+  let run = createRun(params, recordOptions(plan, options, dispatchRequest));
   if (run.sourcePlan && options.sourceCallerRequest) {
     run.slotId = options.sourceCallerRequest.slotId ?? null;
   }
@@ -80,6 +102,14 @@ function createRunRecordFromPlan(
   // that create already succeeded (claim re-validation alone is not enough).
   options.afterCreateSync?.(run);
   return run;
+}
+
+/** `--replace`: archive, through the ordinary run archive, each failed run blocking this create. */
+async function archiveFailedRunsForReplace(params: RunCreateParams, emit: RunEmit): Promise<void> {
+  for (const run of failedRunsToReplace(params, listRuns({ active: true }).runs)) {
+    await runArchive({ runId: run.id }, emit);
+    console.log(`[run-create] replaced failed run ${run.id.slice(0, 8)} on ${params.ticketOrPr}`);
+  }
 }
 
 async function softLinkDirectRunToBacklog(
@@ -150,6 +180,14 @@ async function runCreateWithSources(
   // candidate slot and on source replans.
   const ticketData = await jiraTicketDataForCreate(params);
   if (ticketData !== params.ticketData) params = { ...params, ticketData };
+  if (params.replaceFailed) {
+    // Archive only once the normalized create is planned, read, admitted, and every refusal the
+    // record build can raise (field boundaries such as domain) has passed on the same inputs.
+    if (plan.workspaceAdmission) assertReviewWorkspaceAdmitted(plan.workspaceAdmission);
+    assertExpectedQaSelection(plan.reviewQa, expectedQa);
+    assertRunCreatable(params, recordOptions(plan, options, dispatchRequest));
+    await archiveFailedRunsForReplace(params, emit);
+  }
   const createRecord = (): Run =>
     createRunRecordFromPlan(params, plan, options, dispatchRequest, expectedQa);
   let run = options.sourceCreationSeal

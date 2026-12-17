@@ -30,9 +30,16 @@ function invalidPairLinkOption(message: string): Error {
   });
 }
 
+/** Accepts a full scheme or its variant name (`development` -> `farmslot-development`). */
 export function parseCompanionScheme(value: string | undefined): CompanionAppScheme {
-  const scheme = COMPANION_APP_SCHEMES.find((entry) => entry === (value ?? 'farmslot'));
-  if (!scheme) throw invalidPairLinkOption(`Unknown Companion scheme '${value}'.`);
+  const wanted = value ?? 'farmslot';
+  const scheme = COMPANION_APP_SCHEMES.find(
+    (entry) => entry === wanted || entry === `farmslot-${wanted}`,
+  );
+  if (!scheme) {
+    const valid = COMPANION_APP_SCHEMES.join(', ');
+    throw invalidPairLinkOption(`Unknown Companion scheme '${value}'. Valid schemes: ${valid}.`);
+  }
   return scheme;
 }
 
@@ -44,6 +51,27 @@ export function parsePairOpenTarget(value: string): PairOpenTarget {
     return { kind, id };
   }
   throw invalidPairLinkOption(`Unknown --open target '${value}'.`);
+}
+
+function companionBundleId(scheme: CompanionAppScheme): string {
+  return `net.siteed.${scheme.replace('-', '.')}`;
+}
+
+/**
+ * A fresh simulator asks "Open in '<app>'?" on the first `simctl openurl` of a scheme; recording
+ * the approval first (as the simulator does once a person taps Open) lets the link land unattended.
+ */
+export function schemeApprovalCommand(
+  target: PairOpenTarget,
+  scheme: CompanionAppScheme,
+): { file: string; args: string[] } | null {
+  if (target.kind !== 'ios-simulator') return null;
+  const key = `com.apple.CoreSimulator.CoreSimulatorBridge-->${scheme}`;
+  const write = ['defaults', 'write', 'com.apple.launchservices.schemeapproval', key];
+  return {
+    file: 'xcrun',
+    args: ['simctl', 'spawn', target.id, ...write, '-string', companionBundleId(scheme)],
+  };
 }
 
 export function pairOpenCommand(
@@ -58,7 +86,7 @@ export function pairOpenCommand(
     const launch = ['devicectl', 'device', 'process', 'launch', '--device', target.id];
     return {
       file: 'xcrun',
-      args: [...launch, '--payload-url', link, `net.siteed.${scheme.replace('-', '.')}`],
+      args: [...launch, '--payload-url', link, companionBundleId(scheme)],
     };
   }
   const view = ['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', link];
@@ -80,8 +108,10 @@ export async function openPairingLink(
   link: string,
   scheme: CompanionAppScheme,
 ): Promise<void> {
+  const approval = schemeApprovalCommand(target, scheme);
   const { file, args } = pairOpenCommand(target, link, scheme);
   try {
+    if (approval) await promisify(execFile)(approval.file, approval.args, { timeout: 15_000 });
     await promisify(execFile)(file, args, { timeout: 30_000 });
   } catch (error) {
     // The child error repeats the argv (and the link's code); report only its exit status.

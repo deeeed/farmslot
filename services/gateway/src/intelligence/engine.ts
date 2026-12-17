@@ -15,6 +15,8 @@ import { loadPromptTemplate } from '../core/prompt-templates.js';
 import { getLLMConfig } from '../llm/config.js';
 import { callLLM, type LLMCallResult } from '../llm/index.js';
 
+import { callIntelligenceLLM } from './intelligence-target.js';
+
 // ─── Grading ───
 
 const GRADE_SYSTEM_FALLBACK = `You are a bug difficulty grader for a mobile app codebase. Given a bug description, assess the difficulty of fixing it.
@@ -53,14 +55,11 @@ ${ticket.stepsToReproduce.length > 0 ? `\nSteps to Reproduce:\n${ticket.stepsToR
   const template = project ? await loadPromptTemplate(project, 'grade-ticket.md', {}) : null;
   const systemPrompt = template ?? GRADE_SYSTEM_FALLBACK;
 
-  const cfg = getLLMConfig();
   const controller = new AbortController();
   const result: LLMCallResult = await withTimeout(
-    callLLM({
+    callIntelligenceLLM({
       systemPrompt,
       userPrompt,
-      model: cfg.intelligenceModel,
-      provider: cfg.defaultProvider,
       signal: controller.signal,
       // CLI fallback transports do not support cancellation.
       allowCliFallback: false,
@@ -219,15 +218,12 @@ ${ticket.affectedArea ? `Affected Area: ${ticket.affectedArea}` : ''}
 ${ticket.labels?.length ? `Labels: ${ticket.labels.join(', ')}` : ''}`;
 
   try {
-    const cfg = getLLMConfig();
     const controller = new AbortController();
     const result: LLMCallResult = await withTimeout(
-      callLLM({
+      callIntelligenceLLM({
         usageRole: 'summary',
         systemPrompt: SUMMARY_SYSTEM,
         userPrompt,
-        model: cfg.intelligenceModel,
-        provider: cfg.defaultProvider,
         signal: controller.signal,
       }),
       SUMMARY_TIMEOUT_MS,
