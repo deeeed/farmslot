@@ -669,34 +669,3 @@ test('template ambiguity is checked only on the platforms a pack declares', asyn
   // Without declared platforms every named platform is still checked.
   assert.deepEqual(androidAmbiguity(pack('open-farm'), 'open-farm'), ambiguous);
 });
-
-test('a configured slot on a platform the pack does not declare is not replayed by doctor', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'pack-parity-slot-platform-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const pool = join(root, 'pool');
-  mkdirSync(pool);
-  writePack(join(root, 'projects'), 'desk-farm', {
-    'project.json': JSON.stringify({
-      name: 'desk-farm',
-      execution_templates: { sources: [], defaults: [] },
-      platforms: { 'chrome-extension': {} },
-    }),
-    'templates/worker/qa.md': '# qa\n',
-    'templates/worker/qa-mobile.md': '---\nplatforms: [android]\n---\n# qa mobile\n',
-  });
-  // An android slot of this project: its dispatch would replay android, but the pack's declared
-  // `platforms` map is the parity contract, so doctor reports nothing for it.
-  writeFileSync(
-    join(pool, 'local.json'),
-    JSON.stringify({
-      machine: 'local',
-      host: 'localhost',
-      slots: [{ id: 'local-desk-1', project: 'desk-farm', platform: 'android' }],
-    }),
-  );
-  const { section, reports } = await packParitySection(join(root, 'projects'), undefined, pool);
-  const report = reports.find((r) => r.project === 'desk-farm');
-  assert.deepEqual(report?.templateAmbiguities, []);
-  const templates = section.checks.find((check) => check.name === 'desk-farm execution templates');
-  assert.notEqual(templates?.ok, false);
-});

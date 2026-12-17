@@ -516,13 +516,13 @@ function pathCollision(root: string, rel: string): string | undefined {
 }
 
 /**
- * Replace the pack's project.json copy, never writing through a link the pack ships there. Runs
- * before any recovery stage retires, so an interrupted sync still replays the kept defaults.
+ * Refuse a project.json the pack ships as a link: checked on the pack copy before any stage, delete
+ * or copy, and on the installed copy, which `content` then replaces instead of writing through.
  */
-function installProjectJson(path: string, content: Buffer, pack: string): void {
+function guardProjectJson(path: string, packName: string, content?: Buffer): void {
   const shipped = lstatSync(path);
-  if (shipped.isSymbolicLink()) throw new AddError(`${pack} ships ${path} as a link`);
-  writeFileAtomic(path, content, shipped.mode);
+  if (shipped.isSymbolicLink()) throw new AddError(`pack ${packName} ships ${path} as a link`);
+  if (content) writeFileAtomic(path, content, shipped.mode);
 }
 
 /** Copy every file of each `*-preserved` stage into `dest`, oldest first; returns the stages. */
@@ -595,7 +595,6 @@ export function registerProject(
   // A sync interrupted after deleting the tree left the installed copy at pack defaults and the
   // operator's files only in its stage: put them back before anything below reads the tree.
   const interrupted = replayInterruptedStages(backups, dest, name, progress);
-  // Read before the replace: operator worker runner/model choices outlive it (planProjectJson).
   const installedJson = planProjectJson(proj, src, dest, ws, progress.info);
   // Snapshot operator-added files (filled fixture secrets etc.) — the pack
   // ships only .sample templates, so the real files exist only here and would
@@ -614,6 +613,7 @@ export function registerProject(
       );
     }
   }
+  guardProjectJson(join(src, 'project.json'), packName);
   // Full replace: packs own their project dirs — files deleted from the pack
   // must disappear here too, not survive as stale hooks/fixtures. Farm-owned
   // dirs are not pack content: the run task root holds every run's retained
@@ -707,7 +707,7 @@ export function registerProject(
     writeFileAtomic(target, file.content, file.mode);
   }
   const projectJsonPath = join(dest, 'project.json');
-  installProjectJson(projectJsonPath, installedJson.content, `pack ${packName}`);
+  guardProjectJson(projectJsonPath, packName, installedJson.content);
   for (const stage of [...(staging ? [staging] : []), ...interrupted]) {
     retirePreservedStage(stage);
   }

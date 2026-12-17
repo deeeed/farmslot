@@ -68,7 +68,7 @@ export function planProjectJson(
   if (overrides.length === 0) return { content: installedProjectJson(proj, src, ws), stage: [] };
   const content = installedProjectJson(proj, src, ws, { ...pack, ...installed });
   info(
-    `kept operator defaults for ${overrides.join(', ')} in projects/${basename(dest)}/project.json: the pack ships different ones`,
+    `kept operator defaults for ${overrides.join(', ')} in projects/${basename(dest)}/project.json: the pack ships different or no defaults`,
   );
   return { content, stage: [{ rel: 'project.json', content, mode: statSync(packPath).mode }] };
 }

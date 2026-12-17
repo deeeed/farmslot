@@ -607,7 +607,7 @@ test('a pack re-sync keeps operator project.defaults and merges new pack flows',
   // The kept override is named, so a model the pack has since retired stays visible.
   assert.ok(
     infos.includes(
-      'kept operator defaults for fix-bug in projects/app-farm/project.json: the pack ships different ones',
+      'kept operator defaults for fix-bug in projects/app-farm/project.json: the pack ships different or no defaults',
     ),
     infos.join('\n'),
   );
@@ -628,16 +628,44 @@ test('a pack re-sync keeps operator project.defaults and merges new pack flows',
   assert.deepEqual(readdirSync(join(f.ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm')), backups);
 });
 
-test('a pack that ships project.json as a link is refused before a stage retires', (t) => {
+test('a pack that ships project.json as a link is refused before anything is replaced', (t) => {
   const f = resyncFixture(t, 'fs-json-link-');
   f.sync();
+  // The installed copy carries the pack repo_url and an operator default.
+  const installedPath = join(f.dest, 'project.json');
+  const operator = { 'fix-bug': { runner: 'local', model: 'operator-model' } };
+  const installed = { ...JSON.parse(readFileSync(installedPath, 'utf-8')), defaults: operator };
+  writeFileSync(installedPath, JSON.stringify(installed));
+  const before = readFileSync(installedPath);
   const target = join(f.root, 'shared.json');
   writeFileSync(target, JSON.stringify({ name: 'app-farm' }));
   rmSync(join(f.src, 'project.json'));
   symlinkSync(target, join(f.src, 'project.json'));
-  assert.throws(() => f.sync(), /ships .*project\.json as a link/);
-  // The link target outside the farm is never written through.
+  writeFileSync(join(f.src, 'templates', 'worker.md'), 'v2\n');
+  const pack: PackJson = { name: 'p', projects: [f.proj] };
+  const sync = () =>
+    syncPackProjects(pack, f.packDir, f.ws, f.state, { step: () => {}, info: () => {} });
+  assert.throws(sync, /ships .*project\.json as a link/);
+  // Nothing was staged, deleted or copied: the installed tree and the link target are untouched.
+  assert.deepEqual(readFileSync(installedPath), before);
+  assert.equal(readFileSync(join(f.dest, 'templates', 'worker.md'), 'utf-8'), 'v1\n');
   assert.equal(readFileSync(target, 'utf-8'), JSON.stringify({ name: 'app-farm' }));
+  assert.equal(existsSync(join(f.ws.farmslotDir, PACK_SYNC_BACKUPS)), false);
+
+  // A corrected pack syncs cleanly and keeps the operator default.
+  rmSync(join(f.src, 'project.json'));
+  writeFileSync(join(f.src, 'project.json'), JSON.stringify({ name: 'app-farm' }));
+  sync();
+  const after = JSON.parse(readFileSync(installedPath, 'utf-8'));
+  assert.deepEqual(after.defaults, operator);
+  assert.equal(after.repo_url, 'https://example.invalid/app.git');
+  assert.equal(readFileSync(join(f.dest, 'templates', 'worker.md'), 'utf-8'), 'v2\n');
+  assert.deepEqual(
+    readdirSync(join(f.ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm')).filter((e) =>
+      e.endsWith('-preserved'),
+    ),
+    [],
+  );
 });
 
 test('a pack re-sync keeps curated learnings', (t) => {
