@@ -1,6 +1,7 @@
 // intelligence-target.ts: the provider and model ticket grading and task summaries call.
 import { resolveAuth } from '../llm/auth-resolve.js';
-import { hasExplicitGatewayLlmConfig, type LLMConfig } from '../llm/config.js';
+import { getLLMConfig, hasExplicitGatewayLlmConfig, type LLMConfig } from '../llm/config.js';
+import { callLLM, type LLMCallOptions, type LLMCallResult } from '../llm/index.js';
 import { LITELLM_PROVIDER, readLiteLlmRoute } from '../llm/litellm.js';
 
 export interface IntelligenceTarget {
@@ -22,4 +23,12 @@ export async function resolveIntelligenceTarget(cfg: LLMConfig): Promise<Intelli
     return own;
   const model = readLiteLlmRoute()?.defaultModel;
   return model ? { provider: LITELLM_PROVIDER, model, allowCliFallback: false } : own;
+}
+
+/**
+ * Calls the intelligence target. The target is resolved inside the returned promise, so a
+ * caller's deadline around this call also bounds the credential lookup.
+ */
+export async function callIntelligenceLLM(options: LLMCallOptions): Promise<LLMCallResult> {
+  return callLLM({ ...options, ...(await resolveIntelligenceTarget(getLLMConfig())) });
 }
