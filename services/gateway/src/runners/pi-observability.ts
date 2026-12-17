@@ -5,7 +5,7 @@ import {
   type RunnerReasoningReceipt,
 } from '@farmslot/protocol';
 
-import { loadSlotVars } from '../core/config.js';
+import { loadSlotVars, type SlotVars } from '../core/config.js';
 import { execOnSlot } from '../core/exec.js';
 
 import { claudeHookObservability } from './claude-observability.js';
@@ -94,6 +94,7 @@ PY`;
 export function createPiHookObservability(): RunnerObservability {
   return {
     ...claudeHookObservability,
+    getSessionDeliveryState: readPiSessionDeliveryState,
     async getReasoningReceipt(vars, session) {
       const result = await execOnSlot(
         vars,
@@ -140,6 +141,64 @@ export function createPiHookObservability(): RunnerObservability {
       return JSON.parse(result.stdout) as string[];
     },
   };
+}
+
+/**
+ * Hook records key a Pi session by transcript stem; retained bindings may carry the header id.
+ * The header id is accepted only when the transcript itself declares it.
+ */
+async function readPiSessionDeliveryState(
+  vars: SlotVars,
+  target: string,
+  sessionId: string,
+  sessionPath: string,
+) {
+  const hookSessionId = runnerSessionIdForPath(sessionPath);
+  if (!hookSessionId) return null;
+  if (sessionId !== hookSessionId) {
+    const result = await execOnSlot(vars, buildPiSessionIdentityCommand(sessionId, sessionPath), {
+      timeout: 10_000,
+      maxBuffer: 1024,
+      selectNodeSupport: false,
+    });
+    if (result.exitCode !== 0) return null;
+    const identity: unknown = JSON.parse(result.stdout);
+    if (!isRecord(identity) || identity.ok !== true) return null;
+  }
+  const reading = await claudeHookObservability.getSessionDeliveryState(
+    vars,
+    target,
+    hookSessionId,
+    sessionPath,
+  );
+  if (!reading) return null;
+  const { turnToken } = reading;
+  return {
+    ...reading,
+    sessionId,
+    ...(turnToken?.startsWith(`${hookSessionId}:`)
+      ? { turnToken: sessionId + turnToken.slice(hookSessionId.length) }
+      : {}),
+  };
+}
+
+/** True only when a regular Pi transcript's first-line header declares this session id. */
+export function buildPiSessionIdentityCommand(sessionId: string, sessionPath: string): string {
+  return `python3 - <<'PY'
+import json,os,stat
+session=${JSON.stringify(sessionId)}
+path=${JSON.stringify(sessionPath)}
+ok=False
+try:
+ with open(path,'rb') as stream:
+  if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+   header=json.loads(stream.readline(65536))
+   ok=isinstance(header,dict) and header.get('type')=='session' and header.get('id')==session
+except (OSError,ValueError):
+ # An unreadable or partial transcript cannot establish identity.
+ ok=False
+print(json.dumps({'ok':ok}))
+PY`;
 }
 
 export function parsePiReasoningReceipt(value: unknown): RunnerReasoningReceipt | null {
@@ -219,7 +278,7 @@ try:
 except (OSError,ValueError):unavailable()
 identity=lambda s:(s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns)
 if identity(before)!=identity(after) or identity(after)!=identity(current) or not data.endswith(b'\\n'):unavailable()
-if not isinstance(header,dict) or header.get('type')!='session' or header.get('id')!=session or os.path.realpath(header.get('cwd',''))!=os.path.realpath(repo):unavailable()
+if not isinstance(header,dict) or header.get('type')!='session' or session not in (header.get('id'),file.stem) or os.path.realpath(header.get('cwd',''))!=os.path.realpath(repo):unavailable()
 if offset:
  boundary=data.find(b'\\n')
  if boundary<0:unavailable()

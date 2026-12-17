@@ -86,6 +86,8 @@ test('Pi startup accepts only the exact latest native user message in its saved 
     );
   write([header, message(prompt)]);
   assert.equal(read().accepted, true);
+  // Hook snapshots key the same session by transcript stem.
+  assert.equal(read('session').turnToken, `session:${Date.parse('2026-11-12T19:00:01Z')}`);
   assert.deepEqual(read('another-session'), {});
   assert.deepEqual(read('saved-pi', path.join(root, 'foreign')), {});
   write([header, message(prompt, '2026-11-12T18:59:59Z')]);
