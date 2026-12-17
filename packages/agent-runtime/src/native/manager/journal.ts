@@ -26,7 +26,7 @@ import { NativeWorkerHistory } from '../worker-history.js';
 
 import { attachSessionLiveUsage, updateConversation } from './conversation-view.js';
 import { hydrateRecord, replayJournal, restoreJournalInfo } from './journal-replay.js';
-import { keepHydrated } from './session-hydration.js';
+import { hydratedOf, keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
 import { dormantWindows, type SavedWindow, savedWindow, TurnIndex } from './turn-window.js';
 import {
@@ -403,7 +403,7 @@ export function archiveSessions(
     state.sessions.delete(sessionId);
     state.waitingSessions.delete(record);
     state.dormant.delete(record);
-    state.hydrated.delete(record);
+    hydratedOf(state).delete(record);
     state.persisted.delete(record);
     rmSync(summaryPath(state, journal), { force: true });
     state.attachments.cleanupSession(sessionId);

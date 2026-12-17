@@ -46,7 +46,8 @@ export async function handleTerminalEnsureSession(
       await save(
         { ...binding, closedAt },
         {
-          status: info.state === 'failed' ? 'failed' : 'idle',
+          // A failed session closed afterwards keeps its error: it still ended in failure.
+          status: info.state === 'failed' || info.error ? 'failed' : 'idle',
           completedAt: context.completedAt ?? closedAt,
         },
       );

@@ -19,6 +19,8 @@ import { isEndedState, type ManagerState, type SessionRecord } from './types.js'
 const IDLE_RECOVERY = 'Native host refreshed while idle. Resume to continue this session.';
 const CRASHED_IDLE_RECOVERY =
   'Native host stopped while this session was idle. Resume to continue this session.';
+const CRASHED_IDLE_UNCONFIRMED =
+  'Native host stopped while this session was idle. Verify its old process group is stopped, then resume to continue this session.';
 const STOPPED_RECOVERY =
   'Native host stopped. Verify the old process group is stopped, then explicitly resume the saved native identity.';
 
@@ -77,6 +79,11 @@ function settle(
   // After a kill nobody confirmed the runner's stop, and the next supervisor needs that recorded.
   // An idle runner lost nothing with it, so its missing process closes it without an error.
   reconcileMissingProcess(state, record, undefined, { idle });
+  // A runner that may still be running needs its stop verified before a resume can start.
+  if (idle && !clean && record.info.processPid && !record.info.processStopped) {
+    record.info.recovery = CRASHED_IDLE_UNCONFIRMED;
+    persistRecord(state, record);
+  }
 }
 
 const settled = (work: Promise<unknown>): Promise<void> =>

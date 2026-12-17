@@ -158,8 +158,6 @@ export interface ManagerState {
   readonly archived: WeakSet<SessionRecord>;
   /** Journals of settled sessions not yet replayed in this host, by record. */
   readonly dormant: WeakMap<SessionRecord, string>;
-  /** Settled sessions replayed for a read, least recently read first; see `keepHydrated`. */
-  readonly hydrated: Set<SessionRecord>;
   upgradePrepared: boolean;
   /** Lifts the idle-runner fence; cleared when another fence replaces it, so it lifts only its own. */
   idleRunnerFence?: ReturnType<typeof setTimeout>;

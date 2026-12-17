@@ -48,6 +48,9 @@ export async function closeSession(
   if (record.info.state === 'closed' || record.info.state === 'failed') {
     if (record.info.processPid && !record.info.processStopped)
       throw new Error('Native process cleanup is unconfirmed; close outcome is unknown');
+    // Closing a stopped failed session ends it. Its error and its failed `session.closed` event
+    // stay, so the failure is still on record.
+    record.info.state = 'closed';
     cancelQueuedCommands(state, record);
     await dropCheckpoints(state, record, appendEvent);
     writeSummary(state, record, join(state.root, `${record.info.id}.journal`));

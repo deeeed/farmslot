@@ -9,7 +9,7 @@ import { eventCount, RETAINED_EVENT_BYTES, RETAINED_EVENTS } from './event-windo
 import { appendSessionEvent } from './events.js';
 import { loadPersistedSessions, persistRecord } from './journal.js';
 import { readSession } from './session-control.js';
-import { HYDRATED_SETTLED_SESSIONS } from './session-hydration.js';
+import { HYDRATED_SETTLED_SESSIONS, hydratedOf } from './session-hydration.js';
 import {
   makeInfo,
   makeState,
@@ -115,6 +115,10 @@ test('live events past the byte bound are trimmed and stay readable by sequence'
     );
     assert.equal(record.eventWindow!.bytes, encoded);
     assert.ok(encoded <= RETAINED_EVENT_BYTES, `${encoded} bytes retained`);
+    // The journal index built by the first old read extends over events trimmed since.
+    const before = record.eventWindow!.before;
+    assert.deepEqual(sequences(state, record.info.id, before - 2, 2), [before - 1, before]);
+    assert.deepEqual(sequences(state, record.info.id, 0, 1), [1]);
   } finally {
     rmSync(state.root, { recursive: true, force: true });
   }
@@ -142,7 +146,7 @@ test('settled sessions read after startup go back to dormant once more recent on
       replayed.length <= HYDRATED_SETTLED_SESSIONS + 1,
       `${replayed.length} sessions stay replayed`,
     );
-    assert.ok(state.hydrated.has(records[1]!), 'a watched session stays listed for eviction');
+    assert.ok(hydratedOf(state).has(records[1]!), 'a watched session stays listed for eviction');
     assert.equal(state.dormant.has(records[0]!), true, 'least recently read is dormant again');
     assert.deepEqual(records[0]!.events, []);
     assert.equal(state.dormant.has(records[1]!), false, 'a watched session stays replayed');

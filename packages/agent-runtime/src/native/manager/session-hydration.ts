@@ -13,6 +13,15 @@ import {
   type SessionRecord,
 } from './types.js';
 
+/** Settled sessions replayed for a read, per manager, least recently read first. */
+const hydratedSessions = new WeakMap<ManagerState, Set<SessionRecord>>();
+
+export function hydratedOf(state: ManagerState): Set<SessionRecord> {
+  let hydrated = hydratedSessions.get(state);
+  if (!hydrated) hydratedSessions.set(state, (hydrated = new Set()));
+  return hydrated;
+}
+
 /** Settled sessions kept replayed after a read; older ones go back to their journal. */
 export const HYDRATED_SETTLED_SESSIONS = 8;
 
@@ -54,19 +63,20 @@ function evictRecord(state: ManagerState, record: SessionRecord): void {
 
 /** Keep the most recently read settled sessions replayed, at most `HYDRATED_SETTLED_SESSIONS`. */
 export function keepHydrated(state: ManagerState, record: SessionRecord): void {
-  state.hydrated.delete(record);
+  const hydrated = hydratedOf(state);
+  hydrated.delete(record);
   if (!isSettledState(record.info, record.pendingRequests.size)) return;
-  state.hydrated.add(record);
-  for (const candidate of [...state.hydrated]) {
-    if (state.hydrated.size <= HYDRATED_SETTLED_SESSIONS) break;
+  hydrated.add(record);
+  for (const candidate of [...hydrated]) {
+    if (hydrated.size <= HYDRATED_SETTLED_SESSIONS) break;
     if (candidate === record) continue;
     const current =
       state.sessions.get(candidate.info.id) === candidate &&
       isSettledState(candidate.info, candidate.pendingRequests.size);
-    if (!current) state.hydrated.delete(candidate);
+    if (!current) hydrated.delete(candidate);
     // One held open (say, by a viewer) stays listed, so a later read reconsiders it.
     else if (evictable(state, candidate)) {
-      state.hydrated.delete(candidate);
+      hydrated.delete(candidate);
       evictRecord(state, candidate);
     }
   }

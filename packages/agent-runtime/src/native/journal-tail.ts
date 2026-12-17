@@ -286,31 +286,38 @@ function parseJournalLine(
 }
 
 /**
- * Find the most recent `entry.info` in a journal by scanning backwards from EOF.
+ * The most recent `entry.info` in a journal and whether it left out its unchanged command catalog
+ * (`sameAvailableCommands`), found by scanning backwards from EOF. Only the tail is read: an entry
+ * appended from this info keeps the marker so replay still finds the catalog.
  * Truncates an incomplete trailing write by default to match `readJournal` recovery semantics.
  */
-export function readLastJournalInfoSync(
+export function readLastJournalInfoEntrySync(
   path: string,
   options?: JournalTailLineOptions,
-): NativeSessionInfo | undefined {
-  let found: NativeSessionInfo | undefined;
-  // An info that left out its unchanged command catalog takes it from the whole one before it.
+): { info: NativeSessionInfo; sameAvailableCommands?: true } | undefined {
+  let found: { info: NativeSessionInfo; sameAvailableCommands?: true } | undefined;
   forEachJournalLineReverseSync(
     path,
     (line) => {
-      const entry = JSON.parse(line) as {
-        info?: NativeSessionInfo;
-        sameAvailableCommands?: true;
-      };
+      const entry = JSON.parse(line) as { info?: NativeSessionInfo; sameAvailableCommands?: true };
       if (!entry.info) return true;
-      if (!found) found = entry.info;
-      else if (entry.info.availableCommands)
-        found = { ...found, availableCommands: entry.info.availableCommands };
-      return entry.sameAvailableCommands === true;
+      found = {
+        info: entry.info,
+        ...(entry.sameAvailableCommands ? { sameAvailableCommands: true } : {}),
+      };
+      return false;
     },
     { truncateIncompleteTail: true, ...options },
   );
   return found;
+}
+
+/** The most recent `entry.info`; its command catalog may be left out (see above). */
+export function readLastJournalInfoSync(
+  path: string,
+  options?: JournalTailLineOptions,
+): NativeSessionInfo | undefined {
+  return readLastJournalInfoEntrySync(path, options)?.info;
 }
 
 /**

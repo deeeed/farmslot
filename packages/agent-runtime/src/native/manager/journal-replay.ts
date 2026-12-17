@@ -16,6 +16,7 @@ import { NativeWorkerHistory } from '../worker-history.js';
 
 import { hydrateReplayedConversation } from './conversation-view.js';
 import { eventCount, retainEvent } from './event-window.js';
+import { hydratedOf } from './session-hydration.js';
 import { dormantWindows } from './turn-window.js';
 import {
   type JournalEntry,
@@ -32,7 +33,7 @@ export function hydrateRecord(
 ): SessionRecord {
   // A caller that replays a session itself holds it across its own awaits; it is evictable again
   // once read plainly. A write replays an evicted session without holding it.
-  if (pin) state.hydrated.delete(record);
+  if (pin) hydratedOf(state).delete(record);
   const journal = state.dormant.get(record);
   if (!journal) return record;
   const replayed = replayJournal(state, journal);

@@ -10,8 +10,13 @@ import {
 import { NativeSessionClient } from './client.js';
 import { routeNativeSession } from './service.js';
 import { event, sessionInfo } from './subagent-read.test-support.js';
-import { NativeWorkerHistory } from './worker-history.js';
-import { workerEventArray } from './worker-history.test-support.js';
+import { NativeWorkerHistory, type WorkerEventSource } from './worker-history.js';
+
+/** Events held in one array, by position. */
+const workerEventArray =
+  (events: readonly NativeSessionEvent[]): WorkerEventSource =>
+  (after, end, limit) =>
+    events.slice(after, Math.min(after + limit, end));
 
 const CHILD_ONE = '11111111-1111-4111-8111-111111111111';
 const CHILD_TWO = '22222222-2222-4222-8222-222222222222';

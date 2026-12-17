@@ -21,7 +21,6 @@ function makeManagerState(root: string): ManagerState {
     waitingSessions: new Set(),
     archived: new WeakSet(),
     dormant: new WeakMap(),
-    hydrated: new Set(),
     persisted: new WeakMap(),
     delivering: new Map(),
     processObservations: new Map(),

@@ -14,8 +14,14 @@ import type {
 import type { NativeSessionClient } from './client.js';
 import { NativeSessionManager } from './manager.js';
 import { routeNativeSession } from './service.js';
-import { NativeWorkerHistory, noWorkerEvents } from './worker-history.js';
-import { workerEventArray } from './worker-history.test-support.js';
+import { NativeWorkerHistory, noWorkerEvents, type WorkerEventSource } from './worker-history.js';
+
+/** Events held in one array, by position. */
+const workerEventArray =
+  (events: readonly NativeSessionEvent[]): WorkerEventSource =>
+  (after, end, limit) =>
+    events.slice(after, Math.min(after + limit, end));
+
 import { type NativeWorkerLaunch, nativeWorkerLaunchDigest } from './worker-launch.js';
 
 const info: NativeSessionInfo = {
