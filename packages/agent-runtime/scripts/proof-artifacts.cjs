@@ -221,12 +221,21 @@ function restateRecordedClaim(signalPath, stepNumber, now = new Date().toISOStri
 
 /**
  * The refusal while an unsettled child owns `checklist` step `stepNumber`, or null. A
- * blocked child keeps ownership; its own `./mark sub <id>` resumes it, not the parent.
+ * blocked child keeps ownership; ticking its own rows (`./mark sub <id> <rows>`) resumes
+ * it, not a parent mark.
  */
 function subtaskOwnerRefusal(taskDir, checklist, stepNumber) {
   const owner = subtaskOwningStep(taskDir, checklist, stepNumber);
-  if (!owner || !openSubtaskUnits(taskDir).some((entry) => entry.unit.id === owner.id)) return null;
-  return `step ${stepNumber} is owned by subtask ${owner.id}; finish it with ./mark sub ${owner.id} complete`;
+  const open = owner && openSubtaskUnits(taskDir).find((entry) => entry.unit.id === owner.id);
+  if (!open) return null;
+  const finish = `./mark sub ${owner.id} complete`;
+  if (open.status !== 'blocked')
+    return `step ${stepNumber} is owned by subtask ${owner.id}; finish it with ${finish}`;
+  const reason = readJson(path.join(taskDir, owner.signal)).reason;
+  return (
+    `step ${stepNumber} is owned by subtask ${owner.id}, blocked${reason ? ` (${reason})` : ''}; ` +
+    `resume it with ./mark sub ${owner.id} <rows>, then ${finish}`
+  );
 }
 
 /**

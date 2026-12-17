@@ -136,12 +136,13 @@ test('settled sessions read after startup go back to dormant once more recent on
     const records = ids.map((id) => state.sessions.get(id)!);
     assert.ok(records.every((record) => state.dormant.has(record)));
 
-    // An open conversation holds its session replayed.
-    readSession(state, OWNER, 's1', 5, 10);
+    // An open conversation holds its session replayed. A read from the start replays a session;
+    // a later page of a dormant one reads its journal instead.
+    readSession(state, OWNER, 's1', 0, 10);
     const unlisten = openConversation(state, records[1]!).listen(() => {});
-    const expected = sequences(state, 's0', 5, 10);
-    assert.deepEqual(expected, range(6, 15));
-    for (const id of ids.slice(2)) sequences(state, id, 5, 10);
+    const expected = sequences(state, 's0', 0, 10);
+    assert.deepEqual(expected, range(1, 10));
+    for (const id of ids.slice(2)) sequences(state, id, 0, 10);
 
     const replayed = records.filter((record) => !state.dormant.has(record));
     assert.ok(
@@ -153,11 +154,11 @@ test('settled sessions read after startup go back to dormant once more recent on
     assert.deepEqual(records[0]!.events, []);
     assert.equal(state.dormant.has(records[1]!), false, 'a watched session stays replayed');
     // A dormant session reads the same again.
-    assert.deepEqual(sequences(state, 's0', 5, 10), expected);
+    assert.deepEqual(sequences(state, 's0', 0, 10), expected);
     assert.equal(records[0]!.info.state, 'closed');
     // Once its viewer leaves, more reads return the watched session to dormant too.
     unlisten();
-    for (const id of ids.slice(2)) sequences(state, id, 5, 10);
+    for (const id of ids.slice(2)) sequences(state, id, 0, 10);
     assert.equal(state.dormant.has(records[1]!), true, 'an unwatched session is evicted');
   } finally {
     rmSync(state.root, { recursive: true, force: true });
@@ -215,14 +216,88 @@ test('a dormant session pages its latest long turn without loading the rest of i
   }
 });
 
+test('a later page of a dormant session seeks its journal instead of replaying it', (t) => {
+  const state = makeState();
+  try {
+    const info = makeInfo('dormant-pages', { state: 'closed', processStopped: true });
+    const padding = 'x'.repeat(1_024);
+    writeJournal(state, info, 10_000, (sequence) =>
+      textEvent(info.id, sequence, `${sequence} ${padding}`),
+    );
+    const journalBytes = fs.statSync(join(state.root, 'dormant-pages.journal')).size;
+    loadPersistedSessions(state, () => {});
+    const record = state.sessions.get(info.id)!;
+    assert.equal(state.dormant.has(record), true);
+
+    let bytesRead = 0;
+    const readSync = fs.readSync;
+    t.mock.method(fs, 'readSync', (...args: Parameters<typeof readSync>) => {
+      const bytes = readSync(...args);
+      bytesRead += bytes;
+      return bytes;
+    });
+    syncBuiltinESMExports();
+    const restore = () => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    };
+    t.after(restore);
+    const page = (after: number, limit: number) => {
+      bytesRead = 0;
+      const result = readSession(state, OWNER, info.id, after, limit);
+      return { ...result, bytesRead };
+    };
+
+    // A cold index costs one scan up to the cursor, never a replay of the whole journal.
+    const cold = page(7_000, 200);
+    assert.equal(state.dormant.has(record), true, 'a later page never replays the session');
+    assert.ok(cold.bytesRead < journalBytes, `read ${cold.bytesRead} bytes of ${journalBytes}`);
+    // Once indexed, a page reads from its nearest checkpoint: a small share of the journal.
+    const warm = page(2_500, 200);
+    assert.ok(warm.bytesRead <= journalBytes / 10, `read ${warm.bytesRead} of ${journalBytes}`);
+    const near = page(6_000, 200);
+    assert.ok(near.bytesRead <= journalBytes / 10, `read ${near.bytesRead} of ${journalBytes}`);
+    // Past the indexed part, a page reads on from its end, not from the start.
+    const last = page(9_950, 200);
+    assert.ok(last.bytesRead <= journalBytes / 2, `read ${last.bytesRead} of ${journalBytes}`);
+    assert.equal(state.dormant.has(record), true);
+    restore();
+
+    // The same slices after a full replay.
+    readSession(state, OWNER, info.id, 0, 500);
+    assert.equal(state.dormant.has(record), false, 'a read from the start replays it');
+    for (const [after, dormant] of [
+      [7_000, cold],
+      [2_500, warm],
+      [6_000, near],
+      [9_950, last],
+    ] as const) {
+      const replayed = readSession(state, OWNER, info.id, after, 200);
+      assert.deepEqual(dormant.events, replayed.events);
+      assert.equal(dormant.cursor, replayed.cursor);
+      assert.equal(dormant.hasMore, replayed.hasMore);
+      assert.deepEqual(dormant.commands, replayed.commands);
+      assert.equal(dormant.session.state, replayed.session.state);
+    }
+    assert.deepEqual(
+      last.events.map((event) => event.sequence),
+      range(9_951, 10_000),
+    );
+    assert.equal(last.hasMore, false);
+    assert.throws(() => readSession(state, OWNER, info.id, 10_001, 1), /cursor/);
+  } finally {
+    rmSync(state.root, { recursive: true, force: true });
+  }
+});
+
 test('a session resumed after its history was trimmed continues its sequence', () => {
   const state = makeState();
   try {
     const info = makeInfo('resumed', { state: 'closed', processStopped: true });
     writeJournal(state, info, TOTAL);
     loadPersistedSessions(state, () => {});
-    const previous =
-      readSession(state, OWNER, info.id, TOTAL - 1, 1) && state.sessions.get(info.id)!;
+    // A read from the start replays the dormant session.
+    const previous = readSession(state, OWNER, info.id, 0, 2) && state.sessions.get(info.id)!;
     assert.ok(previous.eventWindow!.before > 0);
     const resumed = reserveSessionRecord(
       state,

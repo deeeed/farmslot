@@ -200,3 +200,34 @@ export function turnPage(
     hasMore: cursor < length,
   };
 }
+
+/**
+ * A page of at most `limit` events after a positive cursor `after` of a dormant session, read from
+ * its journal through the seek index without replaying the session.
+ */
+export function dormantEventPage(
+  record: SessionRecord,
+  file: string,
+  after: number,
+  limit: number,
+) {
+  const { length, commands, queuedCount, analytics } = dormantWindows.get(record)!;
+  if (!Number.isSafeInteger(after) || after < 1 || after > length)
+    throw new Error('Invalid native event cursor');
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)
+    throw new Error('Invalid native event limit');
+  const events = eventPage(
+    { events: [], eventWindow: journalWindow(file, length) },
+    after,
+    length,
+    limit,
+  );
+  return {
+    events,
+    commands,
+    queuedCount,
+    analytics,
+    cursor: after + events.length,
+    hasMore: after + events.length < length,
+  };
+}

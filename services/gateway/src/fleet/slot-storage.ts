@@ -20,6 +20,11 @@ interface SlotCheckout {
 export interface SlotStorageChange {
   lost: string[];
   restored: string[];
+  /**
+   * Slots whose loss was dropped because their node can no longer report volumes. They are used
+   * again, but nothing confirmed the volume is back, so this is not a remount.
+   */
+  unreported?: string[];
 }
 
 const LOST = 'is not mounted; unavailable until it is back';
@@ -114,10 +119,14 @@ export function onSlotCheckoutsBound(handler: () => void): () => void {
   return () => bindingHandlers.delete(handler);
 }
 
-/** Announce every slot whose volume went away or came back since the last call, once each. */
-export function publishSlotStorage(): void {
+/**
+ * Announce every slot whose volume went away or came back since the last call, once each. A loss
+ * dropped because `unreportedMachine`'s node cannot report volumes is announced as unreported.
+ */
+export function publishSlotStorage(unreportedMachine?: string): void {
   const lost = new Map<string, NodeStorageLoss>();
   const restored = new Map<string, NodeStorageLoss>();
+  const unreported: string[] = [];
   for (const id of new Set([...checkouts.keys(), ...announced.keys()])) {
     const loss = slotStorageLoss(id);
     const before = announced.get(id);
@@ -127,13 +136,19 @@ export function publishSlotStorage(): void {
       lost.set(id, loss);
     } else if (before) {
       announced.delete(id);
-      if (checkouts.has(id)) restored.set(id, before);
+      const checkout = checkouts.get(id);
+      if (checkout?.machine === unreportedMachine && !checkout.local) unreported.push(id);
+      else if (checkout) restored.set(id, before);
     }
   }
-  if (!lost.size && !restored.size) return;
+  if (!lost.size && !restored.size && !unreported.length) return;
   logByVolume(lost, LOST);
   logByVolume(restored, 'is mounted again; available');
-  const change = { lost: [...lost.keys()], restored: [...restored.keys()] };
+  const change: SlotStorageChange = {
+    lost: [...lost.keys()],
+    restored: [...restored.keys()],
+    ...(unreported.length ? { unreported } : {}),
+  };
   for (const handler of changeHandlers) handler(change);
 }
 
@@ -182,7 +197,7 @@ export async function watchNodeStorage(machine: string): Promise<void> {
     // they were before nodes reported volumes.
     if (nodeLosses.delete(machine)) {
       console.warn(`[storage] ${machine}: its node does not report volumes; last report dropped`);
-      publishSlotStorage();
+      publishSlotStorage(machine);
     }
     return;
   }

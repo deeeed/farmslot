@@ -161,6 +161,12 @@ export function startSlotStorageReactions(
           void probeRestored();
         }
       });
+    // Back in use, but the volume was never confirmed mounted: the held cleanup stays held.
+    for (const slotId of change.unreported ?? [])
+      enqueue(slotId, async () => {
+        restored.add(slotId);
+        void probeRestored();
+      });
   };
   // A change surfaces in whatever was running: a node's request, another run's cleanup. The
   // reaction is the gateway's own, so it stops workers as their recorded owner, not as that caller.

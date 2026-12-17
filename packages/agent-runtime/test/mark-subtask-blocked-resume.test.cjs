@@ -134,3 +134,33 @@ test('a sibling that advances or completes keeps the parent blocked on a blocked
   const ticked = parentSignal(dir).checklistTiming.events.map((event) => event.stepNumber);
   assert.ok(ticked.includes(3), 'the completed sibling still ticks its parent step');
 });
+
+test('a parent resumed past a blocked child stays blocked on that child, not a cleared reason', () => {
+  const dir = makeTask();
+  assert.equal(mark(dir, '1').status, 0);
+  assert.equal(mark(dir, 'sub', 'start', 'review', '--step', '2', '--from', 'skill.md').status, 0);
+  const rows = 'inline:- [ ] **1. one**\n- [ ] **2. two**\n';
+  assert.equal(mark(dir, 'sub', 'start', 'ship', '--step', '3', '--from', rows).status, 0);
+  assert.equal(mark(dir, 'sub', 'review', 'blocked', '--reason', 'needs the diff').status, 0);
+  const resumed = mark(dir, 'start');
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.equal(parentSignal(dir).status, 'running');
+  const completed = mark(dir, 'sub', 'ship', 'complete', '--rows', '1-2');
+  assert.equal(completed.status, 0, completed.stderr);
+  const parent = parentSignal(dir);
+  assert.equal(parent.status, 'blocked');
+  assert.equal(parent.reason, 'subtask review: needs the diff');
+});
+
+test('a step a blocked child owns names the child resume command, not complete', () => {
+  const dir = makeTask();
+  assert.equal(mark(dir, '1').status, 0);
+  assert.equal(mark(dir, 'sub', 'start', 'review', '--step', '2', '--from', 'skill.md').status, 0);
+  assert.equal(mark(dir, 'sub', 'review', 'blocked', '--reason', 'needs the diff').status, 0);
+  const refused = mark(dir, '2');
+  assert.equal(refused.status, 1);
+  assert.match(
+    refused.stderr,
+    /step 2 is owned by subtask review, blocked \(needs the diff\); resume it with \.\/mark sub review <rows>, then \.\/mark sub review complete/,
+  );
+});

@@ -19,10 +19,10 @@ export const DEFAULT_IMAGE_CONTEXT_MAX_BYTES = 750 * 1024;
 export const DEFAULT_IMAGE_CONTEXT_SINGLE_MAX_BYTES = DEFAULT_IMAGE_CONTEXT_MAX_BYTES * 2;
 
 export const EARLIER_IMAGE_OMITTED_TEXT =
-  '[Earlier image omitted from prompt context to stay within request size limits; inspect the saved file again if needed]';
+  '[Earlier image omitted from prompt context to stay within request size limits. Do not re-read unchanged images in a loop; use your notes if you already saw it, or read fewer or smaller images at once]';
 
 export const OVERSIZED_IMAGE_OMITTED_TEXT =
-  '[Image omitted from prompt context: encoded payload exceeds single-image size limit; resize or inspect the saved file again if needed]';
+  '[Image omitted from prompt context: encoded payload exceeds single-image size limit; resize it or read a smaller image instead of re-reading this one]';
 
 export interface ImageContextBudgetOptions {
   /** Enable or disable cross-turn image-payload budgeting (default `true`). */
