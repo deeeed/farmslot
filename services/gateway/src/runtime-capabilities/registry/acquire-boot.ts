@@ -6,8 +6,15 @@ import type {
   RuntimeCapabilityPressureAdvisory,
 } from '@farmslot/protocol';
 
+import {
+  admitSharedDevice,
+  closeReleasedSharedWindows,
+  completeSharedDeviceAdmission,
+  sharedDeviceOfLease,
+} from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
+import { drainClaimIds } from './claim-drain.js';
 import type { RegistryContext } from './core.js';
 import { createLease } from './lease-factory.js';
 import { holdsProvider, updateReferenceCounts } from './lease-predicates.js';
@@ -42,6 +49,12 @@ async function failAndRollbackAcquire(
       .map((candidate) => candidate.id),
     lease.id,
   ]);
+  // A borrower that got past preflight may have installed something: its
+  // window cleans up before the device is offered to anyone else.
+  if (sharedDeviceOfLease(catalog.sharedDevice, lease)) {
+    await closeReleasedSharedWindows(ctx, snapshot, catalog.sharedDevice);
+    drainClaimIds(ctx, snapshot, [catalog.sharedDevice!.device.physicalId]);
+  }
   return {
     ok: false,
     conflict: { kind: 'unavailable', capabilityId: entry.id, reason: conflictReason },
@@ -165,6 +178,25 @@ export async function bootAndVerifyProvider(
       candidate.id !== lease.id && candidate.state !== 'queued' && candidate.state !== 'releasing',
   );
   const shouldRunAcquire = !providerAlreadyActive && !warmProviderHealthy;
+  // ADR-080 B5.1: the trusted preflight runs BEFORE the borrower's provider
+  // boots or installs anything on a shared device.
+  const shared = sharedDeviceOfLease(catalog.sharedDevice, lease);
+  const admission = shared ? await admitSharedDevice(ctx, snapshot, shared, lease) : { ok: true };
+  if (!admission.ok) {
+    const reason = `Shared device refused: ${'reason' in admission ? admission.reason : ''}`;
+    return failAndRollbackAcquire(
+      ctx,
+      snapshot,
+      catalog,
+      entry,
+      ownedParams.slotId,
+      lease,
+      existingLeaseIds,
+      reason,
+      reason,
+      reason,
+    );
+  }
   if (shouldRunAcquire) {
     const acquired = await ctx.runAction(
       ownedParams.slotId,
@@ -234,6 +266,22 @@ export async function bootAndVerifyProvider(
       health.detail,
       `Health failed: ${health.detail ?? 'provider health action failed'}`,
       health.detail ?? 'provider health action failed',
+    );
+  }
+  const ready = shared ? await completeSharedDeviceAdmission(ctx, snapshot, shared, lease) : null;
+  if (ready && !ready.ok) {
+    const reason = `Shared device isolation failed: ${ready.reason}`;
+    return failAndRollbackAcquire(
+      ctx,
+      snapshot,
+      catalog,
+      entry,
+      ownedParams.slotId,
+      lease,
+      existingLeaseIds,
+      reason,
+      reason,
+      reason,
     );
   }
   return markLeaseAcquired(

@@ -8,6 +8,10 @@ import type {
 } from '@farmslot/protocol';
 
 import { ResourceCommandUnavailableError } from '../../core/resource-command-error.js';
+import type {
+  SharedDeviceHookContext,
+  SharedDeviceRegistryOptions,
+} from '../shared-devices/registry-hooks.js';
 import { RUNTIME_CAPABILITY_EVENT_LIMIT, type RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { TerminalFenceTracker } from './fencing.js';
@@ -24,7 +28,7 @@ import type {
  * Shared runtime state, mutation serialization, durable persistence,
  * terminal-fence bookkeeping, and provider action execution for the registry.
  */
-export class RegistryContext {
+export class RegistryContext implements SharedDeviceHookContext {
   readonly now: () => Date;
   readonly leaseId: () => string;
   readonly fences = new TerminalFenceTracker();
@@ -87,6 +91,14 @@ export class RegistryContext {
 
   timestamp(): string {
     return this.now().toISOString();
+  }
+
+  get sharedDevices(): SharedDeviceRegistryOptions | undefined {
+    return this.options.sharedDevices;
+  }
+
+  windowId(): string {
+    return `window-${randomUUID()}`;
   }
 
   recordEvent(

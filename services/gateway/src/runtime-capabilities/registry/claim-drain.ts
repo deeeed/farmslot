@@ -1,5 +1,6 @@
 import type { RuntimeCapabilityLease } from '@farmslot/protocol';
 
+import { sharedDeviceGrantBlocked } from '../shared-devices/windows.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { claimsHeldByLease, claimStillHeld } from './claims.js';
@@ -110,17 +111,36 @@ export function drainFreedClaims(
   releasedLeases: readonly RuntimeCapabilityLease[],
   /** Only needed to read claims off a lease written before scopes existed. */
   catalog?: RuntimeCapabilityCatalogContext,
-  options: {
-    /**
-     * An owner that must not be served by this drain. Set by a caller that is
-     * giving that run's places up: it can hold a wait on another slot, and
-     * promoting it here would hand a claim back to the run that just said it
-     * had stopped waiting.
-     */
-    skipOwnerRunId?: string;
-  } = {},
+  options: DrainOptions = {},
 ): void {
-  for (const claimId of collectFreedClaimIds(releasedLeases, catalog)) {
+  drainClaimIds(ctx, snapshot, collectFreedClaimIds(releasedLeases, catalog), options);
+}
+
+export interface DrainOptions {
+  /**
+   * An owner that must not be served by this drain. Set by a caller that is
+   * giving that run's places up: it can hold a wait on another slot, and
+   * promoting it here would hand a claim back to the run that just said it
+   * had stopped waiting.
+   */
+  skipOwnerRunId?: string;
+}
+
+/**
+ * Drain named claims. Also the entry for ADR-080 drain triggers that free
+ * nothing themselves (a cleared quarantine, a cancelled queued window, a config
+ * reload): every waiter is re-checked below, so draining a claim that is still
+ * held grants nothing.
+ */
+export function drainClaimIds(
+  ctx: RegistryContext,
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  claimIds: readonly string[],
+  options: DrainOptions = {},
+): void {
+  for (const claimId of claimIds) {
+    // A shared device is granted only with a clean receipt and no open window.
+    if (sharedDeviceGrantBlocked(snapshot, claimId)) continue;
     for (const waiter of claimQueueOrder(snapshot.leases, claimId)) {
       // The run walking away from its waits is skipped, never served, and the
       // foreign waiters behind it still are.

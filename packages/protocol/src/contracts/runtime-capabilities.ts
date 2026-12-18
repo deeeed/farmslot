@@ -300,6 +300,8 @@ export interface RuntimeCapabilityLease {
   claims?: RuntimeCapabilityLeaseClaim[];
   /** Why this lease is queued behind a scoped claim, while it is queued. */
   wait?: RuntimeCapabilityScopedClaimWait;
+  /** ADR-080 server-derived authority; written on shared-device leases (store v2). */
+  authority?: import('./shared-device-leases.js').RuntimeCapabilityLeaseAuthority;
 }
 
 /** One resource claim a lease holds, with the scope it was resolved at. */

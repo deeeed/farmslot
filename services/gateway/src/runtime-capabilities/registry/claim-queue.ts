@@ -10,6 +10,7 @@ import type {
 import { sameCapabilityParameters } from '../parameters.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
+import { heldScopedLeases } from './acquire-hold-and-wait.js';
 import { drainFreedClaims, releaseWaitingLease } from './claim-drain.js';
 import { canQueueBehind, findClaimConflict } from './claims.js';
 import type { RegistryContext } from './core.js';
@@ -151,6 +152,15 @@ export async function enqueueScopedClaimWaiter(
         holdsClaim(lease),
     );
     if (alreadyHolding) return null;
+    // ADR-080 D1: a run holding another scoped claim never takes a queue place
+    // here. The ordinary path then lets go before it queues, so a re-target
+    // never waits on the new device while keeping the old one.
+    if (
+      heldScopedLeases(snapshot, params.ownerRunId).some(
+        (lease) => !(lease.slotId === params.slotId && lease.capabilityId === entry.id),
+      )
+    )
+      return null;
 
     const parameters = structuredClone(
       params.parameters ?? params.proofRequirement.parameters ?? {},

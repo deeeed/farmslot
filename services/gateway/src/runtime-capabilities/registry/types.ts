@@ -11,6 +11,10 @@ import type {
   RuntimeCapabilityProviderActionRef,
 } from '@farmslot/protocol';
 
+import type {
+  SharedDeviceCatalogBinding,
+  SharedDeviceRegistryOptions,
+} from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStore, RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 export interface RuntimeCapabilityCatalogContext {
@@ -27,6 +31,8 @@ export interface RuntimeCapabilityCatalogContext {
   capabilities: RuntimeCapabilityCatalogEntry[];
   /** Project posture defaults (ADR-054); provider `retention` wins over these. */
   posture?: ProjectResourcePostureConfig;
+  /** ADR-080 Part B: the dedicated device this slot borrows through `$shared`. */
+  sharedDevice?: SharedDeviceCatalogBinding;
 }
 
 /** What one keep-warm sweep did, so a caller can report it without guessing. */
@@ -204,6 +210,8 @@ export interface RuntimeCapabilityRegistryOptions {
    * next preparation completes it, and the stale sweep bounds it.
    */
   onClaimGranted?: (grant: RuntimeCapabilityClaimGrant) => void;
+  /** ADR-080 Part B window engine. Unwired means a `$shared` device fails closed. */
+  sharedDevices?: SharedDeviceRegistryOptions;
   now?: () => Date;
   leaseId?: () => string;
 }
