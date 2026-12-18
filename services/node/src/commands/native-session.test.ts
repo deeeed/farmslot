@@ -630,8 +630,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   const startSampled = async (executables?: Record<string, string>) => {
     let sampled!: () => void;
     const firstSample = new Promise<void>((resolve) => (sampled = resolve));
-    await service.startObservation((receipt) => {
-      if (receipt.revision > 0 && receipt.changed?.includes('profiles')) sampled();
+    await service.startObservation(({ event, payload }) => {
+      if (event !== 'node.native.observation') return;
+      if (payload.revision > 0 && payload.changed?.includes('profiles')) sampled();
     }, executables);
     await firstSample;
   };

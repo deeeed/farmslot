@@ -184,6 +184,15 @@ ${keys}<key>StandardOutPath</key><string>${path.join(fixture.cwd, 'daemon.log')}
       };
       return next.pid !== host.pid && next.runtimeVersion === RUNTIME_VERSION;
     });
-    assert.deepEqual(((await call(second.port, '/state')) as { host: unknown }).host, {});
+    const refreshed = (await call(second.port, '/state')) as {
+      host: unknown;
+      hostPushes: unknown[];
+    };
+    assert.deepEqual(refreshed.host, {});
+    // The gateway hears the refresh without a reconnect: the daemon pushes the cleared state.
+    await until(async () => {
+      const { hostPushes } = (await call(second.port, '/state')) as { hostPushes: unknown[] };
+      return JSON.stringify(hostPushes.at(-1)) === '{}';
+    });
   },
 );

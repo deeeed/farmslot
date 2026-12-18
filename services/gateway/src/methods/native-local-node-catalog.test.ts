@@ -114,6 +114,9 @@ test('a same-host node owner can select its issued machine from the catalog and 
         executionNodeId: 'macwork',
         label: 'macwork',
         allowedRoots: [root],
+        // A node that declares no releases cannot be compared with the gateway build.
+        freshness: 'unknown',
+        freshnessReason: 'No comparable protocol and runtime release on both sides.',
       },
     ]);
     assert.deepEqual(catalog.contexts, [

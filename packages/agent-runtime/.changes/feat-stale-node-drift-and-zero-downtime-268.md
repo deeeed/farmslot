@@ -1,2 +1,3 @@
 - Add `@farmslot/agent-runtime/build-provenance` to read a build's `dist/.build-meta.json` (or the checkout HEAD when running from source).
 - Native host metadata names the older runtime a host still runs while its refresh is pending.
+- Restamping `dist/.build-meta.json` no longer changes the runtime build identity, so it never recycles idle hosts.

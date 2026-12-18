@@ -679,7 +679,7 @@ function trackRetiringCapture(mc: MachineCapture): void {
   retiringCaptures.add(mc);
 }
 
-async function waitForRetiringCaptures(): Promise<void> {
+export async function waitForRetiringCaptures(): Promise<void> {
   const retiring = Array.from(retiringCaptures);
   if (retiring.length === 0) return;
   for (const mc of retiring) {

@@ -142,6 +142,7 @@ const args = process.argv.slice(2);
 const home = process.env.FAKE_TSC_HOME || process.env.HOME;
 fs.appendFileSync(path.join(home, 'tsc.log'), path.basename(process.cwd()) + '\\n');
 if (fs.existsSync(path.join(home, 'tsc-fails'))) process.exit(1);
+if (fs.existsSync(path.join(home, 'tsc-fails-' + path.basename(process.cwd())))) process.exit(1);
 // An edit while the compiler runs.
 if (fs.existsSync(path.join(home, 'tsc-mutates'))) fs.appendFileSync('src/index.ts', '// edited\\n');
 const out = args[args.indexOf('--outDir') + 1];
@@ -2632,6 +2633,12 @@ test('build-dist-atomic stamps dist/.build-meta.json with the checkout commit, a
   f.write('packages/a/src/index.ts', 'export const a = 2;\n');
   await f.build('@fixture/a');
   assert.equal(meta().dirty, true);
+  // The meta switches in with dist/: a dependency published before a later package fails keeps it.
+  git('add', '-A');
+  git('commit', '-qm', 'three');
+  f.write('tsc-fails-b', '');
+  await assert.rejects(f.rebuild('@fixture/b'), /@fixture\/b build failed/);
+  assert.deepEqual(meta(), { ...meta(), gitSha: git('rev-parse', 'HEAD'), dirty: false });
 });
 
 test('build-dist-atomic refuses a build whose inputs changed while it compiled', async (t) => {

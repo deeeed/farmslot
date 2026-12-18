@@ -42,7 +42,11 @@ import { autoDispatchBacklogReady, listBacklogItems } from './backlog/store.js';
 import { ChatActionRejectError } from './chat/chat-actions.js';
 import { GatewayInternalError, GatewayMethodError } from './core/method-error.js';
 import { setSlotUpdateHook } from './core/state.js';
-import { noteNodeFrame, unregisterByWs } from './fleet/machine-registry.js';
+import {
+  acceptNodeNativeHostEvent,
+  noteNodeFrame,
+  unregisterByWs,
+} from './fleet/machine-registry.js';
 import { nodeClosedLine } from './fleet/node-close-log.js';
 import { getMachineHealth, markMachineOffline, updateMachineMetrics } from './fleet/node-health.js';
 import { acceptNodeLinkStream } from './fleet/node-link.js';
@@ -179,6 +183,7 @@ const nodePushEvents = new Map<string, (ws: WebSocket, payload: unknown) => void
   ],
   ['node.tmux.workers.changed', acceptWorkerObservation],
   ['node.storage.changed', acceptNodeStorageEvent],
+  ['node.native.host', acceptNodeNativeHostEvent],
 ]);
 let activeAuthRuntime: GatewayAuthRuntime | null = null;
 const invalidationInstalled = new WeakSet<GatewayAuthRuntime>();

@@ -13,12 +13,13 @@ export function renderNodeDriftBadge(
   gateway: GatewayBuildFacts,
 ) {
   if (!info || info.versionMatch === false) return nothing;
-  const label =
-    info.freshness === 'behind'
+  // A pending host refresh is named first: a refresh is already scheduled, so another restart is
+  // not the next step. The tooltip still says when the node is behind as well.
+  const label = info.nativeHostSkew
+    ? 'HOST REFRESH PENDING'
+    : info.freshness === 'behind'
       ? 'NODE BEHIND'
-      : info.nativeHostSkew
-        ? 'HOST REFRESH PENDING'
-        : undefined;
+      : undefined;
   if (!label) return nothing;
   return html`<span
     class="node-badge drift"

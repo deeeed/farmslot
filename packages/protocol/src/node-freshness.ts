@@ -21,6 +21,8 @@ export type BuildAncestry = 'ancestor' | 'descendant' | 'diverged' | 'unknown';
 
 export interface NodeFreshnessInput {
   versionMatch?: boolean;
+  /** Which side is below which minimum, when `versionMatch` is false. */
+  compatibilityReason?: string;
   node: PeerVersionDeclaration & NodeBuildProvenance;
   gateway: PeerVersionDeclaration & NodeBuildProvenance;
   /** Read only for differing SHAs under the same releases; must answer from a cache. */
@@ -75,18 +77,27 @@ export function classifyNodeFreshness(input: NodeFreshnessInput): NodeFreshnessR
   if (input.versionMatch === false)
     return {
       freshness: 'incompatible',
-      freshnessReason: 'The node and gateway are below each other’s supported minimum.',
+      freshnessReason:
+        input.compatibilityReason ?? 'The node or gateway is below the other’s supported minimum.',
     };
   const lag: string[] = [];
   const lead: string[] = [];
+  const unread: string[] = [];
   for (const [label, field] of VERSION_FIELDS) {
     const order = compareReleases(node[field], gateway[field]);
     const line = `${label} ${node[field]} vs gateway ${gateway[field]}`;
     if (order === -1) lag.push(line);
     else if (order === 1) lead.push(line);
+    else if (order === undefined) unread.push(label);
   }
   if (lag.length) return { freshness: 'behind', freshnessReason: `Node ${lag.join(', ')}.` };
   if (lead.length) return { freshness: 'ahead', freshnessReason: `Node ${lead.join(', ')}.` };
+  // Equal builds mean nothing until every release is known to match.
+  if (unread.length)
+    return {
+      freshness: 'unknown',
+      freshnessReason: `No comparable ${unread.join(' and ')} release on both sides.`,
+    };
   const nodeSha = node.buildSha;
   const gatewaySha = gateway.buildSha;
   if (nodeSha === gatewaySha)

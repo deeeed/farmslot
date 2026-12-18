@@ -27,7 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { stampBuildMeta } from './build-meta.mjs';
+import { stampBuildMeta, stampDist } from './build-meta.mjs';
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -471,9 +471,9 @@ export function publishBuild(repoRoot, name, dir, buildName, hash, log = console
         `build-dist-atomic: ${name} inputs changed while it built; its dist/ is unchanged, build again`,
       );
     }
-    // Inside the new build, so dist/ and its hash change together in the exchange.
+    // Inside the new build, so dist/, its hash and its build meta change together in the exchange.
     fs.mkdirSync(path.join(dir, buildName), { recursive: true });
-    fs.writeFileSync(path.join(dir, buildName, BUILD_HASH_FILE), `${hash}\n`);
+    stampDist(repoRoot, path.join(dir, buildName), BUILD_HASH_FILE, hash);
     log(`[build-dist-atomic] ${name}: dist/ ${switchDist(dir, buildName)}`);
   });
 }
@@ -491,7 +491,7 @@ async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
           `build-dist-atomic: ${name} inputs changed while it built; its dist/ records no hash, build again`,
         );
       if (fs.existsSync(path.join(dir, 'dist')))
-        fs.writeFileSync(path.join(dir, 'dist', BUILD_HASH_FILE), `${hash}\n`);
+        stampDist(repoRoot, path.join(dir, 'dist'), BUILD_HASH_FILE, hash);
     });
     return;
   }

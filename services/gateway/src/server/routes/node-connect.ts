@@ -15,6 +15,7 @@ import { isNodeFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { GatewayMethodError } from '../../core/method-error.js';
 import { admitNodeConnection, getNode, registerNode } from '../../fleet/machine-registry.js';
+import { nodeBuildFacts, nodeNativeHostFacts } from '../../fleet/node-build-facts.js';
 import { connectedNodeFreshness } from '../../fleet/node-freshness.js';
 import { markMachineOnline } from '../../fleet/node-health.js';
 import { isNodeSocketStopping } from '../../fleet/node-rpc.js';
@@ -63,21 +64,9 @@ interface NodeConnectParams {
   nativeHostSkew?: unknown;
 }
 
-const SHORT_TEXT = /^[\w.:+-]{1,128}$/;
-
 /** The build and native-host facts a node reported; malformed values are dropped, not trusted. */
 function nodeRegistrationFacts(params: NodeConnectParams): NodeRegistrationParams {
-  const text = (value: unknown) =>
-    typeof value === 'string' && SHORT_TEXT.test(value) ? value : undefined;
-  const facts: NodeRegistrationParams = {
-    buildSha: text(params.buildSha),
-    builtAt: text(params.builtAt),
-    runtimeBuild: text(params.runtimeBuild),
-    ...(params.nativeHostSkew === true
-      ? { nativeHostSkew: true, nativeHostRuntimeVersion: text(params.nativeHostRuntimeVersion) }
-      : {}),
-  };
-  return Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined));
+  return { ...nodeBuildFacts(params), ...nodeNativeHostFacts(params) };
 }
 
 function completeNodeRegistration(

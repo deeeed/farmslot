@@ -60,6 +60,7 @@ import {
   startCapture,
   stopAllCaptures,
   stopCapture,
+  waitForRetiringCaptures,
 } from './commands/screen.js';
 import { startScreenControlServer, stopScreenControlServer } from './commands/screen-control.js';
 import { NodeSources } from './commands/sources.js';
@@ -308,11 +309,9 @@ async function handshake(socket: WebSocket): Promise<void> {
     }
     // One source owner per daemon, reannounced only on this authenticated socket.
     try {
-      await nativeSessions.startObservation((receipt) => {
+      await nativeSessions.startObservation((message) => {
         if (ws === socket && socket.readyState === WebSocket.OPEN)
-          socket.send(
-            JSON.stringify({ type: 'event', event: 'node.native.observation', payload: receipt }),
-          );
+          socket.send(JSON.stringify({ type: 'event', ...message }));
       }, registered.nativeObservationExecutables);
     } catch (error) {
       if (
@@ -1121,6 +1120,9 @@ async function shutdown(): Promise<void> {
   await Promise.all([...execConnections.values()].map((requests) => requests.close()));
   stopScreenControlServer();
   stopAllCaptures();
+  // The service manager leaves this process group alone (AbandonProcessGroup, KillMode=process):
+  // capture helpers must have exited, by SIGTERM or the SIGKILL after their grace, before we do.
+  await waitForRetiringCaptures();
   stopAllResourceWatches();
   stopStorageWatch();
   stopTmuxWorkerWatch();

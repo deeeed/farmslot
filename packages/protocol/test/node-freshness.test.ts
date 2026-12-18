@@ -48,6 +48,12 @@ test('a broken floor is incompatible before any release or SHA comparison', () =
     { protocolVersion: '0.50.0', runtimeVersion: '0.40.0' },
   ])
     assert.equal(classify(node, { versionMatch: false }).freshness, 'incompatible');
+  // The gateway's own reason names the side below which minimum.
+  const reason = 'node fixture runtime 0.40.0 is below the gateway minimum 0.42.0';
+  assert.equal(
+    classify(same, { versionMatch: false, compatibilityReason: reason }).freshnessReason,
+    reason,
+  );
   // Unverified (`undefined`) is not a break.
   assert.equal(classify({ ...same, buildSha: GATEWAY_SHA }).freshness, 'current');
 });
@@ -99,6 +105,14 @@ test('matching SHAs or npm release parity are current; a missing node SHA is unk
       .freshness,
     'unknown',
   );
+  // A legacy node with no runtime release is never green, even with no SHA on either side.
+  const legacy = classifyNodeFreshness({
+    node: { protocolVersion: '0.97.0' },
+    gateway: same,
+    ancestry: never,
+  });
+  assert.equal(legacy.freshness, 'unknown');
+  assert.match(legacy.freshnessReason, /No comparable runtime release/);
 });
 
 test('native host skew needs a refresh without changing the build freshness', () => {

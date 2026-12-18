@@ -43,6 +43,11 @@ import {
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { excludeDirFromSpotlight } from '@farmslot/protocol/node/spotlight-exclude';
 
+/** What the daemon sends the gateway on its native behalf: the source receipt and host state. */
+export type NativeNodeEvent =
+  | { event: 'node.native.observation'; payload: NativeSourceReceipt }
+  | { event: 'node.native.host'; payload: NodeNativeHostState };
+
 export interface NativeNodeSessionsOptions {
   drainPollIntervalMs?: number;
   warmAfterDrain?: boolean;
@@ -56,6 +61,9 @@ export class NativeNodeSessions {
   private readonly drainMonitor: NativeHostDrainMonitor;
   private readonly keeper: NativeHostKeeper;
   private disposed = false;
+  private send?: (message: NativeNodeEvent) => void;
+  /** The host state this connection last told the gateway, as JSON. */
+  private sentHostState = '';
 
   constructor(
     machine: string,
@@ -98,6 +106,7 @@ export class NativeNodeSessions {
     this.drainMonitor = new NativeHostDrainMonitor(this.client, {
       pollIntervalMs: options.drainPollIntervalMs ?? DEFAULT_NATIVE_HOST_DRAIN_POLL_MS,
       warmAfterRetire: options.warmAfterDrain ?? true,
+      onArmedChange: () => this.sendHostState(),
     });
     this.keeper = new NativeHostKeeper(this.client);
   }
@@ -136,11 +145,21 @@ export class NativeNodeSessions {
         ? { nativeHostSkew: true, nativeHostRuntimeVersion: metadata.hostRuntimeVersion }
         : {};
     } catch (error) {
-      // A host in transition reports no metadata; the gateway learns its state on the next read.
+      // A host in transition reports no metadata; its next arm or disarm reports the state again.
       if (error instanceof Error && 'code' in error && error.code === 'NATIVE_SOURCE_UNAVAILABLE')
         return {};
       throw error;
     }
+  }
+
+  /** Tell the gateway when the host goes stale or refreshes; node.connect sent the state before. */
+  private sendHostState(): void {
+    if (!this.send) return;
+    const payload = this.hostState();
+    const json = JSON.stringify(payload);
+    if (json === this.sentHostState) return;
+    this.sentHostState = json;
+    this.send({ event: 'node.native.host', payload });
   }
 
   /** Arm the drain-on-idle monitor whenever the running host has a pending runtime refresh. */
@@ -275,16 +294,18 @@ export class NativeNodeSessions {
 
   /** Called once by the daemon transport owner, never by an RPC or panel. */
   async startObservation(
-    publish: (receipt: NativeSourceReceipt) => void,
+    send: (message: NativeNodeEvent) => void,
     initialExecutables?: Record<string, string>,
   ): Promise<void> {
     if (!this.declaration) return;
+    this.send = send;
+    this.sentHostState = JSON.stringify(this.hostState());
     this.observation?.stop();
     if (initialExecutables !== undefined) this.setTrustedExecutables(initialExecutables);
     this.observation = new NativeHostObservation(
       this.client,
       this.declaration.ownerPrincipalId,
-      publish,
+      (receipt) => send({ event: 'node.native.observation', payload: receipt }),
       undefined,
       undefined,
       (runner) => this.resolveTrustedExecutable(runner),

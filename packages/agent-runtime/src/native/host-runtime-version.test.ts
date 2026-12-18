@@ -199,6 +199,8 @@ test('the runtime build follows code and ignores tests', () => {
     const first = build();
     writeFileSync(join(root, 'dist', 'native', 'claude.test.js'), 'tests are not runtime');
     writeFileSync(join(root, 'dist', 'native', 'claude.js.map'), 'maps are not runtime');
+    // A restamp of the build's provenance must not recycle idle hosts.
+    writeFileSync(join(root, 'dist', '.build-meta.json'), '{"builtAt":"2026-12-18T00:00:00Z"}');
     assert.equal(build(), first);
     writeFileSync(join(root, 'dist', 'native', 'claude.js'), 'new');
     assert.notEqual(build(), first, 'changed code at the same version is a new build');

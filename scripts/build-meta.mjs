@@ -26,6 +26,12 @@ export function writeBuildMeta(distDir, meta) {
   fs.renameSync(temp, file);
 }
 
+/** Write a build's input hash and meta into `distDir` (the staged build, or dist/ built in place). */
+export function stampDist(repoRoot, distDir, hashFile, hash) {
+  fs.writeFileSync(path.join(distDir, hashFile), `${hash}\n`);
+  writeBuildMeta(distDir, buildMeta(repoRoot));
+}
+
 /** The commit a dist/ was last stamped with, or undefined when it has no readable meta. */
 function stampedSha(distDir) {
   const file = path.join(distDir, BUILD_META_FILE);
@@ -39,14 +45,13 @@ function stampedSha(distDir) {
 }
 
 /**
- * Stamp the outcome of a build-dist-atomic run in `repoRoot`: each built dist/ gets this build's
- * meta; a current (skipped) dist/ holds the same inputs as HEAD, so its stamp moves to HEAD and a
+ * Restamp the current dist/s a build-dist-atomic run skipped (a built one carries its meta from
+ * stampDist): a skipped dist/ holds the same inputs as HEAD, so its stamp moves to HEAD and a
  * deploy names the commit it ships. Returns `result` unchanged.
  */
 export function stampBuildMeta(repoRoot, byName, result) {
   const meta = buildMeta(repoRoot);
   if (!meta) return result;
-  for (const name of result.built) writeBuildMeta(path.join(byName.get(name).dir, 'dist'), meta);
   for (const name of result.skipped) {
     const dist = path.join(byName.get(name).dir, 'dist');
     if (fs.existsSync(dist) && stampedSha(dist) !== meta.gitSha) writeBuildMeta(dist, meta);

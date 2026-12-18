@@ -5,7 +5,7 @@ import {
   type NodesListResult,
 } from '@farmslot/protocol';
 
-import { GatewayClient } from '../gateway-client.js';
+import { GatewayClient, type GatewayConnection } from '../gateway-client.js';
 import { resolveGatewayTarget } from '../gateway-profiles.js';
 
 import type { DoctorCheck, DoctorSection } from './doctor.js';
@@ -46,6 +46,35 @@ export function nodeFreshnessChecks(result: NodesListResult, now = Date.now()): 
   });
 }
 
+/** `nodes.list` within a wall-clock deadline: gateway events cannot keep a stalled read open. */
+async function listNodesWithin(
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<NodesListResult> {
+  const target = resolveGatewayTarget({}, env);
+  const client = new GatewayClient({
+    url: target.url,
+    timeout: timeoutMs,
+    credential: target.credential,
+  });
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(new Error('nodes.list timed out')), timeoutMs);
+  let connection: GatewayConnection | undefined;
+  try {
+    connection = await client.connect(deadline.signal);
+    deadline.signal.throwIfAborted();
+    const expired = new Promise<never>((_, reject) =>
+      deadline.signal.addEventListener('abort', () => reject(deadline.signal.reason), {
+        once: true,
+      }),
+    );
+    return await Promise.race([connection.call<NodesListResult>('nodes.list'), expired]);
+  } finally {
+    clearTimeout(timer);
+    connection?.close();
+  }
+}
+
 /**
  * Node builds against the gateway the CLI targets, read through `nodes.list`. Empty (skipped)
  * under FARMSLOT_MINIMAL, without a resolvable gateway, or when it does not answer in time.
@@ -57,13 +86,7 @@ export async function nodeFreshnessSections(
   if (env.FARMSLOT_MINIMAL) return [];
   let result: NodesListResult;
   try {
-    const target = resolveGatewayTarget({}, env);
-    const client = new GatewayClient({
-      url: target.url,
-      timeout: timeoutMs,
-      credential: target.credential,
-    });
-    result = await client.call<NodesListResult>('nodes.list');
+    result = await listNodesWithin(env, timeoutMs);
   } catch {
     // Offline, unauthenticated or misconfigured: the Gateways section already reports why.
     return [];
