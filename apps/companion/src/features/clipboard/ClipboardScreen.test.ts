@@ -105,6 +105,14 @@ mock.module('react-native-webview', {
   },
 });
 
+// The native markdown view needs codegen'd native components; the modal's choice of it is under test.
+mock.module('../../t3/features/files/FileMarkdownPreview', {
+  namedExports: {
+    FileMarkdownPreview: ({ markdown }: { markdown: string }) =>
+      React.createElement('article', { 'data-testid': 'file-markdown-preview' }, markdown),
+  },
+});
+
 mock.module('@expo/vector-icons', {
   namedExports: {
     Ionicons: ({ name }: { name: string }) => React.createElement('i', { 'data-icon': name }),
@@ -352,6 +360,30 @@ test('ClipboardScreen renders artifact cards, filter pills, Open/Copy link, and 
     deepLinkedMarkup,
     /data-testid="clip-artifact-webview"[^>]*src="https:\/\/farm\.example\.test\/api\/drops\/art-1\/content"/,
   );
+  mockClips = [
+    ...mockClips,
+    {
+      id: 'art-md',
+      kind: 'artifact',
+      label: 'Release notes',
+      text: 'Release notes',
+      principalId: 'farm-automation',
+      slug: 'release-notes',
+      artifact: {
+        contentType: 'text/markdown',
+        fileName: 'notes.md',
+        byteLength: 64,
+        sha256: 'b'.repeat(64),
+        path: '/api/drops/art-md/content',
+      },
+      createdAt: '2026-12-03T00:06:00.000Z',
+    },
+  ];
+  mockSearchParams = { drop: 'release-notes' };
+  const markdownMarkup = renderToStaticMarkup(React.createElement(ClipboardScreen));
+  assert.match(markdownMarkup, /data-testid="clip-artifact-modal"/);
+  assert.match(markdownMarkup, /Loading markdown…/);
+  assert.doesNotMatch(markdownMarkup, /clip-artifact-webview/);
   mockSearchParams = {};
 });
 

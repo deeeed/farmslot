@@ -124,8 +124,7 @@ export default function ClipboardScreen() {
       workspaceKey,
       authorityEpoch,
     });
-    if (result.ok) setError('');
-    else setError(result.error);
+    setError(result.ok ? '' : result.error);
   };
 
   const copyButton = (
@@ -450,6 +449,7 @@ export default function ClipboardScreen() {
         authHeaders={authHeaders}
         onClose={() => setActiveArtifactDrop(null)}
         onCopyLink={(drop) => void copyArtifactLink(drop)}
+        onOpenLink={(href) => void open(href)}
         copied={Boolean(activeArtifactDrop && copiedId === activeArtifactDrop.id)}
       />
     </View>

@@ -6,6 +6,7 @@ import { WebView } from 'react-native-webview';
 
 import { dropArtifactShortBadge, type DropItem } from '@farmslot/protocol';
 
+import { resolveDropLink } from '../../lib/clip-link';
 import type { GatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
 
@@ -13,7 +14,9 @@ import {
   dropArtifactContentUrl,
   formatArtifactBytes,
   isAllowedDropArtifactWebViewUrl,
+  isMarkdownDropArtifact,
 } from './clipboard-model';
+import { ClipMarkdownBody } from './ClipMarkdownBody';
 
 export interface ClipArtifactModalProps {
   clip: DropItem | null;
@@ -21,16 +24,19 @@ export interface ClipArtifactModalProps {
   authHeaders?: GatewayHttpAuthHeaders;
   onClose: () => void;
   onCopyLink?: (clip: DropItem) => void;
+  /** Opens a link tapped inside a rendered markdown drop. */
+  onOpenLink: (href: string) => void;
   copied?: boolean;
 }
 
-/** Fullscreen sandboxed WebView viewer for HTML, SVG, Markdown, and Image drop artifacts. */
+/** Fullscreen viewer: native markdown for Markdown drops, a sandboxed WebView for HTML, SVG and images. */
 export function ClipArtifactModal({
   clip,
   gatewayUrl,
   authHeaders,
   onClose,
   onCopyLink,
+  onOpenLink,
   copied,
 }: ClipArtifactModalProps) {
   const insets = useSafeAreaInsets();
@@ -91,7 +97,18 @@ export function ClipArtifactModal({
           </Pressable>
         </View>
 
-        {contentUrl ? (
+        {contentUrl && isMarkdownDropArtifact(clip) ? (
+          <ClipMarkdownBody
+            key={contentUrl}
+            contentUrl={contentUrl}
+            authHeaders={authHeaders}
+            onLinkPress={(href) => {
+              // An in-app route leaves the full-screen viewer; an external link opens over it.
+              if (resolveDropLink(href, gatewayUrl)?.kind === 'in-app') onClose();
+              onOpenLink(href);
+            }}
+          />
+        ) : contentUrl ? (
           <WebView
             testID="clip-artifact-webview"
             source={hasHeaders ? { uri: contentUrl, headers: authHeaders } : { uri: contentUrl }}

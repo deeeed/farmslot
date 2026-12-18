@@ -1,0 +1,1 @@
+- Show Markdown drops as native formatted markdown with a Rendered/Raw toggle and Retry on load errors, instead of raw text in a WebView.

@@ -155,3 +155,22 @@ export function formatRelativeDropTime(iso: string, nowMs = Date.now()): string 
   if (diffDays < 14) return `${diffDays}d ago`;
   return new Date(parsed).toLocaleDateString();
 }
+
+/** Markdown drops render natively instead of as raw text in a WebView. */
+export function isMarkdownDropArtifact(drop: Pick<DropItem, 'artifact'>): boolean {
+  return drop.artifact?.contentType === 'text/markdown';
+}
+
+/** Read a markdown drop's text from its gateway content URL with the session's auth headers. */
+export async function fetchDropMarkdown(
+  contentUrl: string,
+  headers: Record<string, string> | undefined,
+  signal: AbortSignal,
+): Promise<string> {
+  const response = await fetch(contentUrl, { headers, signal });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Could not load markdown (${response.status}).`);
+  }
+  return response.text();
+}

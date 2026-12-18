@@ -82,6 +82,10 @@ export function isImageArtifact(drop: DropItem): boolean {
   return ct === 'image/png' || ct === 'image/jpeg' || ct === 'image/webp';
 }
 
+export function isMarkdownArtifact(drop: Pick<DropItem, 'artifact'>): boolean {
+  return drop.artifact?.contentType === 'text/markdown';
+}
+
 /**
  * Derive a clean, token-free shareable viewer URL for a drop artifact: the active gateway
  * grant's `viewerUrl` with its query stripped, else `/drops/<slug-or-id>`.

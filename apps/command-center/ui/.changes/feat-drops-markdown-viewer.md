@@ -1,0 +1,1 @@
+- Render Markdown drops in `#drops` as formatted documents with a Rendered/Raw toggle, code copy/wrap buttons, and Copy markdown, instead of raw text in an iframe.
