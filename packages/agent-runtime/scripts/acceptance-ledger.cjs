@@ -47,14 +47,22 @@ let writer;
 
 /**
  * The one task-ledger writer lives in @farmslot/recipe-runner beside the engine sync
- * that also uses it, resolved through the declared @farmslot/adapter-sdk dependency.
- * It loads on the first write, so the read paths here (`ac list`, `./mark`) still
- * run on @farmslot/protocol alone.
+ * that also uses it, resolved from the declared @farmslot/adapter-sdk package, which
+ * declares recipe-runner. Only adapter-sdk's package.json is located, so its own
+ * build output is not required. It loads on the first write, so the read paths here
+ * (`ac list`, `./mark`) still run on @farmslot/protocol alone.
  */
+function loadWriter() {
+  const sdk = path.join('@farmslot', 'adapter-sdk', 'package.json');
+  const manifest = (require.resolve.paths(sdk) ?? [])
+    .map((dir) => path.join(dir, sdk))
+    .find((file) => fs.existsSync(file));
+  if (!manifest) throw new Error('@farmslot/adapter-sdk is not installed beside agent-runtime.');
+  return createRequire(manifest)('@farmslot/recipe-runner/task-acceptance-ledger');
+}
+
 function write(name, args) {
-  writer ??= createRequire(require.resolve('@farmslot/adapter-sdk'))(
-    '@farmslot/recipe-runner/task-acceptance-ledger',
-  );
+  writer ??= loadWriter();
   try {
     return writer[name](...args);
   } catch (err) {
