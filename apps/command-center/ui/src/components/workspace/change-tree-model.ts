@@ -158,3 +158,18 @@ export function collectTreeDirPaths<T extends ChangeTreeItem>(
   walk(nodes);
   return paths;
 }
+
+/** Flattens file items in visible tree pre-order (directories first, then alphabetical files). */
+export function flattenTreeFiles<T extends ChangeTreeItem>(
+  nodes: readonly ChangeTreeNode<T>[],
+): T[] {
+  const files: T[] = [];
+  const walk = (list: readonly ChangeTreeNode<T>[]) => {
+    for (const node of list) {
+      if (node.type === 'dir') walk(node.children);
+      else files.push(node.item);
+    }
+  };
+  walk(nodes);
+  return files;
+}

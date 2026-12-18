@@ -402,7 +402,11 @@ export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
       ${ctx.sidebarCollapsed ? '⇥' : '⇤'}
     </button>
     ${extBadgeLabel
-      ? html`<span class="external-badge" data-testid="workspace-external-badge"
+      ? html`<span
+          class="preview-external-badge ${ctx.externalSource?.kind === 'slot'
+            ? 'slot'
+            : 'external'}"
+          data-testid="workspace-external-badge"
           >${extBadgeLabel}</span
         >`
       : nothing}

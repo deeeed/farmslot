@@ -265,21 +265,29 @@ export async function collectDiffNumstat(
   relative: string,
   baseCommit: string,
   runGit: WorkspaceGitRunner,
+  detectRenames = false,
 ): Promise<Map<string, { additions: number; deletions: number }>> {
   const raw = await runGit(
     cwd,
-    ['diff', '--numstat', '--no-renames', '-z', baseCommit, '--', relative],
+    ['diff', '--numstat', detectRenames ? '-M' : '--no-renames', '-z', baseCommit, '--', relative],
     STATUS_OUTPUT_LIMIT,
   );
   const stats = new Map<string, { additions: number; deletions: number }>();
-  for (const record of raw.split('\0')) {
+  const tokens = raw.split('\0');
+  for (let i = 0; i < tokens.length; i++) {
+    const record = tokens[i];
     if (!record) continue;
     const firstTab = record.indexOf('\t');
     const secondTab = firstTab >= 0 ? record.indexOf('\t', firstTab + 1) : -1;
     if (firstTab < 0 || secondTab < 0) continue;
     const addRaw = record.slice(0, firstTab);
     const delRaw = record.slice(firstTab + 1, secondTab);
-    const repoPath = record.slice(secondTab + 1);
+    let repoPath = record.slice(secondTab + 1);
+    if (!repoPath && detectRenames && i + 2 < tokens.length) {
+      // With `-M -z`, git emits `add\tdel\t\0oldPath\0newPath\0`.
+      repoPath = tokens[i + 2];
+      i += 2;
+    }
     if (!repoPath || addRaw === '-' || delRaw === '-') continue;
     const additions = Number(addRaw);
     const deletions = Number(delRaw);

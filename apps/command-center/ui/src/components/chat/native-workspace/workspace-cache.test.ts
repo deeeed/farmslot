@@ -22,12 +22,7 @@ import {
   workspaceRefreshToken,
 } from './workspace-cache.js';
 import { enrichChangeRowStats, filterChangesByStatus } from './workspace-changes-nav.js';
-import {
-  readCollapsedChangeDirs,
-  readSavedDiffScope,
-  writeCollapsedChangeDirs,
-  writeSavedDiffScope,
-} from './workspace-effects.js';
+import { readSavedDiffScope, writeSavedDiffScope } from './workspace-effects.js';
 import {
   ancestorDirectories,
   buildGitStatusMap,
@@ -280,11 +275,6 @@ test('shared buildChangeTree compacts single-child chains, rolls up diff stats, 
     filterChangesByStatus(rows, 'untracked').map((r) => r.path),
     ['02-org/evidence/generated/b.csv'],
   );
-
-  writeCollapsedChangeDirs('scope-persist', new Set(['02-org/evidence/generated']));
-  assert.deepEqual([...readCollapsedChangeDirs('scope-persist')], ['02-org/evidence/generated']);
-  writeCollapsedChangeDirs('scope-persist', new Set());
-  assert.deepEqual([...readCollapsedChangeDirs('scope-persist')], []);
 
   // Producer-supplied numstat counts roll up to folders before any individual file diff is cached.
   const producerTree = buildChangeTree(

@@ -3,10 +3,16 @@ import {
   type NativeWorkspaceReadResult,
   viewChoiceField,
   viewIntegerField,
+  viewListField,
   viewTextField,
 } from '@farmslot/protocol';
 
-import { buildEditorUrl, type EditorId } from '../../../utils/editor-links.js';
+import {
+  buildEditorUrl,
+  type EditorId,
+  getEditorOption,
+  isLocalEditorHost,
+} from '../../../utils/editor-links.js';
 import {
   clampNativeWorkspaceNavWidth,
   writeNativeWorkspaceNavWidth,
@@ -26,6 +32,7 @@ export const workspaceFields = {
     'raw',
   ]),
   changesView: viewChoiceField<'tree' | 'flat'>('changesView', 'tree', ['tree', 'flat']),
+  changesClosed: viewListField('changesClosed'),
   diffMode: viewChoiceField<'unified' | 'split'>('diffMode', 'unified', ['unified', 'split']),
   diffFilter: viewChoiceField<'all' | 'modified' | 'untracked'>('diffFilter', 'all', [
     'all',
@@ -50,6 +57,8 @@ export interface WorkspaceBindingAccessors {
   setMarkdownView: (value: 'rendered' | 'raw') => void;
   getChangesView: () => 'tree' | 'flat';
   setChangesView: (value: 'tree' | 'flat') => void;
+  getCollapsedChangeDirs: () => readonly string[];
+  setCollapsedChangeDirs: (value: readonly string[]) => void;
   getDiffLayout: () => 'unified' | 'split';
   setDiffLayout: (value: 'unified' | 'split') => void;
   getStatusFilter: () => 'all' | 'modified' | 'untracked';
@@ -115,6 +124,16 @@ export function createWorkspaceBindings(access: WorkspaceBindingAccessors): View
           : access.getChangesView(),
       (value) => {
         if (!access.isDisabled()) access.setChangesView(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.changesClosed,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.changesClosed)
+          : access.getCollapsedChangeDirs(),
+      (value) => {
+        if (!access.isDisabled()) access.setCollapsedChangeDirs(value);
       },
     ),
     viewBinding(
@@ -239,9 +258,48 @@ export function resolveWorkspaceEditorUrl(params: {
   });
 }
 
-const COLLAPSED_STORAGE_PREFIX = 'farmslot:ws:collapsed-change-dirs:';
+export function computeEditorTargetMeta(params: {
+  sessionHost: string;
+  sessionCwd: string;
+  externalPath?: string;
+  selected: string;
+  source?: Pick<NativeWorkspaceReadResult, 'externalSource'>;
+  line: number;
+  editor?: EditorId;
+  canOpenEditor: boolean;
+}) {
+  const isRemoteHost = !isLocalEditorHost(params.sessionHost);
+  const activeExternal = params.externalPath?.trim() || '';
+  const activePath = activeExternal || params.selected;
+  const isExternal = Boolean(activeExternal || params.source?.externalSource);
+  const activeEditor = getEditorOption(params.editor ?? 'cursor');
+  const target = activePath
+    ? `${activePath}${params.line > 0 ? `:${params.line}` : ''}`
+    : params.sessionCwd || 'workspace';
+  return {
+    isRemoteHost,
+    activePath,
+    isExternal,
+    canOpenEditor: params.canOpenEditor,
+    editorLabel: activeEditor.label,
+    editorTargetTitle: isRemoteHost
+      ? `Open ${target} via SSH remote (${params.sessionHost})`
+      : `Open ${target} in editor`,
+  };
+}
+
+export function computeNextChangedFilePath(
+  selected: string,
+  delta: -1 | 1,
+  rows: ReadonlyArray<{ path: string }>,
+): string | undefined {
+  if (rows.length === 0) return undefined;
+  const currentIndex = rows.findIndex((row) => row.path === selected);
+  const nextIndex = currentIndex < 0 ? (delta > 0 ? 0 : rows.length - 1) : currentIndex + delta;
+  return rows[nextIndex]?.path;
+}
+
 const DIFF_SCOPE_STORAGE_PREFIX = 'farmslot:ws:diff-scope:';
-const memoryCollapsedStore = new Map<string, string[]>();
 const memoryDiffScopeStore = new Map<
   string,
   { scope: NativeWorkspaceDiffScope; baseRef: string }
@@ -294,44 +352,5 @@ export function writeSavedDiffScope(
       '[native-workspace] sessionStorage scope write unavailable:',
       (error as Error).message,
     );
-  }
-}
-
-export function readCollapsedChangeDirs(scopeKey: string): Set<string> {
-  if (!scopeKey) return new Set();
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      const raw = sessionStorage.getItem(`${COLLAPSED_STORAGE_PREFIX}${scopeKey}`);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          return new Set(parsed.filter((item): item is string => typeof item === 'string'));
-        }
-      }
-    }
-  } catch (error) {
-    console.debug('[native-workspace] sessionStorage read unavailable:', (error as Error).message);
-    return new Set(memoryCollapsedStore.get(scopeKey) ?? []);
-  }
-  return new Set(memoryCollapsedStore.get(scopeKey) ?? []);
-}
-
-export function writeCollapsedChangeDirs(scopeKey: string, collapsed: ReadonlySet<string>): void {
-  if (!scopeKey) return;
-  const serialized = [...collapsed];
-  memoryCollapsedStore.set(scopeKey, serialized);
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      if (serialized.length === 0) {
-        sessionStorage.removeItem(`${COLLAPSED_STORAGE_PREFIX}${scopeKey}`);
-      } else {
-        sessionStorage.setItem(
-          `${COLLAPSED_STORAGE_PREFIX}${scopeKey}`,
-          JSON.stringify(serialized),
-        );
-      }
-    }
-  } catch (error) {
-    console.debug('[native-workspace] sessionStorage write unavailable:', (error as Error).message);
   }
 }

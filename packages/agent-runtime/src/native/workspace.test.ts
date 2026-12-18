@@ -276,4 +276,11 @@ test('base-ref discovery resolves origin/HEAD -> origin/main even with >64 local
     session,
   )) as { path: string; diff: string };
   assert.match(dispatchedDiff.diff, /\+line3/);
+
+  // A pure staged move must report 0/0 numstat (matching git status rename detection, not inflated adds).
+  execFileSync('git', ['mv', 'a.txt', 'renamed.txt'], { cwd });
+  const movedWorking = await nativeWorkspaceChanges(cwd);
+  assert.deepEqual(movedWorking.files, [
+    { path: 'renamed.txt', status: 'R ', additions: 0, deletions: 0 },
+  ]);
 });

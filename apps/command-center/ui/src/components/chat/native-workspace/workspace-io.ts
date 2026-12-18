@@ -312,24 +312,31 @@ async function refreshFilesTab(
   }
 }
 
+function isChangesScopeCurrent(
+  ctx: WorkspaceIoContext,
+  diffScope: 'working-tree' | 'branch',
+  baseRef: string | undefined,
+): boolean {
+  if (ctx.currentScope() !== ctx.scopeKey || (ctx.host.diffScope ?? 'working-tree') !== diffScope) {
+    return false;
+  }
+  return !(diffScope === 'branch' && baseRef && ctx.host.baseRef && ctx.host.baseRef !== baseRef);
+}
+
 async function refreshChangesTab(
   ctx: WorkspaceIoContext,
-  revision: number | undefined,
+  _revision: number | undefined,
   current: boolean,
 ): Promise<void> {
   const diffScope = ctx.host.diffScope ?? 'working-tree';
   const baseRef = diffScope === 'branch' ? ctx.host.baseRef || undefined : undefined;
-  const isActive = () =>
-    revision === undefined
-      ? ctx.currentScope() === ctx.scopeKey
-      : ctx.isCurrentRevision(revision) && ctx.currentScope() === ctx.scopeKey;
   const apply = (incoming: NativeWorkspaceChangesResult) => {
     if (ctx.currentScope() !== ctx.scopeKey) return;
     ctx.cache.setChanges(incoming, Date.now(), diffScope, baseRef);
     if (diffScope === 'branch' && incoming.baseRef && incoming.baseRef !== baseRef) {
       ctx.cache.setChanges(incoming, Date.now(), 'branch', incoming.baseRef);
     }
-    if (!isActive()) return;
+    if (!isChangesScopeCurrent(ctx, diffScope, baseRef)) return;
     ctx.host.changes = incoming;
     if (diffScope === 'branch' && incoming.baseRef) ctx.host.baseRef = incoming.baseRef;
     ctx.host.error = '';
@@ -470,7 +477,19 @@ function applyCachedTabSnapshot(ctx: WorkspaceIoContext): 'fresh' | 'stale' | 'm
   const diffScope = ctx.host.diffScope ?? 'working-tree';
   const baseRef = diffScope === 'branch' ? ctx.host.baseRef || undefined : undefined;
   const cachedChanges = ctx.cache.getChanges(diffScope, baseRef);
-  if (!cachedChanges) return 'miss';
+  if (!cachedChanges) {
+    const displayed = ctx.host.changes;
+    const displayedScope = displayed?.scope ?? 'working-tree';
+    const baseMismatch =
+      diffScope === 'branch' &&
+      Boolean(baseRef) &&
+      Boolean(displayed?.baseRef) &&
+      displayed?.baseRef !== baseRef;
+    if (displayed && (displayedScope !== diffScope || baseMismatch)) {
+      ctx.host.changes = undefined;
+    }
+    return 'miss';
+  }
   ctx.host.changes = cachedChanges.value;
   if (diffScope === 'branch' && cachedChanges.value.baseRef) {
     ctx.host.baseRef = cachedChanges.value.baseRef;

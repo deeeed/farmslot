@@ -8,10 +8,14 @@ import type {
   NativeWorkspaceReadResult,
 } from '@farmslot/protocol';
 
-import { type EditorId, getEditorOption, isLocalEditorHost } from '../../../utils/editor-links.js';
+import type { EditorId } from '../../../utils/editor-links.js';
 import type { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
 import { isTabularPath } from '../../shared/workspace-file-preview.js';
-import { buildChangeTree, collectTreeDirPaths } from '../../workspace/change-tree-model.js';
+import {
+  buildChangeTree,
+  collectTreeDirPaths,
+  flattenTreeFiles,
+} from '../../workspace/change-tree-model.js';
 import type { FileEntry } from '../../workspace/file-tree.js';
 import type { RecentWorkspaceTab, TabInfo } from '../../workspace/tab-bar.js';
 
@@ -26,7 +30,12 @@ import {
   renderChangesToolbar,
   renderFilesNav,
 } from './workspace-changes-nav.js';
-import { getLoadedCsvPreviewRenderer, renderPendingCsvPreview } from './workspace-csv-loader.js';
+import {
+  getLoadedCsvPreviewRenderer,
+  hasCsvPreviewLoadFailed,
+  renderPendingCsvPreview,
+} from './workspace-csv-loader.js';
+import { computeEditorTargetMeta } from './workspace-effects.js';
 import {
   isBinaryMediaPath,
   renderNativeWorkspaceSource,
@@ -145,47 +154,6 @@ export interface WorkspacePresenterActions {
   renderDiff: (diff: NativeWorkspaceDiffResult) => unknown;
 }
 
-export function computeEditorTargetMeta(params: {
-  sessionHost: string;
-  sessionCwd: string;
-  externalPath?: string;
-  selected: string;
-  source?: NativeWorkspaceReadResult;
-  line: number;
-  editor?: EditorId;
-  canOpenEditor: boolean;
-}) {
-  const isRemoteHost = !isLocalEditorHost(params.sessionHost);
-  const activeExternal = params.externalPath?.trim() || '';
-  const activePath = activeExternal || params.selected;
-  const isExternal = Boolean(activeExternal || params.source?.externalSource);
-  const activeEditor = getEditorOption(params.editor ?? 'cursor');
-  const target = activePath
-    ? `${activePath}${params.line > 0 ? `:${params.line}` : ''}`
-    : params.sessionCwd || 'workspace';
-  return {
-    isRemoteHost,
-    activePath,
-    isExternal,
-    canOpenEditor: params.canOpenEditor,
-    editorLabel: activeEditor.label,
-    editorTargetTitle: isRemoteHost
-      ? `Open ${target} via SSH remote (${params.sessionHost})`
-      : `Open ${target} in editor`,
-  };
-}
-
-export function computeNextChangedFilePath(
-  selected: string,
-  delta: -1 | 1,
-  rows: ReadonlyArray<{ path: string }>,
-): string | undefined {
-  if (rows.length === 0) return undefined;
-  const currentIndex = rows.findIndex((row) => row.path === selected);
-  const nextIndex = currentIndex < 0 ? (delta > 0 ? 0 : rows.length - 1) : currentIndex + delta;
-  return rows[nextIndex]?.path;
-}
-
 function diffStatFor(state: WorkspacePresenterState, path: string) {
   const diffScope = state.diffScope ?? 'working-tree';
   const baseRef = diffScope === 'branch' ? state.baseRef || undefined : undefined;
@@ -204,6 +172,7 @@ function renderSourceContent(
     !source.directory &&
     (state.csvView ?? 'table') === 'table' &&
     !(state.line > 0) &&
+    !hasCsvPreviewLoadFailed() &&
     isTabularPath(source.path);
   const csvRenderer = wantsCsvTable ? getLoadedCsvPreviewRenderer() : undefined;
   const csvPreview = wantsCsvTable
@@ -489,7 +458,12 @@ export function renderNativeWorkspaceView(
         changeSplit.hiddenCount,
       ),
       openTabsStrip: renderOpenTabBar(state, actions, meta.activePath),
-      previewToolbar: renderWorkspacePreviewToolbar(state, actions, meta, visibleRows),
+      previewToolbar: renderWorkspacePreviewToolbar(
+        state,
+        actions,
+        meta,
+        (state.changesViewMode ?? 'tree') === 'tree' ? flattenTreeFiles(compactTree) : visibleRows,
+      ),
       previewContent: renderPreviewContent(state, actions),
       onFilterInput: actions.onFilterInput,
       onFilterClear: actions.onFilterClear,

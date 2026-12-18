@@ -47,15 +47,14 @@ import type {
 } from './native-workspace/workspace-changes-nav.js';
 import { loadCsvPreviewRenderer } from './native-workspace/workspace-csv-loader.js';
 import {
+  computeEditorTargetMeta,
   createWorkspaceBindings,
   HoverPrefetchScheduler,
   nextNavWidthForKey,
-  readCollapsedChangeDirs,
   readSavedDiffScope,
   resolveWorkspaceEditorUrl,
   type SplitResizeSession,
   startSplitResize,
-  writeCollapsedChangeDirs,
   writeSavedDiffScope,
 } from './native-workspace/workspace-effects.js';
 import { renderWorkspaceHost } from './native-workspace/workspace-host-adapter.js';
@@ -82,7 +81,6 @@ import {
   type WorkspaceSvgView,
 } from './native-workspace/workspace-media.js';
 import { WorkspaceMediaState } from './native-workspace/workspace-media-controller.js';
-import { computeEditorTargetMeta } from './native-workspace/workspace-presenter.js';
 import type {
   WorkspaceCsvView,
   WorkspaceDiffLayout,
@@ -183,6 +181,8 @@ export class NativeWorkspace extends LitElement {
       setMarkdownView: (v) => (this.markdownView = v),
       getChangesView: () => this.changesViewMode,
       setChangesView: (v) => (this.changesViewMode = v),
+      getCollapsedChangeDirs: () => [...(this.collapsedChangeDirs ?? [])],
+      setCollapsedChangeDirs: (v) => (this.collapsedChangeDirs = new Set(v)),
       getDiffLayout: () => this.diffLayout,
       setDiffLayout: (v) => (this.diffLayout = v),
       getStatusFilter: () => this.statusFilter,
@@ -273,7 +273,7 @@ export class NativeWorkspace extends LitElement {
       this.baseRef = savedScope.baseRef;
       this.statusFilter = 'all';
       this.openTabs = [];
-      this.collapsedChangeDirs = readCollapsedChangeDirs(this.scopeKey());
+      this.collapsedChangeDirs = new Set();
       this.revision++;
       resetWorkspaceHostData(this, this.cache);
       this.displayChoices.restore();
@@ -297,7 +297,6 @@ export class NativeWorkspace extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    this.collapsedChangeDirs = readCollapsedChangeDirs(this.scopeKey());
     const savedScope = readSavedDiffScope(this.scopeKey());
     this.diffScope = savedScope.scope;
     this.baseRef = savedScope.baseRef;
@@ -466,13 +465,10 @@ export class NativeWorkspace extends LitElement {
     if (next.has(dirPath)) next.delete(dirPath);
     else next.add(dirPath);
     this.collapsedChangeDirs = next;
-    writeCollapsedChangeDirs(this.scopeKey(), next);
   }
 
   private toggleCollapseAllChangeDirs(folderPaths: readonly string[], allCollapsed: boolean) {
-    const next = allCollapsed ? new Set<string>() : new Set(folderPaths);
-    this.collapsedChangeDirs = next;
-    writeCollapsedChangeDirs(this.scopeKey(), next);
+    this.collapsedChangeDirs = allCollapsed ? new Set<string>() : new Set(folderPaths);
   }
 
   private async selectOpenTab(tab: RecentWorkspaceTab) {

@@ -188,7 +188,14 @@ async function attachWorkingTreeNumstat(
       return git(cwd, ['hash-object', '-t', 'tree', '/dev/null']);
     },
   );
-  const numstat = await collectDiffNumstat(cwd, repository, relative, headOrEmpty.trim(), git);
+  const numstat = await collectDiffNumstat(
+    cwd,
+    repository,
+    relative,
+    headOrEmpty.trim(),
+    git,
+    true,
+  );
   for (const entry of files) {
     const stat = numstat.get(entry.path);
     if (stat) {

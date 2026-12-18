@@ -14,6 +14,7 @@ import type { RecentWorkspaceTab } from '../../workspace/tab-bar.js';
 
 import type { NativeWorkspaceCache } from './workspace-cache.js';
 import type { ChangeStatusFilter, ChangesViewMode } from './workspace-changes-nav.js';
+import { computeNextChangedFilePath } from './workspace-effects.js';
 import {
   isBinaryMediaPath,
   type WorkspaceHtmlView,
@@ -22,11 +23,7 @@ import {
   type WorkspaceSvgView,
 } from './workspace-media.js';
 import type { WorkspaceMediaState } from './workspace-media-controller.js';
-import {
-  computeNextChangedFilePath,
-  renderNativeWorkspaceView,
-  type WorkspacePresenterState,
-} from './workspace-presenter.js';
+import { renderNativeWorkspaceView, type WorkspacePresenterState } from './workspace-presenter.js';
 import type { WorkspaceCsvView, WorkspaceDiffLayout } from './workspace-renderers.js';
 
 export interface NativeWorkspaceViewHost {
