@@ -299,9 +299,13 @@ test('scrubbed restore preserves dirty tracked edits in capsule and returns igno
     if (!restored) succeeds(blindGit('restore', spec));
   });
   // Simulate an unexpected worker tracked edit, a colliding ignored file at orig-only.txt,
-  // and a staged deletion of a shared tracked file replaced by a directory with an untracked file.
+  // a staged deletion replaced by a directory, AND an indexed file replaced unstaged by a directory.
   writeFileSync(path.join(repo, 'value.txt'), 'unexpected-worker-edit\n');
   writeFileSync(path.join(repo, 'orig-only.txt'), 'worker-untracked-collision\n');
+  git('add', '-f', 'orig-only.txt');
+  rmSync(path.join(repo, 'orig-only.txt'));
+  mkdirSync(path.join(repo, 'orig-only.txt'));
+  writeFileSync(path.join(repo, 'orig-only.txt/unstaged.txt'), 'indexed-file-replaced-by-dir\n');
   git('rm', '-q', '.prettierignore');
   mkdirSync(path.join(repo, '.prettierignore'));
   writeFileSync(path.join(repo, '.prettierignore/nested.txt'), 'staged-delete-dir-file\n');
@@ -322,8 +326,11 @@ test('scrubbed restore preserves dirty tracked edits in capsule and returns igno
     'unexpected-worker-edit\n',
   );
   assert.equal(
-    readFileSync(path.join(spec.capsule, 'proof-dirty-work/untracked/orig-only.txt'), 'utf8'),
-    'worker-untracked-collision\n',
+    readFileSync(
+      path.join(spec.capsule, 'proof-dirty-work/untracked/orig-only.txt/unstaged.txt'),
+      'utf8',
+    ),
+    'indexed-file-replaced-by-dir\n',
   );
   assert.equal(
     readFileSync(

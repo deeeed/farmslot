@@ -2055,11 +2055,20 @@ def restore_locked(spec):
             index_tracked = {
                 os.fsdecode(p) for p in git(repo, 'ls-files', '-z').stdout.split(b'\0') if p
             }
+            submodule_roots = {
+                Path(m['worktree']).resolve() for m in state.get('submodules', [])
+            }
+            in_submodule = lambda candidate: any(
+                inside(candidate, sub_root) for sub_root in submodule_roots
+            )
             colliding = set()
-            for rel in sorted(original_tracked - index_tracked):
+            for rel in sorted(original_tracked):
                 blocked_by_ancestor = False
                 for parent in parent_paths(rel):
                     ancestor = repo / parent
+                    if in_submodule(ancestor):
+                        blocked_by_ancestor = True
+                        break
                     if not os.path.lexists(ancestor):
                         blocked_by_ancestor = True
                         break
@@ -2071,7 +2080,7 @@ def restore_locked(spec):
                 if blocked_by_ancestor:
                     continue
                 target = repo / rel
-                if not os.path.lexists(target):
+                if in_submodule(target) or not os.path.lexists(target):
                     continue
                 if target.is_dir() and not target.is_symlink():
                     for root_dir, dir_names, file_names in os.walk(target, followlinks=False):
@@ -2079,6 +2088,8 @@ def restore_locked(spec):
                         kept_dirs = []
                         for name in sorted(dir_names):
                             child = root_path / name
+                            if in_submodule(child):
+                                continue
                             child_rel = os.fsdecode(child.relative_to(repo))
                             if child.is_symlink():
                                 if child_rel not in index_tracked:
@@ -2087,7 +2098,10 @@ def restore_locked(spec):
                                 kept_dirs.append(name)
                         dir_names[:] = kept_dirs
                         for name in sorted(file_names):
-                            child_rel = os.fsdecode((root_path / name).relative_to(repo))
+                            child = root_path / name
+                            if in_submodule(child):
+                                continue
+                            child_rel = os.fsdecode(child.relative_to(repo))
                             if child_rel not in index_tracked:
                                 colliding.add(child_rel)
                 elif rel not in index_tracked:
@@ -2110,7 +2124,7 @@ def restore_locked(spec):
                         continue
                     rel = os.fsdecode(raw_path)
                     src = repo / rel
-                    if os.path.lexists(src) and not src.is_dir():
+                    if os.path.lexists(src) and (src.is_symlink() or not src.is_dir()):
                         dst = dirty_dir / 'files' / rel
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(src, dst, follow_symlinks=False)
