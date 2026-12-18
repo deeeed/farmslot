@@ -8,7 +8,7 @@ import {
   type NativeSessionListResult,
 } from '@farmslot/protocol';
 
-import type { GatewayClient } from '../gateway-client.js';
+import { type GatewayClient, GatewayRpcError } from '../gateway-client.js';
 import { nativeSessionClaimFromEnv } from '../native-session-attribution.js';
 
 import { resolveChatTarget } from './chat-model.js';
@@ -51,13 +51,12 @@ async function resolveExplicitParent(
   target: string,
   parentNode: string | undefined,
 ): Promise<{ sessionId: string; executionNodeId: string }> {
-  const userAction =
-    'Pass --parent with a session UUID, exact name, or unique prefix from `farmslot chat list` (add --parent-node to scope it).';
+  // Gateway and transport failures keep their own code and recovery instructions.
+  const inventory = await client.call<NativeSessionListResult>(
+    Methods.NATIVE_SESSION_LIST,
+    parentNode ? { executionNodeId: parentNode } : {},
+  );
   try {
-    const inventory = await client.call<NativeSessionListResult>(
-      Methods.NATIVE_SESSION_LIST,
-      parentNode ? { executionNodeId: parentNode } : {},
-    );
     const parent = resolveChatTarget(inventory.sessions, target, {
       executionNodeId: parentNode,
       unavailableExecutionNodes: inventory.unavailableExecutionNodes,
@@ -65,13 +64,17 @@ async function resolveExplicitParent(
     return { sessionId: parent.id, executionNodeId: parent.executionNodeId };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    throw invalidParent(`Cannot resolve --parent '${target}': ${reason}`, userAction, err);
+    throw invalidParent(
+      `Cannot resolve --parent '${target}': ${reason}`,
+      'Pass --parent with a session UUID, exact name, or unique prefix from `farmslot chat list` (add --parent-node to scope it).',
+      err,
+    );
   }
 }
 
 /**
  * The env parent is advisory: when this gateway does not list it for the caller (another
- * gateway's session, another principal's, or a node it cannot reach), launch unlinked.
+ * gateway's session, another principal's, or a node it cannot show), launch unlinked.
  */
 async function inheritedParentVisible(
   client: ListClient,
@@ -84,9 +87,11 @@ async function inheritedParentVisible(
     return inventory.sessions.some(
       (s) => s.id === parent.sessionId && s.executionNodeId === parent.executionNodeId,
     );
-  } catch {
-    // Expected when the env names a node this gateway does not route; the link is optional.
-    return false;
+  } catch (err) {
+    // A gateway refusal (unknown, offline, or foreign node) means it cannot show this parent;
+    // the link is optional. Transport failures and timeouts would fail the launch too.
+    if (err instanceof GatewayRpcError) return false;
+    throw err;
   }
 }
 

@@ -5,7 +5,7 @@ import { Command } from 'commander';
 
 import { Methods, type NativeSessionInfo } from '@farmslot/protocol';
 
-import type { GatewayClient } from '../gateway-client.js';
+import { type GatewayClient, GatewayConnectionError, GatewayRpcError } from '../gateway-client.js';
 
 import { createChatSession, registerChatCommand } from './chat.js';
 import { chatHierarchy, type ChatHierarchyOptions } from './chat-hierarchy.js';
@@ -54,20 +54,26 @@ const INVENTORY = [
 ];
 
 /** Gateway stand-in serving a fixed inventory, scoped by `executionNodeId` like the real list. */
-function gateway(options: { unreachable?: string[] } = {}) {
+function gateway(options: { unreachable?: string[]; partial?: boolean; listError?: Error } = {}) {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const client: Pick<GatewayClient, 'call'> = {
     call: async <T>(method: string, params?: unknown): Promise<T> => {
       const p = (params ?? {}) as Record<string, unknown>;
       calls.push({ method, params: p });
       if (method === Methods.NATIVE_SESSION_LIST) {
+        if (options.listError) throw options.listError;
         const node = p.executionNodeId;
         if (typeof node === 'string' && options.unreachable?.includes(node))
-          throw Object.assign(new Error(`Unknown execution node ${node}`), {
-            code: 'INVALID_PARAMS',
-          });
+          throw new GatewayRpcError(
+            'Native execution node is unavailable for this owner',
+            'NATIVE_SESSION_ERROR',
+          );
         const sessions = INVENTORY.filter((s) => node === undefined || s.executionNodeId === node);
-        return { sessions } as T;
+        const unavailableExecutionNodes =
+          options.partial && node === undefined
+            ? [{ executionNodeId: 'macmini', message: 'offline' }]
+            : [];
+        return { sessions, unavailableExecutionNodes } as T;
       }
       if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
       if (method === Methods.NATIVE_SESSION_CREATE) return { session: session(CHILD) } as T;
@@ -130,7 +136,7 @@ test('explicit --parent overrides env and resolves name (active over closed), pr
 });
 
 test('explicit --parent fails closed with INVALID_PARAMS when ambiguous, unknown, or empty', async () => {
-  const { client } = gateway({ unreachable: ['gone'] });
+  const { client } = gateway();
   const refuse = (options: ChatHierarchyOptions, cause?: string) =>
     assert.rejects(chatHierarchy(client, options, NATIVE_ENV), (err: Record<string, unknown>) => {
       assert.equal(err.code, 'INVALID_PARAMS');
@@ -140,9 +146,31 @@ test('explicit --parent fails closed with INVALID_PARAMS when ambiguous, unknown
   await refuse({ parent: 'lead' }, 'CHAT_TARGET_AMBIGUOUS'); // `lead` on local and macwork
   await refuse({ parent: 'aaaaaaaa' }, 'CHAT_TARGET_AMBIGUOUS'); // prefix of two sessions
   await refuse({ parent: 'nobody' }, 'CHAT_TARGET_NOT_FOUND');
-  await refuse({ parent: 'lead', parentNode: 'gone' }, 'INVALID_PARAMS');
+  // A partial inventory refuses names and prefixes unless --parent-node scopes the lookup.
+  const { client: partial } = gateway({ partial: true });
+  await assert.rejects(chatHierarchy(partial, { parent: 'lane' }, {}), {
+    code: 'INVALID_PARAMS',
+    details: { cause: 'CHAT_INVENTORY_INCOMPLETE' },
+  });
+  assert.equal(
+    (await chatHierarchy(partial, { parent: 'lane', parentNode: 'local' }, {})).hierarchy
+      ?.parentSessionId,
+    LANE,
+  );
   await refuse({ parent: '  ' });
   await refuse({ parentNode: 'macwork' });
+});
+
+test('gateway failures keep their own code instead of becoming parent errors', async () => {
+  const refused = new GatewayConnectionError('Connection failed — is the gateway running?');
+  const { client } = gateway({ listError: refused });
+  await assert.rejects(chatHierarchy(client, { parent: 'lane' }, {}), refused);
+  await assert.rejects(chatHierarchy(client, {}, NATIVE_ENV), refused);
+  // An offline parent node is expected for an advisory env parent: launch unlinked.
+  const offline = new GatewayRpcError('Node macwork is offline', 'NATIVE_SOURCE_UNAVAILABLE');
+  const { client: offlineClient } = gateway({ listError: offline });
+  assert.deepEqual(await chatHierarchy(offlineClient, {}, NATIVE_ENV), {});
+  await assert.rejects(chatHierarchy(offlineClient, { parent: 'lane' }, {}), offline);
 });
 
 test('--no-parent omits hierarchy in any flag order, with env and --parent present', async () => {
