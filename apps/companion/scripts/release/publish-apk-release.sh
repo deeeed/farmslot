@@ -12,7 +12,8 @@ else
 fi
 KEYS_RUN_BIN="${KEYS_RUN_BIN:-${HOME}/.local/bin/keys-run}"
 GITHUB_REPO="${COMPANION_GITHUB_REPO:-deeeed/farmslot}"
-GIT_REMOTE="${COMPANION_GIT_REMOTE:-https://github.com/${GITHUB_REPO}.git}"
+# The tag is checked in the same repository that receives the release.
+GIT_REMOTE="https://github.com/${GITHUB_REPO}.git"
 INSTALL_DOCS_URL="https://farmslot.io/docs/products/mobile-companion#install"
 BUILD_ID=""
 VARIANT="production"
@@ -46,7 +47,6 @@ Environment:
   EAS_CLI_BIN            Optional EAS CLI binary override
   KEYS_RUN_BIN           keys-run path (default: ~/.local/bin/keys-run)
   COMPANION_GITHUB_REPO  Release repository (default: deeeed/farmslot)
-  COMPANION_GIT_REMOTE   Remote checked for an existing tag (default: https://github.com/<repo>.git)
 USAGE
 }
 

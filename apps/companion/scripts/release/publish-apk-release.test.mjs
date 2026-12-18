@@ -26,8 +26,8 @@ function fixture(t) {
   mkdirSync(bin);
   cpSync(scripts, path.join(app, 'scripts/release'), { recursive: true });
   const remote = path.join(root, 'remote');
-  const git = (...args) =>
-    spawnSync(
+  const git = (...args) => {
+    const result = spawnSync(
       'git',
       ['-C', remote, '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args],
       {
@@ -40,7 +40,10 @@ function fixture(t) {
           GIT_COMMITTER_EMAIL: 't@example.invalid',
         },
       },
-    ).stdout.trim();
+    );
+    assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
   mkdirSync(remote);
   git('init', '-q');
   git('commit', '-q', '--allow-empty', '-m', 'built');
@@ -80,7 +83,10 @@ if(name==='eas')console.log(process.env.APK_TEST_BUILD);
       KEYS_RUN_BIN: path.join(bin, 'keys-run'),
       APK_TEST_LOG: log,
       APK_TEST_BUILD: build(buildOverrides),
-      COMPANION_GIT_REMOTE: remote,
+      // The script reads tags from the release repository's GitHub URL; git redirects it here.
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `url.${remote}.insteadOf`,
+      GIT_CONFIG_VALUE_0: 'https://github.com/deeeed/farmslot.git',
     };
     delete env.NODE_TEST_CONTEXT;
     delete env.COMPANION_GITHUB_REPO;
