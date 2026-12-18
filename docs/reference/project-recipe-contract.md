@@ -27,6 +27,8 @@ Executable providers and library plugins MUST be configured or explicitly author
 
 Every run and check MUST use the same resolved provider and recipe bytes throughout the operation. Source/configuration drift detected during checking MUST fail the result. Generated runtime and artifact outputs may be excluded only through the existing guarded output-root rules; source files cannot be exempted merely to keep a report current.
 
+In hosted project CLI runs (`farmslot recipe run` through `@farmslot/recipe-cli`), `commandHelperPaths` preflights `command` node helper tokens before execution: a command node's helper path MUST be a static path relative to the target (static absolute regular file paths are also accepted); tokens ending in `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.sh`, or `.py` are preflighted as regular files. Avoid shell-interpolated helper paths (`$(...)`), git object specs ending in script extensions (`git show <ref>:<path>`), and package-relative paths that do not resolve from the target root. Direct `@farmslot/recipe-runner` invocations outside the hosted CLI bypass this preflight unless the caller invokes `commandHelperPaths`.
+
 ## 3. Provider composition and lifecycle
 
 `createProvider(context)` returns a runtime and MAY return an engine, `cancel`, `finalize`, and shared doctor/status/stop/logs command options. The host MUST validate provider-specific invocation grammar before calling the factory. A partially failing factory owns its own rollback; once a provider is returned, the host MUST await its finalization on success, refusal and failure.

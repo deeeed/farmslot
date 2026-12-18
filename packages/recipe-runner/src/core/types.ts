@@ -49,6 +49,8 @@ export interface RecipeRunRequest {
   recordVideo?: boolean | RecipeVideoRecordingMode | RecipeVideoRecordingOptions;
   /** Task-owned root registry. Standalone and QA runs use recipe proofTargets. */
   claims?: readonly RecipeClaimDeclaration[];
+  /** Task acceptance ledger sync mode: auto (default), host (caller owns), or off. */
+  taskAcceptance?: 'auto' | 'host' | 'off';
   /** Required whenever an operator explicitly disables UI recording. */
   recordingReason?: string;
   /** Provenance assigned by the caller; omitted sources receive unknown trust. */

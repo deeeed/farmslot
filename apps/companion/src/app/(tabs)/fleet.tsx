@@ -41,8 +41,10 @@ import { withViewState } from '../../components/view-state';
 import { type FleetStatusFilter } from '../../features/fleet/fleet-filter-model';
 import { FleetMachineHeader } from '../../features/fleet/FleetMachineHeader';
 import { FleetRecoveryControl } from '../../features/fleet/FleetRecoveryControl';
+import { FleetRepairWorktrees } from '../../features/fleet/FleetRepairWorktrees';
 import { FleetSummaryControls } from '../../features/fleet/FleetSummaryControls';
 import { type FleetListItem, useFleetListData } from '../../features/fleet/use-fleet-list-data';
+import { useFleetRepairWorktrees } from '../../features/fleet/use-fleet-repair-worktrees';
 import { NodeSourceStatusDisclosure } from '../../features/sources/SourceStatusSection';
 import { CancelledRunSlotRelease } from '../../features/workspace-shared/CancelledRunSlotRelease';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
@@ -274,6 +276,7 @@ function FleetScreen() {
   const deferredQuery = useDeferredValue(query);
   const [statusFilter, setStatusFilter] = useState<FleetStatusFilter>('all');
   const [showDisabled, setShowDisabled] = useState(false);
+  const repairWorktrees = useFleetRepairWorktrees();
 
   const {
     fleet,
@@ -293,6 +296,7 @@ function FleetScreen() {
     deferredQuery,
     statusFilter,
     showDisabled,
+    repairWorktreeHosts: repairWorktrees.hosts,
   });
   // The gateway marks a snapshot stale after its freshness threshold; a restart or one slow
   // check is routine, so only staleness that persists past the shared grace is shown.
@@ -373,6 +377,16 @@ function FleetScreen() {
           />
         );
       }
+      if (item.type === 'repair-worktrees') {
+        return (
+          <FleetRepairWorktrees
+            host={item.host}
+            pruning={repairWorktrees.pruning}
+            {...(repairWorktrees.failure ? { failure: repairWorktrees.failure } : {})}
+            onPrune={repairWorktrees.prune}
+          />
+        );
+      }
       if (item.type === 'sources') return <NodeSourceStatusDisclosure nodeId={item.nodeId} />;
       if (item.type === 'disabled-toggle') {
         return (
@@ -401,7 +415,7 @@ function FleetScreen() {
         <SlotCard slot={item.slot} contextRun={item.contextRun} contextRunId={item.contextRunId} />
       );
     },
-    [openMachineCopilot, toggleDisabledSlots],
+    [openMachineCopilot, repairWorktrees, toggleDisabledSlots],
   );
 
   const subBarOverlay = listItems.length > 0;
@@ -469,9 +483,11 @@ function FleetScreen() {
                   ? `header:${item.title}`
                   : item.type === 'sources'
                     ? `sources:${item.nodeId}`
-                    : item.type === 'disabled-toggle'
-                      ? 'disabled-toggle'
-                      : `slot:${item.slot.slot}`
+                    : item.type === 'repair-worktrees'
+                      ? `repair-worktrees:${item.host.machine}`
+                      : item.type === 'disabled-toggle'
+                        ? 'disabled-toggle'
+                        : `slot:${item.slot.slot}`
               }
               renderItem={renderItem}
               stickyHeaderIndices={stickyHeaderIndices}

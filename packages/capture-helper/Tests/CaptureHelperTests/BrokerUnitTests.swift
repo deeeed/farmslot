@@ -368,6 +368,54 @@ final class BrokerUnitTests: XCTestCase {
         XCTAssertEqual(gate.receive(nowUptimeNanoseconds: t0 + 500_000_000), .forceExit)
         XCTAssertEqual(gate.receive(nowUptimeNanoseconds: t0 + 1_000_000_000), .forceExit)
     }
+
+    func testBrokerHelloDecodesLegacyAndExtendedHealthFields() throws {
+        let legacyJSON = Data("{\"protocolVersion\":1,\"brokerVersion\":\"0.4.2\",\"brokerPid\":42}".utf8)
+        let legacy = try JSONDecoder().decode(BrokerHello.self, from: legacyJSON)
+        XCTAssertEqual(legacy.protocolVersion, 1)
+        XCTAssertEqual(legacy.brokerVersion, "0.4.2")
+        XCTAssertEqual(legacy.brokerPid, 42)
+        XCTAssertNil(legacy.brokerStartedAtUnixSeconds)
+        XCTAssertNil(legacy.activeSessionCount)
+
+        let extended = BrokerHello(
+            protocolVersion: 1,
+            brokerVersion: "0.4.2",
+            brokerPid: 99,
+            brokerStartedAtUnixSeconds: 1_700_000_000,
+            activeSessionCount: 2
+        )
+        let roundTrip = try JSONDecoder().decode(BrokerHello.self, from: try JSONEncoder().encode(extended))
+        XCTAssertEqual(roundTrip.brokerPid, 99)
+        XCTAssertEqual(roundTrip.brokerStartedAtUnixSeconds, 1_700_000_000)
+        XCTAssertEqual(roundTrip.activeSessionCount, 2)
+    }
+
+    func testCaptureAccessLockMarkersPreserveBrokerSocketParsing() {
+        let broker = CaptureAccess.brokerMarker(
+            pid: 1234,
+            startedAtUnixSeconds: 1_700_000_123,
+            socketPath: "/tmp/capture-helper-501.sock"
+        )
+        XCTAssertEqual(broker, "broker pid=1234 started=1700000123 socket=/tmp/capture-helper-501.sock\n")
+        XCTAssertTrue(broker.hasPrefix("broker "))
+        let range = broker.range(of: "socket=")
+        XCTAssertNotNil(range)
+        if let range {
+            XCTAssertEqual(
+                String(broker[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines),
+                "/tmp/capture-helper-501.sock"
+            )
+        }
+
+        let direct = CaptureAccess.directMarker(
+            pid: 5678,
+            command: .capture,
+            startedAtUnixSeconds: 1_700_000_456
+        )
+        XCTAssertEqual(direct, "direct pid=5678 command=capture started=1700000456\n")
+        XCTAssertFalse(direct.hasPrefix("broker "))
+    }
 }
 
 private final class LockedData: @unchecked Sendable {

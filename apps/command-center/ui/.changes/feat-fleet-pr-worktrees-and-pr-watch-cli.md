@@ -1,0 +1,1 @@
+- Show an Ephemeral Repair Worktrees strip on `#fleet` host cards with PR links, tier, TTL, disk footprint and a guarded Prune action.

@@ -1,14 +1,14 @@
-import { realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import { recordRecipeAttemptSelection } from '@farmslot/agent-runtime/scripts/retained-recipe-attempt.cjs';
 import {
+  type AcceptanceProofMode,
   digestRecipeDocument,
   getRecipeActionManifestActionNames,
   isRecord,
   type RecipeActionManifestDocument,
-  type RecipeClaimLedger,
+  type RecipeClaimEvidence,
 } from '@farmslot/protocol';
 import {
   type ActionHandler,
@@ -16,6 +16,7 @@ import {
   createCaptureHelperVideoRecorder,
   createRecipeRunner,
   createStandardUiAdapters,
+  isSelectableTaskAttemptDir,
   loadRecipeLibraries,
   type RecipeLibrarySource,
   type RecipeVideoRecordingOptions,
@@ -58,8 +59,15 @@ import { ADAPTER_RN_PACKAGE_VERSIONS } from './version.js';
 import { createAndroidVideoRecorder } from './video-recorder.js';
 
 interface TaskAcceptanceTransport {
-  requireHandoffAcceptanceCriteria(taskDir: string): Array<{ id: string; text: string }>;
-  setDerivedClaims(taskDir: string, claims: RecipeClaimLedger): unknown;
+  requireHandoffAcceptanceCriteria(
+    taskDir: string,
+  ): Array<{ id: string; text: string; proofMode?: AcceptanceProofMode }>;
+  transferEngineClaims(
+    taskDir: string,
+    claimsPath: string,
+    tracePath: string,
+    selectedClaims?: readonly RecipeClaimEvidence[],
+  ): unknown;
 }
 const require = createRequire(import.meta.url);
 const taskAcceptance =
@@ -116,9 +124,10 @@ export async function runExpoRecipeDocument(
   const configuredTaskDir = process.env.RECIPE_TASK_DIR || process.env.FARMSLOT_TASK_DIR;
   const taskDir = configuredTaskDir ? path.resolve(projectRoot, configuredTaskDir) : null;
   const claims = taskDir
-    ? taskAcceptance.requireHandoffAcceptanceCriteria(taskDir).map(({ id, text }) => ({
+    ? taskAcceptance.requireHandoffAcceptanceCriteria(taskDir).map(({ id, text, proofMode }) => ({
         id,
         claim: text,
+        ...(proofMode ? { proofMode } : {}),
       }))
     : undefined;
 
@@ -188,27 +197,21 @@ export async function runExpoRecipeDocument(
       recordVideo: options.recordVideo,
       ...(options.recordingReason ? { recordingReason: options.recordingReason } : {}),
       ...trust,
+      taskAcceptance: 'host',
       ...(claims ? { claims } : {}),
     });
     if (
       taskDir &&
       result.status === 'pass' &&
-      recordRecipeAttemptSelection(taskDir, path.dirname(result.tracePath))
+      isSelectableTaskAttemptDir(taskDir, path.dirname(result.tracePath))
     ) {
-      const realTask = await realpath(taskDir);
-      const packageRoot = path.dirname(result.claimsPath);
-      taskAcceptance.setDerivedClaims(taskDir, {
-        ...result.claims,
-        criteria: result.claims.criteria.map((claim) => ({
-          ...claim,
-          evidence: [
-            ...new Set([
-              result.tracePath,
-              ...claim.evidence.map((file) => path.resolve(packageRoot, file)),
-            ]),
-          ].map((file) => path.relative(realTask, file).split(path.sep).join('/')),
-        })),
-      });
+      taskAcceptance.transferEngineClaims(
+        taskDir,
+        result.claimsPath,
+        result.tracePath,
+        result.selectedClaims,
+      );
+      recordRecipeAttemptSelection(taskDir, path.dirname(result.tracePath));
     }
     return result;
   } finally {
