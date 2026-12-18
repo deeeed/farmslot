@@ -9,6 +9,8 @@ import {
   type EvalProofSource,
   type EvalTrialStartParams,
   isRecord,
+  type QaInput,
+  type QaProfileSelection,
   type ResultPackageManifest,
 } from '@farmslot/protocol';
 
@@ -106,6 +108,47 @@ export function proofSourceMatchesExpected(
   return source.baseSha === expected.baseSha && source.headSha === expected.headSha;
 }
 
+function scrubQaInputValue(value: QaInput, source: EvalProofSource): QaInput {
+  if (!source.scrubbedBaseSha || !source.scrubbedHeadSha) return value;
+  if (typeof value === 'string') {
+    const lower = value.toLowerCase();
+    if (lower === source.headSha.toLowerCase()) return source.scrubbedHeadSha;
+    if (lower === source.baseSha.toLowerCase()) return source.scrubbedBaseSha;
+    return value;
+  }
+  if (Array.isArray(value)) return value.map((item) => scrubQaInputValue(item, source));
+  if (value !== null && typeof value === 'object') {
+    const out: { [key: string]: QaInput } = {};
+    for (const [k, v] of Object.entries(value)) out[k] = scrubQaInputValue(v, source);
+    return out;
+  }
+  return value;
+}
+
+function scrubQaInputsMap(
+  inputs: Record<string, QaInput>,
+  source: EvalProofSource,
+): Record<string, QaInput> {
+  const out: Record<string, QaInput> = {};
+  for (const [k, v] of Object.entries(inputs)) out[k] = scrubQaInputValue(v, source);
+  return out;
+}
+
+/** Replace raw proof commit SHAs in admitted QA profile defaults and inputs with their scrubbed commits. */
+export function workerQaSelection(
+  qa: QaProfileSelection,
+  proof: EvalProofInput | undefined,
+): QaProfileSelection {
+  if (!proof?.source.scrubbedBaseSha || !proof.source.scrubbedHeadSha) return qa;
+  return {
+    profile: {
+      ...qa.profile,
+      ...(qa.profile.inputs ? { inputs: scrubQaInputsMap(qa.profile.inputs, proof.source) } : {}),
+    },
+    inputs: scrubQaInputsMap(qa.inputs, proof.source),
+  };
+}
+
 /** Worker-facing proof metadata with effective (scrubbed) SHAs and without raw commit anchors. */
 export function workerProofInput(proof: EvalProofInput): EvalProofInput {
   const { baseSha, headSha } = effectiveProofCommits(proof);
@@ -115,7 +158,11 @@ export function workerProofInput(proof: EvalProofInput): EvalProofInput {
     scrubbedHeadSha: _scrubbedHeadSha,
     ...rest
   } = proof.source;
-  return { ...proof, source: { ...rest, baseSha, headSha } };
+  return {
+    ...proof,
+    qa: workerQaSelection(proof.qa, proof),
+    source: { ...rest, baseSha, headSha },
+  };
 }
 
 /** Attach deterministic neutral scrubbed commit SHAs derived from the base and head tree SHAs. */
@@ -213,13 +260,12 @@ export async function ensureProofScrubbedCommits(
   };
 }
 
-/** Validate a stored proof experiment's frozen identity, then enrich with scrubbed commits for the new trial. */
-export async function resolveTrialProof(
+/** Synchronously validate a stored proof experiment's frozen identity without network calls. */
+export function validateStoredProofCase(
   experimentManifest: EvalExperimentManifest,
   referencePackage: ResultPackageManifest,
   params: Pick<EvalTrialStartParams, 'source' | 'skillsSourceOverride' | 'skillsRef'>,
-  request: GitHubService = github,
-): Promise<EvalProofInput | undefined> {
+): EvalProofInput | undefined {
   const evalCase = experimentManifest.case;
   const storedProof = evalCase.proof;
   if (evalCase.taskProfile === 'proof') {
@@ -242,7 +288,23 @@ export async function resolveTrialProof(
     if (expected !== experimentManifest.experimentKey)
       throw new Error('Frozen proof experiment input identity changed.');
   }
-  return ensureProofScrubbedCommits(storedProof, evalCase.source, referencePackage, request);
+  return storedProof;
+}
+
+/** Validate a stored proof experiment's frozen identity, then enrich with scrubbed commits for the new trial. */
+export async function resolveTrialProof(
+  experimentManifest: EvalExperimentManifest,
+  referencePackage: ResultPackageManifest,
+  params: Pick<EvalTrialStartParams, 'source' | 'skillsSourceOverride' | 'skillsRef'>,
+  request: GitHubService = github,
+): Promise<EvalProofInput | undefined> {
+  const storedProof = validateStoredProofCase(experimentManifest, referencePackage, params);
+  return ensureProofScrubbedCommits(
+    storedProof,
+    experimentManifest.case.source,
+    referencePackage,
+    request,
+  );
 }
 
 /** Prepare options for a blind capsule trial, keeping Runway pinned to the real proof head commit. */

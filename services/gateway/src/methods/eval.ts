@@ -62,7 +62,11 @@ import {
   writeResultPackageManifest,
 } from '../evals/package-store.js';
 import { resolveProofInput } from '../evals/proof-profile.js';
-import { effectiveProofCommits, resolveTrialProof } from '../evals/proof-scrubbed-commits.js';
+import {
+  effectiveProofCommits,
+  ensureProofScrubbedCommits,
+  validateStoredProofCase,
+} from '../evals/proof-scrubbed-commits.js';
 import { evalSuiteCapUsage, setEvalSuiteCap } from '../evals/suite-cap-store.js';
 import {
   admitBlindTrial,
@@ -799,8 +803,12 @@ async function startTrial(
     );
   const evalCase = experimentManifest.case;
   const referencePackage = await readResultPackageManifest(evalCase.referencePackagePath);
-  const proof = await resolveTrialProof(experimentManifest, referencePackage, params);
-  const candidateStartRef = candidateStartRefForReferencePackage(params, referencePackage, proof);
+  const storedProof = validateStoredProofCase(experimentManifest, referencePackage, params);
+  const candidateStartRef = candidateStartRefForReferencePackage(
+    params,
+    referencePackage,
+    storedProof,
+  );
   const axesDefaults = axesWithExecutionDefaults(params.axes, params);
   const domain = trialDomain(params);
   const skillsSource = trialSkillsSource(params);
@@ -816,7 +824,7 @@ async function startTrial(
     params.project,
     evalCase.taskProfile,
     axesDefaults,
-    proof,
+    storedProof,
     params.candidateTemplatePath
       ? path.resolve(path.dirname(params.experimentManifestPath), params.candidateTemplatePath)
       : undefined,
@@ -859,7 +867,7 @@ async function startTrial(
       ? { review: false as const }
       : {};
 
-  assertTrialIsolationRequest(params, proof);
+  assertTrialIsolationRequest(params, storedProof);
   const retained = {
     params,
     explicitTrialId,
@@ -872,6 +880,7 @@ async function startTrial(
   const dedupedResult = await retainedTrialStart({ ...retained, experimentManifest });
   if (dedupedResult) return dedupedResult;
 
+  const proof = await ensureProofScrubbedCommits(storedProof, evalCase.source, referencePackage);
   const evalRoot = path.dirname(path.dirname(params.experimentManifestPath));
   const { blind, problem } = await admitBlindTrial({
     params,

@@ -938,6 +938,7 @@ def scan_proof_roots(roots):
             missing.add(name)
             continue
         if root.is_dir():
+            dirs.add(str(root))
             for entry in sorted(root.rglob('*')):
                 if entry.is_symlink():
                     raise RuntimeError('Proof input symbolic links are forbidden')
@@ -964,14 +965,20 @@ def verify_proof_inputs(frozen):
     task_md_path = task_md['path'] if isinstance(task_md, dict) else None
     inputs_dir = Path(frozen['inputsDir'])
     missing, files, dirs = scan_proof_roots(frozen['roots'])
-    for directory in dirs:
-        dir_path = Path(directory)
-        if inside(dir_path, inputs_dir) and not any(
-            inside(Path(path_str), dir_path)
-            for path_str, digest in frozen_inputs.items()
-            if digest is not None
-        ):
+    if 'dirs' in frozen:
+        expected_dirs = set(frozen['dirs'])
+        allowed_new_dirs = {str(inputs_dir)} if frozen_inputs.get(str(inputs_dir)) is None else set()
+        if (expected_dirs - dirs) or (dirs - expected_dirs - allowed_new_dirs):
             raise RuntimeError('Proof input bytes changed')
+    else:
+        for directory in dirs:
+            dir_path = Path(directory)
+            if dir_path != inputs_dir and inside(dir_path, inputs_dir) and not any(
+                inside(Path(path_str), dir_path)
+                for path_str, digest in frozen_inputs.items()
+                if digest is not None
+            ):
+                raise RuntimeError('Proof input bytes changed')
     for path_str, expected in frozen_inputs.items():
         if expected is None:
             if path_str == str(inputs_dir):
@@ -1024,9 +1031,11 @@ def freeze_proof_inputs(spec):
             raise RuntimeError('Proof input identity changed')
         verify_proof_inputs(existing)
         return
+    _, _, frozen_dirs = scan_proof_roots(roots)
     frozen = {
         'roots': roots,
         'inputs': input_digests(roots),
+        'dirs': sorted(frozen_dirs),
         'taskMd': task_md_metadata(task_md),
         'inputsDir': str(inputs_dir),
         'scope': spec['proofBoundary'],
@@ -1815,12 +1824,14 @@ def isolate_locked(spec):
                 'GIT_COMMITTER_EMAIL': SCRUBBED_IDENTITY_EMAIL,
                 'GIT_COMMITTER_DATE': SCRUBBED_IDENTITY_DATE,
             }
-            built_base = git(repo, '-c', 'commit.gpgsign=false', 'commit-tree', scrubbed['baseTreeSha'],
+            built_base = git(repo, '-c', 'commit.gpgsign=false', '-c', 'i18n.commitEncoding=UTF-8',
+                             'commit-tree', scrubbed['baseTreeSha'],
                              '-m', SCRUBBED_BASE_MESSAGE, git_dir=prepared, env=commit_env).stdout.decode().strip()
             if built_base != scrubbed['scrubbedBaseSha']:
                 raise RuntimeError('Scrubbed proof base commit %s does not match expected %s'
                                    % (built_base, scrubbed['scrubbedBaseSha']))
-            built_head = git(repo, '-c', 'commit.gpgsign=false', 'commit-tree', scrubbed['treeSha'],
+            built_head = git(repo, '-c', 'commit.gpgsign=false', '-c', 'i18n.commitEncoding=UTF-8',
+                             'commit-tree', scrubbed['treeSha'],
                              '-p', built_base, '-m', SCRUBBED_HEAD_MESSAGE, git_dir=prepared,
                              env=commit_env).stdout.decode().strip()
             if built_head != scrubbed['scrubbedHeadSha']:
@@ -2021,24 +2032,52 @@ def restore_locked(spec):
         remove_worker_temp(capsule)
         return {'status': 'restored', 'runId': spec['runId']}
     retained = capsule / 'candidate.git'
-    if scrubbed_proof(spec):
+    scrubbed = scrubbed_proof(spec)
+    if scrubbed:
         # Never export synthetic scrubbed commits or trial refs into the original repository.
         if state['phase'] != 'restoring':
             if not original.exists():
                 raise RuntimeError('Blind trial original Git metadata is missing')
             if not (repo / '.git').exists():
                 raise RuntimeError('Blind trial restoration lost isolated Git metadata')
+            head = git(repo, 'rev-parse', 'HEAD').stdout.decode().strip()
+            staged_dirty = git(repo, 'diff', '--cached', '--quiet', 'HEAD', check=False).returncode != 0
+            unstaged_dirty = git(repo, 'diff', '--quiet', check=False).returncode != 0
+            if head != scrubbed['scrubbedHeadSha'] or staged_dirty or unstaged_dirty:
+                # Preserve unexpected worker edits/commits in the capsule without polluting original .git.
+                dirty_dir = capsule / 'proof-dirty-work'
+                dirty_dir.mkdir(parents=True, exist_ok=True)
+                (dirty_dir / 'head.txt').write_text(head + '\n')
+                (dirty_dir / 'worktree.diff').write_bytes(
+                    git(repo, 'diff', scrubbed['scrubbedHeadSha'], check=False).stdout
+                )
+                (dirty_dir / 'staged.diff').write_bytes(
+                    git(repo, 'diff', '--cached', scrubbed['scrubbedHeadSha'], check=False).stdout
+                )
+                changed = git(repo, 'diff', '--name-only', '-z', scrubbed['scrubbedHeadSha'], check=False).stdout
+                for raw_path in changed.split(b'\0'):
+                    if not raw_path:
+                        continue
+                    rel = os.fsdecode(raw_path)
+                    src = repo / rel
+                    if os.path.lexists(src) and not src.is_dir():
+                        dst = dirty_dir / 'files' / rel
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, dst, follow_symlinks=False)
+                state['dirtyWorkPreserved'] = True
             state['phase'] = 'restoring'
             save(journal, state)
-        restore_ignored(repo, capsule, state)
         if original.exists():
             target = original if state['originalIsDirectory'] else Path(state['originalDirectory'])
             hold_restore(target, spec['runId'])
             restore_submodule_entries(state)
             swap_in_original(repo, original, retained, spec)
+        # Reset before returning parked ignored files so a path tracked at proof head
+        # but ignored at originalHead is never deleted by the reset.
         git(repo, 'reset', '--hard', state['originalHead'])
         restore_submodule_entries(state)
-        if retained.exists():
+        restore_ignored(repo, capsule, state)
+        if retained.exists() and not state.get('dirtyWorkPreserved'):
             shutil.rmtree(retained)
         state['phase'] = 'restored'
         save(journal, state)

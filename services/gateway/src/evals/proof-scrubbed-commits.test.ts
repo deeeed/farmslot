@@ -25,7 +25,9 @@ import {
   SCRUBBED_PROOF_BASE_MESSAGE,
   SCRUBBED_PROOF_HEAD_MESSAGE,
   scrubbedProofSource,
+  validateStoredProofCase,
   workerProofInput,
+  workerQaSelection,
 } from './proof-scrubbed-commits.js';
 
 function notImpl(): never {
@@ -174,6 +176,7 @@ test('ensureProofScrubbedCommits upgrades pre-scrub experiments without invalida
     missingData: [],
   };
 
+  assert.equal(validateStoredProofCase(manifest, refPkg, {}), legacyProof);
   const resolved = await resolveTrialProof(
     manifest,
     refPkg,
@@ -203,7 +206,29 @@ test('qa-input writes effective scrubbed commits into TASK.md and inputs/qa.json
   const root = await mkdtemp(path.join(os.tmpdir(), 'qa-input-scrubbed-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, 'inputs'), { recursive: true });
-  const proof = proofInputFixture();
+  const baseFixture = proofInputFixture();
+  const proof: EvalProofInput = {
+    ...baseFixture,
+    qa: {
+      profile: {
+        ...baseFixture.qa.profile,
+        inputs: {
+          scope: {
+            kind: 'range',
+            base: baseFixture.source.baseSha,
+            head: baseFixture.source.headSha,
+          },
+        },
+      },
+      inputs: {
+        scope: {
+          kind: 'range',
+          expectedBaseSha: baseFixture.source.baseSha,
+          expectedHeadSha: baseFixture.source.headSha,
+        },
+      },
+    },
+  };
   const effective = effectiveProofCommits(proof);
   const run = {
     ...makeRun({ flowType: 'qa' }),
@@ -236,7 +261,10 @@ test('qa-input writes effective scrubbed commits into TASK.md and inputs/qa.json
   assert.ok(!qaJsonText.includes(proof.source.headSha), 'real headSha must not appear in qa.json');
   assert.ok(!qaJsonText.includes(proof.source.baseSha), 'real baseSha must not appear in qa.json');
   const qaJson = JSON.parse(qaJsonText);
+  const expectedQa = workerQaSelection(proof.qa, proof);
   assert.deepEqual(qaJson.source, effective);
+  assert.deepEqual(qaJson.profile, expectedQa.profile);
+  assert.deepEqual(qaJson.inputs, expectedQa.inputs);
   assert.deepEqual(qaJson.proof, workerProofInput(proof));
   assert.equal(qaJson.proof.source.baseSha, effective.baseSha);
   assert.equal(qaJson.proof.source.headSha, effective.headSha);
@@ -250,8 +278,19 @@ test('qa-input writes effective scrubbed commits into TASK.md and inputs/qa.json
 });
 
 test('qa completion validates qa-result.json and execution-provenance against effective scrubbed commits', () => {
-  const proof = proofInputFixture();
+  const baseFixture = proofInputFixture();
+  const proof: EvalProofInput = {
+    ...baseFixture,
+    qa: {
+      profile: {
+        ...baseFixture.qa.profile,
+        inputs: { scope: { kind: 'ref', expectedHeadSha: baseFixture.source.headSha } },
+      },
+      inputs: { scope: { kind: 'ref', head: baseFixture.source.headSha } },
+    },
+  };
   const effective = effectiveProofCommits(proof);
+  const expectedQa = workerQaSelection(proof.qa, proof);
   const run = {
     ...makeRun({ flowType: 'qa' }),
     qa: proof.qa,
@@ -279,7 +318,7 @@ test('qa completion validates qa-result.json and execution-provenance against ef
   const validEnvelope = {
     version: 1,
     runId: run.id,
-    qa: proof.qa,
+    qa: expectedQa,
     source: effective,
     scope: {
       path: 'qa-scope.json',
@@ -292,6 +331,12 @@ test('qa completion validates qa-result.json and execution-provenance against ef
   };
   const parsed = parseQaResult(validEnvelope, run, effective.headSha);
   assert.deepEqual(parsed.source, effective);
+  assert.deepEqual(parsed.qa, expectedQa);
+
+  assert.throws(
+    () => parseQaResult({ ...validEnvelope, qa: proof.qa }, run, effective.headSha),
+    /preset or input snapshot/,
+  );
 
   assert.throws(
     () =>

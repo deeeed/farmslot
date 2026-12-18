@@ -25,6 +25,7 @@ import { slotFileExists, slotReadFile, slotRealpath, slotStat } from '../core/sl
 import {
   assertProofExecutionProvenance,
   proofSourceMatchesExpected,
+  workerQaSelection,
 } from '../evals/proof-scrubbed-commits.js';
 import { retainedRunBundleRef, runBundleStoreFor } from '../run-completion/retained-artifacts.js';
 import { BlockedRunError } from '../run-engine/errors.js';
@@ -100,8 +101,11 @@ export function parseQaResult(value: unknown, run: Run, headSha: string): QaResu
     record(value) && value.version === 1,
     'artifacts/qa-result.json is missing or invalid',
   );
+  const expectedQa = run.qa
+    ? workerQaSelection(run.qa, run.engineState?.evalExperiment?.blind?.proof)
+    : undefined;
   requireProof(
-    value.runId === run.id && run.qa && isDeepStrictEqual(value.qa, run.qa),
+    value.runId === run.id && expectedQa && isDeepStrictEqual(value.qa, expectedQa),
     'result belongs to another run, preset or input snapshot',
   );
   requireProof(
@@ -158,7 +162,7 @@ export function parseQaResult(value: unknown, run: Run, headSha: string): QaResu
   return {
     version: 1,
     runId: run.id,
-    qa: structuredClone(run.qa),
+    qa: structuredClone(expectedQa),
     source: { baseSha: value.source.baseSha, headSha: value.source.headSha },
     scope: {
       path: value.scope.path,

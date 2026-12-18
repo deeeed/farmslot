@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -98,6 +99,26 @@ test('proof input verification allows QA worker TASK.md appends and inputs allow
   rmSync(link);
   succeeds(blindGit('verify', spec));
 
+  // Pre-existing empty subdirectory under inputs/ is admitted; deleting empty assets/ fails.
+  const emptyAssetsFixture = proofFixture(t);
+  const emptyTask = path.join(emptyAssetsFixture.repo, 'tasks/qa/current');
+  mkdirSync(path.join(emptyTask, 'inputs/empty-admitted'), { recursive: true });
+  mkdirSync(path.join(emptyTask, 'assets'), { recursive: true });
+  mkdirSync(path.join(emptyAssetsFixture.repo, '.runtime'));
+  writeFileSync(path.join(emptyTask, 'TASK.md'), '# Empty dirs\n');
+  writeFileSync(path.join(emptyTask, 'inputs/qa.json'), '{}\n');
+  prepareProof(
+    emptyAssetsFixture.spec,
+    emptyAssetsFixture.cleanups,
+    emptyTask,
+    path.join(emptyAssetsFixture.repo, '.runtime'),
+  );
+  succeeds(blindGit('verify', emptyAssetsFixture.spec));
+  rmSync(path.join(emptyTask, 'assets'), { recursive: true });
+  assert.equal(blindGit('verify', emptyAssetsFixture.spec).status, 1);
+  mkdirSync(path.join(emptyTask, 'assets'));
+  succeeds(blindGit('verify', emptyAssetsFixture.spec));
+
   // Pre-existing proof-inputs.json without taskMd/inputsDir stays backward compatible (exact match).
   const receiptPath = path.join(spec.capsule, 'proof-inputs.json');
   const legacyReceipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
@@ -164,6 +185,8 @@ test('scrubbed proof commits hide original PR commit messages and keep restore c
   writeFileSync(path.join(task, 'TASK.md'), '# Prove supplied change\n');
   writeFileSync(path.join(task, 'inputs/qa.json'), '{}\n');
 
+  // Non-UTF-8 repo commitEncoding must not alter synthetic commit SHAs.
+  git('config', 'i18n.commitEncoding', 'ISO-8859-1');
   // Isolate and verify manually so we can inspect both isolated and restored states.
   succeeds(blindGit('isolate', spec));
   let restored = false;
@@ -228,6 +251,61 @@ test('scrubbed proof commits hide original PR commit messages and keep restore c
   assert.notEqual(
     spawnSync('git', ['-C', repo, 'show-ref', '--verify', `refs/heads/${spec.branch}`], { env })
       .status,
+    0,
+  );
+});
+
+test('scrubbed restore preserves dirty tracked edits in capsule and returns ignored files tracked at proof head', (t) => {
+  const { repo, git, spec, baseSha, cleanups } = proofFixture(t);
+  // Create a proof head that tracks a file ignored at originalHead (baseSha).
+  git('reset', '--hard', baseSha);
+  writeFileSync(path.join(repo, '.gitignore'), 'tasks/\n.runtime/\nlocal-note.txt\n');
+  git('commit', '-qam', 'ignore local-note on original head');
+  const origBase = git('rev-parse', 'HEAD');
+  writeFileSync(path.join(repo, 'local-note.txt'), 'tracked-by-proof-head\n');
+  git('add', '-f', 'local-note.txt');
+  git('commit', '-qm', 'proof head tracks local-note');
+  const realHead = git('rev-parse', 'HEAD');
+  const baseTreeSha = git('rev-parse', `${origBase}^{tree}`);
+  const headTreeSha = git('rev-parse', `${realHead}^{tree}`);
+  const realDiff = git('diff', `${origBase}..${realHead}`);
+  const diffSha256 = createHash('sha256').update(realDiff).digest('hex');
+
+  // Sit at originalHead with a local ignored local-note.txt before isolating at realHead.
+  git('checkout', '-q', origBase);
+  writeFileSync(path.join(repo, 'local-note.txt'), 'operator-local-ignored-bytes\n');
+
+  const scrubbed = scrubbedProofSource(
+    { baseSha: origBase, headSha: realHead, treeSha: headTreeSha, diffSha256 },
+    baseTreeSha,
+  );
+  spec.baseSha = scrubbed.scrubbedHeadSha!;
+  spec.proof = scrubbed;
+  spec.referenceCommits = [realHead];
+
+  succeeds(blindGit('isolate', spec));
+  let restored = false;
+  cleanups.push(() => {
+    if (!restored) succeeds(blindGit('restore', spec));
+  });
+  // Simulate an unexpected worker tracked edit inside the proof capsule.
+  writeFileSync(path.join(repo, 'value.txt'), 'unexpected-worker-edit\n');
+  const receipt = JSON.parse(succeeds(blindGit('restore', spec)).stdout);
+  restored = true;
+  assert.equal(receipt.status, 'restored');
+  assert.equal(git('rev-parse', 'HEAD'), origBase);
+  assert.equal(readFileSync(path.join(repo, 'value.txt'), 'utf8'), 'before\n');
+  assert.equal(
+    readFileSync(path.join(repo, 'local-note.txt'), 'utf8'),
+    'operator-local-ignored-bytes\n',
+  );
+  assert.equal(
+    readFileSync(path.join(spec.capsule, 'proof-dirty-work/files/value.txt'), 'utf8'),
+    'unexpected-worker-edit\n',
+  );
+  assert.equal(existsSync(path.join(spec.capsule, 'candidate.git')), true);
+  assert.notEqual(
+    spawnSync('git', ['-C', repo, 'cat-file', '-e', scrubbed.scrubbedHeadSha!], { env }).status,
     0,
   );
 });

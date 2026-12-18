@@ -3,7 +3,11 @@ import path from 'node:path';
 
 import type { Run } from '@farmslot/protocol';
 
-import { effectiveProofCommits, workerProofInput } from '../evals/proof-scrubbed-commits.js';
+import {
+  effectiveProofCommits,
+  workerProofInput,
+  workerQaSelection,
+} from '../evals/proof-scrubbed-commits.js';
 
 import { stagePriorQaSidecars } from './prior-qa.js';
 
@@ -18,6 +22,7 @@ export async function writeQaInput(taskDir: string, run: Run): Promise<void> {
   const priorQa = await stagePriorQaSidecars(taskDir, run);
   const file = path.join(taskDir, QA_INPUT);
   const proof = run.engineState?.evalExperiment?.blind?.proof;
+  const qa = workerQaSelection(run.qa, proof);
   const source = proof ? effectiveProofCommits(proof) : run.qaSource;
   const text =
     JSON.stringify(
@@ -30,8 +35,8 @@ export async function writeQaInput(taskDir: string, run: Run): Promise<void> {
         sourceRef: run.ticketOrPr,
         ...(source ? { source } : {}),
         parentRunId: run.parentRunId,
-        profile: run.qa.profile,
-        inputs: run.qa.inputs,
+        profile: qa.profile,
+        inputs: qa.inputs,
         executionTemplate: run.executionTemplate,
       },
       null,
