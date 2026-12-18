@@ -12,7 +12,7 @@ import {
   sourceExecutionEnvironment,
 } from '@farmslot/slot-config';
 
-import { shellQuote } from '../../core/tmux.js';
+import { shellQuote } from '../core/tmux.js';
 
 export type HarnessRunSources = Pick<Run, 'sourceProvenance' | 'sourcePlan'>;
 

@@ -20,6 +20,8 @@ import { withFarmGitConfig } from '../core/farm-git.js';
 import { expandHook } from '../core/hooks.js';
 import { shellQuote } from '../core/tmux.js';
 import { readResultPackageManifest, writeResultPackageManifest } from '../evals/package-store.js';
+import { harnessRoot } from '../projects/harness-root.js';
+
 import {
   harnessRootCheck,
   harnessRootPresent,
@@ -27,8 +29,7 @@ import {
   lockedHarnessSourceId,
   type MaterializedHarness,
   materializeLockedHarness,
-} from '../methods/eval/harness-source.js';
-import { harnessRoot } from '../projects/harness-root.js';
+} from './eval-harness-source.js';
 
 export type EvalHarnessLifecyclePhase = 'install' | 'verify' | 'cleanup';
 
