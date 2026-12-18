@@ -27,6 +27,7 @@ import {
   sessionLinksRevision,
 } from '../native-control/session-links.js';
 import { getActivePRMonitoringService } from '../pr-monitoring/service.js';
+import { onAnyNativeSessionChange } from '../resources/native-session-changes.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { listNativeExecutions } from '../runners/native/node.js';
 import { getAllRuns, getRunWithArchived } from '../runs/store.js';
@@ -60,6 +61,10 @@ export interface WorkbenchLiveSourcesOverride {
 }
 
 let sourcesOverride: WorkbenchLiveSourcesOverride | undefined;
+
+onAnyNativeSessionChange(() => {
+  resourceRevisions.advance({ family: 'workbench', scope: 'list' });
+});
 
 onSessionLinksSaved((record) => {
   resourceRevisions.advance({ family: 'workbench', scope: 'list' });
