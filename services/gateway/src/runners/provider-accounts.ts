@@ -4,7 +4,8 @@
  * Lives under currentFarmPaths('node').config — never pool JSON / slot-config (ruling 2).
  * Missing config → every slot resolves to the ambient provider home.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -35,6 +36,8 @@ export interface ProviderAccountsConfig {
   activeProfiles?: Record<string, string>;
   /** Ordered failover candidates (labels). Default: all accounts for the provider. */
   failoverPool?: string[];
+  /** Native runner profiles (owned by agent-runtime); read here only to list seats. */
+  nativeProfiles?: Record<string, { runner?: unknown; directory?: unknown; state?: unknown }>;
   cooling?: {
     sessionMs?: number;
     extendedMs?: number;
@@ -109,6 +112,56 @@ export function loadActiveProviderProfiles(
   }
   const config = loadProviderAccountsConfig(home);
   return config?.activeProfiles ?? {};
+}
+
+/** One configured seat: an operator label and the runner home its login lives in. */
+export interface ConfiguredProviderSeat {
+  label: string;
+  /** Null when the credential file is missing, so it cannot be probed. */
+  directory: string | null;
+}
+
+/**
+ * Runner home that reads exactly this credential. Dispatch links any bound file as `auth.json`,
+ * so a file with another name gets its own home with that link instead of a neighbour's login.
+ */
+function credentialHome(authPath: string, home: string): string | null {
+  const source = path.resolve(expandTilde(authPath));
+  if (path.basename(source) === 'auth.json') return path.dirname(source);
+  if (!existsSync(source)) return null;
+  const key = createHash('sha256').update(source).digest('hex').slice(0, 16);
+  const directory = path.join(home, 'seat-homes', key);
+  const link = path.join(directory, 'auth.json');
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (!lstatSync(link, { throwIfNoEntry: false })) symlinkSync(source, link);
+  // A runner may replace the link with its own file; that copy no longer follows the credential.
+  return lstatSync(link).isSymbolicLink() ? directory : null;
+}
+
+/**
+ * Seats configured for a runner on this host, one per label: credential accounts, then active
+ * native profiles. Dispatch resolves labels through accounts, so an account wins a shared label.
+ * Mirrors scripts/lib/provider-accounts.mjs.
+ */
+export function configuredProviderSeats(
+  provider: string,
+  home = currentFarmPaths('node').config,
+): ConfiguredProviderSeat[] {
+  const config = loadProviderAccountsConfig(home);
+  const accounts = Object.entries(config?.accounts ?? {}).flatMap(([label, def]) =>
+    def.provider === provider && typeof def.authPath === 'string'
+      ? [{ label, directory: credentialHome(def.authPath, home) }]
+      : [],
+  );
+  const profiles = Object.entries(config?.nativeProfiles ?? {}).flatMap(([label, profile]) =>
+    profile.runner === provider &&
+    profile.state === 'active' &&
+    typeof profile.directory === 'string' &&
+    !accounts.some((account) => account.label === label)
+      ? [{ label, directory: profile.directory }]
+      : [],
+  );
+  return [...accounts, ...profiles];
 }
 
 export function coolingDurations(config: ProviderAccountsConfig | null): {

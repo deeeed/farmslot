@@ -7,6 +7,7 @@ import type {
   UpstreamObservation,
 } from '@farmslot/protocol';
 
+import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import type { RunnerComponentOutcome } from '../runners/status-provider.js';
 
 /**
@@ -32,6 +33,8 @@ export interface ProviderSeatRunnerSample {
   quota: RunnerComponentOutcome;
   /** Only for runners whose host keeps a cooling ledger. */
   cooling?: RunnerComponentOutcome;
+  /** Set when the host's seat list could not be read; absent seats are otherwise gone. */
+  seats?: 'failed';
 }
 
 export interface ProviderSeatSample {
@@ -102,11 +105,68 @@ function usage(
     resetsAt: quota?.resetsAt ?? null,
     loginMethod: identity?.loginMethod ?? null,
     source: identity?.source ?? null,
+    ...(quota?.windows?.length ? { windows: quota.windows } : {}),
+    ...(quota?.observedAt ? { observedAt: quota.observedAt } : {}),
     ...(error ? { error } : {}),
   };
   return Object.entries(merged).some(([key, value]) => key !== 'source' && value != null)
     ? merged
     : null;
+}
+
+/** A retained quota belongs to the account it was read from, never to a newly active one. */
+function sameAccount(previous: RunnerSeat | undefined, sample: ProviderSeatRunnerSample): boolean {
+  return (
+    sample.identity === 'failed' ||
+    (previous?.row.activeLabel === sample.row.activeLabel &&
+      (previous.row.usage?.accountEmail ?? null) === (sample.row.usage?.accountEmail ?? null))
+  );
+}
+
+/**
+ * The sampled seat list and active flags are authoritative. A seat whose quota read came back
+ * empty keeps its last windows until they reset, but only for the same profile and login.
+ */
+function mergeSeats(
+  previous: readonly ProviderRunnerUsageMirror[] = [],
+  sample: ProviderSeatRunnerSample,
+  activeLabel: string | null,
+  at: number,
+  hostUnavailable: boolean,
+): ProviderRunnerUsageMirror[] {
+  if (hostUnavailable || sample.seats === 'failed')
+    return previous.map((row) => ({
+      ...row,
+      ...(row.seat
+        ? {
+            seat: {
+              ...row.seat,
+              active: row.seat.profile === (activeLabel ?? AMBIENT_ACCOUNT_LABEL),
+            },
+          }
+        : {}),
+    }));
+  return (sample.row.seats ?? []).map((row) => {
+    if (row.windows?.length || !row.accountEmail) return row;
+    const last = previous.find(
+      (entry) =>
+        entry.seat?.profile === row.seat?.profile && entry.accountEmail === row.accountEmail,
+    );
+    const windows = last?.windows?.filter(
+      (window) => window.resetsAt && Date.parse(window.resetsAt) > at,
+    );
+    if (!last || !windows?.length) return row;
+    const primary = windows.find((window) => window.kind === 'primary') ?? windows[0]!;
+    return {
+      ...row,
+      remainingPercent: primary.remainingPercent,
+      usedPercent: primary.usedPercent,
+      resetsAt: primary.resetsAt,
+      source: last.source,
+      windows,
+      ...(last.observedAt ? { observedAt: last.observedAt } : {}),
+    };
+  });
 }
 
 /** A failed component keeps its last successful fields; an independent success still lands. */
@@ -125,8 +185,9 @@ function merge(
     at,
     failure('PROVIDER_IDENTITY_UNAVAILABLE', 'identity'),
   );
+  const quotaHistory = sameAccount(previous, sample) ? previous : undefined;
   const quota = settle(
-    previous?.quota,
+    quotaHistory?.quota,
     sample.quota,
     at,
     failure('PROVIDER_QUOTA_UNAVAILABLE', 'usage'),
@@ -142,13 +203,21 @@ function merge(
   const keep = (outcome: RunnerComponentOutcome | undefined, source: Source | undefined) =>
     previous !== undefined && outcome === 'failed' && source?.observedAt !== undefined;
   const identityRow = keep(sample.identity, previous?.identity) ? previous!.row : sample.row;
-  const quotaRow = keep(sample.quota, previous?.quota) ? previous!.row : sample.row;
+  const quotaRow = keep(sample.quota, quotaHistory?.quota) ? previous!.row : sample.row;
+  const seats = mergeSeats(
+    previous?.row.seats,
+    sample,
+    identityRow.activeLabel,
+    at,
+    hostUnavailable,
+  );
   const coolingRow = keep(sample.cooling, previous?.cooling) ? previous!.row : sample.row;
   return {
     row: {
       ...identityRow,
       cooling: coolingRow.cooling,
       usage: usage(identityRow.usage, quotaRow.usage, sample.row.usage?.error),
+      seats: seats.length ? seats : undefined,
     },
     identity,
     quota,

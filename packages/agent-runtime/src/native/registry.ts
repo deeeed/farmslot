@@ -11,6 +11,7 @@ import { cursorProfileEnvironment, observeCursorAccount } from './account-cursor
 import { observeGrokAccount } from './account-grok.js';
 import { observeOpenCodeAccount, opencodeProfileEnvironment } from './account-opencode.js';
 import { observePiAccount, piProfileEnvironment } from './account-pi.js';
+import { claudeSeatDirectory } from './account-quota.js';
 import type { NativeAccountObservation, NativeAccountProbeOptions } from './account-types.js';
 import {
   antigravityBinary,
@@ -118,12 +119,11 @@ export interface NativeRunnerDefinition {
     environment(directory: string, base?: NodeJS.ProcessEnv): Record<string, string>;
     unset: readonly string[];
     loginArgs: readonly string[];
+    /** The observer returns per-account quota windows when asked for them. */
+    reportsQuota?: boolean;
     observe(options: NativeAccountProbeOptions): Promise<NativeAccountObservation>;
   };
 }
-
-const claudeDirectory = (env: NodeJS.ProcessEnv) =>
-  env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), '.claude');
 
 /** Native profile mechanics stay with the runner definition, not client workflows. */
 export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
@@ -140,6 +140,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
       environment: (directory) => ({ CODEX_HOME: directory }),
       unset: NATIVE_RUNNER_UNSET_ENV.codex,
       loginArgs: ['login'],
+      reportsQuota: true,
       observe: observeCodexAccount,
     },
   },
@@ -155,10 +156,11 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     binary: 'claude',
     supportsWorkers: true,
     account: {
-      standardDirectory: claudeDirectory,
+      standardDirectory: claudeSeatDirectory,
       environment: claudeProfileEnvironment,
       unset: NATIVE_RUNNER_UNSET_ENV.claude,
       loginArgs: ['auth', 'login'],
+      reportsQuota: true,
       observe: observeClaudeAccount,
     },
   },
@@ -266,6 +268,7 @@ nativeRunnerDefinitions['claude-acp'] = {
   account: {
     ...nativeRunnerDefinitions.claude.account,
     loginArgs: ['--cli', 'auth', 'login'],
+    reportsQuota: false,
     observe: observeClaudeAcpAccount,
   },
 };

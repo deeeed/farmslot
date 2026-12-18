@@ -1,0 +1,2 @@
+- Provider account snapshots list one quota row per configured seat (ambient, credential accounts, native profiles) from native runner reads, with CodexBar quota kept for the seat it describes when no live native read exists.
+- The usage exhaustion ledger cools an exhausted seat until the provider's exact reset time when reported, and falls back to the fixed 5h/7d windows otherwise.

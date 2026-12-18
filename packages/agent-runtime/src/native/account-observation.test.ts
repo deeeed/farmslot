@@ -131,6 +131,11 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  if(m.method==='initialize')return send({id:m.id,result:acp?{protocolVersion:1,authMethods:[mode==='no-cached'?{id:'grok.com'}:mode==='external-provider'?{id:'grok.com',_meta:{external_provider:true}}:{id:'cached_token'}]}:{}});
  if(m.method==='initialized')return;
  if(m.method==='account/read')return send({id:m.id,result:{account:{type:'chatgpt',email:'account@example.test',refreshToken:process.env.PROBE_SECRET},requiresOpenaiAuth:true}});
+ if(m.method==='account/rateLimits/read'){
+  if(mode==='quota-failure')return send({id:m.id,error:{code:-32000,message:process.env.PROBE_SECRET}});
+  send({method:'account/rateLimits/updated',params:{rateLimits:{primary:{usedPercent:100,windowDurationMins:300,resetsAt:1797600000},secondary:null}}});
+  return send({id:m.id,result:{rateLimits:{primary:{usedPercent:90,windowDurationMins:300,resetsAt:1797600000},secondary:{usedPercent:40,windowDurationMins:10080,resetsAt:1797892111}}}});
+ }
  if(m.method==='authenticate'){
   if(mode==='auth-failure')return send({id:m.id,error:{code:-32000,message:process.env.PROBE_SECRET}});
   return send({id:m.id,result:{_meta:{auth_mode:'Oidc',email:'grok@example.test',team_id:'team',access_token:process.env.PROBE_SECRET}}})
@@ -217,9 +222,20 @@ test('two explicit profile environments remain separate under one OS user', asyn
 test('Codex and Grok probes authenticate/read only, never create sessions or prompts', async () => {
   const f = setup();
   try {
-    const codex = await observeCodexAccount(f);
+    // A login-only check must not wait for a quota read.
+    assert.equal((await observeCodexAccount(f)).quota, undefined);
+    const codex = await observeCodexAccount({ ...f, quota: true });
     assert.equal(codex.login, 'authenticated');
     assert.equal(codex.identityQuality, 'display-only');
+    // The sparse update is newer for primary; the read still supplies secondary.
+    assert.equal(codex.quota?.source, 'native-rpc');
+    assert.deepEqual(
+      codex.quota?.windows.map((window) => [window.kind, window.remainingPercent, window.resetsAt]),
+      [
+        ['primary', 0, '2026-12-18T13:20:00.000Z'],
+        ['secondary', 60, '2026-12-21T22:28:31.000Z'],
+      ],
+    );
     const grok = await observeGrokAccount(f);
     assert.equal(grok.login, 'authenticated');
     assert.equal(grok.identityQuality, 'display-only');
@@ -229,7 +245,17 @@ test('Codex and Grok probes authenticate/read only, never create sessions or pro
       .map((l) => JSON.parse(l));
     assert.deepEqual(
       calls.filter((c) => c.method).map((c) => c.method),
-      ['initialize', 'initialized', 'account/read', 'initialize', 'authenticate'],
+      [
+        'initialize',
+        'initialized',
+        'account/read',
+        'initialize',
+        'initialized',
+        'account/read',
+        'account/rateLimits/read',
+        'initialize',
+        'authenticate',
+      ],
     );
     assert.deepEqual(calls.find((c) => c.method === 'account/read').params, {
       refreshToken: false,
@@ -240,6 +266,24 @@ test('Codex and Grok probes authenticate/read only, never create sessions or pro
     });
     assert.ok(calls.find((c) => c.argv?.includes('stdio')).argv.includes('--no-leader'));
     assert.ok(!JSON.stringify([codex, grok]).includes(secret));
+  } finally {
+    f.close();
+  }
+});
+
+test('a failed Codex quota read keeps the login and never exposes provider output', async (t) => {
+  const f = setup();
+  const warn = t.mock.method(console, 'warn', () => {});
+  try {
+    const codex = await observeCodexAccount({
+      ...f,
+      quota: true,
+      env: { ...f.env, PROBE_MODE: 'quota-failure' },
+    });
+    assert.equal(codex.login, 'authenticated');
+    assert.equal(codex.quota, undefined);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.ok(!JSON.stringify([codex, warn.mock.calls[0]?.arguments]).includes(secret));
   } finally {
     f.close();
   }

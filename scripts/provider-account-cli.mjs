@@ -7,7 +7,8 @@
  * Usage:
  *   node scripts/provider-account-cli.mjs resolve --slot-id S [--label L] [--provider codex]
  *   node scripts/provider-account-cli.mjs list-eligible --provider codex [--exclude a,b]
- *   node scripts/provider-account-cli.mjs mark-exhausted --label L [--provider codex]
+ *   node scripts/provider-account-cli.mjs mark-exhausted --label L [--provider codex] [--resets-at ISO]
+ *   node scripts/provider-account-cli.mjs list-seats --provider codex|claude
  *   node scripts/provider-account-cli.mjs record-success --label L
  *   node scripts/provider-account-cli.mjs get-active --provider codex
  *   node scripts/provider-account-cli.mjs set-active --provider codex --label L
@@ -20,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   AMBIENT_ACCOUNT_LABEL,
+  configuredProviderSeats,
   earliestExhaustionExpiry,
   farmslotHomeFromEnv,
   filterEligibleLabels,
@@ -75,7 +77,8 @@ function main() {
         'list-eligible --provider codex [--exclude a,b]',
         'select --slot-id S [--provider codex] [--preferred L] [--exclude a,b]',
         'probe-identity --provider codex|grok',
-        'mark-exhausted --label L [--provider codex]',
+        'list-seats [--provider codex]',
+        'mark-exhausted --label L [--provider codex] [--resets-at ISO]',
         'record-success --label L',
         'get-active --provider codex',
         'set-active --provider codex --label L',
@@ -223,11 +226,23 @@ function main() {
     return;
   }
 
+  if (action === 'list-seats') {
+    emit({
+      ok: true,
+      action,
+      home,
+      provider,
+      seats: configuredProviderSeats(provider, home),
+    });
+    return;
+  }
+
   if (action === 'mark-exhausted') {
     if (!args.label) throw new Error('missing --label');
     const entry = markAccountExhausted({
       label: args.label,
       provider,
+      resetsAt: typeof args.resetsAt === 'string' ? args.resetsAt : null,
       home,
     });
     emit({ ok: true, action, home, entry });

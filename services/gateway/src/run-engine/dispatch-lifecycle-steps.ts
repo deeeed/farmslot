@@ -33,7 +33,6 @@ import { assertRunnerLaunchPrerequisites } from '../runners/launch-command.js';
 import { nudgeNativeWorker } from '../runners/native/worker-nudge.js';
 import {
   hostListEligibleLabels,
-  hostMarkAccountExhausted,
   hostRecordAccountSuccess,
 } from '../runners/provider-account-host.js';
 import {
@@ -41,6 +40,7 @@ import {
   resolveHarnessProfile,
   runnerNeedsPostLaunchPrompt,
 } from '../runners/registry.js';
+import { markSeatExhausted } from '../runners/runner-seats.js';
 import {
   getRunnerStatusProvider,
   listRunnerFailoverCandidates,
@@ -1173,7 +1173,7 @@ export async function executeDispatchStep(
         throw err;
       }
       const failedLabel = err.accountLabel || forcedLabel || 'ambient';
-      await hostMarkAccountExhausted({
+      await markSeatExhausted({
         vars: slotVars,
         label: failedLabel,
         provider: runnerId,

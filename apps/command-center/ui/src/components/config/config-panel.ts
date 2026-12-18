@@ -87,6 +87,7 @@ import {
   parseConfigPanelRoute,
 } from './config-panel-url-state.js';
 import { CONFIG_SIDEBAR_POLICIES, filterConfigSidebar } from './config-search-model.js';
+import { renderRunnerQuota } from './seat-quota-rows.js';
 
 type PoolViewMode = 'structured' | 'editor';
 type ProjectTab = ConfigProjectTab;
@@ -878,10 +879,7 @@ export class ConfigPanel extends LitElement {
             <div class="cp-info-row" data-runner=${r.runner}>
               <span class="cp-info-label">${r.runner}</span>
               <span class="cp-info-value">
-                ${renderRunnerAccountInventory(r)}
-                ${r.usage?.remainingPercent != null
-                  ? ` · ${Math.round(r.usage.remainingPercent)}% left`
-                  : ''}
+                ${renderRunnerAccountInventory(r)} ${renderRunnerQuota(r)}
                 ${r.cooling?.length ? ` · cooling: ${r.cooling.length}` : ''}
               </span>
             </div>

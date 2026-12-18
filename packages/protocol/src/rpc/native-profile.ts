@@ -1,3 +1,5 @@
+import type { NativeSeatQuota } from '../contracts/provider-usage-windows.js';
+
 export interface NativeAccountObservation {
   runner: string;
   installed: boolean;
@@ -9,6 +11,8 @@ export interface NativeAccountObservation {
   mode: 'subscription' | 'api' | 'other' | 'unknown';
   identity?: { subjectId?: string; email?: string; organizationId?: string };
   identityQuality: 'stable-subject' | 'display-only' | 'unavailable';
+  /** Live per-seat quota from the runner's native channel, when it exposes one. */
+  quota?: NativeSeatQuota;
   observedAt: string;
   reason?:
     | 'not-installed'

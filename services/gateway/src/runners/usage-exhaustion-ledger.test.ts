@@ -9,6 +9,7 @@ import {
   isAccountExhausted,
   loadExhaustionLedger,
   markAccountExhausted,
+  providerResetExpiry,
   recordAccountSuccess,
 } from './usage-exhaustion-ledger.js';
 
@@ -64,5 +65,55 @@ describe('usage exhaustion ledger', () => {
     const raw = readFileSync(path.join(home, 'provider-usage-exhaustion.json'), 'utf8');
     assert.match(raw, /"version": 1/);
     assert.match(raw, /"x"/);
+  });
+
+  it('honors an exact provider resetsAt and keeps cooling until that reset', () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'exhaustion-reset-'));
+    const now = Date.parse('2026-12-19T00:00:00Z');
+    const entry = markAccountExhausted({
+      label: 'codex-a',
+      home,
+      now: () => now,
+      resetsAt: '2026-12-21T22:28:31Z',
+    });
+    assert.equal(entry.expiresAt, '2026-12-21T22:28:31.000Z');
+    assert.equal(entry.expirySource, 'provider');
+    // Past the 5h session window but before the provider reset: still cooling.
+    const afterSession = now + DEFAULT_SESSION_COOLING_MS + 60_000;
+    assert.equal(isAccountExhausted('codex-a', { home, now: () => afterSession }), true);
+    assert.equal(
+      isAccountExhausted('codex-a', { home, now: () => Date.parse('2026-12-21T22:28:32Z') }),
+      false,
+    );
+    assert.equal(loadExhaustionLedger(home).entries['codex-a']?.expirySource, 'provider');
+  });
+
+  it('falls back to fixed tier windows when resetsAt is absent, stale or unparseable', () => {
+    const now = Date.parse('2026-12-19T00:00:00Z');
+    for (const resetsAt of [undefined, null, '2026-12-18T00:00:00Z', 'soon']) {
+      const home = mkdtempSync(path.join(tmpdir(), 'exhaustion-fallback-'));
+      const entry = markAccountExhausted({ label: 'codex-a', home, now: () => now, resetsAt });
+      assert.equal(Date.parse(entry.expiresAt), now + DEFAULT_SESSION_COOLING_MS, String(resetsAt));
+      assert.equal(entry.expirySource, 'fixed');
+    }
+    assert.equal(providerResetExpiry('2026-12-19T00:00:01Z', now), '2026-12-19T00:00:01.000Z');
+    assert.equal(providerResetExpiry('2026-12-19T00:00:00Z', now), null);
+  });
+
+  it('escalated re-exhaustion still prefers the provider reset over the 7d window', () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'exhaustion-reset-extended-'));
+    const now = 1_000_000;
+    markAccountExhausted({ label: 'codex-a', home, now: () => now });
+    const later = now + DEFAULT_SESSION_COOLING_MS + 1;
+    const reset = new Date(later + 3_600_000).toISOString();
+    const again = markAccountExhausted({
+      label: 'codex-a',
+      home,
+      now: () => later,
+      resetsAt: reset,
+    });
+    assert.equal(again.tier, 'extended');
+    assert.equal(again.expiresAt, reset);
+    assert.notEqual(Date.parse(again.expiresAt), later + DEFAULT_EXTENDED_COOLING_MS);
   });
 });

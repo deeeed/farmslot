@@ -19,6 +19,8 @@ import { nodeExecArgv } from '../fleet/node-rpc.js';
 import { selectEligibleProviderAccount } from './provider-account-select.js';
 import {
   AMBIENT_ACCOUNT_LABEL,
+  type ConfiguredProviderSeat,
+  configuredProviderSeats,
   loadActiveProviderProfiles,
   loadProviderAccountsConfig,
   providerFailoverCandidates,
@@ -311,10 +313,13 @@ export async function hostMarkAccountExhausted(options: {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   label: string;
   provider?: string;
+  /** Exact provider reset of the exhausted window; fixed cooling applies when absent. */
+  resetsAt?: string | null;
 }): Promise<void> {
   const provider = options.provider ?? 'codex';
+  const resetsAt = options.resetsAt ?? null;
   if (useInProcessLocal(options.vars)) {
-    markAccountExhausted({ label: options.label, provider });
+    markAccountExhausted({ label: options.label, provider, resetsAt });
     return;
   }
   await runHostCli(options.vars, [
@@ -323,7 +328,23 @@ export async function hostMarkAccountExhausted(options: {
     options.label,
     '--provider',
     provider,
+    ...(resetsAt ? ['--resets-at', resetsAt] : []),
   ]);
+}
+
+/** Configured seats for a runner on the execution host (ambient is implicit). */
+export async function hostListProviderSeats(options: {
+  vars: Awaited<ReturnType<typeof loadSlotVars>>;
+  provider: string;
+}): Promise<ConfiguredProviderSeat[]> {
+  if (useInProcessLocal(options.vars)) return configuredProviderSeats(options.provider);
+  const parsed = await runHostCli(options.vars, ['list-seats', '--provider', options.provider]);
+  return (Array.isArray(parsed.seats) ? parsed.seats : []).flatMap((seat: unknown) => {
+    const { label, directory } = (seat ?? {}) as { label?: unknown; directory?: unknown };
+    if (typeof label !== 'string') return [];
+    const home = typeof directory === 'string' && path.isAbsolute(directory) ? directory : null;
+    return [{ label, directory: home }];
+  });
 }
 
 export async function hostRecordAccountSuccess(options: {

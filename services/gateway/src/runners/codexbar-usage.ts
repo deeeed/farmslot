@@ -6,6 +6,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
+import { type ProviderUsageWindow, providerUsageWindow } from '@farmslot/protocol';
+
 import type { loadSlotVars } from '../core/config.js';
 import { execOnSlot, isLocal } from '../core/exec.js';
 import { shellQuote } from '../core/tmux.js';
@@ -29,9 +31,18 @@ export interface CodexBarUsageIdentity {
   /** 0–100 used on primary window when remaining unknown. */
   usedPercent: number | null;
   resetsAt: string | null;
+  /** CodexBar primary/secondary windows (fallback when native seat quota is unavailable). */
+  windows?: ProviderUsageWindow[];
   loginMethod: string | null;
   source: string | null;
   error?: string;
+}
+
+function codexBarWindows(primary: unknown, secondary: unknown): ProviderUsageWindow[] {
+  return [
+    providerUsageWindow('primary', primary),
+    providerUsageWindow('secondary', secondary),
+  ].filter((window): window is ProviderUsageWindow => window !== null);
 }
 
 function firstObject(data: unknown): Record<string, unknown> | null {
@@ -42,6 +53,10 @@ function firstObject(data: unknown): Record<string, unknown> | null {
     return data as Record<string, unknown>;
   }
   return null;
+}
+
+function objectOrNull(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 }
 
 function numOrNull(v: unknown): number | null {
@@ -132,18 +147,9 @@ export function parseCodexBarUsageJson(stdout: string, provider: string): CodexB
 
   const usage =
     row.usage && typeof row.usage === 'object' ? (row.usage as Record<string, unknown>) : row;
-  const identity =
-    usage.identity && typeof usage.identity === 'object'
-      ? (usage.identity as Record<string, unknown>)
-      : null;
-  const primary =
-    usage.primary && typeof usage.primary === 'object'
-      ? (usage.primary as Record<string, unknown>)
-      : null;
-  const secondary =
-    usage.secondary && typeof usage.secondary === 'object'
-      ? (usage.secondary as Record<string, unknown>)
-      : null;
+  const identity = objectOrNull(usage.identity);
+  const primary = objectOrNull(usage.primary);
+  const secondary = objectOrNull(usage.secondary);
   const window = primary ?? secondary;
 
   const accountEmail =
@@ -175,6 +181,7 @@ export function parseCodexBarUsageJson(stdout: string, provider: string): CodexB
     remainingPercent,
     usedPercent,
     resetsAt,
+    windows: codexBarWindows(primary, secondary),
     loginMethod,
     source: typeof row.source === 'string' ? row.source : null,
   };
