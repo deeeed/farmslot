@@ -627,6 +627,54 @@ test('shared-capacity claims return all active holders and share FIFO queue inde
   const byRun = indexLeasesByRun(snapshot.leases);
   const index = indexRuntimeCapabilityClaims(snapshot.leases);
   assert.equal(byRun.get('run-c')?.[0]?.position, index.waiterPositionByLeaseId.get('lease-c'));
+
+  // Same slot-scoped claimId (`scratch-port`) held on two slots yields distinct claimKey entries across pages
+  const slotClaim = [{ id: 'scratch-port', access: 'exclusive' as const, scope: 'slot' as const }];
+  const twoSlotsSnapshot: RuntimeCapabilityStoreSnapshot = {
+    version: 1,
+    leases: [
+      {
+        ...makeLease('lease-s1', 'run-s1', 'scratch-port', 'slot-1', 'acquired'),
+        claims: slotClaim,
+      },
+      {
+        ...makeLease('lease-s2', 'run-s2', 'scratch-port', 'slot-2', 'acquired'),
+        claims: slotClaim,
+      },
+    ],
+    proofPlans: {},
+    events: [],
+  };
+  const page1Params = normalizeRuntimeCapabilityClaimsParams({ limit: 1, waitersPerClaim: 5 });
+  assert.equal(page1Params.ok, true);
+  if (!page1Params.ok) return;
+  const page1 = buildRuntimeCapabilityClaims(twoSlotsSnapshot, page1Params.value, {
+    ownedPrincipalIds: new Set(['alice']),
+    runPrincipalId: () => 'alice',
+    runLabel: (id) => id,
+  });
+  assert.equal('invalidCursor' in page1, false);
+  if ('invalidCursor' in page1) return;
+  assert.equal(page1.claims.length, 1);
+  assert.ok(page1.nextCursor);
+  const page2Params = normalizeRuntimeCapabilityClaimsParams({
+    limit: 1,
+    waitersPerClaim: 5,
+    cursor: page1.nextCursor,
+  });
+  assert.equal(page2Params.ok, true);
+  if (!page2Params.ok) return;
+  const page2 = buildRuntimeCapabilityClaims(twoSlotsSnapshot, page2Params.value, {
+    ownedPrincipalIds: new Set(['alice']),
+    runPrincipalId: () => 'alice',
+    runLabel: (id) => id,
+  });
+  assert.equal('invalidCursor' in page2, false);
+  if ('invalidCursor' in page2) return;
+  assert.equal(page2.claims.length, 1);
+  assert.equal(page1.claims[0].claimId, 'scratch-port');
+  assert.equal(page2.claims[0].claimId, 'scratch-port');
+  assert.notEqual(page1.claims[0].claimKey, page2.claims[0].claimKey);
 });
 
 test('workbench projection covers all 5 archetypes, Run.origin-only nesting, cursor staleness, and foreign redaction', async () => {

@@ -77,6 +77,7 @@ export class SessionsWorkbench extends LitElement {
 
   private _searchTimer?: ReturnType<typeof setTimeout>;
   private _listRevision?: string;
+  private _claimsSnapshotId?: string;
   private _appliedListCursor?: string;
   private _appliedClaimsCursor?: string;
 
@@ -201,12 +202,21 @@ export class SessionsWorkbench extends LitElement {
   readonly claimsQuery = new ResourceQueryController<RuntimeCapabilityClaimsResult>(
     this,
     (state) => {
-      if (state.data) {
-        this._claims = state.data.claims;
-        this._claimsTotal = state.data.total;
-        if (this._extraClaims.length === 0) {
-          this._claimsNextCursor = state.data.nextCursor;
-        }
+      const data = state.data;
+      if (!data) return;
+      const snapshotId = `${data.generatedAt}:${data.total}:${data.claims.map((c) => c.claimKey).join(',')}`;
+      if (this._claimsSnapshotId !== undefined && this._claimsSnapshotId !== snapshotId) {
+        this._extraClaims = [];
+        this._pendingClaimsCursor = undefined;
+        this._appliedClaimsCursor = undefined;
+        this._loadingMoreClaims = false;
+        this.claimsMoreQuery.setQuery(undefined);
+      }
+      this._claimsSnapshotId = snapshotId;
+      this._claims = data.claims;
+      this._claimsTotal = data.total;
+      if (this._extraClaims.length === 0) {
+        this._claimsNextCursor = data.nextCursor;
       }
     },
   );
@@ -227,10 +237,10 @@ export class SessionsWorkbench extends LitElement {
       this._pendingClaimsCursor = undefined;
       this._loadingMoreClaims = false;
       const seen = new Set([
-        ...this._claims.map((claim) => claim.claimId),
-        ...this._extraClaims.map((claim) => claim.claimId),
+        ...this._claims.map((claim) => claim.claimKey),
+        ...this._extraClaims.map((claim) => claim.claimKey),
       ]);
-      const appended = data.claims.filter((claim) => !seen.has(claim.claimId));
+      const appended = data.claims.filter((claim) => !seen.has(claim.claimKey));
       if (appended.length > 0) this._extraClaims = [...this._extraClaims, ...appended];
       this._claimsNextCursor = data.nextCursor;
       this._claimsTotal = data.total;

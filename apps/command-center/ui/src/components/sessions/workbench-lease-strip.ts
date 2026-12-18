@@ -59,7 +59,11 @@ export function renderWorkbenchLeaseStrip(
               : claim.holder
                 ? [claim.holder]
                 : [];
-          return html`<div class="wb-claim-row" data-claim-id=${claim.claimId}>
+          return html`<div
+            class="wb-claim-row"
+            data-claim-key=${claim.claimKey}
+            data-claim-id=${claim.claimId}
+          >
             <span class="wb-badge">${claim.state}</span>
             <strong>${claim.label}</strong>
             ${claim.machine ? html`<span>@${claim.machine}</span>` : nothing}

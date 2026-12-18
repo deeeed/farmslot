@@ -360,6 +360,12 @@ export function attributedDropPush(principal: Principal, value: unknown): DropPu
   return { ...result, nativeSession: { ...claim, verified } };
 }
 
+const UNAVAILABLE_SESSION_ERROR_CODES = new Set([
+  'NATIVE_SOURCE_UNAVAILABLE',
+  'NATIVE_SESSION_NOT_FOUND',
+  'NOT_FOUND',
+]);
+
 async function resolveVerifiedSessionGeneration(
   principal: Principal,
   claim: NativeSessionAttributionClaim,
@@ -367,8 +373,8 @@ async function resolveVerifiedSessionGeneration(
 ): Promise<string | undefined> {
   const stored = record?.generation?.trim();
   if (stored) return stored;
+  const owner = nativeRouteOwner(principal, claim.executionNodeId);
   try {
-    const owner = nativeRouteOwner(principal, claim.executionNodeId);
     const inspected = (await routeNativeExecution(owner, Methods.NATIVE_SESSION_READ, {
       executionNodeId: claim.executionNodeId,
       sessionId: claim.sessionId,
@@ -377,11 +383,22 @@ async function resolveVerifiedSessionGeneration(
     const live =
       typeof inspected?.session?.generation === 'string' ? inspected.session.generation.trim() : '';
     if (!live) return undefined;
-    if (record) saveSessionLinks({ ...record, generation: live });
+    // Re-read the current durable record synchronously after awaiting the host so concurrent link edits survive.
+    const latest = sessionLinks().store.get(claim);
+    if (latest && latest.ownerPrincipalId === owner && !latest.generation) {
+      saveSessionLinks({ ...latest, generation: live });
+    }
     return live;
-  } catch {
-    // Pre-upgrade record whose native session is not currently reachable cannot prove a generation.
-    return undefined;
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+        ? error.code
+        : '';
+    if (UNAVAILABLE_SESSION_ERROR_CODES.has(code)) {
+      // Pre-upgrade record whose native session is not currently reachable cannot prove a generation.
+      return undefined;
+    }
+    throw error;
   }
 }
 

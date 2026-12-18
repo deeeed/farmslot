@@ -282,6 +282,8 @@ export interface RuntimeCapabilityClaimWaiterView {
 }
 
 export interface RuntimeCapabilityClaimEntry {
+  /** Scoped group identity (`fleet:<id>`, `machine:<m>:<id>`, or `slot:<slot>:<id>`). */
+  claimKey: string;
   claimId: string;
   label: string;
   scope: RuntimeCapabilityClaimScope;

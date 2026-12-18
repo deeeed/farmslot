@@ -26,6 +26,7 @@ export interface CapabilityClaimsPrincipalContext {
 }
 
 export interface RuntimeCapabilityClaimGroup {
+  claimKey: string;
   claimId: string;
   label: string;
   scope: ReturnType<typeof runtimeCapabilityClaimScope>;
@@ -140,6 +141,7 @@ export function indexRuntimeCapabilityClaims(
       const existing = groups.get(key);
       if (!existing) {
         const group: RuntimeCapabilityClaimGroup = {
+          claimKey: key,
           claimId: claim.id,
           label: claim.id,
           scope,
@@ -173,6 +175,7 @@ export function indexRuntimeCapabilityClaims(
       let group = groups.get(key) ?? groupByClaimId.get(claimId);
       if (!group) {
         group = {
+          claimKey: key,
           claimId,
           label: claimId,
           scope: wait.scope,
@@ -232,6 +235,7 @@ export function buildRuntimeCapabilityClaims(
       new Date(0).toISOString();
 
     allEntries.push({
+      claimKey: group.claimKey,
       claimId: group.claimId,
       label: group.label,
       scope: group.scope,
@@ -251,7 +255,7 @@ export function buildRuntimeCapabilityClaims(
   allEntries.sort((left, right) => {
     const waiterDiff = right.totalWaiters - left.totalWaiters;
     if (waiterDiff !== 0) return waiterDiff;
-    return left.claimId.localeCompare(right.claimId);
+    return left.claimId.localeCompare(right.claimId) || left.claimKey.localeCompare(right.claimKey);
   });
 
   const page = allEntries.slice(offset, offset + params.limit);
