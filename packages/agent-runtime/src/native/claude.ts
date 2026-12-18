@@ -15,6 +15,7 @@ import {
   PIPELINE_VISUAL_RESULT_SCHEMA,
 } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
+import { recordClaudeRateLimitEvent } from './account-quota.js';
 import { claudeApprovalReply, claudeDecisionReason } from './bypass-approval.js';
 import {
   claudeHeadlessDisallowedTools,
@@ -267,6 +268,8 @@ export const claudeNativeAdapter: NativeAdapter = {
     };
     const onMessage = (message: JsonRecord) => {
       if (protocolFailure) return;
+      if (message.type === 'rate_limit_event')
+        return recordClaudeRateLimitEvent(message, options.env ?? globalThis.process.env);
       // Resume startup hooks use a temporary process session before loading the
       // saved conversation. Only conversation events bind its native identity.
       const conversationEvent =

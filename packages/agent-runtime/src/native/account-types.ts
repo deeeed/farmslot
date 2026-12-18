@@ -12,5 +12,5 @@ export interface NativeAccountProbeOptions {
 
 export type NativeAccountState = Pick<
   NativeAccountObservation,
-  'login' | 'mode' | 'identity' | 'identityQuality' | 'reason'
+  'login' | 'mode' | 'identity' | 'identityQuality' | 'reason' | 'quota'
 >;

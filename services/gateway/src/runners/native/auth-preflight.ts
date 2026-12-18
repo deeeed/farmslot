@@ -15,7 +15,7 @@ import type { NativeAccountObservation } from '@farmslot/protocol';
 import { GatewayMethodError } from '../../core/method-error.js';
 import { getNode } from '../../fleet/machine-registry.js';
 import { normalizeRunner } from '../registry.js';
-import { observeRemoteRunnerAccount } from '../status-provider.js';
+import { observeRemoteRunnerAccount } from '../remote-runner-account.js';
 
 export interface RunnerAuthRequiredDetails {
   runner: string;

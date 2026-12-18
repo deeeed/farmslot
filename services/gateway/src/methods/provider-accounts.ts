@@ -21,6 +21,7 @@ import {
   type ProviderSeatSample,
 } from '../resources/provider-account-observation.js';
 import { hostListEligibleLabels } from '../runners/provider-account-host.js';
+import { collectRunnerSeats, preferNativeSeatQuota } from '../runners/runner-seats.js';
 import {
   FLEET_SUBSCRIPTION_RUNNERS,
   getHostRunnerSubscriptions,
@@ -66,6 +67,7 @@ function usageFromSubscription(sub: RunnerActiveSubscription): ProviderRunnerUsa
     remainingPercent: sub.remainingPercent,
     usedPercent: sub.usedPercent,
     resetsAt: sub.resetsAt,
+    ...(sub.windows?.length ? { windows: sub.windows } : {}),
     loginMethod: sub.loginMethod,
     // Prefer status-provider source (native auth / codexbar / bind).
     source:
@@ -150,10 +152,16 @@ async function sampleMachine(machine: string, slotId: string): Promise<ProviderS
     coolingForCodex(vars),
   ]);
 
+  const seatRows = await Promise.all(
+    subs.map((sub) => collectRunnerSeats(vars, sub.runner, sub.accountLabel)),
+  );
   return {
-    runners: subs.map((sub): ProviderSeatRunnerSample => {
+    runners: subs.map((sub, index): ProviderSeatRunnerSample => {
       const status = statusFromSubscription(sub);
       const entries = 'entries' in cooling ? cooling.entries : undefined;
+      const seats = seatRows[index] ?? [];
+      const mirror = usageFromSubscription(sub);
+      const usage = preferNativeSeatQuota(mirror, seats);
       return {
         row: {
           runner: sub.runner,
@@ -162,10 +170,13 @@ async function sampleMachine(machine: string, slotId: string): Promise<ProviderS
           activeLabel: sub.accountLabel,
           source: sub.source,
           cooling: sub.runner === 'codex' && entries?.length ? entries : undefined,
-          usage: usageFromSubscription(sub),
+          usage,
+          ...(seats.length ? { seats } : {}),
           ...(sub.error && status === 'error' ? { error: sub.error } : {}),
         },
         ...sub.outcome,
+        // Native seat quota is authoritative when present; CodexBar failure is then moot.
+        ...(usage !== mirror ? { quota: 'observed' as const } : {}),
         ...(sub.runner === 'codex' ? { cooling: entries ? 'observed' : 'failed' } : {}),
       };
     }),

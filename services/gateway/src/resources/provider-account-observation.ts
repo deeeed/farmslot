@@ -102,6 +102,7 @@ function usage(
     resetsAt: quota?.resetsAt ?? null,
     loginMethod: identity?.loginMethod ?? null,
     source: identity?.source ?? null,
+    ...(quota?.windows?.length ? { windows: quota.windows } : {}),
     ...(error ? { error } : {}),
   };
   return Object.entries(merged).some(([key, value]) => key !== 'source' && value != null)
@@ -149,6 +150,7 @@ function merge(
       ...identityRow,
       cooling: coolingRow.cooling,
       usage: usage(identityRow.usage, quotaRow.usage, sample.row.usage?.error),
+      seats: quotaRow.seats,
     },
     identity,
     quota,

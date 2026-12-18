@@ -104,6 +104,32 @@ export function saveActiveProviderProfile(provider, label, home = farmslotHomeFr
   return profiles;
 }
 
+/** Seats configured for a runner: credential accounts and active native profiles. */
+export function configuredProviderSeats(provider, config = loadProviderAccountsConfig()) {
+  const accounts = Object.entries(config?.accounts ?? {}).flatMap(([label, def]) =>
+    def?.provider === provider && typeof def.authPath === 'string'
+      ? [
+          {
+            label,
+            // Only `<home>/auth.json` identifies a runner home that can be probed.
+            directory:
+              path.basename(def.authPath) === 'auth.json'
+                ? path.dirname(expandTilde(def.authPath))
+                : null,
+          },
+        ]
+      : [],
+  );
+  const profiles = Object.entries(config?.nativeProfiles ?? {}).flatMap(([label, profile]) =>
+    profile?.runner === provider &&
+    profile.state === 'active' &&
+    typeof profile.directory === 'string'
+      ? [{ label, directory: profile.directory }]
+      : [],
+  );
+  return [...accounts, ...profiles];
+}
+
 export function coolingDurations(config) {
   return {
     sessionMs: config?.cooling?.sessionMs ?? DEFAULT_SESSION_COOLING_MS,
@@ -284,6 +310,7 @@ export function earliestExhaustionExpiry(labels, { home = farmslotHomeFromEnv(),
 export function markAccountExhausted({
   label,
   provider = 'codex',
+  resetsAt = null,
   home = farmslotHomeFromEnv(),
   now = Date.now,
   config: configIn,
@@ -305,12 +332,16 @@ export function markAccountExhausted({
     }
   }
   const duration = tier === 'extended' ? extendedMs : sessionMs;
+  // Exact provider reset wins when it lies in the future; tier windows are the fallback.
+  const resetMs = resetsAt ? Date.parse(resetsAt) : Number.NaN;
+  const providerExpiry = Number.isFinite(resetMs) && resetMs > nowMs;
   const entry = {
     label,
     provider,
     tier,
     exhaustedAt: new Date(nowMs).toISOString(),
-    expiresAt: new Date(nowMs + duration).toISOString(),
+    expiresAt: new Date(providerExpiry ? resetMs : nowMs + duration).toISOString(),
+    expirySource: providerExpiry ? 'provider' : 'fixed',
     hadSuccessSinceExhaustion: false,
   };
   ledger.entries[label] = entry;

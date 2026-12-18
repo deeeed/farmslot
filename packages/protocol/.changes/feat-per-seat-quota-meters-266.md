@@ -1,0 +1,1 @@
+- Add `ProviderUsageWindow` quota windows (primary/secondary, remaining/used percent, exact ISO `resetsAt`) to provider usage rows, explicit per-profile `seat` identity, per-runner `seats[]`, and optional `quota` on native account observations.

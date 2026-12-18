@@ -35,6 +35,8 @@ export interface ProviderAccountsConfig {
   activeProfiles?: Record<string, string>;
   /** Ordered failover candidates (labels). Default: all accounts for the provider. */
   failoverPool?: string[];
+  /** Native runner profiles (owned by agent-runtime); read here only to list seats. */
+  nativeProfiles?: Record<string, { runner?: unknown; directory?: unknown; state?: unknown }>;
   cooling?: {
     sessionMs?: number;
     extendedMs?: number;
@@ -109,6 +111,41 @@ export function loadActiveProviderProfiles(
   }
   const config = loadProviderAccountsConfig(home);
   return config?.activeProfiles ?? {};
+}
+
+/** One configured seat: an operator label and the runner home its login lives in. */
+export interface ConfiguredProviderSeat {
+  label: string;
+  /** Null when the credential file is not a runner home's `auth.json`, so it cannot be probed. */
+  directory: string | null;
+}
+
+/** Only `<home>/auth.json` identifies a runner home; any other file may sit beside another login. */
+function credentialHome(authPath: string): string | null {
+  return path.basename(authPath) === 'auth.json' ? path.dirname(expandTilde(authPath)) : null;
+}
+
+/**
+ * Seats configured for a runner on this host: credential accounts and active native
+ * profiles. Ambient is implicit. Mirrors scripts/lib/provider-accounts.mjs.
+ */
+export function configuredProviderSeats(
+  provider: string,
+  config: ProviderAccountsConfig | null = loadProviderAccountsConfig(),
+): ConfiguredProviderSeat[] {
+  const accounts = Object.entries(config?.accounts ?? {}).flatMap(([label, def]) =>
+    def.provider === provider && typeof def.authPath === 'string'
+      ? [{ label, directory: credentialHome(def.authPath) }]
+      : [],
+  );
+  const profiles = Object.entries(config?.nativeProfiles ?? {}).flatMap(([label, profile]) =>
+    profile.runner === provider &&
+    profile.state === 'active' &&
+    typeof profile.directory === 'string'
+      ? [{ label, directory: profile.directory }]
+      : [],
+  );
+  return [...accounts, ...profiles];
 }
 
 export function coolingDurations(config: ProviderAccountsConfig | null): {

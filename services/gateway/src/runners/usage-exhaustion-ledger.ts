@@ -21,6 +21,8 @@ export interface ExhaustionEntry {
   tier: ExhaustionTier;
   exhaustedAt: string;
   expiresAt: string;
+  /** `provider`: expiresAt is the provider's exact reset; `fixed`: tier cooling window. */
+  expirySource?: 'provider' | 'fixed';
   /** True after a successful run since last exhaustion. */
   hadSuccessSinceExhaustion?: boolean;
 }
@@ -93,13 +95,22 @@ export function earliestExhaustionExpiry(
   return earliestIso;
 }
 
+/** A provider reset is honored only when it parses and lies in the future. */
+export function providerResetExpiry(resetsAt: string | null | undefined, nowMs: number) {
+  const at = resetsAt ? Date.parse(resetsAt) : Number.NaN;
+  return Number.isFinite(at) && at > nowMs ? new Date(at).toISOString() : null;
+}
+
 /**
  * Mark an account exhausted. First hit → session tier; re-exhaustion on the first
- * dispatch after expiry with no intervening success → extended tier.
+ * dispatch after expiry with no intervening success → extended tier. An exact
+ * provider `resetsAt` sets the expiry; the tier window applies only without one.
  */
 export function markAccountExhausted(options: {
   label: string;
   provider?: string;
+  /** Exact provider ISO reset for the exhausted window, when reported. */
+  resetsAt?: string | null;
   home?: string;
   now?: Clock;
   config?: ProviderAccountsConfig | null;
@@ -125,12 +136,14 @@ export function markAccountExhausted(options: {
   }
 
   const duration = tier === 'extended' ? extendedMs : sessionMs;
+  const providerExpiry = providerResetExpiry(options.resetsAt, nowMs);
   const entry: ExhaustionEntry = {
     label: options.label,
     provider: options.provider ?? 'codex',
     tier,
     exhaustedAt: new Date(nowMs).toISOString(),
-    expiresAt: new Date(nowMs + duration).toISOString(),
+    expiresAt: providerExpiry ?? new Date(nowMs + duration).toISOString(),
+    expirySource: providerExpiry ? 'provider' : 'fixed',
     hadSuccessSinceExhaustion: false,
   };
   ledger.entries[options.label] = entry;

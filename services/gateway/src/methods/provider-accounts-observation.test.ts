@@ -7,6 +7,7 @@ import * as config from '../core/config.js';
 import * as exec from '../core/exec.js';
 import * as fleet from '../fleet/state.js';
 import * as host from '../runners/provider-account-host.js';
+import * as seats from '../runners/runner-seats.js';
 import type { RunnerActiveSubscription } from '../runners/status-provider.js';
 import * as status from '../runners/status-provider.js';
 import { makeVars } from '../runners/test-fixtures.js';
@@ -43,6 +44,10 @@ mock.module('../runners/provider-account-host.js', {
       throw new Error('unexpected remote cooling probe');
     },
   },
+});
+// Per-seat native probes spawn runner CLIs; this test covers the subscription row only.
+mock.module('../runners/runner-seats.js', {
+  namedExports: { ...seats, collectRunnerSeats: async () => [] },
 });
 mock.module('../runners/usage-exhaustion-ledger.js', {
   namedExports: {

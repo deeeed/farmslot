@@ -8,6 +8,12 @@ import { canonicalResourceJson, type ResourceKey } from '../client-cache/keys.js
 import { Methods } from '../rpc/registry.js';
 import type { UpstreamObservation } from '../rpc/resource-observers.js';
 
+import {
+  type ProviderSeatIdentity,
+  type ProviderUsageWindow,
+  providerUsageWindows,
+} from './provider-usage-windows.js';
+
 export type ProviderRunnerAccountStatusKind =
   | 'bound'
   | 'ambient'
@@ -59,6 +65,10 @@ export interface ProviderRunnerUsageMirror {
   loginMethod: string | null;
   /** CodexBar source tag (oauth, web, cli, …). */
   source: string | null;
+  /** Primary/secondary windows with exact resets. Older gateways omit it. */
+  windows?: ProviderUsageWindow[];
+  /** Configured seat this row describes. Older gateways omit it. */
+  seat?: ProviderSeatIdentity;
   /** Fail-open probe error; row still returns without blocking UI. */
   error?: string;
 }
@@ -85,6 +95,8 @@ export interface ProviderRunnerAccountStatus {
   cooling?: ProviderRunnerCoolingEntry[];
   /** CodexBar mirror — email + quota for the node-active seat. */
   usage?: ProviderRunnerUsageMirror | null;
+  /** One usage row per configured profile seat (native per-seat quota). */
+  seats?: ProviderRunnerUsageMirror[];
   error?: string;
   /** Older gateways omit it. */
   observations?: ProviderRunnerObservations;
@@ -243,6 +255,25 @@ function storedAccount(value: unknown): RunnerProviderAccount | undefined {
   };
 }
 
+function storedUsage(value: unknown): ProviderRunnerUsageMirror | undefined {
+  const usage = record(value);
+  if (!usage) return undefined;
+  const email = typeof usage.accountEmail === 'string' && EMAIL.test(usage.accountEmail);
+  const windows = providerUsageWindows(usage.windows);
+  const seat = record(usage.seat);
+  const profile = label(seat?.profile);
+  return {
+    accountEmail: email ? (usage.accountEmail as string) : null,
+    remainingPercent: percent(usage.remainingPercent),
+    usedPercent: percent(usage.usedPercent),
+    resetsAt: timestamp(usage.resetsAt) ?? null,
+    loginMethod: label(usage.loginMethod) ?? null,
+    source: identifier(usage.source) ?? null,
+    ...(windows.length ? { windows } : {}),
+    ...(profile ? { seat: { profile, active: seat?.active === true } } : {}),
+  };
+}
+
 function storedRunner(value: unknown): ProviderRunnerAccountStatus | undefined {
   const row = record(value);
   const runner = identifier(row?.runner);
@@ -253,13 +284,15 @@ function storedRunner(value: unknown): ProviderRunnerAccountStatus | undefined {
     'unavailable',
     'unsupported',
   ] as const);
-  const usage = record(row.usage);
-  const email = typeof usage?.accountEmail === 'string' && EMAIL.test(usage.accountEmail);
   const observations = record(row.observations);
   const identity = storedObservation(observations?.identity);
   const quota = storedObservation(observations?.quota);
   const cooling = storedObservation(observations?.cooling);
   const source = identifier(row.source);
+  const seats = list(row.seats, (value) => {
+    const seat = storedUsage(value);
+    return seat?.seat ? seat : undefined;
+  });
   const entries = list(row.cooling, (value) => {
     const entry = record(value);
     const entryLabel = label(entry?.label);
@@ -290,16 +323,8 @@ function storedRunner(value: unknown): ProviderRunnerAccountStatus | undefined {
     activeLabel: label(row.activeLabel) ?? null,
     ...(source ? { source } : {}),
     ...(entries.length ? { cooling: entries } : {}),
-    usage: usage
-      ? {
-          accountEmail: email ? (usage.accountEmail as string) : null,
-          remainingPercent: percent(usage.remainingPercent),
-          usedPercent: percent(usage.usedPercent),
-          resetsAt: timestamp(usage.resetsAt) ?? null,
-          loginMethod: label(usage.loginMethod) ?? null,
-          source: identifier(usage.source) ?? null,
-        }
-      : null,
+    usage: storedUsage(row.usage) ?? null,
+    ...(seats.length ? { seats } : {}),
     ...(identity && quota
       ? { observations: { identity, quota, ...(cooling ? { cooling } : {}) } }
       : {}),

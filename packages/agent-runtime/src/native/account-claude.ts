@@ -10,6 +10,7 @@ import {
   signedOutAccount,
   unavailableAccount,
 } from './account-common.js';
+import { claudeSeatDirectory, readSeatQuota } from './account-quota.js';
 import type { NativeAccountProbeOptions, NativeAccountState } from './account-types.js';
 
 export function claudeProfileEnvironment(
@@ -49,9 +50,13 @@ export function claudeAccountState(value: unknown): NativeAccountState {
   };
 }
 export function observeClaudeAccount(options: NativeAccountProbeOptions) {
-  return observeNativeAccount('claude', 'claude', options, async (context) =>
-    claudeAccountState(
+  return observeNativeAccount('claude', 'claude', options, async (context) => {
+    const state = claudeAccountState(
       await accountJsonCommand(context.executable, ['auth', 'status', '--json'], context),
-    ),
-  );
+    );
+    // Claude has no quota read API; its sessions persist `rate_limit_event` per profile seat.
+    const quota =
+      state.login === 'authenticated' && readSeatQuota('claude', claudeSeatDirectory(context.env));
+    return quota ? { ...state, quota } : state;
+  });
 }

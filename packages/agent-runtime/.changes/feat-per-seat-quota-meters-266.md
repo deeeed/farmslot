@@ -1,0 +1,2 @@
+- Codex account probes read live per-seat quota with `account/rateLimits/read` over the same app-server connection, merging any `account/rateLimits/updated` received during the probe.
+- Claude native sessions record `rate_limit_event` quota per profile directory, and Claude profile observations report it.

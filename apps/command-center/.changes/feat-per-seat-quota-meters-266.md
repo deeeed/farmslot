@@ -1,0 +1,1 @@
+- Fleet Setup runner accounts show one compact quota row per configured seat with primary and secondary window bars, a live reset countdown, and active/cooling state.

@@ -11,6 +11,7 @@ import { cursorProfileEnvironment, observeCursorAccount } from './account-cursor
 import { observeGrokAccount } from './account-grok.js';
 import { observeOpenCodeAccount, opencodeProfileEnvironment } from './account-opencode.js';
 import { observePiAccount, piProfileEnvironment } from './account-pi.js';
+import { claudeSeatDirectory } from './account-quota.js';
 import type { NativeAccountObservation, NativeAccountProbeOptions } from './account-types.js';
 import {
   antigravityBinary,
@@ -122,9 +123,6 @@ export interface NativeRunnerDefinition {
   };
 }
 
-const claudeDirectory = (env: NodeJS.ProcessEnv) =>
-  env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), '.claude');
-
 /** Native profile mechanics stay with the runner definition, not client workflows. */
 export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
   codex: {
@@ -155,7 +153,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     binary: 'claude',
     supportsWorkers: true,
     account: {
-      standardDirectory: claudeDirectory,
+      standardDirectory: claudeSeatDirectory,
       environment: claudeProfileEnvironment,
       unset: NATIVE_RUNNER_UNSET_ENV.claude,
       loginArgs: ['auth', 'login'],

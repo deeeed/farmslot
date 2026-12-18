@@ -12,6 +12,7 @@
 import { observeAntigravityAccount } from '@farmslot/agent-runtime/native/antigravity';
 import type {
   NativeAccountObservation,
+  ProviderUsageWindow,
   RunnerAccountInspection,
   RunnerAccountInventory,
 } from '@farmslot/protocol';
@@ -22,7 +23,6 @@ import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { SSH_INTERACTIVE_CONNECT_SHELL_OPTIONS } from '../core/ssh-options.js';
 import { shellQuote } from '../core/tmux.js';
 import { type ConnectedNode, getNode } from '../fleet/machine-registry.js';
-import { sendNodeRequest } from '../fleet/node-rpc.js';
 
 import { probeOpenCodeAccounts, probePiAccounts } from './account-inventory.js';
 import { formatClaudeAuthLoginMethod, probeClaudeAuthStatus } from './claude-auth-status.js';
@@ -40,6 +40,7 @@ import {
 } from './provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL, type ResolvedProviderAccount } from './provider-accounts.js';
 import { normalizeRunner } from './registry.js';
+import { observeRemoteRunnerAccount } from './remote-runner-account.js';
 
 export type { ResolvedProviderAccount };
 
@@ -97,6 +98,8 @@ export interface RunnerActiveSubscription {
   remainingPercent: number | null;
   usedPercent: number | null;
   resetsAt: string | null;
+  /** Primary/secondary windows from the CodexBar fallback; native seats override. */
+  windows?: ProviderUsageWindow[];
   loginMethod: string | null;
   source: RunnerSubscriptionSource;
   supportsAccountBinding: boolean;
@@ -198,6 +201,7 @@ async function codexBarFields(
   remainingPercent: number | null;
   usedPercent: number | null;
   resetsAt: string | null;
+  windows?: ProviderUsageWindow[];
   loginMethod: string | null;
   error?: string;
 }> {
@@ -207,9 +211,15 @@ async function codexBarFields(
     remainingPercent: probe.remainingPercent,
     usedPercent: probe.usedPercent,
     resetsAt: probe.resetsAt,
+    ...(probe.windows?.length ? { windows: probe.windows } : {}),
     loginMethod: probe.loginMethod,
     ...(probe.error ? { error: probe.error } : {}),
   };
+}
+
+function quotaFields(usage: Awaited<ReturnType<typeof codexBarFields>>) {
+  const { remainingPercent, usedPercent, resetsAt, windows } = usage;
+  return { remainingPercent, usedPercent, resetsAt, ...(windows ? { windows } : {}) };
 }
 
 // ─── Claude (ctx% + claude auth status identity + CodexBar quota; no bind) ───
@@ -265,9 +275,7 @@ const claudeStatusProvider: RunnerStatusProvider = {
       runner: 'claude',
       accountLabel: hasIdentity ? AMBIENT_ACCOUNT_LABEL : null,
       accountEmail,
-      remainingPercent: usage.remainingPercent,
-      usedPercent: usage.usedPercent,
-      resetsAt: usage.resetsAt,
+      ...quotaFields(usage),
       loginMethod,
       source,
       supportsAccountBinding: false,
@@ -344,9 +352,7 @@ const codexStatusProvider: RunnerStatusProvider = {
       accountLabel,
       authPath,
       accountEmail,
-      remainingPercent: usage.remainingPercent,
-      usedPercent: usage.usedPercent,
-      resetsAt: usage.resetsAt,
+      ...quotaFields(usage),
       loginMethod,
       source,
       supportsAccountBinding: true,
@@ -434,9 +440,7 @@ const grokStatusProvider: RunnerStatusProvider = {
       runner: 'grok',
       accountLabel: hasIdentity ? AMBIENT_ACCOUNT_LABEL : null,
       accountEmail,
-      remainingPercent: usage.remainingPercent,
-      usedPercent: usage.usedPercent,
-      resetsAt: usage.resetsAt,
+      ...quotaFields(usage),
       loginMethod,
       source,
       supportsAccountBinding: false,
@@ -495,9 +499,7 @@ const cursorStatusProvider: RunnerStatusProvider = {
       runner: 'cursor',
       accountLabel: hasIdentity ? AMBIENT_ACCOUNT_LABEL : null,
       accountEmail,
-      remainingPercent: usage.remainingPercent,
-      usedPercent: usage.usedPercent,
-      resetsAt: usage.resetsAt,
+      ...quotaFields(usage),
       loginMethod,
       source,
       supportsAccountBinding: false,
@@ -615,55 +617,6 @@ function mapAntigravityObservationToSubscription(
     error: obs.reason ?? 'status-unavailable',
     outcome: { identity: 'failed', quota: 'absent' },
   };
-}
-
-function isNativeAccountObservation(
-  value: unknown,
-  runner: NativeAccountObservation['runner'],
-): value is NativeAccountObservation {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const candidate = value as Partial<NativeAccountObservation>;
-  return (
-    candidate.runner === runner &&
-    typeof candidate.installed === 'boolean' &&
-    (candidate.login === 'authenticated' ||
-      candidate.login === 'signed-out' ||
-      candidate.login === 'unavailable')
-  );
-}
-
-type RemoteAccountObservation =
-  | { observation: NativeAccountObservation; error?: never }
-  | { observation?: never; error: string };
-
-export async function observeRemoteRunnerAccount(
-  node: ConnectedNode,
-  runner: NativeAccountObservation['runner'],
-  executable?: string,
-  env?: Record<string, string>,
-  unsetEnv?: readonly string[],
-): Promise<RemoteAccountObservation> {
-  let value: unknown;
-  try {
-    value = await sendNodeRequest(
-      node,
-      'native.account.observe',
-      {
-        runner,
-        cwd: '/',
-        ...(executable?.trim() ? { executable: executable.trim() } : {}),
-        ...(env ? { env } : {}),
-        ...(unsetEnv?.length ? { unsetEnv: [...unsetEnv] } : {}),
-      },
-      { timeout: 15_000, requireSameConnection: true },
-    );
-  } catch (error) {
-    // A transport or node failure leaves this runner's retained identity stale for this sample.
-    return { error: error instanceof Error ? error.message : 'status-unavailable' };
-  }
-  return isNativeAccountObservation(value, runner)
-    ? { observation: value }
-    : { error: 'malformed-status' };
 }
 
 async function observeCursorHostAccount(node: ConnectedNode, executable?: string) {
