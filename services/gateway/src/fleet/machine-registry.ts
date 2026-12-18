@@ -2,6 +2,7 @@ import type { WebSocket } from 'ws';
 
 import {
   type NativeExecutionNodeDeclaration,
+  type NodeFreshnessResult,
   type NodeInfo,
   type NodeLinkCapabilities,
   type NodeLinkPrincipal,
@@ -22,7 +23,6 @@ import { publishWorkerResources, scheduleWorkerStatusExpiry } from '../resources
 import { advanceSourceRevision } from '../sources/change-signal.js';
 
 import { nodeNativeHostFacts } from './node-build-facts.js';
-import { connectedNodeFreshness } from './node-freshness.js';
 import { gatewayPeerVersions } from './peer-versions.js';
 
 export interface ConnectedNode extends PeerVersionDeclaration, NodeRegistrationParams {
@@ -34,6 +34,8 @@ export interface ConnectedNode extends PeerVersionDeclaration, NodeRegistrationP
   connectedAt: string;
   versionMatch?: boolean;
   compatibilityReason?: string;
+  /** Stored by node-freshness at registration and when a lookup settles; `nodes.list` only reads it. */
+  freshness?: NodeFreshnessResult;
   ws: WebSocket;
   nativeSessions?: NativeExecutionNodeDeclaration;
   nativeAuthority?: { principalId: string; valid(): boolean };
@@ -341,7 +343,7 @@ export function getAllNodes(): NodeInfo[] {
     ...(node.nativeHostSkew
       ? { nativeHostSkew: true, nativeHostRuntimeVersion: node.nativeHostRuntimeVersion }
       : {}),
-    ...connectedNodeFreshness(node.machine, node),
+    ...node.freshness,
     ...(node.execCancellation ? { execCancellation: true } : {}),
     ...(node.taskRuntime === 1 ? { taskRuntime: 1 } : {}),
     ...(node.conditionalWrites ? { conditionalWrites: true } : {}),

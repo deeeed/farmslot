@@ -10,6 +10,7 @@ import { resolveBuildAncestry } from '../host-services/build-ancestry.js';
 import { nativeCatalogChanges } from '../resources/native-catalog-changes.js';
 import { resourceRevisions } from '../resources/revisions.js';
 
+import { getNode } from './machine-registry.js';
 import { gatewayBuild, gatewayPeerVersions } from './peer-versions.js';
 
 interface Lookup {
@@ -30,6 +31,14 @@ const MAX_PAIRS = 256;
 /** An undecided order (git failed, or a SHA this checkout has not fetched yet) is asked again. */
 const UNKNOWN_RETRY_MS = 5 * 60_000;
 
+/** Hand each reader its settled answer: refresh it, then republish its node and the Chat catalog. */
+function publishSettled(readers: readonly string[]): void {
+  for (const reader of readers) refreshNodeFreshness(reader);
+  resourceRevisions.advance({ family: 'node', scope: 'farm' });
+  for (const reader of readers) resourceRevisions.advance({ family: 'node', nodeId: reader });
+  nativeCatalogChanges.catalogChanged();
+}
+
 function evictOldestSettled(): void {
   for (const [key, lookup] of ancestry)
     if (lookup.answer !== undefined) {
@@ -48,8 +57,8 @@ function settled(
 
 /**
  * The cached ancestry of a SHA pair. A first read answers `unknown`, starts one git lookup, and
- * republishes each reader's node resource and the Chat catalog once it settles, so `nodes.list`
- * never forks git.
+ * hands each reader the answer once it settles; an `unknown` answer is asked again after
+ * UNKNOWN_RETRY_MS by re-reading its readers. Readers store the result, so `nodes.list` only reads.
  */
 function cachedAncestry(machine: string, nodeSha: string, gatewaySha: string): BuildAncestry {
   const key = `${nodeSha}..${gatewaySha}`;
@@ -73,11 +82,10 @@ function cachedAncestry(machine: string, nodeSha: string, gatewaySha: string): B
     .catch((): BuildAncestry => 'unknown')
     .then((answer) => {
       Object.assign(lookup, { answer, settledAt: Date.now() });
-      resourceRevisions.advance({ family: 'node', scope: 'farm' });
-      for (const reader of lookup.readers)
-        resourceRevisions.advance({ family: 'node', nodeId: reader });
+      const readers = [...lookup.readers];
       lookup.readers.clear();
-      nativeCatalogChanges.catalogChanged();
+      publishSettled(readers);
+      if (answer === 'unknown') setTimeout(() => publishSettled(readers), UNKNOWN_RETRY_MS).unref();
     });
   return 'unknown';
 }
@@ -94,4 +102,15 @@ export function connectedNodeFreshness(
     gateway: { ...gatewayPeerVersions, ...gatewayBuild },
     ancestry: (nodeSha, gatewaySha) => cachedAncestry(machine, nodeSha, gatewaySha),
   });
+}
+
+/**
+ * Classify a connected node and store the result on its record, where `nodes.list` and the Chat
+ * catalog read it. Called when the node registers and when a lookup it waited on settles.
+ */
+export function refreshNodeFreshness(machine: string): NodeFreshnessResult | undefined {
+  const node = getNode(machine);
+  if (!node) return undefined;
+  node.freshness = connectedNodeFreshness(machine, node);
+  return node.freshness;
 }

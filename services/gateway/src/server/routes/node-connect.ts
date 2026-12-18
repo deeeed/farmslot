@@ -16,7 +16,7 @@ import { isNodeFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { GatewayMethodError } from '../../core/method-error.js';
 import { admitNodeConnection, getNode, registerNode } from '../../fleet/machine-registry.js';
 import { nodeBuildFacts, nodeNativeHostFacts } from '../../fleet/node-build-facts.js';
-import { connectedNodeFreshness } from '../../fleet/node-freshness.js';
+import { connectedNodeFreshness, refreshNodeFreshness } from '../../fleet/node-freshness.js';
 import { markMachineOnline } from '../../fleet/node-health.js';
 import { isNodeSocketStopping } from '../../fleet/node-rpc.js';
 import { gatewayBuild, gatewayPeerVersions } from '../../fleet/peer-versions.js';
@@ -153,11 +153,8 @@ function completeNodeRegistration(
     },
   );
   markMachineOnline(machine, capabilities);
-  const registered = getNode(machine);
-  const { freshness, freshnessReason } = connectedNodeFreshness(
-    machine,
-    registered ?? peerVersions,
-  );
+  const { freshness, freshnessReason } =
+    refreshNodeFreshness(machine) ?? connectedNodeFreshness(machine, peerVersions);
   if (freshness === 'behind' || freshness === 'ahead')
     console.warn(
       `[node] ${machine} is ${freshness} the gateway: ${freshnessReason} (${compatibility.status})`,

@@ -13,7 +13,6 @@ import { farmslotRoot, isLocal } from '../core/index.js';
 import { lazyImport } from '../core/lazy-import.js';
 import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
 import { getNode } from '../fleet/machine-registry.js';
-import { connectedNodeFreshness } from '../fleet/node-freshness.js';
 import { nodeModelCatalogs } from '../runners/model-catalog.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
 import { runnerSupportsReadonlyReviewWorkspace } from '../runners/native/review-workspace.js';
@@ -124,7 +123,7 @@ async function ownedNativeCatalogTargets(owner: string): Promise<{
       ...(allowedRoots.length > 0 ? { allowedRoots } : {}),
       ...(id === 'local' && localMeta?.hostUpdatePending ? { hostUpdatePending: true } : {}),
       // A remote row reports its node's build freshness and the host skew the node last declared.
-      ...(remote && connectedNodeFreshness(id, remote)),
+      ...remote?.freshness,
       ...(remote?.nativeHostSkew ? { hostUpdatePending: true } : {}),
     };
   });

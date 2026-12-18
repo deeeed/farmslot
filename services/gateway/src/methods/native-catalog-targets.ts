@@ -10,7 +10,6 @@ import { loadSlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
 import { getNode, noteNativeHostState } from '../fleet/machine-registry.js';
-import { connectedNodeFreshness } from '../fleet/node-freshness.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
 import { resolveNativeExecutionNode } from '../runners/native/node.js';
@@ -63,11 +62,10 @@ function applyNodeFreshness(row: NativeSessionExecutionNode, result: unknown): v
       ? { nativeHostRuntimeVersion: hostRuntimeVersion }
       : {}),
   });
-  const node = getNode(machine);
-  if (!node) return;
-  const { freshness, freshnessReason } = connectedNodeFreshness(machine, node);
-  row.freshness = freshness;
-  row.freshnessReason = freshnessReason;
+  const freshness = getNode(machine)?.freshness;
+  if (!freshness) return;
+  row.freshness = freshness.freshness;
+  row.freshnessReason = freshness.freshnessReason;
 }
 
 async function populateTargetContexts(
