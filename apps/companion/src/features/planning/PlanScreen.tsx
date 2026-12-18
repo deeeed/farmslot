@@ -37,6 +37,7 @@ import {
   type PlanSegment,
 } from './plan-model';
 import { PlanAfkHint, PlanAfkStatus } from './PlanAfkStatus';
+import { PlanLeadCards } from './PlanLeadCards';
 import type { usePlanController } from './use-plan-controller';
 import { WorkGraphCard } from './WorkGraphCard';
 import { PlanClearSettledButton } from './WorkGraphDismissControls';
@@ -438,6 +439,12 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
             ))}
           </View>
         ) : null}
+
+        <PlanLeadCards
+          graphs={state.scopedGraphs}
+          focusedGraphId={state.selectedGraphId}
+          connected={state.connected}
+        />
 
         {state.notice ? <Text style={styles.notice}>{state.notice}</Text> : null}
         {state.error ? <Text style={styles.error}>{state.error}</Text> : null}

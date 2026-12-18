@@ -414,6 +414,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
         'Confirm cards support optional `severity` (`info|warning|destructive`), 0..10 concise `steps`, optional `allowEdit` note input, and visibly distinct `confirmLabel` / `cancelLabel` values (never swapped or identical).',
         'Dispatch cards prefill live runner/model/effort pickers; use canonical task refs accepted by run.create (for review-pr: PR number like "1234", "owner/repo#1234", PR URL, or branch; for dev/fix-bug: Jira key or GitHub issue ref) and omit unknown fields rather than guessing.',
         'Visual cards render offline inside a strict CSP sandbox (zero external URLs, scripts, fonts, or network fetches). Emit self-contained HTML+SVG+CSS (<= 128 KiB UTF-8) styled with `--fs-bg`, `--fs-surface`, `--fs-surface-2`, `--fs-text`, `--fs-muted`, `--fs-border`, `--fs-accent`, `--fs-success`, `--fs-warning`, and `--fs-danger`; add semantic `id` or `data-testid` attributes to key nodes for clean click-to-annotate pins.',
+        'To pin or refresh live Lead cards on `#plan` / Companion Plan, call `workGraph.card.upsert` with a stable `cardId` (updates in place without duplicates; max 12 cards / 512 KiB per graph; `visual` HTML rejects scripts, event handlers, and external URLs fail-closed), transition receipts with `workGraph.card.transition`, and retire finished cards with `workGraph.card.remove`.',
       ],
     }),
   ].join('\n\n');

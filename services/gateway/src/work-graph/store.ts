@@ -114,6 +114,7 @@ import {
   syncReferenceNode,
   syncSessionNode,
 } from './node-kinds.js';
+import { projectWorkGraphCards, storedWorkGraphCards } from './plan-cards.js';
 import { registerWorkGraphRuntime, type WorkGraphOwnerRuntime } from './runtime-registry.js';
 import { addWorkGraphSessionNode, syncSessionNodeSubscriptions } from './session-nodes.js';
 import { appendStackedParentObserveJobs } from './stack-restack.js';
@@ -228,7 +229,7 @@ function emit(snapshot: WorkGraphRecord): void {
   broadcast?.(Events.WORK_GRAPH_UPDATED, { graph: project(snapshot) });
 }
 
-function project(snapshot: WorkGraphRecord): WorkGraphProjection {
+function project(snapshot: WorkGraphRecord, includeCardBodies = true): WorkGraphProjection {
   return {
     graph: {
       ...snapshot.graph,
@@ -269,6 +270,7 @@ function project(snapshot: WorkGraphRecord): WorkGraphProjection {
     })),
     gates: snapshot.gates.map((gate) => ({ ...gate })),
     ledger: snapshot.ledger.map((entry) => ({ ...entry })),
+    ...projectWorkGraphCards(snapshot.cards, includeCardBodies),
   };
 }
 
@@ -343,6 +345,7 @@ function normalizeStoredSnapshot(raw: unknown): WorkGraphRecord | null {
     })),
     gates: Array.isArray(snapshot.gates) ? snapshot.gates : [],
     ledger: Array.isArray(snapshot.ledger) ? snapshot.ledger : [],
+    ...storedWorkGraphCards(snapshot.cards, snapshot.graph.id),
     ...(isWorkOriginator((raw as Record<string, unknown>).originator)
       ? { originator: structuredClone((raw as WorkGraphRecord).originator) }
       : {}),
@@ -460,7 +463,7 @@ export function listWorkGraphs(params: WorkGraphListRpcParams = {}): {
       return snapshot.nodes.some((n) => n.session?.nativeSessionId === params.nativeSessionId);
     return true;
   });
-  return { graphs: filtered.map(project) };
+  return { graphs: filtered.map((snapshot) => project(snapshot, false)) };
 }
 
 export function getWorkGraph(params: { graphId: string }): { graph: WorkGraphProjection } {

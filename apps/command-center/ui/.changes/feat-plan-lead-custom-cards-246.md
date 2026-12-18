@@ -1,0 +1,1 @@
+- Render pinned Co-Pilot Lead custom cards in `#plan` via `<plan-lead-cards>` reusing `<native-interactive-card>`, live ADR-071 updates, persisted receipt transitions, and rollover-safe Co-Pilot reply routing.

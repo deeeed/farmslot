@@ -14,6 +14,7 @@ import type { WorkOriginator } from '../security/work-originator.js';
 
 import { queueRowWorkGraphId } from './goal-policy.js';
 import { invalidWorkGraphParams, type WorkGraphRecord } from './interactive-edges.js';
+import { clearWorkGraphCardsOnArchive } from './plan-cards.js';
 import { workGraphRuntime } from './runtime-registry.js';
 import { syncSessionNodeSubscriptions } from './session-nodes.js';
 
@@ -94,6 +95,7 @@ export async function archiveWorkGraph(
     const goal = snapshot.graph.executionPolicy;
     if (goal?.state === 'active')
       snapshot.graph.executionPolicy = { ...goal, state: 'paused', updatedAt: now };
+    clearWorkGraphCardsOnArchive(snapshot);
     runtime.restampWorkGraph(snapshot, originator);
     await runtime.persistNow(snapshot);
     runtime.emit(snapshot);

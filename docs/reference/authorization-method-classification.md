@@ -427,6 +427,10 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `workGraph.addNodesBatch`               | admin                |                                                                                    |
 | `workGraph.archive`                     | admin                |                                                                                    |
 | `workGraph.attachRun`                   | admin                |                                                                                    |
+| `workGraph.card.list`                   | admin                |                                                                                    |
+| `workGraph.card.remove`                 | admin                |                                                                                    |
+| `workGraph.card.transition`             | admin                |                                                                                    |
+| `workGraph.card.upsert`                 | admin                |                                                                                    |
 | `workGraph.create`                      | admin                |                                                                                    |
 | `workGraph.delete`                      | admin                |                                                                                    |
 | `workGraph.gateResolve`                 | admin                |                                                                                    |

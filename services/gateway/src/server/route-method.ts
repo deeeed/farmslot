@@ -9,6 +9,7 @@ import {
   type NodesListResult,
   PROTOCOL_VERSION,
   type TerminalInputParams,
+  type WorkGraphCardListParams,
   type WorkGraphGetParams,
   type WorkGraphListRpcParams,
 } from '@farmslot/protocol';
@@ -21,7 +22,7 @@ import { backlogList } from '../methods/backlog.js';
 import { dispatchQueueList } from '../methods/dispatch.js';
 import { nativeSessionRoute } from '../methods/native-session.js';
 import { terminalInput } from '../methods/terminal.js';
-import { workGraphGet, workGraphList } from '../methods/work-graph.js';
+import { workGraphCardList, workGraphGet, workGraphList } from '../methods/work-graph.js';
 import { withRunSessionAttribution } from '../native-control/session-links.js';
 import { nativeSessionLinksRoute } from '../native-control/session-links-route.js';
 import { searchNativeSessions } from '../native-control/session-links-search.js';
@@ -188,6 +189,8 @@ function routeOperatorAndNodeMethod(
       return { handled: true, value: workGraphGet(p as WorkGraphGetParams) };
     case Methods.WORK_GRAPH_LIST:
       return { handled: true, value: workGraphList((p ?? {}) as WorkGraphListRpcParams) };
+    case Methods.WORK_GRAPH_CARD_LIST:
+      return { handled: true, value: workGraphCardList(p as WorkGraphCardListParams) };
     default:
       return UNHANDLED_ROUTE;
   }
