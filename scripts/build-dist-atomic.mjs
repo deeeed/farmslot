@@ -18,8 +18,7 @@
 // The tsconfig must emit to dist/, as every package's does. Workspace packages live under
 // packages/ and services/.
 //
-// Incremental: a build records its input hash in dist/.build-hash; a dist/ with its inputs' hash
-// is not rebuilt (--force does), as finish-dist-build.mjs records. Level by level; see build-meta.
+// Incremental: a dist/ whose .build-hash matches its inputs is not rebuilt (unless --force).
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -338,6 +337,7 @@ function run(command, args, options) {
  */
 const inputsUnchanged = (repoRoot, name, hash) =>
   inputHash(repoRoot, name, workspacePackages(repoRoot)) === hash;
+const inputsCheck = (repoRoot, name, hash) => () => inputsUnchanged(repoRoot, name, hash);
 
 export const PUBLISH_LOCK = '.dist-publish.lock';
 export const PUBLISH_LOCK_OWNER = 'owner.json';
@@ -472,7 +472,7 @@ export function publishBuild(repoRoot, name, dir, buildName, hash, log = console
     }
     // Inside the new build, so dist/, its hash and its build meta change together in the exchange.
     fs.mkdirSync(path.join(dir, buildName), { recursive: true });
-    stampDist(repoRoot, path.join(dir, buildName), hash);
+    stampDist(repoRoot, path.join(dir, buildName), hash, inputsCheck(repoRoot, name, hash));
     log(`[build-dist-atomic] ${name}: dist/ ${switchDist(dir, buildName)}`);
   });
 }
@@ -489,7 +489,7 @@ async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
         throw new Error(
           `build-dist-atomic: ${name} inputs changed while it built; its dist/ records no hash, build again`,
         );
-      if (fs.existsSync(path.join(dir, 'dist'))) stampDist(repoRoot, path.join(dir, 'dist'), hash);
+      stampDist(repoRoot, path.join(dir, 'dist'), hash, inputsCheck(repoRoot, name, hash));
     });
     return;
   }
@@ -530,7 +530,7 @@ export async function buildDistAtomic(repoRoot, names, log = console.log, { forc
           log(`[build-dist-atomic] ${name}: dist/ is current, not rebuilt`);
           skipped.push(name);
           return withPublishLock(entry.dir, name, () =>
-            restampDist(repoRoot, entry.dir, hash, inputsUnchanged(repoRoot, name, hash)),
+            restampDist(repoRoot, entry.dir, hash, inputsCheck(repoRoot, name, hash)),
           );
         }
         await buildOne(repoRoot, name, entry, hash, log);

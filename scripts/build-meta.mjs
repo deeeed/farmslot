@@ -35,10 +35,21 @@ export function writeBuildMeta(distDir, meta) {
   fs.renameSync(temp, file);
 }
 
+/**
+ * The meta for a dist/ built from inputs hashing to `hash`, or null. HEAD is read first and the
+ * inputs checked after (`inputsCurrent`), so a checkout that moves between the two is caught
+ * whenever it changes the inputs; one that keeps them names a commit with the same code.
+ */
+function metaForInputs(repoRoot, inputsCurrent) {
+  const meta = buildMeta(repoRoot);
+  return meta && inputsCurrent() ? meta : null;
+}
+
 /** Write a build's input hash and meta into `distDir` (the staged build, or dist/ built in place). */
-export function stampDist(repoRoot, distDir, hash) {
+export function stampDist(repoRoot, distDir, hash, inputsCurrent) {
+  if (!fs.existsSync(distDir)) return;
   fs.writeFileSync(path.join(distDir, BUILD_HASH_FILE), `${hash}\n`);
-  writeBuildMeta(distDir, buildMeta(repoRoot));
+  writeBuildMeta(distDir, metaForInputs(repoRoot, inputsCurrent));
 }
 
 /** The commit a dist/ was last stamped with, or undefined when it has no readable meta. */
@@ -55,16 +66,15 @@ function stampedSha(distDir) {
 
 /**
  * Restamp a dist/ a run skipped (a built one carries its meta from stampDist) with HEAD, so a
- * deploy names the commit it ships. Run under the publish lock, with `inputsCurrent` telling
- * whether the checkout still hashes to `hash`: HEAD is read then, so the commit and the receipt
- * describe the same moment, and a dist/ that no longer records `hash` was replaced meanwhile.
+ * deploy names the commit it ships. Run under the publish lock: a dist/ that no longer records
+ * `hash` was replaced meanwhile, and one whose checkout no longer hashes to it keeps its stamp.
  */
 export function restampDist(repoRoot, dir, hash, inputsCurrent) {
   const dist = path.join(dir, 'dist');
   const receipt = path.join(dist, BUILD_HASH_FILE);
-  if (!inputsCurrent || !fs.existsSync(receipt)) return;
-  if (fs.readFileSync(receipt, 'utf8').trim() !== hash) return;
-  // `git status` (for dirty) only when the stamp moves: a skip-only run reads HEAD alone.
-  const head = headSha(repoRoot);
-  if (head && stampedSha(dist) !== head) writeBuildMeta(dist, buildMeta(repoRoot));
+  if (!fs.existsSync(receipt) || fs.readFileSync(receipt, 'utf8').trim() !== hash) return;
+  // A skip-only run reads HEAD alone; git status and the input check run when the stamp moves.
+  if (stampedSha(dist) === headSha(repoRoot)) return;
+  const meta = metaForInputs(repoRoot, inputsCurrent);
+  if (meta) writeBuildMeta(dist, meta);
 }

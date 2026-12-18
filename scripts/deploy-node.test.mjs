@@ -2644,12 +2644,33 @@ test('build-dist-atomic stamps dist/.build-meta.json with the checkout commit, a
   const { restampDist, writeBuildMeta } = await import(path.join(repo, 'scripts/build-meta.mjs'));
   const current = fs.readFileSync(path.join(f.dir, 'dist/.build-hash'), 'utf8').trim();
   writeBuildMeta(path.join(f.dir, 'dist'), { ...meta(), gitSha: 'f'.repeat(40) });
-  restampDist(f.root, f.dir, 'hash-of-other-inputs', true);
+  restampDist(f.root, f.dir, 'hash-of-other-inputs', () => true);
   assert.equal(meta().gitSha, 'f'.repeat(40), 'a dist/ another build replaced keeps its stamp');
-  restampDist(f.root, f.dir, current, false);
+  restampDist(f.root, f.dir, current, () => false);
   assert.equal(meta().gitSha, 'f'.repeat(40), 'inputs that moved since the run hashed them');
-  restampDist(f.root, f.dir, current, true);
+  restampDist(f.root, f.dir, current, () => true);
   assert.equal(meta().gitSha, git('rev-parse', 'HEAD'));
+  // HEAD is read before the input check, so a commit landing just after the check is not stamped
+  // on a dist/ hashed before it.
+  writeBuildMeta(path.join(f.dir, 'dist'), { ...meta(), gitSha: 'f'.repeat(40) });
+  const checked = git('rev-parse', 'HEAD');
+  const { inputHash, workspacePackages } = atomicModule;
+  restampDist(f.root, f.dir, current, () => {
+    const unchanged = inputHash(f.root, '@fixture/a', workspacePackages(f.root)) === current;
+    f.write('README.md', 'moved on\n');
+    git('commit', '-qam', 'four');
+    return unchanged;
+  });
+  assert.equal(meta().gitSha, checked);
+  // A build whose inputs move between the HEAD read and the check is published without a meta.
+  const { stampDist } = await import(path.join(repo, 'scripts/build-meta.mjs'));
+  const staged = path.join(f.dir, '.dist-build-staged');
+  fs.mkdirSync(staged);
+  stampDist(f.root, staged, current, () => false);
+  assert.equal(fs.existsSync(path.join(staged, '.build-meta.json')), false);
+  stampDist(f.root, staged, current, () => true);
+  assert.equal(fs.existsSync(path.join(staged, '.build-meta.json')), true);
+  fs.rmSync(staged, { recursive: true });
   // Through a run: it skips a, waits on the lock while a's source changes, then leaves the stamp.
   writeBuildMeta(path.join(f.dir, 'dist'), { ...meta(), gitSha: 'f'.repeat(40) });
   fs.mkdirSync(path.join(f.dir, atomicModule.PUBLISH_LOCK));
