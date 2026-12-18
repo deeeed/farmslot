@@ -1,5 +1,9 @@
 import type { RuntimeCapabilityLease, RuntimeCapabilityReleaseResult } from '@farmslot/protocol';
 
+import {
+  closeReleasedSharedWindows,
+  sharedDeviceOfLease,
+} from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { drainFreedClaims } from './claim-drain.js';
@@ -196,6 +200,9 @@ async function releaseSingleLease(
     previousState !== 'error' &&
     !providerless &&
     entry.keepWarmMs &&
+    // A shared device is never kept warm: the next borrower may be foreign,
+    // and only a finished outgoing handoff can hand it on.
+    !sharedDeviceOfLease(catalog.sharedDevice, lease) &&
     options.keepWarmFor(lease)
   ) {
     lease.keepWarmUntil = new Date(ctx.now().getTime() + entry.keepWarmMs).toISOString();
@@ -257,6 +264,9 @@ export async function releaseSelected(
     // anything is handed on; inside, so the reservation lands in the identical
     // snapshot as the release that freed the claim and no acquire can slip
     // between the two.
+    // ADR-080: outgoing isolation BEFORE the drain, so a waiter is only ever
+    // granted a device with a durable clean receipt.
+    await closeReleasedSharedWindows(ctx, snapshot, catalog.sharedDevice);
     drainFreedClaims(ctx, snapshot, acc.freedClaims, catalog);
     await ctx.persist(snapshot);
     return {

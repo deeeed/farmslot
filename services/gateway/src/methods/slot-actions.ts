@@ -33,6 +33,7 @@ import {
 } from '../fleet/resource-manager.js';
 import { controlWaitOpts } from '../node-support/delivery-wait.js';
 import { resolveRemoteFarmCommand } from '../node-support/remote-command.js';
+import { sharedHookRefusal } from '../runtime-capabilities/shared-devices/gateway-guard.js';
 import { withSlotSources } from '../sources/runtime.js';
 
 const ACTION_ID_RE = /^[A-Za-z0-9._-]+$/;
@@ -267,13 +268,18 @@ export async function slotActionRun(
    * callers that own a lease may set it.
    */
   extraVars?: Record<string, string>,
+  /** In-process only: the capability layer dispatching a lease's own provider step. */
+  capabilityDispatch = false,
 ): Promise<SlotActionRunResult> {
-  return withSlotSources(params.slotId, () => slotActionRunWithSources(params, extraVars));
+  return withSlotSources(params.slotId, () =>
+    slotActionRunWithSources(params, extraVars, capabilityDispatch),
+  );
 }
 
 async function slotActionRunWithSources(
   params: SlotActionRunParams,
-  extraVars?: Record<string, string>,
+  extraVars: Record<string, string> | undefined,
+  capabilityDispatch: boolean,
 ): Promise<SlotActionRunResult> {
   const actions = await resolveProjectActions(params.slotId);
   const action = findAction(actions, params.actionId);
@@ -293,6 +299,19 @@ async function slotActionRunWithSources(
       detail: `unresolved placeholders: ${unresolved.join(', ')}`,
       refresh: action.summary.refresh,
     };
+  }
+
+  // ADR-080 B3.4: execute AND copy are checked; copy of a shared-device command is refused.
+  const sharedRefusal = await sharedHookRefusal(
+    params.slotId,
+    slotVars,
+    projectVars,
+    action.command,
+    extraVars,
+    { mode: action.summary.mode === 'copy' ? 'copy' : 'execute', capabilityDispatch },
+  );
+  if (sharedRefusal) {
+    return { ok: false, detail: sharedRefusal, refresh: action.summary.refresh };
   }
 
   if (action.summary.mode === 'copy') {

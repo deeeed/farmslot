@@ -187,6 +187,8 @@ export interface RawProjectJson {
   };
   platforms?: Record<string, Record<string, string>>;
   slot_actions?: Record<string, RawSlotActionDefinition>;
+  /** ADR-080 Part B: isolation policies `shared_resources` entries name. */
+  isolation_policies?: Record<string, unknown>;
   resources?: Record<
     string,
     {

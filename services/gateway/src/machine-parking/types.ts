@@ -95,6 +95,14 @@ export type RestoreSlotTarget =
       reloadTier: MachineParkReloadTier;
     };
 
+/** ADR-080 B5: the exact transition a slot free belongs to. */
+export interface SlotFreeKey {
+  slotId: string;
+  runId: string;
+  slotEpoch: number;
+  operationId: string;
+}
+
 export interface MachineParkingDependencies {
   now(): string;
   operationId(): string;
@@ -213,8 +221,13 @@ export interface MachineParkingDependencies {
     continuationPrompt: string,
     record: MachineParkRecord,
   ): Promise<MachineParkingRecoveryProof>;
-  /** Release slot ownership while the parked run keeps its slotId. */
-  freeSlotOwnership(slotId: string, runId: string): Promise<boolean>;
+  /**
+   * Release slot ownership while the parked run keeps its slotId. CAS on the
+   * whole key: a stale slot epoch or a superseded park operation frees nothing.
+   */
+  freeSlotOwnership(key: SlotFreeKey): Promise<boolean>;
+  /** ADR-080 B5: open shared-device windows the run still holds; parking frees none while any remain. */
+  sharedWindowsHeld?(runId: string): Promise<string[]>;
   /**
    * Bind a freed slot back to the run it was freed from. CAS on the slot still
    * being unowned, so a restore can never take a slot dispatch already gave

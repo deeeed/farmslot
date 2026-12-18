@@ -246,7 +246,19 @@ async function repairFreeSlotIntent(
   if (run.park.phase === 'restored' || run.park.phase === 'cancelled') return true;
   if (run.park.slotFreedAt) return true;
   if (isTerminalRunStatus(run.status)) return true;
-  return completeSlotFree(ctx, record.runId, run.park, { recovering: true });
+  const freed = await completeSlotFree(ctx, record.runId, run.park, { recovering: true });
+  // ADR-080 B5: a crash after the journal and before `parked` was published.
+  // The journal carries the verified residuals, so the park finishes here.
+  if (freed && record.residualsVerifiedAt && run.park.phase === 'resources-stopping') {
+    await patchRecord(ctx, record.runId, (current) => ({
+      ...current,
+      phase: 'parked',
+      residuals: record.residuals,
+      residualsVerifiedAt: record.residualsVerifiedAt,
+      parkedAt: current.parkedAt ?? ctx.deps.now(),
+    }));
+  }
+  return freed;
 }
 
 /**

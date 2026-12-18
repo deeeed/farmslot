@@ -29,10 +29,12 @@ import {
 } from '../runners/session-lifecycle.js';
 import { getAllRuns, getRun, persistRunNow, updateRun } from '../runs/store.js';
 import {
+  getRuntimeCapabilityRegistryIfRegistered,
   runtimeCapabilityAcquire,
   runtimeCapabilityRelease,
   runtimeCapabilityStatus,
 } from '../runtime-capabilities/registry-handle.js';
+import { heldSharedWindowIds } from '../runtime-capabilities/shared-devices/windows.js';
 
 import { launchColdContinuationWorker, resolveColdContinuationHost } from './cold-continuation.js';
 import {
@@ -53,6 +55,7 @@ import { messageOf } from './state-helpers.js';
 import type {
   MachineParkingDependencies,
   SlotCommandExecutor,
+  SlotFreeKey,
   SlotScoringAdapter,
 } from './types.js';
 import { createDefaultWorkspaceOps } from './workspace-ops.js';
@@ -69,6 +72,32 @@ export function loadSlotScoring(): Promise<SlotScoringAdapter> {
     }));
   }
   return slotScoringPromise;
+}
+
+/**
+ * CAS on the exact owner: a slot re-claimed between the park's last resource
+ * stop and this write belongs to its new owner, and freeing must not touch a
+ * pending handoff reservation or a teardown already fencing the slot.
+ * ADR-080 B5: and on the key. The epoch must be the one the park recorded and
+ * the run's current park the operation that journalled the free.
+ */
+function freeSlotOwnershipByKey(key: SlotFreeKey): Promise<boolean> {
+  return resetSlotIf(
+    key.slotId,
+    (slot) =>
+      slot.current_run_id === key.runId &&
+      Number(slot.slot_epoch) === key.slotEpoch &&
+      getRun(key.runId)?.park?.operationId === key.operationId &&
+      slot.phase !== SLOT_PHASE_RELEASING &&
+      !(typeof slot.handoff_run_id === 'string' && slot.handoff_run_id),
+  );
+}
+
+/** ADR-080 B5: shared-device windows the run still holds open. */
+async function sharedWindowsHeld(runId: string): Promise<string[]> {
+  const registry = getRuntimeCapabilityRegistryIfRegistered();
+  const snapshot = registry ? await registry.snapshot() : undefined;
+  return snapshot ? heldSharedWindowIds(snapshot, runId) : [];
 }
 
 export function createDefaultDependencies(
@@ -183,17 +212,8 @@ export function createDefaultDependencies(
     },
     slotRow: readSlotRow,
     reattachParkedWorkspace: workspaceOps.reattachParkedWorkspace,
-    // CAS on the exact owner: a slot re-claimed between the park's last resource
-    // stop and this write belongs to its new owner, and freeing must not touch a
-    // pending handoff reservation or a teardown already fencing the slot.
-    freeSlotOwnership: (slotId, runId) =>
-      resetSlotIf(
-        slotId,
-        (slot) =>
-          slot.current_run_id === runId &&
-          slot.phase !== SLOT_PHASE_RELEASING &&
-          !(typeof slot.handoff_run_id === 'string' && slot.handoff_run_id),
-      ),
+    freeSlotOwnership: freeSlotOwnershipByKey,
+    sharedWindowsHeld,
     // The mirror of the free, and CAS'd for the same reason: exclusivity is
     // decided INSIDE the serialized write, so a dispatch claim landing between
     // the eligibility read and this write wins rather than being clobbered. The

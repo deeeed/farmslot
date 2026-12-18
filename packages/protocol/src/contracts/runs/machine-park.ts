@@ -251,6 +251,14 @@ export interface MachineParkRecord {
    */
   slotFreedAt?: string;
   /**
+   * ADR-080 B5: the slot row's `slot_epoch` when this park took effect. With
+   * `slotId`, `runId` and `operationId` it keys the free, so a replayed or
+   * stale free-slot intent cannot release a slot a later claim re-bound.
+   */
+  slotEpoch?: number;
+  /** ADR-080 B5: when the residual check proved runner and resources stopped. */
+  residualsVerifiedAt?: string;
+  /**
    * When a restore re-bound the freed slot to this run, not merely intended
    * to. Written in the same write-ahead window that clears `slotFreedAt`, so a
    * crash between the slot claim and the record write is repairable. Survives

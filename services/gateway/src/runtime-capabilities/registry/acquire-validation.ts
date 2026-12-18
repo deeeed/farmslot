@@ -5,6 +5,7 @@ import type {
 } from '@farmslot/protocol';
 
 import { sameCapabilityParameters } from '../parameters.js';
+import { sharedTargetRefusal } from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { findClaimConflict } from './claims.js';
@@ -161,6 +162,16 @@ function validateParametersAndClaims(
         },
       };
     }
+  }
+  const foreign = sharedTargetRefusal(catalog.sharedDevice, entry, parameters);
+  if (foreign) {
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        conflict: { kind: 'invalid-request', capabilityId: entry.id, reason: foreign },
+      },
+    };
   }
   // Validate bound identities before any target guard, proof-plan write or provider action.
   let initialClaimConflict: ClaimConflict | null;

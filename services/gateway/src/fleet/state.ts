@@ -1113,6 +1113,9 @@ export function startFileWatcher() {
           clearDeviceInventoryCache();
           const { fleetHealthRefresh } = await loadFleetMethods();
           await fleetHealthRefresh();
+          const { getRuntimeCapabilityRegistryIfRegistered: registry } =
+            await import('../runtime-capabilities/registry-handle.js');
+          await registry()?.drainQueuedClaims(); // ADR-080 reload drain
         } catch (err) {
           console.error('[state] pool refresh failed:', (err as Error).message);
         }

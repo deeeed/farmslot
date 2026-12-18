@@ -13,6 +13,7 @@ import {
   recordRequestedProofPlan,
 } from './acquire-admission.js';
 import { bootAndVerifyProvider } from './acquire-boot.js';
+import { decideHoldAndWait } from './acquire-hold-and-wait.js';
 import { handleIdempotentReuse } from './acquire-reuse.js';
 import { validateAcquireRequest } from './acquire-validation.js';
 import { resolveWarmProviderAdoption } from './acquire-warm.js';
@@ -182,6 +183,11 @@ export async function acquireCapability(
   return ctx.mutate(async () => {
     const snapshot = ctx.options.store.copyForWrite();
     const catalog = await ctx.options.catalogForSlot(params.slotId);
+    const decision = decideHoldAndWait(ctx, snapshot, catalog, [params]);
+    if (decision.kind === 'refuse') {
+      await ctx.persist(snapshot);
+      return { ok: false, conflict: decision.conflict };
+    }
     const result = await acquireInternal(ctx, snapshot, catalog, params, true);
     await ctx.persist(snapshot);
     return result;
@@ -213,6 +219,32 @@ export async function acquireCapabilityBatch(
         )
         .map((lease) => lease.id),
     );
+    // ADR-080 D1: decided before ANY provider boots. A plan that would wait
+    // holds nothing scoped while it waits, and takes exactly one queue place.
+    const decision = decideHoldAndWait(ctx, snapshot, catalog, requests);
+    if (decision.kind === 'refuse') {
+      await ctx.persist(snapshot);
+      return {
+        ok: false,
+        completed: 0,
+        capabilityId: decision.capabilityId,
+        conflict: decision.conflict,
+        cleanupFailures: [],
+      };
+    }
+    if (decision.kind === 'queue-only') {
+      const queued = await acquireInternal(ctx, snapshot, catalog, decision.request, true);
+      await ctx.persist(snapshot);
+      if (!queued.ok) {
+        return {
+          ok: false,
+          completed: 0,
+          capabilityId: decision.request.capabilityId,
+          conflict: queued.conflict,
+          cleanupFailures: [],
+        };
+      }
+    }
     let completed = 0;
     for (const request of requests) {
       const result = await acquireInternal(ctx, snapshot, catalog, request, true);

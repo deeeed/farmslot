@@ -4,8 +4,7 @@ import type {
   ResourcePostureRetentionBoundary,
 } from './resource-posture.js';
 
-/** Runtime resources acquired after core prepare from a declared proof plan. */
-export type RuntimeCapabilityCostClass = 'low' | 'medium' | 'high';
+export type RuntimeCapabilityCostClass = 'low' | 'medium' | 'high'; // acquired after core prepare
 export type RuntimeCapabilitySharePolicy = 'exclusive' | 'shared';
 export type RuntimeCapabilityLeaseState =
   | 'queued'
@@ -207,10 +206,7 @@ export interface RuntimeCapabilityProviderProvenance {
   digest: string;
 }
 
-export interface RuntimeCapabilityAvailability {
-  state: 'available' | 'unavailable';
-  reason?: string;
-}
+export type RuntimeCapabilityAvailability = { state: 'available' | 'unavailable'; reason?: string };
 
 export interface RuntimeCapabilityCatalogEntry extends RuntimeCapabilityProviderConfig {
   id: string;
@@ -234,7 +230,9 @@ export interface RuntimeCapabilityProofPlan {
   requirements: RuntimeCapabilityProofRequirement[];
 }
 
+/** ADR-080: `kind` absent is the legacy run owner. Lean V1 lends devices to runs only. */
 export interface RuntimeCapabilityLeaseOwner {
+  kind?: 'run';
   runId: string;
   familyId?: string;
 }
@@ -302,6 +300,8 @@ export interface RuntimeCapabilityLease {
   claims?: RuntimeCapabilityLeaseClaim[];
   /** Why this lease is queued behind a scoped claim, while it is queued. */
   wait?: RuntimeCapabilityScopedClaimWait;
+  /** ADR-080 server-derived authority; written on shared-device leases (store v2). */
+  authority?: import('./shared-device-leases.js').RuntimeCapabilityLeaseAuthority;
 }
 
 /** One resource claim a lease holds, with the scope it was resolved at. */

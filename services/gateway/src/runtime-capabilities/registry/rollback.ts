@@ -1,5 +1,6 @@
 import type { RuntimeCapabilityLease } from '@farmslot/protocol';
 
+import { closeReleasedSharedWindows } from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { drainFreedClaims } from './claim-drain.js';
@@ -18,12 +19,16 @@ import type { RuntimeCapabilityCatalogContext } from './types.js';
  * Roll back leases created during a failed acquire or batch pass in reverse
  * dependency order, retaining dependencies of any failed cleanup and draining
  * all freed claims at the end.
+ *
+ * `neverStartedId` names a lease refused before its provider action ran: its
+ * claim is freed and drained, but no release hook runs for it.
  */
 export async function rollbackLeases(
   ctx: RegistryContext,
   snapshot: RuntimeCapabilityStoreSnapshot,
   catalog: RuntimeCapabilityCatalogContext,
   leaseIds: string[],
+  neverStartedId?: string,
 ): Promise<void> {
   // A rollback frees claims exactly like a release does. Without the drain at
   // the end, a reservation whose provider acquire failed released its claim
@@ -79,7 +84,7 @@ export async function rollbackLeases(
     // acquire just created, and the one it may reuse has already had its wait
     // record cleared. Giving a reservation back is `releaseWaitingLease`,
     // which runs no provider action at all.
-    const providerless = previousState === 'queued';
+    const providerless = previousState === 'queued' || lease.id === neverStartedId;
     lease.state = 'releasing';
     lease.updatedAt = ctx.timestamp();
     ctx.recordEvent(snapshot, {
@@ -126,5 +131,8 @@ export async function rollbackLeases(
     });
     updateReferenceCounts(snapshot, lease.slotId, lease.capabilityId);
   }
+  // ADR-080: a rolled-back dependency may have been the only holder of a shared
+  // device window; it cleans up before the drain can offer the device on.
+  await closeReleasedSharedWindows(ctx, snapshot, catalog.sharedDevice);
   drainFreedClaims(ctx, snapshot, rolledBack, catalog);
 }

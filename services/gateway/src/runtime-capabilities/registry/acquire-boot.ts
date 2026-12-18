@@ -6,6 +6,11 @@ import type {
   RuntimeCapabilityPressureAdvisory,
 } from '@farmslot/protocol';
 
+import {
+  admitSharedDevice,
+  completeSharedDeviceAdmission,
+  sharedDeviceOfLease,
+} from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import type { RegistryContext } from './core.js';
@@ -25,6 +30,7 @@ async function failAndRollbackAcquire(
   healthDetail: string | undefined,
   eventDetail: string,
   conflictReason: string,
+  providerStarted: boolean,
 ): Promise<RuntimeCapabilityAcquireResult> {
   lease.updatedAt = ctx.timestamp();
   lease.health = { state: 'unhealthy', checkedAt: lease.updatedAt, detail: healthDetail };
@@ -36,12 +42,19 @@ async function failAndRollbackAcquire(
     owner: lease.owner,
     detail: eventDetail,
   });
-  await rollbackLeases(ctx, snapshot, catalog, [
-    ...snapshot.leases
-      .filter((candidate) => !existingLeaseIds.has(candidate.id))
-      .map((candidate) => candidate.id),
-    lease.id,
-  ]);
+  await rollbackLeases(
+    ctx,
+    snapshot,
+    catalog,
+    [
+      ...snapshot.leases
+        .filter((candidate) => !existingLeaseIds.has(candidate.id))
+        .map((candidate) => candidate.id),
+      lease.id,
+    ],
+    providerStarted ? undefined : lease.id,
+  );
+  // rollbackLeases closes the borrower's shared window (outgoing leg) before it drains.
   return {
     ok: false,
     conflict: { kind: 'unavailable', capabilityId: entry.id, reason: conflictReason },
@@ -132,6 +145,21 @@ function markLeaseAcquired(
   return { ok: true, lease: structuredClone(lease), dependencyLeases, idempotent: false };
 }
 
+/**
+ * ADR-080 B5.1: the trusted preflight runs BEFORE the borrower's provider
+ * boots or installs anything on a shared device.
+ */
+async function admissionRefusal(
+  ctx: RegistryContext,
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  shared: RuntimeCapabilityCatalogContext['sharedDevice'],
+  lease: RuntimeCapabilityLease,
+): Promise<string | undefined> {
+  if (!shared) return undefined;
+  const admission = await admitSharedDevice(ctx, snapshot, shared, lease);
+  return admission.ok ? undefined : `Shared device refused: ${admission.reason}`;
+}
+
 export async function bootAndVerifyProvider(
   ctx: RegistryContext,
   snapshot: RuntimeCapabilityStoreSnapshot,
@@ -159,12 +187,34 @@ export async function bootAndVerifyProvider(
     pressureAdvisory,
   );
   await ctx.persist(snapshot);
+  const fail = (
+    healthDetail: string | undefined,
+    eventDetail: string,
+    conflictReason: string,
+    providerStarted = true,
+  ) =>
+    failAndRollbackAcquire(
+      ctx,
+      snapshot,
+      catalog,
+      entry,
+      ownedParams.slotId,
+      lease,
+      existingLeaseIds,
+      healthDetail,
+      eventDetail,
+      conflictReason,
+      providerStarted,
+    );
 
   const providerAlreadyActive = active.some(
     (candidate) =>
       candidate.id !== lease.id && candidate.state !== 'queued' && candidate.state !== 'releasing',
   );
   const shouldRunAcquire = !providerAlreadyActive && !warmProviderHealthy;
+  const shared = sharedDeviceOfLease(catalog.sharedDevice, lease);
+  const refused = await admissionRefusal(ctx, snapshot, shared, lease);
+  if (refused) return fail(refused, refused, refused, false);
   if (shouldRunAcquire) {
     const acquired = await ctx.runAction(
       ownedParams.slotId,
@@ -175,14 +225,7 @@ export async function bootAndVerifyProvider(
     );
     if (acquired.providerProcesses) lease.providerProcesses = acquired.providerProcesses;
     if (!acquired.ok) {
-      return failAndRollbackAcquire(
-        ctx,
-        snapshot,
-        catalog,
-        entry,
-        ownedParams.slotId,
-        lease,
-        existingLeaseIds,
+      return fail(
         acquired.detail,
         `Acquire failed: ${acquired.detail ?? 'provider action failed'}`,
         acquired.detail ?? 'provider acquire action failed',
@@ -208,33 +251,20 @@ export async function bootAndVerifyProvider(
     }
   } catch (error) {
     const reason = `Provider identity capture failed: ${error instanceof Error ? error.message : String(error)}`;
-    return failAndRollbackAcquire(
-      ctx,
-      snapshot,
-      catalog,
-      entry,
-      ownedParams.slotId,
-      lease,
-      existingLeaseIds,
-      reason,
-      reason,
-      reason,
-    );
+    return fail(reason, reason, reason);
   }
   const health = await ctx.runAction(ownedParams.slotId, entry.actions.health, parameters, entry);
   if (!health.ok) {
-    return failAndRollbackAcquire(
-      ctx,
-      snapshot,
-      catalog,
-      entry,
-      ownedParams.slotId,
-      lease,
-      existingLeaseIds,
+    return fail(
       health.detail,
       `Health failed: ${health.detail ?? 'provider health action failed'}`,
       health.detail ?? 'provider health action failed',
     );
+  }
+  const ready = shared ? await completeSharedDeviceAdmission(ctx, snapshot, shared, lease) : null;
+  if (ready && !ready.ok) {
+    const reason = `Shared device isolation failed: ${ready.reason}`;
+    return fail(reason, reason, reason);
   }
   return markLeaseAcquired(
     ctx,

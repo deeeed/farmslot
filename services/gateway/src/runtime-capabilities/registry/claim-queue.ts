@@ -8,9 +8,11 @@ import type {
 } from '@farmslot/protocol';
 
 import { sameCapabilityParameters } from '../parameters.js';
+import { sharedTargetRefusal } from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
-import { drainFreedClaims, releaseWaitingLease } from './claim-drain.js';
+import { heldScopedLeases } from './acquire-hold-and-wait.js';
+import { drainClaimIds, drainFreedClaims, releaseWaitingLease } from './claim-drain.js';
 import { canQueueBehind, findClaimConflict } from './claims.js';
 import type { RegistryContext } from './core.js';
 import { createLease, InvalidRecordingClaimError } from './lease-factory.js';
@@ -151,6 +153,15 @@ export async function enqueueScopedClaimWaiter(
         holdsClaim(lease),
     );
     if (alreadyHolding) return null;
+    // ADR-080 D1: a run holding another scoped claim never takes a queue place
+    // here. The ordinary path then lets go before it queues, so a re-target
+    // never waits on the new device while keeping the old one.
+    if (
+      heldScopedLeases(snapshot, params.ownerRunId).some(
+        (lease) => !(lease.slotId === params.slotId && lease.capabilityId === entry.id),
+      )
+    )
+      return null;
 
     const parameters = structuredClone(
       params.parameters ?? params.proofRequirement.parameters ?? {},
@@ -170,6 +181,8 @@ export async function enqueueScopedClaimWaiter(
     if (priorBoundWaiter && !sameCapabilityParameters(priorBoundWaiter.parameters, parameters))
       return null;
 
+    // Acquire refuses a foreign target; it must not leave a queue place behind.
+    if (sharedTargetRefusal(catalog.sharedDevice, entry, parameters)) return null;
     let conflict: ClaimConflict | null;
     try {
       conflict = findClaimConflict(
@@ -315,6 +328,9 @@ export async function abandonClaimWaits(
     // the first of two claims freed it, the drain found this same run at the
     // head of that claim's queue, announced a grant, and the completion booted
     // the provider for the rerun that had just given up.
+    const cancelled = waiting.flatMap((lease) =>
+      lease.wait?.kind === 'scoped-claim' && !isClaimReservation(lease) ? [lease.wait.claimId] : [],
+    );
     const freed: RuntimeCapabilityLease[] = [];
     for (const lease of waiting) {
       const claimLabel =
@@ -333,6 +349,9 @@ export async function abandonClaimWaits(
     // call and would otherwise be promoted by the very release that says it
     // has stopped waiting.
     drainFreedClaims(ctx, snapshot, freed, undefined, { skipOwnerRunId: ownerRunId });
+    // ADR-080 drain trigger: a cancelled queue place frees nothing, yet it can
+    // unblock the waiters behind it. Re-checking a held claim grants nothing.
+    drainClaimIds(ctx, snapshot, cancelled, { skipOwnerRunId: ownerRunId });
     await ctx.persist(snapshot);
     return waiting.map((lease) => structuredClone(lease));
   });

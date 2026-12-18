@@ -10,8 +10,17 @@ import type {
 
 import { freezeStoreState } from '../core/store-snapshot.js';
 
-export interface RuntimeCapabilityStoreSnapshot {
-  version: 1;
+import {
+  compactV2Records,
+  decodeV2Records,
+  hasV2Records,
+  RUNTIME_CAPABILITY_STORE_VERSION,
+  type RuntimeCapabilityStoreV2Records,
+} from './store-v2.js';
+
+export interface RuntimeCapabilityStoreSnapshot extends RuntimeCapabilityStoreV2Records {
+  /** 2 once any shared-device record exists (ADR-080 B3.2); 1 otherwise. */
+  version: 1 | 2;
   leases: RuntimeCapabilityLease[];
   proofPlans: Record<string, RuntimeCapabilityProofPlan>;
   events: RuntimeCapabilityLifecycleEvent[];
@@ -82,11 +91,23 @@ function emptySnapshot(): RuntimeCapabilityStoreSnapshot {
   return { version: 1, leases: [], proofPlans: {}, events: [] };
 }
 
+function snapshotContractError(value: unknown): string | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'not an object';
+  const version = (value as { version?: unknown }).version;
+  if (typeof version === 'number' && version > RUNTIME_CAPABILITY_STORE_VERSION) {
+    // Written by a newer gateway: refuse rather than drop state this one cannot read.
+    return `store version ${version} was written by a newer gateway (this gateway reads 1-${RUNTIME_CAPABILITY_STORE_VERSION})`;
+  }
+  if (version !== 1 && version !== 2) return 'store does not match version 1 or 2 contract';
+  if (!isSnapshot(value)) return `store does not match version ${version} contract`;
+  return decodeV2Records(version, value);
+}
+
 function isSnapshot(value: unknown): value is RuntimeCapabilityStoreSnapshot {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const candidate = value as Partial<RuntimeCapabilityStoreSnapshot>;
   return (
-    candidate.version === 1 &&
+    (candidate.version === 1 || candidate.version === 2) &&
     Array.isArray(candidate.leases) &&
     Boolean(candidate.proofPlans) &&
     typeof candidate.proofPlans === 'object' &&
@@ -204,17 +225,20 @@ export function compactRuntimeCapabilitySnapshot(
       .map((plan) => plan.ownerRunId),
   );
 
+  const v2 = compactV2Records(snapshot);
+  const leases = snapshot.leases.filter(
+    (lease) => protectedLeaseIds.has(lease.id) || recentTerminalIds.has(lease.id),
+  );
   return {
-    version: 1,
+    version: hasV2Records({ ...v2, leases }) ? 2 : 1,
+    ...v2,
     // Retired by age. Legacy count-bounded keys are FOLDED IN here rather than
     // carried or dropped: a caller that replaces a snapshot it loaded before the
     // registry hydrated would otherwise silently erase an existing fence, which
     // is the one thing this store must never do.
     ...fenceEntriesFor(snapshot.terminalOwnerEntries, snapshot.terminalOwners),
     ...fenceEntriesForFamilies(snapshot.terminalFamilyEntries, snapshot.terminalFamilies),
-    leases: snapshot.leases.filter(
-      (lease) => protectedLeaseIds.has(lease.id) || recentTerminalIds.has(lease.id),
-    ),
+    leases,
     proofPlans: Object.fromEntries(
       Object.entries(snapshot.proofPlans).filter(
         ([ownerRunId]) => retainedOwners.has(ownerRunId) || recentPlanOwners.has(ownerRunId),
@@ -234,7 +258,8 @@ export class RuntimeCapabilityStore {
     if (this.loaded) return this.snapshot();
     try {
       const parsed: unknown = JSON.parse(await readFile(this.path, 'utf8'));
-      if (!isSnapshot(parsed)) throw new Error('store does not match version 1 contract');
+      const contractError = snapshotContractError(parsed);
+      if (contractError || !isSnapshot(parsed)) throw new Error(contractError ?? 'invalid store');
       this.snapshotValue = freezeStoreState(parsed);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {

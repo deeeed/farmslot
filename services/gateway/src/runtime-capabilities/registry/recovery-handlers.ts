@@ -225,8 +225,12 @@ export async function recoverLiveLease(
   lease: RuntimeCapabilityLease,
   entry: RuntimeCapabilityCatalogEntry,
   reclaimed: RuntimeCapabilityLease[],
+  /** Set when health must not decide: a shared-device lease without a ready window. */
+  notAdoptable?: string,
 ): Promise<void> {
-  const health = await ctx.runAction(slotId, entry.actions.health, lease.parameters, entry);
+  const health = notAdoptable
+    ? { ok: false, detail: notAdoptable }
+    : await ctx.runAction(slotId, entry.actions.health, lease.parameters, entry);
   if (health.unavailable) {
     lease.updatedAt = ctx.timestamp();
     lease.health = { state: 'unknown', checkedAt: lease.updatedAt, detail: health.detail };

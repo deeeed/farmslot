@@ -1,6 +1,7 @@
 import {
   type PoolSlotMode,
   type SlotFixtureOverrides,
+  type SlotSharedDevice,
   type SlotTemplateVars,
 } from '@farmslot/protocol';
 import { type PoolFileEntry } from '@farmslot/protocol/node/slot-by-repo';
@@ -42,6 +43,8 @@ export interface RawPoolJson {
   dispatch_priority?: number;
   /** Most busy slots automatic slot selection keeps on this machine; omitted is no cap. */
   max_concurrent_runs?: number;
+  /** ADR-080 Part B: dedicated devices several slots borrow through `$shared`. */
+  shared_resources?: Record<string, unknown>;
   slots: RawPoolSlot[];
 }
 
@@ -104,12 +107,16 @@ export interface SlotVars {
   fixtureOverrides?: SlotFixtureOverrides;
   /** Validated slot `vars`, rendered as `{{name}}` after the reserved values and before project vars. */
   templateVars?: SlotTemplateVars;
+  /** ADR-080 Part B: the shared device this slot borrows, if any (at most one). */
+  sharedDevices?: SlotSharedDevice[];
 }
 
 export interface ResolvedSlot {
   pool: RawPoolJson;
+  /** `$shared` references already normalized to identity fields. */
   slot: RawPoolSlot;
   poolFile: string;
+  sharedDevices: SlotSharedDevice[];
 }
 
 /** The pool files of the pool directory, as one slot lookup reads them. */

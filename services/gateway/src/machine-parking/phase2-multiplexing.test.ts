@@ -423,7 +423,7 @@ function createPhase2Harness(options: {
         dirtyPaths: workspace.wipRef ? [' M src/restored-wip.ts'] : [],
       });
     },
-    freeSlotOwnership: async (slotId, runId) => {
+    freeSlotOwnership: async ({ slotId, runId }) => {
       if (slotOwners.get(slotId) !== runId) return false;
       slotOwners.set(slotId, null);
       slotLifecycles.set(slotId, 'ready');
@@ -450,6 +450,7 @@ function createPhase2Harness(options: {
     rebindAgentContextTarget: async () => {},
     recordParkRestoredPosture: async () => {},
     slotRow: async (slotId) => ({
+      slot_epoch: 1,
       slot: slotId,
       current_run_id: slotOwners.get(slotId) ?? null,
       lifecycle: slotLifecycles.get(slotId) ?? 'ready',

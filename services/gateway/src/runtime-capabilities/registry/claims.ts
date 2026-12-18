@@ -8,7 +8,12 @@ import {
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { claimsOfEntry } from './lease-factory.js';
-import { claimReachesSlot, holdsClaimAgainst } from './lease-predicates.js';
+import {
+  claimQueueOrder,
+  claimReachesSlot,
+  holdsClaim,
+  holdsClaimAgainst,
+} from './lease-predicates.js';
 import type { ClaimConflict, ClaimRequest, RuntimeCapabilityCatalogContext } from './types.js';
 
 /**
@@ -180,18 +185,48 @@ export function findClaimConflict(
   parameters: Record<string, unknown>,
   invocationId?: string,
 ): ClaimConflict | null {
-  return findHeldClaimConflict(
-    snapshot,
-    {
-      slotId,
-      machine: catalog.machine,
-      capabilityId: entry.id,
-      ownerRunId: acquiringRunId,
-      claims: claimsOfEntry(entry, parameters),
-      invocationId,
-    },
-    catalog,
+  const claims = claimsOfEntry(entry, parameters);
+  return (
+    findHeldClaimConflict(
+      snapshot,
+      {
+        slotId,
+        machine: catalog.machine,
+        capabilityId: entry.id,
+        ownerRunId: acquiringRunId,
+        claims,
+        invocationId,
+      },
+      catalog,
+    ) ?? sharedDeviceQueueAhead(snapshot, catalog, claims, slotId, acquiringRunId)
   );
+}
+
+/**
+ * ADR-080 B2 FIFO: a free shared device still goes to the waiters already in
+ * its queue. A head that is blocked on another claim holds the line, so a
+ * fresh acquire queues behind it instead of taking the device first.
+ */
+function sharedDeviceQueueAhead(
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  catalog: RuntimeCapabilityCatalogContext,
+  claims: readonly RuntimeCapabilityLeaseClaim[],
+  slotId: string,
+  acquiringRunId: string,
+): ClaimConflict | null {
+  const physicalId = catalog.sharedDevice?.device.physicalId;
+  if (!physicalId || !claims.some((claim) => claim.id === physicalId)) return null;
+  const mine = snapshot.leases.filter((lease) => lease.owner.runId === acquiringRunId);
+  // Granted by the drain, or already on the device: this run is the line.
+  if (mine.some((lease) => holdsClaim(lease) && lease.claims?.some((c) => c.id === physicalId))) {
+    return null;
+  }
+  const order = claimQueueOrder(snapshot.leases, physicalId);
+  const own = order.findIndex((lease) => lease.owner.runId === acquiringRunId);
+  const head = (own >= 0 ? order.slice(0, own) : order)[0];
+  return head
+    ? { holder: head, claimId: physicalId, scope: 'fleet', crossSlot: head.slotId !== slotId }
+    : null;
 }
 
 /**

@@ -1,9 +1,12 @@
 import type { RuntimeCapabilityLease } from '@farmslot/protocol';
 
+import { recoverSharedDevices } from '../shared-devices/recovery.js';
+import { sharedDeviceOfLease } from '../shared-devices/registry-hooks.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
-import { drainFreedClaims } from './claim-drain.js';
+import { drainClaimIds, drainFreedClaims } from './claim-drain.js';
 import type { RegistryContext } from './core.js';
+import { claimsOfEntry } from './lease-factory.js';
 import {
   ACTIVE_STATES,
   holdsClaim,
@@ -23,6 +26,48 @@ import {
 import type { RuntimeCapabilityCatalogContext } from './types.js';
 import { sweepWarmProviders } from './warm-sweep.js';
 
+/**
+ * ADR-080 pool conversion. A lease taken before its slot moved the device to
+ * `$shared` holds the old slot-scoped claim, so nothing would stop another
+ * slot from opening a window on the same physical device. It takes the
+ * physical claim now, with `legacy-unattributed` authority (only its run or an
+ * admin may act on it); the next borrower then gets a first-admission
+ * preflight with no prior marker, which quarantines anything left behind.
+ */
+function convertPreSharedLeases(
+  ctx: RegistryContext,
+  catalog: RuntimeCapabilityCatalogContext,
+  leases: readonly RuntimeCapabilityLease[],
+): void {
+  const physicalId = catalog.sharedDevice?.device.physicalId;
+  if (!physicalId) return;
+  for (const lease of leases) {
+    if (lease.state === 'queued' || isClaimReservation(lease)) continue;
+    if (lease.claims?.some((claim) => claim.id === physicalId)) continue;
+    const entry = catalog.capabilities.find((capability) => capability.id === lease.capabilityId);
+    const claims = entry ? claimsOfEntry(entry, lease.parameters) : [];
+    if (!claims.some((claim) => claim.id === physicalId)) continue;
+    lease.claims = claims;
+    lease.authority ??= { kind: 'legacy-unattributed', adoptedAt: ctx.timestamp() };
+  }
+}
+
+/**
+ * A shared lease is adoptable only behind a `ready` window, or as a converted
+ * pre-`$shared` lease (authority set, never admitted through a window). A
+ * lease with neither crashed between its creation and its admission.
+ */
+function admittedOrConverted(
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  lease: RuntimeCapabilityLease,
+): boolean {
+  const window = (snapshot.windows ?? []).find((candidate) =>
+    candidate.leaseIds.includes(lease.id),
+  );
+  if (!window) return lease.authority?.kind === 'legacy-unattributed';
+  return window.state === 'ready';
+}
+
 async function recoverSlotLeases(
   ctx: RegistryContext,
   snapshot: RuntimeCapabilityStoreSnapshot,
@@ -37,6 +82,7 @@ async function recoverSlotLeases(
     rejectSlotLeasesForMissingCatalog(ctx, snapshot, slotId, leases, error);
     return;
   }
+  convertPreSharedLeases(ctx, catalog, leases);
   const initialProviderHolderCounts = new Map<string, number>();
   for (const candidate of leases) {
     if (!holdsProvider(candidate)) continue;
@@ -107,7 +153,14 @@ async function recoverSlotLeases(
       );
       continue;
     }
-    await recoverLiveLease(ctx, snapshot, slotId, lease, entry, reclaimed);
+    // ADR-080 B5.2: readiness is never inferred from health. A shared-device
+    // lease whose window has no durable incoming receipt is cleaned up, and
+    // the shared recovery below quarantines whatever its admission touched.
+    const unadmitted =
+      sharedDeviceOfLease(catalog.sharedDevice, lease) && !admittedOrConverted(snapshot, lease)
+        ? 'shared-device admission did not finish before the restart'
+        : undefined;
+    await recoverLiveLease(ctx, snapshot, slotId, lease, entry, reclaimed, unadmitted);
   }
 }
 
@@ -146,9 +199,17 @@ export async function recoverCapabilities(ctx: RegistryContext, slotIds?: string
       await recoverSlotLeases(ctx, snapshot, slotId, leases, reclaimed);
     }
     for (const lease of active) updateReferenceCounts(snapshot, lease.slotId, lease.capabilityId);
+    // Shared devices next: a window whose leases recovery just let go runs its
+    // outgoing leg here, so the drain below can only hand on a clean device.
+    const sharedClean = await recoverSharedDevices(ctx, snapshot, async (slotId) =>
+      !slotIds || slotIds.includes(slotId)
+        ? (await ctx.options.catalogForSlot(slotId)).sharedDevice
+        : undefined,
+    );
     // After the whole recovery pass, so nothing is handed on while the fleet
     // is still being reconciled.
     drainFreedClaims(ctx, snapshot, reclaimed);
+    drainClaimIds(ctx, snapshot, sharedClean);
     await ctx.persist(snapshot);
   });
 }

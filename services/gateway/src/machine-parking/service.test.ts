@@ -192,6 +192,8 @@ interface Harness {
   /** Slot -> owning run id, mutated by freeSlotOwnership and read by loadFleet. */
   slotOwners: Map<string, string | null>;
   slotLifecycles: Map<string, string>;
+  /** Slot -> `slot_epoch` as slotRow reports it (default 1). */
+  slotEpochs: Map<string, number>;
   /** Per-run override for the declared runner graceful-stop + session-reload capability. */
   reloadSupport: Map<string, RunnerReloadInspection>;
   /** Observed runner liveness per run, as residual observation reads it. */
@@ -261,6 +263,7 @@ function harness(initialRuns: Run[]): Harness {
       ]),
   );
   const slotLifecycles = new Map<string, string>();
+  const slotEpochs = new Map<string, number>();
   const branchTips = new Map<string, string | null>();
   const parkHosts = new Map<string, RunnerParkHostPlan>();
   const rehostPlans = new Map<string, RunnerParkHostPlan>();
@@ -478,6 +481,7 @@ function harness(initialRuns: Run[]): Harness {
     },
     slotRow: async (slotId) => ({
       slot: slotId,
+      slot_epoch: slotEpochs.get(slotId) ?? 1,
       current_run_id: slotOwners.get(slotId) ?? null,
       lifecycle: slotLifecycles.get(slotId) ?? (slotOwners.get(slotId) ? 'busy' : 'ready'),
     }),
@@ -499,7 +503,7 @@ function harness(initialRuns: Run[]): Harness {
         }
       );
     },
-    freeSlotOwnership: async (slotId, runId) => {
+    freeSlotOwnership: async ({ slotId, runId }) => {
       calls.push(`free-slot:${slotId}:${runId}`);
       if (slotOwners.get(slotId) !== runId) return false;
       slotOwners.set(slotId, null);
@@ -693,6 +697,7 @@ function harness(initialRuns: Run[]): Harness {
     deps,
     slotOwners,
     slotLifecycles,
+    slotEpochs,
     reloadSupport,
     runnerStates,
     workspaces,
@@ -4053,8 +4058,8 @@ test('recovery finishes a free transition whose slotFreedAt write was lost', asy
   // Crash window: the slot release landed, the `slotFreedAt` write did not, and
   // the journal survived. Dispatch has already handed the slot to another run.
   const freeSlotOwnership = ctx.deps.freeSlotOwnership;
-  ctx.deps.freeSlotOwnership = async (slotId, runId) => {
-    await freeSlotOwnership(slotId, runId);
+  ctx.deps.freeSlotOwnership = async (key) => {
+    await freeSlotOwnership(key);
     throw new Error('crashed before slotFreedAt was persisted');
   };
   await ctx.service
@@ -4252,7 +4257,7 @@ test('a detach that landed is rolled back when the release fails, so the run is 
     selector: { kind: 'include', runIds: ['run-gate'] },
   });
   // The detach succeeds; a rival fences the row so the ownership CAS refuses.
-  ctx.deps.freeSlotOwnership = async (slotId, runId) => {
+  ctx.deps.freeSlotOwnership = async ({ slotId, runId }) => {
     ctx.calls.push(`free-slot:${slotId}:${runId}`);
     return false;
   };
@@ -4424,7 +4429,7 @@ test('one batch member completing does not erase a failed sibling pending repair
   // next reconcile; run-b completes and deletes its own. Both share one
   // operationId, which is exactly why an unscoped journal file cannot hold both:
   // run-b's cleanup would take run-a's pending repair with it.
-  ctx.deps.freeSlotOwnership = async (slotId, runId) => {
+  ctx.deps.freeSlotOwnership = async ({ slotId, runId }) => {
     ctx.calls.push(`free-slot:${slotId}:${runId}`);
     if (runId === 'run-a') throw new Error('crashed before slotFreedAt was persisted');
     ctx.slotOwners.set(slotId, null);
@@ -4469,7 +4474,7 @@ test('rollback refuses to touch a checkout a successor already owns', async () =
   // The release is refused because a rival already claimed the row. Reattaching
   // would run `git checkout <our branch>` inside the successor's working tree,
   // on top of whatever their prepare just laid down.
-  ctx.deps.freeSlotOwnership = async (slotId, runId) => {
+  ctx.deps.freeSlotOwnership = async ({ slotId, runId }) => {
     ctx.calls.push(`free-slot:${slotId}:${runId}`);
     ctx.slotOwners.set(slotId, 'run-successor');
     return false;
@@ -4502,7 +4507,7 @@ test('rollback refuses when the workspace moved off the commit the park detached
     mode: 'release',
     selector: { kind: 'include', runIds: ['run-gate'] },
   });
-  ctx.deps.freeSlotOwnership = async (slotId, runId) => {
+  ctx.deps.freeSlotOwnership = async ({ slotId, runId }) => {
     ctx.calls.push(`free-slot:${slotId}:${runId}`);
     // Ownership is still ours, but another writer moved the tree.
     ctx.workspaces.set('slot-a', {
@@ -6149,4 +6154,149 @@ test('restore re-prepares capped dev servers before checking retained resources'
   });
   assert.equal(result.ok, true);
   assert.equal(prepared, true);
+});
+
+// ─── ADR-080 Part B Lean V1 (LV1-8): journal before `parked`, keyed frees ───
+
+async function releasePark(ctx: Harness, runId = 'run-gate'): Promise<void> {
+  const preview = await ctx.service.preview({
+    machine: 'machine-a',
+    mode: 'release',
+    selector: { kind: 'include', runIds: [runId] },
+  });
+  await ctx.service.execute({
+    machine: 'machine-a',
+    mode: 'release',
+    previewId: preview.previewId,
+    reviewedTargets: [{ runId, generation: 3 }],
+  });
+}
+
+/** A freeing park interrupted after its journal was written, before `parked`. */
+function interruptedFree(run: Run, overrides: Partial<MachineParkRecord> = {}): MachineParkRecord {
+  return {
+    ...parkedRecord(run.id, 'slot-a'),
+    mode: 'release',
+    phase: 'resources-stopping',
+    slotDisposition: 'freed',
+    prePauseStatus: 'human-gating',
+    recoveryHandle: recoveryHandle(run.id, 'slot-a'),
+    slotEpoch: 1,
+    residualsVerifiedAt: '2026-08-21T00:00:09.000Z',
+    residuals: { runner: 'stopped', resources: [] },
+    ...overrides,
+  };
+}
+
+test('LV1-8: the free-slot journal, with verified residuals and K, is durable before parked', async () => {
+  const ctx = harness([gateHeldRun('run-gate', 'slot-a')]);
+  const writeIntentJournal = ctx.deps.writeIntentJournal;
+  const atJournal: Array<{ phase: string; record: MachineParkRecord }> = [];
+  ctx.deps.writeIntentJournal = async (kind, records, scopeId) => {
+    if (kind === 'free-slot') {
+      atJournal.push({ phase: ctx.runs.get('run-gate')!.park!.phase, record: records[0]! });
+    }
+    return writeIntentJournal(kind, records, scopeId);
+  };
+  await releasePark(ctx);
+  assert.equal(atJournal.length, 1);
+  assert.notEqual(atJournal[0]!.phase, 'parked', 'parked is not published before the journal');
+  assert.equal(atJournal[0]!.record.slotEpoch, 1);
+  assert.ok(atJournal[0]!.record.residualsVerifiedAt);
+  const record = ctx.runs.get('run-gate')!.park!;
+  assert.equal(record.phase, 'parked');
+  assert.ok(record.slotFreedAt);
+  assert.equal(ctx.slotOwners.get('slot-a'), null);
+});
+
+test('LV1-8: a failed free-slot journal leaves the park partial and never parked', async () => {
+  const ctx = harness([gateHeldRun('run-gate', 'slot-a')]);
+  const writeIntentJournal = ctx.deps.writeIntentJournal;
+  const phases: string[] = [];
+  const persistRun = ctx.deps.persistRun;
+  ctx.deps.persistRun = async (run, reason) => {
+    if (run.park) phases.push(run.park.phase);
+    return persistRun(run, reason);
+  };
+  ctx.deps.writeIntentJournal = async (kind, records, scopeId) => {
+    if (kind === 'free-slot') throw new Error('disk full');
+    return writeIntentJournal(kind, records, scopeId);
+  };
+  await releasePark(ctx);
+  assert.equal(ctx.runs.get('run-gate')!.park!.phase, 'partial');
+  assert.equal(phases.includes('parked'), false, 'parked was never published');
+  assert.equal(ctx.slotOwners.get('slot-a'), 'run-gate');
+});
+
+test('LV1-8: a stale slot epoch refuses the free; the slot stays with the parked run', async () => {
+  const ctx = harness([gateHeldRun('run-gate', 'slot-a')]);
+  const stopRunner = ctx.deps.stopRunner;
+  ctx.deps.stopRunner = async (run, handle) => {
+    // A claim re-bound the slot under a new epoch after the park took effect.
+    ctx.slotEpochs.set('slot-a', 2);
+    return stopRunner(run, handle);
+  };
+  await releasePark(ctx);
+  const record = ctx.runs.get('run-gate')!.park!;
+  assert.equal(record.slotEpoch, 1);
+  assert.equal(record.slotFreedAt, undefined);
+  assert.equal(record.phase, 'partial');
+  assert.ok(record.errors.some((error) => error.action === 'slot.free'));
+  assert.equal(ctx.slotOwners.get('slot-a'), 'run-gate');
+});
+
+test('LV1-8: a crash between journal and parked is finished by reconcile under the same K', async () => {
+  const run = gateHeldRun('run-gate', 'slot-a');
+  run.park = interruptedFree(run);
+  const ctx = harness([run]);
+  ctx.runnerStates.set('run-gate', 'stopped');
+  await ctx.deps.writeIntentJournal('free-slot', [structuredClone(run.park)], run.id);
+  await ctx.service.reconcile();
+  const record = ctx.runs.get('run-gate')!.park!;
+  assert.equal(record.phase, 'parked');
+  assert.ok(record.slotFreedAt);
+  assert.equal(ctx.slotOwners.get('slot-a'), null);
+  assert.equal(ctx.freeSlotJournals.size, 0);
+});
+
+test('LV1-8: replay never frees under a stale epoch or a superseded operation', async () => {
+  for (const stale of ['epoch', 'operation'] as const) {
+    const run = gateHeldRun('run-gate', 'slot-a');
+    run.park = interruptedFree(run, { operationId: 'park-current' });
+    const ctx = harness([run]);
+    ctx.runnerStates.set('run-gate', 'stopped');
+    const journalled = interruptedFree(run, {
+      operationId: stale === 'operation' ? 'park-superseded' : 'park-current',
+    });
+    if (stale === 'epoch') ctx.slotEpochs.set('slot-a', 2);
+    await ctx.deps.writeIntentJournal('free-slot', [journalled], run.id);
+    await ctx.service.reconcile();
+    assert.equal(ctx.slotOwners.get('slot-a'), 'run-gate', `${stale}: slot not freed`);
+    assert.equal(ctx.runs.get('run-gate')!.park!.slotFreedAt, undefined, stale);
+  }
+});
+
+test('LV1-8: a free journalled before parks recorded an epoch still frees after upgrade', async () => {
+  const run = gateHeldRun('run-gate', 'slot-a');
+  run.park = interruptedFree(run, { slotEpoch: undefined });
+  const ctx = harness([run]);
+  ctx.runnerStates.set('run-gate', 'stopped');
+  await ctx.deps.writeIntentJournal('free-slot', [structuredClone(run.park)], run.id);
+  await ctx.service.reconcile();
+  assert.equal(ctx.slotOwners.get('slot-a'), null, 'the owner + operation CAS freed it');
+  assert.ok(ctx.runs.get('run-gate')!.park!.slotFreedAt);
+});
+
+test('LV1-8: parking does not free a slot whose run still holds a shared-device window', async () => {
+  const ctx = harness([gateHeldRun('run-gate', 'slot-a')]);
+  ctx.deps.sharedWindowsHeld = async (runId) => (runId === 'run-gate' ? ['window-1'] : []);
+  await releasePark(ctx);
+  const record = ctx.runs.get('run-gate')!.park!;
+  assert.equal(record.phase, 'partial');
+  assert.ok(record.errors.some((error) => error.action === 'shared.window-open'));
+  assert.equal(
+    ctx.calls.some((call) => call.startsWith('free-journal-write:')),
+    false,
+  );
+  assert.equal(ctx.slotOwners.get('slot-a'), 'run-gate');
 });

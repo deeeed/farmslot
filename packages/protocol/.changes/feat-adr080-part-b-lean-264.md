@@ -1,0 +1,2 @@
+- Add the ADR-080 Part B shared-device contracts: `$shared` device classes and physical claim ids, isolation policies and `isolation-receipt-v1`, durable windows and handoffs, lease authority (including `legacy-unattributed`), the canonical decimal principal generation, and the ADR-081 control binding.
+- Add `slotEpoch` and `residualsVerifiedAt` to machine park records.

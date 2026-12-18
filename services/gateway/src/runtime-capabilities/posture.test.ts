@@ -2442,8 +2442,7 @@ test('a claim wait that began before a step re-entry counts only from the re-ent
   assert.equal(runs.get('run-a')!.steps[0].queuedMs, 60_000);
 });
 
-test('a reserved claim is completed before any other capability in the plan', async (t) => {
-  // Sorts FIRST, so the plan's own order reaches it before the reservation.
+test('ADR-080 D1: a plan never holds one claim while it waits on another', async (t) => {
   const device = entry('a-device', {
     cost: {
       class: 'low',
@@ -2456,66 +2455,80 @@ test('a reserved claim is completed before any other capability in the plan', as
       resources: [{ id: 'z-claim', access: 'exclusive', kind: 'device', scope: 'fleet' }],
     },
   });
-  let deviceBroken = false;
-  const { reconciler, registry } = await harness(t, {
-    capabilities: [device, recording],
-    runAction: (_slotId, action) => {
-      const name = action.kind === 'slot-action' ? action.actionId : '';
-      if (deviceBroken && (name === 'a-device.health' || name === 'a-device.acquire')) {
-        return { ok: false, detail: 'the device fell over' };
-      }
-      return { ok: true };
-    },
-  });
+  const { reconciler, registry } = await harness(t, { capabilities: [device, recording] });
   const requirements = [
     { capabilityId: 'a-device', reason: 'device', mode: 'visual' as const },
     { capabilityId: 'z-recording', reason: 'record', mode: 'state' as const },
   ];
-  assert.equal(
-    (
-      await registry.acquire({
-        slotId: 'slot-elsewhere',
-        capabilityId: 'z-recording',
-        ownerRunId: 'other-run',
-        proofRequirement: { capabilityId: 'z-recording', reason: 'hold', mode: 'state' },
-      })
-    ).ok,
-    true,
-  );
-  assert.equal(
-    (await reconciler.apply({ runId: 'run-a', posture: 'active', proofRequirements: requirements }))
-      .ok,
-    false,
-    'the run holds a-device and queues on z-claim',
-  );
+  const holdZ = () =>
+    registry.acquire({
+      slotId: 'slot-elsewhere',
+      capabilityId: 'z-recording',
+      ownerRunId: 'other-run',
+      proofRequirement: { capabilityId: 'z-recording', reason: 'hold', mode: 'state' },
+    });
+  const runLeases = async () =>
+    (await registry.status({ slotId: SLOT })).leases.filter(
+      (lease) => lease.owner.runId === 'run-a' && lease.state !== 'released',
+    );
 
-  // The holder releases, so the drain reserves z-claim for this run.
-  await registry.release({ slotId: 'slot-elsewhere', ownerRunId: 'other-run', keepWarm: false });
-  const reserved = (await registry.status({ slotId: SLOT })).leases.find(
-    (lease) => lease.capabilityId === 'z-recording',
-  );
-  assert.equal(reserved?.state, 'acquiring');
-  assert.equal(reserved?.wait?.kind, 'scoped-claim');
-
-  // Now the OTHER capability in the same plan fails. Walking the plan in its own
-  // order reached it first and returned, leaving the reservation `acquiring` —
-  // a fleet claim held for a run with no provider behind it and nothing left to
-  // complete it. The reservation goes first precisely so that cannot happen.
-  deviceBroken = true;
-  const completion = await reconciler.apply({
+  assert.equal((await holdZ()).ok, true);
+  const first = await reconciler.apply({
     runId: 'run-a',
     posture: 'active',
     proofRequirements: requirements,
   });
-  assert.equal(completion.ok, false, 'a-device is genuinely broken');
-  const after = (await registry.status({ slotId: SLOT })).leases.find(
-    (lease) => lease.capabilityId === 'z-recording' && lease.state !== 'released',
+  assert.equal(first.ok, false);
+  // Before D1 the run booted a-device and then queued on z-claim: two such runs
+  // in opposite order deadlocked with booted providers. Now the plan is decided
+  // before anything boots: it holds nothing and takes one queue place.
+  assert.deepEqual(
+    (await runLeases()).map((lease) => [lease.capabilityId, lease.state]),
+    [['z-recording', 'queued']],
   );
-  assert.equal(after?.state, 'acquired', 'the reservation was completed before the failure');
-  assert.equal(after?.wait, undefined, 'a completed reservation is no longer waiting');
+
+  await registry.release({ slotId: 'slot-elsewhere', ownerRunId: 'other-run', keepWarm: false });
+  const granted = await reconciler.apply({
+    runId: 'run-a',
+    posture: 'active',
+    proofRequirements: requirements,
+  });
+  assert.equal(granted.ok, true, 'the reservation completes with the whole plan');
+  assert.deepEqual(
+    (await runLeases()).map((lease) => lease.state),
+    ['acquired', 'acquired'],
+  );
+
+  // Pre-existing grant: the run already HOLDS a-device when z-claim is taken
+  // elsewhere. The incremental request is refused hold-and-wait, the run lets
+  // go, and only then queues for the whole plan.
+  await registry.release({ slotId: SLOT, ownerRunId: 'run-a', keepWarm: false });
+  assert.equal(
+    (
+      await registry.acquire({
+        slotId: SLOT,
+        capabilityId: 'a-device',
+        ownerRunId: 'run-a',
+        proofRequirement: requirements[0]!,
+      })
+    ).ok,
+    true,
+  );
+  assert.equal((await holdZ()).ok, true);
+  const regrow = await reconciler.apply({
+    runId: 'run-a',
+    posture: 'active',
+    proofRequirements: requirements,
+  });
+  assert.equal(regrow.ok, false);
+  assert.deepEqual(
+    (await runLeases()).map((lease) => [lease.capabilityId, lease.state]),
+    [['z-recording', 'queued']],
+    'a-device was let go before the run queued',
+  );
 });
 
-test('a re-target queues before it releases, so the run never loses both devices', async (t) => {
+test('ADR-080 D1: a re-target never waits on the new device while keeping the old one', async (t) => {
   const simulator = entry('simulator', {
     cost: {
       class: 'low',
@@ -2532,28 +2545,28 @@ test('a re-target queues before it releases, so the run never loses both devices
       resources: [{ id: 'capture-helper', access: 'exclusive', kind: 'device', scope: 'fleet' }],
     },
   });
-  const { reconciler, registry, runs, actions } = await harness(t, {
+  const { reconciler, registry, runs } = await harness(t, {
     capabilities: [helper, simulator],
   });
-  // The run holds SIM-1 for its own capability.
+  const plan = (device: string, withHelper: boolean) => [
+    {
+      capabilityId: 'simulator',
+      reason: 'device',
+      mode: 'visual' as const,
+      parameters: { simulator: device },
+    },
+    ...(withHelper ? [{ capabilityId: 'helper', reason: 'record', mode: 'state' as const }] : []),
+  ];
   assert.equal(
     (
       await reconciler.apply({
         runId: 'run-a',
         posture: 'active',
-        proofRequirements: [
-          {
-            capabilityId: 'simulator',
-            reason: 'device',
-            mode: 'visual',
-            parameters: { simulator: 'SIM-1' },
-          },
-        ],
+        proofRequirements: plan('SIM-1', false),
       })
     ).ok,
     true,
   );
-  // Another slot takes the fleet claim the re-targeted plan also needs.
   assert.equal(
     (
       await registry.acquire({
@@ -2565,51 +2578,34 @@ test('a re-target queues before it releases, so the run never loses both devices
     ).ok,
     true,
   );
-  actions.length = 0;
 
   const retarget = await reconciler.apply({
     runId: 'run-a',
     posture: 'active',
-    proofRequirements: [
-      {
-        capabilityId: 'simulator',
-        reason: 'device',
-        mode: 'visual',
-        parameters: { simulator: 'SIM-2' },
-      },
-      { capabilityId: 'helper', reason: 'record', mode: 'state' },
-    ],
+    proofRequirements: plan('SIM-2', true),
   });
   assert.equal(retarget.ok, false);
   const rejection = retarget.transition.rejection;
   assert.equal(rejection?.kind, 'capability-unavailable');
   if (rejection?.kind !== 'capability-unavailable') return;
   assert.equal(rejection.conflict.kind, 'scoped-wait');
-
-  // The old device is untouched. Releasing it first left the run with neither
-  // the device it had nor the one it asked for, and the recipe ran anyway.
-  const held = (await registry.status({ slotId: SLOT })).leases.find(
-    (lease) => lease.capabilityId === 'simulator',
+  // The old behaviour kept SIM-1 while queued for the helper (ADR-054 item 3),
+  // which is a hold-and-wait: two borrowers swapping devices deadlock. Now the
+  // run lets go of what it holds and waits holding nothing.
+  const live = (await registry.status({ slotId: SLOT })).leases.filter(
+    (lease) => lease.owner.runId === 'run-a' && lease.state !== 'released',
   );
-  assert.equal(held?.state, 'acquired');
-  assert.deepEqual(held?.parameters, { simulator: 'SIM-1' });
-  assert.deepEqual(actions, [], 'nothing was released or booted for a re-target that must wait');
+  assert.deepEqual(
+    live.map((lease) => [lease.capabilityId, lease.state]),
+    [['helper', 'queued']],
+  );
   assert.equal(runs.get('run-a')?.resourcePosture?.resourceWait?.claimId, 'capture-helper');
 
-  // Once the claim is free, the same request re-targets for real.
   await registry.release({ slotId: 'slot-elsewhere', ownerRunId: 'other-run', keepWarm: false });
   const completed = await reconciler.apply({
     runId: 'run-a',
     posture: 'active',
-    proofRequirements: [
-      {
-        capabilityId: 'simulator',
-        reason: 'device',
-        mode: 'visual',
-        parameters: { simulator: 'SIM-2' },
-      },
-      { capabilityId: 'helper', reason: 'record', mode: 'state' },
-    ],
+    proofRequirements: plan('SIM-2', true),
   });
   assert.equal(completed.ok, true);
   const retargeted = (await registry.status({ slotId: SLOT })).leases.filter(

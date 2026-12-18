@@ -55,6 +55,7 @@ import {
 import { MachinePausePreviewStaleError } from '../machine-parking/preview-errors.js';
 
 import { sameCapabilityParameters } from './parameters.js';
+import { acquireWithoutHoldAndWait } from './posture-hold-and-wait.js';
 import type { RuntimeCapabilityBatchAcquireResult } from './registry.js';
 
 const POLICY_SOURCE_RANK: Record<ResourcePosturePolicySource, number> = {
@@ -1218,34 +1219,11 @@ export class RunResourcePostureReconciler {
       return next;
     }, undefined);
 
-    // A reserved claim is completed FIRST, before any other capability.
-    //
-    // The drain reserves one claim and hands the run back here to finish it. If
-    // some other capability in the same plan hit its own scoped wait on the way,
-    // this pass returned before ever reaching the reservation — which then sat
-    // `acquiring`, holding a fleet claim for a run that was queued on something
-    // else entirely, with nothing left to complete it. The reservation is this
-    // pass's whole reason for existing, so it goes first and the rest of the
-    // plan follows.
-    const reservedCapabilityIds = new Set(
-      context.status.leases
-        .filter(
-          (lease) =>
-            lease.owner.runId === context.run.id &&
-            lease.state === 'acquiring' &&
-            lease.wait?.kind === 'scoped-claim',
-        )
-        .map((lease) => lease.capabilityId),
-    );
-    const acquireOrder =
-      reservedCapabilityIds.size > 0
-        ? [
-            ...context.states.filter((state) => reservedCapabilityIds.has(state.capabilityId)),
-            ...context.states.filter((state) => !reservedCapabilityIds.has(state.capabilityId)),
-          ]
-        : context.states;
+    // ADR-080 D1: the whole plan is admitted atomically by the registry, so
+    // plan order is only boot order. No reservation is completed ahead of the
+    // rest and no partial plan is retained while another part waits.
     const acquireRequests: RuntimeCapabilityAcquireParams[] = [];
-    for (const state of acquireOrder) {
+    for (const state of context.states) {
       if (state.desiredDisposition !== 'acquired') continue;
       const requirement = context.proofRequirements.find(
         (candidate) => candidate.capabilityId === state.capabilityId,
@@ -1278,7 +1256,14 @@ export class RunResourcePostureReconciler {
     }
     // Registry serialization makes the rollback set authoritative even when an
     // SDK recording admission acquires concurrently for the same run.
-    const acquired = await this.deps.acquireCapabilities(acquireRequests);
+    const acquired = await acquireWithoutHoldAndWait(
+      this.deps,
+      context.slotId,
+      context.run.id,
+      acquireRequests,
+      effects,
+      failures,
+    );
     completed += acquired.completed;
     if (!acquired.ok) {
       failures.push(...acquired.cleanupFailures);

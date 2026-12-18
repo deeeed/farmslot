@@ -1,0 +1,11 @@
+- Lease `$shared` devices by their physical claim through isolation windows: a trusted preflight runs before the borrower installs anything, outgoing cleanup must pass before the next borrower is admitted, and any failed or inconclusive step quarantines the device until an admin `retry-clean`.
+- Refuse plans that would hold one capability while waiting on another (`hold-and-wait-refused`), and drain the FIFO queue on release, queued-window cancel, quarantine clear and pool reload.
+- Recover shared-device handoffs on restart: an interrupted admission is quarantined or closed, an interrupted cleanup resumes, and a lease is never adopted without its ready window.
+- Refuse `slot.action.run` (execute and copy) and resource hooks that reach a `$shared` device without the slot's ready window, including through `command_env` domain values.
+- Write the parking free-slot journal before `parked` is published and key the slot free by slot epoch and park operation; parking also refuses while a shared-device window is still open.
+- Write capability store version 2 only once shared-device records exist; a newer store version is refused.
+- A `$shared` lease cannot be re-targeted to another device, a fresh acquire queues behind waiters already in the device's FIFO queue, and no cleanup runs while a lease whose provider stop failed still holds the device.
+- A refused shared-device admission never runs the provider's release hook, and a provider stop that succeeds on retry after a node reconnect finishes the device's cleanup before the next borrower is served.
+- Rolling back a failed acquisition cleans its shared dependency's window before the device is handed on; a parking run cannot record `parked` while its last cleanup is quarantined, and a restoring run may reacquire its device.
+- An interrupted cleanup resumes only under the isolation policy it was bound to; after a policy edit a fresh cleanup runs the current policy. iOS cleanup boots a simulator the release hook shut down, then shuts it down again.
+- A free-slot journal written before parks recorded a slot epoch still frees its slot after an upgrade.

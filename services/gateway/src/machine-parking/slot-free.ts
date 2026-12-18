@@ -6,7 +6,7 @@ import {
 
 import { appendError, patchRecord, requireRun } from './record-store.js';
 import { messageOf } from './state-helpers.js';
-import type { ParkingContext, ParkWorkspaceInspection } from './types.js';
+import type { ParkingContext, ParkWorkspaceInspection, SlotFreeKey } from './types.js';
 
 /**
  * Hand the slot to dispatch: take the parked branch out of the working tree,
@@ -18,23 +18,36 @@ import type { ParkingContext, ParkWorkspaceInspection } from './types.js';
  * otherwise read as a park that never freed anything — while the fleet had
  * already handed the slot out. The journal is the write-ahead marker that
  * lets `reconcile` finish exactly this window.
+ *
+ * ADR-080 B5: the journal is written BEFORE `parked` is published, carrying
+ * the verified residuals, so no published freeing park lacks its marker. A
+ * failed write leaves the record `partial` and never `parked`.
  */
-export async function freeParkedSlot(
+export async function journalSlotFree(
   ctx: ParkingContext,
   runId: string,
   record: MachineParkRecord,
-): Promise<void> {
+): Promise<boolean> {
   try {
     // Scoped to THIS run. A batch shares one `operationId`, so an unscoped
     // free-slot journal would be overwritten by the next member's write and
     // then deleted by the first member that succeeded — taking a failed
     // sibling's still-pending repair with it.
     await ctx.deps.writeIntentJournal('free-slot', [structuredClone(record)], runId);
+    return true;
   } catch (error) {
     await appendError(ctx, runId, 'parked', 'slot.free-journal', error);
     await patchRecord(ctx, runId, (current) => ({ ...current, phase: 'partial' }));
-    return;
+    return false;
   }
+}
+
+/** After `parked` is published: run the journalled free, then drop the marker. */
+export async function finishSlotFree(
+  ctx: ParkingContext,
+  runId: string,
+  record: MachineParkRecord,
+): Promise<void> {
   const completed = await completeSlotFree(ctx, runId, record);
   if (!completed) return;
   await ctx.deps
@@ -46,6 +59,39 @@ export async function freeParkedSlot(
         `[machine-pause] could not delete free-slot journal for ${runId}: ${messageOf(error)}`,
       );
     });
+}
+
+/**
+ * Whether K still names the live transition: the slot row is at the epoch the
+ * park recorded, and the run's current park is the operation being freed. The
+ * dependency's CAS re-checks both atomically; this read refuses a stale replay
+ * before anything is attempted.
+ */
+async function keyIsCurrent(ctx: ParkingContext, key: SlotFreeKey): Promise<boolean> {
+  const row = await ctx.deps.slotRow(key.slotId);
+  return (
+    Number(row?.slot_epoch) === key.slotEpoch &&
+    ctx.deps.getRun(key.runId)?.park?.operationId === key.operationId
+  );
+}
+
+/**
+ * Release ownership under K = (slotId, runId, slotEpoch, operationId). A record
+ * written before parks recorded an epoch keys on the live one: the owner and
+ * operation CAS it was journalled under, so an upgrade cannot strand the slot.
+ */
+async function freeByKey(
+  ctx: ParkingContext,
+  record: MachineParkRecord,
+  runId: string,
+): Promise<boolean> {
+  const key: SlotFreeKey = {
+    slotId: record.slotId,
+    runId,
+    slotEpoch: record.slotEpoch ?? Number((await ctx.deps.slotRow(record.slotId))?.slot_epoch ?? 0),
+    operationId: record.operationId,
+  };
+  return (await keyIsCurrent(ctx, key)) && ctx.deps.freeSlotOwnership(key);
 }
 
 /**
@@ -103,7 +149,7 @@ export async function completeSlotFree(
         : current.preservedWorkspace,
     }));
   }
-  if (await ctx.deps.freeSlotOwnership(record.slotId, runId)) {
+  if (await freeByKey(ctx, record, runId)) {
     const enableDetachedCiWatch =
       record.prePauseStatus === 'ci-watching' && record.slotDisposition === 'freed';
     const detachedCiRepo = enableDetachedCiWatch
