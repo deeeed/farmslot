@@ -3,6 +3,7 @@ import { customElement, state } from 'lit/decorators.js';
 
 import {
   Events,
+  type FleetPRRepairWorktreeHost,
   type FleetStatusResult,
   type FleetThumbnailsUpdatedPayload,
   type MachineHealth,
@@ -21,7 +22,9 @@ import {
   type PressureAdmissionControlState,
   type PressureAdmissionGetResult,
   type PressureAdmissionSetEnabledResult,
+  projectFleetPRRepairWorktrees,
   type ProviderAccountsSnapshotResult,
+  type PRWatchListResult,
   type ResourceCleanupResult,
   type ResourceListResult,
   type ResourcePressureCleanupCandidate,
@@ -198,6 +201,13 @@ export class FleetCanvas extends LitElement {
   /** Runner seats of the fleet's machines, named so that slot changes do not reread them. */
   private readonly providerAccountsQuery =
     new ResourceQueryController<ProviderAccountsSnapshotResult>(this);
+  /** prWatch.list, kept current by prWatch.updated; feeds host-card repair worktree strips. */
+  private readonly prWatchQuery = new ResourceQueryController<PRWatchListResult>(this);
+  private repairWorktreeMemo?: {
+    monitors: PRWatchListResult['monitors'];
+    minute: number;
+    hosts: Map<string, FleetPRRepairWorktreeHost>;
+  };
   private readonly nodeQuery = new ResourceQueryController<NodesListResult>(this, (result) => {
     const nodes = result.data?.nodes ?? [];
     const changed = nodes.some((node) => this.nodeInfo.get(node.machine)?.pid !== node.pid);
@@ -211,6 +221,7 @@ export class FleetCanvas extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    this.prWatchQuery.setQuery(resourceQuery<PRWatchListResult>(Methods.PR_WATCH_LIST));
     this.syncState(getState());
     this.unsub = subscribe((s) => this.syncState(s));
 
@@ -943,6 +954,21 @@ export class FleetCanvas extends LitElement {
     );
   }
 
+  /** Per-host repair worktrees, recomputed on new monitor data or once a minute for TTLs. */
+  private get repairWorktreeHosts(): Map<string, FleetPRRepairWorktreeHost> | undefined {
+    const monitors = this.prWatchQuery.belongsToWorkspace
+      ? this.prWatchQuery.state.data?.monitors
+      : undefined;
+    if (!monitors?.length) return undefined;
+    const now = Date.now();
+    const minute = Math.floor(now / 60_000);
+    const memo = this.repairWorktreeMemo;
+    if (memo?.monitors === monitors && memo.minute === minute) return memo.hosts;
+    const hosts = projectFleetPRRepairWorktrees(monitors, now);
+    this.repairWorktreeMemo = { monitors, minute, hosts };
+    return hosts;
+  }
+
   private get groups(): Array<{ key: string; slots: SlotStatus[] }> {
     const filtered = this.filteredSlots;
     const map = new Map<string, SlotStatus[]>();
@@ -1431,10 +1457,12 @@ export class FleetCanvas extends LitElement {
         No slots${this.slots.length === 0 ? ' — waiting for fleet data' : ' match filters'}
       </div>`;
     }
+    const repairWorktrees = this.groupBy === 'machine' ? this.repairWorktreeHosts : undefined;
     return this.groups.map(
       (g) => html`
         <machine-group
           .machine=${g.key}
+          .repairWorktrees=${repairWorktrees?.get(g.key)}
           .slots=${g.slots}
           .onlineMachines=${this.onlineMachines}
           .slotProgress=${this.slotProgress}

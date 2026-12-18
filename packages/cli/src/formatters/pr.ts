@@ -1,4 +1,11 @@
-import type { PRStatus } from '@farmslot/protocol';
+import {
+  formatRepairWorktreeBytes,
+  formatRepairWorktreeTtl,
+  type PRMonitor,
+  projectFleetPRRepairWorktrees,
+  type PRStatus,
+  type PRWatchPruneWorkspaceResult,
+} from '@farmslot/protocol';
 
 import { boldRed, green, red, yellow } from '../colors.js';
 
@@ -56,4 +63,73 @@ function formatPREntry(r: PRStatus): string {
 
   lines.push('');
   return lines.join('\n');
+}
+
+function lifecycleLabel(lifecycle: PRMonitor['lifecycle']): string {
+  if (lifecycle === 'active') return green(lifecycle);
+  return lifecycle === 'paused' ? yellow(lifecycle) : lifecycle;
+}
+
+function repairWorktreeLine(monitor: PRMonitor, now: number): string | undefined {
+  const entry = projectFleetPRRepairWorktrees([monitor], now).values().next().value?.entries[0];
+  if (!entry) return undefined;
+  const prune = entry.canPrune ? 'prunable' : 'prune blocked';
+  return `repair worktree ${entry.workspaceId} on ${entry.machine}: Tier ${entry.tierShortLabel}, ${formatRepairWorktreeBytes(entry.diskBytes)}, ${formatRepairWorktreeTtl(entry)}, ${prune}`;
+}
+
+export function formatPRWatchList(
+  monitors: readonly PRMonitor[],
+  schedulerError?: string,
+  now: number = Date.now(),
+): string {
+  const lines: string[] = [];
+  if (schedulerError) lines.push(red(`Scheduler error: ${schedulerError}`));
+  if (!monitors.length) return [...lines, 'No PR monitors.', ''].join('\n');
+  const sorted = [...monitors].sort(
+    (a, b) =>
+      a.config.pr.repo.localeCompare(b.config.pr.repo) || a.config.pr.number - b.config.pr.number,
+  );
+  for (const monitor of sorted) {
+    const { repo, number } = monitor.config.pr;
+    const open = monitor.incidents.filter((incident) => !incident.resolvedAt).length;
+    const title = monitor.observation?.title ? `  ${monitor.observation.title}` : '';
+    lines.push(
+      `${monitor.id}  ${repo}#${number}  ${lifecycleLabel(monitor.lifecycle)}  ${monitor.config.policy.mode}  incidents:${open ? red(String(open)) : '0'}${title}`,
+    );
+    const ws = repairWorktreeLine(monitor, now);
+    if (ws) lines.push(`  ${ws}`);
+  }
+  return [...lines, ''].join('\n');
+}
+
+export function formatPRWatchMonitor(monitor: PRMonitor, now: number = Date.now()): string {
+  const { host, repo, number } = monitor.config.pr;
+  const lines = [
+    `${repo}#${number}  ${lifecycleLabel(monitor.lifecycle)}  (monitor ${monitor.id}, revision ${monitor.revision})`,
+    `  url: https://${host}/${repo}/pull/${number}`,
+    `  policy: ${monitor.config.policy.mode}${monitor.config.project ? `  project: ${monitor.config.project}` : ''}`,
+  ];
+  const obs = monitor.observation;
+  if (obs)
+    lines.push(
+      `  observed ${obs.checkedAt}: ${obs.state}${obs.draft ? ' draft' : ''}, ${obs.mergeability}, review ${obs.reviewDecision}, head ${obs.headSha.slice(0, 12)}`,
+    );
+  if (monitor.observationError)
+    lines.push(`  ${red(`observation error: ${monitor.observationError}`)}`);
+  if (monitor.nextCheckAt) lines.push(`  next check: ${monitor.nextCheckAt}`);
+  const open = monitor.incidents.filter((incident) => !incident.resolvedAt);
+  lines.push(`  open incidents: ${open.length}`);
+  for (const incident of open)
+    lines.push(`    - ${incident.id} ${incident.signal.kind}: ${incident.signal.summary}`);
+  for (const run of monitor.activeRuns ?? []) lines.push(`  active run: ${run.id} ${run.status}`);
+  const ws = repairWorktreeLine(monitor, now);
+  lines.push(`  ${ws ?? 'repair worktree: none'}`);
+  return [...lines, ''].join('\n');
+}
+
+export function formatPRWatchPrune(result: PRWatchPruneWorkspaceResult): string {
+  const { repo, number } = result.monitor.config.pr;
+  return result.pruned
+    ? `Pruned repair worktree for ${repo}#${number} (reclaimed ${formatRepairWorktreeBytes(result.reclaimedBytes)}).\n`
+    : `No repair worktree to prune for ${repo}#${number}.\n`;
 }

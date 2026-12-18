@@ -964,16 +964,20 @@
       "note": "Persistent PR subscriptions; shared with Command Center and Companion."
     },
     "prWatch.escalate": { "surface": "rpc-only", "note": "Escalate PR repair to Tier C." },
-    "prWatch.get": { "surface": "rpc-only", "command": "farmslot rpc prWatch.get", "note": "PR" },
+    "prWatch.get": {
+      "surface": "typed-command",
+      "command": "farmslot pr watch status",
+      "note": "Resolve one PR monitor by id (owner/repo#num resolves through prWatch.list)."
+    },
     "prWatch.handoff": { "surface": "rpc-only", "note": "Handoff PR run to 0-slot watch." },
     "prWatch.lifecycle": {
-      "surface": "rpc-only",
-      "command": "farmslot rpc prWatch.lifecycle",
+      "surface": "typed-command",
+      "command": "farmslot pr watch pause|resume|stop",
       "note": "Persistent PR subscriptions; shared with Command Center and Companion."
     },
     "prWatch.list": {
-      "surface": "rpc-only",
-      "command": "farmslot rpc prWatch.list",
+      "surface": "typed-command",
+      "command": "farmslot pr watch list",
       "note": "Persistent PR subscriptions; shared with Command Center and Companion."
     },
     "prWatch.projectPolicy.set": {
@@ -981,7 +985,11 @@
       "command": "farmslot rpc prWatch.projectPolicy.set",
       "note": "Opt into monitoring newly published PRs per project."
     },
-    "prWatch.pruneWorkspace": { "surface": "rpc-only", "note": "Prune PR repair worktree." },
+    "prWatch.pruneWorkspace": {
+      "surface": "typed-command",
+      "command": "farmslot pr watch prune",
+      "note": "Prune PR repair worktree."
+    },
     "prWatch.refresh": {
       "surface": "rpc-only",
       "command": "farmslot rpc prWatch.refresh",

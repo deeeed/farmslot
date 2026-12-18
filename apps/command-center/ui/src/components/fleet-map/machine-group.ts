@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   cancelledRunSlotHold,
+  type FleetPRRepairWorktreeHost,
   isTerminalRunStatus,
   type MachineHealth,
   type MachineProviderAccountsSnapshot,
@@ -50,11 +51,13 @@ import {
   formatElapsed,
   runStatusColor,
 } from '../runs/run-display-primitives.js';
+import { renderLazyView } from '../shared/lazy-view-renderer.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderRunTitle } from '../shared/run-title.js';
 import { renderRunnerAccountInventory } from '../shared/runner-account-inventory.js';
 import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
 
+import { fleetLazyPanels } from './fleet-lazy-panels.js';
 import { renderLazyRunPipeline } from './lazy-run-pipeline.js';
 import { machineGroupSetupStyles } from './machine-group-setup-styles.js';
 import { slotBranchDisplay } from './slot-branch-display.js';
@@ -79,6 +82,8 @@ export class MachineGroup extends LitElement {
   @property({ attribute: false }) slotPendingWork: Map<string, SlotPendingWork> = new Map();
   @property({ attribute: false }) nodeInfo?: NodeInfo;
   @property({ attribute: false }) nodeInfoMap: Map<string, NodeInfo> = new Map();
+  /** Materialized zero-slot PR repair worktrees on this host; absent hides the strip. */
+  @property({ attribute: false }) repairWorktrees?: FleetPRRepairWorktreeHost;
   @property({ attribute: false }) machineHealthMap: Map<string, MachineHealth> = new Map();
   @property() gatewayProtocolVersion = '';
   @property() viewMode: 'card' | 'list' = 'card';
@@ -840,6 +845,17 @@ ${deployHint}"
             >${this.slots.length} slot${this.slots.length !== 1 ? 's' : ''}</span
           >
         </div>
+        ${this.repairWorktrees?.count
+          ? renderLazyView(
+              fleetLazyPanels,
+              'pr-repair-worktrees-strip',
+              () =>
+                html`<pr-repair-worktrees-strip
+                  .host=${this.repairWorktrees}
+                ></pr-repair-worktrees-strip>`,
+              this,
+            )
+          : nothing}
         ${this.viewMode === 'list' ? this.renderListView() : this.renderCardView()}
         ${expandedRun && this.expandedSlotId
           ? this.renderRunPanel(expandedRun, this.expandedSlotId)

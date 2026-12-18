@@ -41,8 +41,10 @@ import { withViewState } from '../../components/view-state';
 import { type FleetStatusFilter } from '../../features/fleet/fleet-filter-model';
 import { FleetMachineHeader } from '../../features/fleet/FleetMachineHeader';
 import { FleetRecoveryControl } from '../../features/fleet/FleetRecoveryControl';
+import { FleetRepairWorktrees } from '../../features/fleet/FleetRepairWorktrees';
 import { FleetSummaryControls } from '../../features/fleet/FleetSummaryControls';
 import { type FleetListItem, useFleetListData } from '../../features/fleet/use-fleet-list-data';
+import { useFleetRepairWorktrees } from '../../features/fleet/use-fleet-repair-worktrees';
 import { NodeSourceStatusDisclosure } from '../../features/sources/SourceStatusSection';
 import { CancelledRunSlotRelease } from '../../features/workspace-shared/CancelledRunSlotRelease';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
@@ -361,16 +363,26 @@ function FleetScreen() {
     setShowDisabled((value) => !value);
   }, []);
 
+  const repairWorktrees = useFleetRepairWorktrees();
+
   const renderItem = useCallback(
     ({ item }: { item: FleetListItem }) => {
       if (item.type === 'header') {
         return (
-          <FleetMachineHeader
-            title={item.title}
-            count={item.count}
-            machineHealth={item.machineHealth}
-            onAskCopilot={openMachineCopilot}
-          />
+          <>
+            <FleetMachineHeader
+              title={item.title}
+              count={item.count}
+              machineHealth={item.machineHealth}
+              onAskCopilot={openMachineCopilot}
+            />
+            <FleetRepairWorktrees
+              host={repairWorktrees.hosts.get(item.title)}
+              pruning={repairWorktrees.pruning}
+              error={repairWorktrees.error}
+              onPrune={repairWorktrees.prune}
+            />
+          </>
         );
       }
       if (item.type === 'sources') return <NodeSourceStatusDisclosure nodeId={item.nodeId} />;
@@ -401,7 +413,7 @@ function FleetScreen() {
         <SlotCard slot={item.slot} contextRun={item.contextRun} contextRunId={item.contextRunId} />
       );
     },
-    [openMachineCopilot, toggleDisabledSlots],
+    [openMachineCopilot, repairWorktrees, toggleDisabledSlots],
   );
 
   const subBarOverlay = listItems.length > 0;
