@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import type { RecipeArtifactRecorderTarget } from '@farmslot/protocol';
 import { captureHelperPath } from '@farmslot/protocol/node/capture-helper-path';
@@ -23,39 +22,33 @@ import {
   keptCaptureInterruption,
   parseCaptureHelperInterruption,
 } from './capture-helper-interruption.js';
+import {
+  type CaptureHelperPreflightOptions,
+  CaptureSlotBusy,
+  type CaptureSlotWait,
+  preflightCaptureHelper,
+  whenCaptureSlotFree,
+} from './capture-helper-preflight.js';
 import { readCaptureHelperTiming } from './capture-helper-timing.js';
 import { optionalVideoTiming } from './timeline.js';
 
 export interface CaptureHelperVideoRecorderOptions {
   captureHelperPath?: string;
   stopTimeoutMs?: number;
-  /**
-   * How long doctor and start wait while another capture-helper command on this host holds its
-   * capture slot. 0 reports capture_busy at once, for a caller that picks a fallback recorder.
-   */
+  /** How long doctor/start wait while another capture-helper holds the slot (0 = fail immediately). */
   captureSlotWaitMs?: number;
   /** How often a waiting doctor or start tries again. */
   captureSlotPollMs?: number;
-  /** The platform doctor checks; tests set it to run off macOS. */
+  /** Platform doctor checks; tests override it to run off macOS. */
   platform?: NodeJS.Platform;
-}
-
-interface CaptureSlotWait {
-  waitMs: number;
-  pollMs: number;
+  /** Preflight daemon health/age probe options, or false to disable. */
+  preflight?: CaptureHelperPreflightOptions | false;
 }
 
 const DEFAULT_STOP_TIMEOUT_MS = 10_000;
 // A recipe recording on the farm runs about four minutes; this outlasts two back to back.
 const DEFAULT_CAPTURE_SLOT_WAIT_MS = 10 * 60_000;
 const DEFAULT_CAPTURE_SLOT_POLL_MS = 1_000;
-
-/**
- * capture-helper refused before touching ScreenCaptureKit: another of its commands holds this
- * host user's capture lock. replayd ties streams to the executable, so a second capture-helper
- * process exiting could stop the first one's recording, and two cannot run at once.
- */
-class CaptureSlotBusy extends Error {}
 
 interface CaptureHelperDoctorDocument {
   ok?: boolean;
@@ -103,6 +96,7 @@ class CaptureHelperVideoRecorder implements VideoRecorder {
   readonly #stopTimeoutMs: number;
   readonly #captureSlot: CaptureSlotWait;
   readonly #platform: NodeJS.Platform;
+  readonly #preflight: CaptureHelperPreflightOptions | false;
   #version: string | undefined;
 
   constructor(options: CaptureHelperVideoRecorderOptions) {
@@ -113,6 +107,7 @@ class CaptureHelperVideoRecorder implements VideoRecorder {
       pollMs: options.captureSlotPollMs ?? DEFAULT_CAPTURE_SLOT_POLL_MS,
     };
     this.#platform = options.platform ?? process.platform;
+    this.#preflight = options.preflight ?? {};
   }
 
   get version(): string | undefined {
@@ -128,8 +123,16 @@ class CaptureHelperVideoRecorder implements VideoRecorder {
         suggestedFix: 'Run on macOS or omit --record-video.',
       };
     }
+    const health = this.#preflight === false ? null : await preflightCaptureHelper(this.#preflight);
+    if (health && !health.ok) return health;
+    if (health?.ok && health.warning) console.error(`[capture-helper preflight] ${health.warning}`);
     try {
-      return await whenCaptureSlotFree(() => this.#doctorOnce(), this.#captureSlot, options.signal);
+      return await whenCaptureSlotFree(
+        () => this.#doctorOnce(),
+        this.#captureSlot,
+        options.signal,
+        this.#preflight,
+      );
     } catch (error) {
       if (!(error instanceof CaptureSlotBusy)) throw error;
       return {
@@ -198,6 +201,11 @@ class CaptureHelperVideoRecorder implements VideoRecorder {
   }
 
   async start(request: VideoRecorderStartRequest): Promise<ActiveVideoRecording> {
+    if (this.#platform === 'darwin' && this.#preflight !== false) {
+      const health = await preflightCaptureHelper(this.#preflight);
+      if (!health.ok) throw new Error(`${health.code}: ${health.message} ${health.suggestedFix}`);
+      if (health.warning) console.error(`[capture-helper preflight] ${health.warning}`);
+    }
     const versionResult = await runCommand(this.#captureHelperPath, ['version', '--json'], {
       timeoutMs: 10_000,
     });
@@ -208,6 +216,7 @@ class CaptureHelperVideoRecorder implements VideoRecorder {
       () => this.#startOnce(request, capabilities),
       this.#captureSlot,
       request.signal,
+      this.#preflight,
     );
   }
 
@@ -462,30 +471,6 @@ class CaptureHelperVideoRecorder implements VideoRecorder {
         };
       },
     };
-  }
-}
-
-/**
- * Runs `attempt` again while another capture-helper command holds this host's capture slot,
- * e.g. a recording in another slot, until `waitMs` passes or `signal` cancels the run.
- */
-async function whenCaptureSlotFree<T>(
-  attempt: () => Promise<T>,
-  wait: CaptureSlotWait,
-  signal: AbortSignal | undefined,
-): Promise<T> {
-  const deadline = Date.now() + wait.waitMs;
-  for (;;) {
-    try {
-      return await attempt();
-    } catch (error) {
-      if (!(error instanceof CaptureSlotBusy)) throw error;
-      if (Date.now() + wait.pollMs > deadline)
-        throw new CaptureSlotBusy(
-          `${wait.waitMs > 0 ? `Waited ${Math.round(wait.waitMs / 1000)} s for this host's capture slot; a` : 'A'}nother capture-helper command, likely a recording in another slot, holds it (capture_busy; lock /tmp/capture-helper-<uid>.lock).`,
-        );
-    }
-    await delay(wait.pollMs, undefined, { signal });
   }
 }
 

@@ -4,7 +4,6 @@ import path from 'node:path';
 
 import {
   assertSourceConfiguration,
-  assertSourceEntry,
   canonicalSourceRepo,
   isRecord,
   selectEffectiveSource,
@@ -32,6 +31,16 @@ import {
 
 import { GatewayMethodError } from '../core/method-error.js';
 
+import { sourceDependencies } from './dependencies.js';
+import {
+  type SealedSourcePatch,
+  sealedSourcePatches,
+  sealSourceSelections,
+  sourceLockPatchFields,
+  sourcePinForSelection,
+  sourceSelectionRef,
+} from './patch-snapshots.js';
+
 interface ResolutionRecord {
   resolution: SourceResolution;
   tree?: FetchedSource;
@@ -58,25 +67,6 @@ export interface PreparedSourcePins {
   previousPinRevision: number;
   pins: SourcePin[];
   operation?: { requestDigest: string; result: SourcesPinResult };
-}
-
-/** Pure data dependency discovery. No import, provider execution or install step. */
-export function sourceDependencies(value: unknown): SourceEntryRef[] {
-  const result: SourceEntryRef[] = [];
-  const visit = (item: unknown): void => {
-    if (Array.isArray(item)) item.forEach(visit);
-    else if (isRecord(item)) {
-      if ('sourceId' in item) {
-        assertSourceEntry(item);
-        result.push(item);
-      } else Object.values(item).forEach(visit);
-    } else if (typeof item === 'string') {
-      for (const match of item.matchAll(/\{\{source:([a-zA-Z0-9._-]+)\}\}/g))
-        result.push({ sourceId: match[1], entry: '.' });
-    }
-  };
-  visit(value);
-  return [...new Map(result.map((entry) => [`${entry.sourceId}/${entry.entry}`, entry])).values()];
 }
 
 /** Sole gateway ref resolver. Publication is serialized and persisted before it is observable. */
@@ -318,7 +308,17 @@ export class SourceAuthority {
     if (!runId || !actor) throw new Error('Missing source creation identity');
     const declarationRevision = this.configuration.revision;
     const previousPinRevision = this.state.pinRevision;
-    await this.resolveSelections(selections);
+    // Ingress seal: patch content becomes a read-only snapshot and never reaches a record.
+    const durable = await sealSourceSelections(this.root, selections);
+    await this.resolveSelections(durable);
+    const patches = await sealedSourcePatches(
+      this.root,
+      this.git,
+      this.configuration,
+      durable,
+      (selection) =>
+        this.state.records[this.key(selection.sourceId, sourceSelectionRef(selection))]?.tree,
+    );
     return this.serialize(async () => {
       if (
         declarationRevision !== this.configuration.revision ||
@@ -332,56 +332,49 @@ export class SourceAuthority {
         creationRunId: runId,
         declarationRevision,
         previousPinRevision,
-        pins: selections.map((selection) =>
-          this.pinForSelection(selection, { scope: 'run', targetId: runId }, actor),
+        pins: durable.map((selection) =>
+          this.pinForSelection(
+            selection,
+            { scope: 'run', targetId: runId },
+            actor,
+            patches.get(selection.sourceId),
+          ),
         ),
       };
     });
   }
 
   private async resolveSelections(selections: readonly SourceSelection[]): Promise<void> {
-    const errors = validateSourceSelections(selections, this.configuration.sources);
+    const errors = validateSourceSelections(selections, this.configuration.sources, {
+      allowLocalPatch: true,
+    });
     if (!selections.length) errors.push('Select each declared source once.');
     if (errors.length) throw new Error(errors.join(' '));
     await Promise.all(
       selections.flatMap((selection) =>
-        [...new Set([this.selectionRef(selection), 'main'])].map((ref) =>
+        [...new Set([sourceSelectionRef(selection), 'main'])].map((ref) =>
           this.reconcileSource(selection.sourceId, ref),
         ),
       ),
     );
   }
 
-  private selectionRef(selection: SourceSelection): string {
-    return selection.selection === 'main' ? 'main' : selection.ref!.replace(/^refs\/heads\//, '');
-  }
-
   private pinForSelection(
     selection: SourceSelection,
     target: SourcePinTarget,
     actor: string,
+    patch?: SealedSourcePatch,
   ): SourcePin {
-    const ref = this.selectionRef(selection);
-    const resolved = this.state.records[this.key(selection.sourceId, ref)];
-    const main = this.state.records[this.key(selection.sourceId, 'main')];
-    if (
-      resolved?.resolution.status !== 'resolved' ||
-      resolved.tree?.refKind !== 'branch' ||
-      main?.resolution.status !== 'resolved' ||
-      main.tree?.refKind !== 'branch'
-    )
-      throw new Error('Pins require a pushed branch and a resolved main branch');
-    return {
-      sourceId: selection.sourceId,
-      ...target,
-      selection: selection.selection,
-      ref,
-      actor,
-      declarationRevision: this.configuration.revision,
-      revision: this.state.pinRevision + 1,
-      baseMainCommit: main.tree.commit,
-      createdAt: new Date(this.now()).toISOString(),
-    };
+    const record = (ref: string) => this.state.records[this.key(selection.sourceId, ref)];
+    const createdAt = new Date(this.now()).toISOString();
+    const audit = { actor, declarationRevision: this.configuration.revision, createdAt };
+    return sourcePinForSelection(
+      selection,
+      target,
+      { ...audit, revision: this.state.pinRevision + 1 },
+      { selected: record(sourceSelectionRef(selection)), main: record('main') },
+      patch,
+    );
   }
 
   private preparedPins(prepared: PreparedSourcePins): SourcePin[] {
@@ -835,7 +828,7 @@ export class SourceAuthority {
         effectiveRef: ref,
         commit: record.tree.commit,
         objectFormat: record.tree.objectFormat,
-        treeDigest: record.tree.treeDigest,
+        ...sourceLockPatchFields(effective.pin, record.tree),
         resolutionGeneration: record.resolution.generation,
         scope: effective.scope,
         ...(effective.pin ? { pin: effective.pin } : {}),
@@ -862,6 +855,7 @@ export class SourceAuthority {
       pinRevision,
       resolvedAt: new Date(this.now()).toISOString(),
       entries: selected,
+      ...(selected.some((entry) => entry.patchSha256) ? { containsLocalPatch: true as const } : {}),
       packBindings: Object.fromEntries(
         Object.entries(this.configuration.packs).filter(([, binding]) =>
           entries.has(binding.sourceId),

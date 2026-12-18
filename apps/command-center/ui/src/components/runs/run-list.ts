@@ -3,7 +3,6 @@ import { customElement, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 
 import type {
-  PRStatus,
   Run,
   RunArchiveResult,
   RunBulkDeleteResult,
@@ -24,6 +23,7 @@ import {
   runDisplayStatus,
   runElapsedTimeView,
   type RunFamilyGroup,
+  runFamilyKey,
   runListEvidenceSummary,
   runWorkerEffort,
   slotMachineMap,
@@ -71,6 +71,7 @@ import {
 
 import { familyRunHash } from './family-observability-url-state.js';
 import { standaloneRunDetailHash } from './run-detail-url-state.js';
+import { runStatusTooltip } from './run-display-primitives.js';
 import { archiveRunSelection } from './run-list-archive.js';
 import {
   renderRunListFilterBar,
@@ -86,14 +87,16 @@ import {
 import {
   activeRunsForGlobalFilters,
   countRunListProjections,
-  filterRunList,
+  type FilteredRunListView,
   hasRunListFilters,
   isArchivableRun,
+  partitionFilteredRunList,
   recentRunTags,
   runGradeColor,
   type RunListFilters,
   runListObservationAttributes,
   runProgressSummary,
+  shouldShowRunFamilyGroups,
   TERMINAL_STATUSES,
 } from './run-list-model.js';
 import {
@@ -111,7 +114,12 @@ import {
   STATUS_PILLS,
 } from './run-list-state.js';
 import { runListStyles } from './run-list-styles.js';
-import { renderRunCleanupPreview } from './run-list-summary-renderers.js';
+import {
+  renderFamilyHeaderActions,
+  renderFamilySummaryRow,
+  renderRunCleanupPreview,
+  renderSupersededPrepareToggle,
+} from './run-list-summary-renderers.js';
 import {
   canCompareRuns,
   dispositionColor,
@@ -162,6 +170,8 @@ function inventoryKeyToSortOption(key: RunInventorySortKey): SortOption {
       return 'slot';
     case 'runner':
       return 'runner';
+    case 'created':
+      return 'newest';
     case 'updated':
       return 'updated-desc';
     case 'pipeline':
@@ -169,7 +179,7 @@ function inventoryKeyToSortOption(key: RunInventorySortKey): SortOption {
   }
 }
 
-/** Inventory column for the active SortOption, or null when sort is not a column (newest/oldest/…). */
+/** Inventory column for the active SortOption, or null when sort is not a column (duration/grade). */
 function sortOptionToInventoryKey(sort: SortOption): RunInventorySortKey | null {
   if (sort === 'status' || sort === 'status-desc') return 'status';
   if (sort === 'flow' || sort === 'flow-desc') return 'flow';
@@ -177,8 +187,9 @@ function sortOptionToInventoryKey(sort: SortOption): RunInventorySortKey | null 
   if (sort === 'ref' || sort === 'ref-desc') return 'ref';
   if (sort === 'slot' || sort === 'slot-desc') return 'slot';
   if (sort === 'runner' || sort === 'runner-desc') return 'runner';
+  if (sort === 'newest' || sort === 'oldest') return 'created';
   if (sort === 'updated' || sort === 'updated-desc') return 'updated';
-  // newest / oldest / duration / grade — no inventory column owns these.
+  // duration / grade - no inventory column owns these.
   return null;
 }
 
@@ -436,14 +447,20 @@ export class RunList extends RunListState {
     };
   }
 
-  private get filteredRuns(): readonly RunListRow[] {
-    return filterRunList({
+  private get filteredRunView(): FilteredRunListView {
+    return partitionFilteredRunList({
       ...this.listFilters,
       familyRuns: this.familyRuns,
       tagRuns: this.tagRuns,
       runs: this.runs,
       sortBy: this.sortBy,
+      manageMode: this.manageMode,
+      selectedRunId: this.selectedRunId,
     });
+  }
+
+  private get filteredRuns(): readonly RunListRow[] {
+    return this.filteredRunView.visible;
   }
 
   private setManageMode(next: boolean) {
@@ -652,12 +669,8 @@ export class RunList extends RunListState {
   }
 
   render() {
-    const filtered = this.filteredRuns;
+    const { visible: filtered, collapsedByFamily } = this.filteredRunView;
     const familyGroups = orderFamilyGroupsByRunList(filtered);
-    const showFamilyGroups =
-      Boolean(this.familyFilter) ||
-      this.laneFilter === 'comparison' ||
-      familyGroups.some((group) => group.runs.length > 1);
     const activeCount = activeRunsForGlobalFilters(
       this.runs,
       this.globalFilters,
@@ -786,17 +799,12 @@ export class RunList extends RunListState {
                 : renderWorkInventoryTable({
                     columns: RUN_INVENTORY_COLUMNS,
                     head: this.renderTableHead(showCheckboxes),
-                    rows: showFamilyGroups
-                      ? html`${repeat(
-                          familyGroups,
-                          (group) => group.familyId,
-                          (group) => this.renderFamilyGroup(group, showCheckboxes),
-                        )}`
-                      : html`${repeat(
-                          filtered,
-                          (run) => run.id,
-                          (run) => this.renderCard(run, showCheckboxes),
-                        )}`,
+                    rows: this.renderRunTableRows(
+                      filtered,
+                      familyGroups,
+                      collapsedByFamily,
+                      showCheckboxes,
+                    ),
                     isEmpty: false,
                     testId: 'work-inventory-table',
                     minWidth: '1100px',
@@ -882,7 +890,7 @@ export class RunList extends RunListState {
   }
 
   private renderTableHead(showCheckbox: boolean) {
-    // Non-column sorts (newest/oldest/duration/grade) must not light up Updated.
+    // Non-column sorts (duration/grade) must not light up a column header.
     const columnKey = sortOptionToInventoryKey(this.sortBy);
     return renderWorkInventoryTableHead({
       columns: RUN_INVENTORY_COLUMNS,
@@ -898,31 +906,18 @@ export class RunList extends RunListState {
     });
   }
 
-  private renderCard(run: RunListRow, showCheckbox: boolean, showSummary = true) {
-    const timing = runElapsedTimeView({ ...run, steps: runActivityView(run)?.steps ?? run.steps });
+  private renderCardCells(run: RunListRow, showCheckbox: boolean, isSelected: boolean) {
     const fc = runDisplayColor(run);
     const sc = runStatusColor(run.status);
-    const isSelected = this.manageMode
-      ? this.selectedIds.has(run.id)
-      : this.selectedRunId === run.id;
     const isTerminal = TERMINAL_STATUSES.has(run.status);
     const engine = resolveRunEngine(run);
     const slotId = resolveRunSlotId(run);
-    const pipelineLabel = compactRunPipelineLabel(run);
-    const disposition = dispositionLabel(run.metrics.disposition);
-    const evidenceSummary = runListEvidenceSummary(run);
-    const hasAutoRecoveryAttempt =
-      run.recoveryAttempts?.some((a) => a.triggeredBy === 'auto-recovery') ?? false;
-    const showStopAutoRecovery =
-      run.recoveryProposal?.status === 'auto-in-progress' ||
-      (run.status === 'failed' &&
-        !run.autoRecoveryDisabled &&
-        (hasAutoRecoveryAttempt || Boolean(run.recoveryProposal)));
-    const runnerBadge = renderRunnerModelBadge({ ...engine, effort: runWorkerEffort(run, engine) });
-    const progress = runProgressSummary(run);
-    // Beside the title when the row has one, otherwise first in the footer: never an extra line.
-    const evalBadge = renderEvalRunBadge(run, isEvalCandidateRun(run));
-    const cells = [
+    const runnerBadge = renderRunnerModelBadge({
+      ...engine,
+      effort: runWorkerEffort(run, engine),
+      hideDefaultEffort: true,
+    });
+    return [
       ...(showCheckbox
         ? [
             html`<div class="selector-cell">
@@ -942,7 +937,7 @@ export class RunList extends RunListState {
         class="badge status-badge"
         data-testid="runs-lifecycle"
         style="--status-color:${sc}"
-        title=${runDisplayStatus(run)}
+        title=${runStatusTooltip(run)}
         >${runDisplayStatus(run)}</span
       >`,
       html`<span data-testid="runs-flow"
@@ -969,10 +964,34 @@ export class RunList extends RunListState {
         >${slotId ?? '—'}</span
       >`,
       html`<span data-testid="runs-runner">${runnerBadge}</span>`,
+      html`<span class="created-cell" data-testid="runs-created" title=${run.createdAt}
+        >${run.createdAt.slice(0, 10)}</span
+      >`,
       html`<span class="updated-cell" data-testid="runs-updated" title=${run.updatedAt}
         >${run.updatedAt.slice(0, 10)}</span
       >`,
     ];
+  }
+
+  private renderCard(run: RunListRow, showCheckbox: boolean, showSummary = true) {
+    const timing = runElapsedTimeView({ ...run, steps: runActivityView(run)?.steps ?? run.steps });
+    const isSelected = this.manageMode
+      ? this.selectedIds.has(run.id)
+      : this.selectedRunId === run.id;
+    const pipelineLabel = compactRunPipelineLabel(run);
+    const disposition = dispositionLabel(run.metrics.disposition);
+    const evidenceSummary = runListEvidenceSummary(run);
+    const hasAutoRecoveryAttempt =
+      run.recoveryAttempts?.some((a) => a.triggeredBy === 'auto-recovery') ?? false;
+    const showStopAutoRecovery =
+      run.recoveryProposal?.status === 'auto-in-progress' ||
+      (run.status === 'failed' &&
+        !run.autoRecoveryDisabled &&
+        (hasAutoRecoveryAttempt || Boolean(run.recoveryProposal)));
+    const progress = runProgressSummary(run);
+    // Beside the title when the row has one, otherwise first in the footer: never an extra line.
+    const evalBadge = renderEvalRunBadge(run, isEvalCandidateRun(run));
+    const cells = this.renderCardCells(run, showCheckbox, isSelected);
     return renderWorkInventoryRow({
       row: {
         id: run.id,
@@ -1141,7 +1160,46 @@ export class RunList extends RunListState {
     `;
   }
 
-  private renderFamilyGroup(group: RunFamilyGroup, showCheckbox: boolean) {
+  private renderRunTableRows(
+    filtered: readonly RunListRow[],
+    familyGroups: readonly RunFamilyGroup[],
+    collapsedByFamily: ReadonlyMap<string, readonly RunListRow[]>,
+    showCheckboxes: boolean,
+  ) {
+    const showFamilyGroups = shouldShowRunFamilyGroups(
+      familyGroups,
+      collapsedByFamily,
+      this.familyFilter,
+      this.laneFilter,
+    );
+    if (!showFamilyGroups) {
+      return html`${repeat(
+        filtered,
+        (run) => run.id,
+        (run) => this.renderCard(run, showCheckboxes),
+      )}`;
+    }
+    return html`${repeat(
+      familyGroups,
+      (group) => runFamilyKey(group),
+      (group) =>
+        this.renderFamilyGroup(
+          group,
+          showCheckboxes,
+          collapsedByFamily.get(runFamilyKey(group)) ?? [],
+        ),
+    )}`;
+  }
+
+  private renderFamilyGroup(
+    group: RunFamilyGroup,
+    showCheckbox: boolean,
+    collapsedSupersededRuns: readonly RunListRow[] = [],
+  ) {
+    const familyKey = runFamilyKey(group);
+    const supersededExpanded =
+      collapsedSupersededRuns.length > 0 &&
+      Boolean(this.expandedSupersededFamilies?.has(familyKey));
     const comparePair = pickFamilyComparePair(group.runs);
     const summariesInHeader = new Set([
       group.rootRun?.summary?.trim(),
@@ -1192,102 +1250,32 @@ export class RunList extends RunListState {
             ${group.latestCreatedAt
               ? html`<span>latest ${elapsed(group.latestCreatedAt)}</span>`
               : nothing}
-            ${this.manageMode
-              ? html`
-                  <button
-                    class="action-secondary"
-                    @click=${(e: Event) => {
-                      e.stopPropagation();
-                      this.selectFamilyRuns(group.familyId, false);
-                    }}
-                  >
-                    select family
-                  </button>
-                  <button
-                    class="action-secondary"
-                    @click=${(e: Event) => {
-                      e.stopPropagation();
-                      this.selectFamilyRuns(group.familyId, true);
-                    }}
-                  >
-                    select terminal
-                  </button>
-                `
-              : nothing}
-            ${group.comparisonCount >= 2
-              ? html`
-                  <a
-                    class="family-link"
-                    href=${`#family/${group.familyId}`}
-                    @click=${(e: Event) => e.stopPropagation()}
-                  >
-                    compare ${group.comparisonCount} runs
-                  </a>
-                `
-              : comparePair
-                ? html`
-                    <a
-                      class="family-link"
-                      href=${`#runs/compare?a=${comparePair[0].id}&b=${comparePair[1].id}`}
-                      @click=${(e: Event) => e.stopPropagation()}
-                    >
-                      compare latest siblings
-                    </a>
-                  `
-                : nothing}
+            ${renderSupersededPrepareToggle(
+              familyKey,
+              collapsedSupersededRuns.length,
+              supersededExpanded,
+              () => this.toggleSupersededPrepareFamily(familyKey),
+            )}
+            ${renderFamilyHeaderActions(group, comparePair, this.manageMode, (id, terminalOnly) =>
+              this.selectFamilyRuns(id, terminalOnly),
+            )}
           </div>
         </div>
-        ${this.renderFamilySummaryRow(group, familyPR)}
+        ${renderFamilySummaryRow(group, familyPR)}
         ${repeat(
           group.runs,
           (run) => run.id,
           (run) => this.renderCard(run, showCheckbox, !summariesInHeader.has(run.summary?.trim())),
         )}
+        ${supersededExpanded
+          ? repeat(
+              collapsedSupersededRuns,
+              (run) => run.id,
+              (run) =>
+                this.renderCard(run, showCheckbox, !summariesInHeader.has(run.summary?.trim())),
+            )
+          : nothing}
       </section>
-    `;
-  }
-
-  private renderFamilySummaryRow(group: RunFamilyGroup, familyPR: PRStatus | null) {
-    const rep = group.representativeRun;
-    const repLinks = rep.links ?? [];
-    const hasSummary = Boolean(group.familySummary?.trim());
-    const hasLinks = repLinks.length > 0 || rep.prNumber != null || familyPR != null;
-    if (!hasSummary && !hasLinks) return nothing;
-    return html`
-      <div class="family-summary-row" role="row">
-        <div role="gridcell" class="family-summary-cell">
-          ${hasSummary
-            ? html`<div class="family-summary-text">${group.familySummary}</div>`
-            : nothing}
-          ${hasLinks
-            ? html`
-                <div class="family-summary-links">
-                  ${repLinks.map(
-                    (l) =>
-                      html`<a
-                        class="ext-link"
-                        href=${l.url}
-                        target="_blank"
-                        rel="noopener"
-                        @click=${(e: Event) => e.stopPropagation()}
-                        >${l.label}</a
-                      >`,
-                  )}
-                  ${rep.prNumber != null && !repLinks.some((l) => /^pr\b/i.test(l.label.trim()))
-                    ? html`<span>PR #${rep.prNumber}</span>`
-                    : nothing}
-                  ${familyPR?.title
-                    ? html`<span title=${familyPR.title}
-                        >${familyPR.title.length > 80
-                          ? familyPR.title.slice(0, 80) + '…'
-                          : familyPR.title}</span
-                      >`
-                    : nothing}
-                </div>
-              `
-            : nothing}
-        </div>
-      </div>
     `;
   }
 }

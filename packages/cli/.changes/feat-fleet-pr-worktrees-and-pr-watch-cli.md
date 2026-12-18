@@ -1,0 +1,1 @@
+- Add `farmslot pr watch list|status|pause|resume|stop|prune` for persistent PR monitors and their repair worktrees.

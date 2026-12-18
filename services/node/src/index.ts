@@ -508,6 +508,7 @@ async function handleRequest(
       case 'sources.materialize': {
         const result = await sources.materialize(
           params.lock as import('@farmslot/protocol').SourceLock,
+          params.patches as Record<string, string> | undefined,
         );
         sendResponse(frame.id, true, result, undefined, undefined, socket);
         break;

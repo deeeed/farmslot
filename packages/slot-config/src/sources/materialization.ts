@@ -21,6 +21,7 @@ import {
   type SourceNodeStatus,
 } from '@farmslot/protocol';
 
+import { sourceReceiptFacts } from './attestation.js';
 import {
   type SourceCommand,
   sourceCommand,
@@ -29,6 +30,7 @@ import {
   type SourceTreeFile,
 } from './git.js';
 import { assertSourceLock } from './lock.js';
+import { applySourcePatch, SourcePatchSnapshots } from './patches.js';
 
 export interface SourceVolume {
   publish(tree: string, image: string, mount: string): Promise<void>;
@@ -206,14 +208,17 @@ export class SourceMaterializer {
     readonly root: string,
     readonly git = new SourceGitStore(root),
     private readonly volume: SourceVolume = new ReadOnlySourceVolume(),
+    readonly patches = new SourcePatchSnapshots(path.join(root, 'patch-snapshots')),
   ) {}
 
+  /** A patched tree is its own content-addressed generation, never shared with its base. */
   private sourceKey(entry: SourceLockEntry): string {
     return sourceDigest({
       repo: entry.repo,
       commit: entry.commit,
       treeDigest: entry.treeDigest,
       format: entry.objectFormat,
+      ...(entry.patchSha256 ? { patchSha256: entry.patchSha256 } : {}),
     });
   }
 
@@ -230,12 +235,7 @@ export class SourceMaterializer {
     const stored = JSON.parse(
       await readFile(path.join(this.root, 'receipts', `${lock.digest}.json`), 'utf8'),
     ) as SourceMaterialization;
-    const facts = lock.entries.map((entry) => ({
-      sourceId: entry.sourceId,
-      commit: entry.commit,
-      treeDigest: entry.treeDigest,
-      protection: 'read-only-volume',
-    }));
+    const facts = sourceReceiptFacts(lock);
     if (
       stored.lock.digest !== lock.digest ||
       sourceDigest(stored.lock) !== sourceDigest(lock) ||
@@ -287,6 +287,8 @@ export class SourceMaterializer {
       let checked = verifiedTrees.get(key);
       if (!checked) {
         checked = (async () => {
+          // The sealed snapshot must still match its digest on every verification.
+          if (entry.patchSha256) await this.patches.read(entry.patchSha256);
           await this.volume.verify(this.mount(entry));
           return (
             (await sourceTreeIdentity(this.sourceRoot(entry), entry.objectFormat)) ===
@@ -308,6 +310,14 @@ export class SourceMaterializer {
       () => undefined,
     );
     return work;
+  }
+
+  /** Base commit plus the re-verified sealed snapshot; never a stock tree under a patched key. */
+  private async exportPatched(entry: SourceLockEntry, tree: string): Promise<void> {
+    if (!entry.patchSha256 || entry.baseCommit !== entry.commit)
+      throw new Error('Local patch base mismatch');
+    const content = await this.patches.read(entry.patchSha256);
+    await applySourcePatch(this.git, entry.repo, entry.commit, entry.objectFormat, content, tree);
   }
 
   private async publish(lock: SourceLock): Promise<SourceMaterialization> {
@@ -339,13 +349,16 @@ export class SourceMaterializer {
         await lstat(root);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        const tree = await this.git.retain(entry.repo, entry.commit, entry.objectFormat);
-        if (tree.treeDigest !== entry.treeDigest)
-          throw new Error('Fetched source does not match the lock');
         const staging = await mkdtemp(path.join(os.tmpdir(), 'farm-source-'));
         try {
           await mkdir(path.join(staging, 'tree'));
-          await this.git.export(entry.repo, tree, path.join(staging, 'tree'));
+          if (entry.patchSha256) await this.exportPatched(entry, path.join(staging, 'tree'));
+          else {
+            const tree = await this.git.retain(entry.repo, entry.commit, entry.objectFormat);
+            if (tree.treeDigest !== entry.treeDigest)
+              throw new Error('Fetched source does not match the lock');
+            await this.git.export(entry.repo, tree, path.join(staging, 'tree'));
+          }
           if (
             (await sourceTreeIdentity(path.join(staging, 'tree'), entry.objectFormat)) !==
             entry.treeDigest
@@ -376,12 +389,7 @@ export class SourceMaterializer {
         nodeId: this.nodeId,
         lockDigest: lock.digest,
         verifiedAt: new Date().toISOString(),
-        sources: lock.entries.map((entry) => ({
-          sourceId: entry.sourceId,
-          commit: entry.commit,
-          treeDigest: entry.treeDigest,
-          protection: 'read-only-volume',
-        })),
+        sources: sourceReceiptFacts(lock),
       },
     };
     const temporary = `${receiptFile}.${randomUUID()}.tmp`;

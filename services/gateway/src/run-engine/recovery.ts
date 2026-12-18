@@ -28,6 +28,7 @@ import {
 import type { ProjectVars, RawProjectJson, SlotVars } from '../core/config.js';
 import {
   currentReleaseGatewayInstance,
+  type FarmStatusSlotRow,
   RUN_CLEANUP_TOKEN_PREFIX,
   type RunCleanupIntent,
   runCleanupTokenIntent,
@@ -56,7 +57,7 @@ import { withSourcePlanning } from '../sources/runtime.js';
 
 import { pendingDecisionForRun } from './decision-projection.js';
 import { pendingReviewContinuation } from './gate-policy.js';
-import { orphanOwnerHold, REFUSED_TRIAL_CLEANUP_OWED } from './orphan-owner-hold.js';
+import { REFUSED_TRIAL_CLEANUP_OWED, resolveOrphanSlotHold } from './orphan-owner-hold.js';
 import { logOrphanReset, resetOrphanedSlot } from './orphan-slot-reset.js';
 import { pinnedDispatchRefusal } from './pinned-prepare.js';
 import {
@@ -144,6 +145,7 @@ export interface RunRecoveryCollaborators {
    * runs no engine can answer `false` for every slot.
    */
   isTerminalTeardownInFlight: (slotId: string) => boolean;
+  readSlotRow?: (slotId: string) => Promise<Readonly<FarmStatusSlotRow> | null>;
   /** Raw slot-row read, for teardown bookkeeping the fleet contract omits. */
   readSlotField: (slotId: string, field: string) => Promise<unknown>;
   getRun: (runId: string) => Run | undefined;
@@ -1601,6 +1603,7 @@ type OrphanRecoveryCollaborators = Pick<
   | 'listRuns'
   | 'loadFleetStatus'
   | 'isTerminalTeardownInFlight'
+  | 'readSlotRow'
   | 'readSlotField'
   | 'getRun'
   | 'updateRun'
@@ -1956,12 +1959,10 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
     // A closed output run retains ownership until explicit cleanup succeeds.
     // This persisted guard also survives restart, unlike the in-flight registry.
     // Releasing fences above still use their existing bounded recovery path.
-    const ownerId = await deps.readSlotField(slot.slot, 'current_run_id');
-    const owner = typeof ownerId === 'string' ? deps.getRun(ownerId) : undefined;
-    const hold = owner ? orphanOwnerHold(owner, slot.slot) : null;
-    if (owner && hold) {
+    const { ownerId, owner, hold } = await resolveOrphanSlotHold(deps, slot.slot);
+    if (hold) {
       console.log(`[run-engine] reconcile: ${slot.slot} ${hold}`);
-      if (hold === REFUSED_TRIAL_CLEANUP_OWED) deps.finishRefusedTrialCleanup?.(owner);
+      if (owner && hold === REFUSED_TRIAL_CLEANUP_OWED) deps.finishRefusedTrialCleanup?.(owner);
       continue;
     }
     logOrphanReset(slot, await resetOrphanedSlot(deps, slot, ownerId));

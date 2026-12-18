@@ -18,6 +18,8 @@ import {
 } from '../../resource-cache.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
 
+import { renderSourceComparison, sourceComparisonStyles } from './source-comparison.js';
+
 @customElement('source-status-panel')
 export class SourceStatusPanel extends LitElement {
   @property({ attribute: false }) context: SourceStatusViewContext = {
@@ -97,6 +99,7 @@ export class SourceStatusPanel extends LitElement {
     :disabled {
       opacity: 0.45;
     }
+    ${sourceComparisonStyles}
   `;
 
   connectedCallback(): void {
@@ -258,6 +261,7 @@ export class SourceStatusPanel extends LitElement {
             ${view.rows.map(
               (row) =>
                 html`<article data-source-details=${row.declaration.id}>
+                  ${renderSourceComparison(row.declaration.id, row.comparison)}
                   <p class="facts">${row.summary}</p>
                   ${row.details.map((line) => html`<p class="facts">${line}</p>`)}
                 </article>`,

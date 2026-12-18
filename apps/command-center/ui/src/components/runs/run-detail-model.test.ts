@@ -1022,3 +1022,34 @@ test('review-failed enables direct review retry and header badges avoid contradi
   assert.equal(workerBadges.statusColor, colors.statusFail);
   assert.equal(workerBadges.dispositionLabel, '');
 });
+
+test('runDetailHeaderBadges gives reconciling a plain-language tooltip while preserving other titles', () => {
+  const reconcilingBadges = runDetailHeaderBadges(makeRun({ status: 'reconciling' }));
+  assert.equal(reconcilingBadges.statusLabel, 'Reconciling');
+  assert.equal(
+    reconcilingBadges.statusTitle,
+    'Gateway is verifying live worker progress or settling an unresolved step before resuming monitoring',
+  );
+
+  const blockedBadges = runDetailHeaderBadges(makeRun({ status: 'blocked' }));
+  assert.equal(blockedBadges.statusTitle, 'Blocked');
+
+  const doneBadges = runDetailHeaderBadges(makeRun({ status: 'done' }));
+  assert.equal(doneBadges.statusTitle, undefined);
+
+  const reviewOnlyBadges = runDetailHeaderBadges(
+    makeRun({
+      status: 'review-failed',
+      metrics: { nudgeCount: 0, runner: 'claude', model: 'opus', disposition: 'fixed' },
+      steps: [
+        { name: 'dispatch', status: 'done' },
+        { name: 'monitor', status: 'done' },
+        { name: 'review', status: 'failed' },
+      ],
+    }),
+  );
+  assert.equal(
+    reviewOnlyBadges.statusTitle,
+    'Only the review step failed; the implementation work is preserved',
+  );
+});

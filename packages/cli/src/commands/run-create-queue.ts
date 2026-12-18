@@ -45,7 +45,12 @@ export async function createRunOrQueueReview(
     if (
       !(error instanceof GatewayRpcError) ||
       !isReviewCapacityRefusal(error) ||
-      params.flowType !== 'review-pr'
+      params.flowType !== 'review-pr' ||
+      // Queued requests persist; local patch bytes are only sealed by a direct create.
+      (Array.isArray(params.sourceSelections) &&
+        params.sourceSelections.some(
+          (selection: { selection?: unknown }) => selection.selection === 'local-patch',
+        ))
     )
       throw error;
     const { item } = await ctx.client.call<DispatchQueueAddResult>(

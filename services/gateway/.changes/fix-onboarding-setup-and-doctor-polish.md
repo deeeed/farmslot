@@ -1,0 +1,1 @@
+- Prevent newly pushed unslugged drops from self-evicting or starving when drop history is filled with slugged drops by never evicting index 0 and reserving recent unslugged slots before preferring unslugged eviction.

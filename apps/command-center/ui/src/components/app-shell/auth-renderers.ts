@@ -60,24 +60,33 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
 
         <div class="onboarding-grid">
           <article class="onboarding-card">
-            <h2>1. Install Farmslot</h2>
-            <p>Use the one-line installer on the machine that should run the gateway.</p>
-            <pre>
-curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | bash</pre
-            >
+            <h2>1. Install with your team setup</h2>
+            <p>
+              Run your team pack bootstrapper or installer on the machine that hosts your gateway
+              and worker node.
+            </p>
+            <p>
+              Already have a running gateway? Skip straight to step 3 with your connect link or
+              gateway URL.
+            </p>
           </article>
 
           <article class="onboarding-card">
-            <h2>2. Start the gateway</h2>
-            <p>From your checkout or workspace, start the local Command Center gateway.</p>
+            <h2>2. Start or check your gateway</h2>
+            <p>On your host machine, start the local gateway and print a browser connect link.</p>
             <pre>farmslot up</pre>
-            <p>For a repo checkout, the developer shortcut is:</p>
-            <pre>bash scripts/dev.sh</pre>
+            <p>
+              Check the local runtime and connected nodes at any time with
+              <code>farmslot doctor</code>.
+            </p>
           </article>
 
           <article class="onboarding-card onboarding-card-wide">
             <h2>3. Connect this browser</h2>
-            <p>Paste the connect URL from <code>farmslot up</code>, or paste a gateway URL.</p>
+            <p>
+              Paste the connect URL from <code>farmslot up</code>, or enter an existing gateway URL
+              and sign in with your gateway token or password.
+            </p>
             <form
               class="onboarding-connect"
               @submit=${(event: Event) => applyOnboardingConnection(host, event)}

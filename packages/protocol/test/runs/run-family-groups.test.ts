@@ -8,6 +8,7 @@ import {
   selectRecentRunFamilyGroups,
   sortRunsForFamilyView,
 } from '../../src/runs/run-family-groups.js';
+import { partitionSupersededPrepareRuns } from '../../src/runs/run-list-view.js';
 
 function run(overrides: Partial<Run>): Run {
   return {
@@ -335,4 +336,39 @@ test('groupRunsByFamily counts active runs with the run-list active rule', () =>
   ]);
 
   assert.equal(group.activeCount, 3);
+});
+
+test('partitionSupersededPrepareRuns collapsedByFamily keys align with groupRunsByFamily keys', () => {
+  const failedPrepare = run({
+    id: 'prep-fail',
+    familyId: 'fam-align',
+    status: 'failed',
+    createdAt: '2026-04-15T08:00:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'failed' },
+      { name: 'dispatch', status: 'pending' },
+    ],
+  });
+  const passing = run({
+    id: 'pass-run',
+    familyId: 'fam-align',
+    parentRunId: 'prep-fail',
+    status: 'monitoring',
+    createdAt: '2026-04-15T08:10:00.000Z',
+    steps: [{ name: 'prepare', status: 'done' }],
+  });
+
+  const { visible, collapsedByFamily } = partitionSupersededPrepareRuns([passing, failedPrepare]);
+  const groups = orderFamilyGroupsByRunList(visible);
+
+  assert.equal(groups.length, 1);
+  const groupKey = `${groups[0].project}::${groups[0].familyId}`;
+  assert.deepEqual(
+    groups[0].runs.map((item) => item.id),
+    ['pass-run'],
+  );
+  assert.deepEqual(
+    (collapsedByFamily.get(groupKey) ?? []).map((item) => item.id),
+    ['prep-fail'],
+  );
 });

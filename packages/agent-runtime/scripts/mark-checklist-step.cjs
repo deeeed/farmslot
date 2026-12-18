@@ -509,7 +509,7 @@ function assertRecipeAttemptSelected(taskDir) {
   for (const name of attempts) {
     try {
       const summary = JSON.parse(fs.readFileSync(path.join(runs, name, 'summary.json'), 'utf8'));
-      if (summary.status === 'pass') passed.push(name);
+      if (summary.status === 'pass' && summary.stopAfterNode === undefined) passed.push(name);
     } catch (error) {
       unreadable.push(`recipe-runs/${name}/summary.json (${error.message})`);
     }

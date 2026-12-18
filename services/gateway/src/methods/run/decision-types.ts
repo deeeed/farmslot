@@ -64,6 +64,7 @@ export interface RunResolveDecisionDependencies {
     Pick<Awaited<ReturnType<typeof admittedFailureSnapshot>>, 'snapshotHash' | 'sources'>
   >;
   resumeRun?: (runId: string) => Promise<void>;
+  isRunEngineDriven?: (runId: string) => boolean;
   cancelRun?: (params: RunCancelParams) => Promise<unknown>;
   assertReviewLaunchAllowed?: typeof assertReviewLaunchStateForSlot;
   /**
