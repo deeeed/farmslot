@@ -326,3 +326,58 @@ test('superseded failed prepare attempts collapse behind a family disclosure tog
   assert.match(deepLinkHtml, /data-testid=runs-row-prep-fail-1/);
   assert.doesNotMatch(deepLinkHtml, /runs-superseded-prepare-toggle/);
 });
+
+test('runStatusTooltip and runs list badge explain reconciling status while preserving other tooltips', async (t) => {
+  installFakeGateway(t);
+  const { RECONCILING_STATUS_TOOLTIP, runStatusTooltip } =
+    await import('./run-display-primitives.js');
+  const { updateRuns } = await import('../../state.js');
+  const { RunList } = await import('./run-list.js');
+
+  const reconcilingRun = makeRun('reconciling-1', { status: 'reconciling' });
+  const monitoringRun = makeRun('monitoring-1', { status: 'monitoring' });
+  const postingReconcilingRun = makeRun('posting-1', {
+    status: 'reconciling',
+    decisions: [
+      {
+        id: 'dec-posting',
+        type: 'engine_review_posting',
+        title: 'Posting decision',
+        description: 'Choose posting action',
+        createdAt: '2026-11-05T10:00:00.000Z',
+        actions: [],
+      },
+    ],
+  });
+
+  assert.equal(runStatusTooltip(reconcilingRun), RECONCILING_STATUS_TOOLTIP);
+  assert.equal(
+    runStatusTooltip(reconcilingRun),
+    'Gateway is verifying live worker progress or settling an unresolved step before resuming monitoring',
+  );
+  assert.equal(runStatusTooltip(monitoringRun), 'monitoring');
+  assert.equal(runStatusTooltip(monitoringRun, undefined), undefined);
+  assert.equal(runStatusTooltip(postingReconcilingRun), 'Waiting for posting decision');
+
+  updateRuns([reconcilingRun, monitoringRun], {
+    summaryMeta: {
+      totalCount: 2,
+      summaryRunCount: 2,
+      isTruncated: false,
+      scope: 'returned-runs',
+    },
+    familySummaries: [],
+    projectAnalytics: [],
+  });
+  const html = renderExpandedText(
+    createRunListView(RunList, {
+      runs: [reconcilingRun, monitoringRun],
+      tab: 'active',
+    }).render(),
+  );
+  assert.ok(
+    html.includes(`title=${RECONCILING_STATUS_TOOLTIP}`),
+    'reconciling badge should use explanatory tooltip',
+  );
+  assert.ok(html.includes('title=monitoring'), 'non-reconciling badge should preserve status');
+});

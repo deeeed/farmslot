@@ -20,7 +20,11 @@ import {
   resolveEngineDecision,
 } from '../../run-engine/engine-decisions.js';
 import { isGateDecision, supersedeStaleHumanGateDecisions } from '../../run-engine/gate-policy.js';
-import { applyChainedRunEngineFlags, startRun } from '../../run-engine/orchestrator.js';
+import {
+  applyChainedRunEngineFlags,
+  isRunEngineDriven,
+  startRun,
+} from '../../run-engine/orchestrator.js';
 import { runSupersededSince } from '../../run-engine/run-generation.js';
 import { resolveMonitorDecision } from '../../run-engine/run-monitor.js';
 import {
@@ -186,6 +190,24 @@ async function resumeUnblockedEngine(
   });
 }
 
+/**
+ * Allows a stranded `reconciling` run whose in-memory monitor loop was lost across
+ * a gateway restart to resume once its monitor decision resolves.
+ */
+function canResumeReconcilingMonitorRun(
+  run: Run,
+  card: RunDecision | undefined,
+  dependencies: RunResolveDecisionDependencies,
+): boolean {
+  return (
+    run.status === 'reconciling' &&
+    card?.payload?.kind !== 'output-review' &&
+    !run.reviewWorkspaceTarget &&
+    run.steps.some((s) => s.name === PipelineSteps.MONITOR && s.status === 'running') &&
+    !(dependencies.isRunEngineDriven ?? isRunEngineDriven)(run.id)
+  );
+}
+
 async function handleDeferredDecisionContinuation(
   params: RunResolveDecisionParams,
   emit: RunEmit,
@@ -231,7 +253,12 @@ async function handleDeferredDecisionContinuation(
       );
       return;
     }
-  } else if (!['blocked', 'human-gating'].includes(afterResolve.status)) return;
+  } else if (
+    !['blocked', 'human-gating'].includes(afterResolve.status) &&
+    !canResumeReconcilingMonitorRun(afterResolve, card, dependencies)
+  ) {
+    return;
+  }
 
   // ADR-054 `free-slot`: this timer resumes a run whose engine loop was lost.
   // A gate-parked run is not that — resuming would enter FINALIZE against a

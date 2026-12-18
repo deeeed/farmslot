@@ -34,11 +34,7 @@ import type { LightboxItem } from '../shared/media-lightbox-types.js';
 import { desiredRecipeRunId } from '../shared/recipe-run-selection-model.js';
 import type { ResourceQueryController } from '../shared/resource-query-controller.js';
 
-import {
-  isActiveInteractiveDevRun,
-  isInteractiveCompletionAwaitingOperator,
-} from './run-pipeline-step-display.js';
-export { isActiveInteractiveDevRun, isInteractiveCompletionAwaitingOperator };
+import { runStatusTooltip } from './run-display-primitives.js';
 import {
   collectRunEvidenceArtifacts,
   dispositionColor,
@@ -47,6 +43,10 @@ import {
   isReviewStepOnlyFailure,
   runStatusColor,
 } from './run-utils.js';
+export {
+  isActiveInteractiveDevRun,
+  isInteractiveCompletionAwaitingOperator,
+} from './run-pipeline-step-display.js';
 
 function recordValue(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
@@ -102,7 +102,7 @@ export function runDetailHeaderBadges(run: RunListRow): RunDetailHeaderBadges {
     statusColor,
     statusTitle: reviewOnlyFailure
       ? 'Only the review step failed; the implementation work is preserved'
-      : activityLabel,
+      : runStatusTooltip(run, activityLabel),
     isActivityLabel: Boolean(activityLabel || reviewOnlyFailure),
     dispositionLabel: isFixedWithReviewFailure ? 'impl: fixed' : rawDisposition,
     dispositionColor: isFixedWithReviewFailure

@@ -70,6 +70,7 @@ import {
 
 import { familyRunHash } from './family-observability-url-state.js';
 import { standaloneRunDetailHash } from './run-detail-url-state.js';
+import { runStatusTooltip } from './run-display-primitives.js';
 import { archiveRunSelection } from './run-list-archive.js';
 import {
   renderRunListFilterBar,
@@ -945,7 +946,7 @@ export class RunList extends RunListState {
         class="badge status-badge"
         data-testid="runs-lifecycle"
         style="--status-color:${sc}"
-        title=${runDisplayStatus(run)}
+        title=${runStatusTooltip(run)}
         >${runDisplayStatus(run)}</span
       >`,
       html`<span data-testid="runs-flow"
