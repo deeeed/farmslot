@@ -65,6 +65,16 @@ Each node intent should explain the current human-visible goal, not repeat the a
 
 Prefer state/log assertions for non-visual claims. For visual claims, wait for the claimed target and inspect the captured image. One artifact should map clearly to one proof target.
 
+## Command node helper paths
+
+A `command` node's helper path must be a static path relative to the target; tokens ending in `.ts/.js/.sh` are preflighted as files.
+
+Before execution, the runner binds helper scripts referenced by `command` nodes for provenance and rejects any path it cannot resolve as a regular file from the target root:
+
+- Do not interpolate helper paths with shell expansions such as `$(git rev-parse --show-toplevel)/scripts/check.sh` or `${REPO}/probe.js`; write the static relative path `scripts/check.sh` instead.
+- Do not pass git object specs ending in a script extension such as `git show HEAD:packages/core/src/index.ts`; tokens ending in `.ts`, `.js`, `.mjs`, `.cjs`, `.sh`, or `.py` are checked as files on disk relative to the target root.
+- Do not pass package-relative test or script paths that rely on a nested `cwd`; pass the path relative to the target root (for example `yarn vitest run --project packages/foo packages/foo/src/bar.test.ts`).
+
 ## Library review checklist
 
 - The id follows the `recipes/` path and is easy to guess.

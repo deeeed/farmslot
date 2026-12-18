@@ -1,0 +1,3 @@
+- Add a bounded `capture-helper` daemon health and age preflight probe before recorded runs to recover orphaned sockets and idle stale daemons safely while preserving active foreign leases and failing fast on wedged daemons or persistent streams.
+- Write the task acceptance ledger and `latest-valid-recipe-run.json` pointer when a passing recipe run is bound via `RECIPE_TASK_DIR` or `FARMSLOT_TASK_DIR` (including direct project runners and `recipe-runner` CLI runs).
+- Export `commandHelperPaths` with explicit static-path preflight errors stating that `command` node helper paths must be static paths relative to the target and `.ts`/`.js`/`.sh` tokens are preflighted as files.

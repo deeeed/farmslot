@@ -66,12 +66,16 @@ setInterval(()=>{},1000);
   };
 }
 
-const recorderFor = (helper: string, captureSlotWaitMs: number) =>
+const recorderFor = (dir: string, helper: string, captureSlotWaitMs: number) =>
   createCaptureHelperVideoRecorder({
     captureHelperPath: helper,
     captureSlotWaitMs,
     captureSlotPollMs: 50,
     platform: 'darwin',
+    preflight: {
+      lockPath: path.join(dir, 'host.lock'),
+      socketPath: path.join(dir, 'host.sock'),
+    },
   });
 
 const request = (dir: string, signal?: AbortSignal) => ({
@@ -86,7 +90,7 @@ test('a recording waits for another slot to release the host capture slot', asyn
   if (process.platform === 'win32') return t.skip('shebang helper');
   const fixture = await helperFixture(t);
   const freed = fixture.freeAfterRefusal('record');
-  const active = await recorderFor(fixture.helper, 10_000).start(request(fixture.dir));
+  const active = await recorderFor(fixture.dir, fixture.helper, 10_000).start(request(fixture.dir));
   const result = await active.stop();
   await freed;
   assert.ok((await fixture.attempts('record')) > 1, 'the busy refusal was retried');
@@ -97,7 +101,7 @@ test('a refusal after the early-exit window still waits instead of failing the f
   if (process.platform === 'win32') return t.skip('shebang helper');
   const fixture = await helperFixture(t, { refuseAfterMs: 600 });
   const freed = fixture.freeAfterRefusal('record');
-  const active = await recorderFor(fixture.helper, 10_000).start(request(fixture.dir));
+  const active = await recorderFor(fixture.dir, fixture.helper, 10_000).start(request(fixture.dir));
   await active.stop();
   await freed;
   assert.ok((await fixture.attempts('record')) > 1);
@@ -107,7 +111,7 @@ test('run-start doctor waits for the slot instead of failing on capture_busy', a
   if (process.platform === 'win32') return t.skip('shebang helper');
   const fixture = await helperFixture(t);
   const freed = fixture.freeAfterRefusal('doctor');
-  const doctor = await recorderFor(fixture.helper, 10_000).doctor!();
+  const doctor = await recorderFor(fixture.dir, fixture.helper, 10_000).doctor!();
   await freed;
   assert.equal(doctor.ok, true, doctor.message);
   assert.ok((await fixture.attempts('doctor')) > 1);
@@ -116,7 +120,7 @@ test('run-start doctor waits for the slot instead of failing on capture_busy', a
 test('a slot held past the bound fails with the capture-slot reason', async (t) => {
   if (process.platform === 'win32') return t.skip('shebang helper');
   const fixture = await helperFixture(t);
-  const recorder = recorderFor(fixture.helper, 1_000);
+  const recorder = recorderFor(fixture.dir, fixture.helper, 1_000);
   await assert.rejects(
     recorder.start(request(fixture.dir)),
     /Waited 1 s for this host's capture slot; another capture-helper command, likely a recording in another slot, holds it \(capture_busy; lock \/tmp\/capture-helper-<uid>\.lock\)/,
@@ -134,7 +138,9 @@ test('a cancelled run stops waiting for the slot and starts nothing later', asyn
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 200);
   const startedAt = Date.now();
-  const start = recorderFor(fixture.helper, 60_000).start(request(fixture.dir, controller.signal));
+  const start = recorderFor(fixture.dir, fixture.helper, 60_000).start(
+    request(fixture.dir, controller.signal),
+  );
   await assert.rejects(start, {
     name: 'AbortError',
   });

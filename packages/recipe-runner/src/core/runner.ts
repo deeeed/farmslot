@@ -28,7 +28,6 @@ import {
   type RecordingSegmentRef,
   selectRepairClaimSources,
   validateRecipeRecordingTarget,
-  validateRecipeRepairScope,
 } from '@farmslot/protocol';
 
 import { proofDocument } from '../evidence/assertions.js';
@@ -108,6 +107,11 @@ import { boundRecording } from './recording-limits.js';
 import { startSegmentedRecording } from './recording-segments.js';
 import { RecipeResolutionError } from './resolution-error.js';
 import {
+  assertRecipeRepairRequest,
+  maybeSyncTaskAcceptance,
+  resolveEffectiveTaskClaims,
+} from './task-acceptance.js';
+import {
   buildRecipeExecutionPlan,
   enforceRecipeExecutionPlan,
   recipeSourceForRequest,
@@ -163,6 +167,7 @@ interface ResolvedRecipeRun {
   proofNodeIds: ReadonlySet<string>;
   recordingRequired: boolean;
   videoOptions: RecipeVideoRecordingOptions & { mode: 'off' | 'full-run' };
+  resolvedClaims?: readonly import('@farmslot/protocol').RecipeClaimDeclaration[];
 }
 
 export function defineActionHandler(adapter: ActionHandler): ActionHandler {
@@ -366,16 +371,11 @@ class DefaultRecipeRunner implements RecipeRunner {
       recipes: dependencyResolution.recipes,
       actionManifest: this.#actionManifest,
     });
-    const evidencePlan = planRecipeEvidence(
-      proofDocument(recipe),
-      new Map(
-        [...dependencyResolution.recipes].map(([ref, entry]) => [
-          ref,
-          proofDocument(entry.document),
-        ]),
-      ),
-      request.claims,
+    const resolvedClaims = resolveEffectiveTaskClaims(request, projectRoot, artifactsDir, env);
+    const depProofDocs = new Map(
+      [...dependencyResolution.recipes].map(([ref, entry]) => [ref, proofDocument(entry.document)]),
     );
+    const evidencePlan = planRecipeEvidence(proofDocument(recipe), depProofDocs, resolvedClaims);
     dependencyResolution.document.flow = buildRecipeInvocationTree({
       rootRef,
       root: recipe,
@@ -432,6 +432,7 @@ class DefaultRecipeRunner implements RecipeRunner {
       proofNodeIds,
       recordingRequired: needsUi,
       videoOptions,
+      resolvedClaims,
     };
   }
 
@@ -452,6 +453,7 @@ class DefaultRecipeRunner implements RecipeRunner {
       proofNodeIds,
       recordingRequired,
       videoOptions,
+      resolvedClaims,
     } = await this.#resolveRequest(request);
     enforceRecipeExecutionPlan(executionPlan, request, this.#blockedCapabilities);
     const startedAt = new Date();
@@ -485,7 +487,7 @@ class DefaultRecipeRunner implements RecipeRunner {
       recipe,
       params,
       startedAt.toISOString(),
-      request.claims,
+      resolvedClaims,
       recipeRunId,
       runSource,
     );
@@ -1172,28 +1174,17 @@ class DefaultRecipeRunner implements RecipeRunner {
         ...artifactWriter.list().map((entry) => entry.path),
       ],
     };
-    const packageValidation = validateRecordedEvidencePackage(packageInput);
-    let retainedPackageBytes = 0;
-    if (comparisons.references.length)
-      for (const file of new Set([
-        ...artifactWriter.list().map((entry) => entry.path),
-        'artifact-manifest.json',
-      ]))
-        retainedPackageBytes += (await statFileWithinRoot(artifactsDir, file)).size;
-    if (retainedPackageBytes + comparisons.retainedBytes > totalByteBudget)
-      throw new Error(
-        'The selected package and comparison dependencies exceed the execution byte budget.',
-      );
-    if (packageValidation.status === 'invalid') {
-      throw new Error(
-        `Generated artifact package is invalid: ${packageValidation.findings
-          .map((finding) => `${finding.code} ${finding.path}`)
-          .join(', ')}`,
-      );
-    }
+    await assertEvidencePackageWithinBudget(
+      packageInput,
+      artifactWriter,
+      artifactsDir,
+      comparisons,
+      totalByteBudget,
+    );
 
     if (finalizationFailed) throw finalizationError;
     if (repair) result.selectedClaims = selectedRecipeClaims(packageInput);
+    maybeSyncTaskAcceptance(request, projectRoot, env, result, this.#logger);
     return result;
   }
 
@@ -1755,25 +1746,33 @@ async function assertVideoOutputReady(outputPath: string): Promise<void> {
   if (stats.size <= 0) throw new Error(`Recording output is empty: ${outputPath}`);
 }
 
-/** A repair is a complete execution of the full registration under a valid gateway scope. */
-function assertRecipeRepairRequest(request: RecipeRunRequest): void {
-  const { scope, sourceRoots } = request.repairScope!;
-  const validation = validateRecipeRepairScope(scope);
-  const refuse = (message: string) => {
-    throw new RecipeResolutionError(
-      'RECIPE_REPAIR_SCOPE_INVALID',
-      message,
-      'run the repair recipe from its task while the gateway repair is active',
+async function assertEvidencePackageWithinBudget(
+  packageInput: Parameters<typeof validateRecordedEvidencePackage>[0],
+  artifactWriter: JsonArtifactWriter,
+  artifactsDir: string,
+  comparisons: { references: readonly unknown[]; retainedBytes: number },
+  totalByteBudget: number,
+): Promise<void> {
+  const packageValidation = validateRecordedEvidencePackage(packageInput);
+  let retainedPackageBytes = 0;
+  if (comparisons.references.length) {
+    for (const file of new Set([
+      ...artifactWriter.list().map((entry) => entry.path),
+      'artifact-manifest.json',
+    ])) {
+      retainedPackageBytes += (await statFileWithinRoot(artifactsDir, file)).size;
+    }
+  }
+  if (retainedPackageBytes + comparisons.retainedBytes > totalByteBudget) {
+    throw new Error(
+      'The selected package and comparison dependencies exceed the execution byte budget.',
     );
-  };
-  if (validation.status !== 'valid')
-    refuse(
-      `Repair scope is invalid: ${validation.findings.map((finding) => finding.message).join(' ')}`,
+  }
+  if (packageValidation.status === 'invalid') {
+    throw new Error(
+      `Generated artifact package is invalid: ${packageValidation.findings
+        .map((finding) => `${finding.code} ${finding.path}`)
+        .join(', ')}`,
     );
-  if (request.stopAfterNode !== undefined) refuse('A repair must run its complete graph.');
-  if (digestRecipeDocument(request.claims ?? null) !== digestRecipeDocument(scope.claims))
-    refuse('A repair must keep the full task registration.');
-  for (const source of scope.sources)
-    if (!sourceRoots[source.recipeRunId])
-      refuse(`Repair source ${source.recipeRunId} is not available to this task.`);
+  }
 }

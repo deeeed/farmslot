@@ -29,6 +29,7 @@ export {
   STANDARD_UI_ACTIONS,
 } from './adapters/ui.js';
 export { RECIPE_PENDING_FLOW_FILE } from './core/artifact-destination.js';
+export { COMMAND_HELPER_PATH_RULE, commandHelperPaths } from './core/command-helper-paths.js';
 export {
   type ResolvedRecipeDependencies,
   resolveRecipeDependencies,
@@ -134,6 +135,13 @@ export {
   type RecipeSuiteVerdictInput,
 } from './core/suite.js';
 export {
+  defaultBoundTaskArtifactsDir,
+  isSelectableTaskAttemptDir,
+  loadBoundTaskClaims,
+  resolveBoundTaskDir,
+  syncTaskAcceptanceLedger,
+} from './core/task-acceptance.js';
+export {
   buildRecipeExecutionPlan,
   enforceRecipeExecutionPlan,
   recipeSourceForRequest,
@@ -188,6 +196,18 @@ export {
   recordCaptureInterruptionInPackage,
   runCaptureInterruption,
 } from './recording/capture-helper-interruption.js';
+export type {
+  CaptureHelperLockDiagnostic,
+  CaptureHelperPreflightOptions,
+  CaptureHelperPreflightResult,
+} from './recording/capture-helper-preflight.js';
+export {
+  inspectCaptureLockOnBusy,
+  parseCaptureLockMarker,
+  parsePsEtimeMs,
+  preflightCaptureHelper,
+  resolveCaptureHelperPaths,
+} from './recording/capture-helper-preflight.js';
 export { readCaptureHelperTiming } from './recording/capture-helper-timing.js';
 export type { CdpVideoRecorderOptions } from './recording/cdp-video-recorder.js';
 export { createCdpVideoRecorder } from './recording/cdp-video-recorder.js';

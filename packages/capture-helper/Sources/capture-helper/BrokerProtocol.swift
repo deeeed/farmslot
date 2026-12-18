@@ -82,6 +82,29 @@ struct BrokerHello: Codable {
     let protocolVersion: Int
     let brokerVersion: String
     let brokerPid: Int32
+    let brokerStartedAtUnixSeconds: Int64?
+    let activeSessionCount: Int?
+
+    init(
+        protocolVersion: Int,
+        brokerVersion: String,
+        brokerPid: Int32,
+        brokerStartedAtUnixSeconds: Int64? = nil,
+        activeSessionCount: Int? = nil
+    ) {
+        self.protocolVersion = protocolVersion
+        self.brokerVersion = brokerVersion
+        self.brokerPid = brokerPid
+        self.brokerStartedAtUnixSeconds = brokerStartedAtUnixSeconds
+        self.activeSessionCount = activeSessionCount
+    }
+}
+
+struct BrokerRuntimeInfo: Sendable {
+    let pid: Int32
+    let startedAtUnixSeconds: Int64
+    let activeSessionCount: Int
+    let socketPath: String
 }
 
 struct BrokerSessionRequest: Codable {

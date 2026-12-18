@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { RecipeNodeEvent } from '@farmslot/adapter-sdk';
 import type { RecipeValidationFinding } from '@farmslot/protocol';
 import {
+  isSelectableTaskAttemptDir,
   type RecipeLibrarySource,
   type RecipeRunResult,
   redactRecipeParams,
@@ -955,8 +956,7 @@ export function recipeRunAttemptsRoot(
   return path.dirname(layoutArtifactsDir(target, taskDir, runAttemptLayout('attempt')));
 }
 
-// The task's acceptance ledger from the recipe's proof targets. The run's result
-// stands either way: a ledger the run can't write is a warning, not a failure.
+// Write the task's acceptance ledger from the recipe's proof targets before moving the selection pointer.
 function recordRunAcceptance(
   taskDir: string | null,
   target: string,
@@ -964,20 +964,19 @@ function recordRunAcceptance(
 ): void {
   try {
     if (!taskDir || result.status !== 'pass') return;
-    if (!attemptSelection.recordRecipeAttemptSelection(taskDir, path.dirname(result.tracePath)))
-      return;
+    const attemptDir = path.dirname(result.tracePath);
+    if (!isSelectableTaskAttemptDir(taskDir, attemptDir)) return;
     const { recorded, refused } = recordRecipeAcceptance(taskDir, target, result);
+    attemptSelection.recordRecipeAttemptSelection(taskDir, attemptDir);
     for (const reason of refused) console.error(`acceptance ledger: not recorded ${reason}`);
-    if (recorded.length > 0 && recorded.every((entry) => entry.evidence.length === 0)) {
+    if (recorded.length > 0 && recorded.every((entry) => entry.evidence.length === 0))
       console.error(
-        `acceptance ledger: verdicts recorded with no evidence inside the task dir (artifacts dir: ${path.dirname(result.tracePath)})`,
+        `acceptance ledger: verdicts recorded with no evidence inside the task dir (artifacts dir: ${attemptDir})`,
       );
-    }
   } catch (error) {
     // The stack too: an unexpected error here is a bug, not a ledger state.
-    console.error(
-      `acceptance ledger: not written: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
-    );
+    const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    console.error(`acceptance ledger: not written: ${detail}`);
   }
 }
 
