@@ -333,7 +333,10 @@ export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp):
           continue;
         }
         const value = normalizeCodeSpanValue(markdown.slice(i + tickLen, codeEnd - tickLen));
-        if (fileLink.test(value) && !/[<>]/.test(value)) {
+        if (bareDropViewLink(value) === value && !/[<>]/.test(value)) {
+          const escaped = value.replace(/[\\[\]&]/g, '\\$&');
+          edits.push({ start: i, end: codeEnd, content: `[\`${escaped}\`](<${value}>)` });
+        } else if (fileLink.test(value) && !/[<>]/.test(value)) {
           const escaped = value.replace(/[\\[\]&]/g, '\\$&');
           edits.push({ start: i, end: codeEnd, content: `[${escaped}](<${escaped}>)` });
         }

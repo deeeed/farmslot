@@ -43,6 +43,7 @@ import {
   scaffoldRequiredFiles,
 } from '@farmslot/slot-config';
 
+import { packCloneTarget, runGitClone, slotCloneTarget } from './clone-progress.js';
 import { gitOriginUrl, isShallowRepo } from './git-probe.js';
 import {
   decideAddAction,
@@ -162,6 +163,7 @@ export function resolvePackSource(
   source: string,
   ws: Workspace,
   stdio: 'inherit' | [number, number, number] = 'inherit',
+  info?: (msg: string) => void,
 ): string {
   if (isGitPackSource(source)) {
     const dest = resolvePackCheckoutDir(ws.root, source);
@@ -187,10 +189,7 @@ export function resolvePackSource(
       mkdirSync(join(ws.root, 'packs'), { recursive: true });
       // Clone the pack shell, then init/update submodules at each project's
       // tracked branch (usually main) — not the stale gitlink in the pack commit.
-      run('git', ['clone', '--quiet', source, dest], {
-        cwd: ws.root,
-        stdio,
-      });
+      runGitClone(stdio, packCloneTarget(source, dest), ws.root, run, info);
       updatePackSubmodules(dest, ws, stdio);
     }
     return dest;
@@ -784,16 +783,12 @@ function cloneSlotRepo(
   } else if (reference) {
     // Borrow objects from the local checkout, then copy them in: a full, independent clone
     // without network cost and without sharing that checkout's worktree branch locks.
-    run(
-      'git',
-      ['clone', '--quiet', '--reference-if-able', reference, '--dissociate', url, repoPath],
-      { cwd: '/', stdio },
-    );
+    runGitClone(stdio, slotCloneTarget(url, repoPath, reference), '/', run, progress.info);
     assertDefaultBranchCheckable(repoPath, defaultBranch);
     progress.step({ label: `repo cloned (reference ${reference})`, detail: repoPath });
     return;
   }
-  run('git', ['clone', '--quiet', '--filter=blob:none', url, repoPath], { cwd: '/', stdio });
+  runGitClone(stdio, slotCloneTarget(url, repoPath), '/', run, progress.info);
   assertDefaultBranchCheckable(repoPath, defaultBranch);
   progress.step({ label: `repo cloned (blobless)`, detail: repoPath });
 }
@@ -1162,7 +1157,7 @@ function projectAddLocked(
     progress.step({ label: 'workspace state initialized', detail: ws.statePath });
   }
 
-  const packDir = resolvePackSource(source, ws, childStdio(progress));
+  const packDir = resolvePackSource(source, ws, childStdio(progress), progress.info);
   const { pack, errors } = validatePackDir(packDir, workspacePoolDir(ws, state));
   if (!pack) {
     throw new AddError(`invalid pack at ${packDir}:\n  - ${errors.join('\n  - ')}`);
