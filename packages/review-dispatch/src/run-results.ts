@@ -131,7 +131,7 @@ export function isComparisonReplayRun(
   return run.completionPolicy === 'artifact-only';
 }
 
-function runResultsCopy(run: Run, isReplay: boolean, hasRetainedFiles: boolean): string {
+function runResultsCopy(run: Run, isReplay: boolean, hasRetainedOutputFiles: boolean): string {
   if (run.resultDecisionReceipt?.action === 'accept-result') {
     return `Accepted without publishing${run.resultDecisionReceipt.reason ? `: ${run.resultDecisionReceipt.reason}` : '.'}`;
   }
@@ -142,7 +142,7 @@ function runResultsCopy(run: Run, isReplay: boolean, hasRetainedFiles: boolean):
     return 'The worker delivered this result. It waits for a decision.';
   }
   if (run.output?.workerFinished) {
-    return Boolean(run.output.captureError) && !hasRetainedFiles
+    return Boolean(run.output.captureError) && !hasRetainedOutputFiles
       ? 'The worker has finished, but output files could not be retrieved. Retry Sync artifacts once the worker host is reachable.'
       : 'The worker has finished. Read its findings and coverage gaps before reviewing the output. Reviewing does not change the verdict or publish anything.';
   }
@@ -162,7 +162,7 @@ export function runResultsSummary(run: Run, artifactCount: number): RunResultsSu
   const isReplay = isComparisonReplayRun(run);
   const completeStep = run.steps.find((step) => step.name === 'complete');
   const hasOutput = Boolean(run.output);
-  const hasRetainedFiles = artifactCount > 0 || (run.output?.artifactManifest?.length ?? 0) > 0;
+  const hasRetainedOutputFiles = (run.output?.artifactManifest?.length ?? 0) > 0;
   return {
     // A review-workspace run shows its review process instead of a results card.
     shouldRender:
@@ -174,7 +174,7 @@ export function runResultsSummary(run: Run, artifactCount: number): RunResultsSu
     status:
       completeStep?.status ??
       (run.status === 'done' ? 'done' : run.status === 'failed' ? 'failed' : 'pending'),
-    copy: runResultsCopy(run, isReplay, hasRetainedFiles),
+    copy: runResultsCopy(run, isReplay, hasRetainedOutputFiles),
     showEvalPackageHint: isReplay && Boolean(run.startRef),
     emptyMessage: run.output?.captureError
       ? `Could not retrieve worker files: ${run.output.captureError}`

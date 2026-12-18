@@ -230,6 +230,13 @@ test('workerFinished with a failed first capture and empty manifest surfaces ret
     lane: 'comparison',
     completionPolicy: 'artifact-only',
     status: 'blocked',
+    steps: [
+      {
+        name: 'monitor',
+        status: 'done',
+        outputs: { workerSignal: { status: 'complete', reportPath: 'artifacts/report.md' } },
+      },
+    ],
     output: {
       workerFinished: true,
       capturedAt: '2026-12-18T10:25:00.000Z',
@@ -238,8 +245,10 @@ test('workerFinished with a failed first capture and empty manifest surfaces ret
       captureError: 'SSH artifact transfer timed out',
     },
   });
-  const summary = runResultsSummary(failedCapture, 0);
-  assert.match(summary.copy, /output files could not be retrieved/i);
-  assert.doesNotMatch(summary.copy, /Read its findings/i);
-  assert.match(summary.emptyMessage, /SSH artifact transfer timed out/);
+  for (const reportedCount of [0, 1]) {
+    const summary = runResultsSummary(failedCapture, reportedCount);
+    assert.match(summary.copy, /output files could not be retrieved/i);
+    assert.doesNotMatch(summary.copy, /Read its findings/i);
+    assert.match(summary.emptyMessage, /SSH artifact transfer timed out/);
+  }
 });

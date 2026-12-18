@@ -162,14 +162,16 @@ test('deriveBlockedRunExplanation distinguishes artifact-only comparison, PR QA 
       captureError: 'SSH transfer timed out after 30s',
     },
   });
-  const failedCaptureExpl = deriveBlockedRunExplanation(failedFirstCapture, 0);
-  assert.ok(failedCaptureExpl);
-  assert.equal(failedCaptureExpl.kind, 'artifact-only');
-  assert.equal(failedCaptureExpl.hasRetainedEvidence, false);
-  assert.equal(failedCaptureExpl.heading, 'Blocked · artifact capture failed');
-  assert.match(failedCaptureExpl.nextStep, /SSH transfer timed out after 30s/);
-  assert.match(failedCaptureExpl.nextStep, /Retry Sync artifacts/i);
-  assert.doesNotMatch(failedCaptureExpl.nextStep, /Review the retained findings/i);
+  for (const reportedCount of [0, 1]) {
+    const failedCaptureExpl = deriveBlockedRunExplanation(failedFirstCapture, reportedCount);
+    assert.ok(failedCaptureExpl);
+    assert.equal(failedCaptureExpl.kind, 'artifact-only');
+    assert.equal(failedCaptureExpl.hasRetainedEvidence, false);
+    assert.equal(failedCaptureExpl.heading, 'Blocked · artifact capture failed');
+    assert.match(failedCaptureExpl.nextStep, /SSH transfer timed out after 30s/);
+    assert.match(failedCaptureExpl.nextStep, /Retry Sync artifacts/i);
+    assert.doesNotMatch(failedCaptureExpl.nextStep, /Review the retained findings/i);
+  }
 
   // Ordinary PR QA pins startRef to check out the PR head; it must not be misclassified as comparison.
   const prQaWithStartRef = makeRun({

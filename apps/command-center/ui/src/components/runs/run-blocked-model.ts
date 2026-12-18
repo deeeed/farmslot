@@ -281,9 +281,11 @@ export function deriveBlockedRunExplanation(
 
   const isComparisonOrReplay = isComparisonReplayRun(run);
   const isArtifactOnly = run.completionPolicy === 'artifact-only' || isComparisonOrReplay;
-  const retainedFileCount = Math.max(artifactCount, run.output?.artifactManifest?.length ?? 0);
-  const hasRetainedEvidence = retainedFileCount > 0;
+  const retainedOutputFiles = run.output?.artifactManifest?.length ?? 0;
   const captureError = run.output?.captureError?.trim() || null;
+  const hasRetainedEvidence = captureError
+    ? retainedOutputFiles > 0
+    : retainedOutputFiles > 0 || artifactCount > 0;
   const stoppedStep = findStoppedBlockedStep(run);
   const stoppedStepName = stoppedStep?.name ?? null;
   const reason = extractBlockedReason(run, stoppedStep, isArtifactOnly, hasRetainedEvidence);

@@ -32,7 +32,12 @@ import {
   type TaskLiveSpend,
   type TaskProgressStructured,
 } from '@farmslot/protocol';
-import { reviewHistoryView, runResultsSummary, runTerminalView } from '@farmslot/review-dispatch';
+import {
+  isComparisonReplayRun,
+  reviewHistoryView,
+  runResultsSummary,
+  runTerminalView,
+} from '@farmslot/review-dispatch';
 
 import '../slot-view/worker-session-history.js';
 import './review-history-panel.js';
@@ -670,6 +675,10 @@ function renderRunErrorBox(
   `;
 }
 
+function hasReplayMetaRow(run: Run): boolean {
+  return Boolean(run.startRef) && isComparisonReplayRun(run);
+}
+
 export function renderRunDetailView(ctx: RunDetailViewContext) {
   const backToRuns = ctx.embedded
     ? nothing
@@ -956,7 +965,7 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
         <div class="meta-label">Lane</div>
         <div class="meta-value">${r.lane}</div>
       </div>
-      ${r.startRef
+      ${hasReplayMetaRow(r)
         ? html`<div class="meta-item">
             <div class="meta-label">Replay</div>
             <div class="meta-value">start-ref · no PR publish</div>
