@@ -1,0 +1,2 @@
+- `farmslot project add` clones a project's new slot repos 3 at a time instead of one by one. Concurrent clones run quietly with one status line per slot. A failed clone lets the others finish, removes only the directories it created, and slots still register in order.
+- A second `farmslot project add` (or one from another home sharing the pool) now waits up to 10 minutes for the running one instead of failing at once, then reads its state and pool so ports and simulator names never collide.

@@ -302,10 +302,6 @@
       "count": 1
     },
     {
-      "key": "packages/cli/src/onboarding/workspace.ts:no-useless-assignment",
-      "count": 1
-    },
-    {
       "key": "packages/cli/src/slot-context.ts:preserve-caught-error",
       "count": 1
     },

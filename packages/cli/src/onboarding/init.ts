@@ -427,7 +427,7 @@ export async function runInit(options: InitOptions, io: InitIO): Promise<InitRes
   const packs: InitPackResult[] = [];
   for (const { source, adopt } of await choosePacks(options, io)) {
     try {
-      const result = projectAdd(source, ws, io.progress, {
+      const result = await projectAdd(source, ws, io.progress, {
         noSetup: !options.setup,
         adopt,
         reference: options.reference,

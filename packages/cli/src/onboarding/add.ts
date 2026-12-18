@@ -29,7 +29,6 @@ import {
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 
-import { defaultBranchProbeCommand, readDefaultBranchProbe } from '@farmslot/protocol';
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { isGitPackSource, resolvePackCheckoutDir } from '@farmslot/protocol/node/farmslot-home';
 import {
@@ -43,8 +42,8 @@ import {
   scaffoldRequiredFiles,
 } from '@farmslot/slot-config';
 
-import { packCloneTarget, runGitClone, slotCloneTarget } from './clone-progress.js';
-import { gitOriginUrl, isShallowRepo } from './git-probe.js';
+import { packCloneTarget, runGitClone } from './clone-progress.js';
+import { gitOriginUrl } from './git-probe.js';
 import {
   decideAddAction,
   expandPackVars,
@@ -55,6 +54,12 @@ import {
   projectShortName,
   validatePackDir,
 } from './pack.js';
+import {
+  prepareSlotRepos,
+  resolveCloneConcurrency,
+  sameRepo,
+  sameRepoUrl,
+} from './parallel-clone.js';
 import {
   backfillMetroPort,
   defaultDevServerResource,
@@ -69,7 +74,7 @@ import { resolveProjectSlotSizing } from './slot-sizing.js';
 import {
   initWorkspaceState,
   readState,
-  withWorkspaceLock,
+  withWorkspaceLockAsync,
   type Workspace,
   workspacePoolDir,
   workspacePoolFile,
@@ -102,6 +107,10 @@ export interface ProjectAddOptions {
   adopt?: string[];
   /** Local checkout new slot clones borrow objects from (`--reference-if-able --dissociate`). */
   reference?: string;
+  /** New slot repos cloned at once per project (default 3, `>= 1`). */
+  cloneConcurrency?: number;
+  /** How long to wait for another onboarding command's lock (default 10 minutes). */
+  lockWaitMs?: number;
 }
 
 /** spawnSync stdio config honoring the JSON-mode stdout contract. */
@@ -125,12 +134,6 @@ function run(
   if (result.status !== 0) {
     throw new AddError(`${cmd} ${args.join(' ')} exited ${result.status} (cwd ${opts.cwd})`);
   }
-}
-
-/** Equivalent-URL compare: .git suffix and trailing slashes don't make a different repo. */
-function sameRepoUrl(a: string, b: string): boolean {
-  const normalize = (u: string): string => u.replace(/\/+$/, '').replace(/\.git$/, '');
-  return normalize(a) === normalize(b);
 }
 
 function updatePackSubmodules(
@@ -734,65 +737,6 @@ export function registerProject(
   };
 }
 
-/** Prepare checks out the default branch; refuse a clone that cannot (e.g. --single-branch). */
-function assertDefaultBranchCheckable(repoPath: string, defaultBranch: string): void {
-  const result = spawnSync('sh', ['-c', defaultBranchProbeCommand(repoPath, defaultBranch)], {
-    encoding: 'utf-8',
-  });
-  const probe = readDefaultBranchProbe(
-    { stdout: result.stdout ?? '', stderr: result.stderr ?? '', exitCode: result.status ?? 1 },
-    defaultBranch,
-  );
-  // Onboarding must prove the repo can prepare, so an unreadable repo refuses too.
-  if (!probe.readable) throw new AddError(`cannot read slot repo ${repoPath}: ${probe.error}`);
-  if (probe.blocker) throw new AddError(`slot repo ${repoPath}: ${probe.blocker}`);
-}
-
-function cloneSlotRepo(
-  repoUrl: string,
-  repoPath: string,
-  defaultBranch: string,
-  progress: AddProgress,
-  reference?: string,
-): void {
-  const stdio = childStdio(progress);
-  if (!isAbsolute(repoUrl) && !isGitPackSource(repoUrl) && !repoUrl.startsWith('file://')) {
-    throw new AddError(
-      `repo_url must be an absolute path or git URL, got '${repoUrl}' — relative paths would clone from an undefined location`,
-    );
-  }
-  // file:// keeps --filter working for local sources (plain paths bypass the transport).
-  const url = isAbsolute(repoUrl) ? `file://${repoUrl}` : repoUrl;
-  if (existsSync(join(repoPath, '.git'))) {
-    // The clone must still track what the pack declares — a repo_url change
-    // with a leftover old clone would validate the wrong codebase.
-    const origin = gitOriginUrl(repoPath);
-    if (!sameRepoUrl(origin, url) && !sameRepoUrl(origin, repoUrl)) {
-      throw new AddError(
-        `slot repo ${repoPath} tracks ${origin || '(no origin remote)'}, but the pack declares ${repoUrl} — move or remove the old clone, then re-run project add`,
-      );
-    }
-    assertDefaultBranchCheckable(repoPath, defaultBranch);
-    progress.info(`repo exists: ${repoPath}`);
-    return;
-  }
-  if (reference && isShallowRepo(reference)) {
-    // Git cannot borrow objects from a shallow checkout: --reference-if-able skips it and the
-    // clone silently becomes a full, non-blobless clone. A blobless clone is faster and smaller.
-    progress.info(`reference ${reference} is a shallow clone; cloning blobless instead`);
-  } else if (reference) {
-    // Borrow objects from the local checkout, then copy them in: a full, independent clone
-    // without network cost and without sharing that checkout's worktree branch locks.
-    runGitClone(stdio, slotCloneTarget(url, repoPath, reference), '/', run, progress.info);
-    assertDefaultBranchCheckable(repoPath, defaultBranch);
-    progress.step({ label: `repo cloned (reference ${reference})`, detail: repoPath });
-    return;
-  }
-  runGitClone(stdio, slotCloneTarget(url, repoPath), '/', run, progress.info);
-  assertDefaultBranchCheckable(repoPath, defaultBranch);
-  progress.step({ label: `repo cloned (blobless)`, detail: repoPath });
-}
-
 /** Repo URL a pack project declares: pack.json's override, else the pack's project.json. */
 function declaredRepoUrl(proj: PackProject, packDir: string, ws: Workspace): string | undefined {
   if (proj.repo_url) return expandPackVars(proj.repo_url, { workspace: ws.root });
@@ -802,11 +746,6 @@ function declaredRepoUrl(proj: PackProject, packDir: string, ws: Workspace): str
     repo_url?: string;
   };
   return projectJson.repo_url;
-}
-
-function sameRepo(origin: string, repoUrl: string): boolean {
-  const url = isAbsolute(repoUrl) ? `file://${repoUrl}` : repoUrl;
-  return sameRepoUrl(origin, repoUrl) || sameRepoUrl(origin, url);
 }
 
 /**
@@ -1140,16 +1079,24 @@ export function projectAdd(
   ws: Workspace,
   progress: AddProgress,
   options: ProjectAddOptions = {},
-): AddResult {
-  return withWorkspaceLock(ws, () => projectAddLocked(source, ws, progress, options));
+): Promise<AddResult> {
+  // A concurrent add waits its turn, then reads the state and pool that add wrote.
+  return withWorkspaceLockAsync(ws, () => projectAddLocked(source, ws, progress, options), {
+    lockWaitMs: options.lockWaitMs ?? 10 * 60 * 1000,
+    onWait: progress.info,
+  });
 }
 
-function projectAddLocked(
+async function projectAddLocked(
   source: string,
   ws: Workspace,
   progress: AddProgress,
   options: ProjectAddOptions,
-): AddResult {
+): Promise<AddResult> {
+  const cloneConcurrency = resolveCloneConcurrency(
+    options.cloneConcurrency,
+    (message) => new AddError(message),
+  );
   let state = readState(ws);
   if (!state) {
     // Any initialized FARMSLOT_HOME or workspace can take packs; install.sh is not required.
@@ -1283,50 +1230,24 @@ function projectAddLocked(
       const adoptedRepo = adopted.get(registered.name);
       const activeSlots = slotSizing.get(registered.name)?.activeSlots ?? registered.slots;
 
+      const repoPaths = await prepareSlotRepos(registered, pool, ws.reposDir, progress, {
+        mutate,
+        adoptedRepo,
+        reference,
+        concurrency: cloneConcurrency,
+        stdio: childStdio(progress),
+      });
+
       for (let n = 1; n <= registered.slots; n++) {
         const slotId = `${pool.machine}-${registered.short}-${n}`;
         const session = `${registered.short}-${n}`;
         const slotInitiallyDisabled = n > activeSlots;
-
         // Conflicts were already rejected by the pre-pass above; here `existing`
         // is this project's own slot (re-add/repair) or absent.
         const existing = pool.slots.find((s) => s.id === slotId);
-        // Honor an operator-repointed slot repo; default for new slots.
-        const adopting = n === 1 ? adoptedRepo : undefined;
-        if (adopting && existing && existing.repo !== adopting) {
-          throw new AddError(
-            `slot ${slotId} already uses ${existing.repo} — remove that slot from the pool before adopting ${adopting}`,
-          );
-        }
-        const repoPath =
-          adopting ?? existing?.repo ?? join(ws.reposDir, `${registered.short}-${n}`);
+        const repoPath = repoPaths[n - 1];
 
-        // An unchanged pack is verified too: a slot repo narrowed after it was added
-        // still cannot prepare.
-        if (!mutate) assertDefaultBranchCheckable(repoPath, registered.defaultBranch);
         if (mutate) {
-          if (adopting) {
-            const origin = gitOriginUrl(adopting);
-            if (!sameRepo(origin, registered.repoUrl)) {
-              throw new AddError(
-                `--adopt ${adopting} tracks ${origin || '(no origin remote)'}, but ${registered.name} declares ${registered.repoUrl}`,
-              );
-            }
-            assertDefaultBranchCheckable(adopting, registered.defaultBranch);
-            progress.step({
-              label: `repo adopted (now owned by slot ${slotId}; keep personal work in another clone)`,
-              detail: adopting,
-            });
-          } else {
-            cloneSlotRepo(
-              registered.repoUrl,
-              repoPath,
-              registered.defaultBranch,
-              progress,
-              reference ?? adoptedRepo,
-            );
-          }
-
           const added = registerSlot(pool, {
             id: slotId,
             project: registered.name,

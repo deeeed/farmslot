@@ -205,7 +205,7 @@ test('resolveProjectSlotSizing rejects invalid specs, unknown projects, duplicat
   );
 });
 
-test('projectAdd honors --slots override on fresh add, noop re-add, and scale-up repair', (t) => {
+test('projectAdd honors --slots override on fresh add, noop re-add, and scale-up repair', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fs-add-slots-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const { ws, repo } = createFixtureWorkspace(root);
@@ -215,7 +215,7 @@ test('projectAdd honors --slots override on fresh add, noop re-add, and scale-up
   ]);
 
   // Invalid spec fails fast as AddError before writing pack state.
-  assert.throws(
+  await assert.rejects(
     () => projectAdd(pack, ws, { step: () => {}, info: () => {} }, { slots: ['app=0'] }),
     AddError,
   );
@@ -223,7 +223,12 @@ test('projectAdd honors --slots override on fresh add, noop re-add, and scale-up
   assert.deepEqual(preState.packs, {});
 
   // Pack declares 3 slots, override to 1.
-  const first = projectAdd(pack, ws, { step: () => {}, info: () => {} }, { slots: ['app=1'] });
+  const first = await projectAdd(
+    pack,
+    ws,
+    { step: () => {}, info: () => {} },
+    { slots: ['app=1'] },
+  );
   assert.equal(first.action, 'add');
   assert.deepEqual(first.failures, []);
   assert.deepEqual(first.slots, ['m-app-1']);
@@ -239,7 +244,12 @@ test('projectAdd honors --slots override on fresh add, noop re-add, and scale-up
   assert.equal(existsSync(join(ws.reposDir, 'app-2', '.git')), false);
 
   // Re-add with same override is a true noop.
-  const second = projectAdd(pack, ws, { step: () => {}, info: () => {} }, { slots: ['app=1'] });
+  const second = await projectAdd(
+    pack,
+    ws,
+    { step: () => {}, info: () => {} },
+    { slots: ['app=1'] },
+  );
   assert.equal(second.action, 'noop');
   assert.deepEqual(second.slots, ['m-app-1']);
 
@@ -247,7 +257,12 @@ test('projectAdd honors --slots override on fresh add, noop re-add, and scale-up
   poolAfterFirst.slots[0].branch = 'custom-branch';
   writeFileSync(poolPath, JSON.stringify(poolAfterFirst, null, 2));
 
-  const scaled = projectAdd(pack, ws, { step: () => {}, info: () => {} }, { slots: ['app=2'] });
+  const scaled = await projectAdd(
+    pack,
+    ws,
+    { step: () => {}, info: () => {} },
+    { slots: ['app=2'] },
+  );
   assert.equal(scaled.action, 'repair');
   assert.deepEqual(scaled.slots, ['m-app-1', 'm-app-2']);
   const poolAfterScale = JSON.parse(readFileSync(poolPath, 'utf-8')) as PoolConfig;
@@ -259,7 +274,7 @@ test('projectAdd honors --slots override on fresh add, noop re-add, and scale-up
   assert.equal(existsSync(join(ws.reposDir, 'app-2', '.git')), true);
 });
 
-test('projectAdd honors --slots and --active-slots, parking extra slots as enabled: false without clobbering user edits', (t) => {
+test('projectAdd honors --slots and --active-slots, parking extra slots as enabled: false without clobbering user edits', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fs-add-active-slots-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const { ws, repo, scriptLog } = createFixtureWorkspace(root);
@@ -269,7 +284,7 @@ test('projectAdd honors --slots and --active-slots, parking extra slots as enabl
     { name: 'web-farm', short: 'web', platform: 'browser', slots: 3, repoUrl: repo },
   ]);
 
-  const result = projectAdd(
+  const result = await projectAdd(
     pack,
     ws,
     { step: () => {}, info: () => {} },
@@ -320,7 +335,7 @@ test('projectAdd honors --slots and --active-slots, parking extra slots as enabl
   edited.enabled = true;
   writeFileSync(poolPath, JSON.stringify(pool, null, 2));
 
-  const readd = projectAdd(
+  const readd = await projectAdd(
     pack,
     ws,
     { step: () => {}, info: () => {} },

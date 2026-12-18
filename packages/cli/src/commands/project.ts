@@ -59,7 +59,7 @@ export function registerProjectCommand(program: Command): void {
 
       const infos: string[] = [];
       try {
-        const result = projectAdd(
+        const result = await projectAdd(
           source,
           ws,
           {
