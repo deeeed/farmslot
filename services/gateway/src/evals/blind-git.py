@@ -694,6 +694,10 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
         rules += ['(deny file-read* ' + ' '.join('(subpath %s)' % quote(p) for p in scope['denied']) + ')',
                   '(allow file-read* (subpath %s))' % quote(scope['task']),
                   '(deny file-write* (subpath %s))' % quote(repo)]
+        # realpath(3) and Node's fs.realpath lstat every ancestor of the task. Admit only
+        # the metadata of the denied ancestors themselves, never a listing of their entries.
+        rules += ['(allow file-read-metadata (literal %s))' % quote(p)
+                  for p in scope['task'].parents if inside(p, scope['denied'][0])]
         rules += ['(allow file-write* (subpath %s))' % quote(p) for p in [scope['task']] + scope['runtime']]
         rules += ['(deny file-write* (subpath %s))' % quote(p) for p in scope['pinned']]
     # Restore trusts the retained journal and stores. Protect this capsule and
@@ -915,17 +919,65 @@ def freeze_proof_inputs(spec):
         save(file, frozen)
 
 
+def listed_paths(result):
+    # Bounded detail: the count and the first few paths, never an unbounded listing.
+    paths = [os.fsdecode(p) for p in result.stdout.split(b'\0') if p]
+    shown = ', '.join(p[:200] for p in paths[:5])
+    return '%d path%s: %s%s' % (len(paths), '' if len(paths) == 1 else 's', shown,
+                                 ', ...' if len(paths) > 5 else '')
+
+
+def proof_source_mismatch(spec):
+    repo, proof = Path(spec['repo']), spec['proof']
+    if spec['baseSha'] != proof['headSha']:
+        return 'baseSha %s is not the proof head %s' % (spec['baseSha'], proof['headSha'])
+    for rev, expected in [('HEAD', proof['headSha']), ('HEAD^{tree}', proof['treeSha'])]:
+        actual = git(repo, 'rev-parse', '--verify', '--quiet', rev, check=False).stdout.decode().strip()
+        if actual != expected:
+            return '%s is %s, expected %s' % (rev, actual or 'unresolved', expected)
+    # --exit-code reports a difference as 1; any other failure is Git's own error.
+    for name, args in [('staged diff', ['--cached', 'HEAD']), ('unstaged diff', [])]:
+        result = git(repo, 'diff', '--exit-code', '--name-only', '-z', *args, '--', check=False)
+        if result.returncode == 1:
+            return '%s (%s)' % (name, listed_paths(result))
+        if result.returncode:
+            return '%s failed: %s' % (name, result.stderr.decode(errors='replace').strip()[:300])
+    untracked = git(repo, 'ls-files', '-z', '--others', '--exclude-standard')
+    if untracked.stdout.strip(b'\0'):
+        return 'untracked files (%s)' % listed_paths(untracked)
+    return None
+
+
 def verify_proof_source(spec):
     repo, proof = Path(spec['repo']), spec['proof']
     for sha in [proof['baseSha'], proof['headSha']]:
         git(repo, 'cat-file', '-e', sha + '^{commit}')
-    if (spec['baseSha'] != proof['headSha']
-            or git(repo, 'rev-parse', 'HEAD').stdout.decode().strip() != proof['headSha']
-            or git(repo, 'rev-parse', 'HEAD^{tree}').stdout.decode().strip() != proof['treeSha']
-            or git(repo, 'diff', '--cached', '--quiet', 'HEAD', '--', check=False).returncode
-            or git(repo, 'diff', '--quiet', '--', check=False).returncode
-            or git(repo, 'ls-files', '--others', '--exclude-standard').stdout.strip()):
-        raise RuntimeError('Proof implementation changed')
+    mismatch = proof_source_mismatch(spec)
+    if mismatch:
+        raise RuntimeError('Proof implementation changed: ' + mismatch)
+
+
+def flagged_entries(repo):
+    # Entries the original index marks skip-worktree or assume-unchanged may hold
+    # real local edits; every other entry is vouched for by its stat cache alone.
+    listed = git(repo, 'ls-files', '-v', '-z').stdout.split(b'\0')
+    return {entry[2:] for entry in listed if entry and not entry.startswith(b'H ')}
+
+
+def checkout_stale_entries(repo, flagged):
+    # The original index can call a file unchanged by a stale stat cache: a working-copy
+    # block staged through a clean filter, whose index (the stripped blob, the file's stat)
+    # outlived the filter config (Extension's .prettierignore after a trial restore).
+    # Git already treats those bytes as the committed blob, and read-tree skipped them.
+    # The prepared index has no stat cache and no local filters, so it compares bytes:
+    # write the proof tree's exact bytes there. Never overwrite a flagged entry.
+    stale = [p for p in git(repo, 'diff', '--name-only', '-z', '--ignore-submodules=all').stdout.split(b'\0') if p]
+    if any(p in flagged for p in stale):
+        raise RuntimeError('Blind trial cannot isolate skip-worktree or assume-unchanged local edits: '
+                           + ', '.join(os.fsdecode(p)[:200] for p in stale if p in flagged))
+    if stale:
+        git(repo, 'checkout-index', '-f', '-z', '--stdin', input=b'\0'.join(stale) + b'\0')
+    return [os.fsdecode(p) for p in stale]
 
 
 def prepare_boundary(spec, capsule):
@@ -1586,12 +1638,16 @@ def isolate_locked(spec):
         held = wait_for_index_lock(original_directory)
         if held:
             raise RuntimeError(f'Blind trial repository index.lock remained held before isolation: {held}')
+        flagged = flagged_entries(repo) if spec.get('proof') else set()
         (repo / '.git').rename(original)
         source = original if state['originalIsDirectory'] else original_directory
         # The original index knows which later tracked files must disappear.
         git(repo, 'read-tree', '--reset', '-u', spec['baseSha'], git_dir=source)
         prepared.rename(repo / '.git')
         connect_submodules(repo, state)
+        if spec.get('proof'):
+            # Proof verification compares bytes, so the isolated tree must hold the proof's own bytes.
+            state['staleStatEntries'] = checkout_stale_entries(repo, flagged)
         result = verify(spec, worker_boundary=False)
         state['phase'] = 'isolated'
         save(journal, state)

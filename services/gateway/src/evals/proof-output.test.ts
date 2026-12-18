@@ -76,8 +76,13 @@ test('proof QA gets a one-shot review and measurement instructions while normal 
       },
     },
   };
-  assert.match(buildQaTaskSection('task', run), /No retries are required/);
-  assert.doesNotMatch(buildQaTaskSection('task', run), /Every declared case must pass/);
+  const proofSection = buildQaTaskSection('task', run);
+  assert.match(proofSection, /No retries are required/);
+  assert.doesNotMatch(proofSection, /Every declared case must pass/);
+  // The blind gh stand-in invalidates the first output; the local pair replaces PR lookups.
+  assert.ok(proofSection.includes(`git diff ${proof.source.baseSha}..${proof.source.headSha}`));
+  assert.match(proofSection, /Never run `gh` \(including `gh api` and `gh pr`\) or any GitHub/);
+  assert.doesNotMatch(normal, /Never run `gh`/);
   assert.ok(pipelineStepsForRun(run).includes('review'));
 });
 

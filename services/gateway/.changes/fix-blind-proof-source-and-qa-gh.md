@@ -1,0 +1,4 @@
+- Proof blind trials isolate checkouts whose index vouches for a tracked file by a stale stat cache alone (Extension's preflight `.prettierignore` block, hidden by a clean filter the capsule does not carry): isolation writes the proof tree's exact bytes there, records them as `staleStatEntries`, and refuses skip-worktree or assume-unchanged edits instead of overwriting them.
+- `Proof implementation changed` now names the failing check (`baseSha`, `HEAD`, `HEAD^{tree}`, staged diff, unstaged diff or untracked files) with a bounded path list.
+- Proof QA tasks tell the worker the PR's commits are already local (`git diff <baseSha>..<headSha>`) and forbid `gh` or any GitHub/network API lookup of the PR.
+- The proof sandbox admits `file-read-metadata` on each denied ancestor of the current task, so `realpath` and Node `fs.realpath` resolve the task directory without listing the task root.
