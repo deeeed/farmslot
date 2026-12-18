@@ -24,7 +24,6 @@ import { isLocal } from '../core/exec.js';
 import { expandTemplate } from '../core/hooks.js';
 import { isolatedTestPath } from '../core/isolated-test-path.js';
 import { slotFileExists, slotReadFile } from '../core/slot-io.js';
-import { executeResourceControl, probeResourceStatus } from '../fleet/resource-manager.js';
 import { probeResourceProcess } from '../fleet/resource-process.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { capabilityResourceChanges } from '../resources/capability-changes.js';
@@ -47,7 +46,6 @@ import {
 } from '../runtime-capabilities/device-target.js';
 import { resolveHostPressureAdmission } from '../runtime-capabilities/host-pressure-config.js';
 import {
-  type RuntimeCapabilityActionResult,
   type RuntimeCapabilityCatalogContext,
   type RuntimeCapabilityClaimGrant,
   runtimeCapabilityProviderDigest,
@@ -66,8 +64,8 @@ import { withSharedDevice } from '../runtime-capabilities/shared-devices/catalog
 import { gatewaySharedDeviceOptions } from '../runtime-capabilities/shared-devices/gateway-runtime.js';
 import { RuntimeCapabilityStore } from '../runtime-capabilities/store.js';
 
-import { resourceHealth, resourceHostPressure } from './resource.js';
-import { slotActionRun } from './slot-actions.js';
+import { resourceHostPressure } from './resource.js';
+import { runProviderAction } from './runtime-capability-provider-action.js';
 
 type BroadcastFn = (event: string, payload: unknown) => void;
 
@@ -88,14 +86,6 @@ function runtimeCapabilityStorePath(): string {
     return testStorePath();
   }
   return paths.state.capabilityStore;
-}
-
-function normalizeActionId(
-  ref: Extract<RuntimeCapabilityProviderActionRef, { kind: 'slot-action' }>,
-): string {
-  if (ref.actionId.startsWith('slot:') || ref.actionId.startsWith('resource:')) return ref.actionId;
-  const [resourceId, actionId] = ref.actionId.split('.', 2);
-  return actionId ? `resource:${resourceId}:${actionId}` : `slot:${ref.actionId}`;
 }
 
 function actionCommand(
@@ -275,61 +265,6 @@ async function catalogForSlot(slotId: string): Promise<RuntimeCapabilityCatalogC
     capabilities,
     ...(configured?.posture ? { posture: structuredClone(configured.posture) } : {}),
   });
-}
-
-/**
- * Run one provider action for a lease.
- *
- * The lease's acquire parameters are what make a re-target real (ADR-054 item
- * 3): the device-identity subset becomes hook template variables that take
- * precedence over the slot's configured resource fields, so `{{simulator}}`,
- * `{{avd}}` and `{{adb_serial}}` resolve to the leased device. A value that
- * cannot be safely substituted into a project hook command is refused here
- * rather than escaped — see `deviceTargetExtraVars`.
- */
-async function runProviderAction(
-  slotId: string,
-  ref: RuntimeCapabilityProviderActionRef,
-  parameters: Record<string, unknown>,
-  declaredParameters: readonly string[],
-  ownerRunId?: string,
-): Promise<RuntimeCapabilityActionResult> {
-  const target = deviceTargetExtraVars(parameters, declaredParameters);
-  if (!target.ok) return { ok: false, detail: target.reason };
-  const extraVars = target.value;
-  if (ref.kind === 'slot-action') {
-    const result = await slotActionRun({ slotId, actionId: normalizeActionId(ref) }, extraVars);
-    return { ok: result.ok, ...(result.detail ? { detail: result.detail } : {}) };
-  }
-  if (ref.action === 'health') {
-    // With no device override the slot-wide poll stays the health read: it also
-    // refreshes the resource cache every client renders from. A re-targeted
-    // lease cannot use it — that poll answers for the slot's CONFIGURED device —
-    // so it probes the leased device directly instead.
-    // Gated on a DEVICE key, not on any extraVars: a parameter set carrying only
-    // `platform` resolves to the slot's own device, so the slot-wide poll is
-    // still the right read and still refreshes the cache clients render from.
-    if (extraVars && deviceIdentityOnly(extraVars)) {
-      // Same derivation as the poll below — `probeResourceStatus` is where that
-      // rule lives — so a re-targeted lease cannot be called healthy where the
-      // default path would report the resource unknown or stopped.
-      const probe = await probeResourceStatus(slotId, ref.resourceId, extraVars);
-      return {
-        ok: probe.status === 'running',
-        ...(probe.status === 'error' ? { unavailable: true } : {}),
-        detail: `${ref.resourceId} is ${probe.status}${probe.detail ? `: ${probe.detail}` : ''}`,
-      };
-    }
-    const result = await resourceHealth({ slotId });
-    const resource = result.resources.find((candidate) => candidate.id === ref.resourceId);
-    if (!resource) return { ok: false, detail: `Resource '${ref.resourceId}' is unavailable` };
-    return {
-      ok: resource.status === 'running',
-      ...(resource.status === 'error' ? { unavailable: true } : {}),
-      detail: `${ref.resourceId} is ${resource.status}`,
-    };
-  }
-  return executeResourceControl(slotId, ref.resourceId, ref.action, extraVars, ownerRunId);
 }
 
 /**

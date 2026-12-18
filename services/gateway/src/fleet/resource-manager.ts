@@ -38,6 +38,7 @@ import { shellQuote } from '../core/tmux.js';
 import { controlWaitOpts } from '../node-support/delivery-wait.js';
 import { resolveRemoteFarmCommand } from '../node-support/remote-command.js';
 import { slotResourceChanges } from '../resources/slot-run-bindings.js';
+import { sharedHookRefusal as sharedRefusal } from '../runtime-capabilities/shared-devices/gateway-runtime.js';
 
 import { deviceControlVerdict } from './device-inventory.js';
 import { getAllNodes, getNode } from './machine-registry.js';
@@ -1454,9 +1455,7 @@ interface ResourceControlResult {
   providerProcesses?: RuntimeCapabilityLease['providerProcesses'];
 }
 
-interface ResourceControlOptions {
-  bootTimeoutMs: number;
-}
+type ResourceControlOptions = { bootTimeoutMs?: number; capabilityDispatch?: boolean };
 
 /** Execute a control hook and immediately re-poll the slot's resources. */
 export async function executeResourceControl(
@@ -1507,6 +1506,8 @@ async function executeResourceControlWithSources(
   }
 
   const expanded = expandTemplate(hookCmd, slotVars, projectVars, extraVars);
+  const refused = await sharedRefusal(slotId, slotVars, projectVars, hookCmd, extraVars, options);
+  if (refused) return { ok: false, detail: refused }; // ADR-080 B3.4: `$shared` needs its window
   const timeoutMs = resourceControlTimeoutMs(
     resourceDef.type,
     action,
@@ -1516,7 +1517,6 @@ async function executeResourceControlWithSources(
         : undefined),
   );
 
-  // Check for unresolved required variables after expansion
   if (hasUnresolvedPlaceholders(expanded)) {
     const unresolved = findUnresolvedPlaceholders(expanded);
     return { ok: true, detail: `skipped (${unresolved.join(', ')} not configured)` };
