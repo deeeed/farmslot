@@ -58,6 +58,7 @@ final class SessionIO: @unchecked Sendable {
     let environment: [String: String]
     let executablePath: String
     let isBrokerSession: Bool
+    let brokerInfo: BrokerRuntimeInfo?
 
     private let stdoutHandler: (Data) -> Void
     private let stderrHandler: (Data) -> Void
@@ -80,6 +81,7 @@ final class SessionIO: @unchecked Sendable {
         environment: [String: String],
         executablePath: String,
         isBrokerSession: Bool,
+        brokerInfo: BrokerRuntimeInfo? = nil,
         stdoutHandler: @escaping (Data) -> Void,
         stderrHandler: @escaping (Data) -> Void
     ) {
@@ -88,6 +90,7 @@ final class SessionIO: @unchecked Sendable {
         self.environment = environment
         self.executablePath = executablePath
         self.isBrokerSession = isBrokerSession
+        self.brokerInfo = brokerInfo
         self.stdoutHandler = stdoutHandler
         self.stderrHandler = stderrHandler
     }

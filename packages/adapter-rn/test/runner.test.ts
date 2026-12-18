@@ -86,6 +86,105 @@ test('native host transports only successful selected task claims', async () => 
   }
 });
 
+test('native host writes registered review and state claims once via single host owner', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'farmslot-native-review-claim-'));
+  const taskDir = path.join(root, 'task');
+  const appRoot = path.join(root, 'app');
+  const artifacts = path.join(taskDir, 'artifacts');
+  const recipePath = path.join(root, 'recipe.json');
+  const manifestPath = fileURLToPath(
+    new URL('../templates/scripts/agentic/recipe/action-manifest.json', import.meta.url),
+  );
+  const previousTask = process.env.RECIPE_TASK_DIR;
+  const previousPlatform = process.env.PLATFORM;
+  const claim = 'The command observes one.';
+  process.env.RECIPE_TASK_DIR = taskDir;
+  process.env.PLATFORM = 'web';
+  try {
+    await mkdir(appRoot);
+    await mkdir(path.join(taskDir, 'inputs'), { recursive: true });
+    await mkdir(path.join(artifacts, 'recipe-runs'), { recursive: true });
+    await writeFile(
+      path.join(taskDir, 'inputs/handoff.json'),
+      JSON.stringify({ attemptId: 'expo-review-1', task: { acceptanceCriteria: [claim] } }),
+    );
+    await writeFile(
+      path.join(taskDir, 'inputs/acceptance-registration.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        generation: 0,
+        registration: {
+          schemaVersion: 1,
+          runId: 'expo-review-1',
+          revision: 1,
+          original: [{ id: 'AC-1', text: claim }],
+          derived: [
+            {
+              id: 'AC-2',
+              text: 'Code review verifies single writer.',
+              proofMode: 'review',
+              source: {
+                kind: 'review-comment',
+                sourceId: 'comment:1',
+                sourceVersion: '1',
+                obligationIndex: 0,
+              },
+            },
+          ],
+          units: [],
+        },
+      }),
+    );
+    await writeFile(
+      recipePath,
+      JSON.stringify({
+        $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+        description: 'Prove AC-1 while preserving registered review AC-2.',
+        proofTargets: [{ id: 'AC-1', claim, proofMode: 'state' }],
+        workflow: {
+          entry: 'read',
+          nodes: {
+            read: { action: 'command', intent: 'Observe output', cmd: 'printf one', next: 'check' },
+            check: {
+              action: 'assert_output',
+              intent: 'Check output',
+              source: 'read',
+              contains: 'one',
+              proves: ['AC-1'],
+              next: 'done',
+            },
+            done: { action: 'end', status: 'pass' },
+          },
+        },
+      }),
+    );
+    const result = await runExpoRecipeDocument(recipePath, {
+      projectRoot: appRoot,
+      manifestPath,
+      artifactsDir: path.join(artifacts, 'recipe-runs/review-run'),
+    });
+    assert.equal(result.status, 'pass');
+    const ledger = JSON.parse(
+      await readFile(path.join(artifacts, 'acceptance-status.json'), 'utf8'),
+    ) as RecipeClaimLedger;
+    const pointer = JSON.parse(
+      await readFile(path.join(artifacts, 'latest-valid-recipe-run.json'), 'utf8'),
+    ) as { relativeArtifactRoot: string };
+    assert.equal(pointer.relativeArtifactRoot, 'recipe-runs/review-run');
+    const ac1 = ledger.criteria.find((row) => row.id === 'AC-1');
+    const ac2 = ledger.criteria.find((row) => row.id === 'AC-2');
+    assert.equal(ac1?.verdict, 'proven');
+    assert.equal(ac2?.proofMode, 'review');
+    assert.equal(ac2?.verdict, 'awaiting-review');
+  } finally {
+    if (previousTask === undefined) delete process.env.RECIPE_TASK_DIR;
+    else process.env.RECIPE_TASK_DIR = previousTask;
+    if (previousPlatform === undefined) delete process.env.PLATFORM;
+    else process.env.PLATFORM = previousPlatform;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('runExpoRecipeDocument exports FARMSLOT_AGENT_DEVICE_SESSION to command nodes and restores env on close', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'farmslot-rn-session-env-'));
   const appRoot = path.join(root, 'app');

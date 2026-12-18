@@ -15,6 +15,7 @@ import {
 } from '../core/library.js';
 import { type RecipePackageVersions } from '../core/library-manifest.js';
 import { createRecipeRunner } from '../core/runner.js';
+import { defaultBoundTaskArtifactsDir, resolveBoundTaskDir } from '../core/task-acceptance.js';
 import { resolveRecipeTrustInput } from '../core/trust-input.js';
 import type { RecipeVideoRecordingOptions } from '../core/types.js';
 
@@ -50,6 +51,7 @@ interface RunCommandOptions {
   adapter?: string;
   list?: boolean;
   describe?: boolean;
+  unbound?: boolean;
 }
 
 export interface RecipeCliCommandContext {
@@ -92,6 +94,10 @@ export function registerRunCommand(program: Command, context: RecipeCliCommandCo
     .option('--list', 'List runnable recipes from the active libraries')
     .option('--describe', 'Describe the selected recipe and its parameters without running it')
     .option(
+      '--unbound',
+      'Run diagnostics without binding RECIPE_TASK_DIR or writing task acceptance',
+    )
+    .option(
       '--stop-after-node <node-id>',
       'Run the graph through this node, then run the declared teardown (partial proof of one node)',
     )
@@ -99,89 +105,107 @@ export function registerRunCommand(program: Command, context: RecipeCliCommandCo
     .action(
       async (recipeInput: string | undefined, params: string[], options: RunCommandOptions) => {
         try {
-          const loadOptions = {
-            ...(options.adapter ? { adapter: options.adapter } : {}),
-            ...(context.packageVersions ? { packageVersions: context.packageVersions } : {}),
-          };
-          const { librarySources, library, match, selection } = await resolveRecipeRunSelection(
-            recipeInput,
-            {
-              ...loadOptions,
-              cliEntries: options.library,
-              ...(recipeInput ? { recipePath: resolveRecipeCliPath(recipeInput) } : {}),
-            },
-          );
-          if (options.list) {
-            printRecipeList(library.recipes, options.json === true);
-            return;
-          }
-          if (!recipeInput) throw new Error('Missing recipe. Use --list to discover recipes.');
-          const selected = match?.recipe;
-          if (options.describe) {
-            const document = selected
-              ? selected.document
-              : await readRecipeCliJsonFile(recipeInput);
-            printRecipeDescription(recipeInput, document, selected, options.json === true);
-            return;
-          }
-          if (!options.artifactsDir) throw new Error('Missing --artifacts-dir.');
-          if (!options.actionManifest) throw new Error('Missing --action-manifest.');
-          const manifest = await readRecipeCliJsonFile(options.actionManifest);
-          const runner = createRecipeRunner({
-            actionManifest: manifest as RecipeActionManifestDocument,
-            adapters: createStandardCoreAdapters({
-              actions: getRecipeActionManifestActionNames(manifest),
-            }),
-            defaultSource: {
-              kind: 'operator',
-              trust: 'trusted',
-              name: '@farmslot/recipe-runner CLI',
-            },
-            logger: console,
-          });
-          const trust = resolveRecipeTrustInput({
-            sourceTrust: options.sourceTrust,
-            sourceKind: options.sourceKind,
-            sourceName: options.sourceName,
-            sourceDigest: options.sourceDigest,
-            approvalDigest: options.approvePlan,
-          });
-          const invocationTrust = trust.source?.trust ?? 'trusted';
-          const executionLibrarySources = applyTaskLocalInvocationTrust(
-            librarySources,
-            invocationTrust,
-          );
-          const result = await runner.run({
-            recipePath: selected ? selected.path : resolveRecipeCliPath(recipeInput),
-            artifactsDir: resolveRecipeCliPath(options.artifactsDir),
-            projectRoot: options.projectRoot
-              ? resolveRecipeCliPath(options.projectRoot)
-              : resolveRecipeCliPath('.'),
-            recordVideo: parseRecordVideoOptions(options),
-            params: parseRecipeParamAssignments(params),
-            ...(options.adapter ? { adapter: options.adapter } : {}),
-            ...(options.stopAfterNode ? { stopAfterNode: options.stopAfterNode } : {}),
-            ...(context.packageVersions ? { packageVersions: context.packageVersions } : {}),
-            ...(selection ? { selection } : {}),
-            ...trust,
-            ...(!trust.source && selected ? { source: selected.provenance } : {}),
-            ...(executionLibrarySources.length > 0
-              ? { librarySources: executionLibrarySources }
-              : {}),
-          });
-          if (options.json) {
-            console.log(JSON.stringify(result, null, 2));
-          } else {
-            console.log(`Recipe run: ${result.status}`);
-            console.log(`Artifacts: ${result.artifactManifestPath}`);
-          }
-          if (result.status !== 'pass') process.exitCode = 1;
+          await executeCliRunCommand(recipeInput, params, options, context);
         } catch (error) {
           if (!isRecipeCliError(error)) throw error;
           reportRecipeCliError(error, options.json === true);
         }
       },
     );
+}
+
+function resolveCliRunPaths(options: RunCommandOptions): {
+  projectRoot: string;
+  artifactsDir: string;
+  unbound: boolean;
+} {
+  const projectRoot = options.projectRoot
+    ? resolveRecipeCliPath(options.projectRoot)
+    : resolveRecipeCliPath('.');
+  const unbound = options.unbound === true || process.env.FARMSLOT_RECIPE_UNBOUND === '1';
+  if (unbound && (process.env.RECIPE_TASK_DIR || process.env.FARMSLOT_TASK_DIR)) {
+    throw new Error(
+      'You cannot combine --unbound or FARMSLOT_RECIPE_UNBOUND=1 with RECIPE_TASK_DIR or FARMSLOT_TASK_DIR.',
+    );
+  }
+  const boundTaskDir = unbound ? null : resolveBoundTaskDir(projectRoot);
+  const artifactsDir = options.artifactsDir
+    ? resolveRecipeCliPath(options.artifactsDir)
+    : boundTaskDir
+      ? defaultBoundTaskArtifactsDir(boundTaskDir)
+      : undefined;
+  if (!artifactsDir) throw new Error('Missing --artifacts-dir.');
+  return { projectRoot, artifactsDir, unbound };
+}
+
+async function executeCliRunCommand(
+  recipeInput: string | undefined,
+  params: string[],
+  options: RunCommandOptions,
+  context: RecipeCliCommandContext,
+): Promise<void> {
+  const { librarySources, library, match, selection } = await resolveRecipeRunSelection(
+    recipeInput,
+    {
+      ...(options.adapter ? { adapter: options.adapter } : {}),
+      ...(context.packageVersions ? { packageVersions: context.packageVersions } : {}),
+      cliEntries: options.library,
+      ...(recipeInput ? { recipePath: resolveRecipeCliPath(recipeInput) } : {}),
+    },
+  );
+  if (options.list) {
+    printRecipeList(library.recipes, options.json === true);
+    return;
+  }
+  if (!recipeInput) throw new Error('Missing recipe. Use --list to discover recipes.');
+  const selected = match?.recipe;
+  if (options.describe) {
+    const document = selected ? selected.document : await readRecipeCliJsonFile(recipeInput);
+    printRecipeDescription(recipeInput, document, selected, options.json === true);
+    return;
+  }
+  const { projectRoot, artifactsDir, unbound } = resolveCliRunPaths(options);
+  if (!options.actionManifest) throw new Error('Missing --action-manifest.');
+  const manifest = await readRecipeCliJsonFile(options.actionManifest);
+  const runner = createRecipeRunner({
+    actionManifest: manifest as RecipeActionManifestDocument,
+    adapters: createStandardCoreAdapters({ actions: getRecipeActionManifestActionNames(manifest) }),
+    defaultSource: { kind: 'operator', trust: 'trusted', name: '@farmslot/recipe-runner CLI' },
+    logger: console,
+  });
+  const trust = resolveRecipeTrustInput({
+    sourceTrust: options.sourceTrust,
+    sourceKind: options.sourceKind,
+    sourceName: options.sourceName,
+    sourceDigest: options.sourceDigest,
+    approvalDigest: options.approvePlan,
+  });
+  const executionLibrarySources = applyTaskLocalInvocationTrust(
+    librarySources,
+    trust.source?.trust ?? 'trusted',
+  );
+  const result = await runner.run({
+    recipePath: selected ? selected.path : resolveRecipeCliPath(recipeInput),
+    artifactsDir,
+    projectRoot,
+    taskAcceptance: unbound ? 'off' : 'auto',
+    recordVideo: parseRecordVideoOptions(options),
+    params: parseRecipeParamAssignments(params),
+    ...(options.adapter ? { adapter: options.adapter } : {}),
+    ...(options.stopAfterNode ? { stopAfterNode: options.stopAfterNode } : {}),
+    ...(context.packageVersions ? { packageVersions: context.packageVersions } : {}),
+    ...(selection ? { selection } : {}),
+    ...trust,
+    ...(!trust.source && selected ? { source: selected.provenance } : {}),
+    ...(executionLibrarySources.length > 0 ? { librarySources: executionLibrarySources } : {}),
+  });
+  if (options.json) {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    console.log(`Recipe run: ${result.status}`);
+    console.log(`Artifacts: ${result.artifactManifestPath}`);
+  }
+  if (result.status !== 'pass') process.exitCode = 1;
 }
 
 interface RecipeParameterSummary {

@@ -15,6 +15,7 @@ import type {
 } from '@farmslot/adapter-sdk';
 import type { RecipeExecutionPlan } from '@farmslot/protocol';
 import {
+  commandHelperPaths,
   currentSourceWitness,
   isCaptureInterruptedEntry,
   loneCaptureInterruption,
@@ -368,8 +369,6 @@ async function resolveRecipeExecution<TMutation, TAllowlist extends ConsoleAllow
   const hud: RecipeHudUnavailable | undefined = suppressAutoHud
     ? { state: 'unavailable', reason: 'opaque-runtime' }
     : undefined;
-  // Bound before any runner bundles its actions, so an edit after this point,
-  // even one a bundle already holds, shows as drift before execution.
   const context = harnessContext();
   const projectBinding =
     context?.target.value === path.resolve(projectRoot) ? context.project : undefined;
@@ -435,6 +434,7 @@ async function resolveRecipeExecution<TMutation, TAllowlist extends ConsoleAllow
     recordVideo,
     recordingReason: runtimeOptions.recordingReason,
     claims: runtimeOptions.claims,
+    taskAcceptance: 'host',
     comparisonDependencies: runtimeOptions.comparisonDependencies,
     ...(runtimeOptions.repairScope ? { repairScope: runtimeOptions.repairScope } : {}),
     ...(actionManifestPath
@@ -486,141 +486,6 @@ async function resolveRecipeExecution<TMutation, TAllowlist extends ConsoleAllow
     provenanceSnapshots,
     sourceWitness: currentSourceWitness(),
   };
-}
-
-function commandHelperPaths(recipe: unknown, projectRoot: string): string[] {
-  const helpers = new Set<string>();
-  visitRecipeValues(recipe, (value) => {
-    if (!isRecord(value) || value.action !== 'command' || typeof value.cmd !== 'string') return;
-    const candidates = commandHelperTokens(value.cmd);
-    for (const token of candidates) {
-      if (/[$`{}]/u.test(token)) {
-        throw new Error(`Command helper path cannot be bound before execution: ${token}`);
-      }
-      if (!isHelperToken(token)) continue;
-      const absolute = path.isAbsolute(token)
-        ? path.resolve(token)
-        : path.resolve(projectRoot, token);
-      let stat: fs.Stats;
-      try {
-        stat = fs.lstatSync(absolute);
-      } catch {
-        throw new Error(`Command helper source does not exist: ${token}`);
-      }
-      if (stat.isSymbolicLink() || !stat.isFile()) {
-        throw new Error(`Command helper source must be a regular file: ${token}`);
-      }
-      helpers.add(absolute);
-    }
-  });
-  return [...helpers].sort();
-}
-
-function commandHelperTokens(command: string, depth = 0): Set<string> {
-  if (depth > 4) {
-    throw new Error('Command helper sources exceed the supported shell nesting depth.');
-  }
-  const tokens = shellTokens(command);
-  const candidates = new Set(tokens.filter(isHelperToken));
-  for (const token of tokens) {
-    const assignment =
-      /^(?:--)?(?:config|configuration|manifest|project|recipe|schema|tsconfig)=([^=]+)$/iu.exec(
-        token,
-      );
-    const value = assignment?.[1];
-    if (value && (isHelperToken(value) || isConfigInputToken(value))) {
-      candidates.add(value);
-    }
-  }
-  for (let index = 0; index < tokens.length - 1; index += 1) {
-    if (!isScriptInterpreter(tokens[index]!)) continue;
-    const option = tokens[index + 1]!;
-    if (
-      isShellInterpreter(tokens[index]!) &&
-      /^-[a-z]*c[a-z]*$/iu.test(option) &&
-      tokens[index + 2]
-    ) {
-      for (const nested of commandHelperTokens(tokens[index + 2]!, depth + 1)) {
-        candidates.add(nested);
-      }
-      continue;
-    }
-    if (!option.startsWith('-')) candidates.add(option);
-  }
-  return candidates;
-}
-
-function visitRecipeValues(value: unknown, visit: (value: unknown) => void): void {
-  visit(value);
-  if (Array.isArray(value)) {
-    for (const child of value) visitRecipeValues(child, visit);
-    return;
-  }
-  if (!isRecord(value)) return;
-  for (const child of Object.values(value)) visitRecipeValues(child, visit);
-}
-
-function isHelperToken(token: string): boolean {
-  return (
-    !token.startsWith('-') &&
-    !token.includes('=') &&
-    !/^[a-z][a-z0-9+.-]*:\/\//iu.test(token) &&
-    /^\S+\.(?:cjs|mjs|js|jsx|ts|tsx|sh|py)$/u.test(token)
-  );
-}
-
-function isConfigInputToken(token: string): boolean {
-  return (
-    !token.startsWith('-') &&
-    !token.includes('=') &&
-    /^\S+\.(?:json|json5|ya?ml|toml)$/u.test(token)
-  );
-}
-
-function isScriptInterpreter(token: string): boolean {
-  return /^(?:node|bash|sh|python|python3)$/u.test(path.basename(token));
-}
-
-function isShellInterpreter(token: string): boolean {
-  return /^(?:bash|sh)$/u.test(path.basename(token));
-}
-
-function shellTokens(command: string): string[] {
-  const tokens: string[] = [];
-  let token = '';
-  let quote: "'" | '"' | null = null;
-  let escaped = false;
-  const push = () => {
-    if (token) tokens.push(token);
-    token = '';
-  };
-  for (const character of command) {
-    if (escaped) {
-      token += character;
-      escaped = false;
-      continue;
-    }
-    if (character === '\\' && quote !== "'") {
-      escaped = true;
-      continue;
-    }
-    if (quote) {
-      if (character === quote) quote = null;
-      else token += character;
-      continue;
-    }
-    if (character === "'" || character === '"') {
-      quote = character;
-      continue;
-    }
-    if (/\s|[;&|<>]/u.test(character)) push();
-    else token += character;
-  }
-  if (quote || escaped) {
-    throw new Error('Command helper sources cannot be bound from an unterminated shell token.');
-  }
-  push();
-  return tokens;
 }
 
 function runtimeRecipeDocument(

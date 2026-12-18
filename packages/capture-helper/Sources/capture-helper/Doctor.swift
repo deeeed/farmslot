@@ -60,6 +60,16 @@ func runDoctor(_ config: Config, session: SessionIO, brokerError: Error? = nil) 
         "checks": checks.map { $0.object() },
         "summary": doctorSummary(checks)
     ]
+    if let brokerInfo = session.brokerInfo {
+        let nowSeconds = Int64(Date().timeIntervalSince1970)
+        result["broker"] = [
+            "pid": Int(brokerInfo.pid),
+            "startedAtUnixSeconds": brokerInfo.startedAtUnixSeconds,
+            "ageSeconds": max(0, nowSeconds - brokerInfo.startedAtUnixSeconds),
+            "activeSessionCount": brokerInfo.activeSessionCount,
+            "socketPath": brokerInfo.socketPath
+        ]
+    }
     if let permissionsResult {
         result["permissions"] = permissionsResult.object()
     }
@@ -171,7 +181,10 @@ func windowEnumerationCheck(session: SessionIO, launcherEnv: [String: String]? =
     let resolvedLauncherEnv = launcherEnv ?? (session.isBrokerSession ? ProcessInfo.processInfo.environment : session.environment)
     do {
         if !session.isBrokerSession {
-            try CaptureAccess.acquire(environment: session.environment)
+            try CaptureAccess.acquire(
+                marker: CaptureAccess.directMarker(command: session.config.command),
+                environment: session.environment
+            )
         }
         let windows = try await allWindowObjects()
         let capturable = windows.filter { window in
