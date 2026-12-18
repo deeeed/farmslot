@@ -63,7 +63,12 @@ test('a disabled slot names why it is disabled', () => {
   const poolOff = card(idleSlot({ enabled: false, lifecycle: 'disabled' }));
   assert.match(poolOff, /data-testid="slot-disabled-reason" title=Turned off in the pool config/);
   assert.match(poolOff, /auto-fit/);
+  assert.match(poolOff, /Config -> pool settings/);
   assert.match(poolOff, />off in pool</);
+  assert.match(
+    card(idleSlot({ enabled: true, lifecycle: 'disabled' })),
+    /title=Disabled in pool config \(for example pool mode: disabled\)\. >disabled in pool</,
+  );
   assert.match(
     card(idleSlot({ enabled: true, lifecycle: 'disabled', repoBlocker: 'volume not mounted' })),
     /title=volume not mounted >repo blocked</,
@@ -358,4 +363,36 @@ test('slot-manual-session-modal mounts unified-session-launcher and falls back c
   assert.match(launcherRendered, /Freeform Chat/);
   assert.match(launcherRendered, /Run Flow/);
   assert.match(launcherRendered, /review-dispatch-picker/);
+});
+
+// The gateway reports config and pool errors on rows that still read enabled and ready.
+const gatewayErrorRows = [
+  idleSlot({ slot: 'runner-a-1', configError: 'pool JSON parse failed' }),
+  idleSlot({ slot: 'runner-a-2', missingFromPool: true }),
+];
+
+test('enabled ready rows with a config error or missing pool entry show their reason on cards', () => {
+  const [configRow, missingRow] = gatewayErrorRows.map((slot) => {
+    const element = new SlotCard();
+    element.slotData = slot;
+    element.nodeOnline = true;
+    return litText(element.render()).replace(/\s+/g, ' ');
+  });
+  assert.match(configRow ?? '', /title=pool JSON parse failed >config error</);
+  assert.match(
+    missingRow ?? '',
+    /title=This slot id no longer resolves in the pool config\. >not in pool</,
+  );
+});
+
+test('enabled ready rows with a config error or missing pool entry show their reason in the table', async () => {
+  const { MachineGroup } = await import('./machine-group.js');
+  const group = new MachineGroup();
+  group.machine = 'runner-a';
+  group.viewMode = 'list';
+  group.onlineMachines = new Set(['runner-a']);
+  group.slots = gatewayErrorRows;
+  const rendered = litText(group.render()).replace(/\s+/g, ' ');
+  assert.match(rendered, /title=pool JSON parse failed >config error</);
+  assert.match(rendered, />not in pool</);
 });

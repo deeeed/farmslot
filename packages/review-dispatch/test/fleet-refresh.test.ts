@@ -830,7 +830,7 @@ test('cards, the table and the review share one branch pick and one behind-main 
   );
 });
 
-test('fleetSlotParkedWork omits unknown filler on disabled slots while preserving enabled slot labels', () => {
+test('fleetSlotParkedWork stays quiet on disabled and unprobed slots while preserving counted labels', () => {
   assert.equal(
     fleetSlotParkedWork(
       slot('disabled-both', {}, { enabled: false, lifecycle: 'disabled', parkedWork: undefined }),
@@ -853,10 +853,7 @@ test('fleetSlotParkedWork omits unknown filler on disabled slots while preservin
     ),
     null,
   );
-  assert.equal(
-    fleetSlotParkedWork(slot('enabled-unknown', {}, { parkedWork: undefined })),
-    'Parked work unknown',
-  );
+  assert.equal(fleetSlotParkedWork(slot('enabled-unknown', {}, { parkedWork: undefined })), null);
   assert.equal(
     fleetSlotParkedWork(
       slot('enabled-empty', {}, { parkedWork: { count: 0, latestRef: null, latestAt: null } }),

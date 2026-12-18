@@ -18,7 +18,11 @@ import {
   viewTextField,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
-import { fleetBehindDefaultIfBehind, fleetSlotBranch } from '@farmslot/review-dispatch';
+import {
+  fleetBehindDefaultIfBehind,
+  fleetSlotBranch,
+  fleetSlotParkedWork,
+} from '@farmslot/review-dispatch';
 
 import './slot-card.js';
 import '../shared/cancelled-run-slot-release.js';
@@ -63,11 +67,7 @@ import {
   renderSlotQuickActions,
   slotManualSessionStyles,
 } from './slot-manual-session-ui.js';
-import {
-  fleetParkedWorkLabel,
-  renderSlotDisabledReason,
-  slotDisabledReasonStyles,
-} from './slot-status-labels.js';
+import { renderSlotDisabledReason, slotDisabledReasonStyles } from './slot-status-labels.js';
 
 @customElement('machine-group')
 export class MachineGroup extends LitElement {
@@ -1038,7 +1038,7 @@ ${deployHint}"
         <td class="${branchClass}" title="${checkedOut}">
           ${branchLabel}
           <div class="parked-work" title=${s.parkedWork?.latestRef ?? ''}>
-            ${fleetParkedWorkLabel(s) ?? ''}
+            ${fleetSlotParkedWork(s) ?? ''}
           </div>
         </td>
         <td class="muted">
