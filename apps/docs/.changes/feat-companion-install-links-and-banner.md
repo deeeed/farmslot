@@ -1,0 +1,1 @@
+- Add an Install & early access section to the Mobile Companion guide, a Companion install banner on the homepage, and a Mobile app navbar link.
