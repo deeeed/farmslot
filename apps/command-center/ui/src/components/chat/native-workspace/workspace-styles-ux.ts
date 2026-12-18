@@ -6,50 +6,13 @@ export const nativeWorkspaceUxStyles = css`
   .ws-editor-split {
     position: relative;
     display: inline-flex;
-    align-items: stretch;
+    align-items: center;
+    gap: 2px;
     flex-shrink: 0;
   }
-  .ws-editor-split .ws-editor-open {
-    border-radius: ${unsafeCSS(radii.sm)} 0 0 ${unsafeCSS(radii.sm)};
-    border-right: 0;
-  }
-  .ws-editor-split-toggle {
-    border-radius: 0 ${unsafeCSS(radii.sm)} ${unsafeCSS(radii.sm)} 0;
-    padding: 3px 6px;
-    color: ${unsafeCSS(colors.textSecondary)};
-  }
-  .ws-editor-menu {
-    position: absolute;
-    top: calc(100% + 4px);
-    right: 0;
-    z-index: 30;
-    min-width: 148px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 4px;
-    border: 1px solid #2e2e52;
-    border-radius: ${unsafeCSS(radii.sm)};
-    background: ${unsafeCSS(colors.bgSurface)};
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  }
-  .ws-editor-menu-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-    text-align: left;
-    border-color: transparent;
-    background: transparent;
-    padding: 4px 8px;
-  }
-  .ws-editor-menu-item:hover {
-    background: rgba(99, 102, 241, 0.14);
-  }
-  .ws-editor-menu-item.active {
-    background: ${unsafeCSS(colors.accent)}22;
-    color: ${unsafeCSS(colors.accent)};
+  .ws-editor-select {
+    width: 96px;
+    flex-shrink: 0;
   }
 
   .changes-controls {
@@ -76,16 +39,9 @@ export const nativeWorkspaceUxStyles = css`
     flex-wrap: wrap;
   }
   .ws-base-ref-select {
-    flex: 1 1 90px;
+    flex: 1 1 96px;
     min-width: 0;
     max-width: 100%;
-    padding: 2px 6px;
-    border: 1px solid #2a2a44;
-    border-radius: ${unsafeCSS(radii.sm)};
-    background: ${unsafeCSS(colors.bgInput)};
-    color: ${unsafeCSS(colors.textPrimary)};
-    font-family: ${unsafeCSS(fonts.mono)};
-    font-size: ${unsafeCSS(fonts.sizeXs)};
   }
 
   .change-dir-row {
@@ -133,57 +89,8 @@ export const nativeWorkspaceUxStyles = css`
     color: ${unsafeCSS(colors.textMuted)};
   }
 
-  .ws-open-tabs {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    padding: 4px 6px 0;
-    background: ${unsafeCSS(colors.bgSurface)};
-    border-bottom: 1px solid #1e1e36;
-    overflow-x: auto;
+  tab-bar {
     flex-shrink: 0;
-    min-width: 0;
-  }
-  .ws-open-tab {
-    display: inline-flex;
-    align-items: center;
-    max-width: 180px;
-    border: 1px solid #242442;
-    border-bottom: 0;
-    border-radius: ${unsafeCSS(radii.sm)} ${unsafeCSS(radii.sm)} 0 0;
-    background: ${unsafeCSS(colors.bgCard)};
-    flex-shrink: 0;
-  }
-  .ws-open-tab.active {
-    background: ${unsafeCSS(colors.bgBase)};
-    border-color: ${unsafeCSS(colors.accent)}66;
-  }
-  .ws-open-tab-btn {
-    border: 0;
-    background: transparent;
-    padding: 3px 6px 4px 8px;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: ${unsafeCSS(colors.textMuted)};
-  }
-  .ws-open-tab.active .ws-open-tab-btn {
-    background: transparent;
-    color: ${unsafeCSS(colors.textPrimary)};
-    font-weight: 600;
-  }
-  .ws-open-tab-close {
-    border: 0;
-    background: transparent;
-    padding: 2px 5px 3px 2px;
-    color: ${unsafeCSS(colors.textMuted)};
-    font-size: 11px;
-    line-height: 1;
-  }
-  .ws-open-tab-close:hover {
-    background: transparent;
-    color: ${unsafeCSS(colors.textPrimary)};
   }
 
   .preview-breadcrumbs {

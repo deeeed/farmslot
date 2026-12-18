@@ -10,9 +10,10 @@ import type {
 import { type EditorId, writePreferredEditor } from '../../../utils/editor-links.js';
 import type { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
 import type { FileEntry } from '../../workspace/file-tree.js';
+import type { RecentWorkspaceTab } from '../../workspace/tab-bar.js';
 
-import type { ChangeStatusFilter, ChangesViewMode } from './changes-tree.js';
 import type { NativeWorkspaceCache } from './workspace-cache.js';
+import type { ChangeStatusFilter, ChangesViewMode } from './workspace-changes-nav.js';
 import {
   isBinaryMediaPath,
   type WorkspaceHtmlView,
@@ -26,8 +27,7 @@ import {
   renderNativeWorkspaceView,
   type WorkspacePresenterState,
 } from './workspace-presenter.js';
-import type { WorkspaceCsvView, WorkspaceDiffLayout } from './workspace-preview-bar.js';
-import type { OpenWorkspaceTab } from './workspace-tabs.js';
+import type { WorkspaceCsvView, WorkspaceDiffLayout } from './workspace-renderers.js';
 
 export interface NativeWorkspaceViewHost {
   sessionId: string;
@@ -45,7 +45,7 @@ export interface NativeWorkspaceViewHost {
   changesViewMode: ChangesViewMode;
   statusFilter: ChangeStatusFilter;
   collapsedChangeDirs: Set<string>;
-  openTabs: OpenWorkspaceTab[];
+  openTabs: RecentWorkspaceTab[];
   selected: string;
   externalPath: string;
   source?: NativeWorkspaceReadResult;
@@ -66,7 +66,6 @@ export interface NativeWorkspaceViewHost {
   navWidth: number;
   resizing: boolean;
   editor: EditorId;
-  editorMenuOpen: boolean;
   copiedPath: boolean;
   copiedCwd: boolean;
   reads: { error: string; status: string; retry(): Promise<unknown> };
@@ -96,7 +95,7 @@ export interface NativeWorkspaceHostHandlers {
   collapseDir(path: string): void;
   schedulePrefetch(path: string, display: 'source' | 'diff'): void;
   cancelPrefetch(path: string, display: 'source' | 'diff'): void;
-  selectOpenTab(tab: OpenWorkspaceTab): Promise<void>;
+  selectOpenTab(tab: RecentWorkspaceTab): Promise<void>;
   closeOpenTab(path: string): void;
   revealBreadcrumbDir(dirPath: string): Promise<void>;
   startResize(event: MouseEvent): void;
@@ -145,7 +144,6 @@ export function renderWorkspaceHost(
       navWidth: host.navWidth ?? 240,
       resizing: Boolean(host.resizing),
       editor: host.editor ?? 'cursor',
-      editorMenuOpen: Boolean(host.editorMenuOpen),
       copiedPath: Boolean(host.copiedPath),
       copiedCwd: Boolean(host.copiedCwd),
       readsError: host.reads.error,
@@ -163,10 +161,8 @@ export function renderWorkspaceHost(
       onCopyCwd: () => void handlers.copyCwd(),
       onCopyPath: (path) => void handlers.copyPath(path),
       onOpenEditor: () => handlers.openInEditor(),
-      onToggleEditorMenu: () => (host.editorMenuOpen = !host.editorMenuOpen),
       onSelectEditor: (id) => {
         host.editor = id;
-        host.editorMenuOpen = false;
         writePreferredEditor(id);
       },
       onSelectDiffScope: (scope) => handlers.selectDiffScope(scope),

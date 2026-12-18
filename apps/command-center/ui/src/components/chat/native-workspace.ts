@@ -11,7 +11,9 @@ import type {
 } from '@farmslot/protocol';
 
 import '../diff-viewer/pierre-views.js';
+import '../shared/sleek-select.js';
 import '../workspace/file-tree.js';
+import '../workspace/tab-bar.js';
 
 import { gateway } from '../../gateway-client.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
@@ -24,16 +26,25 @@ import {
 } from '../../utils/ui-preferences-storage.js';
 import { ViewStateBindings } from '../../utils/view-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
+import { isTabularPath } from '../shared/workspace-file-preview.js';
 import type { FileEntry } from '../workspace/file-tree.js';
+import {
+  closeRecentWorkspaceTab,
+  type RecentWorkspaceTab,
+  recordRecentWorkspaceTab,
+} from '../workspace/tab-bar.js';
 import { WorkspaceReads } from '../workspace/workspace-reads.js';
 
-import type { ChangeStatusFilter, ChangesViewMode } from './native-workspace/changes-tree.js';
 import {
   diffEntryCacheKey,
   isCacheEntryFresh,
   NativeWorkspaceCache,
   nativeWorkspaceScopeKey,
 } from './native-workspace/workspace-cache.js';
+import type {
+  ChangeStatusFilter,
+  ChangesViewMode,
+} from './native-workspace/workspace-changes-nav.js';
 import { loadCsvPreviewRenderer } from './native-workspace/workspace-csv-loader.js';
 import {
   createWorkspaceBindings,
@@ -75,15 +86,10 @@ import { computeEditorTargetMeta } from './native-workspace/workspace-presenter.
 import type {
   WorkspaceCsvView,
   WorkspaceDiffLayout,
-} from './native-workspace/workspace-preview-bar.js';
+} from './native-workspace/workspace-renderers.js';
 import { nativeWorkspaceStyles } from './native-workspace/workspace-styles.js';
 import { nativeWorkspaceUxStyles } from './native-workspace/workspace-styles-ux.js';
-import {
-  closeOpenWorkspaceTab,
-  type OpenWorkspaceTab,
-  recordOpenWorkspaceTab,
-} from './native-workspace/workspace-tabs.js';
-import { isMarkdownPath, isTabularFilePath } from './native-workspace/workspace-tree.js';
+import { isMarkdownPath } from './native-workspace/workspace-tree.js';
 
 export type { NativeSessionApi, NativeSessionCommand };
 
@@ -109,7 +115,7 @@ export class NativeWorkspace extends LitElement {
   @state() changesViewMode: ChangesViewMode = 'tree';
   @state() statusFilter: ChangeStatusFilter = 'all';
   @state() collapsedChangeDirs = new Set<string>();
-  @state() openTabs: OpenWorkspaceTab[] = [];
+  @state() openTabs: RecentWorkspaceTab[] = [];
   @state() selected = '';
   @state() externalPath = '';
   @state() source?: NativeWorkspaceReadResult;
@@ -130,7 +136,6 @@ export class NativeWorkspace extends LitElement {
   @state() navWidth = readNativeWorkspaceNavWidth();
   @state() resizing = false;
   @state() editor: EditorId = readPreferredEditor() ?? 'cursor';
-  @state() editorMenuOpen = false;
   @state() copiedPath = false;
   @state() copiedCwd = false;
   private revision = 0;
@@ -143,12 +148,6 @@ export class NativeWorkspace extends LitElement {
   private copiedCwdTimer?: ReturnType<typeof setTimeout>;
   private stopHighlightListener?: () => void;
   private expandedDirs?: Set<string>;
-  private readonly closeEditorMenuOnWindow = () => {
-    if (this.editorMenuOpen) this.editorMenuOpen = false;
-  };
-  private readonly closeEditorMenuOnKey = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && this.editorMenuOpen) this.editorMenuOpen = false;
-  };
 
   readonly reads: WorkspaceReadHandle = new WorkspaceReads(
     this,
@@ -222,7 +221,7 @@ export class NativeWorkspace extends LitElement {
       isCurrentRevision: (rev) => rev === this.revision,
       currentScope: () => this.scopeKey(),
       onFileOpened: (path, display, external) => {
-        this.openTabs = recordOpenWorkspaceTab(this.openTabs ?? [], { path, display, external });
+        this.openTabs = recordRecentWorkspaceTab(this.openTabs ?? [], { path, display, external });
       },
     };
   }
@@ -248,7 +247,7 @@ export class NativeWorkspace extends LitElement {
       this.display === 'source' &&
       (this.csvView ?? 'table') === 'table' &&
       !(this.line > 0) &&
-      isTabularFilePath(this.source.path)
+      isTabularPath(this.source.path)
     ) {
       loadCsvPreviewRenderer(() => this.requestUpdate());
     }
@@ -274,7 +273,6 @@ export class NativeWorkspace extends LitElement {
       this.baseRef = savedScope.baseRef;
       this.statusFilter = 'all';
       this.openTabs = [];
-      this.editorMenuOpen = false;
       this.collapsedChangeDirs = readCollapsedChangeDirs(this.scopeKey());
       this.revision++;
       resetWorkspaceHostData(this, this.cache);
@@ -303,10 +301,6 @@ export class NativeWorkspace extends LitElement {
     const savedScope = readSavedDiffScope(this.scopeKey());
     this.diffScope = savedScope.scope;
     this.baseRef = savedScope.baseRef;
-    if (typeof window !== 'undefined') {
-      window.addEventListener('click', this.closeEditorMenuOnWindow);
-      window.addEventListener('keydown', this.closeEditorMenuOnKey);
-    }
     this.stopHighlightListener ??= onHighlighterReady(() => {
       if (this.markdownView === 'rendered' && isMarkdownPath(this.source?.path ?? ''))
         this.requestUpdate();
@@ -319,10 +313,6 @@ export class NativeWorkspace extends LitElement {
     this.prefetchScheduler?.cancel();
     this.resizeSession?.cancel();
     this.resizeSession = undefined;
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('click', this.closeEditorMenuOnWindow);
-      window.removeEventListener('keydown', this.closeEditorMenuOnKey);
-    }
     if (this.liveRefreshTimer !== undefined) clearTimeout(this.liveRefreshTimer);
     if (this.copiedTimer !== undefined) clearTimeout(this.copiedTimer);
     if (this.copiedCwdTimer !== undefined) clearTimeout(this.copiedCwdTimer);
@@ -485,7 +475,7 @@ export class NativeWorkspace extends LitElement {
     writeCollapsedChangeDirs(this.scopeKey(), next);
   }
 
-  private async selectOpenTab(tab: OpenWorkspaceTab) {
+  private async selectOpenTab(tab: RecentWorkspaceTab) {
     if (tab.external) {
       await this.openExternalPath(tab.path, 0);
       return;
@@ -509,7 +499,7 @@ export class NativeWorkspace extends LitElement {
 
   private closeOpenTab(pathToClose: string) {
     const active = this.externalPath || this.selected;
-    const { tabs, nextActive } = closeOpenWorkspaceTab(this.openTabs ?? [], pathToClose, active);
+    const { tabs, nextActive } = closeRecentWorkspaceTab(this.openTabs ?? [], pathToClose, active);
     this.openTabs = tabs;
     if (active !== pathToClose) return;
     if (nextActive) {

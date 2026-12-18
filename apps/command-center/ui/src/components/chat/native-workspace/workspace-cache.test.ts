@@ -3,12 +3,15 @@ import test from 'node:test';
 
 import type { NativeSessionEvent } from '@farmslot/protocol';
 
+import { delimiterForPath, parseDelimitedText } from '../../shared/tabular-preview.js';
+import { isTabularPath } from '../../shared/workspace-file-preview.js';
+import { buildChangeTree, collectTreeDirPaths } from '../../workspace/change-tree-model.js';
 import {
-  buildCompactChangesTree,
-  collectCompactFolderPaths,
-  filterChangesByStatus,
-} from './changes-tree.js';
-import { delimiterForPath, parseDelimitedText } from './csv-table-preview.js';
+  closeRecentWorkspaceTab,
+  MAX_RECENT_WORKSPACE_TABS,
+  recordRecentWorkspaceTab,
+} from '../../workspace/tab-bar.js';
+
 import {
   diffEntryCacheKey,
   diffScopeCacheKey,
@@ -18,6 +21,7 @@ import {
   nativeWorkspaceScopeKey,
   workspaceRefreshToken,
 } from './workspace-cache.js';
+import { enrichChangeRowStats, filterChangesByStatus } from './workspace-changes-nav.js';
 import {
   readCollapsedChangeDirs,
   readSavedDiffScope,
@@ -25,18 +29,12 @@ import {
   writeSavedDiffScope,
 } from './workspace-effects.js';
 import {
-  closeOpenWorkspaceTab,
-  MAX_OPEN_WORKSPACE_TABS,
-  recordOpenWorkspaceTab,
-} from './workspace-tabs.js';
-import {
   ancestorDirectories,
   buildGitStatusMap,
   countContentLines,
   filterChangedFiles,
   filterFileTree,
   formatByteSize,
-  isTabularFilePath,
   mergeTreeChildren,
   normalizeGitStatus,
   parseDiffStats,
@@ -215,9 +213,9 @@ test('workspace-tree metadata helpers format paths, diff stats, lines, and sizes
   assert.equal(countContentLines(''), 0);
   assert.equal(formatByteSize(512), '512 B');
   assert.equal(formatByteSize(2048), '2.0 KB');
-  assert.equal(isTabularFilePath('stats/daily.csv'), true);
-  assert.equal(isTabularFilePath('stats/daily.TSV'), true);
-  assert.equal(isTabularFilePath('stats/daily.txt'), false);
+  assert.equal(isTabularPath('stats/daily.csv'), true);
+  assert.equal(isTabularPath('stats/daily.TSV'), true);
+  assert.equal(isTabularPath('stats/daily.txt'), false);
   assert.deepEqual(ancestorDirectories('a/b/c/file.ts'), ['a', 'a/b', 'a/b/c']);
   assert.deepEqual(ancestorDirectories('a/b/c/file.ts', 'a'), ['a/b', 'a/b/c']);
 });
@@ -249,7 +247,7 @@ test('NativeWorkspaceCache isolates working-tree and branch diff scopes without 
   );
 });
 
-test('buildCompactChangesTree compacts single-child chains, rolls up diff stats, filters status, and persists collapsed dirs', () => {
+test('shared buildChangeTree compacts single-child chains, rolls up diff stats, filters status, and persists collapsed dirs', () => {
   const rows = [
     { path: '02-org/evidence/generated/a.csv', status: 'M' },
     { path: '02-org/evidence/generated/b.csv', status: '??' },
@@ -259,17 +257,20 @@ test('buildCompactChangesTree compacts single-child chains, rolls up diff stats,
     ['02-org/evidence/generated/a.csv', { additions: 10, deletions: 4 }],
     ['02-org/evidence/generated/b.csv', { additions: 5, deletions: 0 }],
   ]);
-  const tree = buildCompactChangesTree(rows, (p) => stats.get(p));
+  const tree = buildChangeTree(
+    enrichChangeRowStats(rows, (p) => stats.get(p)),
+    { compact: true },
+  );
   assert.equal(tree.length, 2);
-  assert.equal(tree[0]?.kind, 'dir');
-  if (tree[0]?.kind === 'dir') {
+  assert.equal(tree[0]?.type, 'dir');
+  if (tree[0]?.type === 'dir') {
     assert.equal(tree[0].name, '02-org/evidence/generated');
     assert.equal(tree[0].path, '02-org/evidence/generated');
-    assert.equal(tree[0].fileCount, 2);
+    assert.equal(tree[0].count, 2);
     assert.equal(tree[0].additions, 15);
     assert.equal(tree[0].deletions, 4);
   }
-  assert.deepEqual(collectCompactFolderPaths(tree), ['02-org/evidence/generated']);
+  assert.deepEqual(collectTreeDirPaths(tree), ['02-org/evidence/generated']);
   assert.equal(filterChangesByStatus(rows, 'all').length, 3);
   assert.deepEqual(
     filterChangesByStatus(rows, 'modified').map((r) => r.path),
@@ -286,15 +287,18 @@ test('buildCompactChangesTree compacts single-child chains, rolls up diff stats,
   assert.deepEqual([...readCollapsedChangeDirs('scope-persist')], []);
 
   // Producer-supplied numstat counts roll up to folders before any individual file diff is cached.
-  const producerTree = buildCompactChangesTree(
-    [
-      { path: 'pkg/a.ts', status: 'M', additions: 8, deletions: 2 },
-      { path: 'pkg/b.ts', status: 'A', additions: 12, deletions: 0 },
-    ],
-    () => undefined,
+  const producerTree = buildChangeTree(
+    enrichChangeRowStats(
+      [
+        { path: 'pkg/a.ts', status: 'M', additions: 8, deletions: 2 },
+        { path: 'pkg/b.ts', status: 'A', additions: 12, deletions: 0 },
+      ],
+      () => undefined,
+    ),
+    { compact: true },
   );
-  assert.equal(producerTree[0]?.kind, 'dir');
-  if (producerTree[0]?.kind === 'dir') {
+  assert.equal(producerTree[0]?.type, 'dir');
+  if (producerTree[0]?.type === 'dir') {
     assert.equal(producerTree[0].additions, 20);
     assert.equal(producerTree[0].deletions, 2);
   }
@@ -309,14 +313,14 @@ test('buildCompactChangesTree compacts single-child chains, rolls up diff stats,
 });
 
 test('open file tabs cap at 6 with LRU eviction and select neighbor on active close', () => {
-  let tabs = recordOpenWorkspaceTab([], { path: 'f1.ts', display: 'source' }, 1);
-  for (let i = 2; i <= MAX_OPEN_WORKSPACE_TABS; i++) {
-    tabs = recordOpenWorkspaceTab(tabs, { path: `f${i}.ts`, display: 'source' }, i);
+  let tabs = recordRecentWorkspaceTab([], { path: 'f1.ts', display: 'source' }, 1);
+  for (let i = 2; i <= MAX_RECENT_WORKSPACE_TABS; i++) {
+    tabs = recordRecentWorkspaceTab(tabs, { path: `f${i}.ts`, display: 'source' }, i);
   }
   assert.equal(tabs.length, 6);
   // Touch f1.ts so f2.ts becomes the least recently used tab.
-  tabs = recordOpenWorkspaceTab(tabs, { path: 'f1.ts', display: 'diff' }, 10);
-  tabs = recordOpenWorkspaceTab(tabs, { path: 'f7.ts', display: 'source' }, 11);
+  tabs = recordRecentWorkspaceTab(tabs, { path: 'f1.ts', display: 'diff' }, 10);
+  tabs = recordRecentWorkspaceTab(tabs, { path: 'f7.ts', display: 'source' }, 11);
   assert.equal(tabs.length, 6);
   assert.equal(
     tabs.some((t) => t.path === 'f2.ts'),
@@ -324,7 +328,7 @@ test('open file tabs cap at 6 with LRU eviction and select neighbor on active cl
   );
   assert.equal(tabs.find((t) => t.path === 'f1.ts')?.display, 'diff');
 
-  const closed = closeOpenWorkspaceTab(tabs, 'f1.ts', 'f1.ts');
+  const closed = closeRecentWorkspaceTab(tabs, 'f1.ts', 'f1.ts');
   assert.equal(closed.tabs.length, 5);
   assert.equal(closed.nextActive?.path, 'f3.ts');
 });

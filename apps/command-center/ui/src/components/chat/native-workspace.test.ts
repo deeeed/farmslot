@@ -12,6 +12,7 @@ mock.module('../diff-viewer/pierre-views.js', { namedExports: {} });
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
 
 const { NativeWorkspace } = await import('./native-workspace.js');
+const { getLoadedCsvPreviewRenderer } = await import('./native-workspace/workspace-csv-loader.js');
 
 /** The private state and methods the tests drive. */
 interface Workspace {
@@ -287,15 +288,11 @@ test('renders file-tree in Files tab, compact split editor dropdown, quick filte
   const closedText = litText(view.render());
   assert.match(closedText, /<file-tree/);
   assert.match(closedText, /Open in Cursor/);
-  assert.match(closedText, /data-testid="workspace-editor-menu-toggle"/);
-  assert.doesNotMatch(closedText, /data-testid="workspace-editor-menu"/);
+  assert.match(closedText, /<sleek-select/);
+  assert.match(closedText, /data-testid="workspace-editor-select"/);
+  assert.doesNotMatch(closedText, /<select[\s>]/);
   assert.match(closedText, /data-testid="workspace-filter"/);
   assert.match(closedText, /data-testid="workspace-toggle-sidebar"/);
-
-  Object.assign(view, { editorMenuOpen: true });
-  const openText = litText(view.render());
-  assert.match(openText, /data-testid="workspace-editor-menu"/);
-  assert.match(openText, /VS Code/);
 });
 
 test('hover prefetch deduplicates concurrent reads and warms the cache for instant clicks', async () => {
@@ -893,6 +890,7 @@ test('switching Changes <-> Files keeps open file sticky, loads missing ancestor
   assert.deepEqual(listedPaths, ['.', 'src', 'src/deep']);
 
   const filesHtml = litText(view.render());
+  assert.match(filesHtml, /<tab-bar/);
   assert.match(filesHtml, /data-testid="workspace-open-tabs"/);
   assert.match(filesHtml, /data-testid="workspace-breadcrumbs"/);
   assert.match(filesHtml, /data-testid="workspace-diff-split"/);
@@ -937,8 +935,9 @@ test('changes tree renders compacted folders with upfront stats, status pills, b
   const initialHtml = litText(view.render());
   assert.match(initialHtml, /data-testid="workspace-change-dir"/);
   assert.match(initialHtml, /data\/daily/);
-  assert.match(initialHtml, /\+4/);
-  assert.match(initialHtml, /-1/);
+  // Both the compacted folder row and the file row inside it show upfront +4 / -1 stats in Tree mode.
+  assert.equal((initialHtml.match(/\+4/g) ?? []).length, 2);
+  assert.equal((initialHtml.match(/-1/g) ?? []).length, 2);
   assert.match(initialHtml, /data-testid=workspace-status-filter-untracked/);
   assert.match(initialHtml, /data-testid="workspace-scope-branch"/);
 
@@ -949,19 +948,24 @@ test('changes tree renders compacted folders with upfront stats, status pills, b
   );
   assert.ok(branchCall);
   assert.equal(Reflect.get(view, 'baseRef'), 'origin/main');
-  assert.match(litText(view.render()), /data-testid="workspace-base-ref-select"/);
+  const branchHtml = litText(view.render());
+  assert.match(branchHtml, /<sleek-select/);
+  assert.match(branchHtml, /data-testid="workspace-base-ref-select"/);
+  assert.doesNotMatch(branchHtml, /<select[\s>]/);
 
   // Opening a CSV file in Source mode triggers the lazy loader through NativeWorkspace.willUpdate -> render().
   await view.openFile('data/daily/stats.csv', 'source');
-  let loadedResolve: () => void = () => undefined;
-  const loaded = new Promise<void>((resolve) => {
-    loadedResolve = resolve;
-  });
-  Object.assign(view, {
-    requestUpdate: () => loadedResolve(),
-  });
-  Reflect.get(view, 'willUpdate').call(view);
-  await Promise.race([loaded, new Promise<void>((r) => setImmediate(r))]);
+  if (!getLoadedCsvPreviewRenderer()) {
+    let loadedResolve: () => void = () => undefined;
+    const loaded = new Promise<void>((resolve) => {
+      loadedResolve = resolve;
+    });
+    Object.assign(view, {
+      requestUpdate: () => loadedResolve(),
+    });
+    Reflect.get(view, 'willUpdate').call(view);
+    await loaded;
+  }
   const renderedCsv = litText(view.render());
   assert.match(renderedCsv, /data-testid="workspace-csv-table"/);
   assert.match(renderedCsv, /2026-01-01/);

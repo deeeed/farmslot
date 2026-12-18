@@ -1,10 +1,26 @@
 import { html, nothing } from 'lit';
 
+import type { NativeWorkspaceExternalSource } from '@farmslot/protocol';
+
 import { type EditorId, EDITORS, getEditorOption } from '../../../utils/editor-links.js';
-import type { FileEntry } from '../../workspace/file-tree.js';
+import type { SleekPickerOption } from '../../shared/sleek-picker-model.js';
+import type { SleekSelectChangeDetail } from '../../shared/sleek-select.js';
+import { isTabularPath } from '../../shared/workspace-file-preview.js';
 import { renderWorkspaceCwdBadge } from '../native-session-cwd-chip.js';
 
-import type { NativeGitStatus } from './workspace-tree.js';
+import { renderQuickFilterBar } from './workspace-changes-nav.js';
+import { isBinaryMediaPath, isSvgPath, type WorkspaceSvgView } from './workspace-media.js';
+import {
+  countContentLines,
+  type DiffStat,
+  formatByteSize,
+  isMarkdownPath,
+  splitFilePath,
+  utf8ByteLength,
+} from './workspace-tree.js';
+
+export type WorkspaceDiffLayout = 'unified' | 'split';
+export type WorkspaceCsvView = 'table' | 'raw';
 
 export interface WorkspaceHeaderContext {
   tab: 'files' | 'changes';
@@ -13,7 +29,6 @@ export interface WorkspaceHeaderContext {
   canOpenEditor: boolean;
   isRemoteHost: boolean;
   editor: EditorId;
-  editorMenuOpen: boolean;
   editorTargetTitle: string;
   sessionCwd?: string;
   copiedCwd?: boolean;
@@ -23,12 +38,16 @@ export interface WorkspaceHeaderContext {
   onRetry: () => void;
   onRefresh: () => void;
   onOpenEditor: () => void;
-  onToggleEditorMenu: () => void;
   onSelectEditor: (id: EditorId) => void;
 }
 
 export function renderWorkspaceHeader(ctx: WorkspaceHeaderContext) {
   const activeEditor = getEditorOption(ctx.editor);
+  const editorOptions: SleekPickerOption[] = EDITORS.map((option) => ({
+    value: option.id,
+    label: option.label,
+    subtitle: ctx.isRemoteHost ? 'SSH remote' : undefined,
+  }));
   return html`<header class="ws-header" data-testid="workspace-header">
     <span class="ws-title">Workspace</span>
     ${renderWorkspaceCwdBadge({
@@ -84,46 +103,20 @@ export function renderWorkspaceHeader(ctx: WorkspaceHeaderContext) {
               >
                 Open in ${activeEditor.label}
               </button>
-              <button
-                type="button"
-                class="ws-editor-split-toggle"
-                data-testid="workspace-editor-menu-toggle"
+              <sleek-select
+                class="ws-editor-select"
+                mode="popover"
+                compact
+                heading="Preferred editor"
+                data-testid="workspace-editor-select"
                 aria-label="Select editor"
-                aria-haspopup="menu"
-                aria-expanded=${ctx.editorMenuOpen}
-                title="Switch editor target"
-                @click=${(event: MouseEvent) => {
-                  event.stopPropagation();
-                  ctx.onToggleEditorMenu();
+                .value=${ctx.editor}
+                .options=${editorOptions}
+                @sleek-select-change=${(event: CustomEvent<SleekSelectChangeDetail>) => {
+                  const next = event.detail?.value;
+                  if (next === 'cursor' || next === 'vscode') ctx.onSelectEditor(next);
                 }}
-              >
-                ▾
-              </button>
-              ${ctx.editorMenuOpen
-                ? html`<div
-                    class="ws-editor-menu"
-                    role="menu"
-                    aria-label="Preferred editor"
-                    data-testid="workspace-editor-menu"
-                    @click=${(event: MouseEvent) => event.stopPropagation()}
-                  >
-                    ${EDITORS.map(
-                      (option) => html`
-                        <button
-                          type="button"
-                          role="menuitemradio"
-                          class="ws-editor-menu-item ${ctx.editor === option.id ? 'active' : ''}"
-                          data-testid=${`workspace-editor-${option.id}`}
-                          aria-checked=${ctx.editor === option.id}
-                          @click=${() => ctx.onSelectEditor(option.id)}
-                        >
-                          <span>${option.label}${ctx.isRemoteHost ? ' (SSH)' : ''}</span>
-                          ${ctx.editor === option.id ? html`<span>✓</span>` : nothing}
-                        </button>
-                      `,
-                    )}
-                  </div>`
-                : nothing}
+              ></sleek-select>
             </div>
           `
         : nothing}
@@ -131,84 +124,320 @@ export function renderWorkspaceHeader(ctx: WorkspaceHeaderContext) {
   </header>`;
 }
 
-export function renderQuickFilterBar(
-  query: string,
-  onInput: (value: string) => void,
-  onClear: () => void,
-) {
-  return html`<div class="filter-bar">
-    <input
-      class="filter-input"
-      type="search"
-      data-testid="workspace-filter"
-      aria-label="Filter files"
-      placeholder="Filter files…"
-      .value=${query}
-      @input=${(event: InputEvent) => onInput((event.target as HTMLInputElement).value)}
-      @keydown=${(event: KeyboardEvent) => {
-        if (event.key === 'Escape' && query) {
-          event.preventDefault();
-          onClear();
-        }
-      }}
-    />
-    ${query
-      ? html`<button
+export interface PreviewToolbarContext {
+  selected: string;
+  display: 'source' | 'diff';
+  diffLayout: WorkspaceDiffLayout;
+  line: number;
+  markdownView: 'rendered' | 'raw';
+  svgView: WorkspaceSvgView;
+  csvView: WorkspaceCsvView;
+  sidebarCollapsed: boolean;
+  copiedPath: boolean;
+  isExternal?: boolean;
+  externalSource?: NativeWorkspaceExternalSource;
+  editorLabel?: string;
+  canOpenEditor?: boolean;
+  editorTargetTitle?: string;
+  sourceContent?: string;
+  sourceMediaKind?: 'image' | 'svg' | 'audio' | 'video';
+  sourceMimeType?: string;
+  sourceSizeBytes?: number;
+  diffStat?: DiffStat;
+  changeStepIndex: number;
+  changeStepTotal: number;
+  onToggleSidebar: () => void;
+  onCopyPath: () => void;
+  onOpenEditor?: () => void;
+  onSelectBreadcrumbDir: (dirPath: string) => void;
+  onStepChange: (delta: -1 | 1) => void;
+  onSelectDisplay: (display: 'source' | 'diff') => void;
+  onSelectDiffLayout: (layout: WorkspaceDiffLayout) => void;
+  onSelectMarkdownView: (mode: 'rendered' | 'raw') => void;
+  onSelectSvgView: (mode: WorkspaceSvgView) => void;
+  onSelectCsvView: (mode: WorkspaceCsvView) => void;
+}
+
+function formatPreviewSourceMeta(ctx: PreviewToolbarContext, isBinaryMedia: boolean): string {
+  if (ctx.display !== 'source') return '';
+  if (isBinaryMedia) {
+    return [
+      ctx.sourceMimeType,
+      ctx.sourceSizeBytes !== undefined ? formatByteSize(ctx.sourceSizeBytes) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  if (ctx.sourceContent === undefined) return '';
+  return `${countContentLines(ctx.sourceContent)}L · ${formatByteSize(utf8ByteLength(ctx.sourceContent))}`;
+}
+
+function renderBreadcrumbs(ctx: PreviewToolbarContext) {
+  if (ctx.isExternal) {
+    const { dir, base } = splitFilePath(ctx.selected);
+    return html`<span class="preview-path" title=${ctx.selected}>
+      ${dir ? html`<span class="preview-dir">${dir}</span>` : nothing}<span class="preview-name"
+        >${base}</span
+      >${ctx.line > 0 ? html`<span class="preview-dir">:${ctx.line}</span>` : nothing}
+    </span>`;
+  }
+  const segments = ctx.selected.split('/').filter(Boolean);
+  const dirs = segments.slice(0, -1);
+  const base = segments.at(-1) ?? ctx.selected;
+  return html`<nav
+    class="preview-breadcrumbs"
+    aria-label="File path"
+    data-testid="workspace-breadcrumbs"
+    title=${ctx.selected}
+  >
+    ${dirs.map((segment, index) => {
+      const dirPath = dirs.slice(0, index + 1).join('/');
+      return html`<button
           type="button"
-          class="filter-clear"
-          data-testid="workspace-filter-clear"
-          title="Clear filter (Esc)"
-          @click=${onClear}
+          class="ws-crumb-btn"
+          data-testid="workspace-breadcrumb-dir"
+          data-dir-path=${dirPath}
+          title=${`Browse ${dirPath}`}
+          @click=${() => ctx.onSelectBreadcrumbDir(dirPath)}
         >
-          ×
-        </button>`
+          ${segment}</button
+        ><span class="ws-crumb-sep">/</span>`;
+    })}<span class="preview-name">${base}</span>${ctx.line > 0
+      ? html`<span class="preview-dir">:${ctx.line}</span>`
       : nothing}
+  </nav>`;
+}
+
+function renderChangeStepping(ctx: PreviewToolbarContext) {
+  if (ctx.changeStepTotal <= 0) return nothing;
+  const hasCurrent = ctx.changeStepIndex >= 0;
+  const prevDisabled = hasCurrent ? ctx.changeStepIndex <= 0 : false;
+  const nextDisabled = hasCurrent ? ctx.changeStepIndex >= ctx.changeStepTotal - 1 : false;
+  const position = hasCurrent
+    ? `${ctx.changeStepIndex + 1} / ${ctx.changeStepTotal}`
+    : `- / ${ctx.changeStepTotal}`;
+  return html`<div
+    class="ws-change-stepper"
+    role="group"
+    aria-label="Step changed files"
+    data-testid="workspace-change-stepper"
+  >
+    <button
+      type="button"
+      class="ws-icon-btn"
+      data-testid="workspace-prev-change"
+      title="Previous changed file"
+      ?disabled=${prevDisabled}
+      @click=${() => ctx.onStepChange(-1)}
+    >
+      ↑
+    </button>
+    <span class="ws-step-pos" data-testid="workspace-change-position">${position}</span>
+    <button
+      type="button"
+      class="ws-icon-btn"
+      data-testid="workspace-next-change"
+      title="Next changed file"
+      ?disabled=${nextDisabled}
+      @click=${() => ctx.onStepChange(1)}
+    >
+      ↓
+    </button>
   </div>`;
 }
 
-export interface FilesNavContext {
-  directory: string;
-  entries: FileEntry[];
-  gitStatus: Map<string, NativeGitStatus>;
-  selected: string;
-  disableUrlSync: boolean;
-  expandAll: boolean;
-  truncated?: boolean;
-  onParentDir: () => void;
-  onSelectFile: (path: string) => void;
-  onExpandDir: (path: string) => void;
-  onCollapseDir: (path: string) => void;
-  onHoverStart: (path: string) => void;
-  onHoverEnd: (path: string) => void;
-  onCopyPath: (path: string) => void;
+function renderPreviewModeToggles(ctx: PreviewToolbarContext, isBinaryMedia: boolean) {
+  const showMarkdown = ctx.display === 'source' && isMarkdownPath(ctx.selected) && !(ctx.line > 0);
+  const showSvg =
+    ctx.display === 'source' &&
+    (ctx.sourceMediaKind === 'svg' || isSvgPath(ctx.selected)) &&
+    !(ctx.line > 0);
+  const showCsv = ctx.display === 'source' && isTabularPath(ctx.selected) && !(ctx.line > 0);
+  const showDiff = !isBinaryMedia && !ctx.isExternal;
+  return html`
+    ${showDiff
+      ? html`<div class="ws-segmented" role="group" aria-label="File view mode">
+          <button
+            type="button"
+            aria-pressed=${ctx.display === 'source'}
+            data-testid="workspace-source"
+            @click=${() => ctx.onSelectDisplay('source')}
+          >
+            Source
+          </button>
+          <button
+            type="button"
+            aria-pressed=${ctx.display === 'diff'}
+            data-testid="workspace-diff"
+            @click=${() => ctx.onSelectDisplay('diff')}
+          >
+            Diff
+          </button>
+        </div>`
+      : nothing}
+    ${showDiff && ctx.display === 'diff'
+      ? html`<div class="ws-segmented" role="group" aria-label="Diff layout">
+          <button
+            type="button"
+            aria-pressed=${ctx.diffLayout === 'unified'}
+            data-testid="workspace-diff-unified"
+            @click=${() => ctx.onSelectDiffLayout('unified')}
+          >
+            Unified
+          </button>
+          <button
+            type="button"
+            aria-pressed=${ctx.diffLayout === 'split'}
+            data-testid="workspace-diff-split"
+            @click=${() => ctx.onSelectDiffLayout('split')}
+          >
+            Split
+          </button>
+        </div>`
+      : nothing}
+    ${showCsv
+      ? html`<div class="ws-segmented" role="group" aria-label="Table view mode">
+          <button
+            type="button"
+            aria-pressed=${ctx.csvView === 'table'}
+            data-testid="workspace-csv-table-mode"
+            @click=${() => ctx.onSelectCsvView('table')}
+          >
+            Table
+          </button>
+          <button
+            type="button"
+            aria-pressed=${ctx.csvView === 'raw'}
+            data-testid="workspace-csv-raw-mode"
+            @click=${() => ctx.onSelectCsvView('raw')}
+          >
+            Raw
+          </button>
+        </div>`
+      : nothing}
+    ${showMarkdown
+      ? html`<div class="ws-segmented" role="group" aria-label="Markdown view mode">
+          <button
+            type="button"
+            aria-pressed=${ctx.markdownView === 'rendered'}
+            data-testid="workspace-markdown-rendered"
+            @click=${() => ctx.onSelectMarkdownView('rendered')}
+          >
+            Rendered
+          </button>
+          <button
+            type="button"
+            aria-pressed=${ctx.markdownView === 'raw'}
+            data-testid="workspace-markdown-raw"
+            @click=${() => ctx.onSelectMarkdownView('raw')}
+          >
+            Raw
+          </button>
+        </div>`
+      : nothing}
+    ${showSvg
+      ? html`<div class="ws-segmented" role="group" aria-label="SVG view mode">
+          <button
+            type="button"
+            aria-pressed=${ctx.svgView === 'preview'}
+            data-testid="workspace-svg-preview"
+            @click=${() => ctx.onSelectSvgView('preview')}
+          >
+            Preview
+          </button>
+          <button
+            type="button"
+            aria-pressed=${ctx.svgView === 'source'}
+            data-testid="workspace-svg-source"
+            @click=${() => ctx.onSelectSvgView('source')}
+          >
+            Source
+          </button>
+        </div>`
+      : nothing}
+  `;
 }
 
-export function renderFilesNav(ctx: FilesNavContext) {
-  return html`
-    ${ctx.directory !== '.'
-      ? html`<button type="button" class="parent-dir-btn" @click=${ctx.onParentDir}>
-          ← Parent directory (${ctx.directory})
+export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
+  if (!ctx.selected) {
+    return html`<div class="preview-bar">
+      <button
+        type="button"
+        class="ws-icon-btn"
+        data-testid="workspace-toggle-sidebar"
+        aria-expanded=${!ctx.sidebarCollapsed}
+        aria-pressed=${!ctx.sidebarCollapsed}
+        title=${ctx.sidebarCollapsed ? 'Show file sidebar' : 'Hide file sidebar'}
+        @click=${ctx.onToggleSidebar}
+      >
+        ${ctx.sidebarCollapsed ? '⇥' : '⇤'}
+      </button>
+      <span class="preview-meta">No file selected</span>
+      <span class="preview-actions">${renderChangeStepping(ctx)}</span>
+    </div>`;
+  }
+  const isBinaryMedia =
+    ctx.sourceMediaKind === 'image' ||
+    ctx.sourceMediaKind === 'audio' ||
+    ctx.sourceMediaKind === 'video' ||
+    isBinaryMediaPath(ctx.selected);
+  const metaText = formatPreviewSourceMeta(ctx, isBinaryMedia);
+  const extBadgeLabel = ctx.externalSource
+    ? ctx.externalSource.kind === 'slot'
+      ? `Slot: ${ctx.externalSource.label} · read-only`
+      : 'External · read-only'
+    : ctx.isExternal
+      ? 'External · read-only'
+      : '';
+  return html`<div class="preview-bar">
+    <button
+      type="button"
+      class="ws-icon-btn"
+      data-testid="workspace-toggle-sidebar"
+      aria-expanded=${!ctx.sidebarCollapsed}
+      aria-pressed=${!ctx.sidebarCollapsed}
+      title=${ctx.sidebarCollapsed ? 'Show file sidebar' : 'Hide file sidebar'}
+      @click=${ctx.onToggleSidebar}
+    >
+      ${ctx.sidebarCollapsed ? '⇥' : '⇤'}
+    </button>
+    ${extBadgeLabel
+      ? html`<span class="external-badge" data-testid="workspace-external-badge"
+          >${extBadgeLabel}</span
+        >`
+      : nothing}
+    ${renderBreadcrumbs(ctx)}
+    <button
+      type="button"
+      class="ws-icon-btn"
+      data-testid="workspace-copy-path"
+      title=${ctx.copiedPath ? 'Copied path' : 'Copy file path'}
+      @click=${ctx.onCopyPath}
+    >
+      ${ctx.copiedPath ? '✓' : '⧉'}
+    </button>
+    ${ctx.isExternal && ctx.canOpenEditor && ctx.onOpenEditor
+      ? html`<button
+          type="button"
+          class="ws-icon-btn"
+          data-testid="workspace-external-open-editor"
+          title=${ctx.editorTargetTitle ?? `Open in ${ctx.editorLabel ?? 'editor'}`}
+          @click=${ctx.onOpenEditor}
+        >
+          ↗
         </button>`
       : nothing}
-    <file-tree
-      .entries=${ctx.entries}
-      .gitStatus=${ctx.gitStatus}
-      .selectedPath=${ctx.selected}
-      .disableUrlSync=${ctx.disableUrlSync}
-      .expandAll=${ctx.expandAll}
-      .readOnly=${true}
-      @file-select=${(event: CustomEvent<{ path: string }>) => ctx.onSelectFile(event.detail.path)}
-      @dir-expand=${(event: CustomEvent<{ path: string }>) => ctx.onExpandDir(event.detail.path)}
-      @dir-collapse=${(event: CustomEvent<{ path: string }>) =>
-        ctx.onCollapseDir(event.detail.path)}
-      @file-hover=${(event: CustomEvent<{ path: string }>) => ctx.onHoverStart(event.detail.path)}
-      @file-hover-end=${(event: CustomEvent<{ path: string }>) => ctx.onHoverEnd(event.detail.path)}
-      @tree-action=${(event: CustomEvent<{ action: string; path: string }>) => {
-        if (event.detail.action === 'copy-path') ctx.onCopyPath(event.detail.path);
-      }}
-    ></file-tree>
-    ${ctx.truncated ? html`<p class="ws-scope">First 500 entries shown.</p>` : nothing}
-  `;
+    ${metaText ? html`<span class="preview-meta">${metaText}</span>` : nothing}
+    ${ctx.display === 'diff' && ctx.diffStat
+      ? html`<span class="preview-meta">
+          <span class="stat-add">+${ctx.diffStat.additions}</span>
+          <span class="stat-del">-${ctx.diffStat.deletions}</span>
+        </span>`
+      : nothing}
+    <span class="preview-actions">
+      ${renderChangeStepping(ctx)}${renderPreviewModeToggles(ctx, isBinaryMedia)}
+    </span>
+  </div>`;
 }
 
 export interface WorkspaceBodyContext {

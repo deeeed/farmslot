@@ -221,28 +221,26 @@ test('branch diff scope handles unborn branches gracefully and rejects unsafe or
 });
 
 test('base-ref discovery resolves origin/HEAD -> origin/main even with >64 local archive branches and includes numstat', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'native-many-branches-'));
-  const origin = join(root, 'origin.git');
-  const cwd = join(root, 'work');
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = await mkdtemp(join(tmpdir(), 'native-many-branches-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
 
-  execFileSync('git', ['init', '-q', '--bare', origin]);
   execFileSync('git', ['init', '-q', '-b', 'main', cwd]);
   await writeFile(join(cwd, 'a.txt'), 'line1\nline2\n');
   gitCommit(cwd, 'initial');
-  execFileSync('git', ['remote', 'add', 'origin', origin], { cwd });
-  execFileSync('git', ['push', '-q', '-u', 'origin', 'main'], { cwd });
+
+  // Create origin/main plus 70 archive/* local branches that sort before main and origin/main alphabetically.
+  const headOid = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
+  const refUpdates = [
+    `create refs/remotes/origin/main ${headOid}`,
+    ...Array.from(
+      { length: 70 },
+      (_, i) => `create refs/heads/archive/branch-${String(i).padStart(3, '0')} ${headOid}`,
+    ),
+  ].join('\n');
+  execFileSync('git', ['update-ref', '--stdin'], { cwd, input: `${refUpdates}\n` });
   execFileSync('git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], {
     cwd,
   });
-
-  // Create 70 archive/* local branches that sort before main and origin/main alphabetically.
-  const headOid = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
-  const refUpdates = Array.from(
-    { length: 70 },
-    (_, i) => `create refs/heads/archive/branch-${String(i).padStart(3, '0')} ${headOid}`,
-  ).join('\n');
-  execFileSync('git', ['update-ref', '--stdin'], { cwd, input: `${refUpdates}\n` });
 
   execFileSync('git', ['checkout', '-q', '-b', 'feat/work'], { cwd });
   await writeFile(join(cwd, 'a.txt'), 'line1\nline2-edited\nline3\n');

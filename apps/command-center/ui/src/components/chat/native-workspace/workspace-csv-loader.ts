@@ -1,23 +1,23 @@
 import { html, type TemplateResult } from 'lit';
 
-import type { CsvTablePreviewContext } from './csv-table-preview.js';
+import type { TabularPreviewContext } from '../../shared/tabular-preview.js';
 
-type CsvPreviewRenderer = (ctx: CsvTablePreviewContext) => TemplateResult;
+type TabularPreviewRenderer = (ctx: TabularPreviewContext) => TemplateResult;
 
-let loadedRenderer: CsvPreviewRenderer | undefined;
-let inflightLoad: Promise<CsvPreviewRenderer> | undefined;
+let loadedRenderer: TabularPreviewRenderer | undefined;
+let inflightLoad: Promise<TabularPreviewRenderer> | undefined;
 
-export function getLoadedCsvPreviewRenderer(): CsvPreviewRenderer | undefined {
+export function getLoadedCsvPreviewRenderer(): TabularPreviewRenderer | undefined {
   return loadedRenderer;
 }
 
-/** Dynamically imports the CSV/TSV preview chunk on first tabular file view. */
+/** Dynamically imports the shared CSV/TSV preview chunk on first tabular file view. */
 export function loadCsvPreviewRenderer(onReady: () => void): void {
   if (loadedRenderer) return;
   if (!inflightLoad) {
-    inflightLoad = import('./csv-table-preview.js')
+    inflightLoad = import('../../shared/tabular-preview.js')
       .then((mod) => {
-        loadedRenderer = mod.renderCsvTablePreview;
+        loadedRenderer = mod.renderTabularPreview;
         return loadedRenderer;
       })
       .finally(() => {

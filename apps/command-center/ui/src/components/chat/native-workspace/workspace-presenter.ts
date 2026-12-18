@@ -10,18 +10,22 @@ import type {
 
 import { type EditorId, getEditorOption, isLocalEditorHost } from '../../../utils/editor-links.js';
 import type { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
+import { isTabularPath } from '../../shared/workspace-file-preview.js';
+import { buildChangeTree, collectTreeDirPaths } from '../../workspace/change-tree-model.js';
 import type { FileEntry } from '../../workspace/file-tree.js';
+import type { RecentWorkspaceTab, TabInfo } from '../../workspace/tab-bar.js';
 
+import { diffEntryCacheKey, type NativeWorkspaceCache } from './workspace-cache.js';
 import {
-  buildCompactChangesTree,
+  type ChangeRowItem,
   type ChangeStatusFilter,
   type ChangesViewMode,
-  collectCompactFolderPaths,
+  enrichChangeRowStats,
   filterChangesByStatus,
   renderChangesListContent,
   renderChangesToolbar,
-} from './changes-tree.js';
-import { diffEntryCacheKey, type NativeWorkspaceCache } from './workspace-cache.js';
+  renderFilesNav,
+} from './workspace-changes-nav.js';
 import { getLoadedCsvPreviewRenderer, renderPendingCsvPreview } from './workspace-csv-loader.js';
 import {
   isBinaryMediaPath,
@@ -35,20 +39,15 @@ import {
 import type { WorkspaceMediaState } from './workspace-media-controller.js';
 import {
   renderPreviewToolbar,
-  type WorkspaceCsvView,
-  type WorkspaceDiffLayout,
-} from './workspace-preview-bar.js';
-import {
-  renderFilesNav,
   renderWorkspaceBody,
   renderWorkspaceHeader,
+  type WorkspaceCsvView,
+  type WorkspaceDiffLayout,
 } from './workspace-renderers.js';
-import { type OpenWorkspaceTab, renderOpenFileTabs } from './workspace-tabs.js';
 import {
   buildGitStatusMap,
   filterChangedFiles,
   filterFileTree,
-  isTabularFilePath,
   parseDiffStats,
 } from './workspace-tree.js';
 
@@ -67,7 +66,7 @@ export interface WorkspacePresenterState {
   changesViewMode: ChangesViewMode;
   statusFilter: ChangeStatusFilter;
   collapsedChangeDirs: ReadonlySet<string>;
-  openTabs: readonly OpenWorkspaceTab[];
+  openTabs: readonly RecentWorkspaceTab[];
   selected: string;
   externalPath: string;
   source?: NativeWorkspaceReadResult;
@@ -88,7 +87,6 @@ export interface WorkspacePresenterState {
   navWidth: number;
   resizing: boolean;
   editor: EditorId;
-  editorMenuOpen: boolean;
   copiedPath: boolean;
   copiedCwd: boolean;
   readsError: string;
@@ -112,7 +110,6 @@ export interface WorkspacePresenterActions {
   onCopyCwd: () => void;
   onCopyPath: (path?: string) => void;
   onOpenEditor: () => void;
-  onToggleEditorMenu: () => void;
   onSelectEditor: (id: EditorId) => void;
   onSelectDiffScope: (scope: NativeWorkspaceDiffScope) => void;
   onSelectBaseRef: (ref: string) => void;
@@ -128,7 +125,7 @@ export interface WorkspacePresenterActions {
   onCollapseDir: (path: string) => void;
   onHoverStart: (path: string, display: 'source' | 'diff') => void;
   onHoverEnd: (path: string, display: 'source' | 'diff') => void;
-  onSelectOpenTab: (tab: OpenWorkspaceTab) => void;
+  onSelectOpenTab: (tab: RecentWorkspaceTab) => void;
   onCloseOpenTab: (path: string) => void;
   onToggleSidebar: () => void;
   onSelectBreadcrumbDir: (dirPath: string) => void;
@@ -207,7 +204,7 @@ function renderSourceContent(
     !source.directory &&
     (state.csvView ?? 'table') === 'table' &&
     !(state.line > 0) &&
-    isTabularFilePath(source.path);
+    isTabularPath(source.path);
   const csvRenderer = wantsCsvTable ? getLoadedCsvPreviewRenderer() : undefined;
   const csvPreview = wantsCsvTable
     ? csvRenderer
@@ -284,12 +281,8 @@ function renderWorkspaceNavContent(
   state: WorkspacePresenterState,
   actions: WorkspacePresenterActions,
   filter: string,
-  visibleRows: ReadonlyArray<{
-    path: string;
-    status: string;
-    additions?: number;
-    deletions?: number;
-  }>,
+  visibleRows: readonly ChangeRowItem[],
+  compactTree: ReturnType<typeof buildChangeTree<ChangeRowItem>>,
   hiddenCount: number,
 ) {
   if (state.tab === 'files') {
@@ -313,6 +306,7 @@ function renderWorkspaceNavContent(
   return renderChangesListContent({
     hasChangesResult: Boolean(state.changes),
     rows: visibleRows,
+    treeNodes: compactTree,
     totalCount: state.changes?.files.length ?? 0,
     hiddenCount,
     repository: state.changes?.repository,
@@ -373,6 +367,29 @@ function renderWorkspacePreviewToolbar(
   });
 }
 
+function renderOpenTabBar(
+  state: WorkspacePresenterState,
+  actions: WorkspacePresenterActions,
+  activePath: string,
+) {
+  if (state.openTabs.length === 0) return nothing;
+  const tabBarItems: TabInfo[] = state.openTabs.map((tab) => ({
+    path: tab.path,
+    type: tab.display === 'diff' ? 'diff' : 'file',
+    pinned: true,
+  }));
+  return html`<tab-bar
+    data-testid="workspace-open-tabs"
+    .tabs=${tabBarItems}
+    .activeTab=${activePath}
+    @tab-select=${(e: CustomEvent<{ path: string }>) => {
+      const tab = state.openTabs.find((entry) => entry.path === e.detail.path);
+      if (tab) actions.onSelectOpenTab(tab);
+    }}
+    @tab-close=${(e: CustomEvent<{ path: string }>) => actions.onCloseOpenTab(e.detail.path)}
+  ></tab-bar>`;
+}
+
 export function renderNativeWorkspaceView(
   state: WorkspacePresenterState,
   actions: WorkspacePresenterActions,
@@ -402,9 +419,11 @@ export function renderNativeWorkspaceView(
     ),
     filter,
   );
-  const folderPaths = collectCompactFolderPaths(
-    buildCompactChangesTree(visibleRows, (path) => diffStatFor(state, path)),
+  const compactTree = buildChangeTree(
+    enrichChangeRowStats(visibleRows, (path) => diffStatFor(state, path)),
+    { compact: true },
   );
+  const folderPaths = collectTreeDirPaths(compactTree);
   const allCollapsed =
     folderPaths.length > 0 && folderPaths.every((dir) => state.collapsedChangeDirs.has(dir));
   const meta = computeEditorTargetMeta(state);
@@ -440,7 +459,6 @@ export function renderNativeWorkspaceView(
       canOpenEditor: meta.canOpenEditor,
       isRemoteHost: meta.isRemoteHost,
       editor: state.editor ?? 'cursor',
-      editorMenuOpen: state.editorMenuOpen,
       editorTargetTitle: meta.editorTargetTitle,
       sessionCwd: state.sessionCwd,
       copiedCwd: state.copiedCwd,
@@ -451,7 +469,6 @@ export function renderNativeWorkspaceView(
       onRetry: actions.onRetry,
       onRefresh: actions.onRefresh,
       onOpenEditor: actions.onOpenEditor,
-      onToggleEditorMenu: actions.onToggleEditorMenu,
       onSelectEditor: actions.onSelectEditor,
     })}
     ${statusText ? html`<p class="ws-scope" role="status">${statusText}</p>` : nothing}
@@ -468,14 +485,10 @@ export function renderNativeWorkspaceView(
         actions,
         filter,
         visibleRows,
+        compactTree,
         changeSplit.hiddenCount,
       ),
-      openTabsStrip: renderOpenFileTabs({
-        tabs: state.openTabs,
-        activePath: meta.activePath,
-        onSelect: actions.onSelectOpenTab,
-        onClose: actions.onCloseOpenTab,
-      }),
+      openTabsStrip: renderOpenTabBar(state, actions, meta.activePath),
       previewToolbar: renderWorkspacePreviewToolbar(state, actions, meta, visibleRows),
       previewContent: renderPreviewContent(state, actions),
       onFilterInput: actions.onFilterInput,

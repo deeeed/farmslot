@@ -1,6 +1,8 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
-export const CSV_PREVIEW_MAX_ROWS = 500;
+import { TSV_EXTS } from '../../utils/artifact-file-types.js';
+
+export const TABULAR_PREVIEW_MAX_ROWS = 500;
 const NUMERIC_CELL_RE = /^[+-]?(?:\$)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?%?$/;
 
 export interface ParsedDelimitedTable {
@@ -124,7 +126,7 @@ function detectNumericColumns(columnCount: number, rows: readonly string[][]): b
 export function parseDelimitedText(
   raw: string,
   delimiter: ',' | '\t',
-  maxRows = CSV_PREVIEW_MAX_ROWS,
+  maxRows = TABULAR_PREVIEW_MAX_ROWS,
 ): ParsedDelimitedTable {
   const input = normalizeDelimitedInput(raw);
   if (!input.length) {
@@ -194,10 +196,10 @@ export function parseDelimitedText(
 }
 
 export function delimiterForPath(filePath: string): ',' | '\t' {
-  return /\.tsv$/i.test(filePath) ? '\t' : ',';
+  return TSV_EXTS.test(filePath) ? '\t' : ',';
 }
 
-const CSV_TABLE_STYLES = `
+const TABULAR_PREVIEW_STYLES = `
   .csv-preview { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
   .csv-banner {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -229,19 +231,23 @@ const CSV_TABLE_STYLES = `
   .csv-raw-fallback { margin: 0; padding: 10px 14px; overflow: auto; flex: 1; font-size: 12px; }
 `;
 
-export interface CsvTablePreviewContext {
+export interface TabularPreviewContext {
   path: string;
   content: string;
   onSwitchRaw: () => void;
   maxRows?: number;
 }
 
-export function renderCsvTablePreview(ctx: CsvTablePreviewContext): TemplateResult {
+export function renderTabularPreview(ctx: TabularPreviewContext): TemplateResult {
   const delimiter = delimiterForPath(ctx.path);
-  const parsed = parseDelimitedText(ctx.content, delimiter, ctx.maxRows ?? CSV_PREVIEW_MAX_ROWS);
+  const parsed = parseDelimitedText(
+    ctx.content,
+    delimiter,
+    ctx.maxRows ?? TABULAR_PREVIEW_MAX_ROWS,
+  );
   if (parsed.malformed) {
     return html`<style>
-        ${CSV_TABLE_STYLES}
+        ${TABULAR_PREVIEW_STYLES}
       </style>
       <div class="csv-preview" data-testid="workspace-csv-malformed">
         <div class="csv-banner" role="status">
@@ -258,14 +264,14 @@ export function renderCsvTablePreview(ctx: CsvTablePreviewContext): TemplateResu
   }
   if (parsed.headers.length === 0) {
     return html`<style>
-        ${CSV_TABLE_STYLES}
+        ${TABULAR_PREVIEW_STYLES}
       </style>
       <div class="csv-preview" data-testid="workspace-csv-empty">
         <p class="csv-empty">Empty ${delimiter === '\t' ? 'TSV' : 'CSV'} file.</p>
       </div>`;
   }
   return html`<style>
-      ${CSV_TABLE_STYLES}
+      ${TABULAR_PREVIEW_STYLES}
     </style>
     <div class="csv-preview" data-testid="workspace-csv-table">
       ${parsed.truncated

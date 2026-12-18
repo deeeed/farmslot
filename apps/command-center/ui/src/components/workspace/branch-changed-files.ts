@@ -10,6 +10,8 @@ import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { realPath } from '../slot-view/slot-view-model.js';
 
+import { buildChangeTree, type ChangeTreeNode } from './change-tree-model.js';
+
 type BranchDiffStatus = 'M' | 'A' | 'D' | 'R';
 type FileListViewMode = 'tree' | 'list';
 
@@ -32,18 +34,11 @@ export interface WorktreeChangeEntry {
   staged: boolean;
 }
 
-interface TreeNode {
-  name: string;
-  path: string;
-  type: 'file' | 'dir';
-  status?: BranchDiffStatus;
-  oldPath?: string;
-  committed?: boolean;
-  additions: number;
-  deletions: number;
-  children: TreeNode[];
+interface BranchTreeItem extends BranchDiffFile {
   commentCount: number;
 }
+
+type TreeNode = ChangeTreeNode<BranchTreeItem>;
 
 const statusColor = gitStatusColor;
 
@@ -52,83 +47,10 @@ function basename(path: string): string {
   return parts[parts.length - 1];
 }
 
-function buildTree(files: BranchDiffFile[], commentCounts: Map<string, number>): TreeNode[] {
-  const root: TreeNode[] = [];
-  const dirMap = new Map<string, TreeNode>();
-
-  function ensureDir(dirPath: string): TreeNode {
-    if (dirMap.has(dirPath)) return dirMap.get(dirPath)!;
-    const parts = dirPath.split('/');
-    const name = parts[parts.length - 1];
-    const node: TreeNode = {
-      name,
-      path: dirPath,
-      type: 'dir',
-      additions: 0,
-      deletions: 0,
-      children: [],
-      commentCount: 0,
-    };
-    dirMap.set(dirPath, node);
-
-    if (parts.length === 1) {
-      root.push(node);
-    } else {
-      const parentPath = parts.slice(0, -1).join('/');
-      const parent = ensureDir(parentPath);
-      parent.children.push(node);
-    }
-    return node;
-  }
-
-  for (const file of files) {
-    const parts = file.path.split('/');
-    const fileNode: TreeNode = {
-      name: parts[parts.length - 1],
-      path: file.path,
-      type: 'file',
-      status: file.status,
-      oldPath: file.oldPath,
-      committed: file.committed,
-      additions: file.additions,
-      deletions: file.deletions,
-      children: [],
-      commentCount: commentCounts.get(file.path) ?? 0,
-    };
-
-    if (parts.length === 1) {
-      root.push(fileNode);
-    } else {
-      const dirPath = parts.slice(0, -1).join('/');
-      const parent = ensureDir(dirPath);
-      parent.children.push(fileNode);
-    }
-  }
-
-  // Roll up stats to directories
-  function rollUp(node: TreeNode) {
-    for (const child of node.children) {
-      rollUp(child);
-      node.additions += child.additions;
-      node.deletions += child.deletions;
-      node.commentCount += child.commentCount;
-    }
-  }
-  for (const node of root) rollUp(node);
-
-  // Sort: dirs first, then alphabetically
-  function sortNodes(nodes: TreeNode[]) {
-    nodes.sort((a, b) => {
-      if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
-    for (const n of nodes) {
-      if (n.children.length > 0) sortNodes(n.children);
-    }
-  }
-  sortNodes(root);
-
-  return root;
+function buildBranchTree(files: BranchDiffFile[], commentCounts: Map<string, number>): TreeNode[] {
+  return buildChangeTree(
+    files.map((file) => ({ ...file, commentCount: commentCounts.get(file.path) ?? 0 })),
+  );
 }
 
 @customElement('branch-changed-files')
@@ -553,7 +475,7 @@ export class BranchChangedFiles extends LitElement {
   private _defaultCollapsedPaths(): string[] {
     const visible = this._testFilter.split(this.files, this.selectedPath).visible;
     return visible.length >= 30
-      ? buildTree(visible, this.commentCounts)
+      ? buildBranchTree(visible, this.commentCounts)
           .filter((node) => node.type === 'dir')
           .map((node) => node.path)
       : [];
@@ -603,19 +525,20 @@ export class BranchChangedFiles extends LitElement {
       `;
     }
 
-    const color = statusColor(node.status!);
+    const file = node.item;
+    const color = statusColor(file.status);
     return html`
       <div
         class="file-row ${this.selectedPath === node.path ? 'selected' : ''}"
         style="padding-left:${indent}px"
-        @click=${() => this._selectFile(node.path, node.status!, node.oldPath)}
+        @click=${() => this._selectFile(node.path, file.status, file.oldPath)}
       >
         <span class="status-badge" style="background:${color}22; color:${color};"
-          >${node.status}</span
+          >${file.status}</span
         >
         <span class="file-name">${node.name}</span>
         <span class="file-stats">
-          ${this._renderStateChips(node.path, node.committed)}
+          ${this._renderStateChips(node.path, file.committed)}
           ${node.commentCount > 0
             ? html`<span class="comment-badge">${node.commentCount}</span>`
             : ''}
@@ -623,9 +546,9 @@ export class BranchChangedFiles extends LitElement {
           ${node.deletions > 0 ? html`<span class="del-stat">-${node.deletions}</span>` : ''}
         </span>
       </div>
-      ${node.status === 'R' && node.oldPath
+      ${file.status === 'R' && file.oldPath
         ? html`<div class="old-path" style="padding-left:${indent + 30}px">
-            &larr; ${node.oldPath}
+            &larr; ${file.oldPath}
           </div>`
         : ''}
     `;
@@ -677,7 +600,7 @@ export class BranchChangedFiles extends LitElement {
   render() {
     const split = this._testFilter.split(this.files, this.selectedPath);
     const visible = split.visible;
-    const tree = buildTree(visible, this.commentCounts);
+    const tree = buildBranchTree(visible, this.commentCounts);
     const filteredBranches = this._baseInput
       ? this.branches.filter((b) => b.toLowerCase().includes(this._baseInput.toLowerCase()))
       : this.branches;

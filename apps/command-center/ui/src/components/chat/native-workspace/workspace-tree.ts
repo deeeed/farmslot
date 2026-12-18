@@ -16,11 +16,6 @@ export function isMarkdownPath(path: string): boolean {
   return isMarkdownFilePath(path);
 }
 
-/** Extensions previewed as lazy-loaded delimited tables (.csv / .tsv). */
-export function isTabularFilePath(path: string): boolean {
-  return /\.(?:csv|tsv)$/i.test(path);
-}
-
 /** Returns ordered ancestor directory paths from `rootDirectory` down to `targetPath`'s parent. */
 export function ancestorDirectories(targetPath: string, rootDirectory = '.'): string[] {
   const cleaned = targetPath.replace(/^\/+|\/+$/g, '');

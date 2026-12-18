@@ -9,6 +9,12 @@ import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { AVAILABLE_AFTER_REFRESH } from '../shared/read-notice-delay.js';
 
+import {
+  buildChangeTree as buildSharedChangeTree,
+  type ChangeTreeItem,
+  type ChangeTreeNode as SharedChangeTreeNode,
+} from './change-tree-model.js';
+
 // Local types (protocol types not imported in isolated phase)
 type GitChangeStatus = 'M' | 'A' | 'D' | '?' | 'R';
 interface GitChange {
@@ -32,17 +38,12 @@ interface BranchDiffFile {
 
 type FileListViewMode = 'tree' | 'list';
 
-interface ChangeTreeNode {
-  name: string;
-  path: string;
-  type: 'file' | 'dir';
-  children: ChangeTreeNode[];
-  count: number;
-  additions: number;
-  deletions: number;
+interface GitChangeTreeItem extends ChangeTreeItem {
   change?: GitChange;
   committedFile?: BranchDiffFile;
 }
+
+type ChangeTreeNode = SharedChangeTreeNode<GitChangeTreeItem>;
 
 const statusColor = gitStatusColor;
 
@@ -61,82 +62,16 @@ function buildChangeTree(args: {
   changes?: GitChange[];
   committedFiles?: BranchDiffFile[];
 }): ChangeTreeNode[] {
-  const root: ChangeTreeNode[] = [];
-  const dirMap = new Map<string, ChangeTreeNode>();
-
-  function ensureDir(dirPath: string): ChangeTreeNode {
-    const existing = dirMap.get(dirPath);
-    if (existing) return existing;
-    const parts = dirPath.split('/');
-    const node: ChangeTreeNode = {
-      name: parts[parts.length - 1],
-      path: dirPath,
-      type: 'dir',
-      children: [],
-      count: 0,
-      additions: 0,
-      deletions: 0,
-    };
-    dirMap.set(dirPath, node);
-    if (parts.length === 1) {
-      root.push(node);
-    } else {
-      ensureDir(parts.slice(0, -1).join('/')).children.push(node);
-    }
-    return node;
-  }
-
-  for (const change of args.changes ?? []) {
-    const parts = change.path.split('/');
-    const node: ChangeTreeNode = {
-      name: parts[parts.length - 1],
-      path: change.path,
-      type: 'file',
-      children: [],
-      count: 1,
-      additions: 0,
-      deletions: 0,
-      change,
-    };
-    if (parts.length === 1) root.push(node);
-    else ensureDir(parts.slice(0, -1).join('/')).children.push(node);
-  }
-
-  for (const file of args.committedFiles ?? []) {
-    const parts = file.path.split('/');
-    const node: ChangeTreeNode = {
-      name: parts[parts.length - 1],
-      path: file.path,
-      type: 'file',
-      children: [],
-      count: 1,
-      additions: file.additions,
-      deletions: file.deletions,
-      committedFile: file,
-    };
-    if (parts.length === 1) root.push(node);
-    else ensureDir(parts.slice(0, -1).join('/')).children.push(node);
-  }
-
-  function rollUp(node: ChangeTreeNode): void {
-    for (const child of node.children) {
-      rollUp(child);
-      node.count += child.count;
-      node.additions += child.additions;
-      node.deletions += child.deletions;
-    }
-  }
-  for (const node of root) rollUp(node);
-
-  function sortNodes(nodes: ChangeTreeNode[]): void {
-    nodes.sort((a, b) => {
-      if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
-    for (const node of nodes) sortNodes(node.children);
-  }
-  sortNodes(root);
-  return root;
+  const items: GitChangeTreeItem[] = [
+    ...(args.changes ?? []).map((change) => ({ path: change.path, change })),
+    ...(args.committedFiles ?? []).map((committedFile) => ({
+      path: committedFile.path,
+      additions: committedFile.additions,
+      deletions: committedFile.deletions,
+      committedFile,
+    })),
+  ];
+  return buildSharedChangeTree(items);
 }
 
 @customElement('git-changes')
@@ -645,9 +580,14 @@ export class GitChanges extends LitElement {
         ${collapsed ? nothing : this._renderTree(node.children, scope, group, depth + 1)}
       `;
     }
-    if (node.committedFile) return this._renderCommittedFileRow(node.committedFile, indent);
-    if (node.change)
-      return this._renderFileRow(node.change, group as 'staged' | 'unstaged' | 'untracked', indent);
+    if (node.item.committedFile)
+      return this._renderCommittedFileRow(node.item.committedFile, indent);
+    if (node.item.change)
+      return this._renderFileRow(
+        node.item.change,
+        group as 'staged' | 'unstaged' | 'untracked',
+        indent,
+      );
     return nothing;
   }
 
