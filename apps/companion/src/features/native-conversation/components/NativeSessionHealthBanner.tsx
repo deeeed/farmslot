@@ -1,4 +1,3 @@
-import * as Clipboard from 'expo-clipboard';
 import React, { memo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -42,8 +41,10 @@ export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner
   const tint = critical ? colors.statusFail : colors.statusWarn;
   const canCompact = Boolean(onCompact && session.capabilities.contextCompaction);
   const handOver = () => {
-    // The brief goes to the clipboard so it can open the fresh session's first message.
-    void Clipboard.setStringAsync(buildNativeSessionHandoverBrief(session, evaluation));
+    // The brief goes to the clipboard so it can open the fresh session's first message. Loaded on
+    // press, so rendering the banner never loads the native clipboard module.
+    const brief = buildNativeSessionHandoverBrief(session, evaluation);
+    void import('expo-clipboard').then((clipboard) => clipboard.setStringAsync(brief));
     onNewSessionHere?.();
   };
   return (
