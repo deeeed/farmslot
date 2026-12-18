@@ -1,0 +1,1 @@
+- Export `isComparisonReplayRun` from `@farmslot/review-dispatch` so PR QA runs with a pinned `startRef` are not misclassified as comparison replays, and avoid claiming retained findings in `runResultsSummary` when first artifact capture failed with an empty manifest.

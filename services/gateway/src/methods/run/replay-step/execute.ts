@@ -185,9 +185,7 @@ export async function executeReplayRunStep(
     await reconcileReviewStopsBeforeReplay({
       runId: params.runId,
       existing,
-      targetIdx: plan.targetIdx,
-      reselectsSlot: plan.reselectsSlot,
-      nativeFreshRestart: plan.nativeFreshRestart,
+      plan,
       machineTransitionHeld: claimState.machineTransitionHeld,
       assertNativeReplayCurrent,
     });

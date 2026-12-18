@@ -9,6 +9,8 @@ import {
   type GatewayResourceCache,
 } from '@farmslot/protocol/client-cache';
 
+import { isFormattedMarkdownDrop } from './components/clipboard/clipboard-panel-model.js';
+
 let cache: GatewayResourceCache | undefined;
 let response: Response;
 let fetches = 0;
@@ -29,7 +31,7 @@ mock.module('./utils/gateway-origin.js', {
     },
   },
 });
-const { readVerifiedArtifactPreview } = await import('./artifact-response.js');
+const { MAX_PREVIEW_BYTES, readVerifiedArtifactPreview } = await import('./artifact-response.js');
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 test('preview verifies selected bytes before storing and reopens them without a fetch', async (t) => {
@@ -81,12 +83,12 @@ test('preview verifies selected bytes before storing and reopens them without a 
   assert.equal(await current.openContent({ kind: 'artifact', id: wrongId }), undefined);
 });
 
-test('an oversized streamed preview cancels the reader at the 512 KiB cap', async () => {
+test('an oversized streamed preview cancels the reader at MAX_PREVIEW_BYTES', async () => {
   let cancelled = false;
   response = new Response(
     new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(new Uint8Array(512 * 1024 + 1));
+        controller.enqueue(new Uint8Array(MAX_PREVIEW_BYTES + 1));
       },
       cancel() {
         cancelled = true;
@@ -102,4 +104,17 @@ test('an oversized streamed preview cancels the reader at the 512 KiB cap', asyn
     /too large/,
   );
   assert.equal(cancelled, true);
+});
+
+test('isFormattedMarkdownDrop aligns with MAX_PREVIEW_BYTES', () => {
+  const md = (byteLength: number) => ({
+    artifact: {
+      contentType: 'text/markdown' as const,
+      byteLength,
+      sha256: 'a'.repeat(64),
+      path: '/x',
+    },
+  });
+  assert.equal(isFormattedMarkdownDrop(md(MAX_PREVIEW_BYTES), MAX_PREVIEW_BYTES), true);
+  assert.equal(isFormattedMarkdownDrop(md(MAX_PREVIEW_BYTES + 1), MAX_PREVIEW_BYTES), false);
 });

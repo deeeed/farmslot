@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing } from 'lit';
+import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import type {
@@ -13,6 +13,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../gateway-client.js';
 import { requireCurrentFleet } from '../../state.js';
+import { colors } from '../../styles/theme-tokens.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
@@ -50,7 +51,9 @@ export class BlockedRunRecovery extends LitElement {
       margin: 12px 0;
     }
     section {
-      border: 1px solid #8077a4;
+      border: 1px solid ${unsafeCSS(colors.statusWarn)}55;
+      border-left: 3px solid ${unsafeCSS(colors.statusWarn)};
+      background: ${unsafeCSS(colors.statusWarn)}0d;
       border-radius: 6px;
       padding: 12px;
     }

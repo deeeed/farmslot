@@ -17,6 +17,7 @@ import { noWorkerEvents } from '../worker-history.js';
 
 import { toPublicCommandReceipt } from './command-receipts.js';
 import { eventCount, eventPage, eventsBetween, forEachEvent } from './event-window.js';
+import { sessionGrowth } from './session-growth.js';
 import type { ManagerState, SessionRecord } from './types.js';
 
 export function attachSessionLiveUsage(
@@ -37,7 +38,12 @@ export function attachSessionLiveUsage(
 
 export function snapshotSession(
   record: Pick<SessionRecord, 'info'> &
-    Partial<Pick<SessionRecord, 'context' | 'workerLeaseError' | 'reservationError' | 'analytics'>>,
+    Partial<
+      Pick<
+        SessionRecord,
+        'context' | 'workerLeaseError' | 'reservationError' | 'analytics' | 'eventWindow'
+      >
+    >,
 ): NativeSessionInfo {
   const unavailable = adapters[record.info.runner]?.adapter.resumeUnavailableReason?.(
     record.info.version,
@@ -45,6 +51,7 @@ export function snapshotSession(
   const baseInfo = attachSessionLiveUsage(record.info, record.analytics);
   return {
     ...baseInfo,
+    ...sessionGrowth(record),
     ...(!record.workerLeaseError &&
     !record.reservationError &&
     record.context?.workerLaunchDigest?.startsWith('reviewer-v1:')
